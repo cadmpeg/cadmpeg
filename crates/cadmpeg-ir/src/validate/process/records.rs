@@ -18,8 +18,6 @@ use crate::process::state::ProcessState;
 use crate::process::tool::{Machine, Preset, Tool};
 use crate::validate::design::records::DesignRecords;
 
-/// The process records of one document, by identity, with the setups each
-/// record resolves from (part 7, Scope).
 pub(super) struct ProcessRecords<'a> {
     pub(super) ir: &'a CadIr,
     pub(super) design: Arc<DesignRecords<'a>>,
@@ -33,16 +31,11 @@ pub(super) struct ProcessRecords<'a> {
     pub(super) programs: BTreeMap<&'a str, &'a Program>,
     pub(super) parameters: BTreeMap<&'a str, &'a ProcessParameter>,
     pub(super) states: BTreeMap<&'a str, &'a ProcessState>,
-    /// The setups whose steps list each operation, once per listing.
     pub(super) listings: BTreeMap<&'a str, Vec<&'a str>>,
-    /// The setups each operation is in: the setups whose steps list it, and
-    /// the setups of every modifier that takes it as an input.
     pub(super) memberships: BTreeMap<&'a str, BTreeSet<&'a str>>,
-    /// The setups that use each record no setup holds, by its owner form.
     users: BTreeMap<OwnerKey<'a>, BTreeSet<&'a str>>,
 }
 
-/// A process record that can own parameters, by identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum OwnerKey<'a> {
     Setup(&'a str),
@@ -83,8 +76,6 @@ impl<'a> OwnerKey<'a> {
     }
 }
 
-/// Every operation a list of setup steps names, folders included, in order,
-/// walked without recursion.
 pub(super) fn step_operations(steps: &[Step]) -> Vec<&str> {
     let mut found = Vec::new();
     let mut pending: Vec<&Step> = steps.iter().rev().collect();
@@ -98,8 +89,6 @@ pub(super) fn step_operations(steps: &[Step]) -> Vec<&str> {
     found
 }
 
-/// Every setup and operation a list of program steps names, groups
-/// included, in order, walked without recursion.
 pub(super) fn program_targets(steps: &[ProgramStep]) -> Vec<ProgramTarget<'_>> {
     let mut found = Vec::new();
     let mut pending: Vec<&ProgramStep> = steps.iter().rev().collect();
@@ -116,7 +105,6 @@ pub(super) fn program_targets(steps: &[ProgramStep]) -> Vec<ProgramTarget<'_>> {
     found
 }
 
-/// A setup or operation that a program outputs.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum ProgramTarget<'a> {
     Setup(&'a SetupId),
@@ -149,9 +137,6 @@ impl<'a> ProcessRecords<'a> {
         records
     }
 
-    /// Lists the setups of each operation: the setups whose steps list it,
-    /// then, through each modifier, the setups of the modifier for each of
-    /// its inputs, until no set grows.
     fn index_memberships(&mut self) {
         for setup in &self.ir.process.setups {
             for operation in step_operations(&setup.steps) {
@@ -186,7 +171,6 @@ impl<'a> ProcessRecords<'a> {
         }
     }
 
-    /// The one setup an operation is in, where it is in exactly one.
     pub(super) fn setup_of(&self, operation: &str) -> Option<&'a str> {
         let setups = self.memberships.get(operation)?;
         match setups.len() {
@@ -265,8 +249,6 @@ impl<'a> ProcessRecords<'a> {
         self.users = users;
     }
 
-    /// A group and its ancestors through `parent`, nearest first, stopping
-    /// before a group already listed.
     pub(super) fn group_chain(&self, group: &'a str) -> Vec<&'a str> {
         let mut chain = Vec::new();
         let mut next = Some(group);
@@ -284,9 +266,6 @@ impl<'a> ProcessRecords<'a> {
         chain
     }
 
-    /// The setups a record resolves from (part 7, Scope): a setup itself;
-    /// an operation's setup; and, for a record no setup holds, the setups
-    /// that use it.
     pub(super) fn setups_of(&self, owner: OwnerKey<'_>) -> BTreeSet<&'a str> {
         match owner {
             OwnerKey::Setup(id) => self
@@ -300,12 +279,10 @@ impl<'a> ProcessRecords<'a> {
         }
     }
 
-    /// The design scope of a setup: its `scope` definition.
     pub(super) fn scope_of_setup(&self, setup: &str) -> Option<&'a str> {
         self.setups.get(setup).map(|setup| setup.scope.as_str())
     }
 
-    /// The one scope the setups of a record machine, where they machine one.
     pub(super) fn scope_of(&self, owner: OwnerKey<'_>) -> Option<&'a str> {
         let scopes: BTreeSet<&str> = self
             .setups_of(owner)
@@ -318,7 +295,6 @@ impl<'a> ProcessRecords<'a> {
         }
     }
 
-    /// Whether the process parameter exists.
     pub(super) fn has_parameter(&self, id: &ProcessParameterId) -> bool {
         self.parameters.contains_key(id.as_str())
     }

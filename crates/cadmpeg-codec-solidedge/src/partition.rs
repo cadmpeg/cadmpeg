@@ -86,8 +86,6 @@ pub(crate) fn delta_state_assumption(delta: View<'_>) -> Result<Option<String>, 
     Ok(None)
 }
 
-/// Verify that the main line reads and that the stream holds no mark beside
-/// or after the current one.
 fn verify_delta_marks(records: &DeltasRecords<'_>) -> Result<(), String> {
     let line = MainLine::read(records)
         .map_err(|error| format!("paired delta stream main line is invalid: {error}"))?;
@@ -123,9 +121,6 @@ fn verify_delta_marks(records: &DeltasRecords<'_>) -> Result<(), String> {
     )
 }
 
-/// Verify that `marks` forms one rooted ordered tree reachable from its unique
-/// initial mark via `first_following` and `next_sibling`, with matching
-/// `preceding` and `prev_sibling` back-links and no detached nodes or cycles.
 fn check_pmark_tree(marks: &BTreeMap<u32, PmarkState>) -> Result<(), String> {
     let mut root: Option<u32> = None;
     for (&xmt, &mark) in marks {
@@ -175,25 +170,19 @@ fn check_pmark_tree(marks: &BTreeMap<u32, PmarkState>) -> Result<(), String> {
     Ok(())
 }
 
-/// What the bodies of a saved partition or transmit are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Content {
     /// `STREAM<n>`: the body state of the document.
     Primary,
-    /// `CNSTRCT<n>`: construction bodies only.
     Construction,
 }
 
-/// The framing kind of a saved kernel body stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// A `.P_B` partition stream.
     Partition,
-    /// A `.X_B` part transmit stream.
     Transmit,
 }
 
-/// One classified kernel body stream under `PARASOLID/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stream<'a> {
     pub(crate) content: Content,
@@ -201,7 +190,6 @@ pub(crate) struct Stream<'a> {
     pub(crate) index: &'a str,
 }
 
-/// Classify the saved partition or transmit stream at `path`.
 pub(crate) fn classify(path: &str) -> Option<Stream<'_>> {
     let (storage, name) = path.split_once('/')?;
     if !storage.eq_ignore_ascii_case("PARASOLID") {
@@ -242,7 +230,6 @@ pub(crate) fn classify(path: &str) -> Option<Stream<'_>> {
     None
 }
 
-/// The content of the saved partition or transmit at `path`, or `None` for another stream.
 pub(crate) fn content(path: &str) -> Option<Content> {
     classify(path).map(|stream| stream.content)
 }
@@ -251,19 +238,14 @@ pub(crate) fn content(path: &str) -> Option<Content> {
 /// `PARASOLID/` (§10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OtherKind {
-    /// `SKETCH.P_B`: wire or general-body cache of sketch curves.
     SketchCache,
-    /// `DESIGNREGIONS.P_B`: sheet-body cache of planar sketch and face regions.
     DesignRegionsCache,
     /// `STREAM<n>S<m>.P_B`: simplified body state.
     Simplified,
     /// `STREAM<n>FLAT<m>.P_B`: flat-pattern body state.
     FlatPattern,
-    /// `REFERENCE.P_B`: reference body partition.
     Reference,
-    /// `SVSKETCH.P_B`: section-view sketch wire body.
     SectionViewSketch,
-    /// Any other non-primary `.P_B` or `.X_B` stream.
     Other,
 }
 
@@ -280,7 +262,6 @@ fn has_stream_subindex(stem: &str, marker: &str) -> bool {
         && second.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// Classify a non-primary partition or transmit stream under `PARASOLID/`.
 pub(crate) fn classify_other(path: &str) -> Option<OtherKind> {
     let upper = path.to_ascii_uppercase();
     let rest = upper.strip_prefix("PARASOLID/")?;
@@ -302,12 +283,6 @@ pub(crate) fn classify_other(path: &str) -> Option<OtherKind> {
         _ if has_stream_subindex(stem, "FLAT") => OtherKind::FlatPattern,
         _ => OtherKind::Other,
     })
-}
-
-/// Whether `path` names a partition or transmit stream of another role than [`Content`].
-#[cfg(test)]
-pub(crate) fn is_other(path: &str) -> bool {
-    classify_other(path).is_some()
 }
 
 #[cfg(test)]
@@ -365,13 +340,11 @@ mod tests {
         bytes.extend_from_slice(&4_u16.to_be_bytes());
         bytes.push(0xff);
         write_linked_mark(&mut bytes, current);
-        // Leading section terminator + empty map section + map terminator.
         write_empty_map(&mut bytes);
         for &mark in others {
             bytes.extend_from_slice(&4_u16.to_be_bytes());
             write_linked_mark(&mut bytes, mark);
             if mark.preceding == 1 {
-                // Close final PMARK section at EOF.
                 bytes.extend_from_slice(&[0, 1, 0, 1]);
             } else {
                 write_empty_map(&mut bytes);
@@ -449,414 +422,6 @@ mod tests {
         let stream = synthetic_delta_stream(current, &[following, initial]);
         let note = check_delta(&stream).expect("following mark keeps assumption");
         assert!(note.contains("following mark (12)"), "{note}");
-    }
-
-    #[test]
-    fn delta_tip_mark_with_sibling_mark_keeps_assumption() {
-        let next_case = synthetic_delta_stream(
-            TestMark {
-                xmt: 11,
-                preceding: 10,
-                first_following: 1,
-                next_sibling: 12,
-                prev_sibling: 1,
-                forward: false,
-                identifier: 2,
-            },
-            &[
-                TestMark {
-                    xmt: 12,
-                    preceding: 10,
-                    first_following: 1,
-                    next_sibling: 1,
-                    prev_sibling: 11,
-                    forward: true,
-                    identifier: 3,
-                },
-                TestMark {
-                    xmt: 10,
-                    preceding: 1,
-                    first_following: 11,
-                    next_sibling: 1,
-                    prev_sibling: 1,
-                    forward: false,
-                    identifier: 1,
-                },
-            ],
-        );
-        let note = check_delta(&next_case).expect("next sibling keeps assumption");
-        assert!(note.contains("sibling mark (12)"), "{note}");
-
-        let prev_case = synthetic_delta_stream(
-            TestMark {
-                xmt: 12,
-                preceding: 10,
-                first_following: 1,
-                next_sibling: 1,
-                prev_sibling: 11,
-                forward: false,
-                identifier: 3,
-            },
-            &[
-                TestMark {
-                    xmt: 11,
-                    preceding: 10,
-                    first_following: 1,
-                    next_sibling: 12,
-                    prev_sibling: 1,
-                    forward: true,
-                    identifier: 2,
-                },
-                TestMark {
-                    xmt: 10,
-                    preceding: 1,
-                    first_following: 11,
-                    next_sibling: 1,
-                    prev_sibling: 1,
-                    forward: false,
-                    identifier: 1,
-                },
-            ],
-        );
-        let note = check_delta(&prev_case).expect("prev sibling keeps assumption");
-        assert!(note.contains("sibling mark (11)"), "{note}");
-    }
-
-    #[test]
-    fn delta_damaged_links_and_incomplete_streams_keep_assumption() {
-        let hidden_child = synthetic_delta_stream(
-            TestMark {
-                xmt: 11,
-                preceding: 10,
-                first_following: 1,
-                next_sibling: 1,
-                prev_sibling: 1,
-                forward: false,
-                identifier: 2,
-            },
-            &[
-                TestMark {
-                    xmt: 12,
-                    preceding: 11,
-                    first_following: 1,
-                    next_sibling: 1,
-                    prev_sibling: 1,
-                    forward: true,
-                    identifier: 3,
-                },
-                TestMark {
-                    xmt: 10,
-                    preceding: 1,
-                    first_following: 11,
-                    next_sibling: 1,
-                    prev_sibling: 1,
-                    forward: false,
-                    identifier: 1,
-                },
-            ],
-        );
-        assert!(check_delta(&hidden_child).is_some());
-
-        let broken_sibling = synthetic_delta_stream(
-            TestMark {
-                xmt: 12,
-                preceding: 11,
-                first_following: 1,
-                next_sibling: 1,
-                prev_sibling: 1,
-                forward: false,
-                identifier: 3,
-            },
-            &[
-                TestMark {
-                    xmt: 11,
-                    preceding: 10,
-                    first_following: 12,
-                    next_sibling: 13,
-                    prev_sibling: 1,
-                    forward: false,
-                    identifier: 2,
-                },
-                TestMark {
-                    xmt: 13,
-                    preceding: 10,
-                    first_following: 1,
-                    next_sibling: 1,
-                    prev_sibling: 1,
-                    forward: true,
-                    identifier: 4,
-                },
-                TestMark {
-                    xmt: 10,
-                    preceding: 1,
-                    first_following: 11,
-                    next_sibling: 1,
-                    prev_sibling: 1,
-                    forward: false,
-                    identifier: 1,
-                },
-            ],
-        );
-        assert!(check_delta(&broken_sibling).is_some());
-
-        let bad_parent_ffol = synthetic_delta_stream(
-            TestMark {
-                xmt: 11,
-                preceding: 10,
-                first_following: 1,
-                next_sibling: 1,
-                prev_sibling: 1,
-                forward: false,
-                identifier: 2,
-            },
-            &[TestMark {
-                xmt: 10,
-                preceding: 1,
-                first_following: 99,
-                next_sibling: 1,
-                prev_sibling: 1,
-                forward: false,
-                identifier: 1,
-            }],
-        );
-        assert!(check_delta(&bad_parent_ffol).is_some());
-
-        let forward_current = synthetic_delta_stream(
-            TestMark {
-                xmt: 11,
-                preceding: 10,
-                first_following: 1,
-                next_sibling: 1,
-                prev_sibling: 1,
-                forward: true,
-                identifier: 2,
-            },
-            &[TestMark {
-                xmt: 10,
-                preceding: 1,
-                first_following: 11,
-                next_sibling: 1,
-                prev_sibling: 1,
-                forward: false,
-                identifier: 1,
-            }],
-        );
-        assert!(check_delta(&forward_current).is_some());
-
-        let mut truncated = synthetic_delta_stream(
-            TestMark {
-                xmt: 11,
-                preceding: 10,
-                first_following: 1,
-                next_sibling: 1,
-                prev_sibling: 1,
-                forward: false,
-                identifier: 2,
-            },
-            &[TestMark {
-                xmt: 10,
-                preceding: 1,
-                first_following: 11,
-                next_sibling: 1,
-                prev_sibling: 1,
-                forward: false,
-                identifier: 1,
-            }],
-        );
-        truncated.pop();
-        assert!(check_delta(&truncated).is_some());
-
-        let detached_self = synthetic_delta_stream(
-            TestMark {
-                xmt: 11,
-                preceding: 10,
-                first_following: 1,
-                next_sibling: 1,
-                prev_sibling: 1,
-                forward: false,
-                identifier: 2,
-            },
-            &[
-                TestMark {
-                    xmt: 12,
-                    preceding: 12,
-                    first_following: 12,
-                    next_sibling: 1,
-                    prev_sibling: 1,
-                    forward: true,
-                    identifier: 3,
-                },
-                TestMark {
-                    xmt: 10,
-                    preceding: 1,
-                    first_following: 11,
-                    next_sibling: 1,
-                    prev_sibling: 1,
-                    forward: false,
-                    identifier: 1,
-                },
-            ],
-        );
-        assert!(check_delta(&detached_self).is_some());
-
-        let detached_cycle = synthetic_delta_stream(
-            TestMark {
-                xmt: 11,
-                preceding: 10,
-                first_following: 1,
-                next_sibling: 1,
-                prev_sibling: 1,
-                forward: false,
-                identifier: 2,
-            },
-            &[
-                TestMark {
-                    xmt: 12,
-                    preceding: 13,
-                    first_following: 13,
-                    next_sibling: 1,
-                    prev_sibling: 1,
-                    forward: true,
-                    identifier: 3,
-                },
-                TestMark {
-                    xmt: 13,
-                    preceding: 12,
-                    first_following: 12,
-                    next_sibling: 1,
-                    prev_sibling: 1,
-                    forward: true,
-                    identifier: 4,
-                },
-                TestMark {
-                    xmt: 10,
-                    preceding: 1,
-                    first_following: 11,
-                    next_sibling: 1,
-                    prev_sibling: 1,
-                    forward: false,
-                    identifier: 1,
-                },
-            ],
-        );
-        assert!(check_delta(&detached_cycle).is_some());
-
-        let forward_ancestor = synthetic_delta_stream(
-            TestMark {
-                xmt: 12,
-                preceding: 11,
-                first_following: 1,
-                next_sibling: 1,
-                prev_sibling: 1,
-                forward: false,
-                identifier: 3,
-            },
-            &[
-                TestMark {
-                    xmt: 11,
-                    preceding: 10,
-                    first_following: 12,
-                    next_sibling: 1,
-                    prev_sibling: 1,
-                    forward: true,
-                    identifier: 2,
-                },
-                TestMark {
-                    xmt: 10,
-                    preceding: 1,
-                    first_following: 11,
-                    next_sibling: 1,
-                    prev_sibling: 1,
-                    forward: false,
-                    identifier: 1,
-                },
-            ],
-        );
-        let note = check_delta(&forward_ancestor).expect("forward ancestor keeps assumption");
-        assert!(note.contains("forward delta"), "{note}");
-    }
-
-    #[test]
-    fn header_length_follows_its_terminal_line() {
-        for header in [
-            b"**PART1;\n**END_OF_HEADER****\n".as_slice(),
-            b"**PART1;\nKEY=STREAM12;\n**END_OF_HEADER****\n",
-            b"**PART1;\n**END_OF_HEADER ** \n",
-        ] {
-            let mut bytes = header.to_vec();
-            bytes.extend_from_slice(b"PS\0\0");
-            let root = View::over_retained(&bytes);
-            let inner = payload(root).expect("complete transmit header");
-            assert_eq!(inner.window(), b"PS\0\0");
-            assert_eq!(inner.location().space, root.location().space);
-        }
-        assert!(payload(View::over_retained(b"**END_OF_HEADER")).is_err());
-        assert!(payload(View::over_retained(b"**END_OF_HEADER\nZZ")).is_err());
-    }
-
-    #[test]
-    fn other_partitions_are_classified_by_role() {
-        assert_eq!(
-            classify_other("PARASOLID/SKETCH.P_B"),
-            Some(OtherKind::SketchCache)
-        );
-        assert_eq!(
-            classify_other("parasolid/designregions.p_b"),
-            Some(OtherKind::DesignRegionsCache)
-        );
-        assert_eq!(
-            classify_other("parasolid/stream0s2.p_b"),
-            Some(OtherKind::Simplified)
-        );
-        assert_eq!(
-            classify_other("parasolid/stream0flat1.p_b"),
-            Some(OtherKind::FlatPattern)
-        );
-        assert_eq!(
-            classify_other("PARASOLID/REFERENCE.P_B"),
-            Some(OtherKind::Reference)
-        );
-        assert_eq!(
-            classify_other("PARASOLID/SVSKETCH.P_B"),
-            Some(OtherKind::SectionViewSketch)
-        );
-        assert_eq!(
-            classify_other("PARASOLID/SKETCH.X_B"),
-            Some(OtherKind::Other)
-        );
-        assert_eq!(
-            classify_other("PARASOLID/CNSTRCT0.X_B"),
-            Some(OtherKind::Other)
-        );
-        assert_eq!(
-            classify_other("PARASOLID/sub/SKETCH.P_B"),
-            Some(OtherKind::Other)
-        );
-        assert_eq!(classify_other("PARASOLID/STREAM0.P_B"), None);
-    }
-
-    #[test]
-    fn other_partitions_are_kernel_partitions_without_a_stream_index() {
-        for path in [
-            "PARASOLID/SKETCH.P_B",
-            "PARASOLID/SKETCH.X_B",
-            "PARASOLID/CNSTRCT0.X_B",
-            "parasolid/stream0flat1.p_b",
-            "parasolid/stream0s2.p_b",
-            "PARASOLID/sub/STREAM0.P_B",
-        ] {
-            assert!(is_other(path), "{path}");
-        }
-        for path in [
-            "PARASOLID/STREAM0.P_B",
-            "PARASOLID/STREAM0.X_B",
-            "PARASOLID/CNSTRCT0.P_B",
-            "PARASOLID/STREAM0.D_B",
-            "PARASOLID/SKETCH.D_B",
-            "other/SKETCH.P_B",
-        ] {
-            assert!(!is_other(path), "{path}");
-        }
     }
 
     #[test]

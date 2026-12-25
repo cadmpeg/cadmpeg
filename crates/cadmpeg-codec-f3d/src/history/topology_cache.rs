@@ -3,77 +3,218 @@
 use super::cache::SnapshotCache;
 use super::loop_index::LoopIndex;
 use super::selection::EdgeContextIndex;
-use crate::history_records::face_points::FaceBoundaries;
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::keyed_rows::{unique_rows, KeyedRows};
-use crate::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::history_records::face_points::FaceBoundaries;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::{unique_rows, KeyedRows};
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalRow, AsmHistoricalTopology,
+    PagedSlots, SharedVec,
+};
+#[cfg(test)]
+use std::ops::Range;
+use std::sync::{Arc, OnceLock};
 
 pub(super) type EdgeEndpoints = FastMap<i64, Option<[i64; 2]>>;
 
-/// The boundary edges of each face that has them complete, in ascending order
-/// and once each.
-#[derive(Default)]
+struct SortedBoundaryRows<T> {
+    rows: SharedVec<T>,
+    order: OnceLock<Option<Vec<usize>>>,
+}
+
+impl<T: AsmHistoricalRow> SortedBoundaryRows<T> {
+    fn new(rows: &SharedVec<T>) -> Self {
+        Self {
+            rows: rows.clone(),
+            order: OnceLock::new(),
+        }
+    }
+
+    fn order(&self) -> Option<&[usize]> {
+        self.order
+            .get_or_init(|| {
+                (!self.rows.in_key_order()).then(|| {
+                    let mut order: Vec<usize> = (0..self.rows.len()).collect();
+                    order.sort_by_key(|&index| self.rows[index].key());
+                    order
+                })
+            })
+            .as_deref()
+    }
+
+    fn sole(&self, key: i64) -> Option<&T> {
+        let (start, end, row) = match self.order() {
+            Some(order) => {
+                let start = order.partition_point(|&index| self.rows[index].key() < key);
+                let end = order.partition_point(|&index| self.rows[index].key() <= key);
+                (
+                    start,
+                    end,
+                    (end - start == 1).then(|| &self.rows[order[start]]),
+                )
+            }
+            None => {
+                let found = self.rows.binary_search_by_key(&key, AsmHistoricalRow::key);
+                let start = self.rows.partition_point(|row| row.key() < key);
+                let end = self.rows.partition_point(|row| row.key() <= key);
+                (
+                    start,
+                    end,
+                    found
+                        .ok()
+                        .filter(|_| end - start == 1)
+                        .map(|index| &self.rows[index]),
+                )
+            }
+        };
+        (end - start == 1).then_some(row).flatten()
+    }
+}
+
+struct LazyBoundarySource {
+    faces: PagedSlots,
+    faces_order: OnceLock<Option<Vec<usize>>>,
+    face_loops: SortedBoundaryRows<AsmHistoricalRelation>,
+    loop_coedges: SortedBoundaryRows<AsmHistoricalRelation>,
+    coedges: SortedBoundaryRows<AsmHistoricalCoedge>,
+}
+
+impl LazyBoundarySource {
+    fn new(topology: &AsmHistoricalTopology) -> Self {
+        Self {
+            faces: topology.faces.clone(),
+            faces_order: OnceLock::new(),
+            face_loops: SortedBoundaryRows::new(&topology.face_loops),
+            loop_coedges: SortedBoundaryRows::new(&topology.loop_coedges),
+            coedges: SortedBoundaryRows::new(&topology.coedge_topology),
+        }
+    }
+
+    fn faces_order(&self) -> Option<&[usize]> {
+        self.faces_order
+            .get_or_init(|| {
+                (!self.faces.in_key_order()).then(|| {
+                    let mut order: Vec<usize> = (0..self.faces.len()).collect();
+                    order.sort_by_key(|&index| self.faces[index]);
+                    order
+                })
+            })
+            .as_deref()
+    }
+
+    fn face_rank(&self, face: i64) -> Option<usize> {
+        let (start, end) = match self.faces_order() {
+            Some(order) => (
+                order.partition_point(|&index| self.faces[index] < face),
+                order.partition_point(|&index| self.faces[index] <= face),
+            ),
+            None => (
+                self.faces.partition_point(|&slot| slot < face),
+                self.faces.partition_point(|&slot| slot <= face),
+            ),
+        };
+        (start < end).then_some(start)
+    }
+
+    fn compute_edges(&self, face: i64) -> Option<Box<[i64]>> {
+        let mut edges = Vec::new();
+        if self.face_loops.rows.pages().len() <= 1
+            && self.loop_coedges.rows.pages().len() <= 1
+            && self.coedges.rows.pages().len() <= 1
+        {
+            let rows = FaceBoundaries {
+                face_loops: KeyedRows::new(&self.face_loops.rows),
+                loop_coedges: KeyedRows::new(&self.loop_coedges.rows),
+                coedges: KeyedRows::new(&self.coedges.rows),
+            };
+            rows.visit_complete_edges(face, |edge| edges.push(edge))?;
+        } else {
+            let loops = &self.face_loops.sole(face)?.member_refs;
+            for &loop_ in loops {
+                for &coedge in &self.loop_coedges.sole(loop_)?.member_refs {
+                    edges.push(self.coedges.sole(coedge)?.edge);
+                }
+            }
+        }
+        edges.sort_unstable();
+        edges.dedup();
+        Some(edges.into_boxed_slice())
+    }
+}
+
+type BoundarySlots = Box<[OnceLock<Option<Box<[i64]>>>]>;
+
+enum BoundaryEdgesInner {
+    Lazy {
+        source: Arc<LazyBoundarySource>,
+        slots: OnceLock<BoundarySlots>,
+    },
+    #[cfg(test)]
+    Eager {
+        edges: Vec<i64>,
+        ranges: FastMap<i64, Range<usize>>,
+    },
+}
+
 pub(super) struct BoundaryEdges {
-    edges: Vec<i64>,
-    ranges: FastMap<i64, std::ops::Range<usize>>,
+    inner: BoundaryEdgesInner,
+}
+
+impl Default for BoundaryEdges {
+    fn default() -> Self {
+        Self::new(&AsmHistoricalTopology::default())
+    }
 }
 
 impl BoundaryEdges {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
-        let rows = FaceBoundaries {
-            face_loops: KeyedRows::indexed(&topology.face_loops),
-            loop_coedges: KeyedRows::indexed(&topology.loop_coedges),
-            coedges: KeyedRows::indexed(&topology.coedge_topology),
-        };
-        let mut boundaries = Self {
-            edges: Vec::with_capacity(topology.coedge_topology.len()),
-            ranges: FastMap::with_capacity_and_hasher(
-                topology.faces.len(),
-                std::hash::BuildHasherDefault::default(),
-            ),
-        };
-        for &face in &topology.faces {
-            let start = boundaries.edges.len();
-            let complete = rows.visit_complete_edges(face, |edge| boundaries.edges.push(edge));
-            if complete.is_some() {
-                boundaries.close(face, start);
-            } else {
-                boundaries.edges.truncate(start);
-            }
+        Self {
+            inner: BoundaryEdgesInner::Lazy {
+                source: Arc::new(LazyBoundarySource::new(topology)),
+                slots: OnceLock::new(),
+            },
         }
-        boundaries
-    }
-
-    /// Make the edges from `start` on the boundary of `face`.
-    fn close(&mut self, face: i64, start: usize) {
-        self.edges[start..].sort_unstable();
-        let mut end = start;
-        for at in start..self.edges.len() {
-            if end == start || self.edges[at] != self.edges[end - 1] {
-                self.edges[end] = self.edges[at];
-                end += 1;
-            }
-        }
-        self.edges.truncate(end);
-        self.ranges.insert(face, start..end);
     }
 
     pub(super) fn get(&self, face: i64) -> Option<&[i64]> {
-        self.edges.get(self.ranges.get(&face)?.clone())
+        match &self.inner {
+            BoundaryEdgesInner::Lazy { source, slots } => {
+                let rank = source.face_rank(face)?;
+                let slots = slots
+                    .get_or_init(|| (0..source.faces.len()).map(|_| OnceLock::new()).collect());
+                slots[rank]
+                    .get_or_init(|| source.compute_edges(face))
+                    .as_deref()
+            }
+            #[cfg(test)]
+            BoundaryEdgesInner::Eager { edges, ranges } => edges.get(ranges.get(&face)?.clone()),
+        }
     }
 
     pub(super) fn contains(&self, face: i64) -> bool {
-        self.ranges.contains_key(&face)
+        self.get(face).is_some()
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (i64, &[i64])> {
-        self.ranges
-            .iter()
-            .map(|(&face, range)| (face, &self.edges[range.clone()]))
+        let items: Vec<(i64, &[i64])> = match &self.inner {
+            BoundaryEdgesInner::Lazy { source, .. } => {
+                let mut seen = FastSet::default();
+                source
+                    .faces
+                    .iter()
+                    .copied()
+                    .filter(|&face| seen.insert(face))
+                    .filter_map(|face| Some((face, self.get(face)?)))
+                    .collect()
+            }
+            #[cfg(test)]
+            BoundaryEdgesInner::Eager { edges, ranges } => ranges
+                .iter()
+                .map(|(&face, range)| (face, &edges[range.clone()]))
+                .collect(),
+        };
+        items.into_iter()
     }
 
-    /// The edges that the boundaries of `left` and `right` share, in ascending
-    /// order. A face without a complete boundary shares none.
     pub(super) fn shared(&self, left: i64, right: i64) -> impl Iterator<Item = i64> + '_ {
         let mut right = self
             .get(right)
@@ -96,13 +237,19 @@ impl BoundaryEdges {
 #[cfg(test)]
 impl FromIterator<(i64, Vec<i64>)> for BoundaryEdges {
     fn from_iter<I: IntoIterator<Item = (i64, Vec<i64>)>>(faces: I) -> Self {
-        let mut boundaries = Self::default();
-        for (face, edges) in faces {
-            let start = boundaries.edges.len();
-            boundaries.edges.extend(edges);
-            boundaries.close(face, start);
+        let mut edges = Vec::new();
+        let mut ranges: FastMap<i64, Range<usize>> = FastMap::default();
+        for (face, mut face_edges) in faces {
+            let start = edges.len();
+            face_edges.sort_unstable();
+            face_edges.dedup();
+            edges.extend(face_edges);
+            let end = edges.len();
+            ranges.insert(face, start..end);
         }
-        boundaries
+        Self {
+            inner: BoundaryEdgesInner::Eager { edges, ranges },
+        }
     }
 }
 
@@ -148,7 +295,7 @@ pub(super) fn endpoint_index(topology: &AsmHistoricalTopology) -> EdgeEndpoints 
 #[cfg(test)]
 mod tests {
     use super::{BoundaryEdges, FaceBoundaries};
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
 

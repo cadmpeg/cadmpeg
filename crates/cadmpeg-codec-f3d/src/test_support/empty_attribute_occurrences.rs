@@ -19,19 +19,13 @@ pub(crate) fn attributed_local_component_design() -> (Vec<u8>, Vec<u8>) {
     nested_local_component_design_form(&[300], false, true, None)
 }
 
-/// The grounding of an attributed design.
 #[derive(Clone, Copy)]
 pub(crate) struct Grounding {
-    /// The occurrence records among 401 to 404 that are grounded to their
-    /// parent.
     pub(crate) to_parent: &'static [u32],
-    /// The type of the one timeline item.
     pub(crate) item_type: &'static str,
-    /// The pin that the item is, whose type is then the type of a pin.
     pub(crate) pin: Option<Pin>,
 }
 
-/// The attributed design with `grounding` and a timeline of one item.
 pub(crate) fn grounded_local_component_design(grounding: Grounding) -> (Vec<u8>, Vec<u8>) {
     nested_local_component_design_form(&[300], false, true, Some(grounding))
 }
@@ -151,14 +145,14 @@ fn nested_local_component_design_form(
         .unwrap_or_default();
     let mut types = vec![
         (
-            crate::records::body_ownership::COMPONENT_GUID,
+            cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
             "",
             2,
             "Component",
             &[100, 200, 300][..],
         ),
         (
-            crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
+            cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
             "",
             2,
             "Component",

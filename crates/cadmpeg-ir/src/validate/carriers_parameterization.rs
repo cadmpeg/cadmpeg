@@ -18,9 +18,6 @@ const EPS_CARRIERS_PARAMETERIZATION_PERIODIC_PCURVE_SPAN: f64 = 1.0e-12;
 const EPS_CARRIERS_PARAMETERIZATION_CHECK_PARAMETER_DOMAINS_E9: f64 = 1.0e-9;
 const EPS_CARRIERS_PARAMETERIZATION_PARAMETER_IN_DOMAIN_E12: f64 = 1.0e-12;
 
-/// The surfaces, curves, pcurves, and points of `ir`'s geometry that no
-/// record reaches, as [`check_carrier_reachability`] reaches them. A
-/// fragment states none, since its carriers may be reached from outside it.
 pub(crate) fn unreached_carriers(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -43,16 +40,13 @@ pub(crate) fn unreached_carriers(
         .collect())
 }
 
-/// The carriers of a geometry by identity, and those a use reaches.
 struct ReachedCarriers<'a> {
     carriers: BorrowedIdentities<'a, ReachedCarrier<'a>>,
-    /// Curves reached whose own references are not visited yet.
     pending: Vec<&'a Curve>,
 }
 
 struct ReachedCarrier<'a> {
     reached: bool,
-    /// The carrier, where it is a curve: a composite curve uses its segments.
     curve: Option<&'a Curve>,
 }
 
@@ -84,9 +78,6 @@ impl<'a> ReachedCarriers<'a> {
     }
 }
 
-/// Every surface, curve, pcurve, and point carrier of `geometry` is reached:
-/// by a record of `geometry`, or by an appearance binding, a presentation
-/// layer item, or a native link of `view`'s document.
 pub(super) fn check_carrier_reachability(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     view: crate::native::view::NativeView<'_>,
@@ -104,9 +95,6 @@ pub(super) fn check_carrier_reachability(
         let reached = curve.source_object.is_some();
         carriers.add(curve.id.as_str(), Some(curve), reached);
     }
-    // A native link reaches a surface or a curve. NativeLinks reports
-    // malformed link fields; each source link is read here, so one malformed
-    // record cannot erase the reach of the others.
     view.for_each(|_, arena, records| {
         if arena == "unknowns" {
             for record in records.records() {
@@ -241,8 +229,6 @@ pub(super) fn check_parameter_domains(
                          [0, {span}] of its subset curve"
                     ),
                 );
-                // One finding per range: the subset's local domain is the one
-                // its construction states, so its cache is not tested again.
                 continue;
             }
         }
@@ -257,11 +243,6 @@ pub(super) fn check_parameter_domains(
                 CurveGeometry::Solved(
                     SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_),
                 ) => {
-                    // Canonical periodic domain: the start angle wrapped into
-                    // one turn, the sweep at most a full turn. An arc crossing
-                    // the seam ends past `τ`. A full-period edge retains
-                    // its serialized phase, which may use any equivalent
-                    // angular branch.
                     let sweep = end - start;
                     let full_period = crate::eval::edge_range::is_full_turn(sweep);
                     valid &= sweep
@@ -416,11 +397,6 @@ fn periodic_pcurve_range_in_domain(start: f64, end: f64, domain: [f64; 2]) -> bo
         })
 }
 
-/// Whether a parameter range lies in the domain of the geometry that
-/// evaluates `curve`: a procedural carrier's cache, through every placement's
-/// basis. A NURBS evaluates over its knot domain and a polyline between its
-/// first and last sample parameters; the other kinds evaluate at every finite
-/// parameter.
 fn curve_range_in_domain(
     curve: &CurveGeometry,
     start: f64,
@@ -450,11 +426,6 @@ fn curve_range_in_domain(
     }
 }
 
-/// Whether a parameter range lies in a NURBS carrier's knot domain.
-///
-/// A periodic carrier admits any range no wider than one period, so a range
-/// that crosses the seam is valid. A non-periodic carrier admits each end
-/// within `relative_tolerance` of the domain width.
 fn nurbs_range_in_domain(
     nurbs: &crate::geometry::nurbs::NurbsCurve,
     start: f64,
@@ -498,23 +469,6 @@ fn parameter_in_domain(value: f64, domain: [f64; 2]) -> bool {
     )
 }
 
-/// Whether a carrier that states no parameter domain is defective.
-///
-/// [`PcurveGeometry::parameter_domain`] answers `None`
-/// for two different reasons, and only one of them is a defect. An analytic
-/// carrier has no bounded domain because it has none to state. A NURBS carrier
-/// always has one, so a `None` there means the knot vector cannot yield an
-/// evaluable interval and any declared use range over it is unusable.
-///
-/// The three nesting carriers keep their basis's answer. A placement and an
-/// offset keep the basis's parameterization outright. A trim reaches this
-/// question only with equal endpoints, where it states no interval of its own
-/// and the basis's parameterization governs — the same fallback
-/// `PcurveGeometry::parameter_domain` takes. So an unusable NURBS is reported under any
-/// mixture of wrappers exactly as it is reported bare.
-///
-/// The match is exhaustive, so a new pcurve variant states its answer here.
-/// Each nested carrier visit counts against the caller session's recursion depth.
 fn pcurve_requires_bounded_domain(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &PcurveGeometry,

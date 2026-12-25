@@ -21,7 +21,6 @@ use crate::test_support::native_fixture::{add_empty_f3d_native, f3d_native};
 use crate::test_support::round_trip::write_reported;
 use crate::F3dCodec;
 
-/// A native design with a feature scope and a sketch.
 const SKETCHED: &[u8] = include_bytes!("../../tests/golden/fixtures/design_sketch_constraints.f3d");
 
 fn decode(archive: &[u8]) -> CadIr {
@@ -35,8 +34,6 @@ fn decode(archive: &[u8]) -> CadIr {
         .clone()
 }
 
-/// Writes `ir` directly and through CADIR JSON, and returns the report and
-/// the file that both give.
 fn written(ir: &CadIr) -> (ExportReport, Vec<u8>) {
     let json = ir.to_canonical_json().expect("CADIR serializes");
     let read = CadIr::from_json(&json).expect("CADIR deserializes");
@@ -48,7 +45,6 @@ fn written(ir: &CadIr) -> (ExportReport, Vec<u8>) {
     (report, bytes)
 }
 
-/// The `arena.omitted` losses of `report` that name the arena `label`.
 fn omissions<'a>(report: &'a ExportReport, label: &str) -> Vec<&'a LossNote> {
     report
         .losses
@@ -60,9 +56,6 @@ fn omissions<'a>(report: &'a ExportReport, label: &str) -> Vec<&'a LossNote> {
         .collect()
 }
 
-/// The copied Design stream holds no feature scope and no sketch placement,
-/// so it reads back no sketch: the write charges each arena of it once, with
-/// the count of its records.
 fn assert_the_unheld_design_is_named_once(ir: &CadIr) {
     assert!(!ir.design.sketches.is_empty());
     let (report, bytes) = written(ir);
@@ -149,9 +142,6 @@ fn an_edited_native_sketch_is_named_once_on_both_routes() {
     assert_the_unheld_design_is_named_once(&ir);
 }
 
-/// The table documents hold the rows, so no omission names them. The written
-/// file holds no scope for a row to belong to, and the read back of the rows
-/// names that once.
 #[test]
 fn a_native_table_is_written_and_not_omitted_on_both_routes() {
     let document = table_document(
@@ -198,7 +188,7 @@ fn a_native_table_is_written_and_not_omitted_on_both_routes() {
         f3d_native(ir)
             .design_configurations
             .iter()
-            .flat_map(crate::records::configuration::DesignConfiguration::tables)
+            .flat_map(cadmpeg_f3d_native::records::configuration::DesignConfiguration::tables)
             .flat_map(|table| table.rows.clone())
             .collect::<Vec<_>>()
     };
@@ -220,8 +210,6 @@ fn a_negative_zero_is_written_as_the_zero_cadir_json_holds() {
     written(&ir);
 }
 
-/// The written Design stream holds the user parameters of the root scope,
-/// also where it copies no native parameter record.
 #[test]
 fn a_parameter_outside_the_root_scope_is_named_beside_a_native_design_with_no_parameter() {
     let mut ir = decode(SKETCHED);

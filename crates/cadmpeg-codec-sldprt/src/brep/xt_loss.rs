@@ -9,7 +9,6 @@ use cadmpeg_parasolid::xt::topology::FaceLoopFailure;
 
 use crate::loss::SldprtLossCode;
 
-/// Maps one shared decode fact to the SLDPRT loss vocabulary.
 pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
     use SldprtLossCode as Code;
     if !fact.states_loss() {
@@ -28,6 +27,7 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         XtLoss::SchemaBaseUnestablished { .. } => Code::KernelSchemaBaseUnestablished,
         XtLoss::SchemaFieldListsAssumed { .. } => Code::KernelSchemaFieldsAssumed,
         XtLoss::CarrierBlendSubtypeAssumed { .. }
+        | XtLoss::CarrierSweptScaleAssumed { .. }
         | XtLoss::CarrierSpunFrameAssumed { .. }
         | XtLoss::CarrierMeshReceiveAssumed { .. }
         | XtLoss::CarrierPolylineParameterAssumed { .. }
@@ -60,7 +60,6 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
     Some(code.note(fact.to_string()))
 }
 
-/// Maps one shared projection decision to the SLDPRT loss vocabulary.
 pub(super) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
     let code = match issue {
         XtProjectIssue::FaceLoopUnresolved {
@@ -82,7 +81,6 @@ pub(super) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
     code.note(issue.to_string())
 }
 
-/// The losses of what geometric completion leaves undone.
 pub(super) fn completion_losses(ir: &CadIr, stats: &XtStats) -> Vec<LossNote> {
     use SldprtLossCode as Code;
     issue::completion_losses(ir, stats)

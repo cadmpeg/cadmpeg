@@ -17,27 +17,17 @@ use crate::text::syntax::{
     Dictionary, DictionaryEntry, DictionaryValue, ListOp, Number, Numbers, Packed, Reference, Value,
 };
 
-/// Representation bit: the value is an array.
 const ARRAY_BIT: u64 = 1 << 63;
-/// Representation bit: the payload holds the value.
 const INLINED_BIT: u64 = 1 << 62;
-/// Representation bit: the array is compressed.
 pub(in crate::usdc) const COMPRESSED_BIT: u64 = 1 << 61;
-/// Representation bit: the value is an array edit.
 const ARRAY_EDIT_BIT: u64 = 1 << 60;
-/// Position of the type byte.
 const TYPE_SHIFT: u32 = 48;
-/// The payload bits.
 const PAYLOAD_MASK: u64 = (1 << 48) - 1;
 /// Representation bits 56 to 59, which no field uses.
 const UNUSED_BITS: u64 = 0xF << 56;
-/// The low 32 bits of a payload, which hold an inlined value.
 const INLINE_MASK: u64 = 0xFFFF_FFFF;
-/// Arrays shorter than this are stored uncompressed under the compressed bit.
 pub(in crate::usdc) const MIN_COMPRESSED_ARRAY: usize = 16;
-/// Retained bytes charged for each materialized element.
 const ELEMENT_CHARGE: u64 = 8;
-/// The legacy `config` variability, read as `uniform`.
 const LEGACY_CONFIG_VARIABILITY: u32 = 2;
 
 const RANK_REMOVED: Version = [0, 5, 0];
@@ -55,7 +45,6 @@ const LIST_ORDERED: u8 = 1 << 4;
 const LIST_PREPENDED: u8 = 1 << 5;
 const LIST_APPENDED: u8 = 1 << 6;
 
-/// The binary form of one value component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Component {
     Bool,
@@ -67,12 +56,8 @@ pub(super) enum Component {
     F16,
     F32,
     F64,
-    /// A string index; [`Value::String`].
     String,
-    /// A token index; [`Value::String`].
     Token,
-    /// An asset path: a token index when inlined, a string index in an
-    /// array.
     Asset,
 }
 
@@ -98,7 +83,6 @@ impl Component {
 pub(super) enum Shape {
     Scalar,
     Vector(usize),
-    /// Stored `(i, j, k, real)`; written `(real, i, j, k)`.
     Quaternion,
     Matrix(usize),
 }
@@ -114,7 +98,6 @@ impl Shape {
     }
 }
 
-/// A value type of the type table that has the value syntax.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Kind {
     pub(super) name: &'static str,
@@ -130,7 +113,6 @@ const fn kind(name: &'static str, component: Component, shape: Shape) -> Kind {
     }
 }
 
-/// The value type of type number `ty`, when it has the value syntax.
 pub(super) fn value_kind(ty: u8) -> Option<Kind> {
     use Component as C;
     use Shape::{Matrix, Quaternion, Scalar, Vector};
@@ -176,15 +158,11 @@ pub(super) fn type_number(name: &str) -> Option<u8> {
     (1..=u8::MAX).find(|ty| value_kind(*ty).is_some_and(|kind| kind.name == name))
 }
 
-/// A list operation: the explicit items, or the items of each operation.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ListOpValue<T> {
-    /// `None` is the explicit list; the rest are in the order the text
-    /// form states them.
     pub(super) parts: Vec<(Option<ListOp>, Vec<T>)>,
 }
 
-/// One item of a list operation.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Item {
     Value(Value),
@@ -192,10 +170,8 @@ pub(super) enum Item {
     Reference(Reference),
 }
 
-/// A decoded field value.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Datum {
-    /// A value of a value type, as the value syntax.
     Value {
         type_name: &'static str,
         array: bool,
@@ -207,7 +183,6 @@ pub(super) enum Datum {
     Tokens(Vec<String>),
     Strings(Vec<String>),
     Doubles(Vec<f64>),
-    /// Layer offsets: offset and scale.
     LayerOffsets(Vec<(f64, f64)>),
     Specifier(u32),
     Permission(u32),
@@ -216,10 +191,8 @@ pub(super) enum Datum {
     TimeSamples(Vec<(f64, Datum)>),
     Payload(Reference),
     Relocates(Vec<(String, String)>),
-    /// `None`: a value block.
     Block,
     AnimationBlock,
-    /// A value this reader does not decode, named for the loss note.
     Unread(&'static str),
 }
 
@@ -227,7 +200,6 @@ fn malformed(what: &str) -> CodecError {
     CodecError::malformed(format_args!("corrupt USDC value: {what}"))
 }
 
-/// A number with no exact integer value.
 pub(super) const fn real(float: f64) -> Value {
     Value::Number(Number {
         float,
@@ -251,7 +223,6 @@ fn integer(value: i128) -> Value {
     })
 }
 
-/// The binary16 value `bits` as binary64.
 pub(in crate::usdc) fn half(bits: u16) -> f64 {
     let sign = if bits & 0x8000 == 0 { 1.0 } else { -1.0 };
     let exponent = (bits >> 10) & 0x1F;
@@ -269,7 +240,6 @@ fn bool_value(value: bool) -> Value {
     Value::Identifier(if value { "true" } else { "false" }.to_owned())
 }
 
-/// Builds one shaped value from its components in stored order.
 fn shaped(shape: Shape, mut components: Vec<Value>) -> Value {
     match shape {
         Shape::Scalar => components.pop().unwrap_or(Value::List(Vec::new())),
@@ -289,12 +259,10 @@ fn shaped(shape: Shape, mut components: Vec<Value>) -> Value {
     }
 }
 
-/// Reads representations of one layer.
 pub(super) struct Unpacker<'s, 'a> {
     ctx: &'s DecodeContext<'a>,
     structure: &'s Structure<'a>,
     paths: &'s [Option<String>],
-    /// The kinds of value that were not read.
     pub(super) unread: BTreeSet<&'static str>,
 }
 
@@ -333,8 +301,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         self.token(cadmpeg_core::decode::u64_from_index(token))
     }
 
-    /// The text of path `index`; an index the path tree does not place is
-    /// the empty path.
     fn path(&self, index: u64) -> Result<String, CodecError> {
         usize::try_from(index)
             .ok()
@@ -343,7 +309,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
             .ok_or_else(|| malformed("a path index exceeds the path table"))
     }
 
-    /// A view at the layer offset `offset`.
     fn at(&self, offset: u64) -> Result<View<'a>, CodecError> {
         let file = self.structure.file;
         let offset =
@@ -361,7 +326,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         self.ctx.retain_bytes(bytes, "usdc_values")
     }
 
-    /// Reads a `u64` count of elements of at least `size` bytes each.
     fn count(&self, view: &mut View<'_>, size: usize) -> Result<usize, CodecError> {
         let value = view.req_u64_le()?;
         let count = view
@@ -389,7 +353,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         })
     }
 
-    /// One element of `kind` at the view's cursor.
     fn element(&self, view: &mut View<'_>, kind: Kind) -> Result<Value, CodecError> {
         let mut components = Vec::with_capacity(kind.shape.components());
         for _ in 0..kind.shape.components() {
@@ -398,7 +361,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         Ok(shaped(kind.shape, components))
     }
 
-    /// A component held in the low 32 bits of a payload.
     fn inline_component(&self, bits: u32, component: Component) -> Result<Value, CodecError> {
         let bytes = bits.to_le_bytes();
         Ok(match component {
@@ -418,7 +380,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         })
     }
 
-    /// A scalar of `kind`, inlined or at its offset.
     fn scalar(&self, rep: u64, kind: Kind) -> Result<Value, CodecError> {
         let payload = rep & PAYLOAD_MASK;
         let low = u32::try_from(payload & INLINE_MASK).map_err(|_| malformed("an inline value"))?;
@@ -464,7 +425,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         self.element(&mut view, kind)
     }
 
-    /// The element count of an array.
     fn array_size(&self, view: &mut View<'_>) -> Result<u64, CodecError> {
         Ok(if self.version() < WIDE_ARRAY_SIZE {
             u64::from(view.req_u32_le()?)
@@ -496,7 +456,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         Ok(out)
     }
 
-    /// `count` elements of numeric `kind` at the view's cursor, held flat.
     fn raw_numbers(
         &self,
         view: &mut View<'_>,
@@ -558,7 +517,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         Ok(Packed { numbers, width })
     }
 
-    /// `count` compressed integers of `component`.
     fn compressed_integers(
         &self,
         view: &mut View<'a>,
@@ -676,7 +634,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         Ok(out)
     }
 
-    /// The texts that a vector of `u32` indices names through `text`.
     fn indexed(
         &self,
         view: &mut View<'_>,
@@ -692,8 +649,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         Ok((view.req_f64_le()?, view.req_f64_le()?))
     }
 
-    /// A dictionary: a count, then keys and values. Each value is a
-    /// relative offset to a representation.
     fn dictionary(&mut self, view: &mut View<'a>) -> Result<Dictionary, CodecError> {
         let count = self.count(view, 16)?;
         let mut entries = Vec::new();
@@ -710,7 +665,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         Ok(Dictionary { entries })
     }
 
-    /// A value stated as a relative offset to its representation.
     fn boxed_value(&mut self, view: &mut View<'a>) -> Result<Datum, CodecError> {
         let start = view.position();
         let offset = view.req_i64_le()?;
@@ -856,7 +810,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         Ok(Datum::TimeSamples(samples))
     }
 
-    /// Reads the value representation `rep`.
     pub(super) fn unpack(&mut self, rep: u64) -> Result<Datum, CodecError> {
         let _depth = self.ctx.enter_nested("usdc_value_nesting")?;
         if rep & UNUSED_BITS != 0 {
@@ -946,8 +899,6 @@ impl<'s, 'a> Unpacker<'s, 'a> {
     }
 }
 
-/// `datum` as a dictionary entry value, or the kind of value that has no
-/// entry form.
 pub(super) fn dictionary_value(datum: Datum) -> Result<DictionaryValue, &'static str> {
     let list = |type_name: &str, values: Vec<Value>| DictionaryValue::Typed {
         type_name: type_name.to_owned(),

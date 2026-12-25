@@ -19,8 +19,8 @@ use super::relation_records::unique_relation_declaration_candidates;
 use super::scalars::{operand_kind, FeatureObjects};
 use super::selections::{marker_local_links, operand_accepts_marker};
 use super::sketch_lists::{
-    curve_form, kind_offset, point_coordinates, shorter_head_marker, spatial_arc, CurveForm,
-    FramedCurve, ListedRecord, SketchRecordLists, SPATIAL_POINT_MASKS,
+    curve_form, kind_offset, point_coordinates, shorter_head_marker, spatial_form, CurveForm,
+    FramedCurve, ListedRecord, SketchRecordLists, SpatialForm, SPATIAL_POINT_MASKS,
 };
 
 use super::{
@@ -57,9 +57,6 @@ use crate::layout::legacy_140_single_incidence_profile_point as pt_140;
 use crate::layout::legacy_144_single_incidence_profile_point as pt_144;
 use crate::layout::wide_spatial_marker_coordinate_prefix as spatial_pre;
 
-/// Project spatial sketches from their model-space marker coordinates or bounded lines.
-/// Relation-owned indexed point markers use the relation-tail decoder below;
-/// their native relation kind must remain intact for downstream binding.
 pub(crate) fn spatial_sketches(
     nodes: &mut [Node],
     histories: &[crate::records::FeatureHistory],
@@ -517,7 +514,6 @@ fn spatial_framed_lines(
         {
             continue;
         }
-        // A listed point of this sketch, with its place.
         let point = |index: usize| {
             let at = sketch.point(index)?;
             let owner = owner_by_offset.get(&at).copied().flatten();
@@ -532,13 +528,28 @@ fn spatial_framed_lines(
                 let geometry = SpatialSketchGeometry::try_line_from_parts(from, to).ok()?;
                 Some((geometry, start, end))
             })(),
-            _ => (|| {
-                let ([start, end, center, pole], reversed) = spatial_arc(payload, offset)?;
-                let ((start, from), (end, to)) = (point(start)?, point(end)?);
-                let points = [from, to, point(center)?.1, point(pole)?.1];
-                let arc = SpatialArc::from_points(points, reversed)?;
-                Some((SpatialSketchGeometry::arc(arc), start, end))
-            })(),
+            _ => match spatial_form(payload, lists, offset) {
+                Some(SpatialForm::Spline(spline)) => {
+                    let (geometry, [start, end]) = match spline {
+                        Ok((curve, ends)) => (SpatialSketchGeometry::nurbs(curve), ends),
+                        // `sketch.spline-record-unread` names the reason.
+                        Err((_, ends)) => (SpatialSketchGeometry::unread_spline(), ends),
+                    };
+                    let owned = |at: &usize| {
+                        let owner = owner_by_offset.get(at).copied().flatten();
+                        owner.is_none_or(|owner| owner == native_ref)
+                    };
+                    (owned(&start) && owned(&end)).then_some((geometry, start, end))
+                }
+                Some(SpatialForm::Arc([start, end, center, pole], reversed)) => (|| {
+                    let ((start, from), (end, to)) = (point(start)?, point(end)?);
+                    let points = [from, to, point(center)?.1, point(pole)?.1];
+                    let arc = SpatialArc::from_points(points, reversed)?;
+                    Some((SpatialSketchGeometry::arc(arc), start, end))
+                })(
+                ),
+                None => None,
+            },
         };
         let Some((geometry, start_offset, end_offset)) = curve else {
             continue;
@@ -928,14 +939,6 @@ fn marker_spatial_point(payload: &[u8], coordinate_offset: usize) -> Option<Poin
     ))
 }
 
-/// Read the guarded 3D coordinate layouts used by spatial-relation markers.
-///
-/// The established indexed layout is shared with ordinary spatial points. A
-/// relation can also carry a source point in the current indexed layout or in
-/// one of the older profile-locus layouts. Relation-owned records retain their
-/// relation kind in the input roster; this function only exposes their model
-/// coordinates to relation and spatial-sketch projection. Require the complete
-/// record boundary so an incidental byte pattern cannot become geometry.
 pub(super) fn spatial_relation_marker_coordinates(payload: &[u8], offset: usize) -> Option<Point3> {
     if let Some(point) = marker_spatial_coordinates(payload, offset) {
         return Some(point);
@@ -1009,13 +1012,6 @@ pub(super) fn spatial_vertex_offsets(payload: &[u8]) -> Vec<usize> {
     offsets
 }
 
-/// Admit every sketch marker in a retained feature-input payload. A point
-/// record that only [`shorter_head_marker`] admits is a point.
-///
-/// A marker is a record boundary: once [`sketch_marker_at`] recognizes it,
-/// failure to read its native code, ordinal, or checked identity is a
-/// malformed lane. Returning an error keeps the marker from disappearing
-/// through an iterator's `filter_map`.
 pub(crate) fn admit_sketch_input_entities(
     payload: &[u8],
     parent: &str,
@@ -1234,9 +1230,6 @@ fn current_geometry_locus_profile_line(payload: &[u8], offset: usize, code: u32)
         && marker_profile_curve_role(payload, offset) == Some(1)
 }
 
-/// Whether a sketch marker starts at `offset`: a marker layout of this module
-/// ([`layout_marker_at`]) or a record with a 48-byte or 42-byte head
-/// ([`shorter_head_marker`]).
 pub(crate) fn sketch_marker_at(payload: &[u8], offset: usize) -> bool {
     layout_marker_at(payload, offset) || shorter_head_marker(payload, offset)
 }
@@ -1324,14 +1317,10 @@ pub(super) fn packed_legacy_marker_body(payload: &[u8], offset: usize) -> bool {
         && payload.get(offset + 40..offset + 48) == Some(&1.0f64.to_le_bytes())
 }
 
-/// The native value of the marker at `offset`: the u32 kind of its record
-/// head ([`kind_offset`]).
 pub(super) fn marker_native_code(payload: &[u8], offset: usize) -> Option<u32> {
     View::u32_le_at(payload, offset.checked_add(kind_offset(payload, offset))?)
 }
 
-/// The planar coordinates of a point record with a 48-byte or 42-byte head
-/// that is a marker ([`shorter_head_marker`]).
 fn shorter_head_point_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVector<2>> {
     if !shorter_head_marker(payload, offset) {
         return None;
@@ -1346,7 +1335,6 @@ pub(super) fn sketch_marker_prefix_at(payload: &[u8], offset: usize) -> bool {
         || marker == Some(LEGACY_EXTENDED_SKETCH_MARKER)
 }
 
-/// Whether another sketch marker opens `stride` bytes after `offset`.
 pub(super) fn sketch_marker_follows(payload: &[u8], offset: usize, stride: usize) -> bool {
     offset
         .checked_add(stride)
@@ -1370,9 +1358,6 @@ fn compact_spatial_point_boundary(payload: &[u8], offset: usize) -> bool {
         || sketch_marker_follows(payload, end, 4)
 }
 
-/// Recognize the short current-prefix point that declares an embedded
-/// `sgArcHandle` child. The following marker boundary is part of the form:
-/// a zero-based marker roster index precedes the next sketch marker.
 pub(super) fn current_geometry_locus_arc_handle_point(payload: &[u8], offset: usize) -> bool {
     let common = payload.get(offset..offset + current_arc_handle::HEADER) == Some(SKETCH_MARKER)
         && payload

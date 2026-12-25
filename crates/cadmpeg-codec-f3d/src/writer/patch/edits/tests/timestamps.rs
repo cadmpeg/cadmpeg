@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 
-use crate::records::recipes::CreationTimestamp;
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::recipes::CreationTimestamp;
 
 #[test]
 fn timestamp_patch_keeps_identity_after_native_storage_sorts_records() {

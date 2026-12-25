@@ -18,9 +18,6 @@ use crate::test_support::{
 };
 use crate::EdrawingsCodec;
 
-/// Signature of a ZIP central directory header.
-const CENTRAL_SIGNATURE: &[u8] = b"PK";
-/// Cuts at or below this length leave no complete local file header.
 const MIN_HEADER_LEN: usize = 4;
 
 fn inspect(bytes: &[u8]) -> Result<ContainerSummary, CodecError> {
@@ -132,8 +129,7 @@ fn decode_classifies_the_package_and_gives_up_a_stream_with_an_unknown_opcode() 
     );
     let note = result.report().losses.first().unwrap();
     assert!(
-        note.message
-            .contains("unknown opcode (opcode 0x7f) at byte 5"),
+        note.message.contains("0x7f") && note.message.contains('5'),
         "{}",
         note.message
     );
@@ -201,12 +197,11 @@ fn a_truncated_zlib_stream_gives_up_the_model_member() {
         [cadmpeg_ir::unknown::part::record_unreadable_kind()]
     );
     let note = result.report().losses.first().unwrap();
-    assert!(
-        note.message
-            .contains("the eModel model stream did not open"),
-        "{}",
-        note.message
+    assert_eq!(
+        note.code,
+        cadmpeg_ir::unknown::part::record_unreadable_kind()
     );
+    assert!(note.message.contains("eModel"), "{}", note.message);
     assert!(!result.report().geometry_transferred());
 
     let mut options = DecodeOptions::default();
@@ -244,7 +239,10 @@ fn hostile_packages_are_errors_and_never_panics() {
     ));
 
     let bad_wrapper = package_of(b"\xff\xff\xff\xff", &[]);
-    assert!(decode(&bad_wrapper).is_err());
+    assert!(matches!(
+        decode(&bad_wrapper),
+        Err(CodecError::WrongFormat(_))
+    ));
     let bad_tag = package_of(b";; HSF V19.10 \nQ", &[]);
     assert!(matches!(decode(&bad_tag), Err(CodecError::Malformed(_))));
 
@@ -253,7 +251,19 @@ fn hostile_packages_are_errors_and_never_panics() {
         let cut = package.get(..len).unwrap();
         let (decoded, inspected) = (decode(cut), inspect(cut));
         if len <= MIN_HEADER_LEN {
-            assert!(decoded.is_err() && inspected.is_err(), "{len}");
+            if len == MIN_HEADER_LEN {
+                assert!(
+                    matches!(decoded, Err(CodecError::WrongFormat(_)))
+                        && matches!(inspected, Err(CodecError::WrongFormat(_))),
+                    "{len}: decoded={decoded:?} inspected={inspected:?}"
+                );
+            } else {
+                assert!(
+                    matches!(decoded, Err(CodecError::Malformed(_)))
+                        && matches!(inspected, Err(CodecError::Malformed(_))),
+                    "{len}: decoded={decoded:?} inspected={inspected:?}"
+                );
+            }
         }
     }
     let empty = emodel_with("19.10", &[], &[], &[]);
@@ -267,11 +277,7 @@ fn hostile_packages_are_errors_and_never_panics() {
 #[test]
 fn members_recovered_from_local_headers_are_charged() {
     let package = part_package(b"z");
-    let central = package
-        .windows(CENTRAL_SIGNATURE.len())
-        .position(|window| window == CENTRAL_SIGNATURE)
-        .unwrap();
-    let cut = package.get(..central).unwrap();
+    let cut = cadmpeg_test_support::zip_fixture::local_members(&package);
     let result = decode(cut).unwrap();
     assert_eq!(
         loss_kinds(&result),

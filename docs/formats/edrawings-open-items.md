@@ -116,13 +116,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** We must know whether the source of a body with a missing planar face has the face. We must know whether a viewer joins the sheet bodies of one part that share their boundary. We must know a rule that keeps the geometry of micrometre-sized bodies without a separate weld per body.
 
-### EDR-20. Unmapped node user options and `configname` text slot
+### EDR-20. Unmapped node `showbits0` user option
 
-**Question.** What do the `showbits0` user-option field and the `configname` text slot of an instance node control?
+**Question.** What does the `showbits0` user-option field of an instance node control?
 
-**Known.** `edrawings.md` §3.9 gives the occurrence-name precedence including `mbd_comp_name` (last `/`-separated component before `@`) and `display name=`. `componentdescription`, `componentreference`, `refconfigname`, `mbd_comp_name`, `fulldescriptionname`, `display name`, `hx3d_type`, `__step/productname`, `__step/productid`, and `defaultdisplaymode` are emitted as `SourceAttribute` records, and `axislineseg` binds hole markers to their occurrence. `defaultcolor` and `defaulttransmission` are applied in appearance resolution (§3.11). The decoder does not apply `showbits0` or the `configname` slot.
+**Known.** `edrawings.md` §3.9 gives the occurrence-name precedence including `mbd_comp_name` (last `/`-separated component before `@`) and `display name=`. `componentdescription`, `componentreference`, `refconfigname`, `mbd_comp_name`, `fulldescriptionname`, `display name`, `hx3d_type`, `__step/productname`, `__step/productid`, and `defaultdisplaymode` user options, together with `reference/configname` (`refconfigname`), `fulldescriptionname`, and `componentdescription` text slots, are emitted as `SourceAttribute` records, and `axislineseg` binds hole markers to their occurrence. `defaultcolor` and `defaulttransmission` are applied in appearance resolution (§3.11). The decoder does not apply `showbits0`.
 
-**Need.** Save assemblies with a changed `showbits0` setting and a non-default configuration name, one change per save. Compare the node user-option records and `configname` text slots.
+**Need.** Save an assembly with a changed `showbits0` setting and compare the node user-option records.
 
 ### EDR-21. Unobserved surface mesh encodings
 

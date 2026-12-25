@@ -3,26 +3,24 @@
 //! curve orientation, and recognize procedural carriers as analytic geometry.
 
 use super::records::TolerantCoedgeExtension;
-use crate::analytic::{self, direction, frame};
+use crate::analytic::{self, direction};
 use crate::ids::{brep_id, IdFormat};
 use crate::nurbs::proc_surface::{
     DecodedProceduralSurfaceDefinition, EmbeddedRollingBall, EmbeddedScaledCompoundLoftShape,
 };
-use crate::nurbs::reader::{millimetres, LEN_TO_MM};
+use crate::nurbs::reader::millimetres;
 use crate::sab::{Record, Token};
 use cadmpeg_ir::eval::edge_range::snap_to_domain;
 use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
-use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, CylinderSurface, DegenerateCurve, EllipseCurve, LineCurve, TorusSurface,
-};
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, DegenerateCurve, LineCurve, TorusSurface};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::edge_balance::EdgeBalance;
-use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Sense};
+use cadmpeg_ir::topology::edge_balance::Boundaries;
+use cadmpeg_ir::topology::{EdgeCarrier, Sense};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
@@ -38,7 +36,6 @@ const EPS_GEOMETRY_RATIONAL_FOUR_ARC_CIRCLE_E10: f64 = 1.0e-10;
 const EPS_GEOMETRY_REDUCE_HOMOGENEOUS_BEZIER_TO_QUADRATIC_E10: f64 = 1.0e-10;
 const EPS_GEOMETRY_CLAMP_EDGE_RANGES_TO_CARRIER_DOMAINS_E9: f64 = 1.0e-9;
 
-/// Ordered typed values pulled from a carrier record's payload on the stack.
 pub(in crate::brep) struct Carrier {
     first_position: Option<[f64; 3]>,
     vectors: [[f64; 3]; 2],
@@ -133,18 +130,6 @@ pub(super) fn straight_parameter_scale(rec: &Record) -> f64 {
     norm3(*direction) * explicit
 }
 
-/// Whether a record name heads an analytic surface carrier.
-#[cfg(test)]
-pub(super) fn is_analytic_surface(head: &str) -> bool {
-    matches!(head, "plane" | "cone" | "sphere" | "torus")
-}
-
-/// Whether a record name heads an analytic curve carrier.
-#[cfg(test)]
-pub(super) fn is_analytic_curve(head: &str) -> bool {
-    matches!(head, "straight" | "ellipse" | "degenerate_curve")
-}
-
 /// Decode an analytic surface carrier.
 ///
 /// The second value states that the native normal opposes the normal `Su × Sv`
@@ -190,11 +175,6 @@ pub fn decode_surface(rec: &Record) -> Option<(SolvedSurfaceGeometry, bool)> {
     }
 }
 
-/// The vertex record's point reference. The modern layout stores the
-/// endpoint-index integer at chunk 4 and the point at chunk 5; the
-/// save-format 700 layout stores no endpoint index and the point at chunk 4.
-/// A modern record always carries the integer, so the legacy branch is
-/// unreachable for it.
 pub(super) fn vertex_point_ref(record: &Record) -> Option<i64> {
     match record.chunk(4) {
         Some(Token::Long(_)) => record.ref_at(5),
@@ -202,9 +182,6 @@ pub(super) fn vertex_point_ref(record: &Record) -> Option<i64> {
     }
 }
 
-/// The coedge record's pcurve reference: chunk 10 after the reserved integer
-/// in the modern layout, chunk 9 in the save-format 700 layout that stores
-/// no reserved integer.
 pub(crate) fn coedge_pcurve_ref(record: &Record) -> Option<i64> {
     match record.chunk(9) {
         Some(Token::Long(_)) => record.ref_at(10),
@@ -216,20 +193,13 @@ pub(super) fn is_edge_record(record: &Record) -> bool {
     matches!(record.head(), "edge" | "tedge")
 }
 
-/// How the extension fields of a tolerant coedge end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ExtensionTail {
     /// A LONG zero terminates the extension fields (save format 225 and later).
     LongZero,
-    /// The record boundary ends the extension fields (save formats 218 to 224).
     RecordEnd,
 }
 
-/// The extension fields that follow a tolerant coedge's parameter interval.
-///
-/// `base` is the chunk index of the leading nullable reference; the selector
-/// and the embedded curve follow it. `tail` selects the terminating form the
-/// save format writes.
 pub(super) fn tolerant_coedge_extension(
     record: &Record,
     base: usize,
@@ -256,9 +226,6 @@ pub(super) fn tolerant_coedge_extension(
             if !matches!(record.chunk(base + 3), Some(Token::SubtypeOpen)) {
                 return None;
             }
-            // Raw index of the subtype open: the payload identifiers inside
-            // the embedded scope are not chunks, and the serialized token
-            // count below is defined over the value tokens alone.
             let open = record
                 .tokens
                 .iter()
@@ -282,9 +249,6 @@ pub(super) fn tolerant_coedge_extension(
                 }
             }
             let close = close?;
-            // Suffix in chunk space: a record can end with payload
-            // identifiers (`null_curve` placeholders for absent curve slots),
-            // which are not fields of the extension.
             let mut suffix = record
                 .tokens
                 .get(close + 1..)?
@@ -352,47 +316,10 @@ pub(super) fn tolerant_coedge_extension(
     }
 }
 
-/// Whether a record head belongs to the topology or geometry vocabulary.
-///
-/// Carrier heads remain known even when no active topology references that
-/// particular record. Reachability determines transfer; it does not turn an
-/// unreferenced carrier into an application/refinement record.
-#[cfg(test)]
-pub(super) fn is_known_record_head(head: &str) -> bool {
-    matches!(
-        head,
-        "body"
-            | "region"
-            | "lump"
-            | "shell"
-            | "subshell"
-            | "wire"
-            | "face"
-            | "loop"
-            | "point"
-            | "asmheader"
-    ) || matches!(
-        head,
-        "coedge" | "tcoedge" | "edge" | "tedge" | "vertex" | "tvertex"
-    ) || is_analytic_surface(head)
-        || is_analytic_curve(head)
-        || matches!(head, "spline" | "intcurve" | "pcurve")
-}
-
-/// Whether a record of `name` marks the end of the solved records, so that it
-/// states nothing about the model.
 pub(super) fn is_stream_delimiter(name: &str) -> bool {
     crate::sab::Boundary::of(&[name]).is_some()
 }
 
-/// The interval that a coedge of `sense` states on its pcurve, from the start
-/// of the coedge to its end.
-///
-/// A pcurve runs with its coedge: its parameter is that of the edge on a forward
-/// coedge and the negated one on a reversed coedge. A reversed wrapper negates
-/// the stored parameter once more. A pcurve whose active knot domain holds only
-/// the interval of the other sign is stored on that sign, and a pcurve that
-/// holds neither serves whole.
 pub(super) fn coedge_pcurve_interval(
     pcurve: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
     edge: Option<&Record>,
@@ -444,8 +371,6 @@ pub(super) fn coedge_pcurve_interval(
     )
 }
 
-/// Index of the start of a tolerant coedge's parameter interval: chunk 11
-/// after the reserved integer in the modern layout, chunk 10 without it.
 pub(super) fn tolerant_coedge_parameter_start(record: &Record) -> usize {
     match record.chunk(9) {
         Some(Token::Long(_)) => 11,
@@ -453,7 +378,6 @@ pub(super) fn tolerant_coedge_parameter_start(record: &Record) -> usize {
     }
 }
 
-/// The finite parameter interval a tolerant coedge record states.
 pub(super) fn tolerant_coedge_interval(record: &Record) -> Option<[f64; 2]> {
     let start = tolerant_coedge_parameter_start(record);
     match (record.chunk(start), record.chunk(start + 1)) {
@@ -483,27 +407,8 @@ fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry
             ),
         ))),
         "ellipse" => {
-            let axis = *vectors.first()?;
-            let reference = *vectors.get(1)?;
-            let ratio = *doubles.first()?;
-            let major_radius = norm3(reference) * LEN_TO_MM;
-            let center = FinitePoint3::new(millimetres(base))?;
-            let conic_frame = frame(axis, reference)?;
-            if (ratio.abs() - 1.0).abs() <= f64::EPSILON {
-                Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    CircleCurve::new(center, conic_frame, PositiveLength::new(major_radius)?),
-                )))
-            } else {
-                Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-                    EllipseCurve::try_from_parts(
-                        center,
-                        conic_frame,
-                        PositiveLength::new(major_radius)?,
-                        PositiveLength::new(major_radius * ratio.abs())?,
-                    )
-                    .ok()?,
-                )))
-            }
+            let [axis, major] = [*vectors.first()?, *vectors.get(1)?];
+            analytic::ellipse(base, axis, major, *doubles.first()?).map(CurveGeometry::Solved)
         }
         "degenerate_curve" => Some(CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
             cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(millimetres(base)).ok()?,
@@ -512,8 +417,6 @@ fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry
     }
 }
 
-/// The curve an edge record references and the sense in which it runs on
-/// that curve.
 pub(crate) fn edge_curve_sense(record: &Record) -> Option<(i64, Sense)> {
     if !is_edge_record(record) {
         return None;
@@ -521,9 +424,6 @@ pub(crate) fn edge_curve_sense(record: &Record) -> Option<(i64, Sense)> {
     Some((record.ref_at(8)?, sense_at(record, 9)))
 }
 
-/// Whether the decoder reversed the cache of curve record `curve` an odd
-/// number of times: once for its record sense, and once more when every edge
-/// that uses it runs against it.
 pub(crate) fn curve_senses(records: &[Record]) -> super::FastMap<i64, u8> {
     let mut senses = super::FastMap::default();
     for (index, sense) in records.iter().filter_map(edge_curve_sense) {
@@ -552,9 +452,6 @@ pub(super) fn sense_at(rec: &Record, i: usize) -> Sense {
 /// negates the cache parameterization (`C(t) = cache(-t)`), and a reversed
 /// spline surface flips the cache normal.
 pub fn record_reversed(rec: &Record) -> bool {
-    // Adjacency in chunk space: a freestanding payload identifier (e.g. the
-    // embedded curve's type name) can sit between value tokens without
-    // separating the sense bit from the scope it precedes.
     let mut previous: Option<&Token> = None;
     rec.chunks()
         .find_map(|token| {
@@ -568,16 +465,10 @@ pub fn record_reversed(rec: &Record) -> bool {
             previous = Some(token);
             result
         })
-        .or_else(|| {
-            // A plain `intcurve` companion has no subtype scope after its
-            // base header; its sense remains the fourth payload value.
-            (rec.head() == "intcurve").then(|| matches!(rec.chunk(3), Some(Token::True)))
-        })
+        .or_else(|| (rec.head() == "intcurve").then(|| matches!(rec.chunk(3), Some(Token::True))))
         .unwrap_or(false)
 }
 
-/// Reverse a curve carrier to its opposite orientation, `C'(t) = C(-t)`.
-/// A carrier without a decoded shape has no orientation and passes through.
 pub(super) fn reverse_curve_geometry(geometry: &mut CurveGeometry) {
     if let CurveGeometry::Solved(curve) = geometry {
         let _unreversed = curve.reverse_parameterization();
@@ -604,8 +495,6 @@ pub(super) fn double_at(rec: &Record, i: usize) -> Option<f64> {
 }
 
 pub(super) fn pcurve_uv_offset(rec: &Record) -> Option<[f64; 2]> {
-    // The final two value tokens; a record may end with payload identifiers
-    // (e.g. `null_curve` placeholders), which are not fields.
     let mut values = rec.chunks().rev();
     match (values.next(), values.next()) {
         (Some(Token::Double(dv)), Some(Token::Double(du))) => Some([*du, *dv]),
@@ -617,8 +506,6 @@ pub(super) fn pcurve_inline_tail_flags(rec: &Record) -> Option<[bool; 4]> {
     if !matches!(rec.chunk(3), Some(Token::Long(0))) {
         return None;
     }
-    // End-relative in chunk space: the four booleans precede the final two
-    // value tokens, and trailing payload identifiers are not fields.
     let start = rec.chunks().count().checked_sub(6)?;
     let mut flags = [false; 4];
     for (slot, token) in flags.iter_mut().zip(rec.chunks().skip(start)) {
@@ -637,6 +524,7 @@ pub(super) fn procedural_surface_definition_is_exact_carrier(
     match definition {
         DecodedProceduralSurfaceDefinition::Extrusion { .. }
         | DecodedProceduralSurfaceDefinition::Sum { .. }
+        | DecodedProceduralSurfaceDefinition::Revolution { .. }
         | DecodedProceduralSurfaceDefinition::Helix(_)
         | DecodedProceduralSurfaceDefinition::Ruled { .. }
         | DecodedProceduralSurfaceDefinition::VertexBlend(_)
@@ -654,8 +542,6 @@ pub(super) fn procedural_surface_definition_is_exact_carrier(
             construction.shape,
             EmbeddedScaledCompoundLoftShape::None { .. }
         ),
-        // Tail form `2` stores no solved cache, so every surface block a blend
-        // record holds is a support of its construction.
         DecodedProceduralSurfaceDefinition::Blend {
             native: Some(construction),
             ..
@@ -868,7 +754,6 @@ fn linear_nurbs_spine(
         return None;
     }
     let axis = UnitVector3::normalized(point_vector(origin.get(), farthest.get()))?;
-    // This admits an analytic replacement, not a model-length approximation.
     if curve.control_points().iter().any(|point| {
         let relative = point_vector(origin.get(), point.get());
         let relative = Vector3::new(
@@ -1076,10 +961,6 @@ fn point_sum_difference(first: Point3, second: Point3, subtract: Point3) -> Poin
     )
 }
 
-/// Snap edge parameter ranges that overshoot their B-spline carrier's knot
-/// domain by floating-point noise back onto the domain boundary. Native edge
-/// ranges and cache knot vectors are stored independently and can disagree in
-/// their last few bits; a genuine domain violation is left for validation.
 pub(super) fn clamp_edge_ranges_to_carrier_domains(
     out: &mut AsmBrep,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -1148,11 +1029,6 @@ pub(super) fn collapsed_edges_dense(
     collapsed
 }
 
-/// Kept edges that collapse to one point: both vertex references name the
-/// same vertex and the curve reference is null or names a `degenerate_curve`.
-///
-/// An undecoded curve also leaves the neutral edge without a carrier, so the
-/// test reads the native curve reference.
 #[cfg(test)]
 pub(super) fn collapsed_edges(
     records: &[impl AsRef<Record>],
@@ -1263,106 +1139,26 @@ pub(super) fn attach_point_edge_carriers_dense(
 }
 
 pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>) {
-    if out.bodies.is_empty() {
-        return;
-    }
-    let body_count = out.bodies.len();
-    let mut body_ordinals = FastMap::with_capacity_and_hasher(
-        body_count,
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
-    for (ord, body) in out.bodies.iter().enumerate() {
-        body_ordinals.insert(&body.id, ord);
-    }
-    let mut shell_bodies = FastMap::with_capacity_and_hasher(
-        out.shells.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
-    for region in &out.regions {
-        if let Some(&body_ord) = body_ordinals.get(&region.body) {
-            for shell in region.stated_shells() {
-                shell_bodies.insert(shell, body_ord);
-            }
-        }
-    }
-    let mut body_has_faces = vec![false; out.bodies.len()];
-    let mut body_has_wires = vec![false; out.bodies.len()];
-    let mut body_has_bounded_faces = vec![false; out.bodies.len()];
-    let mut body_uses = vec![EdgeBalance::<&EdgeId>::default(); out.bodies.len()];
-
-    for shell in &out.shells {
-        if let Some(&body_ord) = shell_bodies.get(&shell.id) {
-            if !shell.members.is_empty() {
-                body_has_wires[body_ord] = true;
-            }
-        }
-    }
-    let mut face_bodies = FastMap::with_capacity_and_hasher(
-        out.faces.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
-    for face in &out.faces {
-        if let Some(&body_ord) = shell_bodies.get(&face.shell) {
-            body_has_faces[body_ord] = true;
-            face_bodies.insert(&face.id, body_ord);
-        }
-    }
     let double_sided = out
         .face_sidedness
         .iter()
         .filter(|sidedness| sidedness.containment.is_some())
         .map(|sidedness| &sidedness.face)
         .collect::<FastSet<_>>();
-    let mut loop_bodies = FastMap::with_capacity_and_hasher(
-        out.loops.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+    let kinds = Boundaries {
+        bodies: &out.bodies,
+        regions: &out.regions,
+        shells: &out.shells,
+        faces: &out.faces,
+        loops: &out.loops,
+        coedges: &out.coedges,
+    }
+    .kinds(
+        |face| double_sided.contains(face),
+        |edge| collapsed.contains(edge),
     );
-    for face in &out.faces {
-        let Some(&body_ord) = face_bodies.get(&face.id) else {
-            continue;
-        };
-        let loopless = face.loops.stated().next().is_none();
-        if !loopless || double_sided.contains(&face.id) {
-            body_has_bounded_faces[body_ord] = true;
-        }
-        for loop_id in face.loops.stated() {
-            loop_bodies.insert(loop_id, body_ord);
-        }
-    }
-    let mut coedge_bodies = FastMap::with_capacity_and_hasher(
-        out.coedges.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
-    for loop_ in &out.loops {
-        let Some(&body_ord) = loop_bodies.get(&loop_.id) else {
-            continue;
-        };
-        for coedge in loop_.coedges() {
-            coedge_bodies.insert(coedge, body_ord);
-        }
-    }
-    for coedge in &out.coedges {
-        if collapsed.contains(&coedge.edge) {
-            continue;
-        }
-        if let Some(&body_ord) = coedge_bodies.get(&coedge.id) {
-            body_uses[body_ord].add(&coedge.edge, coedge.sense);
-        }
-    }
-    for (ord, body) in out.bodies.iter_mut().enumerate() {
-        if !body_has_faces[ord] {
-            body.kind = BodyKind::Wire;
-            continue;
-        }
-        if body_has_wires[ord] {
-            body.kind = BodyKind::General;
-            continue;
-        }
-        body.kind = if !body_has_bounded_faces[ord] || body_uses[ord].closes() == Some(true) {
-            BodyKind::Solid
-        } else {
-            BodyKind::Sheet
-        };
+    for (body, kind) in out.bodies.iter_mut().zip(kinds) {
+        body.kind = kind;
     }
 }
 

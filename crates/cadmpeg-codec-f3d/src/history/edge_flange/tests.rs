@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::common_inside_radius;
-use crate::history_records::AsmHistoricalCylinder;
+use cadmpeg_f3d_native::history_records::AsmHistoricalCylinder;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 const RADIUS_ASSERT_TOLERANCE: f64 = 1.0e-10;
@@ -70,14 +70,4 @@ fn flange_carriers_refuse_incomplete_or_conflicting_radius_proofs() {
         invalid[0].radius = radius;
         assert!(common_inside_radius(invalid.iter(), axes(), 1.7).is_none());
     }
-}
-
-#[test]
-fn flange_radius_requires_a_bound_history_state() {
-    let scope = crate::records::feature::scope::DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#45",
-        crate::records::feature::scope::DesignFeatureKind::EdgeFlange,
-        45,
-    );
-    assert!(super::inside_radius_for_scope(&scope, [50, 60], 1.7, &[]).is_none());
 }

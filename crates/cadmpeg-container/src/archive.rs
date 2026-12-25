@@ -37,8 +37,6 @@ pub enum ZipCompression {
 }
 
 impl ZipCompression {
-    /// The method that the number `method` of a member header names. Zstandard
-    /// has the number 93, and the withdrawn number 20.
     pub(crate) const fn of(method: u16) -> Self {
         match method {
             0 => Self::Stored,
@@ -189,7 +187,6 @@ impl EntryRecord {
         self.uncompressed_size == 0 && MemberPath::of(&self.name) == MemberPath::Folder
     }
 
-    /// Holds the expanded `bytes` to the stated size and checksum.
     fn verify(&self, bytes: &[u8]) -> Result<(), CodecError> {
         if u64_from_index(bytes.len()) != self.uncompressed_size {
             return Err(CodecError::malformed(format_args!(
@@ -217,7 +214,6 @@ impl EntryRecord {
     }
 }
 
-/// The bytes at `range` of `archive`, with `range` counted from its start.
 fn slice(archive: View<'_>, range: ByteRange) -> Option<View<'_>> {
     let offset = |value: u64| usize::try_from(value).ok()?.checked_add(archive.start());
     archive.child(offset(range.start)?, offset(range.end)?)
@@ -264,7 +260,6 @@ pub struct ArchiveSnapshot<'a> {
     recovery: Option<Box<local::Recovery>>,
 }
 
-/// Dependency index over the admitted central directory.
 struct ZipIndex<'bytes> {
     archive: zip::ZipArchive<index::NamespaceReader<'bytes>>,
     admitted: DirectoryPreflight,
@@ -435,6 +430,18 @@ impl<'a> ArchiveSnapshot<'a> {
         Ok(false)
     }
 
+    /// Whether `bytes` start at the local header of a ZIP member.
+    pub fn starts_with_member(bytes: &[u8]) -> bool {
+        bytes.starts_with(&LocalHeader::SIGNATURE)
+    }
+
+    /// Whether `bytes`, a file of a format with a packaged and a bare form, are
+    /// the package: they start at a member, or they end in a directory and
+    /// `is_bare` does not recognize their start as the bare form.
+    pub fn is_archive(bytes: &[u8], is_bare: impl FnOnce(&[u8]) -> bool) -> bool {
+        Self::starts_with_member(bytes) || !is_bare(bytes) && Self::has_footer(bytes)
+    }
+
     /// Whether the bounded ZIP footer window contains an end-record signature.
     /// This is a probe hint; directory admission must still prove the archive.
     pub fn has_footer(bytes: &[u8]) -> bool {
@@ -512,6 +519,16 @@ impl<'a> ArchiveSnapshot<'a> {
             .map(|recovery| recovery.reason.as_str())
     }
 
+    /// The text of the loss that reports a recovery from the local headers.
+    pub fn recovery_note(&self) -> Option<String> {
+        self.recovery_reason().map(|reason| {
+            format!(
+                "the ZIP central directory is unreadable ({reason}); members were recovered \
+                 from their local headers"
+            )
+        })
+    }
+
     /// Unframed remainder after the bounded local walk. Offsets are relative to
     /// this archive view. These bytes remain source-only, never expanded data.
     pub fn recovery_tail(&self) -> Option<ByteRange> {
@@ -586,7 +603,6 @@ impl<'a> ArchiveSnapshot<'a> {
         Ok(bytes)
     }
 
-    /// The entry `name` and its payload range, when this service reads its form.
     fn readable(&self, name: &str) -> Result<(&EntryRecord, ByteRange), CodecError> {
         let entry = self
             .entry(name)
@@ -607,7 +623,6 @@ impl<'a> ArchiveSnapshot<'a> {
         Ok((entry, range))
     }
 
-    /// Expands the payload `range` of `entry` to the size that it declares.
     fn expand<'session, 'ctx>(
         &self,
         ctx: &'session DecodeContext<'ctx>,
@@ -766,18 +781,12 @@ fn directory_admission(
     }
 }
 
-/// Lookups shared by the candidate end records of one archive, so each
-/// candidate searches the input in logarithmic or amortized constant time.
 struct DirectorySearch {
     zip64_records: locate::Zip64Records,
-    /// Every central-header signature offset, in order, once a candidate's
-    /// directory is not at its canonical start.
     central_headers: Option<Vec<usize>>,
 }
 
 impl DirectorySearch {
-    /// The first central-header signature that starts at or after `start`
-    /// and ends by `end`.
     fn central_header(&mut self, bytes: &[u8], start: u64, end: u64) -> Option<u64> {
         if end > u64_from_index(bytes.len()) {
             return None;
@@ -797,7 +806,6 @@ impl DirectorySearch {
     }
 }
 
-/// The header at `offset`, and the offset after it.
 fn central_header_at(bytes: &[u8], offset: u64) -> Option<(CentralHeader, u64)> {
     let header = CentralHeader::read(locate::bytes_at(bytes, offset))?;
     Some((header, offset + u64_from_index(header.len())))
@@ -1136,8 +1144,6 @@ fn physical_ledger(
     partition(len, &regions)
 }
 
-/// The end, at most `record_end`, of the descriptor after the data of `entry`
-/// that repeats its checksum and its sizes.
 fn parse_data_descriptor(
     bytes: &[u8],
     entry: &EntryRecord,
@@ -1246,10 +1252,6 @@ fn partition(len: u64, regions: &[PhysicalSpan]) -> Result<Vec<PhysicalSpan>, Co
     Ok(spans)
 }
 
-/// Storage for one member, recording a malformed declaration as an attribute.
-///
-/// A stored member declaring fewer compressed than uncompressed bytes has no
-/// usable stored span; the payload stands alone and the declaration is reported.
 fn declared_storage(
     compression: ZipCompression,
     compressed_size: u64,

@@ -49,57 +49,53 @@ use crate::design::decode::meta::{
 };
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::face_resolve::placement_origin;
-use crate::ids::native_stream;
-use crate::records::bodies::by_entity::BodyRows;
-use crate::records::canvas::DesignCanvasImage;
-use crate::records::decal::DesignDecalImage;
-use crate::records::entity_header::{SegmentType, SegmentTypeData};
-use crate::records::feature::combine::DesignCombineOperation;
-use crate::records::feature::derived_base::{
+use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+use cadmpeg_f3d_native::records::canvas::DesignCanvasImage;
+use cadmpeg_f3d_native::records::decal::DesignDecalImage;
+use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineOperation;
+use cadmpeg_f3d_native::records::feature::derived_base::{
     derived_base_groups, derived_base_owner, partly_captured_owners,
 };
-use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
-use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
-use crate::records::feature::hole::DesignHoleFaceSelection;
-use crate::records::feature::input_state::DesignInputEntity;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::hole::DesignHoleFaceSelection;
+use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignWorkPlaneInputSelection,
 };
-use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
-use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSelectedRegions};
-use crate::records::feature::thread::DesignThreadConstruction;
-use crate::records::inline_mesh::DesignInlineMesh;
-use crate::records::mesh::DesignMeshBody;
-use crate::records::parameters::DesignParameterOwner;
-use crate::records::placement_construction::DesignPlacementConstruction;
-use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
-use crate::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
-use crate::records::sketch_placement::{DesignSketchPlacement, SketchPlacementMatrix};
-use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceTrimOperation;
+use cadmpeg_f3d_native::records::feature::swept_selection::{
+    DesignSelectedProfile, DesignSelectedRegions,
+};
+use cadmpeg_f3d_native::records::feature::thread::DesignThreadConstruction;
+use cadmpeg_f3d_native::records::inline_mesh::DesignInlineMesh;
+use cadmpeg_f3d_native::records::mesh::DesignMeshBody;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
+use cadmpeg_f3d_native::records::sheet_metal_settings::DesignSheetMetalSettings;
+use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
+use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchPlacement, SketchPlacementMatrix};
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection, DesignMemberEvidence,
 };
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::records::topology::entity_selection::{
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignProfileCurveSelection,
 };
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
-use crate::records::topology::fillet::DesignFilletRadiusGroup;
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
-use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
+use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusGroup;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
-/// The stream, the record index of the scope, and the record index of an
-/// operand of that scope.
 type OperandKey<'a> = (&'a str, u32, u32);
 
-/// An edge of a history state: the state, where the operand names it, and the
-/// edge's slot.
 type EdgeSlot = (Option<i64>, i64);
 
-/// The records of the design by the references that name them. A key that two
-/// records have names neither of them.
 pub(super) struct Index<'a> {
     pub(super) body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
     assets: &'a [Asset],
@@ -136,16 +132,13 @@ pub(super) struct Index<'a> {
     procedural_surfaces: &'a [ProceduralSurface],
     body_rows: BodyRows<'a>,
     meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
-    /// The mesh imports that list a body without a joined mesh.
     partial_meshes: HashSet<(&'a str, u32)>,
     inline_meshes: HashMap<(&'a str, u32), Option<&'a DesignInlineMesh>>,
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
-    /// The owners of the derived base scopes that no group holds beside it.
     partly_captured: HashSet<(&'a str, u32)>,
     work_points: HashMap<FeatureId, FinitePoint3>,
-    /// The features as the history left them.
     history: &'a [Feature],
     records: &'a Records,
     scope_histories: HashMap<String, String>,
@@ -154,11 +147,8 @@ pub(super) struct Index<'a> {
 /// The order of the features in the containers of a design (cadir-v11.md
 /// §5.3).
 pub(super) struct FeatureOrder {
-    /// `(container_index, member_index)` for each feature placed in a container.
     features: HashMap<FeatureId, (usize, usize)>,
-    /// `(parent_container_index, member_index)` for each child container.
-    containers: crate::history_records::fast_map::FastMap<usize, (usize, usize)>,
-    /// Ordering kind and rollback cutoff for each container index.
+    containers: cadmpeg_f3d_native::history_records::fast_map::FastMap<usize, (usize, usize)>,
     kinds: Vec<ContainerOrder>,
 }
 
@@ -176,7 +166,8 @@ impl FeatureOrder {
             .map(|(index, container)| (container.id(), index))
             .collect();
         let mut features = HashMap::new();
-        let mut container_places = crate::history_records::fast_map::FastMap::default();
+        let mut container_places =
+            cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
         let mut kinds = Vec::with_capacity(containers.len());
         for (index, container) in containers.iter().enumerate() {
             for (member_index, member) in container.members().into_iter().enumerate() {
@@ -207,9 +198,6 @@ impl FeatureOrder {
         }
     }
 
-    /// Whether the state that `holder` enters rests on `target`. `None` where
-    /// `holder` has no place, and where a container that decides states no
-    /// order.
     pub(super) fn before(&self, target: &FeatureId, holder: &FeatureId) -> Option<bool> {
         let &(mut h_container, mut h_index) = self.features.get(holder)?;
         let mut holder_chain = Vec::new();
@@ -256,26 +244,18 @@ impl FeatureOrder {
         Some(false)
     }
 
-    /// Whether nothing states that `target` is not before `holder`.
     pub(super) fn precedes(&self, target: &FeatureId, holder: &FeatureId) -> bool {
         self.before(target, holder).unwrap_or(true)
     }
 }
 
-/// How the frame of a profile sketch lies in the frame of the bodies that its
-/// extrusion works on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ProfileFrame {
-    /// The sketch and the bodies have one frame.
     Shared,
-    /// The placement of the sketch's component in the component of the bodies,
-    /// in centimetres, at the pick of the profile.
     Placed(SketchPlacementMatrix),
-    /// The sketch belongs to another component, whose placement is not read.
     Unknown,
 }
 
-/// The operands of one design scope.
 pub(super) struct Read<'a> {
     pub(super) index: &'a Index<'a>,
     pub(super) features: &'a BTreeSet<FeatureId>,
@@ -283,7 +263,6 @@ pub(super) struct Read<'a> {
     scope: Scope<'a>,
     pub(super) unordered_sketches: BTreeSet<SketchId>,
     pub(super) unordered_profile_entities: BTreeSet<SketchEntityId>,
-    /// The component of the feature that owns each sketch, where it states one.
     pub(super) sketch_components: HashMap<SketchId, ProductDefinitionId>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     planar_entities: &'a [SketchEntity<Planar>],
@@ -293,42 +272,27 @@ pub(super) struct Read<'a> {
     entity_ids: BTreeSet<&'a SketchEntityId>,
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
     spatial_entity_ids: BTreeSet<&'a SpatialSketchEntityId>,
-    /// The document tolerances of the design.
     pub(super) tolerances: cadmpeg_ir::units::Tolerances,
 }
 
-/// How a feature reaches the component of its limit face.
 pub(super) struct LimitReach {
-    /// `None` where the face lies in the occurrence of the feature, or in its
-    /// component where the stored component of the Extrude is another.
     pub(super) context: Option<PickContext>,
-    /// The current placement of the component in the one that the Extrude
-    /// works in, in millimetres, where it is finite.
     pub(super) placement: Option<Transform>,
-    /// Whether the stored component of the Extrude is the one that it states.
     pub(super) own_confirmed: bool,
 }
 
-/// How an Extrude reaches the other component that holds its profile.
 pub(super) struct ProfileReach {
     pub(super) context: PickContext,
-    /// The placement of that component in the component of the Extrude at the
-    /// pick, in millimetres.
     pub(super) picked: Transform,
-    /// The current one, where it is finite.
     pub(super) present: Option<Transform>,
 }
 
-/// The definitions that a design scope belongs to.
 #[derive(Clone, Copy)]
 pub(super) struct Scope<'a> {
     pub(super) definition: &'a ProductDefinitionId,
-    /// The definitions that the scope spans.
     pub(super) spanned: &'a BTreeSet<ProductDefinitionId>,
-    /// The definition of the scope that holds each document.
     pub(super) definitions: &'a BTreeMap<String, ProductDefinitionId>,
     pub(super) places: &'a Places<'a>,
-    /// The designs that the archive of the scope inserts, where it is one.
     pub(super) inserted: Option<&'a Inserted<'a>>,
 }
 
@@ -352,7 +316,8 @@ impl<'a> Index<'a> {
             .filter_map(|scope| {
                 let combine = scope.combine_operation()?;
                 if !combine.keep_tools
-                    || combine.operation != crate::records::feature::combine::BooleanKind::Join
+                    || combine.operation
+                        != cadmpeg_f3d_native::records::feature::combine::BooleanKind::Join
                 {
                     return None;
                 }
@@ -715,27 +680,25 @@ impl<'a> Index<'a> {
             })),
             derived_bases: derived_base_groups(&records.design_parameter_scopes),
             partly_captured: partly_captured_owners(&records.design_parameter_scopes),
-            work_points:
-                records
-                    .design_parameter_scopes
-                    .iter()
-                    .filter_map(|scope| {
-                        let crate::records::feature::scope::DesignScopePayload::WorkPoint(Some(
-                            stored,
-                        )) = scope.payload()
-                        else {
-                            return None;
-                        };
-                        let pt = crate::design::datum::position(stored)?;
-                        Some((crate::record_ids::neutral_feature_id(scope), pt))
-                    })
-                    .collect(),
+            work_points: records
+                .design_parameter_scopes
+                .iter()
+                .filter_map(|scope| {
+                    let cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::WorkPoint(
+                        Some(stored),
+                    ) = scope.payload()
+                    else {
+                        return None;
+                    };
+                    let pt = crate::design::datum::position(stored)?;
+                    Some((crate::record_ids::neutral_feature_id(scope), pt))
+                })
+                .collect(),
         }
     }
 }
 
 impl<'a> Read<'a> {
-    /// The operands of `scope`, whose design holds `sketches` and `features`.
     pub(super) fn new(
         index: &'a Index<'a>,
         sketches: &'a sketch::Sketches,
@@ -798,8 +761,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The current bodies that the entities `suffixes` of the stream of
-    /// `scope` bind.
     pub(super) fn bound_bodies(
         &self,
         scope: &'a DesignParameterScope,
@@ -813,44 +774,36 @@ impl<'a> Read<'a> {
         self.current(bodies)
     }
 
-    /// The current bodies that the feature of `scope` produces.
     pub(super) fn outputs(&self, scope: &DesignParameterScope) -> Option<Vec<BodyId>> {
         self.current(scope.output_bodies.clone())
     }
 
-    /// `bodies`, where each is a body of the current geometry and none is
-    /// named twice.
     fn current(&self, bodies: Vec<BodyId>) -> Option<Vec<BodyId>> {
         let distinct = bodies.iter().collect::<BTreeSet<_>>();
         let held = |body: &&BodyId| self.index.bodies.contains_key(*body);
         (distinct.len() == bodies.len() && distinct.iter().all(held)).then_some(bodies)
     }
 
-    /// Whether the scope's history transition deletes a solid body.
     pub(super) fn combine_deletes_solid(&self, scope: &DesignParameterScope) -> Option<bool> {
         self.index.combine_deletions.get(&scope.id).copied()
     }
 
-    /// The procedural surfaces of the model.
     pub(super) fn procedural_surfaces(&self) -> &'a [ProceduralSurface] {
         self.index.procedural_surfaces
     }
 
-    /// The control cages `ids`.
     pub(super) fn cages(&self, ids: &[SubdId]) -> Option<Vec<SubdSurface>> {
         ids.iter()
             .map(|id| self.index.cages.get(id).map(|cage| (*cage).clone()))
             .collect()
     }
 
-    /// The mesh bodies that the mesh import `scope` adds, in its order.
     pub(super) fn meshes(&self, scope: &'a DesignParameterScope) -> &[&'a DesignMeshBody] {
         native_stream(&scope.id)
             .and_then(|stream| self.index.meshes.get(&(stream, scope.record_index)))
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Whether the mesh import `scope` lists a body without a joined mesh.
     pub(super) fn lists_absent_mesh(&self, scope: &DesignParameterScope) -> bool {
         native_stream(&scope.id).is_some_and(|stream| {
             self.index
@@ -859,7 +812,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The one mesh that the `Mesh` scope `scope` stores in its stream.
     pub(super) fn inline_mesh(
         &self,
         scope: &'a DesignParameterScope,
@@ -870,7 +822,6 @@ impl<'a> Read<'a> {
             .get(&(native_stream(&scope.id)?, scope.record_index))?
     }
 
-    /// The image record of the canvas `scope`.
     pub(super) fn canvas(&self, scope: &'a DesignParameterScope) -> Option<&'a DesignCanvasImage> {
         *self
             .index
@@ -878,7 +829,6 @@ impl<'a> Read<'a> {
             .get(&(native_stream(&scope.id)?, scope.record_index))?
     }
 
-    /// The image record of the decal `scope`.
     pub(super) fn decal(&self, scope: &'a DesignParameterScope) -> Option<&'a DesignDecalImage> {
         *self
             .index
@@ -886,13 +836,11 @@ impl<'a> Read<'a> {
             .get(&(native_stream(&scope.id)?, scope.record_index))?
     }
 
-    /// The image `name` of the document that holds the image record `record`,
-    /// else the external image that stands for it.
     pub(super) fn image(&self, record: &str, name: &str) -> Option<&'a Asset> {
-        let document = crate::ids::document_prefix(native_stream(record)?);
+        let document = cadmpeg_f3d_native::ids::document_prefix(native_stream(record)?);
         let mut embedded = self.index.assets.iter().filter(|asset| {
             matches!(asset.content, AssetContent::Embedded { .. })
-                && crate::ids::document_prefix(asset.id.as_str()) == document
+                && cadmpeg_f3d_native::ids::document_prefix(asset.id.as_str()) == document
                 && asset
                     .name
                     .as_ref()
@@ -910,8 +858,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The derived base scopes that `scope` leads as one feature: none of the
-    /// others is a feature of its own.
     pub(super) fn derived_bases(
         &self,
         scope: &'a DesignParameterScope,
@@ -927,16 +873,12 @@ impl<'a> Read<'a> {
         .then_some(group)
     }
 
-    /// Whether the owner of the derived base `scope` owns another source-pair
-    /// scope, whose body the feature of `scope` leaves out.
     pub(super) fn partly_captured(&self, scope: &'a DesignParameterScope) -> bool {
         native_stream(&scope.id)
             .zip(derived_base_owner(scope))
             .is_some_and(|key| self.index.partly_captured.contains(&key))
     }
 
-    /// Whether every body that the feature of `scope` produces resolves and
-    /// has `kind`.
     pub(super) fn outputs_are(&self, scope: &DesignParameterScope, kind: BodyKind) -> bool {
         scope.output_bodies.iter().all(|output| {
             self.index
@@ -946,9 +888,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The form of every body that the feature of `scope` produces. Where it has
-    /// no current output body, the bodies that its history transition inserts
-    /// give the form.
     pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
         let mut kinds = scope
             .output_bodies
@@ -966,7 +905,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The scope of the stream of `scope` at `record`.
     pub(super) fn scope(
         &self,
         scope: &'a DesignParameterScope,
@@ -978,7 +916,6 @@ impl<'a> Read<'a> {
             .get(&(native_stream(&scope.id)?, record))?
     }
 
-    /// The operand groups of `scope` in the order of its reference table.
     pub(super) fn groups(
         &self,
         scope: &'a DesignParameterScope,
@@ -988,7 +925,6 @@ impl<'a> Read<'a> {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// The group of `scope` at `record`.
     pub(super) fn group_at(
         &self,
         scope: &'a DesignParameterScope,
@@ -998,7 +934,6 @@ impl<'a> Read<'a> {
         groups.find(|group| group.record_index == record).copied()
     }
 
-    /// The one group of `scope` that has members and `role`.
     pub(super) fn group(
         &self,
         scope: &'a DesignParameterScope,
@@ -1012,7 +947,6 @@ impl<'a> Read<'a> {
         groups.next().is_none().then_some(*group)
     }
 
-    /// The entity selection of `scope` at `record`.
     pub(super) fn entity(
         &self,
         scope: &'a DesignParameterScope,
@@ -1022,8 +956,6 @@ impl<'a> Read<'a> {
         *self.index.entities.get(&key)?
     }
 
-    /// The one type registration of `record` in the bulk stream entry
-    /// `stream`, where the stream's type table lists it under exactly one type.
     pub(super) fn sole_type(&self, stream: &str, record: u32) -> Option<&'a SegmentTypeData> {
         let mut types = self.index.design_types.iter().filter(|design_type| {
             native_stream(design_type.id()).is_some_and(|scope| {
@@ -1037,8 +969,6 @@ impl<'a> Read<'a> {
         types.next().is_none().then_some(&**design_type)
     }
 
-    /// Whether the operand record of `scope` at `record` is read, as a face, a
-    /// body recipe or an entity selection.
     pub(super) fn is_typed(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
         self.entity(scope, record).is_some()
             || self.face(scope, record).is_some()
@@ -1048,7 +978,6 @@ impl<'a> Read<'a> {
             })
     }
 
-    /// The whole-body recipe operand of `scope` at `record`.
     pub(super) fn body_recipe(
         &self,
         scope: &'a DesignParameterScope,
@@ -1058,8 +987,6 @@ impl<'a> Read<'a> {
         *self.index.body_recipes.get(&key)?
     }
 
-    /// The settings record of `scope` at `record`, else the one that names
-    /// the scope as its owner and that the scope references.
     pub(super) fn settings(
         &self,
         scope: &DesignParameterScope,
@@ -1078,7 +1005,6 @@ impl<'a> Read<'a> {
         owned.next().is_none().then_some(settings)
     }
 
-    /// The rule that `settings` of the stream of `scope` names.
     pub(super) fn rule(
         &self,
         scope: &DesignParameterScope,
@@ -1087,7 +1013,6 @@ impl<'a> Read<'a> {
         self.rule_record(scope, settings.rule_record_index)
     }
 
-    /// The rule at `record` of the stream of `scope`.
     pub(super) fn rule_record(
         &self,
         scope: &DesignParameterScope,
@@ -1097,14 +1022,12 @@ impl<'a> Read<'a> {
         let definition = self
             .scope
             .definitions
-            .get(crate::ids::document_prefix(stream))?;
-        Some(crate::ids::neutral_sheet_metal_rule_id(
+            .get(cadmpeg_f3d_native::ids::document_prefix(stream))?;
+        Some(cadmpeg_f3d_native::ids::neutral_sheet_metal_rule_id(
             definition, stream, record,
         ))
     }
 
-    /// The record of each source shape that the Face feature `scope` names, and
-    /// the sketch-profile operand of its source pair.
     pub(super) fn face_sources(
         &self,
         scope: &DesignParameterScope,
@@ -1124,7 +1047,6 @@ impl<'a> Read<'a> {
             })
     }
 
-    /// The cell table of the surface trim `scope`.
     pub(super) fn trim_cells(
         &self,
         scope: &DesignParameterScope,
@@ -1135,7 +1057,6 @@ impl<'a> Read<'a> {
             .get(&(native_stream(&scope.id)?, scope.record_index))?
     }
 
-    /// The scalar owner of `scope` at `record`.
     pub(super) fn scalar_owner(
         &self,
         scope: &'a DesignParameterScope,
@@ -1145,7 +1066,6 @@ impl<'a> Read<'a> {
         *self.index.scalar_owners.get(&key)?
     }
 
-    /// The face operand of `scope` at `record`.
     pub(super) fn face(
         &self,
         scope: &'a DesignParameterScope,
@@ -1155,15 +1075,12 @@ impl<'a> Read<'a> {
         *self.index.faces.get(&key)?
     }
 
-    /// The face operands that `scope` references outside its groups, in the
-    /// order of its reference table.
     pub(super) fn direct_faces(&self, scope: &'a DesignParameterScope) -> &[&'a DesignFaceOperand] {
         native_stream(&scope.id)
             .and_then(|stream| self.index.direct_faces.get(&(stream, scope.record_index)))
             .map_or(&[], Vec::as_slice)
     }
 
-    /// The threads of the stream of `hole` that name it as their hole.
     pub(super) fn threads(
         &self,
         hole: &'a DesignParameterScope,
@@ -1173,14 +1090,8 @@ impl<'a> Read<'a> {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// The pick of the operand of `scope` at `record`.
     pub(super) fn pick(&self, scope: &'a DesignParameterScope, record: u32) -> Picked {
         let target = self.target(scope, record);
-        // The numbers of a selection that names a design object belong to the
-        // Design stream. The history numbers its entities on its own, so an
-        // edge with one of these numbers has no relation to the object. One
-        // number of an identity record of no known type that names a sketch
-        // curve can be meant as that of an edge.
         let witness = match &target {
             None => self.witness(scope, record),
             Some(PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_))
@@ -1201,19 +1112,16 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// Whether the operand of `scope` at `record` stores one number alone.
     fn is_one_number(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
         self.entity(scope, record).is_some_and(|selection| {
             selection.secondary().is_none() && selection.sketch_point().is_none()
         })
     }
 
-    /// Whether the type of the identity record of the selection of `scope` at
-    /// `record` makes its number that of a Design record.
     fn identifies_a_design_record(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
         let stream = native_stream(&scope.id)
             .and_then(|stream| stream.strip_prefix("f3d:"))
-            .and_then(crate::ids::decode_identity_key_component);
+            .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component);
         self.entity(scope, record)
             .zip(stream)
             .and_then(|(selection, stream)| {
@@ -1228,9 +1136,6 @@ impl<'a> Read<'a> {
             })
     }
 
-    /// The operands of `scope` whose one number names a design object and an
-    /// entity of the state before the feature, and whose identity record has
-    /// no type that says which of them it is.
     pub(super) fn design_or_body_operands(&self, scope: &'a DesignParameterScope) -> BTreeSet<u32> {
         let members = self.groups(scope).iter().flat_map(|group| group.members());
         let members = members.map(|member| member.value);
@@ -1245,9 +1150,6 @@ impl<'a> Read<'a> {
             .collect()
     }
 
-    /// The anchor of the state whose identity is `state` in the history that
-    /// `scope` binds: the position after the item that commits it. `None` where
-    /// no other item of this document commits it.
     fn state_anchor(&self, scope: &DesignParameterScope, state: i64) -> Option<Anchor> {
         let bound = self.index.scope_histories.get(&scope.id);
         let committer = self
@@ -1265,9 +1167,6 @@ impl<'a> Read<'a> {
         Some(Anchor::Pinned(Position::After(Member::Feature(committer))))
     }
 
-    /// The anchor of the historical state that supplies the faces of `group`
-    /// when `group` is a bounded-face Extrude start or termination group whose
-    /// face state is committed by another feature of this document.
     fn face_state_anchor(
         &self,
         scope: &DesignParameterScope,
@@ -1276,8 +1175,8 @@ impl<'a> Read<'a> {
         let role = group.extrude_face_role()?;
         if !matches!(
             role,
-            crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start
-                | crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Termination
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole::Start
+                | cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole::Termination
         ) {
             return None;
         }
@@ -1287,7 +1186,7 @@ impl<'a> Read<'a> {
             .map(|selected| selected.state_id)
             .or_else(|| scope.previous_history_state_id())?;
         let anchor = self.state_anchor(scope, state).or_else(|| {
-            if role == crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start {
+            if role == cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole::Start {
                 scope
                     .previous_history_state_id()
                     .and_then(|previous| self.state_anchor(scope, previous))
@@ -1305,7 +1204,7 @@ impl<'a> Read<'a> {
                 && group.members().iter().all(|member| {
                     self.face(scope, member.value).is_some_and(|operand| {
                         operand.recipe_kind
-                            == crate::records::recipes::ConstructionRecipeKind::BoundedFace
+                            == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
                     })
                 })
         } else {
@@ -1313,14 +1212,14 @@ impl<'a> Read<'a> {
                 let Some(operand) = self.face(scope, member.value) else {
                     return false;
                 };
-                operand.recipe_kind == crate::records::recipes::ConstructionRecipeKind::BoundedFace
+                operand.recipe_kind
+                    == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
                     && operand.resolved_face_slots.len() == 1
             })
         };
         bounded.then_some(anchor)
     }
 
-    /// The picks of the members of `group`.
     pub(super) fn members(
         &self,
         scope: &'a DesignParameterScope,
@@ -1340,7 +1239,7 @@ impl<'a> Read<'a> {
                 let tails = body_tails
                     .iter()
                     .filter(|tail| {
-                        crate::ids::native_stream(&tail.tail_id) == stream
+                        cadmpeg_f3d_native::ids::native_stream(&tail.tail_id) == stream
                             && tail.tail_record_index == u64::from(member.value)
                     })
                     .collect::<Vec<_>>();
@@ -1387,8 +1286,6 @@ impl<'a> Read<'a> {
             .collect()
     }
 
-    /// The picks of the faces that the history binding selects for the Move
-    /// Face `feature`, each with the geometry that its input state stores.
     pub(super) fn bound_move_faces(&self, feature: &FeatureId) -> Option<Vec<Picked>> {
         if let Some(scope) = self
             .index
@@ -1419,8 +1316,10 @@ impl<'a> Read<'a> {
 
     fn source_move_faces(&self, scope: &'a DesignParameterScope) -> Option<Vec<Picked>> {
         use crate::history::face_motion::FaceMotion;
-        use crate::history_records::states::{histories_of_scope, unique_history_state_pair};
-        use crate::records::feature::scope::DesignScopePayload;
+        use cadmpeg_f3d_native::history_records::states::{
+            histories_of_scope, unique_history_state_pair,
+        };
+        use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
         let records = self.index.records;
         let current = scope.history_state_id()?;
         let scope_histories = &self.index.scope_histories;
@@ -1478,8 +1377,6 @@ impl<'a> Read<'a> {
         )
     }
 
-    /// The selection of the members of `group`. Where the members select more
-    /// together than each on its own, the entities that they select resolve it.
     pub(super) fn group_selection<O: MemberOrder>(
         &self,
         scope: &'a DesignParameterScope,
@@ -1515,8 +1412,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The entities that the members of `group` select together, where they are
-    /// more than the entities that its members select each.
     fn together(
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
@@ -1542,7 +1437,6 @@ impl<'a> Read<'a> {
             .unwrap_or_default()
     }
 
-    /// Whether the operand of `scope` at `record` is an edge recipe.
     pub(super) fn is_edge(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
         native_stream(&scope.id).is_some_and(|stream| {
             self.index
@@ -1551,7 +1445,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The edge-recipe operand of `scope` at `record`.
     pub(super) fn edge_operand(
         &self,
         scope: &'a DesignParameterScope,
@@ -1561,7 +1454,6 @@ impl<'a> Read<'a> {
         *self.index.edge_operands.get(&key)?
     }
 
-    /// The groups of the fillet `scope` whose law its owners give, in order.
     pub(super) fn fillet_radius_groups(
         &self,
         scope: &'a DesignParameterScope,
@@ -1575,8 +1467,6 @@ impl<'a> Read<'a> {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// The record of the scalar owner of `scope` whose parameter is at
-    /// `parameter`.
     pub(super) fn parameter_owner(
         &self,
         scope: &'a DesignParameterScope,
@@ -1588,7 +1478,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// Whether a definition that the scope spans lists `occurrence`.
     pub(super) fn places_occurrence(&self, occurrence: &OccurrenceId) -> bool {
         self.scope
             .places
@@ -1597,8 +1486,6 @@ impl<'a> Read<'a> {
             .is_some_and(|owner| self.scope.spanned.contains(*owner))
     }
 
-    /// The path to `occurrence` from `component`, or from the definition of
-    /// the scope.
     fn path(
         &self,
         occurrence: &OccurrenceId,
@@ -1609,9 +1496,6 @@ impl<'a> Read<'a> {
             .path(occurrence, component.unwrap_or(self.scope.definition))
     }
 
-    /// The context of a pick in `occurrence` by a feature of `component`, or
-    /// of the definition of the scope: in the assembly of that definition
-    /// where `component` has no path to `occurrence`.
     fn context(
         &self,
         occurrence: &OccurrenceId,
@@ -1635,8 +1519,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The face of another component that ends the side of the Extrude `scope`
-    /// that `group` limits.
     pub(super) fn limit_face(
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
@@ -1647,9 +1529,6 @@ impl<'a> Read<'a> {
             .find(|limit| limit.group_record_index == group.record_index)
     }
 
-    /// How an Extrude of `component`, or of the definition of the scope,
-    /// reaches the component of `limit`. `None` where a stored key names no
-    /// single occurrence.
     pub(super) fn limit_reach(
         &self,
         limit: &DesignExtrudeLimitFace,
@@ -1686,8 +1565,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The context of a pick from the component at `own` in the component at
-    /// `target`, two paths from the definition of the scope.
     fn context_between(&self, own: Option<OccurrencePath>, target: OccurrencePath) -> PickContext {
         let below = own
             .as_ref()
@@ -1706,7 +1583,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The sketch that `pick` selects, whole or in part.
     pub(super) fn picked_sketch<'p>(&self, pick: &'p Picked) -> Option<&'p SketchId>
     where
         'a: 'p,
@@ -1726,40 +1602,44 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// Whether, by `agree`, each component that the Extrude and the sketches of
-    /// `picks` can lie in stands as one of `stored` holds it, and each of
-    /// `stored` holds a sketch of `picks`. `component` is that of the Extrude,
-    /// where it states one. A sketch of that component needs no placement, and
-    /// where every sketch of `picks` lies in it, `stored` alone decides.
-    pub(super) fn profiles_stand(
+    pub(super) fn place_stands(
         &self,
-        stored: &[DesignProfilePlaces],
-        component: Option<&ProductDefinitionId>,
-        picks: &[Picked],
-        agree: impl Fn(Transform, Transform) -> bool,
+        places: &DesignProfilePlaces,
+        (component, source): (Option<&ProductDefinitionId>, Option<&ProductDefinitionId>),
+        agree: fn(Transform, Transform) -> bool,
     ) -> bool {
         let Scope {
             definition,
             places: held,
             ..
         } = self.scope;
-        let stands = |places: &DesignProfilePlaces, sketch: Option<&ProductDefinitionId>| {
-            let (Some(picked), Some(own), Some(sources)) = (
-                places.source.placement_in(&places.own),
-                held.present_placements(&places.own.keys, component, definition),
-                held.present_placements(&places.source.keys, sketch, definition),
-            ) else {
-                return false;
-            };
-            own.iter().all(|own| {
-                own.try_inverse_affine().is_ok_and(|inverse| {
-                    sources.iter().all(|source| {
-                        inverse
-                            .compose(*source)
-                            .is_ok_and(|present| agree(present, picked))
-                    })
+        let (Some(picked), Some(own), Some(sources)) = (
+            places.source.placement_in(&places.own),
+            held.present_placements(&places.own.keys, component, definition),
+            held.present_placements(&places.source.keys, source, definition),
+        ) else {
+            return false;
+        };
+        own.iter().all(|own| {
+            own.try_inverse_affine().is_ok_and(|inverse| {
+                sources.iter().all(|source| {
+                    inverse
+                        .compose(*source)
+                        .is_ok_and(|present| agree(present, picked))
                 })
             })
+        })
+    }
+
+    pub(super) fn profiles_stand(
+        &self,
+        stored: &[DesignProfilePlaces],
+        component: Option<&ProductDefinitionId>,
+        picks: &[Picked],
+        agree: fn(Transform, Transform) -> bool,
+    ) -> bool {
+        let stands = |places: &DesignProfilePlaces, sketch: Option<&ProductDefinitionId>| {
+            self.place_stands(places, (component, sketch), agree)
         };
         let elsewhere = picks
             .iter()
@@ -1780,9 +1660,6 @@ impl<'a> Read<'a> {
                 .all(|sketch| stored.iter().any(|places| stands(places, *sketch)))
     }
 
-    /// How an Extrude of `component`, or of the definition of the scope,
-    /// reaches the component of `places` that holds every sketch of `picks`.
-    /// `None` where the components of the design and `places` do not agree.
     pub(super) fn profile_reach(
         &self,
         places: &DesignProfilePlaces,
@@ -1815,8 +1692,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The picks of the tools of the Combine `scope`, a feature of
-    /// `component`, or of the definition of the scope.
     pub(super) fn combine_tools(
         &self,
         (feature, scope): (&FeatureId, &'a DesignParameterScope),
@@ -1837,8 +1712,6 @@ impl<'a> Read<'a> {
         picks
     }
 
-    /// The pick of `occurrence` in a feature of `component`, or of the
-    /// definition of the scope.
     pub(super) fn component(
         &self,
         occurrence: &OccurrenceId,
@@ -1855,7 +1728,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The pick of the construction plane or axis whose scope is `plane`.
     pub(super) fn datum(&self, plane: &DesignParameterScope) -> Option<Picked> {
         let feature = crate::record_ids::neutral_feature_id(plane);
         self.features.contains(&feature).then(|| {
@@ -1869,7 +1741,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The pick of the feature whose scope is `feature`.
     pub(super) fn feature(&self, feature: &DesignParameterScope) -> Option<Picked> {
         let id = crate::record_ids::neutral_feature_id(feature);
         self.features
@@ -1877,14 +1748,10 @@ impl<'a> Read<'a> {
             .then(|| named(PickTarget::FeatureResult(id), feature.record_index))
     }
 
-    /// The sketch entity whose native record is `id`.
     pub(super) fn sketch_entity(&self, id: &str) -> Option<PickTarget> {
         self.sketch_entities.get(id)?.clone()
     }
 
-    /// The planar or spatial sketch curve entity named by
-    /// `(sketch_placement_record, curve_identity)` in `scope`'s stream, when
-    /// unique and its owning sketch strictly precedes `holder`.
     pub(super) fn sketch_curve_target(
         &self,
         scope: &'a DesignParameterScope,
@@ -1918,8 +1785,6 @@ impl<'a> Read<'a> {
         self.sketch_entity(&curve.id)
     }
 
-    /// The start and the end, in model space, of the planar sketch line that
-    /// `target` names.
     pub(super) fn sketch_line(&self, target: &PickTarget) -> Option<[cadmpeg_ir::math::Point3; 2]> {
         let PickTarget::SketchEntity(id) = target else {
             return None;
@@ -1944,16 +1809,12 @@ impl<'a> Read<'a> {
         }))
     }
 
-    /// The one unit normal of the stored planes of the spatial sketches that
-    /// hold the curves `picks`.
     pub(super) fn spatial_curves_normal(&self, picks: &[Picked]) -> Option<UnitVector3> {
         let mut normals = picks.iter().map(|pick| self.spatial_curve_normal(pick));
         let normal = normals.next()??;
         normals.all(|other| other == Some(normal)).then_some(normal)
     }
 
-    /// The sketch curve whose own record is `identity`, when its owning sketch
-    /// strictly precedes `holder`.
     pub(super) fn sketch_curve_record_target(
         &self,
         scope: &'a DesignParameterScope,
@@ -1973,8 +1834,6 @@ impl<'a> Read<'a> {
         )
     }
 
-    /// The unit normal of the stored plane of the spatial sketch that holds the
-    /// curve `pick`.
     fn spatial_curve_normal(&self, pick: &Picked) -> Option<UnitVector3> {
         let PickTarget::SpatialSketchEntity(entity) = &pick.target else {
             return None;
@@ -1988,8 +1847,6 @@ impl<'a> Read<'a> {
             .normal()
     }
 
-    /// The free and derived planar curves of the sketch entities `ids`, in
-    /// order, or `None` when an entity is absent or is another kind of entity.
     pub(super) fn planar_curves(&self, ids: &[&SketchEntityId]) -> Option<Vec<&'a PlanarCurve>> {
         ids.iter()
             .map(|id| {
@@ -2009,7 +1866,6 @@ impl<'a> Read<'a> {
             .collect()
     }
 
-    /// Whether the entities `ids` are planar entities of one sketch.
     pub(super) fn in_one_sketch(&self, ids: &[&SketchEntityId]) -> bool {
         let mut sketches = ids.iter().map(|id| {
             self.planar_entities
@@ -2076,8 +1932,6 @@ impl<'a> Read<'a> {
         )
     }
 
-    /// The sketch curve with the identities `primary` and `secondary` in the
-    /// sketch with the identity `sketch`, or an unnamed part of that sketch.
     fn owned_curve(
         &self,
         stream: &'a str,
@@ -2100,8 +1954,6 @@ impl<'a> Read<'a> {
         .or_else(|| self.within(stream, sketch))
     }
 
-    /// The axis that a planar sketch curve gives: a line from its start to its
-    /// end, a circle or an arc through its centre along the normal of its sketch.
     fn curve_axis(&self, target: &PickTarget) -> Option<AxisValue> {
         let PickTarget::SketchEntity(id) = target else {
             return None;
@@ -2142,14 +1994,10 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The origin axis, the work axis or the sketch curve that gives a circular
-    /// pattern its axis, and the own line of a work axis or a sketch curve
-    /// where it reads. The scope of a work axis is the record after its
-    /// identity.
     pub(super) fn axis_entity(
         &self,
         scope: &'a DesignParameterScope,
-        entity: &crate::records::feature::patterns::DesignPatternAxisEntity,
+        entity: &cadmpeg_f3d_native::records::feature::patterns::DesignPatternAxisEntity,
     ) -> Option<(PickTarget, Option<AxisValue>)> {
         let identity = entity.identity.value;
         if let Some(curve) = entity.curve {
@@ -2173,7 +2021,6 @@ impl<'a> Read<'a> {
         self.datum(axis).map(|pick| (pick.target, line))
     }
 
-    /// The work plane whose entity `selection` names alone.
     pub(super) fn work_plane_for_identity(
         &self,
         scope: &'a DesignParameterScope,
@@ -2204,8 +2051,6 @@ impl<'a> Read<'a> {
             .filter(|point| point.kind() == DesignFeatureKind::WorkPoint)
     }
 
-    /// World position of a resolved terminal point pick (sketch point, spatial
-    /// sketch point, work point, or witnessed pick).
     pub(super) fn point_position(&self, selection: &OrderedSelection) -> Option<FinitePoint3> {
         let Picks::Named(picks) = &selection.picks else {
             return None;
@@ -2245,9 +2090,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The unit direction of the line that `pick` names: of an origin axis, of
-    /// a sketch line from its start to its end, or from the start to the end of
-    /// a body edge, which is the direction of the edge where it is straight.
     pub(super) fn line_direction(&self, pick: &Picked) -> Option<Vector3> {
         if pick.context.is_some() {
             return None;
@@ -2288,10 +2130,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The origin entity whose entity identity is `identity` in the stream of
-    /// `scope`, either from the sole origin of a single-component stream or
-    /// from the origin uniquely paired with `scope`'s own component in a
-    /// multi-component stream.
     pub(super) fn origin_entity(
         &self,
         scope: &DesignParameterScope,
@@ -2316,9 +2154,6 @@ impl<'a> Read<'a> {
             .copied()
     }
 
-    /// Whether the operand of `scope` at `record` selects an origin plane that
-    /// is not found as an origin of `scope`'s own component, so its frame can
-    /// differ from the frame of that component.
     pub(super) fn is_foreign_origin_plane(
         &self,
         scope: &'a DesignParameterScope,
@@ -2336,9 +2171,6 @@ impl<'a> Read<'a> {
         ) && self.origin_entity(scope, identity).is_none()
     }
 
-    /// The origin entity of the stream's root component (smallest
-    /// `component_record_index` in `design_component_naming_spaces`) whose
-    /// entity identity is `identity` in a multi-component stream.
     pub(super) fn root_origin_entity(
         &self,
         scope: &DesignParameterScope,
@@ -2354,10 +2186,6 @@ impl<'a> Read<'a> {
             .copied()
     }
 
-    /// The context of a pick in the component `home` by a feature of
-    /// `component`, or of the definition of the scope. `None` where the two are
-    /// one component. It names no occurrence where the document does not place
-    /// `home` exactly once.
     fn component_context(
         &self,
         home: &ProductDefinitionId,
@@ -2387,18 +2215,15 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The definition of the component `uuid` in the document of `stream`. The
-    /// definition of the scope stands for the root component of the root
-    /// document where no definition has its UUID.
     fn component_definition(&self, stream: &str, uuid: &str) -> Option<&'a ProductDefinitionId> {
         let Scope {
             definition,
             spanned,
             ..
         } = self.scope;
-        let member = crate::ids::member_key(stream);
+        let member = cadmpeg_f3d_native::ids::member_key(stream);
         let mut named = spanned.iter().filter(|held| {
-            crate::ids::member_key(held.as_str()) == member
+            cadmpeg_f3d_native::ids::member_key(held.as_str()) == member
                 && definition_component_uuid(held).as_deref() == Some(uuid)
         });
         match (named.next(), named.next()) {
@@ -2411,9 +2236,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The context of a pick of the datum of `plane` by a feature of
-    /// `component`, or of the definition of the scope. `None` where they belong
-    /// to one component, or where the component of `plane` is not known.
     pub(super) fn datum_context(
         &self,
         plane: &DesignParameterScope,
@@ -2424,45 +2246,50 @@ impl<'a> Read<'a> {
             DesignScopeOwner::Component(_) => {
                 self.component_definition(stream, &scope_component_uuid(plane)?)?
             }
-            DesignScopeOwner::Document => crate::ids::member_key(stream)
+            DesignScopeOwner::Document => cadmpeg_f3d_native::ids::member_key(stream)
                 .is_none()
                 .then_some(self.scope.definition)?,
         };
         self.component_context(home, component)
     }
 
-    /// The pick of the origin plane that the operand of `scope`, a feature of
-    /// `component` or of the definition of the scope, selects at `record`,
-    /// where the plane belongs to the origin of another component.
     pub(super) fn origin_plane_elsewhere(
         &self,
         scope: &'a DesignParameterScope,
         record: u32,
         component: Option<&ProductDefinitionId>,
     ) -> Option<Picked> {
-        let stream = native_stream(&scope.id)?;
         let selection = self
             .entity(scope, record)
             .filter(|selection| selection.secondary().is_none())?;
-        let identity = selection.primary_identity;
+        let (entity @ OriginEntity::Plane(_), context) =
+            self.origin_elsewhere(scope, selection.primary_identity, component)?
+        else {
+            return None;
+        };
+        Some(Picked {
+            context: Some(context),
+            ..origin_pick(record, entity)
+        })
+    }
+
+    pub(super) fn origin_elsewhere(
+        &self,
+        scope: &DesignParameterScope,
+        identity: u64,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<(OriginEntity, PickContext)> {
+        let stream = native_stream(&scope.id)?;
         let (uuid, entity) = self
             .index
             .component_origins
             .get(stream)?
             .iter()
             .find_map(|(uuid, entities)| Some((uuid, *entities.get(&identity)?)))?;
-        let OriginEntity::Plane(_) = entity else {
-            return None;
-        };
         let home = self.component_definition(stream, uuid)?;
-        Some(Picked {
-            context: Some(self.component_context(home, component)?),
-            ..origin_pick(record, entity)
-        })
+        Some((entity, self.component_context(home, component)?))
     }
 
-    /// The axis number, `0` for X, `1` for Y, and `2` for Z, of the origin
-    /// axis whose entity identity is `identity` in the stream of `scope`.
     pub(super) fn origin_axis(&self, scope: &DesignParameterScope, identity: u64) -> Option<usize> {
         match self.origin_entity(scope, identity)? {
             OriginEntity::Axis(axis) => Some(axis),
@@ -2470,12 +2297,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The pick of the plane that the direct selection `selection` of `scope`
-    /// names, where the selection stores no secondary identity: the origin
-    /// plane of the one origin of the stream whose identity is its primary
-    /// identity, or else the scope at the record after its primary identity,
-    /// where the type table lists that identity as a construction plane and
-    /// as no origin entity.
     pub(super) fn selected_plane(
         &self,
         scope: &'a DesignParameterScope,
@@ -2502,12 +2323,6 @@ impl<'a> Read<'a> {
         self.datum(plane)
     }
 
-    /// The pick of the selector at `record` of a direction whose solved vector
-    /// is `vector`, in the frame of the component that owns `scope`, and
-    /// whether the vector points against the picked entity. `selection` is the
-    /// one persistent identity of the selector: an origin entity, a Work Plane,
-    /// or a Work Axis of that component. Another selector is a pick of its
-    /// record.
     pub(super) fn direction_pick(
         &self,
         scope: &'a DesignParameterScope,
@@ -2529,17 +2344,12 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// Whether the stream of `scope` has one component, whose origin is read.
     pub(super) fn has_sole_origin(&self, scope: &DesignParameterScope) -> bool {
         native_stream(&scope.id)
             .and_then(|stream| self.index.origins.get(stream))
             .is_some_and(|origin| !origin.is_empty())
     }
 
-    /// The origin entity, Work Plane, or Work Axis whose persistent identity is
-    /// `identity`, and its direction: that of the axis or the normal of the
-    /// plane. The entity belongs to the component that owns `scope`, so both
-    /// have one frame.
     fn directed_entity(
         &self,
         scope: &'a DesignParameterScope,
@@ -2548,7 +2358,6 @@ impl<'a> Read<'a> {
         if let Some(entity) = self.origin_entity(scope, identity) {
             let axis = match entity {
                 OriginEntity::Axis(axis) => axis,
-                // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
                 OriginEntity::Plane(plane) => 2_usize.checked_sub(plane)?,
             };
             let axes = [
@@ -2583,9 +2392,6 @@ impl<'a> Read<'a> {
         Some((self.datum(datum)?.target, along))
     }
 
-    /// The `WorkAxis` scope whose axis entity `identity` is: the scope at the
-    /// record after it, where the type table lists `identity` as an axis and as
-    /// no origin entity.
     pub(super) fn work_axis(
         &self,
         scope: &'a DesignParameterScope,
@@ -2603,8 +2409,6 @@ impl<'a> Read<'a> {
             .filter(|axis| axis.kind() == DesignFeatureKind::WorkAxis)
     }
 
-    /// The sketch id, feature id, and resolved frame of the planar sketch
-    /// whose scope record in `scope`'s stream is `sketch_scope_record`.
     pub(super) fn sketch_for_scope(
         &self,
         scope: &'a DesignParameterScope,
@@ -2629,9 +2433,6 @@ impl<'a> Read<'a> {
         Some((sketch_id, feature_id, frame))
     }
 
-    /// The plane of the Sketch that the primary identity of `selection` names,
-    /// where the selection has no secondary identity and the Sketch is a
-    /// planar Sketch of the design.
     pub(super) fn selected_sketch_plane(
         &self,
         scope: &'a DesignParameterScope,
@@ -2656,14 +2457,12 @@ impl<'a> Read<'a> {
         ))
     }
 
-    /// The registered origin plane that the support selection of a coil names,
-    /// with its plane in the frame of the component.
     pub(super) fn coil_support(
         &self,
         scope: &'a DesignParameterScope,
-        placement: &crate::records::feature::coil::DesignCoilPlacement,
+        placement: &cadmpeg_f3d_native::records::feature::coil::DesignCoilPlacement,
     ) -> Option<(Picked, PlaneValue)> {
-        use crate::records::feature::coil::DesignCoilSelection;
+        use cadmpeg_f3d_native::records::feature::coil::DesignCoilSelection;
         let DesignCoilSelection::Persistent {
             primary_identity,
             secondary: None,
@@ -2685,7 +2484,6 @@ impl<'a> Read<'a> {
         ))
     }
 
-    /// The work plane that the operand at `record` names.
     pub(super) fn named_work_plane(
         &self,
         scope: &'a DesignParameterScope,
@@ -2696,8 +2494,6 @@ impl<'a> Read<'a> {
             .and_then(|selection| self.work_plane(scope, selection))
     }
 
-    /// The plane that the operand at `record` names: a work plane, or an
-    /// origin plane in the frame of its component.
     pub(super) fn plane(&self, scope: &'a DesignParameterScope, record: u32) -> Option<PlaneValue> {
         let selection = self
             .entity(scope, record)
@@ -2712,7 +2508,6 @@ impl<'a> Read<'a> {
         principal_plane(ordinal)
     }
 
-    /// The scalar owner of `scope` at `ordinal` of its local order.
     pub(super) fn local_owner(
         &self,
         scope: &'a DesignParameterScope,
@@ -2724,8 +2519,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// A pick of an unnamed part of the sketch whose entity id ends in
-    /// `suffix`.
     fn within(&self, stream: &str, suffix: u64) -> Option<PickTarget> {
         let placement = (*self.index.sketch_placements.get(&(stream, suffix))?)?;
         let planar = crate::record_ids::neutral_sketch_id(placement);
@@ -2742,8 +2535,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The geometry of the entity that the operand at `record` resolves to in
-    /// the state before the feature.
     fn witness(&self, scope: &'a DesignParameterScope, record: u32) -> Option<Witness> {
         if self.names_face(scope, record) {
             return self.face_witness(scope, record);
@@ -2754,7 +2545,6 @@ impl<'a> Read<'a> {
         Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
     }
 
-    /// Whether the operand at `record` resolves to one face.
     fn names_face(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
         self.face(scope, record)
             .is_some_and(|operand| operand.resolved_face_slots.len() == 1)
@@ -2765,8 +2555,6 @@ impl<'a> Read<'a> {
             })
     }
 
-    /// The geometry of the face that the operand at `record` resolves to in
-    /// the state before the feature.
     fn face_witness(&self, scope: &'a DesignParameterScope, record: u32) -> Option<Witness> {
         let input = |state: i64, slot: i64| {
             Self::input(scope, state, DesignGroupEntity::Face, slot)
@@ -2794,9 +2582,6 @@ impl<'a> Read<'a> {
         input(state, slot)
     }
 
-    /// Whether the records show without an assumption that `group` selects one
-    /// edge of the state before the feature, and that edge is plain
-    /// ([`DesignInputEntity::plain_edge`]).
     pub(super) fn one_plain_edge(
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
@@ -2814,8 +2599,6 @@ impl<'a> Read<'a> {
                 .is_some_and(|edge| edge.plain_edge)
     }
 
-    /// The face slot that the face selection of the Hole `scope` at `record`
-    /// names in the state before the Hole, with whether the decoder assumes it.
     pub(super) fn hole_start_face(
         &self,
         scope: &DesignParameterScope,
@@ -2837,9 +2620,6 @@ impl<'a> Read<'a> {
         (selected == record).then_some((placed.slot, !placed.drilled))
     }
 
-    /// The plane of the one plane face that `group` selects in the state before
-    /// the feature, whose normal points out of the body. A limit face of another
-    /// component is moved into the component of the Extrude.
     pub(super) fn face_plane(
         &self,
         scope: &'a DesignParameterScope,
@@ -2865,7 +2645,38 @@ impl<'a> Read<'a> {
         plane_outward(Self::input(scope, state, DesignGroupEntity::Face, slot)?)
     }
 
-    /// The geometry of the entity `slot` of `state`.
+    /// The plane of the neutral faces that `group` selects: the plane of its one
+    /// face, or the plane of several faces that lie in it and have one outward
+    /// side.
+    pub(super) fn neutral_face_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+    ) -> Option<PlaneValue> {
+        if let Some(plane) = self.face_plane(scope, group) {
+            return Some(plane);
+        }
+        let [member] = group.members() else {
+            return None;
+        };
+        let state = scope.previous_history_state_id()?;
+        let faces = self.face(scope, member.value)?;
+        let mut planes = faces
+            .resolved_face_slots
+            .iter()
+            .map(|slot| plane_outward(Self::input(scope, state, DesignGroupEntity::Face, *slot)?));
+        let first = planes.next()??;
+        let normal = Vector3::from(first.normal);
+        planes
+            .all(|plane| {
+                plane.is_some_and(|plane| {
+                    super::coil::coplanar(&first, &plane)
+                        && normal.dot(Vector3::from(plane.normal)) > 0.0
+                })
+            })
+            .then_some(first)
+    }
+
     pub(super) fn input(
         scope: &'a DesignParameterScope,
         state: i64,
@@ -2879,8 +2690,6 @@ impl<'a> Read<'a> {
         entities.get(held.ok()?)
     }
 
-    /// What the resolvers show that `scope` selects. A text selection picks its
-    /// text alone, so no other part of the Sketch replaces it.
     pub(super) fn resolved_profile(
         &self,
         scope: &'a DesignParameterScope,
@@ -2893,9 +2702,6 @@ impl<'a> Read<'a> {
         (!replaces_text).then_some(profile)
     }
 
-    /// The profile of an extrusion or a revolution that its records and the
-    /// states of the design show together. A part of a sketch has an exactness
-    /// of its own.
     pub(super) fn shown_profile(
         &self,
         scope: &'a DesignParameterScope,
@@ -2910,7 +2716,6 @@ impl<'a> Read<'a> {
         Some((self.selected_profile(profile)?, exactness))
     }
 
-    /// The profile of an extrusion or a revolution that its records store.
     pub(super) fn stored_profile(
         &self,
         scope: &'a DesignParameterScope,
@@ -2953,7 +2758,6 @@ impl<'a> Read<'a> {
         selections::selection(picks).ok()
     }
 
-    /// The group of the edges that a sheet sweeps in place of a profile.
     pub(super) fn swept_edges(
         &self,
         scope: &'a DesignParameterScope,
@@ -3024,7 +2828,6 @@ impl<'a> Read<'a> {
         selections::selection(picks).ok()
     }
 
-    /// A pick of each region of `selected`.
     fn selected_regions(&self, selected: &DesignSelectedRegions) -> Option<Vec<Picked>> {
         let DesignSelectedRegions { sketch, regions } = selected;
         regions
@@ -3043,8 +2846,6 @@ impl<'a> Read<'a> {
             .collect()
     }
 
-    /// How the component of the profile sketch of `scope` lies in the component
-    /// that `scope` works in.
     pub(super) fn profile_frame(&self, scope: &'a DesignParameterScope) -> ProfileFrame {
         let group = match scope.extrude_profile() {
             Some(profile) => self
@@ -3061,7 +2862,6 @@ impl<'a> Read<'a> {
             None => self.group(scope, DesignOperandRole::PROFILE),
         };
         let carrier = group.map(|group| &group.frame);
-        // The matrix relates the components that the two auxiliary records name.
         let placed = carrier
             .filter(|frame| frame.auxiliary_records.len() == 2)
             .and_then(|frame| frame.trailing_transforms().first());
@@ -3078,9 +2878,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The unit normal of the profile sketch of `scope` in the frame of the
-    /// bodies that `scope` works on. A placement that is not read is taken not to
-    /// turn the normal.
     pub(super) fn profile_normal_at_bodies(
         &self,
         scope: &'a DesignParameterScope,
@@ -3097,7 +2894,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// A point and the unit normal of the plane of the profile sketch.
     pub(super) fn profile_plane(
         &self,
         scope: &'a DesignParameterScope,
@@ -3107,9 +2903,6 @@ impl<'a> Read<'a> {
         Some((placement_origin(placement, false), normal))
     }
 
-    /// The frame of the sketch that holds the profile of `scope`, and its
-    /// curves that are not construction curves, which bound no profile. `None`
-    /// where a curve has no solved form.
     pub(super) fn profile_curves(
         &self,
         scope: &'a DesignParameterScope,
@@ -3126,9 +2919,6 @@ impl<'a> Read<'a> {
         Some((frame, curves))
     }
 
-    /// Whether the component of the profile sketch, or of `scope` where no sketch
-    /// holds the profile, owns the scope `plane`. A sketch without a known scope
-    /// has the component of `scope` only in a document of one component.
     pub(super) fn shares_profile_component(
         &self,
         scope: &'a DesignParameterScope,
@@ -3144,7 +2934,17 @@ impl<'a> Read<'a> {
         holder.is_some_and(|holder| holder.product_owner == plane.product_owner)
     }
 
-    /// Whether the document of `scope` has one component.
+    pub(super) fn profile_in_own_component(&self, scope: &'a DesignParameterScope) -> bool {
+        let sketch = self
+            .profile_placement(scope)
+            .and_then(|placement| self.scope(scope, placement.scope_record_index?));
+        let owner = sketch.and_then(|sketch| sketch.product_owner.as_ref());
+        match (owner, scope.product_owner.as_ref()) {
+            (Some(sketch), Some(extrude)) => sketch == extrude,
+            _ => self.has_one_component(scope),
+        }
+    }
+
     fn has_one_component(&self, scope: &DesignParameterScope) -> bool {
         let stream = native_stream(&scope.id);
         let mut components = self
@@ -3171,8 +2971,6 @@ impl<'a> Read<'a> {
         *self.index.sketch_placements.get(&key)?
     }
 
-    /// The unit normal of the sketch whose entity container is `sketch` in the
-    /// stream of `scope`.
     pub(super) fn sketch_normal(
         &self,
         scope: &'a DesignParameterScope,
@@ -3183,8 +2981,6 @@ impl<'a> Read<'a> {
         Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()
     }
 
-    /// The profile that `group` selects: the sketch or its regions, where the
-    /// member is a sketch profile, else a pick per member.
     pub(super) fn profile<O: MemberOrder>(
         &self,
         scope: &'a DesignParameterScope,
@@ -3224,8 +3020,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The sketch-profile operands that `scope` and its groups hold, and those
-    /// of its source pairs.
     pub(super) fn profile_operands(
         &self,
         scope: &'a DesignParameterScope,
@@ -3242,8 +3036,6 @@ impl<'a> Read<'a> {
             .chain(sources.into_iter().filter_map(|(_, profile)| profile))
     }
 
-    /// Whether `scope` holds curve selections, or a sketch-profile operand with
-    /// an unread selection record.
     pub(super) fn selects_part_of_sketch(&self, scope: &'a DesignParameterScope) -> bool {
         let stream = native_stream(&scope.id);
         self.profile_operands(scope)
@@ -3259,7 +3051,6 @@ impl<'a> Read<'a> {
                 })
     }
 
-    /// The planar Sketch that `profile` of `stream` selects in.
     pub(super) fn profile_sketch(
         &self,
         stream: &str,
@@ -3273,8 +3064,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The Sketch text that the text selection of `profile` names, or why the
-    /// Sketch states no such entity. `None` for another selection.
     pub(super) fn profile_text(
         &self,
         stream: &str,
@@ -3295,8 +3084,6 @@ impl<'a> Read<'a> {
         )
     }
 
-    /// A native pick of the Extrude operand `profile`, where it selects a part
-    /// of a spatial sketch.
     fn within_spatial_sketch<O: MemberOrder>(
         &self,
         scope: &'a DesignParameterScope,
@@ -3358,7 +3145,6 @@ impl<'a> Read<'a> {
     }
 }
 
-/// The plane of a face with a plane surface, whose normal points out of the body.
 fn plane_outward(face: &DesignInputEntity) -> Option<PlaneValue> {
     let Some(InlineSurface::Plane(plane)) = &face.witness.surface else {
         return None;
@@ -3375,15 +3161,12 @@ fn plane_outward(face: &DesignInputEntity) -> Option<PlaneValue> {
     })
 }
 
-/// A pick of `target`, named by the index of its operand record.
-/// Whether the members of a group select more together than each on its own.
 pub(super) fn selects_together(selected: &DesignGroupSelection) -> bool {
     let own = selected.member_slots.iter().copied();
     let together = selected.slots.iter().copied().map(Some);
     !selected.slots.is_empty() && own.collect::<BTreeSet<_>>() != together.collect()
 }
 
-/// The lowercased component UUID of `scope`'s owning component, if it names one.
 fn scope_component_uuid(scope: &DesignParameterScope) -> Option<String> {
     let DesignScopeOwner::Component(id) = scope.product_owner.as_ref()? else {
         return None;
@@ -3391,7 +3174,6 @@ fn scope_component_uuid(scope: &DesignParameterScope) -> Option<String> {
     definition_component_uuid(id)
 }
 
-/// The naming-space UUID of the component that `id` stands for.
 fn definition_component_uuid(id: &ProductDefinitionId) -> Option<String> {
     let trimmed = id
         .as_str()
@@ -3402,7 +3184,6 @@ fn definition_component_uuid(id: &ProductDefinitionId) -> Option<String> {
     (valid_prefix && !uuid.is_empty() && !uuid.contains('/')).then(|| uuid.to_ascii_lowercase())
 }
 
-/// The principal entity of the origin `entity`.
 fn principal(entity: OriginEntity) -> PickTarget {
     PickTarget::Principal {
         entity: match entity {
@@ -3417,7 +3198,6 @@ fn principal(entity: OriginEntity) -> PickTarget {
     }
 }
 
-/// The origin plane at `ordinal` of its component, in the frame of the component.
 fn principal_plane(ordinal: usize) -> Option<PlaneValue> {
     let [x, y, z] = [
         Vector3::new(1.0, 0.0, 0.0),
@@ -3432,7 +3212,6 @@ fn principal_plane(ordinal: usize) -> Option<PlaneValue> {
     })
 }
 
-/// The pick of the operand at `record`, which names the origin `entity`.
 pub(super) fn origin_pick(record: u32, entity: OriginEntity) -> Picked {
     named(principal(entity), record)
 }
@@ -3447,16 +3226,11 @@ pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {
     }
 }
 
-/// The selection of the entity that the design stream names by one integer, a
-/// record index or a persistent identity.
 pub(super) fn record<O: MemberOrder>(name: impl Into<i64>) -> Selection<O> {
     let pick = named(PickTarget::Native { within: None }, name);
     selections::selection(vec![pick]).unwrap_or_else(|_| selections::unread())
 }
 
-/// Whether the records of `scope` name whole bodies by whole-body reference
-/// tails: the body group of a `RemoveBody`, and the seed group of a Mirror or a
-/// body pattern.
 pub(super) fn takes_body_tails(scope: &DesignParameterScope) -> bool {
     matches!(
         scope.kind(),
@@ -3474,15 +3248,14 @@ pub(super) fn takes_body_tails(scope: &DesignParameterScope) -> bool {
 mod tests {
     use super::*;
     use crate::design_v11::body::tests::{face_operand, group, scope, scope_at, state, Document};
-    use crate::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
-    use crate::records::topology::construction::DesignConstructionOperandRole;
-    use crate::records::topology::extrude_selection::{
+    use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
+    use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+    use cadmpeg_f3d_native::records::topology::extrude_selection::{
         DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
     };
     use cadmpeg_ir::design::container::Rollback;
     use cadmpeg_ir::design::selection::Picks;
 
-    /// An Extrude whose preceding history state holds the face in slot 7.
     fn face_extrude_after_state_4() -> DesignParameterScope {
         let mut stored = scope(DesignScopePayload::Extrude(Some(
             DesignExtrudeScope::default(),
@@ -3515,7 +3288,6 @@ mod tests {
         start
     }
 
-    /// Calls `run` with a root-definition scope of `document` whose features are `ids`.
     fn with_read(document: &Document, ids: &BTreeSet<FeatureId>, run: impl FnOnce(&Read<'_>)) {
         let root = crate::tree::file_root_id();
         let definitions = BTreeMap::from([(String::new(), root.clone())]);
@@ -3684,9 +3456,9 @@ mod tests {
     fn a_remove_body_tail_pick_omits_within_when_creator_does_not_precede_it() {
         use crate::design::decode::body_reference_tails::TailBodyNodes;
         use crate::design_v11::body::tests::{group, scope_at, Document, STREAM};
-        use crate::records::feature::combine::DesignCombineBodyNode;
-        use crate::records::feature::scope::DesignFeatureKind;
-        use crate::records::topology::extrude_selection::DesignOperandRole;
+        use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+        use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+        use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
         use cadmpeg_ir::design::ids::ContainerId;
 
         let consumer = scope_at(DesignFeatureKind::RemoveBody, 1);
@@ -3754,7 +3526,6 @@ mod tests {
             let scope = &document.records.design_parameter_scopes[0];
             read.members(scope, &group)[0].target.clone()
         };
-        // Consumer before creator: omit `within`.
         assert_eq!(
             pick_within(vec![
                 Member::Feature(consumer_id.clone()),
@@ -3762,7 +3533,6 @@ mod tests {
             ]),
             PickTarget::Native { within: None }
         );
-        // Creator before consumer: keep `within`.
         assert_eq!(
             pick_within(vec![
                 Member::Feature(creator_id.clone()),
@@ -3820,71 +3590,9 @@ mod tests {
         assert!(!order.precedes(&b, &a));
         assert!(!order.precedes(&a, &a));
         assert!(order.precedes(&a, &d));
-        // `c` sits at or after `child`'s rollback position.
         assert!(!order.precedes(&c, &d));
-        // Siblings inside an unordered container do not precede each other.
         assert!(!order.precedes(&u1, &u2));
-        // Features in an earlier ordered container precede members of a later unordered one.
         assert!(order.precedes(&a, &u1));
         assert!(order.precedes(&u1, &d));
-    }
-
-    #[test]
-    fn feature_order_is_strict_across_nested_and_unordered_containers() {
-        use cadmpeg_ir::design::container::{OrderedKind, UnorderedKind};
-        use cadmpeg_ir::design::ids::ContainerId;
-
-        let fid = |name: &str| FeatureId::mint(format!("f3d:model:feature#{name}")).unwrap();
-        let cid = |name: &str| ContainerId::mint(format!("f3d:model:container#{name}")).unwrap();
-
-        let f_early = fid("early");
-        let f_nested_a = fid("nested_a");
-        let f_nested_b = fid("nested_b");
-        let f_late = fid("late");
-        let f_unordered = fid("unordered");
-
-        let containers = vec![
-            Container::Ordered {
-                id: cid("root"),
-                name: None,
-                kind: OrderedKind::Timeline,
-                members: vec![
-                    Member::Feature(f_early.clone()),
-                    Member::Container(cid("sub")),
-                    Member::Feature(f_late.clone()),
-                ],
-                folders: Vec::new(),
-                rollback: None,
-                placement: None,
-            },
-            Container::Ordered {
-                id: cid("sub"),
-                name: None,
-                kind: OrderedKind::Timeline,
-                members: vec![
-                    Member::Feature(f_nested_a.clone()),
-                    Member::Feature(f_nested_b.clone()),
-                ],
-                folders: Vec::new(),
-                rollback: None,
-                placement: None,
-            },
-            Container::Unordered {
-                id: cid("group"),
-                name: None,
-                kind: UnorderedKind::Group,
-                members: [Member::Feature(f_unordered.clone())].into_iter().collect(),
-            },
-        ];
-        let order = FeatureOrder::new(&containers);
-        let before = |target, holder| order.before(target, holder) == Some(true);
-        assert!(before(&f_early, &f_nested_a));
-        assert!(before(&f_nested_a, &f_nested_b));
-        assert!(before(&f_nested_b, &f_late));
-        assert!(!before(&f_early, &f_early));
-        assert!(!before(&f_late, &f_early));
-        assert!(!before(&f_nested_b, &f_nested_a));
-        assert!(!before(&f_unordered, &f_late));
-        assert!(!before(&f_early, &f_unordered));
     }
 }

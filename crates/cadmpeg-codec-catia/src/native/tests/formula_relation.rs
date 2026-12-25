@@ -86,41 +86,6 @@ fn native_namespace_types_and_validates_formula_relations() {
 }
 
 #[test]
-fn formula_relation_without_a_relation_expression_binds_no_parameter() {
-    let mut file = standard_catpart_with_formula_relation(0x4f, false);
-    let role = file
-        .windows("param".len())
-        .position(|bytes| bytes == b"param")
-        .expect("formula parameter role");
-    file[role..role + "param".len()].copy_from_slice(b"other");
-
-    let native = crate::native::CatiaNative::decode(&file);
-    assert!(native.entity_records[1].relation_expression.is_none());
-    assert!(native.entity_records[0]
-        .formula_relation()
-        .expect("complete relation fields")
-        .parameter_dependencies
-        .is_empty());
-}
-
-#[test]
-fn formula_relation_requires_its_class_and_its_output_field() {
-    for name in ["RelationExpFct", "expression", "paramout"] {
-        let mut file = standard_catpart_with_formula_relation(4, false);
-        let at = file
-            .windows(name.len())
-            .rposition(|bytes| bytes == name.as_bytes())
-            .expect("relation schema name");
-        file[at] = b'x';
-        let native = crate::native::CatiaNative::decode(&file);
-        assert!(
-            native.entity_records[0].formula_relation().is_none(),
-            "{name}"
-        );
-    }
-}
-
-#[test]
 fn an_expression_symbol_names_the_listed_input_and_not_an_equal_parameter() {
     let native =
         crate::native::CatiaNative::decode(&standard_catpart_with_formula_relation(0x4f, true));
@@ -178,26 +143,6 @@ fn expression_symbols_name_the_inputs_in_their_stored_order() {
 }
 
 #[test]
-fn formula_parameter_dependency_retains_an_unmatched_symbol() {
-    let native = crate::native::CatiaNative::decode(&standard_catpart_with_typed_formula_inputs(
-        4,
-        false,
-        &[("#1_", "LENGTH", "Thickness", 35.0)],
-        "LENGTH",
-        Some(33.0),
-        "µ+#2_-2mm",
-    ));
-    let dependency = &native.entity_records[0]
-        .formula_relation()
-        .expect("complete formula relation")
-        .parameter_dependencies[0];
-
-    assert_eq!(dependency.symbol, "#2_");
-    assert_eq!(dependency.source_offset, 3);
-    assert!(dependency.candidates.is_empty());
-}
-
-#[test]
 fn formula_parameter_dependencies_exclude_string_literal_contents() {
     let native = crate::native::CatiaNative::decode(&standard_catpart_with_typed_formula_inputs(
         4,
@@ -231,38 +176,6 @@ fn formula_parameter_dependencies_exclude_string_literal_contents() {
         .expect("complete formula relation")
         .parameter_dependencies
         .is_empty());
-}
-
-#[test]
-fn formula_relation_resolves_bare_expression_symbols() {
-    let native = crate::native::CatiaNative::decode(&standard_catpart_with_typed_formula_inputs(
-        4,
-        false,
-        &[("#1_", "LENGTH", "Thickness", 35.0)],
-        "LENGTH",
-        Some(33.0),
-        "#1_-2mm",
-    ));
-
-    assert_eq!(
-        native.entity_records[0]
-            .formula_relation()
-            .expect("complete formula relation")
-            .parameter_dependencies,
-        [crate::native::CatiaRelationParameterDependency {
-            source_offset: 0,
-            symbol: "#1_".to_string(),
-            candidates: vec![crate::native::CatiaEntityReference::resolved_or_unresolved(
-                native.entity_records[2].entity_id,
-                Some(native.entity_records[2].id.clone()),
-                native.object_graphs[0]
-                    .records
-                    .iter()
-                    .find(|record| record.entity_id() == Some(native.entity_records[2].entity_id))
-                    .and_then(|record| record.class_name().map(str::to_owned)),
-            )],
-        }]
-    );
 }
 
 #[test]

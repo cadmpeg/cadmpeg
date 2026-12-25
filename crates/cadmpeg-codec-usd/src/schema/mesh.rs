@@ -13,40 +13,30 @@ use cadmpeg_ir::unknown::part::Cause;
 use crate::schema::{attribute, index, integers, reals, token, vectors3, Issues};
 use crate::stage::{Prim, Stage};
 
-/// Most vertices of a concave face that is cut by its shape.
 // resource-cap: MAX_CLIPPED_FACE = 4
 const MAX_CLIPPED_FACE: usize = 8192;
 
-/// Shading normals of a triangle list.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Normals {
     None,
-    /// One normal per point.
     Vertex(Vec<[f64; 3]>),
-    /// One normal per triangle corner.
     Corner(Vec<[f64; 3]>),
 }
 
-/// One named set of texture coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextureCoordinates {
-    /// The primvar name without the `primvars:` namespace.
     pub(crate) name: String,
-    /// `true` for one value per point, `false` for one per triangle corner.
     pub(crate) per_vertex: bool,
     pub(crate) values: Vec<[f64; 2]>,
 }
 
-/// One face geometry subset in triangle terms.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Subset {
     pub(crate) path: String,
     pub(crate) family: Option<String>,
-    /// Strictly increasing triangle ordinals.
     pub(crate) triangles: Vec<u32>,
 }
 
-/// A mesh read as triangles, in scene units.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MeshData {
     pub(crate) colors: Option<(cadmpeg_ir::tessellation::ColorAddressing, Vec<[f64; 4]>)>,
@@ -55,22 +45,13 @@ pub(crate) struct MeshData {
     pub(crate) points: Vec<[f64; 3]>,
     pub(crate) triangles: Vec<[u32; 3]>,
     pub(crate) normals: Normals,
-    /// The authored subdivision scheme, when it is not `none`.
     pub(crate) subdivision: Option<String>,
-    /// Faces that are not part of the surface: below three vertices, or
-    /// indexing no point.
     pub(crate) rejected_faces: usize,
-    /// Faces whose triangles cover area outside their outline.
     pub(crate) approximated_faces: usize,
     pub(crate) subsets: Vec<Subset>,
-    /// Subsets that overlap another subset or name no face.
     pub(crate) dropped_subsets: Vec<String>,
-    /// Normals with an interpolation or a count that does not map to the
-    /// triangles.
     pub(crate) dropped_normals: bool,
     pub(crate) texture_coordinates: Vec<TextureCoordinates>,
-    /// Texture-coordinate primvars with an interpolation or a count that
-    /// does not map to the triangles, by primvar name.
     pub(crate) dropped_texture_coordinates: Vec<String>,
 }
 
@@ -94,16 +75,11 @@ fn interpolation(prim: &Prim<'_>, name: &str, fallback: Interpolation) -> Option
     }
 }
 
-/// One triangle with the face it came from and the face-vertex index of
-/// each corner.
 struct Corner {
     face: usize,
     face_vertices: [usize; 3],
 }
 
-/// Reads `prim` as a mesh, or returns why it has no points or faces: it is
-/// unreadable where a value is malformed or a face does not index three
-/// points, and undecoded where it states no points or faces.
 pub(crate) fn read(
     stage: &Stage<'_>,
     prim: &Prim<'_>,
@@ -279,18 +255,11 @@ pub(crate) fn texture_coordinate_primvars<'p>(prim: &Prim<'p>) -> Vec<&'p str> {
         .collect()
 }
 
-/// Primvar values mapped to the triangles.
 enum Mapped<const N: usize> {
-    /// One value per point.
     Vertex(Vec<[f64; N]>),
-    /// One value per triangle corner.
     Corner(Vec<[f64; N]>),
 }
 
-/// The values of primvar `name` mapped to the triangle list, after its
-/// `:indices` selectors, or `None` when its interpolation or count does not
-/// map. `topology` is the point count, the face vertex counts, and the
-/// triangle corners.
 fn mapped<const N: usize>(
     prim: &Prim<'_>,
     name: &str,
@@ -577,8 +546,6 @@ fn mesh_colors(
     }
 }
 
-/// The constant display color and opacity of a gprim, when constant.
-/// Returns the color and whether a non-constant one was dropped.
 pub(crate) fn display_color(prim: &Prim<'_>, issues: &mut Issues) -> (Option<[f64; 4]>, bool) {
     let mut dropped = false;
     let mut constant = |name: &str, width: usize, issues: &mut Issues| -> Option<Vec<f64>> {

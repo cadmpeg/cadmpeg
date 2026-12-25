@@ -3,9 +3,6 @@
 use super::super::{project, Records, Sketches};
 use super::*;
 
-/// The relations and losses of [`model`] with the point entities `keys` and
-/// the relations `relations`, where `width` is a design parameter of the
-/// scope whose value is `width` millimetres.
 fn patterned(
     keys: &[&str],
     relations: Vec<(&str, SketchConstraintDefinition)>,
@@ -170,6 +167,52 @@ fn a_circular_pattern_spans_its_angle_or_steps_onto_its_seed() {
             &constraint(key)
         ));
     }
+}
+
+#[test]
+fn a_suppressed_instance_of_a_circular_pattern_has_no_entities_and_counts() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let SketchConstraintDefinition::CircularPattern { mut pattern } =
+        circular(2.0 * PI, &[("s1", FRAC_PI_2), ("s2", PI)])
+    else {
+        panic!("expected a circular pattern")
+    };
+    pattern.instances.push(SketchCircularPatternInstance {
+        angle: NonZeroAngle::new(3.0 * FRAC_PI_2).unwrap(),
+        entities: Vec::new(),
+    });
+    let (constraints, losses) = patterned(
+        &["pc", "s0", "s1", "s2"],
+        vec![(
+            "turn",
+            SketchConstraintDefinition::CircularPattern { pattern },
+        )],
+        30.0,
+    );
+    let pattern = pattern_of(&constraints, "turn");
+    assert!(matches!(
+        pattern.layout,
+        SketchPatternLayout::Circular {
+            spacing: Spacing::Span {
+                count: Some(Dimension::Literal(4)),
+                ..
+            },
+            ..
+        }
+    ));
+    assert_eq!(
+        pattern
+            .instances
+            .iter()
+            .map(|instance| (instance.entities.len(), instance.suppressed))
+            .collect::<Vec<_>>(),
+        [(1, None), (1, None), (0, Some(true))]
+    );
+    assert!(!names(
+        &losses,
+        F3dLossCode::DesignSketchRelationNative,
+        &constraint("turn")
+    ));
 }
 
 #[test]

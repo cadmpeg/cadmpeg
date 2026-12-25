@@ -138,7 +138,6 @@ fn unread<O: MemberOrder>(native: Vec<String>) -> Result<Selection<O>, CodecErro
     })
 }
 
-/// A selection of `picks`, with the source's own text of the selection.
 fn picks_of<O: MemberOrder>(
     picks: Vec<Picked>,
     native: Vec<String>,
@@ -157,7 +156,6 @@ fn signature_text(signature: &str) -> String {
     format!("alibre:topology-signature:{signature}")
 }
 
-/// The attributes of an operation record, as the text of one native option.
 fn attribute_text(attributes: &[Value]) -> Result<NativeOption, CodecError> {
     Ok(NativeOption::Text(Dimension::Literal(
         NonBlankString::new(format!("{attributes:?}"))
@@ -165,8 +163,6 @@ fn attribute_text(attributes: &[Value]) -> Result<NativeOption, CodecError> {
     )))
 }
 
-/// What the stored faces show of the settings of each loft and sweep, by the
-/// position of its feature, or why they show nothing.
 #[derive(Default)]
 struct StoredShapes {
     lofts: BTreeMap<usize, Result<loft_shape::LoftShape, &'static str>>,
@@ -210,7 +206,6 @@ impl StoredShapes {
         Ok(shapes)
     }
 
-    /// One note for each loft and sweep, whose attributes no record explains.
     fn notes(&self, history: &History) -> Vec<LossNote> {
         let shown = |shape: Result<String, &str>| match shape {
             Ok(text) => text,
@@ -254,7 +249,6 @@ impl StoredShapes {
         notes
     }
 
-    /// The fields that only the stored faces state.
     fn derived(&self, features: &[FeatureId]) -> Vec<(FeatureId, FieldName)> {
         let mut derived = Vec::new();
         for (at, shape) in &self.lofts {
@@ -321,8 +315,6 @@ impl StoredShapes {
     }
 }
 
-/// The proof, or the reason why there is none. A refusal of the decode session
-/// ends the decode.
 fn settled<T>(proof: Result<T, Unproven>) -> Result<Result<T, &'static str>, CodecError> {
     match proof {
         Ok(shape) => Ok(Ok(shape)),
@@ -331,8 +323,6 @@ fn settled<T>(proof: Result<T, Unproven>) -> Result<Result<T, &'static str>, Cod
     }
 }
 
-/// The condition that the side faces prove at a section. A normal end keeps
-/// its weight open: no record is known to state it.
 fn section_condition(end: loft_shape::End) -> Option<SectionCondition> {
     match end {
         loft_shape::End::Free => Some(SectionCondition::Free { support: None }),
@@ -356,18 +346,12 @@ struct Projection<'a> {
     parameters: Vec<ParameterId>,
     sketches: BTreeMap<usize, SketchId>,
     scope: ProductDefinitionId,
-    /// The faces that the topology signatures select, where the part stores
-    /// them.
     selections: Option<Selections>,
     stored: StoredShapes,
-    /// What the blend of each variable fillet proves, or why it proves
-    /// nothing, by the position of the fillet.
     radii: BTreeMap<usize, Result<Radius, &'static str>>,
 }
 
 impl Projection<'_> {
-    /// A loft joins its sections in list order. Its attributes after the
-    /// section list stay native, and the stored faces state what they prove.
     fn loft(
         &self,
         at: usize,
@@ -455,8 +439,6 @@ impl Projection<'_> {
         })
     }
 
-    /// The controls of the sweep at `at` that the stored faces prove: how the
-    /// section moves, the part of the path, and the sharp corners.
     fn sweep_controls(
         &self,
         at: usize,
@@ -490,33 +472,27 @@ impl Projection<'_> {
         Dimension::Parameter(self.parameters[parameter].clone())
     }
 
-    /// The face that `signature` selects for a sketch with `frame`.
-    fn face_pick(&self, signature: &str, frame: &Frame) -> Option<Picked> {
+    fn face_pick(&self, signature: &str, frame: &Frame, at: usize) -> Option<Picked> {
         self.selections
             .as_ref()
-            .and_then(|selections| selections.face(signature, Some(frame)))
+            .and_then(|selections| selections.face(signature, Some(frame), at))
     }
 
-    /// The edges of every signature of a fillet, where each one resolves.
-    fn edge_picks(&self, signatures: &[String]) -> Option<Vec<Picked>> {
+    fn edge_picks(&self, signatures: &[String], at: usize) -> Option<Vec<Picked>> {
         let selections = self.selections.as_ref()?;
         let picks = signatures
             .iter()
-            .map(|signature| selections.edge(signature))
+            .map(|signature| selections.edge(signature, at))
             .collect::<Option<Vec<_>>>()?;
         (!picks.is_empty()).then_some(picks)
     }
 
-    /// The start of the variable fillet at `at` with the edges `signatures`:
-    /// the end that its blend shows to have the first radius, or the end that
-    /// the records give.
     fn fillet_start(&self, at: usize, signatures: &[String]) -> Option<Picked> {
         self.shown_start(at)
             .cloned()
             .or_else(|| self.recorded_start(signatures))
     }
 
-    /// The radius that the blend of the variable fillet at `at` proves.
     fn proven(&self, at: usize) -> Option<&Radius> {
         self.radii.get(&at)?.as_ref().ok()
     }
@@ -532,7 +508,6 @@ impl Projection<'_> {
         self.selections.as_ref()?.fillet_start(signature)
     }
 
-    /// What the blend of each variable fillet proves in `ir`.
     fn variable_radii(
         &self,
         ir: &CadIr,
@@ -571,8 +546,6 @@ impl Projection<'_> {
         Ok(radii)
     }
 
-    /// The fields of the variable fillets that the geometry proves and no
-    /// record states.
     fn derived_fields(&self) -> Vec<(FeatureId, FieldName)> {
         let mut fields = Vec::new();
         for (at, feature) in self.history.features.iter().enumerate() {
@@ -601,15 +574,14 @@ impl Projection<'_> {
         fields
     }
 
-    /// The selection of the face `signature` for a sketch with `frame`: the
-    /// face of the body where it resolves, else the signature as text.
     fn face_selection<O: MemberOrder>(
         &self,
         signature: &str,
         frame: &Frame,
+        at: usize,
     ) -> Result<Selection<O>, CodecError> {
         let native = vec![signature_text(signature)];
-        match self.face_pick(signature, frame) {
+        match self.face_pick(signature, frame, at) {
             Some(pick) => picks_of(vec![pick], native),
             None => unread(native),
         }
@@ -651,13 +623,14 @@ impl Projection<'_> {
 
     fn sketch(
         &self,
+        at: usize,
         sketch: &HistorySketch,
         id: &SketchId,
         owner: &FeatureId,
     ) -> Result<Sketch, CodecError> {
         let reference = match &sketch.support {
             Support::Plane(feature) => self.datum_pick(*feature)?,
-            Support::Face(signature) => self.face_selection(signature, &sketch.frame)?,
+            Support::Face(signature) => self.face_selection(signature, &sketch.frame, at)?,
         };
         Ok(Sketch {
             loops: Vec::new(),
@@ -804,16 +777,12 @@ impl Projection<'_> {
         Ok((entities, constraints))
     }
 
-    /// The operation of the state `at`. With `no_body`, no earlier state that
-    /// reads changes the bodies.
     fn operation(
         &self,
         at: usize,
         feature: &HistoryFeature,
         no_body: bool,
     ) -> Result<FeatureOperation, CodecError> {
-        // A state that does not read may have made a body, so only a feature
-        // whose earlier states all read can be a new body.
         let all_read = self.history.first_unread.is_none_or(|first| first > at);
         let new_body = all_read && no_body;
         let output = || SolidOutput {
@@ -955,7 +924,7 @@ impl Projection<'_> {
                             .iter()
                             .map(|text| signature_text(text))
                             .collect();
-                        match self.edge_picks(edge_signatures) {
+                        match self.edge_picks(edge_signatures, at) {
                             Some(picks) => picks_of(picks, native)?,
                             None => unread(native)?,
                         }
@@ -1017,7 +986,7 @@ impl Projection<'_> {
                     .iter()
                     .map(|text| signature_text(text))
                     .collect();
-                let edges = match self.edge_picks(edge_signatures) {
+                let edges = match self.edge_picks(edge_signatures, at) {
                     Some(picks) => picks_of(picks, native)?,
                     None => unread(native)?,
                 };
@@ -1085,7 +1054,7 @@ impl Projection<'_> {
                 };
                 let start = match &hole_sketch.support {
                     Support::Face(signature) => {
-                        Some(self.face_selection(signature, &hole_sketch.frame)?)
+                        Some(self.face_selection(signature, &hole_sketch.frame, at)?)
                     }
                     Support::Plane(_) => None,
                 };
@@ -1211,13 +1180,10 @@ impl Projection<'_> {
         }
     }
 
-    /// The index of the parameter with this name.
     fn parameter_named(&self, name: &str) -> Option<usize> {
         self.parameter_by_name.get(name).copied()
     }
 
-    /// The parameter with this name, where its kind satisfies `kind`. A
-    /// parameter of another kind is named in `unread`.
     fn typed(
         &self,
         name: &str,
@@ -1233,8 +1199,6 @@ impl Projection<'_> {
         }
     }
 
-    /// A length that binds the parameter with this name. A parameter that is
-    /// no length, or whose value `admits` refuses, is named in `unread`.
     fn length<T>(
         &self,
         name: &str,
@@ -1251,8 +1215,6 @@ impl Projection<'_> {
         }
     }
 
-    /// The sheet-metal rule of the root definition, where `STEP_DATA` declares
-    /// the `AD_Thickness` parameter of a sheet-metal part.
     fn sheet_metal_rule(
         &self,
         definition: &ProductDefinitionId,
@@ -1452,9 +1414,6 @@ fn datum(element: DatumElement) -> FeatureOperation {
     }))
 }
 
-/// States the design scope of the root definition: its timeline in state
-/// order, its features, its sketches, and its parameters. The result names the
-/// fields of the features that the geometry proves and no record states.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1534,18 +1493,18 @@ pub(crate) fn project(
     projection.selections =
         autograph.map(|autograph| Selections::new(ir, autograph, history, &projection.features));
     projection.radii = projection.variable_radii(ir)?;
-    for feature in &history.features {
+    for (at, feature) in history.features.iter().enumerate() {
         match &feature.operation {
             Operation::Sketch(sketch) => {
                 if let Support::Face(signature) = &sketch.support {
-                    if projection.face_pick(signature, &sketch.frame).is_none() {
+                    if projection.face_pick(signature, &sketch.frame, at).is_none() {
                         let split = projection
                             .selections
                             .as_ref()
                             .and_then(|selections| selections.split_into(signature));
                         notes.push(AlibreLossCode::HistoryFaceSelectionUnresolved.note(match split {
                             Some(pieces) => format!(
-                                "sketch {} lies on the face that topology signature {signature} names, which a later feature split into {pieces} faces of the body",
+                                "sketch {} lies on the face that topology signature {signature} names, which was split into {pieces} faces of the body",
                                 sketch.name
                             ),
                             None => format!(
@@ -1561,7 +1520,7 @@ pub(crate) fn project(
             }
             | Operation::Chamfer {
                 edge_signatures, ..
-            } if projection.edge_picks(edge_signatures).is_none() => {
+            } if projection.edge_picks(edge_signatures, at).is_none() => {
                 notes.push(AlibreLossCode::HistoryEdgeSelectionUnresolved.note(format!(
                     "state {} selects its edges by topology signature, which names no edge between two faces of the body",
                     feature.name
@@ -1677,7 +1636,7 @@ pub(crate) fn project(
         }
         if let Operation::Sketch(sketch) = &feature.operation {
             let id = &projection.sketches[&at];
-            sketches.push(projection.sketch(sketch, id, &projection.features[at])?);
+            sketches.push(projection.sketch(at, sketch, id, &projection.features[at])?);
             let (entities, constraints) = Projection::entities(sketch, id)?;
             ctx.charge_entities(
                 cadmpeg_core::decode::u64_from_index(entities.len() + constraints.len()),
@@ -1777,6 +1736,7 @@ pub(crate) fn project(
         }],
         ..DesignScope::new(definition.clone())
     });
+    ir.separate_unproduced_bodies();
     ir.design.features.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketches.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketch_entities.sort_by(|a, b| a.id.cmp(&b.id));

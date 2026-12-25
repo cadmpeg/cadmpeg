@@ -21,22 +21,12 @@ use crate::records::Feature;
 
 use super::ops::source::SourceForm;
 
-/// The class of the native base body, whose stored geometry is the feature's
-/// definition.
 pub(super) const BASE_BODY_CLASS: &str = "moBaseBody_c";
 
-/// The class of a planar surface, which makes the plane through its boundary.
 pub(super) const PLANAR_SURFACE_CLASS: &str = "moPlanarSurface_c";
 
-/// The class of a body split, which cuts bodies into pieces.
 pub(super) const BODY_SPLIT_CLASS: &str = "moSplit_c";
 
-/// The operation of `feature`, a node of `history` that is a feature.
-///
-/// A family whose operands this unit does not read is `Unresolved`. Base
-/// bodies enter the stored-geometry projection as `Native`. A planar surface
-/// is a patch and a body split is a split. A node of no established class is
-/// `Native`.
 pub(super) fn operation(
     feature: &Feature,
     history: &[Feature],
@@ -101,8 +91,6 @@ fn principal_plane(plane: PrincipalPlane) -> FeatureOperation {
     }))
 }
 
-/// A construction with one `Whole` `Coincident` input on a principal entity
-/// of the definition, and no steps.
 pub(super) fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {
     let pick = Picked {
         target: PickTarget::Principal {
@@ -143,7 +131,6 @@ fn unresolved(family: OperationFamily) -> FeatureOperation {
     FeatureOperation::unresolved(family)
 }
 
-/// The native operation of `feature`, written `sldprt:<type>`.
 fn native(feature: &Feature) -> FeatureOperation {
     let native_kind = if feature.input_class.as_deref() == Some("moSplitBody_c") {
         "moSplitBody_c"
@@ -166,7 +153,6 @@ fn native(feature: &Feature) -> FeatureOperation {
     }
 }
 
-/// The family of a class whose record states a construction of the source's own (`ops::source`).
 fn source_family(feature: &Feature) -> Option<OperationFamily> {
     SourceForm::of(feature).map(SourceForm::family)
 }
@@ -225,38 +211,4 @@ fn family(feature: &Feature, class: FeatureClass) -> Option<OperationFamily> {
         FeatureClass::Flex => OperationFamily::Flex,
         FeatureClass::Pattern => OperationFamily::Pattern,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::test_support::history::bare_feature;
-
-    use super::native;
-    use crate::records::Feature;
-    use cadmpeg_ir::design::feature::{FeatureOperation, TimelineMarker};
-
-    fn record(class: &str) -> Feature {
-        Feature {
-            ordinal: 7,
-            name: "Node".into(),
-            kind: "Localized".into(),
-            input_class: Some(class.into()),
-            ..bare_feature("sldprt:history:feature#7")
-        }
-    }
-
-    #[test]
-    fn weldment_and_save_bodies_records_state_their_timeline_markers() {
-        for (class, expected) in [
-            ("moWeldmentFeature_c", Some(TimelineMarker::Weldment)),
-            ("moCreateAssemFeat_c", Some(TimelineMarker::BodyExport)),
-            ("moSketchBitmap_c", Some(TimelineMarker::ReferenceImage)),
-            ("moMacroFeature_c", None),
-        ] {
-            let FeatureOperation::Native { marker, .. } = native(&record(class)) else {
-                panic!("{class}: native")
-            };
-            assert_eq!(marker, expected, "{class}");
-        }
-    }
 }

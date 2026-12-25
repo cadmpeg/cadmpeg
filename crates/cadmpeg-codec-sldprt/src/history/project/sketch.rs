@@ -17,19 +17,10 @@ use crate::resolved_features::scalars::feature_object_name;
 
 const EPS_BLOCK_ORIGIN_AGREEMENT: f64 = 1.0e-8;
 
-/// How far a block placement may leave the plane of the copies: its axes by
-/// the sine of the angle, and its origin by the distance over one plus the
-/// distance between the two origins.
 const EPS_BLOCK_IN_PLANE: f64 = 1.0e-8;
 
-/// The key of a sketch assembled from the instances of a block sequence,
-/// after the `#` of its identifier. Such a sketch lies in the plane the first
-/// instance establishes. Any other sketch that holds block copies is the
-/// owning profile's own sketch.
 pub(crate) const BLOCK_PROFILE_SKETCH_KEY: &str = "block-profile:";
 
-/// The plane of a sketch that holds the copies of a block, in the coordinates
-/// that a block placement maps into.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BlockPlane {
     pub(crate) origin: Point3,
@@ -38,16 +29,10 @@ pub(crate) struct BlockPlane {
     v_axis: Vector3,
 }
 
-/// A block placement in the plane of the copies.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BlockInPlane {
-    /// The map from the coordinates of the definition into the coordinates of
-    /// the plane.
     pub(crate) transform: Transform2,
-    /// The image of the origin of the definition.
     pub(crate) insertion: FinitePoint2,
-    /// The angle from the `u` axis of the sketch to the image of the `u` axis
-    /// of the definition.
     pub(crate) angle: Angle,
     pub(crate) scale: PositiveReal,
     /// Whether the image of the `v` axis runs a quarter turn clockwise from
@@ -56,7 +41,6 @@ pub(crate) struct BlockInPlane {
 }
 
 impl BlockPlane {
-    /// The plane of the owning sketch, whose coordinates a placement states.
     pub(crate) const HOST: Self = Self {
         origin: Point3 {
             x: 0.0,
@@ -80,7 +64,6 @@ impl BlockPlane {
         },
     };
 
-    /// The plane of the copies that `sketch` holds.
     pub(crate) fn of(sketch: &Sketch) -> Option<Self> {
         if !sketch.id.as_str().contains(BLOCK_PROFILE_SKETCH_KEY) {
             return Some(Self::HOST);
@@ -95,7 +78,6 @@ impl BlockPlane {
         })
     }
 
-    /// The plane that the first instance of a block sequence establishes.
     pub(crate) fn of_first(placement: Transform) -> Option<Self> {
         let axis = |axis| placement.apply_vector(axis)?.unit();
         let u_axis = axis(Vector3::new(1.0, 0.0, 0.0))?;
@@ -108,21 +90,17 @@ impl BlockPlane {
         })
     }
 
-    /// The coordinates of the foot of `point` in the plane.
     pub(crate) fn foot(&self, point: Point3) -> Option<FinitePoint2> {
         let delta = point.vector_from(self.origin);
         FinitePoint2::new(Point2::new(delta.dot(self.u_axis), delta.dot(self.v_axis)))
     }
 
-    /// The coordinates of `point`, where it lies in the plane.
     pub(crate) fn point(&self, point: Point3) -> Option<FinitePoint2> {
         let delta = point.vector_from(self.origin);
         (delta.dot(self.normal).abs() <= EPS_BLOCK_IN_PLANE * (1.0 + delta.norm()))
             .then(|| self.foot(point))?
     }
 
-    /// The rotation, the scale and the shift of `placement`, where it is a
-    /// similarity that keeps the definition in the plane.
     pub(crate) fn place(&self, placement: Transform) -> Option<BlockInPlane> {
         let scale = placement.similarity(EPS_BLOCK_IN_PLANE)?.scale;
         let insertion = self.point(placement.apply_point(Point3::new(0.0, 0.0, 0.0))?.get())?;
@@ -144,8 +122,6 @@ impl BlockPlane {
     }
 }
 
-/// The map from the coordinates of a block definition into the coordinates of
-/// its owning sketch that an instance states.
 pub(crate) fn sketch_block_placement(
     feature: &Feature,
     history: &FeatureHistory,
@@ -261,7 +237,6 @@ mod tests {
             [[0.0, -2.0, 0.0], [2.0, 0.0, 20.0]]
         );
         assert!(!turned.mirrored);
-        // A mirrored instance is a half turn about an axis of the plane.
         let mirrored = place([
             [-1.0, 0.0, 0.0, 3.0],
             [0.0, 1.0, 0.0, 0.0],

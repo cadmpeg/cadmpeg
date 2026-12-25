@@ -2,26 +2,25 @@
 //! Decode MetaStream-bounded common sheet-metal settings frames.
 
 use super::sheet_metal_rule_record;
-use crate::bytes::{lp_ascii_filtered_view, take_reference, Reference};
 use crate::container::ContainerScan;
 use crate::layout::sheet_metal_settings_prefix as settings_prefix;
 use crate::loss::F3dLossCode;
 use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
-use crate::records::identity::Located;
-use crate::records::sheet_metal_settings::{
+use cadmpeg_core::container::{ContainerEntry, ContainerRole};
+use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, take_reference, Reference};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::references::tagged_row;
+use cadmpeg_f3d_native::records::sheet_metal_settings::{
     slot_roles_hold, DesignRuleReliefs, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
     DesignSheetMetalSettingsWire, V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID,
     SETTINGS_GUID, SETTINGS_VERSIONS,
 };
-use cadmpeg_core::container::{ContainerEntry, ContainerRole};
-use cadmpeg_core::decode::{u64_from_index, View};
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use std::collections::{HashMap, HashSet};
 
-/// Settings also occur in the flat-pattern asset's Design segment. This does
-/// not admit that asset to feature or parameter decoding.
 pub(super) fn is_settings_stream(
     scan: &ContainerScan,
     entry: &ContainerEntry,
@@ -38,7 +37,7 @@ pub(super) fn is_settings_stream(
     entry.role == role
         && entry
             .name
-            .strip_prefix(crate::ids::FLAT_PATTERN_FOLDER)
+            .strip_prefix(cadmpeg_f3d_native::ids::FLAT_PATTERN_FOLDER)
             .and_then(|name| name.strip_prefix("Design1/"))
             == Some(member)
 }
@@ -51,16 +50,12 @@ pub(super) fn has_supported_settings(meta: &crate::metastream::MetaStream) -> bo
     })
 }
 
-/// The stream and record index of every record a settings record links: the
-/// record itself, its present input slots, and its rule, presentation, owner
-/// and context records. Their headers are kept with the Design record
-/// headers.
 pub(crate) fn linked_record_indices(settings: &[DesignSheetMetalSettings]) -> Vec<(String, u32)> {
     settings
         .iter()
         .flat_map(|settings| {
-            let stream = crate::ids::native_stream(settings.id())
-                .unwrap_or(crate::ids::DEFAULT_STREAM)
+            let stream = cadmpeg_f3d_native::ids::native_stream(settings.id())
+                .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM)
                 .to_owned();
             settings
                 .record_references()
@@ -70,7 +65,6 @@ pub(crate) fn linked_record_indices(settings: &[DesignSheetMetalSettings]) -> Ve
         .collect()
 }
 
-/// The losses of the settings records that decode under an assumption.
 pub(crate) fn assumptions(settings: &[DesignSheetMetalSettings]) -> Vec<LossNote> {
     let mut losses = Vec::new();
     for settings in settings {
@@ -179,7 +173,7 @@ fn rule_thickness(
         }
     }
     view.skip(rule::FIRST_ENTRY_NAME - rule::ENTRY_WORD)?;
-    let (name, width) = crate::bytes::lp_utf16_bounded(view.unread(), 0, 1..=64)?;
+    let (name, width) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(view.unread(), 0, 1..=64)?;
     if name != "Thickness" || width != rule::THICKNESS - rule::FIRST_ENTRY_NAME {
         return None;
     }
@@ -215,9 +209,6 @@ fn local(view: &mut View<'_>) -> Result<Option<u64>, ()> {
         _ => Err(()),
     }
 }
-/// The target of the nullable local reference at `view`, and whether the
-/// reference carries an inline type GUID. The GUID is that of the target's
-/// registration.
 fn typed_local(
     view: &mut View<'_>,
     types: &crate::design::decode::meta::StreamTypes<'_>,
@@ -241,7 +232,6 @@ fn typed_local(
     Some(read)
 }
 
-/// What the settings of a rule repeat from its record.
 #[derive(Clone, Default)]
 struct Rule {
     thickness: Option<(PositiveReal, u64)>,
@@ -252,12 +242,10 @@ struct Rule {
     assumed: bool,
 }
 
-/// The primary frames of one settings stream and the registrations that type
-/// them.
 struct SettingsStream<'a> {
     entry_name: &'a str,
     bytes: &'a [u8],
-    registrations: &'a [crate::records::entity_header::SegmentTypeData],
+    registrations: &'a [cadmpeg_f3d_native::records::entity_header::SegmentTypeData],
     primary: &'a HashSet<u64>,
     by_entity: &'a crate::design::decode::meta::StreamTypes<'a>,
     frames_by_entity: &'a HashMap<u64, &'a PrimaryRecordFrame>,
@@ -298,7 +286,6 @@ impl SettingsStream<'_> {
         })
     }
 
-    /// The settings record at `frame`, with the values of the rule it names.
     fn record(
         &self,
         frame: &PrimaryRecordFrame,
@@ -374,7 +361,7 @@ fn parse_settings(
     version: u32,
     primary: &HashSet<u64>,
     types: &crate::design::decode::meta::StreamTypes<'_>,
-    registrations: &[crate::records::entity_header::SegmentTypeData],
+    registrations: &[cadmpeg_f3d_native::records::entity_header::SegmentTypeData],
 ) -> Option<SettingsFields> {
     let read = |mask_first| {
         parse_order(
@@ -405,13 +392,12 @@ fn parse_order(
     version: u32,
     primary: &HashSet<u64>,
     types: &crate::design::decode::meta::StreamTypes<'_>,
-    registrations: &[crate::records::entity_header::SegmentTypeData],
+    registrations: &[cadmpeg_f3d_native::records::entity_header::SegmentTypeData],
     mask_first: bool,
 ) -> Option<SettingsFields> {
     let mut view = View::over_retained(bytes.get(frame.start..frame.end)?);
     let primary_class = header(&mut view, frame.entity_id)?;
-    let ordinal = primary_class.parse::<usize>().ok()?.checked_sub(256)?;
-    let registration = registrations.get(ordinal)?;
+    let registration = registrations.get(tagged_row(primary_class)?)?;
     if !registration
         .type_guid
         .as_str()
@@ -514,9 +500,8 @@ fn parse_order(
         *held = inline_types;
     }
     let paired_class = header(&mut view, frame.entity_id)?;
-    let ordinal = paired_class.parse::<usize>().ok()?.checked_sub(256)?;
     if !registrations
-        .get(ordinal)?
+        .get(tagged_row(paired_class)?)?
         .type_guid
         .as_str()
         .eq_ignore_ascii_case(PAIRED_GUID)
@@ -544,6 +529,3 @@ fn parse_order(
         mask_order_assumed: false,
     })
 }
-
-#[cfg(test)]
-mod tests;

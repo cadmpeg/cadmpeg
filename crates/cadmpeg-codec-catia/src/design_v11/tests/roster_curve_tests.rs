@@ -2,7 +2,6 @@
 //! Compact sketch curves that the roster selects (`catia.md` §7.3).
 
 use cadmpeg_ir::codec::DecodeOptions;
-use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, Derivation, DerivationMode, EntityDefinition, EntityForm, Planar, PlanarCurve,
     SketchEntity, SketchPlane,
@@ -44,8 +43,6 @@ fn spline_packet(bound0: f64, bound1: f64) -> Vec<u8> {
     bytes
 }
 
-/// Decode a part whose entity 5 is a compact sketch with `roster` as its
-/// object payload.
 fn decode_roster(
     classes: &[&str],
     members: Vec<ValuedEntity>,
@@ -205,8 +202,6 @@ fn roster_members_have_persistent_identities_and_prefixes() {
     );
 }
 
-/// A list field of `count` equal members, each with the null persistent
-/// identity.
 fn repeated_field(first: &[u8], entity: u8, count: u32) -> Vec<u8> {
     let members = u32::try_from(first.len() / 2).expect("fixture count") + count;
     let mut field = vec![FTR_LIST];
@@ -218,8 +213,6 @@ fn repeated_field(first: &[u8], entity: u8, count: u32) -> Vec<u8> {
     field
 }
 
-/// The fit points of a spline are read once, also where the roster names the
-/// spline many times.
 #[test]
 fn a_repeated_spline_is_one_roster_member() {
     let count = 1 << 15;
@@ -328,8 +321,6 @@ fn an_element_has_the_scalars_of_its_property() {
     );
 }
 
-/// The support record of a sketch on the plane 4, with the axis records 14 to
-/// 16.
 fn support(entity_id: u8, axes: [&'static str; 3]) -> Vec<NamedEntity> {
     let frame = vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 3.0, 4.0, 5.0];
     let mut records = vec![NamedEntity::new(entity_id, "SketchSupport")
@@ -407,7 +398,6 @@ fn an_early_sketch_has_its_frame_and_its_elements() {
     assert!(decode(&[6, 7, 8, 9], None).ir().design.sketches.is_empty());
 }
 
-/// The one element of a sketch whose roster lists the set 7 of `class`.
 fn decode_set(
     class: &'static str,
     source: Option<u8>,
@@ -498,8 +488,6 @@ fn a_projected_element_has_its_source_and_its_curve() {
     assert_eq!(design_findings(&result), Vec::<String>::new());
 }
 
-/// An element whose `DataType` has no reading keeps its source. An element
-/// with neither is not stated.
 #[test]
 fn a_projected_element_without_a_curve_keeps_its_source() {
     let element = || {
@@ -527,7 +515,6 @@ fn a_projected_element_without_a_curve_keeps_its_source() {
     }
 }
 
-/// An element that two sets list is one element, of the first set.
 #[test]
 fn an_element_of_two_projected_sets_is_stated_once() {
     let line = [0.0, 0.0, 1.0, 0.0, 0.0, 4.0, 1.0];
@@ -562,13 +549,48 @@ fn an_element_of_two_projected_sets_is_stated_once() {
     assert_eq!(design_findings(&result), Vec::<String>::new());
 }
 
-/// A sketch with only its support charges nothing.
 #[test]
-fn an_empty_sketch_is_complete() {
-    let mut records = vec![NamedEntity::new(5, "PRTSketch")
-        .named("Sketch")
-        .one("AbsoluteAxis", 6)
-        .list("_FtrList", &[6])];
+fn curve_endpoints_and_centers_assign_defining_roles() {
+    let mut records = vec![
+        NamedEntity::new(5, "PRTSketch")
+            .named("Sketch")
+            .one("AbsoluteAxis", 6)
+            .list("_FtrList", &[6, 7, 8, 9, 10, 11, 12, 13]),
+        reals(NamedEntity::new(7, "2DPoint"), &[0.0, 0.0]),
+        reals(NamedEntity::new(8, "2DPoint"), &[4.0, 0.0]),
+        reals(
+            NamedEntity::new(9, "2DLine"),
+            &[0.0, 0.0, 1.0, 0.0, 0.0, 4.0, 1.0],
+        )
+        .one("StartPoint", 7)
+        .one("EndPoint", 8),
+        reals(
+            NamedEntity::new(10, "2DCircle"),
+            &[4.0, 0.0, 0.0, 2.0, 0.0, std::f64::consts::TAU, 1.0],
+        )
+        .one("Center", 8),
+        reals(
+            NamedEntity::new(11, "2DEllipse"),
+            &[0.0, 0.0, 0.0, 3.0, 2.0, 0.0, std::f64::consts::TAU, 1.0],
+        )
+        .one("Center", 7),
+        // Origin target (entity 14 from `support`) is a frame principal, not a sketch entity.
+        reals(
+            NamedEntity::new(12, "2DCircle"),
+            &[0.0, 0.0, 0.0, 1.0, 0.0, std::f64::consts::TAU, 1.0],
+        )
+        .one("Center", 14),
+        NamedEntity::new(13, "R7ProjectedGeometrySet")
+            .one("ImportedGeometry", 4)
+            .list("_FtrList", &[18]),
+        reals(
+            NamedEntity::new(18, "R7Imported3DGeometry"),
+            &[0.0, 0.0, 1.0, 0.0, 0.0, 4.0, 1.0],
+        )
+        .property("DataType", Property::Integer(2))
+        .one("StartPoint", 7)
+        .one("EndPoint", 8),
+    ];
     records.extend(support(
         6,
         ["2DAxis_Origin", "2DAxis_HDirection", "2DAxis_VDirection"],
@@ -577,18 +599,248 @@ fn an_empty_sketch_is_complete() {
         outer_container_catpart(&named_part(&[5], records)).0,
         &DecodeOptions::default(),
     );
-    let sketch = &result.ir().design.sketches[0];
-    assert!(sketch_entities(&result).is_empty());
-    assert!(!has_loss(
-        &result,
-        CatiaLossCode::DesignSketchEntitiesUnread,
-        sketch.id.as_str()
-    ));
-    let SketchPlane::Placed(plane) = &sketch.plane else {
-        panic!("a placed sketch");
+    let entities = sketch_entities(&result);
+    let free_line = entities
+        .iter()
+        .find(|item| {
+            matches!(
+                &item.definition,
+                EntityDefinition::Free(PlanarCurve::Line { .. })
+            )
+        })
+        .expect("free line")
+        .id
+        .clone();
+    let circle_at_end = entities
+        .iter()
+        .find(|item| {
+            matches!(
+                &item.definition,
+                EntityDefinition::Free(PlanarCurve::Circle { radius, .. })
+                    if (radius.get() - 2.0).abs() < 1e-9
+            )
+        })
+        .expect("circle r=2")
+        .id
+        .clone();
+    let circle_at_origin = entities
+        .iter()
+        .find(|item| {
+            matches!(
+                &item.definition,
+                EntityDefinition::Free(PlanarCurve::Circle { radius, .. })
+                    if (radius.get() - 1.0).abs() < 1e-9
+            )
+        })
+        .expect("circle r=1")
+        .id
+        .clone();
+    let ellipse = entities
+        .iter()
+        .find(|item| {
+            matches!(
+                &item.definition,
+                EntityDefinition::Free(PlanarCurve::Ellipse { .. })
+            )
+        })
+        .expect("ellipse")
+        .id
+        .clone();
+    let derived_line = entities
+        .iter()
+        .find(|item| matches!(&item.definition, EntityDefinition::Defined { .. }))
+        .expect("derived line")
+        .id
+        .clone();
+    let roles_of = |coords: [f64; 2]| {
+        entities
+            .iter()
+            .find(|item| point_at(item) == Some(coords))
+            .expect("point")
+            .roles
+            .iter()
+            .map(|role| (role.of.clone(), role.role.clone()))
+            .collect::<Vec<_>>()
     };
-    assert!(matches!(
-        plane.inputs[0].reference,
-        Some(InputReference::Picks(_))
+    let start_roles = roles_of([0.0, 0.0]);
+    assert!(start_roles.contains(&(free_line.clone(), DefiningRole::Start)));
+    assert!(start_roles.contains(&(ellipse, DefiningRole::Center)));
+    assert!(start_roles.contains(&(derived_line.clone(), DefiningRole::Start)));
+    let end_roles = roles_of([4.0, 0.0]);
+    assert!(end_roles.contains(&(free_line, DefiningRole::End)));
+    assert!(end_roles.contains(&(circle_at_end, DefiningRole::Center)));
+    assert!(end_roles.contains(&(derived_line, DefiningRole::End)));
+    assert!(
+        entities
+            .iter()
+            .flat_map(|item| &item.roles)
+            .all(|role| role.of != circle_at_origin),
+        "origin target must assign no role"
+    );
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+}
+
+/// `CurrentCenterLine` marks a line as a centerline regardless of `MngFlgs`.
+#[test]
+fn current_center_line_marks_its_line_without_mng_flgs() {
+    let mut records = vec![
+        NamedEntity::new(5, "PRTSketch")
+            .named("Sketch")
+            .one("AbsoluteAxis", 6)
+            .one("CurrentCenterLine", 7)
+            .list("_FtrList", &[6, 7, 8]),
+        reals(
+            NamedEntity::new(7, "2DLine"),
+            &[0.0, 0.0, 1.0, 0.0, 0.0, 4.0, 1.0],
+        ),
+        reals(
+            NamedEntity::new(8, "2DLine"),
+            &[0.0, 1.0, 1.0, 0.0, 0.0, 4.0, 1.0],
+        ),
+    ];
+    records.extend(support(
+        6,
+        ["2DAxis_Origin", "2DAxis_HDirection", "2DAxis_VDirection"],
     ));
+    let result = super::decode(
+        outer_container_catpart(&named_part(&[5], records)).0,
+        &DecodeOptions::default(),
+    );
+    let entities = sketch_entities(&result);
+    let flags = |v: f64| {
+        let entity = entities
+            .iter()
+            .find(|item| {
+                matches!(
+                    &item.definition,
+                    EntityDefinition::Free(PlanarCurve::Line { start, .. })
+                        if (start.get().v - v).abs() < 1e-9
+                )
+            })
+            .expect("line");
+        (entity.construction, entity.centerline)
+    };
+    assert_eq!(flags(0.0), (Some(true), Some(true)));
+    assert_eq!(flags(1.0), (Some(false), Some(false)));
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+}
+
+/// Nonblank `MMAlias` on `PRTSketch` populates the owning sketch feature's name
+/// (neutral projection moves `Sketch::name` onto the owner per §6.1); blank or
+/// absent values leave the feature name unset (or fall back to the second field).
+#[test]
+fn sketch_mm_alias_sets_the_sketch_name() {
+    let decode_alias = |alias: Option<&'static str>| {
+        let mut sketch = NamedEntity::new(5, "PRTSketch")
+            .named("Sketch")
+            .one("AbsoluteAxis", 6)
+            .list("_FtrList", &[6]);
+        if let Some(alias) = alias {
+            sketch = sketch.property("MMAlias", Property::Text(alias));
+        }
+        let mut records = vec![sketch];
+        records.extend(support(
+            6,
+            ["2DAxis_Origin", "2DAxis_HDirection", "2DAxis_VDirection"],
+        ));
+        let result = super::decode(
+            outer_container_catpart(&named_part(&[5], records)).0,
+            &DecodeOptions::default(),
+        );
+        let sketch = &result.ir().design.sketches[0];
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|f| f.id == sketch.owner)
+            .expect("owning sketch feature");
+        assert_eq!(sketch.name, None);
+        feature.name.clone()
+    };
+    assert_eq!(
+        decode_alias(Some("BaseProfile")),
+        Some("BaseProfile".to_owned())
+    );
+    assert_eq!(decode_alias(Some("   ")), Some("Sketch".to_owned()));
+    assert_eq!(decode_alias(None), Some("Sketch".to_owned()));
+}
+
+/// A sketch of `curve`, which selects the points 11 and 12 at `positions`, and
+/// the roles that each point holds.
+fn point_roles(curve: NamedEntity, positions: [[f64; 2]; 2]) -> [Vec<DefiningRole>; 2] {
+    let mut records = vec![
+        NamedEntity::new(5, "PRTSketch")
+            .named("Sketch")
+            .one("AbsoluteAxis", 6)
+            .list("_FtrList", &[6, 10, 11, 12]),
+        curve,
+        reals(NamedEntity::new(11, "2DPoint"), &positions[0]),
+        reals(NamedEntity::new(12, "2DPoint"), &positions[1]),
+    ];
+    records.extend(support(
+        6,
+        ["2DAxis_Origin", "2DAxis_HDirection", "2DAxis_VDirection"],
+    ));
+    let result = super::decode(
+        outer_container_catpart(&named_part(&[5], records)).0,
+        &DecodeOptions::default(),
+    );
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+    let entities = sketch_entities(&result);
+    let curve = &entities[0].id;
+    [1, 2].map(|at| {
+        let roles = entities[at].roles.iter();
+        roles
+            .map(|held| {
+                assert_eq!(&held.of, curve);
+                held.role.clone()
+            })
+            .collect()
+    })
+}
+
+/// The points that a curve selects hold the roles of the places where they
+/// lie. An arc with sense negative one starts at its second bound.
+#[test]
+fn the_points_that_a_curve_selects_hold_its_roles() {
+    use std::f64::consts::FRAC_PI_2;
+    use DefiningRole::{Center, End, Start};
+
+    let ends = |curve: NamedEntity| curve.one("StartPoint", 11).one("EndPoint", 12);
+    let line = || {
+        reals(
+            NamedEntity::new(10, "2DLine"),
+            &[1.0, 2.0, 0.0, 1.0, 0.0, 6.0, 1.0],
+        )
+    };
+    let arc = |sense: f64| {
+        reals(
+            NamedEntity::new(10, "2DCircle"),
+            &[0.0, 0.0, 0.0, 2.0, 0.0, FRAC_PI_2, sense],
+        )
+    };
+    let stored = [[1.0, 2.0], [1.0, 8.0]];
+    assert_eq!(point_roles(ends(line()), stored), [vec![Start], vec![End]]);
+    // The second point lies at no end of the line.
+    assert_eq!(
+        point_roles(ends(line()), [[1.0, 2.0], [1.0, 8.1]]),
+        [vec![Start], vec![]]
+    );
+    // The origin of the sketch is no element.
+    let origin = line().one("StartPoint", 14).one("EndPoint", 12);
+    assert_eq!(point_roles(origin, stored), [vec![], vec![End]]);
+    let quarter = [[2.0, 0.0], [0.0, 2.0]];
+    assert_eq!(
+        point_roles(ends(arc(1.0)), quarter),
+        [vec![Start], vec![End]]
+    );
+    assert_eq!(
+        point_roles(ends(arc(-1.0)), quarter),
+        [vec![End], vec![Start]]
+    );
+    assert_eq!(
+        point_roles(arc(1.0).one("Center", 11), [[0.0, 0.0], [0.0, 2.0]]),
+        [vec![Center], vec![]]
+    );
 }

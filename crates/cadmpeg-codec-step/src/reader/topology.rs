@@ -15,7 +15,7 @@ use super::{
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::draft::{CommitSession, DraftError, ModelDraft};
 use cadmpeg_ir::eval::edge_range::model_curve_interval;
 use cadmpeg_ir::eval::end_order::EndMisses;
@@ -40,6 +40,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, Loop, PcurveUse,
     Region, Sense, Shell, Vertex,
@@ -90,9 +91,6 @@ fn push_source_identity<T>(groups: &mut BTreeMap<u64, NonemptyGroup<T>>, source:
     }
 }
 
-/// A recovered neutral face cannot fully represent conflicting source roles.
-/// Withdraw those claims so exact face and bound records enter source fidelity,
-/// including bounds also referenced by another, conforming face.
 pub(super) fn retain_noncanonical_face_sources(
     exchange: &Exchange,
     topology: &TopologyData,
@@ -141,8 +139,6 @@ fn topology_commit_error(context: &str, error: &DraftError) -> Result<String, Co
     }
 }
 
-/// The members of drafts that the commit session refused, with the reason
-/// for each refusal.
 #[derive(Default)]
 struct Rejected {
     members: Vec<(u64, String)>,
@@ -171,8 +167,6 @@ impl Rejected {
     }
 }
 
-/// Gives each member that a build omitted or a commit refused the reason it
-/// is lost.
 fn lost_members(
     owner: &str,
     member: &str,
@@ -195,10 +189,6 @@ fn lost_members(
         .collect()
 }
 
-/// Settles the lost members of a wireframe model `owner`. The members of a
-/// model that committed a body join `unresolved`, each with the reason it is
-/// lost. A model that committed no body gives up as a whole for `failure`,
-/// and each lost member drops with it as the record `record` names for it.
 fn settle_lost_members(
     exchange: &Exchange,
     owner: u64,
@@ -220,19 +210,6 @@ fn settle_lost_members(
     }
 }
 
-/// Which representation of an assembly placement is the PARENT's and which the CHILD's.
-///
-/// Taken from STEP's own structure, not from argument order:
-/// `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(rel, pds)` says *`rel` places the component named by
-/// `pds`*; `pds` wraps the `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, whose relating and related product
-/// definitions are the parent and the child; and `SHAPE_DEFINITION_REPRESENTATION` maps each
-/// definition to its representation.
-///
-/// Argument order is not the discriminator: writers disagree about it. Some name the assembly's
-/// representation first and others the component's.
-///
-/// The map holds every relationship a `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` names: `Some` with
-/// the parent and child representations when the chain resolves, `None` when it does not.
 fn assembly_placement_orientation(exchange: &Exchange) -> BTreeMap<u64, Option<(u64, u64)>> {
     let mut definition_representation = BTreeMap::<u64, u64>::new();
     for (_, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
@@ -296,21 +273,6 @@ fn assembly_placement_orientation(exchange: &Exchange) -> BTreeMap<u64, Option<(
     oriented
 }
 
-/// A product shape can use a placement-only `SHAPE_REPRESENTATION` and link
-/// it to the body-producing representation with `SHAPE_REPRESENTATION_RELATIONSHIP`.
-/// Such a link is undirected for body reachability; retain both endpoints
-/// in one indexed graph so resolution does not rescan the exchange per call.
-///
-/// An assembly component's placement is a `SHAPE_REPRESENTATION_RELATIONSHIP` too: the complex
-/// entity with `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` that a
-/// `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` names. Kept undirected, it lets a component reach the
-/// bodies of the assembly that places it. Such a placement is a one-way edge from the parent's
-/// representation to the child's, oriented by [`assembly_placement_orientation`]; one whose
-/// structure does not resolve is left out. The edge joins the two definitions' representations,
-/// not the relationship's own endpoints: an endpoint no definition owns directly can be the
-/// component's geometry, and an edge into it would list the component's body as the assembly's. A transformed relationship that no
-/// `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` names is not an assembly placement and stays
-/// undirected.
 fn shape_representation_relationships(
     exchange: &Exchange,
 ) -> std::collections::BTreeMap<u64, std::vec::Vec<u64>> {
@@ -492,9 +454,6 @@ pub(super) fn decode(
         }
     }
     let mut built_wire_models = BTreeSet::new();
-    // The edge sets and shells that a model omits or a commit rejects. Each
-    // that no other model or root builds is given up after every model and
-    // root is built.
     let mut unresolved = Vec::new();
     let mut built_wire_sets = BTreeSet::new();
     for (&representation, record) in exchange.records() {
@@ -661,9 +620,6 @@ pub(super) fn decode(
     let scope_distinct_roots = root_sources.len() > 1;
     let mut built_roots = BTreeMap::<RootKey, RootBuilt>::new();
     let mut admissions: Vec<PcurveAdmission> = Vec::new();
-    // Pcurve evaluation uses the geometry fixed before topology drafting.
-    // Build each distinct root against one index, then admit its draft through
-    // the commit session after releasing the immutable geometry borrow.
     let mut failed_roots = Vec::new();
     let mut root_outcomes = {
         let index = (!decoded_pcurves.is_empty())
@@ -768,15 +724,10 @@ pub(super) fn decode(
                 }
                 body_ids.push(built.body_id.clone());
                 result.claims.append(std::mem::take(&mut built.typed));
-                // A rejected draft transfers no relation, so only a committed
-                // body contributes its admitted relations to the document.
                 admissions.append(&mut built.pcurve_admissions);
             }
         }
         if body_ids.is_empty() {
-            // A root that fails first on a lost record and whose drafts the
-            // commit rejects none of drops with that record, so the record's
-            // charge names the root's shells and faces.
             match lost_need.filter(|_| rejected.is_empty()) {
                 Some(needs) => exchange.lost().drop_with(id, needs),
                 None => exchange.lost().give_up(
@@ -799,10 +750,6 @@ pub(super) fn decode(
             unresolved.extend(lost_members(&label, "shell", failures, rejected));
         }
     }
-    // A failed root drops the base shell of each of its shells and the faces
-    // of that shell, each named by the id the root mints for it. A shell
-    // that another root built, and a face that another root holds, stay in
-    // the document.
     let held_faces = commit_session
         .document()
         .geometry
@@ -840,8 +787,6 @@ pub(super) fn decode(
             }
         }
     }
-    // A shell or edge set that another model or root built stays in the
-    // document.
     for (source, why) in unresolved {
         let base = shells.get(&source).map_or(source, |shell| shell.base);
         if !(result.body_by_shell.contains_key(&source)
@@ -851,12 +796,9 @@ pub(super) fn decode(
             exchange.lost().give_up(source, Cause::Undecoded, why);
         }
     }
-    // Every admitted relation shares one class of unproved invariant, so the
-    // document reports the class once with its count and named examples.
     if let Some(note) = pcurve_admission_note(&admissions) {
         result.losses.push(note);
     }
-    // Resolve source geometry before committing generated topology.
     let document = commit_session.document();
     let index = ModelIndex::new_model_only(document);
     let mut geometric_sets = Vec::new();
@@ -990,7 +932,6 @@ pub(super) fn decode(
     Ok(result)
 }
 
-/// Each geometric set among the items of `representation`, with its members.
 fn geometric_sets<'a>(
     representation: &'a RawRecord,
     exchange: &'a Exchange,
@@ -1208,8 +1149,6 @@ fn note_failure(failure: &mut Option<BuildFailure>, record_id: u64, carrier_kind
     });
 }
 
-/// Builds each member that the `entity` wireframe model lists. `build` takes a
-/// member and whether the model lists more than one.
 fn build_wire_members(
     id: u64,
     exchange: &Exchange,
@@ -1284,11 +1223,7 @@ fn build_wire_set(
     scoped: bool,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<Built>, CodecError> {
-    let WireSources {
-        vdefs,
-        edefs,
-        point_positions,
-    } = sources;
+    let edefs = sources.edefs;
     let Some(set) = exchange.records().get(set_id) else {
         return Ok(None);
     };
@@ -1311,127 +1246,150 @@ fn build_wire_set(
     {
         typed.remove(set_id);
     }
-    let mut used_vertices = BTreeSet::new();
-    let mut wire_edges = Vec::new();
-    let mut built_edges = Vec::new();
-    for edge_id in used_edges.iter().filter_map(Value::reference) {
-        let Some(edge) = edefs.get(&edge_id) else {
-            return Ok(None);
-        };
-        let (start, end) = edge.curve_vertices();
-        let edge_suffix = IdentityKeyTail::empty()
-            .dash(key_word!("wire"))
-            .dash(id)
-            .dash(key_word!("set"))
-            .dash(set_id);
-        let ir_id = EdgeId::from(ids::data(
-            kind!("edge"),
-            IdentityKey::from(edge_id).with_tail(&edge_suffix),
-        ));
-        let vertex_suffix = IdentityKeyTail::empty()
-            .dash(key_word!("wire"))
-            .dash(id)
-            .dash(key_word!("set"))
-            .dash(set_id);
-        wire_edges.push(ir_id.clone());
-        built_edges.push(Edge {
-            id: ir_id,
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(edge_curve_id_reported(
-                edge_id, edge, exchange, losses,
-            )),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::from(ids::data(
-                    kind!("vertex"),
-                    IdentityKey::from(start).with_tail(&vertex_suffix),
-                )),
-                VertexId::from(ids::data(
-                    kind!("vertex"),
-                    IdentityKey::from(end).with_tail(&vertex_suffix),
-                )),
-            )),
-            tolerance: None,
-        });
-        used_vertices.insert(start);
-        used_vertices.insert(end);
-        typed.insert(edge_id);
-        if let Some(parent) = edge.parent() {
-            typed.insert(parent);
-        }
-    }
-    let vertex_suffix = IdentityKeyTail::empty()
+    let tail = IdentityKeyTail::empty()
         .dash(key_word!("wire"))
         .dash(id)
         .dash(key_word!("set"))
         .dash(set_id);
-    let mut built_vertices = Vec::new();
-    for vertex_id in used_vertices {
-        let Some(vertex) = vdefs.get(&vertex_id) else {
+    let mut uses = Vec::new();
+    for edge_id in used_edges.iter().filter_map(Value::reference) {
+        let Some(edge) = edefs.get(&edge_id) else {
             return Ok(None);
         };
-        if point_positions.get(vertex.point).is_none() {
-            return Ok(None);
+        let ir_id = ids::data(kind!("edge"), IdentityKey::from(edge_id).with_tail(&tail));
+        uses.push((edge_id, EdgeId::from(ir_id)));
+        let (start, end) = edge.vertices();
+        for claim in [Some(edge_id), edge.parent(), Some(start), Some(end)] {
+            typed.extend(claim);
         }
-        built_vertices.push(Vertex {
-            id: VertexId::from(ids::data(
-                kind!("vertex"),
-                IdentityKey::from(vertex_id).with_tail(&vertex_suffix),
-            )),
-            point: PointId::from(ids::data(kind!("point"), vertex.point)),
-            tolerance: None,
-        });
-        typed.insert(vertex_id);
     }
-    let body = BodyId::from(ids::data(
-        kind!("body"),
-        IdentityKey::from(id).with_tail(&suffix),
-    ));
-    let region = RegionId::from(ids::data(
-        kind!("region"),
-        IdentityKey::from(id).with_tail(&suffix),
-    ));
-    let shell = wire_set_shell(id, set_id, scoped);
-    if wire_edges.is_empty() {
-        losses.push(StepLossCode::DecodeWarning.note(format!(
-            "CONNECTED_EDGE_SET #{set_id}: {}",
-            cadmpeg_ir::members::BodySelectionError::Empty
-        )));
-        return Ok(None);
-    }
-    let shell_value = Shell::with_members(shell.clone(), region.clone(), wire_edges, Vec::new());
-    let staged = staged_topology(StagedTopologyParts {
+    let wire = LooseWire {
+        source: set_id,
+        entity: "CONNECTED_EDGE_SET",
         typed,
-        points: Vec::new(),
-        vertices: built_vertices,
-        edges: built_edges,
-        coedges: Vec::new(),
-        loops: Vec::new(),
-        faces: Vec::new(),
-        curves: Vec::new(),
-        surfaces: Vec::new(),
-        shells: vec![shell_value],
-        region: Region::new(region.clone(), body.clone(), vec![shell]),
-        body: Body {
-            id: body.clone(),
-            kind: BodyKind::Wire,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
+        ids: WireBodyIds {
+            body: BodyId::from(ids::data(
+                kind!("body"),
+                IdentityKey::from(id).with_tail(&suffix),
+            )),
+            region: RegionId::from(ids::data(
+                kind!("region"),
+                IdentityKey::from(id).with_tail(&suffix),
+            )),
+            shell: wire_set_shell(id, set_id, scoped),
         },
-    });
-    let mut built = match staged {
-        Ok(built) => built,
-        Err(StageError::Draft(error)) => {
-            losses.push(
-                StepLossCode::DecodeWarning.note(format!("CONNECTED_EDGE_SET #{set_id}: {error}")),
-            );
-            return Ok(None);
-        }
-        Err(StageError::Resource(error)) => return Err(error),
+        vertex_tail: tail,
+        uses,
+        free_vertices: BTreeSet::new(),
     };
-    built.shell_sources.insert(set_id);
-    Ok(Some(built))
+    wire.build(exchange, sources, losses)
+}
+
+/// The edges and the vertices of one member of a wireframe model.
+struct LooseWire {
+    /// The record of the member, and its name in a loss.
+    source: u64,
+    entity: &'static str,
+    typed: Claims,
+    ids: WireBodyIds,
+    /// The tail of the key of each vertex.
+    vertex_tail: IdentityKeyTail,
+    /// Each use of an edge record, with the identity of its edge.
+    uses: Vec<(u64, EdgeId)>,
+    free_vertices: BTreeSet<u64>,
+}
+
+impl LooseWire {
+    /// Stages the wire body. An edge runs from the start of its curve to the
+    /// end, also where the wire uses it against that direction: a wire edge
+    /// has no sense of its own, and swapped ends name the other part of a
+    /// circle. `None` where an edge or a vertex cannot be read.
+    fn build(
+        self,
+        exchange: &Exchange,
+        sources: WireSources<'_>,
+        losses: &mut Vec<LossNote>,
+    ) -> Result<Option<Built>, CodecError> {
+        let vertex_id = |vertex: u64| {
+            VertexId::from(ids::data(
+                kind!("vertex"),
+                IdentityKey::from(vertex).with_tail(&self.vertex_tail),
+            ))
+        };
+        let mut used_vertices = self.free_vertices.clone();
+        let mut edges = Vec::new();
+        for (edge_id, id) in self.uses {
+            let Some(edge) = sources.edefs.get(&edge_id) else {
+                return Ok(None);
+            };
+            let (start, end) = edge.curve_vertices();
+            used_vertices.extend([start, end]);
+            edges.push(Edge {
+                id,
+                carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(edge_curve_id_reported(
+                    edge_id, edge, exchange, losses,
+                )),
+                ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+                    vertex_id(start),
+                    vertex_id(end),
+                )),
+                tolerance: None,
+            });
+        }
+        let mut vertices = Vec::new();
+        for id in used_vertices {
+            let Some(vertex) = sources.vdefs.get(&id) else {
+                return Ok(None);
+            };
+            if sources.point_positions.get(vertex.point).is_none() {
+                return Ok(None);
+            }
+            vertices.push(Vertex {
+                id: vertex_id(id),
+                point: PointId::from(ids::data(kind!("point"), vertex.point)),
+                tolerance: None,
+            });
+        }
+        let (source, entity) = (self.source, self.entity);
+        let mut refuse = |error: &dyn std::fmt::Display| {
+            losses.push(StepLossCode::DecodeWarning.note(format!("{entity} #{source}: {error}")));
+        };
+        let mut wire = Topology::default();
+        wire.push_wire_body(
+            self.ids,
+            edges.iter().map(|edge| edge.id.clone()).collect(),
+            self.free_vertices.into_iter().map(vertex_id).collect(),
+        );
+        let (Some(region), Some(body)) = (wire.regions.pop(), wire.bodies.pop()) else {
+            refuse(&cadmpeg_ir::members::BodySelectionError::Empty);
+            return Ok(None);
+        };
+        let staged = staged_topology(StagedTopologyParts {
+            typed: self.typed,
+            points: Vec::new(),
+            vertices,
+            edges,
+            coedges: Vec::new(),
+            loops: Vec::new(),
+            faces: Vec::new(),
+            curves: Vec::new(),
+            surfaces: Vec::new(),
+            shells: wire.shells,
+            region,
+            body,
+        });
+        match staged {
+            Ok(mut built) => {
+                built.shell_sources.insert(source);
+                Ok(Some(built))
+            }
+            Err(StageError::Draft(error)) => {
+                refuse(&error);
+                Ok(None)
+            }
+            Err(StageError::Resource(error)) => Err(error),
+        }
+    }
 }
 
 fn build_shell_wire(
@@ -1469,11 +1427,6 @@ fn build_shell_wire_set(
     scope: WireScope,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<Built>, CodecError> {
-    let WireSources {
-        vdefs,
-        edefs,
-        point_positions,
-    } = sources;
     let WireScope {
         scoped,
         root: scope_root,
@@ -1485,7 +1438,6 @@ fn build_shell_wire_set(
     typed.insert(id);
     typed.insert(shell_id);
     let mut edge_uses = Vec::new();
-    let mut used_vertices = BTreeSet::new();
     let mut free_vertices = BTreeSet::new();
     if shell_record.partial("WIRE_SHELL").is_some() {
         let Some(loop_ids) = named_reference_values(shell_record, "WIRE_SHELL", 1) else {
@@ -1506,15 +1458,13 @@ fn build_shell_wire_set(
                     let Some(edge_id) = oriented_edge_reference(oriented) else {
                         return Ok(None);
                     };
-                    let Some(edge) = edefs.get(&edge_id) else {
+                    let Some(edge) = sources.edefs.get(&edge_id) else {
                         return Ok(None);
                     };
-                    let Some(forward) = oriented_edge_forward(oriented) else {
+                    if oriented_edge_forward(oriented).is_none() {
                         return Ok(None);
-                    };
-                    edge_uses.push((edge_id, oriented_id, forward));
-                    used_vertices.insert(edge.vertices().0);
-                    used_vertices.insert(edge.vertices().1);
+                    }
+                    edge_uses.push((edge_id, oriented_id));
                     for claim in [loop_id, oriented_id, edge_id] {
                         typed.insert(claim);
                     }
@@ -1526,7 +1476,6 @@ fn build_shell_wire_set(
                 let Some(vertex) = named_reference(loop_record, "VERTEX_LOOP", 1, 0) else {
                     return Ok(None);
                 };
-                used_vertices.insert(vertex);
                 free_vertices.insert(vertex);
                 for claim in [loop_id, vertex] {
                     typed.insert(claim);
@@ -1548,7 +1497,6 @@ fn build_shell_wire_set(
         let Some(vertex) = named_reference(loop_record, "VERTEX_LOOP", 1, 0) else {
             return Ok(None);
         };
-        used_vertices.insert(vertex);
         free_vertices.insert(vertex);
         for claim in [loop_id, vertex] {
             typed.insert(claim);
@@ -1563,126 +1511,43 @@ fn build_shell_wire_set(
     } else {
         IdentityKeyTail::empty()
     };
-    let vertex_suffix = IdentityKeyTail::empty()
-        .dash(key_word!("wire"))
-        .dash(id)
-        .dash(key_word!("shell"))
-        .dash(shell_id);
-    let mut edges = Vec::new();
-    let mut wire_edges = Vec::new();
-    for (index, (edge_id, oriented_id, forward)) in edge_uses.into_iter().enumerate() {
-        let Some(edge) = edefs.get(&edge_id) else {
-            return Ok(None);
-        };
-        let (curve_start, curve_end) = edge.curve_vertices();
-        let (start, end) = if forward {
-            (curve_start, curve_end)
-        } else {
-            (curve_end, curve_start)
-        };
-        let ir_id = EdgeId::from(ids::data(
-            kind!("edge"),
-            IdentityKey::from(edge_id)
+    let uses = edge_uses
+        .into_iter()
+        .enumerate()
+        .map(|(index, (edge_id, oriented_id))| {
+            let key = IdentityKey::from(edge_id)
                 .dash(key_word!("wire"))
                 .dash(id)
                 .dash(shell_id)
                 .dash(oriented_id)
-                .dash(index),
-        ));
-        wire_edges.push(ir_id.clone());
-        edges.push(Edge {
-            id: ir_id,
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(edge_curve_id_reported(
-                edge_id, edge, exchange, losses,
-            )),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::from(ids::data(
-                    kind!("vertex"),
-                    IdentityKey::from(start).with_tail(&vertex_suffix),
-                )),
-                VertexId::from(ids::data(
-                    kind!("vertex"),
-                    IdentityKey::from(end).with_tail(&vertex_suffix),
-                )),
-            )),
-            tolerance: None,
-        });
-    }
-    let mut vertices = Vec::new();
-    for vertex_id in used_vertices {
-        let Some(vertex) = vdefs.get(&vertex_id) else {
-            return Ok(None);
-        };
-        if point_positions.get(vertex.point).is_none() {
-            return Ok(None);
-        }
-        vertices.push(Vertex {
-            id: VertexId::from(ids::data(
-                kind!("vertex"),
-                IdentityKey::from(vertex_id).with_tail(&vertex_suffix),
-            )),
-            point: PointId::from(ids::data(kind!("point"), vertex.point)),
-            tolerance: None,
-        });
-    }
-    let body = BodyId::from(ids::data(
-        kind!("body"),
-        IdentityKey::from(id).with_tail(&suffix),
-    ));
-    let region = RegionId::from(ids::data(
-        kind!("region"),
-        IdentityKey::from(id).with_tail(&suffix),
-    ));
-    let shell = shell_identity(id, shell_id, scope_root);
-    let mut free_vertex_ids = Vec::new();
-    for vertex in free_vertices {
-        free_vertex_ids.push(VertexId::from(ids::data(
-            kind!("vertex"),
-            IdentityKey::from(vertex).with_tail(&vertex_suffix),
-        )));
-    }
-    if wire_edges.is_empty() && free_vertex_ids.is_empty() {
-        losses.push(StepLossCode::DecodeWarning.note(format!(
-            "wire shell #{shell_id}: {}",
-            cadmpeg_ir::members::BodySelectionError::Empty
-        )));
-        return Ok(None);
-    }
-    let shell_value =
-        Shell::with_members(shell.clone(), region.clone(), wire_edges, free_vertex_ids);
-    let staged = staged_topology(StagedTopologyParts {
+                .dash(index);
+            (edge_id, EdgeId::from(ids::data(kind!("edge"), key)))
+        })
+        .collect();
+    let wire = LooseWire {
+        source: shell_id,
+        entity: "wire shell",
         typed,
-        points: Vec::new(),
-        vertices,
-        edges,
-        coedges: Vec::new(),
-        loops: Vec::new(),
-        faces: Vec::new(),
-        curves: Vec::new(),
-        surfaces: Vec::new(),
-        shells: vec![shell_value],
-        region: Region::new(region.clone(), body.clone(), vec![shell]),
-        body: Body {
-            id: body.clone(),
-            kind: BodyKind::Wire,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
+        ids: WireBodyIds {
+            body: BodyId::from(ids::data(
+                kind!("body"),
+                IdentityKey::from(id).with_tail(&suffix),
+            )),
+            region: RegionId::from(ids::data(
+                kind!("region"),
+                IdentityKey::from(id).with_tail(&suffix),
+            )),
+            shell: shell_identity(id, shell_id, scope_root),
         },
-    });
-    let mut built = match staged {
-        Ok(built) => built,
-        Err(StageError::Draft(error)) => {
-            losses
-                .push(StepLossCode::DecodeWarning.note(format!("wire shell #{shell_id}: {error}")));
-            return Ok(None);
-        }
-        Err(StageError::Resource(error)) => return Err(error),
+        vertex_tail: IdentityKeyTail::empty()
+            .dash(key_word!("wire"))
+            .dash(id)
+            .dash(key_word!("shell"))
+            .dash(shell_id),
+        uses,
+        free_vertices,
     };
-    built.shell_sources.insert(shell_id);
-    Ok(Some(built))
+    wire.build(exchange, sources, losses)
 }
 
 fn mark_standalone_geometric_set(
@@ -1749,6 +1614,11 @@ fn build_geometric_set(
             continue;
         };
         let Some(set_type) = entity_type(set, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"]) else {
+            if set.partial("AXIS2_PLACEMENT_3D").is_some()
+                || set.partial("AXIS2_PLACEMENT_2D").is_some()
+            {
+                continue;
+            }
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION #{id} skipped non-set member #{set_id}"
             )));
@@ -1813,16 +1683,12 @@ fn build_geometric_set(
                 let face_loops = match bounded_face {
                     CurveBoundedFace::Stated(face_loops) => face_loops,
                     CurveBoundedFace::Unresolved { boundary } => {
-                        // The source bounds the face, so it is partial on
-                        // any surface.
                         losses.push(StepLossCode::TopologyFaceBoundaryUnstated.note(format!(
                             "CURVE_BOUNDED_SURFACE #{surface_step} boundary #{boundary} does not resolve to a closed loop: face {face_id} is stated partial"
                         )));
                         cadmpeg_ir::topology::FaceLoops::PartialUnspecified { loops: Vec::new() }
                     }
                     CurveBoundedFace::Bare => {
-                        // A set member that is a bare surface is a face with
-                        // no loop; on an unbounded surface it is partial.
                         let geometry = index
                             .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
                             .map(|record| &record.geometry);
@@ -1856,8 +1722,6 @@ fn build_geometric_set(
         )));
         return Ok(None);
     }
-    // The members of a geometric set share no topology, so each face is
-    // its own shell of the one region.
     let mut shells = Vec::new();
     for face in &faces {
         shells.push(Shell::new(face.shell.clone(), region.clone()));
@@ -1907,7 +1771,6 @@ fn build_geometric_set(
     }
 }
 
-/// Samples per segment of a boundary whose winding is measured.
 const BOUNDARY_WINDING_SAMPLES: usize = 8;
 
 #[derive(Clone, Copy)]
@@ -1927,7 +1790,6 @@ struct CurveBoundedSources<'a, 'b> {
     ctx: &'a DecodeContext<'a>,
 }
 
-/// Topology staged for the curve-bounded faces of one geometric set.
 #[derive(Default)]
 struct BoundedFaceParts {
     points: Vec<cadmpeg_ir::topology::Point>,
@@ -1937,8 +1799,6 @@ struct BoundedFaceParts {
     loops: Vec<Loop>,
 }
 
-/// One composite-curve segment as a bounded edge carrier, with the model
-/// points at its parameter ends.
 struct BoundarySegment {
     curve: CurveId,
     same_sense: bool,
@@ -1946,20 +1806,12 @@ struct BoundarySegment {
     ends: [Point3; 2],
 }
 
-/// What a geometric-set member states of its face's boundary.
 enum CurveBoundedFace {
-    /// A surface with no boundary of its own: its face has no loop.
     Bare,
-    /// Every boundary of a `CURVE_BOUNDED_SURFACE`, as the face's loops.
     Stated(cadmpeg_ir::topology::FaceLoops),
-    /// The `CURVE_BOUNDED_SURFACE` boundary that does not resolve to a closed
-    /// loop.
     Unresolved { boundary: u64 },
 }
 
-/// The loops of a `CURVE_BOUNDED_SURFACE` face: one ring per boundary
-/// composite curve, one edge per segment. `Unresolved` names the first
-/// boundary that is not a closed chain of bounded segments.
 fn curve_bounded_face_loops(
     face: &FaceId,
     face_tail: &IdentityKeyTail,
@@ -1973,14 +1825,12 @@ fn curve_bounded_face_loops(
     };
     let support = entity_parameter(record, "CURVE_BOUNDED_SURFACE", 1)
         .and_then(Value::reference)
-        .and_then(|support| {
+        .map(|support| SurfaceId::from(ids::data(kind!("surface"), support)))
+        .filter(|support| {
             sources
                 .index
-                .surfaces(
-                    SurfaceId::from(ids::data(kind!("surface"), support)).as_str(),
-                    cadmpeg_ir::index::StandardIndex,
-                )
-                .and_then(|surface| surface.geometry.solved())
+                .surfaces(support.as_str(), cadmpeg_ir::index::StandardIndex)
+                .is_some()
         });
     let implicit_outer = entity_parameter(record, "CURVE_BOUNDED_SURFACE", 3)
         .and_then(Value::logical)
@@ -1997,7 +1847,7 @@ fn curve_bounded_face_loops(
             .records()
             .get(boundary_step)
             .is_some_and(|boundary| boundary.partial("OUTER_BOUNDARY_CURVE").is_some());
-        let area = match support {
+        let area = match support.as_ref() {
             Some(support) => boundary_parameter_area(support, &segments, sources)?,
             None => None,
         };
@@ -2058,10 +1908,6 @@ fn curve_bounded_face_loops(
     }))
 }
 
-/// The index of the outer boundary of a curve-bounded surface with no
-/// outer boundary curve and no implicit outer boundary: the sole boundary,
-/// or the boundary that encloses the largest parameter area when every
-/// boundary has a measured area.
 fn largest_boundary(areas: impl ExactSizeIterator<Item = Option<f64>>) -> Option<usize> {
     if areas.len() == 1 {
         return Some(0);
@@ -2074,7 +1920,6 @@ fn largest_boundary(areas: impl ExactSizeIterator<Item = Option<f64>>) -> Option
         .map(|(index, _)| index)
 }
 
-/// The bounded segments of a composite boundary curve, in order.
 fn boundary_segments(
     boundary_step: u64,
     sources: CurveBoundedSources<'_, '_>,
@@ -2118,15 +1963,33 @@ fn boundary_segments(
     Ok(Some(bounded))
 }
 
-/// Twice the signed area of a boundary in the parameter plane of the
-/// analytic surface `support`, from samples of its segments in traversal
-/// order. `None` when a sample has no parameters or the boundary wraps
-/// around a periodic parameter.
 fn boundary_parameter_area(
-    support: &SolvedSurfaceGeometry,
+    support_id: &SurfaceId,
     segments: &[BoundarySegment],
     sources: CurveBoundedSources<'_, '_>,
 ) -> Result<Option<f64>, CodecError> {
+    let Some(surface) = sources
+        .index
+        .surfaces(support_id.as_str(), cadmpeg_ir::index::StandardIndex)
+    else {
+        return Ok(None);
+    };
+    let solved = surface.geometry.solved();
+    let periods = solved.map_or_else(
+        || procedural_surface_periods(sources.index, support_id),
+        SolvedSurfaceGeometry::parameter_periods,
+    );
+    let domains = if solved.is_some() {
+        [None, None]
+    } else {
+        surface_selection_parameter_domains(
+            sources.index,
+            support_id,
+            &surface.geometry,
+            sources.ctx,
+        )?
+    };
+    let mut previous_uv: Option<[f64; 2]> = None;
     let mut uvs: Vec<Point2> = Vec::new();
     for segment in segments {
         for step in 0..BOUNDARY_WINDING_SAMPLES {
@@ -2149,14 +2012,22 @@ fn boundary_parameter_area(
                 }
                 Err(_) => return Ok(None),
             };
-            let Some(uv) = cadmpeg_ir::eval::analytic_surface_parameters_solved(support, point)
-            else {
-                return Ok(None);
+            let uv = if let Some(uv) =
+                solved.and_then(|s| cadmpeg_ir::eval::analytic_surface_parameters_solved(s, point))
+            {
+                uv.get()
+            } else {
+                let Some(uv) =
+                    boundary_surface_foot(support_id, domains, point, previous_uv, sources)?
+                else {
+                    return Ok(None);
+                };
+                uv
             };
-            uvs.push(uv.get());
+            previous_uv = Some([uv.u, uv.v]);
+            uvs.push(uv);
         }
     }
-    let periods = support.parameter_periods();
     unwrap_lane(periods, &mut uvs);
     let (Some(first), Some(last)) = (uvs.first(), uvs.last()) else {
         return Ok(None);
@@ -2168,8 +2039,124 @@ fn boundary_parameter_area(
     Ok(polygon_area_twice(&uvs).map(cadmpeg_ir::scalar::FiniteReal::get))
 }
 
-/// Stages one ring loop over `segments`. Consecutive segments share the
-/// vertex where one ends and the next starts; `None` when they do not meet.
+fn procedural_surface_periods(index: &ModelIndex<'_>, surface_id: &SurfaceId) -> [Option<f64>; 2] {
+    match index
+        .procedural_surface_for_surface(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
+        .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
+    {
+        Some(ProceduralSurfaceDefinition::AxisRevolution(_)) => [Some(std::f64::consts::TAU), None],
+        _ => [None, None],
+    }
+}
+
+fn boundary_surface_foot(
+    surface_id: &SurfaceId,
+    domains: [Option<[f64; 2]>; 2],
+    target: Point3,
+    previous: Option<[f64; 2]>,
+    sources: CurveBoundedSources<'_, '_>,
+) -> Result<Option<Point2>, CodecError> {
+    let [Some(u_dom), Some(v_dom)] = domains else {
+        return Ok(None);
+    };
+    let axes = [
+        cadmpeg_ir::eval::foot::FootAxis::between(u_dom),
+        cadmpeg_ir::eval::foot::FootAxis::between(v_dom),
+    ];
+    let bound = sources.tolerance.max(COINCIDENCE_TOLERANCE);
+    let search = cadmpeg_ir::eval::foot::FootSearch {
+        axes,
+        reach: bound * 0.1,
+        steps: 24,
+        trials: 8,
+    };
+    let eval_jet = |params: [FiniteReal; 2]| -> Result<Option<cadmpeg_ir::eval::foot::FootJet<2>>, CodecError> {
+        let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(sources.ctx);
+        let point = match model_surface_point_by_id(
+            admission,
+            sources.index,
+            surface_id,
+            params[0].get(),
+            params[1].get(),
+        ) {
+            Ok(point) => point,
+            Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
+                return Err(CodecError::ResourceLimit(limit));
+            }
+            Err(_) => return Ok(None),
+        };
+        let partials = match model_surface_partials_by_id(
+            admission,
+            sources.index,
+            surface_id,
+            params[0].get(),
+            params[1].get(),
+        ) {
+            Ok(partials) => Some([partials.du, partials.dv]),
+            Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
+                return Err(CodecError::ResourceLimit(limit));
+            }
+            Err(_) => None,
+        };
+        Ok(Some(cadmpeg_ir::eval::foot::FootJet { point, partials }))
+    };
+    let try_seed = |seed: [f64; 2]| -> Result<Option<(f64, Point2)>, CodecError> {
+        let (Some(u), Some(v)) = (FiniteReal::new(seed[0]), FiniteReal::new(seed[1])) else {
+            return Ok(None);
+        };
+        let Some(foot) = cadmpeg_ir::eval::foot::surface_foot(&search, target, [u, v], eval_jet)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some((
+            foot.distance,
+            Point2::new(foot.parameters[0].get(), foot.parameters[1].get()),
+        )))
+    };
+    if let Some(prev) = previous {
+        if let Some((dist, uv)) = try_seed(prev)? {
+            if dist <= bound {
+                return Ok(Some(uv));
+            }
+        }
+    }
+    let mut best: Option<(f64, Point2)> = None;
+    for iu in 0..=4 {
+        let fu = f64::from(iu) / 4.0;
+        let u = u_dom[0] + (u_dom[1] - u_dom[0]) * fu;
+        for iv in 0..=4 {
+            let fv = f64::from(iv) / 4.0;
+            let v = v_dom[0] + (v_dom[1] - v_dom[0]) * fv;
+            let Some(point) = (match model_surface_point_by_id(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(sources.ctx),
+                sources.index,
+                surface_id,
+                u,
+                v,
+            ) {
+                Ok(p) => Some(p.get()),
+                Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
+                    return Err(CodecError::ResourceLimit(limit));
+                }
+                Err(_) => None,
+            }) else {
+                continue;
+            };
+            let d = point.distance(target);
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, Point2::new(u, v)));
+            }
+        }
+    }
+    let Some((_, seed)) = best else {
+        return Ok(None);
+    };
+    let Some((dist, uv)) = try_seed([seed.u, seed.v])? else {
+        return Ok(None);
+    };
+    Ok((dist <= bound).then_some(uv))
+}
+
 fn stage_boundary_loop(
     face: &FaceId,
     key: &IdentityKey,
@@ -2282,18 +2269,31 @@ enum EdgeDef {
 }
 
 impl EdgeDef {
+    /// The vertices in the direction of the edge, which an oriented edge can
+    /// turn against that of its element.
     fn vertices(&self) -> (u64, u64) {
         let mut current = self;
+        let mut turned = false;
         loop {
             match current {
                 Self::Bare { start, end }
                 | Self::Curve { start, end, .. }
-                | Self::Subedge { start, end, .. } => return (*start, *end),
-                Self::Oriented { basis, .. } => current = basis,
+                | Self::Subedge { start, end, .. } => {
+                    return if turned {
+                        (*end, *start)
+                    } else {
+                        (*start, *end)
+                    };
+                }
+                Self::Oriented { basis, forward, .. } => {
+                    turned ^= !forward;
+                    current = basis;
+                }
             }
         }
     }
 
+    /// The vertices in the direction of the curve.
     fn curve_vertices(&self) -> (u64, u64) {
         let (start, end) = self.vertices();
         if self.same() {
@@ -2314,6 +2314,7 @@ impl EdgeDef {
         }
     }
 
+    /// Whether the edge runs along its curve.
     fn same(&self) -> bool {
         let mut current = self;
         let mut orientation = true;
@@ -2378,9 +2379,6 @@ fn edge_defs(
             ctx,
         )?);
     }
-    // A coedge reads its orientation from the source record and needs only
-    // its edge element here. Resolve oriented nodes themselves when a parent
-    // chain or a connected wire set uses them as edges.
     for (_, record) in exchange.entities_any(&ORIENTED_EDGE_NAMES) {
         if let Some(element) = oriented_edge_reference(record) {
             drop(edge_def_for(
@@ -2647,8 +2645,6 @@ struct Built {
     draft: ModelDraft,
     body_id: BodyId,
     shell_sources: BTreeSet<u64>,
-    /// Pcurve relations that the finite witness admitted while this body was
-    /// staged. They are located source facts; the document report formats them.
     pcurve_admissions: Vec<PcurveAdmission>,
 }
 
@@ -2826,8 +2822,6 @@ fn root_shell_steps(
         for reference in values.iter().filter_map(ValueExt::reference) {
             ids.push(reference);
         }
-        // `voids` is a STEP SET. CADIR keeps the outer shell at index zero
-        // and canonicalizes the void suffix by resolved shell identity.
         ids[1..].sort_unstable_by(|left, right| {
             let key = |reference: &u64| {
                 shell_definitions
@@ -2843,7 +2837,6 @@ fn root_shell_steps(
     None
 }
 
-/// The faces of the connected face set `shell`.
 fn shell_faces(shell: u64, exchange: &Exchange) -> Vec<u64> {
     exchange
         .records()
@@ -2920,7 +2913,6 @@ struct BuildRoot<'a> {
     shell_steps: &'a [u64],
     bid: BodyId,
     rid: &'a RegionId,
-    /// The name the root's body takes.
     name: Option<&'a str>,
 }
 
@@ -3766,10 +3758,6 @@ fn build_one(
                     typed.insert(claim);
                 }
             }
-            // A face with more than one FACE_OUTER_BOUND keeps every bound
-            // loop in source order without outer/inner classification: the
-            // source states no single outer boundary, so the decoder states
-            // none. A face with no outer bound states no classification.
             let mut outer = None;
             let mut inner = Vec::new();
             for (is_outer, id) in loop_ids {
@@ -3783,8 +3771,6 @@ fn build_one(
             }
             let face_loops = match outer {
                 Some(outer) => cadmpeg_ir::topology::FaceLoops::classified(outer, inner),
-                // With several outer bounds every loop is in `inner` in source
-                // order; `unspecified` keeps that order with no outer claim.
                 None => cadmpeg_ir::topology::FaceLoops::unspecified(inner),
             };
             faces.push(Face {
@@ -3841,8 +3827,6 @@ fn build_one(
                 .range((shell_step, 0)..=(shell_step, u64::MAX))
                 .map(|&(_, face_step)| face_step),
         );
-        // A shell of this model is a connected set of faces. A STEP shell
-        // record can hold several.
         let components = disjoint_set::groups(&connected_faces(
             &faces[first_face..],
             component_loops,
@@ -4088,8 +4072,6 @@ fn build_one(
     Ok(built)
 }
 
-/// The tail of the id of each face that root `root` mints from its shell
-/// `shell_step`.
 fn face_suffix(root: u64, shell_step: u64, scope_faces: bool, scope_root: bool) -> IdentityKeyTail {
     if !scope_faces {
         return IdentityKeyTail::empty();
@@ -4102,8 +4084,6 @@ fn face_suffix(root: u64, shell_step: u64, scope_faces: bool, scope_root: bool) 
     tail.dash(key_word!("shell")).dash(shell_step)
 }
 
-/// The shell that wireframe model `id` mints from its connected edge set
-/// `set_id`. A model of more than one set scopes the shell by the set.
 fn wire_set_shell(id: u64, set_id: u64, scoped: bool) -> ShellId {
     let suffix = if scoped {
         IdentityKeyTail::empty().dash(key_word!("set")).dash(set_id)
@@ -4129,7 +4109,6 @@ fn shell_identity(root_id: u64, shell_step: u64, scope_root: bool) -> ShellId {
     }
 }
 
-/// The key of an instance that one shell of one root states.
 fn scoped_key(
     base: IdentityKey,
     root_id: u64,
@@ -4213,7 +4192,6 @@ fn poly_edge_key(
     }
 }
 
-/// The straight segment of a poly loop between two points.
 fn poly_segment_curve(
     id: CurveId,
     start: Point3,
@@ -4435,18 +4413,9 @@ fn associated_pcurves(
     associated
 }
 
-/// Select the only pcurve candidate with endpoint and locus witnesses. The
-/// connectivity of the loop reduces the two pcurves of a seam to one candidate
-/// for each use; any other competing set stays detached. A sole candidate uses
-/// its declared trim or a bounded search when no usable finite trim is
-/// declared. The interval found is stated where neither the trim nor the domain
-/// of the pcurve runs from vertex to vertex. The model-space samples are an
-/// admission witness, not a global equality proof.
 struct SelectedPcurve {
     id: PcurveId,
-    /// The interval that the edge runs over, in the direction of its curve.
     curve_interval: Option<[f64; 2]>,
-    /// The carriers prove what the finite witness only admits.
     is_proved: bool,
 }
 
@@ -4478,9 +4447,6 @@ const PCURVE_ENDPOINT_GRID_DIVISIONS: usize = 64;
 struct PcurveEndpointFit {
     start_parameter: f64,
     end_parameter: f64,
-    /// Maximum model-space residual at the two returned parameters. This is
-    /// the admission witness. It does not claim that the search found a
-    /// global nearest point on the mapped pcurve.
     max_residual: f64,
 }
 
@@ -4593,7 +4559,7 @@ fn select_associated_pcurve(
         let middle = || edge_middle(ctx, index, exchange, edge, witness);
         pcurve_interval_of_edge(ctx, index, &surface_id, geometry, witness, middle, &seeds)?
     };
-    let is_proved = edge
+    let is_proved = match edge
         .curve()
         .and_then(|curve| curve_carrier_record(curve, exchange))
         .and_then(|curve| {
@@ -4601,10 +4567,21 @@ fn select_associated_pcurve(
                 ids::data(kind!("curve"), curve).as_str(),
                 cadmpeg_ir::index::StandardIndex,
             )
-        })
-        .is_some_and(|curve| {
-            pcurve_identity::is_curve(&surface.geometry, geometry, &curve.geometry, bound)
-        });
+        }) {
+        Some(curve) => pcurve_identity::is_curve_in_model(
+            &pcurve_identity::PcurveModelProof {
+                index,
+                surface_id: &surface_id,
+                surface: &surface.geometry,
+                pcurve: geometry,
+                pcurve_ends: [endpoint.start_parameter, endpoint.end_parameter],
+                curve: &curve.geometry,
+                bound,
+            },
+            ctx,
+        )?,
+        None => false,
+    };
     Ok(SelectedPcurve {
         id: candidate,
         curve_interval,
@@ -4612,7 +4589,6 @@ fn select_associated_pcurve(
     })
 }
 
-/// The point halfway along the edge by the parameter of its curve.
 fn edge_middle(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -4647,11 +4623,6 @@ fn edge_middle(
     Ok(middle.map(FinitePoint3::get))
 }
 
-/// The interval of the pcurve that the edge runs over, from vertex to vertex.
-/// Both ends of a pcurve that closes over its domain carry one point, so an end
-/// of the edge there can stand for either; the interval is the one that passes
-/// `middle`, a point inside the edge. `None` where no interval does, as for an
-/// edge that runs across the closing point.
 fn pcurve_interval_of_edge(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -4705,7 +4676,6 @@ fn pcurve_interval_of_edge(
     let Some([first, last]) = admitted else {
         return Ok(None);
     };
-    // The search for the endpoints ends within the coincidence tolerance.
     let at_vertex = |vertex: Point3, parameter: f64| -> Result<f64, ResourceLimit> {
         let foot = mapped_pcurve_closest(ctx, index, surface_id, geometry, vertex, parameter, 0.0)?;
         Ok(foot.map_or(parameter, |(_, parameter)| parameter))
@@ -4852,9 +4822,6 @@ fn curve_parameter_near_point(
     seeds: &[f64],
     tolerance: f64,
 ) -> Result<Option<f64>, CodecError> {
-    // This is an existence witness: the inversion admits a parameter only
-    // after its evaluated point meets the tolerance. Stop once that witness
-    // exists rather than repeating successful inversions from other seeds.
     for &seed in seeds.iter().filter(|seed| seed.is_finite()) {
         let Some(parameter) = model_curve_parameter_near_point_in_index_with_tolerance(
             ctx, index, curve_id, point, seed, tolerance,
@@ -4977,8 +4944,6 @@ fn surface_selection_point(
     v: f64,
 ) -> Result<Option<Point3>, ResourceLimit> {
     let [u, v] = surface_selection_parameters(index, surface_id, u, v, ctx)?;
-    // A non-finite point is returned as the evaluation reached it. The
-    // endpoint measures leave a distance that is not a number to the other end.
     match model_surface_point_by_id(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
         index,
@@ -4991,7 +4956,6 @@ fn surface_selection_point(
     }
 }
 
-/// The image of the pcurve at `parameter` on its surface.
 fn mapped_pcurve_point(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -5003,27 +4967,6 @@ fn mapped_pcurve_point(
         return Ok(None);
     };
     surface_selection_point(ctx, index, surface_id, uv.u, uv.v)
-}
-
-#[cfg(test)]
-fn pcurve_declared_endpoint_fit(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    index: &ModelIndex<'_>,
-    surface_id: &SurfaceId,
-    geometry: &PcurveGeometry,
-    range: [f64; 2],
-    start: Point3,
-    end: Point3,
-) -> Result<Option<f64>, ResourceLimit> {
-    let [first, last] = range;
-    let Some(first) = mapped_pcurve_point(ctx, index, surface_id, geometry, first)? else {
-        return Ok(None);
-    };
-    let Some(last) = mapped_pcurve_point(ctx, index, surface_id, geometry, last)? else {
-        return Ok(None);
-    };
-    let misses = EndMisses::of_known_images([first, last], [start, end]);
-    Ok(Some(misses.along.min(misses.against)))
 }
 
 fn pcurve_declared_endpoint_fit_directed(
@@ -5047,8 +4990,6 @@ fn pcurve_declared_endpoint_fit_directed(
     ))
 }
 
-/// The pcurve point at `parameter`. A non-finite point is returned as the
-/// evaluation reached it; its distance decides in `surface_selection_point`.
 fn pcurve_selection_uv(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &PcurveGeometry,
@@ -5072,9 +5013,6 @@ fn pcurve_surface_closest(
     target: Point3,
     seeds: &[f64],
 ) -> Result<Option<(f64, f64)>, ResourceLimit> {
-    // A directly evaluated result within the shared coincidence tolerance is
-    // sufficient for every caller's admission bound. Stop at that witness;
-    // otherwise retain the best residual over the finite seed set.
     let mut best: Option<(f64, f64)> = None;
     for &seed in seeds {
         let Some(candidate) = mapped_pcurve_closest(
@@ -5099,11 +5037,6 @@ fn pcurve_surface_closest(
     Ok(best)
 }
 
-/// Search for a low-residual parameter on one pcurve branch. A pcurve and its
-/// 3D surface curve need not share parameter units, so this is an independent
-/// one-dimensional inverse rather than a parameter copy. The returned distance
-/// is evaluated at the returned parameter and is an admission witness, not a
-/// proof of a global minimum. The search is done within `reach`.
 fn mapped_pcurve_closest(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -5195,7 +5128,6 @@ fn pcurve_parameter_break_fractions(
     Ok(())
 }
 
-/// Seed storage belongs to one immutable geometry index during root drafting.
 #[derive(Default)]
 struct PcurveSeedCache {
     surfaces: BTreeMap<SurfaceId, BTreeMap<PcurveId, Rc<Vec<f64>>>>,
@@ -5341,9 +5273,6 @@ fn pcurve_selection_seeds(
     Ok(seeds)
 }
 
-/// Drops non-finite seeds and every seed equal to an earlier one, keeping
-/// first occurrences in order. Finite values compare equal exactly when their
-/// bits match after negative zero folds into zero.
 fn retain_distinct_finite(seeds: &mut Vec<f64>) {
     let mut seen = HashSet::new();
     seeds.retain(|seed| seed.is_finite() && seen.insert((seed + 0.0).to_bits()));
@@ -5359,7 +5288,6 @@ fn periodic_seed_coordinate([lower, upper]: [f64; 2], fraction: f64) -> Option<f
     }
 }
 
-/// Whether the parameter of `geometry` is an angle.
 pub(super) fn pcurve_has_angular_parameterization(geometry: &PcurveGeometry) -> bool {
     match geometry {
         PcurveGeometry::Circle(_)
@@ -5643,8 +5571,6 @@ struct FaceInfo<'a> {
 }
 
 impl FaceInfo<'_> {
-    /// Reverses the face use: the oriented normal and the traversal of every
-    /// bound change together, so the face stays on the left of each loop.
     fn reverse(&mut self) {
         self.same_sense = !self.same_sense;
         self.reverse_bound_orientation = !self.reverse_bound_orientation;
@@ -5788,9 +5714,6 @@ fn face_attributes_inner<'a>(
     Ok(result)
 }
 
-/// The `name` of a representation item: the first parameter of a simple
-/// instance, else of `REPRESENTATION_ITEM` or of the first of `types` that has
-/// one.
 fn item_name_value<'a>(record: &'a RawRecord, types: &[&str]) -> Option<&'a Value> {
     if record.partials.len() == 1 {
         return record.parameter(0);
@@ -5800,9 +5723,6 @@ fn item_name_value<'a>(record: &'a RawRecord, types: &[&str]) -> Option<&'a Valu
         .find_map(|name| record.partial(name)?.parameters.first())
 }
 
-/// The `REPRESENTATION_ITEM.name` of topology root `id`, decoded, unless it
-/// is empty. A complex instance whose `REPRESENTATION_ITEM` partial is absent
-/// takes the name from its first root-type partial.
 fn root_name(
     exchange: &Exchange,
     root: &RawRecord,
@@ -5882,8 +5802,6 @@ fn direct_face_bounds(record: &RawRecord, exchange: &Exchange) -> Option<std::ve
     None
 }
 
-/// Reads an attribute from the `governing` face partial. An `ADVANCED_FACE`
-/// inherits it from `FACE_SURFACE`.
 fn face_surface_attribute<T>(governing: &str, read: impl Fn(&str) -> Option<T>) -> Option<T> {
     read(governing).or_else(|| {
         (governing == "ADVANCED_FACE")
@@ -5940,9 +5858,6 @@ fn subface_parent(record: &RawRecord) -> Option<u64> {
         .or_else(|| last_reference(record_values(record)))
 }
 
-/// Selects the partial that carries inherited `FACE_BOUND` attributes.
-/// `FACE_OUTER_BOUND` adds the outer role but may be empty in a complex
-/// instance, so subtype classification and attribute lookup are separate.
 fn face_bound_attribute_type(record: &RawRecord) -> Option<&'static str> {
     if record
         .partial("FACE_OUTER_BOUND")

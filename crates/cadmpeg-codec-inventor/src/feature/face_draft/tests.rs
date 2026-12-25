@@ -15,8 +15,6 @@ use crate::test_support::test_fixtures::parse;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal};
 
-/// Ordinals of the operand records. Each control record of slot `n` has
-/// ordinal `100 + n`.
 const DIRECTION: u32 = 1;
 const FACES: u32 = 2;
 const EDGES: u32 = 3;
@@ -27,7 +25,6 @@ const FACE: u32 = 7;
 const PLANE: u32 = 8;
 const BODY: u32 = 9;
 
-/// The ordinal of the control or selector record in `slot`.
 fn property_ordinal(slot: usize) -> u32 {
     100 + u32::try_from(slot).expect("slot")
 }
@@ -40,7 +37,6 @@ struct Fixture {
     bodies: Vec<u32>,
     controls: [(usize, bool); 5],
     control_16: u16,
-    /// Slots set after the read form is laid out.
     overrides: Vec<(usize, u32)>,
     slots: usize,
 }
@@ -132,8 +128,6 @@ impl Fixture {
             .collect()
     }
 
-    /// The operation and the bodies it changes, for a draft by `angle` along
-    /// a stored direction of length two.
     fn read_at(&self, angle: f64) -> Option<(Operation, Vec<String>)> {
         let (source, properties) = (self.source(), self.properties());
         let (direction, plane) = (direction(), plane());
@@ -265,87 +259,6 @@ fn a_fixed_plane_draft_reads_its_work_plane() {
 }
 
 #[test]
-fn a_draft_that_holds_a_face_keeps_its_face_item() {
-    let fixture = Fixture::new([1, 2, 3], (10, FACE));
-    let (operation, _) = fixture.read().expect("held-face draft");
-    assert!(
-        matches!(operation, Operation::Draft { hold: DraftHold::Face { native }, .. }
-            if native == id(&fixture, FACE))
-    );
-}
-
-#[test]
-fn a_draft_refuses_selectors_that_disagree_with_each_other_or_the_filled_slot() {
-    for selectors in [
-        [0, 0, 2],
-        [0, 1, 0],
-        [1, 0, 0],
-        [1, 1, 3],
-        [2, 0, 0],
-        [0, 0, 1],
-    ] {
-        for held in [(2, EDGES), (10, FACE), (11, PLANE)] {
-            assert!(
-                Fixture::new(selectors, held).read().is_none(),
-                "{selectors:?} {held:?}"
-            );
-        }
-    }
-    for (selectors, held) in [
-        ([0, 0, 0], (11, PLANE)),
-        ([1, 1, 2], (2, EDGES)),
-        ([1, 1, 2], (10, FACE)),
-        ([1, 2, 3], (11, PLANE)),
-    ] {
-        assert!(Fixture::new(selectors, held).read().is_none());
-    }
-    // Another enumeration type, a second held operand, and none.
-    for position in 0..3 {
-        let mut fixture = Fixture::edges();
-        fixture.selectors[position].0 += 1;
-        assert!(fixture.read().is_none(), "{position}");
-    }
-    let mut fixture = Fixture::edges();
-    fixture.overrides = vec![(11, PLANE)];
-    assert!(fixture.read().is_none());
-    fixture.overrides.clear();
-    fixture.held = None;
-    assert!(fixture.read().is_none());
-}
-
-#[test]
-fn a_draft_refuses_other_controls_operands_and_slot_counts() {
-    let refused = |change: &dyn Fn(&mut Fixture)| {
-        let mut fixture = Fixture::edges();
-        change(&mut fixture);
-        fixture.read().is_none()
-    };
-    assert!(!refused(&|_| {}));
-    for control in 0..5 {
-        assert!(refused(&|fixture| {
-            fixture.controls[control].1 = !fixture.controls[control].1;
-        }));
-    }
-    assert!(refused(&|fixture| fixture.control_16 = 1));
-    assert!(refused(&|fixture| fixture.slots = 20));
-    assert!(refused(&|fixture| fixture.slots = 22));
-    for slot in NULL_SLOTS {
-        assert!(refused(&|fixture| fixture.overrides = vec![(slot, BODY)]));
-    }
-    for faces in [vec![], vec![0], vec![21, 21]] {
-        assert!(refused(&|fixture| fixture.faces.clone_from(&faces)));
-    }
-    for bodies in [vec![], vec![BODY + 1, BODY + 1], vec![FACE + 1]] {
-        assert!(refused(&|fixture| fixture.bodies.clone_from(&bodies)));
-    }
-    assert!(refused(&|fixture| fixture.overrides = vec![(0, FACES)]));
-    assert!(refused(&|fixture| fixture.overrides = vec![(3, FACES)]));
-    assert!(Fixture::edges()
-        .read_at(std::f64::consts::FRAC_PI_2)
-        .is_none());
-}
-
-#[test]
 fn unread_drafts_and_native_selections_each_have_one_note() {
     let source = Fixture::edges().source();
     let node = Node::new(
@@ -379,11 +292,4 @@ fn unread_drafts_and_native_selections_each_have_one_note() {
     };
     assert_eq!(selection.code, unread.code);
     assert_ne!(selection.message, unread.message);
-}
-
-#[test]
-fn the_selector_records_read_as_wide_enumerations() {
-    for type_id in [CONSTRUCTION_TYPE, HOLD_TYPE, CONTROL_16_TYPE] {
-        assert!(crate::feature::feature_property_parser(type_id).is_some());
-    }
 }

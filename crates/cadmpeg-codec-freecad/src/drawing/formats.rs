@@ -15,20 +15,16 @@ use roxmltree::Node;
 use crate::facts::codec_name;
 use crate::native::parse_bool;
 
-/// How a field of a record stores its value.
 #[derive(Clone, Copy)]
 enum Form {
     Integer,
     Real,
     Bool,
     Text,
-    /// The attributes `X`, `Y`, and `Z`.
     Vector,
-    /// One child element for each text.
     Texts,
 }
 
-/// The fields of a record that no member of the view states.
 fn fields(record_tag: &str) -> &'static [(&'static str, Form)] {
     match record_tag {
         "CosmeticEdge" => &[
@@ -79,10 +75,6 @@ fn fields(record_tag: &str) -> &'static [(&'static str, Form)] {
     }
 }
 
-/// The options that state the unstated fields of the `record_tag` records of
-/// the property `property`. A field that no record stores has no option. In
-/// the list of another field, a record that lacks the field has the empty
-/// text, and a value that is not of the field's form is its stored text.
 pub(super) fn options(
     property: &str,
     record_tag: &str,

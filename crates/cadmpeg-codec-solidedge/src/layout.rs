@@ -753,8 +753,6 @@ pub(crate) mod hole_2d {
 ///
 /// Spec §7.2. Record length 1073 B.
 pub(crate) mod hole_thread {
-    /// Record length in bytes. Spec §7.2.
-    pub(crate) const LEN: usize = 1073;
     /// Offset of `minor_diameter` (`f64`, little-endian). Spec §7.2.
     pub(crate) const MINOR_DIAMETER: usize = 1053;
     /// Offset of `major_diameter` (`f64`, little-endian). Spec §7.2.
@@ -1062,18 +1060,6 @@ pub(crate) mod assembly_axial {
 pub(crate) mod assembly_axial_compact {
     /// Record length in bytes. Spec §9.7.
     pub(crate) const LEN: usize = 56;
-    /// Offset of `operand_first` (`u32`, little-endian). Spec §9.7.
-    #[cfg(test)]
-    pub(crate) const OPERAND_FIRST: usize = 8;
-    /// Offset of `operand_second` (`u32`, little-endian). Spec §9.7.
-    #[cfg(test)]
-    pub(crate) const OPERAND_SECOND: usize = 12;
-    /// Offset of `pick_first` (`u32`, little-endian). Spec §9.7.
-    #[cfg(test)]
-    pub(crate) const PICK_FIRST: usize = 16;
-    /// Offset of `pick_second` (`u32`, little-endian). Spec §9.7.
-    #[cfg(test)]
-    pub(crate) const PICK_SECOND: usize = 20;
     /// Offset of `one` (`u32`, little-endian). Spec §9.7.
     pub(crate) const ONE: usize = 32;
     /// Offset of `flags` (`u32`, little-endian). Spec §9.7.
@@ -1466,9 +1452,6 @@ pub(crate) mod drawing_view_numeric {
 ///
 /// Spec §14.4. Record length 373 B.
 pub(crate) mod drawing_view_orientation {
-    /// Record length in bytes. Spec §14.4.
-    #[cfg(test)]
-    pub(crate) const LEN: usize = 373;
     /// Offset of `numeric_base` (`f64`, little-endian). Spec §14.4.
     pub(crate) const NUMERIC_BASE: usize = 50;
     /// Offset of `rotation` (`f64`, little-endian). Spec §14.4.
@@ -1755,9 +1738,6 @@ pub(crate) mod drawing_curve_circle {
     pub(crate) const LEN: usize = 47;
     /// Offset of `radius` (`f64`, little-endian). Spec §14.6.
     pub(crate) const RADIUS: usize = 17;
-    /// Offset of `edge` (`u32`, little-endian). Spec §14.6.
-    #[cfg(test)]
-    pub(crate) const EDGE: usize = 43;
 }
 
 /// Byte offsets for the `drawing_curve_link` record.
@@ -2132,9 +2112,6 @@ pub(crate) mod drawing_dimension_legacy_header {
     pub(crate) const LEN: usize = 136;
     /// Offset of `count` (`u32`, little-endian). Spec §14.5.
     pub(crate) const COUNT: usize = 116;
-    /// Offset of `member` (`u32`, little-endian). Spec §14.5.
-    #[cfg(test)]
-    pub(crate) const MEMBER: usize = 120;
 }
 
 /// Byte offsets for the `drawing_dimension_legacy_end` record.

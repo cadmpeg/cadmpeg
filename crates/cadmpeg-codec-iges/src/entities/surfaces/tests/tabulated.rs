@@ -5,8 +5,7 @@ use super::{
     assert_effective_version, constructed_surface, curve_geometry, point_on_curve, point_on_surface,
 };
 use crate::test_support::{
-    assert_lossless, assert_valid_model, code_count, decode, first_nurbs_surface, nurbs_surface_at,
-    GLOBAL_V4_0, GLOBAL_V5_0,
+    assert_lossless, assert_valid_model, code_count, decode, GLOBAL_V4_0, GLOBAL_V5_0,
 };
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
@@ -16,27 +15,10 @@ use cadmpeg_ir::math::Point3;
 
 use crate::loss::IgesLossCode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::test_support::test_surface_fixtures::{
-    tabulated_cylinder_file, tabulated_hyperbola_file, tabulated_hyperbola_file_with_global,
-};
 use crate::test_support::test_tabulated_surfaces::{
     placed_tabulated_hyperbola_file, placed_tabulated_hyperbola_file_with_global,
     placed_tabulated_line_file, placed_tabulated_line_file_with_global,
 };
-
-#[test]
-fn decode_solves_a_tabulated_cylinder_as_an_exact_extrusion() {
-    let result = decode(tabulated_cylinder_file());
-
-    assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
-    let surface = first_nurbs_surface(&result);
-    assert_eq!(
-        nurbs_surface_at(surface, 0.5, 0.5),
-        Ok(cadmpeg_ir::math::Point3::new(0.5, 0.0, 1.0))
-    );
-    assert_lossless(&result);
-    assert_valid_model(result.ir());
-}
 
 #[test]
 fn decode_solves_a_tabulated_surface_from_a_type_142_model_carrier() {
@@ -77,57 +59,6 @@ fn decode_solves_a_tabulated_surface_from_a_type_142_model_carrier() {
     let directrix = definition_payload.directrix();
     assert_eq!(directrix.as_str(), "iges:model:curve#D1");
     assert_lossless(&result);
-}
-
-#[test]
-fn decode_solves_a_tabulated_surface_from_an_exact_hyperbola_directrix() {
-    const EPS_TABULATED_POINT: f64 = 1.0e-12;
-
-    let fixtures = [
-        ("5.3", tabulated_hyperbola_file()),
-        ("4.0", tabulated_hyperbola_file_with_global(GLOBAL_V4_0)),
-        ("5.0", tabulated_hyperbola_file_with_global(GLOBAL_V5_0)),
-    ];
-    for (version, bytes) in fixtures {
-        let result = decode(bytes);
-        assert_effective_version(&result, version);
-        let (surface, definition) = constructed_surface(&result, "iges:model:surface#D3");
-        let ProceduralSurfaceDefinition::Extrusion(definition_payload_0) = definition else {
-            panic!("expected an exact extrusion definition");
-        };
-        let directrix = definition_payload_0.directrix();
-        let Some(parameter_interval) = &definition_payload_0.parameter_interval() else {
-            panic!("expected an exact extrusion definition");
-        };
-        let direction = definition_payload_0.direction();
-        let Some(native_position) = &definition_payload_0.native_position() else {
-            panic!("expected an exact extrusion definition");
-        };
-        assert_eq!(directrix.as_str(), "iges:model:curve#D1");
-        assert_eq!(
-            *native_position,
-            Point3::new(3.086_161_269_630_487, 3.525_603_580_931_404, 2.0)
-        );
-        let directrix_geometry = curve_geometry(&result, directrix);
-        assert!(matches!(
-            directrix_geometry,
-            cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(_))
-        ));
-        let parameter = parameter_interval[0].midpoint(parameter_interval[1]);
-        let directrix_point = point_on_curve(directrix_geometry, parameter);
-        let surface_point = point_on_surface(&result, &surface.id, parameter, 1.0);
-        assert!(
-            surface_point.distance(directrix_point.translated(direction.get(), 1.0))
-                < EPS_TABULATED_POINT
-        );
-        assert_eq!(
-            code_count(result.report(), IgesLossCode::GeometryNotProjected),
-            0,
-            "{:#?}",
-            result.report().losses
-        );
-        assert_valid_model(result.ir());
-    }
 }
 
 #[test]

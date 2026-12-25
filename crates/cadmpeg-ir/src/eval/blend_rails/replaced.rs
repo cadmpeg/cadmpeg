@@ -21,16 +21,10 @@ use crate::math::{Point3, Vector3};
 /// point, and the least cosine of a line and the normal of a plane it meets.
 const LEAST_DETERMINANT: f64 = 1.0e-8;
 
-/// The cosine of a plane's normal and a cylinder's axis that parts a plane
-/// along the axis from a plane across it. The proof then checks the face
-/// against the edge to its resolution.
 const ALONG_AXIS: f64 = 0.5;
 
-/// How the section of two faces moves along the edge between them.
 enum Motion {
-    /// Along a unit direction.
     Sweep(Point3, Vector3),
-    /// About a unit axis.
     Turn(Point3, Vector3),
 }
 
@@ -87,7 +81,6 @@ impl BlendRails<'_> {
         }
     }
 
-    /// The middle of the border between `blend` and `face`.
     fn border_point(&self, blend: &FaceId, face: &FaceId) -> Result<Option<Point3>, ResourceLimit> {
         let edges = self.edges.get(blend).into_iter().flatten();
         let shared = edges.copied().find(|edge| {
@@ -101,10 +94,6 @@ impl BlendRails<'_> {
     }
 }
 
-/// The edge where the two `sides` meet near their `borders` with the blend,
-/// from the plane `ends[0]` to the plane `ends[1]`. Two faces can meet in two
-/// edges, and a circle meets a plane in two points, so the borders with the
-/// blend select one.
 fn edge_near(
     sides: [&SolvedSurfaceGeometry; 2],
     borders: [Point3; 2],
@@ -155,8 +144,6 @@ fn edge_near(
                 radius: place[0],
             };
             let [first, second] = section.axes();
-            // The point of the circle at the angle `t` lies in the plane where
-            // `x cos t + y sin t = gap`.
             let corner = |end: &PlaneSurface, border: Point3| {
                 let normal = *end.frame().axis().as_raw();
                 let x = circle.radius * first.dot(normal);
@@ -180,8 +167,6 @@ fn edge_near(
     }
 }
 
-/// How the common section of two faces that are not both planar moves. `None`
-/// where they share no motion that their kinds tell.
 fn motion([one, other]: [&SolvedSurfaceGeometry; 2]) -> Option<Motion> {
     use SolvedSurfaceGeometry::{Cylinder, Plane, Sphere};
     match (one, other) {
@@ -215,7 +200,6 @@ fn motion([one, other]: [&SolvedSurfaceGeometry; 2]) -> Option<Motion> {
     }
 }
 
-/// The one point that three planes share.
 fn meeting_point(planes: [&PlaneSurface; 3]) -> Option<Point3> {
     let [a, b, c] = planes.map(|plane| *plane.frame().axis().as_raw());
     let origin = Point3::new(0.0, 0.0, 0.0);

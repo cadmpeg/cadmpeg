@@ -2,8 +2,7 @@
 //! Treatment groups whose members' endpoint clauses bind several edges.
 
 use super::{group, recipe_edge_operand, treatment_edges, GroupEdges};
-use crate::design::edge_resolve::clause_edge_group_assignment;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
 fn member(record_index: u32, clause_edges: &[i64]) -> DesignEdgeOperand {
     let mut operand = recipe_edge_operand(record_index, &[], &[]);
@@ -14,18 +13,6 @@ fn member(record_index: u32, clause_edges: &[i64]) -> DesignEdgeOperand {
     operand
 }
 
-/// The edges that a group selects whose members' clauses bind `candidates`.
-fn select(candidates: &[&[i64]]) -> Option<Vec<i64>> {
-    let operands = (10..)
-        .zip(candidates)
-        .map(|(record_index, edges)| member(record_index, edges))
-        .collect::<Vec<_>>();
-    let operands = operands.iter().collect::<Vec<_>>();
-    clause_edge_group_assignment(&operands)
-}
-
-/// The edges of a one-member treatment group whose recipe has no standard
-/// structure and binds `clause_edges`.
 fn select_without_structure(clause_edges: &[i64]) -> GroupEdges {
     let selection_group = group(2, 10);
     let mut operand = member(10, clause_edges);
@@ -64,7 +51,7 @@ fn a_member_with_several_edges_stays_open_beside_a_member_with_one() {
         .try_set_members(
             [10, 11]
                 .into_iter()
-                .map(|value| crate::records::identity::Located {
+                .map(|value| cadmpeg_f3d_native::records::identity::Located {
                     value,
                     offset: u64::from(value) * 11,
                 })
@@ -88,32 +75,4 @@ fn a_member_with_several_edges_stays_open_beside_a_member_with_one() {
     };
     assert_eq!(slots, [12]);
     assert_eq!(unresolved, [operands[1].id.as_str()]);
-}
-
-#[test]
-fn members_take_distinct_edges_in_member_order() {
-    assert_eq!(select(&[&[12], &[11, 12]]), Some(vec![12, 11]));
-}
-
-#[test]
-fn members_with_as_many_edges_as_members_select_all_of_them() {
-    assert_eq!(
-        select(&[&[13], &[11, 12], &[11, 12]]),
-        Some(vec![11, 12, 13])
-    );
-}
-
-#[test]
-fn members_with_more_edges_than_members_select_no_set() {
-    assert_eq!(select(&[&[11, 12, 13], &[11, 12, 13]]), None);
-}
-
-#[test]
-fn members_that_cannot_take_distinct_edges_select_no_set() {
-    assert_eq!(select(&[&[11], &[11], &[12, 13]]), None);
-}
-
-#[test]
-fn a_member_whose_clauses_bind_no_edge_leaves_the_group_to_other_proofs() {
-    assert_eq!(select(&[&[11, 12], &[]]), None);
 }

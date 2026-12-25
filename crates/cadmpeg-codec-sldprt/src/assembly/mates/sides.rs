@@ -17,14 +17,9 @@ use crate::layout::mate_side_mark as side_mark;
 use super::{is_class_reference, markers, string_at, Head, NEW_CLASS};
 use super::{is_instance_text, name_tail, operand_head};
 
-/// The prefixes of the class names that a list declares.
 const CLASS_PREFIXES: [&str; 4] = ["mo", "dm", "gc", "sg"];
-/// The index offset from the class-map count of a list header to the
-/// first wrapper class.
 const FIRST_WRAPPER_OFFSET: u32 = 3;
-/// The length of the marker of a side mark.
 const MARKER_LEN: usize = side_mark::TWO - side_mark::MARKER;
-/// The text that every surface reference of a face holds.
 const SURFACE_TEXT: &str = "SurfIdRep";
 
 /// One side of a mate record.
@@ -47,7 +42,6 @@ pub(in crate::assembly) struct MateSide {
     pub(in crate::assembly) features: Vec<String>,
 }
 
-/// A class tag that ends at a given offset.
 enum Tag {
     Declared { start: usize, name: String },
     Reference { start: usize, index: u16 },
@@ -61,21 +55,14 @@ impl Tag {
     }
 }
 
-/// The state that resolves the wrapper classes of the sides of one list.
 pub(super) struct SideReader {
     marker: [u8; 2],
-    /// The class-map index the header states for the first class, or `None`
-    /// for a compact header that leaves it unstated.
     base: Option<u32>,
-    /// The declared classes by the offset where their tag ends.
     declarations: BTreeMap<usize, (usize, String)>,
-    /// The wrapper classes the list declares, in order of appearance.
     wrappers: Vec<String>,
 }
 
 impl SideReader {
-    /// The reader of a list, or `None` where the first mate does not hold the
-    /// two class tags and the marker of its first side.
     pub(super) fn new(bytes: &[u8], base: Option<u32>, first: &Head) -> Option<Self> {
         let mut offset = first.name_end + name_tail::LEN + operand_head::LEN;
         for _ in 0..2 {
@@ -90,8 +77,6 @@ impl SideReader {
         })
     }
 
-    /// The sides of the record that follows the name ending at `name_end`
-    /// and ends at `end`, in stored order. The first `listed` are listed.
     pub(super) fn read(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -152,9 +137,6 @@ impl SideReader {
             })
     }
 
-    /// The start of the wrapper tag of the side whose mark is at `mark`, and
-    /// the wrapper class, or `None` where two class tags do not precede the
-    /// mark.
     fn wrapper(&mut self, bytes: &[u8], mark: usize) -> Option<(usize, Option<String>)> {
         let inner = self.tag_ending_at(bytes, mark)?;
         let wrapper = self.tag_ending_at(bytes, inner.start())?;
@@ -201,7 +183,6 @@ impl SideReader {
     }
 }
 
-/// The length of the class tag at `offset`.
 fn tag_length(bytes: &[u8], offset: usize) -> Option<usize> {
     if bytes.get(offset..offset + NEW_CLASS.len())? == NEW_CLASS {
         Some(declaration_at(bytes, offset)?.body() - offset)
@@ -210,7 +191,6 @@ fn tag_length(bytes: &[u8], offset: usize) -> Option<usize> {
     }
 }
 
-/// Each class declaration of a list by the offset where its tag ends.
 fn declared_classes(bytes: &[u8]) -> BTreeMap<usize, (usize, String)> {
     declarations(bytes)
         .filter(|declaration| {

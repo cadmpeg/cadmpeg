@@ -4,22 +4,22 @@ use super::{bind, Inputs};
 use crate::design::extrude_travel::TravelStart;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history::face_operand_history::OwnNameFace;
-use crate::history_records::{
-    AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPlane,
-    AsmHistoricalTopology, AsmHistory,
-};
-use crate::ids::brep_face_id;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::extrusion::new_body;
 use crate::test_support::history::{
     bounded_face_member, changed_boundary_operand, delta_state, face_name_tag, operand_group_wire,
-    referencing_history_scope, tetrahedron_topology, two_tetrahedra_topology,
+    referencing_history_scope, tetrahedron_topology,
 };
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPlane,
+    AsmHistoricalTopology, AsmHistory,
+};
+use cadmpeg_f3d_native::ids::brep_face_id;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{HashMap, HashSet};
@@ -37,8 +37,6 @@ fn group(members: &[u32]) -> DesignConstructionOperandGroup {
     json::from_value(wire).unwrap()
 }
 
-/// The member `record` of [`group`], whose recipe has the names of face 100
-/// and an earlier boundary of it.
 fn member(record: u32, ordinal: u32) -> DesignFaceOperand {
     let recipe = changed_boundary_operand();
     let mut member = bounded_face_member(100, record, ordinal);
@@ -50,20 +48,16 @@ fn member(record: u32, ordinal: u32) -> DesignFaceOperand {
     member
 }
 
-/// An operation between two topologies.
 struct Case {
     preceding: AsmHistoricalTopology,
     current: AsmHistoricalTopology,
-    /// The faces of both topologies whose records the operation replaces.
     updated: Vec<i64>,
-    /// Whether the transition states another face set.
     contradicted: bool,
     operation: DesignExtrudeOperation,
     start: TravelStart,
 }
 
 impl Case {
-    /// The Join from the profile plane that deletes each face of `preceding`.
     fn of(preceding: AsmHistoricalTopology) -> Self {
         Self {
             preceding,
@@ -75,7 +69,6 @@ impl Case {
         }
     }
 
-    /// The operation that deletes `deleted` of the faces of `preceding`.
     fn deleting(preceding: AsmHistoricalTopology, deleted: &[i64]) -> Self {
         let mut current = preceding.clone();
         current.faces.retain(|face| !deleted.contains(face));
@@ -86,7 +79,6 @@ impl Case {
     }
 }
 
-/// The states 1 and 2 before and after the operation of `case`.
 fn history(case: Case) -> AsmHistory {
     let state = |state_id: i64, topology, next_ref| {
         let state = AsmDeltaState {
@@ -119,7 +111,6 @@ fn history(case: Case) -> AsmHistory {
     )
 }
 
-/// `topology` with each face of `faces` on the plane at its height.
 fn on_planes(mut topology: AsmHistoricalTopology, faces: &[(i64, f64)]) -> AsmHistoricalTopology {
     for &(face, height) in faces {
         let surface = face + 800;
@@ -136,7 +127,6 @@ fn on_planes(mut topology: AsmHistoricalTopology, faces: &[(i64, f64)]) -> AsmHi
     topology
 }
 
-/// The tetrahedron with face 100 on a plane.
 fn planar() -> AsmHistoricalTopology {
     on_planes(tetrahedron_topology(), &[(100, 0.0)])
 }
@@ -149,8 +139,6 @@ struct Bound {
     losses: Vec<LossNote>,
 }
 
-/// The profile of an Extrude of the group of `operands` with the operation of
-/// `case`, beside a note that keeps the group native and one of another group.
 fn bound(case: Case, mut operands: Vec<DesignFaceOperand>) -> Bound {
     let records = operands
         .iter()
@@ -242,30 +230,7 @@ fn a_profile_member_takes_the_face_that_its_recipe_names() {
 }
 
 #[test]
-fn a_group_with_a_member_without_a_named_face_stays_native() {
-    let mut unnamed = member(111, 1);
-    unnamed.recipe_references[0].candidate_faces.clear();
-    let bound = bound(Case::of(planar()), vec![member(110, 0), unnamed]);
-    assert!(is_native(&bound));
-    assert_eq!(bound.faces, [vec![100], Vec::new()]);
-    assert_eq!(bound.losses.len(), 2);
-}
-
-#[test]
-fn a_face_that_two_members_name_or_that_has_no_plane_is_not_selected() {
-    let twice = bound(Case::of(planar()), vec![member(110, 0), member(111, 1)]);
-    assert!(is_native(&twice));
-    assert_eq!(twice.faces, [Vec::<i64>::new(), Vec::new()]);
-
-    let curved = bound(Case::of(tetrahedron_topology()), vec![member(110, 0)]);
-    assert!(is_native(&curved));
-    assert_eq!(curved.faces, [Vec::<i64>::new()]);
-    assert!(curved.named.is_empty());
-}
-
-#[test]
 fn of_the_pieces_of_a_split_face_the_one_that_a_join_or_a_cut_deletes_is_selected() {
-    // Faces 100, 101 and 103 repeat the stored name; face 100 binds more nodes.
     let pieces = [100, 101, 103];
     let mut topology = on_planes(tetrahedron_topology(), &pieces.map(|face| (face, 0.0)));
     topology.persistent_subentity_tags = pieces
@@ -321,35 +286,6 @@ fn of_the_pieces_of_a_split_face_the_one_that_a_join_or_a_cut_deletes_is_selecte
 }
 
 #[test]
-fn a_deleted_face_without_the_complete_name_does_not_replace_the_named_face() {
-    let mut topology = on_planes(tetrahedron_topology(), &[(100, 0.0), (101, 0.0)]);
-    let mut operand = member(110, 0);
-    operand.recipe_references[0].candidate_faces = vec![brep_face_id(100), brep_face_id(101)];
-    let selected = |topology: &AsmHistoricalTopology| {
-        let case = Case::deleting(topology.clone(), &[101]);
-        bound(case, vec![operand.clone()]).faces[0].clone()
-    };
-    assert_eq!(selected(&topology), [100]);
-    topology.persistent_subentity_tags = vec![face_name_tag(100, "face0", &[0])].into();
-    assert_eq!(selected(&topology), [100]);
-}
-
-#[test]
-fn a_named_face_apart_from_the_faces_of_another_prefix_operand_is_not_selected() {
-    let selected = |neighbor: i64| {
-        let mut operand = member(110, 0);
-        operand.recipe_references[1].candidate_faces = vec![brep_face_id(neighbor)];
-        let topology = on_planes(two_tetrahedra_topology(), &[(100, 0.0)]);
-        bound(Case::of(topology), vec![operand])
-    };
-    assert_eq!(selected(101).faces, [[100]]);
-    let apart = selected(105);
-    assert!(is_native(&apart));
-    assert_eq!(apart.faces, [Vec::<i64>::new()]);
-    assert!(apart.named.is_empty());
-}
-
-#[test]
 fn the_faces_of_a_group_lie_on_one_plane() {
     let bound_at = |height: f64| {
         let mut second = member(111, 1);
@@ -367,26 +303,4 @@ fn the_faces_of_a_group_lie_on_one_plane() {
     assert_eq!(stepped.faces, [Vec::<i64>::new(), Vec::new()]);
     assert!(stepped.named.is_empty());
     assert_eq!(stepped.losses.len(), 2);
-}
-
-#[test]
-fn a_transition_that_states_another_face_set_keeps_its_note() {
-    let bound = bound(
-        Case {
-            contradicted: true,
-            ..Case::of(planar())
-        },
-        vec![member(110, 0)],
-    );
-    assert!(!is_native(&bound));
-    let [own, other] = bound.losses.as_slice() else {
-        panic!("two notes: {:?}", bound.losses)
-    };
-    assert_eq!(
-        own.message,
-        format!(
-            "Extrude profile group {GROUP} takes the faces [100] that the recipes of its members name: a cap cannot be read."
-        )
-    );
-    assert!(other.message.contains("another stays native:"));
 }

@@ -7,7 +7,6 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Serialize};
 
-/// The word that a transform record can store before its matrix.
 pub(crate) const TRANSFORM_PREFIX: u32 = 0x0000_0203;
 
 /// A finite matrix whose implicit cells agree with its compact encoding masks.
@@ -31,7 +30,6 @@ impl CompactMatrix {
         (self.value_mask, self.zero_mask)
     }
 
-    /// Constructs the matrix from masks and row-major explicit values.
     pub(crate) fn try_new(
         value_mask: u16,
         zero_mask: u16,
@@ -54,7 +52,6 @@ impl CompactMatrix {
         })
     }
 
-    /// Admits finite rows that agree with the compact encoding masks.
     pub(crate) fn try_from_rows(
         value_mask: u16,
         zero_mask: u16,
@@ -73,27 +70,22 @@ impl CompactMatrix {
         Ok(expected)
     }
 
-    /// The admitted matrix rows.
     pub(crate) fn rows(&self) -> [[f64; 4]; 4] {
         self.matrix.map(|row| row.map(FiniteReal::get))
     }
 
-    /// The placement in millimetres that the matrix states in centimetres. A
-    /// matrix whose bottom row is not `0 0 0 1` states none.
     pub(crate) fn placement(&self) -> Option<Transform> {
         Transform::from_matrix(self.rows())?.scaled_translation(PositiveReal::new(MM_PER_CM)?)
     }
 }
 
 impl Cursor<'_> {
-    /// The two masks of a compact matrix and its explicit cells.
     pub(crate) fn compact_matrix(&mut self) -> Result<CompactMatrix, CodecError> {
         let value_mask = self.u16("compact matrix value mask")?;
         let zero_mask = self.u16("compact matrix zero mask")?;
         CompactMatrix::try_new(value_mask, zero_mask, |_| self.f64("compact matrix cell"))
     }
 
-    /// A compact matrix, and whether the word that can precede it is stored.
     pub(crate) fn prefixed_matrix(&mut self) -> Result<(bool, CompactMatrix), CodecError> {
         let prefixed = self.peek_u32("compact matrix prefix")? == TRANSFORM_PREFIX;
         if prefixed {
@@ -121,7 +113,6 @@ impl From<CompactMatrix> for CompactMatrixWire {
     }
 }
 
-/// The assembly placement transform wire fields.
 pub(crate) mod assembly_wire {
     use super::CompactMatrix;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -132,7 +123,6 @@ pub(crate) mod assembly_wire {
         transform: [[f64; 4]; 4],
     }
 
-    /// Serializes an assembly compact matrix.
     pub(crate) fn serialize<S: Serializer>(
         matrix: &CompactMatrix,
         serializer: S,
@@ -144,7 +134,6 @@ pub(crate) mod assembly_wire {
         .serialize(serializer)
     }
 
-    /// Deserializes an assembly compact matrix.
     pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<CompactMatrix, D::Error> {

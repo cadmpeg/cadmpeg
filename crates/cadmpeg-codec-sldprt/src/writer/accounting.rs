@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::{
     appearance::AppearanceTarget,
     display::DisplayIndex,
@@ -14,9 +15,6 @@ use cadmpeg_ir::{
     CadIr,
 };
 
-/// The face appearance bindings that no written face colour holds: one whose
-/// appearance is missing or states no base colour, one whose colour the face
-/// does not show, and one that names one instance or state of the face.
 fn unwritten_face_bindings(ir: &CadIr) -> Vec<&str> {
     let display = DisplayIndex::of(ir);
     ir.model
@@ -209,57 +207,31 @@ pub(super) fn losses(ir: &CadIr, regenerated_brep: bool) -> Vec<LossNote> {
     losses
 }
 
-/// Why the semantic exporter did not write one metadata attribute.
-///
-/// The order is the order of the loss notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Unwritten {
-    /// A position states no value.
     NoValue,
-    /// The attribute is attached to a part element; SLDPRT metadata records
-    /// belong to the document.
     EntityTarget,
-    /// No SLDPRT metadata record has the attribute's name.
     UnknownName,
-    /// A value has a type, count or range its record cannot hold.
     Unrepresentable,
     /// An integer is wider than its record's 32-bit field (§3.4,
     /// `export:value.unwritable`).
     TooWide,
-    /// The exporter cannot add, regenerate or edit this record in place.
     NoSerializer,
-    /// The attribute's retained source position does not hold its record.
     RetainedMismatch,
-    /// A saved property the exporter cannot serialize; its carrier is
-    /// written as stored, or no carrier row is written.
     SavedProperty,
-    /// A retained record the document no longer states; its bytes are kept.
     Removed,
-    /// The record's retained member is written as stored: the source holds
-    /// it in more than one member, unnamed, or with bytes its envelope
-    /// member does not hold.
     OwnerCarried,
-    /// The source fidelity holds no bytes of the record's member.
     OwnerUnavailable,
-    /// The record's member is generated from other records, which replace
-    /// the patched member.
     OwnerRegenerated,
 }
 
-/// What the output holds for one attribute the semantic exporter did not
-/// write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Held {
-    /// The record as the source file stores it: the attribute's edit is
-    /// dropped (`export:edit.dropped`).
     Source,
-    /// No record: the attribute was added, or its record is generated
-    /// (`writer.attributes-omitted`).
     Nothing,
 }
 
 impl Unwritten {
-    /// What the attributes state.
     fn stated(self) -> &'static str {
         match self {
             Self::NoValue => "state a null value",
@@ -294,7 +266,6 @@ impl Unwritten {
         }
     }
 
-    /// What the exporter wrote instead.
     fn instead(self, held: Held) -> &'static str {
         match (self, held) {
             (Self::SavedProperty, Held::Source) => {
@@ -312,8 +283,6 @@ impl Unwritten {
     }
 }
 
-/// The metadata attributes one semantic write did not write, by id. The
-/// first reason recorded for an id is kept.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct UnwrittenAttributes(BTreeMap<String, (Unwritten, Held)>);
 
@@ -331,9 +300,6 @@ impl UnwrittenAttributes {
         self.0.get(id).map(|(reason, _)| *reason)
     }
 
-    /// One note per reason and holding: `export:edit.dropped` naming every
-    /// record kept as the source stored it, and `WriterAttributesOmitted`
-    /// naming the attributes with no record.
     pub(crate) fn notes(&self) -> Vec<LossNote> {
         let mut grouped = BTreeMap::<(Held, Unwritten), Vec<&str>>::new();
         for (id, (reason, held)) in &self.0 {

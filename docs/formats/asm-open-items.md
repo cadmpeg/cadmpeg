@@ -231,9 +231,9 @@ the record grammar does not identify one construction.
 
 **Known.** `asm.md` §6.3 `rot_spl_sur` gives the profile curve, axis, and solved surface. In an `int_int_cur` whose support is such a surface, the support pcurve stores the conic angle of the profile `ellipse` as U and the right-handed revolution angle about the stored axis direction as V. The solved surface uses rational quadratic arcs whose knots are the same angles; between knots its parameter is not the angle. With an oblate profile `ellipse`, the support pcurve evaluated on the solved surface misses the intcurve end points by distances such as 0.065 mm and 0.104 mm, and by less than `1e-8` mm when the same parameters are evaluated on the exact revolution or mapped through the half-angle relation of each rational arc.
 
-**Need.** The support contract and the pcurve evaluation require the exact construction. The decoder can state the exact revolution with a conic directrix, but a direct procedural carrier cannot keep the solved surface and its fit tolerance, and a procedural carrier with a solved cache evaluates on the cache.
+**Need.** The decoder states the exact revolution, with the circle or ellipse in its stored angle as the directrix, beside the solved surface. A support pcurve keeps the parameters of the construction, but a procedural carrier with a solved cache evaluates on the cache. A writer that states only the solved surface maps the pcurves of a revolution into the cache parameters. A `sum_spl_sur` with an `ellipse` operand has the same difference, and no writer maps its pcurves.
 
-**Conflict.** `cad-ir.md` reads `cache_fit_tolerance` as the deviation between the construction and its solved carrier at the same parameters. These solved surfaces agree with the construction in position, not in parameters. The model needs a decision: retain such a cache without evaluation precedence, map pcurves into the cache parameters, or keep the support pcurve out of the contract.
+**Conflict.** `cad-ir.md` reads `cache_fit_tolerance` as the deviation between the construction and its solved carrier at the same parameters. These solved surfaces agree with the construction in position, not in parameters, so the stored tolerance does not bound the deviation that this text defines. The model needs a decision: retain such a cache without evaluation precedence, or define the tolerance as a distance in position.
 
 ### GC-41. Origin of the `helix_int_cur` apex term
 
@@ -245,11 +245,11 @@ the record grammar does not identify one construction.
 
 ### GC-42. Profile angle of a `helix_spl_circ`
 
-**Question.** Which point of the profile circle does a profile parameter `u` select, and what does the angle stored before the path control?
+**Question.** What does the angle stored before the path of a `helix_spl_circ` control, and does the profile angle keep its origin when that angle, the apex factor, or the path start is not zero, or when the path runs downward?
 
-**Known.** `asm.md` §6.3 `helix_spl_circ` gives the swept circle. The stored angle is `0`, `π`, or `-π`. The map `u ↦ C(t)+r·(-cos(u+a)·ρ̂(t)+sin(u+a)·n)`, with `a` the stored angle and `ρ̂(t)` the unit vector of `ρ(t)`, puts the pcurves of helix and spline edges on their edges. It puts some pcurves of circular cap edges a quarter or half turn away from their edges. On coil faces with `a=0`, a zero apex factor, and a path interval starting at `t=0`, every trim pcurve endpoint, including the `u=±π` ends of the circular cap-edge pcurves, maps onto its edge vertex, and `u=±π` gives the outer seam helix at distance `|major|+r` from the axis.
+**Known.** `asm.md` §6.3 `helix_spl_circ` gives the chart `S(u,t)` for a stored angle of zero, a positive radius, a zero apex factor, and an interval `[0,b]` with `b≥0` for both path intervals, on right-handed and left-handed paths. The stored angle is `0`, `π`, or `-π`. The map `u ↦ C(t)+r·(-cos(u+a)·ρ̂(t)+sin(u+a)·n)`, with `a` the stored angle, puts the pcurves of helix and spline edges on their edges. Outside the conditions of the chart it puts some pcurves of circular cap edges a quarter or half turn away from their edges.
 
-**Need.** A writer that emits pcurves on this surface needs the map. A rule that also holds for the cap-edge pcurves settles it.
+**Need.** A surface with a stored angle of `π` or `-π`, one with a path that starts at a nonzero angle or runs downward, and one with a nonzero apex factor, each with the other two values zero and with its cap-edge pcurves and edges, separate the three effects. A negative radius needs the same evidence.
 
 ### GC-43. Tangential and apex terms of a `helix_spl_line` profile
 
@@ -474,19 +474,19 @@ projection.
 
 ### TE-4065. Save-format 2200–2500 text-stream framing extensions
 
-**Question.** What do the leading integer before `full` and the singularity word `low` in a save-format 2500 `exactsur` block, the trailing logical on a save-format 2200 `body` record, and the text header extension string `T @52 <token>` encode?
+**Question.** What do the leading integer before `full` in a save-format 2500 `exactsur` block, the trailing logical on a save-format 2200 `body` record, and the text header extension string `T @52 <token>` encode?
 
-**Known.** `asm.md` §7.2 states only `none` for singularity slots and omits a leading integer before `full` in `exactsur`. Save-format 2500 streams store a header extension line `T @<len> <token>` with a 52-byte alphanumeric token (shorter than the 77-byte binary token of `BE-01`) and `exactsur` blocks of the form `{ exactsur 0 full nurbs 2 2 both open open low none ... }`. Save-format 2200 `body` records append a trailing logical (`F`) after the transform and attribute fields (`body <lump> -1 -1 $-1 <transform> $-1 $-1 F #`).
+**Known.** `asm.md` §7.2 gives the singularity slot vocabulary (`none`, `low`, `high`, `both`) and omits a leading integer before `full` in `exactsur`. Save-format 2500 streams store a header extension line `T @<len> <token>` with a 52-byte alphanumeric token (shorter than the 77-byte binary token of `BE-01`) and `exactsur` blocks of the form `{ exactsur 0 full nurbs 2 2 both open open low none ... }`. Save-format 2200 `body` records append a trailing logical (`F`) after the transform and attribute fields (`body <lump> -1 -1 $-1 <transform> $-1 $-1 F #`).
 
-**Need.** Save models in save formats 2200 and 2500 with open, closed, low-singular, high-singular, and doubly singular surfaces, and with the header extension toggled. Compare the `exactsur` header tokens, singularity vocabulary, `body` trailing logical, and header extension string.
+**Need.** Save models in save formats 2200 and 2500 with the header extension toggled and compare the `exactsur` leading integer, `body` trailing logical, and header extension string.
 
-### TE-4065A. Legacy save-format 106–500 spline-surface subtype layouts
+### TE-4065A. Legacy save-format 106–600 spline-surface subtype projections
 
-**Question.** What field layouts do legacy `pipesur`, `sumsur`, `skinsur`, `rbblnsur`, `netsur`, and `srfsrfblndsur` subtypes use in save-format 106–500 text streams?
+**Question.** How do legacy unstamped `pipesur`, `skinsur`, `rbblnsur`, `netsur`, `sweepsur`, and `srfsrfblndsur` constructions map to neutral surface definitions when no solved cache is present or when construction parameters differ from the modern layouts?
 
-**Known.** `asm.md` §6.3 and §6.6 describe the modern and revision-gated layouts of these families. Legacy text streams store shorter or differently ordered layouts: save-format 106 `pipesur` opens with a signed radius double followed by `intcurve`; save-format 106 `sumsur` opens directly with `intcurve`; save-format 400 `skinsur` opens with `FALSE ISO SKIN 5 -1 -1 -1 -1 0` before the first curve; save-format 500 `netsur` opens with an integer `2` and `0` before `intcurve`; save-format 400–500 `rbblnsur` and `srfsrfblndsur` open each side with a byte-counted label (`11 blendsupsur`) and omit the serializer revision integer. The decoder retains these faces as untyped procedural surfaces (`sat/geometry.procedural-surface-untyped`).
+**Known.** `asm.md` §6.3, §6.6, and §7.5 describe the modern, revision-gated, and unstamped text layouts, including full projection of unstamped `exactsur`, `sumsur`, and `rotsur`. Legacy text streams also store unstamped `pipesur` (signed radius, spine curve, optional U bounds, and `none` surface tail), `skinsur` (starting with `FALSE ISO SKIN 5 -1 -1 -1 -1 0` before the first curve), `netsur` (starting with curve counts `nu` and `nv` before embedded curves), `sweepsur` (mode, profile, path, frame, law, and `full` surface tail), and `rbblnsur`/`srfsrfblndsur` (byte-counted `11 blendsupsur` sides without a serializer revision integer). Solved `full` caches on `netsur` and `sweepsur` transfer as NURBS surfaces while leaving their constructions untyped; cacheless `pipesur` and `summary`-tailed `rbblnsur` remain undecoded (`sat/geometry.procedural-surface-untyped`).
 
-**Need.** Save each surface family in save formats 106 through 500 with its construction curves and supports, and compare each subtype's fields against the modern layout in `asm.md` §6.3 and §6.6.
+**Need.** Establish neutral representations or verified mappings for cacheless `pipesur`, unstamped `summary`-tailed `rbblnsur`, and legacy `skinsur`/`netsur`/`sweepsur`/`srfsrfblndsur` constructions.
 
 ## 5. Law formulas
 
@@ -521,7 +521,7 @@ projection.
 
 **Question.** What native record layout does each recovered SAT source extent carry, and which stream owns each rebased reference?
 
-**Known.** `asm.md` §2.3 "SpaceClaim SAB envelopes use" states that the byte layouts in §§5–6 cover the named ACIS bands. A SAT text-grammar section is still missing. The SAT decoder recovers independently headed concatenated streams with rebased entity tables, retains record extensions and legacy spline contexts natively, and withholds a later stream with an unreadable or different native layout. These behaviours carry the loss codes `SourceConcatenatedStreamsRecovered`, `SourceRecordExtensionsUnprojected`, and `SourceStreamLayoutUnprojected`. The SAT goldens are code-built streams with no source stream file, so they test that the decoder follows these rules on synthetic streams.
+**Known.** `asm.md` §7 documents the SAT text encoding. The SAT decoder recovers independently headed concatenated streams with rebased entity tables, retains record extensions and untyped legacy cache-tail fallbacks natively, and withholds a later stream with an unreadable or different native layout. These behaviours carry the loss codes `SourceConcatenatedStreamsRecovered`, `SourceRecordExtensionsUnprojected`, and `SourceStreamLayoutUnprojected`. The SAT goldens are code-built streams with no source stream file, so they test that the decoder follows these rules on synthetic streams.
 
 **Need.** Native SAT specimens with concatenated streams, record extensions, legacy contexts, and divergent later-stream layouts must settle each recovered extent's grammar and reference ownership. Until then the recovered extents stay unprojected.
 
@@ -562,7 +562,7 @@ projection.
 
 **Question.** What do the extension integer of the extended entity prefix and the `body` integer before the first lump encode (`asm.md` §2.4 "A record whose fields 1 and 2")?
 
-**Known.** The extension integer is `-1` in each record that carries the extended prefix. A `transform` record stores the attribute reference and the entity-id integer, then its matrix. The `body` integer is `0`. The decoder removes both integers before it reads the §5.2 fields, retains the kernel record, and charges `ironcad.body.extensions-retained`.
+**Known.** The extension integer is `-1` in each record that carries the extended prefix. A `transform` record stores the attribute reference and the entity-id integer, then its matrix. The `body` integer is `0`. The decoder removes both integers before it reads the §5.2 fields. An integer with another value charges one loss for the stream (`ironcad.body.extensions-retained`, `source.record-extensions-unprojected` of the `sat` and `alibre` codecs); IronCAD then retains the kernel record, and a bare ACIS file its complete stream.
 
 **Need.** Save a body with a pattern, a body with several lumps, and a body after a boolean operation. Compare the extension integers and the `body` integer.
 

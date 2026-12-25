@@ -30,6 +30,7 @@ use crate::units::{FiniteVector, NonzeroVector};
 
 pub mod display;
 pub mod modifiers;
+pub mod stated;
 pub mod zones;
 
 use display::{LineDirections, NumberFormat};
@@ -899,7 +900,6 @@ pub enum PresentationForm {
 /// How a dimension is drawn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-// `DimensionDisplay` is already the parameter display enum's schema name.
 #[cfg_attr(feature = "schema", schemars(rename = "PmiDimensionDisplay"))]
 #[serde(deny_unknown_fields)]
 pub struct DimensionDisplay {
@@ -1337,7 +1337,6 @@ impl PmiAnnotation {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_magnitude, PmiMagnitude, "magnitude");
 cadmpeg_core::named_optional_field!(deserialize_defined_unit, PmiValue, "defined_unit");
 cadmpeg_core::named_optional_field!(

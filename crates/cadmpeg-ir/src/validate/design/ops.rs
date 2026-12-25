@@ -33,21 +33,13 @@ use super::records::{DesignRecords, MemberKey};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use crate::report::check::Finding;
 
-/// Where an operation is stated.
 #[derive(Clone, Copy)]
 pub(super) struct Site<'s, 'a> {
-    /// The record findings name: the feature, or the configuration or
-    /// arrangement whose override states the definition.
     entity: &'s str,
-    /// The feature whose definition holds the operation.
     feature: &'s str,
-    /// The scope the feature belongs to, where its containers reach one.
     scope: Option<&'a str>,
-    /// Whether the definition that holds the operation states `assembly`.
     assembly: bool,
-    /// The design records, which give a bound dimension its cached values.
     index: Option<&'s DesignRecords<'a>>,
-    /// The definition that holds the operation.
     definition: Option<&'a FeatureDefinition>,
 }
 
@@ -98,7 +90,6 @@ pub(super) fn check_unread(
     }
 }
 
-/// No key is in both `native_options` and `source_settings` of one record.
 pub(super) fn check_native_keys(held: &[super::Held<'_>], findings: &mut Vec<Finding>) {
     for record in held {
         for key in &record.repeated_keys {
@@ -114,9 +105,6 @@ pub(super) fn check_native_keys(held: &[super::Held<'_>], findings: &mut Vec<Fin
     }
 }
 
-/// Every feature definition the design states, with where it is stated:
-/// each feature's own, and each definition override of a configuration or
-/// an arrangement.
 fn definitions<'s, 'a>(index: &'s DesignRecords<'a>) -> Vec<(Site<'s, 'a>, &'a FeatureDefinition)> {
     let design = &index.ir.design;
     let site = |entity: &'a str, feature: &'a str, definition: &'a FeatureDefinition| Site {
@@ -251,7 +239,6 @@ fn check_operation(
     }
 }
 
-/// The rules on a feature's own fields that its operation decides.
 fn check_feature(index: &DesignRecords<'_>, feature: &Feature, findings: &mut Vec<Finding>) {
     let id = feature.id.as_str();
     match &feature.definition.operation {
@@ -272,7 +259,6 @@ fn check_feature(index: &DesignRecords<'_>, feature: &Feature, findings: &mut Ve
     assembly::check_driven_definition(index, feature, findings);
 }
 
-/// Every string `value` holds, at any depth.
 fn strings(value: &Value) -> BTreeSet<&str> {
     let mut found = BTreeSet::new();
     let mut pending = vec![value];
@@ -289,7 +275,6 @@ fn strings(value: &Value) -> BTreeSet<&str> {
     found
 }
 
-/// The strings of a value's wire form.
 fn wire_strings<T: serde::Serialize>(value: &T) -> BTreeSet<String> {
     cadmpeg_core::serde_erase::serialize_to_json_value(&|adapter| value.serialize(adapter))
         .map(|value| strings(&value).into_iter().map(str::to_owned).collect())

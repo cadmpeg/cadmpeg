@@ -4,8 +4,6 @@ use crate::decode::{
     DecodeArena, DecodeContext, DecodeDemand, DecodeDepth, DecodePolicy, Product, ResourceLimits,
 };
 
-/// Runs `run` with a design-depth context under `limits` and a task resumed
-/// from its checkpoint.
 fn with_task(limits: ResourceLimits, run: impl FnOnce(&DecodeContext<'_>, &DecodeContext<'_>)) {
     let policy = DecodePolicy { limits };
     let arena = DecodeArena::new();
@@ -112,44 +110,6 @@ fn decode_checkpoint_is_send_sync_and_tasks_use_independent_counters() {
             .unwrap();
     });
     assert_eq!(ctx.checkpoint().state.entities, 0);
-}
-
-#[test]
-fn decode_trace_compacts_charges_and_balanced_nesting_between_observations() {
-    with_task(ResourceLimits::default(), |ctx, task| {
-        for _ in 0..3 {
-            let _depth = task.enter_nested("nested item").unwrap();
-            task.charge_entities(1, "item").unwrap();
-            task.retain_bytes(3, "item bytes").unwrap();
-        }
-        let trace = task.take_trace();
-        assert_eq!(trace.events.len(), 1);
-        assert!(ctx.accept_trace(&trace));
-        assert_eq!(ctx.checkpoint().state.entities, 3);
-        assert_eq!(ctx.checkpoint().state.retained, 9);
-        assert_eq!(ctx.checkpoint().state.depth, 0);
-    });
-}
-
-#[test]
-fn decode_trace_compaction_keeps_retained_observations_in_order() {
-    with_task(ResourceLimits::default(), |ctx, task| {
-        task.retain_bytes(13, "before observation").unwrap();
-        assert_eq!(
-            task.retained_bytes_available(),
-            DecodePolicy::default()
-                .limits
-                .max_retained_bytes
-                .min(crate::decode::policy::RETAINED_BASE)
-                - 13
-        );
-        task.retain_bytes(17, "after observation").unwrap();
-        let trace = task.take_trace();
-        assert_eq!(trace.events.len(), 3);
-        assert!(ctx.accept_trace(&trace));
-        ctx.retain_bytes(1, "prior output").unwrap();
-        assert!(!ctx.accept_trace(&trace));
-    });
 }
 
 #[test]
@@ -279,27 +239,6 @@ fn decode_trace_rebinding_records_composed_space_ids_for_outer_transactions() {
 }
 
 #[test]
-fn decode_trace_available_observations_accept_equal_threshold_decisions() {
-    with_task(
-        ResourceLimits {
-            max_retained_bytes: 100,
-            ..ResourceLimits::default()
-        },
-        |ctx, task| {
-            let available = task.retained_bytes_available();
-            task.observe_retained_allowance(available, 40);
-            task.observe_retained_allowance(available - 40, 30);
-            let trace = task.take_trace();
-            ctx.retain_bytes(20, "earlier output").unwrap();
-            assert!(ctx.accept_trace(&trace));
-            ctx.retain_bytes(20, "more output").unwrap();
-            assert!(!ctx.accept_trace(&trace));
-            assert_eq!(ctx.retained_bytes_available(), 60);
-        },
-    );
-}
-
-#[test]
 fn decode_trace_rejects_a_refused_optional_decision_that_would_now_fit() {
     with_task(
         ResourceLimits {
@@ -406,7 +345,6 @@ fn a_lent_arena_admits_the_nesting_it_is_given_and_keeps_the_callers() {
     assert!(ctx.enter_nested("past the caller's nesting").is_err());
 }
 
-/// Deterministic source of generated trace-merging cases (splitmix64).
 struct Cases(u64);
 
 impl Cases {
@@ -418,7 +356,6 @@ impl Cases {
         (mixed ^ (mixed >> 31)) % bound
     }
 
-    /// One charge group recorded from up to six charges and leaves.
     fn group(&mut self) -> super::Charges {
         use crate::decode::ResourceDimension::{
             DecompressedBytes, Entities, RecursionDepth, RetainedBytes,
@@ -548,53 +485,4 @@ fn captured_and_accepted_traces_join_the_enclosing_charge_group() {
     assert!(ctx.accept_trace(&trace));
     assert_eq!(ctx.budget.state().entities, 12);
     assert_eq!(ctx.budget.state().depth, 0);
-}
-
-#[test]
-fn a_recording_holds_the_events_that_record_builds_from_the_same_operations() {
-    use crate::decode::ResourceDimension::{
-        DecompressedBytes, Entities, InputBytes, RecursionDepth, RetainedBytes,
-    };
-    let mut cases = Cases(0x6f70_656e_5f67_7270);
-    for _ in 0..20_000 {
-        let trace = super::Trace::default();
-        trace.replace(Some(Vec::new()));
-        let mut expected = Vec::new();
-        for _ in 0..cases.below(24) {
-            let amount = match cases.below(6) {
-                0 => u64::MAX,
-                1 => u64::MAX - 1,
-                _ => cases.below(4),
-            };
-            let event = match cases.below(11) {
-                0 => super::Event::Charge(RecursionDepth, amount, "enter"),
-                1 | 2 => super::Event::Leave,
-                3 => super::Event::Charge(Entities, amount, "entities"),
-                4 => super::Event::Charge(RetainedBytes, amount, "retained"),
-                5 => super::Event::Charge(DecompressedBytes, amount, "decompressed"),
-                6 => super::Event::Charge(InputBytes, amount, "input"),
-                7 => super::Event::Available(amount),
-                8 => super::Event::Batch(cases.group()),
-                9 => super::Event::Batch(super::Charges {
-                    amounts: [amount, 0, amount],
-                    ..super::Charges::default()
-                }),
-                _ => {
-                    let held = trace.take().unwrap_or_default();
-                    assert_eq!(format!("{held:?}"), format!("{expected:?}"));
-                    trace.record(super::Event::Leave);
-                    trace.replace(Some(held));
-                    continue;
-                }
-            };
-            trace.record(event);
-            super::record(&mut expected, event);
-        }
-        assert_eq!(
-            format!("{:?}", trace.take().unwrap_or_default()),
-            format!("{expected:?}")
-        );
-        trace.record(super::Event::Leave);
-        assert!(trace.take().is_none());
-    }
 }

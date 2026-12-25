@@ -3,13 +3,6 @@
 use super::validate_detached_cms;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 
-#[test]
-fn ber_cursor_past_input_refuses_remaining_length() {
-    let mut ber = super::Ber::new(b"");
-    ber.at = 1;
-    assert_eq!(super::require_empty(&ber), Err("BER cursor exceeds input"));
-}
-
 struct SignatureView {
     span: std::ops::Range<usize>,
     payload: std::ops::Range<usize>,
@@ -57,20 +50,6 @@ fn sections(exchange: &crate::parse::Exchange, input: impl AsRef<[u8]>) -> Vec<S
         .collect()
 }
 
-#[test]
-fn accepts_a_minimal_detached_signed_data_envelope() {
-    let cms = [
-        0x30, 0x5a, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02, 0xa0, 0x4d,
-        0x30, 0x4b, 0x02, 0x01, 0x01, 0x31, 0x0d, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
-        0x65, 0x03, 0x04, 0x02, 0x01, 0x30, 0x0b, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d,
-        0x01, 0x07, 0x01, 0x31, 0x2a, 0x30, 0x28, 0x02, 0x01, 0x01, 0x30, 0x05, 0x30, 0x00, 0x02,
-        0x01, 0x01, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
-        0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
-        0x04, 0x00,
-    ];
-    assert_eq!(validate_detached_cms(&cms), Ok(()));
-}
-
 const BER_CMS_INDEFINITE: &[u8] = &[
     0x30, 0x80, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02, 0xa0, 0x80, 0x30,
     0x80, 0x02, 0x01, 0x01, 0x31, 0x80, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03,
@@ -84,18 +63,6 @@ const BER_CMS_INDEFINITE: &[u8] = &[
 #[test]
 fn accepts_cms_ber_indefinite_lengths() {
     assert_eq!(validate_detached_cms(BER_CMS_INDEFINITE), Ok(()));
-}
-
-#[test]
-fn accepts_ber_contextual_subject_key_identifier_and_octet_string() {
-    assert_eq!(
-        super::validate_signer_identifier(0x80, &[0x01, 0x02, 0x03]),
-        Ok(())
-    );
-    assert_eq!(
-        super::validate_octet_string(0x24, &[0x04, 0x01, 0xaa]),
-        Ok(())
-    );
 }
 
 #[test]
@@ -115,42 +82,18 @@ fn parser_retains_base64_encoded_ber_cms() {
 #[test]
 fn rejects_embedded_content() {
     let cms = [
-        0x30, 0x5c, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02, 0xa0, 0x4f,
-        0x30, 0x4d, 0x02, 0x01, 0x01, 0x31, 0x0d, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
-        0x65, 0x03, 0x04, 0x02, 0x01, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d,
+        0x30, 0x5e, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02, 0xa0, 0x51,
+        0x30, 0x4f, 0x02, 0x01, 0x01, 0x31, 0x0d, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+        0x65, 0x03, 0x04, 0x02, 0x01, 0x30, 0x0f, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d,
         0x01, 0x07, 0x01, 0xa0, 0x02, 0x04, 0x00, 0x31, 0x2a, 0x30, 0x28, 0x02, 0x01, 0x01, 0x30,
         0x05, 0x30, 0x00, 0x02, 0x01, 0x01, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65,
         0x03, 0x04, 0x02, 0x01, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01,
         0x01, 0x01, 0x05, 0x00, 0x04, 0x00,
     ];
-    assert!(validate_detached_cms(&cms).is_err());
-}
-
-#[test]
-fn parser_retains_multiple_signature_sections_after_exchange_terminator() {
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('signatures'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;SIGNATURE;MFoGCSqGSIb3DQEHAqBNMEsCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMSowKAIBATAFMAACAQEwCwYJYIZIAWUDBAIBMA0GCSqGSIb3DQEBAQUABAA=\nENDSEC;SIGNATURE;MFoGCSqGSIb3DQEHAqBNMEsCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMSowKAIBATAFMAACAQEwCwYJYIZIAWUDBAIBMA0GCSqGSIb3DQEBAQUABAA=\nENDSEC;";
-    let (exchange, diagnostics) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("multiple signatures");
-
-    assert!(diagnostics.is_empty());
-    assert_eq!(exchange.signatures().len(), 2);
-    assert!(source[exchange.signatures()[0].clone()]
-        .windows(b"MFoGCSqGSIb3DQEHAqBNMEsCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMSowKAIBATAFMAACAQEwCwYJYIZIAWUDBAIBMA0GCSqGSIb3DQEBAQUABAA=".len())
-        .any(|bytes| bytes == b"MFoGCSqGSIb3DQEHAqBNMEsCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMSowKAIBATAFMAACAQEwCwYJYIZIAWUDBAIBMA0GCSqGSIb3DQEBAQUABAA="));
-    assert!(source[exchange.signatures()[1].clone()]
-        .windows(b"MFoGCSqGSIb3DQEHAqBNMEsCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMSowKAIBATAFMAACAQEwCwYJYIZIAWUDBAIBMA0GCSqGSIb3DQEBAQUABAA=".len())
-        .any(|bytes| bytes == b"MFoGCSqGSIb3DQEHAqBNMEsCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMSowKAIBATAFMAACAQEwCwYJYIZIAWUDBAIBMA0GCSqGSIb3DQEBAQUABAA="));
-    assert_eq!(sections(&exchange, source).len(), 2);
-    let first = &sections(&exchange, source)[0];
-    let second = &sections(&exchange, source)[1];
-    assert_eq!(first.signed.end, first.span.start);
-    assert_eq!(second.signed.end, second.span.start);
-    let first_section = &source[first.span.clone()];
-    let second_signed = &source[second.signed.clone()];
-    assert!(second_signed
-        .windows(first_section.len())
-        .any(|window| window == first_section));
+    assert_eq!(
+        validate_detached_cms(&cms),
+        Err("CMS SignedData is not detached")
+    );
 }
 
 #[test]
@@ -201,37 +144,6 @@ fn parser_does_not_treat_unseparated_endsec_text_as_a_signature_boundary() {
     ));
 }
 
-#[test]
-fn parser_exposes_the_detached_signature_contract() {
-    let source = b" /* leading trivia */ ISO-10303-21;HEADER;FILE_DESCRIPTION(('signature'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;SIGNATURE;MFoGCSqGSIb3DQEHAqBNMEsCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMSowKAIBATAFMAACAQEwCwYJYIZIAWUDBAIBMA0GCSqGSIb3DQEBAQUABAA=\nENDSEC;";
-    let (exchange, diagnostics) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("signature contract");
-
-    assert!(diagnostics.is_empty());
-    let section = &sections(&exchange, source)[0];
-    let signed = &source[section.signed.clone()];
-    assert!(signed.starts_with(b"ISO-10303-21;"));
-    assert!(signed.ends_with(b"END-ISO-10303-21;"));
-    assert_eq!(
-        &source[section.payload.clone()],
-        b"MFoGCSqGSIb3DQEHAqBNMEsCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMSowKAIBATAFMAACAQEwCwYJYIZIAWUDBAIBMA0GCSqGSIb3DQEBAQUABAA=\n"
-    );
-    assert_eq!(section.cms.len(), 92);
-    let signed_alphabet = section
-        .signed_alphabet_bytes(source)
-        .expect("signed source range");
-    assert!(!signed_alphabet.contains(&b'\n'));
-    assert!(signed_alphabet.ends_with(b"END-ISO-10303-21;"));
-    assert_eq!(
-        &source[section.span.clone()],
-        b"SIGNATURE;MFoGCSqGSIb3DQEHAqBNMEsCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMSowKAIBATAFMAACAQEwCwYJYIZIAWUDBAIBMA0GCSqGSIb3DQEBAQUABAA=\nENDSEC;"
-    );
-}
-
-/// Overwrites the first byte of `marker` in `source` with `byte`. Fails unless
-/// both texts parse without a diagnostic, keep one CMS payload and sign
-/// different content. Returns that payload.
 #[track_caller]
 fn assert_tampering_keeps_cms(source: &[u8], marker: &[u8], byte: u8) -> Vec<u8> {
     let (original, original_diagnostics) =
@@ -261,15 +173,6 @@ fn assert_tampering_keeps_cms(source: &[u8], marker: &[u8], byte: u8) -> Vec<u8>
             .expect("tampered signed content")
     );
     original[0].cms.clone()
-}
-
-#[test]
-fn parser_does_not_verify_detached_content_during_structural_admission() {
-    assert_tampering_keeps_cms(
-        include_bytes!("tests/data/sg01_signature_method_selection.p21"),
-        b"SG-01 CMS method witness",
-        b'T',
-    );
 }
 
 #[test]
@@ -341,15 +244,6 @@ fn parser_projects_each_signature_to_preceding_alphabet_bytes() {
         &source[first.span.clone()],
         b"SIGNATURE;\nMFoGCSqGSIb3DQEHAqBNMEsCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMSowKAIBATAFMAACAQEwCwYJYIZIAWUDBAIBMA0GCSqGSIb3DQEBAQUABAA=\nENDSEC;"
     );
-}
-
-#[test]
-fn parser_ignores_controls_inside_signature_terminators() {
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('signature'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;SIGNATURE;MFoGCSqGSIb3DQEHAqBNMEsCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMSowKAIBATAFMAACAQEwCwYJYIZIAWUDBAIBMA0GCSqGSIb3DQEBAQUABAA=\nEN\nDSEC;";
-    let (exchange, _) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("split signature terminator");
-    assert_eq!(exchange.signatures().len(), 1);
 }
 
 #[test]

@@ -432,11 +432,11 @@ nonzero finite endpoints or complete cap charts are promoted.
 
 ### GS-22. Remaining fillet spline forms and unvalidated instances
 
-**Question.** Which complete grammars define `shrsrf_data` shared-reference fillets, `offset_type` values other than `0`, `tan_cond` values outside `{0, 3, 4}`, and non-orthogonal or unvalidated fillet spline instances?
+**Question.** Which complete grammars define `shrsrf_data` shared-reference fillets, binary `offset_type` values other than `0`, legacy ASCII `offset_type` values outside `{0, 1}`, `tan_cond` values outside `{0, 3, 4}`, and non-orthogonal or unvalidated fillet spline instances?
 
-**Known.** `creo_prt.md` §3.2 defines the rolling-ball three-spline carrier equation (`pnt_spline`, `ctr_spline`, `tan_spline`, `par_v_0`, `par_v_1`) and decodes both named `srf_prim_ptr(fillet_srf)` prototypes and positional type-41 (`0x29`) rows with `offset_type = 0` and `tan_cond` in `{0, 3, 4}` into NURBS carriers (`crates/cadmpeg-codec-creo/src/surface/fillet.rs`). Scalar tokens use `0x00..=0xdf`, the grouped lattice forms `0x19..=0x4a` of §9.1 (including form 3), `0xe4..=0xe7` repeat runs, `0xea`/`0xec`/`0xed`/`0xee`, `0xa4 -> 0xbfc0`, and optional `0xfc <n>` count overrides (inheriting `n` from the preceding `fillet_srf` instance when omitted). Validation requires strictly increasing matching station parameters, nonzero radial length, and unit tangents perpendicular to the radial vectors. `shrsrf_data` shared-reference targets, nonzero `offset_type`, and other `tan_cond` values remain unresolved.
+**Known.** `creo_prt.md` §3.2 defines the rolling-ball three-spline carrier equation (`pnt_spline`, `ctr_spline`, `tan_spline`, `par_v_0`, `par_v_1`) and decodes named `srf_prim_ptr(fillet_srf)` prototypes (`offset_type = 0` in binary layouts, `offset_type` in `{0, 1}` in legacy ASCII layouts) and positional type-41 (`0x29`) rows with `offset_type = 0` and `tan_cond` in `{0, 3, 4}` into NURBS carriers (`crates/cadmpeg-codec-creo/src/surface/fillet.rs`). Scalar tokens use `0x00..=0xdf`, the grouped lattice forms `0x19..=0x4a` of §9.1 (including form 3), `0xe4..=0xe7` repeat runs, `0xea`/`0xec`/`0xed`/`0xee`, `0xa4 -> 0xbfc0`, and optional `0xfc <n>` count overrides (inheriting `n` from the preceding `fillet_srf` instance when omitted). Validation requires strictly increasing matching station parameters, nonzero radial length, and unit tangents perpendicular to the radial vectors. `shrsrf_data` shared-reference targets, binary nonzero `offset_type`, legacy ASCII `offset_type` outside `{0, 1}`, and other `tan_cond` values remain unresolved.
 
-**Need.** Obtain controlled asymmetric examples for `shrsrf_data`, nonzero `offset_type`, and `tan_cond` outside `{0, 3, 4}` to establish their complete field framing, reference target ownership, and carrier equations.
+**Need.** Obtain controlled asymmetric examples for `shrsrf_data`, unresolved `offset_type` values, and `tan_cond` outside `{0, 3, 4}` to establish their complete field framing, reference target ownership, and carrier equations.
 
 ### GS-23. Round carrier ownership and generated-entry extents
 
@@ -641,19 +641,19 @@ the local-system-suffix form, and the placement-complete positional
 torus/sphere form all reject?
 
 **Known.** `creo_prt.md` §3.3 places a type-26 positional row through the
-inline-carrier form, the local-system-suffix form, and the placement-complete
-positional torus/sphere form (`decode_positional_torus_frame`,
-`crates/cadmpeg-codec-creo/src/surface.rs:6644-6679`). A row whose
+inline-carrier form, the placement-complete positional torus/sphere form, and
+the local-system-suffix fallback (`decode_positional_torus_frame`,
+`crates/cadmpeg-codec-creo/src/surface.rs`). A row whose
 envelope-closing `e3` is followed by the general orthonormal rotation matrix of
 §3.3 and the two radius slots is admitted when the matrix columns form a
 right-handed unit frame and the radius slots consume the body. The
 placement-complete form matches a unique envelope-closing `e3` followed by a
-twelve-slot local system (first-coordinate lane before positional row lane, with `41 <tail7>`
-reconstructing `bf <tail7>`) and two terminal radius slots in the type-26
-radius-slot lane (`0d` for `0.25`, `2d <tail7>` for `40 <tail7>`,
-`crates/cadmpeg-codec-creo/src/scalar.rs:1005-1015`). It accepts
+twelve-slot local system (positive DICT prefixes `4b..59`, `19`/`32`/`41`
+sub-unit forms, surface-row tiny literals, first-coordinate lane, then
+positional row lane) and two terminal radius slots in the type-26 radius-slot
+lane (`0d` for `0.25`, `2d <tail7>` for `40 <tail7>`). It accepts
 `major_radius >= 0.0` (sphere when `0`, torus when positive) and
-`minor_radius > 0.0`.
+`minor_radius > 0.0`, and takes precedence over the unverified suffix fallback.
 
 **Need.** Type-26 positional rows that all three forms reject, with
 independently known center, axis, and radii.
@@ -717,8 +717,11 @@ domain bounds, and boundary-curve records.
 **Question.** Which stored fields bind a hole boundary curve to an owned
 plane/sample pair or ordered circle parameter interval?
 
-**Known.** Hole curve rows can retain an unresolved owned plane/sample pair or
-ordered circle interval (`geometry.hole-circle-interval-unresolved`), and hole
+**Known.** Class-911 `type = 0` hole curves between a plane and a same-feature
+cylinder or circular cone resolve their oriented circle parameter interval from
+complete paired two-chart samples (`creo_prt.md` §5). Other hole curve rows
+without an owned plane/cylinder or plane/cone sample pair or ordered circle
+interval remain native (`geometry.hole-circle-interval-unresolved`), and hole
 generators without a complete carrier record remain unresolved
 (`geometry.hole-generator-unresolved`).
 
@@ -1530,7 +1533,17 @@ components to the same body identity and model scope?
 
 **Known.** Connected face components are not material-body identities. A
 solid-root `next_geom_ptr` chain can cross disconnected shell components.
-Legacy `frst_geom_ptr` is separate from the quilt discriminator. Modern
+Legacy `frst_geom_ptr` is separate from the quilt discriminator; when
+`Sld_GeomDepend.frst_geom_ptr` is positive and its complete `next_geom_ptr`
+chain closes over unique visible `srf_array` rows, that chain assigns the
+solid body and active `Sld_VisGeom.active_geom.qlt_array` chains outside it
+remain native as quilt-owned faces. When `Sld_GeomDepend.frst_geom_ptr` is zero
+and `Sld_GeomDepend.first_quilt_ptr` is positive, a complete acyclic
+`quilt_id -> next_quilt_ptr` walk over unique active `qlt_array` entries with
+non-empty pairwise-disjoint `next_geom_ptr` surface chains assigns each quilt
+to its body and marks unclaimed visible surface rows unowned. Incomplete or
+overlapping legacy quilt chains and modern `body_array` multibody rosters
+remain open. Modern
 `body_array` rows distinguish `body_id` from their first material-geometry
 reference. In ND layouts, the `srf_array` row owner (`list_id`, `list_type`)
 assigns each visible face to its body (`creo_prt.md` §3 and §5); grouping
@@ -1984,8 +1997,10 @@ edge's face that the other edge does not bound, and a type-1 tolerance uses
 the targets of its dimension; it records both inferences. A dimension link
 whose identifier names a `VisibGeom` surface with faces and also an
 `ActDatums` surface selects no target, as in the plane-lookup rule of
-`creo_prt.md` §6. A tolerance link with such an identifier uses the unique
-`VisibGeom` face. The decoder records each such link with
+`creo_prt.md` §6. A tolerance link or a datum leader with such an identifier
+uses the unique `VisibGeom` face. A tolerance link and a datum leader also use
+the one visible face on the carrier of an `ActDatums` cylinder. The decoder
+records each ambiguous link with
 `pmi.target-namespace-ambiguous`. Attachments of type
 `16`, tolerance attachments of type `1`, a dimension whose two links name one
 edge, and placements of type `5` remain unresolved.

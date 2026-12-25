@@ -17,16 +17,12 @@ use cadmpeg_ir::units::FinitePoint3;
 
 use super::{length, length_option, rule, sheet_metal, MM_PER_CM};
 use crate::design_v11::body::{self, Source};
-use crate::records::feature::sheet_metal::seam::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::seam::{
     DesignCornerClosureOperation, DesignCornerRelief, DesignRipOperation, DesignRipPoint,
 };
 
-/// The alignment word and the two control bytes of a closure whose walls keep
-/// the alignment that Fusion gives them.
 const DEFAULT_ALIGNMENT: (u32, [bool; 2]) = (0, [true, false]);
 
-/// A point of a rip: its stored position, and the vertex or the edge that it
-/// is picked on.
 fn point(stored: &DesignRipPoint, source: &mut Source<'_>) -> Construction<kinds::Point> {
     let [x, y, z] = stored.position.value.map(|value| value.get() * MM_PER_CM);
     let pick = source.read.pick(source.scope, stored.selection);
@@ -53,8 +49,6 @@ fn point(stored: &DesignRipPoint, source: &mut Source<'_>) -> Construction<kinds
     Construction::new(vec![input], FinitePoint3::new(Point3::new(x, y, z)))
 }
 
-/// A rip. A cut between two points runs straight between them, and its gap is
-/// centred on that line.
 pub(in crate::design_v11) fn rip(
     stored: &DesignRipOperation,
     source: &mut Source<'_>,
@@ -133,8 +127,6 @@ fn corner_relief(
     }
 }
 
-/// A corner closure. Its walls keep square ends, which no typed seam form
-/// describes, so the form and the gap are native options.
 pub(in crate::design_v11) fn corner_closure(
     stored: &DesignCornerClosureOperation,
     source: &mut Source<'_>,

@@ -19,25 +19,15 @@ use super::{
 };
 use crate::layout;
 
-/// The body-presentation property of the design body-reference record.
 const DESIGN_PROPERTY: &str = "BASEFEAT_DM_BODY_REF";
-/// The body-presentation property of the parameter body-reference record.
 const PARAMETER_PROPERTY: &str = "BASEFEAT_PM_BODY_REF";
-/// The appearance library of the second presentation envelope.
 const APPEARANCE_LIBRARY: &str = "BA5EE55E-9982-449B-9D66-9F036540E140";
-/// The appearance of the second presentation envelope.
 const APPEARANCE: &str = "PrismOpaque";
-/// The colour of the appearance `PrismOpaque`: `(246, 246, 243) / 255`.
 const APPEARANCE_COLOUR: [f32; 4] = [246.0 / 255.0, 246.0 / 255.0, 243.0 / 255.0, 1.0];
-/// The word after the appearance-entry count.
 const PRESENTATION_WORD: u32 = 0x0023_6810;
-/// The box of a parameter body-reference record's Scene records.
 const EMPTY_BOX: [f64; 6] = [f64::MIN, f64::MIN, f64::MIN, f64::MAX, f64::MAX, f64::MAX];
-/// The box of a design body-reference record's Scene records where the body
-/// has no measured box: the unit cube, a box of positive extent.
 const UNIT_BOX: [f64; 6] = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0];
 
-/// The basenames of the history and snapshot streams.
 pub(super) fn stream_basenames(ctx: &Context<'_>) -> [String; 2] {
     [
         format!("BREP.{}.smbh", ctx.values.lower_guid("history-stream")),
@@ -45,14 +35,10 @@ pub(super) fn stream_basenames(ctx: &Context<'_>) -> [String; 2] {
     ]
 }
 
-/// The mass-block GUID of the design body-reference record `record`: the
-/// `Geometry` aspect GUID of its ACT aspect entry.
 pub(super) fn geometry_guid(ctx: &Context<'_>, record: u32) -> String {
     ctx.values.lower_guid(&format!("act-geometry-{record}"))
 }
 
-/// A failure in the records of one result body names the item that makes
-/// it.
 pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), RecordFailure> {
     let indices = &ctx.roster.bodies;
     let design = indices.iter().map(|body| body.design).collect::<Vec<_>>();
@@ -244,9 +230,6 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Re
     Ok(())
 }
 
-/// The browser-node member `record` of the body-reference record `body`,
-/// which the item `scope` makes: its GUID, its hidden flag, the body and the
-/// scope.
 fn node(
     ctx: &Context<'_>,
     out: &mut DesignRecords,
@@ -270,8 +253,6 @@ fn node(
     Ok(())
 }
 
-/// A `Body` owner of the `records` body-reference records, with its snapshot
-/// companion where the design writes B-rep streams.
 fn owner(
     ctx: &Context<'_>,
     out: &mut DesignRecords,
@@ -308,8 +289,6 @@ fn owner(
     Ok(())
 }
 
-/// A snapshot body-map companion listing `count` consecutive values from
-/// `first`.
 fn companion(
     ctx: &Context<'_>,
     out: &mut DesignRecords,
@@ -333,7 +312,6 @@ fn companion(
     Ok(())
 }
 
-/// The pair count and one pair `(i, record)` for each body.
 fn body_pairs(out: &mut DesignRecords, records: &[u32]) -> Result<(), CodecError> {
     out.u32(count(records.len())?);
     for (position, record) in (0u64..).zip(records) {
@@ -348,26 +326,20 @@ enum Side {
     Parameter,
 }
 
-/// The values of one body-reference record.
 struct Reference<'g> {
     record: u32,
-    /// The body-presentation property and the other body-reference record
-    /// of the body; `None` in the presentation-owner form.
     property: Option<(&'static str, u32)>,
     owner: u32,
-    /// The record's Scene node.
     scene: u32,
     guid: &'g str,
     mass_guid: String,
     accuracy: f64,
     sheet: bool,
     ordinal: u32,
-    /// Whether it is a design body-reference record.
     design: bool,
 }
 
 impl<'g> Reference<'g> {
-    /// The `side` body-reference record of the result body `body`.
     fn of(
         ctx: &Context<'_>,
         body: &'g RosterBody<'_>,
@@ -412,8 +384,6 @@ impl<'g> Reference<'g> {
     }
 }
 
-/// A body-reference record in the form with no appearance entry, mass
-/// properties of zero, and the appearance `PrismOpaque`.
 fn reference(
     ctx: &Context<'_>,
     out: &mut DesignRecords,
@@ -497,8 +467,6 @@ fn reference(
     Ok(())
 }
 
-/// The Scene node, box and auxiliary record `[node, box, auxiliary]` of a
-/// body-reference record, each storing `scene`.
 fn scene_records(
     ctx: &Context<'_>,
     out: &mut DesignRecords,

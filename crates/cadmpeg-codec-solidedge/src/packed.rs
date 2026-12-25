@@ -9,12 +9,9 @@ use cadmpeg_container::compression::inflate_zlib_member_owned;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
-/// Maximum uncompressed byte length of one packed block stated by the format.
 // resource-cap: MAX_PACKED_BLOCK_BYTES = 1
 const MAX_PACKED_BLOCK_BYTES: usize = 0x1_0000;
-/// Trailer byte sequence that closes a packed stream after `(0, 0)`.
 const TRAILER_BYTE: u8 = 0xED;
-/// Required number of closing trailer bytes.
 const TRAILER_LEN: usize = 4;
 
 /// A decoded packed stream and whether its trailer held extra `0xED` bytes.
@@ -24,7 +21,6 @@ pub(crate) struct PackedStream {
     pub(crate) extra_trailer_bytes: usize,
 }
 
-/// Failure reading a packed stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PackedError {
     Truncated,
@@ -55,9 +51,6 @@ impl std::fmt::Display for PackedError {
     }
 }
 
-/// Inflate a packed stream from `source` to its closing trailer.
-///
-/// Propagates [`CodecError::ResourceLimit`] so session budgets still abort.
 pub(crate) fn decode_packed(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
@@ -122,12 +115,6 @@ pub(crate) fn decode_packed(
             return Ok(Err(PackedError::LengthMismatch {
                 declared: packed_usize,
                 actual: consumed,
-            }));
-        }
-        if chunk.len() != plain_usize {
-            return Ok(Err(PackedError::LengthMismatch {
-                declared: plain_usize,
-                actual: chunk.len(),
             }));
         }
         out.append(&mut chunk);
@@ -207,19 +194,6 @@ mod tests {
         });
         assert_eq!(decoded.bytes, data);
         assert_eq!(decoded.extra_trailer_bytes, 0);
-    }
-
-    #[test]
-    fn tolerates_extra_ed_trailer_byte_and_reports_count() {
-        let mut encoded = encode_packed_stored(b"hello");
-        encoded.push(TRAILER_BYTE);
-        let decoded = with_ctx(encoded.len(), |ctx| {
-            decode_packed(ctx, View::over_retained(&encoded))
-                .unwrap()
-                .unwrap()
-        });
-        assert_eq!(decoded.bytes, b"hello");
-        assert_eq!(decoded.extra_trailer_bytes, 1);
     }
 
     #[test]

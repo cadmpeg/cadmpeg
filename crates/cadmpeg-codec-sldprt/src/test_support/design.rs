@@ -12,7 +12,6 @@ use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement, SketchProfiles,
 };
 
-/// The feature named `name`.
 #[track_caller]
 pub(crate) fn feature<'a>(ir: &'a CadIr, name: &str) -> &'a Feature {
     ir.design
@@ -22,28 +21,13 @@ pub(crate) fn feature<'a>(ir: &'a CadIr, name: &str) -> &'a Feature {
         .unwrap_or_else(|| panic!("missing feature {name}"))
 }
 
-/// The operation of the feature named `name`.
 #[track_caller]
 pub(crate) fn operation<'a>(ir: &'a CadIr, name: &str) -> &'a FeatureOperation {
     &feature(ir, name).definition.operation
 }
 
-/// The first parameter named `name`, whatever owns it.
-#[track_caller]
-pub(crate) fn parameter<'a>(ir: &'a CadIr, name: &str) -> &'a DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|stated| stated.as_str() == name)
-        })
-        .unwrap_or_else(|| panic!("missing parameter {name}"))
-}
+pub(crate) use cadmpeg_test_support::design::parameter_named as parameter;
 
-/// The parameter named `name` that the feature named `owner` owns.
 #[track_caller]
 pub(crate) fn owned_parameter<'a>(ir: &'a CadIr, owner: &str, name: &str) -> &'a DesignParameter {
     let stated_owner = ParameterOwner::Feature(feature(ir, owner).id.clone());
@@ -60,8 +44,6 @@ pub(crate) fn owned_parameter<'a>(ir: &'a CadIr, owner: &str, name: &str) -> &'a
         .unwrap_or_else(|| panic!("missing parameter {name} of feature {owner}"))
 }
 
-/// The feature `name` refers to the native record of that name, which states
-/// `properties` and `dimensions`.
 #[track_caller]
 pub(crate) fn assert_native(
     ir: &CadIr,
@@ -116,8 +98,6 @@ pub(crate) fn point_entity(
     )
 }
 
-/// The unnamed sketch `id` on the plane through the origin with normal `+Z` and
-/// u axis `+X`.
 pub(crate) fn front_sketch(id: SketchId) -> Sketch {
     Sketch {
         id,
@@ -134,7 +114,6 @@ pub(crate) fn front_sketch(id: SketchId) -> Sketch {
     }
 }
 
-/// The marker-backed sketches that `history` and `lanes` give `nodes`.
 pub(crate) fn project_marker_sketches(
     nodes: &mut [crate::design_read::nodes::Node],
     history: &crate::records::FeatureHistory,

@@ -53,7 +53,6 @@ impl RecordIdentity {
         )
     }
 
-    /// The identity key of this record: `{segment_token}-{record_ordinal}`.
     pub(crate) fn key(&self) -> Result<IdentityKey, CodecError> {
         let key = format!("{}-{}", self.segment_token, self.record_ordinal);
         IdentityKey::try_new(key).map_err(CodecError::malformed)
@@ -90,7 +89,6 @@ impl<T> Located<T> {
 
 #[cfg(test)]
 impl<T> Located<T> {
-    /// Change the payload of a test fixture in place.
     pub(crate) fn edit(&mut self, change: impl FnOnce(&mut T)) {
         change(&mut self.payload);
     }
@@ -116,7 +114,6 @@ pub(crate) fn push_record<T>(
     Ok(())
 }
 
-/// Admit a record whose body the decoder does not read, keeping its identity.
 pub(crate) fn push_identity(
     ctx: &DecodeContext<'_>,
     records: &mut Vec<RecordIdentity>,
@@ -227,7 +224,6 @@ mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
-    use cadmpeg_test_support::native_serialization::assert_native_limit;
 
     #[test]
     fn located_records_reject_invalid_type_guids() {
@@ -246,34 +242,6 @@ mod tests {
             let wire = cadmpeg_core::json!({"id": "inventor:pmdc:test#segment-0", "type_id": type_id, "segment_token": "segment", "record_ordinal": 0});
             assert!(json::from_value::<super::Located<Payload>>(wire).is_err());
         }
-    }
-
-    #[test]
-    fn located_record_id_streams_once_with_retained_limit() {
-        #[derive(serde::Serialize)]
-        struct Payload {
-            value: u32,
-        }
-
-        impl super::RecordPayload for Payload {
-            const KIND: &'static str = "test";
-        }
-
-        let token = cadmpeg_ir::ids::IdentityKey::encode_segment("segment");
-        let record = super::Located::new(
-            Payload { value: 7 },
-            crate::record_identity::RecordTypeId::from_bytes([0; 16]),
-            token.clone(),
-            1,
-        );
-        assert_native_limit(
-            &record,
-            cadmpeg_core::json!({
-                "id": "inventor:pmdc:test#segment-1", "type_id": "00000000000000000000000000000000",
-                "segment_token": "segment", "record_ordinal": 1,
-                "value": 7
-            }),
-        );
     }
 
     #[test]

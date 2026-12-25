@@ -14,7 +14,6 @@ use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKin
 use super::cell_content::formula::{self, Kind, Scope};
 use super::cell_content::neutral;
 
-/// The unit in which `FreeCAD` stores a quantity.
 pub(crate) fn stored_unit(quantity: Quantity) -> Unit {
     let factors = [
         (UnitSymbol::Mm, quantity.length),
@@ -35,20 +34,15 @@ pub(crate) fn stored_unit(quantity: Quantity) -> Unit {
     )
 }
 
-/// A number that `FreeCAD` stores in `unit` as a literal in that unit.
 pub(crate) fn literal<R>(number: f64, unit: Unit) -> Option<Node<R>> {
     let (factor, _) = unit.canonical()?;
     let number = shortest_decimal(number, number * factor, |number| number * factor);
     Node::literal(number, unit)
 }
 
-/// The parameter that a path of a formula names.
 pub(crate) struct Operand<R> {
     reference: R,
-    /// The kind of the parameter, where the source states one.
     parameter: Option<ValueKind>,
-    /// The unit of the number that `FreeCAD` reads, where the parameter holds a
-    /// quantity and `FreeCAD` reads a plain number.
     number: Option<Unit>,
 }
 
@@ -61,8 +55,6 @@ impl<R> Operand<R> {
         }
     }
 
-    /// The operand where `FreeCAD` reads a plain number in `unit` for the
-    /// quantity that the parameter holds.
     pub(crate) fn in_unit(self, unit: Unit) -> Self {
         Self {
             number: Some(unit),
@@ -70,8 +62,6 @@ impl<R> Operand<R> {
         }
     }
 
-    /// The operand where the path goes on to the parameter's `Value`, which
-    /// only a quantity has.
     pub(crate) fn value(self) -> Option<Self> {
         let unit = match &self.parameter {
             Some(ValueKind::Quantity(Quantity::REAL)) | None => return Some(self),
@@ -81,7 +71,6 @@ impl<R> Operand<R> {
         Some(self.in_unit(unit))
     }
 
-    /// The kind of the value that `FreeCAD` reads.
     pub(crate) fn kind(&self) -> Kind {
         match &self.parameter {
             _ if self.number.is_some() => Kind::Quantity(Quantity::REAL),
@@ -94,17 +83,12 @@ impl<R> Operand<R> {
     }
 }
 
-/// The property that a formula sets.
 pub(crate) struct Assigned<'a> {
     pub(crate) kind: &'a ValueKind,
-    /// The unit in which `FreeCAD` takes a plain number.
     pub(crate) unit: Unit,
-    /// The items of an enumeration.
     pub(crate) options: &'a [&'a str],
 }
 
-/// The parameters that the paths of one formula name, each with the byte range
-/// of its path, by where the path starts.
 pub(crate) struct Operands<R>(BTreeMap<usize, (Range<usize>, Operand<R>)>);
 
 impl<R> Default for Operands<R> {
@@ -118,7 +102,6 @@ impl<R: Clone + PartialEq> Operands<R> {
         self.0.insert(span.start, (span, operand));
     }
 
-    /// The source text `text` of the formula.
     pub(crate) fn source(self, text: &str) -> Expression<R> {
         let placed = self
             .0
@@ -127,11 +110,6 @@ impl<R: Clone + PartialEq> Operands<R> {
         Expression::source(ExpressionDialect::FreeCad, text, placed, [])
     }
 
-    /// The formula `node`, whose result has the kind `kind`, as a neutral tree
-    /// of the value that `FreeCAD` gives the property `assigned`, or of the
-    /// result where the formula sets no typed property. `None` where a construct
-    /// has no neutral form, or where the kinds do not agree. `scope` gives the
-    /// kinds that the paths of the formula name.
     pub(crate) fn neutral(
         &self,
         node: &formula::Node<'_>,
@@ -180,11 +158,6 @@ impl<R: Clone + PartialEq> Operands<R> {
 }
 
 impl Assigned<'_> {
-    /// The neutral text of the value that `FreeCAD` gives the property where its
-    /// formula gives `neutral` of kind `kind`. `FreeCAD` takes a plain number in
-    /// the property's unit, rounds a number to an integer, reads a number that
-    /// it rounds to an integer other than 0 as true, and takes a number as an
-    /// index of an enumeration. `whole` states that each operand is an integer.
     fn fit(&self, neutral: String, kind: Kind, whole: bool) -> Option<String> {
         const REAL: Kind = Kind::Quantity(Quantity::REAL);
         let rounded = || {

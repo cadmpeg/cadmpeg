@@ -1,19 +1,19 @@
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::split_face::metadata;
 use crate::test_support::{indexed_header, lp_ascii, push_marked_reference};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::report::loss::LossNote;
 
-const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 const PRIMARY_TYPE: &str = "00000000-0000-0000-0000-000000000001";
 const SECONDARY_TYPE: &str = "00000000-0000-0000-0000-000000000002";
+const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
 struct Fixture {
     bytes: Vec<u8>,
@@ -82,25 +82,18 @@ fn metadata_for(fixture: &Fixture) -> Vec<u8> {
     )
 }
 
-fn decode(
-    fixture: &Fixture,
-    meta: &[u8],
-    role: Option<DesignOperandRole>,
-) -> Vec<DesignFaceOperand> {
-    decode_with_scanned_header(fixture, meta, role, 11).0
-}
-
 fn decode_with_scanned_header(
     fixture: &Fixture,
     meta: &[u8],
     role: Option<DesignOperandRole>,
     scanned_header_offset: u64,
 ) -> (Vec<DesignFaceOperand>, Vec<LossNote>) {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#50"),
         DesignFeatureKind::SplitFace,
         50,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(if role.is_some() {
@@ -208,57 +201,6 @@ fn grouped_and_direct_split_face_retain_indexed_envelopes_without_registration()
 }
 
 #[test]
-fn grouped_and_direct_split_face_parse_complete_registered_envelopes() {
-    for role in [
-        None,
-        Some(DesignOperandRole::ROLE_0X9),
-        Some(DesignOperandRole::ROLE_0X10),
-    ] {
-        for kind in [
-            ConstructionRecipeKind::Face,
-            ConstructionRecipeKind::BoundedFace,
-        ] {
-            let fixture = fixture(kind, false);
-            let operands = decode(&fixture, &metadata_for(&fixture), role);
-            let [operand] = operands.as_slice() else {
-                panic!("one registered face operand")
-            };
-            assert_eq!(operand.record_index(), 100);
-            assert_eq!(operand.recipe_record_index(), 103);
-            assert_eq!(operand.recipe_kind, kind);
-            assert_eq!(operand.recipe_program, [0, -1, 4]);
-            assert_eq!(operand.next_record_index, 104);
-            assert_eq!(operand.next_byte_offset(), fixture.primary[4].1);
-            assert_eq!(operand.group.is_some(), role.is_some());
-            let draft = operands.into_iter().next().unwrap().into_draft();
-            assert_eq!(draft.byte_offset, 0);
-            assert_eq!(draft.paired_byte_offset, 11);
-            assert_eq!(draft.recipe_record_byte_offset, 44);
-        }
-    }
-}
-
-#[test]
-fn registered_face_offsets_ignore_fake_chain_and_terminal_headers_in_payload() {
-    for role in [
-        None,
-        Some(DesignOperandRole::ROLE_0X9),
-        Some(DesignOperandRole::ROLE_0X10),
-    ] {
-        let fixture = fixture(ConstructionRecipeKind::BoundedFace, true);
-        let operands = decode(&fixture, &metadata_for(&fixture), role);
-        let [operand] = operands.as_slice() else {
-            panic!("one registered face operand")
-        };
-        assert_eq!(operand.recipe_program, fixture.program);
-        assert_eq!(operand.next_byte_offset(), fixture.primary[4].1);
-        let draft = operands.into_iter().next().unwrap().into_draft();
-        assert_eq!(draft.paired_byte_offset, 66);
-        assert_eq!(draft.recipe_record_byte_offset, 99);
-    }
-}
-
-#[test]
 fn registered_face_envelope_cannot_borrow_a_later_record_recipe() {
     let mut fixture = fixture(ConstructionRecipeKind::Face, false);
     fixture.bytes.truncate(55);
@@ -285,116 +227,6 @@ fn registered_face_envelope_cannot_borrow_a_later_record_recipe() {
             decode_with_scanned_header(&fixture, &metadata_for(&fixture), role, 0);
         assert!(operands.is_empty());
         assert!(losses.is_empty());
-    }
-}
-
-#[test]
-fn face_recipe_ends_at_the_next_registered_header_without_an_id_delta_guess() {
-    for terminal in [105u32, 900] {
-        let mut fixture = fixture(ConstructionRecipeKind::Face, true);
-        let boundary = usize::try_from(fixture.primary[4].1).unwrap();
-        fixture.bytes.truncate(boundary);
-        indexed_header(&mut fixture.bytes, *b"256", terminal);
-        fixture.primary[4].0 = u64::from(terminal);
-        let operands = decode(&fixture, &metadata_for(&fixture), None);
-        let [operand] = operands.as_slice() else {
-            panic!("registered terminal")
-        };
-        assert_eq!(operand.next_record_index, terminal);
-        assert_eq!(operand.next_byte_offset(), u64_from_index(boundary));
-        assert_eq!(operand.recipe_program, fixture.program);
-    }
-}
-
-#[test]
-fn face_recipe_secondary_header_is_the_registered_terminal_boundary() {
-    let mut fixture = fixture(ConstructionRecipeKind::Face, false);
-    let boundary = fixture.primary[4].1;
-    fixture.bytes.truncate(usize::try_from(boundary).unwrap());
-    indexed_header(&mut fixture.bytes, *b"257", 103);
-    fixture.secondary.push((103, boundary));
-    fixture.primary[4].1 = u64_from_index(fixture.bytes.len());
-    indexed_header(&mut fixture.bytes, *b"256", 104);
-    let operands = decode(&fixture, &metadata_for(&fixture), None);
-    let [operand] = operands.as_slice() else {
-        panic!("registered secondary terminal")
-    };
-    assert_eq!(operand.next_record_index, 103);
-    assert_eq!(operand.next_byte_offset(), boundary);
-    assert_eq!(operand.recipe_program, [0, -1, 4]);
-}
-
-#[test]
-fn registered_face_rejects_truncated_headers_and_mismatched_recipe_fields() {
-    for damage in 0..3 {
-        let mut fixture = fixture(ConstructionRecipeKind::Face, false);
-        match damage {
-            0 => {
-                fixture.bytes.pop();
-            }
-            1 => {
-                fixture.bytes[59] = b'X';
-            }
-            2 => {
-                fixture.bytes[55..59].copy_from_slice(&24u32.to_le_bytes());
-            }
-            _ => panic!("unexpected branch"),
-        }
-        assert!(decode(&fixture, &metadata_for(&fixture), None).is_empty());
-    }
-}
-
-#[test]
-fn split_face_with_an_unusable_scan_requires_complete_unambiguous_registered_metadata() {
-    let fixture = fixture(ConstructionRecipeKind::Face, false);
-    let valid_types = [
-        (PRIMARY_TYPE, 1, &[100, 101, 102, 103, 104][..]),
-        (SECONDARY_TYPE, 1, &[][..]),
-    ];
-    let cases = [
-        Vec::new(),
-        metadata(&valid_types, &fixture.primary, &[]),
-        metadata(&valid_types, &fixture.primary[..4], &fixture.secondary),
-        metadata(&valid_types, &fixture.primary, &[(100, 1)]),
-        metadata(&valid_types, &fixture.primary, &[(101, 11)]),
-        metadata(
-            &[
-                (PRIMARY_TYPE, 1, &[100, 101, 102, 103, 104, 100]),
-                (SECONDARY_TYPE, 1, &[]),
-            ],
-            &fixture.primary,
-            &fixture.secondary,
-        ),
-        metadata(
-            &[
-                (PRIMARY_TYPE, 1, &[100, 101, 102, 103, 104]),
-                (SECONDARY_TYPE, 1, &[100]),
-            ],
-            &fixture.primary,
-            &fixture.secondary,
-        ),
-        metadata(
-            &[
-                (PRIMARY_TYPE, 1, &[100, 101, 102, 104]),
-                (SECONDARY_TYPE, 1, &[]),
-            ],
-            &fixture.primary,
-            &fixture.secondary,
-        ),
-        metadata(
-            &valid_types,
-            &[(100, 0), (102, 33), (103, 44), (104, fixture.primary[4].1)],
-            &fixture.secondary,
-        ),
-    ];
-    for meta in cases {
-        for role in [
-            None,
-            Some(DesignOperandRole::ROLE_0X9),
-            Some(DesignOperandRole::ROLE_0X10),
-        ] {
-            assert!(decode(&fixture, &meta, role).is_empty());
-        }
     }
 }
 

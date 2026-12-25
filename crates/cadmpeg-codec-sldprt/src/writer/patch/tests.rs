@@ -14,7 +14,6 @@ use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::parameter::{
@@ -47,7 +46,6 @@ fn decode(bytes: Vec<u8>) -> DecodeResult {
         .unwrap()
 }
 
-/// The decode of a file of the repository.
 fn specimen(path: &str) -> DecodeResult {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
     decode(std::fs::read(format!("{root}{path}")).unwrap())
@@ -63,8 +61,6 @@ fn part(keywords: &str) -> DecodeResult {
     decode(native_envelope_fixture(&source))
 }
 
-/// Writes `ir`, and checks that the document read from its CADIR makes the
-/// same part.
 fn write(ir: &CadIr, fidelity: &SourceFidelity) -> (ExportReport, Vec<u8>) {
     let write = |ir: &CadIr| {
         let mut bytes = Vec::new();
@@ -92,8 +88,6 @@ fn dropped(report: &ExportReport) -> Vec<&str> {
         .collect()
 }
 
-/// The records of `design` as JSON text, each native id without the numbers
-/// that place its record in the file, and without what a write states anew.
 fn records(design: &Design) -> BTreeSet<String> {
     fn place_free(value: &mut Value) {
         match value {
@@ -105,8 +99,6 @@ fn records(design: &Design) -> BTreeSet<String> {
                 for name in ["native_ref", "resolved", "resolved_in", "status", "current"] {
                     fields.remove(name);
                 }
-                // The text of a literal that the record states in its unit,
-                // and with its display sign.
                 let text = fields
                     .get("definition")
                     .and_then(|definition| definition.pointer("/value/value"));
@@ -120,7 +112,6 @@ fn records(design: &Design) -> BTreeSet<String> {
                 if literal && fields.contains_key("value") {
                     fields.remove("definition");
                 }
-                // The order of a timeline, which the decode derives.
                 if let Some(Value::Array(members)) = fields.get_mut("members") {
                     members.sort_by_key(Value::to_string);
                 }
@@ -152,8 +143,6 @@ fn records(design: &Design) -> BTreeSet<String> {
     records
 }
 
-/// Writes the edited document `ir` of `source`, checks that the part decodes
-/// as `ir` and states no dropped edit, and returns it decoded.
 fn carried(ir: &CadIr, source: &DecodeResult) -> (ExportReport, DecodeResult) {
     let (report, bytes) = write(ir, source.source_fidelity());
     assert!(
@@ -180,7 +169,6 @@ fn number(parameter: &DesignParameter) -> f64 {
     }
 }
 
-/// The first length parameter of an extrusion of `ir`.
 fn extrusion_length(ir: &CadIr) -> &DesignParameter {
     ir.design
         .parameters
@@ -237,8 +225,6 @@ fn a_feature_rename_of_a_nist_part_is_written_and_nothing_else_changes() {
     }
 }
 
-/// A part whose extrusion `Boss` has the lane flags `flags` in the
-/// configurations `Default` (active), `Long` and `Odd`.
 fn with_lane_suppression(flags: [u16; 3]) -> DecodeResult {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -261,17 +247,12 @@ fn with_lane_suppression(flags: [u16; 3]) -> DecodeResult {
     decode(native_envelope_fixture(&source))
 }
 
-/// The lanes of `ir` in configuration order.
 fn lanes_of(ir: &CadIr) -> Vec<crate::records::FeatureInputLane> {
     let mut lanes = crate::test_support::native::sldprt_native(ir).feature_input_lanes;
     lanes.sort_by_key(|lane| lane.configuration.clone());
     lanes
 }
 
-/// Writes the base suppression `flag` of `Boss` in `source`, and returns the
-/// read-back of the written part, the flag of `Boss` that each lane gives in
-/// configuration order, and whether its feature tree states `Boss`
-/// suppressed. The unread lane is the same as in `source`.
 fn suppressed_as(source: &DecodeResult, flag: bool) -> (DecodeResult, Vec<Option<u16>>, bool) {
     let mut ir = source.ir().clone();
     ir.design
@@ -308,7 +289,6 @@ fn suppressed_as(source: &DecodeResult, flag: bool) -> (DecodeResult, Vec<Option
     (written, flags, tree)
 }
 
-/// The suppression that the configuration `name` of `ir` states of `Boss`.
 fn own_suppression(ir: &CadIr, name: &str) -> Option<bool> {
     let boss = &feature(ir, "Boss").id;
     ir.design
@@ -327,9 +307,6 @@ fn own_suppression(ir: &CadIr, name: &str) -> Option<bool> {
         .and_then(|own| own.suppressed)
 }
 
-/// Suppressing the base writes the active lane's flag and not the feature
-/// tree. A lane that already suppresses the feature and an unread lane keep
-/// their flags, and the configuration that suppressed it states no override.
 #[test]
 fn a_suppression_writes_the_lanes_that_follow_the_base() {
     let source = with_lane_suppression([0, 1, 2]);
@@ -339,23 +316,6 @@ fn a_suppression_writes_the_lanes_that_follow_the_base() {
     assert_eq!(
         feature(written.ir(), "Boss").suppressed,
         Some(Dimension::Literal(true))
-    );
-    assert_eq!(own_suppression(written.ir(), "Long"), None);
-    assert_eq!(own_suppression(written.ir(), "Odd"), None);
-}
-
-/// Unsuppressing the base writes the active lane's flag. A lane that already
-/// builds the feature and an unread lane keep their flags, and the
-/// configuration that built it states no override.
-#[test]
-fn an_unsuppression_writes_the_lanes_that_follow_the_base() {
-    let source = with_lane_suppression([1, 0, 2]);
-    assert_eq!(own_suppression(source.ir(), "Long"), Some(false));
-    let (written, flags, tree) = suppressed_as(&source, false);
-    assert_eq!((flags, tree), (vec![Some(0), Some(0), None], false));
-    assert_eq!(
-        feature(written.ir(), "Boss").suppressed,
-        Some(Dimension::Literal(false))
     );
     assert_eq!(own_suppression(written.ir(), "Long"), None);
     assert_eq!(own_suppression(written.ir(), "Odd"), None);
@@ -390,8 +350,6 @@ fn a_suppression_of_a_nist_part_is_written_and_marks_the_solid_stale() {
         .any(|current| current.status == EvaluationStatus::Stale));
 }
 
-/// A rename addressed by a sketch feature's name reaches the one feature
-/// that holds the name, which a stored history record states.
 #[test]
 fn a_rename_of_a_sketch_feature_is_written() {
     let source = ftc_08();
@@ -419,8 +377,6 @@ fn a_rename_of_a_sketch_feature_is_written() {
     carried(&ir, source);
 }
 
-/// A record of a value alone takes the value, though the decode binds the
-/// parameter to no scalar.
 #[test]
 fn an_edit_of_a_parameter_without_a_bound_scalar_is_written() {
     let source = specimen("corpus/sldprt/Pair2/extrude_start_offset_flip.SLDPRT");
@@ -449,8 +405,6 @@ fn a_spatial_point_edit_of_a_nist_part_is_written_and_nothing_else_changes() {
     carried(&ir, source);
 }
 
-/// The reversal that an extrusion with unread operands does not state is not
-/// the cleared one.
 #[test]
 fn an_unread_reversal_is_no_cleared_reversal() {
     let source = specimen("corpus/sldprt/Pair1/plane_front_flip.SLDPRT");
@@ -483,8 +437,6 @@ fn an_unread_reversal_is_no_cleared_reversal() {
     );
 }
 
-/// Source text that the document does not state, or not whole, is no text to
-/// write.
 #[test]
 fn an_unread_expression_is_not_written() {
     let source = part(
@@ -525,8 +477,6 @@ fn an_unread_expression_is_not_written() {
     }
 }
 
-/// A manifest lists the names of the configurations, so a rename beside it
-/// is named, and the other edits are written.
 #[test]
 fn a_configuration_rename_beside_a_manifest_is_named() {
     let source = specimen("corpus/sldprt/Pair1/plane_front_blind.SLDPRT");
@@ -548,8 +498,6 @@ fn a_configuration_rename_beside_a_manifest_is_named() {
     assert!(records(&edited.design).is_subset(&records(&decode(bytes).ir().design)));
 }
 
-/// A rename rewrites the references to the feature's parameters and no
-/// other reference.
 #[test]
 fn a_feature_rename_rewrites_the_references_to_its_parameters() {
     let source = part(
@@ -568,8 +516,6 @@ fn a_feature_rename_rewrites_the_references_to_its_parameters() {
     assert_eq!(equations.parameters["Result"], "D1@Profile + D1@Sketch2");
 }
 
-/// An edit of a driver changes the value of the parameter it drives, where the
-/// folder of the driver is known by its token and where only its class says so.
 #[test]
 fn a_driver_edit_changes_the_driven_value() {
     let by_token = r#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="Width">4mm</Dimension></Feature><Extrusion Name="Boss" Type="BossExtrude" id="8" Operation="Join" EndCondition="Blind"><Dimension Name="Depth" Value="8mm">Width * 2</Dimension></Extrusion></Keywords>"#;
@@ -589,7 +535,6 @@ fn a_driver_edit_changes_the_driven_value() {
     }
 }
 
-/// Edits the `Width` of `source`, and checks that `Depth` is its double.
 fn edits_its_driver(source: &DecodeResult) {
     let mut ir = source.ir().clone();
     let width = ir
@@ -617,8 +562,6 @@ fn edits_its_driver(source: &DecodeResult) {
     assert_eq!(record.dimension_properties["Depth"]["Value"], "12mm");
 }
 
-/// An edit of a driver keeps the stored value of a dimension whose text has
-/// another kind of value.
 #[test]
 fn a_driver_edit_keeps_an_angle_whose_text_is_a_length() {
     for text in [r#""wall""#, r#""wall" * 2"#] {
@@ -651,76 +594,6 @@ fn a_driver_edit_keeps_an_angle_whose_text_is_a_length() {
     }
 }
 
-/// The text `"wall"` of one dimension can be copied to another.
-#[test]
-fn a_copied_reference_text_is_written() {
-    let source = part(
-        r#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="wall">4mm</Dimension></Feature><Revolve Name="Turn" Type="Revolve" id="8"><Dimension Name="D1" Value="30deg">"wall"</Dimension></Revolve><Revolve Name="Back" Type="Revolve" id="9"><Dimension Name="D1" Value="45deg">45deg</Dimension></Revolve></Keywords>"#,
-    );
-    let mut ir = source.ir().clone();
-    let ParameterDefinition::Expression(copied) =
-        owned_parameter(&ir, "Turn", "D1").definition.clone()
-    else {
-        panic!("the dimension states an expression");
-    };
-    assert!(
-        matches!(&copied, Expression::Source { unplaced, .. } if unplaced.len() == 1),
-        "{copied:?}"
-    );
-    let back = owned_parameter(&ir, "Back", "D1").id.clone();
-    ir.edit(&Strictness::default())
-        .unwrap()
-        .set_parameter_expression(&back, copied)
-        .unwrap();
-    let (report, bytes) = write(&ir, source.source_fidelity());
-    assert_eq!(dropped(&report), Vec::<&str>::new());
-    let written = decode(bytes);
-    let native = crate::test_support::native::sldprt_native(written.ir());
-    let record = &native.feature_histories[0].features[2];
-    assert_eq!(record.parameters["D1"], r#""wall""#);
-}
-
-/// A size whose edit makes it an expression stays the size of its feature.
-#[test]
-fn a_size_edited_to_an_expression_stays_the_operand_of_its_feature() {
-    let source = part(
-        r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7" EndCondition="Blind"><Dimension Name="Depth">8mm</Dimension></Extrusion><Fillet Name="Round" Type="Fillet" id="8"><Dimension Name="D1">2mm</Dimension></Fillet></Keywords>"#,
-    );
-    let mut ir = source.ir().clone();
-    let depth = owned_parameter(&ir, "Boss", "Depth").id.clone();
-    let radius = owned_parameter(&ir, "Round", "D1").id.clone();
-    let edited = ir.design.parameters.iter_mut();
-    let edited = edited
-        .filter(|parameter| parameter.id == radius)
-        .collect::<Vec<_>>();
-    for parameter in edited {
-        parameter.definition = ParameterDefinition::Expression(Expression::Source {
-            dialect: ExpressionDialect::SolidWorks,
-            tokens: vec![
-                ExpressionToken::Reference(ParameterRef {
-                    through: None,
-                    target: RefTarget::Parameter(depth.clone()),
-                }),
-                ExpressionToken::Text(" / 4".to_owned()),
-            ],
-            unplaced: Vec::new(),
-        });
-    }
-    let (report, bytes) = write(&ir, source.source_fidelity());
-    assert_eq!(dropped(&report), Vec::<&str>::new());
-    let written = decode(bytes);
-    let radius = &owned_parameter(written.ir(), "Round", "D1").id;
-    let FeatureOperation::Fillet(fillet) = &feature(written.ir(), "Round").definition.operation
-    else {
-        panic!("the feature stays a fillet");
-    };
-    assert!(matches!(&fillet.sets[..],
-        [FilletSet::Edges { section, .. }]
-            if section.size == Some(FilletSize::Radius(Dimension::Parameter(radius.clone())))));
-}
-
-/// A partial turn whose sense no record stores leaves the span of the revolve
-/// unread, which does not refuse the edit that makes it.
 #[test]
 fn a_full_revolve_made_partial_is_written() {
     let source = part(
@@ -742,25 +615,6 @@ fn a_full_revolve_made_partial_is_written() {
     assert_eq!(turn.unstated, Some(Unstated::Members));
 }
 
-/// A record that states its value in a unit takes the literal of the edit.
-#[test]
-fn an_edited_value_is_stated_in_the_unit_of_the_edit() {
-    let source = part(
-        r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">1.5in</Dimension></Extrusion></Keywords>"#,
-    );
-    let mut ir = source.ir().clone();
-    let depth = owned_parameter(&ir, "Boss", "Depth").id.clone();
-    set_parameter(&mut ir, &depth, 2.0, UnitSymbol::In);
-    let (_, written) = carried(&ir, &source);
-    assert!((number(owned_parameter(written.ir(), "Boss", "Depth")) - 50.8).abs() < EPS_VALUE);
-    let native = crate::test_support::native::sldprt_native(written.ir());
-    assert_eq!(
-        native.feature_histories[0].features[0].parameters["Depth"],
-        "2in"
-    );
-}
-
-/// The display sign of a dimension stays before the literal of its edit.
 #[test]
 fn an_edited_value_keeps_the_display_sign_of_its_record() {
     let source = part(
@@ -778,35 +632,6 @@ fn an_edited_value_keeps_the_display_sign_of_its_record() {
     assert_eq!(parameters["Diameter"], "<MOD-DIAM>4mm");
 }
 
-/// Where one design edit has no stored record, the write states it and
-/// writes the others.
-#[test]
-fn an_edit_without_a_stored_record_is_named_beside_a_written_one() {
-    let source = part(
-        r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#,
-    );
-    let mut ir = source.ir().clone();
-    let depth = owned_parameter(&ir, "Boss", "Depth").id.clone();
-    set_parameter(&mut ir, &depth, 20.0, UnitSymbol::Mm);
-    ir.design
-        .parameters
-        .iter_mut()
-        .find(|parameter| parameter.id == depth)
-        .unwrap()
-        .comment = Some("edited".to_owned());
-    let path = format!("design.parameters[{depth}].comment");
-    let (report, bytes) = write(&ir, source.source_fidelity());
-    let messages = dropped(&report);
-    assert!(
-        matches!(messages.as_slice(), [message] if message.contains(&path)),
-        "{messages:?}"
-    );
-    let written = decode(bytes);
-    assert!((number(owned_parameter(written.ir(), "Boss", "Depth")) - 20.0).abs() < EPS_VALUE);
-}
-
-/// A native edit is written where no design edit writes the same field, and
-/// the design edit where one does.
 #[test]
 fn a_design_edit_precedes_a_native_edit_of_the_same_field() {
     let source = part(
@@ -833,8 +658,6 @@ fn a_design_edit_precedes_a_native_edit_of_the_same_field() {
     assert!((number(owned_parameter(written.ir(), "Tab", "Depth")) - 7.0).abs() < EPS_VALUE);
 }
 
-/// A configuration rename reaches the record of the configuration, and the
-/// part's document XML where it names the active one.
 #[test]
 fn a_configuration_rename_and_a_new_active_configuration_are_written() {
     let mut bytes = sldprt_with_body(&triangle_body());

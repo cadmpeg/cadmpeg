@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::num::NonZeroU32;
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{guid_bytes, guid_text, NonBlankString};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -204,47 +204,16 @@ pub struct Uuid(pub [u8; 16]);
 one_zero_wrapper!(Uuid);
 
 impl Uuid {
-    const GROUPS: [usize; 5] = [8, 4, 4, 4, 12];
-
     fn parse(text: &str) -> Option<Self> {
-        let groups = text.split('-').collect::<Vec<_>>();
-        if groups.len() != Self::GROUPS.len()
-            || groups
-                .iter()
-                .zip(Self::GROUPS)
-                .any(|(group, length)| group.len() != length)
-        {
-            return None;
-        }
-        let digits = groups.concat();
-        let mut bytes = [0_u8; 16];
-        for (byte, pair) in bytes.iter_mut().zip(digits.as_bytes().chunks_exact(2)) {
-            let [high, low] = pair else {
-                return None;
-            };
-            *byte = (nibble(*high)? << 4) | nibble(*low)?;
-        }
-        Some(Self(bytes))
-    }
-}
-
-fn nibble(digit: u8) -> Option<u8> {
-    match digit {
-        b'0'..=b'9' => Some(digit - b'0'),
-        b'a'..=b'f' => Some(digit - b'a' + 10),
-        _ => None,
+        guid_bytes(text)
+            .filter(|_| !text.bytes().any(|byte| byte.is_ascii_uppercase()))
+            .map(Self)
     }
 }
 
 impl fmt::Display for Uuid {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, byte) in self.0.iter().enumerate() {
-            if matches!(index, 4 | 6 | 8 | 10) {
-                formatter.write_str("-")?;
-            }
-            write!(formatter, "{byte:02x}")?;
-        }
-        Ok(())
+        formatter.write_str(&guid_text(self.0))
     }
 }
 

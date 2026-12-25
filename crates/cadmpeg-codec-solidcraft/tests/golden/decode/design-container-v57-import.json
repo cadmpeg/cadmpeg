@@ -141,7 +141,6 @@
           "bom_properties": {},
           "id": "solidcraft:design:product#0",
           "instance_bodies": [],
-          "kind": "part",
           "label": "Imported",
           "occurrences": [],
           "source_name": "Imported",
@@ -297,7 +296,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "b7e70805a289a91b2261f3dddf6437e2c8ccfd40be2ab8c432ac4de5febf4836",
+    "content_digest": "6058583fa2980402676ef08730ccd71677650b089d5d994bf88253daca639a1c",
     "decode_digest": "e8ef4d72a8fdbf86f68c765a1ac48c88798308c3721299277da6cc469ad64aad",
     "file_digests": {},
     "retained_records": {
@@ -308,7 +307,9 @@
         },
         "offset": 0,
         "stream": "",
-        "untyped": []
+        "untyped": [
+          "model"
+        ]
       },
       "solidcraft:native:entry#container.json": {
         "bytes": {
@@ -338,6 +339,8 @@
         "untyped": []
       }
     },
-    "unrepresented": []
+    "unrepresented": [
+      "model"
+    ]
   }
 }

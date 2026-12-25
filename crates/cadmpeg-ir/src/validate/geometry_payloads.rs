@@ -178,10 +178,6 @@ fn meshed_state_error(
         .then_some("covers a face outside the tessellation body")
 }
 
-/// The first rule of part 10 that what a tessellation is breaks: a `Body`
-/// mesh names a body and faces of it; a `Display` or `Definition` mesh names a
-/// definition whose storage is not `External`; a `Presentation` mesh names a
-/// presentation annotation; an `Unresolved` mesh states no `state`.
 fn meshed_error(
     mesh: &crate::tessellation::Tessellation,
     bodies: &crate::index::identities::BorrowedIdentities<'_, ()>,
@@ -232,9 +228,6 @@ fn meshed_error(
     }
 }
 
-/// The first rule that a triangle group's face breaks: a group names a face
-/// of the tessellation's body, and one of its `faces` when it lists any.
-/// `outside` states whether a face lies outside the body with an identity.
 fn triangle_group_face_error(
     mesh: &crate::tessellation::Tessellation,
     outside: impl Fn(&crate::ids::FaceId, &str) -> bool,

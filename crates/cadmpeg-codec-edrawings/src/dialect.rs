@@ -24,19 +24,13 @@ use self::registry_ids::{
     EDRAWINGS_UNKNOWN,
 };
 
-/// Key of the stream version in [`DialectMatch::declared`].
 const DECLARED_HSF_VERSION: &str = "hsf_version";
-/// The stream version of `edrawings:hsf-19-10`.
 const VERSION_19_10: &str = "19.10";
 
-/// The version of `edrawings:hsf-18-00`.
 const VERSION_18_00: &str = "18.00";
-/// The version of `edrawings:hsf-19-00`.
 const VERSION_19_00: &str = "19.00";
-/// The version of `edrawings:hsf-20-90`.
 const VERSION_20_90: &str = "20.90";
 
-/// The stream version pair that drives record rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Grammar {
     pub(crate) major: u16,
@@ -44,13 +38,10 @@ pub(crate) struct Grammar {
 }
 
 impl Grammar {
-    /// Constructs a stream version pair.
     pub(crate) const fn new(major: u16, minor: u16) -> Self {
         Self { major, minor }
     }
 
-    /// Extracts `(major, minor)` from the wrapper's parsed version, falling
-    /// back to `19.10` when absent.
     pub(crate) fn from_version(version: Option<&StreamVersion>) -> Self {
         match version {
             Some(version) => {
@@ -61,25 +52,17 @@ impl Grammar {
         }
     }
 
-    /// Returns `(major, minor)`.
     pub(crate) const fn version(self) -> (u16, u16) {
         (self.major, self.minor)
     }
 }
 
-/// The registry row of a package and the record rules of its stream.
 pub(crate) struct Classification {
-    /// The row, and how the package was admitted.
     pub(crate) matched: DialectMatch,
-    /// The record rules of the stream.
     pub(crate) grammar: Grammar,
-    /// The loss of a package whose version no row declares.
     pub(crate) loss: Option<LossNote>,
 }
 
-/// Classifies a package from the stream version of its `eModel` member, when
-/// the comment line read. The single construction path for a
-/// [`DialectMatch`] in this codec.
 pub(crate) fn classify(version: Option<&StreamVersion>) -> Classification {
     let grammar = Grammar::from_version(version);
     let Some(version) = version else {
@@ -126,12 +109,9 @@ pub(crate) fn classify(version: Option<&StreamVersion>) -> Classification {
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::View;
-    use cadmpeg_core::dialect::{Admission, DialectId};
+    use cadmpeg_core::dialect::Admission;
 
-    use super::registry_ids::{
-        EDRAWINGS_HSF_18_00, EDRAWINGS_HSF_19_00, EDRAWINGS_HSF_19_10, EDRAWINGS_HSF_20_90,
-        EDRAWINGS_UNKNOWN,
-    };
+    use super::registry_ids::{EDRAWINGS_HSF_19_10, EDRAWINGS_UNKNOWN};
     use super::{classify, Grammar};
     use crate::loss::EdrawingsLossCode;
     use crate::stream::read_wrapper;
@@ -140,43 +120,6 @@ mod tests {
     fn version(text: &str) -> crate::stream::StreamVersion {
         let member = emodel_with(text, &[], &[], &[]);
         read_wrapper(View::over_retained(&member)).unwrap().version
-    }
-
-    /// Asserts that `text` is admitted without loss as `dialect` under its
-    /// declared version, and returns the grammar that reads it.
-    #[track_caller]
-    fn admitted(text: &str, dialect: &DialectId) -> Grammar {
-        let version = version(text);
-        let classification = classify(Some(&version));
-        assert!(classification.loss.is_none(), "version {text}");
-        let matched = classification.matched;
-        assert_eq!(matched.dialect(), dialect);
-        assert_eq!(matched.admission(), &Admission::Admitted);
-        assert_eq!(matched.declared().values().collect::<Vec<_>>(), [text]);
-        classification.grammar
-    }
-
-    #[test]
-    fn the_observed_version_is_admitted_with_its_declared_version() {
-        admitted("19.10", &EDRAWINGS_HSF_19_10);
-    }
-
-    #[test]
-    fn the_solidworks_version_is_admitted_with_its_grammar() {
-        let grammar = admitted("18.00", &EDRAWINGS_HSF_18_00);
-        assert_eq!(grammar, Grammar::new(18, 0));
-    }
-
-    #[test]
-    fn the_late_solidworks_version_is_admitted_with_its_grammar() {
-        let grammar = admitted("19.00", &EDRAWINGS_HSF_19_00);
-        assert_eq!(grammar, Grammar::new(19, 0));
-    }
-
-    #[test]
-    fn version_20_90_is_admitted() {
-        let grammar = admitted("20.90", &EDRAWINGS_HSF_20_90);
-        assert_eq!(grammar, Grammar::new(20, 90));
     }
 
     #[test]

@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::design::face_resolve::sketch_curve_is_spatial;
-use crate::records::sketch_geometry::{SketchNurbsGeometry, SketchNurbsPoles};
-use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
+use cadmpeg_f3d_native::records::sketch_geometry::{SketchNurbsGeometry, SketchNurbsPoles};
+use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
 
 fn curves(kind: &str, depth: f64) -> Vec<SketchCurveIdentity> {
     let point = |x, y| Point3::new(x, y, depth);
@@ -106,7 +106,7 @@ fn placement() -> DesignSketchPlacement {
 }
 
 fn sketch_point(depth: f64) -> SketchPoint {
-    SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+    SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
         id: "f3d:Design/BulkStream.dat:point#14".into(),
         record_index: 14,
         owner_reference: Some(42),
@@ -114,12 +114,12 @@ fn sketch_point(depth: f64) -> SketchPoint {
         class_tag: "413".to_owned().try_into().unwrap(),
         byte_offset: 14,
         coordinate_offset: 0,
-        companion: crate::records::sketch_geometry::SketchPointCompanion {
+        companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
             incident_curves: Vec::new(),
         },
-        record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            14,
-            crate::records::sketch_geometry::SketchPointClosure::Selector4State0,
+        record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+            std::num::NonZeroU64::new(14).unwrap(),
+            cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector4State0,
             None,
             depth,
         ),
@@ -163,7 +163,6 @@ fn point_depth_uses_document_tolerance_and_projection_removes_it() {
 #[test]
 fn curve_depth_uses_document_tolerance_and_projection_removes_it() {
     let placement = placement();
-    // The ellipse closes a loop of its own beside the square.
     for (kind, loops) in [("line", 1), ("arc", 1), ("ellipse", 2), ("nurbs", 1)] {
         let project = |curves: &[SketchCurveIdentity], tolerance| {
             crate::test_support::with_decode_context(|ctx| {

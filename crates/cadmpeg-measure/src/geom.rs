@@ -3,12 +3,10 @@
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// `point + vector`.
 pub(crate) fn offset(point: Point3, vector: Vector3) -> Point3 {
     Point3::new(point.x + vector.x, point.y + vector.y, point.z + vector.z)
 }
 
-/// The linear combination `Σ scale × vector`.
 pub(crate) fn combine(terms: &[(f64, Vector3)]) -> Vector3 {
     terms
         .iter()
@@ -17,7 +15,6 @@ pub(crate) fn combine(terms: &[(f64, Vector3)]) -> Vector3 {
         })
 }
 
-/// One coordinate of a point.
 pub(crate) const fn coordinate(point: Point3, axis: usize) -> f64 {
     match axis {
         0 => point.x,
@@ -26,7 +23,6 @@ pub(crate) const fn coordinate(point: Point3, axis: usize) -> f64 {
     }
 }
 
-/// An axis-aligned box accumulated from points.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Aabb {
     pub(crate) min: [f64; 3],
@@ -57,7 +53,6 @@ impl Aabb {
         }
     }
 
-    /// The distance from `point` to the box's farthest corner.
     pub(crate) fn reach_from(&self, point: Point3) -> f64 {
         Vector3::new(
             (self.min[0] - point.x)

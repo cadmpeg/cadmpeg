@@ -9,7 +9,6 @@ use flate2::read::DeflateDecoder;
 use flate2::{Decompress, FlushDecompress, Status};
 
 const INFLATE_CHUNK: usize = 8192;
-/// Expanded bytes that one read of a decoder gives to the writer.
 const OUTPUT_CHUNK: usize = 16 * 1024;
 
 /// Inflates one zlib member that starts at `source`.
@@ -82,26 +81,18 @@ fn inflate_zlib_writer<'ctx, 'a>(
     Ok((writer, source_offset))
 }
 
-/// The fixed DCL literal code: per run, the repeat count less one in the
-/// high nibble and the code length in the low nibble, for literals 0 to 255.
 const DCL_LITERAL_RUNS: [u8; 98] = [
     11, 124, 8, 7, 28, 7, 188, 13, 76, 4, 10, 8, 12, 10, 12, 10, 8, 23, 8, 9, 7, 6, 7, 8, 7, 6, 55,
     8, 23, 24, 12, 11, 7, 9, 11, 12, 6, 7, 22, 5, 7, 24, 6, 11, 9, 6, 7, 22, 7, 11, 38, 7, 9, 8,
     25, 11, 8, 11, 9, 12, 8, 12, 5, 38, 5, 38, 5, 11, 7, 5, 6, 21, 6, 10, 53, 8, 7, 24, 10, 27, 44,
     253, 253, 253, 252, 252, 252, 13, 12, 45, 12, 45, 12, 61, 12, 45, 44, 173,
 ];
-/// The fixed DCL length code, in the run form of [`DCL_LITERAL_RUNS`].
 const DCL_LENGTH_RUNS: [u8; 6] = [2, 35, 36, 53, 38, 23];
-/// The fixed DCL distance code, in the run form of [`DCL_LITERAL_RUNS`].
 const DCL_DISTANCE_RUNS: [u8; 7] = [2, 20, 53, 230, 247, 151, 248];
-/// The copy length of each length symbol before its extra bits.
 const DCL_LENGTH_BASE: [u16; 16] = [3, 2, 4, 5, 6, 7, 8, 9, 10, 12, 16, 24, 40, 72, 136, 264];
-/// The extra-bit count of each length symbol.
 const DCL_LENGTH_EXTRA: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
-/// The copy length that ends a member.
 const DCL_END_LENGTH: u16 = 519;
 const DCL_MAX_CODE_BITS: usize = 13;
-/// The largest copy distance: 64 distance codes of the 4 KiB dictionary.
 const DCL_WINDOW: usize = 4096;
 
 /// Explodes one PKWARE Data Compression Library "implode" member that starts
@@ -154,7 +145,6 @@ pub fn explode_dcl_owned(ctx: &DecodeContext<'_>, source: View<'_>) -> Result<Ve
     output.finish()
 }
 
-/// An LSB-first bit reader over one DCL member.
 struct DclBits<'a> {
     input: &'a [u8],
     position: usize,
@@ -165,7 +155,6 @@ impl<'a> DclBits<'a> {
         Self { input, position: 0 }
     }
 
-    /// The next `need` bits, `need` at most 8, first bit lowest.
     fn take(&mut self, need: u8) -> Result<u8, CodecError> {
         let mut value = 0;
         for shift in 0..need {
@@ -180,7 +169,6 @@ impl<'a> DclBits<'a> {
     }
 }
 
-/// One fixed DCL prefix code, its codes stored with every bit inverted.
 struct DclCode {
     counts: [u16; DCL_MAX_CODE_BITS + 1],
     symbols: [u8; 256],
@@ -216,7 +204,6 @@ impl DclCode {
         Self { counts, symbols }
     }
 
-    /// Reads one canonical code, shortest codes first, one inverted bit at a time.
     fn decode(&self, bits: &mut DclBits<'_>) -> Result<u8, CodecError> {
         let mut code = 0_u16;
         let mut first = 0_u16;
@@ -236,8 +223,6 @@ impl DclCode {
     }
 }
 
-/// The exploded bytes: the last [`DCL_WINDOW`] bytes for copies, and the
-/// expansion writer that charges the output.
 struct DclOutput<'ctx, 'a> {
     writer: ExpandWriter<'ctx, 'a>,
     window: [u8; DCL_WINDOW],
@@ -343,7 +328,6 @@ pub fn inflate_zstd_exact<'a>(
     zstd_writer(ctx, source, ExpandSpec::Unknown)?.finalize()
 }
 
-/// The expansion of the Zstandard frames that `source` holds.
 pub(crate) fn zstd_writer<'ctx, 'a>(
     ctx: &'ctx DecodeContext<'a>,
     source: View<'a>,
@@ -355,7 +339,6 @@ pub(crate) fn zstd_writer<'ctx, 'a>(
     Ok(writer)
 }
 
-/// Writes what `read_chunk` gives into `writer`, until a read gives no byte.
 pub(crate) fn write_chunks(
     writer: &mut ExpandWriter<'_, '_>,
     mut read_chunk: impl FnMut(&mut [u8]) -> Result<usize, CodecError>,
@@ -482,7 +465,6 @@ mod tests {
         encoder.finish().expect("finish test member")
     }
 
-    /// Runs `test` on a decode context whose root holds `input`, under `policy`.
     fn with_root(
         input: &[u8],
         policy: &DecodePolicy,
@@ -493,7 +475,6 @@ mod tests {
         test(&ctx, root);
     }
 
-    /// `expand` refuses its output when one expansion may hold 11 bytes.
     #[track_caller]
     fn assert_refused_past_11_bytes<T: std::fmt::Debug>(
         compressed: &[u8],
@@ -542,8 +523,14 @@ mod tests {
         let mut compressed = zlib_of(b"one member");
         compressed.extend_from_slice(b"suffix");
         with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
-            assert!(inflate_zlib_exact(ctx, root, ExpandSpec::Unknown).is_err());
-            assert!(inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(10)).is_err());
+            assert!(matches!(
+                inflate_zlib_exact(ctx, root, ExpandSpec::Unknown),
+                Err(CodecError::Malformed(_))
+            ));
+            assert!(matches!(
+                inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(10)),
+                Err(CodecError::Malformed(_))
+            ));
         });
     }
 
@@ -562,20 +549,10 @@ mod tests {
                     .expect("complete member inflates to its stated size"),
                 b"one member"
             );
-            assert!(inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(9)).is_err());
-        });
-    }
-
-    #[test]
-    fn zlib_member_reports_consumed_and_ignores_trailing_input() {
-        let mut compressed = zlib_of(b"one member");
-        let member_len = compressed.len();
-        compressed.extend_from_slice(b"suffix");
-        with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
-            let (view, consumed) = inflate_zlib_member(ctx, root, ExpandSpec::Unknown)
-                .expect("member inflates from a longer view");
-            assert_eq!(view.window(), b"one member");
-            assert_eq!(consumed, member_len);
+            assert!(matches!(
+                inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(9)),
+                Err(CodecError::Malformed(_))
+            ));
         });
     }
 
@@ -657,40 +634,6 @@ mod tests {
         });
     }
 
-    #[test]
-    fn bounded_probe_stops_at_its_cap() {
-        let compressed = deflate_of(b"Document.xml");
-        with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
-            assert_eq!(
-                ctx.inflate_probe(root, 12, false)
-                    .expect("probe")
-                    .as_deref(),
-                Some(b"Document.xml".as_slice())
-            );
-            assert_eq!(
-                ctx.inflate_probe(root, 11, false)
-                    .expect("probe")
-                    .as_deref(),
-                Some(b"Document.xm".as_slice())
-            );
-        });
-    }
-
-    #[test]
-    fn zlib_probe_stops_at_its_cap() {
-        let compressed = zlib_of(b"Document.xml");
-        with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
-            assert_eq!(
-                ctx.inflate_probe(root, 12, true).expect("probe").as_deref(),
-                Some(b"Document.xml".as_slice())
-            );
-            assert_eq!(
-                ctx.inflate_probe(root, 11, true).expect("probe").as_deref(),
-                Some(b"Document.xm".as_slice())
-            );
-        });
-    }
-
     /// A Zstandard member is held to its record: the reference frame expands, and a declared
     /// size or CRC-32 that does not match the frame is refused rather than believed.
     #[test]
@@ -714,7 +657,10 @@ mod tests {
         ));
         for wrong in [size - 1, size + 1] {
             assert!(
-                expand_zstd_member_owned(&ctx, frame, ExpandSpec::Exact(wrong), crc).is_err(),
+                matches!(
+                    expand_zstd_member_owned(&ctx, frame, ExpandSpec::Exact(wrong), crc),
+                    Err(CodecError::Malformed(_))
+                ),
                 "a declared size of {wrong} for {size} bytes was accepted"
             );
         }

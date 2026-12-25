@@ -8,7 +8,6 @@ use cadmpeg_ir::design::options::NativeOptions;
 
 use super::*;
 
-/// Records stored and loaded again, as an archive reads those of a member.
 fn reloaded<T: serde::Serialize + serde::de::DeserializeOwned>(record: &T) -> T {
     json::from_value(json::to_value(record).unwrap()).unwrap()
 }
@@ -104,12 +103,10 @@ fn a_reloaded_extension_keeps_the_edge_of_the_tail() {
     }
 }
 
-/// The stored selection of a group with one edge of the tail alone does not
-/// change the edges and the assumptions of the other members.
 #[test]
 fn a_tail_edge_leaves_the_assumption_of_a_side_neighbor_to_its_member() {
     use super::super::{EntityKind, ExpectedKind, OperandSlots};
-    use crate::records::identity::Located;
+    use cadmpeg_f3d_native::records::identity::Located;
 
     let source = decoded_with_the_tail_alone(DesignFeatureKind::SurfaceExtend);
     let mut tail = source.operand;
@@ -117,7 +114,9 @@ fn a_tail_edge_leaves_the_assumption_of_a_side_neighbor_to_its_member() {
     assert!(crate::design::edge_resolve::bind_two_clause_edge(
         &mut tail, 31
     ));
-    let stream = crate::ids::native_stream(&tail.id).unwrap().to_owned();
+    let stream = cadmpeg_f3d_native::ids::native_stream(&tail.id)
+        .unwrap()
+        .to_owned();
     let scope = tail.scope_record_index;
     let member = |record: u32| {
         let mut stored = json::to_value(super::fillet_evidence::side_neighbor_operand()).unwrap();
@@ -126,7 +125,7 @@ fn a_tail_edge_leaves_the_assumption_of_a_side_neighbor_to_its_member() {
         stored["record_index"] = record.into();
         stored["recipe_record_index"] = (record + 3).into();
         stored["next_record_index"] = (record + 4).into();
-        let mut operand: crate::records::topology::edge_identity::DesignEdgeOperand =
+        let mut operand: cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand =
             json::from_value(stored).unwrap();
         operand.recipe_state_id = Some(1);
         operand

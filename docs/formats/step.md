@@ -18,10 +18,13 @@ occurrence relationships carry identity and placement.
 
 Draft clear-text exchanges open with `STEP;` and close with `ENDSTEP;`.
 Their header records include `FILE_IDENTIFICATION`, `FILE_DESCRIPTION`, and
-`IMP_LEVEL`; they need not contain `FILE_SCHEMA`. Draft comments use
-`!*` and `*!` delimiters. A draft entity assignment uses `@n` or `#n`, and
-`#n` references that entity. The draft attribute layouts do not imply a
-standard EXPRESS schema.
+`IMP_LEVEL`; they need not contain `FILE_SCHEMA`, and those draft header
+entities do not produce Part 21 unsupported-header diagnostics. Draft comments
+use `!*` and `*!` delimiters. A draft entity assignment uses `@n` or `#n`, and
+`#n` references that entity. Draft parameter lists admit empty omitted
+positions and multi-parameter inline entity values. The draft attribute layouts
+do not imply a standard EXPRESS schema, so Part 21 named-carrier name checks do
+not apply to draft instances.
 
 Part 28 XML, Part 26 binary, AP242 BO-Model XML, and ZIP containers use
 separate encodings.
@@ -406,7 +409,7 @@ subsidiary. An internal relative address is resolved from the directory of its
 referencing member and cannot address a file outside the archive. Archive
 member paths use `/`. The Part 21 ZIP profile uses stored or Deflate compression and excludes Unicode filename support.
 
-CADIR decision: the default recovery route rejects unsafe paths and duplicate names, and requires a readable root with matching size and CRC. Ancillary Unicode names, unsupported compression, encryption, and damaged local frames do not prevent that root from being decoded. A safely readable root with nonprofile compression is also recoverable. Each such recovery carries `step/container.member-noncanonical` and retains the exact central declaration as a source record. That code has strict floor Warning (CADIR §3.2), so a full strict decode rejects the archive. Container metadata records central names, compression, CRC, sizes and offsets; an unreadable local frame has no admitted payload offset.
+CADIR decision: the default recovery route rejects unsafe paths and duplicate names, and requires a readable root with matching size and CRC. Ancillary Unicode names, unsupported compression, encryption, and damaged local frames do not prevent that root from being decoded. A safely readable root with nonprofile compression is also recoverable. Each such recovery carries `step/container.member-noncanonical` and retains the exact central declaration as a source record. That code has strict floor Warning (CADIR §3.2), so a full strict decode rejects the archive. When the central directory does not read, the decoder reads the members from their local headers and charges `step/container.directory-recovered`, with the same strict floor. Container metadata records central names, compression, CRC, sizes and offsets; an unreadable local frame has no admitted payload offset.
 
 The STEP detector uses a bounded prefix. A medium-confidence ZIP result
 requires the prefix to parse as a ZIP archive whose central directory has an
@@ -949,12 +952,15 @@ member and cannot leave the archive root. The codec normalizes `.` components,
 processes `..` only
 while a parent member remains, rejects an absolute path, an empty path
 component, or traversal above the root, and treats a URI scheme or network-path
-reference as external. It checks the resulting member name against the archive
-central directory. Root ANCHOR forwarding is resolved before this member
-check. A resolved URI must name an anchor with the same fragment; the anchor
+reference as external. It replaces each `%XX` escape of the resulting path by
+its byte and checks the member name against the archive central directory. When
+no member has that name, it checks the path as written. Root ANCHOR forwarding
+is resolved before this member check. A resolved URI must name an anchor with the same fragment; the anchor
 item is the referenced entity or value, and a URI-valued anchor forwards the
 resolution again. If the target does not meet these rules, the Part 21 result
-is `$`. Subsidiary members remain resources and are not read into the root
+is `$`. The root exchange decodes, and
+`step/container.reference-unresolved` names each root reference whose URI
+resolves to no archive member. Subsidiary members remain resources and are not read into the root
 graph by the codec.
 
 CADIR decision: ZIP composition uses the operand
@@ -1323,7 +1329,10 @@ CADIR decision: a unit-owning representation reaches geometry through the
 `CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM`. This includes a
 `DRAUGHTING_MODEL` with a `REPRESENTATION` partial. Presentation representation
 types contribute styles; unit candidates come from the unit-owning
-representations that reach the geometry.
+representations that reach the geometry. When the exchange contains at least one
+unit-owning representation context, contexts referenced only by presentation or
+style representations are excluded from document length-unit, plane-angle-unit,
+and linear-uncertainty resolution.
 
 CADIR decision: a carrier used by several representation contexts receives a
 per-carrier scale only when all length or plane-angle scales for that carrier
@@ -2138,8 +2147,13 @@ share the vertex where one ends and the next starts. The
 and `implicit_outer` false, a sole boundary is the outer loop. Of several such
 boundaries, the boundary that encloses the largest area in the support
 parameter plane is the outer loop when the area of each boundary resolves in
-that plane. When an area does not resolve, the loops are unclassified and the
-decoder emits `decode.warning`. In the parameter plane of an
+that plane (by closed-form inversion on analytic supports, or by surface-foot
+inversion within tolerance on bounded procedural supports such as rectangular
+subsets of revolved surfaces). When an area does not resolve, the loops are
+unclassified and the decoder emits `decode.warning`. Placement items
+(`AXIS2_PLACEMENT_3D` and `AXIS2_PLACEMENT_2D`) in a
+`GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION` are valid frame members
+and are skipped without warning. In the parameter plane of an
 analytic support, the outer loop runs counterclockwise and each other loop
 clockwise.
 
@@ -2345,14 +2359,30 @@ model-space locus and direction witness is the CADIR admission rule.
 Successful admission transfers the optional relation.
 
 The carriers of some admitted relations also prove the ISO invariants. A pcurve
-line along which `u` or `v` is constant maps to a line or a conic on a cylinder,
-a cone, a sphere, or a torus, and a pcurve line or circle on a plane maps to a
-line or a circle. The relation is proved when the image and `curve_3d` are both
-lines or both circles and the image has the sense of `curve_3d`. For two lines,
-the endpoint witness bounds the separation of the whole edge. For two circles,
-the sum of the distance between the centers, the difference of the radii, and
-the radius times the distance between the unit axes must be at most the bound
-of the witness. A proved relation needs no warning.
+line or constant-parameter NURBS curve along which `u` or `v` is constant maps
+to a line or a conic on a cylinder, a cone, a sphere, or a torus, to a circle
+of latitude on an axis-revolved surface, or to an exact 3D NURBS isoline on a
+NURBS surface; and a pcurve line, circle, or NURBS curve on a plane maps to a
+line, a circle, or a lifted 3D NURBS curve. The relation is proved when the
+mapped carrier and `curve_3d` agree globally within the witness bound and run
+in the same sense:
+- for two lines, the endpoint witness bounds the separation of the whole edge;
+- for a planar NURBS pcurve on a line, every lifted control point lies within
+  the bound of the line and the rational derivative numerator stays
+  non-negative along the line direction;
+- for two circles, the sum of the distance between the centers, the difference
+  of the radii, and the radius times the distance between the unit axes is at
+  most the witness bound;
+- for a planar NURBS pcurve on a circle, every lifted control point lies within
+  the circle plane, the exact degree-`2d` Bernstein bound on the radial squared
+  error combined with the out-of-plane error is at most the witness bound on
+  each Bezier span, and the exact degree-`(2d-1)` angular velocity numerator
+  stays non-negative in the circle frame;
+- for a planar NURBS pcurve or a NURBS-surface isoline against a 3D NURBS
+  curve, the lifted or extracted isoline (or its restriction to the edge
+  parameter interval) matches `curve_3d` in degree, knots up to affine scale,
+  weights, sense, and control points within the witness bound.
+A proved relation needs no warning.
 
 The document reports one warning `topology.pcurve-global-fidelity-unproved` for
 all admitted relations that their carriers do not prove.
@@ -3083,16 +3113,36 @@ founded items. The `style_context` reference is the branch discriminator;
 direct membership in a representation does not select a context-qualified
 style branch. Distinct contexts have no format-defined precedence.
 
-CADIR decision: the STEP decoder has no requested presentation context. It
-retains context-qualified style branches and their owning styled items as
-named opaque source data, and the styled item gives up with
-`record.undecoded`. The give-up names each context-qualified style and its
-context. The decoder emits no neutral
-appearance for an unavailable or unselected context and does not infer a
-selection from direct membership. An unscoped sibling style may transfer
-independently. An `ANNOTATION_PLANE` owns each
-referenced surface carrier. A native presentation carrier without a neutral
-geometry arena retains its carrier identity as the style target.
+CADIR decision: an `OVER_RIDING_STYLED_ITEM` suppresses its `over_ridden_style`
+only when it transfers and both its context and its styled target cover the
+overridden style's context and target. An override that does not transfer,
+restricts an unscoped style to a placed occurrence, or targets a sub-item such
+as one face of a styled solid keeps the overridden style in place for uncovered
+targets and contexts.
+
+When `PRESENTATION_STYLE_BY_CONTEXT.style_context` is a
+`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` whose `PRODUCT_DEFINITION_SHAPE` names
+an admitted occurrence (`NEXT_ASSEMBLY_USAGE_OCCURRENCE`,
+`SPECIFIED_HIGHER_USAGE_OCCURRENCE`, or `MULTI_LEVEL_REFERENCE_DESIGNATOR`), no
+presentation context choice is required because the neutral `InstanceTarget`
+states the occurrence path directly. For nested components, the path starts at
+the definition that holds the occurrence and descends to the target's owning
+definition when the context names an enclosing subassembly. Bindings on bodies
+and tessellations with an occurrence path carry `Nearest` precedence so a face
+colour keeps precedence under an occurrence colour.
+
+The STEP decoder has no requested presentation context for the remaining members
+of `style_context_select` (`GROUP`, `PRESENTATION_LAYER_ASSIGNMENT`,
+`PRESENTATION_SET`, `REPRESENTATION`, `REPRESENTATION_ITEM`, and
+`REPRESENTATION_RELATIONSHIP`) or for an unresolved occurrence context. It
+retains those context-qualified style branches and their owning styled items as
+named opaque source data, and the styled item gives up with `record.undecoded`.
+The give-up names each unsupported context-qualified style and its context. The
+decoder emits no neutral appearance for an unavailable or unselected context and
+does not infer a selection from direct membership. An unscoped sibling style may
+transfer independently. An `ANNOTATION_PLANE` owns each referenced surface
+carrier. A native presentation carrier without a neutral geometry arena retains
+its carrier identity as the style target.
 
 ### Shape aspects, datums, and semantic PMI
 
@@ -3290,9 +3340,12 @@ has no targets; another annotation on it has those of the datum targets. Identif
 typed PMI targets.
 
 A geometric validation property is a `PROPERTY_DEFINITION` named
-`geometric validation property`, linked to a representation by
+`geometric validation property` (case-insensitive), linked to a representation by
 `PROPERTY_DEFINITION_REPRESENTATION`. Its definition is either a
 `PRODUCT_DEFINITION_SHAPE` for a part or a `SHAPE_ASPECT` for geometric items.
+When a `SHAPE_ASPECT` resolves to one or more decoded bodies for a transferred
+validation measure, the aspect and its linking `PROPERTY_DEFINITION`,
+`SHAPE_DEFINITION_REPRESENTATION`, or item usage records are typed.
 At part level the scope contains visible solid bodies for solid properties and
 visible independent sheet bodies for surface properties. Geometry-level scope
 uses the items associated with the shape aspect by

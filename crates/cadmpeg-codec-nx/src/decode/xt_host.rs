@@ -30,7 +30,6 @@ use cadmpeg_parasolid::xt::transfer::extras::extras_from_records;
 use cadmpeg_parasolid::xt::transfer::group::{attach_groups, stream_groups, StreamGroups};
 use cadmpeg_parasolid::xt::XtStream;
 
-/// The NX identity and annotation profiles.
 pub(super) const NX_PROFILES: XtProfiles<'static> = XtProfiles::new(
     &ParasolidIdentityProfile::new("nx"),
     &ParasolidAnnotationProfile,
@@ -48,13 +47,11 @@ use crate::native::model::{
     extract_segment_lineage, terminal_feature_body_ids, NativeModel, SegmentLineage,
 };
 
-/// One stored preselection: the retained body images and the selector that named them.
 struct Preselection {
     selected: BTreeSet<BodyId>,
     source: &'static str,
 }
 
-/// The NX state one driver decode reads and fills.
 pub(super) struct NxXtHost<'a, 'scan> {
     token: NativeToken,
     scan: &'a Scan<'scan>,
@@ -70,16 +67,12 @@ pub(super) struct NxXtHost<'a, 'scan> {
     rmfastload_ids: Vec<u32>,
     preselection: Option<Preselection>,
     selection_applied: bool,
-    /// Whether the body selection dropped topology whose carriers stay.
     carriers_unpruned: bool,
-    /// Attribute facts of every parsed stream.
     attributes: Vec<StreamAttributes>,
-    /// GROUP records of every parsed stream that states one.
     groups: Vec<StreamGroups>,
 }
 
 impl<'a, 'scan> NxXtHost<'a, 'scan> {
-    /// Build the host state of one decode.
     pub(super) fn new(
         token: NativeToken,
         scan: &'a Scan<'scan>,
@@ -107,39 +100,30 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
         }
     }
 
-    /// The extracted native model, when extraction ran.
     pub(super) fn native_model(&self) -> Option<&NativeModel> {
         self.native_model.as_ref()
     }
 
-    /// Whether the active-body selection retained a body subset.
     pub(super) fn selection_applied(&self) -> bool {
         self.selection_applied
     }
 
-    /// Take the losses the active-body selection charged.
     pub(super) fn take_selection_losses(&mut self) -> Vec<LossNote> {
         std::mem::take(&mut self.selection_losses)
     }
 
-    /// Take the losses the native attachment charged.
     pub(super) fn take_attach_losses(&mut self) -> Vec<LossNote> {
         std::mem::take(&mut self.attach_losses)
     }
 
-    /// The feature history the native attachment read.
     pub(super) fn take_history(&mut self) -> crate::native::operation::History {
         std::mem::take(&mut self.history)
     }
 
-    /// The records the native attachment gave up.
     pub(super) fn take_given_up(&mut self) -> Vec<cadmpeg_ir::unknown::part::GivenUpPart> {
         std::mem::take(&mut self.given_up)
     }
 
-    /// Attaches the XT attribute rows and GROUP records of every stream that
-    /// keeps a body after selection, and charges the unresolved attribute
-    /// facts of every stream.
     fn attach_xt_attributes(
         &mut self,
         ir: &mut CadIr,
@@ -366,10 +350,6 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         self.history = history;
         self.given_up.extend(given_up);
         self.attach_xt_attributes(ir, annotations)
-    }
-
-    fn retained_stream_classes(&self) -> &'static [cadmpeg_core::decode::ArenaClass] {
-        &[cadmpeg_core::decode::ArenaClass::Model]
     }
 
     fn retain_stream_data(

@@ -13,7 +13,6 @@ use crate::report::loss::LossNote;
 use crate::report::Severity;
 use crate::schema::{ArenaRecord, EntityKind};
 
-/// The `export:record.invalid` loss of each finding of [`carried`].
 pub(super) fn invalid_records(
     ir: &CadIr,
     report: &ValidationReport,
@@ -35,8 +34,6 @@ pub(super) fn invalid_records(
         .collect()
 }
 
-/// The findings of [`super::ExportPlan::carried_errors`], each with the kind
-/// of the first neutral record it names.
 pub(super) fn carried<'r>(
     ir: &CadIr,
     report: &'r ValidationReport,
@@ -79,22 +76,17 @@ pub(super) fn carried<'r>(
         .collect()
 }
 
-/// Where a document holds one identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EntityLocation<'ir> {
-    /// A neutral arena of this kind, of any home.
     Model(EntityKind),
-    /// A source-native namespace, keyed by its codec id.
     Native(&'ir str),
 }
 
-/// Document locations of the identities a set of findings names.
 struct FindingLocator<'ir, 'r> {
     locations: HashMap<&'r str, Vec<EntityLocation<'ir>>, FastBuildHasher>,
 }
 
 impl<'ir, 'r> FindingLocator<'ir, 'r> {
-    /// Indexes the identities named by `findings` in one pass over `ir`.
     fn new(ir: &'ir CadIr, findings: impl IntoIterator<Item = &'r Finding>) -> Self {
         let wanted: HashSet<&'r str, FastBuildHasher> = findings
             .into_iter()
@@ -136,9 +128,6 @@ impl<'ir, 'r> FindingLocator<'ir, 'r> {
         Self { locations }
     }
 
-    /// Every location of the entity of a finding supplied to `new` and of its
-    /// related ids, or `None` when the finding names no entity or its entity
-    /// resolves nowhere in the document.
     fn scope(&self, finding: &'r Finding) -> Option<Vec<EntityLocation<'ir>>> {
         let locations = finding
             .entity

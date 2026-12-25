@@ -855,6 +855,38 @@ to a trim or intersection curve; the spline surface therefore supplies no
 pcurve endpoint witness or face-loop admission witness until that join is
 present.
 
+In legacy ASCII persistence, three additional surface primitives also define
+model-space NURBS carriers when their fields are complete and finite:
+
+- A `geom_type = 0x29` row with direct `srf_prim_ptr(fillet_srf)`, complete
+  `envlp [2][2]`, `offset_type` in `{0, 1}`, `par_v_0 < par_v_1`, and
+  `pnt_spline`, `ctr_spline`, and `tan_spline` children (`type = 12`,
+  `tan_cond` in `{0, 3, 4}`, matching strictly increasing `params`, matching
+  `i_pnts`, and `tangts` or `end_tangts`, with nonzero orthogonal radial
+  vectors at every station) defines a rolling-ball NURBS surface through the
+  same construction as binary `fillet_srf`.
+- A `geom_type = 0x2a` or `0x2c` row with direct `srf_prim_ptr(tab_cyl)`,
+  complete `envlp [2][2]` with `v_max > v_min`, a right-handed orthonormal
+  `local_sys [4][3]`, and a `curve(spline)` child (`type = 12`, strictly
+  increasing `params`, and matching `i_pnts` and `tangts` of length at least
+  two) defines a degree-(3, 1) NURBS surface formed by extruding the piecewise
+  cubic Hermite directrix (reparameterized onto `u` in `[0, 1]`) along the
+  local-system axis over `[v_min, v_max]`.
+- A `geom_type = 0x2a` or `0x2c` row with direct `srf_prim_ptr(ruled_srf)`,
+  complete `envlp [2][2]`, a right-handed orthonormal `local_sys [4][3]`,
+  `height = 0`, and `curve_1(spline)` and `curve_2(spline)` children
+  (`type = 12`, strictly increasing `params`, and matching `i_pnts` and
+  `tangts` of length at least two) defines a degree-(3, 1) NURBS surface formed
+  by linearly lofting `(1 - v) * C1(u) + v * C2(u)` in local coordinates over
+  the merged normalized `u` knots in `[0, 1]` and `v` in
+  `[min(v_min, 0), max(v_max, 1)]`.
+
+When an edge incident on an extrusion NURBS surface supplies pcurve endpoints
+on its incident faces, an untrimmed surface boundary iso-curve is admitted as
+the edge carrier and endpoint witness only when every mapped pcurve endpoint
+pair agrees with the untrimmed boundary endpoints within stored-sample
+tolerance; trimmed sub-intervals stay off the untrimmed boundary witness path.
+
 Named `i_pnts` and `c_pnts` fields inside a nested curve record following a
 torus prototype belong to that curve, not to the analytic torus prototype.
 
@@ -2133,12 +2165,22 @@ right-handed orthonormal frame; the axis equals the cross product of the first
 two columns. Slots 9 through 11 are the model-space surface center. In the
 twelve slots, `18` is zero, `0e` is positive one half, `0f` is positive one,
 `10` is negative one, and `e4` through `e6` repeat the preceding scalar one,
-two, or three additional times. `41 <tail7>` reconstructs `bf <tail7>`. Other
-slot tokens use the first-coordinate lane before the positional row lane. The
-two terminal radius slots use the type-26 radius-slot lane (`0d` for `0.25`).
-Nonnegative `radius1` and positive `radius2` define a torus when `radius1 > 0`,
-and a sphere of radius `radius2` when `radius1 = 0`. The local system and both
-radius slots consume the remainder of the bounded body. A local system in the
+two, or three additional times. `19 <tail7>` reconstructs `3c <tail7>`,
+`32 <tail7>` reconstructs `bc <tail7>`, `41 <tail7>` reconstructs `bf <tail7>`,
+and positive DICT prefixes `4b` through `59` use their positive DICT high
+bytes. Surface-row tiny literals precede the first-coordinate lane before the
+positional row lane. The two terminal radius slots use the type-26 radius-slot
+lane (`0d` for `0.25`). Nonnegative `radius1` and positive `radius2` define a
+torus when `radius1 > 0`, and a sphere of radius `radius2` when `radius1 = 0`.
+The local system and both radius slots consume the remainder of the bounded
+body, and this placement-complete reading takes precedence over an unverified
+local-system-suffix reading. Named `srf_prim_ptr(torus)` prototypes accept the
+same twelve-slot right-handed orthonormal local system. Positional type-25
+cones (with negative half-angle) and positional type-24 cylinders (with
+positive radius) whose envelope-closing `e3` is followed uniquely by this
+twelve-slot right-handed orthonormal local system and terminal parameter
+before `e3` establish their analytic carriers through the same column-major
+frame. A local system in the
 general orthonormal rotation-matrix production of §3.3 also completes this
 row: its columns supply the reference direction and signed axis, its final
 three slots supply the center, and the two terminal radius slots follow the
@@ -2846,18 +2888,18 @@ the minimum-norm point satisfying both plane equations.
 
 When both face references resolve to placed planes that define one plane, the
 plane pair does not place the edge. When both endpoint vertex orbits have
-solved points, the edge carrier is the line through the two points if a pcurve
-endpoint pair of one of the two faces is a straight pcurve: mapping it through
-that face's placed chart yields the two solved points in exactly one order. A
-face pair that maps onto neither order is not evidence. Coincident solved
-points or no such pair leave the edge unresolved.
+solved points, the edge carrier is the line through the two points if one of
+the two faces has a chart path that is straight and whose first and last points
+map through that face's placed chart onto the two solved points in exactly one
+order. The chart paths are the faces' pcurve endpoint pairs and two-chart
+pcurve rows. A path that maps onto neither order is not evidence. Coincident
+solved points or no such path leave the edge unresolved.
 
 When both face references resolve to placed cylinders that define one
 cylinder, the cylinder pair does not place the edge. When both endpoint vertex
 orbits have solved points on that cylinder and the displacement between them is
 parallel to its axis, the edge carrier is the generator line through the two
-points. The chart paths are the faces' pcurve endpoint pairs and two-chart
-pcurve rows. When the faces supply no chart path, the solved endpoints alone
+points. When the faces supply no chart path, the solved endpoints alone
 place the generator line. When they supply chart paths, at least one path must
 have one `u` value and map its first and last chart points through that face's
 placed chart onto the two solved points in exactly one order. Coincident solved
@@ -3653,7 +3695,7 @@ a loop inside this segment uses the inscribed polygon. Containment of this
 segment inside another loop uses the circumscribed polygon. A disjoint segment
 loop is an outer region of its planar face.
 
-Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer boundary by topology. A two-edge loop is admissible only when its distinct edge carriers have typed non-linear geometry (circle, ellipse, parabola, hyperbola, or solved NURBS), or one bounded circle arc and one line chord meeting the planar circular-segment conditions, its boundary closes in traversal order from complete native pcurve endpoint paths, proved planar-cap parameter paths, or solved boundary vertices with analytic carrier geometry, and the resulting boundary is otherwise ordered by the same face rules. For multiple two-edge circular loops on a plane, complete circle carriers with a common center and distinct radii provide the outer-to-inner order. Two-edge line-only loops, unbounded circle-line loops, and ambiguous circular loop sets remain native. Multi-loop faces otherwise require parameter-space containment to distinguish outer from inner loops. When a face loop's start-vertex polygon is degenerate, complete two-chart sample paths supply the chart polygons for the same containment test. When no placed surface chart is available, complete solved boundary vertices must prove one common plane before the same containment rule is applied. A complete two-chart sample path over any solved surface pair supplies a cubic NURBS intersection curve and both chart pcurves when the chart images agree at `2e-5` relative to the larger chart or model coordinate scale and the chart-mapped NURBS paths agree with the 3D curve at `1e-4`. A polar cylinder pcurve that crosses the negative chart branch uses the complete sampled chart pcurve instead. A periodic conic edge whose stored two-chart sample path contains an interior point selects the directed arc that contains that point; the carrier reverses its parameter when that arc starts at the end vertex, and an endpoint within the stored-sample tolerance of the arc end matches that end. A face whose loop polygons are simple and pairwise disjoint, with no containment between them and no crossings except shared endpoints, splits into one region per loop. A pair of simple loop polygons that shares a vertex is classified from the unshared vertices and edge midpoints of each loop against the other: the pair is containment when one loop's test points all lie inside the other, and disjoint only when they all lie outside. On a planar face whose loop polygons are simple and non-crossing, the loop with the largest absolute area fixes the outer winding; a same-winding loop enclosed by another same-winding loop is split into its own region only when an opposite-winding loop lies between them. Otherwise the existing loop ordering decides. Each opposite-winding loop belongs to the smallest containing same-winding loop. For a planar face a curved loop edge follows its stored two-chart samples; a line or an edge without samples uses its solved vertex chord. For a solved analytic surface without native pcurve paths or stored two-chart paths, each loop edge samples its solved curve carrier at 24 uniform parameter stations (a line uses its endpoints), maps each station to the surface chart at `1e-6` relative to the surface image, keeps each successive periodic-U station on the branch nearest the previous one, and uses the resulting polygons for the same containment and pairwise-disjoint region rules; a station off the surface or a non-simple polygon leaves the face native. Native body components follow connected components of nonzero face references. In a legacy ASCII layout, a component is eligible for neutral admission when it contains at least one face whose visible surface carrier, boundary loops, edge carriers, and solved vertices all pass the admission gates. Only those eligible faces and edges enter the neutral body; references in the same component that do not pass the gates remain native. A component with no eligible visible face remains native. Neutral shells follow connected components of admitted face topology through shared edges or vertices.
+Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer boundary by topology. A two-edge loop is admissible only when its distinct edge carriers have typed non-linear geometry (circle, ellipse, parabola, hyperbola, or solved NURBS), or one bounded circle arc and one line chord meeting the planar circular-segment conditions, its boundary closes in traversal order from complete native pcurve endpoint paths, proved planar-cap parameter paths, or solved boundary vertices with analytic carrier geometry, and the resulting boundary is otherwise ordered by the same face rules. For multiple two-edge circular loops on a plane, complete circle carriers with a common center and distinct radii provide the outer-to-inner order. Two-edge line-only loops, unbounded circle-line loops, and ambiguous circular loop sets remain native. Multi-loop faces otherwise require parameter-space containment to distinguish outer from inner loops. When a face loop's start-vertex polygon is degenerate, complete two-chart sample paths supply the chart polygons for the same containment test. When no placed surface chart is available, complete solved boundary vertices must prove one common plane before the same containment rule is applied. A complete two-chart sample path over any solved surface pair supplies a cubic NURBS intersection curve and both chart pcurves when the chart images agree at `2e-5` relative to the larger chart or model coordinate scale and the chart-mapped NURBS paths agree with the 3D curve at `1e-4`. A polar cylinder pcurve that crosses the negative chart branch uses the complete sampled chart pcurve instead. A periodic conic edge whose stored two-chart sample path contains an interior point selects the directed arc that contains that point; the carrier reverses its parameter when that arc starts at the end vertex, and an endpoint within the stored-sample tolerance of the arc end matches that end. A face whose loop polygons are simple and pairwise disjoint, with no containment between them and no crossings except shared endpoints, splits into one region per loop. A non-planar face whose simple parameter-domain loop polygons group into two or more disjoint outer regions with nested opposite-winding holes likewise splits by outer region when any periodic parameter axis stays unwrapped without wrap-around overlap. On a planar face, a two-edge loop of distinct non-crossing bounded circular arcs forms a curved outer region, and a set of two or more disjoint or strictly nested full-circle loops splits into one region per even-depth outer circle with its immediately enclosed odd-depth inner circles as holes. A pair of simple loop polygons that shares a vertex is classified from the unshared vertices and edge midpoints of each loop against the other: the pair is containment when one loop's test points all lie inside the other, and disjoint only when they all lie outside. On a planar face whose loop polygons are simple and non-crossing, the loop with the largest absolute area fixes the outer winding; a same-winding loop enclosed by another same-winding loop is split into its own region only when an opposite-winding loop lies between them. Otherwise the existing loop ordering decides. Each opposite-winding loop belongs to the smallest containing same-winding loop. For a planar face a curved loop edge follows its stored two-chart samples; a line or an edge without samples uses its solved vertex chord. For a solved analytic surface without native pcurve paths or stored two-chart paths, each loop edge samples its solved curve carrier at 24 uniform parameter stations (a line uses its endpoints), maps each station to the surface chart at `1e-6` relative to the surface image, keeps each successive periodic-U station on the branch nearest the previous one, and uses the resulting polygons for the same containment and pairwise-disjoint region rules; a station off the surface or a non-simple polygon leaves the face native. Native body components follow connected components of nonzero face references. In a legacy ASCII layout, a component is eligible for neutral admission when it contains at least one face whose visible surface carrier, boundary loops, edge carriers, and solved vertices all pass the admission gates. Only those eligible faces and edges enter the neutral body; references in the same component that do not pass the gates remain native. A component with no eligible visible face remains native. Neutral shells follow connected components of admitted face topology through shared edges or vertices.
 
 A non-visible curve row joins the visible topology graph only when a same-face successor walk from a visible row side reaches a closed cycle that uses it. When a stored successor is absent, the non-visible curve's stored parameter endpoints in that face chart can supply the unique next row incident to the exit endpoint. Its curve, edge, and loop identities use the `NovisGeom` namespace, and it belongs to the component whose visible faces it closes.
 
@@ -3665,8 +3707,27 @@ to material bodies.
 A source-owned solid geometry root and its complete `next_geom_ptr` roster
 can span several disconnected face components. Those components need not be
 separate bodies. Legacy `frst_geom_ptr` and `first_quilt_ptr` have distinct
-roles. A modern `body_array` row likewise separates `body_id` from its
-`first_geom_ptr` material-geometry reference. Establish the complete root,
+roles. In legacy ASCII persistence, when `Sld_GeomDepend.frst_geom_ptr` is
+positive and its `next_geom_ptr` chain over unique visible `srf_array` rows
+terminates at zero, that chain owns the solid body; complete `next_geom_ptr`
+chains from active `Sld_VisGeom.active_geom.qlt_array` entries
+(`data_type = 57`, `used_by_feat_id = -1`, positive `first_geom_ptr`) outside
+that solid chain name quilt-owned faces and are excluded as non-body components
+before body admission. When `Sld_GeomDepend.frst_geom_ptr` is zero and
+`Sld_GeomDepend.first_quilt_ptr` is positive, an acyclic
+`quilt_id -> next_quilt_ptr` walk terminating at zero over unique active
+`qlt_array` entries whose `next_geom_ptr` surface chains are non-empty and
+pairwise disjoint assigns each quilt's surface rows to its own body
+(`quilt_id`) and marks visible `srf_array` rows outside those chains as
+unowned. A modern `body_array` row likewise separates `body_id` from its
+`first_geom_ptr` material-geometry reference.
+
+On a class-911 hole feature, a `type = 0` boundary curve between a plane and a
+same-feature circular cylinder or circular cone resolves its oriented circle
+parameter interval from its complete paired two-chart sample path when the
+constant-parameter isoline circle lies on both incident surfaces, all paired
+chart points agree within stored-sample tolerance, and the ordered samples
+select one arc between the solved edge endpoints. Establish the complete root,
 body identity, same-model scope, and material roster before joining shells.
 A missing target, repeated identity, incomplete chain, or unresolved owner
 leaves that membership unresolved; a count or the first component does not
@@ -4618,7 +4679,9 @@ solved endpoints select one meridian circle when exactly one candidate contains
 both endpoints. A parallel plane not containing the torus center does not use
 this construction.
 
-A cylinder coaxial with a torus intersects it in one tangent circle when the cylinder radius equals the torus outer radius `R + r` or its positive inner radius `|R - r|`. The circle lies in the torus central plane, has the common axis, and has the cylinder radius. A cylinder radius strictly between the torus radial extrema produces two circles at axial offsets `±sqrt(r² - (Rc - R)²)` from the torus center. The edge's paired solved endpoint orbits select one circle when exactly one candidate contains both endpoints. Radii outside the torus radial interval do not intersect it.
+A cylinder coaxial with a torus intersects it in one tangent circle when the cylinder radius equals the torus outer radius `R + r` or its positive inner radius `|R - r|`. The circle lies in the torus central plane, has the common axis, and has the cylinder radius. A cylinder radius strictly between the torus radial extrema produces two circles at axial offsets `±sqrt(r² - (Rc - R)²)` from the torus center. The edge's paired solved endpoint orbits select one circle when exactly one candidate contains both endpoints. Radii outside the torus radial interval do not intersect it. A cylinder whose axis is perpendicular to the torus axis, lies in the torus central plane at distance `R` from the torus center, and has radius `Rc = r` is tangent to the torus along one meridian circle centered at the closest point on the cylinder axis to the torus center, with the cylinder axis as normal and radius `Rc`.
+
+When a multi-sample (`N > 2`) two-chart pcurve between two placed surfaces holds one parameter (`u` or `v`) constant on an incident NURBS surface and the extracted NURBS isoline agrees pointwise with both incident surface charts at every stored sample within stored-sample tolerance, that isoline supplies the curve carrier. Stored pcurve sample agreement against a solved circle or ellipse compares both out-of-plane distance and linear in-plane radial distance against the stored-sample tolerance scaled by the larger of unity, the carrier radius, and the sample coordinate magnitude.
 
 A sphere whose center lies on a torus axis reduces their intersection to two circles in the axial meridian plane: one centered on the axis with the sphere radius and one centered at the torus major radius with the tube radius. External tangency or non-concentric internal tangency of those meridian circles produces one point with positive radial coordinate and therefore one model-space circle about the torus axis. A strict secant produces two meridian points and therefore two model-space circles. The edge's paired solved endpoint orbits select one circle when exactly one candidate contains both endpoints.
 
@@ -5001,7 +5064,9 @@ repeated identifier, or no edge in the body, stays a native selection. A
 member with no topology row has no join to a model edge.
 A picked edge with a decoded carrier holds
 that carrier in `Picked.witness.curves`. A picked face of the transferred body
-holds its decoded carrier in `Picked.witness.surface`. Carrier geometry alone
+holds its decoded carrier in `Picked.witness.surface` and the axis of an
+analytic carrier in `Picked.witness.direction`. The axis of a plane is the
+outward normal of the face. Carrier geometry alone
 does not establish input-state trim limits, points, or endpoints.
 The roster lists affected edges and is not proven to contain the edge that a round or chamfer replaces (DE-53). The decoder reads the roster as the selection and does not replace it with an edge chosen by face adjacency.
 The bodies containing those selected edges are the feature's modified outputs.
@@ -7522,7 +7587,9 @@ lower bound is the nominal minus the lower value and the upper bound is the
 nominal plus the upper value.
 `+- Symmetric` stores a deviation magnitude in `PTC_DIM_TOL_VALUE`.
 `Plus-Minus` stores deviation magnitudes in `PTC_DIM_LOWER_TOL_VALUE` and
-`PTC_DIM_UPPER_TOL_VALUE`; the lower deviation is negative. CADIR decision: a
+`PTC_DIM_UPPER_TOL_VALUE`; the lower deviation is negative. Without both of
+these attributes, the two bounds state the deviations, and both can lie on one
+side of the nominal. CADIR decision: a
 pair of equal values states no tolerance and stays native, and the deviation of
 a limit is the shortest decimal that gives the limit when it is added to the
 nominal. Length values use

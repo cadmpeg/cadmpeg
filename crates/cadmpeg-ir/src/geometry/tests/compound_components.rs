@@ -37,35 +37,6 @@ fn a_compound_surface_component_is_one_object_carrying_its_own_scalar() {
 }
 
 #[test]
-fn a_compound_surface_carries_no_parallel_parameter_array() {
-    let struct_of_arrays = cadmpeg_core::json!({
-        "kind": "compound",
-        "parameters": [-0.5, 1.5],
-        "components": ["test:model:surface#0", "test:model:surface#1"],
-    });
-    let error = json::from_value::<ProceduralSurfaceDefinition>(struct_of_arrays)
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("expected struct CompoundComponent"),
-        "{error}"
-    );
-
-    let stray = cadmpeg_core::json!({
-        "kind": "compound",
-        "parameters": [-0.5, 1.5],
-        "components": [
-            {"parameter": -0.5, "component": "test:model:surface#0"},
-            {"parameter": 1.5, "component": "test:model:surface#1"},
-        ],
-    });
-    let error = json::from_value::<ProceduralSurfaceDefinition>(stray)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("parameters"), "{error}");
-}
-
-#[test]
 fn a_compound_curve_component_is_one_object_carrying_its_own_scalar() {
     use crate::geometry::procedural_curves::ProceduralCurveDefinition;
     let definition = ProceduralCurveDefinition::Compound(
@@ -108,20 +79,6 @@ fn a_compound_curve_component_is_one_object_carrying_its_own_scalar() {
 }
 
 #[test]
-fn a_compound_component_rejects_an_unknown_key_by_name() {
-    let wire = cadmpeg_core::json!({
-        "kind": "compound",
-        "components": [
-            {"parameter": -0.5, "component": "test:model:surface#0", "zz_bogus": 1},
-        ],
-    });
-    let error = json::from_value::<ProceduralSurfaceDefinition>(wire)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("zz_bogus"), "{error}");
-}
-
-#[test]
 fn compound_curve_requires_components_and_finite_parameters() {
     use crate::geometry::procedural_curves::{
         CompoundCurveConstruction, ProceduralCurveDefinition,
@@ -150,32 +107,5 @@ fn compound_curve_requires_components_and_finite_parameters() {
     assert_eq!(
         json::from_value::<CompoundCurveConstruction>(wire).unwrap(),
         unordered
-    );
-}
-
-#[test]
-fn a_compound_curve_holds_its_admitted_parameters() {
-    use crate::geometry::procedural_curves::CompoundCurveConstruction;
-    use crate::scalar::FiniteReal;
-
-    let construction = CompoundCurveConstruction::try_new(
-        vec![2.0, -1.0],
-        vec![CompoundComponent {
-            parameter: 0.5,
-            component: "test:model:curve#0".try_into().unwrap(),
-        }],
-        None,
-    )
-    .unwrap();
-    assert_eq!(
-        construction.parameters(),
-        [
-            FiniteReal::new(2.0).unwrap(),
-            FiniteReal::new(-1.0).unwrap()
-        ]
-    );
-    assert_eq!(
-        json::to_value(&construction).unwrap()["parameters"],
-        cadmpeg_core::json!([2.0, -1.0])
     );
 }

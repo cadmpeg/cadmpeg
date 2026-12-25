@@ -19,7 +19,6 @@ pub struct PropertySetStream<'a> {
     pub system_identifier: u32,
     /// The stated class identifier, in stored byte order.
     pub clsid: [u8; 16],
-    /// The section entries.
     list: View<'a>,
 }
 
@@ -110,7 +109,6 @@ impl<'a> PropertySetStream<'a> {
 pub struct Section<'a> {
     /// The section, as long as it states.
     pub view: View<'a>,
-    /// The property entries.
     list: View<'a>,
 }
 
@@ -246,7 +244,6 @@ impl<'a> Section<'a> {
 #[derive(Debug)]
 pub struct Slots<'a> {
     section: View<'a>,
-    /// The offset and the property of each value, by offset.
     order: Vec<(u32, u32)>,
     /// Whether the property list has the same order.
     pub in_order: bool,
@@ -384,8 +381,6 @@ impl<'a> Iterator for Dictionary<'a> {
     }
 }
 
-/// Takes the bytes from the cursor to the next multiple of four from the start
-/// of the window.
 pub(super) fn take_padding<'a>(cursor: &mut View<'a>) -> Result<&'a [u8], Fault> {
     let location = cursor.location();
     cursor
@@ -396,7 +391,6 @@ pub(super) fn take_padding<'a>(cursor: &mut View<'a>) -> Result<&'a [u8], Fault>
         })
 }
 
-/// The bytes of `view` from `offset`, where `field` starts.
 fn tail<'a>(view: View<'a>, offset: usize, field: &'static str) -> Result<View<'a>, Fault> {
     let mut rest = view;
     rest.skip(offset)
@@ -407,7 +401,6 @@ fn tail<'a>(view: View<'a>, offset: usize, field: &'static str) -> Result<View<'
         })
 }
 
-/// The fault of `field`, which does not fit at the cursor of `view`.
 pub(super) fn truncated(view: View<'_>, field: &'static str) -> Fault {
     Fault::Truncated {
         field,

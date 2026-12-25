@@ -34,6 +34,7 @@ use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
 use crate::resolved_features::walked_patterns::{walked_circular, EPS_FULL_TURN_RAD};
 
 mod copies;
+mod sketch;
 
 /// Whether a pattern of the class `class` writes a copy hop of the class
 /// `code` (`docs/formats/sldprt.md` §5).
@@ -46,9 +47,6 @@ fn writes_copy(class: &str, code: u32) -> bool {
     }
 }
 
-/// The feature whose face a copy of the pattern `source` of `class` repeats,
-/// when `list` starts with a copy hop of that pattern and the hop it wraps is
-/// present.
 fn wrapped_seed(list: &[u32], source: u32, class: &str) -> Option<u32> {
     let copy = hops::split_wrapped(list)
         .filter(|copy| copy.producer == source && writes_copy(class, copy.code))?;
@@ -58,7 +56,6 @@ fn wrapped_seed(list: &[u32], source: u32, class: &str) -> Option<u32> {
     (producer != source).then_some(producer)
 }
 
-/// The one value of `values`.
 fn one<T: Clone>(values: &[T]) -> Option<T> {
     match values {
         [value] => Some(value.clone()),
@@ -70,24 +67,14 @@ fn length(value: f64) -> Option<Length> {
     PositiveLength::new(value).map(Length::from)
 }
 
-/// The dimension of a circular pattern that holds the angle between
-/// neighbouring instances.
 const CIRCULAR_STEP: &str = "D2";
-/// The dimensions of a circular pattern of two directions: the count and the
-/// angle between neighbouring instances of the first, then of the second,
-/// which turns against the first. Each count includes the seed.
 const CIRCULAR_ARMS: [[&str; 2]; 2] = [["D1", CIRCULAR_STEP], ["D4", "D5"]];
-/// The dimensions of the whole angles of these directions.
 const CIRCULAR_TURNS: [&str; 2] = ["D3", "D6"];
 
 fn count(value: f64) -> Option<u32> {
     truncate_f64_to_u32(value).filter(|count| *count > 0 && f64::from(*count) == value)
 }
 
-/// `construction` with its inputs moved to a line that they pick and whose
-/// stored segment runs from the first to the second point of `segment`. The
-/// construction takes the line by `relation`, against the line's sense where
-/// `reversed` holds.
 fn on_segment<K: ConstructionKind>(
     mut construction: Construction<K>,
     relation: Relation,
@@ -113,8 +100,6 @@ fn on_segment<K: ConstructionKind>(
 }
 
 impl Reader<'_> {
-    /// The construction of the operand `operand`, whose reference is unread
-    /// and whose value is `value`.
     fn placed<K: ConstructionKind>(
         &mut self,
         operand: &'static str,
@@ -133,7 +118,6 @@ impl Reader<'_> {
         count
     }
 
-    /// The spacing that the dimensions `count` and `pitch` hold.
     fn pitch(&mut self, count: &str, pitch: &str) -> Spacing<Length> {
         let count = self.count(count);
         let pitch = self.named_size(pitch, &LENGTH, length);
@@ -143,10 +127,6 @@ impl Reader<'_> {
         Spacing::Pitch { count, pitch }
     }
 
-    /// The features that the seed list of the pattern holds, else the ones
-    /// that its record states, else the ones that its copy faces repeat, else
-    /// the ones that its copy identities name. A roster that a stored relation
-    /// states is never replaced by a derived one.
     fn seeds(&mut self, operands: &PatternOperands<'_>) -> OrderedSelection {
         let context = self.context;
         let current = self.feature.id.clone();
@@ -232,11 +212,6 @@ impl Reader<'_> {
         }
     }
 
-    /// The features whose faces this pattern's copy faces repeat, in the
-    /// order those faces first name them, with whether a copy face names a
-    /// producer that supplies no seed. `None` when no copy face names an
-    /// earlier feature. A roster that the seed list or the record states wins
-    /// over this one.
     fn copy_face_seeds(&self) -> Option<(Vec<Picked>, bool)> {
         let source = self.record.source_value()?;
         let class = self.record.input_class.as_deref()?;
@@ -267,9 +242,6 @@ impl Reader<'_> {
         (!seeds.is_empty()).then_some((seeds, partly))
     }
 
-    /// The edge or the sketch line that gives the direction `index`, where each
-    /// direction of the pattern is given by an edge that the record stores, or
-    /// each by a sketch line that a reference names.
     fn direction_edge(&mut self, directions: usize, index: usize) -> Option<OrderedSelection> {
         let stored = self.context.read.edges(self.record);
         let edge = match stored.filter(|stored| stored.edges.len() == directions) {
@@ -286,8 +258,6 @@ impl Reader<'_> {
         Some(self.selection(picks))
     }
 
-    /// The direction `index` along the normal of the face or the reference
-    /// plane that its reference names, or along the reference axis.
     fn direction_face(&mut self, index: usize) -> Option<Construction<kinds::Direction>> {
         let (_, list) = self.context.read.seeds(self.record)?;
         let face = list.directions.get(index)?.as_ref()?;
@@ -322,7 +292,6 @@ impl Reader<'_> {
             Some(_) => None,
             None => self.direction_face(index),
         };
-        // The segment of a face stands on its normal: it is no line that the pattern picks.
         let segment = direction
             .and_then(|direction| direction.segment)
             .filter(|_| face.is_none());
@@ -335,8 +304,6 @@ impl Reader<'_> {
                 None => self.placed("the direction references of a linear pattern", resolved),
             };
         if let Some(segment) = segment {
-            // The direction before its flip runs with the line; an unread
-            // flag leaves the sense of the direction unstated.
             construction = on_segment(
                 construction,
                 Relation::Parallel,
@@ -554,7 +521,6 @@ impl Reader<'_> {
         })
     }
 
-    /// The run of a circular pattern whose dimensions state two directions.
     fn circular_arms(&mut self) -> Option<PatternRun<Angle>> {
         let states = CIRCULAR_ARMS.iter().all(|[number, step]| {
             let number = self.value(number, &ValueKind::Integer, count);
@@ -575,8 +541,6 @@ impl Reader<'_> {
         ))
     }
 
-    /// The whole angles of the two directions of a circular pattern, each where its dimension holds
-    /// the count of its direction times the angle between neighbours. The layout states the latter.
     fn arm_turns(&mut self) -> Vec<(CodecName, NativeOption)> {
         let names = [
             cadmpeg_ir::codec_name!("sldprt:total_angle"),
@@ -598,11 +562,6 @@ impl Reader<'_> {
         turns.collect()
     }
 
-    /// Whether the stored copies of the pattern contradict `axis`
-    /// ([`copies::contradicted`]). The copies of a part with a feature that
-    /// moves bodies or faces do not test it.
-    /// The axis about which the stored copies of a pattern that states no
-    /// axis stand (`copies::unstated_axis`).
     fn copies_state(&self) -> Option<AxisValue> {
         let source = self.record.source_value()?;
         copies::unstated_axis(
@@ -614,8 +573,6 @@ impl Reader<'_> {
         )
     }
 
-    /// The axis along the direction of `axis` about which the stored copies
-    /// of the pattern stand (`copies::placed_axis`).
     fn copies_place(&self, axis: &AxisValue) -> Option<AxisValue> {
         let source = self.record.source_value()?;
         copies::placed_axis(
@@ -735,8 +692,6 @@ impl Reader<'_> {
     }
 }
 
-/// The point and the direction of a circular pattern's stored axis, as
-/// native options.
 fn stored_axis(axis: &AxisValue) -> impl Iterator<Item = (CodecName, NativeOption)> {
     let direction = FiniteVector3::new(*axis.direction.as_raw()).map(NativeOption::Vector);
     [
@@ -753,7 +708,6 @@ fn stored_axis(axis: &AxisValue) -> impl Iterator<Item = (CodecName, NativeOptio
     })
 }
 
-/// The native values of a body pattern, as native options.
 fn body_options(carrier: &PatternBodyCarrier) -> impl Iterator<Item = (CodecName, NativeOption)> {
     let integer = |value: u32| NativeOption::Integer(Dimension::Literal(i64::from(value)));
     let list = move |values: &[u32]| {
@@ -784,8 +738,6 @@ fn body_options(carrier: &PatternBodyCarrier) -> impl Iterator<Item = (CodecName
     })
 }
 
-/// The pick of an entry of the seed list at `at` that names no feature before
-/// the pattern.
 fn native_seed(lane: &str, at: usize, slot: usize, name: Option<&str>) -> Option<Picked> {
     let mut text = format!("{lane}@seed-list:{at}:{slot}");
     if let Some(name) = name {
@@ -812,8 +764,12 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
         Some(NativePatternClass::CurveDriven) => reader.along(operands),
         Some(NativePatternClass::Mirror) => reader.mirror(operands),
         None => {
-            reader.unread("the layout of a pattern");
-            PatternLayout::Native(cadmpeg_core::nonblank_literal!("sldprt:pattern"))
+            if record.input_class.as_deref() == Some("moSketchPattern_c") {
+                sketch::read(&mut reader, operands)
+            } else {
+                reader.unread("the layout of a pattern");
+                PatternLayout::Native(cadmpeg_core::nonblank_literal!("sldprt:pattern"))
+            }
         }
     };
     let bodies = reader.context.read.seeds(record).and_then(|(lane, list)| {

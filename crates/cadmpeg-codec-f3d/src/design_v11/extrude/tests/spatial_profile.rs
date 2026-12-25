@@ -5,10 +5,8 @@ use super::*;
 use cadmpeg_ir::design::ids::SpatialSketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{SpatialCurve, SpatialSketch};
 
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 
-/// An extrusion whose profile operand names a spatial sketch with the entity
-/// `edge`, and the id of that entity. The sign of its distance gives its side.
 fn over_spatial_sketch(reversed: bool) -> (Document, SpatialSketchEntityId) {
     let distance = if reversed { -8.0 } else { 8.0 };
     let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", distance);

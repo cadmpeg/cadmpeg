@@ -24,8 +24,6 @@ use super::source::{self, Class};
 use super::tool::{degrees, nonnegative, positive};
 use super::{chosen, selection};
 
-/// The kind of a modifier, by its module where the class name is one that
-/// several modules use.
 pub(super) fn kind(class: Class<'_>) -> ModifierKind {
     let module = class.module.rsplit('.').next().unwrap_or_default();
     match (module.trim_start_matches("PathDressup"), class.name) {
@@ -55,8 +53,6 @@ pub(super) fn read(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
     }
 }
 
-/// The stock whose solid bounds the path. Its values are parameters of the
-/// operation where no setup owns them.
 fn boundary(fields: &mut Fields<'_, '_>, operation: &Operation) {
     let Some(stock) = fields.parameters.graph.link(fields.object, "Stock") else {
         return;
@@ -77,7 +73,6 @@ fn ramp(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
         Some("RampMethod1" | "RampMethod2" | "RampMethod3") => Some(PlungeKind::Ramp),
         _ => None,
     };
-    // The stored angle is measured from the tool axis.
     let angle = fields.derived(
         &["Angle"],
         "90[deg] - {0}",
@@ -105,18 +100,15 @@ fn ramp(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
     }
 }
 
-/// The names of the properties of one lead.
 struct Names {
     enabled: &'static str,
     style: &'static str,
-    /// The radius, or before 1.1 the length.
     size: &'static str,
     angle: Option<&'static str>,
     extend: &'static str,
     invert: Option<&'static str>,
 }
 
-/// Before 1.1 both leads have a length and no angle.
 const LENGTHS: [Names; 2] = [
     Names {
         enabled: "LeadIn",
@@ -276,7 +268,6 @@ fn lead(fields: &mut Fields<'_, '_>, names: &Names) -> Lead {
     lead
 }
 
-/// The length of a straight lead: its size and its extension.
 fn length(fields: &mut Fields<'_, '_>, names: &Names) -> Option<ProcessDimension<Length>> {
     fields.derived(
         &[names.size, names.extend],
@@ -287,8 +278,6 @@ fn length(fields: &mut Fields<'_, '_>, names: &Names) -> Option<ProcessDimension
     )
 }
 
-/// The tabs of a path: a radius and a side angle of 90° give tabs of a
-/// rectangular section. A position is the centre of a tab.
 fn tags(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
     let Some(positions) = fields.property("Positions") else {
         return;

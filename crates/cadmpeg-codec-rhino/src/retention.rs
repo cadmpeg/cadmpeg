@@ -9,12 +9,9 @@ use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::unknown::UnknownRecord;
 
-/// Maximum bytes retained for one Rhino source record.
 pub(crate) const RECORD_CAP: usize = 16 * 1024 * 1024;
-/// Maximum bytes retained across all Rhino source records of one document.
 pub(crate) const DOCUMENT_CAP: usize = 256 * 1024 * 1024;
 
-/// The bytes the source records of one document keep, within the codec's caps.
 pub(crate) struct SourceRetention {
     record_cap: usize,
     document_cap: usize,
@@ -34,12 +31,6 @@ impl SourceRetention {
         }
     }
 
-    /// The record `id` of the bytes of `data` at `range`: the bytes where the
-    /// caps leave room for them, and their length and digest otherwise.
-    ///
-    /// # Errors
-    ///
-    /// A refusal of the session's retained-byte limit, under `operation`.
     pub(crate) fn record(
         &mut self,
         ctx: &DecodeContext<'_>,

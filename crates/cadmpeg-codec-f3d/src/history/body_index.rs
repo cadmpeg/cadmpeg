@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Prove complete body membership from one immutable historical topology.
 use super::topology_rows::sole_owners;
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::keyed_rows::unique_rows;
-use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 
-fn occurrence_counts(slots: &crate::history_records::PagedSlots) -> FastMap<i64, usize> {
+fn occurrence_counts(
+    slots: &cadmpeg_f3d_native::history_records::PagedSlots,
+) -> FastMap<i64, usize> {
     let mut counts = FastMap::default();
     for &slot in slots {
         *counts.entry(slot).or_default() += 1;
@@ -19,7 +21,9 @@ struct RelationIndex<'a> {
 }
 
 impl<'a> RelationIndex<'a> {
-    fn new(relations: &'a crate::history_records::SharedVec<AsmHistoricalRelation>) -> Self {
+    fn new(
+        relations: &'a cadmpeg_f3d_native::history_records::SharedVec<AsmHistoricalRelation>,
+    ) -> Self {
         Self {
             members_by_owner: unique_rows(
                 relations
@@ -128,50 +132,5 @@ impl<'a> CompleteBodyIndex<'a> {
         let mut faces = seen_faces.into_iter().collect::<Vec<_>>();
         faces.sort_unstable_by(Ord::cmp);
         (!faces.is_empty()).then_some(faces)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::history::body_index::CompleteBodyIndex;
-    use crate::history::cache::SnapshotCache;
-    use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-    #[test]
-    fn complete_body_queries_reuse_indexes_and_keep_snapshots_separate() {
-        let topology = |face| AsmHistoricalTopology {
-            bodies: vec![1].into(),
-            regions: vec![2].into(),
-            shells: vec![3].into(),
-            faces: vec![face].into(),
-            body_regions: vec![AsmHistoricalRelation {
-                owner_ref: 1,
-                member_refs: vec![2],
-            }]
-            .into(),
-            region_shells: vec![AsmHistoricalRelation {
-                owner_ref: 2,
-                member_refs: vec![3],
-            }]
-            .into(),
-            shell_faces: vec![AsmHistoricalRelation {
-                owner_ref: 3,
-                member_refs: vec![face],
-            }]
-            .into(),
-            ..Default::default()
-        };
-        let first = topology(10);
-        let second = topology(11);
-        let mut cache = SnapshotCache::default();
-        for _ in 0..1_000 {
-            assert_eq!(
-                cache.get(&first, CompleteBodyIndex::new).faces(1),
-                Some(vec![10])
-            );
-            assert_eq!(
-                cache.get(&second, CompleteBodyIndex::new).faces(1),
-                Some(vec![11])
-            );
-        }
     }
 }

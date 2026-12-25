@@ -5,14 +5,10 @@
 
 use crate::equation::quoted_name;
 
-/// A line that assigns a name.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Line {
-    /// The assigned name, unquoted.
     pub(super) name: String,
-    /// The expression text, without the trailing comment, trimmed.
     pub(super) expression: String,
-    /// The expression's quoted names and the text around them, in order.
     pub(super) segments: Vec<Segment>,
     pub(super) comment: Option<String>,
 }
@@ -20,7 +16,6 @@ pub(super) struct Line {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Segment {
     Text(String),
-    /// A quoted name, unquoted.
     Name(String),
 }
 
@@ -63,7 +58,6 @@ pub(super) fn parse(text: &str) -> Parsed {
     })
 }
 
-/// The byte offset of the first apostrophe outside double quotes.
 fn comment_start(text: &str) -> Option<usize> {
     let mut quoted = false;
     for (at, character) in text.char_indices() {
@@ -76,8 +70,6 @@ fn comment_start(text: &str) -> Option<usize> {
     None
 }
 
-/// The quoted names of an expression and the text between them, or `None`
-/// where a quote is not closed.
 fn segments(expression: &str) -> Option<Vec<Segment>> {
     let mut segments = Vec::new();
     let mut rest = expression;

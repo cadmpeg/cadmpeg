@@ -30,9 +30,6 @@ const EPS_ROUND_CAP_PARALLEL: f64 = 1.0e-10;
 const EPS_ROUND_RADIUS_RECONCILIATION: f64 = 1.0e-9;
 const EPS_ROUND_SUPPORT_ORTHOGONAL: f64 = 1.0e-9;
 
-/// The unit normal of `first` and the distance to `second`, when the two planes
-/// are parallel and apart. The largest coordinate limits the precision of the
-/// distance, so the distance that counts as apart grows with it.
 fn parallel_gap(
     first: PlaneEquation,
     second: PlaneEquation,
@@ -57,12 +54,9 @@ fn parallel_gap(
     (gap > EPS_ROUND_CAP_GAP * scale).then_some((normal, gap))
 }
 
-/// Two parallel supports of a round, which is tangent to both.
 struct SupportPair {
     planes: [PlaneEquation; 2],
-    /// Unit normal of the first plane.
     normal: [f64; 3],
-    /// Half of the gap between the planes.
     radius: f64,
 }
 
@@ -82,7 +76,6 @@ fn support_pairs(
     })
 }
 
-/// The one radius that every pair of parallel supports gives.
 pub(in super::super) fn parallel_support_radius(supports: &[PlaneEquation]) -> Option<f64> {
     let mut radii = support_pairs(supports, EPS_GEOMETRY_AGREEMENT).map(|pair| pair.radius);
     let radius = radii.next()?;
@@ -465,15 +458,8 @@ pub(in super::super) fn round_constant_radius(
     }
     let cylinder_radii = round_placed_cylinder_radii(scan, ir, source_carriers, feature_id);
     if differing_positive_lengths(&cylinder_radii) {
-        // Independent placed cylinder samples remain decisive when an
-        // unresolved toroidal sibling prevents the complete mixed-family
-        // witness from being assembled.
         return Ok(None);
     }
-    // A complete placed set of generated cylinder carriers is an independent
-    // radius witness when the remaining generated rows are cap or support
-    // planes. A toroidal or other rolling carrier still needs its own family
-    // proof, so it must not be hidden by the cylinder subset.
     let non_radius_rows_are_planes = generated_rows.iter().all(|row| {
         matches!(
             row.kind,
@@ -649,7 +635,6 @@ fn round_cylinder_radius(
         .or_else(|| round_placed_cylinder_radius(ir, row, source_carriers))
 }
 
-/// The two distinct cap faces, then the support faces, of a round's geometry.
 fn round_cap_and_support_ids<'a>(
     scan: &'a ContainerScan<'_>,
     feature_id: u32,
@@ -670,15 +655,11 @@ fn supports_round_cap(cap_normal: [f64; 3], support: PlaneEquation) -> bool {
         .is_some_and(|normal| dot(cap_normal, normal).abs() <= EPS_ROUND_SUPPORT_ORTHOGONAL)
 }
 
-/// The planes that a round touches. The caps are parallel and apart, and each
-/// support is normal to them.
 struct RoundSupportPlanes {
     caps: [PlaneEquation; 2],
-    /// Unit normal of the first cap.
     axis: [f64; 3],
     cap_gap: f64,
     supports: Vec<PlaneEquation>,
-    /// Every support face has a plane in `supports`.
     complete: bool,
 }
 
@@ -714,7 +695,6 @@ fn round_support_planes(
     })())
 }
 
-/// The radius from the supports alone, so every support must resolve.
 pub(in super::super) fn round_support_radius(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -727,8 +707,6 @@ pub(in super::super) fn round_support_radius(
         .and_then(|planes| parallel_support_radius(&planes.supports)))
 }
 
-/// The cylinder that the stored envelope and the supports agree on. The
-/// envelope proves the radius, so a support without a plane is skipped.
 pub(in super::super) fn round_support_envelope_cylinder(
     scan: &ContainerScan,
     ir: &CadIr,

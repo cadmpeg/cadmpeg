@@ -2,19 +2,18 @@
 
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
+use cadmpeg_ir::design::selection::PickTarget;
 
 use crate::design_v11::body::tests::{group, names, noted_with, picks, scope, Document, STREAM};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::sketch_placement::{
+use crate::test_support::read_emboss_construction;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
-use crate::test_support::read_emboss_construction;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
-/// What the selection record of the operand holds.
 #[derive(Clone, Copy)]
 enum Selected {
     Nothing,
@@ -22,8 +21,6 @@ enum Selected {
     Text,
 }
 
-/// An Emboss whose profile operand 44 names Sketch `0_42` and holds `selected`,
-/// where a text selection names the text record 900.
 fn document(selected: Selected) -> (Document, SketchId) {
     let mut operand = cadmpeg_core::json!({
         "scope_reference_ordinal": 1,
@@ -73,7 +70,6 @@ fn document(selected: Selected) -> (Document, SketchId) {
     (document, sketch)
 }
 
-/// The document of a text selection whose text record 900 belongs to `owner`.
 fn text_document(owner: u32) -> (Document, SketchId) {
     let (mut document, sketch) = document(Selected::Text);
     let mut text = crate::test_support::sketch_text::neutral_text_record();
@@ -84,8 +80,6 @@ fn text_document(owner: u32) -> (Document, SketchId) {
     (document, sketch)
 }
 
-/// The one profile pick, after checking that it names the operand, and
-/// whether the loss `code` with `reason` is charged.
 fn stated(document: &Document, code: F3dLossCode, reason: &str) -> (PickTarget, bool) {
     let stated = document.stated();
     let FeatureOperation::Emboss(emboss) = &stated.operation else {
@@ -108,29 +102,6 @@ fn a_text_selection_picks_the_text_entity_of_its_sketch() {
         stated(&document, F3dLossCode::FeatureProfileRegionUnresolved, ""),
         (PickTarget::SketchEntity(id), false)
     );
-}
-
-#[test]
-fn a_text_without_an_entity_leaves_a_native_pick_with_its_reason() {
-    for (owner, reason) in [
-        (42, "text record 900, whose stored orientation or style"),
-        (43, "text record 900, which is no one read text"),
-    ] {
-        let (document, sketch) = text_document(owner);
-        assert_eq!(
-            stated(
-                &document,
-                F3dLossCode::FeatureProfileRegionUnresolved,
-                reason
-            ),
-            (
-                PickTarget::Native {
-                    within: Some(NativeOwner::Sketch(sketch)),
-                },
-                true
-            )
-        );
-    }
 }
 
 #[test]

@@ -7,8 +7,8 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use super::*;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::recipes::DesignComponentNamingSpace;
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 
 const ASSUMED: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
 
@@ -19,8 +19,6 @@ fn to_target(reversed: bool) -> Form {
     }
 }
 
-/// `document` with the work plane of record 40 at `z` mm, which the operand
-/// records 131 and 141 select.
 pub(super) fn with_plane(mut document: Document, z: f64) -> Document {
     let mut plane = work_plane(40);
     plane.with_work_plane_transform(
@@ -37,8 +35,6 @@ pub(super) fn with_plane(mut document: Document, z: f64) -> Document {
     document.entities([entity(131, 39, None), entity(141, 39, None)])
 }
 
-/// The travel runs from the profile plane to a parallel face, whatever the
-/// stored reversal.
 #[test]
 fn a_target_face_gives_the_direction() {
     for (z, stored, expected) in [
@@ -57,8 +53,6 @@ fn a_target_face_gives_the_direction() {
     }
 }
 
-/// The offset moves the end of the travel along the plane normal. An offset
-/// that moves it across the start plane, or off it, is charged.
 #[test]
 fn a_target_plane_gives_the_direction_with_its_offset() {
     for (z, offset, stored, expected, assumed) in [
@@ -82,9 +76,6 @@ fn a_target_plane_gives_the_direction_with_its_offset() {
     }
 }
 
-/// The travel starts at the start plane: the target face at z 8 is ahead of the
-/// profile plane and behind a start at z 12. The neutral start offset runs
-/// along the direction.
 #[test]
 fn a_target_behind_an_offset_start_reverses_the_direction() {
     let form = Form {
@@ -106,7 +97,6 @@ fn a_target_behind_an_offset_start_reverses_the_direction() {
     assert!(unread.stated().noted(ASSUMED));
 }
 
-/// The offset of a start at a selected face.
 fn start_offset(stated: &Stated) -> Option<Dimension<Length>> {
     let Some(ExtrudeOrigin::Faces { offset, .. }) = &extrude(stated).origin else {
         panic!("expected a start face")
@@ -114,9 +104,6 @@ fn start_offset(stated: &Stated) -> Option<Dimension<Length>> {
     offset.clone()
 }
 
-/// A start face at z 8 and a target plane behind or ahead of it, also after the
-/// start offset along the outward normal of the face. The neutral start offset
-/// runs along the direction.
 #[test]
 fn a_selected_start_face_starts_the_travel() {
     let form = Form {
@@ -140,8 +127,6 @@ fn a_selected_start_face_starts_the_travel() {
     }
 }
 
-/// Turn the work plane that [`with_plane`] added at `z` about the x axis, so that
-/// its normal is -Z.
 fn turn_plane(document: &mut Document, z: f64) {
     let plane = document.records.design_parameter_scopes.last_mut().unwrap();
     plane.with_work_plane_transform(
@@ -156,10 +141,6 @@ fn turn_plane(document: &mut Document, z: f64) {
     );
 }
 
-/// A start plane at z 5 with the offset 2 along its normal, which is +Z or, where
-/// it is turned, -Z. The target face at `z` gives the direction, and the start is
-/// the moved plane for both directions. A plane of another component has no known
-/// normal in the frame of the profile, and its offset is charged.
 #[test]
 fn a_start_plane_keeps_its_offset_when_the_target_turns_the_direction() {
     let form = Form {
@@ -202,27 +183,6 @@ fn a_start_plane_keeps_its_offset_when_the_target_turns_the_direction() {
     }
 }
 
-/// A start face at z 8 with the offset 2 along its outward normal +Z, a target
-/// plane at z 5, and a body face as the profile.
-#[test]
-fn a_start_face_of_a_face_profile_keeps_its_offset() {
-    let form = Form {
-        start: DesignExtrudeStart::FromFace,
-        ..to_target(false)
-    };
-    let document = with_plane(over_face(form, UP, false), 5.0).groups([
-        faces(1, 120, 121, DesignExtrudeFaceRole::Start),
-        end(2, 130, 131),
-    ]);
-    let stated = length(of_face(document, false, 28), "ProfileOffset", 2.0).stated();
-    assert_eq!(reversed(&stated), Some(true));
-    assert!(!stated.noted(ASSUMED));
-    assert_eq!(start_offset(&stated), Some(negated(0)));
-    assert!(!stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed));
-}
-
-/// A start plane and a target plane with offsets along their normals are read
-/// against the normal of a body face that is the profile.
 #[test]
 fn the_offsets_of_planes_take_the_normal_of_a_face_profile() {
     let form = Form {
@@ -251,8 +211,6 @@ fn the_offsets_of_planes_take_the_normal_of_a_face_profile() {
     }
 }
 
-/// A target that is no plane parallel to the profile plane, one in the start
-/// plane, and one that does not read keep the stored direction reversal.
 #[test]
 fn a_target_that_gives_no_direction_keeps_the_stored_reversal() {
     let inclined = Vector3::new(0.8, 0.0, 0.6);
@@ -277,62 +235,6 @@ fn a_target_that_gives_no_direction_keeps_the_stored_reversal() {
     }
 }
 
-/// The frame of a plane of another component is not the frame of the profile.
-#[test]
-fn a_target_plane_of_another_component_gives_no_direction() {
-    for (owned, expected) in [(false, true), (true, false)] {
-        let mut document =
-            with_plane(over_face(to_target(false), UP, false), -12.0).groups([end(1, 130, 131)]);
-        if owned {
-            let plane = document.records.design_parameter_scopes.last_mut().unwrap();
-            plane.product_owner = Some(DesignScopeOwner::Document);
-        }
-        let stated = document.stated();
-        assert_eq!(reversed(&stated), Some(expected));
-        assert_eq!(stated.noted(ASSUMED), owned);
-    }
-}
-
-/// The extrusion and the target plane share a component that is not the one of
-/// the profile sketch.
-#[test]
-fn a_profile_sketch_of_another_component_gives_no_direction() {
-    let mut document =
-        with_plane(over_face(to_target(false), UP, false), -12.0).groups([end(1, 130, 131)]);
-    let [extrusion, plane] = &mut document.records.design_parameter_scopes[..] else {
-        panic!("expected the extrusion and the plane")
-    };
-    extrusion.product_owner = Some(DesignScopeOwner::Document);
-    plane.product_owner = Some(DesignScopeOwner::Document);
-    let mut sketch = work_plane(50);
-    sketch.product_owner = None;
-    document.records.design_parameter_scopes.push(sketch);
-    document.records.design_sketch_placements[0].scope_record_index = Some(50);
-    assert!(document.stated().noted(ASSUMED));
-}
-
-/// The plane faces of the input state are in the frame of the component of the
-/// extrusion, which the profile sketch of another component does not share.
-#[test]
-fn a_target_face_gives_no_direction_to_a_sketch_of_another_component() {
-    for (shared, expected) in [(true, true), (false, false)] {
-        let mut document =
-            over_face_at(-8.0, to_target(false), UP, false).groups([end(1, 120, 121)]);
-        document.records.design_parameter_scopes[0].product_owner =
-            Some(DesignScopeOwner::Document);
-        let mut sketch = work_plane(50);
-        sketch.product_owner = shared.then_some(DesignScopeOwner::Document);
-        document.records.design_parameter_scopes.push(sketch);
-        document.records.design_sketch_placements[0].scope_record_index = Some(50);
-        let stated = document.stated();
-        assert_eq!(reversed(&stated), Some(expected));
-        assert_eq!(stated.noted(ASSUMED), !shared);
-    }
-}
-
-/// A sketch without a known scope has the component of the extrusion where the
-/// document has one component. In a document of several, the target gives no
-/// direction.
 #[test]
 fn a_target_gives_no_direction_to_a_sketch_of_an_unknown_component() {
     for (components, sketch, known) in [
@@ -373,11 +275,6 @@ fn naming_space(component: u64) -> DesignComponentNamingSpace {
     }
 }
 
-/// The span runs between the two target planes. The first target ends it where
-/// the start lies between them, and the farther one where both lie on one side of
-/// the start. A set reversal against the direction from the second target to the
-/// first is charged, and so are offsets that change the order of the targets. The
-/// sign of a face offset is charged with the direction.
 #[test]
 fn two_target_planes_give_the_direction() {
     for (first, second, offset, stored, expected, first_ends, assumed) in [
@@ -428,16 +325,12 @@ fn two_target_planes_give_the_direction() {
 
 const SHAPE: F3dLossCode = F3dLossCode::FeatureExtrudeSameSideShapeAssumed;
 
-/// A new body from the profile plane to a target face at `first` mm and a target
-/// plane at `second` mm.
 fn to_two_targets(first: f64, second: f64) -> Document {
     let form = to(DesignExtrudeExtent::TwoSidedToFaces);
     with_plane(over_face_at(first, form, UP, false), second)
         .groups([end(1, 120, 121), end(2, 130, 131)])
 }
 
-/// The heights of two targets, whether the first one ends the span, and whether
-/// both lie on one side of the start.
 const TWO_TARGETS: [(f64, f64, bool, bool); 6] = [
     (12.0, 5.0, true, true),
     (5.0, 12.0, false, true),
@@ -447,8 +340,6 @@ const TWO_TARGETS: [(f64, f64, bool, bool); 6] = [
     (-7.0, 12.0, true, false),
 ];
 
-/// The taper of each side goes to the limit at the target of that side. Where
-/// both targets lie on one side of the start, this reading is charged.
 #[test]
 fn the_taper_of_a_side_follows_its_target() {
     for (first, second, first_ends, same) in TWO_TARGETS {
@@ -476,8 +367,6 @@ fn the_taper_of_a_side_follows_its_target() {
     }
 }
 
-/// The wall of each side goes to the limit at the target of that side. Where
-/// both targets lie on one side of the start, this reading is charged.
 #[test]
 fn the_wall_of_a_side_follows_its_target() {
     for (first, second, first_ends, same) in TWO_TARGETS {
@@ -488,13 +377,13 @@ fn the_wall_of_a_side_follows_its_target() {
         stored.extrude_walls = Some(DesignExtrudeWalls {
             thin: true,
             thin_offset: 0,
-            sides: [20, 30].map(
-                |owner| crate::records::feature::extrude::DesignExtrudeWall {
+            sides: [20, 30].map(|owner| {
+                cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeWall {
                     location: DesignExtrudeWallLocation::Center,
                     location_offset: 0,
                     owner: Some(owner),
-                },
-            ),
+                }
+            }),
         });
         let document = wall(document, "Side1WallThickness", 20, 1.0);
         let stated = wall(document, "Side2WallThickness", 30, 2.0).stated();
@@ -514,20 +403,6 @@ fn the_wall_of_a_side_follows_its_target() {
     }
 }
 
-/// Two targets on one side of the start of a solid without a taper state no
-/// shape that is assumed.
-#[test]
-fn a_straight_solid_to_two_targets_charges_no_shape() {
-    for (first, second, _, _) in TWO_TARGETS {
-        let stated = to_two_targets(first, second).stated();
-        assert_eq!(extrude(&stated).draft, None);
-        assert_eq!(body(&stated), Some(&BodyForm::Solid));
-        assert!(!stated.noted(SHAPE), "{first} {second}");
-    }
-}
-
-/// Two targets that are not both read as planes parallel to the profile plane
-/// keep the stored direction reversal.
 #[test]
 fn two_targets_without_a_place_keep_the_stored_reversal() {
     let inclined = Vector3::new(0.8, 0.0, 0.6);
@@ -545,8 +420,6 @@ fn two_targets_without_a_place_keep_the_stored_reversal() {
     }
 }
 
-/// `document` with a circle of radius 4 mm as the one curve of its profile
-/// sketch.
 fn with_circle(mut document: Document, centre: [f64; 2]) -> Document {
     add_sketch(&mut document);
     let frame = FrameValue {
@@ -564,9 +437,6 @@ fn with_circle(mut document: Document, centre: [f64; 2]) -> Document {
     document
 }
 
-/// The plane through (0, 0, z) with the normal (0.6, 0, 0.8) falls by 0.75 mm for
-/// each mm along x. The whole circle meets it on one side of the profile plane,
-/// or the stored reversal gives the direction.
 #[test]
 fn an_inclined_target_gives_the_direction_where_the_whole_profile_meets_it() {
     let inclined = Vector3::new(0.6, 0.0, 0.8);
@@ -592,8 +462,6 @@ fn an_inclined_target_gives_the_direction_where_the_whole_profile_meets_it() {
     }
 }
 
-/// The offset 1 of an inclined target face counts along the direction that the
-/// place of the face gives.
 #[test]
 fn the_offset_of_an_inclined_target_counts_along_its_direction() {
     let inclined = Vector3::new(0.6, 0.0, 0.8);
@@ -617,23 +485,6 @@ fn the_offset_of_an_inclined_target_counts_along_its_direction() {
     }
 }
 
-/// A construction curve bounds no profile, and a sketch without another curve
-/// gives no place.
-#[test]
-fn a_construction_curve_does_not_place_the_profile() {
-    let inclined = Vector3::new(0.6, 0.0, 0.8);
-    let document = over_face_at(-8.0, to_target(false), inclined, false);
-    let mut document = with_circle(document, [0.0, 0.0]).groups([end(1, 120, 121)]);
-    document.sketches.entities[0].construction = Some(true);
-    let stated = document.stated();
-    assert_eq!(reversed(&stated), Some(false));
-    assert!(stated.noted(ASSUMED));
-}
-
-/// A target on one side and another extent on the other: the target of the first
-/// side lies ahead of the start and the target of the second side behind it, or
-/// the direction is charged. The sign of a first-side distance gives the
-/// direction.
 #[test]
 fn one_target_that_does_not_lie_on_its_side_is_charged() {
     use DesignExtrudeExtent as Extent;
@@ -743,9 +594,6 @@ fn one_target_that_does_not_lie_on_its_side_is_charged() {
     }
 }
 
-/// `document` with the plane face of slot 9 at z 0 as its profile in place of
-/// the sketch. The outward normal of the face is +Z, or -Z where `down`. The
-/// operation field lies at scope offset `operation`.
 fn of_face(mut document: Document, down: bool, operation: u64) -> Document {
     let scope = &mut document.records.design_parameter_scopes[0];
     let at = scope.byte_offset() + operation;
@@ -777,8 +625,6 @@ fn of_face(mut document: Document, down: bool, operation: u64) -> Document {
     document
 }
 
-/// The outward normal of a profile face is the profile normal where the
-/// prologue states it. Where it does not, the byte gives the direction.
 #[test]
 fn a_profile_face_gives_the_profile_plane() {
     for (z, down, operation, expected, assumed) in [

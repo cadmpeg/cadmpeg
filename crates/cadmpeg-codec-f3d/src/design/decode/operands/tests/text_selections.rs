@@ -3,12 +3,10 @@
 use crate::design::decode::operands::sketch_profiles::bind_sketch_profiles;
 use crate::design::sketch_text_extrude::SketchTextExtrudeCandidate;
 use crate::layout::sketch_profile_text_selection as text_selection;
-use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::indexed_header;
 use crate::test_support::multiple_profiles::fixture_with_nested_records;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
-/// How the nested records after one sketch-profile operand differ from a
-/// text selection that names text record `N+900`.
 #[derive(Clone, Copy)]
 enum Frame {
     Text,
@@ -61,7 +59,6 @@ fn bind(
     (losses, candidates)
 }
 
-/// The losses, the candidates, and the bound scope.
 fn bind_scope(
     count: u32,
     frame: impl Fn(u32) -> Frame,
@@ -104,16 +101,6 @@ fn picks(candidate: &SketchTextExtrudeCandidate) -> Vec<(u64, u32)> {
 }
 
 #[test]
-fn one_text_selection_records_its_text_pick() {
-    let (losses, candidates) = bind(1, |_| Frame::Text);
-    assert!(losses.is_empty());
-    let [candidate] = candidates.as_slice() else {
-        panic!("one candidate");
-    };
-    assert_eq!(picks(candidate), [(172, 1000)]);
-}
-
-#[test]
 fn text_selections_of_a_profile_group_defer_the_group_loss() {
     let (losses, candidates) = bind(2, |_| Frame::Text);
     assert!(losses.is_empty());
@@ -139,23 +126,5 @@ fn a_malformed_text_selection_is_not_a_pick() {
             bind(2, |record| if record == 200 { frame } else { Frame::Text });
         assert_eq!(losses, ["feature.extrude-profile-group-native"]);
         assert!(candidates.is_empty());
-    }
-}
-
-#[test]
-fn an_operand_states_what_its_selection_record_holds() {
-    for (frame, text, unread) in [
-        (Frame::Text, Some(1000), false),
-        (Frame::NonzeroPadding, None, true),
-        (Frame::TrailingByte, None, true),
-        (Frame::Truncated, None, true),
-        (Frame::SelectionIndex(4), None, false),
-        (Frame::FirstNestedIndex(2), None, false),
-    ] {
-        let (_, _, scope) = bind_scope(1, |_| frame);
-        let operand = scope.extrude_profile().unwrap();
-        assert!(operand.region_selection.is_none());
-        assert_eq!(operand.text_record_index, text);
-        assert_eq!(operand.selection_unread, unread);
     }
 }

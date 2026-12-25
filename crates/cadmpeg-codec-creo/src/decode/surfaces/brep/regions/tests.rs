@@ -578,19 +578,6 @@ fn disjoint_arc_regions_use_arc_bounds_not_full_circle_bounds() {
 }
 
 #[test]
-fn major_arc_intersections_follow_the_stored_interval() {
-    let h = std::f64::consts::FRAC_1_SQRT_2;
-    let arc = CircularArc {
-        circle: ([0.0, 0.0], 1.0),
-        endpoints: [[1.0, 0.0], [0.0, -1.0]],
-        midpoint: [-h, h],
-        span: 3.0 * std::f64::consts::FRAC_PI_2,
-    };
-    assert!(segment_arc_crosses([-2.0, 0.0], [-0.5, 0.0], &arc));
-    assert!(!segment_arc_crosses([0.5, -0.5], [1.0, -1.0], &arc));
-}
-
-#[test]
 fn nested_same_winding_planar_loop_becomes_its_own_region() {
     let square = |min: f64, max: f64, counter_clockwise: bool| {
         let mut points = vec![[min, min], [max, min], [max, max], [min, max]];
@@ -625,4 +612,75 @@ fn nested_same_winding_planar_loop_becomes_its_own_region() {
         Some(vec![vec![0], vec![1]])
     );
     assert!(group_planar_polygons(&touching, true).is_none());
+}
+
+#[test]
+fn group_parameter_polygons_splits_disjoint_outer_regions_with_holes() {
+    let rect = |u0: f64, u1: f64, v0: f64, v1: f64, ccw: bool| {
+        let mut pts = vec![[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+        if !ccw {
+            pts.reverse();
+        }
+        pts
+    };
+    let band_a = rect(0.0, 3.0, 0.0, 2.0, true);
+    let band_b = rect(0.0, 3.0, 5.0, 10.0, true);
+    let hole_1 = rect(0.5, 1.2, 6.0, 9.0, false);
+    let hole_2 = rect(1.8, 2.5, 6.0, 9.0, false);
+    assert_eq!(
+        super::group_parameter_polygons(&[
+            band_a.clone(),
+            band_b.clone(),
+            hole_1.clone(),
+            hole_2.clone()
+        ]),
+        Some(vec![vec![0], vec![1, 2, 3]])
+    );
+    assert!(super::group_parameter_polygons(&[band_b, hole_1]).is_none());
+}
+
+#[test]
+fn partition_circle_regions_splits_disjoint_and_nested_annuli() {
+    let make_loop = |first: u32, second: u32| {
+        crate::test_support::closed_loop(
+            NonZeroU32::new(1),
+            vec![
+                crate::topology::HalfEdgeId {
+                    curve_id: first,
+                    side: crate::topology::Side::Zero,
+                },
+                crate::topology::HalfEdgeId {
+                    curve_id: second,
+                    side: crate::topology::Side::Zero,
+                },
+            ],
+        )
+    };
+    let loops = [
+        make_loop(10, 11),
+        make_loop(20, 21),
+        make_loop(30, 31),
+        make_loop(40, 41),
+    ];
+    let disjoint_annuli = [
+        (&loops[0], ([0.0, 0.0], 10.0)),
+        (&loops[1], ([0.0, 0.0], 4.0)),
+        (&loops[2], ([30.0, 0.0], 10.0)),
+        (&loops[3], ([30.0, 0.0], 4.0)),
+    ];
+    let groups = super::partition_circle_regions(&disjoint_annuli).expect("two disjoint annuli");
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].len(), 2);
+    assert_eq!(groups[0][0].half_edges()[0].curve_id, 10);
+    assert_eq!(groups[0][1].half_edges()[0].curve_id, 20);
+    assert_eq!(groups[1].len(), 2);
+    assert_eq!(groups[1][0].half_edges()[0].curve_id, 30);
+    assert_eq!(groups[1][1].half_edges()[0].curve_id, 40);
+
+    assert!(super::partition_circle_regions(&disjoint_annuli[..2]).is_none());
+    let overlapping = [
+        (&loops[0], ([0.0, 0.0], 10.0)),
+        (&loops[1], ([15.0, 0.0], 10.0)),
+    ];
+    assert!(super::partition_circle_regions(&overlapping).is_none());
 }

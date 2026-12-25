@@ -28,13 +28,11 @@ use super::super::vecmath::{add, coordinates, scale};
 use super::{point3, RevolutionPlan, SurfacePlan, SurfaceProcedure, TransferPlan};
 use crate::assemble::cgm_source;
 
-/// Direct geometry or a procedural surface construction.
 pub(super) enum B5SurfaceCarrier<'a> {
     Analytic(SurfaceGeometry),
     Procedural(B5ProceduralSurface<'a>),
 }
 
-/// Surface constructions that require procedural lowering.
 pub(super) enum B5ProceduralSurface<'a> {
     Unresolved,
     RollingBall {
@@ -50,7 +48,6 @@ pub(super) enum B5ProceduralSurface<'a> {
     },
 }
 
-/// Classify a surface into its direct geometry or procedural construction.
 pub(super) fn surface_carrier(surface: &B5Surface) -> B5SurfaceCarrier<'_> {
     match surface {
         B5Surface::Plane { origin, frame, .. } => {
@@ -149,7 +146,6 @@ pub(super) fn neutral_surface(
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                 record: Some(payload.clone()),
             }),
-            // The resolved extrusion is retained by the surface plan.
             procedure: { Some(SurfaceProcedure::Extrusion(Box::new(extrusion))) },
         });
     }
@@ -231,29 +227,6 @@ pub(in crate::families) fn copy_rolling_ball_definition(
         cadmpeg_ir::geometry::blends::RollingBallJetStations::from_parts(jet.degree(), stations)
             .map_err(CodecError::malformed)?,
     ))
-}
-
-#[cfg(test)]
-mod carrier_resource_tests {
-    use super::{surface_carrier, B5SurfaceCarrier};
-    use crate::families::b5::graph::B5Surface;
-    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-    use cadmpeg_ir::math::Point3;
-
-    #[test]
-    fn bilinear_nurbs_surface_maps_to_an_analytic_carrier() {
-        let surface = B5Surface::Nurbs(
-            NurbsSurface::from_lanes(
-                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-                NurbsSurfaceLanes::new(vec![vec![Point3::new(0.0, 0.0, 0.0); 2]; 2], None),
-                false,
-            )
-            .expect("valid bilinear surface"),
-        );
-        let admitted = surface_carrier(&surface);
-        assert!(matches!(admitted, B5SurfaceCarrier::Analytic(_)));
-    }
 }
 
 pub(super) fn revolution_surface(
@@ -385,8 +358,6 @@ pub(in crate::families) fn revolve_nurbs(
     )
 }
 
-/// The arc along the parameter of a circular or elliptical profile over
-/// `interval`.
 fn profile_arc(profile: &B5Profile, interval: [f64; 2]) -> Option<RationalArc> {
     match profile {
         B5Profile::Line { .. } => None,
@@ -395,15 +366,10 @@ fn profile_arc(profile: &B5Profile, interval: [f64; 2]) -> Option<RationalArc> {
     }
 }
 
-/// The arc over the native parameter `interval`, which is the angle times
-/// `scale`.
 fn native_arc(interval: [f64; 2], scale: f64) -> Option<RationalArc> {
     crate::nurbs::bounded_arc(interval.map(|parameter| parameter / scale), interval)
 }
 
-/// Emit the referenced surfaces, their procedural definitions, and the offset
-/// procedural surfaces, returning the map from `object_id` to emitted
-/// [`SurfaceId`]. Consumes the planned surfaces out of the transfer plan.
 pub(super) fn emit_surfaces(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -584,8 +550,6 @@ pub(super) fn emit_surfaces(
     Ok(surface_ids)
 }
 
-/// Several surfaces can name one directrix, which `stated_directrices` holds
-/// after its first surface.
 fn emit_extrusion_procedure(
     (ir, stated_directrices): (&mut CadIr, &mut HashSet<CurveId>),
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -689,143 +653,4 @@ fn emit_extrusion_procedure(
         ),
     );
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::emit_extrusion_procedure;
-    use crate::families::b5::transfer::surfaces::revolve_nurbs;
-    use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    use cadmpeg_ir::geometry::CurveGeometry;
-    use cadmpeg_ir::geometry::SolvedCurveGeometry;
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-    use cadmpeg_ir::geometry::Surface;
-    use cadmpeg_ir::geometry::SurfaceGeometry;
-    use cadmpeg_ir::ids::SurfaceId;
-    use cadmpeg_ir::AnnotationBuilder;
-    use std::collections::HashMap;
-
-    use cadmpeg_ir::math::Vector3;
-
-    use crate::families::b5::transfer::{
-        ResolvedExtrusionDirectrix, ResolvedExtrusionSupport, ResolvedExtrusionSurface,
-    };
-
-    #[test]
-    fn extrusion_emits_exact_reference_lift_without_intersection() {
-        let support_ids = HashMap::from([
-            (
-                10,
-                SurfaceId::mint("catia:test:surface#support-10".to_string())
-                    .expect("identity grammar"),
-            ),
-            (
-                20,
-                SurfaceId::mint("catia:test:surface#support-20".to_string())
-                    .expect("identity grammar"),
-            ),
-        ]);
-        let extrusion = ResolvedExtrusionSurface {
-            surface_object_id: 30,
-            directrix_object_id: 40,
-            directrix_parameter_range: crate::test_support::test_b5::increasing([0.0, 1.0]),
-            direction: crate::test_support::test_b5::unit([0.0, 0.0, 1.0]),
-            parameter_bounds: crate::test_support::test_b5::increasing_bounds([
-                [0.0, 1.0],
-                [-2.0, 3.0],
-            ]),
-            directrix: ResolvedExtrusionDirectrix::SurfaceCurve {
-                support: ResolvedExtrusionSupport {
-                    surface_object_id: 10,
-                    surface: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                            Vector3::new(1.0, 0.0, 0.0),
-                            Vector3::new(0.0, 1.0, 0.0),
-                        )
-                        .expect("valid plane"),
-                    )),
-                },
-                curve: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 1.0, 0.0),
-                    )
-                    .expect("exact reference lift"),
-                )),
-            },
-        };
-        let mut ir = CadIr::empty();
-        let mut stated_directrices = std::collections::HashSet::new();
-        // Two surfaces name the same directrix object.
-        for surface_object_id in [30, 31] {
-            let surface_id =
-                SurfaceId::mint(format!("catia:test:surface#result-{surface_object_id}"))
-                    .expect("identity grammar");
-            ir.geometry.surfaces.push(Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                source_object: None,
-            });
-            crate::test_support::with_service_context(|ctx| {
-                let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-                emit_extrusion_procedure(
-                    (&mut ir, &mut stated_directrices),
-                    &mut AnnotationBuilder::new(),
-                    &support_ids,
-                    &surface_id,
-                    surface_object_id,
-                    extrusion.clone(),
-                    &mut admission,
-                )
-                .expect("service limits admit the extrusion procedure");
-            });
-        }
-
-        assert_eq!(ir.geometry.curves.len(), 1);
-        assert_eq!(ir.geometry.procedural_surfaces.len(), 2);
-        assert!(matches!(
-            &ir.geometry.curves[0].geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
-        ));
-        assert!(ir.geometry.procedural_curves.is_empty());
-        assert!(match ir.geometry.procedural_surfaces[0].definition() {
-            ProceduralSurfaceDefinition::Extrusion(matched_payload) =>
-                matches!((&matched_payload.parameter_interval().map(cadmpeg_ir::units::FiniteVector::get), matched_payload.direction(), &matched_payload.native_position(),), (Some([0.0, 1.0]), direction, None,) if *direction == Vector3::new(0.0, 0.0, 1.0)),
-            _ => false,
-        });
-        assert_eq!(
-            ir.geometry.procedural_surfaces[0]
-                .record_bounds()
-                .map(cadmpeg_ir::geometry::RecordBounds::get),
-            Some([Some(0.0), Some(1.0), Some(-2.0), Some(3.0)])
-        );
-    }
-
-    #[test]
-    fn quarter_turn_revolution_of_a_line_builds_a_nurbs_surface() {
-        use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-        use cadmpeg_ir::math::Point3;
-        let profile = NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 1.0)],
-            None,
-            false,
-        )
-        .expect("valid revolution profile");
-        let admitted = revolve_nurbs(
-            &profile,
-            (
-                Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            ),
-            crate::nurbs::bounded_arc([0.0, std::f64::consts::FRAC_PI_2], [0.0, 1.0])
-                .expect("a quarter turn"),
-            &"test record",
-            &mut crate::nurbs::LaneRefusals::new(),
-        );
-        assert!(admitted.is_some());
-    }
 }

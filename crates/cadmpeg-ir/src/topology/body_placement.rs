@@ -15,6 +15,7 @@ use super::Body;
 use crate::document::Topology;
 use crate::ids::BodyId;
 use crate::index::FastBuildHasher;
+use crate::scalar::PositiveLength;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use crate::transform::Transform;
 
@@ -38,11 +39,8 @@ pub struct SharedRecord {
 /// share them.
 #[derive(Debug)]
 pub struct BodyCopies {
-    /// For each body with copies: the identity of the copy of each record.
     bodies: Vec<Ids<String>>,
-    /// The bodies, by their positions in `bodies`, that copy each record.
     copied: Ids<Vec<usize>>,
-    /// The body that uses each record first, where that record names a copy.
     moved: Ids<usize>,
 }
 
@@ -99,8 +97,6 @@ impl BodyCopies {
                 index.names(record, |named| found |= copies.contains_key(named.as_str()));
                 found
             };
-            // The records come after the ones that they name, other than a
-            // composite curve, which can name a curve after it.
             loop {
                 let before = copies.len();
                 for &record in records {
@@ -195,9 +191,6 @@ impl BodyCopies {
     }
 }
 
-/// Whether a body can have its own copy of `record`. A coedge, a loop, a face,
-/// a shell and a region name the record above them, so another body cannot use
-/// a copy of one.
 const fn has_copies(record: UsedRecord<'_>) -> bool {
     matches!(
         record,
@@ -210,8 +203,6 @@ const fn has_copies(record: UsedRecord<'_>) -> bool {
     )
 }
 
-/// Links each coedge at `positions` to the next coedge of its radial ring that
-/// is on the same edge.
 fn close_rings(geometry: &mut Topology, positions: &[usize]) {
     let coedges = &geometry.coedges;
     let by_id: HashMap<&str, usize, FastBuildHasher> = (positions.iter())
@@ -260,6 +251,45 @@ pub fn placed_records(
         );
     }
     placed
+}
+
+/// Multiplies the tolerance of each edge, vertex and face of `geometry` by the
+/// greatest factor by which the transform that `placement` gives for its
+/// identity stretches a length ([`Transform::largest_stretch`]).
+///
+/// Returns the identities of the records whose tolerance leaves the finite
+/// range; each of them then states no tolerance.
+#[must_use]
+pub fn stretch_tolerances(
+    geometry: &mut Topology,
+    placement: impl Fn(&str) -> Option<Transform>,
+) -> Vec<String> {
+    let mut lost = Vec::new();
+    let mut last = None;
+    let mut stretch = |id: &str, tolerance: &mut Option<PositiveLength>| {
+        let (Some(value), Some(transform)) = (*tolerance, placement(id)) else {
+            return;
+        };
+        let factor = match last {
+            Some((known, factor)) if known == transform => factor,
+            _ => transform.largest_stretch(),
+        };
+        last = Some((transform, factor));
+        *tolerance = PositiveLength::new(value.get() * factor);
+        if tolerance.is_none() {
+            lost.push(id.to_owned());
+        }
+    };
+    for edge in &mut geometry.edges {
+        stretch(edge.id.as_str(), &mut edge.tolerance);
+    }
+    for vertex in &mut geometry.vertices {
+        stretch(vertex.id.as_str(), &mut vertex.tolerance);
+    }
+    for face in &mut geometry.faces {
+        stretch(face.id.as_str(), &mut face.tolerance);
+    }
+    lost
 }
 
 #[cfg(test)]

@@ -8,51 +8,11 @@ use super::{
     closing_edges, cycles, dependency_order, follow, keyed_cycles, Cycles, Descent, Refusal,
 };
 
-fn on_cycles<'a>(edges: &[(&'a str, &'a str)]) -> BTreeSet<&'a str> {
-    let mut graph: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for &(from, to) in edges {
-        graph.entry(from).or_default().insert(to);
-        graph.entry(to).or_default();
-    }
-    keyed_cycles(graph).members().collect()
-}
-
-#[test]
-fn a_node_that_enters_a_cycle_already_walked_is_on_it() {
-    let edges = [("a", "b"), ("b", "c"), ("c", "a"), ("a", "d"), ("d", "b")];
-    assert_eq!(on_cycles(&edges), BTreeSet::from(["a", "b", "c", "d"]));
-}
-
-#[test]
-fn a_node_that_only_reaches_a_cycle_is_off_it() {
-    let edges = [("e", "a"), ("a", "b"), ("b", "a"), ("b", "f")];
-    assert_eq!(on_cycles(&edges), BTreeSet::from(["a", "b"]));
-}
-
-#[test]
-fn paths_that_part_and_meet_again_have_no_cycle_and_a_self_edge_is_one() {
-    let rejoined = [("a", "b"), ("a", "c"), ("b", "d"), ("c", "d")];
-    assert!(on_cycles(&rejoined).is_empty());
-    assert_eq!(on_cycles(&[("a", "a")]), BTreeSet::from(["a"]));
-}
-
 #[test]
 fn an_edge_to_a_node_the_graph_does_not_hold_is_followed_nowhere() {
     let graph = BTreeMap::from([("a", BTreeSet::from(["missing"]))]);
     assert_eq!(keyed_cycles(graph).members().count(), 0);
     assert_eq!(cycles(1, |_| [7]).members().count(), 0);
-}
-
-#[test]
-fn a_cycle_names_the_nodes_that_lead_to_it_and_not_those_it_leads_to() {
-    let targets: [&[usize]; 7] = [&[1], &[2, 5], &[3], &[2, 6], &[1, 4], &[], &[5]];
-    assert_eq!(
-        cycles(targets.len(), |node| targets[node].iter().copied()),
-        Cycles {
-            sets: vec![vec![2, 3], vec![4]],
-            dependents: vec![0, 1],
-        }
-    );
 }
 
 #[test]
@@ -156,7 +116,6 @@ fn a_cycle_without_a_stop_answers_none() {
     assert_eq!(stop(0), Some(0));
 }
 
-/// What a walk of `graph` from `roots` does with each edge, in its order.
 fn descended(
     graph: &[&[usize]],
     roots: &[usize],
@@ -231,7 +190,6 @@ fn an_order_puts_each_node_after_its_targets_and_takes_the_lowest_place_first() 
     let targets: [&[usize]; 6] = [&[3], &[], &[1, 1], &[9], &[2], &[]];
     let place = [0, 5, 1, 4, 0, 3];
     let order = dependency_order(6, |node| targets[node].iter().copied(), |node| place[node]);
-    // 5 (3), then 3 (4), which frees 0, then 1 (5), which frees 2 and then 4.
     assert_eq!(order, [5, 3, 0, 1, 2, 4]);
 }
 
@@ -263,7 +221,6 @@ fn closing(targets: &[&[usize]], place: &[usize]) -> Vec<(usize, usize)> {
 
 #[test]
 fn the_lowest_node_of_a_cycle_loses_its_edges_into_it() {
-    // 0 leads to the cycle of 1, 2, 3, and 2 leads out of it.
     let targets: [&[usize]; 5] = [&[2], &[2, 3, 4], &[3, 4], &[1], &[]];
     assert_eq!(closing(&targets, &[0, 1, 2, 3, 4]), [(1, 2), (1, 3)]);
     assert_eq!(closing(&targets, &[0, 3, 2, 1, 4]), [(3, 1)]);

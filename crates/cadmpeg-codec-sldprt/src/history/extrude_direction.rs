@@ -28,41 +28,26 @@ const CURVE_SAMPLE_INTERVALS: u32 = 16;
 // resource-cap: MAX_WITNESS_WORK = 4
 const MAX_WITNESS_WORK: usize = 2_000_000;
 
-/// The source property that states an extrusion's reversal flag: the
-/// reversal word of its end spec, or a `Reverse` attribute of its history
-/// record.
 pub(crate) const REVERSE: &str = "Reverse";
 
-/// The finite B-rep evidence of extrusion travel.
 struct Witness {
-    /// Planar faces that can cap an extrusion.
     caps: Vec<Cap>,
-    /// The extent of the whole solid.
     solid: Solid,
 }
 
-/// An extrusion of a planar profile from the plane of that profile, as the
-/// solid tests its travel.
 pub(crate) struct Swept {
-    /// A point on the profile's plane.
     pub(crate) origin: Point3,
-    /// The profile's normal.
     pub(crate) normal: Vector3,
-    /// Points of the profile, where its curves give them.
     pub(crate) points: Option<Vec<Point3>>,
-    /// Whether the extrusion adds material, or cuts it.
     pub(crate) adds: bool,
     pub(crate) reach: Reach,
 }
 
-/// How far an extrusion reaches from its profile's plane.
 pub(crate) enum Reach {
-    /// To one side: against the profile normal where it is `reversed`, with
-    /// the depth of a blind extrusion.
-    OneSided { reversed: bool, depth: Option<f64> },
-    /// To both sides, with the depth `first` of the first direction and
-    /// `second` of the second: the first against the profile normal where it
-    /// is `reversed`, along it otherwise.
+    OneSided {
+        reversed: bool,
+        depth: Option<f64>,
+    },
     TwoSided {
         reversed: bool,
         first: f64,
@@ -71,13 +56,10 @@ pub(crate) enum Reach {
 }
 
 impl Swept {
-    /// Whether the whole solid can contradict the travel: the extrusion adds
-    /// material against the profile normal.
     fn reversed_join(&self) -> bool {
         self.adds && matches!(self.reach, Reach::OneSided { reversed: true, .. })
     }
 
-    /// Whether the solid can decide the travel.
     fn decidable(&self) -> bool {
         match self.reach {
             Reach::OneSided { depth, .. } => depth.is_some() || self.reversed_join(),
@@ -86,14 +68,10 @@ impl Swept {
     }
 }
 
-/// What the solid says of the travel of extrusions, read where one of them
-/// needs it.
 pub(crate) struct Evidence<'a> {
     geometry: &'a Topology,
     tessellations: &'a [Tessellation],
     work: WorkBudget,
-    /// The work of the face tests of cuts, apart from `work`, so that the
-    /// cuts of a part cannot spend the verdicts of the extrusions after them.
     entry_work: WorkBudget,
     witness: OnceCell<Option<Witness>>,
 }
@@ -109,8 +87,6 @@ impl<'a> Evidence<'a> {
         }
     }
 
-    /// The ends of the edges around `face`, and the centre of each edge
-    /// without ends that lies on a circle or an ellipse.
     pub(crate) fn face_points(&self, face: &Face) -> Option<Vec<Point3>> {
         let geometry = self.geometry;
         let mut found = Vec::new();
@@ -146,20 +122,16 @@ impl<'a> Evidence<'a> {
         self.read()
     }
 
-    /// The witness of the B-rep, read on first use.
     fn read(&self) -> Option<&Witness> {
         self.witness
             .get_or_init(|| evidence(self.geometry, self.tessellations, &self.work, true))
             .as_ref()
     }
 
-    /// Whether the solid holds the travel of `swept`, or contradicts it.
     pub(crate) fn verdict(&self, swept: &Swept) -> Option<bool> {
         verdict(swept, self.witness(swept)?, &self.work)
     }
 
-    /// Whether the cut `swept` enters the material against its profile
-    /// normal, as the stored face around its opening shows.
     pub(crate) fn entry(&self, swept: &Swept) -> Option<bool> {
         if swept.adds {
             return None;
@@ -168,19 +140,16 @@ impl<'a> Evidence<'a> {
     }
 }
 
-/// The name and the id of a record, or its id where it has no name.
 pub(crate) fn label(name: Option<&str>, id: &str) -> String {
     name.map_or_else(|| id.to_owned(), |name| format!("\"{name}\" ({id})"))
 }
 
-/// A curve of a profile, in sketch coordinates.
 pub(crate) enum Curve {
     Point(Point2),
     Line(Point2, Point2),
     Round {
         center: Point2,
         radii: [f64; 2],
-        /// The angle of the major axis.
         major: f64,
         start: f64,
         sweep: f64,
@@ -231,7 +200,6 @@ impl Curve {
     }
 }
 
-/// Points of `curves`, a profile on the plane `frame`, in model space.
 pub(crate) fn points((origin, normal, u_axis): Frame, curves: &[Curve]) -> Option<Vec<Point3>> {
     let normal = normal.get();
     let u_axis = u_axis.get();
@@ -283,15 +251,6 @@ fn samples(curve: &Curve) -> Vec<Point2> {
         .collect()
 }
 
-/// What the B-rep says of the travel of `swept`. It contradicts it
-/// (`Some(false)`) for a reversal that adds material whose whole solid lies
-/// on the profile normal's side of the profile plane, or for a start cap
-/// holding the profile with an end cap only on the opposite side. It holds
-/// it (`Some(true)`) for a reversal whose whole solid lies on the other
-/// side, or for a start cap with an end cap only on the stated side. Of a
-/// two-direction extrusion with two depths that differ, it holds the stated
-/// side where the end caps complete only the pair of that side, and
-/// contradicts it where they complete only the other pair.
 fn verdict(swept: &Swept, witness: &Witness, work: &WorkBudget) -> Option<bool> {
     let normal = swept.normal;
     let side = swept
@@ -350,12 +309,6 @@ fn verdict(swept: &Swept, witness: &Witness, work: &WorkBudget) -> Option<bool> 
     (stated != opposite && work.charge()).then_some(stated)
 }
 
-/// Whether the end caps of the two-direction extrusion `swept` complete the
-/// pair of its reversed reading (the first depth against the profile normal,
-/// the second along it) and the pair of its unreversed reading. An end cap of
-/// an extrusion that adds material faces away from the profile, and that of a
-/// cut faces back to it. `None` where the depths are equal, so that both
-/// readings give one shape.
 fn two_sided_pairs(swept: &Swept, caps: &[Cap], work: &WorkBudget) -> Option<(bool, bool)> {
     let (Reach::TwoSided { first, second, .. }, Some(points)) = (&swept.reach, &swept.points)
     else {
@@ -380,13 +333,6 @@ fn two_sided_pairs(swept: &Swept, caps: &[Cap], work: &WorkBudget) -> Option<(bo
     Some((end(-first) && end(second), end(first) && end(-second)))
 }
 
-/// Whether the cut `swept` enters the material against its profile normal.
-/// A planar cap parallel to the profile that holds every point of the
-/// profile but not their mean surrounds the cut's opening, and the cut
-/// enters the material against the cap's outward normal. The answer is the
-/// travel in model space, so a profile normal of either sense gives the same
-/// travel. Caps that disagree, or a cap that also holds the mean, which
-/// covers the profile instead of surrounding it, leave the side unknown.
 fn entry(swept: &Swept, caps: &[Cap], work: &WorkBudget) -> Option<bool> {
     let points = swept.points.as_ref().filter(|points| !points.is_empty())?;
     let count = f64::from(u32::try_from(points.len()).ok()?);
@@ -411,8 +357,6 @@ fn entry(swept: &Swept, caps: &[Cap], work: &WorkBudget) -> Option<bool> {
     side.filter(|_| work.charge())
 }
 
-/// Whether a cap facing `outward` (`1` along `normal`, `-1` against it)
-/// holds one of the profile `points` moved `offset` along `normal`.
 fn end_cap(
     caps: &[Cap],
     points: &[Point3],
@@ -429,25 +373,14 @@ fn end_cap(
     })
 }
 
-/// The points and circular edges that bound the solid, in model space: the
-/// vertices, and each closed edge without vertices by its circle, its
-/// ellipse (by its largest radius) or its NURBS control points; a closed
-/// edge of another form leaves the extent unknown. An open edge counts by
-/// its vertices only: the edge has no parameter range or sense against its
-/// curve, and an arc's full circle reaches past the solid. A reversal the
-/// solid holds still shows, since its end cap has vertices or closed edges
-/// at its depth.
 #[derive(Default)]
 struct Solid {
     points: Vec<Point3>,
-    /// Each circle's center, unit axis and radius.
     circles: Vec<(Point3, Vector3, f64)>,
     unknown: bool,
 }
 
 impl Solid {
-    /// The lowest and highest offset of the solid along `normal` from
-    /// `origin`, where its extent is known.
     fn span(&self, origin: Point3, normal: Vector3) -> Option<(f64, f64)> {
         if self.unknown {
             return None;
@@ -482,9 +415,6 @@ struct Cap {
     transform: Transform,
 }
 
-/// The planar caps of the B-rep `geometry` in model space, and its solid
-/// where `with_solid`. The solid has its own work budget, so that collecting
-/// it never costs a cap witness.
 fn evidence(
     geometry: &Topology,
     tessellations: &[Tessellation],
@@ -514,16 +444,11 @@ fn evidence(
         .iter()
         .map(|s| (&s.id, &s.geometry))
         .collect();
-    let shells: HashMap<_, _> = geometry.shells.iter().map(|s| (&s.id, &s.region)).collect();
+    let owners = geometry.body_owners();
     let body_transforms: HashMap<_, _> = geometry
         .bodies
         .iter()
         .map(|b| (&b.id, b.transform.unwrap_or_else(Transform::identity)))
-        .collect();
-    let regions: HashMap<_, _> = geometry
-        .regions
-        .iter()
-        .filter_map(|r| Some((&r.id, *body_transforms.get(&r.body)?)))
         .collect();
     let loops: HashMap<_, _> = geometry.loops.iter().map(|l| (&l.id, l)).collect();
     let coedges: HashMap<_, _> = geometry.coedges.iter().map(|c| (&c.id, c)).collect();
@@ -551,9 +476,9 @@ fn evidence(
     };
     let mut indices = HashMap::new();
     for face in &geometry.faces {
-        let Some(transform) = shells
-            .get(&face.shell)
-            .and_then(|r| regions.get(r))
+        let Some(transform) = owners
+            .of_face(face)
+            .and_then(|body| body_transforms.get(body))
             .copied()
         else {
             solid.unknown = true;
@@ -755,8 +680,6 @@ fn evidence(
 }
 
 impl Solid {
-    /// Adds the circle about `center` with `axis` and `radius`, placed by
-    /// `transform`.
     fn circle(&mut self, transform: &Transform, center: Point3, axis: Vector3, radius: f64) {
         match (transform.apply_point(center), transform.apply_normal(axis)) {
             (Some(center), Some(axis)) if radius.is_finite() => {
@@ -847,8 +770,6 @@ impl Cap {
     }
 }
 
-/// A cap triangle, with what its containment test reads of the triangle
-/// alone: a cap tests each triangle against many points.
 struct CapTriangle {
     origin: Point3,
     first_edge: Vector3,

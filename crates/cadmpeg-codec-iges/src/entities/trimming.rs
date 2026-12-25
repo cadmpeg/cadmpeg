@@ -2,6 +2,7 @@
 //! Face-local trimmed-surface projection.
 
 use super::composite::{bounded_nurbs_for_curve_with_tolerance, CompositeIndex};
+use super::curve_uses::range_ends_at;
 use super::geometry::{
     curve_is_line, linear_nurbs_parameters, linear_nurbs_points,
     planar_polyline_has_self_intersection, planar_polylines_intersect, plane_coordinates,
@@ -9,7 +10,7 @@ use super::geometry::{
     DeclaredInterval, ProjectionOutcome,
 };
 use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
-use super::{affine_parameter_map, point_position, pointer};
+use super::{affine_parameter_map, directrix_file_interval, point_position, pointer};
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::{ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
@@ -19,7 +20,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan;
+use cadmpeg_ir::geometry::nurbs::bezier::{self, HomogeneousBezierSpan};
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::nurbs::{NurbsError, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
@@ -47,20 +48,29 @@ use std::cmp::Ordering;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Endpoint clustering compares every endpoint pair of one boundary. A boundary
-/// with more endpoints than this is not projected and reports a geometry loss.
 // resource-cap: MAX_BOUNDARY_CLUSTER_ENDPOINTS = 4
 pub(super) const MAX_BOUNDARY_CLUSTER_ENDPOINTS: usize = 16_384;
 
-/// Fraction of a closed edge at which a point of its pcurve is compared with
-/// its model curve to tell the direction of the pcurve.
 const CLOSED_EDGE_PROBE: f64 = 1.0 / 64.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Preference {
+    ModelCurve,
+    Either,
+    ParameterCurves,
+}
+
+impl Preference {
+    fn needs_parameter_curves(self) -> bool {
+        self != Self::ModelCurve
+    }
+}
 
 struct BoundarySegment {
     model_curve: Option<u32>,
     pcurves: Vec<u32>,
     sense: Sense,
-    parameter_curves_authoritative: bool,
+    preference: Preference,
 }
 
 struct BoundaryDefinition {
@@ -72,7 +82,8 @@ struct ResolvedBoundarySegment {
     model_curve: Option<CurveId>,
     pcurves: Vec<CurveId>,
     sense: Sense,
-    parameter_curves_authoritative: bool,
+    preference: Preference,
+    allow_reversed_pcurve: bool,
 }
 
 struct BoundaryItem {
@@ -87,32 +98,44 @@ struct BoundaryItem {
 }
 
 impl BoundaryItem {
-    /// Whether the parameter-curve collection runs against the traversal of
-    /// this item.
     fn pcurves_run_backward(&self) -> bool {
         self.pcurve_direction == PcurveDirection::ModelCurve
     }
 }
 
-/// The direction in which a parameter-curve collection composes the
-/// model-space curve of its boundary item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PcurveDirection {
-    /// The collection runs in the boundary traversal.
     Traversal,
     /// A `SENSE=2` collection runs in the direction of its model-space curve.
     ModelCurve,
-    /// The collection does not compose the model-space curve.
     Disagrees,
 }
 
 #[derive(Debug)]
 enum BoundaryEdgeSelectionError {
+    NoBoundedEdge,
     MissingEndpoints,
     InvalidRange,
     Ambiguous,
     PcurveDisagreement,
     Resource(CodecError),
+}
+
+impl BoundaryEdgeSelectionError {
+    fn non_resource(self) -> Result<&'static str, CodecError> {
+        Ok(match self {
+            Self::NoBoundedEdge => "boundary model curve has no bounded edge",
+            Self::MissingEndpoints => "boundary model-curve endpoints are missing",
+            Self::InvalidRange => {
+                "boundary model-curve edge range does not evaluate to its vertices"
+            }
+            Self::Ambiguous => "boundary model curve maps to multiple ambiguous edge occurrences",
+            Self::PcurveDisagreement => {
+                "curve-on-surface carriers disagree beyond the minimum resolution"
+            }
+            Self::Resource(error) => return Err(error),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,32 +292,6 @@ fn cluster_boundary_positions(
     Ok(clusters)
 }
 
-#[cfg(test)]
-fn create_boundary_vertices(
-    candidate: &mut ModelDraft,
-    stem: &crate::ids::Stem,
-    source: (&str, usize),
-    source_endpoints: &[BoundaryVertexSourceEndpoint],
-    tolerance: cadmpeg_ir::scalar::PositiveReal,
-    sequences: &mut super::geometry::SourceSequences,
-    ctx: &DecodeContext<'_>,
-) -> Result<(Vec<VertexId>, Vec<BoundaryVertexDerivation>), BoundaryVertexCreationError> {
-    let mut recorded_points = Vec::new();
-    let result = create_boundary_vertices_recording(
-        candidate,
-        stem,
-        source,
-        source_endpoints,
-        tolerance,
-        &mut recorded_points,
-        ctx,
-    )?;
-    for (point_id, point_stem) in recorded_points {
-        sequences.record_point(&point_id, &point_stem);
-    }
-    Ok(result)
-}
-
 fn create_boundary_vertices_recording(
     candidate: &mut ModelDraft,
     stem: &crate::ids::Stem,
@@ -361,6 +358,28 @@ pub(super) struct PcurveSupport<'a> {
     pub(super) factor: f64,
 }
 
+/// The surface whose parameters a parameter curve on `support` states: an
+/// offset has the parameters of its support.
+fn parameter_support<'a>(
+    index: &'a ModelIndex<'_>,
+    support: &PcurveSupport<'a>,
+) -> PcurveSupport<'a> {
+    let mut found = PcurveSupport { ..*support };
+    while let Some(ProceduralSurfaceDefinition::Offset(offset)) = index
+        .procedural_surface_for_surface(found.surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
+        .map(ProceduralSurface::definition)
+    {
+        let Some(next) =
+            index.surfaces(offset.support().as_str(), cadmpeg_ir::index::StandardIndex)
+        else {
+            break;
+        };
+        found.surface_id = &next.id;
+        found.geometry = &next.geometry;
+    }
+    found
+}
+
 #[derive(Clone, Copy)]
 enum ProceduralSourceParameterMap {
     NotApplicable,
@@ -396,6 +415,10 @@ fn procedural_source_parameter_map(
     let directrix = match procedural.definition() {
         ProceduralSurfaceDefinition::Extrusion(definition) => definition.directrix(),
         ProceduralSurfaceDefinition::Revolution(definition) => definition.directrix(),
+        // A Type 128 states its parameters in the knots of its solved form.
+        ProceduralSurfaceDefinition::Exact(_) => {
+            return ProceduralSourceParameterMap::NotApplicable
+        }
         _ => return ProceduralSourceParameterMap::Unavailable,
     };
     let directrix_is_line = index
@@ -416,29 +439,22 @@ fn pcurve_parameter_map(
             source_parameter_map_to_neutral(parameter_map, support.factor)
         }
         ProceduralSourceParameterMap::Unavailable => None,
-        ProceduralSourceParameterMap::NotApplicable => match support.geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => Some((1.0, 0.0, 1.0, 0.0)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => {
-                Some((1.0 / support.factor, 0.0, 1.0, 0.0))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => {
-                Some((1.0 / support.factor, 0.0, 1.0, 0.0))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => {
+        ProceduralSourceParameterMap::NotApplicable => match support.geometry.solved()? {
+            SolvedSurfaceGeometry::Plane(_) => Some((1.0, 0.0, 1.0, 0.0)),
+            SolvedSurfaceGeometry::Cylinder(_) => Some((1.0 / support.factor, 0.0, 1.0, 0.0)),
+            SolvedSurfaceGeometry::Cone(_) => Some((1.0 / support.factor, 0.0, 1.0, 0.0)),
+            SolvedSurfaceGeometry::Sphere(_) => {
                 Some((1.0 / support.factor, 0.0, 1.0 / support.factor, 0.0))
             }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => {
+            SolvedSurfaceGeometry::Torus(_) => {
                 Some((1.0 / support.factor, 0.0, 1.0 / support.factor, 0.0))
             }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => {
+            SolvedSurfaceGeometry::Nurbs(_) => {
                 Some((1.0 / support.factor, 0.0, 1.0 / support.factor, 0.0))
             }
-            SurfaceGeometry::Procedural { .. } => None,
-            SurfaceGeometry::Solved(
-                SolvedSurfaceGeometry::Polygonal(_)
-                | SolvedSurfaceGeometry::Transformed(_)
-                | SolvedSurfaceGeometry::Unknown { .. },
-            ) => None,
+            SolvedSurfaceGeometry::Polygonal(_)
+            | SolvedSurfaceGeometry::Transformed(_)
+            | SolvedSurfaceGeometry::Unknown { .. } => None,
         },
     }
 }
@@ -447,9 +463,6 @@ fn source_parameter_map_to_neutral(
     (u_factor, u_offset, v_factor, v_offset): (f64, f64, f64, f64),
     length_factor_mm: f64,
 ) -> Option<(f64, f64, f64, f64)> {
-    // A generic projected curve is length-scaled, but a procedural pcurve
-    // stores source surface parameters. Remove that conversion before the
-    // procedural map evaluates those parameters on the neutral surface.
     if !length_factor_mm.is_finite() || length_factor_mm <= 0.0 {
         return None;
     }
@@ -506,6 +519,7 @@ fn pcurve_geometry_for_curve_id(
     else {
         return Ok(None);
     };
+    let support = &parameter_support(index, support);
     let source_map = procedural_source_parameter_map(index, support);
     let source_parameter_map = match source_map {
         ProceduralSourceParameterMap::Mapped(parameter_map) => Some(parameter_map),
@@ -567,21 +581,17 @@ fn pcurve_geometry_for_curve_id(
     )))
 }
 
-/// The parameter curves that one boundary curve may compose.
 // resource-cap: MAX_PCURVE_PIECES = 4
 const MAX_PCURVE_PIECES: usize = 1 << 18;
 
 type CollectedPcurvePieces = Vec<((PcurveGeometry, [f64; 2]), CurveId)>;
 
-/// One reading of the parameter curves that a boundary curve composes.
 struct PcurveCollection<'a, 'ir, 'c> {
     index: &'a ModelIndex<'ir>,
     support: &'a PcurveSupport<'a>,
     tolerance: Option<f64>,
     ctx: &'a DecodeContext<'c>,
     composite_index: Option<&'a CompositeIndex>,
-    /// The pieces of each nested composite, with the deepest nesting at which
-    /// they were read.
     collected: BTreeMap<CurveId, (usize, CollectedPcurvePieces)>,
 }
 
@@ -668,13 +678,11 @@ fn procedural_pcurve_parameter_map(
     let mut v_map = (1.0, 0.0);
     match procedural.definition() {
         ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
-            let parameter_interval = definition_payload.parameter_interval();
-            {
-                if directrix_is_line {
-                    u_map = affine_parameter_map([0.0, 1.0], carrier_interval)?;
-                } else if let Some(parameter_interval) = parameter_interval {
-                    u_map = affine_parameter_map(parameter_interval.get(), carrier_interval)?;
-                }
+            let stated = definition_payload
+                .parameter_interval()
+                .map(cadmpeg_ir::units::FiniteVector::get);
+            if let Some(interval) = directrix_file_interval(directrix_is_line, stated) {
+                u_map = affine_parameter_map(interval, carrier_interval)?;
             }
         }
         ProceduralSurfaceDefinition::Revolution(definition_payload) => {
@@ -687,13 +695,11 @@ fn procedural_pcurve_parameter_map(
                 .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
             let transposed = definition_payload.transposed();
             {
-                let directrix_map = if directrix_is_line {
-                    affine_parameter_map([0.0, 1.0], carrier_interval)?
-                } else if let Some(parameter_interval) = parameter_interval {
-                    affine_parameter_map(parameter_interval, carrier_interval)?
-                } else {
-                    (1.0, 0.0)
-                };
+                let directrix_map =
+                    match directrix_file_interval(directrix_is_line, parameter_interval) {
+                        Some(interval) => affine_parameter_map(interval, carrier_interval)?,
+                        None => (1.0, 0.0),
+                    };
                 let angular_map = match angular_parameter_interval {
                     Some(parameter_interval) => {
                         affine_parameter_map(parameter_interval, angular_interval)?
@@ -937,9 +943,6 @@ fn parameter_interval_reaches_bounds(
     lower: Option<DeclaredInterval>,
     upper: Option<DeclaredInterval>,
 ) -> bool {
-    // A source real that reaches a support bound can represent the boundary
-    // value. This is representation uncertainty, not a receiver tolerance;
-    // an interval separated from either finite bound remains invalid.
     value.is_finite()
         && lower.is_none_or(|bound| bound.is_finite() && value.upper_bound() >= bound.lower_bound())
         && upper.is_none_or(|bound| bound.is_finite() && value.lower_bound() <= bound.upper_bound())
@@ -960,6 +963,7 @@ fn source_curve_control_polygon_within_bounds(
     let Some(bounds) = bounds else {
         return Ok(true);
     };
+    let support = &parameter_support(index, support);
     let source_map = procedural_source_parameter_map(index, support);
     let Some((u_factor, u_offset, v_factor, v_offset)) = pcurve_parameter_map(source_map, support)
     else {
@@ -1206,14 +1210,8 @@ fn linear_boundary_geometry(
     }
 }
 
-/// The stated interval of each parameter-curve use of each boundary item.
 type UseRanges = Vec<Vec<Option<cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange>>>;
 
-/// The use interval of each parameter curve of each item when the boundary
-/// is traversed backward (`runs_backward`) or in source order: absent when
-/// the collection runs in the coedge traversal, and the reversed interval of
-/// the parameter curve when it runs against it. The error names why a
-/// reversed interval cannot be stated.
 fn use_ranges(items: &[BoundaryItem], runs_backward: bool) -> Result<UseRanges, &'static str> {
     items
         .iter()
@@ -1288,8 +1286,6 @@ fn planar_point_is_strictly_inside(point: [f64; 2], ring: &SimpleRing) -> bool {
     encloses(ring.interior().iter().copied(), point)
 }
 
-/// The points that [`linear_boundary_rings`] validates in `space`: those of
-/// the leading candidates that lie in it.
 fn linear_boundary_ring_points(
     candidates: &[Option<LinearBoundaryGeometry>],
     space: BoundarySpace,
@@ -1426,7 +1422,6 @@ fn pcurve_within_declared_bounds(
     pcurve_declared_interval_bounds(geometry, range, bounds, periodic) == PcurveBounds::Within
 }
 
-/// Whether a boundary pcurve stays inside the declared support intervals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PcurveBounds {
     Within,
@@ -1435,26 +1430,16 @@ enum PcurveBounds {
     Unchecked,
 }
 
-/// A boundary pcurve resolved on its support, or the text of the
-/// non-resource refusal.
 type SharedPcurveGeometry = Result<Option<Vec<((PcurveGeometry, [f64; 2]), CurveId)>>, String>;
 
-/// Boundary pcurve results keyed by (pcurve curve ID, support surface
-/// sequence).
-///
-/// Both results depend only on the key, so a pcurve that many boundaries
-/// share is resolved and checked against the support parameter bounds once,
-/// and its [`MAX_BEZIER_BLENDS`] work is not repeated per reference.
 #[derive(Default)]
 struct SharedPcurves {
     geometry: BTreeMap<(CurveId, u32), SharedPcurveGeometry>,
-    /// The support-bounds verdict after the source control-polygon fallback.
     bounds: BTreeMap<(CurveId, u32), PcurveBounds>,
 }
 
 #[cfg(test)]
 thread_local! {
-    /// Calls of [`pcurve_declared_interval_bounds`] on this thread.
     static SUPPORT_BOUNDS_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -1510,18 +1495,10 @@ fn restricted_pcurve_spans(
         .bezier_spans()
 }
 
-fn pcurve_within_intervals(
-    nurbs: &PcurveNurbs,
-    range: [f64; 2],
+fn admitted_parameter_limits(
     bounds: [Option<DeclaredInterval>; 4],
     periodic: [bool; 2],
-) -> bool {
-    let in_bound =
-        |value: f64, lower: Option<DeclaredInterval>, upper: Option<DeclaredInterval>| {
-            value.is_finite()
-                && lower.is_none_or(|lower| lower.is_finite() && value >= lower.lower_bound())
-                && upper.is_none_or(|upper| upper.is_finite() && value <= upper.upper_bound())
-        };
+) -> Option<[[f64; 2]; 2]> {
     let expand_periodic = |lower: Option<DeclaredInterval>,
                            upper: Option<DeclaredInterval>,
                            periodic: bool| match (lower, upper, periodic)
@@ -1535,23 +1512,137 @@ fn pcurve_within_intervals(
         }
         _ => Some((lower, upper)),
     };
-    let Some((u_lower, u_upper)) = expand_periodic(bounds[0], bounds[1], periodic[0]) else {
-        return false;
-    };
-    let Some((v_lower, v_upper)) = expand_periodic(bounds[2], bounds[3], periodic[1]) else {
-        return false;
-    };
-    restricted_pcurve_spans(nurbs, range).is_some_and(|spans| {
-        spans
-            .iter()
-            .flat_map(|span| &span.controls)
-            .all(|&[u, v, _, weight]| {
-                weight.is_finite()
-                    && weight > 0.0
-                    && in_bound(u / weight, u_lower, u_upper)
-                    && in_bound(v / weight, v_lower, v_upper)
+    let limits = |lower, upper, periodic| {
+        let (lower, upper) = expand_periodic(lower, upper, periodic)?;
+        [lower, upper]
+            .into_iter()
+            .flatten()
+            .all(DeclaredInterval::is_finite)
+            .then(|| {
+                [
+                    lower.map_or(f64::NEG_INFINITY, DeclaredInterval::lower_bound),
+                    upper.map_or(f64::INFINITY, DeclaredInterval::upper_bound),
+                ]
             })
-    })
+    };
+    Some([
+        limits(bounds[0], bounds[1], periodic[0])?,
+        limits(bounds[2], bounds[3], periodic[1])?,
+    ])
+}
+
+/// The parameter pairs of the control hull of `nurbs` over `range`, subdividing
+/// interior-bulging Bézier spans up to a bounded depth so exact curve bounds
+/// are separated from coarse control-polygon overshoot.
+fn refined_pcurve_hull(
+    nurbs: &PcurveNurbs,
+    range: [f64; 2],
+    limits: [[f64; 2]; 2],
+) -> Option<Vec<[f64; 2]>> {
+    // resource-cap: MAX_SUBDIV_DEPTH = 4
+    const MAX_SUBDIV_DEPTH: u8 = 10;
+    // resource-cap: MAX_SUBDIV_SPANS = 4
+    const MAX_SUBDIV_SPANS: usize = 1024;
+
+    let project = |&[u, v, _, weight]: &[f64; 4]| {
+        (weight.is_finite() && weight > 0.0)
+            .then(|| [u / weight, v / weight])
+            .filter(|pair| pair.iter().all(|value| value.is_finite()))
+    };
+    let spans = restricted_pcurve_spans(nurbs, range)?;
+    let mut stack: Vec<(Vec<[f64; 4]>, u8)> =
+        spans.into_iter().map(|span| (span.controls, 0)).collect();
+    let mut hull = Vec::new();
+    let mut subdivisions = 0_usize;
+    while let Some((controls, depth)) = stack.pop() {
+        let points: Vec<[f64; 2]> = controls.iter().map(project).collect::<Option<Vec<_>>>()?;
+        let all_within = points.iter().all(|&pair| pair == clamped(pair, limits));
+        if all_within {
+            hull.extend(points);
+            continue;
+        }
+        let endpoints_within = points
+            .first()
+            .zip(points.last())
+            .is_some_and(|(&first, &last)| {
+                first == clamped(first, limits) && last == clamped(last, limits)
+            });
+        if endpoints_within
+            && controls.len() >= 3
+            && depth < MAX_SUBDIV_DEPTH
+            && subdivisions < MAX_SUBDIV_SPANS
+        {
+            let [left, right] = bezier::split(&controls, 0.5);
+            subdivisions += 1;
+            stack.push((right, depth + 1));
+            stack.push((left, depth + 1));
+            continue;
+        }
+        hull.extend(points);
+    }
+    Some(hull)
+}
+
+fn pcurve_within_intervals(
+    nurbs: &PcurveNurbs,
+    range: [f64; 2],
+    bounds: [Option<DeclaredInterval>; 4],
+    periodic: [bool; 2],
+) -> bool {
+    let Some(limits) = admitted_parameter_limits(bounds, periodic) else {
+        return false;
+    };
+    refined_pcurve_hull(nurbs, range, limits)
+        .is_some_and(|hull| hull.into_iter().all(|pair| pair == clamped(pair, limits)))
+}
+
+fn clamped(pair: [f64; 2], limits: [[f64; 2]; 2]) -> [f64; 2] {
+    std::array::from_fn(|axis| pair[axis].max(limits[axis][0]).min(limits[axis][1]))
+}
+
+fn pcurve_excess_is_coincident(
+    index: &ModelIndex<'_>,
+    surface_id: &SurfaceId,
+    (geometry, range): (&PcurveGeometry, [f64; 2]),
+    (bounds, periodic): (Option<[Option<DeclaredInterval>; 4]>, [bool; 2]),
+    resolution: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<bool, CodecError> {
+    let (PcurveGeometry::Nurbs { nurbs }, Some(limits)) = (
+        geometry,
+        bounds.and_then(|bounds| admitted_parameter_limits(bounds, periodic)),
+    ) else {
+        return Ok(false);
+    };
+    let Some(hull) = refined_pcurve_hull(nurbs, range, limits) else {
+        return Ok(false);
+    };
+    let point = |[u, v]: [f64; 2]| {
+        finite_or_refusal(cadmpeg_ir::eval::model_surface_point_by_id(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+            index,
+            surface_id,
+            u,
+            v,
+        ))
+    };
+    for pair in hull {
+        let edge = clamped(pair, limits);
+        if edge == pair {
+            continue;
+        }
+        let inner = std::array::from_fn(|axis| edge[axis] - (pair[axis] - edge[axis]));
+        if inner != clamped(inner, limits) {
+            return Ok(false);
+        }
+        let (Some(edge), Some(inner)) = (point(edge)?, point(inner)?) else {
+            return Ok(false);
+        };
+        if edge.get().distance(inner.get()) >= resolution {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn periodic_surface_parameters(surface: &SurfaceGeometry) -> [bool; 2] {
@@ -1642,43 +1733,20 @@ pub(super) fn surface_parameter_bounds(
 }
 
 fn edge_range_matches_curve(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ctx: &DecodeContext<'_>,
     edge: &Edge,
     carrier_index: &ModelIndex<'_>,
-    start: Point3,
-    end: Point3,
+    points: [Point3; 2],
     tolerance: f64,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
-    let Some(curve_id) = edge.curve() else {
-        return Ok(false);
-    };
-    let Some(curve) = carrier_index.curves(curve_id.as_str(), cadmpeg_ir::index::StandardIndex)
-    else {
-        return Ok(false);
-    };
-    let Some(range) = edge.param_range() else {
-        return Ok(false);
-    };
-    if !range.iter().all(|parameter| parameter.is_finite()) {
-        return Ok(false);
+    let geometry = edge
+        .curve()
+        .and_then(|curve| carrier_index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex))
+        .and_then(|curve| curve.geometry.solved());
+    match geometry.zip(edge.param_range()) {
+        Some((geometry, range)) => range_ends_at(ctx, geometry, range, points, tolerance),
+        None => Ok(false),
     }
-    let geometry = &curve.geometry;
-    let Some(evaluated_start) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-        cadmpeg_ir::eval::decode::curve_point(ctx, geometry, range[0]),
-    )?)?
-    else {
-        return Ok(false);
-    };
-    let Some(evaluated_end) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-        cadmpeg_ir::eval::decode::curve_point(ctx, geometry, range[1]),
-    )?)?
-    else {
-        return Ok(false);
-    };
-    Ok(
-        close(evaluated_start.get(), start, tolerance)
-            && close(evaluated_end.get(), end, tolerance),
-    )
 }
 
 #[derive(Clone, Copy)]
@@ -1688,6 +1756,7 @@ struct BoundaryMatch<'a> {
     sense: Sense,
     tolerance: f64,
     parameter_curves_authoritative: bool,
+    allow_reversed_pcurve: bool,
 }
 
 fn select_boundary_edge(
@@ -1727,12 +1796,17 @@ fn select_boundary_edge_from_resolved(
         sense,
         tolerance,
         parameter_curves_authoritative,
+        allow_reversed_pcurve,
     } = boundary;
     let candidates_with_endpoints = resolved.len();
-    let mut matched = Vec::new();
+    let mut matched = Vec::<(&Edge, FinitePoint3, FinitePoint3)>::new();
     for (edge, start, end) in resolved {
-        if edge_range_matches_curve(ctx, edge, carrier_index, start.get(), end.get(), tolerance)
+        let points = [start.get(), end.get()];
+        if edge_range_matches_curve(ctx, edge, carrier_index, points, tolerance)
             .map_err(|limit| BoundaryEdgeSelectionError::Resource(limit.into()))?
+            && !matched
+                .iter()
+                .any(|(kept, ..)| kept.param_range() == edge.param_range())
         {
             matched.push((edge, start, end));
         }
@@ -1782,11 +1856,23 @@ fn select_boundary_edge_from_resolved(
             agreeing = agreeing_in(Sense::Forward);
             direction = PcurveDirection::ModelCurve;
         } else if let [(edge, start, end)] = agreeing.as_slice() {
-            // The ends of a closed edge agree with both directions.
             if order(*start, *end) == Some(EndOrder::Either)
                 && closed_pcurve_direction(edge, carrier_index, surface_id, pcurves, ctx)
                     .map_err(BoundaryEdgeSelectionError::Resource)?
                     == Some(Sense::Forward)
+            {
+                direction = PcurveDirection::ModelCurve;
+            }
+        }
+    } else if allow_reversed_pcurve {
+        if agreeing.is_empty() {
+            agreeing = agreeing_in(Sense::Reversed);
+            direction = PcurveDirection::ModelCurve;
+        } else if let [(edge, start, end)] = agreeing.as_slice() {
+            if order(*start, *end) == Some(EndOrder::Either)
+                && closed_pcurve_direction(edge, carrier_index, surface_id, pcurves, ctx)
+                    .map_err(BoundaryEdgeSelectionError::Resource)?
+                    == Some(Sense::Reversed)
             {
                 direction = PcurveDirection::ModelCurve;
             }
@@ -1890,11 +1976,7 @@ fn synthesize_bounded_edge_for_curve(
     )))
 }
 
-/// The direction in which the one pcurve of a closed `edge` runs along its
-/// model curve, by a point [`CLOSED_EDGE_PROBE`] of its range from its start.
-/// `None` for a collection of several pcurves, a point that does not evaluate
-/// and a point as near both ends.
-fn closed_pcurve_direction(
+pub(super) fn closed_pcurve_direction(
     edge: &Edge,
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
@@ -1928,8 +2010,6 @@ fn closed_pcurve_direction(
     Ok(sense_from_inside(probe.get(), [early, late]))
 }
 
-/// The model point of a pcurve on the surface, or `None` when it does not
-/// evaluate.
 fn mapped_pcurve_point(
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
@@ -1954,8 +2034,6 @@ fn mapped_pcurve_point(
     )?)
 }
 
-/// The model points at both ends of a pcurve use on the surface, or `None`
-/// when an end does not evaluate.
 pub(super) fn mapped_pcurve_ends(
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
@@ -1968,8 +2046,6 @@ pub(super) fn mapped_pcurve_ends(
     Ok(mapped_pcurve_point(index, surface_id, pcurve, *end, ctx)?.map(|end| (start, end)))
 }
 
-/// The first and the last point of a chain of mapped pcurves, where each one
-/// ends within `tolerance` of the start of the next.
 pub(super) fn chain_ends(
     mapped: &[(FinitePoint3, FinitePoint3)],
     tolerance: f64,
@@ -1998,10 +2074,37 @@ fn evaluate_pcurve_endpoints(
     Ok(chain_ends(&mapped, tolerance))
 }
 
+fn type102_child_curve_ids(
+    sequence: u32,
+    entries: &BTreeMap<u32, &DirectoryEntry>,
+    records: &BTreeMap<u32, &ParameterRecord>,
+    carrier_index: &ModelIndex<'_>,
+) -> Option<Vec<CurveId>> {
+    let entry = entries.get(&sequence).copied()?;
+    if entry.entity_type != 102 || entry.form != 0 {
+        return None;
+    }
+    let record = records.get(&sequence).copied()?;
+    let count = record.count(1).filter(|count| *count > 0)?;
+    let mut children = Vec::with_capacity(count);
+    for offset in 0..count {
+        let child_sequence = offset
+            .checked_add(2)
+            .and_then(|index| record.integer(index))
+            .and_then(|value| u32::try_from(value).ok())?;
+        let child_id = crate::ids::curve(&crate::ids::Stem::directory(child_sequence));
+        carrier_index.curves(child_id.as_str(), cadmpeg_ir::index::StandardIndex)?;
+        children.push(child_id);
+    }
+    Some(children)
+}
+
 fn expand_degraded_boundary_segments(
     segments: &[BoundarySegment],
     carrier_index: &ModelIndex<'_>,
     edges_by_curve: &BTreeMap<&CurveId, Vec<&Edge>>,
+    entries: &BTreeMap<u32, &DirectoryEntry>,
+    records: &BTreeMap<u32, &ParameterRecord>,
 ) -> Vec<ResolvedBoundarySegment> {
     let mut expanded = Vec::new();
     for segment in segments {
@@ -2014,6 +2117,21 @@ fn expand_degraded_boundary_segments(
             .map(|seq| crate::ids::curve(&crate::ids::Stem::directory(*seq)))
             .collect();
         if let Some(mc_id) = &model_curve_id {
+            let degraded_pcurve_children = if pcurve_ids.len() == 1 {
+                match carrier_index
+                    .curves(pcurve_ids[0].as_str(), cadmpeg_ir::index::StandardIndex)
+                    .and_then(|curve| curve.geometry.solved())
+                {
+                    Some(SolvedCurveGeometry::Composite {
+                        segments: pc_segs, ..
+                    }) if !pc_segs.is_empty() && pc_segs.iter().all(|c| c.same_sense) => {
+                        Some(pc_segs)
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
             let has_bounded_edge = edges_by_curve
                 .get(mc_id)
                 .is_some_and(|edges| edges.iter().any(|edge| edge.param_range().is_some()));
@@ -2026,24 +2144,9 @@ fn expand_degraded_boundary_segments(
                     .and_then(|curve| curve.geometry.solved())
                 {
                     if !mc_children.is_empty() && mc_children.iter().all(|c| c.same_sense) {
-                        let pc_children = if pcurve_ids.len() == 1 {
-                            match carrier_index
-                                .curves(pcurve_ids[0].as_str(), cadmpeg_ir::index::StandardIndex)
-                                .and_then(|curve| curve.geometry.solved())
-                            {
-                                Some(SolvedCurveGeometry::Composite {
-                                    segments: pc_segs, ..
-                                }) if pc_segs.len() == mc_children.len()
-                                    && pc_segs.iter().all(|c| c.same_sense) =>
-                                {
-                                    Some(pc_segs)
-                                }
-                                _ => None,
-                            }
-                        } else {
-                            None
-                        };
-                        if let Some(pc_segs) = pc_children {
+                        if let Some(pc_segs) = degraded_pcurve_children
+                            .filter(|pc_segs| pc_segs.len() == mc_children.len())
+                        {
                             let pairs: Vec<_> = mc_children
                                 .iter()
                                 .zip(pc_segs.iter())
@@ -2060,13 +2163,13 @@ fn expand_degraded_boundary_segments(
                                     model_curve: Some(mc.clone()),
                                     pcurves: pc.clone().into_iter().collect(),
                                     sense: segment.sense,
-                                    parameter_curves_authoritative: segment
-                                        .parameter_curves_authoritative,
+                                    preference: segment.preference,
+                                    allow_reversed_pcurve: true,
                                 });
                             }
                             continue;
                         }
-                        if pcurve_ids.is_empty() || !segment.parameter_curves_authoritative {
+                        if pcurve_ids.is_empty() || !segment.preference.needs_parameter_curves() {
                             let iter: Box<
                                 dyn Iterator<Item = &cadmpeg_ir::geometry::CompositeCurveSegment>,
                             > = if segment.sense == Sense::Reversed {
@@ -2079,12 +2182,42 @@ fn expand_degraded_boundary_segments(
                                     model_curve: Some(mc.curve.clone()),
                                     pcurves: Vec::new(),
                                     sense: segment.sense,
-                                    parameter_curves_authoritative: false,
+                                    preference: Preference::ModelCurve,
+                                    allow_reversed_pcurve: false,
                                 });
                             }
                             continue;
                         }
                     }
+                }
+            } else if let (Some(mc_sequence), Some(pc_segs)) =
+                (segment.model_curve, degraded_pcurve_children)
+            {
+                if let Some(mc_children) =
+                    type102_child_curve_ids(mc_sequence, entries, records, carrier_index)
+                        .filter(|mc_children| mc_children.len() == pc_segs.len())
+                {
+                    let pairs: Vec<_> = mc_children
+                        .into_iter()
+                        .zip(pc_segs.iter())
+                        .map(|(mc, pc)| (mc, pc.curve.clone()))
+                        .collect();
+                    let iter: Box<dyn Iterator<Item = &(CurveId, CurveId)>> =
+                        if segment.sense == Sense::Reversed {
+                            Box::new(pairs.iter().rev())
+                        } else {
+                            Box::new(pairs.iter())
+                        };
+                    for (mc, pc) in iter {
+                        expanded.push(ResolvedBoundarySegment {
+                            model_curve: Some(mc.clone()),
+                            pcurves: vec![pc.clone()],
+                            sense: segment.sense,
+                            preference: segment.preference,
+                            allow_reversed_pcurve: true,
+                        });
+                    }
+                    continue;
                 }
             }
         }
@@ -2092,7 +2225,8 @@ fn expand_degraded_boundary_segments(
             model_curve: model_curve_id,
             pcurves: pcurve_ids,
             sense: segment.sense,
-            parameter_curves_authoritative: segment.parameter_curves_authoritative,
+            preference: segment.preference,
+            allow_reversed_pcurve: false,
         });
     }
     expanded
@@ -2227,8 +2361,6 @@ fn stage_trimmed_entry<'entry>(
             });
         };
         let mut sequences = Vec::new();
-        // The outer boundary is stated in its own PTO field, so it travels
-        // as its own value and is never recovered from a list position.
         let mut explicit_outer_sequence = None;
         if has_explicit_outer {
             let Some(outer) = pointer(record, 4) else {
@@ -2526,8 +2658,13 @@ fn stage_trimmed_entry<'entry>(
             valid = false;
             break;
         }
-        let expanded_segments =
-            expand_degraded_boundary_segments(&boundary.segments, carrier_index, edges_by_curve);
+        let expanded_segments = expand_degraded_boundary_segments(
+            &boundary.segments,
+            carrier_index,
+            edges_by_curve,
+            entries,
+            records,
+        );
         for raw_seg in &boundary.segments {
             if let Some(mc) = raw_seg.model_curve {
                 face_dependencies.push(mc);
@@ -2619,7 +2756,7 @@ fn stage_trimmed_entry<'entry>(
             }
             let mut pcurves = match pcurves {
                 Some(pcurves) => pcurves,
-                None if segment.parameter_curves_authoritative => {
+                None if segment.preference.needs_parameter_curves() => {
                     super::push_geometry_loss_needing(
                         &mut losses,
                         entry,
@@ -2661,11 +2798,17 @@ fn stage_trimmed_entry<'entry>(
                                 global.real_precision(),
                                 ctx,
                             )?;
-                        *slot.insert(if polygon_within {
-                            PcurveBounds::Within
-                        } else {
-                            bounds
-                        })
+                        let within = polygon_within
+                            || (bounds == PcurveBounds::Outside
+                                && pcurve_excess_is_coincident(
+                                    carrier_index,
+                                    &surface_id,
+                                    (geometry, *range),
+                                    (support_parameter_intervals, periodic_parameters),
+                                    carrier_agreement_tolerance,
+                                    ctx,
+                                )?);
+                        *slot.insert(if within { PcurveBounds::Within } else { bounds })
                     }
                 };
                 if bounds != PcurveBounds::Within {
@@ -2675,7 +2818,7 @@ fn stage_trimmed_entry<'entry>(
                 }
             }
             if pcurve_unchecked {
-                if segment.parameter_curves_authoritative {
+                if segment.preference.needs_parameter_curves() {
                     super::push_geometry_loss(
                     &mut losses,
                     entry,
@@ -2696,7 +2839,7 @@ fn stage_trimmed_entry<'entry>(
                 pcurves.clear();
             }
             if pcurve_outside_support {
-                if segment.parameter_curves_authoritative {
+                if segment.preference.needs_parameter_curves() {
                     super::push_given_up_loss(
                         &mut losses,
                         entry,
@@ -2725,125 +2868,98 @@ fn stage_trimmed_entry<'entry>(
                 );
                 pcurves.clear();
             }
-            let (source_edge, start, end, pcurve_direction) = if let Some(model_curve_id) =
-                &segment.model_curve
-            {
-                let synthesized_edge;
-                let selected = if let Some(candidates) = edges_by_curve.get(model_curve_id) {
-                    select_boundary_edge(
-                        candidates,
-                        carrier_index,
-                        BoundaryMatch {
-                            surface_id: &surface_id,
-                            pcurves: &pcurves,
-                            sense: segment.sense,
-                            tolerance: carrier_agreement_tolerance,
-                            parameter_curves_authoritative: segment.parameter_curves_authoritative,
-                        },
-                        ctx,
-                    )
+            let mut model_curve = segment.model_curve;
+            let mut selected = None;
+            let mut composed = None;
+            if let Some(model_curve_id) = &model_curve {
+                let boundary = BoundaryMatch {
+                    surface_id: &surface_id,
+                    pcurves: &pcurves,
+                    sense: segment.sense,
+                    tolerance: carrier_agreement_tolerance,
+                    parameter_curves_authoritative: segment.preference.needs_parameter_curves(),
+                    allow_reversed_pcurve: segment.allow_reversed_pcurve,
+                };
+                let selection = if let Some(candidates) = edges_by_curve.get(model_curve_id) {
+                    select_boundary_edge(candidates, carrier_index, boundary, ctx)
                 } else if let Some((edge, start, end)) = synthesize_bounded_edge_for_curve(
                     carrier_index,
                     model_curve_id,
                     &stem.slot(boundary_index).slot(resolved_index),
                     ctx,
                 )? {
-                    synthesized_edge = edge;
                     select_boundary_edge_from_resolved(
-                        vec![(&synthesized_edge, start, end)],
+                        vec![(&edge, start, end)],
                         carrier_index,
-                        BoundaryMatch {
-                            surface_id: &surface_id,
-                            pcurves: &pcurves,
-                            sense: segment.sense,
-                            tolerance: carrier_agreement_tolerance,
-                            parameter_curves_authoritative: segment.parameter_curves_authoritative,
-                        },
+                        boundary,
                         ctx,
                     )
                 } else {
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        native_sequence_from_id(model_curve_id.as_str(), "iges:model:curve#D"),
-                        Cause::Undecoded,
-                        format_args!("boundary model curve has no bounded edge"),
-                    );
-                    valid = false;
-                    break;
+                    Err(BoundaryEdgeSelectionError::NoBoundedEdge)
                 };
-                match selected {
-                    Ok(selected) => selected,
-                    Err(BoundaryEdgeSelectionError::MissingEndpoints) => {
-                        super::push_geometry_loss(
+                match selection {
+                    Ok(edge) => selected = Some(edge),
+                    Err(error) => {
+                        // A SENSE=2 collection can run in either direction, and
+                        // only its model-space curve tells which one.
+                        let composition_selected = segment.preference
+                            == Preference::ParameterCurves
+                            && segment.sense == Sense::Forward
+                            && !matches!(error, BoundaryEdgeSelectionError::Ambiguous);
+                        let needs = matches!(error, BoundaryEdgeSelectionError::NoBoundedEdge)
+                            .then(|| {
+                                native_sequence_from_id(
+                                    model_curve_id.as_str(),
+                                    "iges:model:curve#D",
+                                )
+                            })
+                            .flatten();
+                        let reason = error.non_resource()?;
+                        if composition_selected {
+                            composed = evaluate_pcurve_endpoints(
+                                carrier_index,
+                                &surface_id,
+                                &pcurves,
+                                carrier_agreement_tolerance,
+                                ctx,
+                            )?;
+                        }
+                        if composed.is_none() {
+                            super::push_geometry_loss_needing(
+                                &mut losses,
+                                entry,
+                                needs,
+                                Cause::Undecoded,
+                                format_args!("{reason}"),
+                            );
+                            valid = false;
+                            break;
+                        }
+                        super::push_attributed_loss(
                             &mut losses,
                             entry,
-                            Cause::Undecoded,
-                            format_args!("boundary model-curve endpoints are missing"),
-                        );
-                        valid = false;
-                        break;
-                    }
-                    Err(BoundaryEdgeSelectionError::InvalidRange) => {
-                        super::push_geometry_loss(
-                            &mut losses,
-                            entry,
-                            Cause::Undecoded,
+                            IgesLossCode::BoundaryPcurveDisagrees,
                             format_args!(
-                                "boundary model-curve edge range does not evaluate to its vertices"
+                                "IGES entity type {} form {}: {reason}; preferred boundary \
+                                 parameter curve retained without the model-space curve",
+                                entry.entity_type, entry.form,
                             ),
                         );
-                        valid = false;
-                        break;
-                    }
-                    Err(BoundaryEdgeSelectionError::Ambiguous) => {
-                        super::push_geometry_loss(
-                            &mut losses,
-                            entry,
-                            Cause::Undecoded,
-                            format_args!(
-                                "boundary model curve maps to multiple ambiguous edge occurrences"
-                            ),
-                        );
-                        valid = false;
-                        break;
-                    }
-                    Err(BoundaryEdgeSelectionError::PcurveDisagreement) => {
-                        super::push_geometry_loss(
-                            &mut losses,
-                            entry,
-                            Cause::Undecoded,
-                            format_args!(
-                                "curve-on-surface carriers disagree beyond the minimum resolution"
-                            ),
-                        );
-                        valid = false;
-                        break;
-                    }
-                    Err(BoundaryEdgeSelectionError::Resource(error)) => {
-                        return Err(error);
                     }
                 }
             } else {
-                let Some((start, end)) = evaluate_pcurve_endpoints(
+                composed = evaluate_pcurve_endpoints(
                     carrier_index,
                     &surface_id,
                     &pcurves,
                     carrier_agreement_tolerance,
                     ctx,
-                )?
-                else {
-                    super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!(
-                        "boundary parameter curve endpoints could not be evaluated on support surface"
-                    ),
-                );
-                    valid = false;
-                    break;
-                };
+                )?;
+            }
+            let (source_edge, start, end, pcurve_direction) = if let Some(selected) = selected {
+                selected
+            } else if let Some((start, end)) = composed {
+                model_curve = None;
                 (
                     Edge {
                         id: crate::ids::edge(&stem.slot(boundary_index).slot(resolved_index)),
@@ -2855,6 +2971,17 @@ fn stage_trimmed_entry<'entry>(
                     end,
                     PcurveDirection::Traversal,
                 )
+            } else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!(
+                        "boundary parameter curve endpoints could not be evaluated on support surface"
+                    ),
+                );
+                valid = false;
+                break;
             };
             if pcurve_direction == PcurveDirection::Disagrees {
                 super::push_attributed_loss(
@@ -2872,9 +2999,9 @@ fn stage_trimmed_entry<'entry>(
                 pcurves.clear();
             }
             items.push(BoundaryItem {
-                model_curve: segment.model_curve,
+                model_curve,
                 sense: segment.sense,
-                parameter_curves_authoritative: segment.parameter_curves_authoritative,
+                parameter_curves_authoritative: segment.preference.needs_parameter_curves(),
                 source_edge,
                 start,
                 end,
@@ -2942,17 +3069,22 @@ fn stage_trimmed_entry<'entry>(
         });
     }
     let windings = if surface_kind == BoundarySurfaceKind::Trimmed {
+        let support = winding::TrimmedSupport {
+            index: carrier_index,
+            surface_id: &surface_id,
+            geometry: &support_geometry,
+            stated: support_parameter_bounds.map_or([None, None], |bounds| {
+                [[0, 1], [2, 3]]
+                    .map(|[low, high]| bounds[low].zip(bounds[high]).map(|(low, high)| [low, high]))
+            }),
+            resolution: global.minimum_resolution_mm(),
+            fit_tolerance: face_tolerance,
+        };
         winding::trimmed_boundary_windings(
             drafts.iter().map(|(_, sequence, items, _)| {
                 (items.as_slice(), explicit_outer_sequence == Some(*sequence))
             }),
-            carrier_index,
-            &support_geometry,
-            support_parameter_bounds.map_or([None, None], |bounds| {
-                [[0, 1], [2, 3]]
-                    .map(|[low, high]| bounds[low].zip(bounds[high]).map(|(low, high)| [low, high]))
-            }),
-            global.minimum_resolution_mm(),
+            &support,
             ctx,
         )?
     } else {
@@ -3197,8 +3329,6 @@ fn stage_trimmed_entry<'entry>(
             staged: None,
         });
     }
-    // At most one space has a leading candidate, so this sum counts the
-    // points of the one ring set `linear_boundary_rings` validates.
     let ring_points =
         linear_boundary_ring_points(&linear_boundary_candidates, BoundarySpace::Parameter)
             + linear_boundary_ring_points(&linear_boundary_candidates, BoundarySpace::Model);
@@ -3263,9 +3393,6 @@ fn stage_trimmed_entry<'entry>(
             staged: None,
         });
     }
-    // A face with no loop lies on the support itself; read its stated
-    // geometry, not the solved copy above, so a procedural support keeps
-    // the domain its construction gives it.
     let face_support = if implicit_outer_domain || !loop_ids.is_empty() {
         None
     } else {
@@ -3284,7 +3411,6 @@ fn stage_trimmed_entry<'entry>(
         ctx.charge_entities(1, "iges_geometry_trimming")?;
         candidate.geometry_mut().surfaces.push(Surface {
             id: derived_surface_id.clone(),
-            // The construction of the support belongs to the support alone.
             geometry: match support_geometry {
                 SurfaceGeometry::Procedural { cache: None, .. } => SurfaceGeometry::Procedural {
                     construction: derived_construction.clone(),
@@ -3616,8 +3742,11 @@ pub(super) fn project(
             pcurves,
             model_curve,
             sense: Sense::Forward,
-            parameter_curves_authoritative: pcurve.is_some()
-                && (preference != 2 || model_curve.is_none()),
+            preference: match (pcurve, model_curve, preference) {
+                (None, _, _) | (Some(_), Some(_), 2) => Preference::ModelCurve,
+                (Some(_), None, _) | (_, _, 1) => Preference::ParameterCurves,
+                _ => Preference::Either,
+            },
         }];
         boundaries.insert(entry.sequence, BoundaryDefinition { surface, segments });
         decoded.insert(entry.sequence);
@@ -3756,7 +3885,11 @@ pub(super) fn project(
                 model_curve: Some(model_curve),
                 pcurves,
                 sense,
-                parameter_curves_authoritative: preference != 1,
+                preference: match preference {
+                    1 => Preference::ModelCurve,
+                    2 => Preference::ParameterCurves,
+                    _ => Preference::Either,
+                },
             });
             index += 3 + pcurve_count;
         }

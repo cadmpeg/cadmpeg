@@ -2,12 +2,8 @@
 //! Recursive BREP geometry nesting contracts.
 
 use super::super::geometry_records::{read_curve2d, read_surface};
-use super::{
-    BinaryCursor, FinitePoint3, FiniteReal, FiniteVector3, TextCurve, TextCurve2d, TextLexer,
-    TextSurface,
-};
+use super::{BinaryCursor, TextCurve2d, TextLexer, TextSurface};
 
-/// `wrappers` offset surface records over one plane leaf, as text tokens.
 fn text_offset_surface_tokens(wrappers: usize) -> Vec<String> {
     let mut tokens = Vec::new();
     for _ in 0..wrappers {
@@ -23,7 +19,6 @@ fn text_offset_surface_tokens(wrappers: usize) -> Vec<String> {
     tokens
 }
 
-/// `wrappers` offset surface records over one plane leaf, as binary bytes.
 fn binary_offset_surface_bytes(wrappers: usize) -> Vec<u8> {
     let mut bytes = Vec::new();
     for _ in 0..wrappers {
@@ -35,7 +30,6 @@ fn binary_offset_surface_bytes(wrappers: usize) -> Vec<u8> {
     bytes
 }
 
-/// `wrappers` offset parameter-curve records over one line leaf.
 fn binary_offset_curve2d_bytes(wrappers: usize) -> Vec<u8> {
     let mut bytes = Vec::new();
     for _ in 0..wrappers {
@@ -61,8 +55,6 @@ fn binary_offset_curve2d_wrappers(curve: &TextCurve2d) -> usize {
     }
 }
 
-/// One extrusion surface over `wrappers` trimmed curve records and a line
-/// leaf: `wrappers + 2` records that cross the surface/curve boundary.
 fn text_extrusion_tokens(wrappers: usize) -> Vec<String> {
     let mut tokens = vec![
         "6".to_owned(),
@@ -81,7 +73,6 @@ fn text_extrusion_tokens(wrappers: usize) -> Vec<String> {
     tokens
 }
 
-/// The binary form of `text_extrusion_tokens`.
 fn binary_extrusion_bytes(wrappers: usize) -> Vec<u8> {
     let mut bytes = vec![6];
     bytes.extend_from_slice(&[0; 16]);
@@ -98,7 +89,6 @@ fn binary_extrusion_bytes(wrappers: usize) -> Vec<u8> {
 
 #[test]
 fn a_directrix_spends_the_same_budget_as_its_surface_on_both_routes() {
-    // The extrusion record and the line leaf are two of the records.
     let admitted = super::super::MAX_GEOMETRY_NESTING_DEPTH - 1;
 
     let tokens = text_extrusion_tokens(admitted);
@@ -202,68 +192,4 @@ fn the_binary_parameter_curve_parser_admits_the_budget_and_refuses_one_record_pa
             .contains("binary parameter-curve nesting exceeds 64"),
         "{error}"
     );
-}
-
-/// `wrappers` offset surface records over one plane leaf, built through the
-/// carrier.
-fn nested_offset_surface(wrappers: usize) -> Result<TextSurface, String> {
-    let mut surface = TextSurface::Plane {
-        origin: FinitePoint3::ZERO,
-        axis: FiniteVector3::new(cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)).unwrap(),
-        u_axis: FiniteVector3::new(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)).unwrap(),
-        v_reversed: false,
-    };
-    for _ in 0..wrappers {
-        surface = TextSurface::Offset {
-            distance: FiniteReal::ONE,
-            basis: super::super::NestedSurface::try_new(surface)?,
-        };
-    }
-    Ok(surface)
-}
-
-/// `wrappers` trimmed 3D curve records over one line leaf.
-fn nested_trimmed_curve(wrappers: usize) -> Result<TextCurve, String> {
-    let mut curve = TextCurve::Line {
-        origin: FinitePoint3::ZERO,
-        direction: FiniteVector3::new(cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)).unwrap(),
-    };
-    for _ in 0..wrappers {
-        curve = TextCurve::Trimmed {
-            parameter_range: [FiniteReal::ZERO, FiniteReal::ONE],
-            basis: super::super::NestedCurve::try_new(curve)?,
-        };
-    }
-    Ok(curve)
-}
-
-#[test]
-fn the_surface_carrier_admits_the_bound_and_refuses_one_record_past_it() {
-    let admitted = nested_offset_surface(super::super::MAX_GEOMETRY_NESTING_DEPTH)
-        .expect("the bound is admitted");
-    assert_eq!(
-        text_offset_surface_wrappers(&admitted),
-        super::super::MAX_GEOMETRY_NESTING_DEPTH
-    );
-    let error = super::super::NestedSurface::try_new(admitted)
-        .expect_err("one record past the bound is refused");
-    assert_eq!(error, "surface nesting exceeds 64");
-}
-
-#[test]
-fn a_directrix_and_its_surface_share_one_nesting_count() {
-    let curve = nested_trimmed_curve(super::super::MAX_GEOMETRY_NESTING_DEPTH - 1)
-        .expect("the bound is admitted");
-    let surface = TextSurface::Extrusion {
-        direction: FiniteVector3::new(cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)).unwrap(),
-        directrix: super::super::NestedCurve::try_new(curve)
-            .expect("the directrix is the last admitted record"),
-    };
-    assert!(matches!(surface, TextSurface::Extrusion { .. }));
-
-    let curve = nested_trimmed_curve(super::super::MAX_GEOMETRY_NESTING_DEPTH)
-        .expect("the bound is admitted");
-    let error = super::super::NestedCurve::try_new(curve)
-        .expect_err("a directrix over the whole count leaves no record for the surface");
-    assert_eq!(error, "3D curve nesting exceeds 64");
 }

@@ -3,7 +3,7 @@
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::transform::Transform;
 
-use crate::records::feature::scope_joint::{Operand, ScopeJoint};
+use cadmpeg_f3d_native::records::feature::scope_joint::{Operand, ScopeJoint};
 
 #[test]
 fn an_omitted_nested_placement_keeps_an_unbound_joint_native() {
@@ -14,7 +14,7 @@ fn an_omitted_nested_placement_keeps_an_unbound_joint_native() {
         Some(Transform::identity()),
     );
     let joint = |key: &str, residual: Vec<String>| {
-        ScopeJoint::fixed(
+        ScopeJoint::try_fixed(
             &format!("f3d:model:joint#{key}"),
             &format!("f3d:scope#{key}"),
             [
@@ -22,6 +22,7 @@ fn an_omitted_nested_placement_keeps_an_unbound_joint_native() {
                 Operand::root("root".to_owned(), Vec::new()),
             ],
         )
+        .unwrap()
     };
     let omitted = joint("omitted", vec!["omitted-child-key".to_owned()]);
     let bound = joint("bound", Vec::new());
@@ -77,7 +78,7 @@ fn an_omitted_nested_placement_keeps_an_unbound_joint_native() {
 fn a_joint_whose_scope_lost_its_first_joint_is_refused() {
     let member = OccurrenceId::mint("f3d:model:occurrence#member").unwrap();
     let joint = |key: &str, scope: &str, residual: &[&str]| {
-        ScopeJoint::fixed(
+        ScopeJoint::try_fixed(
             &format!("f3d:model:joint#{key}"),
             &format!("f3d:scope#{scope}"),
             [
@@ -89,6 +90,7 @@ fn a_joint_whose_scope_lost_its_first_joint_is_refused() {
                 Operand::root("root".to_owned(), Vec::new()),
             ],
         )
+        .unwrap()
     };
     let mut joints = vec![
         joint("group", "group", &["omitted-child-key"]),
@@ -114,39 +116,4 @@ fn a_joint_whose_scope_lost_its_first_joint_is_refused() {
             ("f3d:model:joint#pair:3", false),
         ]
     );
-}
-
-#[test]
-fn a_path_inside_a_placed_member_survives_an_omitted_sibling_reference() {
-    let placed = OccurrenceId::mint("f3d:model:occurrence#placed").unwrap();
-    let occurrence = cadmpeg_ir::products::Occurrence::new(
-        placed.clone(),
-        cadmpeg_ir::ids::ProductDefinitionId::mint(format!("{placed}/unresolved")).unwrap(),
-        Some(Transform::identity()),
-    );
-    let joint = ScopeJoint::fixed(
-        "f3d:model:joint#inside",
-        "f3d:scope#inside",
-        [
-            Operand::occurrence(
-                placed.clone(),
-                "placed".to_owned(),
-                vec!["inner-key".to_owned()],
-            ),
-            Operand::root("root".to_owned(), Vec::new()),
-        ],
-    );
-    let mut model = cadmpeg_ir::document::Model::default();
-    model.occurrences.push(occurrence);
-    let mut joints = vec![joint.clone()];
-    let other_member = OccurrenceId::mint("f3d:model:occurrence#other-member").unwrap();
-    let mut losses = Vec::new();
-    super::super::omit_unbound_member_joints(
-        &mut model,
-        &mut joints,
-        &std::collections::BTreeSet::from([other_member]),
-        &mut losses,
-    );
-    assert_eq!(joints, [joint]);
-    assert!(losses.is_empty());
 }

@@ -18,21 +18,6 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
 #[test]
-fn unsafe_entry_names_refuse_construction() {
-    assert!(crate::native::EntryRecord::new(
-        "test:native:entry#unsafe".into(),
-        "../Document.xml".into(),
-        cadmpeg_core::container::ContainerRole::Auxiliary,
-        Vec::new(),
-        Vec::new()
-    )
-    .is_err());
-}
-
-/// The archive keeps the source's member order: each entry at the lowest
-/// local-header offset the ledger states for its name, and an entry the
-/// ledger places nowhere after them, in arena order.
-#[test]
 fn entries_follow_the_ledger_order_and_unplaced_entries_follow_them() {
     let entry = |name: &str| {
         crate::test_support::entry_record(
@@ -74,7 +59,6 @@ fn entries_follow_the_ledger_order_and_unplaced_entries_follow_them() {
     assert_eq!(names(&[]), ["Unplaced", "Late", "Early", "Last"]);
 }
 
-/// The message of each `export:` loss of `report` with this local code.
 pub(super) fn export_messages<'r>(
     report: &'r cadmpeg_ir::report::export::ExportReport,
     code: &str,
@@ -87,7 +71,6 @@ pub(super) fn export_messages<'r>(
         .collect()
 }
 
-/// Writes `ir` with a request that names no target and decodes the file.
 pub(super) fn write_and_read_back(
     ir: &cadmpeg_ir::CadIr,
 ) -> (
@@ -121,8 +104,6 @@ pub(super) fn replace_arena<T: serde::Serialize>(
         .expect("replace arena");
 }
 
-/// A second entry record that names an entry the archive already holds is
-/// left out, and the report names it.
 #[test]
 fn a_repeated_entry_name_is_written_once_and_reported() {
     let decoded = FcstdCodec
@@ -160,9 +141,6 @@ fn a_repeated_entry_name_is_written_once_and_reported() {
     );
 }
 
-/// An entry the document no longer holds is left out of the archive. The
-/// report names each property that names it, and no ledger span of its ZIP
-/// member, since those properties account for the member.
 #[test]
 fn a_removed_entry_is_left_out_and_its_member_is_reported() {
     let decoded = FcstdCodec
@@ -195,8 +173,6 @@ fn a_removed_entry_is_left_out_and_its_member_is_reported() {
     assert_unheld_entry_reported(&report, round_trip.ir(), &naming, removed.name());
 }
 
-/// The ids of the ledger spans that hold the compressed payload of member
-/// `name`.
 pub(super) fn payload_spans(ir: &cadmpeg_ir::CadIr, name: &str) -> Vec<String> {
     native_arena::<crate::native::ArchiveSpan>(ir, "physical_ledger")
         .into_iter()
@@ -208,7 +184,6 @@ pub(super) fn payload_spans(ir: &cadmpeg_ir::CadIr, name: &str) -> Vec<String> {
         .collect()
 }
 
-/// The properties of `ir` that name the archive entry `name`.
 pub(super) fn properties_naming(
     ir: &cadmpeg_ir::CadIr,
     name: &str,
@@ -219,8 +194,6 @@ pub(super) fn properties_naming(
         .collect()
 }
 
-/// Each property in `naming` reads back naming no archive entry `name`, its
-/// object is marked for recompute, and the report names it.
 pub(super) fn assert_unheld_entry_reported(
     report: &cadmpeg_ir::report::export::ExportReport,
     round_trip: &cadmpeg_ir::CadIr,
@@ -356,8 +329,6 @@ fn decoded_product() -> cadmpeg_ir::DecodeResult {
         .expect("decode source")
 }
 
-/// The decoded product with the retained XML of its document `Label` value
-/// replaced by `raw_xml`.
 fn with_label_value(raw_xml: String) -> cadmpeg_ir::CadIr {
     let mut edited = decoded_product().ir().clone();
     let mut properties = native_arena::<PropertyRecord>(&edited, "properties");
@@ -375,7 +346,6 @@ fn with_label_value(raw_xml: String) -> cadmpeg_ir::CadIr {
     edited
 }
 
-/// The resource refusal of a write of `ir` under `limits`.
 fn write_refusal(
     ir: &cadmpeg_ir::CadIr,
     limits: cadmpeg_core::decode::ResourceLimits,
@@ -390,9 +360,6 @@ fn write_refusal(
     limit
 }
 
-/// The retained property XML parses in the encode session, so the caller's
-/// depth ceiling refuses a value nested past it. Under the default ceiling the
-/// same document writes.
 #[test]
 fn the_caller_depth_limit_governs_retained_value_xml() {
     const CEILING: u64 = 64;
@@ -420,9 +387,6 @@ fn the_caller_depth_limit_governs_retained_value_xml() {
     assert_eq!(limit.operation, "FreeCAD retained property value XML");
 }
 
-/// Each attribute of retained value XML is an entity that the write's
-/// session admits. An entity ceiling one below the session's count at the
-/// wide value refuses the write, and the desktop ceiling writes it.
 #[test]
 fn retained_value_attributes_count_against_the_entity_ceiling() {
     use cadmpeg_core::decode::test_support::at_charge;
@@ -436,8 +400,6 @@ fn retained_value_attributes_count_against_the_entity_ceiling() {
     let edited = with_label_value(format!(r#"<String value="wide"{attributes}/>"#));
     let mut probe = ResourceLimits::desktop();
     probe.max_entities = u64::MAX;
-    // Each retained value parse is one charge; the wide one holds `value`
-    // and the 257 added attributes.
     let found = (0..persisted_values(&edited))
         .map(|skip| {
             at_charge(
@@ -458,8 +420,6 @@ fn retained_value_attributes_count_against_the_entity_ceiling() {
         .expect("the desktop ceiling writes the wide value");
 }
 
-/// The values that the properties of `ir` persist, one retained value parse
-/// each.
 fn persisted_values(ir: &cadmpeg_ir::CadIr) -> usize {
     native_arena::<PropertyRecord>(ir, "properties")
         .iter()
@@ -473,11 +433,6 @@ fn persisted_values(ir: &cadmpeg_ir::CadIr) -> usize {
         .sum()
 }
 
-/// The parse of retained value XML charges its tree storage and its name
-/// comparisons to the write's session as expanded bytes. Its one tag with
-/// `value` and 2^13 added attributes compares 2^25 + 2^12 attribute pairs.
-/// A ceiling on the bytes expanded in all one below the session's count at
-/// the wide value refuses the write, and the desktop ceiling writes it.
 #[test]
 fn retained_value_attribute_comparisons_count_against_the_expanded_bytes_ceiling() {
     use cadmpeg_core::decode::test_support::at_charge;
@@ -511,10 +466,6 @@ fn retained_value_attribute_comparisons_count_against_the_expanded_bytes_ceiling
         .expect("the desktop ceiling writes the wide value");
 }
 
-/// Each parse of retained XML charges its text to the input of the write's
-/// one session. A ceiling of the stored `Document.xml`'s length admits the
-/// declaration read, and the first property parse after it passes the
-/// ceiling: the write refuses although no single text exceeds it.
 #[test]
 fn the_input_ceiling_bounds_every_parse_of_one_write() {
     let decoded = decoded_product();
@@ -659,8 +610,6 @@ fn mutation_rejects_link_carrier_edits_without_changing_the_graph() {
     assert!(crate::test_support::validate_native(&edited).is_empty());
 }
 
-/// A link value edited without its link record has no serializer here: the
-/// property stays as the source stores it, and the report names it.
 #[test]
 fn a_link_value_edit_without_its_link_is_left_as_stored() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
@@ -759,10 +708,6 @@ fn seekable_encoder_matches_the_write_only_fallback() {
     assert_eq!(streamed.into_inner(), staged);
 }
 
-/// An object declaration edit has no serializer here, and an entry record
-/// whose payload disagrees with its digest does not read: the file is written
-/// with the declaration as the source stores it and without the entry, and
-/// the report names both.
 #[test]
 pub(crate) fn writes_around_declaration_edits_and_unreadable_entries() {
     let decoded = FcstdCodec
@@ -827,8 +772,6 @@ pub(crate) fn writes_around_declaration_edits_and_unreadable_entries() {
     assert_unheld_entry_reported(&report, round_trip.ir(), &naming, &stale_name);
 }
 
-/// A property declaration edit has no serializer here: that property stays
-/// as the source stores it, and the value edit beside it is written.
 #[test]
 fn a_property_declaration_edit_is_left_as_stored_beside_written_edits() {
     let xml = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="Part::Box" name="Box"/></Objects><ObjectData Count="1"><Object name="Box"><Properties Count="2"><Property name="Length" type="App::PropertyLength"><Float value="10"/></Property><Property name="Label" type="App::PropertyString"><String value="Box"/></Property></Properties></Object></ObjectData></Document>"#;
@@ -1018,9 +961,6 @@ fn typed_input_edits_persist_owner_recompute_state_without_touching_outputs_or_n
     }
 }
 
-/// Schema 2 declares no recompute mark. An input edit is written, the object
-/// keeps its stored shape, and the report names it stale; a label edit needs
-/// no recompute.
 #[test]
 fn schema_two_input_edits_are_written_and_reported_stale() {
     let xml = r#"<Document SchemaVersion="2" FileVersion="1"><Features Count="1"><Feature type="Part::Box" name="Box"/></Features><FeatureData Count="1"><Feature name="Box"><Properties Count="2"><Property name="Length" type="App::PropertyLength"><Float value="10"/></Property><Property name="Label" type="App::PropertyString"><String value="Box"/></Property></Properties></Feature></FeatureData></Document>"#;

@@ -7,9 +7,6 @@ use cadmpeg_ir::design::ops::sketch::{
 
 use super::{charges, decode, relations, with_constraint};
 
-/// A relation whose operands do not have the shapes that its typed form needs
-/// stays native with its operands and its parameter, and the document is
-/// valid.
 #[test]
 fn a_constraint_on_curves_its_typed_relation_does_not_hold_stays_native() {
     let ellipse = |x: u32| {
@@ -90,7 +87,6 @@ fn a_constraint_on_curves_its_typed_relation_does_not_hold_stays_native() {
 
 const PARABOLA: &str = r#"<Geometry type="Part::GeomParabola"><Parabola CenterX="3" CenterY="4" AngleXU="0" Focal="2"/><Construction value="0"/></Geometry>"#;
 
-/// The center position of a parabola is its vertex, where a line can touch it.
 #[test]
 fn a_tangency_at_the_vertex_of_a_parabola_states_the_vertex() {
     for constraint in [
@@ -139,7 +135,6 @@ fn a_tangency_at_the_vertex_of_a_parabola_states_the_vertex() {
     }
 }
 
-/// A vertex does not bound its curve, so it is no end that two curves share.
 #[test]
 fn a_tangency_of_a_vertex_and_a_second_point_stays_native() {
     for constraint in [

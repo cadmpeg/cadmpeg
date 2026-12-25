@@ -8,11 +8,8 @@ use super::point_data::exact_point_data_construction;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::thicken_shell::exact_shell_wall_slots;
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::{take_matrix_rows, take_reference, Reference};
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::layout::indexed_design_record_header as indexed_header;
 use crate::layout::modify_marker_one_prologue as modify_one;
 use crate::layout::modify_marker_zero_prologue as modify_zero;
@@ -47,17 +44,20 @@ use crate::layout::scale_legacy_uniform_tail as scale_tail;
 use crate::layout::scale_matrix_marker_one_prologue as scale_matrix_one;
 use crate::layout::scale_matrix_marker_zero_prologue as scale_matrix_zero;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
-use crate::records::feature::direct_face;
-use crate::records::feature::direct_face::DesignDirectFaceOperation;
-use crate::records::feature::direct_face::DesignModifyOperation;
-use crate::records::feature::direct_face::DesignMoveOperation;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::{take_matrix_rows, take_reference, Reference};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
+use cadmpeg_f3d_native::records::feature::direct_face;
+use cadmpeg_f3d_native::records::feature::direct_face::DesignDirectFaceOperation;
+use cadmpeg_f3d_native::records::feature::direct_face::DesignModifyOperation;
+use cadmpeg_f3d_native::records::feature::direct_face::DesignMoveOperation;
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
 use std::collections::HashMap;
@@ -123,9 +123,6 @@ fn offset_faces_distance_record(
         .then_some(distance)
 }
 
-/// Whether the distance record of an `OffsetFaces` scope is the last of at
-/// least three ordered references, or the first with the selected-face group
-/// second.
 pub(crate) fn offset_faces_distance_reference_matches(
     scope: &DesignParameterScope,
     distance_record_index: u32,
@@ -187,7 +184,7 @@ pub(super) fn exact_move_operation(
 pub(super) fn exact_align_operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    envelope: &crate::records::feature::align::DesignAlignEnvelope,
+    envelope: &cadmpeg_f3d_native::records::feature::align::DesignAlignEnvelope,
     class_types: &HashMap<u32, &SegmentType>,
 ) -> Option<DesignMoveOperation> {
     let (version, mut operation) = marked_transform(
@@ -204,8 +201,6 @@ pub(super) fn exact_align_operation(
     Some(operation)
 }
 
-/// The transform record that a `Move` scope selects by the marked reference
-/// in its prologue.
 fn marked_move_transform(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -247,7 +242,6 @@ fn marked_move_transform(
     Some(operation)
 }
 
-/// The spelling of the two marked references of a `MoveFace` prologue.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MoveFaceReferenceSpelling {
     /// Eleven-byte marked same-segment references.
@@ -256,8 +250,6 @@ enum MoveFaceReferenceSpelling {
     Typed,
 }
 
-/// The fixed field offsets of each `MoveFace` prologue form, keyed by marker
-/// value and ordered-reference count offset.
 struct MoveFacePrologueForm {
     marker: u8,
     zero_word: Option<usize>,
@@ -312,8 +304,6 @@ const MOVE_FACE_PROLOGUE_FORMS: [MoveFacePrologueForm; 4] = [
     },
 ];
 
-/// The prologue form whose ordered-reference count offset is `count_offset`,
-/// relative to the scope's primary indexed header.
 fn move_face_prologue_form(count_offset: u64) -> Option<&'static MoveFacePrologueForm> {
     MOVE_FACE_PROLOGUE_FORMS
         .iter()
@@ -321,12 +311,10 @@ fn move_face_prologue_form(count_offset: u64) -> Option<&'static MoveFacePrologu
 }
 
 impl MoveFaceReferenceSpelling {
-    /// The record index of the marked reference at `at` in this spelling. A
-    /// typed reference must name `guid`.
     fn record_reference(self, bytes: &[u8], at: usize, guid: &str) -> Option<u32> {
         match self {
             Self::Plain => marked_record_reference(bytes, at),
-            Self::Typed => crate::bytes::typed_local_reference(bytes, at)
+            Self::Typed => cadmpeg_f3d_native::bytes::typed_local_reference(bytes, at)
                 .filter(|(_, stored)| stored.eq_ignore_ascii_case(guid))
                 .map(|(target, _)| target),
         }
@@ -427,7 +415,7 @@ pub(super) fn exact_move_face_operation(
     }
     operation.transform_reference_offset = Some(u64_from_index(transform_at));
     operation.face_group = start.checked_add(group_marker).and_then(|at| {
-        Some(crate::records::identity::Located {
+        Some(cadmpeg_f3d_native::records::identity::Located {
             value: spelling.record_reference(bytes, at, CONSTRUCTION_OPERAND_GROUP_TYPE_GUID)?,
             offset: u64_from_index(at.checked_add(1)?),
         })
@@ -443,16 +431,12 @@ pub(super) fn exact_move_face_operation(
     Some(operation)
 }
 
-/// One frame of a transform record.
 struct TransformFrame<'a> {
     class: u32,
     registration: Option<&'a SegmentType>,
-    /// The motion of a frame with a readable grammar, and the rigid-transform
-    /// rules that the frame breaks.
     reading: Option<(DesignMoveOperation, Vec<String>)>,
 }
 
-/// The frames of transform record `record_index` in stream order.
 fn transform_frames<'a>(
     bytes: &'a [u8],
     records: &'a IndexedRecordOffsets,
@@ -486,7 +470,6 @@ fn transform_frames<'a>(
         })
 }
 
-/// The items that share the lowest rank.
 fn lowest_ranked<T>(ranked: impl Iterator<Item = (u8, T)>) -> Vec<T> {
     let mut lowest = u8::MAX;
     let mut items = Vec::new();
@@ -502,10 +485,6 @@ fn lowest_ranked<T>(ranked: impl Iterator<Item = (u8, T)>) -> Vec<T> {
     items
 }
 
-/// The motion of the transform record that a marked reference names, with the
-/// rigid-transform version of its class. A frame that keeps every
-/// rigid-transform rule comes before one of a rigid-transform class, and that
-/// before any other readable frame.
 fn marked_transform(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -636,7 +615,7 @@ fn move_transform_at(
     let mut view = frame;
     view.seek(start.checked_add(transform_at)?)?;
     let transform = if prefix.matrix_omitted {
-        crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
+        cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY
     } else {
         take_matrix_rows(&mut view)?.try_into().ok()?
     };
@@ -710,8 +689,6 @@ pub(super) fn move_transform_prefix_losses(
     )) }).collect()
 }
 
-/// Code word `[0, 1]` of a form-0 `Move` transform selects world translation
-/// directions; the stored matrix already holds the resulting motion.
 fn translation_direction_flag(
     scope: &DesignParameterScope,
     operation: &DesignMoveOperation,
@@ -745,8 +722,6 @@ fn unique_move_transform<'a>(
     candidates.next().is_none().then_some(candidate)
 }
 
-/// The version of a class registered as a rigid-transform type that the
-/// transform grammar covers.
 fn rigid_transform_version(registration: Option<&SegmentType>) -> Option<u32> {
     registration
         .filter(|row| {
@@ -902,7 +877,7 @@ pub(super) fn exact_modify_operation(
 
 pub(crate) fn move_operation_links_hold(
     scope: &DesignParameterScope,
-    header: Option<&crate::records::decal::DesignRecordHeader>,
+    header: Option<&cadmpeg_f3d_native::records::decal::DesignRecordHeader>,
 ) -> bool {
     scope.move_operation().is_none_or(|operation| {
         let face = scope.kind() == scope::DesignFeatureKind::MoveFace;
@@ -967,7 +942,7 @@ pub(crate) fn move_operation_links_hold(
                                     matches!(reference, direct_face::DesignMoveReference::Null)
                                 }))
                             && operation.transform
-                                == crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
+                                == cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY
                 })
                 && operation.relative_form_offset().is_some_and(|offset| {
                     header.byte_offset.checked_add(u64_from_index(offset))
@@ -1039,7 +1014,7 @@ fn long_modern_scale(
         std::slice::from_ref(&center_record_index),
         stream_types,
     )
-    .map(|point| crate::records::identity::Located {
+    .map(|point| cadmpeg_f3d_native::records::identity::Located {
         value: point.position,
         offset: point.position_offset,
     });
@@ -1136,7 +1111,7 @@ fn matrix_scale(
     for value in &mut matrix {
         *value = view.f64_le()?;
     }
-    let (guid, _) = crate::bytes::lp_utf16_bounded_view(bytes, at + 128, 36..=36)?;
+    let (guid, _) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(bytes, at + 128, 36..=36)?;
     if !guid.eq_str("00000000-0000-0000-0000-000000000000")
         || matrix.iter().any(|value| !value.is_finite())
         || matrix[12..] != [0.0, 0.0, 0.0, 1.0]
@@ -1192,7 +1167,7 @@ fn matrix_scale(
             body_group_record_index: groups[0],
             further_body_group_record_indices: groups[1..].to_vec(),
             center_record_index,
-            center_position: center.map(|point| crate::records::identity::Located {
+            center_position: center.map(|point| cadmpeg_f3d_native::records::identity::Located {
                 value: point.position,
                 offset: point.position_offset,
             }),
@@ -1204,7 +1179,7 @@ fn matrix_scale(
 }
 
 fn scale_guid_closes_prefix(bytes: &[u8], guid_at: usize, table_at: u64) -> Option<()> {
-    let (guid, end) = crate::bytes::lp_utf16_bounded_view(bytes, guid_at, 36..=36)?;
+    let (guid, end) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(bytes, guid_at, 36..=36)?;
     let separator =
         scale_legacy_head::REFERENCE_COUNT - scale_legacy_head::ZERO_BEFORE_REFERENCE_TABLE;
     (guid.eq_str("00000000-0000-0000-0000-000000000000")
@@ -1291,7 +1266,6 @@ pub(super) fn exact_axis_owner_scale(
     }
     let [&x, &y, &z, &group, _, _, &center] = scope.reference_members().values_array()?;
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    // The modern form stores factor kind one and an unused factor before the center, which moves every later field.
     let modern = View::u32_le_at(bytes, start + scale_axis_modern::FACTOR_KIND)?
         == scale_axis_modern::FACTOR_KIND_VALUE;
     let (head_closes, shift) = if modern {
@@ -1439,7 +1413,7 @@ pub(super) fn exact_scale_operation(
                 )
             } else if payload_form || english_frame_form {
                 if read_by_english_frame && scope.frame_length() == 309 {
-                    let (guid, _) = crate::bytes::lp_utf16_bounded_view(
+                    let (guid, _) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
                         bytes,
                         start.checked_add(75)?,
                         36..=36,
@@ -1518,8 +1492,9 @@ pub(super) fn exact_scale_operation(
             body_group_record_index,
             further_body_group_record_indices: Vec::new(),
             center_record_index,
-            center_position: center
-                .map(|(value, offset)| crate::records::identity::Located { value, offset }),
+            center_position: center.map(|(value, offset)| {
+                cadmpeg_f3d_native::records::identity::Located { value, offset }
+            }),
             factors: DesignScaleFactors::Uniform {
                 factor: uniform_factor,
                 offset: u64_from_index(uniform_factor_offset),
@@ -1553,6 +1528,3 @@ pub(super) fn exact_scale_operation(
             Some(operation)
         })
 }
-
-#[cfg(test)]
-mod tests;

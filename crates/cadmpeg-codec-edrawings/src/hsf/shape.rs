@@ -16,55 +16,34 @@ use super::mesh_decode::{decode_faces, decode_normals, decode_points, transform_
 use super::tree::{Object, SegmentTree};
 use super::walk::Shell;
 
-/// Millimetres per metre.
 pub(super) const MILLIMETRES_PER_METRE: f64 = 1000.0;
-/// Deepest chain of shell instances followed to a source shell.
 // resource-cap: MAX_INSTANCE_CHAIN = 4
 const MAX_INSTANCE_CHAIN: usize = 8;
 
-/// A point set with triangles and optional aligned vertex normals.
 #[derive(Debug, Default)]
 pub(super) struct MeshData {
-    /// Positions in millimetres.
     pub(super) positions: Vec<[f64; 3]>,
-    /// Counter-clockwise triangles.
     pub(super) triangles: Vec<[u32; 3]>,
-    /// Unit vertex normals aligned with `positions` when every appended shell
-    /// carries usable stored normals.
     pub(super) normals: Option<Vec<[f64; 3]>>,
-    /// Shells whose stored normals failed to decode and were discarded.
     pub(super) dropped_normal_shells: usize,
-    /// First normal-decoding error recorded on this body.
     pub(super) dropped_normals_error: Option<ShellError>,
 }
 
-/// Why a shell could not be decoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ShellError {
-    /// The object id is not in the store.
     Missing,
-    /// The object is not a shell and not an instance of one.
     NotShell,
-    /// The point array length does not match the vertex count.
     Points,
-    /// Quantized point encoding is not supported.
     QuantizedPoints,
-    /// The face list is malformed.
     FaceList,
-    /// Connectivity-compressed face streams are not supported.
     ConnectivityStream,
-    /// A strip index lies outside the shell.
     Index,
-    /// The normal array is malformed.
     Normals,
-    /// The normal compression scheme or bit width is not supported.
     UnsupportedNormals,
-    /// The mesh would exceed the caps.
     TooLarge,
 }
 
 impl ShellError {
-    /// Text for loss messages.
     pub(super) const fn text(self) -> &'static str {
         match self {
             Self::Missing => "object is missing from the store",
@@ -80,7 +59,6 @@ impl ShellError {
         }
     }
 
-    /// How the shell record is charged when it is given up.
     pub(super) const fn cause(self) -> Cause {
         match self {
             Self::TooLarge
@@ -97,7 +75,6 @@ impl ShellError {
     }
 }
 
-/// An affine in the stream convention: `p' = p * R + t`.
 pub(super) fn apply(matrix: &[f32; 12], point: [f64; 3]) -> [f64; 3] {
     let m: [f64; 12] = matrix.map(f64::from);
     let [x, y, z] = point;
@@ -109,7 +86,6 @@ pub(super) fn apply(matrix: &[f32; 12], point: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-/// Determinant of the linear part of `matrix`.
 pub(super) fn determinant(matrix: &[f32; 12]) -> f64 {
     let [r0, r1, r2, r3, r4, r5, r6, r7, r8, _, _, _] = matrix.map(f64::from);
     r0 * (r4 * r8 - r5 * r7) - r1 * (r3 * r8 - r5 * r6) + r2 * (r3 * r7 - r4 * r6)
@@ -124,14 +100,12 @@ pub(super) fn strip_triangles(strip: &[u32], out: &mut Vec<[u32; 3]>) {
     }
 }
 
-/// Source shell resolved through at most one repeat-object instance.
 struct ResolvedShell<'a> {
     shell: Shell<'a>,
     attributes: &'a [u8],
     affine: Option<[f32; 12]>,
 }
 
-/// Resolves object `id` to its source shell, attribute bytes, and the affine to apply.
 fn resolve<'a>(tree: &SegmentTree<'a>, id: u32) -> Result<ResolvedShell<'a>, ShellError> {
     let mut current = id;
     let mut affine: Option<[f32; 12]> = None;
@@ -147,8 +121,6 @@ fn resolve<'a>(tree: &SegmentTree<'a>, id: u32) -> Result<ResolvedShell<'a>, She
             }
             Some(Object::Instance(instance)) => {
                 if affine.is_some() {
-                    // A chained instance would need a composed affine; the
-                    // stream never nests them.
                     return Err(ShellError::NotShell);
                 }
                 affine = Some(instance.matrix);
@@ -159,10 +131,6 @@ fn resolve<'a>(tree: &SegmentTree<'a>, id: u32) -> Result<ResolvedShell<'a>, She
     Err(ShellError::NotShell)
 }
 
-/// Resolves and appends the shell of object `id` to `mesh`, multiplying
-/// coordinates by `unit_scale` (millimetres per stored length unit), and
-/// returns its raw attribute bytes. `world` is applied after the instance
-/// affine. Triangles and normals flip when `world` mirrors.
 pub(super) fn append_shell_with_attrs<'a>(
     tree: &SegmentTree<'a>,
     id: u32,
@@ -187,9 +155,6 @@ struct Placement<'a> {
     unit_scale: f64,
 }
 
-/// Appends transformed points, triangles, and optional normals to `mesh`,
-/// multiplying coordinates by `placement.unit_scale` (millimetres per stored
-/// length unit).
 fn append_decoded(
     points: Vec<[f64; 3]>,
     triangles: Vec<[u32; 3]>,
@@ -258,9 +223,6 @@ fn append_decoded(
     Ok(())
 }
 
-/// Appends a decoded `shell` record to `mesh`, multiplying coordinates by
-/// `unit_scale` (millimetres per stored length unit). `world` is applied after
-/// the instance `affine`. Triangles and normals flip when `world` mirrors.
 pub(super) fn append_shell_data(
     shell: &Shell<'_>,
     affine: Option<&[f32; 12]>,
@@ -302,9 +264,6 @@ pub(super) fn append_shell_data(
     Ok(())
 }
 
-/// Appends the shell of object `id` to `mesh`, multiplying coordinates by
-/// `unit_scale` (millimetres per stored length unit). `world` is applied after
-/// the instance affine. Triangles flip when `world` mirrors.
 #[cfg(test)]
 pub(super) fn append_shell(
     tree: &SegmentTree<'_>,

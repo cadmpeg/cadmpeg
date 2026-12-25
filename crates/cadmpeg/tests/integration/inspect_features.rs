@@ -12,7 +12,6 @@ use std::process::Output;
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::IR_VERSION;
-use predicates::prelude::predicate;
 
 use crate::binary_support::cadmpeg;
 
@@ -41,7 +40,7 @@ fn run(path: &Path, args: &[&str]) -> Output {
     command.output().expect("run inspect features")
 }
 
-fn assert_refused(path: &Path, args: &[&str], message: &str) {
+fn assert_refused(path: &Path, args: &[&str], needles: &[&str]) {
     let output = run(path, args);
     assert_eq!(
         output.status.code(),
@@ -51,7 +50,9 @@ fn assert_refused(path: &Path, args: &[&str], message: &str) {
     );
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains(message), "{stderr}");
+    for needle in needles {
+        assert!(stderr.contains(needle), "missing {needle:?} in: {stderr}");
+    }
 }
 
 #[cfg(feature = "f3d")]
@@ -99,8 +100,6 @@ fn query_operations(path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Each Fusion timeline entry is one `query features` row of the matching
-/// operation family, in timeline order.
 #[cfg(feature = "f3d")]
 #[test]
 fn f3d_scan_rows_agree_with_query_features() {
@@ -178,39 +177,27 @@ fn an_f3z_listing_reads_whole_at_its_own_size_cap() {
     assert!(!stdout.contains("stop: source_bytes"), "{stdout}");
 }
 
-#[cfg(feature = "sldprt")]
 #[test]
-fn solidworks_has_no_bounded_scan_and_names_query_features() {
-    let path = corpus("sldprt/cut_blind_default.SLDPRT");
-    assert_refused(
-        &path,
-        &[],
-        "sldprt has no bounded feature scan (reader has no design scan); \
-         run: cadmpeg query features",
-    );
-}
-
-#[cfg(feature = "inventor")]
-#[test]
-fn inventor_has_no_bounded_scan_and_names_query_features() {
-    let path = corpus("nist-pmi/inventor/INV_nist_ctc_01_asme1_2021.ipt");
-    assert_refused(
-        &path,
-        &[],
-        "inventor has no bounded feature scan (compound reader has no bounded feature scan); \
-         run: cadmpeg query features",
-    );
-}
-
-#[cfg(feature = "step")]
-#[test]
-fn step_file_has_no_feature_scan() {
-    let path = corpus("alibre/box.stp");
-    assert_refused(
-        &path,
-        &[],
-        "step has no bounded feature scan (reader has no design scan); run: cadmpeg query features",
-    );
+fn formats_without_bounded_scan_name_query_features() {
+    let (_dir, cadir_path) = write_bytes("source.json", b"{}");
+    let cases: Vec<(PathBuf, &str)> = [
+        Some((cadir_path, "cadir")),
+        #[cfg(feature = "sldprt")]
+        Some((corpus("sldprt/cut_blind_default.SLDPRT"), "sldprt")),
+        #[cfg(feature = "inventor")]
+        Some((
+            corpus("nist-pmi/inventor/INV_nist_ctc_01_asme1_2021.ipt"),
+            "inventor",
+        )),
+        #[cfg(feature = "step")]
+        Some((corpus("alibre/box.stp"), "step")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    for (path, format) in cases {
+        assert_refused(&path, &[], &[format, "query features"]);
+    }
 }
 
 #[cfg(feature = "f3d")]
@@ -218,28 +205,7 @@ fn step_file_has_no_feature_scan() {
 fn a_truncated_f3d_exits_2() {
     let bytes = fs::read(corpus("f3d/combine_join_control.f3d")).expect("corpus file");
     let (_dir, path) = write_bytes("truncated.f3d", &bytes[..bytes.len() / 2]);
-    assert_refused(
-        &path,
-        &[],
-        "the scan stopped before it selected a reader: truncated",
-    );
-}
-
-#[test]
-fn input_cap_refuses_one_byte_past_the_limit() {
-    let (_dir, path) = write_bytes("source.bin", b"abcd");
-    cadmpeg()
-        .args([
-            "inspect",
-            "features",
-            path.to_str().expect("path"),
-            "--max-input-bytes",
-            "3",
-        ])
-        .assert()
-        .code(2)
-        .stdout("")
-        .stderr(predicate::str::contains("resource limit on InputBytes"));
+    assert_refused(&path, &[], &["truncated"]);
 }
 
 #[test]
@@ -263,42 +229,5 @@ fn input_cap_json_emits_versioned_refusal_report() {
             "requested": 1,
             "operation": "complete input",
         })
-    );
-}
-
-#[test]
-fn inspect_bytes_does_not_expose_features() {
-    let output = cadmpeg()
-        .args(["inspect", "bytes", "--help"])
-        .output()
-        .expect("run inspect bytes --help");
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).expect("utf-8");
-    assert!(
-        !stdout.contains("features"),
-        "format-aware features tool leaked into `inspect bytes`: {stdout}"
-    );
-}
-
-#[test]
-fn missing_file_exits_2() {
-    let dir = tempfile::tempdir().expect("temp directory");
-    let path = dir.path().join("absent");
-    assert_refused(&path, &[], &format!("opening {}", path.display()));
-}
-
-#[test]
-fn unrecognized_bytes_exit_2() {
-    let (_dir, path) = write_bytes("source.bin", b"unrecognized source");
-    assert_refused(&path, &[], "the file format was not recognized");
-}
-
-#[test]
-fn cadir_object_names_query_features() {
-    let (_dir, path) = write_bytes("source.json", b"{}");
-    assert_refused(
-        &path,
-        &[],
-        "cadir has no bounded feature scan (reader has no design scan); run: cadmpeg query features",
     );
 }

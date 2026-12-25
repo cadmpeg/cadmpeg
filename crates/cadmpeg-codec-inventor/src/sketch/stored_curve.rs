@@ -27,7 +27,6 @@ pub(crate) struct StoredCurve<P> {
     pub(crate) terminal_value: FiniteReal,
 }
 
-/// The width word of the scalars that come after it.
 pub(super) fn width(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
     if cursor.u32("stored curve scalar width")? != SCALAR_WIDTH_VALUE {
         return Err(CodecError::NotImplemented(
@@ -37,7 +36,6 @@ pub(super) fn width(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// Reads a stored curve block whose poles have `N` coordinates.
 pub(super) fn stored_curve<const N: usize>(
     ctx: &DecodeContext<'_>,
     cursor: &mut Cursor<'_>,
@@ -83,7 +81,6 @@ pub(super) fn stored_curve<const N: usize>(
     })
 }
 
-/// A lane: its count, a value, the scalar width, and its entries.
 fn lane<'a, T: Copy>(
     ctx: &DecodeContext<'_>,
     cursor: &mut Cursor<'a>,

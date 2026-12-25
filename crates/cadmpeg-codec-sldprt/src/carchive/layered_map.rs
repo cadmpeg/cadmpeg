@@ -5,15 +5,8 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::Arc;
 
-/// A map whose clones share their entries.
-///
-/// The entries are in layers. A clone shares every layer, and the first write after it opens a new
-/// layer in place of a copy of the map. A layer has more than twice the entries of the next one, so
-/// a map of `n` entries has at most about `log2(n)` layers. A write that ends this joins the last
-/// layers, so new entries are copied a few times each and not once for each write.
 #[derive(Clone, Debug)]
 pub(crate) struct LayeredMap<K, V> {
-    /// The oldest layer first. The entry of a later layer hides that of an earlier one.
     layers: Arc<Vec<Arc<HashMap<K, V>>>>,
 }
 
@@ -52,7 +45,6 @@ impl<K: Copy + Eq + Hash, V> LayeredMap<K, V> {
         self.iter().count()
     }
 
-    /// Every entry once, in no order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.layers.iter().enumerate().flat_map(|(at, layer)| {
             let later = self.layers.get(at + 1..).unwrap_or_default();
@@ -65,7 +57,6 @@ impl<K: Copy + Eq + Hash, V> LayeredMap<K, V> {
 
 impl<K: Copy + Eq + Hash, V: Clone> LayeredMap<K, V> {
     pub(crate) fn insert(&mut self, key: K, value: V) {
-        // A layer that a clone shares is not unique, so it is never written to.
         let layers = Arc::make_mut(&mut self.layers);
         if let Some(own) = layers.last_mut().and_then(Arc::get_mut) {
             own.insert(key, value);
@@ -75,7 +66,6 @@ impl<K: Copy + Eq + Hash, V: Clone> LayeredMap<K, V> {
         settle(layers);
     }
 
-    /// Changes the value of `key`, which is the default value where the map has none.
     pub(crate) fn update(&mut self, key: K, change: impl FnOnce(&mut V))
     where
         V: Default,
@@ -93,7 +83,6 @@ impl<K: Copy + Eq + Hash, V: Clone> LayeredMap<K, V> {
         self.insert(key, value);
     }
 
-    /// Gives every entry the key that `rekey` makes of its own.
     pub(crate) fn rekey(&mut self, rekey: impl Fn(K) -> K) {
         let entries = std::mem::take(self).into_map();
         *self = entries
@@ -113,7 +102,6 @@ impl<K: Copy + Eq + Hash, V: Clone> LayeredMap<K, V> {
     }
 }
 
-/// Joins the last layers until each layer has more than twice the entries of the next one.
 fn settle<K: Copy + Eq + Hash, V: Clone>(layers: &mut Vec<Arc<HashMap<K, V>>>) {
     while let [.., below, last] = layers.as_slice() {
         if below.len() / 2 > last.len() {
@@ -196,7 +184,6 @@ mod tests {
             map.insert(key, Counted);
             drop(kept);
         }
-        // A copy of the map for each write would be about eight million.
         assert!(COPIES.get() <= ENTRIES * 24, "{}", COPIES.get());
         assert_eq!(map.into_map().len(), ENTRIES);
     }

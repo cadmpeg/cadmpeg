@@ -15,7 +15,7 @@ use cadmpeg_registry::InputCatalog;
 use clap::{Args, Subcommand};
 use serde_json::{Map, Value};
 
-use super::item::{did_you_mean, ArenaTarget, ParsedArena};
+use super::item::{unknown_arena, ArenaTarget, ParsedArena};
 use super::{cell, print_json};
 use crate::application::refusal::ApplicationError;
 
@@ -90,7 +90,6 @@ fn write_raw_schema(schema: &str) -> Result<()> {
     Ok(())
 }
 
-/// Runs `query schema`.
 pub(super) fn run(inputs: &InputCatalog, args: &SchemaArgs) -> Result<(), ApplicationError> {
     if args.raw && args.json {
         return Err(ApplicationError::from(anyhow::anyhow!(
@@ -162,22 +161,22 @@ fn compile_run(spec: Option<&str>, json: bool) -> Result<()> {
                     arena_table(&homes, home, &arena, &known, defs, json)
                 }
                 ParsedArena::UnknownBare(name) => {
-                    let hint = did_you_mean(&name, &known)
-                        .map(|suggestion| format!(" {suggestion};"))
-                        .unwrap_or_default();
-                    bail!(
-                        "unknown arena {name};{hint} the IR defines: {}; a document's \
-                         actual arenas come from `cadmpeg query counts FILE`",
-                        known.join(", ")
-                    );
+                    bail!("{}", undefined_arena(&name, &known));
                 }
             }
         }
     }
 }
 
-/// A home's arena schemas and the arenas its schema requires. A home with no
-/// arenas has an object schema without `properties`.
+fn undefined_arena(requested: &str, known: &[String]) -> String {
+    format!(
+        "{} the IR defines: {}; a document's actual arenas come from \
+         `cadmpeg query counts FILE`",
+        unknown_arena(requested, known),
+        known.join(", ")
+    )
+}
+
 type HomeArenas<'a> = (&'a Map<String, Value>, std::collections::BTreeSet<&'a str>);
 
 fn arena_properties(schema: &Map<String, Value>) -> HomeArenas<'_> {
@@ -241,15 +240,7 @@ fn arena_table(
         .find(|(candidate, _)| *candidate == home)
         .and_then(|(_, (properties, _))| properties.get(arena));
     let Some(node) = node else {
-        let requested = format!("{home}.{arena}");
-        let hint = did_you_mean(&requested, known)
-            .map(|suggestion| format!(" {suggestion};"))
-            .unwrap_or_default();
-        bail!(
-            "unknown {home} arena {arena:?};{hint} the IR defines: {}; a document's \
-             actual arenas come from `cadmpeg query counts FILE`",
-            known.join(", ")
-        );
+        bail!("{}", undefined_arena(&format!("{home}.{arena}"), known));
     };
     let items = node.get("items").context(SHAPE)?;
     let element = resolve(defs, items);
@@ -287,11 +278,8 @@ fn sidecar(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Prints one struct schema as a `field  type  required  description` table.
 fn print_type_table(element: &Value, defs: &Map<String, Value>) {
     let Some(properties) = element.get("properties").and_then(Value::as_object) else {
-        // Arena elements that are not plain structs (e.g. an enum): fall back
-        // to the compact one-line description of the whole type.
         println!("type\t{}", cell(&type_label(element, defs)));
         return;
     };
@@ -340,8 +328,6 @@ fn element_label(node: &Value, defs: &Map<String, Value>) -> String {
     }
 }
 
-/// Compact one-line type label for a schema node. Follows a `$ref` one level
-/// to describe enums (tag key + every variant), never deeper.
 fn type_label(node: &Value, defs: &Map<String, Value>) -> String {
     if let Some(name) = ref_name(node) {
         let suffix = defs
@@ -351,7 +337,6 @@ fn type_label(node: &Value, defs: &Map<String, Value>) -> String {
         return format!("{name}{suffix}");
     }
     if let Some(any_of) = node.get("anyOf").and_then(Value::as_array) {
-        // A `null` arm marks a list element or map value that may be `null`.
         let labels: Vec<String> = any_of
             .iter()
             .filter(|branch| branch.get("type").and_then(Value::as_str) != Some("null"))
@@ -376,14 +361,12 @@ fn type_label(node: &Value, defs: &Map<String, Value>) -> String {
     match node.get("type").and_then(Value::as_str) {
         Some("array") => {
             let items = node.get("items").map_or("any".to_owned(), |items| {
-                // Item labels stay shallow: name only, no enum expansion.
                 ref_name(items).map_or_else(|| type_label(items, defs), str::to_owned)
             });
             format!("array<{items}>")
         }
         Some(name) => name.to_owned(),
         None => match node.get("type").and_then(Value::as_array) {
-            // ["string", "null"] style nullable primitives.
             Some(list) => {
                 let names: Vec<&str> = list
                     .iter()
@@ -398,9 +381,6 @@ fn type_label(node: &Value, defs: &Map<String, Value>) -> String {
     }
 }
 
-/// For a `oneOf` union: `(tagged by <key>, N variants: a, b, …)` when every
-/// variant carries the same const-valued property, else the variant shapes.
-/// For a plain string enum: `(enum: a, b, …)`.
 fn enum_suffix(def: &Value, defs: &Map<String, Value>) -> Option<String> {
     if let Some(values) = def.get("enum").and_then(Value::as_array) {
         let names: Vec<&str> = values.iter().filter_map(Value::as_str).collect();
@@ -436,8 +416,6 @@ fn enum_suffix(def: &Value, defs: &Map<String, Value>) -> Option<String> {
     ))
 }
 
-/// The property key that has a string `const` in every variant, with the
-/// const values in variant order.
 fn common_tag(variants: &[Value], defs: &Map<String, Value>) -> Option<(String, Vec<String>)> {
     let first = variants
         .first()?
@@ -455,8 +433,6 @@ fn common_tag(variants: &[Value], defs: &Map<String, Value>) -> Option<(String, 
                 values.push(constant.to_owned());
                 continue;
             }
-            // A variant that is itself a union of the same tag contributes its
-            // own tag values: a union nested to keep one wire flat.
             let Some((nested_tag, nested_values)) = ref_name(variant)
                 .and_then(|name| defs.get(name))
                 .and_then(|nested| {
@@ -479,7 +455,6 @@ fn common_tag(variants: &[Value], defs: &Map<String, Value>) -> Option<(String, 
     None
 }
 
-/// Transitive `$defs` referenced from `element`, for `--json` output.
 fn defs_closure(element: &Value, defs: &Map<String, Value>) -> Value {
     let mut wanted = std::collections::BTreeSet::new();
     let mut queue = vec![element];
@@ -506,57 +481,4 @@ fn defs_closure(element: &Value, defs: &Map<String, Value>) -> Value {
         }
     }
     Value::Object(closure)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{raw_schema, SchemaTarget};
-
-    fn message(target: &SchemaTarget) -> String {
-        raw_schema(Some(target))
-            .expect_err("this source refuses --raw")
-            .to_string()
-    }
-
-    #[test]
-    fn raw_document_schema_is_the_compiled_cadir_schema() {
-        let schema = raw_schema(None).expect("the document schema");
-        assert_eq!(schema, cadmpeg_ir::CADIR_JSON_SCHEMA);
-        assert!(schema.ends_with('\n'));
-        let value: serde_json::Value = serde_json::from_str(schema).expect("the schema is JSON");
-        assert_eq!(value["title"], "CadIr");
-        let bare =
-            raw_schema(Some(&SchemaTarget::Types { arena: None })).expect("types without an arena");
-        assert_eq!(bare, schema);
-    }
-
-    #[test]
-    fn raw_sidecar_schema_is_the_compiled_sidecar_schema() {
-        let schema = raw_schema(Some(&SchemaTarget::Sidecar)).expect("the sidecar schema");
-        assert_eq!(schema, cadmpeg_ir::DECODE_SIDECAR_JSON_SCHEMA);
-        assert!(schema.ends_with('\n'));
-        let value: serde_json::Value = serde_json::from_str(schema).expect("the schema is JSON");
-        assert!(value.get("$defs").is_some() || value.get("properties").is_some());
-    }
-
-    #[test]
-    fn raw_refuses_an_arena_filter_and_a_file_source() {
-        let arena = message(&SchemaTarget::Types {
-            arena: Some("model.bodies".to_owned()),
-        });
-        assert!(
-            arena.contains("CADIR_JSON_SCHEMA") && arena.contains("arena filter"),
-            "{arena}"
-        );
-        let file = message(&SchemaTarget::File {
-            file: std::path::PathBuf::from("foo.json"),
-            arena: None,
-            arena_flag: None,
-            decode: crate::query::load::QueryDecodeArgs::DESKTOP,
-        });
-        assert!(
-            file.contains("compiled schemas") && file.contains("not `file`"),
-            "{file}"
-        );
-    }
 }

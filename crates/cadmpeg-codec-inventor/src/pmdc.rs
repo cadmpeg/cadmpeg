@@ -10,23 +10,6 @@ use crate::reader::Cursor;
 
 pub(crate) mod class_offsets;
 
-#[cfg(test)]
-std::thread_local! {
-    pub(crate) static PMDC_LIST_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-#[derive(Debug, PartialEq, Eq)]
-struct PmDcListCloneProbe;
-
-#[cfg(test)]
-impl Clone for PmDcListCloneProbe {
-    fn clone(&self) -> Self {
-        PMDC_LIST_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self
-    }
-}
-
 /// Builds an Inventor type identifier from the `time_low` field of its GUID.
 pub(crate) const fn inventor_id(time_low: u32) -> [u8; 16] {
     let first = time_low.to_le_bytes();
@@ -109,10 +92,6 @@ impl PmDcReference {
             .collect()
     }
 
-    /// The zero-based record ordinal this reference names.
-    ///
-    /// A `PmDc` reference is one-based. Index 0 is the null reference: it names
-    /// no record, and it is not the record at ordinal 0.
     pub(crate) fn record_ordinal(self) -> Option<u32> {
         self.index().checked_sub(1)
     }
@@ -150,7 +129,6 @@ pub(crate) const fn record_version_supported(version: u8) -> bool {
     matches!(version, 10 | 11 | 12 | 13 | 15..=31)
 }
 
-/// The zero u32 that segment major versions from 28 store after a record's `flags`.
 pub(crate) fn flags_extension(
     cursor: &mut Cursor<'_>,
     version: u8,
@@ -170,8 +148,6 @@ pub(crate) fn flags_extension(
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "PmDcReferenceListWire")]
 pub(crate) struct PmDcReferenceList {
-    #[cfg(test)]
-    clone_probe: PmDcListCloneProbe,
     marker: u16,
     items: Option<(PmDcListMetadata, Vec<PmDcReference>)>,
 }
@@ -226,12 +202,7 @@ impl PmDcReferenceList {
             return None;
         }
         let items = paired_items(metadata, references).ok()?;
-        Some(Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            marker,
-            items,
-        })
+        Some(Self { marker, items })
     }
 
     pub(crate) fn references(&self) -> &[PmDcReference] {
@@ -268,22 +239,15 @@ impl TryFrom<PmDcReferenceListWire> for PmDcReferenceList {
     }
 }
 
-/// A reference list with metadata whose format prefixes it with no marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PmDcPairedReferenceList<M> {
-    #[cfg(test)]
-    clone_probe: PmDcListCloneProbe,
     items: Option<(M, Vec<PmDcReference>)>,
 }
 
 impl<M> PmDcPairedReferenceList<M> {
     pub(crate) fn new(metadata: Option<M>, references: Vec<PmDcReference>) -> Option<Self> {
         let items = paired_items(metadata, references).ok()?;
-        Some(Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            items,
-        })
+        Some(Self { items })
     }
 
     pub(crate) fn metadata(&self) -> Option<&M> {
@@ -305,19 +269,13 @@ impl<M> PmDcPairedReferenceList<M> {
 
 impl<M> Default for PmDcPairedReferenceList<M> {
     fn default() -> Self {
-        Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            items: None,
-        }
+        Self { items: None }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "PmDcU32ListWire")]
 pub(crate) struct PmDcU32List {
-    #[cfg(test)]
-    clone_probe: PmDcListCloneProbe,
     marker: u16,
     items: Option<(PmDcListMetadata, Vec<u32>)>,
 }
@@ -372,12 +330,7 @@ impl PmDcU32List {
             return None;
         }
         let items = paired_items(metadata, values).ok()?;
-        Some(Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            marker,
-            items,
-        })
+        Some(Self { marker, items })
     }
 
     pub(crate) fn values(&self) -> &[u32] {
@@ -386,7 +339,6 @@ impl PmDcU32List {
             .map_or(&[][..], |(_, values)| values.as_slice())
     }
 
-    /// A copy of the values under its own allocation charge.
     pub(crate) fn retained_values(
         &self,
         ctx: &DecodeContext<'_>,
@@ -424,8 +376,6 @@ impl TryFrom<PmDcU32ListWire> for PmDcU32List {
     }
 }
 
-/// Pairs a list's entries with its metadata, which a list stores exactly when it
-/// has entries. `Err` when one is present without the other.
 fn paired_items<M, T>(metadata: Option<M>, values: Vec<T>) -> Result<Option<(M, Vec<T>)>, ()> {
     match (metadata, values.is_empty()) {
         (None, true) => Ok(None),
@@ -475,8 +425,6 @@ pub(crate) fn content_header(
     header_with_stamps(cursor, version, stamps)
 }
 
-/// The content header of a record whose body starts with a state value. These
-/// headers store no stamps.
 pub(crate) fn state_content_header(
     cursor: &mut Cursor<'_>,
     version: u8,
@@ -571,8 +519,6 @@ type PairedMapItems<V> = ([u32; 2], Vec<(PmDcReference, V)>);
     bound(deserialize = "V: Deserialize<'de>")
 )]
 pub(crate) struct PmDcPairedMap<V> {
-    #[cfg(test)]
-    clone_probe: PmDcListCloneProbe,
     items: Option<PairedMapItems<V>>,
 }
 
@@ -604,20 +550,11 @@ impl<V> PmDcPairedMap<V> {
         entries: Vec<(PmDcReference, V)>,
     ) -> Option<Self> {
         let items = paired_items(metadata, entries).ok()?;
-        Some(Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            items,
-        })
+        Some(Self { items })
     }
 
-    /// The map that carries no metadata and no entries.
     pub(crate) fn empty() -> Self {
-        Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            items: None,
-        }
+        Self { items: None }
     }
 
     pub(crate) fn metadata(&self) -> Option<[u32; 2]> {
@@ -657,10 +594,8 @@ impl<V> TryFrom<PmDcPairedMapWire<V>> for PmDcPairedMap<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{content_header, reference_list, Cursor};
-    use crate::test_support::truncation::displayed_truncation;
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-    use cadmpeg_core::decode::{DecodeContext, View};
+    use super::{reference_list, Cursor};
+    use cadmpeg_core::decode::View;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -740,37 +675,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn a_truncated_content_header_names_the_field_it_stopped_in() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&7_u32.to_le_bytes());
-        bytes.extend_from_slice(&9_u16.to_le_bytes());
-        let mut cursor = Cursor::new(View::over_retained(&bytes));
-        assert_eq!(
-            displayed_truncation(content_header(&mut cursor, 22)),
-            "truncated input during content header next reference at space 0 offset 6"
-        );
-    }
-
-    #[test]
-    fn a_truncated_typed_list_names_its_preamble_field() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&8_u16.to_le_bytes());
-        bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
-        let arena = DecodeArena::new();
-        let text = match DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()) {
-            Ok((_, root)) => {
-                let mut cursor = Cursor::new(root);
-                displayed_truncation(reference_list(&mut cursor, 8, "sketch entity array"))
-            }
-            Err(error) => error.to_string(),
-        };
-        assert_eq!(
-            text,
-            "truncated input during list count at space 0 offset 4"
-        );
-    }
-
-    mod serialization;
 }

@@ -63,8 +63,6 @@ fn a_turn_by_an_angle_that_is_not_finite_has_no_transform() {
     assert!(turn.transform(Point3::new(0.0, 0.0, 0.0)).is_none());
 }
 
-/// Rotations on each branch of the quaternion: a small turn, turns near a half
-/// turn about each axis, and a turn in between.
 fn rotations() -> Vec<(UnitVector3, f64)> {
     vec![
         (unit(1.0, 2.0, 3.0), 0.3),
@@ -84,7 +82,6 @@ fn a_quaternion_states_half_the_angle_about_the_axis() {
         let axis = axis.as_raw().scale((0.5 * angle).sin());
         let expected = [(0.5 * angle).cos(), axis.x, axis.y, axis.z];
         let quaternion = rigid.quaternion();
-        // The two signs state one rotation.
         let sign = expected
             .iter()
             .zip(quaternion)
@@ -101,7 +98,6 @@ fn a_quaternion_states_half_the_angle_about_the_axis() {
 
 #[test]
 fn a_quaternion_of_any_length_states_its_rotation() {
-    // (1, 2, 3, 4): the matrix of the unit quaternion, times 15.
     let expected = [[-10.0, 2.0, 11.0], [10.0, -5.0, 10.0], [5.0, 14.0, 2.0]];
     for scale in [1.0, 1.0e-200, 1.0e200] {
         let rigid = ProperRigidTransform::from_quaternion([1.0, 2.0, 3.0, 4.0].map(|v| v * scale))
@@ -136,7 +132,6 @@ fn the_axis_of_a_half_turn_has_a_positive_largest_component() {
         unit(1.0, -5.0, 2.0),
         unit(1.0, 2.0, -5.0),
     ] {
-        // A half turn is `2 a aᵀ − I`.
         let raw = *axis.as_raw();
         let a = [raw.x, raw.y, raw.z];
         let rows = std::array::from_fn(|row| {

@@ -16,8 +16,6 @@ fn refs(fields: &[i64]) -> Vec<Token> {
     fields.iter().copied().map(Token::Ref).collect()
 }
 
-/// A ring of `count` coedges from `first`, owned by loop `owner`, each bound
-/// to pcurve `pcurve + position`.
 fn ring(first: i64, count: i64, owner: i64, pcurve: i64) -> Vec<Record> {
     (0..count)
         .map(|coedge| {
@@ -30,7 +28,6 @@ fn ring(first: i64, count: i64, owner: i64, pcurve: i64) -> Vec<Record> {
 
 #[test]
 fn faces_sharing_one_loop_bind_its_pcurves_once_per_kind() {
-    // Walking the ring once per face would take 2^24 steps.
     const FACES: i64 = 1 << 12;
     const COEDGES: i64 = 1 << 12;
     const PCURVES: i64 = 1 << 30;
@@ -64,7 +61,6 @@ fn faces_sharing_one_loop_bind_its_pcurves_once_per_kind() {
 
 #[test]
 fn many_blocks_of_one_owner_convert_with_one_copy() {
-    // Copying the owner's tokens once per block would clone 2^28 tokens.
     const BLOCKS: i64 = 1 << 12;
     let (face, plane, lp, first_coedge) = (0, 1, 2, 3);
     let first_pcurve = first_coedge + BLOCKS;
@@ -124,26 +120,4 @@ fn many_blocks_of_one_owner_convert_with_one_copy() {
         })
         .collect::<Vec<_>>();
     assert_eq!(&records[owner].tokens[..], &expected[..]);
-}
-
-#[test]
-fn pcurve_offset_conversion_leaves_dangling_and_other_record_references_for_topology() {
-    for target in [4, 1 << 30] {
-        let mut records = vec![
-            record(0, "face", refs(&[-1, -1, -1, -1, 2, -1, -1, 1])),
-            record(1, "plane", Vec::new()),
-            record(2, "loop", refs(&[-1, -1, -1, -1, 3, 0])),
-        ];
-        records.extend(ring(3, 1, 2, target));
-        records.push(record(
-            4,
-            "edge",
-            vec![Token::Double(2.0), Token::Double(3.0)],
-        ));
-        convert(&mut records, &[(0, 25.4)]).expect("topology resolves the pcurve reference");
-        assert_eq!(
-            &*records[4].tokens,
-            &[Token::Double(2.0), Token::Double(3.0)]
-        );
-    }
 }

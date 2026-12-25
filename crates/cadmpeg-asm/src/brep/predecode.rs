@@ -10,6 +10,7 @@
 //! across thread counts.
 
 use cadmpeg_core::decode::{DecodeContext, DecodeTrace};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 
@@ -23,27 +24,36 @@ use crate::nurbs::proc_curve::{DecodedProceduralCurve, HelixDefinition};
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
 use crate::sab::{Record, Token};
 
-/// One pre-decoded carrier outcome with the exact trace of its decode.
 pub(super) struct PreDecoded<T> {
     pub(super) value: Option<T>,
     pub(super) trace: DecodeTrace,
 }
 
-/// Pre-decoded surface carrier data for a single `spline` record position.
+impl<T: Clone> PreDecoded<T> {
+    pub(super) fn or_decode(
+        pre: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        decode: impl FnOnce() -> Option<Result<T, CodecError>>,
+    ) -> Option<Result<T, CodecError>> {
+        match pre {
+            Some(pre) if ctx.accept_trace(&pre.trace) => pre.value.clone().map(Ok),
+            _ => decode(),
+        }
+    }
+}
+
 pub(super) struct PreDecodedSurface {
     pub(super) procedural: Option<PreDecoded<DecodedProceduralSurface>>,
     pub(super) cache: Option<PreDecoded<NurbsSurface>>,
     pub(super) untyped: bool,
 }
 
-/// Pre-decoded 3D curve carrier data for a single curve record position.
 pub(super) struct PreDecodedCurve {
     pub(super) procedural: Option<PreDecoded<DecodedProceduralCurve>>,
     pub(super) cacheless: Option<PreDecoded<HelixDefinition>>,
     pub(super) isoline: Option<PreDecoded<NurbsCurve>>,
 }
 
-/// Pre-decoded carriers keyed by record position (and pcurve selector).
 pub(super) struct PreDecodedCarriers {
     pub(super) surfaces: FastMap<usize, PreDecodedSurface>,
     pub(super) curves: FastMap<usize, PreDecodedCurve>,

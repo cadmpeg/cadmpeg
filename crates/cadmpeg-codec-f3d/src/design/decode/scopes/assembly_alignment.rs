@@ -14,18 +14,18 @@ use crate::design::decode::assembly::exact_legacy_as_built_421_alignment;
 use crate::design::decode::assembly::exact_legacy_as_built_421_solved_frame;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly;
-use crate::records::feature::assembly::DesignAssemblyAlignment;
-use crate::records::feature::assembly::DesignAssemblyOperandFrame;
-use crate::records::feature::assembly::DesignAssemblyOperandPath;
-use crate::records::feature::assembly::DesignAssemblyOperandQualifier;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::assembly;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignment;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandFrame;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandQualifier;
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
 struct AsBuiltAlignmentDraft {
     paths: [DesignAssemblyOperandPath; 2],
@@ -45,26 +45,6 @@ impl TryFrom<AsBuiltAlignmentDraft> for assembly::DesignAssemblyAlignmentForm {
     }
 }
 
-/// [`exact_assembly_alignment_with_types`] without the stream's record types.
-#[cfg(test)]
-pub(super) fn exact_assembly_alignment(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    scope: &DesignParameterScope,
-    parameter_owners: &[DesignParameterOwner],
-) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
-    crate::test_support::with_decode_context(|ctx| {
-        exact_assembly_alignment_with_types(
-            ctx,
-            bytes,
-            records,
-            scope,
-            parameter_owners,
-            &crate::design::decode::meta::StreamTypes::default(),
-        )
-    })
-}
-
 use crate::layout::assembly_as_built_scope_owner_run as as_built;
 
 /// Whether a placement-ordered `As-built` scope stores its owner run: the u32
@@ -77,7 +57,7 @@ fn placement_ordered_owner_run(
     bytes: &[u8],
     scope: &DesignParameterScope,
     lanes: &[&DesignParameterOwner],
-    owners: &[crate::records::identity::Located<u32>],
+    owners: &[cadmpeg_f3d_native::records::identity::Located<u32>],
 ) -> bool {
     let Some(count) = crate::design::assembly::as_built_additional_owner_count(scope) else {
         return false;
@@ -124,8 +104,6 @@ fn placement_ordered_owner_run(
             == 1
 }
 
-/// The alignment of an assembly scope. `stream_types` names the stream's
-/// record types, which admit typed operand-path records.
 pub(super) fn exact_assembly_alignment_with_types(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -177,8 +155,6 @@ pub(super) fn exact_assembly_alignment_with_types(
             .filter(|alignment| alignment.paths_place_occurrences)
             .or(existing));
     }
-    // The registered grammar reads the facing and the joint reference, which a
-    // joint with such a path needs.
     let registered =
         super::assembly_v3::alignment(ctx, bytes, records, scope, parameter_owners, stream_types)?;
     Ok(registered.or_else(|| {
@@ -394,9 +370,8 @@ fn legacy_assembly_alignment(
             {
                 return None;
             }
-            // Only an `As-built` scope has the additional-owner run.
             if matches!(scope.frame_length(), 422 | 444)
-                && scope.kind() != crate::records::feature::scope::DesignFeatureKind::AsBuilt
+                && scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
             {
                 return None;
             }
@@ -424,7 +399,6 @@ fn legacy_assembly_alignment(
                     angle.evaluated_value().get(),
                     [0.0, 0.0, axial_offset.evaluated_value().get()],
                 ),
-                // A rigid as-built joint has no alignment owners.
                 [] if crate::design::assembly::rigid_as_built_scope(scope)
                     || crate::design::assembly::ownerless_as_built_scope(scope) =>
                 {
@@ -432,10 +406,9 @@ fn legacy_assembly_alignment(
                 }
                 _ => return None,
             };
-            // Both supported alignment lanes use one fixed four-owner allocation.
             let mut owners = Vec::new();
             for owner in alignment_lanes {
-                owners.push(crate::records::identity::Located {
+                owners.push(cadmpeg_f3d_native::records::identity::Located {
                     value: owner.record_index(),
                     offset: owner.evaluated_value_offset(),
                 });
@@ -509,7 +482,6 @@ fn legacy_assembly_alignment(
                 .operand_frame_variant()
                 .is_some_and(crate::design::assembly::AssemblyOperandFrameVariant::is_wide_family)
             {
-                // The wide scope lists its four owners first in its reference table.
                 if !scope
                     .reference_members()
                     .values()
@@ -539,7 +511,6 @@ fn legacy_assembly_alignment(
                 Ok(paths) => paths,
                 Err(error) => return Some(Err(error)),
             };
-            // A rigid group's members after its first two tie to its first.
             if let Some(leading) = paths.as_ref().filter(|_| {
                 crate::design::assembly::rigid_as_built_scope(scope)
             }) {
@@ -654,13 +625,13 @@ fn legacy_assembly_alignment(
             let count = View::u32_le_at(bytes, count_at)?;
             let references = (0..usize::try_from(count).ok()?).map(|ordinal| {
                 let at = start + as_built::ADDITIONAL_OWNER_REFERENCES + shift + 11 * ordinal;
-                Some(crate::records::identity::Located {
+                Some(cadmpeg_f3d_native::records::identity::Located {
                     value: super::shared_frames::marked_record_reference(bytes, at)?,
                     offset: cadmpeg_core::decode::u64_from_index(at),
                 })
             }).collect::<Option<Vec<_>>>()?;
             Some(assembly::DesignAssemblyOwnerRun {
-                count: crate::records::identity::Located {
+                count: cadmpeg_f3d_native::records::identity::Located {
                     value: count,
                     offset: cadmpeg_core::decode::u64_from_index(count_at),
                 },

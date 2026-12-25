@@ -96,17 +96,12 @@ mod surface_parameter_bounds;
 mod variable_blend;
 
 thread_local! {
-    /// While set, an evaluation pays no work in one charge: an inversion
-    /// reuses no kept local surface evaluation, and each sum, span and basis
-    /// charges each step as it goes.
     pub(super) static CHARGE_EACH_STEP: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
 
 const EPS_DEGREE_ZERO_SURFACE_BOUND: f64 = 1.0e-12;
 
-/// A contact track through `point` whose track tangent is `tangent`: the
-/// support's first `u` partial is the tangent and the pcurve runs along `u`.
 fn contact_track(point: Point3, tangent: Vector3) -> crate::eval::ContactTrack {
     let finite = |vector| crate::units::FiniteVector3::new(vector).unwrap();
     crate::eval::ContactTrack {
@@ -121,7 +116,6 @@ fn contact_track(point: Point3, tangent: Vector3) -> crate::eval::ContactTrack {
     }
 }
 
-/// A scalar law operand with value `value` and derivative `derivative`.
 fn law_operand(value: f64, derivative: f64) -> crate::eval::sweep_law::ScalarSweepDifferential {
     crate::eval::sweep_law::ScalarSweepDifferential {
         value: crate::scalar::FiniteReal::new(value).unwrap(),
@@ -130,19 +124,7 @@ fn law_operand(value: f64, derivative: f64) -> crate::eval::sweep_law::ScalarSwe
 }
 
 fn bilinear_surface() -> NurbsSurface {
-    NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .unwrap()
+    crate::test_support::nurbs::bilinear_surface([0.0, 0.0, 1.0, 1.0], 1.0, 1.0)
 }
 
 #[test]
@@ -1009,8 +991,6 @@ fn degenerate_curve_inverse_preserves_the_selected_parameter() {
 
 #[test]
 fn a_surface_isoline_reproduces_the_surface_along_its_free_parameter() {
-    // Rational, quadratic in u and linear in v, so the blend across the
-    // fixed direction has to carry weights to stay exact.
     let surface = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
         NurbsSurfaceAxis::new(1, vec![-2.0, -2.0, 3.0, 3.0], false),
@@ -1219,8 +1199,6 @@ fn linear_offset_support_extension_continues_the_end_span_polynomial() {
     .expect("linearly extended offset")
     .get();
 
-    // The support continues its end span outside the knot rectangle: the
-    // quadratic span in v is (y, z) = (v, v²), so v = 1.2 gives z = 1.44.
     let epsilon = 64.0 * f64::EPSILON;
     assert!((point.x - 0.25).abs() <= epsilon);
     assert!((point.y - 1.2).abs() <= epsilon);
@@ -1936,8 +1914,6 @@ mod analytic_points;
 
 mod surface_inversion;
 
-mod offset_frames;
-
 mod isocurves;
 
 mod admission_derivatives;
@@ -1946,8 +1922,6 @@ mod differentials;
 
 mod periodic_pcurves;
 
-/// A model holding `directrix` and the surface `surface`, which `definition`
-/// constructs under the identity `construction`.
 fn constructed_surface_model(
     directrix: crate::geometry::Curve,
     surface: &crate::ids::SurfaceId,

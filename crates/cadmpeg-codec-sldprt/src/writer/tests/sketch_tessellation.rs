@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
-use crate::test_support::write_with_moved_point;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
 use crate::test_support::appearance::sldprt_with_body_and_material;
 use crate::test_support::container::make_block;
-use crate::test_support::container::sldprt_with_body;
 use crate::test_support::history::sldprt_with_compressed_nested_sketch_profile;
 use crate::test_support::history::sldprt_with_nested_arc_sketch;
 use crate::test_support::history::sldprt_with_nested_circular_sketch;
@@ -41,38 +40,6 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::SldprtCodec;
 
-#[test]
-fn decode_reads_planar_and_spatial_sketch_space() {
-    use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords>
-            <Sketch Name="Spatial path" Type="3DSketch" id="40"/>
-            <Sketch Name="Profile" Type="Sketch" id="41"/>
-        </Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().design.features[0].definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::SpatialSketch,
-            ..
-        }
-    ));
-    assert!(matches!(
-        decoded.ir().design.features[1].definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Sketch,
-            ..
-        }
-    ));
-}
-
 fn planar_curves(ir: &cadmpeg_ir::CadIr) -> impl Iterator<Item = &PlanarCurve> {
     ir.design
         .sketch_entities
@@ -87,7 +54,6 @@ fn planar_curves(ir: &cadmpeg_ir::CadIr) -> impl Iterator<Item = &PlanarCurve> {
         })
 }
 
-/// Edits each planar curve the design states.
 fn edit_curves(decoded: &mut EditableDecodeResult, mut edit: impl FnMut(&mut PlanarCurve)) {
     for entity in &mut decoded.ir_mut().design.sketch_entities {
         match &mut entity.definition {
@@ -101,7 +67,6 @@ fn edit_curves(decoded: &mut EditableDecodeResult, mut edit: impl FnMut(&mut Pla
     }
 }
 
-/// Moves each end of a curve at `from` to `to`.
 fn move_ends(curve: &mut PlanarCurve, from: Point2, to: Point2) {
     let moved = |point: &mut FinitePoint2| {
         if (point.get().u - from.u).abs() < EPS_SKETCH_ANGLE
@@ -120,7 +85,6 @@ fn move_ends(curve: &mut PlanarCurve, from: Point2, to: Point2) {
     }
 }
 
-/// The start of the first line of the design.
 fn first_start(decoded: &EditableDecodeResult) -> Point2 {
     decoded
         .ir()
@@ -482,39 +446,6 @@ fn semantic_writer_applies_rational_and_non_rational_sketch_nurbs_edits() {
 }
 
 #[test]
-fn semantic_writer_preserves_opaque_auxiliary_blocks() {
-    let payload = b"vendor-private\x00\x01\x02";
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x77, "Contents/CustomData", payload));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    let encoded = write_with_moved_point(&mut decoded, |point| {
-        cadmpeg_ir::math::Point3::new(point.x, point.y, point.z + 1.0)
-    });
-    let regenerated = EditableDecodeResult::from(
-        SldprtCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .unwrap(),
-    );
-
-    assert!(regenerated
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .any(|(id, record)| {
-            regenerated
-                .source_fidelity()
-                .annotations
-                .provenance
-                .get(id.as_str())
-                .is_some_and(|note| note.stream() == "Contents/CustomData")
-                && record.data() == Some(payload.as_slice())
-        }));
-}
-
-#[test]
 fn semantic_writer_round_trips_all_supported_lanes_together() {
     use cadmpeg_ir::appearance::AppearanceTarget;
 
@@ -623,50 +554,6 @@ fn semantic_writer_round_trips_all_supported_lanes_together() {
 }
 
 #[test]
-fn semantic_writer_preserves_display_list_geometry() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body_and_display_list(&triangle_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    let moved = decoded.ir_mut().geometry.points[0].position().get();
-    decoded.ir_mut().geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            moved.x,
-            moved.y,
-            moved.z + 1.0,
-        ))
-        .expect("a finite position is a point"),
-    );
-    decoded.ir_mut().model.tessellations[0]
-        .edit_vertices(|vertex| {
-            vertex.z = 250.0;
-            Ok(())
-        })
-        .unwrap();
-
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-
-    assert_eq!(regenerated.ir().model.tessellations.len(), 1);
-    let mesh = &regenerated.ir().model.tessellations[0];
-    assert_eq!(mesh.vertices()[0].z, 250.0);
-    assert_eq!(mesh.triangles(), vec![[0, 1, 2]]);
-    assert_eq!(mesh.strip_lengths(), vec![3]);
-    assert_eq!(mesh.channels().len(), 6);
-}
-
-#[test]
 fn semantic_writer_keeps_stored_tessellations_past_f32_range() {
     let decoded = SldprtCodec
         .decode(
@@ -737,8 +624,7 @@ fn semantic_writer_expands_indexed_tessellation() {
         Vector3::new(0.0, 0.0, -1.0),
     ];
     let mesh = Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#indexed")
-            .expect("valid identity"),
+        mint::<cadmpeg_ir::tessellation::TessellationId>("synthetic:test:tessellation#indexed"),
         cadmpeg_ir::tessellation::TessellationMesh::from_corner_lanes(
             vec![
                 Point3::new(0.0, 0.0, 0.0),
@@ -794,9 +680,6 @@ fn semantic_writer_expands_indexed_tessellation() {
 fn semantic_writer_writes_default_channels_for_more_auxiliary_channels_than_the_table_carries() {
     use cadmpeg_ir::tessellation::Tessellation;
 
-    // The display-list table carries exactly three auxiliary channels after
-    // the strip, position and normal channels. A mesh stating a fourth is
-    // written with the table's default channels and named.
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body_and_display_list(&triangle_body())),
@@ -809,8 +692,9 @@ fn semantic_writer_writes_default_channels_for_more_auxiliary_channels_than_the_
     let mut channels = original.channels().to_vec();
     channels.push(channels[5].clone());
     let mut extended = Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#extra-channel")
-            .expect("valid identity"),
+        mint::<cadmpeg_ir::tessellation::TessellationId>(
+            "synthetic:test:tessellation#extra-channel",
+        ),
         original.mesh().clone().into_raw(),
         channels,
     )

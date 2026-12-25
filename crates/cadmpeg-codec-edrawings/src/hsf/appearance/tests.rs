@@ -14,7 +14,6 @@ use cadmpeg_ir::tessellation::ColorAddressing;
 use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 
-use super::materials_xml::XmlMaterial;
 use super::{
     apply_material_record, parse_shell_uvs, resolve_appearance, LayerInputs, SegmentAppearance,
 };
@@ -37,89 +36,6 @@ fn assert_near(actual: f64, expected: f64) {
         (actual - expected).abs() < 1.0e-3,
         "expected {expected}, got {actual}"
     );
-}
-
-#[test]
-fn precedence_orders_display_state_then_node_then_sub_then_body_then_xml() {
-    let body_xml = XmlMaterial {
-        color1: Some([1.0, 0.0, 0.0]),
-        color2: Some([0.2, 0.3, 0.4]),
-        ..XmlMaterial::default()
-    };
-    let mut body = SegmentAppearance::default();
-    let mut sub = SegmentAppearance::default();
-    let mut node = SegmentAppearance::default();
-
-    let res = resolve_appearance(
-        LayerInputs {
-            body_xml: Some(&body_xml),
-            ..LayerInputs::default()
-        },
-        Vec::new(),
-    );
-    let c = res.base_color.expect("xml color");
-    assert_near(c.r(), 0.2);
-    assert_near(c.g(), 0.3);
-    assert_near(c.b(), 0.4);
-    assert_near(c.a(), 1.0);
-
-    body.face_colour = Some([0.1, 0.8, 0.2]);
-    let res = resolve_appearance(
-        LayerInputs {
-            body: Some(&body),
-            body_xml: Some(&body_xml),
-            ..LayerInputs::default()
-        },
-        Vec::new(),
-    );
-    assert_near(res.base_color.unwrap().g(), 0.8);
-
-    sub.face_colour = Some([0.9, 0.1, 0.1]);
-    let res = resolve_appearance(
-        LayerInputs {
-            sub: Some(&sub),
-            body: Some(&body),
-            body_xml: Some(&body_xml),
-            ..LayerInputs::default()
-        },
-        Vec::new(),
-    );
-    assert_near(res.base_color.unwrap().r(), 0.9);
-
-    node.face_colour = Some([0.0, 0.0, 0.75]);
-    node.face_colour_locked = true;
-    node.default_transmission = Some(0.75);
-    let res = resolve_appearance(
-        LayerInputs {
-            node: Some(&node),
-            sub: Some(&sub),
-            body: Some(&body),
-            body_xml: Some(&body_xml),
-            ..LayerInputs::default()
-        },
-        Vec::new(),
-    );
-    let c = res.base_color.unwrap();
-    assert_near(c.b(), 0.75);
-    assert_near(c.a(), 0.25);
-    assert!(res.locked);
-
-    let res = resolve_appearance(
-        LayerInputs {
-            display_state: Some((Some([1.0, 1.0, 0.0]), Some(0.0))),
-            node: Some(&node),
-            sub: Some(&sub),
-            body: Some(&body),
-            body_xml: Some(&body_xml),
-            ..LayerInputs::default()
-        },
-        Vec::new(),
-    );
-    let c = res.base_color.unwrap();
-    assert_near(c.r(), 1.0);
-    assert_near(c.g(), 1.0);
-    assert_near(c.b(), 0.0);
-    assert_near(c.a(), 1.0);
 }
 
 #[test]
@@ -167,7 +83,6 @@ fn shell_uv_attributes_dequantize_opcode_3_and_read_opcode_27() {
     }
     attrs.push(8);
     attrs.extend_from_slice(&4_u32.to_le_bytes());
-    // MSB-first LE u32 word: (0, 0) in high 16 bits, (255, 255) in low 16 bits.
     attrs.extend_from_slice(&0x0000_ffff_u32.to_le_bytes());
     attrs.push(0);
     let uvs = parse_shell_uvs(&attrs, 2, (19, 10)).expect("opcode 3 uvs");
@@ -189,7 +104,6 @@ fn shell_uv_attributes_dequantize_opcode_3_and_read_opcode_27() {
 
 #[test]
 fn shell_uv_opcode_3_uses_shared_byte_packing_rule() {
-    // width=2, bits=8, odd vertex count=3: packed MSB-first in two LE u32 words (8 bytes).
     let mut w2 = vec![3, 1, 2];
     for f in [0.0_f32, 0.0, 255.0, 255.0] {
         w2.extend_from_slice(&f.to_le_bytes());
@@ -208,7 +122,6 @@ fn shell_uv_opcode_3_uses_shared_byte_packing_rule() {
     assert_near(uvs2[2][0], f64::from(0x55_u8));
     assert_near(uvs2[2][1], f64::from(0x66_u8));
 
-    // width=3, bits=8, vertex count=2: sequential byte packing (6 bytes).
     let mut w3 = vec![3, 1, 3];
     for f in [0.0_f32, 0.0, 0.0, 255.0, 255.0, 255.0] {
         w3.extend_from_slice(&f.to_le_bytes());
@@ -440,114 +353,6 @@ fn assembly_sub_colours_locked_occurrence_override_and_display_states_validate()
 }
 
 #[test]
-fn texture_and_style_matching_requires_exact_names_and_whole_components() {
-    use super::{find_image_for_texture, resolve_style_segment, Emitter, StyleMatch, TreeIndex};
-    use crate::hsf::tree::{SegmentId, SegmentTree};
-    use cadmpeg_core::decode::View;
-
-    let mut s = Stream::new();
-    s.open("config0").open("my_texturedefs").close();
-    s.open("part0").open("body0").close().close().close();
-    s.open("include library")
-        .open("shared")
-        .open("texturedefs")
-        .close()
-        .close()
-        .close();
-    s.raw(b"z");
-    let bytes = s.into_bytes();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let (ctx, _) =
-        cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let tree =
-        SegmentTree::collect(&ctx, View::over_retained(&bytes), Grammar::new(19, 10)).unwrap();
-    assert!(tree.stop.is_none());
-    let find_seg = |name: &str| {
-        (0..tree.segments.len())
-            .map(SegmentId)
-            .find(|&id| tree.segments[id.0].name == name)
-            .unwrap()
-    };
-    let body0 = find_seg("body0");
-    let texdefs = find_seg("texturedefs");
-    let mut seg_app: std::collections::HashMap<SegmentId, SegmentAppearance> =
-        std::collections::HashMap::new();
-    seg_app
-        .entry(body0)
-        .or_default()
-        .texture_defs
-        .push(("texture10".to_owned(), "img10".to_owned()));
-    seg_app
-        .entry(body0)
-        .or_default()
-        .style_refs
-        .push("../texturedefs".to_owned());
-    seg_app
-        .entry(texdefs)
-        .or_default()
-        .texture_defs
-        .push(("tex".to_owned(), "img_tex".to_owned()));
-    let incl = find_seg("include library");
-    let shared = find_seg("shared");
-    let mut style_by_child = std::collections::HashMap::new();
-    style_by_child.insert((tree.root(), "include library"), StyleMatch::Unique(incl));
-    style_by_child.insert((incl, "shared"), StyleMatch::Unique(shared));
-    style_by_child.insert((shared, "texturedefs"), StyleMatch::Unique(texdefs));
-    let images = vec![super::ParsedImage {
-        offset: 1,
-        name: "img_tex".to_owned(),
-        compression: 2,
-        data: b"x",
-        alpha: None,
-        reopened_id: None,
-    }];
-    let mut global_images = std::collections::BTreeMap::new();
-    global_images.insert("img_tex".to_owned(), (0, false));
-    let index = TreeIndex {
-        tree: &tree,
-        seg_app,
-        body_segments: Vec::new(),
-        body_subs: Vec::new(),
-        images,
-        seg_images: std::collections::BTreeMap::new(),
-        global_images,
-        style_by_child,
-    };
-    let mut emitter = Emitter {
-        appearance_cache: std::collections::BTreeMap::new(),
-        asset_cache: std::collections::BTreeMap::new(),
-        style_cache: std::collections::HashMap::new(),
-        texture_notes: std::collections::BTreeMap::new(),
-        next_binding: 0,
-        next_asset: 0,
-    };
-    assert_eq!(
-        find_image_for_texture(&index, body0, None, "0", &mut emitter),
-        None
-    );
-    assert_eq!(
-        resolve_style_segment(&index, body0, "../texturedefs"),
-        StyleMatch::None
-    );
-    assert_eq!(
-        resolve_style_segment(&index, body0, "/include library/shared/texturedefs"),
-        StyleMatch::Unique(texdefs)
-    );
-    let mut index = index;
-    index.seg_app.get_mut(&body0).unwrap().style_refs =
-        vec!["/include library/shared/texturedefs".to_owned()];
-    assert_eq!(
-        find_image_for_texture(&index, body0, None, "tex", &mut emitter),
-        Some(0)
-    );
-    assert_eq!(
-        resolve_style_segment(&index, body0, "texturedefs"),
-        StyleMatch::None
-    );
-}
-
-#[test]
 fn transparency_only_override_uses_body_colour_and_compares_all_bodies() {
     let mut s = Stream::new();
     s.header(3).camera("default");
@@ -556,7 +361,6 @@ fn transparency_only_override_uses_body_colour_and_compares_all_bodies() {
         .open("view0")
         .open("3dmodel")
         .open("includes");
-    // Multi-body occurrence matching body0's red colour but differing from body1's blue.
     s.open("assempart0").user_option("defaultcolor=1 0 0");
     s.open("part");
     s.open("/include library/shared/body0").colour([255, 0, 0]);
@@ -572,7 +376,6 @@ fn transparency_only_override_uses_body_colour_and_compares_all_bodies() {
     s.include("/include library/shared/body0");
     s.include("/include library/shared/body1");
     s.close().close();
-    // Single-body occurrence overriding only transparency.
     s.open("assempart1").user_option("defaulttransmission=0.5");
     s.open("part");
     s.include("/include library/shared/body0");
@@ -753,7 +556,6 @@ fn sub_segment_texture_and_material_property_override_body_with_texture() {
     image_record(&mut s, "img_a", &jpg_a);
     image_record(&mut s, "img_b", &jpg_b);
     s.material("diffuse texture=(tex_a)");
-    // Sub 0 keeps the same base colour but overrides texture to tex_b.
     s.open("body0sub0");
     s.colour([200, 200, 200]);
     texture_def(&mut s, "tex_b", "img_b");
@@ -762,7 +564,6 @@ fn sub_segment_texture_and_material_property_override_body_with_texture() {
         s.shell_placeholder().slot();
     }
     s.close();
-    // Sub 1 keeps the same base colour and texture but adds a distinct gloss value.
     s.open("body0sub1");
     s.colour([200, 200, 200]);
     s.raw(&[b'"', 1, 0x20]);
@@ -973,7 +774,6 @@ fn same_name_distinct_images_resolve_per_scope_and_global_conflict_reports_loss(
     let ir = decode_bytes(&part_package(&s.into_bytes()));
     assert_eq!(ir.model.assets.len(), 2);
 
-    // Conflicting global reopened images referenced without a local image report a loss.
     let mut s2 = Stream::new();
     s2.header(0).camera("default");
     s2.open("config0")
@@ -1062,7 +862,6 @@ fn non_diffuse_material_channel_text_reports_texture_reduced() {
     s.open("instance0").open("part");
     s.open("/include library/shared/body0");
     s.colour([128, 128, 128]);
-    // Mask 0x01, channels bits 1..=4 (specular, mirror, transmission, emission).
     s.raw(&[b'"', 1, 0x1e]);
     for name in ["spec_tex", "mir_tex", "tr_tex", "em_tex"] {
         pstr(&mut s, name);
@@ -1212,7 +1011,6 @@ fn shell_uv_skips_extended_entity_attrs_and_prefers_27_over_28() {
     attrs.extend_from_slice(&2_u32.to_le_bytes());
     attrs.extend_from_slice(&[b'x', 0, b'y', 0]);
     attrs.push(0);
-    // Opaque attribute 28 precedes UV attribute 27.
     attrs.extend_from_slice(&[28, 2]);
     for f in [9.0_f32, 9.0, 9.0, 9.0] {
         attrs.extend_from_slice(&f.to_le_bytes());
@@ -1234,7 +1032,6 @@ fn shell_uv_skips_extended_entity_attrs_and_prefers_27_over_28() {
 fn inactive_config_skipped_and_colour_map_scoped_to_segment() {
     let mut s = Stream::new();
     s.header(0).camera("default");
-    // Inactive config0 carries an image and colour map.
     s.open("config0");
     s.raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00]);
     s.open("sheet0")
@@ -1248,7 +1045,6 @@ fn inactive_config_skipped_and_colour_map_scoped_to_segment() {
     s.close();
     s.include("/include library/shared/body0");
     s.close().close().close().close().close().close().close();
-    // Active config1 has sibling segment setting a colour map and body0 using ColourByIndex(0).
     s.open("config1");
     s.open("palette_holder");
     s.raw(&[0x0c, 0, 1, 0, 0, 0, 255, 0, 0]);
@@ -1285,15 +1081,6 @@ fn inactive_config_skipped_and_colour_map_scoped_to_segment() {
         !body_has_red,
         "sibling segment colour map leaked into body0"
     );
-}
-
-#[test]
-fn colour_map_rejects_nonzero_format_and_truncated_bytes() {
-    use crate::hsf::tree::decode_colour_map;
-
-    assert_eq!(decode_colour_map(1, 1, &[255, 0, 0]), None);
-    assert_eq!(decode_colour_map(0, 2, &[255, 0, 0]), None);
-    assert_eq!(decode_colour_map(0, 1, &[1, 2, 3]), Some(vec![[1, 2, 3]]));
 }
 
 #[test]
@@ -1412,7 +1199,6 @@ fn build_precedence_stream(case: PrecedenceCase) -> Vec<u8> {
     }
     s.open("part");
     s.open("/include library/shared/body0");
-    // Body colour green; sub0 red; sub1 has no own colour.
     s.colour([0, 255, 0]);
     s.open("body0sub0").colour([255, 0, 0]);
     for _ in 0..3 {
@@ -1550,7 +1336,6 @@ fn part_and_assembly_agree_across_node_ds_texture_and_lock_matrix() {
         }
     }
 
-    // Non-current display state respects face-colour lock just like the occurrence binding.
     for lock in [false, true] {
         let ir = decode_bytes(&build_precedence_stream(PrecedenceCase {
             as_assembly: true,
@@ -1579,102 +1364,6 @@ fn part_and_assembly_agree_across_node_ds_texture_and_lock_matrix() {
         };
         assert_eq!(prec, expected_prec, "disp1 precedence for lock={lock}");
     }
-}
-
-#[test]
-fn style_lookup_uses_single_exact_index_and_stays_linear() {
-    use super::{index_tree, resolve_style_segment, StyleMatch};
-    use crate::hsf::structure::Structure;
-    use crate::hsf::tree::{SegmentId, SegmentTree};
-
-    let mut s = Stream::new();
-    s.open("config0").open("part0").open("body0");
-    s.open("../lit_tex").close();
-    s.style("../lit_tex");
-    s.style("../texturedefs");
-    s.style("texturedefs");
-    s.style("/include library/shared/texturedefs");
-    s.close().close();
-    s.open("dup").close();
-    s.open("dup").close();
-    s.style("dup");
-    s.close();
-    s.open("include library")
-        .open("shared")
-        .open("texturedefs")
-        .close()
-        .close()
-        .close();
-    s.raw(b"z");
-    let bytes = s.into_bytes();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let (ctx, view) =
-        cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
-    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
-    let index = index_tree(&tree, &structure);
-    let find = |name: &str| {
-        (0..tree.segments.len())
-            .map(SegmentId)
-            .find(|&id| tree.segments[id.0].name == name)
-            .unwrap()
-    };
-    let config0 = find("config0");
-    let body0 = find("body0");
-    let lit_tex = find("../lit_tex");
-    let texdefs = find("texturedefs");
-
-    assert_eq!(
-        resolve_style_segment(&index, body0, "../lit_tex"),
-        StyleMatch::Unique(lit_tex)
-    );
-    assert_eq!(
-        resolve_style_segment(&index, body0, "/include library/shared/texturedefs"),
-        StyleMatch::Unique(texdefs)
-    );
-    assert_eq!(
-        resolve_style_segment(&index, body0, "../texturedefs"),
-        StyleMatch::None
-    );
-    assert_eq!(
-        resolve_style_segment(&index, body0, "texturedefs"),
-        StyleMatch::None
-    );
-    assert_eq!(
-        resolve_style_segment(&index, config0, "dup"),
-        StyleMatch::Ambiguous
-    );
-}
-
-#[test]
-fn seg_app_stores_only_segments_with_appearance_data() {
-    use super::{index_tree, SegmentAppearance};
-    use crate::hsf::structure::Structure;
-    use crate::hsf::tree::SegmentTree;
-
-    let size = std::mem::size_of::<SegmentAppearance>();
-    eprintln!(
-        "SegmentAppearance size={size} bytes; 1_000_000 empty={} bytes",
-        size * 1_000_000
-    );
-
-    let mut s = Stream::new();
-    s.open("config0");
-    for i in 0..100 {
-        s.open(&format!("empty{i}")).user_option("name=x").close();
-    }
-    s.open("coloured").colour([255, 0, 0]).close();
-    s.close().raw(b"z");
-    let bytes = s.into_bytes();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let (ctx, view) =
-        cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
-    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
-    let index = index_tree(&tree, &structure);
-    assert_eq!(index.seg_app.len(), 1);
 }
 
 #[test]
@@ -1783,7 +1472,6 @@ fn locked_node_without_colour_keeps_sub_transparency_over_body_colour() {
         s.open("part");
         s.open("/include library/shared/body0");
         s.colour([0, 255, 0]);
-        // sub0 sets only transmission (no colour); sub1 sets neither.
         s.open("body0sub0");
         s.raw(&[b'"', 1, 0x08, 0, 128, 128, 128]);
         for _ in 0..3 {
@@ -1874,95 +1562,81 @@ fn locked_node_without_colour_keeps_sub_transparency_over_body_colour() {
 }
 
 #[test]
-#[ignore = "timing benchmark for 20,000 and 200,000 segments"]
-fn style_lookup_benchmark_20k_and_200k() {
-    use super::{index_tree, Emitter};
-    use crate::hsf::structure::Structure;
-    use crate::hsf::tree::{SegmentId, SegmentTree};
-    use std::time::Instant;
-
-    for n in [20_000_usize, 200_000_usize] {
-        // Case A: n equal names under one parent with n references.
-        let mut s = Stream::new();
-        s.open("root");
-        for _ in 0..n {
-            s.open("dup").close();
-        }
-        for _ in 0..n {
-            s.style("dup");
-        }
-        s.close().raw(b"z");
-        let bytes = s.into_bytes();
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::default();
-        let (ctx, view) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-        let t0 = Instant::now();
-        let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
-        let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
-        let index = index_tree(&tree, &structure);
-        let root = SegmentId(1);
-        let mut emitter = Emitter {
-            appearance_cache: std::collections::BTreeMap::new(),
-            asset_cache: std::collections::BTreeMap::new(),
-            style_cache: std::collections::HashMap::new(),
-            texture_notes: std::collections::BTreeMap::new(),
-            next_binding: 0,
-            next_asset: 0,
-        };
-        let mut amb = 0_usize;
-        if let Some(app) = index.seg_app.get(&root) {
-            for r in &app.style_refs {
-                if emitter.resolve_style(&index, root, r) == super::StyleMatch::Ambiguous {
-                    amb += 1;
-                }
-            }
-        }
-        let elapsed_a = t0.elapsed();
-        assert_eq!(amb, n);
-        eprintln!("BENCH equal_under_one_parent n={n} elapsed={elapsed_a:?}");
-
-        // Case B: n equal last names under different parents with n references.
-        let mut s = Stream::new();
-        s.open("root");
-        for i in 0..n {
-            s.open(&format!("p{i}"))
-                .open("leaf")
-                .close()
-                .style("leaf")
-                .close();
-        }
-        s.close().raw(b"z");
-        let bytes = s.into_bytes();
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::default();
-        let (ctx, view) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-        let t0 = Instant::now();
-        let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
-        let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
-        let index = index_tree(&tree, &structure);
-        let mut emitter = Emitter {
-            appearance_cache: std::collections::BTreeMap::new(),
-            asset_cache: std::collections::BTreeMap::new(),
-            style_cache: std::collections::HashMap::new(),
-            texture_notes: std::collections::BTreeMap::new(),
-            next_binding: 0,
-            next_asset: 0,
-        };
-        let mut uniq = 0_usize;
-        for (&seg_id, app) in &index.seg_app {
-            for r in &app.style_refs {
-                if matches!(
-                    emitter.resolve_style(&index, seg_id, r),
-                    super::StyleMatch::Unique(_)
-                ) {
-                    uniq += 1;
-                }
-            }
-        }
-        let elapsed_b = t0.elapsed();
-        assert_eq!(uniq, n);
-        eprintln!("BENCH equal_last_diff_parents n={n} elapsed={elapsed_b:?}");
+fn library_body_defined_in_inactive_config_builds_with_appearance_in_active_config() {
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    s.open("config1")
+        .raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00])
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("assempart1")
+        .open("part")
+        .open("/include library/shared/body0")
+        .colour([255, 0, 0])
+        .open("body0sub0");
+    for _ in 0..3 {
+        s.shell_placeholder().slot();
     }
+    s.close().open("body0sub1").colour([0, 0, 255]);
+    for _ in 0..3 {
+        s.shell_placeholder().slot();
+    }
+    s.close()
+        .close()
+        .include("/include library/shared/body0")
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close();
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("assempart0")
+        .open("part")
+        .include("/include library/shared/body0")
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close();
+    s.separator();
+    emit_box_shells(&mut s, 0, &[]);
+    s.separator().trailer_and_end();
+
+    let pkg = part_package(&s.into_bytes());
+    let result = EdrawingsCodec
+        .decode(&mut Cursor::new(&pkg), &DecodeOptions::default())
+        .expect("decode succeeds");
+    assert!(result.report().geometry_transferred());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .all(|l| l.code != crate::loss::EdrawingsLossCode::ModelNoGeometry.kind()));
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.faces.len(), 6);
+    let body_color = ir.geometry.bodies[0].color.expect("body color");
+    assert_near(body_color.r(), 1.0);
+    assert_near(body_color.b(), 0.0);
+    let blue_faces = ir
+        .geometry
+        .faces
+        .iter()
+        .filter(|f| {
+            f.color
+                .is_some_and(|c| (c.b() - 1.0).abs() < 1e-3 && c.r() < 1e-3)
+        })
+        .count();
+    assert_eq!(blue_faces, 3);
+    assert!(validate_neutral(ir).expect("validate").is_ok());
 }

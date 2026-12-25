@@ -62,9 +62,6 @@ pub(in crate::feature) fn project<'a>(
     projected
 }
 
-/// Whether an earlier feature names the result wrapper of a surface loft. The
-/// loft then stays native, and its note names the part-operation rule as the
-/// cause; the feature counts toward the surface-loft operation refusals.
 pub(in crate::feature) fn refuse_used_wrapper(
     source: &PmDcFeature,
     features: &[PmDcFeature],
@@ -87,7 +84,6 @@ pub(in crate::feature) fn refuse_used_wrapper(
     used
 }
 
-/// The result of a loft or sweep whose operation is admitted.
 fn result(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -127,11 +123,8 @@ fn result(
     Some(Ok(result))
 }
 
-/// Why a loft is not typed.
 enum Refusal {
-    /// The loft stays native.
     Native(NativeReason),
-    /// The decode fails.
     Codec(CodecError),
 }
 
@@ -141,7 +134,6 @@ impl From<NativeReason> for Refusal {
     }
 }
 
-/// The numeric parameter record and solved value that `reference` selects.
 fn section_parameter<'a>(
     token: &str,
     reference: crate::pmdc::PmDcReference,
@@ -224,12 +216,6 @@ fn face_loop_operands<'a, 't>(
     })
 }
 
-/// A positional surface loft: one sketch-wire section and one face-loop
-/// section. The sketch section selects the whole single closed profile of its
-/// consumed sketch.
-/// The face-loop section stays a native reference to its section record. The
-/// second label participant has the face-loop participant type, and the two
-/// sections select different wires.
 fn surface_loft<'a>(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -465,11 +451,6 @@ pub(super) fn zero_control(
         && matches!(property.kind, crate::feature::PmDcFeaturePropertyKind::Enumeration { family: crate::feature::PmDcFeatureEnumFamily::Auxiliary, type_value, value: 0 } if type_value == expected_type)
 }
 
-/// Resolve the selections of a refused sweep or solid loft through the
-/// profile joins, and keep each resolved read by the id of the selection
-/// record that states it. The design projection emits a resolved read where
-/// the join holds and keeps the selection unread where it does not, so a
-/// read is kept only under the joins an admitted operand uses.
 fn resolve_refused_selections(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -478,14 +459,10 @@ fn resolve_refused_selections(
 ) {
     let token = source.identity.segment_token.as_str();
     let sketches = participant_sketches(source, label, index);
-    // The profile joins append the loops they discover to the sketch profile
-    // tables; restore them so a refused operand leaves no side effect on the
-    // selections of later features.
     let added = index.profiles.added_loops();
     let mut reads = index.selection_reads.borrow_mut();
     match family {
         FeatureFamily::Sweep => {
-            // The section is the first selection of the slot-0 boundary patch.
             if let Some(record) =
                 crate::feature::slot_property(source, 0, index).and_then(|boundary| {
                     boundary
@@ -497,7 +474,6 @@ fn resolve_refused_selections(
             {
                 resolve_profile_selection(record, token, &sketches, index, &mut reads);
             }
-            // The path, and the guide rail of slot 11.
             for slot in [1, 11] {
                 if let Some(record) = crate::feature::slot_property(source, slot, index) {
                     resolve_path_selection(record, token, &sketches, index, &mut reads, slot == 1);
@@ -505,8 +481,6 @@ fn resolve_refused_selections(
             }
         }
         FeatureFamily::Loft => {
-            // The sections of slot 0, and the guide rails or the centre line
-            // of slot 7.
             for slot in [0, 7] {
                 let Some(list) = crate::feature::slot_property(source, slot, index) else {
                     continue;
@@ -531,8 +505,6 @@ fn resolve_refused_selections(
     index.profiles.restore_added_loops(added);
 }
 
-/// The kernel-entity link ordinal of a selection record that states a
-/// zero-value selection over a keyed wire.
 fn selection_link_ordinal(record: &PmDcFeatureProperty) -> Option<u32> {
     let link = match record.kind {
         PmDcFeaturePropertyKind::ProfileSelection {
@@ -553,10 +525,6 @@ fn selection_link_ordinal(record: &PmDcFeatureProperty) -> Option<u32> {
     link.record_ordinal()
 }
 
-/// Whether a loft-section record states a sketch wire, so that its keyed wire
-/// can join to the curves of a consumed sketch. A face-loop section stores its
-/// own source index, and source index 1 cannot be told apart from a sketch
-/// wire, so both forms stay unresolved.
 fn states_sketch_wire(record: &PmDcFeatureProperty) -> bool {
     let PmDcFeaturePropertyKind::LoftSection { source_value, .. } = record.kind else {
         return true;
@@ -564,9 +532,6 @@ fn states_sketch_wire(record: &PmDcFeatureProperty) -> bool {
     source_value == 1 && record.header.source_index != 1
 }
 
-/// Resolve a section selection to the sketch region its keyed wire bounds in
-/// one consumed planar sketch, under the boundary-patch join. A selection
-/// that no consumed sketch resolves, or that two resolve, stays unresolved.
 fn resolve_profile_selection(
     record: &PmDcFeatureProperty,
     token: &str,
@@ -592,10 +557,6 @@ fn resolve_profile_selection(
     reads.insert(record.id(), ResolvedSelection::Profile(read));
 }
 
-/// Resolve a path selection to the whole sketch curves its keyed wire runs
-/// along in one consumed sketch. A sweep path also keeps its stored straight
-/// wire edges when they join no sketch curve; a guide rail or centre line
-/// keeps only the sketch curve join. Any other wire stays unresolved.
 fn resolve_path_selection(
     record: &PmDcFeatureProperty,
     token: &str,

@@ -22,14 +22,12 @@ use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
 use crate::design::features::{composed_name_loss, stored_name};
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::canvas::DesignCanvasImage;
-use crate::records::decal::{DesignDecalImage, DesignDecalPlacement};
-use crate::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::canvas::DesignCanvasImage;
+use cadmpeg_f3d_native::records::decal::{DesignDecalImage, DesignDecalPlacement};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
-/// Give the canvases and decals of `features` the names that their image
-/// records store, and charge each of them that keeps a composed name.
 pub(super) fn names(
     features: &mut [crate::design::features::Feature<'_>],
     canvases: &[DesignCanvasImage],
@@ -76,7 +74,6 @@ pub(super) fn names(
     }
 }
 
-/// A canvas states its image, its frame and its opacity as options.
 pub(super) fn canvas(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let stored = source.read.canvas(source.scope)?;
     let image = source.read.image(&stored.id, stored.asset_name());
@@ -155,8 +152,6 @@ pub(super) fn canvas(source: &mut Source<'_>) -> Option<FeatureOperation> {
     })
 }
 
-/// A decal states its image, the faces of its target group, and the placement
-/// of its placement record.
 pub(super) fn decal(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let stored = source.read.decal(source.scope)?;
     let image = source.read.image(&stored.id, stored.asset.name())?;
@@ -295,7 +290,6 @@ fn place(
     })
 }
 
-/// The width and the height of a PNG or JPEG image, in pixels.
 fn pixel_size(image: &[u8]) -> Option<[u32; 2]> {
     let size = png_size(image).or_else(|| {
         JpegFrame::read(image).map(|frame| [frame.width.into(), frame.height.into()])

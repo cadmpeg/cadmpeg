@@ -1,45 +1,255 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The design operation of a hole.
 
+use std::collections::BTreeSet;
+
 use cadmpeg_ir::design::construction::{kinds, AnyConstruction, AxisValue, Construction, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::dressup::{Bore, Cone, Hole, HoleHead, HolePositions, HoleShape};
+use cadmpeg_ir::design::ops::dressup::{
+    Bore, Cone, Hole, HoleBottom, HoleHead, HolePositions, HoleShape,
+};
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::units::NonzeroVector3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::units::{NonzeroVector3, UnitVector3};
 
-use super::{coincident, resolved_construction, unread};
+use super::{coincident, mark_dim_bound, resolved_construction, unread, ParameterIndex, Stated};
 use crate::native::operation::{
-    Hole as HoleRecord, HoleChamfer, HoleExtent, HoleHead as HeadRecord, HolePosition,
+    Hole as HoleRecord, HoleChamfer, HoleExtent, HoleHead as HeadRecord, HolePosition, Operation,
 };
+use crate::om::feature_constructions::ResolvedHoleShape;
 
-pub(super) fn state(hole: &HoleRecord) -> FeatureOperation {
-    FeatureOperation::Hole(Box::new(Hole {
-        positions: positions(&hole.positions),
+pub(super) fn state(
+    hole: &HoleRecord,
+    operation: &Operation,
+    parameters: &ParameterIndex<'_>,
+) -> Stated {
+    let mut bound = BTreeSet::new();
+    let mut diameter = hole.diameter.map(Dimension::Literal);
+    let mut head = head(hole.head);
+    let mut bottom = None;
+    let mut extent = hole.extent.map(|extent| match extent {
+        HoleExtent::Through => Limit::ThroughAll,
+        HoleExtent::Blind(depth) => Limit::Amount(Dimension::Literal(depth.into())),
+    });
+
+    if let Some(resolved) = &hole.resolved {
+        let mut bore_dia_value = hole.diameter.map(PositiveLength::get);
+        let dia_name = match &resolved.shape {
+            ResolvedHoleShape::SimpleBlind {
+                diameter_expression,
+                ..
+            }
+            | ResolvedHoleShape::SimpleOpen {
+                diameter_expression,
+                ..
+            }
+            | ResolvedHoleShape::HeadedBlind {
+                diameter_expression,
+                ..
+            }
+            | ResolvedHoleShape::HeadedOpen {
+                diameter_expression,
+                ..
+            } => diameter_expression.as_str(),
+        };
+        if let Some(dim) = parameters.positive_length_dim(dia_name) {
+            mark_dim_bound(&mut bound, operation, &dim);
+            if let Some(param) = parameters.unique(dia_name, Quantity::LENGTH) {
+                bore_dia_value = ParameterIndex::cached_number(param);
+            }
+            diameter = Some(dim);
+        }
+
+        let resolve_head = |head: &mut Option<HoleHead>,
+                            bound: &mut BTreeSet<String>,
+                            head_dia_name: &str,
+                            second_name: &str| {
+            let head_dia = parameters.positive_length_dim(head_dia_name).filter(|_| {
+                let Some(bore_val) = bore_dia_value else {
+                    return true;
+                };
+                parameters
+                    .unique(head_dia_name, Quantity::LENGTH)
+                    .and_then(ParameterIndex::cached_number)
+                    .is_none_or(|head_val| head_val > bore_val)
+            });
+            if let Some(cbore_depth) = parameters.positive_length_dim(second_name) {
+                if let Some(ref d) = head_dia {
+                    mark_dim_bound(bound, operation, d);
+                }
+                mark_dim_bound(bound, operation, &cbore_depth);
+                *head = Some(HoleHead::Counterbore {
+                    diameter: head_dia,
+                    depth: Some(cbore_depth),
+                });
+            } else if let Some(csink_angle) = parameters.interior_angle_dim(second_name) {
+                if let Some(ref d) = head_dia {
+                    mark_dim_bound(bound, operation, d);
+                }
+                mark_dim_bound(bound, operation, &csink_angle);
+                *head = Some(HoleHead::Countersink(Cone {
+                    diameter: head_dia,
+                    depth: None,
+                    angle: Some(csink_angle),
+                }));
+            }
+        };
+
+        let resolve_bottom = |bottom: &mut Option<HoleBottom>,
+                              bound: &mut BTreeSet<String>,
+                              tip_name: Option<&str>| {
+            let Some(tip_name) = tip_name else {
+                return;
+            };
+            if let Some(angle_dim) = parameters.interior_angle_dim(tip_name) {
+                mark_dim_bound(bound, operation, &angle_dim);
+                *bottom = Some(HoleBottom::DrillPoint {
+                    angle: Some(angle_dim),
+                    depth_to: None,
+                });
+            } else if let Some(param) = parameters.unique(tip_name, Quantity::ANGLE) {
+                if ParameterIndex::cached_number(param) == Some(0.0) {
+                    *bottom = Some(HoleBottom::Flat);
+                }
+            }
+        };
+
+        match &resolved.shape {
+            ResolvedHoleShape::SimpleBlind {
+                depth_expression,
+                tip_angle_expression,
+                ..
+            } => {
+                if head.is_none() {
+                    head = Some(HoleHead::Plain);
+                }
+                if let Some(depth_dim) = parameters.positive_length_dim(depth_expression) {
+                    mark_dim_bound(&mut bound, operation, &depth_dim);
+                    let len_dim = match depth_dim {
+                        Dimension::Parameter(id) => Dimension::Parameter(id),
+                        Dimension::Negated(id) => Dimension::Negated(id),
+                        Dimension::Literal(v) => Dimension::Literal(v.into()),
+                    };
+                    extent = Some(Limit::Amount(len_dim));
+                }
+                resolve_bottom(&mut bottom, &mut bound, tip_angle_expression.as_deref());
+            }
+            ResolvedHoleShape::SimpleOpen { through, .. } => {
+                if head.is_none() {
+                    head = Some(HoleHead::Plain);
+                }
+                if *through && extent.is_none() {
+                    extent = Some(Limit::ThroughAll);
+                }
+            }
+            ResolvedHoleShape::HeadedBlind {
+                head_diameter_expression,
+                depth_expression,
+                head_second_expression,
+                tip_angle_expression,
+                ..
+            } => {
+                resolve_head(
+                    &mut head,
+                    &mut bound,
+                    head_diameter_expression,
+                    head_second_expression,
+                );
+                if let Some(depth_dim) = parameters.positive_length_dim(depth_expression) {
+                    mark_dim_bound(&mut bound, operation, &depth_dim);
+                    let len_dim = match depth_dim {
+                        Dimension::Parameter(id) => Dimension::Parameter(id),
+                        Dimension::Negated(id) => Dimension::Negated(id),
+                        Dimension::Literal(v) => Dimension::Literal(v.into()),
+                    };
+                    extent = Some(Limit::Amount(len_dim));
+                }
+                resolve_bottom(&mut bottom, &mut bound, tip_angle_expression.as_deref());
+            }
+            ResolvedHoleShape::HeadedOpen {
+                head_diameter_expression,
+                head_second_expression,
+                through,
+                ..
+            } => {
+                resolve_head(
+                    &mut head,
+                    &mut bound,
+                    head_diameter_expression,
+                    head_second_expression,
+                );
+                if *through && extent.is_none() {
+                    extent = Some(Limit::ThroughAll);
+                }
+            }
+        }
+    }
+
+    let (positions, direction) = if !hole.positions.is_empty() {
+        (positions(&hole.positions), direction(&hole.positions))
+    } else if let Some(resolved) = &hole.resolved {
+        if let Some((origin, dir)) = resolved.direct_placement {
+            (
+                HolePositions::Placed(vec![resolved_construction(Some(origin))]),
+                Some(resolved_construction(Some(dir))),
+            )
+        } else if !resolved.package_points.is_empty() {
+            (
+                HolePositions::Placed(
+                    resolved
+                        .package_points
+                        .iter()
+                        .copied()
+                        .map(|pt| resolved_construction(Some(pt)))
+                        .collect(),
+                ),
+                None,
+            )
+        } else {
+            (
+                HolePositions::Points {
+                    points: unread(),
+                    centers: None,
+                },
+                None,
+            )
+        }
+    } else {
+        (
+            HolePositions::Points {
+                points: unread(),
+                centers: None,
+            },
+            None,
+        )
+    };
+
+    let mut stated = Stated::partly_read(FeatureOperation::Hole(Box::new(Hole {
+        positions,
         start: None,
-        direction: direction(&hole.positions),
+        direction,
         shape: HoleShape::Bore(Bore {
-            diameter: hole.diameter.map(Dimension::Literal),
-            head: head(hole.head),
+            diameter,
+            head,
             taper: None,
-            bottom: None,
+            bottom,
             near_chamfer: hole.near_chamfer.map(chamfer),
             neck_chamfer: None,
             far_chamfer: hole.far_chamfer.map(chamfer),
         }),
-        extent: hole.extent.map(|extent| match extent {
-            HoleExtent::Through => Limit::ThroughAll,
-            HoleExtent::Blind(depth) => Limit::Amount(Dimension::Literal(depth.into())),
-        }),
+        extent,
         standard: None,
         thread: None,
         targets: None,
         series: Vec::new(),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
-    }))
+    })));
+    stated.bound = bound;
+    stated
 }
 
 const CONE: Cone = Cone {
@@ -75,8 +285,6 @@ fn unit(direction: NonzeroVector3) -> Option<UnitVector3> {
     UnitVector3::normalized_nonzero(direction.into())
 }
 
-/// The positions of a hole. Where the decoder reads only the line a hole lies
-/// on, its position is a point on that line.
 fn positions(positions: &[HolePosition]) -> HolePositions {
     let placed = positions
         .iter()
@@ -105,7 +313,6 @@ fn position(position: &HolePosition) -> Option<Construction<kinds::Point>> {
     })
 }
 
-/// The drilling direction that every position states.
 fn direction(positions: &[HolePosition]) -> Option<Construction<kinds::Direction>> {
     let mut shared = None;
     for position in positions {

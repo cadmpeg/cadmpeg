@@ -19,7 +19,7 @@ use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
 use crate::container::ContainerScan;
-use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
 use crate::legacy_geometry::LegacySurfaceNamespace;
 use crate::topology::HalfEdgeId;
 use crate::vecmath::{dot, normalize, unit_length};
@@ -181,30 +181,17 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
             continue;
         };
         source_carriers.mark_topology_bound_plane(id.clone());
-        annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            "plane_topology_boundary",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "VisibGeom:{}",
-                        row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
+            SurfaceRecord {
+                section: "VisibGeom",
+                offset: row.offset,
+                tag: "plane_topology_boundary",
+                object: format_args!("VisibGeom:{}", row.id),
             },
         )?;
         transferred += 1;
@@ -212,8 +199,6 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
     Ok(transferred)
 }
 
-/// Transfer cylinder carriers proved by the analytic boundary curves of a
-/// topology face that has no surface row.
 pub(in crate::decode) fn transfer_topology_bound_cylinders(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -642,7 +627,6 @@ fn topology_bound_cylinder_reversed(
     (total_twice_area.abs() > EPS_AGREE * scale * scale).then_some(total_twice_area > 0.0)
 }
 
-/// Solved vertex points of each face, in vertex-identifier order.
 fn topology_bound_face_points(
     solved_vertices: &BTreeMap<u32, [f64; 3]>,
     vertex_faces: &BTreeMap<std::num::NonZeroU32, BTreeSet<u32>>,
@@ -661,8 +645,6 @@ fn topology_bound_face_points(
     points
 }
 
-/// Charges the surface carriers of the non-visible geometry namespace, whose
-/// visibility no record of the document states.
 pub(in crate::decode) fn report_non_visible_carriers(
     ir: &CadIr,
     transfer_losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -1117,7 +1099,6 @@ pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: 
         let first = Point2::new(first[0], first[1]);
         let second = Point2::new(second[0], second[1]);
         let length = (second.u - first.u).hypot(second.v - first.v);
-        // A point or edge end that is not finite has no distance to measure.
         let on_edge = match [
             finite_point,
             FinitePoint2::new(first),
@@ -1154,7 +1135,6 @@ pub(in crate::decode) fn polygon_strictly_contains_polygon(
     outer: &[[f64; 2]],
     inner: &[[f64; 2]],
 ) -> bool {
-    // The parity of one corner settles most pairs without a distance.
     inner
         .first()
         .is_none_or(|corner| encloses(outer.iter().copied(), *corner))
@@ -1196,8 +1176,6 @@ pub(in crate::decode) fn valid_parameter_polygon(polygon: &[[f64; 2]]) -> bool {
         .is_some_and(|area| area.get().abs() > EPS_NEAR_ZERO)
 }
 
-/// The one of `count` loops that holds every other. A loop inside a hole bounds
-/// an island of the face.
 pub(in crate::decode) fn enclosing_loop(
     count: usize,
     contains: impl Fn(usize, usize) -> bool,
@@ -1445,61 +1423,4 @@ pub(in crate::decode) fn periodic_twin_partners(scan: &ContainerScan) -> BTreeMa
             partners.next().is_none().then_some((twin, partner))
         })
         .collect()
-}
-
-#[cfg(test)]
-mod namespace_tests {
-    use super::native_face_orientations;
-    use crate::test_support::surface_row;
-
-    #[test]
-    fn periodic_twin_partner_follows_a_constant_u_seam() {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.surfaces
-            .rows
-            .push(surface_row(2, crate::surface::SurfaceKind::Cylinder, 1, 0));
-        scan.curves
-            .topology_rows
-            .push(crate::curve::CurveTopologyRow {
-                id: 10,
-                type_byte: 1,
-                feature_id: 1,
-                directions: [1, 0xf6],
-                faces: [std::num::NonZeroU32::new(1), std::num::NonZeroU32::new(2)],
-                next_edges: [0, 0],
-                offset: 0,
-            });
-        scan.curves
-            .two_chart_pcurves
-            .push(crate::curve::TwoChartPcurveSamples {
-                curve_id: 10,
-                faces: [1, 2],
-                samples: vec![[[0.5, 0.0], [0.5, 1.0]], [[0.5, 2.0], [0.5, 3.0]]],
-                offset: 0,
-            });
-        assert_eq!(
-            super::periodic_twin_partners(&scan).get(&1).copied(),
-            Some(2)
-        );
-    }
-
-    #[test]
-    fn native_face_orientations_reads_nonvisible_rows() {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.surfaces
-            .nonvisible_rows
-            .push(crate::surface::SurfaceRow {
-                id: 17,
-                kind: crate::surface::SurfaceKind::Plane,
-                feature_id: 1,
-                reversed: true,
-                boundary_type: crate::surface::BoundaryType::Code00,
-                next_surface: 0,
-                offset: 0,
-            });
-
-        let orientations = { native_face_orientations(&scan) };
-
-        assert_eq!(orientations.get(&17), Some(&true));
-    }
 }

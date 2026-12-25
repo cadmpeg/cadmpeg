@@ -3,9 +3,9 @@ use super::*;
 
 #[test]
 fn a_work_axis_names_the_sketch_point_that_its_selection_identifies() {
-    use crate::bytes::reference_fields::ReadField;
-    use crate::records::feature::datum_input::DesignDatumInput;
-    use crate::records::feature::work_axes::{
+    use cadmpeg_f3d_native::bytes::reference_fields::ReadField;
+    use cadmpeg_f3d_native::records::feature::datum_input::DesignDatumInput;
+    use cadmpeg_f3d_native::records::feature::work_axes::{
         AxisReference, AxisReferenceRun, DesignWorkAxisCandidate, DesignWorkAxisConstruction,
         DesignWorkAxisSource,
     };
@@ -116,12 +116,12 @@ fn a_work_axis_names_the_sketch_point_that_its_selection_identifies() {
 #[test]
 fn a_work_point_names_the_planar_or_spatial_sketch_point() {
     use crate::layout::work_point_sketch_point_identity as layout;
-    use crate::records::feature::work_geometry::{
+    use cadmpeg_core::decode::u64_from_index;
+    use cadmpeg_f3d_native::records::feature::work_geometry::{
         DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
         DesignWorkPointRule, DesignWorkPointRuleForm, DesignWorkPointSketchPointIdentityForm,
         DesignWorkPointSketchPointSelection, DesignWorkPointSketchPointSelectionDraft,
     };
-    use cadmpeg_core::decode::u64_from_index;
     use cadmpeg_ir::design::ops::sketch::{
         EntityDefinition, PlanarCurve, SketchEntity, SpatialCurve,
     };
@@ -133,7 +133,7 @@ fn a_work_point_names_the_planar_or_spatial_sketch_point() {
     let selection = DesignWorkPointSketchPointSelection::try_new(
         record_index,
         DesignWorkPointSketchPointSelectionDraft {
-            class_tag: crate::records::references::DesignClassTag::try_from("264".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("264".to_owned())
                 .unwrap(),
             asset_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
                 .to_owned()
@@ -146,7 +146,7 @@ fn a_work_point_names_the_planar_or_spatial_sketch_point() {
                 .unwrap(),
             context_id_offset: 50,
             serialization_form:
-                crate::records::topology::entity_selection::SelectionSerializationForm::Zero,
+                cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm::Zero,
             identity_record_index: record_index + 3,
             identity_record_offset: identity_offset,
             identity_form: DesignWorkPointSketchPointIdentityForm::default(),
@@ -170,11 +170,12 @@ fn a_work_point_names_the_planar_or_spatial_sketch_point() {
         })),
     )
     .unwrap();
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         DesignFeatureKind::WorkPoint,
         10,
-    );
+    )
+    .unwrap();
     if let DesignScopePayloadMut::WorkPoint(slot) = scope.payload_mut() {
         *slot = Some(DesignWorkPointConstruction {
             point_record_index: 41,

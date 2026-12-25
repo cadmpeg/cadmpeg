@@ -22,9 +22,6 @@ use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::scalars::FeatureObjects;
 
 impl<'a> Decoded<'a> {
-    /// Gives each sketch of `histories` the scalars of the `Config-N` lanes
-    /// of `lanes` that it holds and that no earlier reading gave a feature,
-    /// under the names for which it holds none.
     pub(in crate::design_v11) fn hold_companion_dimensions(
         &mut self,
         histories: &'a [FeatureHistory],
@@ -73,11 +70,6 @@ impl<'a> Decoded<'a> {
         }
     }
 
-    /// Gives the dimensions of `histories` whose feature holds no scalar
-    /// under their name the lengths that the display dimensions of the
-    /// feature's object show. A feature that shows a dimension of another
-    /// class gives none: the number of the dimension can be the value of that
-    /// one.
     pub(in crate::design_v11) fn hold_displayed_dimensions(
         &mut self,
         histories: &'a [FeatureHistory],
@@ -119,8 +111,6 @@ impl<'a> Decoded<'a> {
     }
 }
 
-/// The object numbers of `numbers` that one object holds: a number that
-/// several objects hold names none of them.
 fn borne_once(numbers: impl Iterator<Item = u32>) -> HashSet<u32> {
     let (mut once, mut again) = (HashSet::new(), HashSet::new());
     for number in numbers {
@@ -132,7 +122,6 @@ fn borne_once(numbers: impl Iterator<Item = u32>) -> HashSet<u32> {
     once
 }
 
-/// The history records in the order of their object numbers.
 struct Holders<'a>(Vec<(u32, &'a Feature)>);
 
 impl<'a> Holders<'a> {
@@ -146,9 +135,6 @@ impl<'a> Holders<'a> {
         Self(records)
     }
 
-    /// The sketch record that holds the dimension object `object` named
-    /// `name`: the one record with the greatest object number below it, where
-    /// it is a sketch that shows a dimension of that name.
     fn of(&self, object: u32, name: &str) -> Option<&'a str> {
         let after = self.0.partition_point(|&(number, _)| number < object);
         let mut before = self.0[..after].iter().rev();

@@ -34,8 +34,6 @@ use crate::feature::history_bodies::{HeldBody, Role, StateRecords};
 use crate::feature::history_states::{Binding, FeatureHistoryState, StateRef};
 use crate::loss::InventorLossCode;
 
-/// The native arena of the history states that evaluations and the
-/// current state name.
 const HISTORY_STATES: &str = "history_states";
 
 /// One history state that an evaluation or a current state states: the
@@ -59,17 +57,13 @@ impl HistoryState {
     }
 }
 
-/// The place in the timeline of the state that holds a history body.
 struct Placed<'a> {
-    /// The feature the body is the result or the input of.
     feature: &'a FeatureId,
-    /// Index of the position's member in the timeline; `None` for the start.
     index: Option<usize>,
     position: Position,
     ordinal: u32,
 }
 
-/// One evaluation to state, and the history bodies its state holds.
 struct Planned<'a> {
     position: Position,
     ordinal: u32,
@@ -86,19 +80,6 @@ pub(crate) struct Evidence<'a> {
     pub(crate) states: &'a BTreeMap<u32, StateRecords>,
 }
 
-/// State each decoded history state that holds a history body as the
-/// evaluation of its timeline position, state the history state at the
-/// current position as the current state's record where it is the current
-/// geometry, and charge each other history body. `fidelity` holds the
-/// bytes of the undecoded records the document holds. The undecoded
-/// records that the stated states reference and the document does not hold
-/// are added to `retained`, with the ordinal of their state.
-///
-/// # Errors
-///
-/// Returns a codec error where an evaluation id does not mint, the history
-/// states do not serialize, the document's undecoded records do not read,
-/// or the decode's resource policy refuses the work.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -322,8 +303,6 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Resolve the referenced unknowns of one state against the document-wide byte
-/// images. Publish newly needed records only after every reference closes.
 fn close_state<'a>(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -372,9 +351,6 @@ fn close_state<'a>(
     Ok(None)
 }
 
-/// Whether the operation of the feature of `body` names the body: a split by
-/// its input, and a stored operation by its result bodies. With `write` the
-/// stored operation's result is set to the body first.
 fn name_body(ir: &mut CadIr, body: &HeldBody, write: bool) -> bool {
     let Ok(index) = ir
         .design
@@ -399,14 +375,11 @@ fn name_body(ir: &mut CadIr, body: &HeldBody, write: bool) -> bool {
     }
 }
 
-/// The ordered container that holds the current state of the part scope.
 struct Timeline {
     scope: ProductDefinitionId,
-    /// The position of the current state.
     at: Position,
     id: ContainerId,
     members: Vec<Member>,
-    /// The records of the current state.
     records: Topology,
 }
 
@@ -430,10 +403,6 @@ fn timeline(ir: &CadIr) -> Option<Timeline> {
     })
 }
 
-/// The index of the member whose state is the state at `at`: the nearest
-/// member at or before the member that `at` is after that has a state of
-/// its own. `None` for a start position, for a member that is not in
-/// `members`, and where no such member has a state.
 fn state_index(ir: &CadIr, members: &[Member], at: &Position) -> Option<usize> {
     let Position::After(member) = at else {
         return None;
@@ -444,9 +413,6 @@ fn state_index(ir: &CadIr, members: &[Member], at: &Position) -> Option<usize> {
         .rposition(|member| has_state(ir, member))
 }
 
-/// The position whose state holds `body`: the state after a Base, and the
-/// state entering a Split, which is after the nearest earlier member that
-/// is a feature with a state, else the timeline's start.
 fn place<'a>(
     ir: &CadIr,
     timeline: &ContainerId,
@@ -519,14 +485,10 @@ fn stateless(ir: &CadIr, feature: &FeatureId) -> bool {
     ir.is_stateless(feature, None).unwrap_or(false)
 }
 
-/// Whether `member` is a feature that is not stateless.
 fn has_state(ir: &CadIr, member: &Member) -> bool {
     matches!(member, Member::Feature(feature) if !stateless(ir, feature))
 }
 
-/// Charge what no design record states of `body`: the feature that produces
-/// or consumes it where the feature's operation does not name it, and the
-/// identifier of its state where no `recorded` state holds it.
 fn charge_unnamed(body: &HeldBody, named: bool, recorded: bool, losses: &mut Vec<LossNote>) {
     if body.role == Role::Result && !body.stated {
         let reason = if body.result_key_absent {

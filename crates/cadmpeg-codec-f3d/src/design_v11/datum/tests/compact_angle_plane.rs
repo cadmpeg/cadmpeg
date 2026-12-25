@@ -2,14 +2,14 @@
 use super::*;
 use crate::design::decode::placement_construction::work_planes::bind;
 use crate::design_v11::parameters::OwnerPlace;
-use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-use crate::records::feature::path_features::pipe::SELECTION_BASE;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+use cadmpeg_f3d_native::records::feature::path_features::pipe::SELECTION_BASE;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignWorkPlaneInput, DesignWorkPlaneInputSelection, DesignWorkPlaneSketchCurveInput,
 };
-use crate::records::placement_construction::PlacementReference;
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_placement::{
+use cadmpeg_f3d_native::records::placement_construction::PlacementReference;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -25,9 +25,6 @@ const CURVE_RECORD: u32 = 21;
 const CURVE_ID: u64 = 11;
 const SELECTION_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 
-/// The target of the axis input of a compact angle plane whose reference table
-/// is its `RotateAngle` owner, the selection `AXIS` and the placement, where
-/// the frame records `selections` and the design holds one sketch line.
 fn axis_target(selections: Vec<DesignWorkPlaneInput>) -> PickTarget {
     let mut placement = crate::test_support::work_plane::placements().remove(0);
     placement.fields.ref_type.value = ANGLE_REF_TYPE;
@@ -42,7 +39,9 @@ fn axis_target(selections: Vec<DesignWorkPlaneInput>) -> PickTarget {
     assert!(bind(&mut scopes, std::slice::from_ref(&placement)).is_empty());
     scopes[0].work_plane_frame_mut().unwrap().input_selections = Some(selections);
     let list = (
-        crate::ids::native_stream(&scopes[0].id).unwrap().to_owned(),
+        cadmpeg_f3d_native::ids::native_stream(&scopes[0].id)
+            .unwrap()
+            .to_owned(),
         scopes[0].record_index,
     );
     let mut document = Document::new(scopes);

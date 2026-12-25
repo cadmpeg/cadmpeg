@@ -23,13 +23,10 @@ use crate::design::scope::{root_role, BrepSegmentName, BrepSegmentRole, PmDcMode
 use crate::design::DesignInventory;
 use crate::record_identity::RecordIdentity;
 
-/// Content-header flag bit of a suppressed feature or sketch record.
 pub(crate) const SUPPRESSED_FLAG: u32 = 0x0000_0004;
 
-/// Content-header flag bit of a shown work-plane, work-axis, or work-point record.
 pub(crate) const SHOWN_FLAG: u32 = 0x0000_4000;
 
-/// Kind of a record that occupies a history position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HistoryNodeKind {
     Feature,
@@ -38,22 +35,16 @@ pub(crate) enum HistoryNodeKind {
     WorkPlane,
     WorkAxis,
     WorkPoint,
-    /// A user coordinate system.
     WorkFrame,
 }
 
-/// The folder that holds a work-geometry record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WorkGeometryHolder {
-    /// A work item of the user, listed at the top or inside a feature.
     User,
-    /// The document's own planes, axes, and point, held by the origin folder.
     OriginFolder,
-    /// An item of a user coordinate system.
     CoordinateSystem,
 }
 
-/// Position and state of one record in the browser history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct HistoryPlacement {
     pub(crate) ordinal: u64,
@@ -61,11 +52,9 @@ pub(crate) struct HistoryPlacement {
     pub(crate) below_end_of_part: bool,
     pub(crate) model_history: bool,
     pub(crate) model_root: u32,
-    /// The folder that holds a work-geometry record.
     pub(crate) holder: WorkGeometryHolder,
 }
 
-/// Ordered history placements keyed by record ordinal in one segment.
 #[derive(Debug, Default)]
 pub(crate) struct History {
     pub(super) placements: HashMap<u32, HistoryPlacement>,
@@ -78,8 +67,6 @@ impl History {
         self.placements.get(&ordinal).copied()
     }
 
-    /// The placement of a seed that the pattern or mirror at `consumer` can
-    /// repeat: a feature or a pattern that stands earlier in the history.
     pub(crate) fn seed(
         &self,
         ordinal: u32,
@@ -98,9 +85,7 @@ struct Walk<'a, 'b> {
     ctx: &'b DecodeContext<'a>,
     labels: &'b HashMap<u32, &'b PmDcFeatureLabel>,
     kinds: &'b HashMap<u32, Kind>,
-    /// The work-geometry records the origin folder holds.
     origin_members: &'b HashSet<u32>,
-    /// The work-geometry records a user coordinate system holds.
     coordinate_system_members: &'b HashSet<u32>,
     visited: HashSet<u32>,
     history: History,
@@ -113,12 +98,6 @@ enum Kind {
     EndOfPart,
 }
 
-/// Build the browser history of `token` from its model roots.
-///
-/// The segment must have exactly one document model root; otherwise it has
-/// no history. The document model root is walked first, then the
-/// flat-pattern model roots in record order. A root whose B-rep segment does
-/// not resolve, or that does not own exactly one label, contributes no history.
 pub(super) fn build(
     ctx: &DecodeContext<'_>,
     token: &str,
@@ -155,11 +134,8 @@ pub(crate) struct HistoryRecords<'a> {
     pub(crate) sketches: &'a [crate::sketch::PmDcSketch],
     pub(crate) spatial_sketches: &'a [crate::sketch::spatial::Record],
     pub(crate) work_planes: &'a [PmDcWorkPlane],
-    /// The feature properties, among them the work axis and work point records.
     pub(crate) properties: &'a [PmDcFeatureProperty],
-    /// The origin folders of the segment.
     pub(crate) origin_folders: &'a [RecordIdentity],
-    /// The user coordinate systems of the segment.
     pub(crate) user_coordinate_systems: &'a [RecordIdentity],
     pub(crate) roots: &'a [PmDcModelRoot],
     pub(crate) segments: &'a [BrepSegmentName],
@@ -290,8 +266,6 @@ pub(crate) fn build_records(
     {
         add_kind(record.identity.record_ordinal, Kind::EndOfPart);
     }
-    // The work-geometry records the origin folder and each user coordinate
-    // system hold are theirs wherever else a label lists them.
     let mut origin_members = HashSet::new();
     let mut coordinate_system_members = HashSet::new();
     for (folders, members) in [
@@ -346,11 +320,6 @@ pub(crate) fn build_records(
     Ok(walk.history)
 }
 
-/// Whether a history node of `consumer` kind consumes a label participant of
-/// `member` kind. A feature or pattern consumes its sketches. A work plane,
-/// axis, point, or coordinate system also consumes the work geometry it is
-/// built from; a work item listed only in another work item's label takes its
-/// position before that item.
 fn consumes(consumer: HistoryNodeKind, member: Option<Kind>) -> bool {
     match member {
         Some(Kind::Node(HistoryNodeKind::Sketch)) => true,

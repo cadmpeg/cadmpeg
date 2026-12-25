@@ -62,7 +62,6 @@ fn wrap_point_with_product(context_ref: &str, units_section: &str) -> String {
 
 #[test]
 fn step_reader_states_declared_units_and_assumed_millimetre_default() {
-    // 1. Declared SI millimetres: X = 1.0 mm, declared SI (.MILLI.,.METRE.), no unit loss.
     let mm_step = wrap_point_with_product(
         "GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2))",
         "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
@@ -90,7 +89,6 @@ fn step_reader_states_declared_units_and_assumed_millimetre_default() {
             || loss.code == StepLossCode::DocumentLengthUnitUnresolved.kind()
     }));
 
-    // 2. Declared SI metres: X = 1000.0 mm, declared SI ($ + .METRE.), no unit loss.
     let m_step = wrap_point_with_product(
         "GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2))",
         "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.));\n\
@@ -117,7 +115,6 @@ fn step_reader_states_declared_units_and_assumed_millimetre_default() {
             || loss.code == StepLossCode::DocumentLengthUnitUnresolved.kind()
     }));
 
-    // 3. Declared conversion-based inches: X = 25.4 mm, full conversion chain exposed, no unit loss.
     let inch_step = wrap_point_with_product(
         "GLOBAL_UNIT_ASSIGNED_CONTEXT((#3,#4))",
         "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
@@ -149,7 +146,6 @@ fn step_reader_states_declared_units_and_assumed_millimetre_default() {
             || loss.code == StepLossCode::DocumentLengthUnitUnresolved.kind()
     }));
 
-    // 4. Unspecified length unit: X = 1.0 mm, explicit assumed default + warning loss.
     let unspecified_step = wrap_point_with_product(
         "GLOBAL_UNIT_ASSIGNED_CONTEXT((#1))",
         "#1=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));",
@@ -217,7 +213,6 @@ fn step_reader_reports_unresolvable_length_unit_explicitly() {
 
 #[test]
 fn step_reader_exposes_chained_conversion_unit_and_conflicting_contexts() {
-    // Chained conversion: foot -> 12.0 * inch -> 25.4 * .MILLI. .METRE. = 304.8 mm.
     let chained_step = wrap_point_with_product(
         "GLOBAL_UNIT_ASSIGNED_CONTEXT((#5,#6))",
         "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
@@ -247,7 +242,6 @@ fn step_reader_exposes_chained_conversion_unit_and_conflicting_contexts() {
         Some(UnitSymbol::Ft)
     );
 
-    // Conflicting contexts: #5 declares mm, #6 declares inch.
     let conflict_step = "\
          #1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
          #2=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#1);\n\
@@ -323,8 +317,6 @@ fn step_writer_marks_si_millimetre_length_units_regenerated_and_drops_others() {
     assert!(omitted[0].message.contains("millimetres"));
 }
 
-/// An exchange with an empty DATA section states no length and no angle, so no
-/// unit is missing from it.
 #[test]
 fn an_exchange_without_instances_has_no_unit_to_assume() {
     let reported = |records: &str| {

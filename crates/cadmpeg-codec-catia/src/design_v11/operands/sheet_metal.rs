@@ -34,7 +34,6 @@ use crate::operation::{
 const HALF_TURN_DEGREES: f64 = 180.0;
 const RIGHT_ANGLE_DEGREES: f64 = 90.0;
 
-/// The options of a feature, by field or property name.
 type Options = Vec<(String, OptionValue)>;
 
 const fn unread<O: MemberOrder>() -> Selection<O> {
@@ -49,7 +48,6 @@ fn parameter<T>(id: Option<ParameterId>) -> Option<Dimension<T>> {
     id.map(Dimension::Parameter)
 }
 
-/// The bend whose stored radius is that of its inner face.
 fn inside(radius: Option<ParameterId>) -> BendSpec {
     BendSpec {
         radius_side: radius.is_some().then_some(RadiusSide::Inside),
@@ -64,7 +62,6 @@ fn native(name: &str) -> Result<SheetMetalKind, CodecError> {
         .ok_or_else(|| CodecError::malformed("CATIA sheet-metal class name is blank"))
 }
 
-/// The unread kind of a flange, whose fields a reader fills.
 fn flange(bend: BendSpec) -> Flange {
     Flange {
         edges: unread(),
@@ -80,7 +77,6 @@ fn flange(bend: BendSpec) -> Flange {
     }
 }
 
-/// Whether the length that `flange` measures from its datum is its height.
 const fn is_distance(flange: &Flange) -> bool {
     matches!(flange.height, Some(FlangeHeight::Distance(_)))
 }
@@ -90,8 +86,6 @@ const fn is_parameter<T>(dimension: Option<&Dimension<T>>) -> bool {
 }
 
 impl<'a> Reader<'_, 'a> {
-    /// The operands of a sheet-metal feature of `class`. A class with no
-    /// reading keeps each record that its fields select as an option.
     pub(super) fn sheet_metal(
         &mut self,
         record: &NamedRecord<'a>,
@@ -118,12 +112,10 @@ impl<'a> Reader<'_, 'a> {
         Ok(operands)
     }
 
-    /// The integer of the record that field `name` selects.
     fn number(&self, record: &NamedRecord<'a>, name: &str) -> Option<i32> {
         self.select(record, name)?.value()?.integer()
     }
 
-    /// The length that field `name` selects, where it is not zero.
     fn shift(
         &self,
         record: &NamedRecord<'a>,
@@ -139,8 +131,6 @@ impl<'a> Reader<'_, 'a> {
         }
     }
 
-    /// The turn of a bend between two walls at the angle that field `name`
-    /// selects. A right angle is its own supplement.
     fn turn_between(
         &self,
         record: &NamedRecord<'a>,
@@ -156,7 +146,6 @@ impl<'a> Reader<'_, 'a> {
         Ok(Angle::new(turn).map(Dimension::Literal))
     }
 
-    /// The values of the fields and the properties `names` of `record`.
     pub(super) fn kept(
         &self,
         record: &NamedRecord<'a>,
@@ -193,8 +182,6 @@ impl<'a> Reader<'_, 'a> {
         Ok(options)
     }
 
-    /// The relief at each end of the bends that the records of field `name`
-    /// describe.
     fn ends_of_bend(
         &self,
         record: &NamedRecord<'a>,
@@ -214,7 +201,6 @@ impl<'a> Reader<'_, 'a> {
         Ok(())
     }
 
-    /// A cut of a sheet by a profile.
     pub(super) fn cut_out(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         const OTHERS: &[&str] = &[
             "CATSmCutOutOrientation",
@@ -228,6 +214,12 @@ impl<'a> Reader<'_, 'a> {
         ];
         let end = self.end(record, "CATSmCutOutEndLimit")?;
         let start = self.end(record, "CATSmCutOutStartLimit")?;
+        let mut options = self.kept(record, OTHERS)?;
+        for role in ["CATSmCutOutStartLimit", "CATSmCutOutEndLimit"] {
+            if let Some(limit) = self.select(record, role) {
+                self.keep_through_next(limit, role, &mut options);
+            }
+        }
         let ends = self
             .both(record, start, end, || End::Limit(Limit::Unread))
             .map(|(start, end)| Ends { start, end });
@@ -236,12 +228,11 @@ impl<'a> Reader<'_, 'a> {
             profile: self.drawn_by(record, "CATSmCutOutProfile")?,
             direction: self.heading(record, "CATSmCutOutDirection")?,
             ends,
-            options: self.kept(record, OTHERS)?,
+            options,
             ..Operands::default()
         })
     }
 
-    /// Rounded corners of a sheet, which are a fillet of the edges across it.
     pub(super) fn sheet_corner(
         &mut self,
         record: &NamedRecord<'a>,
@@ -259,7 +250,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// `ChamferType` one is a length and an angle.
     pub(super) fn sheet_chamfer(
         &mut self,
         record: &NamedRecord<'a>,
@@ -286,7 +276,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// A round hole through a sheet at the points of a sketch.
     pub(super) fn sheet_hole(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         const POINT: &str = "CATSmHolePoint";
         let hole_positions = match self.select(record, POINT) {
@@ -319,7 +308,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// The defaults that the features of a sheet-metal part share.
     fn sheet_rule(&self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         const FACTOR: &str = "KFactor";
         const OTHERS: &[&str] = &[
@@ -364,8 +352,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// `Wall_MaterialDir` one puts the thickness along the normal of the
-    /// profile. `Wall_Position` one centers it.
     fn sheet_wall(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         const OFFSET: &str = "Wall_OffsetValue";
         let centered = record.properties().integer("Wall_Position") == Some(1);
@@ -401,8 +387,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// `NewWallOnEdge_Type` zero is a flat wall on a bend, with a height or with
-    /// a sketched outline.
     fn wall_on_edge(&self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         const EDGES: &str = "NewWallOnEdge_EdgeList";
         const OUTLINE: &str = "NewWallOnEdge_WallProfile";
@@ -510,8 +494,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// `Flange_Type` two is a flat flange. The other numbers are hems and
-    /// flanges on a sketch.
     fn predefined_flange(&self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         const EDGES: &str = "Flange_Guide";
         const KIND: &str = "Flange_Type";
@@ -581,9 +563,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// An open profile with a thickness. The start length is measured against
-    /// the normal of the profile, and `Extrude_InvertExtrusionDirection` minus
-    /// one turns both lengths.
     fn contour_flange(&self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         const OTHERS: &[&str] = &[
             "Extrude_ExtrudeType",
@@ -636,8 +615,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// The end at a stored length, or at the element that the limit field
-    /// selects where the kind of the limit is one.
     fn extrusion_end(
         &self,
         record: &NamedRecord<'a>,
@@ -659,7 +636,6 @@ impl<'a> Reader<'_, 'a> {
         }))
     }
 
-    /// A bend that joins two walls.
     fn joining_bend(&self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let Some(walls) = self.pair(record, ["Bend_FirstSupport", "Bend_SecondSupport"])? else {
             return Ok(Operands::default());
@@ -692,8 +668,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// A bend about lines of a sketch. The lists hold one value for each line,
-    /// and one operation has one value.
     fn flat_bend(&self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         const ANGLES: &str = "FlatBend_AngleList";
         const RADII: &str = "FlatBend_RadiusList";
@@ -757,7 +731,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// The form that the punch of a stamp makes on its sketch.
     fn stamp(&self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         const FILLET: &str = "Stamp_FilletRadius";
         const SKETCH: &str = "Punch_Sketch";
@@ -905,8 +878,6 @@ impl<'a> Reader<'_, 'a> {
         })
     }
 
-    /// The numbers of the records of `Punch_OptionsList`, by their names, and
-    /// whether one of them states a conical wall.
     fn punch_options(&self, punch: &NamedRecord<'a>) -> (Options, bool) {
         let mut options = Vec::new();
         let mut coned = false;

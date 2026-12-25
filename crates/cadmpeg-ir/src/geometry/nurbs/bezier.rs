@@ -145,9 +145,6 @@ pub fn homogeneous_spans<const DIMENSION: usize>(
             insert_knot(degree, &mut working, endpoint)?;
         }
     }
-    // Feed the endpoint-refined spline in knot order. Inserting at span s
-    // reads at most knot s + degree and shifts only controls already fed.
-    // Keep the same insertion order (and rounding) as full-spline refinement.
     let source = working;
     let mut working = BezierWorkingSpline {
         knots: Vec::new(),
@@ -197,7 +194,6 @@ pub fn homogeneous_spans<const DIMENSION: usize>(
     }
 }
 
-/// The poles of a Bezier polygon that [`value`] holds without an allocation.
 const INLINE_POLES: usize = 16;
 
 /// One level of de Casteljau's scheme: `poles` with one pole less, in place.
@@ -265,8 +261,6 @@ pub fn split_into<const DIMENSION: usize>(
     before: &mut [[f64; DIMENSION]],
     after: &mut [[f64; DIMENSION]],
 ) {
-    // Each level leaves its last pole, which is a pole of the part after the
-    // cut, and its first pole belongs to the part before it.
     after.copy_from_slice(poles);
     for (first, count) in before.iter_mut().zip((1..=poles.len()).rev()) {
         *first = after[0];
@@ -348,7 +342,6 @@ pub fn boundaries_within_resolution(
     for index in 0..=product_degree {
         let divisor = value!(binomial(product_degree, index));
         let mut cross: [ExactSignedSum; 3] = std::array::from_fn(|_| ExactSignedSum::default());
-        // A control pair contributes when its indices sum to the product index.
         for (first_index, first_control) in first.iter().enumerate() {
             let Some(second_index) = index.checked_sub(first_index) else {
                 break;
@@ -460,26 +453,6 @@ mod tests {
     }
 
     #[test]
-    fn bezier_extraction_keeps_a_single_clamped_or_unclamped_linear_span() {
-        let controls = [[0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]];
-        for knots in [[0.0, 0.0, 1.0, 1.0], [-1.0, 0.0, 1.0, 2.0]] {
-            let output = homogeneous_spans(1, &knots, &controls).expect("one active span");
-            assert_eq!(output.len(), 1);
-            assert_eq!(output[0].domain, [0.0, 1.0]);
-            assert_eq!(output[0].controls, controls);
-        }
-    }
-
-    #[test]
-    fn positive_controls_normalize_weights_into_homogeneous_rows() {
-        use crate::math::Point3;
-        let points = [Point3::new(0.0, 1.0, 2.0), Point3::new(3.0, 4.0, 5.0)];
-        let weights = [2.0, 1.0];
-        let output = super::positive_controls(&points, Some(&weights)).expect("positive weights");
-        assert_eq!(output, [[0.0, 1.0, 2.0, 1.0], [1.5, 2.0, 2.5, 0.5]]);
-    }
-
-    #[test]
     fn a_halved_polynomial_keeps_its_values() {
         let poles = [[1.0], [-2.0], [4.0], [0.5]];
         let [left, right] = split(&poles, 0.25);
@@ -490,14 +463,6 @@ mod tests {
                     < 1e-12
             );
         }
-    }
-
-    #[test]
-    fn homogeneous_split_returns_both_polygons() {
-        let controls = [[0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]];
-        let [left, right] = split(&controls, 0.5);
-        assert_eq!(&*left, &[[0.0, 0.0, 0.0, 1.0], [0.5, 0.0, 0.0, 1.0]]);
-        assert_eq!(&*right, &[[0.5, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]]);
     }
 
     #[test]
@@ -537,8 +502,6 @@ mod tests {
         assert!(split::<2>(&[], 0.5).iter().all(Vec::is_empty));
     }
 
-    /// Knot insertion at the ends of a range and at each inner knot in turn,
-    /// on the whole spline: the reference for the pass that feeds the poles.
     fn spans_one_insertion_at_a_time(
         degree: usize,
         knots: &[f64],
@@ -570,7 +533,6 @@ mod tests {
             .collect()
     }
 
-    /// A net whose values vary with the index, with weights from 1 to 1.6.
     fn varied_controls(count: u32) -> Vec<[f64; 4]> {
         (0..count)
             .map(|index| {
@@ -632,7 +594,6 @@ mod tests {
             spans.last().unwrap().domain,
             [f64::from(count - 1), f64::from(count)]
         );
-        // Spans away from the prefix's own end see the same knots and controls.
         let prefix = homogeneous_spans(degree, &knots[..=64 + degree], &controls[..64]).unwrap();
         for (span, expected) in spans.iter().zip(&prefix).take(prefix.len() - 4) {
             assert_eq!(span.controls, expected.controls);

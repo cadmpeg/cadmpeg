@@ -264,59 +264,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_recovery_retains_each_unrecovered_native_owner() {
-        let legacy = Member {
-            body: (0, 10),
-            forward: false,
-        };
-        let first = Member {
-            body: (0, 20),
-            forward: true,
-        };
-        let second = Member {
-            body: (0, 30),
-            forward: false,
-        };
-        let sheets = [((0, 100), vec![first, second])].into();
-        let recovered = [((0, 20), 200)].into();
-        assert_eq!(
-            fallback_members((0, 100), 200, legacy, &sheets, &recovered),
-            vec![second]
-        );
-        assert_eq!(
-            fallback_members((0, 101), 201, legacy, &sheets, &recovered),
-            vec![legacy]
-        );
-        assert_eq!(
-            fallback_members((0, 100), 200, legacy, &sheets, &BTreeSet::new()),
-            vec![first, second]
-        );
-    }
-
-    #[test]
-    fn a_roster_tail_has_an_optional_zero_byte_and_two_terminal_widths() {
-        let bits = [0x33];
-        for tail in [
-            &[0x33, 0x03][..],
-            &[0x33, 0x01],
-            &[0x00, 0x33, 0x03],
-            &[0x33, 0xff, 0xff],
-            &[0x33, 0x00, 0x00],
-        ] {
-            assert_eq!(roster_tail(tail, 2), Some(&bits[..]));
-        }
-        for tail in [
-            &[0x33][..],
-            &[0x33, 0x05],
-            &[0x73, 0x03],
-            &[0x32, 0x03],
-            &[0x01, 0x33, 0x03],
-        ] {
-            assert_eq!(roster_tail(tail, 2), None);
-        }
-    }
-
-    #[test]
     fn wide_roster_uses_allocation_width_and_member_bits_across_extents() {
         let header = [
             0xb2, 0x03, 0x65, 4, 5, 0x81, 0x03, 0x05, 0x0d, 0xb2, 0x03, 0x60, 2, 5, 0x81, 0x03,

@@ -74,6 +74,17 @@ impl NormalPair {
             ]
         })
     }
+
+    /// The shortest step that changes the two distances by `changes`, to first
+    /// order. `None` where the squared sine of the angle between the vectors is
+    /// below `least_squared_sine`.
+    #[must_use]
+    pub fn least_step(&self, changes: [f64; 2], least_squared_sine: f64) -> Option<Vector3> {
+        let [first, second] = changes;
+        let [along_first, along_second, _] =
+            self.step(self.cross, [first, second, 0.0], least_squared_sine)?;
+        Some(along_first.1.scale(along_first.0) + along_second.1.scale(along_second.0))
+    }
 }
 
 #[cfg(test)]
@@ -89,7 +100,6 @@ mod tests {
             NormalPair::from_contacts(center, contacts).expect("a centre off both contacts");
         assert_eq!(distances, [2.0, 6.0_f64.sqrt()]);
 
-        // The third condition is not the plane across both normals.
         let gradient = Vector3::new(0.25, -0.5, 1.5);
         let changes = [0.5, -2.0, 0.125];
         let step = pair
@@ -106,6 +116,17 @@ mod tests {
     }
 
     #[test]
+    fn the_least_step_changes_both_distances_and_does_not_slide_along_the_tangent() {
+        let normals = [Vector3::new(0.0, 0.6, 0.8), Vector3::new(1.0, 0.0, 0.0)];
+        let pair = NormalPair::new(normals);
+        let step = pair.least_step([0.5, -2.0], 1.0).expect("a right angle");
+        assert!((normals[0].dot(step) - 0.5).abs() <= 1.0e-15);
+        assert!((normals[1].dot(step) + 2.0).abs() <= 1.0e-15);
+        assert!(pair.cross().dot(step).abs() <= 1.0e-15);
+        assert!(pair.least_step([0.5, -2.0], 1.1).is_none());
+    }
+
+    #[test]
     fn parallel_normals_have_no_tangent_and_no_step() {
         let up = Vector3::new(0.0, 0.0, 1.0);
         let pair = NormalPair::new([up, up.scale(-1.0)]);
@@ -115,5 +136,6 @@ mod tests {
             .is_none());
         let contact = Point3::new(1.0, 2.0, 3.0);
         assert!(NormalPair::from_contacts(contact, [contact; 2]).is_none());
+        assert!(pair.least_step([1.0; 2], f64::MIN_POSITIVE).is_none());
     }
 }

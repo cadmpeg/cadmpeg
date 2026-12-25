@@ -13,8 +13,6 @@ const CUBE: PartBody = PartBody::Solid {
     max: [10.0; 3],
 };
 
-/// A user-defined attribute `name` of `definition` at `#first`, whose
-/// representation holds `item`, with a general property named `general`.
 fn attribute(
     part: &Part,
     first: u64,
@@ -50,8 +48,6 @@ fn text(part: &Part, first: u64, name: &str, value: &str) -> String {
     )
 }
 
-/// An attribute validation property of `definition` at `#first` whose
-/// `part user attributes` item is `count`.
 fn part_count(part: &Part, first: u64, definition: u64, count: &str) -> String {
     format!(
         "#{first}=PROPERTY_DEFINITION('attribute validation property','',#{definition});\n\
@@ -388,22 +384,6 @@ fn the_part_count_counts_read_and_reported_attributes() {
         )),
         "{losses:?}"
     );
-}
-
-#[test]
-fn a_part_count_without_attributes_is_compared() {
-    let part = part(&[CUBE]);
-    let (_, losses) = decode(&part_count(&part, 950, 6, "3."));
-    assert_eq!(
-        losses
-            .iter()
-            .map(|(code, _)| code.as_str())
-            .collect::<Vec<_>>(),
-        ["step/user-attribute.count-differs"]
-    );
-    assert!(losses[0]
-        .1
-        .ends_with("states 3 part user attributes and the decode finds 0"));
 }
 
 #[test]

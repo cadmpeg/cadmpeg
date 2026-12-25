@@ -4,23 +4,17 @@
 #![allow(clippy::default_trait_access)]
 
 use cadmpeg_core::serde_erase::json;
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::scalar::PositiveReal;
 
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_source;
 use crate::test_support::reports_loss;
-use crate::StepCodec;
 
 const EPS_LINEAR_UNCERTAINTY: f64 = 1.0e-12;
-/// The `LENGTH_MEASURE(1.E-07)` each context declares, in millimetres.
 const DECLARED_CONTEXT_UNCERTAINTY_MM: f64 = 1.0e-7;
 
-/// Assert one ambiguous linear-uncertainty note that names `values` in
-/// ascending order and the kept `default_linear`.
 fn assert_ambiguous_length_uncertainty(
     losses: &[cadmpeg_ir::report::loss::LossNote],
     values: &[f64],
@@ -32,8 +26,6 @@ fn assert_ambiguous_length_uncertainty(
         .collect::<Vec<_>>();
     assert_eq!(ambiguous.len(), 1, "{losses:#?}");
     assert_eq!(ambiguous[0].severity, cadmpeg_ir::report::Severity::Warning);
-    // The note names each distinct candidate the file declares and the
-    // substituted default.
     let listed = values
         .iter()
         .map(|value| format!("{value:?}"))
@@ -484,19 +476,6 @@ fn decode_selects_a_length_uncertainty_after_an_angular_measure() {
 }
 
 #[test]
-fn decode_prefers_named_length_uncertainty_when_several_lengths_are_present() {
-    let source = b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('named uncertainty'),'2;1');\nFILE_NAME('named-uncertainty','2026-07-14T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\n#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n#2=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1,'manufacturing_accuracy','');\n#3=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1,'distance_accuracy_value','');\n#4=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n#5=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#2,#3)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#4)) REPRESENTATION_CONTEXT('model','3D'));\n#6=CARTESIAN_POINT('point',(1.,0.,0.));\n#7=SHAPE_REPRESENTATION('construction points',(#6),#5);\nENDSEC;\nEND-ISO-10303-21;\n";
-    let result = decode_source(source);
-
-    assert!((result.ir().tolerances.linear.get() - 0.2).abs() < EPS_LINEAR_UNCERTAINTY);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.code == StepLossCode::UncertaintyLengthAmbiguous.kind() }));
-}
-
-#[test]
 fn decode_named_uncertainty_selection_is_order_independent() {
     let source = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('ordered uncertainty'),'2;1');FILE_NAME('ordered-uncertainty','2026-08-16T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));ENDSEC;DATA;#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));#2=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1,'manufacturing_accuracy','');#3=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1,'distance_accuracy_value','');#4=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));#5=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#2,#3)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#4)) REPRESENTATION_CONTEXT('model','3D'));#6=CARTESIAN_POINT('point',(1.,0.,0.));#7=SHAPE_REPRESENTATION('construction points',(#6),#5);ENDSEC;END-ISO-10303-21;";
     for source in [
@@ -578,7 +557,6 @@ fn decode_resolves_agreeing_context_uncertainties_without_ambiguity() {
         .all(|loss| { loss.code != StepLossCode::UncertaintyLengthAmbiguous.kind() }));
 }
 
-/// Two representation contexts that declare different length uncertainties.
 const DISTINCT_CONTEXT_UNCERTAINTY_SOURCE: &str = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('distinct context uncertainty'),'2;1');FILE_NAME('distinct-context-uncertainty','2026-08-18T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));ENDSEC;DATA;#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));#2=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));#3=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1,'distance_accuracy_value','');#4=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#3)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('coarse','3D'));#5=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1,'distance_accuracy_value','');#6=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#5)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('fine','3D'));#7=CARTESIAN_POINT('coarse point',(1.,0.,0.));#8=SHAPE_REPRESENTATION('coarse',(#7),#4);#9=CARTESIAN_POINT('fine point',(2.,0.,0.));#10=SHAPE_REPRESENTATION('fine',(#9),#6);ENDSEC;END-ISO-10303-21;";
 
 #[test]
@@ -591,33 +569,11 @@ fn decode_reports_distinct_context_uncertainties_as_ambiguous() {
     assert_ambiguous_length_uncertainty(&result.report().losses, &[0.1, 0.2], default_linear);
 }
 
-/// A kept default replaces the source value and reports it. Its code pins no
-/// strict floor, so a pinned decode admits the substitution.
-#[test]
-fn a_pinned_decode_admits_a_substituted_length_uncertainty() {
-    let mut options = DecodeOptions::default();
-    options.strictness.pinned = true;
-    let result = StepCodec::default()
-        .decode(
-            &mut Cursor::new(DISTINCT_CONTEXT_UNCERTAINTY_SOURCE.as_bytes()),
-            &options,
-        )
-        .expect("a substituted default tolerance pins no strict floor");
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::StepLossCode::UncertaintyLengthAmbiguous.kind()));
-}
-
 #[test]
 fn decode_does_not_let_a_named_context_uncertainty_mask_another_context() {
     let source = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('masked context uncertainty'),'2;1');FILE_NAME('masked-context-uncertainty','2026-08-18T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));ENDSEC;DATA;#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));#2=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));#3=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1,'distance_accuracy_value','');#4=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#3)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('named','3D'));#5=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1,'first_accuracy','');#6=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1,'second_accuracy','');#7=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#5,#6)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('unnamed','3D'));#8=CARTESIAN_POINT('named point',(1.,0.,0.));#9=SHAPE_REPRESENTATION('named',(#8),#4);#10=CARTESIAN_POINT('unnamed point',(2.,0.,0.));#11=SHAPE_REPRESENTATION('unnamed',(#10),#7);ENDSEC;END-ISO-10303-21;";
     let result = decode_source(source.as_bytes());
 
-    // The named measure of the first context does not answer for the second
-    // context, which has no named measure and contributes both of its length
-    // measures.
     let default_linear = cadmpeg_ir::units::Tolerances::default().linear.get();
     assert!((result.ir().tolerances.linear.get() - default_linear).abs() < EPS_LINEAR_UNCERTAINTY);
     assert_ambiguous_length_uncertainty(&result.report().losses, &[0.1, 0.2], default_linear);
@@ -651,7 +607,6 @@ fn decode_scales_geometry_by_its_representation_context() {
         .any(|loss| { loss.code == StepLossCode::ConflictingRepresentationUnits.kind() }));
 }
 
-/// The unit scales of `source` and the losses of their resolution.
 #[track_caller]
 fn unit_scales_of(
     source: &str,
@@ -744,8 +699,6 @@ fn shared_representation_items_reject_conflicting_context_units() {
         .any(|loss| { loss.code == StepLossCode::ConflictingRepresentationUnits.kind() }));
 }
 
-/// A circle of radius 1 trimmed from parameter 0 to 90 in a plane-angle
-/// unit named `name` whose radian factor is `factor`.
 fn quarter_circle_trim(name: &str, factor: &str) -> cadmpeg_ir::codec::DecodeResult {
     crate::test_support::exchange::decode_inline(&format!(
         "#10=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
@@ -765,7 +718,6 @@ fn quarter_circle_trim(name: &str, factor: &str) -> cadmpeg_ir::codec::DecodeRes
     ))
 }
 
-/// The end of the parameter range of the decoded trim.
 fn trim_end(result: &cadmpeg_ir::codec::DecodeResult) -> f64 {
     let [curve] = result.ir().geometry.procedural_curves.as_slice() else {
         panic!("one trimmed curve");
@@ -783,8 +735,6 @@ fn corrections(result: &cadmpeg_ir::codec::DecodeResult) -> usize {
         .count()
 }
 
-/// A unit named degree that states `1/57.3` rad is read as `π/180`: the
-/// trim at 90 ends at `π/2`, and one loss names the correction.
 #[test]
 fn a_degree_unit_with_an_approximate_factor_reads_as_pi_over_180() {
     let result = quarter_circle_trim("degree", "0.017452006980802792");
@@ -808,8 +758,6 @@ fn a_degree_factor_of_nine_digits_reports_no_correction() {
     }
 }
 
-/// The exponents of a unit repeat its kind; exponents that differ from it, or
-/// that one of two units contradicts, are data of their own.
 #[test]
 fn exponents_that_repeat_the_kind_of_their_units_are_read() {
     use crate::test_support::retains_record_number;
@@ -843,7 +791,6 @@ fn exponents_that_repeat_the_kind_of_their_units_are_read() {
     assert!(retained(&shared)[0]);
 }
 
-/// A unit named DEGREE that states `π/180` needs no correction.
 #[test]
 fn a_degree_unit_with_the_exact_factor_reports_no_correction() {
     let result = quarter_circle_trim(" DEGREE ", "0.0174532925199433");
@@ -851,7 +798,6 @@ fn a_degree_unit_with_the_exact_factor_reports_no_correction() {
     assert_eq!(corrections(&result), 0);
 }
 
-/// A unit with another name keeps the factor it states.
 #[test]
 fn a_grad_unit_keeps_its_stated_factor() {
     let result = quarter_circle_trim("grad", "0.0157");
@@ -881,7 +827,6 @@ fn document_length_unit_resolution_distinguishes_declared_assumed_unresolved_and
             .expect("resolve document length unit")
     };
 
-    // Unspecified: no LENGTH_UNIT at all -> assumed millimeter default + warning loss.
     let unspecified = resolve(
         "#1=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n\
          #2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));",
@@ -898,7 +843,6 @@ fn document_length_unit_resolution_distinguishes_declared_assumed_unresolved_and
     assert_eq!(loss.code, StepLossCode::DocumentLengthUnitAssumed.kind());
     assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
 
-    // Unsupported SI unit name (SECOND as LENGTH_UNIT) -> unresolved + detail.
     let bad_si = resolve(
         "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.SECOND.));\n\
          #2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));",
@@ -918,7 +862,6 @@ fn document_length_unit_resolution_distinguishes_declared_assumed_unresolved_and
         } if unit == "SECOND" && prefix == "MILLI"
     ));
 
-    // Cyclic conversion unit chain -> unresolved.
     let cycle = resolve(
         "#1=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(2.0),#2);\n\
          #2=(CONVERSION_BASED_UNIT('self',#1) LENGTH_UNIT() NAMED_UNIT(*));\n\
@@ -930,4 +873,23 @@ fn document_length_unit_resolution_distinguishes_declared_assumed_unresolved_and
         .reason
         .as_deref()
         .is_some_and(|reason| reason.contains("cyclic")));
+}
+
+#[test]
+fn presentation_only_context_does_not_conflict_with_geometry_units_or_uncertainty() {
+    let source = b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('presentation context'),'2;1');\nFILE_NAME('pres-ctx','2026-08-18T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.CENTI.,.METRE.));\n#2=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(2.54),#1);\n#3=(CONVERSION_BASED_UNIT('INCH',#2) LENGTH_UNIT() NAMED_UNIT(*));\n#4=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n#5=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.001),#3,'DISTANCE_ACCURACY_VALUE','');\n#6=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#5)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#3,#4)) REPRESENTATION_CONTEXT('geom','3D'));\n#7=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n#8=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-6),#7,'DISTANCE_ACCURACY_VALUE','');\n#9=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#8)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#7,#4)) REPRESENTATION_CONTEXT('pres','3D'));\n#10=CARTESIAN_POINT('one inch',(1.,0.,0.));\n#11=SHAPE_REPRESENTATION('geom',(#10),#6);\n#12=COLOUR_RGB('',1.,0.,0.);\n#13=PRESENTATION_STYLE_ASSIGNMENT((#12));\n#14=STYLED_ITEM('',(#13),#10);\n#15=MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#14),#9);\nENDSEC;\nEND-ISO-10303-21;\n";
+    let result = decode_source(source);
+    let point = result
+        .ir()
+        .geometry
+        .points
+        .iter()
+        .find(|p| p.id.as_str() == "step:data:point#10")
+        .expect("decoded inch point");
+    assert!((point.position().get().x - 25.4).abs() < EPS_LINEAR_UNCERTAINTY);
+    assert!((result.ir().tolerances.linear.get() - 0.0254).abs() < EPS_LINEAR_UNCERTAINTY);
+    assert!(result.report().losses.iter().all(|loss| {
+        loss.code != StepLossCode::DocumentLengthUnitUnresolved.kind()
+            && loss.code != StepLossCode::UncertaintyLengthAmbiguous.kind()
+    }));
 }

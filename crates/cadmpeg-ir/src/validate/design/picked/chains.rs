@@ -34,38 +34,26 @@ use super::super::ops::picks::{class, is_point_or_plane, Class};
 use super::apart::{apart, curve_distance, placed_position};
 use super::{all_entities, entities, picks, planar, Entity, InState, Probe};
 
-/// How the edges of a selection join.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Shape {
-    /// One chain with two ends.
     Open,
-    /// One chain with no end.
     Closed,
-    /// One piece in which three or more edges meet at a node.
     Branched,
-    /// More than one piece.
     Disconnected,
 }
 
-/// The chain the edges of a selection form in one state.
 struct Chain<'a> {
     shape: Shape,
-    /// The node of each end vertex.
     node: BTreeMap<&'a str, usize>,
-    /// The number of edge ends at each node.
     degree: Vec<usize>,
 }
 
 impl Chain<'_> {
-    /// The number of edge ends at the node of `vertex`. `None` where the
-    /// vertex is no end of the chain's edges.
     fn degree_at(&self, vertex: &str) -> Option<usize> {
         self.node.get(vertex).map(|&node| self.degree[node])
     }
 }
 
-/// The edges every pick of `selection` resolves to in the state. `None`
-/// where a pick does not resolve or resolves to something other than edges.
 fn edges<'a, O: MemberOrder>(
     state: &InState<'a>,
     topology: &StateTopology<'a>,
@@ -80,9 +68,6 @@ fn edges<'a, O: MemberOrder>(
         .collect()
 }
 
-/// The chain `edges` form, its ends read in the definition's frame. `None`
-/// where an edge or an end's placed position is not held, or an edge with no
-/// ends is one of several.
 fn chain<'a>(
     topology: &StateTopology<'a>,
     edges: &BTreeSet<&'a str>,
@@ -126,22 +111,16 @@ fn chain<'a>(
     })
 }
 
-/// How curves join whose ends lie at points.
 struct Linked {
     shape: Shape,
-    /// The node of each point.
     node: Vec<usize>,
-    /// The number of curve ends at each node.
     degree: Vec<usize>,
 }
 
-/// How the curves join, each the pair of indices into `points` of its ends.
-/// Two points are one node where they lie within `tolerance` of each other.
 fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
     let mut parent: Vec<usize> = (0..points.len()).collect();
     let mut order: Vec<usize> = (0..points.len()).collect();
     order.sort_unstable_by(|&a, &b| points[a].x.total_cmp(&points[b].x));
-    // A norm rounds at most a few units below the gap of one coordinate.
     let reach = tolerance * (1.0 + 8.0 * f64::EPSILON);
     for (at, &first) in order.iter().enumerate() {
         for &second in &order[at + 1..] {
@@ -174,7 +153,6 @@ fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
     }
 }
 
-/// The one vertex `selection` resolves to in the state.
 fn one_vertex<'a, O: MemberOrder>(
     state: &InState<'a>,
     topology: &StateTopology<'a>,
@@ -186,8 +164,6 @@ fn one_vertex<'a, O: MemberOrder>(
     }
 }
 
-/// Whether an edge lies on a line. `None` where its curve is not an analytic
-/// line or conic.
 fn on_line(topology: &StateTopology<'_>, edge: &str) -> Option<bool> {
     let (EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _)) =
         &topology.edges.get(edge)?.carrier
@@ -204,7 +180,6 @@ fn on_line(topology: &StateTopology<'_>, edge: &str) -> Option<bool> {
     }
 }
 
-/// The faces a condition takes its continuity from, where it names them.
 fn support(condition: &SectionCondition) -> Option<&SetSelection> {
     match condition {
         SectionCondition::Free { support }
@@ -220,7 +195,6 @@ fn support(condition: &SectionCondition) -> Option<&SetSelection> {
     }
 }
 
-/// Whether `face` uses one of `edges` or one of their vertices.
 fn touches(topology: &StateTopology<'_>, face: &str, edges: &BTreeSet<&str>) -> bool {
     let holds = |faces: Option<&BTreeSet<&str>>| faces.is_some_and(|faces| faces.contains(face));
     edges.iter().any(|&edge| {
@@ -234,8 +208,6 @@ fn touches(topology: &StateTopology<'_>, face: &str, edges: &BTreeSet<&str>) -> 
 }
 
 impl<'a> Probe<'_, 'a> {
-    /// The chains a selection's edges form in each stored state it anchors
-    /// in, with the state.
     fn chains<O: MemberOrder>(&self, selection: &'a Selection<O>) -> Vec<(InState<'a>, Chain<'a>)> {
         let members = picks(selection);
         if members.is_empty()
@@ -266,7 +238,6 @@ impl<'a> Probe<'_, 'a> {
         found
     }
 
-    /// The shapes a selection's edges form across its stored states.
     fn shapes<O: MemberOrder>(&self, selection: &'a Selection<O>) -> BTreeSet<Shape> {
         let mut shapes: BTreeSet<Shape> = self
             .chains(selection)

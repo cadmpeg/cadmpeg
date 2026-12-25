@@ -19,25 +19,16 @@ const TAG_TERMINATOR: u32 = 0;
 
 /// Loop marker of an outer loop (§8.11).
 const LOOP_OUTER: i32 = -2;
-/// Index value that names no record.
 const NO_INDEX: u32 = u32::MAX;
-/// Stream index record payload length.
 const STREAM_INDEX_LEN: usize = 4;
-/// Largest admitted B-spline degree of a surface, curve, or pcurve record.
 // resource-cap: MAX_BSPLINE_DEGREE = 1
 pub(crate) const MAX_BSPLINE_DEGREE: usize = 20;
 
-/// Surface `flags` bit that adds the u-range pair.
 const SURFACE_U_RANGE: u8 = 0x80;
-/// B-spline surface `flags` bit that makes the surface periodic in u.
 const SURFACE_U_PERIODIC: u8 = 0x08;
-/// B-spline surface `flags` bit that makes the surface periodic in v.
 const SURFACE_V_PERIODIC: u8 = 0x10;
-/// Surface `marker` bit that adds the v-range pair.
 const SURFACE_V_RANGE: u8 = 0x01;
-/// Curve and pcurve `flags` bit that adds a parameter-range pair.
 const CURVE_RANGE: u8 = 0x08;
-/// Byte that ends a record.
 const RECORD_END: u8 = 0x00;
 
 /// Surface type codes (§8.3).
@@ -64,7 +55,6 @@ enum Section {
     Curves,
 }
 
-/// Reads one exact-geometry stream payload.
 pub(super) fn read_stream(
     ctx: &DecodeContext<'_>,
     stream_id: u32,
@@ -101,7 +91,6 @@ pub(super) fn read_stream(
     builder.finish()
 }
 
-/// Splits the next TLV record off `cursor`.
 fn next_record<'a>(cursor: &mut View<'a>) -> Result<(u32, View<'a>), ParseError> {
     let tag = cursor.req_u32_le()?;
     let length = index_from_u32(cursor.req_u32_le()?);
@@ -112,9 +101,7 @@ fn next_record<'a>(cursor: &mut View<'a>) -> Result<(u32, View<'a>), ParseError>
 /// Record scope that the next terminator closes (§8.14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scope {
-    /// The loop with this global index.
     Loop(usize),
-    /// A singular edge use.
     SingularUse,
 }
 
@@ -383,8 +370,6 @@ fn resolve_edge_indexes(model: &mut ExactModel) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// Checks every pcurve index and composite member index against the target
-/// section count.
 fn check_indexes(model: &ExactModel) -> Result<(), CodecError> {
     let edges = model.edges.len();
     let pcurves = model.pcurves.len();
@@ -423,7 +408,6 @@ fn check_indexes(model: &ExactModel) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// Scalar field reader over one record payload.
 struct Fields<'a> {
     view: View<'a>,
     precision: Precision,
@@ -461,8 +445,6 @@ impl<'a> Fields<'a> {
         }
     }
 
-    /// A `u32` element count whose elements of `scalars` scalars each must
-    /// fit in the unread payload.
     fn count(&mut self, scalars: usize, what: &str) -> Result<usize, CodecError> {
         let offset = self.view.position();
         let count = self.view.req_u32_le()?;
@@ -492,7 +474,6 @@ impl<'a> Fields<'a> {
         Ok(values)
     }
 
-    /// Reads the record end byte and requires the payload to end there.
     fn finish(mut self, tag: u32, offset: usize) -> Result<(), CodecError> {
         if self.view.req_u8()? != RECORD_END || !self.view.is_empty() {
             return Err(record_length(tag, offset));
@@ -500,7 +481,6 @@ impl<'a> Fields<'a> {
         Ok(())
     }
 
-    /// Requires the payload to end here, with no end byte.
     fn finish_bare(self, tag: u32, offset: usize) -> Result<(), CodecError> {
         if self.view.is_empty() {
             Ok(())
@@ -623,7 +603,6 @@ fn read_rational(fields: &mut Fields<'_>, offset: usize) -> Result<bool, CodecEr
     }
 }
 
-/// Order and knot vector of one parameter direction.
 fn read_knot_axis(
     ctx: &DecodeContext<'_>,
     fields: &mut Fields<'_>,
@@ -635,9 +614,6 @@ fn read_knot_axis(
     Ok((order, knots))
 }
 
-/// Reads `count` knots of a B-spline of `order` after checking the order
-/// against [`MAX_BSPLINE_DEGREE`] and the count against the order. The knots
-/// are finite and do not decrease.
 fn read_knots(
     ctx: &DecodeContext<'_>,
     fields: &mut Fields<'_>,
@@ -715,7 +691,6 @@ fn read_bspline_body(
     })
 }
 
-/// Reads one edge-curve (`N` = 3) or pcurve (`N` = 2) record.
 fn read_curve<const N: usize>(
     ctx: &DecodeContext<'_>,
     precision: Precision,

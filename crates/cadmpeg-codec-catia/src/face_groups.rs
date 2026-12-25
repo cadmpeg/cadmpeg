@@ -9,19 +9,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::topology::BodyKind;
 
-/// The faces of one body, grouped over shared edges.
 pub(crate) struct FaceGroups {
-    /// The group of each face. Groups are numbered in the order of their first
-    /// faces.
     pub(crate) labels: Vec<usize>,
     pub(crate) count: usize,
-    /// Solid when each group has an edge and each of its edges has two uses.
-    /// General when only some groups do, or an edge has more than two uses.
     pub(crate) kind: BodyKind,
 }
 
-/// Groups `face_count` faces from `uses`, one `(face, edge)` for each use of an
-/// edge by a face.
 pub(crate) fn face_groups<E: Copy + Eq + Hash>(
     ctx: &DecodeContext<'_>,
     face_count: usize,
@@ -33,7 +26,6 @@ pub(crate) fn face_groups<E: Copy + Eq + Hash>(
     for &(face, edge) in uses {
         edges.entry(edge).or_insert((labels[face], 0)).1 += 1;
     }
-    // Whether each group has an edge, and whether each of its edges is closed.
     let mut groups = ctx.alloc_filled(count, (false, true), "catia_face_group_closure")?;
     let mut branched = false;
     for &(group, uses) in edges.values() {
@@ -57,7 +49,6 @@ pub(crate) fn face_groups<E: Copy + Eq + Hash>(
     })
 }
 
-/// The kind of a body of `groups` face groups of which `closed` bound a volume.
 pub(crate) fn kind_of_closed_groups(closed: usize, groups: usize) -> BodyKind {
     match closed {
         0 => BodyKind::Sheet,

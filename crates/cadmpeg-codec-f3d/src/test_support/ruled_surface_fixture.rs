@@ -8,7 +8,7 @@ use super::streams_fixture::{
 use super::timeline_fixture::{append_timeline, TIMELINE_TYPE};
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
 use super::{indexed_header, lp_utf16, push_reference_u64};
-use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 
 const SCOPE: u32 = 1400;
 const DISTANCE_OWNER: u64 = 1410;
@@ -22,26 +22,16 @@ const SELECTOR: u64 = 1441;
 const CREATED_BODY_NODE: u64 = 1450;
 const TAIL_RECORDS: [u64; 4] = [1460, 1461, 1462, 1463];
 
-/// The header and the controls of the scope.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Controls {
-    /// Whether the header omits the property block.
     pub(crate) no_property_block: bool,
-    /// The presence byte, where it is not `0` for an omitted block and `1` for
-    /// a stored one.
     pub(crate) property_flag: Option<u8>,
-    /// The GUID after the reference runs, in place of the null GUID.
     pub(crate) guid: Option<&'static str>,
     pub(crate) alternate_face: bool,
     pub(crate) mitered_corner: bool,
-    /// `0` for normal, `1` for tangent, `2` for a selected direction.
     pub(crate) ruled_type: u32,
-    /// The vector of the point-direction record that ends the input run.
     pub(crate) direction: Option<[f64; 3]>,
-    /// The registered version of that record, `4` where it is not given.
     pub(crate) carrier_version: Option<u32>,
-    /// The custom name of the feature. The scope tail then stores a reference
-    /// in its slot.
     pub(crate) name: Option<&'static str>,
 }
 
@@ -59,7 +49,6 @@ fn run(out: &mut Vec<u8>, records: &[u64]) {
     }
 }
 
-/// The labeled scope tail whose reference slot is filled.
 fn push_renamed_tail(out: &mut Vec<u8>, name: &str) {
     let [first, slot, second, third] = TAIL_RECORDS;
     out.extend_from_slice(&1_u32.to_le_bytes());
@@ -68,7 +57,6 @@ fn push_renamed_tail(out: &mut Vec<u8>, name: &str) {
     out.extend_from_slice(&[0; 7]);
     push_reference_u64(out, first);
     push_reference_u64(out, slot);
-    // The preceding state, the two evaluation epochs and the duration.
     out.extend_from_slice(&[0; 20]);
     push_reference_u64(out, second);
     out.extend_from_slice(&[1, 0, 0]);
@@ -133,7 +121,6 @@ fn scope(controls: Controls) -> Vec<u8> {
     out
 }
 
-/// A point-direction record of `version` whose one input is `SELECTOR`.
 fn point_direction(class_tag: [u8; 3], version: u32, direction: [f64; 3]) -> Vec<u8> {
     let mut out = Vec::new();
     indexed_header(&mut out, class_tag, CARRIER);
@@ -160,8 +147,6 @@ fn point_direction(class_tag: [u8; 3], version: u32, direction: [f64; 3]) -> Vec
     out
 }
 
-/// An archive whose one timeline item is a `SurfaceRuled` that stores
-/// `controls`.
 pub(crate) fn f3d_with_ruled_surface(smbh: &[u8], controls: Controls) -> Vec<u8> {
     let (mut bulk, mut records) = generated_design_bulkstream();
     let mut types = generated_design_types(GeneratedDesignMetastreamVariant::BaseFeature);

@@ -213,21 +213,17 @@ fn scaled(axis: Point2, radius: f64) -> Point2 {
     Point2::new(axis.u * radius, axis.v * radius)
 }
 
-/// The angle `c` of the reflection `c - t` of an angular parameter.
 struct Turn {
     cos: f64,
     sin: f64,
 }
 
 impl Turn {
-    /// `None` for the reflection about zero, which changes only the sign of
-    /// the sine terms.
     fn new(reflection: FiniteReal) -> Option<Self> {
         let (sin, cos) = reflection.get().portable_sin_cos();
         (reflection.get() != 0.0).then_some(Self { cos, sin })
     }
 
-    /// The terms of `cos t` and `sin t` that give `a cos(c - t) + b sin(c - t)`.
     fn values(&self, a: f64, b: f64) -> (f64, f64) {
         (self.cos * a + self.sin * b, self.sin * a - self.cos * b)
     }
@@ -239,8 +235,6 @@ impl Turn {
     }
 }
 
-/// The terms of `cosh t` and `sinh t` that give
-/// `cosine cosh(c - t) + sine sinh(c - t)`, where `c` is the reflection.
 fn reflected_hyperbolic(
     cosine: FinitePoint2,
     sine: FinitePoint2,
@@ -261,7 +255,6 @@ fn reflected_hyperbolic(
     Some((Point2::new(cosine_u, cosine_v), Point2::new(sine_u, sine_v)))
 }
 
-/// The parabola on `[start, end]` in the opposite order, as its Bezier form.
 fn reversed_parabola(
     parabola: &ParabolaPcurve,
     start: FiniteReal,
@@ -275,7 +268,6 @@ fn reversed_parabola(
     if start.get() >= end.get() {
         return None;
     }
-    // The polar form of the parabola: its value at two parameters.
     let pole = |a: FiniteReal, b: FiniteReal| {
         let axial = product_quotient([a.get(), b.get()], [4.0, parabola.focal_distance().get()])?;
         let across = a.get() * 0.5 + b.get() * 0.5;

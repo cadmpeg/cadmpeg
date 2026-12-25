@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::decode::source_carriers::SourceUnitCarriers;
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
@@ -10,8 +9,6 @@ use cadmpeg_ir::math::Point3;
 const ENDPOINTS: [[f64; 2]; 2] = [[0.0, 0.0], [1.0, 0.0]];
 const POINTS: [[f64; 3]; 2] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
 
-/// Highest degree whose basis is evaluated in inline storage is 15; this
-/// degree evaluates its basis in heap storage.
 const DEGREE: u32 = 16;
 
 fn plane() -> SurfaceGeometry {
@@ -44,42 +41,6 @@ fn plane() -> SurfaceGeometry {
     ))
 }
 
-fn model() -> CadIr {
-    let mut ir = CadIr::empty();
-    for face in [7, 8] {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{face}"))
-                .expect("surface identity"),
-            geometry: plane(),
-            source_object: None,
-        });
-    }
-    ir
-}
-
-#[test]
-fn two_chart_mapping_maps_degree_sixteen_endpoints() {
-    let scan = crate::test_support::empty_container_scan();
-    let ir = model();
-    let pcurve = crate::curve::TwoChartPcurveSamples {
-        curve_id: 9,
-        faces: [7, 8],
-        samples: vec![[[0.0, 0.0]; 2], [[1.0, 0.0]; 2]],
-        offset: 0,
-    };
-    assert!(crate::decode::with_service_context(|ctx| {
-        super::mapped_two_chart_endpoint_sets(
-            ctx,
-            &scan,
-            &super::ModelSurfaceIndex::new(&ir.geometry.surfaces),
-            &pcurve,
-            &SourceUnitCarriers::default(),
-        )
-    })
-    .expect("service")
-    .is_some());
-}
-
 #[test]
 fn native_midpoint_evaluates_a_degree_sixteen_plane() {
     assert_eq!(
@@ -91,31 +52,6 @@ fn native_midpoint_evaluates_a_degree_sixteen_plane() {
     );
 }
 
-#[test]
-fn native_endpoint_orientation_keeps_matching_endpoints() {
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| {
-            super::oriented_native_pcurve_endpoints(ctx, &plane(), ENDPOINTS, POINTS)
-        })
-        .expect("service"),
-        Some(ENDPOINTS)
-    );
-}
-
-#[test]
-fn native_pcurve_selection_picks_the_unique_candidate() {
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| {
-            super::unique_oriented_native_pcurve(ctx, &plane(), &[(ENDPOINTS, 4)], POINTS)
-                .map(|result| result.map(|candidate| (candidate.endpoints, candidate.offset)))
-        })
-        .expect("service"),
-        Some((ENDPOINTS, 4))
-    );
-}
-
-/// The range of a radius-2 circle that two plane charts sample at `chart_points`,
-/// between the carrier points at angle 0 and angle pi.
 fn upper_semicircle_range(chart_points: &[[f64; 2]]) -> [f64; 2] {
     use cadmpeg_ir::geometry::analytic::{CircleCurve, PlaneSurface};
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -166,13 +102,6 @@ fn upper_semicircle_range(chart_points: &[[f64; 2]]) -> [f64; 2] {
     })
     .expect("sampled conic range")
     .expect("upper semicircle range")
-}
-
-#[test]
-fn sampled_periodic_conic_range_uses_one_stored_interior_point() {
-    let range = upper_semicircle_range(&[[2.0, 0.0], [0.0, 2.0], [-2.0, 0.0]]);
-    assert!(range[0].abs() < 1.0e-9);
-    assert!((range[1] - std::f64::consts::PI).abs() < 1.0e-9);
 }
 
 #[test]

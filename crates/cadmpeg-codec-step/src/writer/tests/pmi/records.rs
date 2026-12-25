@@ -27,8 +27,6 @@ fn other(name: &str) -> Value {
     serde_json::from_str(&text).expect("target")
 }
 
-/// The assembly of two instances of the cube, and of one instance of a second
-/// cube whose definition is the first of the document.
 fn two_parts(annotations: Vec<PmiAnnotation>) -> CadIr {
     let mut ir = assembly(annotations);
     let copy = json::to_value(&ir.geometry).expect("geometry").to_string();
@@ -73,7 +71,6 @@ fn written(ir: &CadIr) -> (Exchange, Vec<(StepLossCode, String)>) {
     (parse(&text), charged.collect())
 }
 
-/// The names of the definitions that the aspects with the name `entity` are of.
 fn parts(exchange: &Exchange, entity: &str) -> Vec<String> {
     let rows = exchange.records().values();
     let rows = rows.filter(|record| is(record, entity)).map(|record| {
@@ -90,15 +87,12 @@ fn text(value: &Parameter) -> &str {
     }
 }
 
-/// A target known by its name only.
 fn named(name: &str) -> Value {
     let name = cadmpeg_core::text::NonBlankString::new(name).expect("a name");
     let target = PmiTarget::unresolved(cadmpeg_ir::codec_id!("step"), name);
     json::to_value(InstanceTarget::new(target)).expect("target")
 }
 
-/// Asserts that none of `annotations` is written to the two parts, and that
-/// each is named.
 fn refused(annotations: Vec<PmiAnnotation>, why: &str) {
     let ids = annotations.iter().map(|row| row.id.to_string());
     let ids = ids.collect::<Vec<_>>();
@@ -204,8 +198,6 @@ fn a_datum_system_of_two_definitions_is_not_written() {
     );
 }
 
-/// Where several definitions hold bodies, an annotation that names none is of
-/// the root, and is charged.
 #[test]
 fn an_annotation_of_no_definition_is_charged_where_there_are_several() {
     let rows = vec![
@@ -229,8 +221,6 @@ fn an_annotation_of_no_definition_is_charged_where_there_are_several() {
     assert_eq!(parts(&exchange, "SHAPE_ASPECT"), ["root", "root", "root"]);
 }
 
-/// A definition that alone has bodies is the one that is assumed, and a datum
-/// target that names none is of the definition of its datum.
 #[test]
 fn the_definition_of_an_annotation_that_names_none_is_the_one_with_bodies() {
     let mut ir = assembly(vec![flatness("flat", &faces(&[]))]);
@@ -245,8 +235,6 @@ fn the_definition_of_an_annotation_that_names_none_is_the_one_with_bodies() {
     assert_eq!(charged, []);
 }
 
-/// `component_path_shape_aspect`: the component aspect is of the definition
-/// that the path places.
 #[test]
 fn a_path_that_does_not_place_its_element_has_no_item() {
     let mut wrong = other("top");
@@ -298,7 +286,6 @@ fn a_surface_is_of_the_definition_of_its_faces() {
     assert_eq!(parts(&exchange, "SHAPE_ASPECT"), ["part"]);
 }
 
-/// `geometric_tolerance_with_datum_reference.datum_system` is `SET [1:?]`.
 #[test]
 fn a_tolerance_that_needs_datums_is_not_written_without_them() {
     for kind in NEED_DATUMS {
@@ -355,8 +342,6 @@ fn a_unit_area_is_written_with_the_sizes_that_it_has() {
     }
 }
 
-/// `datum_reference_modifier` is a select, whose enumeration Part 21 writes
-/// with its type.
 #[test]
 fn a_modifier_of_a_datum_reference_has_its_type() {
     let mut row = system("system", &["A"]);
@@ -385,7 +370,6 @@ fn a_modifier_of_a_datum_reference_has_its_type() {
     );
 }
 
-/// No annotation is written on another element than its own.
 #[test]
 fn an_annotation_whose_element_is_lost_is_not_written() {
     let lost = cadmpeg_core::json!({
@@ -440,7 +424,6 @@ fn an_annotation_whose_element_is_lost_is_not_written() {
     }
 }
 
-/// An annotation that names no element is on an aspect of its own.
 #[test]
 fn annotations_without_targets_share_no_aspect() {
     let (exchange, _) = written(&cube(vec![
@@ -458,8 +441,6 @@ fn annotations_without_targets_share_no_aspect() {
     assert_eq!(aspects.len(), 3);
 }
 
-/// `placed_datum_target_feature` needs an orientation and the sizes of its
-/// form; `rules` holds the placed ones to `valid_datum_target_parameters`.
 #[test]
 fn a_datum_target_is_placed_only_with_its_orientation_and_sizes() {
     let at = cadmpeg_core::json!([
@@ -528,8 +509,6 @@ fn a_datum_target_is_placed_only_with_its_orientation_and_sizes() {
     }
 }
 
-/// A measure item is a `length_measure_with_unit` or a
-/// `plane_angle_measure_with_unit` also.
 #[test]
 fn a_nominal_is_the_measure_of_its_quantity() {
     let angle = cadmpeg_core::json!({
@@ -582,7 +561,6 @@ fn a_native_value_that_is_not_written_is_charged() {
     }
 }
 
-/// A native value that states another zone than the fit is stale.
 #[test]
 fn a_zone_variance_of_the_other_zone_is_not_written() {
     let fit = cadmpeg_core::json!({"form_variance": "H", "zone": "shaft", "grade": "7"});
@@ -603,8 +581,6 @@ fn a_zone_variance_of_the_other_zone_is_not_written() {
     }
 }
 
-/// The digits before the mark are those of the nominal that is written, and
-/// the display of a dimension overrules a value format of the source.
 #[test]
 fn a_value_format_states_the_digits_of_the_nominal() {
     let cases = [
@@ -647,7 +623,6 @@ fn a_value_format_states_the_digits_of_the_nominal() {
     }
 }
 
-/// A display whose format the written text does not state is charged.
 #[test]
 fn a_number_format_that_is_not_written_is_charged() {
     let shows = |key: &str, decimals: u8| {
@@ -685,8 +660,6 @@ fn note(key: &str, targets: &Value) -> PmiAnnotation {
     presentation(key, targets, &members)
 }
 
-/// The draughting models that a relationship ties to the representation of
-/// each product, by the names of the callouts in them.
 fn spaces(exchange: &Exchange) -> BTreeSet<(Option<String>, Vec<String>)> {
     let representation_of = |id: u64| {
         let links = exchange.entities("MECHANICAL_DESIGN_AND_DRAUGHTING_RELATIONSHIP");
@@ -770,7 +743,6 @@ fn the_models_of_the_only_definition_are_tied_to_its_shape() {
     assert!(spaces.iter().all(|(part, _)| part.is_some()));
 }
 
-/// A body of several solids is all of them.
 #[test]
 fn a_body_is_all_its_solids() {
     let ir = cube(Vec::new());
@@ -810,7 +782,6 @@ fn a_body_is_all_its_solids() {
     }
 }
 
-/// Section 3.4: a charge names each annotation.
 #[test]
 fn a_charge_names_every_annotation() {
     let kind = cadmpeg_core::json!({"kind": "dimension", "dimension": {"kind": "extent"}, "modifiers": [], "decimals": 2});
@@ -831,7 +802,6 @@ fn a_charge_names_every_annotation() {
     }
 }
 
-/// Section 8: a fit that is written without its mate.
 #[test]
 fn a_fit_without_its_mate_is_charged_as_restated() {
     let fit = cadmpeg_core::json!({"form_variance": "H", "zone": "hole", "grade": "7"});

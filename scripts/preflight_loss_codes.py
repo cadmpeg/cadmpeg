@@ -160,5 +160,5 @@ def run(context):
     return context.warned(
         f"{len(untested)} added loss code(s) have no emission test",
         *untested,
-        "fix: add a test that decodes or exports an input and asserts the code is emitted",
+        "fix: add a boundary decode/export test asserting the *LossCode variant (not message prose); avoid mocking private internals for unreachable branches",
     )

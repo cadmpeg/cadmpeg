@@ -15,6 +15,7 @@ use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::design::stated_relation::{SketchLocus, StoredOperand};
 use cadmpeg_ir::geometry::analytic::OrderedMajorRadius;
 use cadmpeg_ir::geometry::nurbs::{BsplineSurface, NurbsCurve};
+use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle, PositiveLength};
@@ -24,19 +25,16 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
-use crate::records::sketch_geometry::SketchText;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchText;
 
 mod read;
 
 pub(crate) use read::{read, Sketches, Sources};
 
-/// Largest dot product of two perpendicular unit axes.
 const EPS_FRAME_ORTHOGONALITY: f64 = 1.0e-9;
 
-/// Shortest separation, in millimetres, of the ends of a spatial line.
 const EPS_SPATIAL_LINE_LENGTH: f64 = 1.0e-12;
 
-/// The plane of a planar sketch: its origin, its normal and its `u` axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SketchFrame {
     pub(crate) origin: FinitePoint3,
@@ -45,7 +43,6 @@ pub(crate) struct SketchFrame {
 }
 
 impl SketchFrame {
-    /// The frame of finite, perpendicular axes that have a length.
     pub(crate) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
         let frame = Self {
             origin: FinitePoint3::new(origin)?,
@@ -56,18 +53,15 @@ impl SketchFrame {
         (normal.dot(u_axis).abs() <= EPS_FRAME_ORTHOGONALITY).then_some(frame)
     }
 
-    /// The `v` axis, at the length that the two stated axes give it.
     fn v_axis(&self) -> Vector3 {
         self.normal.cross(self.u_axis.get())
     }
 
-    /// The sketch coordinates of the projection of `point` onto the plane.
     pub(crate) fn project(&self, point: Point3) -> Point2 {
         let offset = point.vector_from(self.origin.get());
         Point2::new(offset.dot(self.u_axis.get()), offset.dot(self.v_axis()))
     }
 
-    /// The model-space point at the sketch coordinates `point`.
     pub(crate) fn place(&self, point: Point2) -> Point3 {
         self.origin
             .translated(self.u_axis.get(), point.u)
@@ -75,29 +69,23 @@ impl SketchFrame {
     }
 }
 
-/// A planar sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Sketch {
     pub(crate) id: SketchId,
     pub(crate) name: Option<String>,
     pub(crate) visible: Option<bool>,
     pub(crate) frame: SketchFrame,
-    /// The point of the plane that the sketch coordinates start from, which
-    /// is the origin of `frame`.
     pub(crate) origin: Option<cadmpeg_ir::design::ops::sketch::SketchOrigin>,
-    /// The closed loops of its curves.
     pub(crate) profiles: Vec<Vec<SketchEntityUse>>,
     pub(crate) native_ref: Option<String>,
 }
 
-/// A sketch entity in the direction in which a loop runs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SketchEntityUse {
     pub(crate) entity: SketchEntityId,
     pub(crate) reversed: bool,
 }
 
-/// What a sketch entity is.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SketchGeometry {
     Curve(PlanarCurve),
@@ -105,7 +93,6 @@ pub(crate) enum SketchGeometry {
 }
 
 impl SketchGeometry {
-    /// The line between the two ends of a line.
     pub(crate) fn straight(&self) -> Option<Straight> {
         match self.point_or_line()? {
             Shape::Line(line) => Some(line),
@@ -124,6 +111,29 @@ impl SketchGeometry {
         match self {
             Self::Curve(curve) => Some(curve),
             Self::Text(_) => None,
+        }
+    }
+
+    /// The bounded line or circular arc, in its stored direction. `None` for
+    /// every other geometry, a full circle included.
+    pub(crate) fn segment(&self) -> Option<PlanarSegment> {
+        match self.curve()? {
+            PlanarCurve::Line { start, end } => Some(PlanarSegment::Line {
+                start: start.get(),
+                end: end.get(),
+            }),
+            PlanarCurve::Arc {
+                center,
+                radius,
+                start,
+                end,
+            } => Some(PlanarSegment::Arc {
+                center: center.get(),
+                radius: *radius,
+                start_angle: start.get(),
+                end_angle: end.get(),
+            }),
+            _ => None,
         }
     }
 
@@ -163,7 +173,6 @@ pub(crate) fn runs_clockwise(curve: &PlanarCurve) -> bool {
     matches!(curve, PlanarCurve::Arc { start, end, .. } if end.get() < start.get())
 }
 
-/// `curve` in the neutral model, where every arc runs counterclockwise.
 pub(crate) fn neutral_curve(curve: &PlanarCurve) -> Cow<'_, PlanarCurve> {
     match curve {
         PlanarCurve::Arc {
@@ -181,7 +190,6 @@ pub(crate) fn neutral_curve(curve: &PlanarCurve) -> Cow<'_, PlanarCurve> {
     }
 }
 
-/// An entity of a planar sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchEntity {
     id: SketchEntityId,
@@ -228,25 +236,21 @@ impl<'a> From<&'a SketchEntity> for ArrangedEntity<'a> {
     }
 }
 
-/// A relation or a dimension of a planar sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchConstraint {
     pub(crate) id: SketchConstraintId,
     pub(crate) sketch: SketchId,
     pub(crate) definition: SketchConstraintDefinition,
-    /// Whether a dimension drives the sketch, where its records say so.
     pub(crate) driving: Option<bool>,
     pub(crate) native_ref: Option<String>,
 }
 
-/// An axis of the plane of a sketch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchAxis {
     Horizontal,
     Vertical,
 }
 
-/// One use of a parameter that several pairs of points measure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SketchDistanceMeasurement {
     Distance {
@@ -273,8 +277,6 @@ impl SketchDistanceMeasurement {
     }
 }
 
-/// An entity and its offset. `source_reversed` says that the offset lies to
-/// the right of the entity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SketchOffsetPair {
     pub(crate) source: SketchEntityId,
@@ -282,14 +284,12 @@ pub(crate) struct SketchOffsetPair {
     pub(crate) source_reversed: bool,
 }
 
-/// The parameter of an offset. `negated` says that the offset is against it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OffsetParameter {
     pub(crate) id: ParameterId,
     pub(crate) negated: bool,
 }
 
-/// What the distance parameter of a pattern direction measures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SketchPatternDistance {
     Spacing { parameter: ParameterId },
@@ -304,7 +304,6 @@ impl SketchPatternDistance {
     }
 }
 
-/// One direction of a rectangular pattern.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchPatternDirection {
     pub(crate) direction: UnitVector2,
@@ -313,7 +312,8 @@ pub(crate) struct SketchPatternDirection {
     pub(crate) count_parameter: Option<ParameterId>,
 }
 
-/// A rectangular pattern: its rows of instances, the seed first.
+/// A rectangular pattern: its rows of instances, the seed first. A suppressed
+/// instance holds no entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRectangularPattern {
     pub(crate) directions: [SketchPatternDirection; 2],
@@ -322,7 +322,7 @@ pub(crate) struct SketchRectangularPattern {
 
 impl SketchRectangularPattern {
     /// Whether the directions are perpendicular and each row holds as many
-    /// instances, each of as many entities, every entity once.
+    /// instances, each of as many entities or of none, every entity once.
     fn consistent(&self) -> bool {
         let Some(row) = self.rows.first() else {
             return false;
@@ -336,7 +336,10 @@ impl SketchRectangularPattern {
         arity != 0
             && (first[0] * second[0] + first[1] * second[1]).abs() <= EPS_FRAME_ORTHOGONALITY
             && self.rows.iter().all(|other| {
-                other.len() == row.len() && other.iter().all(|instance| instance.len() == arity)
+                other.len() == row.len()
+                    && other
+                        .iter()
+                        .all(|instance| instance.is_empty() || instance.len() == arity)
             })
             && self
                 .rows
@@ -347,14 +350,13 @@ impl SketchRectangularPattern {
     }
 }
 
-/// An instance of a circular pattern.
+/// An instance of a circular pattern. A suppressed instance holds no entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchCircularPatternInstance {
     pub(crate) angle: NonZeroAngle,
     pub(crate) entities: Vec<SketchEntityId>,
 }
 
-/// A circular pattern: its seed, and its instances without the seed.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchCircularPattern {
     pub(crate) center: SketchEntityId,
@@ -366,16 +368,15 @@ pub(crate) struct SketchCircularPattern {
 }
 
 impl SketchCircularPattern {
-    /// Whether each instance holds as many entities as the seed, every entity
-    /// once and none the center.
+    /// Whether each instance holds as many entities as the seed or none, every
+    /// entity once and none the center.
     fn consistent(&self) -> bool {
         let mut entities = HashSet::from([&self.center]);
         !self.seed.is_empty()
             && !self.instances.is_empty()
-            && self
-                .instances
-                .iter()
-                .all(|instance| instance.entities.len() == self.seed.len())
+            && self.instances.iter().all(|instance| {
+                instance.entities.is_empty() || instance.entities.len() == self.seed.len()
+            })
             && self
                 .seed
                 .iter()
@@ -388,14 +389,12 @@ impl SketchCircularPattern {
     }
 }
 
-/// The field of a relation record that holds an operand, with its role code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NativeOperandField {
     pub(crate) name: NonBlankString,
     pub(crate) role: Option<u32>,
 }
 
-/// An operand of a relation that stays native, as its record stores it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SketchNativeOperand {
     pub(crate) native_kind: NonBlankString,
@@ -417,7 +416,6 @@ impl<'a> From<&'a SketchNativeOperand> for StoredOperand<'a> {
     }
 }
 
-/// A relation or a dimension, of its operands.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SketchConstraintDefinition {
     Coincident {
@@ -453,11 +451,9 @@ pub(crate) enum SketchConstraintDefinition {
     Vertical {
         entity: SketchEntityId,
     },
-    /// An entity locked in place.
     Fixed {
         entity: SketchEntityId,
     },
-    /// Two different points on one line along `axis`.
     SameCoordinate {
         first: SketchLocus,
         second: SketchLocus,
@@ -513,8 +509,6 @@ pub(crate) enum SketchConstraintDefinition {
         entities: Vec<SketchEntityId>,
         parameter: ParameterId,
     },
-    /// The parameter is twice the distance of the two entities, one of which is
-    /// a centreline.
     LinearDiameter {
         entities: [SketchEntityId; 2],
         parameter: ParameterId,
@@ -591,7 +585,6 @@ pub(crate) enum SketchConstraintDefinition {
     },
 }
 
-/// Whether `entities` holds at least `least` members, each once.
 fn distinct<'a, T: Eq + std::hash::Hash + 'a>(
     entities: impl IntoIterator<Item = &'a T>,
     least: usize,
@@ -601,7 +594,6 @@ fn distinct<'a, T: Eq + std::hash::Hash + 'a>(
 }
 
 impl SketchConstraintDefinition {
-    /// The relation, where its operands and its value can be those of one.
     pub(crate) fn consistent(self) -> Option<Self> {
         let consistent = match &self {
             Self::Coincident { entities } | Self::SplineGroup { entities } => entities.len() >= 2,
@@ -669,25 +661,21 @@ impl SketchConstraintDefinition {
     }
 }
 
-/// A spatial sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SpatialSketch {
     pub(crate) id: SpatialSketchId,
     pub(crate) name: Option<String>,
     pub(crate) visible: Option<bool>,
-    /// The closed planar loops of its curves.
     pub(crate) profiles: Vec<SpatialSketchProfile>,
     pub(crate) native_ref: Option<String>,
 }
 
-/// A spatial sketch entity in the direction in which a loop runs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SpatialSketchEntityUse {
     pub(crate) entity: SpatialSketchEntityId,
     pub(crate) reversed: bool,
 }
 
-/// A closed loop of a spatial sketch and its plane.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SpatialSketchProfile {
     pub(crate) origin: FinitePoint3,
@@ -697,7 +685,6 @@ pub(crate) struct SpatialSketchProfile {
 }
 
 impl SpatialSketchProfile {
-    /// The loop of perpendicular axes and of entities that are each used once.
     pub(crate) fn new(
         origin: Point3,
         normal: Vector3,
@@ -717,7 +704,6 @@ impl SpatialSketchProfile {
     }
 }
 
-/// What a spatial sketch entity is.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SpatialSketchGeometry {
     Point {
@@ -741,15 +727,11 @@ pub(crate) enum SpatialSketchGeometry {
         start_angle: Angle,
         end_angle: Angle,
     },
-    /// The point at the parameter `t` is `center + major cos t
-    /// reference_direction + minor sin t (normal x reference_direction)`.
     Ellipse {
         center: FinitePoint3,
         normal: UnitVector3,
         reference_direction: UnitVector3,
         radii: OrderedMajorRadius,
-        /// The start and end parameters of an elliptical arc. `None` is the
-        /// full ellipse.
         range: Option<[Angle; 2]>,
     },
     Nurbs {
@@ -758,14 +740,12 @@ pub(crate) enum SpatialSketchGeometry {
     NurbsSurface {
         surface: BsplineSurface,
     },
-    /// A curve that has no solved geometry. `kind` names its source form.
     Native {
         kind: &'static str,
     },
 }
 
 impl SpatialSketchGeometry {
-    /// The line between the two ends of a line.
     pub(crate) fn straight(&self) -> Option<Straight> {
         match self.point_or_line()? {
             Shape::Line(line) => Some(line),
@@ -791,7 +771,6 @@ impl SpatialSketchGeometry {
         })
     }
 
-    /// The line between two separate points.
     pub(crate) fn line(start: Point3, end: Point3) -> Option<Self> {
         let length = (end.x - start.x)
             .portable_hypot(end.y - start.y)
@@ -802,7 +781,6 @@ impl SpatialSketchGeometry {
         })
     }
 
-    /// The circle about `center` of unit, perpendicular axes.
     pub(crate) fn circle(
         center: Point3,
         normal: Vector3,
@@ -822,7 +800,6 @@ impl SpatialSketchGeometry {
         })
     }
 
-    /// The arc of [`Self::circle`] between two different angles.
     pub(crate) fn arc(
         center: Point3,
         normal: Vector3,
@@ -849,8 +826,6 @@ impl SpatialSketchGeometry {
         })
     }
 
-    /// The ellipse about `center` of the perpendicular major and minor axes,
-    /// or its arc over `range`.
     pub(crate) fn ellipse(
         center: Point3,
         [major, minor]: [Vector3; 2],
@@ -870,7 +845,6 @@ impl SpatialSketchGeometry {
         })
     }
 
-    /// Whether the entity is a curve: it is no point and no surface.
     pub(crate) fn is_curve(&self) -> bool {
         matches!(
             self,
@@ -883,7 +857,6 @@ impl SpatialSketchGeometry {
         )
     }
 
-    /// The NURBS curve of a degree of at least one and of positive weights.
     pub(crate) fn nurbs(curve: NurbsCurve) -> Option<Self> {
         let weighted = curve
             .weights()
@@ -892,7 +865,6 @@ impl SpatialSketchGeometry {
     }
 }
 
-/// An entity of a spatial sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SpatialSketchEntity {
     id: SpatialSketchEntityId,
@@ -925,27 +897,26 @@ impl SpatialSketchEntity {
     }
 }
 
-/// A relation or a dimension of a spatial sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SpatialSketchConstraint {
     pub(crate) id: SketchConstraintId,
     pub(crate) sketch: SpatialSketchId,
     pub(crate) definition: SpatialSketchConstraintDefinition,
+    pub(crate) driving: Option<bool>,
     pub(crate) native_ref: Option<String>,
 }
 
-/// Two entities of a spatial sketch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SpatialSketchEntityPair {
     pub(crate) first: SpatialSketchEntityId,
     pub(crate) second: SpatialSketchEntityId,
 }
 
-/// A relation or a dimension, of its operands.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SpatialSketchConstraintDefinition {
-    /// A point of the sketch held at its stored position.
-    Fixed { entity: SpatialSketchEntityId },
+    Fixed {
+        entity: SpatialSketchEntityId,
+    },
     Coincident {
         first: SpatialSketchEntityId,
         second: SpatialSketchEntityId,
@@ -999,7 +970,6 @@ pub(crate) enum SpatialSketchConstraintDefinition {
         entity: SpatialSketchEntityId,
         parameter: ParameterId,
     },
-    /// The radius or the diameter of a circle or an arc.
     Radial {
         entity: SpatialSketchEntityId,
         measure: RadialMeasure,
@@ -1032,7 +1002,6 @@ pub(crate) enum SpatialSketchConstraintDefinition {
 }
 
 impl SpatialSketchConstraintDefinition {
-    /// The parameter that a dimension binds.
     pub(crate) fn parameter(&self) -> Option<&ParameterId> {
         match self {
             Self::PointDistance { parameter, .. }
@@ -1057,7 +1026,6 @@ impl SpatialSketchConstraintDefinition {
         }
     }
 
-    /// The relation, where its operands can be those of one.
     pub(crate) fn consistent(self) -> Option<Self> {
         let consistent = match &self {
             Self::Fixed { .. } => true,
@@ -1099,8 +1067,6 @@ impl SpatialSketchConstraintDefinition {
     }
 }
 
-/// Whether `text` states nonblank text and font family, and a font weight
-/// of 400, 500, or 750.
 pub(crate) fn text_admits(text: &SketchText) -> bool {
     NonBlankString::new(text.text.clone()).is_some()
         && NonBlankString::new(text.font_family.clone()).is_some()

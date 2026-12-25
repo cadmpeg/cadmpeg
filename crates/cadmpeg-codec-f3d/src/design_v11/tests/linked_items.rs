@@ -5,10 +5,8 @@ use cadmpeg_ir::design::feature::Feature;
 
 use super::*;
 use crate::loss::F3dLossCode;
-use crate::records::feature::timeline_group::DesignTimelineGroup;
+use cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup;
 
-/// The scope `record` of `kind`, which changes its history from the first
-/// state of `states` to the second one.
 fn stated(
     kind: DesignFeatureKind,
     record: u32,
@@ -27,7 +25,6 @@ fn stated(
     scope
 }
 
-/// The item 10, an Extrude named `Pocket` that links `linked`.
 fn item(states: Option<(i64, i64)>, linked: &[u32]) -> DesignParameterScope {
     let mut item = stated(DesignFeatureKind::Extrude, 10, states);
     item.display_name = Some("Pocket".to_owned());
@@ -55,7 +52,6 @@ fn a_linked_scope_of_the_kind_of_its_item_is_the_next_feature() {
     let scopes = vec![
         linked,
         item(Some((7, 8)), &[12, 11, 13]),
-        // A scope of another kind, and one that changes no state.
         stated(DesignFeatureKind::RemoveBody, 12, Some((4, 5))),
         stated(DesignFeatureKind::Extrude, 13, Some((5, 5))),
         stated(DesignFeatureKind::Fillet, 20, Some((8, 9))),
@@ -175,7 +171,6 @@ fn several_linked_scopes_of_one_item_follow_it_in_stored_order() {
 
 #[test]
 fn a_linked_scope_without_a_state_follows_an_item_without_one() {
-    // Neither stores a state, one of them does, and a kind that edits no body.
     for (kind, item_states, linked_states, expected) in [
         (DesignFeatureKind::DeleteFace, None, None, &[10, 11][..]),
         (DesignFeatureKind::SplitFace, None, None, &[10, 11]),
@@ -197,8 +192,6 @@ fn a_linked_scope_without_a_state_follows_an_item_without_one() {
 
 #[test]
 fn linked_scopes_are_parts_where_one_of_them_gives_the_state_of_the_item() {
-    // The kind and the states of the linked scope 12. The item 10 and the
-    // linked scope 11 store no state.
     for (kind, states, expected) in [
         (DesignFeatureKind::Extrude, None, &[10, 11, 12, 20][..]),
         (DesignFeatureKind::Extrude, Some((3, 4)), &[10, 20]),
@@ -222,8 +215,6 @@ fn linked_scopes_are_parts_where_one_of_them_gives_the_state_of_the_item() {
 
 #[test]
 fn scopes_of_an_item_that_change_one_history_out_of_order_are_parts_of_it() {
-    // The states of the item 10 and of the linked scopes 11 and 12, the
-    // history that each changes, and the scopes that stay features.
     for (states, histories, expected) in [
         ([(3, 4), (3, 4), (3, 4)], ["x", "y", "z"], &[10, 11, 12][..]),
         ([(1, 2), (2, 3), (3, 4)], ["x", "x", "x"], &[10, 11, 12]),

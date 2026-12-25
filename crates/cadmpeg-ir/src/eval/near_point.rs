@@ -3,10 +3,11 @@
 
 use super::admission::{self, EvaluationRefusal};
 use super::decode;
+use super::fast_nurbs::LocalSpanPatch;
 use super::foot::{surface_foot, FootAxis, FootJet, FootSearch};
 use super::pole_hull_bounds::{CoarseHullState, COARSE_AXIS, COARSE_NODES};
 use super::surface_local::{
-    nurbs_surface_first_order_with_hint, nurbs_surface_point_only_with_hint,
+    nurbs_surface_first_order_with_patch, nurbs_surface_point_only_with_hint,
 };
 use super::{finite_or_refusal, nurbs_surface_evaluation_cost, EvaluationFailure, SurfacePartials};
 use crate::geometry::nurbs::NurbsSurface;
@@ -22,8 +23,6 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 
-/// The foot of `point` on `surface` from `start` with the surface point there,
-/// within `domains` and the work left in `budget`.
 pub(super) fn refine_nurbs_surface_parameters(
     ctx: &DecodeContext<'_>,
     surface: &NurbsSurface,
@@ -43,7 +42,6 @@ pub(super) fn refine_nurbs_surface_parameters(
     .map(Option::flatten)
 }
 
-/// A search over `domains` that wraps the periodic parameters of `surface`.
 fn nurbs_surface_search(
     surface: &NurbsSurface,
     [u_domain, v_domain]: [ParameterInterval; 2],
@@ -61,8 +59,6 @@ fn nurbs_surface_search(
     }
 }
 
-/// The foot of `point` on `surface` from `start`, with the surface point
-/// there. `span_hint` states the spans at the start.
 fn nurbs_surface_foot(
     admission: admission::EvaluationAdmission<'_, '_>,
     surface: &NurbsSurface,
@@ -71,13 +67,15 @@ fn nurbs_surface_foot(
     mut span_hint: SpanHint,
     search: &FootSearch<2>,
 ) -> Result<Option<(FinitePoint2, FinitePoint3)>, EvaluationRefusal> {
+    let mut patch: Option<LocalSpanPatch> = None;
     let foot = surface_foot(search, point, start.coordinates(), |[u, v]| {
         let at = FinitePoint2::from_coordinates(u, v);
-        value_or_refusal(nurbs_surface_partials_with_hint(
+        value_or_refusal(nurbs_surface_partials_with_patch(
             admission,
             surface,
             at,
             &mut span_hint,
+            &mut patch,
         ))
         .map(|partials| partials.map(FootJet::from))
     })?;
@@ -87,8 +85,6 @@ fn nurbs_surface_foot(
     }))
 }
 
-/// The value of an evaluation, absent where the carrier has none. A search
-/// that ran out of work ends as one the session refuses does.
 fn value_or_refusal<T, R>(
     evaluation: Result<T, EvaluationFailure<R>>,
 ) -> Result<Option<T>, EvaluationRefusal> {
@@ -98,8 +94,6 @@ fn value_or_refusal<T, R>(
     }
 }
 
-/// The parameters of [`super::nurbs_surface_parameter_near_point`] with the
-/// surface point at them. `span_hint` states the spans at the seed.
 pub(super) fn nurbs_surface_parameter_and_point_near_point(
     admission: admission::EvaluationAdmission<'_, '_>,
     surface: &NurbsSurface,
@@ -169,16 +163,11 @@ pub(super) fn nurbs_surface_parameter_and_point_near_point(
                     *slot = v;
                 }
                 let mut grid = CoarseGrid::take(surface);
-                // Which of the searches on a surface fills a kept grid
-                // depends on the timing of the threads, so no search pays
-                // for it.
                 let grid_admission = if grid.surface.is_some() {
                     admission::EvaluationAdmission::Standard
                 } else {
                     admission
                 };
-                // A node whose lower bound exceeds the best distance found
-                // cannot be the first minimum, so it is not evaluated.
                 let mut bounds = [0.0_f64; COARSE_NODES];
                 let hull = grid
                     .hull
@@ -277,10 +266,7 @@ fn definitely_farther(a: Point3, b: Point3, threshold: f64) -> bool {
     false
 }
 
-/// The most poles of one surface whose coarse grid a thread keeps. A larger
-/// surface takes longer to compare than its grid takes to evaluate.
 const KEPT_SURFACE_POLES: usize = 1 << 12;
-/// The most poles of all the surfaces whose coarse grids a thread keeps.
 const KEPT_POLES: usize = 1 << 16;
 
 thread_local! {
@@ -301,27 +287,18 @@ fn clear_coarse_grids() {
     });
 }
 
-/// The coarse grids one thread keeps, by the address of the surface each was
-/// last searched on.
 struct CoarseGrids {
     grids: HashMap<usize, Box<CoarseGrid>, FastBuildHasher>,
-    /// The poles of the surfaces in `grids`.
     poles: usize,
 }
 
-/// A surface's points and hull cache at the coarse start nodes, so that
-/// searches from no seed on one surface evaluate each node once.
 struct CoarseGrid {
-    /// A copy of the surface with its pole count, or `None` for a surface
-    /// too large to keep.
     surface: Option<(NurbsSurface, usize)>,
-    /// By node index; `None` for a node not evaluated yet.
     points: [Option<(FinitePoint3, SpanHint)>; COARSE_NODES],
     hull: CoarseHullState,
 }
 
 impl CoarseGrid {
-    /// This thread's grid of `surface`, or an empty one.
     fn take(surface: &NurbsSurface) -> Box<Self> {
         let kept = COARSE_GRIDS.with(|grids| {
             let mut grids = grids.borrow_mut();
@@ -347,7 +324,6 @@ impl CoarseGrid {
         })
     }
 
-    /// Keep this grid of `surface` for the next search on it.
     fn keep(self: Box<Self>, surface: &NurbsSurface) {
         static REGISTER_CLEANUP: std::sync::Once = std::sync::Once::new();
         if self.surface.is_none() {
@@ -370,16 +346,13 @@ impl CoarseGrid {
         });
     }
 
-    /// The poles of the kept copy of the surface.
     fn poles(&self) -> usize {
         self.surface.as_ref().map_or(0, |(_, poles)| *poles)
     }
 }
 
-/// The knot spans of the last evaluation, which the next one tries first.
 type SpanHint = Option<[usize; 2]>;
 
-/// The surface point at `at`.
 pub(super) fn nurbs_surface_point_with_hint(
     admission: admission::EvaluationAdmission<'_, '_>,
     surface: &NurbsSurface,
@@ -399,16 +372,19 @@ pub(super) fn nurbs_surface_point_with_hint(
     scratch.settle(result)
 }
 
-/// The surface point at `at` with its first partials, from one pass.
-fn nurbs_surface_partials_with_hint(
+/// The surface point at `at` with its first partials, from one pass, reusing
+/// a cached local span patch across iterates.
+fn nurbs_surface_partials_with_patch(
     admission: admission::EvaluationAdmission<'_, '_>,
     surface: &NurbsSurface,
     at: FinitePoint2,
     span_hint: &mut SpanHint,
+    patch: &mut Option<LocalSpanPatch>,
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     let scratch = decode::Scratch::new(admission);
-    let result = nurbs_surface_first_order_with_hint(&scratch, surface, at.u, at.v, span_hint)
-        .and_then(super::SurfaceFirstOrder::partials);
+    let result =
+        nurbs_surface_first_order_with_patch(&scratch, surface, at.u, at.v, span_hint, Some(patch))
+            .and_then(super::SurfaceFirstOrder::partials);
     scratch.settle(result)
 }
 

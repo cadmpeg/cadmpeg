@@ -31,39 +31,19 @@ use cadmpeg_ir::units::{binding_allowance, COINCIDENCE_TOLERANCE};
 
 use super::{AsmBrep, FastMap};
 
-/// Round-off by which two parameters count as one.
 const EPS_KNOT_SPAN: f64 = 1.0e-9;
 /// Share of the largest coordinate that binary64 evaluation can leave on a
 /// position: 2^-44, as the document checks take it.
 const EVALUATION_ROUNDING: f64 = 5.684_341_886_080_802e-14;
 
-/// A tolerant coedge whose stated pcurve interval can replace its held one.
 struct Candidate {
     coedge: usize,
     pcurve: usize,
-    /// The stated values with the wrapper sign, in coedge order.
     stated: [f64; 2],
-    /// The interval the use holds.
     held: [f64; 2],
-    /// Whether the stated interval leaves the knot span.
     outside: bool,
 }
 
-/// Restate the line pcurves of the tolerant coedges in `stated`. Each entry
-/// holds a coedge and the interval its record states, in coedge order.
-/// `resabs` is the stream's distance tolerance in centimetres.
-///
-/// A use changes only when the line at its stated interval, negated under a
-/// reversed wrapper, meets the edge vertices through the face surface in one
-/// order, and the interval the use already holds meets them in neither. A
-/// stated interval inside the knot span changes the use alone; this is how a
-/// carrier written over a longer span reads back. A carrier that a use without a
-/// range shares keeps its span, because that use takes the whole domain.
-///
-/// The two vertex tests bound the allowance formula of the document checks from
-/// the side that keeps the decoded use: the held interval gets at least the
-/// allowance of that formula, and the stated interval at most. The checks also
-/// try other candidate intervals for a use, which this pass does not.
 pub(super) fn restate_line_pcurves(
     ctx: &DecodeContext<'_>,
     out: &mut AsmBrep,
@@ -152,10 +132,6 @@ pub(super) fn restate_line_pcurves(
                     ],
                 )
             };
-            // The checks take the larger of the binding allowance and the
-            // tolerance in force plus the fits and the evaluation rounding. The
-            // binding allowance covers the tolerance in force, so the sum of the
-            // three is never below either.
             let fits = pcurve_fit.unwrap_or(0.0) + surface_fit.unwrap_or(0.0);
             let held_base = bound(linear) + fits;
             let stated_base = bound(floor);
@@ -177,8 +153,6 @@ pub(super) fn restate_line_pcurves(
                     Err(_) => Ok(None),
                 }
             };
-            // The orders in which the images at `range` meet the vertices of the
-            // coedge.
             let order = |range: [f64; 2],
                          base: f64,
                          rounding: f64|
@@ -200,8 +174,6 @@ pub(super) fn restate_line_pcurves(
             if order(candidate.held, held_base, EVALUATION_ROUNDING)?.is_some() {
                 continue;
             }
-            // The stated values, ordered by the vertex each one reaches. Where
-            // both orders meet, as on a closed edge, the direction is unknown.
             let [first, last] = candidate.stated;
             let range = match order(candidate.stated, stated_base, 0.0)?.and_then(EndOrder::sense) {
                 Some(Sense::Forward) => [first, last],
@@ -249,8 +221,6 @@ pub(super) fn restate_line_pcurves(
     Ok(())
 }
 
-/// The stated uses that can change. This reads only coedges and pcurves, so a
-/// graph without such a use builds no further index.
 fn candidates(out: &AsmBrep, stated: &[(CoedgeId, [f64; 2])]) -> Vec<Candidate> {
     if stated.is_empty() {
         return Vec::new();
@@ -296,7 +266,6 @@ fn candidates(out: &AsmBrep, stated: &[(CoedgeId, [f64; 2])]) -> Vec<Candidate> 
     if candidates.is_empty() {
         return candidates;
     }
-    // A use without a range takes the whole domain of its carrier.
     let whole_domain: BTreeSet<usize> = out
         .coedges
         .iter()
@@ -308,7 +277,6 @@ fn candidates(out: &AsmBrep, stated: &[(CoedgeId, [f64; 2])]) -> Vec<Candidate> 
     candidates
 }
 
-/// Whether two intervals hold the same two values, in either order.
 fn same_values(left: [f64; 2], right: [f64; 2]) -> bool {
     let ordered = |[a, b]: [f64; 2]| [a.min(b), a.max(b)];
     ordered(left)
@@ -324,7 +292,6 @@ fn line_of(pcurve: &Pcurve) -> Option<Line> {
     }
 }
 
-/// The two knots and poles of a straight pcurve.
 struct Line {
     first: f64,
     last: f64,

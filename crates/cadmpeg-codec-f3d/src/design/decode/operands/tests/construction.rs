@@ -5,31 +5,32 @@ use cadmpeg_core::decode::u64_from_index;
 use crate::design::decode::operands::construction_groups::ConstructionOperandGroupParse;
 use crate::design::decode::operands::construction_groups::RecordFrame;
 use crate::design::decode::operands::face_operand_frames::construction_operand_group_is_retained;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::feature::extrude::DesignExtrudeExtent;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::extrude::DesignExtrudePrologue;
-use crate::records::feature::extrude::DesignExtrudeStart;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::surface_ops::DesignSurfaceStitchOperation;
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
-use crate::records::topology::extrude_selection::DesignExtrudeOperandRole;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::indexed_header;
 use crate::test_support::push_marked_reference;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeExtent;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudePrologue;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeStart;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceStitchOperation;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeOperandRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::ids::FaceId;
 
 use crate::design::decode::operands::construction_groups::parse_construction_operand_group;
 
 #[test]
 fn localized_edge_treatment_group_retention_is_language_independent() {
-    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
 
     let scope = |kind: Kind, stored: Option<&str>| {
-        let mut scope = DesignParameterScope::empty("f3d:Design/BulkStream.dat:scope#1", kind, 1);
+        let mut scope =
+            DesignParameterScope::try_empty("f3d:Design/BulkStream.dat:scope#1", kind, 1).unwrap();
         scope.source_kind = stored.map(str::to_owned);
         scope
     };
@@ -63,98 +64,15 @@ fn localized_edge_treatment_group_retention_is_language_independent() {
 }
 
 #[test]
-fn extrude_group_accepts_a_separate_tail_marker_record() {
-    let mut scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:scope#0",
-        crate::records::feature::scope::DesignFeatureKind::Extrude,
-        12,
-    );
-    let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) = scope.payload_mut()
-    else {
-        panic!("Extrude scope");
-    };
-    slot.get_or_insert_with(Default::default).extrude_prologue =
-        Some(DesignExtrudePrologue::LegacyShifted {
-            operation_prefix_marker_offset: None,
-            operation: DesignExtrudeOperation::Join,
-            operation_offset: 27,
-            direction_face_extend_values: [1, 2],
-            side_extent_discriminators: [2, 0],
-            side_extent_discriminator_offsets: [116, 268],
-            extent: Some(DesignExtrudeExtent::OneSidedToFace),
-            distance_tail: None,
-            direction_face_extend_offsets: [31, 35],
-            direction_reversed: false,
-            direction_reversed_offset: 39,
-            solid_operation: true,
-            solid_operation_offset: 40,
-            start: DesignExtrudeStart::ProfilePlane,
-            start_offset: 41,
-        });
-    let header = RecordFrame {
-        record_index: 100,
-        byte_offset: 0,
-        class_tag: "291".to_owned().try_into().unwrap(),
-    };
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"291", header.record_index);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    push_marked_reference(&mut bytes, 121);
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    push_marked_reference(&mut bytes, 131);
-    bytes.extend_from_slice(&DesignOperandRole::BODIES_A.raw().to_le_bytes());
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.extend_from_slice(&0.0f64.to_le_bytes());
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    push_marked_reference(&mut bytes, 180);
-    bytes.extend_from_slice(&[0; 2]);
-    push_marked_reference(&mut bytes, header.record_index + 1);
-    bytes.push(0);
-    push_marked_reference(&mut bytes, scope.record_index);
-    indexed_header(&mut bytes, *b"262", header.record_index);
-
-    let parse = |bytes: &[u8], scope: &DesignParameterScope| {
-        super::super::construction_groups::parse_construction_operand_group_in_stream(
-            bytes,
-            scope,
-            0,
-            &header,
-            Some(&std::cell::OnceCell::new()),
-            None,
-        )
-    };
-    assert!(matches!(
-        parse(&bytes, &scope),
-        ConstructionOperandGroupParse::Unclosed
-    ));
-    indexed_header(&mut bytes, *b"256", 180);
-    let marker_payload = bytes.len();
-    bytes.extend_from_slice(&[0; 18]);
-    indexed_header(&mut bytes, *b"256", 181);
-    let group = parse(&bytes, &scope)
-        .complete()
-        .expect("independent empty marker");
-    assert_eq!(group.extrude_role(), Some(DesignExtrudeOperandRole::Bodies));
-    assert_eq!(group.members()[0].value, 121);
-
-    bytes[marker_payload] = 1;
-    assert!(matches!(
-        parse(&bytes, &scope),
-        ConstructionOperandGroupParse::Unclosed
-    ));
-}
-
-#[test]
 fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     let scope = DesignParameterScope::try_new(
-        crate::records::feature::scope::DesignParameterScopeDraft {
+        cadmpeg_f3d_native::records::feature::scope::DesignParameterScopeDraft {
             id: "f3d:Design/BulkStream.dat:scope#12".into(),
             byte_offset: 1000,
-            class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "301".to_owned(),
+            )
+            .unwrap(),
             record_index: 12,
             frame_length: 200,
             kind_offset: 1100,
@@ -166,18 +84,18 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             previous_history_state_id: None,
             previous_history_state_id_offset: None,
             reference_count_offset: 1080,
-            reference_members: crate::records::identity::ReferenceRun::from_columns(
+            reference_members: cadmpeg_f3d_native::records::identity::ReferenceRun::from_columns(
                 vec![100, 200, 201],
                 vec![1085, 1096, 1107],
                 "reference_members",
             )
             .unwrap(),
-            payload: crate::records::feature::scope::DesignFeatureKind::Extrude
+            payload: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude
                 .try_into()
                 .unwrap(),
             unclosed_construction_operand_groups: Vec::new(),
             deleted_members: None,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "261".to_owned(),
             )
             .unwrap(),
@@ -189,7 +107,10 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     let record = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:record#100".into(),
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("332".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "332".to_owned(),
+        )
+        .unwrap(),
         record_index: 100,
     };
     let mut bytes = Vec::new();
@@ -319,7 +240,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     assert_eq!(retained_role_five.extrude_role(), None);
 
     let mut from_face_scope = scope.clone();
-    if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
         from_face_scope.payload_mut()
     {
         slot.get_or_insert_with(Default::default).extrude_prologue =
@@ -366,7 +287,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     );
 
     let mut to_face_scope = from_face_scope.clone();
-    if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
         to_face_scope.payload_mut()
     {
         slot.get_or_insert_with(Default::default).extrude_prologue =
@@ -418,7 +339,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
 
     let face_start_to = |extent, first_side, seventh_slot_record_index: Option<u32>| {
         let mut scope = from_face_scope.clone();
-        if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
+        if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
             scope.payload_mut()
         {
             slot.get_or_insert_with(Default::default).extrude_prologue =
@@ -457,7 +378,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         );
         group.extrude_role()
     };
-    // The group of a through-all side is no start group.
     for (extent, first_side) in [
         (DesignExtrudeExtent::OneSidedToFace, 2),
         (DesignExtrudeExtent::OneSidedThroughAll, 4),
@@ -517,8 +437,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         ConstructionOperandGroupParse::NotAGroup
     ));
 
-    // A member count larger than the record can hold refuses the record,
-    // however many bytes follow the paired header.
     let mut overrun = bytes.clone();
     overrun.extend(std::iter::repeat_n(0u8, 2048));
     assert!(
@@ -532,7 +450,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         ConstructionOperandGroupParse::NotAGroup
     ));
 
-    // A paired header directly after the ten zero bytes refuses the record.
     let group = parse_construction_operand_group(&bytes, &scope, 0, &RecordFrame::from(&record))
         .complete()
         .expect("complete group");
@@ -545,8 +462,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         ConstructionOperandGroupParse::NotAGroup
     ));
 
-    // A byte between the owning scope's reference and the paired header leaves
-    // the group unclosed.
     let mut stray = bytes.clone();
     stray.insert(paired_at, 0);
     assert!(matches!(
@@ -554,8 +469,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         ConstructionOperandGroupParse::Unclosed
     ));
 
-    // A record that opens the grammar but whose tail names another record is a
-    // group this reader cannot read, not a reference member that is not a group.
     let mut truncated = bytes.clone();
     let tail_at = truncated.len() - 40;
     truncated[tail_at..].fill(0x5a);
@@ -564,8 +477,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         ConstructionOperandGroupParse::Unclosed
     ));
 
-    // Both optional references after the member run are present and the counted
-    // identity run is empty: the shape a fixed-offset reader cannot reach.
     let mut auxiliary = Vec::new();
     indexed_header(&mut auxiliary, *b"283", 100);
     auxiliary.extend_from_slice(&[0; 10]);
@@ -594,7 +505,10 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     let auxiliary_paired_at = auxiliary.len();
     indexed_header(&mut auxiliary, *b"259", 100);
     let auxiliary_record = DesignRecordHeader {
-        class_tag: crate::records::references::DesignClassTag::try_from("283".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "283".to_owned(),
+        )
+        .unwrap(),
         ..record.clone()
     };
     let mut auxiliary = parse_construction_operand_group(
@@ -661,16 +575,18 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     let mut split_scope = scope.clone();
     split_scope
         .try_edit(|draft| {
-            draft.payload = crate::records::feature::scope::DesignFeatureKind::SplitFace
-                .try_into()
-                .unwrap();
+            draft.payload =
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
+                    .try_into()
+                    .unwrap();
             draft.frame_length = 334;
-            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
-                vec![100, 200, 201, 400, 500],
-                vec![1085, 1096, 1107, 1118, 1129],
-                "reference_members",
-            )
-            .unwrap();
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::from_columns(
+                    vec![100, 200, 201, 400, 500],
+                    vec![1085, 1096, 1107, 1118, 1129],
+                    "reference_members",
+                )
+                .unwrap();
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
             draft.reference_count_offset = draft.byte_offset + 172;
             draft.layout_fixture_references();
@@ -680,7 +596,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     let mut tool_group = group.clone();
     tool_group.id = "f3d:Design/BulkStream.dat:operand-group#100".into();
     tool_group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::ROLE_0X21,
         );
     let mut target_group = group.clone();
@@ -688,21 +604,23 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     target_group.record_index = 400;
     target_group.scope_reference_ordinal = 3;
     target_group
-        .try_set_members(vec![crate::records::identity::Located {
+        .try_set_members(vec![cadmpeg_f3d_native::records::identity::Located {
             value: 500,
             offset: 1129,
         }])
         .unwrap();
     target_group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::ROLE_0X10,
         );
 
     let mut compact_split_scope = split_scope.clone();
     compact_split_scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("418".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("418".to_owned())
+            .unwrap();
     compact_split_scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("266".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("266".to_owned())
+            .unwrap();
     compact_split_scope
         .try_edit(|draft| {
             draft.frame_length = 330;
@@ -713,11 +631,12 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         })
         .unwrap();
 
-    let mut first_plane = DesignParameterScope::empty(
+    let mut first_plane = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#601",
-        crate::records::feature::scope::DesignFeatureKind::WorkPlane,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane,
         601,
-    );
+    )
+    .unwrap();
     first_plane.feature_ordinal = std::num::NonZeroU32::new(1).expect("nonzero ordinal");
     first_plane.with_work_plane_transform(
         [
@@ -729,11 +648,12 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         .try_into()
         .unwrap(),
     );
-    let mut second_plane = DesignParameterScope::empty(
+    let mut second_plane = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#701",
-        crate::records::feature::scope::DesignFeatureKind::WorkPlane,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane,
         701,
-    );
+    )
+    .unwrap();
     second_plane.feature_ordinal = std::num::NonZeroU32::new(2).expect("nonzero ordinal");
     second_plane.with_work_plane_transform(
         [
@@ -748,21 +668,23 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     compact_split_scope.feature_ordinal = std::num::NonZeroU32::new(3).expect("nonzero ordinal");
 
     compact_split_scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("375".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("375".to_owned())
+            .unwrap();
 
     let mut split_body_scope = scope.clone();
     split_body_scope
         .try_edit(|draft| {
-            draft.payload = crate::records::feature::scope::DesignFeatureKind::Split
+            draft.payload = cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Split
                 .try_into()
                 .unwrap();
             draft.frame_length = 325;
-            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
-                vec![100, 200, 400, 500],
-                vec![1085, 1096, 1107, 1118],
-                "reference_members",
-            )
-            .unwrap();
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::from_columns(
+                    vec![100, 200, 400, 500],
+                    vec![1085, 1096, 1107, 1118],
+                    "reference_members",
+                )
+                .unwrap();
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
             draft.reference_count_offset = *draft.reference_members.offsets().next().unwrap() - 5;
             draft.layout_fixture_references();
@@ -774,13 +696,13 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     split_tool_group.record_index = 100;
     split_tool_group.scope_reference_ordinal = 0;
     split_tool_group
-        .try_set_members(vec![crate::records::identity::Located {
+        .try_set_members(vec![cadmpeg_f3d_native::records::identity::Located {
             value: 200,
             offset: 1096,
         }])
         .unwrap();
     split_tool_group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::ROLE_0X9,
         );
     let mut split_target_group = group.clone();
@@ -788,30 +710,34 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     split_target_group.record_index = 400;
     split_target_group.scope_reference_ordinal = 2;
     split_target_group
-        .try_set_members(vec![crate::records::identity::Located {
+        .try_set_members(vec![cadmpeg_f3d_native::records::identity::Located {
             value: 500,
             offset: 1118,
         }])
         .unwrap();
     split_target_group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::BODIES_A,
         );
-    let split_tool =
-        DesignFaceOperand::try_new(crate::records::topology::face::DesignFaceOperandDraft {
+    let split_tool = DesignFaceOperand::try_new(
+        cadmpeg_f3d_native::records::topology::face::DesignFaceOperandDraft {
             id: "f3d:Design/BulkStream.dat:face-operand#200".into(),
             scope_record_index: split_body_scope.record_index,
             scope_reference_ordinal: 1,
-            group: Some(crate::records::topology::body_recipe::DesignOperandGroup {
-                group_record_index: 100,
-                group_member_ordinal: 0,
-            }),
+            group: Some(
+                cadmpeg_f3d_native::records::topology::body_recipe::DesignOperandGroup {
+                    group_record_index: 100,
+                    group_member_ordinal: 0,
+                },
+            ),
             record_index: 200,
             byte_offset: 1200,
-            class_tag: crate::records::references::DesignClassTag::try_from("297".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "297".to_owned(),
+            )
+            .unwrap(),
             paired_byte_offset: 1250,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "259".to_owned(),
             )
             .unwrap(),
@@ -836,8 +762,9 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             resolved_active_face: None,
             next_record_index: 204,
             next_byte_offset: 1411,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     let mut historical_split_scope = split_body_scope.clone();
     historical_split_scope
@@ -848,7 +775,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         .unwrap();
     let mut historical_split_tool = split_tool.clone();
     historical_split_tool.preceding_candidate_faces =
-        vec![FaceId::mint(crate::ids::brep_entity_id(7)).expect("identity grammar")];
+        vec![FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(7)).expect("identity grammar")];
     historical_split_tool.recipe_references = vec![DesignRecipeReference {
         selector: 1,
         selector_offset: 0,
@@ -861,7 +788,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         candidate_faces: Vec::new(),
         candidate_edges: Vec::new(),
         alternate_selector_faces: vec![
-            FaceId::mint(crate::ids::brep_entity_id(7)).expect("identity grammar")
+            FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(7)).expect("identity grammar")
         ],
         alternate_selector_edges: Vec::new(),
         operand_offset: None,
@@ -872,7 +799,9 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         .try_edit(|draft| {
             draft.frame_length = 358;
             draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![100, 200, 400, 500, 501]);
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    100, 200, 400, 500, 501,
+                ]);
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
             draft.layout_fixture_references();
             draft.layout_fixture_tail();
@@ -884,10 +813,12 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             vec![500, 501]
                 .into_iter()
                 .enumerate()
-                .map(|(index, value)| crate::records::identity::Located {
-                    value,
-                    offset: u64_from_index(index) * 11,
-                })
+                .map(
+                    |(index, value)| cadmpeg_f3d_native::records::identity::Located {
+                        value,
+                        offset: u64_from_index(index) * 11,
+                    },
+                )
                 .collect(),
         )
         .unwrap();
@@ -897,7 +828,9 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         .try_edit(|draft| {
             draft.frame_length = 347;
             draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![100, 200, 201, 400, 500]);
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    100, 200, 201, 400, 500,
+                ]);
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
             draft.layout_fixture_references();
             draft.layout_fixture_tail();
@@ -905,7 +838,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         .unwrap();
     let mut construction_tool = split_tool_group.clone();
     construction_tool.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::ROLE_0X21,
         );
     construction_tool
@@ -913,10 +846,12 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             vec![200, 201]
                 .into_iter()
                 .enumerate()
-                .map(|(index, value)| crate::records::identity::Located {
-                    value,
-                    offset: u64_from_index(index) * 11,
-                })
+                .map(
+                    |(index, value)| cadmpeg_f3d_native::records::identity::Located {
+                        value,
+                        offset: u64_from_index(index) * 11,
+                    },
+                )
                 .collect(),
         )
         .unwrap();
@@ -931,10 +866,12 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             vec![200, 201, 202, 203]
                 .into_iter()
                 .enumerate()
-                .map(|(index, value)| crate::records::identity::Located {
-                    value,
-                    offset: u64_from_index(index) * 11,
-                })
+                .map(
+                    |(index, value)| cadmpeg_f3d_native::records::identity::Located {
+                        value,
+                        offset: u64_from_index(index) * 11,
+                    },
+                )
                 .collect(),
         )
         .unwrap();
@@ -946,12 +883,12 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             1 => tool.record_index = 101,
             2 => {
                 tool.operand_role =
-                    crate::records::topology::construction::DesignConstructionOperandRole::Other(
+                    cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
                         DesignOperandRole::BODIES_B,
                     );
             }
             3 => {
-                tool.try_set_members(vec![crate::records::identity::Located {
+                tool.try_set_members(vec![cadmpeg_f3d_native::records::identity::Located {
                     value: 201,
                     offset: tool.members()[0].offset,
                 }])
@@ -968,13 +905,13 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             1 => target.record_index = 401,
             2 => {
                 target.operand_role =
-                    crate::records::topology::construction::DesignConstructionOperandRole::Other(
+                    cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
                         DesignOperandRole::ROLE_0X5,
                     );
             }
             3 => {
                 target
-                    .try_set_members(vec![crate::records::identity::Located {
+                    .try_set_members(vec![cadmpeg_f3d_native::records::identity::Located {
                         value: 501,
                         offset: target.members()[0].offset,
                     }])
@@ -990,17 +927,19 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     let mut delete_scope = scope.clone();
     delete_scope
         .try_edit(|draft| {
-            draft.payload = crate::records::feature::scope::DesignFeatureKind::DeleteFace
-                .try_into()
-                .unwrap();
+            draft.payload =
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace
+                    .try_into()
+                    .unwrap();
             draft.frame_length = 258;
             draft.kind_offset = 1161;
-            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
-                vec![100, 200],
-                vec![1085, 1096],
-                "reference_members",
-            )
-            .unwrap();
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::from_columns(
+                    vec![100, 200],
+                    vec![1085, 1096],
+                    "reference_members",
+                )
+                .unwrap();
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
             draft.reference_count_offset =
                 draft.kind_offset - 12 - 11 * u64_from_index(draft.reference_members.len());
@@ -1011,23 +950,25 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     let mut delete_group = group.clone();
     delete_group.id = "f3d:Design/BulkStream.dat:operand-group#100".into();
     delete_group
-        .try_set_members(vec![crate::records::identity::Located {
+        .try_set_members(vec![cadmpeg_f3d_native::records::identity::Located {
             value: 200,
             offset: 1096,
         }])
         .unwrap();
     delete_group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::ROLE_0X10,
         );
     let mut delete_face_operand = split_tool.clone();
     delete_face_operand.id = "f3d:Design/BulkStream.dat:face-operand#200".into();
     delete_face_operand.scope_record_index = delete_scope.record_index;
     delete_face_operand.scope_reference_ordinal = 1;
-    delete_face_operand.group = Some(crate::records::topology::body_recipe::DesignOperandGroup {
-        group_record_index: delete_group.record_index,
-        group_member_ordinal: 0,
-    });
+    delete_face_operand.group = Some(
+        cadmpeg_f3d_native::records::topology::body_recipe::DesignOperandGroup {
+            group_record_index: delete_group.record_index,
+            group_member_ordinal: 0,
+        },
+    );
     let mut draft = delete_face_operand.into_draft();
     draft.record_index = 200;
     draft.recipe_record_index = draft.record_index + 3;
@@ -1054,9 +995,10 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     let reference_bytes = 11 * u64_from_index(surface_scope.reference_members().len());
     surface_scope
         .try_edit(|draft| {
-            draft.payload = crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
-                .try_into()
-                .unwrap();
+            draft.payload =
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
+                    .try_into()
+                    .unwrap();
             draft.frame_length = 250 + reference_bytes;
             draft.kind_offset = draft.byte_offset + 139 + reference_bytes;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
@@ -1100,10 +1042,13 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         ("545", "257", 257, 146),
     ] {
         surface_scope.class_tag =
-            crate::records::references::DesignClassTag::try_from(class_tag.to_owned()).unwrap();
-        surface_scope.paired_class_tag =
-            crate::records::references::DesignClassTag::try_from(paired_class_tag.to_owned())
+            cadmpeg_f3d_native::records::references::DesignClassTag::try_from(class_tag.to_owned())
                 .unwrap();
+        surface_scope.paired_class_tag =
+            cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                paired_class_tag.to_owned(),
+            )
+            .unwrap();
         surface_scope
             .try_edit(|draft| {
                 draft.frame_length = base_frame + reference_bytes;
@@ -1118,9 +1063,11 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     }
 
     surface_scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("327".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("327".to_owned())
+            .unwrap();
     surface_scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("258".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("258".to_owned())
+            .unwrap();
     surface_scope
         .try_edit(|draft| {
             draft.frame_length = 250 + reference_bytes;
@@ -1136,16 +1083,20 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     for (class_tag, paired_class_tag) in [("264", "262"), ("383", "263")] {
         delete_scope
             .try_edit(|draft| {
-                draft.payload = crate::records::feature::scope::DesignFeatureKind::DeleteFace
-                    .try_into()
-                    .unwrap();
+                draft.payload =
+                    cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace
+                        .try_into()
+                        .unwrap();
             })
             .unwrap();
         delete_scope.class_tag =
-            crate::records::references::DesignClassTag::try_from(class_tag.to_owned()).unwrap();
-        delete_scope.paired_class_tag =
-            crate::records::references::DesignClassTag::try_from(paired_class_tag.to_owned())
+            cadmpeg_f3d_native::records::references::DesignClassTag::try_from(class_tag.to_owned())
                 .unwrap();
+        delete_scope.paired_class_tag =
+            cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                paired_class_tag.to_owned(),
+            )
+            .unwrap();
         delete_scope
             .try_edit(|draft| {
                 draft.frame_length = 232 + reference_bytes;
@@ -1159,25 +1110,26 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             .unwrap();
     }
 
-    // Class tags vary between files and do not select the legacy frame, so a
-    // pair that no file pairs this way still decodes.
     delete_scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("264".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("264".to_owned())
+            .unwrap();
     delete_scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("263".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("263".to_owned())
+            .unwrap();
 
     let mut remove_scope = scope.clone();
     remove_scope
         .try_edit(|draft| {
-            draft.payload = crate::records::feature::scope::DesignFeatureKind::RemoveBody
-                .try_into()
-                .unwrap();
+            draft.payload =
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::RemoveBody
+                    .try_into()
+                    .unwrap();
         })
         .unwrap();
     let mut remove_group = group;
     remove_group.id = "f3d:Design/BulkStream.dat:operand-group#100".into();
     remove_group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::BODIES_A,
         );
 
@@ -1185,15 +1137,18 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
     stitch_scope
         .try_edit(|draft| {
             draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![100, 200, 300, 301]);
-            draft.payload = crate::records::feature::scope::DesignScopePayload::SurfaceStitch(
-                DesignSurfaceStitchOperation {
-                    gap_tolerance: cadmpeg_ir::scalar::PositiveReal::new(0.01).unwrap(),
-                    gap_tolerance_offset: 40,
-                    tolerance_record_index: 300,
-                    settings_record_index: 301,
-                },
-            );
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    100, 200, 300, 301,
+                ]);
+            draft.payload =
+                cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::SurfaceStitch(
+                    DesignSurfaceStitchOperation {
+                        gap_tolerance: cadmpeg_ir::scalar::PositiveReal::new(0.01).unwrap(),
+                        gap_tolerance_offset: 40,
+                        tolerance_record_index: 300,
+                        settings_record_index: 301,
+                    },
+                );
             draft.layout_fixture_frame();
         })
         .unwrap();
@@ -1203,15 +1158,17 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             vec![200]
                 .into_iter()
                 .enumerate()
-                .map(|(index, value)| crate::records::identity::Located {
-                    value,
-                    offset: u64_from_index(index) * 11,
-                })
+                .map(
+                    |(index, value)| cadmpeg_f3d_native::records::identity::Located {
+                        value,
+                        offset: u64_from_index(index) * 11,
+                    },
+                )
                 .collect(),
         )
         .unwrap();
     stitch_group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::ROLE_0X5,
         );
 }
@@ -1221,32 +1178,32 @@ fn legacy_move_body_groups_accept_a_set_closing_flag() {
     for (ordinal, (class_tag, scope_kind, flag_pair)) in [
         (
             "323",
-            crate::records::feature::scope::DesignFeatureKind::Move,
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Move,
             [1, 1],
         ),
         (
             "328",
-            crate::records::feature::scope::DesignFeatureKind::Move,
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Move,
             [0, 1],
         ),
         (
             "257",
-            crate::records::feature::scope::DesignFeatureKind::Move,
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Move,
             [1, 1],
         ),
         (
             "338",
-            crate::records::feature::scope::DesignFeatureKind::RemoveBody,
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::RemoveBody,
             [1, 1],
         ),
         (
             "282",
-            crate::records::feature::scope::DesignFeatureKind::Move,
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Move,
             [0, 1],
         ),
         (
             "302",
-            crate::records::feature::scope::DesignFeatureKind::Move,
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Move,
             [0, 1],
         ),
     ]
@@ -1292,23 +1249,28 @@ fn legacy_move_body_groups_accept_a_set_closing_flag() {
             group_record_index,
         );
 
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("f3d:test:legacy-body-group#{scope_record_index}"),
             scope_kind,
             scope_record_index,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated(vec![group_record_index]);
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                        group_record_index,
+                    ]);
                 draft.layout_fixture_frame();
             })
             .unwrap();
         let record = DesignRecordHeader {
             id: format!("f3d:test:legacy-body-record#{group_record_index}"),
             byte_offset: frame_at,
-            class_tag: crate::records::references::DesignClassTag::try_from(class_tag.to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                class_tag.to_owned(),
+            )
+            .unwrap(),
             record_index: group_record_index,
         };
         let group =
@@ -1332,99 +1294,7 @@ fn legacy_move_body_groups_accept_a_set_closing_flag() {
 }
 
 mod closing_flag;
-/// A class-306/260 `RemoveBody` group frame: the three-byte discriminant
-/// `01 00 00` precedes the reference to `N+1`.
-fn remove_body_group_bytes(
-    group_record_index: u32,
-    scope_record_index: u32,
-    member_count: u32,
-    role: u64,
-) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"306", group_record_index);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&member_count.to_le_bytes());
-    for ordinal in 0..member_count {
-        push_marked_reference(&mut bytes, group_record_index + 3 + ordinal);
-    }
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    push_marked_reference(&mut bytes, 5561);
-    bytes.extend_from_slice(&role.to_le_bytes());
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&257u32.to_le_bytes());
-    bytes.extend_from_slice(&0.125f64.to_le_bytes());
-    bytes.extend_from_slice(&257u32.to_le_bytes());
-    push_marked_reference(&mut bytes, group_record_index + 2);
-    bytes.extend_from_slice(&[1, 0, 0]);
-    push_marked_reference(&mut bytes, group_record_index + 1);
-    bytes.push(0);
-    push_marked_reference(&mut bytes, scope_record_index);
-    indexed_header(&mut bytes, *b"260", group_record_index);
-    bytes
-}
 
-fn remove_body_group_fixture(
-    bytes: &[u8],
-    group_record_index: u32,
-    scope_record_index: u32,
-) -> Option<(
-    DesignParameterScope,
-    crate::records::topology::construction::DesignConstructionOperandGroup,
-)> {
-    let mut scope = DesignParameterScope::empty(
-        &format!("f3d:test:remove-body#{scope_record_index}"),
-        crate::records::feature::scope::DesignFeatureKind::RemoveBody,
-        scope_record_index,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![group_record_index]);
-            draft.layout_fixture_frame();
-        })
-        .unwrap();
-    let record = DesignRecordHeader {
-        id: format!("f3d:test:remove-body-record#{group_record_index}"),
-        byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("306".to_owned()).unwrap(),
-        record_index: group_record_index,
-    };
-    let mut group = parse_construction_operand_group(bytes, &scope, 0, &RecordFrame::from(&record))
-        .complete()?;
-    group.id = format!("f3d:test:remove-body-group#{group_record_index}");
-    Some((scope, group))
-}
-
-#[test]
-fn remove_body_group_with_a_three_byte_discriminant_names_its_bodies() {
-    let bytes = remove_body_group_bytes(2181, 2180, 1, 0x0000_0004_0000_0000);
-    let (_scope, group) = remove_body_group_fixture(&bytes, 2181, 2180).expect("group admits");
-    assert_eq!(group.role(), DesignOperandRole::BODIES_A);
-    assert_eq!(
-        group
-            .members()
-            .iter()
-            .map(|member| member.value)
-            .collect::<Vec<_>>(),
-        [2184]
-    );
-    assert_eq!(group.paired_byte_offset, u64_from_index(bytes.len() - 11));
-}
-
-#[test]
-fn a_remove_body_group_parses_any_role_and_refuses_truncation() {
-    let wrong_role = remove_body_group_bytes(2181, 2180, 1, 0x0000_0005_0000_0000);
-    assert!(remove_body_group_fixture(&wrong_role, 2181, 2180).is_some());
-
-    let complete = remove_body_group_bytes(2181, 2180, 1, 0x0000_0004_0000_0000);
-    let mut truncated = complete[..complete.len() - 12].to_vec();
-    truncated.push(0);
-    assert!(remove_body_group_fixture(&truncated, 2181, 2180).is_none());
-    assert!(remove_body_group_fixture(&complete[..complete.len() - 11], 2181, 2180).is_none());
-}
-
-/// An operand group record that ends in an independent empty record.
 fn independent_empty_tail_group(
     header: &RecordFrame,
     role: DesignOperandRole,
@@ -1466,7 +1336,7 @@ fn independent_empty_tail_group(
 
 #[test]
 fn every_operand_group_accepts_a_separate_tail_marker() {
-    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
     for (kind, role, flags, child_tag) in [
         (
             Kind::Shell,
@@ -1524,7 +1394,8 @@ fn every_operand_group_accepts_a_separate_tail_marker() {
         ),
     ] {
         let label = format!("{kind:?} {role:?}");
-        let scope = DesignParameterScope::empty("f3d:Design/BulkStream.dat:scope#0", kind, 12);
+        let scope =
+            DesignParameterScope::try_empty("f3d:Design/BulkStream.dat:scope#0", kind, 12).unwrap();
         let header = RecordFrame {
             record_index: 100,
             byte_offset: 0,

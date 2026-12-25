@@ -1,24 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::decode::dimension_frames::{decode_recipe_references, RecipeTags};
-use crate::history_records::AsmHistory;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::work_geometry::{DesignVertexRecipe, DesignVertexRecipeDraft};
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::references::DesignClassTag;
-use crate::records::sketch_links::PersistentSubentityTag;
 use crate::test_support::history::three_face_history;
 use crate::test_support::work_point::{
     bound_work_point, placing_recipe, resolved, three_name_prefix,
 };
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::work_geometry::{
+    DesignVertexRecipe, DesignVertexRecipeDraft,
+};
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
 use cadmpeg_ir::attributes::AttributeTarget;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const NAMES: [&str; 3] = ["6", "2", "5"];
 
-/// The state and the vertex that a work point after a feature of the state 4
-/// takes, and whether the validator accepts its recipe. In the final model
-/// `faces` carry the names. The feature is bound to `history`.
 fn resolved_and_valid(
     faces: [i64; 3],
     history: Option<&str>,
@@ -28,7 +27,7 @@ fn resolved_and_valid(
         .zip(NAMES.into_iter().zip(faces))
         .map(|(ordinal, (token, face))| PersistentSubentityTag {
             id: format!("f3d:design:persistent-subentity-tag#{face}:0"),
-            target: AttributeTarget::Face(crate::ids::brep_face_id(face)),
+            target: AttributeTarget::Face(cadmpeg_f3d_native::ids::brep_face_id(face)),
             selector: 1,
             token: cadmpeg_core::text::NonBlankString::new(token.to_owned()).unwrap(),
             token_integer: 0,
@@ -65,7 +64,7 @@ fn resolved_and_valid(
         next_byte_offset: prefix_end + 4 + 18 + 4,
     })
     .unwrap();
-    let native = crate::native::F3dNative {
+    let native = cadmpeg_f3d_native::native::F3dNative {
         design_record_headers: vec![DesignRecordHeader {
             id: format!("{STREAM}:header#200"),
             record_index: 200,

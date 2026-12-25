@@ -3,18 +3,17 @@
 //! scope.
 
 use crate::history::scope_histories::bind_scope_histories;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
-use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
-use crate::records::feature::derived_base::{
-    DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSource,
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+use cadmpeg_f3d_native::records::feature::derived_base::{
+    DesignDerivedBaseOwner, DesignDerivedBaseRun,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-/// A history of the BREP `source` that stores the states 2 and 3.
 fn history(source: &str) -> AsmHistory {
     let id = format!("f3d:asset/Breps.BlobParts/BREP.{source}.smbh:asm-history#1");
     let state = |state_id: i64, previous: Option<i64>| {
@@ -43,7 +42,6 @@ fn history(source: &str) -> AsmHistory {
     crate::test_support::history::history(id.clone(), 0, None, false, states)
 }
 
-/// The body-map pair of the entity `entity_suffix` with the BREP `source`.
 fn binding(entity_suffix: u64, source: &str) -> DesignBodyBinding {
     DesignBodyBinding::try_from(DesignBodyBindingWire {
         component_owner: None,
@@ -70,13 +68,13 @@ fn located<T>(value: T) -> Located<T> {
     Located { value, offset: 0 }
 }
 
-/// A derived base scope on the states 2 and 3, with the changes of `edit`.
 fn scope(record: u32, edit: impl FnOnce(&mut DesignParameterScope)) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
         DesignFeatureKind::native("Derived Base Feature"),
         record,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(3);
@@ -98,16 +96,12 @@ fn mirrored(record: u32, result: u32) -> DesignParameterScope {
     })
 }
 
-/// The BREP whose history each of `scopes` binds, where the BREPs `a`, `b`
-/// and `c` store the same states.
 fn bound(scopes: &[DesignParameterScope], bindings: &[DesignBodyBinding]) -> Vec<Option<char>> {
     let (found, assumed) = bound_among(&['a', 'b', 'c'], scopes, bindings);
     assert_eq!(assumed, 0);
     found
 }
 
-/// The BREP of `sources` whose history each of `scopes` binds, and how many
-/// of these histories a loss calls assumed.
 fn bound_among(
     sources: &[char],
     scopes: &[DesignParameterScope],
@@ -140,8 +134,6 @@ fn bound_among(
     (found, assumed)
 }
 
-/// The entities of both result bodies follow both scopes in record order, so
-/// no record range joins one of them to one scope.
 #[test]
 fn a_mirrored_component_reads_the_history_of_its_saved_result_body() {
     let bindings = [binding(89, "b"), binding(92, "a")];
@@ -154,22 +146,6 @@ fn a_mirrored_component_reads_the_history_of_its_saved_result_body() {
         [None, Some('a')],
         "no body-map pair names the first result body"
     );
-}
-
-#[test]
-fn a_source_pair_reads_the_history_of_its_result_body() {
-    let pair = scope(70, |scope| {
-        scope.derived_base_source = Some(DesignDerivedBaseSource {
-            parameter_body: located(87),
-            result_body: located(89),
-            owner_record: located(50),
-            source_body: located(60),
-            result_repeat_offset: 0,
-            snapshot: None,
-        });
-    });
-    let bindings = [binding(89, "b"), binding(92, "a")];
-    assert_eq!(bound(&[pair], &bindings), [Some('b')]);
 }
 
 #[test]

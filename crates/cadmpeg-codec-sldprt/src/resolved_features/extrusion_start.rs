@@ -17,15 +17,10 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use std::collections::BTreeMap;
 
-/// The start type that names the profile plane.
 const START_PROFILE_PLANE: u32 = 0;
-/// The start type that names a plane offset from the profile plane.
 const START_OFFSET: u32 = 5;
-/// The start type that names a face or a plane.
 pub(crate) const START_SURFACE: u32 = 1;
-/// The start type that names a point.
 pub(crate) const START_VERTEX: u32 = 2;
-/// The largest start type word; a larger word is not a start type.
 // resource-cap: MAX_START_TYPE = 1
 const MAX_START_TYPE: u32 = 0xff;
 /// The bytes at +2 of the extrusion's block. The 74-byte block opens with
@@ -35,37 +30,24 @@ const BLOCK_ANCHOR: [u8; 6] = [1, 0, 0, 1, 0, 0];
 const WORD_BLOCK_LEN: usize = crate::layout::extrusion_start_block::LEN;
 /// The length of the block whose u32 word is followed by four zero bytes.
 const SHORT_BLOCK_LEN: usize = WORD_BLOCK_LEN - 4;
-/// The length of the block without its first two bytes.
 const BLOCK74_LEN: usize = WORD_BLOCK_LEN - crate::layout::extrusion_start_block::ANCHOR;
 /// The number of i32 `-12345` words a handle run before a stored position holds.
 const HANDLE_RUN_WORDS: std::ops::RangeInclusive<usize> = 2..=3;
-/// The direct class declaration of a `moFromEndSpec_c` object.
 const DECLARATION: &[u8] = b"\xff\xff\x01\x00\x0f\x00moFromEndSpec_c";
 
-/// The class of a start object.
 const CLASS: &str = "moFromEndSpec_c";
 
-/// History property naming a start that is not the profile plane.
 pub(crate) const START_CONDITION: &str = "StartCondition";
-/// The value of [`START_CONDITION`] for a start with no supported reading.
 const UNRESOLVED: &str = "Unresolved";
-/// The value of [`START_CONDITION`] for a start offset from the profile plane.
 const OFFSET: &str = "Offset";
 
-/// A start condition read from the lane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StartCondition {
-    /// The profile plane.
     ProfilePlane,
-    /// A plane offset from the profile plane by the dimension that follows
-    /// the start object.
     Offset,
-    /// A start with no supported reading.
     Unresolved,
 }
 
-/// The condition of one start type: type `0` is the profile plane, type `5`
-/// an offset plane, every other type is unresolved.
 pub(crate) fn condition(kind: u32) -> StartCondition {
     match kind {
         START_PROFILE_PLANE => StartCondition::ProfilePlane,
@@ -74,9 +56,6 @@ pub(crate) fn condition(kind: u32) -> StartCondition {
     }
 }
 
-/// The condition shared by the starts of one extrusion. A start other than
-/// the profile plane outweighs a profile-plane reading of the same object, and
-/// an unresolved start outweighs an offset start.
 pub(crate) fn common_condition(conditions: &[StartCondition]) -> StartCondition {
     if conditions.contains(&StartCondition::Unresolved) {
         StartCondition::Unresolved
@@ -87,7 +66,6 @@ pub(crate) fn common_condition(conditions: &[StartCondition]) -> StartCondition 
     }
 }
 
-/// Whether `offset` holds a class token or the marker of a class declaration.
 pub(crate) fn object_pointer_at(payload: &[u8], offset: usize) -> bool {
     payload
         .get(offset..offset + 2)
@@ -95,17 +73,12 @@ pub(crate) fn object_pointer_at(payload: &[u8], offset: usize) -> bool {
         .is_some_and(|word| is_class_token(word) || word == u16::MAX)
 }
 
-/// Whether `len` zero bytes start at `offset`.
 fn zeros_at(payload: &[u8], offset: usize, len: usize) -> bool {
     payload
         .get(offset..offset + len)
         .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
 }
 
-/// The start type of the start object at `object`, and where its type word
-/// starts: a class token or the class declaration, then the type word. Type
-/// `0` is followed by the 16-byte stamp; another type is followed by an object
-/// pointer.
 fn start_at(payload: &[u8], object: usize) -> Option<(usize, u32)> {
     let body = if payload.get(object..object + DECLARATION.len()) == Some(DECLARATION) {
         object + DECLARATION.len()
@@ -125,8 +98,6 @@ fn start_at(payload: &[u8], object: usize) -> Option<(usize, u32)> {
     (kind == START_PROFILE_PLANE || object_pointer_at(payload, body + 4)).then_some((body, kind))
 }
 
-/// Whether a drafted tail ends at `end`: the 30-byte tail or the 32-byte
-/// compact tail, which also ends the 34-byte tail of a drafted 76-byte block.
 fn drafted_tail_ends_at(payload: &[u8], end: usize) -> bool {
     use crate::layout::extrusion_drafted_compact_tail as compact_tail;
     use crate::layout::extrusion_drafted_short_tail as short_tail;
@@ -196,8 +167,6 @@ fn start_after_block(payload: &[u8], anchor: usize) -> Option<(usize, u32)> {
         .find_map(|len| start_at(payload, at(len)))
 }
 
-/// The start objects that an extrusion block or the direct declaration
-/// identifies inside `span` of the lane payload.
 fn identified_starts(payload: &[u8], span: std::ops::Range<usize>) -> Vec<(usize, u32)> {
     let end = span.end.min(payload.len());
     let mut starts = (span.start..end)
@@ -215,9 +184,6 @@ fn identified_starts(payload: &[u8], span: std::ops::Range<usize>) -> Vec<(usize
     starts
 }
 
-/// The class tags that the walk of each lane gives the start class, and the end specs that it
-/// read, by lane id. The walk numbers the classes of the lane exactly up to where it stops,
-/// so a lane whose walk stops before it declares the start class has none.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct WalkedStartTags {
     tags: std::collections::HashMap<String, Vec<u16>>,
@@ -227,7 +193,6 @@ pub(crate) struct WalkedStartTags {
 }
 
 impl WalkedStartTags {
-    /// The tags that the lane walks of `exact` give the start class.
     pub(crate) fn of(exact: &super::profiles::ExactProfiles) -> Self {
         Self {
             tags: exact.class_tags(CLASS),
@@ -237,13 +202,10 @@ impl WalkedStartTags {
         }
     }
 
-    /// The tags that the walk of the lane `lane` gives the start class.
     pub(crate) fn lane(&self, lane: &str) -> &[u16] {
         self.tags.get(lane).map_or(&[], Vec::as_slice)
     }
 
-    /// The start of the lane `lane` whose type word stands at `kind_at`, where the walk read it
-    /// at a named entity.
     pub(crate) fn start(
         &self,
         lane: &str,
@@ -253,8 +215,6 @@ impl WalkedStartTags {
         starts.find(|start| start.kind_at == kind_at)
     }
 
-    /// Adds to `found`, the starts found in `span` of the lane `lane`, the ones that the walk
-    /// read there.
     pub(crate) fn add_starts(
         &self,
         lane: &str,
@@ -267,16 +227,11 @@ impl WalkedStartTags {
         found.dedup();
     }
 
-    /// The end specs that the walk of the lane `lane` read, in stream order.
     pub(crate) fn ends(&self, lane: &str) -> &[crate::carchive::reader::WalkedEndSpec] {
         self.ends.get(lane).map_or(&[], Vec::as_slice)
     }
 }
 
-/// The class tokens of the start objects of a lane: those of the start
-/// objects that follow an extrusion block with a zero pointer slot anywhere in
-/// the lane payload, and `walked`, the tags that the walk of the lane gives
-/// the start class.
 pub(crate) fn start_tokens(payload: &[u8], walked: &[u16]) -> Vec<u16> {
     let mut tokens = identified_starts(payload, 0..payload.len())
         .into_iter()
@@ -289,11 +244,6 @@ pub(crate) fn start_tokens(payload: &[u8], walked: &[u16]) -> Vec<u16> {
     tokens
 }
 
-/// The start objects written inside `span` of the lane payload: where each
-/// type word starts, and the type. A start object follows an extrusion block,
-/// or names its class by the direct declaration. A drafted tail also precedes
-/// a start object when the class token after it is one of `tokens`, the
-/// lane's [`start_tokens`].
 pub(crate) fn object_starts(
     payload: &[u8],
     span: std::ops::Range<usize>,
@@ -317,7 +267,6 @@ pub(crate) fn object_starts(
 
 /// The i32 `-12345` word of a handle run.
 const HANDLE_RUN_WORD: [u8; 4] = (-12_345_i32).to_le_bytes();
-/// The first bytes of the block of an extrusion that ends at a vertex.
 const VERTEX_BLOCK_LEAD: [u8; 5] = [0, 0, 1, 0, 0];
 
 /// The number of i32 `-12345` words that start at `offset`.
@@ -353,9 +302,6 @@ pub(crate) fn handle_run_point(payload: &[u8], run: usize) -> Option<([f64; 3], 
     Some((position, point + 3 * size_of::<f64>()))
 }
 
-/// The vertex, in metres, that the block of an up-to-vertex extrusion at
-/// `block` stores, and where the 74-byte block after the vertex ends: the
-/// block head, the handle run, its vertex and the 74-byte block.
 pub(crate) fn vertex_block(payload: &[u8], block: usize) -> Option<([f64; 3], usize)> {
     use crate::layout::extrusion_vertex_block_head as head;
     if payload.get(block + head::LEAD..block + head::LEAD + VERTEX_BLOCK_LEAD.len())
@@ -373,8 +319,6 @@ pub(crate) fn vertex_block(payload: &[u8], block: usize) -> Option<([f64; 3], us
     block74_at(payload, point_end).then_some((point, point_end + BLOCK74_LEN))
 }
 
-/// Whether the 74-byte block starts at `offset`: the 76-byte block without
-/// its first two bytes, with a zero pointer slot.
 pub(crate) fn block74_at(payload: &[u8], offset: usize) -> bool {
     use crate::layout::extrusion_start_block as block;
     plain_block_at(payload, offset)
@@ -385,8 +329,6 @@ pub(crate) fn block74_at(payload: &[u8], offset: usize) -> bool {
         )
 }
 
-/// The condition of an extrusion object that holds the start objects
-/// `starts`: their common condition. `None` when it holds none.
 pub(crate) fn object_condition(starts: &[(usize, u32)]) -> Option<StartCondition> {
     let conditions = starts
         .iter()
@@ -395,8 +337,6 @@ pub(crate) fn object_condition(starts: &[(usize, u32)]) -> Option<StartCondition
     (!conditions.is_empty()).then(|| common_condition(&conditions))
 }
 
-/// Record `condition` on the history properties of an extrusion. The profile
-/// plane leaves them unchanged.
 pub(crate) fn insert_condition(
     properties: &mut BTreeMap<NonBlankString, String>,
     condition: StartCondition,

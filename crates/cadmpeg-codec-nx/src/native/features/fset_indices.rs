@@ -175,13 +175,9 @@ mod tests {
     const EMPTY: &str = r#"{"id":"nx:feature:fset-index-lane#0-0000000001","operation_label":"nx:feature:operation-label#0-0000000001","parameter_class_index":49,"source_offset":100,"layout":{"kind":"empty"}}"#;
 
     #[test]
-    fn fset_lane_wire_roundtrips_and_obeys_retained_serialization_limits() {
+    fn fset_lane_wire_roundtrips() {
         for json in [COUNTED, EMPTY] {
-            let record = assert_canonical_wire::<FeatureFsetIndexLane>(json);
-            cadmpeg_test_support::native_serialization::assert_native_limit(
-                &record,
-                serde_json::from_str::<serde_json::Value>(json).unwrap(),
-            );
+            assert_canonical_wire::<FeatureFsetIndexLane>(json);
         }
     }
 

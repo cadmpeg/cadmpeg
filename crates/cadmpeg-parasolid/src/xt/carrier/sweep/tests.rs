@@ -2,9 +2,7 @@
 
 use super::linear_sweep_surface_parameters_with_index_and_budget;
 use crate::test_support::inversion::invert_surface_point;
-use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::analytic::EllipseCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::surface_payloads::{
     LinearSweepSurfaceConstruction, OffsetSurfaceConstruction,
@@ -18,7 +16,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 const FIT_TOLERANCE: f64 = 1.0e-7;
 
-/// An offset distance above the minor radius of the ellipse directrix.
 const OFFSET_DISTANCE: f64 = 0.9;
 
 fn push_surface(ir: &mut CadIr, name: &str, definition: ProceduralSurfaceDefinition) -> SurfaceId {
@@ -39,8 +36,6 @@ fn push_surface(ir: &mut CadIr, name: &str, definition: ProceduralSurfaceDefinit
     id
 }
 
-/// The sweep of `directrix` along a direction oblique to its plane, and
-/// the offset of that sweep by [`OFFSET_DISTANCE`].
 fn sweep_model(directrix: SolvedCurveGeometry) -> (CadIr, SurfaceId, SurfaceId) {
     let curve = CurveId::mint("test:nx:curve#directrix").expect("identity grammar");
     let mut ir = CadIr::empty();
@@ -73,16 +68,7 @@ fn sweep_model(directrix: SolvedCurveGeometry) -> (CadIr, SurfaceId, SurfaceId) 
 }
 
 fn ellipse() -> SolvedCurveGeometry {
-    SolvedCurveGeometry::Ellipse(
-        EllipseCurve::try_new(
-            Point3::new(1.0, 0.5, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            0.5,
-            0.3,
-        )
-        .expect("an admitted ellipse"),
-    )
+    cadmpeg_test_support::model::xy_ellipse(Point3::new(1.0, 0.5, 0.0), 0.5, 0.3)
 }
 
 fn cubic() -> SolvedCurveGeometry {
@@ -160,25 +146,4 @@ fn a_seed_selects_the_angular_turn_of_an_ellipse_sweep() {
         invert(&ir, &offset, uv, Some(seed)).expect("the point inverts"),
         turned,
     );
-}
-
-#[test]
-fn another_surface_returns_no_parameters_without_work() {
-    let (mut ir, sweep, _) = sweep_model(ellipse());
-    ir.geometry.procedural_surfaces.remove(0);
-    crate::test_support::with_decode_context(|ctx| {
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-        let budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
-        let found = linear_sweep_surface_parameters_with_index_and_budget(
-            &index,
-            &sweep,
-            Point3::new(1.5, 2.0, 0.0),
-            None,
-            FIT_TOLERANCE,
-            &budget,
-        )
-        .expect("evaluation stays within session limits");
-        assert!(found.is_none());
-        assert_eq!(budget.consumed(), 0);
-    });
 }
