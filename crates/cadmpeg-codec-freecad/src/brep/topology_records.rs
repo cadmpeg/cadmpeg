@@ -364,7 +364,12 @@ pub(super) fn read_edge_representation(
                 .transpose()?;
             let surface = source.index("edge surface", rows.surfaces)?;
             let location = source.optional_index("edge surface location", rows.locations)?;
-            let parameter_range = read_range(source, "edge parameter curve")?;
+            // A range that falls has no use on a face, but the curve has: the
+            // transfer drops the range alone.
+            let parameter_range = [
+                source.real("edge parameter curve")?,
+                source.real("edge parameter curve")?,
+            ];
             let uv_endpoints = if layout.uv_endpoints {
                 Some([
                     source.point2("edge first UV endpoint")?,

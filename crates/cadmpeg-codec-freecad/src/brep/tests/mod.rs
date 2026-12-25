@@ -593,6 +593,43 @@ fn a_falling_edge_range_is_refused_in_both_forms() {
 }
 
 #[test]
+fn a_falling_range_on_a_parameter_curve_keeps_the_edge_in_both_forms() {
+    let rows = TableRows {
+        curve2ds: 1,
+        surfaces: 1,
+        ..TableRows::default()
+    };
+    let mut bytes = Vec::new();
+    for index in [1_i32, 1, 0] {
+        bytes.extend_from_slice(&index.to_le_bytes());
+    }
+    for value in [1.0_f64, 0.0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    let binary = read_edge_representation(
+        2,
+        &mut BinaryCursor::new(&bytes),
+        &rows,
+        RecordLayout::from(BinaryTopologyVersion::V1),
+    )
+    .expect("the binary form");
+    let text = read_edge_representation(
+        2,
+        &mut TextLexer::new("1 1 0 1 0"),
+        &rows,
+        RecordLayout::from(TextTopologyVersion::V1),
+    )
+    .expect("the text form");
+    assert_eq!(binary, text);
+    assert_eq!(
+        binary
+            .parameter_range()
+            .map(|range| range.map(FiniteReal::get)),
+        Some([1.0, 0.0])
+    );
+}
+
+#[test]
 fn parses_recursive_surface_constructions() {
     let input = text_brep(
             "",

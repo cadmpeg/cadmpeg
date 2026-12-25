@@ -485,6 +485,8 @@ representation families and are not implied by pcurve multiplicity. The
 parameter range of a representation runs in the direction of the edge. A reversed edge use
 states it from its end to its start. A degenerated edge has no 3D curve; the parameter
 range of its pcurve states which part of the collapsed side of the face it covers.
+A 3D-curve range whose first parameter is the larger one is malformed. A pcurve range of that
+form gives no interval on the face, and the pcurve and the edge stay valid.
 
 The neutral analytic-surface frame uses the cross product of its axis and reference direction.
 If the persisted plane frame has the opposite V direction, the pcurve V parameter is negated. If a persisted cylinder, cone, sphere, or torus frame has the
