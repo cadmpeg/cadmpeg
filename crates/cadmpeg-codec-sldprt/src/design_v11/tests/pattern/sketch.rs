@@ -48,10 +48,10 @@ fn a_resolved_point_reference_with_unread_origin_passes_the_design_check() {
 }
 
 #[test]
-fn a_sketch_pattern_projects_point_picks_and_a_resolved_reference() {
+fn a_sketch_pattern_projects_stated_point_picks_and_a_resolved_reference() {
     use crate::design_read::nodes::Role;
     use crate::design_read::sketches::{
-        Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
+        Helper, Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
     };
     use crate::resolved_features::patterns::SketchPattern;
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -83,6 +83,27 @@ fn a_sketch_pattern_projects_point_picks_and_a_resolved_reference() {
         .unwrap()
         .role = Role::Sketch(Some(sketch_id.clone()));
     let entity_id = SketchEntityId::mint("synthetic:test:entity#point").unwrap();
+    let mut helper = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:entity#helper").unwrap(),
+        sketch_id.clone(),
+        SketchGeometry::try_from(SketchGeometryDefinition::Point {
+            position: Point2::new(9.0, 1.0),
+        })
+        .unwrap(),
+    );
+    helper.helper = Some(Helper::Stated);
+    let line_id = SketchEntityId::mint("synthetic:test:entity#line").unwrap();
+    let line = SketchEntity::new(
+        line_id.clone(),
+        sketch_id.clone(),
+        SketchGeometry::try_from(SketchGeometryDefinition::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(3.0, 0.0),
+        })
+        .unwrap(),
+    )
+    .with_read_construction(true)
+    .with_endpoint_refs(vec!["start".to_owned(), "end".to_owned()]);
     let read = crate::design_read::DesignRead {
         nodes,
         sketches: vec![Sketch {
@@ -98,15 +119,19 @@ fn a_sketch_pattern_projects_point_picks_and_a_resolved_reference() {
             profiles: crate::design_read::sketches::SketchProfiles::default(),
             native_ref: None,
         }],
-        sketch_entities: vec![SketchEntity::new(
-            entity_id.clone(),
-            sketch_id,
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(5.0, 7.0),
-            })
-            .unwrap(),
-        )
-        .with_read_construction(false)],
+        sketch_entities: vec![
+            SketchEntity::new(
+                entity_id.clone(),
+                sketch_id,
+                SketchGeometry::try_from(SketchGeometryDefinition::Point {
+                    position: Point2::new(5.0, 7.0),
+                })
+                .unwrap(),
+            )
+            .with_read_construction(false),
+            helper,
+            line,
+        ],
         ..Default::default()
     };
     let resolved = point(1.0, 2.0, 3.0);
@@ -140,6 +165,13 @@ fn a_sketch_pattern_projects_point_picks_and_a_resolved_reference() {
     assert!(
         matches!(&points.picks, Picks::Named(named) if named.as_slice()[0].target == PickTarget::SketchEntity(entity_id))
     );
+    assert!(matches!(&points.picks, Picks::Named(named) if named.as_slice().len() == 1));
+    let end = format!("{line_id}/end-point");
+    assert!(typed
+        .sketches
+        .entities
+        .iter()
+        .any(|entity| entity.id.as_str() == end));
     assert!(typed.operations.iter().any(|note| note
         .message
         .contains("stored sketch points: 1; stored instances including seed: 2")));

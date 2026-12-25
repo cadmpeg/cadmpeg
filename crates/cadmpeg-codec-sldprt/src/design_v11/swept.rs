@@ -49,6 +49,9 @@ pub(super) struct Context<'a> {
     /// The point records that are no position of a hole, each with its
     /// helper kind ([`crate::design_read::sketches::Helper::no_position`]).
     pub(super) helper_points: &'a HashMap<SketchEntityId, crate::design_read::sketches::Helper>,
+    /// Each point that a record of a planar sketch states, with its helper kind.
+    pub(super) point_records:
+        &'a HashMap<SketchEntityId, Option<crate::design_read::sketches::Helper>>,
     /// The helper curves that no profile of a feature takes.
     pub(super) helper_curves: &'a HashSet<SketchEntityId>,
     /// What the decoder read of those sketches besides their records.

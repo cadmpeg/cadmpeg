@@ -180,6 +180,10 @@ pub(super) struct Sketches {
     /// The point records that are no position of a hole
     /// ([`sketches::Helper::no_position`]), each with its helper kind.
     pub(super) helper_points: HashMap<SketchEntityId, sketches::Helper>,
+    /// Each point that a record of a sketch states, with its helper kind. A
+    /// point the decoder makes for a curve end, a relation or a block
+    /// insertion is not in it.
+    pub(super) point_records: HashMap<SketchEntityId, Option<sketches::Helper>>,
     /// What the decoder read of each planar sketch besides its records.
     pub(super) stored: HashMap<SketchId, Stored>,
     /// The spatial sketches, each the operation of its owner.
@@ -1418,6 +1422,12 @@ fn restate(
                 let helper = entity.helper.filter(|helper| helper.no_position())?;
                 Some((entity.id().clone(), helper))
             }),
+    );
+    out.point_records.extend(
+        entities
+            .iter()
+            .filter(|entity| matches!(entity.geometry.definition(), Geometry::Point { .. }))
+            .map(|entity| (entity.id().clone(), entity.helper)),
     );
     out.helpers.derived.extend(sketch_helpers.derived);
     out.helpers.relations.extend(sketch_helpers.relations);
