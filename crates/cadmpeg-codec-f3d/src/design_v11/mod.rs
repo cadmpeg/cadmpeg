@@ -1083,14 +1083,7 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
             .filter(|definition| {
                 definition.id == scope.definition || matches!(definition.storage, Storage::Embedded)
             })
-            .flat_map(|definition| {
-                definition.bodies.iter().chain(
-                    definition
-                        .instance_bodies
-                        .iter()
-                        .flat_map(|entry| &entry.bodies),
-                )
-            })
+            .flat_map(ProductDefinition::listed_bodies)
             .filter(|body| !listed.contains(body))
             .map(BodyId::as_str)
             .collect::<BTreeSet<_>>();
@@ -1702,14 +1695,7 @@ fn span<T>(
                     .collect(),
                 bodies: reached
                     .iter()
-                    .flat_map(|definition| {
-                        definition.bodies.iter().chain(
-                            definition
-                                .instance_bodies
-                                .iter()
-                                .flat_map(|entry| &entry.bodies),
-                        )
-                    })
+                    .flat_map(|definition| definition.listed_bodies())
                     .cloned()
                     .collect(),
             };
@@ -1798,23 +1784,8 @@ fn restrict_group_spans(
         assigned.bodies.clear();
         for record in &ir.model.product_definitions {
             if previous.contains(&record.id) && actual.contains(record.id.as_str()) {
-                assigned.bodies.extend(
-                    record
-                        .bodies
-                        .iter()
-                        .chain(
-                            record
-                                .instance_bodies
-                                .iter()
-                                .flat_map(|entry| &entry.bodies),
-                        )
-                        .cloned(),
-                );
-            } else if (!record.bodies.is_empty()
-                || record
-                    .instance_bodies
-                    .iter()
-                    .any(|entry| !entry.bodies.is_empty()))
+                assigned.bodies.extend(record.listed_bodies().cloned());
+            } else if record.listed_bodies().next().is_some()
                 && held
                     .get(prefix)
                     .is_some_and(|held| held.contains(&record.id))

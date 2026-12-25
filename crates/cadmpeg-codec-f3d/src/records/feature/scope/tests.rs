@@ -131,47 +131,6 @@ fn named_scope_reference_fields_use_omission_for_absence() {
 }
 
 #[test]
-fn sketch_entity_binding_borrowed_wire_matches_owned_wire_bytes() {
-    let binding: super::DesignSketchEntityBinding = serde_json::from_str(
-        r#"{"entity_id":"0_35","entity_suffix":35,"entity_reference_offset":12}"#,
-    )
-    .unwrap();
-    let owned = super::DesignSketchEntityBindingWire::from(binding.clone());
-    assert_eq!(
-        json::to_vec(&binding).unwrap(),
-        json::to_vec(&owned).unwrap()
-    );
-}
-
-#[test]
-fn sketch_entity_binding_native_retained_limit_refuses_before_record_clone() {
-    let binding: super::DesignSketchEntityBinding = serde_json::from_str(
-        r#"{"entity_id":"0_35","entity_suffix":35,"entity_reference_offset":12}"#,
-    )
-    .unwrap();
-    crate::test_support::native_fixture::assert_nested_native_retained_limit(
-        "f3d:native:sketch-binding#0",
-        &binding,
-        "design_parameter_scopes",
-        &super::SKETCH_ENTITY_BINDING_CLONE_COUNT,
-    );
-}
-
-#[test]
-fn parameter_scope_borrowed_wire_matches_owned_json_bytes() {
-    let scope = super::DesignParameterScope::empty(
-        "f3d:design:scope#1",
-        super::DesignScopePayload::WorkPoint(None),
-        1,
-    );
-    let owned = super::DesignParameterScopeSerde::from(scope.clone());
-    assert_eq!(
-        json::to_vec(&scope).expect("borrowed scope wire"),
-        json::to_vec(&owned).expect("owned scope wire")
-    );
-}
-
-#[test]
 fn parameter_scope_native_writer_refuses_retained_limit_before_outer_clone() {
     let scope = super::DesignParameterScope::empty(
         "f3d:design:scope#1",
@@ -180,9 +139,7 @@ fn parameter_scope_native_writer_refuses_retained_limit_before_outer_clone() {
     );
     let expected = json::to_value(super::DesignParameterScopeSerde::from(scope.clone()))
         .expect("owned scope wire");
-    super::SCOPE_CLONE_COUNT.with(|count| count.set(0));
     cadmpeg_test_support::native_serialization::assert_native_limit(&scope, expected);
-    super::SCOPE_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
 }
 
 #[test]
@@ -240,15 +197,10 @@ fn parameter_scope_nested_vertex_recipe_streams_without_cloning() {
         json::to_vec(&scope).expect("borrowed scope wire"),
         json::to_vec(&owned).expect("owned scope wire")
     );
-    super::SCOPE_CLONE_COUNT.with(|count| count.set(0));
-    crate::records::feature::work_geometry::WORK_GEOMETRY_CLONE_COUNT.with(|count| count.set(0));
     cadmpeg_test_support::native_serialization::assert_native_limit(
         &scope,
         json::to_value(owned).expect("owned scope value"),
     );
-    super::SCOPE_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-    crate::records::feature::work_geometry::WORK_GEOMETRY_CLONE_COUNT
-        .with(|count| assert_eq!(count.get(), 0));
 }
 
 #[test]

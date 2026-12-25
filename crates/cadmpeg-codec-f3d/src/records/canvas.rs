@@ -445,8 +445,7 @@ impl DesignCanvasScopeForm {
 }
 
 /// Exact image-plane binding owned by one Design `Canvas` scope.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignCanvasImageWire")]
 pub(crate) struct DesignCanvasImage {
     /// Globally unique native binding identity.
@@ -462,26 +461,6 @@ pub(crate) struct DesignCanvasImage {
     scope_form: DesignCanvasScopeForm,
 }
 
-#[cfg(test)]
-thread_local! {
-    pub(super) static CANVAS_IMAGE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignCanvasImage {
-    fn clone(&self) -> Self {
-        CANVAS_IMAGE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            scope_record_index: self.scope_record_index,
-            plane_entity_suffix: self.plane_entity_suffix,
-            component_entity_suffix: self.component_entity_suffix,
-            geometry: self.geometry.clone(),
-            asset: self.asset.clone(),
-            scope_form: self.scope_form,
-        }
-    }
-}
 impl DesignCanvasImage {
     pub(crate) fn new(
         id: String,

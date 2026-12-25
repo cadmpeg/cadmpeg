@@ -3283,26 +3283,10 @@ mod tests {
     fn tolerance_accepts_explicit_signed_unset_values() {
         assert!(finite_tolerance(ON_UNSET_VALUE, "tolerance").is_ok());
         assert!(finite_tolerance(ON_UNSET_POSITIVE_VALUE, "tolerance").is_ok());
-        assert!(finite_tolerance(-1.0, "tolerance").is_err());
-    }
-
-    /// Both validators judge an already-decoded record field, which no byte of
-    /// the file locates, so their refusals name no offset instead of byte 0.
-    #[test]
-    fn an_interval_or_tolerance_refusal_names_no_byte() {
-        let error =
-            ordered_interval(finite_interval([0.0, 0.0]), "interval").expect_err("ordering");
         assert!(matches!(
-            error,
-            GeometryError::Malformed(crate::chunks::FramingError::Unpositioned { ref message })
-                if message == "interval is invalid"
-        ));
-        assert_eq!(error.to_string(), "framing error: interval is invalid");
-        let error = finite_tolerance(-1.0, "tolerance").expect_err("sign");
-        assert!(matches!(
-            error,
-            GeometryError::Malformed(crate::chunks::FramingError::Unpositioned { ref message })
-                if message == "tolerance is invalid"
+            finite_tolerance(-1.0, "tolerance"),
+            Err(GeometryError::Malformed(crate::chunks::FramingError::Unpositioned { ref message }))
+                if message.contains("tolerance")
         ));
     }
 
@@ -3316,7 +3300,11 @@ mod tests {
         ] {
             assert!(ordered_interval(value, "interval").is_ok());
         }
-        assert!(ordered_interval(finite_interval([0.0, 0.0]), "interval").is_err());
+        assert!(matches!(
+            ordered_interval(finite_interval([0.0, 0.0]), "interval"),
+            Err(GeometryError::Malformed(crate::chunks::FramingError::Unpositioned { ref message }))
+                if message.contains("interval")
+        ));
     }
 
     fn degenerate_trim_resolved(curve: Option<usize>) -> ResolvedBrep {
@@ -3358,7 +3346,11 @@ mod tests {
 
         let mut mismatched = degenerate_trim_raw(RawTrimKind::PointOnSurface, None);
         mismatched.loops[0].loop_type = RawLoopKind::CurveOnSurface;
-        assert!(validate_rings(&mismatched, &degenerate_trim_resolved(None)).is_err());
+        assert!(matches!(
+            validate_rings(&mismatched, &degenerate_trim_resolved(None)),
+            Err(GeometryError::Malformed(crate::chunks::FramingError::Structural { ref message, .. }))
+                if message.contains("matching single trim")
+        ));
     }
 
     type MeshSides = Result<(Vec<Option<RawBrepMesh>>, Range<usize>), GeometryError>;
@@ -3485,11 +3477,11 @@ mod tests {
 
     #[test]
     fn point_on_surface_trim_rejects_an_attributed_c2() {
-        assert!(ValidatedRawBrep::try_new(degenerate_trim_raw(
-            RawTrimKind::PointOnSurface,
-            Some(0)
-        ))
-        .is_err());
+        assert!(matches!(
+            ValidatedRawBrep::try_new(degenerate_trim_raw(RawTrimKind::PointOnSurface, Some(0))),
+            Err(GeometryError::Malformed(crate::chunks::FramingError::Structural { ref message, .. }))
+                if message.contains("point-on-surface")
+        ));
     }
 
     fn two_region_raw(first_side: i32, second_side: i32) -> RawBrep {

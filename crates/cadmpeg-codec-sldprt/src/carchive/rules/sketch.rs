@@ -5591,13 +5591,11 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     let id = r.u32()?;
     let stamp = r.u32()?;
     let handle = r.ptr(None)?;
-    match (handle.class(), handle.value()) {
-        (Some("sgPointHandle"), _) => r.note_sketch_point(id),
-        (Some("sgLineHandle"), Some(slot)) => {
-            if let Some(slot) = slot.as_int().and_then(|slot| u16::try_from(slot).ok()) {
-                r.note_sketch_line(id, slot);
-            }
-        }
+    let slot = handle.value().and_then(V::as_int);
+    let slot = slot.and_then(|slot| u16::try_from(slot).ok());
+    match (handle.class(), slot) {
+        (Some("sgPointHandle"), slot) => r.note_sketch_point(id, slot),
+        (Some("sgLineHandle"), Some(slot)) => r.note_sketch_line(id, slot),
         _ => {}
     }
     if r.st.sk.handle_units() {
@@ -6975,7 +6973,7 @@ pub(crate) fn chain(r: &mut Reader<'_>) -> Res<V> {
     for _ in 0..h {
         r.ptr(None)?;
     }
-    r.u32()?;
+    let contour = r.u32()?;
     let pairs = r.u32()?;
     if pairs > CHAIN_PAIRS {
         return Err(bad(format!("chain pair count at +{}", r.p)));
@@ -6989,7 +6987,11 @@ pub(crate) fn chain(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad(format!("chain flag at +{}", r.p)));
     }
     let list = ids.iter().copied().map(V::from).collect();
-    r.sketch_chains.push((r.p, ids));
+    r.sketch_chains.push(crate::carchive::reader::SketchChain {
+        end: r.p,
+        contour,
+        curves: ids,
+    });
     Ok(V::List(list))
 }
 
@@ -8178,8 +8180,10 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
         && r.eq(r.p + 4, &COMP_PROFILE_CHOOSER_HEAD)
         && objat(r, r.p + 4 + COMP_PROFILE_CHOOSER_HEAD.len())
     {
+        let contour = r.pu32(r.p)?;
         r.skip(4 + COMP_PROFILE_CHOOSER_HEAD.len());
         chooser = r.ptr(Some(&["moContourChooser_c"]))?;
+        r.note_contour(contour);
         let Some(j) = r.find(&M12345[..8], r.p, r.p + COMP_PROFILE_CHOOSER_REACH) else {
             if let Some(next) = (r.p..r.p + COMP_PROFILE_CHOOSER_REACH)
                 .find(|&q| objat(r, q))

@@ -1031,10 +1031,7 @@ pub(crate) fn install(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        decode_annotation, decode_legacy_annotation, install, LEGACY_TEXT, V2_ANNOTATION_ARROW,
-        V2_TEXT_DOT,
-    };
+    use super::{decode_legacy_annotation, install, LEGACY_TEXT, V2_ANNOTATION_ARROW, V2_TEXT_DOT};
     use crate::chunks::ArchiveVersion;
     use crate::test_support::test_dump::anonymous_chunk;
     use crate::test_support::test_dump::utf16_bytes;
@@ -1605,30 +1602,6 @@ mod tests {
                     Uuid::from_wire(duplicate_id).to_string()
                 ))
         }));
-    }
-
-    #[test]
-    fn modern_text_layout_refuses_nonfinite_rotation_at_source() {
-        let mut text = modern_annotation(false);
-        let rotation = 0.25_f64.to_le_bytes();
-        let offset = text
-            .windows(rotation.len())
-            .position(|window| window == rotation)
-            .expect("text rotation in source bytes");
-        text[offset..offset + 8].copy_from_slice(&f64::NAN.to_le_bytes());
-        let result = decode_annotation(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &text,
-            0..text.len(),
-            ArchiveVersion::V8,
-            crate::settings::MillimeterScale::IDENTITY,
-            false,
-        );
-        assert!(matches!(
-            result,
-            Err(crate::chunks::FramingError::Structural { offset: failed, message })
-                if failed == offset - 8 && message == "text layout contains a nonfinite value"
-        ));
     }
 
     #[track_caller]

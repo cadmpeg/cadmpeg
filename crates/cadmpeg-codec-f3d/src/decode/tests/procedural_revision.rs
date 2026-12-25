@@ -1215,14 +1215,24 @@ fn decode_resolves_revision_extrusion_implicit_directrix_reference() {
         .any(|loss| { loss.code == F3dLossCode::SurfaceShapeNotDecoded.kind() }));
 }
 
-fn offset_over_helix_smbh(name: &str, reversed: bool, first_flag: bool) -> Vec<u8> {
-    offset_over_helix_with_tail_smbh(name, reversed, first_flag, push_revision_surface_tail)
+/// A revision-gated `off_spl_sur` over an inline uncached helix surface, at
+/// distance `0.02` cm. `settled` gives a circular profile the stored values of
+/// a settled chart.
+fn offset_over_helix_smbh(name: &str, reversed: bool, first_flag: bool, settled: bool) -> Vec<u8> {
+    offset_over_helix_with_tail_smbh(
+        name,
+        reversed,
+        first_flag,
+        settled,
+        push_revision_surface_tail,
+    )
 }
 
 fn offset_over_helix_with_tail_smbh(
     name: &str,
     reversed: bool,
     first_flag: bool,
+    settled: bool,
     tail: impl FnOnce(&mut Vec<u8>),
 ) -> Vec<u8> {
     let logical = |value| if value { 0x0a } else { 0x0b };
@@ -1231,11 +1241,12 @@ fn offset_over_helix_with_tail_smbh(
         surface.push(logical(reversed));
         surface.push(0x0f);
         t_ident(surface, name);
-        for value in [-0.5, 0.5, -2.0, 3.0] {
+        let start = if settled { 0.0 } else { -2.0 };
+        for value in [-0.5, 0.5, start, 3.0] {
             t_dbl(surface, value);
         }
         if name == "helix_spl_circ" {
-            t_dbl(surface, 1.25);
+            t_dbl(surface, if settled { 0.0 } else { 1.25 });
         }
         t_dbl(surface, 0.0);
         t_dbl(surface, std::f64::consts::TAU);
@@ -1311,7 +1322,7 @@ const EPS_SAME_DISTANCE: f64 = 1e-12;
 
 #[test]
 fn generated_revision_offset_over_an_uncached_helix_surface_round_trips() {
-    let smbh = offset_over_helix_smbh("helix_spl_line", false, false);
+    let smbh = offset_over_helix_smbh("helix_spl_line", false, false, false);
     let decoded = F3dCodec
         .decode(
             &mut Cursor::new(f3d_with_smbh(&smbh)),
@@ -1356,7 +1367,7 @@ fn source_less_offset_over_a_helix_surface_reduces_a_negated_normal() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
 
-    let smbh = offset_over_helix_smbh("helix_spl_line", false, false);
+    let smbh = offset_over_helix_smbh("helix_spl_line", false, false, false);
     let decoded = F3dCodec
         .decode(
             &mut Cursor::new(f3d_with_smbh(&smbh)),
@@ -1402,18 +1413,69 @@ fn source_less_offset_over_a_helix_surface_reduces_a_negated_normal() {
 }
 
 #[test]
+fn source_less_offset_over_a_circular_helix_surface_is_reduced() {
+    use cadmpeg_ir::geometry::helix::{
+        HelixCircleProfile, HelixSurfaceConstruction, HelixSurfaceProfile,
+    };
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+
+    let smbh = offset_over_helix_smbh("helix_spl_line", false, false, false);
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(f3d_with_smbh(&smbh)),
+            &DecodeOptions::default(),
+        )
+        .expect("offset surface decode");
+    let (mut source_less, _, _) = decoded.into_parts();
+    source_less.source = None;
+    source_less
+        .set_native_unknowns(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            "f3d",
+            &[],
+        )
+        .unwrap();
+    let (_, line) = offset_over_helix(&source_less);
+    // A settled chart, which only the curve context holds.
+    let circular = HelixSurfaceConstruction::try_new(
+        line.angle_range().get(),
+        [0.0, 1.0],
+        *line.path(),
+        HelixSurfaceProfile::Circle(HelixCircleProfile::try_new(0.0, 0.5).unwrap()),
+    )
+    .unwrap();
+    for procedural in &mut source_less.geometry.procedural_surfaces {
+        procedural.edit_definition(|definition| {
+            if let ProceduralSurfaceDefinition::Helix { construction } = definition {
+                **construction = circular;
+            }
+        });
+    }
+
+    crate::test_support::assert_written_with_loss(
+        &source_less,
+        None,
+        &crate::loss::F3dLossCode::WriterProceduralReduced
+            .kind()
+            .to_string(),
+        "embeddable analytic or spline support",
+    );
+}
+
+#[test]
 fn revision_offset_refuses_a_helix_support_of_unstated_orientation() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
-    for (name, reversed, first_flag) in [
-        ("helix_spl_line", true, false),
-        ("helix_spl_line", false, true),
-        ("helix_spl_circ", false, false),
+    for (name, reversed, first_flag, settled) in [
+        ("helix_spl_line", true, false, false),
+        ("helix_spl_line", false, true, false),
+        ("helix_spl_circ", false, false, false),
+        ("helix_spl_circ", false, false, true),
     ] {
         let decoded = F3dCodec
             .decode(
                 &mut Cursor::new(f3d_with_smbh(&offset_over_helix_smbh(
-                    name, reversed, first_flag,
+                    name, reversed, first_flag, settled,
                 ))),
                 &DecodeOptions::default(),
             )
@@ -1508,7 +1570,7 @@ fn a_decoded_offset_over_a_helix_surface_evaluates_onto_its_solved_cache() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
-    let smbh = offset_over_helix_with_tail_smbh("helix_spl_line", false, false, |surface| {
+    let smbh = offset_over_helix_with_tail_smbh("helix_spl_line", false, false, false, |surface| {
         push_solved_revision_surface_tail(surface, &solved_offset_block(), OFFSET_FIT_TOLERANCE);
     });
     let decoded = F3dCodec

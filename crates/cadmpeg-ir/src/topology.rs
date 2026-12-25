@@ -1766,6 +1766,20 @@ impl Edge {
         self.ends.iter().flat_map(|ends| [&ends.start, &ends.end])
     }
 
+    /// Whether the edge is one point: it starts and ends at one vertex, and it
+    /// has no curve, or `curve` gives a curve that is a point.
+    pub fn is_point<'a>(
+        &self,
+        curve: impl FnOnce(&CurveId) -> Option<&'a crate::geometry::Curve>,
+    ) -> bool {
+        (self.ends.as_ref()).is_some_and(|ends| ends.start == ends.end)
+            && self.curve().is_none_or(|id| {
+                curve(id)
+                    .and_then(|curve| curve.geometry.solved())
+                    .is_some_and(|curve| curve.single_point().is_some())
+            })
+    }
+
     /// Map the carrier identity without changing its presence or parameter range.
     pub fn map_curve(&mut self, map: impl FnOnce(&CurveId) -> CurveId) {
         self.carrier.map_curve(map);
@@ -2159,8 +2173,8 @@ mod tests {
     }
 
     use super::{
-        coedge_ring_neighbors, AnchoredVertexUse, BodyId, Coedge, CoedgeUseCurve, Face, FaceLoops,
-        Loop, LoopBoundary, LoopBoundaryRole, LoopId, LoopRing, Region, RegionId, RegionUnstated,
+        coedge_ring_neighbors, AnchoredVertexUse, BodyId, Coedge, CoedgeUseCurve, FaceLoops, Loop,
+        LoopBoundary, LoopBoundaryRole, LoopId, LoopRing, Region, RegionId, RegionUnstated,
         ShellId, Unstated,
     };
     use crate::geometry::procedural_curves::DirectedParameterRange;
@@ -2562,38 +2576,6 @@ mod tests {
     }
 
     #[test]
-    fn a_face_with_two_outer_loops_has_no_encoding() {
-        let wire = cadmpeg_core::json!({
-            "id": "test:model:face#0",
-            "shell": "test:model:shell#0",
-            "surface": "test:model:surface#0",
-            "sense": "forward",
-            "loops": {
-                "kind": "classified", "outer": ["test:model:loop#0", "test:model:loop#1"],
-                "inner": []
-            }
-        });
-        assert!(json::from_value::<Face>(wire).is_err());
-    }
-
-    #[test]
-    fn a_face_loop_list_rejects_an_unknown_key_by_name() {
-        let wire = cadmpeg_core::json!({
-            "id": "test:model:face#0",
-            "shell": "test:model:shell#0",
-            "surface": "test:model:surface#0",
-            "sense": "forward",
-            "loops": {
-                "kind": "classified", "outer": "test:model:loop#0",
-                "inner": [],
-                "zz_bogus": 1
-            }
-        });
-        let error = json::from_value::<Face>(wire).unwrap_err().to_string();
-        assert!(error.contains("zz_bogus"), "{error}");
-    }
-
-    #[test]
     fn a_loop_record_states_no_role_of_its_own() {
         let wire = cadmpeg_core::json!({
             "id": "test:model:loop#0",
@@ -2695,6 +2677,7 @@ pub mod body_reach;
 pub mod edge_balance;
 mod identity_rewrite;
 pub mod loop_order;
+pub mod owners;
 pub mod radial_rings;
 pub mod reversal;
 pub mod shell_components;

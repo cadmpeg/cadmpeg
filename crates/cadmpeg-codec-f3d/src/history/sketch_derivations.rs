@@ -2129,9 +2129,8 @@ mod tests {
     use super::super::feature_states::LeftState;
     use super::*;
     use crate::history_records::{
-        AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
-        AsmHistoricalEdgeSample, AsmHistoricalPersistentSubentityTag, AsmHistoricalPoint,
-        AsmHistoricalRelation,
+        AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalEdgeSample,
+        AsmHistoricalPersistentSubentityTag, AsmHistoricalPoint,
     };
     use crate::records::dimensions::DesignRecipeReference;
     use crate::records::feature::work_geometry::DesignVertexRecipeDraft;
@@ -2176,68 +2175,7 @@ mod tests {
     }
 
     fn box_corner_topology() -> AsmHistoricalTopology {
-        let relation = |owner_ref, member_refs| AsmHistoricalRelation {
-            owner_ref,
-            member_refs,
-        };
-        let coedge = |coedge, owner_loop, edge| AsmHistoricalCoedge {
-            coedge,
-            owner_loop,
-            edge,
-            next: coedge,
-            previous: coedge,
-            radial_next: coedge,
-        };
-        let edge = |edge, start_vertex, end_vertex| AsmHistoricalEdge {
-            edge,
-            start_vertex,
-            end_vertex,
-        };
         AsmHistoricalTopology {
-            faces: vec![10, 20, 30].into(),
-            loops: vec![200, 201, 202].into(),
-            coedges: vec![300, 301, 302, 303, 304, 305].into(),
-            edges: vec![100, 101, 102, 103].into(),
-            vertices: vec![1000, 1001, 1002, 1003].into(),
-            points: vec![50].into(),
-            face_loops: vec![
-                relation(10, vec![200]),
-                relation(20, vec![201]),
-                relation(30, vec![202]),
-            ]
-            .into(),
-            loop_coedges: vec![
-                relation(200, vec![300, 301]),
-                relation(201, vec![302, 303]),
-                relation(202, vec![304, 305]),
-            ]
-            .into(),
-            coedge_topology: vec![
-                coedge(300, 200, 100),
-                coedge(301, 200, 101),
-                coedge(302, 201, 100),
-                coedge(303, 201, 102),
-                coedge(304, 202, 101),
-                coedge(305, 202, 103),
-            ]
-            .into(),
-            edge_vertices: vec![
-                edge(100, 1000, 1001),
-                edge(101, 1000, 1002),
-                edge(102, 1000, 1003),
-                edge(103, 1002, 1003),
-            ]
-            .into(),
-            vertex_points: vec![AsmHistoricalCarrierBinding {
-                entity: 1000,
-                carrier: 50,
-            }]
-            .into(),
-            point_positions: vec![AsmHistoricalPoint {
-                point: 50,
-                position: Point3::new(0.0, 0.0, 0.0),
-            }]
-            .into(),
             persistent_subentity_tags: vec![
                 tag(AsmHistoricalEntityKind::Face, 10, "1", 500),
                 tag(AsmHistoricalEntityKind::Face, 20, "2", 500),
@@ -2249,7 +2187,20 @@ mod tests {
                 tag(AsmHistoricalEntityKind::Edge, 101, "8", 700),
             ]
             .into(),
-            ..AsmHistoricalTopology::default()
+            ..crate::test_support::history::topology_from_loops(
+                &[
+                    (10, 200, &[(300, 100), (301, 101)]),
+                    (20, 201, &[(302, 100), (303, 102)]),
+                    (30, 202, &[(304, 101), (305, 103)]),
+                ],
+                &[
+                    (100, 1000, 1001),
+                    (101, 1000, 1002),
+                    (102, 1000, 1003),
+                    (103, 1002, 1003),
+                ],
+                (1000, 50, Point3::new(0.0, 0.0, 0.0)),
+            )
         }
     }
 

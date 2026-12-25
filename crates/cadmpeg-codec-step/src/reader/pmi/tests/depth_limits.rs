@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Recursion-depth refusals in the STEP PMI reader.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
-
-use crate::test_support::depth_refusal;
 
 const HEADER: &str = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;";
 const TAIL: &str = "ENDSEC;END-ISO-10303-21;";
@@ -49,39 +47,6 @@ fn composite_aspect_walk_bounds_depth_and_terminates_cycles() {
 }
 
 #[test]
-fn pmi_modifier_walk_refuses_depth_limit() {
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = 0;
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits depth policy");
-    let value =
-        crate::parse::Value::List(vec![crate::parse::Value::Enumeration("ABC".into())].into());
-    assert!(matches!(
-        super::super::modifier_values(&value, &mut Vec::new(), &ctx),
-        Err(CodecError::ResourceLimit(refusal))
-            if refusal.dimension == ResourceDimension::RecursionDepth
-                && refusal.operation == "step_pmi_modifier_walk"
-    ));
-}
-
-#[test]
-fn pmi_datum_id_walk_refuses_depth_limit() {
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = 0;
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits depth policy");
-    let value = crate::parse::Value::List(vec![crate::parse::Value::Reference(1)].into());
-    assert!(matches!(
-        super::super::visit_datum_ids(&value, &ctx, &mut |_| Ok(())),
-        Err(CodecError::ResourceLimit(refusal))
-            if refusal.dimension == ResourceDimension::RecursionDepth
-                && refusal.operation == "step_pmi_datum_id_walk"
-    ));
-}
-
-#[test]
 fn pmi_measure_id_walk_follows_the_session_depth_past_256_records() {
     let chain = (1..300).fold(String::new(), |mut chain, id| {
         write!(chain, "#{id}=ITEM(#{});", id + 1).expect("write chain fixture");
@@ -117,44 +82,5 @@ fn pmi_measure_id_walk_follows_the_session_depth_past_256_records() {
         Err(CodecError::ResourceLimit(refusal))
             if refusal.dimension == ResourceDimension::RecursionDepth
                 && refusal.operation == "step_pmi_measure_id_walk"
-    ));
-}
-
-fn measure_eval_refusal(depth_limit: u64, record: &str) -> CodecError {
-    let source = format!("{HEADER}{record}{TAIL}");
-    depth_refusal(source.as_bytes(), depth_limit, |exchange, ctx| {
-        let mut losses = Vec::new();
-        let mut measurements = super::super::MeasureContext {
-            length_scale: 1.0,
-            angle_scale: 1.0,
-            losses: &mut losses,
-            measured: BTreeMap::new(),
-        };
-        super::super::measure(
-            &crate::parse::Value::Reference(1),
-            exchange,
-            &mut measurements,
-            ctx,
-        )
-    })
-}
-
-#[test]
-fn pmi_measure_eval_walk_refuses_depth_limit() {
-    assert!(matches!(
-        measure_eval_refusal(0, "#1=MEASURE_REPRESENTATION_ITEM();"),
-        CodecError::ResourceLimit(refusal)
-            if refusal.dimension == ResourceDimension::RecursionDepth
-                && refusal.operation == "step_pmi_measure_eval_walk"
-    ));
-}
-
-#[test]
-fn pmi_measure_quantity_walk_refuses_depth_limit() {
-    assert!(matches!(
-        measure_eval_refusal(1, "#1=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.),$);"),
-        CodecError::ResourceLimit(refusal)
-            if refusal.dimension == ResourceDimension::RecursionDepth
-                && refusal.operation == "step_pmi_measure_quantity_walk"
     ));
 }

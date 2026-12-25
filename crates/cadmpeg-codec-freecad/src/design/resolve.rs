@@ -12,6 +12,7 @@ use cadmpeg_ir::design::walk::{Visit, VisitMut, Walk, WalkMut};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId};
 use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 
 use super::chamfer_side::EdgeUses;
 use super::feature::ReadFeature;
@@ -516,7 +517,6 @@ pub(crate) fn resolve_state_picks(
 }
 
 fn current_state_entities(ir: &CadIr) -> HashSet<String> {
-    use cadmpeg_ir::topology::ShellMember;
     let Some(scope) = ir.design.scopes.first() else {
         return HashSet::new();
     };
@@ -529,46 +529,17 @@ fn current_state_entities(ir: &CadIr) -> HashSet<String> {
     if bodies.is_empty() {
         return HashSet::new();
     }
-    let regions = ir
-        .geometry
-        .regions
-        .iter()
-        .filter(|region| bodies.contains(&region.body))
-        .map(|region| &region.id)
-        .collect::<HashSet<_>>();
-    let shells = ir
-        .geometry
-        .shells
-        .iter()
-        .filter(|shell| regions.contains(&shell.region))
-        .collect::<Vec<_>>();
-    let shell_ids = shells.iter().map(|shell| &shell.id).collect::<HashSet<_>>();
+    let index = BodyIndex::new(&ir.geometry);
+    let mut reached = HashSet::new();
     let mut entities = HashSet::new();
-    for shell in &shells {
-        for member in &shell.members {
-            if let ShellMember::WireEdge { id } = member {
-                entities.insert(id.as_str().to_owned());
+    for body in bodies {
+        index.walk(UsedRecord::Body(body), |record| {
+            let new = reached.insert(record);
+            if new && matches!(record, UsedRecord::Face(_) | UsedRecord::Edge(_)) {
+                entities.insert(record.as_str().to_owned());
             }
-        }
-    }
-    let mut face_ids = HashSet::new();
-    for face in &ir.geometry.faces {
-        if shell_ids.contains(&face.shell) {
-            face_ids.insert(&face.id);
-            entities.insert(face.id.as_str().to_owned());
-        }
-    }
-    let loop_ids = ir
-        .geometry
-        .loops
-        .iter()
-        .filter(|face_loop| face_ids.contains(&face_loop.face))
-        .map(|face_loop| &face_loop.id)
-        .collect::<HashSet<_>>();
-    for coedge in &ir.geometry.coedges {
-        if loop_ids.contains(&coedge.owner_loop) {
-            entities.insert(coedge.edge.as_str().to_owned());
-        }
+            new
+        });
     }
     entities
 }

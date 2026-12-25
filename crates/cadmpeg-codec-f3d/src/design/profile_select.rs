@@ -54,6 +54,66 @@ use picked_loops::{
     loops_of_curves, loops_using, member_run, only_loop, picked_curve, ProfileLoop,
 };
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+struct CachedFacePoints {
+    topology: Arc<crate::history_records::AsmHistoricalTopology>,
+    stated: Mutex<FastMap<i64, Vec<Point3>>>,
+}
+
+impl CachedFacePoints {
+    fn new(topology: Arc<crate::history_records::AsmHistoricalTopology>) -> Self {
+        Self {
+            topology,
+            stated: Mutex::new(FastMap::default()),
+        }
+    }
+
+    fn stated_many(&self, faces: &[i64]) -> Vec<Point3> {
+        let mut cache = self
+            .stated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let missing = faces.iter().any(|face| !cache.contains_key(face));
+        let builder = missing.then(|| FacePoints::new(&self.topology));
+        let mut out = Vec::new();
+        for &face in faces {
+            let points = cache.entry(face).or_insert_with(|| match &builder {
+                Some(fp) => fp.stated(face),
+                None => FacePoints::new(&self.topology).stated(face),
+            });
+            for &pt in points.iter() {
+                if !out.contains(&pt) {
+                    out.push(pt);
+                }
+            }
+        }
+        out
+    }
+}
+
+#[derive(Default)]
+struct FacePointsCache {
+    by_state: Mutex<FastMap<(usize, i64), Arc<CachedFacePoints>>>,
+}
+
+impl FacePointsCache {
+    fn for_state(
+        &self,
+        history: &crate::history_records::AsmHistory,
+        state_id: i64,
+        topology: &Arc<crate::history_records::AsmHistoricalTopology>,
+    ) -> Arc<CachedFacePoints> {
+        let key = (std::ptr::from_ref(history).addr(), state_id);
+        let mut map = self
+            .by_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        map.entry(key)
+            .or_insert_with(|| Arc::new(CachedFacePoints::new(Arc::clone(topology))))
+            .clone()
+    }
+}
 
 struct ExtrudeFastIndex<'a> {
     groups_by_scope: FastMap<(&'a str, u32), Vec<&'a DesignExtrudeSelectionGroup>>,
@@ -69,6 +129,7 @@ struct ExtrudeFastIndex<'a> {
         Option<&'a crate::design::sketches::SketchEntity>,
     >,
     entities_count_by_sketch: FastMap<&'a str, usize>,
+    face_points: FacePointsCache,
 }
 
 impl<'a> ExtrudeFastIndex<'a> {
@@ -127,6 +188,7 @@ impl<'a> ExtrudeFastIndex<'a> {
             curves: SketchCurveIndex::new(inputs.curve_resolution.curve_identities),
             entities_by_sketch_id,
             entities_count_by_sketch,
+            face_points: FacePointsCache::default(),
         }
     }
 
@@ -1011,6 +1073,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 scoped_histories,
                                 state_id,
                                 prev_state_id,
+                                fast.map(|fast| &fast.face_points),
                             )
                         {
                             historical_face_sketch_info = Some((sk_id, prof_indices));
@@ -2103,7 +2166,7 @@ pub(crate) fn unprofiled_region_losses(
     let mut done = 0usize;
     if workers > 1 {
         if let Some(forks) = work.forks(workers) {
-            let results = ctx.fork_each(workers, &target_sketches, |local_ctx, &sketch| {
+            let results = ctx.fork_prefix(workers, &target_sketches, |local_ctx, &sketch| {
                 let local = forks.local();
                 let regions = crate::design::geometry::atomic_sketch_regions(
                     sketch, entities, tolerance, &local, local_ctx,
@@ -2118,14 +2181,10 @@ pub(crate) fn unprofiled_region_losses(
                 }
                 Some((sketch_boundaries, local.completed(&forks)?))
             });
-            for result in results {
-                if !ctx.commit_fork(&result) {
-                    break;
-                }
-                let (sketch_boundaries, used) = result.value;
+            done = results.len();
+            for (sketch_boundaries, used) in results {
                 work.merge(&used);
                 boundaries.extend(sketch_boundaries);
-                done += 1;
             }
         }
     }
@@ -2810,13 +2869,14 @@ pub(super) fn resolved_extrude_profile_selection(
     Ok(ProfileRef::Planar(profile))
 }
 
-pub(in crate::design) fn resolve_historical_faces_to_sketch(
+fn resolve_historical_faces_to_sketch(
     face_ids: &[i64],
     sketches: &[crate::design::sketches::Sketch],
     resolution: ScopedExtrudeProfileResolution<'_>,
     histories: &[crate::history_records::AsmHistory],
     state_id: i64,
     previous_state_id: i64,
+    face_points_cache: Option<&FacePointsCache>,
 ) -> Option<(String, String, Option<f64>, Option<f64>)> {
     let mut prev_states = histories
         .iter()
@@ -2862,15 +2922,25 @@ pub(in crate::design) fn resolve_historical_faces_to_sketch(
                     .find_map(|t| t.surface_planes.iter().find(|sp| sp.surface == s).cloned())
             })
     });
-    let prev_face_points = FacePoints::new(&prev_topology);
-    let mut face_verts = Vec::new();
-    for &fid in face_ids {
-        for pt in prev_face_points.stated(fid) {
-            if !face_verts.contains(&pt) {
-                face_verts.push(pt);
+    let prev_face_points_cell = std::cell::OnceCell::new();
+    let face_verts = match face_points_cache {
+        Some(cache) => cache
+            .for_state(prev_history, previous_state_id, &prev_topology)
+            .stated_many(face_ids),
+        None => {
+            let prev_face_points =
+                prev_face_points_cell.get_or_init(|| FacePoints::new(&prev_topology));
+            let mut face_verts = Vec::new();
+            for &fid in face_ids {
+                for pt in prev_face_points.stated(fid) {
+                    if !face_verts.contains(&pt) {
+                        face_verts.push(pt);
+                    }
+                }
             }
+            face_verts
         }
-    }
+    };
 
     let mut loops_by_face: FastMap<i64, Vec<&[i64]>> = FastMap::with_capacity_and_hasher(
         prev_topology.face_loops.len(),
@@ -3101,13 +3171,15 @@ pub(in crate::design) fn resolve_historical_faces_to_sketch(
                 matched_loops.clear();
             }
         }
-        if matched_loops.is_empty() {
+        if matched_loops.is_empty() && !adjacent_faces.is_empty() {
+            let prev_face_points =
+                prev_face_points_cell.get_or_init(|| FacePoints::new(&prev_topology));
             for &adj_face in &adjacent_faces {
                 let cyl = inserted_cylindrical_profile_selection(
                     candidate_sketch,
                     resolution.entities,
                     &prev_topology,
-                    &prev_face_points,
+                    prev_face_points,
                     adj_face,
                     resolution.linear_tolerance,
                     resolution.angular_tolerance,
@@ -3477,7 +3549,7 @@ fn transition_profile_selection_step(
     let tolerance = resolution.linear_tolerance;
     let face_points = FacePoints::new(&topology);
     let mut cylindrical_selections = Vec::new();
-    let mut cyl_counts: HashMap<u32, usize> = HashMap::new();
+    let mut cyl_counts: FastMap<u32, usize> = FastMap::default();
     for face in inserted_faces {
         let selection = inserted_cylindrical_profile_selection(
             sketch,
@@ -3495,7 +3567,7 @@ fn transition_profile_selection_step(
         }
         cylindrical_selections.push(selection);
     }
-    let mut prev_cyl_counts: HashMap<u32, usize> = HashMap::new();
+    let mut prev_cyl_counts: FastMap<u32, usize> = FastMap::default();
     if cyl_counts.len() > 1 {
         if let Some(prev_topo) = &prev_topology_opt {
             let prev_points = FacePoints::new(prev_topo);
@@ -6764,19 +6836,19 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         ctx,
     };
     let mut losses = Vec::new();
-    let mut header_index = HashMap::new();
+    let mut header_index = FastMap::default();
     for header in headers {
         let Some(stream) = native_stream(&header.id) else {
             continue;
         };
         header_index.insert((stream, header.record_index), header);
     }
-    let requested_revolve_profiles: HashSet<_> = revolutions
+    let requested_revolve_profiles: FastSet<_> = revolutions
         .iter()
         .map(|revolution| revolution.group.as_str())
         .collect();
-    let mut resolved_revolve_profiles = HashMap::new();
-    let mut inferred = HashSet::new();
+    let mut resolved_revolve_profiles = FastMap::default();
+    let mut inferred = FastSet::default();
     for group in groups.iter().filter(|group| {
         matches!(
             group.role(),
@@ -7028,12 +7100,12 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         resolved_revolve_profiles.insert(group.id.clone(), (resolved, Some(profile)));
     }
     drop(requested_revolve_profiles);
-    let requested_loft_profiles: HashSet<_> = scopes
+    let requested_loft_profiles: FastSet<_> = scopes
         .iter()
         .filter(|scope| scope.kind() == crate::records::feature::scope::DesignFeatureKind::Loft)
         .map(|scope| (native_stream(&scope.id), scope.record_index))
         .collect();
-    let mut resolved_profiles = HashMap::new();
+    let mut resolved_profiles = FastMap::default();
     for group in groups.iter().filter(|group| {
         matches!(
             group.role(),
@@ -7738,6 +7810,8 @@ fn bind_planar_selection_operand(
     Ok(())
 }
 
+/// Binds the region selection of each of `items`, a stream, an owner and an
+/// operand each, in order.
 fn bind_planar_selection_operands<'a>(
     ctx: &DecodeContext<'_>,
     profile_work: &ProfileGeometryWork,
@@ -7753,7 +7827,7 @@ fn bind_planar_selection_operands<'a>(
     let mut done = 0usize;
     if workers > 1 {
         if let Some(forks) = profile_work.forks(workers) {
-            let results = ctx.fork_each(workers, items, |local_ctx, (stream, owner, operand)| {
+            let results = ctx.fork_prefix(workers, items, |local_ctx, (stream, owner, operand)| {
                 let local = forks.local();
                 let scoped = ScopedExtrudeProfileResolution {
                     entities: resolution.sketch_entities,
@@ -7780,16 +7854,12 @@ fn bind_planar_selection_operands<'a>(
                 .ok()?;
                 Some((item_bound, local.completed(&forks)?))
             });
-            for result in results {
-                if !ctx.commit_fork(&result) {
-                    break;
-                }
-                let (item_bound, used) = result.value;
+            done = results.len();
+            for (item_bound, used) in results {
                 profile_work.merge(&used);
                 bound.losses.extend(item_bound.losses);
                 bound.profiles.extend(item_bound.profiles);
                 bound.loft_sections.extend(item_bound.loft_sections);
-                done += 1;
             }
         }
     }
@@ -7915,8 +7985,328 @@ pub(crate) fn bind_sweep_sketch_profiles(
     )
 }
 
+pub(crate) fn bind_sketch_selections_parallel(
+    ctx: &DecodeContext<'_>,
+    profile_work: &ProfileGeometryWork,
+    scan: &ContainerScan,
+    (groups, headers, face_sources): (
+        &mut [DesignConstructionOperandGroup],
+        &[DesignRecordHeader],
+        &[crate::records::topology::face::DesignFaceSourceGroup],
+    ),
+    resolution: &SketchProfileResolution<'_>,
+    (scopes, revolutions): (&[DesignParameterScope], &mut [Revolution<'_>]),
+) -> Result<BoundSketchSelections, CodecError> {
+    let workers = cadmpeg_core::parallelism();
+    let mut merged = BoundSketchSelections {
+        losses: Vec::new(),
+        profiles: HashMap::new(),
+        loft_sections: HashMap::new(),
+    };
+    let merge_into = |target: &mut BoundSketchSelections, part: BoundSketchSelections| {
+        target.losses.extend(part.losses);
+        target.profiles.extend(part.profiles);
+        target.loft_sections.extend(part.loft_sections);
+    };
+
+    let (b0, b1, b2, b3) = profile_work.sharing_arrangements(
+        resolution.sketches,
+        resolution.sketch_entities,
+        || -> Result<_, CodecError> {
+            // Pair 1: [0] loft/revolve (mutable) alongside [1] face sources (read-only).
+            let (b0, b1) = if workers > 1 && !face_sources.is_empty() {
+                if let Some(forks) = profile_work.forks(2) {
+                    let (mut face_forks, beside_fork) = ctx.fork_each_beside(
+                        2,
+                        &[()],
+                        |local_ctx, ()| {
+                            let local = forks.local();
+                            let bound = bind_face_source_profiles(
+                                local_ctx,
+                                &local,
+                                face_sources,
+                                resolution,
+                            )
+                            .ok()?;
+                            Some((bound, local.completed(&forks)?))
+                        },
+                        Some(|beside_ctx: &DecodeContext<'_>| {
+                            let local = forks.local();
+                            let bound = bind_loft_and_revolve_sketch_selections(
+                                beside_ctx,
+                                &local,
+                                scan,
+                                groups,
+                                headers,
+                                resolution,
+                                (scopes, revolutions),
+                            )
+                            .ok()?;
+                            Some((bound, local.completed(&forks)?))
+                        }),
+                    );
+                    if let Some(beside) = beside_fork {
+                        let b0 = if ctx.commit_fork(&beside) {
+                            let (bound, used) = beside.value;
+                            profile_work.merge(&used);
+                            bound
+                        } else {
+                            // `beside` is position 0; only exhaustion/refusal rejects it.
+                            bind_loft_and_revolve_sketch_selections(
+                                ctx,
+                                profile_work,
+                                scan,
+                                groups,
+                                headers,
+                                resolution,
+                                (scopes, revolutions),
+                            )?
+                        };
+                        let b1 = if let Some(face_fork) = face_forks.pop() {
+                            if ctx.commit_fork(&face_fork) {
+                                let (bound, used) = face_fork.value;
+                                profile_work.merge(&used);
+                                bound
+                            } else {
+                                bind_face_source_profiles(
+                                    ctx,
+                                    profile_work,
+                                    face_sources,
+                                    resolution,
+                                )?
+                            }
+                        } else {
+                            bind_face_source_profiles(ctx, profile_work, face_sources, resolution)?
+                        };
+                        (b0, b1)
+                    } else {
+                        let b0 = bind_loft_and_revolve_sketch_selections(
+                            ctx,
+                            profile_work,
+                            scan,
+                            groups,
+                            headers,
+                            resolution,
+                            (scopes, revolutions),
+                        )?;
+                        let b1 =
+                            bind_face_source_profiles(ctx, profile_work, face_sources, resolution)?;
+                        (b0, b1)
+                    }
+                } else {
+                    let b0 = bind_loft_and_revolve_sketch_selections(
+                        ctx,
+                        profile_work,
+                        scan,
+                        groups,
+                        headers,
+                        resolution,
+                        (scopes, revolutions),
+                    )?;
+                    let b1 =
+                        bind_face_source_profiles(ctx, profile_work, face_sources, resolution)?;
+                    (b0, b1)
+                }
+            } else {
+                let b0 = bind_loft_and_revolve_sketch_selections(
+                    ctx,
+                    profile_work,
+                    scan,
+                    groups,
+                    headers,
+                    resolution,
+                    (scopes, revolutions),
+                )?;
+                let b1 = bind_face_source_profiles(ctx, profile_work, face_sources, resolution)?;
+                (b0, b1)
+            };
+
+            // Pair 2: [2] sheet metal (read-only) alongside [3] sweep (read-only).
+            let (b2, b3) = if workers > 1 {
+                if let Some(forks) = profile_work.forks(2) {
+                    let results = ctx.fork_each(2, &[0_u8, 1_u8], |local_ctx, &pass| {
+                        let local = forks.local();
+                        let bound = if pass == 0 {
+                            bind_sheet_metal_sketch_profiles(
+                                local_ctx, &local, scopes, groups, resolution,
+                            )
+                        } else {
+                            bind_sweep_sketch_profiles(
+                                local_ctx, &local, scopes, groups, resolution,
+                            )
+                        }
+                        .ok()?;
+                        Some((bound, local.completed(&forks)?))
+                    });
+                    let mut iter = results.into_iter();
+                    let r0 = iter.next();
+                    let r1 = iter.next();
+                    let b2 = match r0 {
+                        Some(fork) if ctx.commit_fork(&fork) => {
+                            let (bound, used) = fork.value;
+                            profile_work.merge(&used);
+                            bound
+                        }
+                        _ => bind_sheet_metal_sketch_profiles(
+                            ctx,
+                            profile_work,
+                            scopes,
+                            groups,
+                            resolution,
+                        )?,
+                    };
+                    let b3 = match r1 {
+                        Some(fork) if ctx.commit_fork(&fork) => {
+                            let (bound, used) = fork.value;
+                            profile_work.merge(&used);
+                            bound
+                        }
+                        _ => bind_sweep_sketch_profiles(
+                            ctx,
+                            profile_work,
+                            scopes,
+                            groups,
+                            resolution,
+                        )?,
+                    };
+                    (b2, b3)
+                } else {
+                    let b2 = bind_sheet_metal_sketch_profiles(
+                        ctx,
+                        profile_work,
+                        scopes,
+                        groups,
+                        resolution,
+                    )?;
+                    let b3 =
+                        bind_sweep_sketch_profiles(ctx, profile_work, scopes, groups, resolution)?;
+                    (b2, b3)
+                }
+            } else {
+                let b2 = bind_sheet_metal_sketch_profiles(
+                    ctx,
+                    profile_work,
+                    scopes,
+                    groups,
+                    resolution,
+                )?;
+                let b3 = bind_sweep_sketch_profiles(ctx, profile_work, scopes, groups, resolution)?;
+                (b2, b3)
+            };
+
+            Ok((b0, b1, b2, b3))
+        },
+    )?;
+
+    for bound in [b0, b1, b2, b3] {
+        merge_into(&mut merged, bound);
+    }
+    Ok(merged)
+}
+
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 mod numerical_range_tests;
+
+#[cfg(test)]
+mod prh16b_tests {
+    use super::*;
+
+    #[test]
+    fn parallel_profile_select_passes_match_serial_order_and_work_budget() {
+        let archive = crate::test_support::zip_fixture::manifest_archive(&[]);
+        let mut groups_par = Vec::<DesignConstructionOperandGroup>::new();
+        let mut groups_ser = Vec::<DesignConstructionOperandGroup>::new();
+        let mut revs_par = Vec::<Revolution<'_>>::new();
+        let mut revs_ser = Vec::<Revolution<'_>>::new();
+        let headers = Vec::<DesignRecordHeader>::new();
+        let face_sources = Vec::<crate::records::topology::face::DesignFaceSourceGroup>::new();
+        let scopes = Vec::<DesignParameterScope>::new();
+        let profile_curves = Vec::new();
+        let entities = Vec::new();
+        let entity_selection_operands = Vec::new();
+        let placements = Vec::new();
+        let curve_identities = Vec::new();
+        let sketches = Vec::new();
+        let sketch_entities = Vec::new();
+        let spatial_sketches = Vec::new();
+        let spatial_sketch_entities = Vec::new();
+        let resolution = SketchProfileResolution {
+            profile_curves: &profile_curves,
+            entities: &entities,
+            entity_selection_operands: &entity_selection_operands,
+            placements: &placements,
+            curve_identities: &curve_identities,
+            sketches: &sketches,
+            sketch_entities: &sketch_entities,
+            spatial_sketches: &spatial_sketches,
+            spatial_sketch_entities: &spatial_sketch_entities,
+            linear_tolerance: 1.0e-6,
+            angular_tolerance: 1.0e-6,
+        };
+        let (par_out, par_rem, ser_out, ser_rem) =
+            crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+                let (par_out, par_rem) = crate::test_support::with_decode_context(|ctx| {
+                    let work = ProfileGeometryWork::new();
+                    let out = bind_sketch_selections_parallel(
+                        ctx,
+                        &work,
+                        scan,
+                        (&mut groups_par, &headers, &face_sources),
+                        &resolution,
+                        (&scopes, &mut revs_par),
+                    )
+                    .unwrap();
+                    (out, work.inferred_counts())
+                });
+                let (ser_out, ser_rem) = crate::test_support::with_decode_context(|ctx| {
+                    let work = ProfileGeometryWork::new();
+                    let mut losses = Vec::new();
+                    let mut profiles = HashMap::new();
+                    let mut loft_sections = HashMap::new();
+                    for bound in [
+                        bind_loft_and_revolve_sketch_selections(
+                            ctx,
+                            &work,
+                            scan,
+                            &mut groups_ser,
+                            &headers,
+                            &resolution,
+                            (&scopes, &mut revs_ser),
+                        )
+                        .unwrap(),
+                        bind_face_source_profiles(ctx, &work, &face_sources, &resolution).unwrap(),
+                        bind_sheet_metal_sketch_profiles(
+                            ctx,
+                            &work,
+                            &scopes,
+                            &groups_ser,
+                            &resolution,
+                        )
+                        .unwrap(),
+                        bind_sweep_sketch_profiles(ctx, &work, &scopes, &groups_ser, &resolution)
+                            .unwrap(),
+                    ] {
+                        losses.extend(bound.losses);
+                        profiles.extend(bound.profiles);
+                        loft_sections.extend(bound.loft_sections);
+                    }
+                    (
+                        BoundSketchSelections {
+                            losses,
+                            profiles,
+                            loft_sections,
+                        },
+                        work.inferred_counts(),
+                    )
+                });
+                (par_out, par_rem, ser_out, ser_rem)
+            });
+        assert_eq!(par_out.losses, ser_out.losses);
+        assert_eq!(par_out.profiles, ser_out.profiles);
+        assert_eq!(par_out.loft_sections, ser_out.loft_sections);
+        assert_eq!(par_rem, ser_rem);
+    }
+}

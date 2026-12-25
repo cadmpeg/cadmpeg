@@ -1960,25 +1960,24 @@ fn decode_container<'a>(
     source_fidelity.annotations = annotations.build();
     if let ActiveCarrierState::Selected(carrier) = &container.rse.active_carrier {
         if carrier_read_no_geometry && !carrier_given_up {
-            ctx.retain_bytes(
-                cadmpeg_core::decode::u64_from_index(carrier.bytes.window().len()),
+            let data = ctx.retained_copy(
+                carrier.bytes.window(),
                 "retain Inventor kernel carrier that read no geometry",
             )?;
-            let data = carrier.bytes.window().to_vec();
-            let id = carrier_unknown_id(carrier);
+            let record = UnknownRecord::retained(
+                carrier_unknown_id(carrier),
+                carrier.carrier_offset,
+                data,
+                vec![active_carrier.id().to_owned()],
+            );
             source_fidelity.retain_unknown_records(
                 format!("RSeStorage/B{}:expanded", carrier.segment_token),
-                [UnknownRecord::retained(
-                    id.clone(),
-                    carrier.carrier_offset,
-                    data,
-                    vec![active_carrier.id().to_owned()],
-                )],
+                [if empty_kernel_stream {
+                    record
+                } else {
+                    record.with_untyped([cadmpeg_core::decode::ArenaClass::Model])
+                }],
             )?;
-            if !empty_kernel_stream {
-                source_fidelity
-                    .mark_untyped(id.as_str(), [cadmpeg_core::decode::ArenaClass::Model])?;
-            }
         }
     }
     retain_records(

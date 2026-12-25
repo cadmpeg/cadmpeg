@@ -209,18 +209,6 @@ fn cube_on_a_cyclic_subset() -> (CadIr, String) {
     (ir, curve.to_string())
 }
 
-struct Unchanged;
-
-impl cadmpeg_ir::document::EntityRewrite for Unchanged {
-    type Error = std::convert::Infallible;
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, Self::Error> {
-        Ok(entity)
-    }
-}
-
 #[test]
 fn a_subset_curve_that_cannot_be_restated_drops_only_the_faces_on_it() {
     let (cube, curve) = cube_on_a_cyclic_subset();
@@ -239,9 +227,7 @@ fn a_subset_curve_that_cannot_be_restated_drops_only_the_faces_on_it() {
         .clone();
     ir.native = cadmpeg_ir::native::Native::default();
     let tetrahedron_faces = ir.geometry.faces.len();
-    ir.geometry
-        .extend_rewritten(cube.geometry, &mut Unchanged)
-        .expect("the cube joins the document");
+    ir.geometry.append(cube.geometry);
     ir.finalize();
 
     let synthesis = desktop(|ctx| {

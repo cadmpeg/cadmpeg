@@ -4,6 +4,7 @@
 //! object stores, and an offset plane is offset from its reference by its
 //! distance. An operand that the decoder does not read is an unread input.
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::construction::{
     kinds, AnyConstruction, AxisValue, Construction, ConstructionInput, ConstructionKind,
     FrameValue, InputReference, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
@@ -24,7 +25,7 @@ use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
 
 use super::super::read::Read;
-use super::super::typed::{listed, named};
+use super::super::typed::named;
 use super::sizes::ANGLE;
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
@@ -81,7 +82,7 @@ impl Losses {
             code.note(format!(
                 "{} {text}: {}",
                 datums.len(),
-                listed(
+                NamedCount::of(
                     datums
                         .iter()
                         .map(|(feature, name)| named(feature, name.as_deref()))

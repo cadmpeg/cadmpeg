@@ -62774,6 +62774,177 @@ anchor = "The linked circular-pattern axis frame has 241 bytes."
 
 
 [[record]]
+name = "circular_pattern_typed_linked_axis_record"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+size = 495
+note = "The paired header starts at offset 495."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "selection_kind"
+offset = 21
+type = "u32"
+value = 8
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "origin"
+offset = 25
+type = "f64[3]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "displacement"
+offset = 49
+type = "f64[3]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "zero_run_16"
+offset = 73
+type = "bytes[16]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "entity_kind"
+offset = 89
+type = "u32"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "selection_count"
+offset = 93
+type = "u32"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "selection_reference"
+offset = 97
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "selection_link_one"
+offset = 148
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "selection_link_two"
+offset = 199
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "auxiliary_count"
+offset = 250
+type = "u32"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "auxiliary_reference"
+offset = 254
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "role"
+offset = 305
+type = "u64"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "zero_run_after_role"
+offset = 313
+type = "bytes[10]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "opaque_index"
+offset = 323
+type = "u32"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "opaque_scalar"
+offset = 327
+type = "f64"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "opaque_index_repeat"
+offset = 335
+type = "u32"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "index_plus_two_reference"
+offset = 339
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "separator_zero_run"
+offset = 390
+type = "bytes[2]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "index_plus_one_reference"
+offset = 392
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "scope_separator"
+offset = 443
+type = "u8"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "scope_reference"
+offset = 444
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record]]
 name = "assembly_ownerless_as_built_scope"
 kind = "byte"
 section = "Assembly operands"

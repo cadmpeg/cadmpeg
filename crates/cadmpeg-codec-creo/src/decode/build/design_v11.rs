@@ -112,14 +112,12 @@ pub(super) fn project(
             _ => None,
         })
         .collect::<Vec<_>>();
-    for ids in unread_directions.chunks(crate::loss::NAMED_INSTANCES_PER_NOTE) {
-        losses.push(
-            crate::loss::CreoLossCode::ExtrudeDirectionUnresolved.note(format!(
-                "Extrusion travel directions are unread; source feature records remain native: {}",
-                ids.join(", ")
-            )),
-        );
-    }
+    losses.extend(
+        crate::loss::CreoLossCode::ExtrudeDirectionUnresolved.notes_naming(
+            "Extrusion travel directions are unread; source feature records remain native",
+            &unread_directions,
+        ),
+    );
     let unread_starts = ir
         .design
         .features
@@ -131,12 +129,12 @@ pub(super) fn project(
             _ => None,
         })
         .collect::<Vec<_>>();
-    for ids in unread_starts.chunks(crate::loss::NAMED_INSTANCES_PER_NOTE) {
-        losses.push(crate::loss::CreoLossCode::ExtrudeStartUnresolved.note(format!(
-            "Extrusion start relative to the profile is unread; source feature records remain native: {}",
-            ids.join(", ")
-        )));
-    }
+    losses.extend(
+        crate::loss::CreoLossCode::ExtrudeStartUnresolved.notes_naming(
+            "Extrusion start relative to the profile is unread; source feature records remain native",
+            &unread_starts,
+        ),
+    );
     let assumed = timeline
         .iter()
         .filter(|record| {
@@ -147,14 +145,12 @@ pub(super) fn project(
         })
         .map(|record| record.id.to_string())
         .collect::<Vec<_>>();
-    for ids in assumed.chunks(crate::loss::NAMED_INSTANCES_PER_NOTE) {
-        losses.push(
-            crate::loss::CreoLossCode::FeatureChamferDistanceAssumed.note(format!(
-                "The only dimension row of each chamfer is read as its setback on both faces; an offset (O x O) scheme is not distinguished: {}",
-                ids.join(", ")
-            )),
-        );
-    }
+    losses.extend(
+        crate::loss::CreoLossCode::FeatureChamferDistanceAssumed.notes_naming(
+            "The only dimension row of each chamfer is read as its setback on both faces; an offset (O x O) scheme is not distinguished",
+            &assumed,
+        ),
+    );
     let assumed = timeline
         .iter()
         .filter(
@@ -162,14 +158,12 @@ pub(super) fn project(
         )
         .map(|record| record.id.to_string())
         .collect::<Vec<_>>();
-    for ids in assumed.chunks(crate::loss::NAMED_INSTANCES_PER_NOTE) {
-        losses.push(
-            crate::loss::CreoLossCode::FeatureHoleDirectionAssumed.note(format!(
-                "The stored axis sign of each hole is read as its drilling direction; no record that confirms the sense is read: {}",
-                ids.join(", ")
-            )),
-        );
-    }
+    losses.extend(
+        crate::loss::CreoLossCode::FeatureHoleDirectionAssumed.notes_naming(
+            "The stored axis sign of each hole is read as its drilling direction; no record that confirms the sense is read",
+            &assumed,
+        ),
+    );
     for record in timeline
         .iter()
         .filter(|record| matches!(record.operation, Operation::Shell { side: Some(_), .. }))
@@ -423,16 +417,13 @@ fn active_features(
     use crate::decode::uniqueness::exactly_one;
     use cadmpeg_ir::design::names::NameKind;
 
+    let held: BTreeSet<_> = (ir.geometry.bodies.iter())
+        .map(|body| &body.id)
+        .filter(|body| bodies.contains(body))
+        .collect();
     ir.geometry
-        .faces
-        .iter()
+        .faces_of_bodies(|body| held.contains(body))
         .filter_map(|face| {
-            let shell = exactly_one(ir.geometry.shells.iter().filter(|s| s.id == face.shell))?;
-            let region = exactly_one(ir.geometry.regions.iter().filter(|r| r.id == shell.region))?;
-            if !bodies.contains(&region.body) {
-                return None;
-            }
-            exactly_one(ir.geometry.bodies.iter().filter(|b| b.id == region.body))?;
             let surface =
                 crate::identity::numbered_identity(face.surface.as_str(), names::SURFACE)?;
             let producer = names.producer(NameKind::Surface, surface)?;
