@@ -640,22 +640,88 @@ pub(crate) fn source_meta(
     losses: &mut Vec<LossNote>,
 ) -> Result<SourceMeta, cadmpeg_core::CodecError> {
     let mut attributes = BTreeMap::new();
-    for (index, preview) in scan.previews.iter().enumerate() {
+    if let Some(preview) = &scan.preview {
         resource::source_attribute(
             &mut attributes,
-            format_args!("preview_{index}_width"),
+            format_args!("preview_0_width"),
             format_args!("{}", preview.width),
         )?;
         resource::source_attribute(
             &mut attributes,
-            format_args!("preview_{index}_height"),
+            format_args!("preview_0_height"),
             format_args!("{}", preview.height),
         )?;
         resource::source_attribute(
             &mut attributes,
-            format_args!("preview_{index}_components"),
+            format_args!("preview_0_components"),
             format_args!("{}", preview.components),
         )?;
+    }
+    if let Some(summary) = &scan.summary {
+        if let Some(version) = &summary.last_save_version {
+            resource::source_text(
+                &mut attributes,
+                losses,
+                &cadmpeg_core::nonblank_literal!("last_save_version"),
+                &version.summary(),
+            );
+        }
+        if let Some(first) = &summary.first_streamed {
+            resource::source_text(
+                &mut attributes,
+                losses,
+                &cadmpeg_core::nonblank_literal!("first_streamed_version"),
+                &first.summary(),
+            );
+            if let crate::container::property_sets::SaveVersion::Tagged { build_date, .. } = first {
+                if !build_date.is_empty() {
+                    resource::source_text(
+                        &mut attributes,
+                        losses,
+                        &cadmpeg_core::nonblank_literal!("first_streamed_build_date"),
+                        build_date,
+                    );
+                }
+            }
+        }
+        if let Some(minimal) = &summary.minimal_version_to_read {
+            resource::source_text(
+                &mut attributes,
+                losses,
+                &cadmpeg_core::nonblank_literal!("minimal_version_to_read"),
+                minimal,
+            );
+        }
+        if let Some(build_level) = &summary.build_level {
+            resource::source_text(
+                &mut attributes,
+                losses,
+                &cadmpeg_core::nonblank_literal!("build_level"),
+                build_level,
+            );
+        }
+        if let Some(seconds) = summary.saved_unix_seconds {
+            resource::source_attribute(
+                &mut attributes,
+                format_args!("last_saved_unix_seconds"),
+                format_args!("{seconds}"),
+            )?;
+        }
+        if let Some(author) = &summary.author {
+            resource::source_text(
+                &mut attributes,
+                losses,
+                &cadmpeg_core::nonblank_literal!("author"),
+                author,
+            );
+        }
+        for (key, value) in &summary.user_properties {
+            let key = cadmpeg_core::text::NonBlankString::new(format!("user_property_{key}"))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("CATIA source attribute key is blank")
+                })?;
+            resource::source_text(&mut attributes, losses, &key, value);
+        }
     }
     if let Some(name) = &scan.document_name {
         resource::source_text(

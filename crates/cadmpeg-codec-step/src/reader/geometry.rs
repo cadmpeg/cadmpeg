@@ -17,7 +17,9 @@ use cadmpeg_ir::eval::edge_range::{forward_range, model_curve_period, vertex_par
 use cadmpeg_ir::eval::offset_nurbs::{offset_nurbs, OffsetFit};
 use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_curve_parameter_near_point};
 use cadmpeg_ir::geometry::legacy_cache::{LegacyCache, ProceduralGeometryError};
-use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis};
+use cadmpeg_ir::geometry::nurbs::{
+    index_knots, KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis,
+};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -5583,15 +5585,7 @@ fn polyline_lanes<P>(
     if control_points.len() < 2 {
         return None;
     }
-    let last = cadmpeg_core::convert::f64_from_index(control_points.len() - 1)?;
-    let mut knots = Vec::new();
-    knots.push(0.0);
-    for index in 0..control_points.len() {
-        let knot = cadmpeg_core::convert::f64_from_index(index)?;
-        knots.push(knot);
-    }
-    knots.push(last);
-    Some((knots, control_points))
+    Some((index_knots(control_points.len()), control_points))
 }
 
 fn polyline_pcurve(

@@ -395,6 +395,11 @@ cadmpeg_core::named_optional_field!(
     "fillet_sets"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_fillet_full_rounds,
+    super::full_round::DesignFullRoundList,
+    "fillet_full_rounds"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_hem_operation,
     DesignHemOperation,
     "hem_operation"
@@ -928,7 +933,7 @@ impl ScopePayloadCompleteness for super::chamfer_set::DesignChamferScope {
 
 impl ScopePayloadCompleteness for super::fillet_set::DesignFilletScope {
     fn is_uninterpreted(&self) -> bool {
-        self.fixed.is_none() && self.sets.is_none()
+        self.fixed.is_none() && self.sets.is_none() && self.full_rounds.is_none()
     }
 }
 
@@ -1840,6 +1845,13 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_fillet_sets"
     )]
     fillet_sets: Option<super::fillet_set::DesignFilletSetList>,
+    /// Full rounds named by the prefix of a Fillet scope.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_fillet_full_rounds"
+    )]
+    fillet_full_rounds: Option<super::full_round::DesignFullRoundList>,
     /// Exact fixed scalar lane carried by an equal-distance Chamfer scope.
     #[serde(
         default,
@@ -2820,6 +2832,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         if wire.fillet_sets.is_some() {
             present.push("fillet_sets");
         }
+        if wire.fillet_full_rounds.is_some() {
+            present.push("fillet_full_rounds");
+        }
         if wire.fixed_chamfer_parameters.is_some()
             || wire.chamfer_sets.is_some()
             || wire.chamfer_specification.is_some()
@@ -2905,6 +2920,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                 DesignScopePayload::Fillet(super::fillet_set::DesignFilletScope {
                     fixed: wire.fixed_fillet_parameters.take(),
                     sets: wire.fillet_sets.take(),
+                    full_rounds: wire.fillet_full_rounds.take(),
                 })
             }
             DesignFeatureKind::Chamfer => {
@@ -3277,6 +3293,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             || wire.hem_operation.is_some()
             || wire.fixed_fillet_parameters.is_some()
             || wire.fillet_sets.is_some()
+            || wire.fillet_full_rounds.is_some()
             || wire.fixed_chamfer_parameters.is_some()
             || wire.chamfer_sets.is_some()
             || wire.chamfer_specification.is_some()
@@ -3725,6 +3742,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             hem_operation: None,
             fixed_fillet_parameters: None,
             fillet_sets: None,
+            fillet_full_rounds: None,
             fixed_chamfer_parameters: None,
             chamfer_sets: None,
             chamfer_specification: None,
@@ -3880,6 +3898,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             DesignScopePayload::Fillet(value) => {
                 wire.fixed_fillet_parameters = value.fixed;
                 wire.fillet_sets = value.sets;
+                wire.fillet_full_rounds = value.full_rounds;
             }
             DesignScopePayload::Chamfer(value) => {
                 wire.fixed_chamfer_parameters = value.fixed;
@@ -4887,6 +4906,14 @@ impl DesignParameterScope {
     pub(crate) fn fillet_sets(&self) -> Option<&super::fillet_set::DesignFilletSetList> {
         match &self.payload {
             DesignScopePayload::Fillet(value) => value.sets.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The full rounds that the prefix of a Fillet scope names.
+    pub(crate) fn full_rounds(&self) -> Option<&super::full_round::DesignFullRoundList> {
+        match &self.payload {
+            DesignScopePayload::Fillet(value) => value.full_rounds.as_ref(),
             _ => None,
         }
     }

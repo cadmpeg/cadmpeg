@@ -421,11 +421,12 @@ fn scaled_torus(torus: &TorusSurface, scale: PositiveReal) -> Result<TorusSurfac
         scale,
         "TorusSurface.minor_radius must be finite and nonzero",
     )?;
-    Ok(TorusSurface::new(
+    Ok(TorusSurface::with_parameter_frame_reversed(
         center,
         *torus.frame(),
         major_radius,
         minor_radius,
+        torus.parameter_frame_reversed(),
     ))
 }
 
