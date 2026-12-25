@@ -2114,7 +2114,7 @@ mod tests {
 
     #[test]
     fn pcurve_isoparametric_distinguishes_constant_uv_from_diagonal() {
-        use super::{pcurve_isoparametric, LinePcurve, PcurveGeometry, Point2};
+        use super::{pcurve_isoparametric, PcurveGeometry, Point2};
         let iso_u = line_pcurve(Point2::new(1.5, 0.0), Point2::new(0.0, 2.0));
         let diagonal = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 1.0));
         let diagonal_nurbs = PcurveGeometry::Nurbs {

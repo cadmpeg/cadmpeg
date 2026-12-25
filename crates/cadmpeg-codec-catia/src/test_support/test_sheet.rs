@@ -42,7 +42,7 @@ pub(crate) fn add_sheet(ir: &mut CadIr, name: &str, z: f64) {
         .push(cadmpeg_ir::topology::Shell::new(shell.clone(), region));
     ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
         id: surface.clone(),
-        geometry: cadmpeg_ir::geometry::plane(
+        geometry: plane(
             Point3::new(0.0, 0.0, z),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),

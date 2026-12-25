@@ -3,7 +3,6 @@
 use crate::test_support::test_geometry::cylinder_surface;
 use std::collections::HashMap;
 
-use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Sense;

@@ -1,7 +1,6 @@
 use super::{
-    native_support_circle_param_range, standard_native_support_endpoint_pair, PcurveGeometry,
-    Point, Point2, Point3, PointId, SolvedSurfaceGeometry, StandardEdgeSupport, SurfaceGeometry,
-    Vector3,
+    native_support_circle_param_range, standard_native_support_endpoint_pair, Point, Point2,
+    Point3, PointId, StandardEdgeSupport, Vector3,
 };
 use crate::test_support::test_geometry::{cone_surface, line_pcurve};
 

@@ -16,9 +16,7 @@ use crate::families::e5::records::E5Surface;
 use crate::families::e5::support::E5EdgeSupport;
 use crate::test_support::test_b5::{finite, finite_pair};
 use crate::test_support::test_e5::affine_support;
-use cadmpeg_ir::geometry::{
-    nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};

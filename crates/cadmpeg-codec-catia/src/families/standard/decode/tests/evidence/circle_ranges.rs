@@ -7,13 +7,9 @@ use crate::families::standard::decode::StandardEdgeSupport;
 use crate::families::standard::records::StandardCurveSupport;
 use crate::test_support::test_geometry::{cylinder_surface, line_pcurve};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::PointId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::Point;
-use cadmpeg_ir::AnnotationBuilder;
-use std::collections::HashMap;
 
 #[test]
 fn native_support_pcurve_midpoint_selects_an_unwitnessed_circle_branch() {

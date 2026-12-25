@@ -683,7 +683,7 @@ mod tests {
 
     #[test]
     fn a_reversed_loop_traverses_each_pcurve_backwards() {
-        use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+        use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
         use cadmpeg_ir::ids::PcurveId;
         use cadmpeg_ir::math::Point2;
         use cadmpeg_ir::topology::PcurveUse;

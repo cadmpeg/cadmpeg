@@ -63,7 +63,6 @@ fn standard_circle_without_an_admissible_plane_normal_retains_unknown_carrier() 
         (surface_ids[0].clone(), false, 0),
         (surface_ids[1].clone(), false, 1),
     ];
-    let surface_indices = HashMap::from([(surface_ids[0].clone(), 0), (surface_ids[1].clone(), 1)]);
     let support = StandardCurveSupport {
         pos: 12,
         tag: 7,
@@ -120,7 +119,6 @@ fn unknown_standard_circle_carrier_does_not_create_a_sphere_pcurve() {
 fn analytic_membership_preserves_radial_distance_at_large_axial_offsets() {
     use crate::families::standard::decode::edge_geometry::circle_axis_from_carrier;
     use crate::families::standard::decode::edge_geometry::point_on_surface;
-    use cadmpeg_ir::geometry::analytic::{CylinderSurface, SphereSurface};
     let origin = Point3::new(0.0, 0.0, 0.0);
     let axis = Vector3::new(0.0, 0.0, 1.0);
     let x_axis = Vector3::new(1.0, 0.0, 0.0);
@@ -166,10 +164,6 @@ fn sphere_section_axis_preserves_a_subnormal_center_offset() {
 
 #[test]
 fn analytic_curve_angles_preserve_extreme_radii() {
-    use cadmpeg_ir::geometry::{
-        analytic::{CircleCurve, EllipseCurve},
-        CurveGeometry, SolvedCurveGeometry,
-    };
     use cadmpeg_ir::math::{Point3, Vector3};
     for radius in [1e-200, 1.0, 1e200] {
         let center = Point3::new(0.0, 0.0, 0.0);
@@ -379,7 +373,6 @@ fn sphere_section_circle_between_two_points_builds_an_edge_curve() {
         geometry: super::checked_circle(Point3::new(0.0, 0.0, 0.6), 0.8),
     };
     let bindings = [(surface_id.clone(), false, 0)];
-    let indices = HashMap::from([(surface_id, 0)]);
     let (curve, _) = edge_curve(&mut ir, &support, &bindings, None, None);
     assert!(curve.is_some());
 }

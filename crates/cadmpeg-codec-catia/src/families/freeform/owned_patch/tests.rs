@@ -4,7 +4,7 @@ use crate::test_support::test_geometry::plane;
 #[test]
 fn resolved_visible_body_roster_keeps_pool_surfaces_as_scoped_supports() {
     use super::*;
-    use cadmpeg_ir::geometry::{analytic::PlaneSurface, Surface};
+    use cadmpeg_ir::geometry::Surface;
     use cadmpeg_ir::ids::SurfaceId;
     use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::SourceGeometryRole;

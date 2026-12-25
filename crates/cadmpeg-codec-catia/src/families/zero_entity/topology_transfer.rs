@@ -1072,8 +1072,7 @@ mod tests {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
     use cadmpeg_ir::geometry::{
-        Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-        SurfaceGeometry,
+        Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, Surface,
     };
     use cadmpeg_ir::math::{Point2, Vector3};
 
@@ -1783,7 +1782,6 @@ mod orientation_admission_tests {
     use crate::test_support::test_geometry::line_curve;
     #[test]
     fn zero_entity_curve_orientation_propagates_caller_depth_refusal() {
-        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
         use cadmpeg_ir::math::{Point3, Vector3};
         let curve = line_curve(
             Point3::new(0.0, 0.0, 0.0),

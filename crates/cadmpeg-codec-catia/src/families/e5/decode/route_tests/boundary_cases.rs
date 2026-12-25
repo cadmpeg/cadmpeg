@@ -13,6 +13,28 @@ use crate::test_support::test_geometry::{
     self, circle_curve, cone_surface, cylinder_surface, line_curve, line_pcurve, torus_surface,
 };
 
+/// The curve of `pcurve` on `surface` over `range` between `ends`, at unit
+/// chart scales.
+fn boundary_curve(
+    surface: &SurfaceGeometry,
+    native: &E5Pcurve,
+    pcurve: &PcurveGeometry,
+    range: [f64; 2],
+    ends: [Point3; 2],
+) -> Option<(CurveGeometry, [f64; 2])> {
+    crate::test_support::with_service_context(|ctx| {
+        e5_boundary_curve(
+            ctx,
+            &fixture_carrier(surface, finite_pair([1.0, 1.0])),
+            native,
+            pcurve,
+            (range, ends),
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("build the E5 boundary curve")
+}
+
 #[test]
 fn e5_boundary_line_rejects_overflowing_uv_start() {
     let surface = test_geometry::plane(
@@ -27,21 +49,14 @@ fn e5_boundary_line_rejects_overflowing_uv_start() {
         range: finite_pair([1.0, 2.0]),
     };
     let pcurve = line_pcurve(Point2::new(f64::MAX, 0.0), Point2::new(f64::MAX, 0.0));
-    assert!(
-        crate::test_support::with_service_context(|ctx| e5_boundary_curve(
-            ctx,
-            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
-            &native,
-            &pcurve,
-            (
-                [1.0, 2.0],
-                [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)]
-            ),
-            &mut crate::nurbs::LaneRefusals::new()
-        ))
-        .expect("build the E5 boundary curve")
-        .is_none()
-    );
+    assert!(boundary_curve(
+        &surface,
+        &native,
+        &pcurve,
+        [1.0, 2.0],
+        [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)]
+    )
+    .is_none());
 }
 
 #[test]
@@ -58,21 +73,14 @@ fn e5_boundary_line_rejects_overflowing_uv_end() {
         range: finite_pair([0.0, 1.0]),
     };
     let pcurve = line_pcurve(Point2::new(f64::MAX, 0.0), Point2::new(f64::MAX * 0.5, 0.0));
-    assert!(
-        crate::test_support::with_service_context(|ctx| e5_boundary_curve(
-            ctx,
-            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
-            &native,
-            &pcurve,
-            (
-                [0.0, 1.0],
-                [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)]
-            ),
-            &mut crate::nurbs::LaneRefusals::new()
-        ))
-        .expect("build the E5 boundary curve")
-        .is_none()
-    );
+    assert!(boundary_curve(
+        &surface,
+        &native,
+        &pcurve,
+        [0.0, 1.0],
+        [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)]
+    )
+    .is_none());
 }
 
 #[test]
@@ -92,20 +100,13 @@ fn e5_plane_boundary_line_keeps_finite_wide_parameter_endpoints() {
     };
     let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(direction, 0.0));
     let bound = f64::MAX * direction;
-    let (curve, curve_range) = crate::test_support::with_service_context(|ctx| {
-        e5_boundary_curve(
-            ctx,
-            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
-            &native,
-            &pcurve,
-            (
-                range,
-                [Point3::new(-bound, 0.0, 0.0), Point3::new(bound, 0.0, 0.0)],
-            ),
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("build the E5 boundary curve")
+    let (curve, curve_range) = boundary_curve(
+        &surface,
+        &native,
+        &pcurve,
+        range,
+        [Point3::new(-bound, 0.0, 0.0), Point3::new(bound, 0.0, 0.0)],
+    )
     .expect("finite line carrier across a wide parameter range");
     assert!(matches!(
         curve,
@@ -129,20 +130,13 @@ fn e5_boundary_line_normalizes_subnormal_chord() {
         range: finite_pair([0.0, 1.0]),
     };
     let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
-    let (curve, range) = crate::test_support::with_service_context(|ctx| {
-        e5_boundary_curve(
-            ctx,
-            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
-            &native,
-            &pcurve,
-            (
-                [0.0, tiny],
-                [Point3::new(0.0, 0.0, 0.0), Point3::new(tiny, 0.0, 0.0)],
-            ),
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("build the E5 boundary curve")
+    let (curve, range) = boundary_curve(
+        &surface,
+        &native,
+        &pcurve,
+        [0.0, tiny],
+        [Point3::new(0.0, 0.0, 0.0), Point3::new(tiny, 0.0, 0.0)],
+    )
     .expect("subnormal line chord");
     assert_eq!(range, [0.0, tiny]);
     assert!(
@@ -177,20 +171,13 @@ fn e5_plane_circle_boundary_lifts_to_world_circle_carrier() {
         "test record",
     )
     .expect("plane pcurve");
-    let (curve, range) = crate::test_support::with_service_context(|ctx| {
-        e5_boundary_curve(
-            ctx,
-            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
-            &native,
-            &pcurve,
-            (
-                [0.0, std::f64::consts::FRAC_PI_2],
-                [Point3::new(7.0, 7.0, 3.0), Point3::new(5.0, 9.0, 3.0)],
-            ),
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("build the E5 boundary curve")
+    let (curve, range) = boundary_curve(
+        &surface,
+        &native,
+        &pcurve,
+        [0.0, std::f64::consts::FRAC_PI_2],
+        [Point3::new(7.0, 7.0, 3.0), Point3::new(5.0, 9.0, 3.0)],
+    )
     .expect("plane boundary circle");
     assert_eq!(range, [0.0, std::f64::consts::FRAC_PI_2]);
     assert!(
@@ -266,20 +253,13 @@ fn e5_plane_jet_boundary_lifts_control_net_affinely() {
         "test record",
     )
     .expect("quintic pcurve");
-    let (curve, range) = crate::test_support::with_service_context(|ctx| {
-        e5_boundary_curve(
-            ctx,
-            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
-            &native,
-            &pcurve,
-            (
-                [0.0, 1.0],
-                [Point3::new(1.0, 2.0, 3.0), Point3::new(2.0, 4.0, 3.0)],
-            ),
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("build the E5 boundary curve")
+    let (curve, range) = boundary_curve(
+        &surface,
+        &native,
+        &pcurve,
+        [0.0, 1.0],
+        [Point3::new(1.0, 2.0, 3.0), Point3::new(2.0, 4.0, 3.0)],
+    )
     .expect("plane jet curve");
     assert_eq!(range, [0.0, 1.0]);
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = curve else {
@@ -319,24 +299,17 @@ fn e5_plane_jet_boundary_rejects_nonfinite_world_poles() {
         )
         .expect("valid finite pcurve carrier"),
     };
-    assert!(
-        crate::test_support::with_service_context(|ctx| e5_boundary_curve(
-            ctx,
-            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
-            &native,
-            &pcurve,
-            (
-                [0.0, 1.0],
-                [
-                    Point3::new(f64::MAX, 0.0, 0.0),
-                    Point3::new(f64::MAX, 1.0, 0.0)
-                ]
-            ),
-            &mut crate::nurbs::LaneRefusals::new()
-        ))
-        .expect("build the E5 boundary curve")
-        .is_none()
-    );
+    assert!(boundary_curve(
+        &surface,
+        &native,
+        &pcurve,
+        [0.0, 1.0],
+        [
+            Point3::new(f64::MAX, 0.0, 0.0),
+            Point3::new(f64::MAX, 1.0, 0.0)
+        ]
+    )
+    .is_none());
 }
 
 #[test]
@@ -685,24 +658,17 @@ fn e5_boundary_circle_rejects_nonfinite_center() {
         "test record",
     )
     .expect("finite native circle");
-    assert!(
-        crate::test_support::with_service_context(|ctx| e5_boundary_curve(
-            ctx,
-            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
-            &native,
-            &pcurve,
-            (
-                [0.0, 1.0],
-                [
-                    Point3::new(f64::MAX, 0.0, 0.0),
-                    Point3::new(f64::MAX, 1.0, 0.0)
-                ]
-            ),
-            &mut crate::nurbs::LaneRefusals::new()
-        ))
-        .expect("build the E5 boundary curve")
-        .is_none()
-    );
+    assert!(boundary_curve(
+        &surface,
+        &native,
+        &pcurve,
+        [0.0, 1.0],
+        [
+            Point3::new(f64::MAX, 0.0, 0.0),
+            Point3::new(f64::MAX, 1.0, 0.0)
+        ]
+    )
+    .is_none());
 }
 
 #[test]

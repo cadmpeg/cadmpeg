@@ -1055,7 +1055,7 @@ mod tests {
     fn plane_z() -> cadmpeg_ir::geometry::Surface {
         cadmpeg_ir::geometry::Surface {
             id: cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface id"),
-            geometry: cadmpeg_ir::geometry::test_geometry::plane(
+            geometry: test_geometry::plane(
                 cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
                 cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
@@ -1466,7 +1466,7 @@ mod tests {
             .push(cadmpeg_ir::topology::Shell::new(shell.clone(), region));
         ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
             id: surface.clone(),
-            geometry: cadmpeg_ir::geometry::test_geometry::plane(
+            geometry: test_geometry::plane(
                 cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
                 cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
@@ -1655,7 +1655,7 @@ mod tests {
     fn e5_plane(id: &str, z: f64) -> cadmpeg_ir::geometry::Surface {
         cadmpeg_ir::geometry::Surface {
             id: cadmpeg_ir::ids::SurfaceId::mint(id).expect("surface"),
-            geometry: cadmpeg_ir::geometry::test_geometry::plane(
+            geometry: test_geometry::plane(
                 cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
                 cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),

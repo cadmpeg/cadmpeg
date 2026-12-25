@@ -1717,7 +1717,6 @@ mod tests {
     use crate::test_support::test_geometry::{circle_curve, cylinder_surface, line_curve, plane};
     use std::f64::consts::{PI, TAU};
 
-    use cadmpeg_ir::geometry::analytic::CylinderSurface;
     use cadmpeg_ir::math::Vector3;
 
     use super::*;
@@ -2007,9 +2006,8 @@ mod tests {
     fn repair_ir_revolution_winding_syncs_cap_rebuilds_plane_pcurve_and_charges_dropped() {
         use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey};
         use cadmpeg_ir::document::CadIr;
-        use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
         use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-        use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
+        use cadmpeg_ir::geometry::{Curve, Surface};
         use cadmpeg_ir::ids::{
             CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ShellId, SurfaceId,
             VertexId,
@@ -2059,7 +2057,7 @@ mod tests {
         let cap_id = SurfaceId::mint("catia:test:surf#1").expect("surf1");
         ir.geometry.surfaces.push(Surface {
             id: cyl_id.clone(),
-            geometry: cadmpeg_ir::geometry::cylinder_surface(
+            geometry: cylinder_surface(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
@@ -2069,7 +2067,7 @@ mod tests {
         });
         ir.geometry.surfaces.push(Surface {
             id: cap_id.clone(),
-            geometry: cadmpeg_ir::geometry::plane(
+            geometry: plane(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),

@@ -68,7 +68,7 @@ mod tests {
     use cadmpeg_ir::eval::{decode::nurbs_curve_point_at, nurbs_pcurve_uv};
     use cadmpeg_ir::geometry::{
         analytic::PlaneSurface,
-        pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs},
+        pcurve::{PcurveGeometry, PcurveNurbs},
     };
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
 

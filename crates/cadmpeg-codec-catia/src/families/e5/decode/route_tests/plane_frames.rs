@@ -70,7 +70,6 @@ fn e5_native_uv_endpoints_evaluate_a_linear_nurbs_pcurve() {
 
 #[test]
 fn e5_vertices_derive_from_line_pcurve_bounds_on_a_plane() {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
     let topology = E5Topology {
         bodies: Vec::new(),
@@ -490,7 +489,6 @@ fn e5_conflicting_vertex_candidates_refuse_without_poisoning_valid_faces() {
 }
 
 fn xy_plane() -> E5Surface {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
     E5Surface {
         pos: 0,

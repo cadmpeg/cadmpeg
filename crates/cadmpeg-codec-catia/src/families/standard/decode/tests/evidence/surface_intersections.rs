@@ -14,20 +14,16 @@ use crate::test_support::test_geometry::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::RollingBallJetDerivative;
 use cadmpeg_ir::geometry::blends::RollingBallJetSite;
-use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::Surface;
-use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::PointId;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Point;
-use cadmpeg_ir::AnnotationBuilder;
 use std::collections::HashMap;
 
 #[test]

@@ -1753,7 +1753,6 @@ mod tests {
     #[test]
     fn reversed_section_carriers_preserve_every_parameter() {
         use cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
-        use cadmpeg_ir::geometry::analytic::EllipseCurve;
         use cadmpeg_ir::geometry::pcurve::{
             PolarNurbsPole, PolarPcurveNurbs, SphericalGreatCirclePcurve,
         };

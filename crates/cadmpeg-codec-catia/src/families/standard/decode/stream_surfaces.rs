@@ -441,10 +441,7 @@ mod tests {
 
     #[test]
     fn the_copy_of_an_extrusion_keeps_its_directrix_parameter() {
-        use cadmpeg_ir::geometry::analytic::PlaneSurface;
-        use cadmpeg_ir::geometry::{
-            CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-        };
+        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
         use cadmpeg_ir::math::Vector3;
         use cadmpeg_ir::topology::IncreasingParameterInterval;
         use cadmpeg_ir::units::UnitVector3;

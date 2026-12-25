@@ -4,7 +4,7 @@
 use crate::test_support::test_geometry::circle_curve;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve};
+use cadmpeg_ir::geometry::analytic::EllipseCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 

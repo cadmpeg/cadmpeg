@@ -443,7 +443,7 @@ fn unwrap_angles(raw: &[f64]) -> (Vec<f64>, f64) {
 #[cfg(test)]
 mod tests {
     use crate::test_support::test_geometry::{self, cone_surface, cylinder_surface};
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::ids::LoopId;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::FaceLoops;

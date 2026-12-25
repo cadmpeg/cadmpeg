@@ -381,10 +381,6 @@ fn freeform_fallback_retains_range_origin_cylinder_carriers() {
 
 #[test]
 fn large_planar_sites_recover_the_identity_chart() {
-    use cadmpeg_ir::{
-        geometry::{analytic::PlaneSurface, SolvedSurfaceGeometry, SurfaceGeometry},
-        math::{Point3, Vector3},
-    };
     let target = plane(
         Point3::new(0., 0., 0.),
         Vector3::new(0., 0., 1.),
