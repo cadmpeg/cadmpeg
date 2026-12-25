@@ -204,6 +204,10 @@ fn unitless_name(scope: &Scope, value: Option<&Value>) -> Option<String> {
 }
 
 /// The feature that makes each named body, as far as the timeline was read.
+///
+/// A suppressed feature is not executed. An explicit `body_names` entry is
+/// used as stored and does not consume the next `BodyN`, except that a
+/// counted `BodyN` raises the counter to `N`. An import with no stored names
 /// has an unknown body count, and so has a feature that copies or splits
 /// bodies, so later features are not given implicit `BodyN` names.
 #[derive(Debug, Default)]
