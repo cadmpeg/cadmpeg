@@ -15,6 +15,10 @@ mod container;
 mod decode;
 mod dialect;
 mod loss;
+#[cfg(test)]
+mod msgpack;
+#[cfg(test)]
+mod names;
 mod sqlite;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
