@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Meridians that the boxes of two sphere faces state.
 
+use crate::test_support::test_geometry::sphere_surface;
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
-use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
@@ -29,7 +29,6 @@ const X: Vector3 = Vector3 {
     z: 0.0,
 };
 
-/// The box from `low` to `high` in radii about the center.
 fn bounds(low: [f64; 3], high: [f64; 3]) -> StandardFaceBounds {
     let center = [CENTER.x, CENTER.y, CENTER.z];
     StandardFaceBounds {
@@ -53,9 +52,7 @@ fn great_circle(radius: f64) -> (FinitePoint3, PositiveLength) {
 }
 
 fn meridian(boxes: [StandardFaceBounds; 2], pole: Vector3) -> Option<CircleCurve> {
-    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        SphereSurface::try_new(CENTER, Z, X, RADIUS).expect("sphere"),
-    ));
+    let sphere = sphere_surface(CENTER, Z, X, RADIUS);
     common_meridian(
         great_circle(RADIUS),
         [Some(&sphere); 2],
@@ -64,7 +61,6 @@ fn meridian(boxes: [StandardFaceBounds; 2], pole: Vector3) -> Option<CircleCurve
     )
 }
 
-/// The direction of the middle of the half circle.
 fn middle(circle: &CircleCurve) -> Vector3 {
     circle
         .frame()
@@ -133,9 +129,7 @@ fn a_small_circle_or_vertices_that_are_not_poles_state_no_curve() {
     let quarter = bounds([0.0, 0.0, -1.0], [1.0, 1.0, 1.0]);
     let next = bounds([-1.0, 0.0, -1.0], [0.0, 1.0, 1.0]);
     let tilt = 0.25 * PI;
-    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        SphereSurface::try_new(CENTER, Z, X, RADIUS).expect("sphere"),
-    ));
+    let sphere = sphere_surface(CENTER, Z, X, RADIUS);
     let ends = [
         CENTER.translated(Z, RADIUS),
         CENTER.translated(Vector3::new(tilt.sin(), 0.0, -tilt.cos()), RADIUS),

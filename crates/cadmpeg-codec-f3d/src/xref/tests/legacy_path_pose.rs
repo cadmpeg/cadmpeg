@@ -3,8 +3,6 @@
 
 mod owner_chain;
 
-/// A component-path carrier whose path is a legacy target and then a local
-/// element that names placement record 10.
 pub(super) fn legacy_root_component_path_carrier(
     type_guid: &str,
     identity: u64,
@@ -76,14 +74,12 @@ fn a_legacy_root_component_path_supplies_the_current_pose_of_its_placement() {
         Some(current)
     );
 
-    // A target with another source occurrence identity names another design.
     let other = legacy_root_component_path_carrier(ROOT_COMPONENT, IDENTITY + 1, current);
     let other = super::super::component_path_pose(&other, magic).expect("legacy pose");
     assert!(matches!(
         super::super::current_pose(&[other], placement, role),
         super::super::CurrentPose::None
     ));
-    // A legacy target of another type is not a root component.
     let untyped = legacy_root_component_path_carrier(
         "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
         IDENTITY,
@@ -235,7 +231,6 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
         [0.0, 0.0, 0.0, 1.0],
     ];
 
-    // 1. Locals-first ordered contained path with owner (`[placement, owner, root, occ]`)
     let ordered = legacy_carrier_bytes(
         50645,
         &[
@@ -278,7 +273,6 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
     };
     assert!(!super::super::contained_pose_is_nested(&retained));
 
-    // 2. Xdoc-first ordered contained path (`[root, occ, placement, owner]`)
     let xdoc_first = legacy_carrier_bytes(
         50646,
         &[
@@ -311,7 +305,6 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
     assert_eq!(parsed_xfirst.placement_record_index, 10774);
     assert_eq!(parsed_xfirst.owner_record_indices, [50555]);
 
-    // 3. Locals-first nested contained path (`SID_NESTED != SID_TOWER`)
     let nested = legacy_carrier_bytes(
         29682,
         &[
@@ -355,7 +348,6 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
         None
     );
 
-    // 4. Multi-occurrence ordered legacy path (`[owner, placement, root, inner, outer]`)
     let deep = legacy_carrier_bytes(
         103_825,
         &[
@@ -398,8 +390,6 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
     assert_eq!(parsed_deep.owner_record_indices, [50827]);
     assert_eq!(parsed_deep.contained_record_index, 2224);
 
-    // Negative refusals:
-    // (a) Xdoc-first nested path (`SID_NESTED != SID_TOWER` with both xdocs first) is refused.
     let bad_nested = legacy_carrier_bytes(
         99,
         &[
@@ -420,7 +410,6 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
     );
     assert!(super::super::contained_component_path_pose(&bad_nested, None).is_none());
 
-    // (b) Multi-occurrence path with differing SID on outer element is refused.
     let bad_deep = legacy_carrier_bytes(
         100,
         &[
@@ -446,7 +435,6 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
     );
     assert!(super::super::contained_component_path_pose(&bad_deep, None).is_none());
 
-    // (c) Closing chain whose local elements mismatch the path locals is refused.
     let bad_closing = legacy_carrier_bytes(
         101,
         &[
@@ -481,7 +469,6 @@ fn legacy_owned_component_path_resolves_local_chain_via_closing_run() {
         [0.0, 0.0, 0.0, 1.0],
     ];
 
-    // Owner-first path order (`[50827, 103313, xdoc]`) resolved by closing chain `[50827, 103313]`.
     let owner_first = legacy_carrier_bytes(
         103_823,
         &[
@@ -502,7 +489,6 @@ fn legacy_owned_component_path_resolves_local_chain_via_closing_run() {
     assert_eq!(parsed_of.owner_record_indices, [50827]);
     assert_eq!(parsed_of.legacy_identity, Some(SID));
 
-    // Placement-first order (`[24400, 44053, xdoc]`) with forward closing chain `[44053, 24400]`.
     let placement_first = legacy_carrier_bytes(
         54843,
         &[
@@ -522,7 +508,6 @@ fn legacy_owned_component_path_resolves_local_chain_via_closing_run() {
     assert_eq!(parsed_pf.placement_record_index, 24400);
     assert_eq!(parsed_pf.owner_record_indices, [44053]);
 
-    // `owned_poses_match` matches by `source_occurrence_identity` and refuses wrong SID.
     let frame = ownerless_legacy_placement(role, 103_313, ROOT_COMPONENT, SID);
     let source = crate::records::xref::XrefPlacementSource {
         frame_bytes: frame.into(),

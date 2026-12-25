@@ -156,9 +156,6 @@ pub(super) fn treatment_edge_candidates<'a>(
     (radii_out, transitions_out)
 }
 
-/// Each edge that two of `supports` share, after those two supports, in the
-/// order of `supports`. `boundaries` holds the edges of the faces of the input
-/// state; a support that it lacks shares no edge.
 pub(super) fn shared_support_edges<'a>(
     supports: &'a [i64],
     boundaries: &'a BoundaryEdges,
@@ -175,9 +172,6 @@ pub(super) fn shared_support_edges<'a>(
         })
 }
 
-/// Each of `inserted_faces` on a carrier that the preceding state lacks, with
-/// that carrier, its support faces in the preceding state, and whether the
-/// supports are complete.
 pub(super) fn treatment_face_supports(
     inserted_faces: &[i64],
     result: &AsmHistoricalTopology,
@@ -215,8 +209,6 @@ pub(super) fn treatment_face_supports(
         .collect::<FastSet<_>>();
     let preceding_loop_faces = sole_owners(&preceding.face_loops);
     let result_face_loops = KeyedRows::new(&result.face_loops);
-    // The preceding owner of each loop of a result face that a preceding face
-    // owned; `None` when a loop had two preceding owners.
     let loop_ancestry = |face: i64| -> Option<Vec<i64>> {
         result_face_loops
             .each(face)
@@ -235,8 +227,6 @@ pub(super) fn treatment_face_supports(
             }
         }
     }
-    // The face that owns each coedge of a candidate edge, through its loop, or
-    // `None` when the coedge or its loop has no single owner.
     let loop_faces = sole_owners(&result.face_loops);
     let coedges = KeyedRows::new(&result.coedge_topology);
     let mut edge_owners = FastMap::<i64, Vec<Option<i64>>>::with_capacity_and_hasher(
@@ -257,10 +247,6 @@ pub(super) fn treatment_face_supports(
     let result_rows = || rows[1].get_or_init(|| StateRows::new(result));
     let mut selected = Vec::with_capacity(candidates.len());
     for (inserted, carrier, inserted_boundary) in candidates {
-        // An adjacent face on a preceding carrier, or without one carrier, that
-        // maps to no single preceding face leaves the supports incomplete, and
-        // so does a boundary edge with no other face, or with a coedge whose
-        // owner face is unknown or has no rebuilt boundary.
         let mut complete = inserted_boundary.iter().all(|edge| {
             edge_owners.get(edge).is_some_and(|owners| {
                 owners.iter().any(|owner| *owner != Some(inserted))
@@ -286,8 +272,6 @@ pub(super) fn treatment_face_supports(
             let persists = preceding_faces.contains(&face);
             let source = loop_ancestry(face).and_then(|ancestry| {
                 let source = if persists {
-                    // A persisting face whose carrier the transition recorded
-                    // again with the same geometry keeps its support role.
                     preceding_carriers
                         .get(&face)
                         .copied()
@@ -305,7 +289,6 @@ pub(super) fn treatment_face_supports(
                 {
                     only
                 } else {
-                    // A face that replaces a removed face keeps one of its loops.
                     let replaced = *ancestry.first()?;
                     (removed_faces.contains(&replaced)
                         && preceding_carriers.get(&replaced).copied().flatten() == Some(carrier))
@@ -318,8 +301,6 @@ pub(super) fn treatment_face_supports(
             });
             match source {
                 Some(source) => supports.push(source),
-                // A face new to the transition on a new carrier is another
-                // blend, not a support.
                 None if persists || preceding_surfaces.contains(&carrier) => complete = false,
                 None => {}
             }
@@ -412,7 +393,6 @@ mod tests {
         result.face_loops.reverse();
         assert_eq!(supports(&[3], &result), [(3, 30, vec![1, 2], true)]);
 
-        // The owner of a coedge that two rows name is not known.
         let repeated = result.coedge_topology[0].clone();
         assert_eq!(repeated.edge, 502);
         result.coedge_topology.push(AsmHistoricalCoedge {

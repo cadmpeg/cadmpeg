@@ -49,7 +49,6 @@ pub(crate) enum Namer {
     Creator,
 }
 
-/// The occurrences an operation names, with how it names them.
 pub(crate) fn named_occurrences(
     operation: &FeatureOperation,
 ) -> Option<(Namer, Vec<&OccurrenceId>)> {
@@ -416,7 +415,6 @@ pub fn mirrored_placement(
     Some(copy.with_translation(FiniteVector3::new(origin + axis.scale(along))?))
 }
 
-/// The reflection across `plane`.
 fn reflection(plane: &PlaneValue) -> Option<Transform> {
     let n = Vector3::from(plane.normal);
     let origin = plane.origin.get();
@@ -433,7 +431,6 @@ fn reflection(plane: &PlaneValue) -> Option<Transform> {
     Transform::affine(rows)
 }
 
-/// The reversal of a frame's own axes through its origin.
 fn reversal(reversed: MirrorReversal) -> Option<Transform> {
     let [x, y, z] = match reversed {
         MirrorReversal::X => [-1.0, 1.0, 1.0],

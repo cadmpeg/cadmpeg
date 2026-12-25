@@ -10,15 +10,11 @@ use cadmpeg_ir::assets::{Asset, AssetData, AssetId};
 
 const ASSET: &str = "f3d:model:asset#image";
 
-/// The header of a PNG image of 200 by 100 pixels.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\xc8\0\0\0\x64";
 
-/// A JPEG image of 200 by 100 pixels, with an application segment and a table
-/// before its frame header.
 const JPEG: &[u8] =
     b"\xff\xd8\xff\xe0\0\x04ab\xff\xc4\0\x03c\xff\xc0\0\x0b\x08\0\x64\0\xc8\x01\x01\x11\0";
 
-/// `document` with the embedded image `name`, whose bytes are `data`.
 fn with_image(mut document: Document, name: &str, data: &[u8]) -> Document {
     document.ir.model.assets = vec![Asset::try_new(
         AssetId::mint(ASSET).unwrap(),
@@ -72,8 +68,6 @@ fn a_canvas_states_its_image_and_its_frame_in_millimetres() {
             NonBlankString::new(ASSET).unwrap()
         )))
     );
-    // The origin corner lies at (-2, -1) cm of the plane at (1, 2, 3) cm,
-    // whose axes are x and z.
     for (name, expected) in [
         ("origin_x", -10.0),
         ("origin_y", 20.0),
@@ -112,13 +106,10 @@ fn a_canvas_states_its_image_and_its_frame_in_millimetres() {
     assert_eq!(option(&unnamed, "asset"), None);
 }
 
-/// A decal on face 11 whose vectors are 2 cm along x and 1 cm along y about
-/// (1, 2, 3) cm, with these flag bytes and this normal along z.
 fn decal(flags: [u8; 3], normal: f64, data: &[u8]) -> Stated {
     framed_decal(flags, [0.0, 0.0, normal], 4, data)
 }
 
-/// The decal with this normal and this count of zero bytes before it.
 fn framed_decal(flags: [u8; 3], normal: [f64; 3], gap: u8, data: &[u8]) -> Stated {
     edited_decal(flags, normal, gap, data, |_| {})
 }
@@ -141,7 +132,6 @@ fn edited_decal(
     with_image(document, "mark.png", data).stated()
 }
 
-/// The image record of the decal.
 fn decal_image(
     flags: [u8; 3],
     normal: [f64; 3],
@@ -192,7 +182,6 @@ fn a_decal_states_its_image_its_faces_and_its_size() {
             _ => panic!("expected a literal"),
         };
         let placement = placement(&stated);
-        // The larger side of the image is 200 pixels.
         assert!(near(extent(&placement.width), root_two * 20.0));
         assert!(near(extent(&placement.height), root_two * 10.0 * 0.5));
     }

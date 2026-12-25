@@ -6,6 +6,7 @@ use super::composite::{
     curve_carrier_sequence, CompositeIndex,
 };
 use super::curve_conversion::turn_arc;
+use super::directrix_file_interval;
 use super::geometry::{
     declared_unit_vector, entry_transform, source_object, unit_vector, DeclaredInterval,
     ProjectionOutcome,
@@ -167,7 +168,6 @@ fn tabulated_directrix_type_allowed(
     )
 }
 
-/// The sign of the determinant of a placement that is a similarity.
 fn similarity_orientation(transform: cadmpeg_ir::transform::Transform) -> Option<f64> {
     let similarity = transform.similarity(EPS_PLACEMENT_SIMILARITY)?;
     Some(if similarity.mirrored { -1.0 } else { 1.0 })
@@ -324,9 +324,6 @@ fn equal_arc_length_parameterization(
     global: &ProjectedGlobal,
 ) -> Result<bool, CodecError> {
     let [first_sequence, second_sequence] = sequences;
-    // A normalized parameter is an arc-length parameter only for a constant-
-    // speed carrier. The test is deliberately structural; numerical sampling
-    // cannot prove the Form 0 correspondence.
     let mut first_storage = [0_u8; 64];
     let mut second_storage = [0_u8; 64];
     let first_id =
@@ -419,8 +416,6 @@ fn bounded_evaluable_curve<'a>(
     Ok(geometry.solved().map(|_| (geometry, parameter_interval)))
 }
 
-/// `cadmpeg_ir::geometry::PlacedCurve::try_new` bounds the chain, so the walk
-/// needs no depth of its own.
 fn is_line_carrier(geometry: &SolvedCurveGeometry) -> bool {
     match geometry {
         SolvedCurveGeometry::Line(_) => true,
@@ -430,11 +425,8 @@ fn is_line_carrier(geometry: &SolvedCurveGeometry) -> bool {
 }
 
 fn source_parameter_interval(geometry: &CurveGeometry, carrier_interval: [f64; 2]) -> [f64; 2] {
-    if geometry.solved().is_some_and(is_line_carrier) {
-        [0.0, 1.0]
-    } else {
-        carrier_interval
-    }
+    let is_line = geometry.solved().is_some_and(is_line_carrier);
+    directrix_file_interval(is_line, None).unwrap_or(carrier_interval)
 }
 
 fn curve_geometry<'a>(ir: &'a CadIr, curve_id: &CurveId) -> Option<&'a CurveGeometry> {
@@ -467,7 +459,6 @@ fn bernstein_binomial(n: usize, k: usize) -> Option<f64> {
     Some(value)
 }
 
-/// `bernstein_binomial(n, k)` for every `k` in `0..=n`.
 fn bernstein_binomial_row(n: usize) -> Vec<Option<f64>> {
     let mut row = Vec::new();
     row.extend((0..=n).map(|k| bernstein_binomial(n, k)));
@@ -723,9 +714,6 @@ fn same_basis_ruled_surface(
     .map_err(CodecError::malformed)
 }
 
-/// Refuses a ruled carrier whose pole count exceeds the projection limit.
-///
-/// The caller reports the refusal as a geometry loss for the ruled entity.
 fn admit_surface_pole_count(pole_count: usize) -> Result<(), CodecError> {
     if pole_count > MAX_SURFACE_POLES {
         return Err(CodecError::NotImplemented(format!(
@@ -793,8 +781,6 @@ fn ruled_surface_carrier(
     ))
 }
 
-/// The ruled carrier, the text of the geometry loss when the rails state
-/// none, or the decode resource refusal that stopped the projection.
 fn ruled_carrier_or_loss(
     carrier: Result<Option<NurbsSurface>, CodecError>,
 ) -> Result<Result<NurbsSurface, String>, CodecError> {
@@ -810,10 +796,6 @@ fn ruled_carrier_or_loss(
 
 type RuledSpanLanes = (u32, Vec<f64>, Vec<FinitePoint3>, Option<Vec<PositiveReal>>);
 
-/// The span lanes of a ruled carrier, or `None` when the rails state none.
-///
-/// Resource refusals from span extraction and pole admission remain distinct
-/// from a carrier that the two rails do not define.
 fn ruled_surface_span_lanes(
     first: &NurbsCurve,
     second: &NurbsCurve,
@@ -830,9 +812,6 @@ fn ruled_surface_span_lanes(
     if degree == 0 {
         return Ok(None);
     }
-    // Each rail contributes its span boundaries to the shared partition, and
-    // every aligned span costs about `(degree + 1)²` blends in splits and
-    // products.
     let aligned_spans =
         rail_span_count(first, first_degree) + rail_span_count(second, second_degree) - 1;
     if bezier_blends(aligned_spans, degree).is_none_or(|blends| blends > MAX_BEZIER_BLENDS) {
@@ -995,8 +974,6 @@ pub(crate) fn surface_boundary_is_closed(
     ))
 }
 
-/// The turn of a surface of revolution, on knots that are angles. A sweep that
-/// rounds past one turn is one turn.
 fn revolution_turn([start, end]: [f64; 2]) -> Option<RationalArc> {
     turn_arc([start, end])?;
     turn_arc([start, end.min(start + std::f64::consts::TAU)])
@@ -1597,15 +1574,12 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
 ) -> Result<ProjectionOutcome, CodecError> {
-    // This scope appends carriers and preserves their identity and construction links.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
 
-    // Only ruled, revolved and tabulated surfaces read their curves through
-    // the index.
     let composite_index = if directory
         .iter()
         .any(|entry| matches!(entry.entity_type, 118 | 120 | 122))

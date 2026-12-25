@@ -31,17 +31,11 @@ use crate::xt::emitted::project::ProjectedBrep;
 
 const EPS_PARAMETER: f64 = 1.0e-9;
 
-/// A blend whose cache is the square `0 <= x, y <= 10` of the floor `z = 0`
-/// at `(u, v) = (x / 10, y / 10)`, and an intersection charted along
-/// `y = 5` at the chart's `x`, whose `z` at `x = 5` is `lift`. The support
-/// pcurve on the blend states the blend's own parameters.
 fn charted_blend(lift: f64) -> ProjectedBrep {
     let (brep, _) = charted_blend_with_native(lift);
     brep
 }
 
-/// [`charted_blend`] and the support pcurve it states in the blend's own
-/// parameters.
 fn charted_blend_with_native(lift: f64) -> (ProjectedBrep, PcurveNurbs) {
     let cache = NurbsSurface::new(
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -130,9 +124,6 @@ fn charted_blend_with_native(lift: f64) -> (ProjectedBrep, PcurveNurbs) {
     (brep, native)
 }
 
-/// [`charted_blend`] with a face on the blend whose one coedge runs along the
-/// intersection from `(0, 5, 0)` to `(10, 5, 0)` and holds the support
-/// pcurve as its FIN pcurve.
 fn charted_blend_face(lift: f64) -> ProjectedBrep {
     let (mut brep, native) = charted_blend_with_native(lift);
     let face = FaceId::mint(key("face")).unwrap();

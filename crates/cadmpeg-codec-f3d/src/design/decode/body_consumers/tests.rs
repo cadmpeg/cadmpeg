@@ -105,8 +105,6 @@ fn a_consumed_node_names_its_body_and_creating_scope() {
     );
 }
 
-/// The bytes before the body runs of one `Extrude` scope, and the runs as
-/// browser-node records.
 struct Runs {
     prologue: &'static [u8],
     created: &'static [u64],
@@ -117,13 +115,10 @@ struct Runs {
 const GROUP: u64 = 39;
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 const PROLOGUE: &[u8] = &[0; 9];
-/// The prologue and result operation of a join scope of type version `8`.
 const JOIN_PROLOGUE: &[u8] = &[
     0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
 ];
 
-/// Append the scope `record` that stores `runs`, its counted GUID, and its
-/// ordered-reference table.
 fn append_scope(bytes: &mut Vec<u8>, record: u32, runs: &Runs) {
     let reference = |bytes: &mut Vec<u8>, target: u64, guid: &str| {
         if runs.typed {
@@ -157,9 +152,6 @@ fn append_scope(bytes: &mut Vec<u8>, record: u32, runs: &Runs) {
     bytes.extend_from_slice(&[0; 4]);
 }
 
-/// An `Extrude` scope, record 40, that stores `runs` before its counted GUID,
-/// and the browser nodes 30 (body 50, hidden) and 31 (body 51, hidden when
-/// `target_hidden`), both created by record 60.
 fn extrude_source(version: u32, runs: &Runs, target_hidden: bool) -> (Vec<u8>, MetaStream) {
     let mut bytes = Vec::new();
     let mut records = Vec::new();
@@ -203,7 +195,6 @@ fn consumed_by_extrude(
     consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap()
 }
 
-/// Append one whole-body selection record for each `(record, node, scope)`.
 fn select(bytes: &mut Vec<u8>, meta: &mut MetaStream, selections: &[(u32, u64, u64)]) {
     let (named, named_meta) = source(EXTRUDE_TYPE_GUID, true, true, false);
     let selection = &named[..usize::try_from(named_meta.records[1].bulk_offset).unwrap()];
@@ -212,8 +203,6 @@ fn select(bytes: &mut Vec<u8>, meta: &mut MetaStream, selections: &[(u32, u64, u
     for (record, node, scope) in selections {
         let mut selection = selection.to_vec();
         selection[7..11].copy_from_slice(&record.to_le_bytes());
-        // After ten zero bytes, a zero clause count, and a presence byte, the
-        // reference to the nested record, two after the selection.
         selection[26..34].copy_from_slice(&(u64::from(*record) + 2).to_le_bytes());
         selection[node_at + 1..node_at + 9].copy_from_slice(&node.to_le_bytes());
         selection[scope_at + 1..scope_at + 9].copy_from_slice(&scope.to_le_bytes());
@@ -234,10 +223,8 @@ fn select(bytes: &mut Vec<u8>, meta: &mut MetaStream, selections: &[(u32, u64, u
     );
 }
 
-/// The type, the index, and the one named record of a record.
 type Item = (&'static str, u32, u64);
 
-/// Append the scope 41 of type `scope`, and the `items`.
 fn append_later(bytes: &mut Vec<u8>, meta: &mut MetaStream, scope: &str, items: &[Item]) {
     meta.records.push(primary_record(41, bytes.len()));
     indexed_header(bytes, *b"260", 41);
@@ -263,13 +250,10 @@ fn append_items(bytes: &mut Vec<u8>, meta: &mut MetaStream, items: &[Item]) {
     }
 }
 
-/// A timeline that lists the scope 41.
 const TIMELINE: Item = (FEATURE_TIMELINE_TYPE_GUID, 70, 41);
 
-/// A timeline that lists the scope 40.
 const LISTS_40: Item = (FEATURE_TIMELINE_TYPE_GUID, 69, 40);
 
-/// The consumed bodies, and the scope and body of each assumed consumption.
 type Consumption = (HashMap<u64, BTreeSet<u64>>, BTreeSet<(u64, u64)>);
 
 fn consumption(bytes: &[u8], meta: &MetaStream) -> Consumption {
@@ -286,10 +270,7 @@ fn consumption(bytes: &[u8], meta: &MetaStream) -> Consumption {
 
 #[test]
 fn a_combine_leaves_the_body_that_its_run_omits_to_the_scope_that_consumes_it() {
-    /// Nine zero bytes and a local reference to record 41.
     const NAMES_41: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 41, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    // The Combine, record 40, selects its target, node 31, and its tool,
-    // node 30. Its consumed run names the tool alone.
     let consumed =
         |prologue: &'static [u8], later: Option<(&str, &[Item])>, run_reads: bool, listed: bool| {
             let runs = Runs {
@@ -339,7 +320,6 @@ fn a_combine_leaves_the_body_that_its_run_omits_to_the_scope_that_consumes_it() 
             &[boundary_fill, lists_boundary_fill][..],
             &[41, 71][..],
         ),
-        // A scope that is no timeline item ends the body at no item.
         (COMBINE_TYPE_GUID, &[][..], &[40, 41][..]),
         (REMOVE_BODY_TYPE_GUID, &[][..], &[40, 41][..]),
         (
@@ -371,14 +351,12 @@ fn a_combine_leaves_the_body_that_its_run_omits_to_the_scope_that_consumes_it() 
             );
         }
     }
-    // No other scope consumes the target.
     for listed in [false, true] {
         assert_eq!(
             consumed(PROLOGUE, None, true, listed),
             expected(&[40], listed)
         );
     }
-    // The RemoveBody scope is a part of the Combine that names it.
     assert_eq!(
         consumed(NAMES_41, Some((REMOVE_BODY_TYPE_GUID, &[][..])), true, true),
         expected(&[40, 41], false)
@@ -437,8 +415,6 @@ fn an_extrude_consumes_the_hidden_bodies_of_its_consumed_run() {
     for version in [1, 5, 6, 7, 8] {
         for typed in [false, true] {
             for created in [&[][..], &[31][..]] {
-                // The consumed run decides, also when a later item hides the
-                // body that the join keeps.
                 for target_hidden in [false, true] {
                     let runs = Runs {
                         prologue: PROLOGUE,
@@ -523,7 +499,6 @@ fn a_consumed_run_ends_before_the_guid_that_a_reference_table_follows() {
         typed: false,
     };
     let (source_bytes, source_meta) = extrude_source(7, &runs, false);
-    // The bytes `added` end the scope record.
     let consumed = |added: &[u8]| {
         let (mut bytes, mut meta) = (source_bytes.clone(), source_meta.clone());
         let end = usize::try_from(meta.records[3].bulk_offset).unwrap();
@@ -533,7 +508,6 @@ fn a_consumed_run_ends_before_the_guid_that_a_reference_table_follows() {
     };
     let read = HashMap::from([(50, BTreeSet::from([40]))]);
     assert_eq!(consumed(&[]), read);
-    // Three empty runs and a GUID without a table are no reading.
     let mut guid = vec![0; 12];
     lp_utf16(&mut guid, NULL_GUID);
     assert_eq!(consumed(&guid), read);
@@ -554,7 +528,6 @@ fn a_consumed_run_ends_before_the_guid_that_a_reference_table_follows() {
         } else {
             local(&mut table, GROUP);
         }
-        // Two readings are none.
         let expected = if second { HashMap::new() } else { read.clone() };
         assert_eq!(
             consumed(&table),
@@ -572,7 +545,6 @@ fn a_join_consumes_a_participant_that_its_run_omits_where_no_other_scope_does() 
         consumed: &[],
         typed: false,
     };
-    // The join names the hidden node 30 and the node 31.
     let consumed = |target_hidden: bool, later: Option<(&str, &[Item])>, listed: bool| {
         let (mut bytes, mut meta) = extrude_source(8, &NO_BODY, target_hidden);
         let mut selections = vec![(17, 30, 40), (16, 31, 40)];
@@ -614,8 +586,6 @@ fn a_join_consumes_a_participant_that_its_run_omits_where_no_other_scope_does() 
         );
     }
 
-    // A Combine in the timeline whose run omits the body too ends it in place
-    // of the join.
     let (mut bytes, mut meta) = extrude_source(8, &NO_BODY, false);
     select(
         &mut bytes,
@@ -665,7 +635,6 @@ fn a_stitch_consumes_the_hidden_surfaces_of_its_consumed_run() {
 
 #[test]
 fn a_stitch_leaves_a_surface_that_its_run_omits_to_the_scope_that_consumes_it() {
-    // The Stitch, record 40, selects the nodes 30 and 31 and consumes node 30.
     let consumed = |later: Option<&[Item]>| {
         let runs = Runs {
             prologue: PROLOGUE,
@@ -728,8 +697,6 @@ fn a_stitch_ends_a_body_that_the_run_of_a_join_omits() {
     );
 }
 
-/// Append a body map that pairs `entity` with a BREP blob. The map ends the
-/// stream, and its type ends the type table.
 fn append_body_map(bytes: &mut Vec<u8>, meta: &mut MetaStream, entity: u64) {
     use crate::design::body;
     const MAP: u32 = 90;
@@ -753,11 +720,8 @@ fn append_body_map(bytes: &mut Vec<u8>, meta: &mut MetaStream, entity: u64) {
     ));
 }
 
-/// A suppressed, rolled-back, or failed Stitch keeps its runs, and the body map
-/// does not pair its result.
 #[test]
 fn a_stitch_without_a_result_body_leaves_its_input_to_a_later_item() {
-    // The Stitch, record 40, creates node 31 (body 51) from node 30 (body 50).
     let consumed = |result_mapped: bool, removed: bool| {
         let runs = Runs {
             prologue: PROLOGUE,
@@ -797,11 +761,8 @@ fn a_stitch_without_a_result_body_leaves_its_input_to_a_later_item() {
     }
 }
 
-/// A Stitch removes an input surface of another component through a companion
-/// `RemoveBody` scope, and its consumed run omits that surface.
 #[test]
 fn a_stitch_consumes_the_surface_that_its_companion_removes() {
-    /// Nine zero bytes and a local reference to record 41.
     const NAMES_41: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 41, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let runs = Runs {
         prologue: NAMES_41,
@@ -824,12 +785,8 @@ fn a_stitch_consumes_the_surface_that_its_companion_removes() {
     assert_eq!(consumption(&bytes, &meta), expected);
 }
 
-/// A scope of a component: its record, type, consumed run, and the item that
-/// creates the component.
 type ComponentScope = (u32, &'static str, &'static [u64], u32);
 
-/// A name, the scopes, the records that a timeline lists, the consumers of the
-/// body, and the scopes that consume it by assumption.
 type Case = (
     &'static str,
     Vec<ComponentScope>,
@@ -838,9 +795,6 @@ type Case = (
     &'static [u64],
 );
 
-/// The bytes and types of `scopes`, whose components the PCB items 11 and 12
-/// create, with the browser nodes of [`extrude_source`] and one whole-body
-/// selection of node 30 for each `Combine` and `RemoveBody`.
 fn component_source(scopes: &[ComponentScope], listed: &[u64]) -> (Vec<u8>, MetaStream) {
     use crate::design::decode::component_items::{COMPONENT_RECORD, PCB};
     let runs = |consumed| Runs {
@@ -980,7 +934,6 @@ fn a_scope_of_a_component_consumes_at_the_item_that_creates_the_component() {
     }
 }
 
-/// The `Combine` 60 names the `RemoveBody` scope 43 of the same component.
 #[test]
 fn an_owned_removal_scope_of_a_component_stands_where_its_owner_stands() {
     for (owner, listed, consumers, placed) in [
@@ -994,7 +947,6 @@ fn an_owned_removal_scope_of_a_component_stands_where_its_owner_stands() {
             append_items(&mut bytes, &mut meta, &[(guid, 60, 43)]);
         }
         let consumers = consumers.into_iter().collect::<BTreeSet<_>>();
-        // The unlisted owner stores its paired header.
         if owner.is_some() && !listed.contains(&60) {
             meta.secondary_records.push(primary_record(60, bytes.len()));
             indexed_header(&mut bytes, *b"258", 60);
@@ -1013,7 +965,6 @@ fn an_owned_removal_scope_of_a_component_stands_where_its_owner_stands() {
     }
 }
 
-/// Appends a linked-scope table that links the scopes `linked` to `item`.
 fn link(bytes: &mut Vec<u8>, meta: &mut MetaStream, item: u64, linked: &[u64]) {
     const TABLE: &str = "12D00AC0-B828-48C8-9740-80C4D992DB65";
     const CONTEXT: &str = "C3423E04-7E85-4B44-8E31-A5FA9C100052";
@@ -1038,8 +989,6 @@ fn link(bytes: &mut Vec<u8>, meta: &mut MetaStream, item: u64, linked: &[u64]) {
     local(bytes, 951);
 }
 
-/// The PCB item 11 creates the component of the scope 41, and the document
-/// links that scope to the `Combine` 42 of another component.
 #[test]
 fn a_linked_scope_of_a_component_consumes_at_the_item_that_links_it() {
     for (listed, consumers) in [
@@ -1060,9 +1009,6 @@ fn a_linked_scope_of_a_component_consumes_at_the_item_that_links_it() {
     }
 }
 
-/// The `Combine` 60, in the component of the removal or in another one, names
-/// the `RemoveBody` scope 43, and the document links the `Combine` to the
-/// timeline item 42.
 #[test]
 fn a_removal_scope_whose_owner_is_linked_to_an_item_stands_there() {
     for collection in [911, 913] {
@@ -1108,10 +1054,6 @@ fn an_assumed_end_names_the_item_of_each_scope() {
     );
 }
 
-/// A `RemoveBody` scope belongs to the `Combine`, Boundary Fill, paste, or
-/// body-to-component item whose record names it in either reference spelling,
-/// and a paste or body-to-component object lists the `Base Feature` scope that
-/// it owns.
 #[test]
 fn the_item_that_names_a_removal_scope_consumes_its_bodies() {
     const TIMELINE_GROUP: &str = "A917FE80-93D6-45AD-B741-93BB1ACA5E61";
@@ -1179,8 +1121,6 @@ fn the_item_that_names_a_removal_scope_consumes_its_bodies() {
     }
 }
 
-/// A `RemoveBody` scope that a timeline record lists is an item of its own,
-/// and a scope that two items name belongs to neither.
 #[test]
 fn a_listed_removal_scope_and_one_with_two_owners_belong_to_no_other_item() {
     const REMOVAL: u64 = 40;

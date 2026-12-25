@@ -3,13 +3,11 @@
 use super::{attach, replaceable};
 use crate::families::FamilyEntityAdmission;
 use crate::test_support::test_b2::b2_frame;
+use crate::test_support::test_geometry::{circle_curve, line_pcurve, sphere_surface, xy_plane};
 use crate::wire::records::consolidated_records;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, PlaneSurface, SphereSurface};
-use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
+use cadmpeg_ir::geometry::{Curve, Surface};
 use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ShellId, SurfaceId, VertexId,
 };
@@ -145,15 +143,12 @@ fn fixture() -> CadIr {
     ir.geometry.curves.push(Curve {
         id: curve.clone(),
         parameter_range: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                RADIUS,
-            )
-            .expect("circle"),
-        )),
+        geometry: circle_curve(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            RADIUS,
+        ),
         source_object: Some(crate::assemble::cgm_source("edge-support", 7).expect("source tag")),
     });
     let edge = EdgeId::mint("catia:test:edge#one").expect("edge id");
@@ -173,24 +168,14 @@ fn fixture() -> CadIr {
         let owner_loop = LoopId::mint(format!("catia:test:loop#{side}")).expect("loop id");
         let coedge = CoedgeId::mint(format!("catia:test:coedge#{side}")).expect("coedge id");
         let geometry = if side == 0 {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-                SphereSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    RADIUS,
-                )
-                .expect("sphere"),
-            ))
+            sphere_surface(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                RADIUS,
+            )
         } else {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("plane"),
-            ))
+            xy_plane(Point3::new(0.0, 0.0, 0.0))
         };
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),
@@ -244,9 +229,7 @@ fn add_existing(
     let id = PcurveId::mint("catia:test:pcurve#prior").expect("pcurve id");
     ir.geometry.pcurves.push(Pcurve {
         id: id.clone(),
-        geometry: PcurveGeometry::Line(
-            LinePcurve::try_new(Point2::new(9.0, 8.0), Point2::new(1.0, 2.0)).expect("line"),
-        ),
+        geometry: line_pcurve(Point2::new(9.0, 8.0), Point2::new(1.0, 2.0)),
         metadata: PcurveMetadata::default(),
     });
     ir.geometry.coedges[0]
@@ -273,7 +256,6 @@ fn add_existing(
         .expect("geometry exactness");
 }
 
-/// Attach the owner pcurves of `data` to `ir` once under a service context.
 fn attach_source(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -468,16 +450,12 @@ fn source_owner_port_face_and_chart_mismatches_withhold_the_jet() {
                     Some(crate::assemble::cgm_source("carrier", 9).expect("tag"));
             }
             _ => {
-                ir.geometry.surfaces[0].geometry =
-                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-                        SphereSurface::try_new(
-                            Point3::new(0.0, 0.0, 0.0),
-                            Vector3::new(0.0, 0.0, 1.0),
-                            Vector3::new(0.0, 1.0, 0.0),
-                            RADIUS,
-                        )
-                        .expect("different chart"),
-                    ));
+                ir.geometry.surfaces[0].geometry = sphere_surface(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(0.0, 1.0, 0.0),
+                    RADIUS,
+                );
             }
         }
         let before = ir.clone();

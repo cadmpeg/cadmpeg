@@ -22,8 +22,6 @@ pub(super) fn replace_query(query: &mut Value, value: &Value) {
     ));
 }
 
-/// The plain-text form of the query object `value`: every sketch entity is a bound variable and
-/// every other query one call.
 pub(super) fn replace_query_plain(query: &mut Value, value: &Value) {
     fn call(value: &Value, vars: &mut Vec<String>) -> String {
         let text = |key: &str| value[key].as_str().unwrap().to_owned();
@@ -505,8 +503,6 @@ fn zlib_cap_queries_refuse_unresolved_attachment_frames() {
             .contains("attachment translation and rotation unresolved")));
 }
 
-// A sketch on a side face: the zlib query names the face by its deterministic id
-// in the rollback state before the sketch, which supplies the face's plane.
 pub(super) fn face_sketch_bundle(normal: [f64; 3], orientation: bool) -> Vec<u8> {
     use base64::Engine;
     let bytes = changed(|response| {
@@ -796,7 +792,6 @@ fn the_origin_named_by_its_deterministic_id_holds_a_point_at_the_sketch_origin()
         .losses()
         .iter()
         .any(|l| l.code.as_deref() == Some("onshape/sketch.constraint-not-supported")));
-    // A point the source solve left elsewhere is not tied to the origin.
     let (model, report) = super::bundle::read(&constrain(0.002)).unwrap();
     let wire = json::to_value(&model.ir.design).unwrap();
     assert!(!wire["sketch_constraints"]

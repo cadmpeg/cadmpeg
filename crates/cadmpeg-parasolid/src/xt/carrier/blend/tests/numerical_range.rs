@@ -82,8 +82,6 @@ fn numerical_0922_contact_inverse_ignores_knot_units() {
         }
     });
 }
-/// The closest parameter to `query` on the ellipse of `major` and `minor`
-/// radius about the origin in the xy plane.
 fn closest_on_ellipse(major: f64, minor: f64, query: Point3) -> Option<f64> {
     let g = SolvedCurveGeometry::Ellipse(
         cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
@@ -124,9 +122,6 @@ fn numerical_0922_far_ellipse_query_keeps_inverse() {
     assert_eq!(r, Some(0.));
 }
 
-/// The quadratic curve over `poles` on `knots`, the point of it at
-/// `parameter`, the parameter the closest search returns for that point, and
-/// the distance from the point to the curve there.
 #[track_caller]
 fn invert_quadratic_point(
     knots: Vec<f64>,
@@ -348,8 +343,6 @@ fn numerical_audit_inverse_and_grid_keep_wide_finite_chart() {
     });
 }
 
-/// A model holding one plane whose origin is the largest finite x
-/// coordinate: its points at u = MAX have no finite x.
 fn overflowing_plane_model() -> (cadmpeg_ir::CadIr, SurfaceId, SurfaceGeometry) {
     let surface_id = SurfaceId::mint("test:nx:surface#overflow").expect("identity grammar");
     let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
@@ -400,8 +393,6 @@ fn a_decoded_surface_point_that_overflows_is_returned_without_a_fallback() {
 #[test]
 fn a_decoded_placed_surface_point_that_overflows_is_returned_without_a_fallback() {
     crate::test_support::with_decode_context(|geometry_ctx| {
-        // The plane through the origin, placed by a transform that adds the
-        // largest finite x coordinate: its point at u = MAX has no finite x.
         let surface_id =
             SurfaceId::mint("test:nx:surface#placed-overflow").expect("identity grammar");
         let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(

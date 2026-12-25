@@ -51,13 +51,9 @@ use crate::dialect::CURRENT_FORMAT;
 use crate::loss::SolidcraftLossCode;
 use crate::package::{CONTAINER_FORMAT, DOCUMENT_MEMBER, MARKER_MEMBER};
 
-/// How far a partial primitive's bound may be from the full range and still
-/// count as the full one.
 const FULL_RANGE_ROUNDING: f64 = 1.0e-9;
-/// The name a design takes when the model records none.
 const DEFAULT_NAME: &str = "Design";
 
-/// The encoding of a generated design.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Encoding {
     /// A version 1 container.
@@ -160,7 +156,6 @@ fn radius_expression<T: Copy>(
     }
 }
 
-/// The `SolidCraft` boolean of a primitive. A record names no targets.
 fn operation(primitive: &Primitive, label: &str) -> Result<&'static str, CodecError> {
     let unstated = Targets::unread(Anchor::Input);
     let unnamed =
@@ -185,7 +180,6 @@ fn operation(primitive: &Primitive, label: &str) -> Result<&'static str, CodecEr
     })
 }
 
-/// The `SolidCraft` feature record of one neutral feature.
 fn feature(
     names: &super::expr::Names,
     neutral: &Feature,
@@ -198,7 +192,6 @@ fn feature(
     let FeatureOperation::Primitive(primitive) = &neutral.definition.operation else {
         return Err(refuse(format!("{label} has no serializer")));
     };
-    // An absent placement is the model frame.
     let (origin, [x, y, z]) = match &primitive.placement {
         None => (
             [0.0; 3],
@@ -469,8 +462,6 @@ fn grounds_omitted_occurrence(ir: &CadIr, assembly: &AssemblyPlan) -> bool {
         })
 }
 
-/// The features that belong to an omitted component, or that place or connect
-/// an omitted occurrence.
 fn omit_suppressed_features(
     assembly: &AssemblyPlan,
     lowered: &mut LoweredDesign,
@@ -513,12 +504,10 @@ fn makes_no_body(operation: &FeatureOperation) -> bool {
         )
 }
 
-/// Whether `item` makes or changes a body at its place in the timeline.
 fn changes_bodies(item: &LoweredFeature) -> bool {
     !item.suppressed && !item.rolled_back && !makes_no_body(&item.feature.definition.operation)
 }
 
-/// The features and bodies that picks can name.
 struct OmittedBodies<'a> {
     omitted: BTreeSet<&'a str>,
     written: BTreeSet<&'a str>,
@@ -549,8 +538,6 @@ impl<'a> OmittedBodies<'a> {
         Self { omitted, written }
     }
 
-    /// Whether the selection is read and each of its picks names an omitted
-    /// body, or a feature that makes one, and nothing that the document holds.
     fn hold<O: MemberOrder>(&self, selection: &Selection<O>) -> Result<bool, CodecError> {
         let Picks::Named(picks) = &selection.picks else {
             return Ok(false);
@@ -584,8 +571,6 @@ impl<'a> OmittedBodies<'a> {
         }
     }
 
-    /// Whether every body that `operation` changes is an omitted one. An
-    /// operation without a known target operand can change any body.
     fn confine(&self, operation: &FeatureOperation) -> Result<bool, CodecError> {
         let kept_tools =
             |after: Option<&ToolDisposition>| matches!(after, Some(ToolDisposition::Kept));
@@ -687,7 +672,6 @@ fn omit_marker(
     lineage.losses.borrow_mut().push(loss);
 }
 
-/// What suppressed occurrences leave out of the document.
 #[derive(Default)]
 struct Omissions {
     occurrences: bool,
@@ -747,7 +731,6 @@ impl FeatureWrite<'_> {
                 .is_some_and(|result| result.import.is_some())
     }
 
-    /// The omitted features that can change a body that the document holds.
     fn unconfined(
         &self,
         ir: &CadIr,
@@ -1276,7 +1259,6 @@ fn serialize_features(
     })
 }
 
-/// The document and cut boundary of `ir`, under the default limits.
 #[cfg(test)]
 fn built_document(
     ir: &CadIr,
@@ -1286,7 +1268,6 @@ fn built_document(
     crate::test_support::with_context(|ctx| build_document(ctx, ir, encoding, step_exporter))
 }
 
-/// The document of `ir`.
 #[cfg(test)]
 fn document(
     ir: &CadIr,
@@ -1303,7 +1284,6 @@ fn document(
     ))
 }
 
-// A failed serializer can stop before a later pick reaches the lineage checks.
 fn check_marker_picks(
     value: &Value,
     omitted: &BTreeMap<&str, &FeatureId>,
@@ -1390,7 +1370,6 @@ fn assembly_body_groups<'a>(
     Ok(groups)
 }
 
-/// The groups of the components that the document holds.
 fn written_body_groups<'a>(
     ir: &'a CadIr,
     assembly: &AssemblyPlan,
@@ -1430,8 +1409,6 @@ fn assembly_imports(
             ));
         }
     }
-    // A stored import must select the final geometry, even if the failed
-    // feature has a historical evaluation with the same body ids.
     let mut final_state = CadIr::empty();
     final_state.tolerances = ir.tolerances;
     final_state.geometry = ir.geometry.clone();
@@ -1617,8 +1594,6 @@ fn independent_bodies<'a>(
     Ok(current)
 }
 
-/// An ordered history has one cumulative result. An unordered member has
-/// its own result. Neither supplies an input state to an unrelated history.
 fn independent_histories<'a>(
     ir: &'a CadIr,
     assembly: &AssemblyPlan,
@@ -1781,7 +1756,6 @@ fn independent_histories<'a>(
     ))
 }
 
-/// The document and cut boundary of `ir`.
 fn build_document(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -2112,7 +2086,6 @@ fn build_document(
                 let Some(scope) = lowered.scope.as_ref() else {
                     break;
                 };
-                // A feature that changes no state leaves the one before it.
                 let after = lowered.features[cut + 1..].iter().take_while(|item| {
                     !item.rolled_back
                         && ir
@@ -2338,11 +2311,6 @@ fn build_document(
     })
 }
 
-/// The disposition of each arena in the generated document.
-///
-/// The root product and its one occurrence are what every design has: a
-/// design with only those is written whole, since `SolidCraft` makes them on
-/// open. Larger assemblies use the component and occurrence tables.
 fn coverage(
     ir: &CadIr,
     geometry_written: bool,
@@ -2499,8 +2467,6 @@ fn outcome_note(live: usize, imports: usize, cut: usize, stored_imports: usize) 
     }
 }
 
-/// The design of `encoding` that [`write`] generates from `ir` under the
-/// default limits.
 #[cfg(test)]
 fn exported(ir: &CadIr, encoding: Encoding, exporter: crate::StepExporter) -> ExportBody {
     crate::test_support::with_context(|ctx| {
@@ -2516,7 +2482,6 @@ fn exported(ir: &CadIr, encoding: Encoding, exporter: crate::StepExporter) -> Ex
     .unwrap()
 }
 
-/// Generate a design of `encoding` from the model alone.
 pub(super) fn write(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
@@ -2603,7 +2568,7 @@ pub(super) fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{run_eval, solidcraft_cli, with_expr};
+    use crate::test_support::{run_eval, solidcraft_cli, with_expr, without_assumed_joints};
     use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
     use cadmpeg_ir::design::ops::body::Combine;
     use cadmpeg_ir::design::ops::shared::ToolDisposition;
@@ -3472,6 +3437,7 @@ mod tests {
             Some(witness_at([20.0, 25.0, 10.0])),
         );
         let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        let losses = without_assumed_joints(losses);
         assert!(losses.is_empty());
         assert_eq!(
             feature(&output, "SplitPlane")["plane"],
@@ -3504,6 +3470,7 @@ mod tests {
             Some(witness_at([20.0, 5.0, 10.0])),
         );
         let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        let losses = without_assumed_joints(losses);
         assert!(losses.is_empty());
         assert_eq!(
             feature(&output, "Sketch2")["plane"]["name"],
@@ -3522,6 +3489,7 @@ mod tests {
             feature(&output, "Sketch2")["plane"]["name"],
             "F2:top#[F4:split:+]"
         );
+        let losses = without_assumed_joints(losses);
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code,
@@ -3654,7 +3622,6 @@ mod tests {
         }))
     }
 
-    /// A one-run linear layout along X with `count` instances at `pitch`.
     fn x_layout(
         count: Dimension<u32>,
         pitch: Dimension<Length>,
@@ -3856,6 +3823,7 @@ mod tests {
         };
         split.source_settings = extend_tool_setting();
         let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        let losses = without_assumed_joints(losses);
         assert!(losses.is_empty());
         assert_eq!(
             feature(&output, "Sketch2")["plane"]["name"],

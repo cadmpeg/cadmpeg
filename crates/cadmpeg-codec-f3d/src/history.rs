@@ -114,13 +114,10 @@ const EPS_HISTORY_PARALLEL_DIRECTIONS_E7: f64 = 1.0e-7;
 const EPS_HISTORY_RESOLVE_THREAD_FACE_BY_TRANSITION_E9: f64 = 1.0e-9;
 const EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12: f64 = 1.0e-12;
 const EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9: f64 = 1.0e-9;
-/// The sine of the angle whose cosine is `1 - 1e-9`.
 const MIRROR_PLANE_NORMAL_SINE: f64 = 4.472_135_953_881_546e-5;
-/// Millimetres between two planes that are one mirror plane.
 const MIRROR_PLANE_DISTANCE: f64 = 1.0e-8;
 const EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9: f64 = 1.0e-9;
 
-/// Relative tolerance for matching independently decoded millimetre point carriers.
 const WORK_POINT_POSITION_TOLERANCE: f64 = 1.0e-9;
 
 pub(crate) fn graph_is_coherent(history: &AsmHistory) -> bool {
@@ -250,18 +247,12 @@ pub(crate) fn decode_with_budget_from(
     })
 }
 
-/// Where the ASM history partition of the BREP stream `bytes` starts: at
-/// the history preamble, or at the first `delta_state` record of a stream
-/// without one. `None` when the stream stores neither.
 pub(crate) fn partition_start(bytes: &[u8]) -> Option<usize> {
     HistoryFraming::scan(bytes, 0).partition_start()
 }
 
-/// An ASM history whose states do not read.
 #[derive(Debug)]
 pub(crate) struct HistoryFailure {
-    /// Where the history partition starts in its stream, as
-    /// [`partition_start`] finds it.
     pub(crate) start: usize,
     pub(crate) error: cadmpeg_core::CodecError,
 }
@@ -325,8 +316,6 @@ fn decode_framed(
     Ok(Some(history))
 }
 
-/// The `delta_state` records of one ASM history with their bulletin boards
-/// and record tables, restored from the source image.
 fn read_states(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -339,7 +328,6 @@ fn read_states(
     let mut states = Vec::new();
     for (ordinal, &offset) in framing.delta_offsets.iter().enumerate() {
         let state_record_id = delta_state_record_id(offset, stream);
-        // The boards and records of the state share the text of its id.
         let parent = crate::history_records::SharedText::from(state_record_id.as_str());
         let mut bulletin_boards = Vec::new();
         let Some((header, body_end)) = state_at(bytes, offset, stream, width, |item| {
@@ -372,9 +360,6 @@ fn read_states(
     Ok(states)
 }
 
-/// The states of one ASM history and its record archive, read without
-/// binding historical topology; `None` where the history body is malformed
-/// or its record archive is incomplete.
 fn decode_unbound(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -400,9 +385,6 @@ fn decode_unbound(
         .map(|archive| (read.views, archive)))
 }
 
-/// The states of the ASM history of the BREP stream `bytes` with their
-/// bulletin boards and history records, read without binding historical
-/// topology; `None` where the stream holds no history.
 fn decode_state_children(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -414,7 +396,6 @@ fn decode_state_children(
     read_states(ctx, bytes, stream, width, &framing, Some(stream)).map(Some)
 }
 
-/// The archive name of the BREP stream that holds the ASM history `history_id`.
 pub(crate) fn history_stream(history_id: &str) -> Option<String> {
     let (stream, _) = history_id
         .strip_prefix(crate::ids::SCHEME_PREFIX)?
@@ -422,9 +403,6 @@ pub(crate) fn history_stream(history_id: &str) -> Option<String> {
     crate::ids::decode_identity_key_component(stream)
 }
 
-/// Fill the bulletin boards and history records of each history of
-/// `histories` that keeps its state headers alone, from its BREP stream in
-/// `scan`. A history whose stream does not hold its states stays as it is.
 pub(crate) fn restore_state_children(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &crate::container::ContainerScan<'_>,
@@ -467,9 +445,6 @@ pub(crate) fn restore_state_children(
     Ok(())
 }
 
-/// The `delta_state` record at `offset` of the BREP stream `stream`: its
-/// header, the offset after its bulletin boards, and the boards through
-/// `visit`. `None` where the record states no state.
 fn state_at(
     bytes: &[u8],
     offset: usize,
@@ -519,7 +494,6 @@ pub(crate) fn entity_change(kind: AsmEntityChangeKind) -> EntityChange {
     }
 }
 
-/// Borrowed view of `states` for the shared history walks.
 #[cfg(test)]
 fn delta_state_views(states: &[AsmDeltaState]) -> Vec<cadmpeg_asm::history::DeltaStateView<'_>> {
     states
@@ -561,12 +535,8 @@ pub(crate) fn insert_only_active_record_count(states: &[AsmDeltaState]) -> Optio
     cadmpeg_asm::history::insert_only_active_record_count(&delta_state_views(states))
 }
 
-/// Estimated native `asm_delta_states` text bytes per changed record slot.
-/// History streams with 206 to 385,790 changed slots retain 96.96 to 161.14
-/// complete-scope bytes per slot. Rounded up to the next ten bytes.
 pub(crate) const HISTORY_RETAINED_BYTES_PER_CHANGED_SLOT: u64 = 170;
 
-/// Whether one history stream's estimated retained bytes fit the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HistoryBindingAdmission {
     /// The estimate fits; it is reserved and the history is bound.
@@ -601,10 +571,6 @@ pub(crate) fn admit_history_binding(
     ))
 }
 
-/// Validate the chain, then reserve its estimated retained bytes before decoding
-/// record tables. A skipped history leaves the allowance unchanged and keeps no
-/// bulletin boards, history records or transitions. A chain that does not
-/// validate is admitted and stays unbound.
 fn reserve_history_binding(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     states: &[DeltaStateView<'_>],
@@ -707,7 +673,6 @@ fn historical_record_archive(
     .map(|rows| rows.into_iter().collect())
 }
 
-/// Release derived topologies after projection and retain only late-selection rows.
 pub(crate) fn discard_projection_caches(histories: &mut [AsmHistory]) {
     for history in histories {
         history.topology_scope = crate::history_records::AsmTopologyScope::Retained;
@@ -729,9 +694,6 @@ fn released_projection_rows(history: &AsmHistory) -> bool {
         && !history.states().is_empty()
 }
 
-/// The prefixes of the documents whose histories have all released their
-/// projection rows. The records of a merged archive hold several documents,
-/// and a document without a B-rep keeps its rows.
 fn finalized_documents(histories: &[AsmHistory]) -> BTreeSet<String> {
     let mut documents = BTreeMap::new();
     for history in histories {
@@ -762,8 +724,6 @@ fn entity_change_kind(kind: EntityChange) -> AsmEntityChangeKind {
     }
 }
 
-/// Add `item` of the bulletin boards of the state `state_id`, whose record is
-/// at `state_offset`, to `boards`.
 fn push_board_item(
     boards: &mut Vec<AsmBulletinBoard>,
     item: BulletinBoardItem,

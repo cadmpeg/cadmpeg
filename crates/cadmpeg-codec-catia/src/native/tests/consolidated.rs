@@ -381,13 +381,7 @@ fn consolidated_circle_retained_limit_refuses_json_record() {
     let [circle] = native.consolidated_circles.as_slice() else {
         panic!("one consolidated circle")
     };
-    let json_len = json::to_vec(circle).expect("circle JSON").len();
-    let arena_name = "consolidated_circles";
-    crate::test_support::assert_retained_limit_refuses(arena_name, circle, json_len);
-    crate::test_support::with_retained_limit(
-        u64::try_from(json_len).expect("exact JSON size"),
-        |ctx| crate::test_support::store_record(ctx, arena_name, circle),
-    );
+    crate::test_support::assert_retained_limit_is_json_length("consolidated_circles", circle);
 }
 
 #[test]
@@ -410,12 +404,9 @@ fn consolidated_parameter_point_retained_limit_refuses_json_record() {
         .consolidated_parameter_points
         .first()
         .expect("parameter point");
-    let arena_name = "consolidated_parameter_points";
-    let json_len = json::to_vec(point).expect("parameter point JSON").len();
-    crate::test_support::assert_retained_limit_refuses(arena_name, point, json_len);
-    crate::test_support::with_retained_limit(
-        u64::try_from(json_len).expect("exact JSON size"),
-        |ctx| crate::test_support::store_record(ctx, arena_name, point),
+    crate::test_support::assert_retained_limit_is_json_length(
+        "consolidated_parameter_points",
+        point,
     );
 }
 
@@ -439,13 +430,8 @@ fn consolidated_plane_carrier_retained_limit_refuses_json_record() {
         .consolidated_plane_carriers
         .first()
         .expect("plane carrier");
-    let arena_name = "consolidated_plane_carriers";
-    let json_len = canonical_record_json_len(arena_name, carrier);
-    crate::test_support::assert_retained_limit_refuses(arena_name, carrier, json_len);
-    crate::test_support::with_retained_limit(
-        u64::try_from(json_len).expect("exact JSON size"),
-        |ctx| crate::test_support::store_record(ctx, arena_name, carrier),
-    );
+    let json_len = canonical_record_json_len("consolidated_plane_carriers", carrier);
+    crate::test_support::assert_retained_limit_is("consolidated_plane_carriers", carrier, json_len);
 }
 
 #[test]
@@ -468,13 +454,8 @@ fn consolidated_cylinder_borrowed_wire_preserves_json_bytes() {
 fn consolidated_cylinder_retained_limit_refuses_json_record() {
     let native = crate::native::CatiaNative::decode(&b2_cylinder_stream());
     let cylinder = native.consolidated_cylinders.first().expect("cylinder");
-    let arena_name = "consolidated_cylinders";
-    let json_len = canonical_record_json_len(arena_name, cylinder);
-    crate::test_support::assert_retained_limit_refuses(arena_name, cylinder, json_len);
-    crate::test_support::with_retained_limit(
-        u64::try_from(json_len).expect("exact JSON size"),
-        |ctx| crate::test_support::store_record(ctx, arena_name, cylinder),
-    );
+    let json_len = canonical_record_json_len("consolidated_cylinders", cylinder);
+    crate::test_support::assert_retained_limit_is("consolidated_cylinders", cylinder, json_len);
 }
 
 #[test]
@@ -504,13 +485,8 @@ fn consolidated_owner_packet_retained_limit_refuses_json_record() {
         .consolidated_owner_packets
         .first()
         .expect("owner packet");
-    let arena_name = "consolidated_owner_packets";
-    let json_len = canonical_record_json_len(arena_name, packet);
-    crate::test_support::assert_retained_limit_refuses(arena_name, packet, json_len);
-    crate::test_support::with_retained_limit(
-        u64::try_from(json_len).expect("exact JSON size"),
-        |ctx| crate::test_support::store_record(ctx, arena_name, packet),
-    );
+    let json_len = canonical_record_json_len("consolidated_owner_packets", packet);
+    crate::test_support::assert_retained_limit_is("consolidated_owner_packets", packet, json_len);
 }
 
 #[test]
@@ -952,8 +928,6 @@ fn native_namespace_retains_exact_consolidated_sphere_charts() {
 
     crate::test_support::assert_native_round_trip(&native);
 
-    // A sphere holds its admitted increasing latitude range, so a reversed
-    // range is refused before a native record can hold it.
     let [lower, upper] = native.consolidated_spheres[0].latitude_range.endpoints();
     assert!(cadmpeg_ir::topology::IncreasingParameterInterval::new([upper, lower]).is_none());
 }
@@ -1077,7 +1051,6 @@ fn native_namespace_retains_boundary_face_node_for_checked_cycle_prelude() {
     let [packet] = native.consolidated_owner_packets.as_slice() else {
         panic!("one consolidated owner packet")
     };
-    // A boundary prelude is separated from the owner by its four edge records.
     assert!(packet.face_node.is_none());
     let cycle = packet
         .boundary_cycle()
@@ -1495,8 +1468,6 @@ fn compact_owner_does_not_type_unresolved_edge_references_as_vertices() {
     );
 }
 
-/// Two edge nodes whose endpoints are `records`, in that order, name the same
-/// two vertex identities.
 #[track_caller]
 fn assert_edge_pair_shares_vertex_identities(
     native: &crate::native::CatiaNative,

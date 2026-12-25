@@ -20,23 +20,17 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::part21::lex::{LexError, Lexer, LiteralAdmission, Token, TokenKind};
 use cadmpeg_ir::part21::strings::{decode, DirectText};
 
-/// Deepest list nesting the reader admits.
 // resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 16;
-/// Most octets of one string parameter.
 // resource-cap: MAX_STRING_OCTETS = 2
 const MAX_STRING_OCTETS: usize = 32_767;
-/// Most parameters, list elements and typed parameters counted together, in
-/// one entity instance.
 // resource-cap: MAX_INSTANCE_PARAMETERS = 2
 const MAX_INSTANCE_PARAMETERS: usize = 65_536;
-/// Most statements that [`Unread`] names.
 // resource-cap: MAX_UNREAD_EXAMPLES = 4
 const MAX_UNREAD_EXAMPLES: usize = 16;
 
 const NO_ENDSEC: &str = "STEP_DATA ends without the ENDSEC of the DATA section";
 
-/// One parameter of an entity instance.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
     /// The null value `$` or the omitted value `*`.
@@ -79,11 +73,9 @@ impl Value {
         }
     }
 
-    /// An integer or a real as a real.
     pub(crate) fn as_real(&self) -> Option<f64> {
         match self {
             Self::Real(value) => Some(*value),
-            // The text of the integer parses to its nearest real, with no cast.
             Self::Int(value) => value.to_string().parse().ok(),
             _ => None,
         }
@@ -96,7 +88,6 @@ impl Value {
         }
     }
 
-    /// A logical value `.T.` or `.F.`.
     pub(crate) fn as_logical(&self) -> Option<bool> {
         match self {
             Self::Enum(word) if word == "T" => Some(true),
@@ -105,24 +96,16 @@ impl Value {
         }
     }
 
-    /// The references of a list value.
     pub(crate) fn refs(&self) -> Option<Vec<u32>> {
         self.as_list()?.iter().map(Self::as_ref).collect()
     }
 }
 
-/// One entity instance.
-///
-/// A simple instance has its `name` and `args`, and no `parts`. A complex
-/// instance has an empty `name`, no `args`, and its partial records in
-/// `parts`, in the order of the stream, so a lookup of a simple instance by
-/// name never matches it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Instance {
     pub(crate) id: u32,
     pub(crate) name: String,
     pub(crate) args: Vec<Value>,
-    /// The partial records `(name, arguments)` of a complex instance.
     pub(crate) parts: Vec<(String, Vec<Value>)>,
 }
 
@@ -131,12 +114,10 @@ impl Instance {
         self.args.get(index)
     }
 
-    /// Whether the instance is a complex entity instance.
     pub(crate) fn is_complex(&self) -> bool {
         !self.parts.is_empty()
     }
 
-    /// The arguments of the partial record `name` of a complex instance.
     pub(crate) fn part(&self, name: &str) -> Option<&[Value]> {
         self.parts
             .iter()
@@ -144,8 +125,6 @@ impl Instance {
             .map(|(_, args)| args.as_slice())
     }
 
-    /// The names of the partial records of a complex instance, joined by a
-    /// space, or the name of a simple instance.
     pub(crate) fn label(&self) -> String {
         if self.is_complex() {
             self.parts
@@ -159,7 +138,6 @@ impl Instance {
     }
 }
 
-/// The statements that do not read and that the reader leaves out.
 #[derive(Debug, Default)]
 pub(crate) struct Unread {
     count: usize,
@@ -175,7 +153,6 @@ impl Unread {
         }
     }
 
-    /// The text of one loss for all of them, when there is one.
     pub(crate) fn message(&self) -> Option<String> {
         let more = match self.count - self.examples.len() {
             0 => String::new(),
@@ -191,7 +168,6 @@ impl Unread {
     }
 }
 
-/// The instances of a `DATA` section and the schema names of the header.
 #[derive(Debug, Default)]
 pub(crate) struct Part21 {
     pub(crate) schemas: Vec<String>,
@@ -204,13 +180,10 @@ impl Part21 {
         self.instances.get(&id)
     }
 
-    /// The instance `id` when it is an entity named `name`.
     pub(crate) fn of(&self, id: u32, name: &str) -> Option<&Instance> {
         self.get(id).filter(|instance| instance.name == name)
     }
 
-    /// The instance numbers that a parameter refers to and that no instance
-    /// holds, each with the first instance that refers to it.
     pub(crate) fn missing_references(&self) -> BTreeMap<u32, u32> {
         let mut missing = BTreeMap::new();
         for instance in self.instances.values() {
@@ -231,14 +204,11 @@ impl Part21 {
         missing
     }
 
-    /// Whether the header names the Alibre schema.
     pub(crate) fn is_alibre(&self) -> bool {
         self.schemas.iter().any(|name| name == "ALIBRE_SCHEMA")
     }
 }
 
-/// The text of the stored octets of a string. The octets themselves are the
-/// text where a reverse solidus starts no escape.
 fn text(stored: &[u8]) -> Result<String, CodecError> {
     let doubled_quotes = find_iter(stored, b"''").count();
     if stored.len() - doubled_quotes > MAX_STRING_OCTETS {
@@ -292,10 +262,6 @@ impl Reader<'_, '_, '_> {
         }
     }
 
-    /// The schema names of the header, through the start of the `DATA` section.
-    ///
-    /// A header whose tokens do not lead to the `DATA` section is searched for
-    /// the letters of `FILE_SCHEMA` and `DATA;`, and `unread` names it.
     fn header(&mut self, unread: &mut Unread) -> Result<Vec<String>, CodecError> {
         const DATA: &[u8] = b"DATA;";
         let mut schemas = Vec::new();
@@ -321,8 +287,6 @@ impl Reader<'_, '_, '_> {
         Ok(schemas)
     }
 
-    /// Adds the names of `FILE_SCHEMA` to `schemas`, through the start of the
-    /// `DATA` section.
     fn header_statements(&mut self, schemas: &mut Vec<String>) -> Result<(), CodecError> {
         let mut in_schema = false;
         loop {
@@ -377,7 +341,6 @@ impl Reader<'_, '_, '_> {
         }
     }
 
-    /// The nearest real of the integer at `span`, which is outside 64 bits.
     fn long_integer(&self, span: Range<usize>) -> Option<f64> {
         let literal: String = self.lexer.input()[span]
             .iter()
@@ -391,7 +354,6 @@ impl Reader<'_, '_, '_> {
         literal.parse().ok().filter(|value: &f64| value.is_finite())
     }
 
-    /// The parameters after an opening parenthesis, through the closing one.
     fn list(&mut self, depth: usize) -> Result<Vec<Value>, CodecError> {
         let mut items = Vec::new();
         let mut token = self.token()?;
@@ -414,9 +376,6 @@ impl Reader<'_, '_, '_> {
         }
     }
 
-    /// The partial records of a complex instance after its opening
-    /// parenthesis, through the closing one. A partial record is a name and
-    /// its parenthesized arguments, and the records have no separator.
     fn partial_records(&mut self) -> Result<Vec<(String, Vec<Value>)>, CodecError> {
         let mut parts = Vec::new();
         loop {
@@ -450,7 +409,6 @@ impl Reader<'_, '_, '_> {
         Ok(parts)
     }
 
-    /// The instance that `first` starts, or `None` for the end of the section.
     fn statement(&mut self, first: Token) -> Result<Option<Instance>, CodecError> {
         match first.kind {
             TokenKind::Instance(id) => self.instance(instance_number(id)?).map(Some),
@@ -465,7 +423,6 @@ impl Reader<'_, '_, '_> {
         }
     }
 
-    /// The instance `#id` after its number, through its semicolon.
     fn instance(&mut self, id: u32) -> Result<Instance, CodecError> {
         self.require(&TokenKind::Equals, "'=' after an instance number")?;
         self.parameters = 0;
@@ -505,10 +462,6 @@ impl Reader<'_, '_, '_> {
     }
 }
 
-/// Reads the schema names and the entity instances of a Part 21 stream.
-///
-/// Of the statements that state one instance number, the first that reads
-/// stands.
 pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Part21, CodecError> {
     let mut reader = Reader {
         lexer: Lexer::new(bytes, ctx),
@@ -530,8 +483,6 @@ pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Part21, Cod
                 };
                 (token.span.start, number, reader.statement(token))
             }
-            // A stream cut at an instance boundary has no ENDSEC and is
-            // refused, not taken for a complete section.
             Ok(None) => return Err(CodecError::malformed(NO_ENDSEC)),
             Err(error) => (error.offset(), None, Err(token_error(error))),
         };
@@ -641,8 +592,6 @@ mod tests {
         assert_eq!(part.get(1).unwrap().arg(0), Some(&Value::Int(12)));
     }
 
-    /// Whether `record`, which states instance 1, reads. The instances around it
-    /// read in both cases, and a record that does not read is named.
     #[track_caller]
     fn reads(ctx: &DecodeContext<'_>, record: &str) -> bool {
         let text = format!("DATA;#7=BEFORE();{record}#8=AFTER(#1);ENDSEC;");
@@ -688,12 +637,10 @@ mod tests {
             ] {
                 assert!(!reads(ctx, record), "{record}");
             }
-            // A statement that names no instance.
             let part = parse(ctx, b"DATA;#0=A();?;WORD;#2=C();ENDSEC;").unwrap();
             assert!(part.of(2, "C").is_some());
             assert_eq!(part.instances.len(), 1);
             assert_eq!(part.unread.count, 3);
-            // A string or a comment that is not closed hides where its statement ends.
             assert!(parse(ctx, b"DATA;#1=A('x);#2=C();ENDSEC;").is_err());
             assert!(parse(ctx, b"DATA;#1=A();/* #2=C();ENDSEC;").is_err());
         });
@@ -714,7 +661,6 @@ mod tests {
             for header in [
                 "HEADER;FILE_NAME(?);FILE_SCHEMA(('ALIBRE_SCHEMA'));ENDSEC;",
                 "HEADER;FILE_SCHEMA(('ALIBRE_SCHEMA'));FILE_NAME(?);ENDSEC;",
-                // The apostrophe of a name that is not doubled.
                 "HEADER;FILE_NAME('it's','',(''),(''),'','','');FILE_SCHEMA(('ALIBRE_SCHEMA'));ENDSEC;",
             ] {
                 let text = format!("{header}DATA;#1=A();ENDSEC;");
@@ -810,8 +756,6 @@ mod tests {
             Some(&[Value::Null][..])
         );
         assert_eq!(complex.part("CURVE"), None);
-        // A complex instance matches no simple name, and the instances around
-        // it read as before.
         assert!(part.of(104, "B_SPLINE_CURVE").is_none());
         assert!(!part.get(1).unwrap().is_complex());
         assert_eq!(part.get(1).unwrap().label(), "A");
@@ -842,7 +786,6 @@ mod tests {
         with_ctx(|ctx| {
             let many = vec!["1"; MAX_INSTANCE_PARAMETERS + 1].join(",");
             assert!(!reads(ctx, &format!("#1=(A({many}) B());")));
-            // The parameters of every partial record count together.
             let half = vec!["1"; MAX_INSTANCE_PARAMETERS / 2 + 1].join(",");
             assert!(!reads(ctx, &format!("#1=(A({half}) B({half}));")));
             let deep = format!("#1=(A({}{}));", "(".repeat(40), ")".repeat(40));

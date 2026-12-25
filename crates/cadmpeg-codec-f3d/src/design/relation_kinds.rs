@@ -8,7 +8,6 @@ use std::sync::OnceLock;
 
 pub(super) fn unknown_constraint_bits(state: u64) -> u64 {
     static MASK: OnceLock<u64> = OnceLock::new();
-    // Derive the fixed vocabulary mask from its owning iterator.
     let mask = MASK.get_or_init(|| {
         (0..u64::BITS).fold(0, |mask, bit| {
             let flag = 1u64 << bit;

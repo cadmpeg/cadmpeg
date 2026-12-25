@@ -9,7 +9,6 @@ fn prefix() -> Vec<u8> {
         1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 255, 255, 255, 255,
     ]);
     bytes.extend([0; 6]);
-    // Count 3 means two ordered triples. Duplicate keys and relations are valid.
     bytes.extend([1, 3, 7, 0x80, 0, 0x90, 1, 0, 7, 0x80, 0, 0x90, 1, 0]);
     bytes.extend([1, 1, 255, 0, 0, 0, 0, 0, 0, 3, 4, 0xc3, 0xa9, 0]);
     bytes

@@ -38,7 +38,6 @@ fn fill(stated: &Stated) -> &BoundaryFill {
     fill
 }
 
-/// The groups of two body tools and of the plane tool, in reference order.
 fn tools() -> [DesignConstructionOperandGroup; 3] {
     [
         group(0, 100, &[101], DesignOperandRole::ROLE_0X5),
@@ -224,4 +223,32 @@ fn an_operand_of_a_fill_that_is_not_read_is_named() {
     );
     assert!(!stated.marked);
     assert!(stated.lost("the tools, the cells"));
+}
+
+#[test]
+fn a_record_that_the_removal_lists_alone_name_is_charged() {
+    let charged = |record: u32| {
+        let mut lists = operands(vec![NonZeroU32::new(140)]);
+        lists.removal = Some(DesignBoundaryFillRemoval {
+            references: [vec![None], vec![NonZeroU32::new(record)]],
+            remove_tools: false,
+        });
+        let stated = filled(
+            Some(DesignBoundaryFill {
+                operation_word: 4,
+                operands: Some(lists),
+            }),
+            tools(),
+        );
+        assert_eq!(names(&fill(&stated).tools), [101, 111, 121]);
+        noted_with(
+            &stated,
+            F3dLossCode::FeatureBoundaryFillToolsAssumed,
+            "name the records",
+        )
+    };
+    assert!(charged(170));
+    // The fill states record 100 as a body tool and record 140 as a cell.
+    assert!(!charged(100));
+    assert!(!charged(140));
 }

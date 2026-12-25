@@ -7,8 +7,6 @@ use cadmpeg_ir::topology::BodyKind;
 
 use crate::test_support::design_facts::{bodies_after, feature, operation, picks, rows, wire};
 
-/// Decode a save whose items `makers` each add one surface, and check that
-/// `SurfaceStitch1` leaves one body of `kind` in place of them all.
 fn check_stitch(bytes: &'static [u8], makers: &[&str], kind: BodyKind) {
     let result = super::corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
@@ -53,8 +51,6 @@ fn check_stitch(bytes: &'static [u8], makers: &[&str], kind: BodyKind) {
 
 #[test]
 fn a_stitch_of_surfaces_in_two_components_leaves_one_body() {
-    // Fusion: one surface in each of two components, then a Stitch of both; 1
-    // surface body of 2 faces, in the component of the first surface.
     let result = super::corpus_decode(include_bytes!(
         "../../../../corpus/f3d/stitch_two_components.f3d"
     ));
@@ -72,7 +68,6 @@ fn a_stitch_of_surfaces_in_two_components_leaves_one_body() {
         .collect();
     history_only.sort_unstable();
     assert_eq!(history_only, [false, true, true]);
-    // The companion RemoveBody scope belongs to the Stitch.
     for code in [
         "design.consumed-body-end-assumed",
         "history.state-body-consumer-unresolved",
@@ -88,8 +83,6 @@ fn a_stitch_of_surfaces_in_two_components_leaves_one_body() {
 
 #[test]
 fn a_stitch_that_closes_its_surfaces_leaves_one_solid_body() {
-    // Fusion: four walls of a box and two patches, then a Stitch of the three
-    // surfaces; 1 solid body of 6 faces.
     check_stitch(
         include_bytes!("../../../../corpus/f3d/stitch_closed_box.f3d"),
         &["Extrude1", "SurfacePatch1", "SurfacePatch2"],

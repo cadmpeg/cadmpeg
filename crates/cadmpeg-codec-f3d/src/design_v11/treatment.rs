@@ -66,7 +66,6 @@ impl Scalar<'_> {
         })
     }
 
-    /// The stored value, in its own unit where a record stores it.
     fn value(self, source: &Source<'_>) -> Option<f64> {
         match self {
             Self::Owner(record) => Some(
@@ -130,8 +129,6 @@ impl<'a> treatment_sets::Records<'a> for Source<'a> {
     }
 }
 
-/// The edges that `group` selects: the edges of its faces, where its role is
-/// the face role.
 fn edges<O: MemberOrder>(
     group: Option<&Group>,
     chain: Option<bool>,
@@ -230,8 +227,6 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
     }))
 }
 
-/// Reports each group whose every member is a lost edge reference and whose
-/// selection states no edge, so the group selects nothing.
 fn lost_groups(source: &mut Source<'_>) {
     let lost = source
         .read
@@ -257,7 +252,6 @@ fn lost_groups(source: &mut Source<'_>) {
     }
 }
 
-/// The weights of the scope that no set names go to its short sets by order.
 fn assume_weights(rounds: &[Round<'_>], source: &mut Source<'_>) {
     let by_order = rounds
         .iter()
@@ -317,8 +311,6 @@ fn listed_full_rounds(
     )
 }
 
-/// The set of a scope with no scalar whose one group selects a bounded face
-/// and stores its automatic sides.
 fn full_round(source: &mut Source<'_>) -> Option<FilletSet> {
     let scope = source.scope;
     let owned = scope
@@ -355,8 +347,6 @@ fn edge_set(
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> FilletSet {
-    // The form with the continuity byte is the form whose chain byte and
-    // reversal byte are read.
     let curvature = round.stored.and_then(|set| set.curvature_continuity);
     let chain = curvature.and(round.stored.and_then(|set| set.tangent_chain));
     let two_offsets = matches!(round.law, Law::Offsets { .. });
@@ -419,9 +409,6 @@ fn edge_set(
     }
 }
 
-/// The offsets of a set by support face: the first on the face whose loop
-/// traverses the edge in its own direction. An offset that is not a positive
-/// length stays a native option of its stored role.
 fn offset_size(
     stored: [Scalar<'_>; 2],
     reversed: bool,
@@ -454,7 +441,6 @@ fn offset_size(
     FilletSize::Offsets { first, second }
 }
 
-/// The radii of a set by their positions on its chain.
 fn stations(
     [start, end]: [Scalar<'_>; 2],
     middle: &[[Scalar<'_>; 2]],
@@ -516,7 +502,6 @@ pub(super) fn chamfer(stored: &DesignChamferScope, source: &mut Source<'_>) -> F
     }))
 }
 
-/// What the sets of a chamfer state and its records do not settle.
 fn assume_bevels<'a>(stored: &DesignChamferScope, sets: &[BevelSet<'a>], source: &mut Source<'a>) {
     let mut shared = sets
         .iter()
@@ -628,8 +613,6 @@ fn assume_bevels<'a>(stored: &DesignChamferScope, sets: &[BevelSet<'a>], source:
     }
 }
 
-/// Whether the feature has parameters of each of the roles `current` and none
-/// of the roles `older`.
 fn holds_only(source: &Source<'_>, current: &[&str], older: &[&str]) -> bool {
     current.iter().all(|role| !source.held(role).is_empty())
         && older.iter().all(|role| source.held(role).is_empty())

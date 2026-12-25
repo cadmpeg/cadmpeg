@@ -14,7 +14,6 @@ use crate::tree::operand_keys::{
     carrier_key, insert_key, reference_key, KeyedChildren, KeyedOccurrences,
 };
 
-/// Which joints of a document `rebind_joint_descent` rewrites.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum JointRebind {
     /// Every joint: complete scopes by their full occurrence path, others by
@@ -218,7 +217,6 @@ pub(crate) fn bind_linked_operand(
     }
 }
 
-/// The scopes whose joints bind after decode.
 struct CompleteJointScopes<'t> {
     types: &'t [crate::records::entity_header::SegmentType],
     types_by_stream:
@@ -257,8 +255,6 @@ impl<'t> CompleteJointScopes<'t> {
     }
 }
 
-/// Add each occurrence whose native record `keys` names to the children of its
-/// parent and of every member root above the parent.
 fn add_joint_children<'o>(
     children: &mut KeyedOccurrences<'o>,
     occurrences: &'o [cadmpeg_ir::products::Occurrence],
@@ -287,7 +283,6 @@ fn add_joint_children<'o>(
     }
 }
 
-/// The rows that joint rebinding reads and rewrites.
 pub(crate) struct JointRows<'a> {
     pub(crate) occurrences: &'a [cadmpeg_ir::products::Occurrence],
     pub(crate) joints: &'a mut Vec<ScopeJoint>,
@@ -320,8 +315,6 @@ pub(crate) fn rebind_joints(
         }
         for connector in &mut joint.connectors {
             let operand = &mut connector.operand;
-            // An operand that already names a nested document path is not
-            // rebound: its path is relative to the current container.
             let OperandContainer::Occurrence {
                 occurrence,
                 occurrence_path,
@@ -431,9 +424,6 @@ fn has_qualified_external_operands(
         && external
 }
 
-/// Move each occurrence operand to the occurrence that `descend` selects from
-/// its keyed subelements. `descend` also returns the count of the keys that it
-/// consumed; the remaining keys become the nested occurrence path.
 fn descend_occurrence_operands(
     joint: &mut ScopeJoint,
     instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
@@ -471,9 +461,6 @@ fn descend_occurrence_operands(
     true
 }
 
-/// Descend each occurrence operand through keyed children to an occurrence
-/// that has none, and keep its remaining keys as the nested occurrence path
-/// inside that occurrence's document.
 fn nest_residual_descent(
     joint: &mut ScopeJoint,
     children: &KeyedOccurrences<'_>,

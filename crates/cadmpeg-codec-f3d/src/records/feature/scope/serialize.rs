@@ -111,6 +111,7 @@ impl Serialize for DesignParameterScope {
         emit_opt!("identity_history", self.identity_history.as_ref());
         emit_some!("profile_regions", self.profile_regions);
         emit_some!("group_profiles", self.group_profiles);
+        emit_some!("operand_places", self.operand_places);
         emit!("id", &self.id);
         emit!("byte_offset", self.byte_offset);
         emit!("class_tag", self.class_tag.as_str());

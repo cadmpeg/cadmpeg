@@ -33,7 +33,6 @@ use crate::CatiaCodec;
 
 const EPS_TRANSFER_PLANE_FRAME: f64 = 1.0e-6;
 
-/// The context of the resolved consolidated intersection construction.
 #[track_caller]
 fn consolidated_intersection(
     decoded: &cadmpeg_ir::codec::DecodeResult,
@@ -73,8 +72,6 @@ fn assert_pcurve_ends(
     }
 }
 
-/// Decode a standard part that carries the A5 surface and the construction
-/// `stream_for` builds over its parameter domain.
 fn decode_over_a5_surface_domain(
     stream_for: fn([f64; 4]) -> Vec<u8>,
 ) -> (cadmpeg_ir::codec::DecodeResult, [f64; 4]) {
@@ -246,10 +243,8 @@ fn decode_standard_transfers_vertices_and_cylinder() {
         .unwrap();
 
     assert!(result.report().geometry_transferred());
-    // Three vertex records → three points and three vertices.
     assert_eq!(result.ir().geometry.points.len(), 3);
     assert_eq!(result.ir().geometry.vertices.len(), 3);
-    // A vertex coordinate is transferred verbatim in millimetres (no scaling).
     assert!(result
         .ir()
         .geometry
@@ -257,8 +252,6 @@ fn decode_standard_transfers_vertices_and_cylinder() {
         .iter()
         .any(|p| (p.position().get().x - 10.0).abs() < 1.0e-6));
 
-    // Cylinder and tag-bridged plane carriers are decoded from their stored
-    // parameters.
     assert_eq!(result.ir().geometry.surfaces.len(), 2);
     assert_eq!(result.ir().geometry.curves.len(), 1);
     let unknowns = result.ir().native_unknowns("catia").unwrap();
@@ -297,9 +290,6 @@ fn decode_standard_transfers_vertices_and_cylinder() {
                 })
     ));
 
-    // Stored face/carrier rows do not establish a B-rep without a complete
-    // trim and edge graph. Carriers remain free and vertices receive only the
-    // neutral ownership required for a disconnected point set.
     assert!(result.ir().geometry.faces.is_empty());
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(
@@ -336,7 +326,6 @@ fn decode_standard_transfers_vertices_and_cylinder() {
         1
     );
 
-    // The produced IR validates (free carriers, no dangling references).
     crate::test_support::assert_neutral_valid(result.ir());
 }
 
@@ -348,7 +337,6 @@ fn decode_standard_retains_unresolved_roster_carrier_without_fabricating_a_face(
         .windows(plane.len())
         .position(|bytes| bytes == plane)
         .expect("complete plane record");
-    // Zero bounds retain the framed carrier but provide no valid plane parameters.
     surf[plane_start + plane.len()..plane_start + plane.len() + 40].fill(0);
     let decoded = CatiaCodec
         .decode(
@@ -657,7 +645,6 @@ fn decode_standard_transfers_exact_offset_construction() {
         .iter()
         .any(|surface| surface.id == *support));
     assert_eq!(distance.get(), 2.5);
-    // The standard offset states a distance. It does not state an ASM record.
     assert_eq!(definition_payload.asm(), None);
     assert_record_bounds(procedural, domain);
 }

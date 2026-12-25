@@ -179,8 +179,6 @@ fn native_profile(
     .unwrap()
 }
 
-/// A profile group whose members are the scope's several native profile
-/// operands, in the group's order.
 fn native_with_native_profiles(members: [u32; 2]) -> crate::native::F3dNative {
     use crate::records::{
         feature::scope::{DesignExtrudeScope, DesignScopePayload},

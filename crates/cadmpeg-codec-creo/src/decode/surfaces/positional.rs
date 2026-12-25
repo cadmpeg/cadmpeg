@@ -164,9 +164,6 @@ pub(in super::super) fn transfer_positional_tori(
         {
             continue;
         }
-        // Class-913 type-26 rows can be rolling-radius samples from the same
-        // generated round family. A positional torus frame is a neutral
-        // carrier only after the complete family proves one constant radius.
         let inline_non_plane = record.has_inline_non_plane_envelope()
             || record.has_inline_non_plane_local_system_suffix(ctx)?;
         if row.kind == crate::surface::SurfaceKind::TorusOrSphere
@@ -395,7 +392,6 @@ fn section_contains_offset(section: &crate::container::Section, offset: usize) -
     section.contains(offset)
 }
 
-/// Report every refused tabulated-cylinder lane against the row that stated it.
 fn note_tabulated_cylinder_refusals(
     surface_id: u32,
     replay_offset: usize,
@@ -428,11 +424,6 @@ fn unique_tabulated_cylinder_prototype<'a>(
     }))
 }
 
-/// Transfer one exact extrusion carrier per tabulated-cylinder spline replay.
-///
-/// A refused directrix or extrusion lane leaves the surface row without a
-/// carrier, which the model carries, so it is a loss note naming the
-/// `VisibGeom` surface row and the replay offset.
 pub(in super::super) fn transfer_tabulated_cylinder_spline_extrusions(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,

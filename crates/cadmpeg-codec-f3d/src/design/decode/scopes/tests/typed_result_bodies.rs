@@ -13,9 +13,7 @@ use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
 const OTHER_TYPE_GUID: &str = "11111111-2222-3333-4444-555555555555";
 const REFERENCE_COUNT_OFFSET: usize = 600;
 const FRAME_LENGTH: usize = 900;
-/// Length of the fixed scope tail that follows a typed-reference scope's kind.
 const TYPED_SCOPE_TAIL_LENGTH: u64 = 196;
-/// Offset of the previous history state id within that tail.
 const TYPED_SCOPE_PREVIOUS_HISTORY: u64 = 70;
 
 fn typed(bytes: &mut [u8], at: usize, target: u64, guid: &str) {
@@ -25,14 +23,10 @@ fn typed(bytes: &mut [u8], at: usize, target: u64, guid: &str) {
     bytes[at + 13..at + 49].copy_from_slice(guid.as_bytes());
 }
 
-/// Two bodies: the runs of 55-byte entries, the expanded count, the repeated
-/// references, the flag, the metadata reference, the count and the results.
 fn frame(flag: u8) -> Vec<u8> {
     frame_of_runs(flag, [(101, 0), (102, 3), (301, 0), (302, 0)])
 }
 
-/// The frame whose two runs hold the entries `runs`, each a target and its
-/// member. The repeated references are 301 and 302.
 fn frame_of_runs(flag: u8, runs: [(u64, u32); 4]) -> Vec<u8> {
     let mut bytes = vec![0u8; FRAME_LENGTH];
     bytes[19] = 1;
@@ -179,13 +173,9 @@ fn typed_result_bodies_read_the_flag_of_the_count_field() {
     }
 }
 
-/// Offset of the property block of [`tagged_frame`].
 const PROPERTY: usize = 24 + 2 * 55;
 const ENVELOPE_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
-/// One body: the runs `[first, second]`, the `TagBodyBasedOnFaces` property
-/// block, the marked count, the reference that repeats `repeated`, the
-/// metadata reference, the count and the result.
 fn tagged_frame([first, second]: [u64; 2], repeated: u64) -> Vec<u8> {
     let mut bytes = vec![0u8; FRAME_LENGTH];
     bytes[19] = 1;
@@ -264,9 +254,7 @@ fn a_typed_body_based_on_faces_names_its_body() {
 fn a_typed_body_based_on_faces_refuses_other_values() {
     let scope = scope();
     let read = |bytes: &[u8]| exact_base_feature_construction(bytes, &scope).unwrap();
-    // The repeated reference names neither run.
     assert!(read(&tagged_frame([301, 101], 302)).is_none());
-    // The entry count, the value, the count marker and the count.
     for at in [1, 53, 55, 56] {
         let mut bytes = tagged_frame([301, 101], 301);
         bytes[PROPERTY + at] = 2;

@@ -162,9 +162,6 @@ fn convert_writes_when_native_decode_has_no_geometry() {
         .any(|loss| { loss["code"]["value"]["code"] == "output.empty" }));
 }
 
-/// A container-only document converts to STEP: the writer writes what the
-/// document holds, charges its empty-output loss, and notes the depth it plans
-/// from.
 #[cfg(all(feature = "creo", feature = "step"))]
 #[test]
 fn convert_writes_a_container_only_document_to_step() {
@@ -200,9 +197,6 @@ fn convert_writes_a_container_only_document_to_step() {
         )));
 }
 
-/// A container-only document converts to IGES: the writer writes a file that
-/// holds no entity and charges `export:output.empty`, which `--reject-empty`
-/// refuses before any byte is written.
 #[cfg(all(feature = "creo", feature = "iges"))]
 #[test]
 fn convert_writes_a_container_only_document_to_iges_and_reject_empty_refuses_it() {
@@ -245,8 +239,6 @@ fn convert_writes_a_container_only_document_to_iges_and_reject_empty_refuses_it(
     assert_eq!(value["refusal"]["code"], "strict_export_rejected");
 }
 
-/// A same-format container-only F3Z conversion replays the archive, whose
-/// members the decode kept undecoded, and reports the carried bytes.
 #[cfg(feature = "f3d")]
 #[test]
 fn convert_replays_a_container_only_f3z_and_reports_the_carried_source() {
@@ -282,12 +274,6 @@ fn convert_replays_a_container_only_f3z_and_reports_the_carried_source() {
             && loss["severity"] == "info"));
 }
 
-/// The format half of `--to` is checked before the input is opened.
-///
-/// A format this build cannot write is wrong whatever the source turns out to
-/// be, so it fails against an absent path as a typed plan refusal. A dialect
-/// token is admitted by the selected encoder's catalog at the same static
-/// boundary.
 #[cfg(all(feature = "catia", feature = "iges", feature = "step"))]
 #[test]
 fn an_unwritable_output_format_refuses_before_reading_input() {
@@ -357,8 +343,6 @@ fn an_unwritable_output_format_refuses_before_reading_input() {
                 .and(predicate::str::contains("not an output format").not()),
         );
 
-    // A bare value that names neither a format nor an inferable one: there is
-    // no output path to read a format from, so nothing can be resolved.
     assert_refused(
         &["convert", path, "--to", "ap242e3"],
         &["no output path to read a format from"],
@@ -370,12 +354,6 @@ fn an_unwritable_output_format_refuses_before_reading_input() {
     );
 }
 
-/// A dialect outside the encoder's catalog is refused with that catalog by the
-/// encoder plan.
-///
-/// This is the whole error surface the deleted `--iges-target requires IGES
-/// output` strings used to hand-write. The catalog in the message comes from
-/// `Encoder::targets()`, so it reflects the build's own feature set.
 #[cfg(all(feature = "iges", feature = "step"))]
 #[test]
 fn an_unknown_dialect_is_refused_with_the_encoder_catalog() {
@@ -442,8 +420,6 @@ fn an_unknown_dialect_is_refused_with_the_encoder_catalog() {
     assert!(value["decode_report"]["identity"]["dialects"].is_object());
     assert!(value["check_report"].is_object());
 
-    // Destination safety is checked before input work or planning. An existing
-    // report path therefore wins before dialect admission.
     cadmpeg()
         .args([
             "convert",
@@ -462,8 +438,6 @@ fn an_unknown_dialect_is_refused_with_the_encoder_catalog() {
                 .and(predicate::str::contains("iges cannot write 8.8").not()),
         );
 
-    // Dialect admission follows input loading because the encoder plan is its
-    // only owner. A missing input therefore fails before dialect resolution.
     let missing_input = dir.path().join("missing.cadir.json");
     cadmpeg()
         .args([
@@ -482,8 +456,6 @@ fn an_unknown_dialect_is_refused_with_the_encoder_catalog() {
                 .and(predicate::str::contains("iges cannot write 9.9").not()),
         );
 
-    // A format-qualified token outside the catalog is the same refusal. The
-    // encoder receives the token after the colon unchanged.
     cadmpeg()
         .args(["convert", input.to_str().unwrap(), "-f", "step:ap999"])
         .assert()
@@ -494,7 +466,6 @@ fn an_unknown_dialect_is_refused_with_the_encoder_catalog() {
         );
 }
 
-/// Archive word 5 is a read-only dialect, not shorthand for archive 50.
 #[cfg(feature = "rhino")]
 #[test]
 fn rhino_word_5_is_refused_with_the_encoder_catalog() {
@@ -521,15 +492,6 @@ fn rhino_word_5_is_refused_with_the_encoder_catalog() {
     assert!(!output.exists());
 }
 
-/// `--reject-lossy` takes an optional scope, and each scope refuses on its own
-/// half of the loss surface.
-///
-/// The same Creo file loses content on both sides, and the two scopes name
-/// different stages for it: `decode` reports what the reader could not carry,
-/// `export` what the writer will not emit. Both are negative verdicts, so both
-/// exit 1 rather than 2: `strict_decode_rejected` and `strict_export_rejected`. A file that loses nothing is written under every
-/// scope, which is what proves the scope is a predicate and not a switch that
-/// refuses on sight.
 #[cfg(all(feature = "creo", feature = "step"))]
 #[test]
 fn reject_lossy_scopes_select_which_losses_refuse() {
@@ -571,8 +533,6 @@ fn reject_lossy_scopes_select_which_losses_refuse() {
     assert_eq!(report["refusal"]["stage"], "export");
     assert!(report["export"].is_object());
     assert_eq!(report["export"]["identity"]["kind"], "native");
-    // The decode's one native record is a `creo` `unknowns` stub, which
-    // incurs no omission loss (Rule W3).
     let losses = report["export"]["losses"].as_array().unwrap();
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0]["code"]["value"]["code"], "output.empty");
@@ -599,10 +559,6 @@ fn reject_lossy_scopes_select_which_losses_refuse() {
     );
 }
 
-/// A `convert` that names no target takes the catalog default where the
-/// document's source is of another format or absent. That loses nothing, so
-/// `--reject-lossy` at floor Warning writes the file, and the report charges
-/// no `target.source-dialect-displaced`.
 #[cfg(feature = "step")]
 #[test]
 fn a_cross_format_convert_that_names_no_target_is_not_refused() {
@@ -701,8 +657,6 @@ fn closed_stdout_pipe_exits_on_sigpipe_without_panic() {
     use std::os::unix::process::ExitStatusExt;
     use std::process::{Command as ProcessCommand, Stdio};
 
-    // Hex of 64 KiB exceeds the typical pipe buffer, so the writer is still
-    // printing when the reader closes.
     let dir = tempdir().unwrap();
     let input = dir.path().join("zeros.bin");
     fs::write(&input, vec![0u8; 64 * 1024]).unwrap();
@@ -735,9 +689,6 @@ fn closed_stdout_pipe_exits_on_sigpipe_without_panic() {
     );
 }
 
-/// `--reject-lossy=decode` judges the report of a CADIR read: a read that
-/// repairs a spelling is refused under it, and written with the repair
-/// reported without it.
 #[test]
 fn reject_lossy_decode_judges_the_cadir_read_report() {
     let dir = tempdir().unwrap();

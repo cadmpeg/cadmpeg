@@ -8,9 +8,6 @@ use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::UnitVector3;
 use Slot::{DLen, DLenSentinel, OptB, Sense, Sides, Sub, UvSense, VLen, VUnit, B, D, L, P, R, S};
 
-/// These subtype layouts start with the solved block, with an optional `full`
-/// cache form. The remaining construction context stays lexical when its layout
-/// is not represented by the modern native construction grammar.
 pub(super) fn cache_tail(
     cur: &mut Cur<'_, '_, '_>,
     out: &mut Vec<Token>,
@@ -102,8 +99,6 @@ pub(super) fn type_record(
         out.clear();
         let matched = (|| {
             take_slot(&mut cur, R, out)?;
-            // No entity id or pattern reference exists in these layouts.
-            // Null markers keep the downstream field positions uniform.
             cur.push_token(out, Token::Long(-1));
             if head != "transform" {
                 cur.push_token(out, Token::Ref(-1));
@@ -155,8 +150,6 @@ pub(super) fn type_record(
                     take_slot(&mut cur, *slot, out)?;
                 }
                 if matches!(head, "edge" | "tedge") && save_format < 500 && index < 2 {
-                    // These saves carry no endpoint parameters. An absent
-                    // marker is not a numeric parameter estimate.
                     cur.push_token(out, Token::False);
                 }
                 if head == "shell" && save_format < 107 && index == 2 {
@@ -167,8 +160,6 @@ pub(super) fn type_record(
                 cur.push_token(out, Token::False);
             }
             if head == "plane" && save_format < 103 {
-                // The plane stores no chart axis. A unit axis keeps the
-                // coordinates of the plane in the length unit of the stream.
                 let Some(Token::Vector3([x, y, z])) = out.last() else {
                     return None;
                 };

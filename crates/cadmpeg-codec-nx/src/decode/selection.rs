@@ -41,17 +41,12 @@ pub(super) fn rmfastload_allows_terminal_lineage(
     body_count > 1 && rmfastload_selected.is_empty()
 }
 
-/// Selector name of the `RMFastLoad` object-id membership rule.
 pub(super) const RMFASTLOAD_MEMBERSHIP_SELECTOR: &str = "rmfastload_object_id_membership";
 
-/// The stream ordinal a body identity names.
 fn body_stream_index(body: &BodyId) -> Option<usize> {
     XtIdScope::of_identity(NX_PROFILES.identity.format(), body.as_str())?.stream_index()
 }
 
-/// Return the stream ordinals that can contain selected body images. A
-/// malformed body identity disables preselection rather than guessing a
-/// stream owner.
 pub(super) fn rmfastload_stream_indices(selected: &BTreeSet<BodyId>) -> Option<BTreeSet<usize>> {
     let mut streams = BTreeSet::new();
     for body in selected {
@@ -60,7 +55,6 @@ pub(super) fn rmfastload_stream_indices(selected: &BTreeSet<BodyId>) -> Option<B
     Some(streams)
 }
 
-/// Whether a part has both partition streams and plain cached-body streams.
 pub(super) fn has_plain_beside_partition_streams(
     kinds: impl IntoIterator<Item = StreamKind>,
 ) -> bool {
@@ -75,9 +69,6 @@ pub(super) fn has_plain_beside_partition_streams(
     partition && plain
 }
 
-/// The stream-level preselection. Plain history images beside partition
-/// streams are withheld before terminal lineage selects, so terminal-lineage
-/// preselection runs only for a part without them.
 pub(super) fn body_preselection<T>(
     membership: Option<T>,
     terminal_lineage: Option<T>,
@@ -90,8 +81,6 @@ pub(super) fn body_preselection<T>(
     }
 }
 
-/// The plain-stream bodies of a part that also has partition-stream bodies.
-/// A body identity without a known stream withholds nothing.
 pub(super) fn plain_history_images<'a>(
     stream_kind: impl Fn(usize) -> Option<StreamKind>,
     bodies: impl IntoIterator<Item = &'a BodyId>,
@@ -110,7 +99,6 @@ pub(super) fn plain_history_images<'a>(
     (partition && !plain.is_empty()).then_some(plain)
 }
 
-/// Remove plain-stream history images and return their count.
 pub(super) fn withhold_plain_history_images(ir: &mut CadIr, streams: &[Stream]) -> usize {
     let Some(images) = plain_history_images(
         |index| streams.get(index).map(Stream::kind),
@@ -215,9 +203,6 @@ pub(super) fn select_terminal_feature_bodies(
     for body in &ir.geometry.bodies {
         emitted.insert(body.id.clone());
     }
-    // A complete terminal mapping resolves composition even when every emitted
-    // body is terminal. The absence of pruning is a valid result: it means the
-    // retained body images are all final, not that lineage was unresolved.
     let Some(selected) =
         crate::native::model::terminal_feature_body_ids(&emitted, bindings, statuses)
     else {
@@ -226,9 +211,6 @@ pub(super) fn select_terminal_feature_bodies(
     apply_preselected_active_body_selection(ir, &selected, "terminal_feature_body_lineage", None)
 }
 
-/// Drop the topology of every body outside `selected`. The host drops the
-/// carriers this leaves unreferenced through
-/// [`cadmpeg_ir::geometry::carrier_use::drop_unused_carriers`].
 fn prune_inactive_topology(ir: &mut CadIr, selected: &BTreeSet<BodyId>) {
     let used: HashSet<String, FastBuildHasher> = {
         let index = BodyIndex::new(&ir.geometry);

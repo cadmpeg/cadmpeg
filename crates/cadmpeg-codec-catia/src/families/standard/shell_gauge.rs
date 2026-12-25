@@ -18,9 +18,6 @@ use crate::places::Places;
 const DISPLAY_VERTEX_TOLERANCE_MM: f64 = 2.0e-3;
 const MIN_DISPLAY_NORMAL_DOT: f64 = 0.3;
 
-/// Direct every boundary component by its display triangles, or by the stored
-/// sense of its planar faces when it has none, and take each face sense from
-/// the side its display triangles face.
 pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
     ir: &mut CadIr,
@@ -95,7 +92,6 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     Ok(())
 }
 
-/// Readings of the loop direction, with and against the current direction.
 #[derive(Default)]
 struct LoopVotes {
     with: usize,
@@ -117,8 +113,6 @@ impl LoopVotes {
         self.with + self.against + self.near_with + self.near_against == 0
     }
 
-    /// Whether the current direction holds, when every deciding reading gives
-    /// one answer.
     fn along(&self) -> Option<bool> {
         let (with, against) = if self.with + self.against > 0 {
             (self.with, self.against)
@@ -187,8 +181,6 @@ fn planar_loop_readings<'ctx, 'arena: 'ctx>(
     Ok(readings)
 }
 
-/// The directed boundary of one face's display triangles, cut at the vertices
-/// of the face.
 struct DisplayBoundary {
     corners: HashMap<VertexId, usize>,
     /// The boundary points from each corner to the next corner.
@@ -301,7 +293,6 @@ fn loop_coedges<'ir>(
         .filter_map(move |coedge| ir.geometry.coedges.get(*index.coedges.get(coedge)?))
 }
 
-/// The start and end vertex of `coedge` in its own direction.
 fn coedge_ends<'ir>(
     ir: &'ir CadIr,
     index: &Places,
@@ -368,8 +359,6 @@ fn loop_components(ir: &CadIr, index: &Places) -> Vec<Vec<LoopId>> {
         .collect()
 }
 
-/// The sense that turns the surface normal to the side the display triangles
-/// face, read at the centroid of the largest triangle.
 fn display_sense<'ctx, 'arena: 'ctx>(
     admission: EvaluationAdmission<'ctx, 'arena>,
     ir: &CadIr,
@@ -418,9 +407,6 @@ fn display_sense<'ctx, 'arena: 'ctx>(
     })
 }
 
-/// The unit normal of a solved surface at the parameters of `point`, on the
-/// side a forward face takes. A NURBS surface answers only when it passes
-/// within `reach` of the point.
 fn surface_normal_at<'ctx, 'arena: 'ctx>(
     admission: EvaluationAdmission<'ctx, 'arena>,
     geometry: &SurfaceGeometry,
@@ -631,6 +617,7 @@ mod tests {
     use super::{
         attach_loop_mesh, orient_shells, reverse_loop, Places, DISPLAY_VERTEX_TOLERANCE_MM,
     };
+    use crate::test_support::test_geometry::line_pcurve;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::examples::unit_cube;
@@ -682,7 +669,7 @@ mod tests {
 
     #[test]
     fn a_reversed_loop_traverses_each_pcurve_backwards() {
-        use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+        use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
         use cadmpeg_ir::ids::PcurveId;
         use cadmpeg_ir::math::Point2;
         use cadmpeg_ir::topology::PcurveUse;
@@ -698,9 +685,7 @@ mod tests {
         let id = PcurveId::mint("catia:test:pcurve#0").expect("pcurve id");
         ir.geometry.pcurves.push(Pcurve {
             id: id.clone(),
-            geometry: PcurveGeometry::Line(
-                LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).expect("line"),
-            ),
+            geometry: line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
             metadata: PcurveMetadata::general(
                 None,
                 cadmpeg_ir::units::FiniteVector::new([0.25, 0.75]),

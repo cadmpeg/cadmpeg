@@ -947,8 +947,6 @@ fn every_surface_type_round_trips() {
     assert!(report.failures.is_empty(), "{:#?}", report.failures);
 }
 
-/// An option field is omitted for `None`, a list or map field is always
-/// written, and `null` refuses.
 #[test]
 fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
     let patch = Patch {
@@ -983,8 +981,6 @@ fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
     refuses::<Patch>(&unknown.to_string());
 }
 
-/// Each enum writes its stated tag form, and an arm with no payload in an
-/// internally tagged enum refuses another key.
 #[test]
 fn each_surface_enum_has_its_tag_form() {
     assert_eq!(to_value(&RegionKind::Both), json!("both"));
@@ -1022,8 +1018,6 @@ fn every_adjacent_unit_variant_refuses_a_stated_value() {
     assert_units_refuse_value(&[file], &BTreeMap::from(readers));
 }
 
-/// A line section's two extents are a fixed pair whose members may be
-/// `null`, and three refuse.
 #[test]
 fn line_lengths_are_a_fixed_pair() {
     let section = ImplicitSection::Line {
@@ -1043,8 +1037,6 @@ fn line_lengths_are_a_fixed_pair() {
     refuses::<ImplicitSection>(&three.to_string());
 }
 
-/// A mesh operation whose operand records are not read keeps an `Unread`
-/// source.
 #[test]
 fn a_mesh_operation_takes_an_unread_source() {
     let feature = MeshFeature {

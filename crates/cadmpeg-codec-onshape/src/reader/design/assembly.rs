@@ -29,7 +29,6 @@ use cadmpeg_ir::CadIr;
 use crate::loss::OnshapeLossCode;
 use crate::reader::assembly::mates::Mate;
 
-/// A mate whose occurrence paths every placement of the assembly resolves.
 #[derive(Debug)]
 pub(in crate::reader) struct StatedMate {
     pub(in crate::reader) mate: Mate,
@@ -37,15 +36,6 @@ pub(in crate::reader) struct StatedMate {
     pub(in crate::reader) component: Option<ProductDefinitionId>,
 }
 
-/// Project the design scope of the root assembly `root` of `ir` from its
-/// mate records and the occurrences the assembly marks fixed. An assembly
-/// with no mate and no fixed occurrence states no scope. A connector whose
-/// frame the design check refuses states no resolved frame, and `notes` takes
-/// the loss.
-///
-/// # Errors
-///
-/// A resource refusal, or a design record the IR refuses.
 pub(in crate::reader) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -169,7 +159,6 @@ pub(in crate::reader) fn project(
     Ok(())
 }
 
-/// The design feature id of the mate `joint`: the joint's own key.
 fn joint_feature(
     joint: &cadmpeg_ir::products::JointId,
 ) -> Result<cadmpeg_ir::design::ids::FeatureId, CodecError> {

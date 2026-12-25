@@ -457,7 +457,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         );
         group.extrude_role()
     };
-    // The group of a through-all side is no start group.
     for (extent, first_side) in [
         (DesignExtrudeExtent::OneSidedToFace, 2),
         (DesignExtrudeExtent::OneSidedThroughAll, 4),
@@ -517,8 +516,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         ConstructionOperandGroupParse::NotAGroup
     ));
 
-    // A member count larger than the record can hold refuses the record,
-    // however many bytes follow the paired header.
     let mut overrun = bytes.clone();
     overrun.extend(std::iter::repeat_n(0u8, 2048));
     assert!(
@@ -532,7 +529,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         ConstructionOperandGroupParse::NotAGroup
     ));
 
-    // A paired header directly after the ten zero bytes refuses the record.
     let group = parse_construction_operand_group(&bytes, &scope, 0, &RecordFrame::from(&record))
         .complete()
         .expect("complete group");
@@ -545,8 +541,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         ConstructionOperandGroupParse::NotAGroup
     ));
 
-    // A byte between the owning scope's reference and the paired header leaves
-    // the group unclosed.
     let mut stray = bytes.clone();
     stray.insert(paired_at, 0);
     assert!(matches!(
@@ -554,8 +548,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         ConstructionOperandGroupParse::Unclosed
     ));
 
-    // A record that opens the grammar but whose tail names another record is a
-    // group this reader cannot read, not a reference member that is not a group.
     let mut truncated = bytes.clone();
     let tail_at = truncated.len() - 40;
     truncated[tail_at..].fill(0x5a);
@@ -564,8 +556,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         ConstructionOperandGroupParse::Unclosed
     ));
 
-    // Both optional references after the member run are present and the counted
-    // identity run is empty: the shape a fixed-offset reader cannot reach.
     let mut auxiliary = Vec::new();
     indexed_header(&mut auxiliary, *b"283", 100);
     auxiliary.extend_from_slice(&[0; 10]);
@@ -1159,8 +1149,6 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
             .unwrap();
     }
 
-    // Class tags vary between files and do not select the legacy frame, so a
-    // pair that no file pairs this way still decodes.
     delete_scope.class_tag =
         crate::records::references::DesignClassTag::try_from("264".to_owned()).unwrap();
     delete_scope.paired_class_tag =
@@ -1332,8 +1320,6 @@ fn legacy_move_body_groups_accept_a_set_closing_flag() {
 }
 
 mod closing_flag;
-/// A class-306/260 `RemoveBody` group frame: the three-byte discriminant
-/// `01 00 00` precedes the reference to `N+1`.
 fn remove_body_group_bytes(
     group_record_index: u32,
     scope_record_index: u32,
@@ -1424,7 +1410,6 @@ fn a_remove_body_group_parses_any_role_and_refuses_truncation() {
     assert!(remove_body_group_fixture(&complete[..complete.len() - 11], 2181, 2180).is_none());
 }
 
-/// An operand group record that ends in an independent empty record.
 fn independent_empty_tail_group(
     header: &RecordFrame,
     role: DesignOperandRole,

@@ -451,8 +451,6 @@ fn a_fillet_set_has_the_frame_length_of_its_form_and_law() {
             })
             .collect(),
     };
-    // The law, whether the set stores a weight, a tangent-chain flag and a
-    // curvature-continuity flag, and its frame length.
     for (law, [weight, chain, curvature], length) in [
         (constant.clone(), [true, true, true], 97),
         (constant.clone(), [true, true, false], 93),

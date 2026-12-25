@@ -74,7 +74,6 @@ const EPS_APEX_ALIGNMENT: f64 = 1.0e-12;
 // resource-cap: MAX_PATCH_RECORD_VISITS_PER_RECORD = 4
 const MAX_PATCH_RECORD_VISITS_PER_RECORD: usize = 64;
 
-/// The parameter at `fraction` of an interval, exact at both ends.
 fn interval_parameter([lo, hi]: [f64; 2], fraction: f64) -> f64 {
     if fraction == 0.0 {
         lo
@@ -99,7 +98,6 @@ pub(super) struct ConsolidatedRevolutionBinding {
     pub(super) profile_sweep: f64,
 }
 
-/// Transfer resolved consolidated axis-and-profile revolution carriers.
 pub(super) fn append_consolidated_revolutions(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -178,9 +176,6 @@ pub(super) fn append_consolidated_revolutions(
             center_offset.z - axis.z * axis_coordinate,
         );
         let major_radius = radial.x.hypot(radial.y).hypot(radial.z);
-        // The profile plane contains the axis: the record's right-handed
-        // frame admission holds the profile-circle normal perpendicular to
-        // the axis within 2e-12.
         let radial_follows_profile_reference = major_radius > 0.0
             && ((radial.x * direction_y.x + radial.y * direction_y.y + radial.z * direction_y.z)
                 .abs()
@@ -784,8 +779,6 @@ pub(super) fn try_decode_freeform_surfaces(
         };
         let mut topology_ir = CadIr::empty();
         let mut topology_annotations = admitted!(payload_annotations());
-        // The graph is released before model validation. Keep the record identities the
-        // topology loss notes must name.
         let (placed_faces, mut gauged_faces) = b5_graph
             .as_ref()
             .map(|graph| (graph.placed_faces(), graph.gauged_faces()))
@@ -919,7 +912,6 @@ pub(super) fn try_decode_freeform_surfaces(
             },
         };
         let topology_transferred = !b5_faces.transferred.is_empty();
-        // Without body groups, one unclosed face gives up the whole graph.
         let unclosed_faces = if body_groups.is_empty() && !topology_transferred {
             &census_face_object_ids
         } else {
@@ -968,8 +960,6 @@ pub(super) fn try_decode_freeform_surfaces(
                 });
             }
         }
-        // The bindings this call returns are read by the standard-family route
-        // alone; here the call is made for the curves and surfaces it appends.
         if let Err(error) = append_consolidated_revolutions(
             &mut ir,
             &mut annotations,
@@ -1344,10 +1334,6 @@ pub(super) fn try_decode_freeform_surfaces(
                     identity_statement(unclosed_faces)
                 )));
             } else {
-                // Owned-patch faces are keyed by roster position, not by b5
-                // face record, so the b5 face records are given up only where
-                // the route states no face. Each give-up names its face and
-                // the unclosed graph, so no note repeats them.
                 losses.extend(unclosed_face_losses(unclosed_faces));
             }
         }
@@ -1604,10 +1590,6 @@ pub(super) fn try_decode_freeform_surfaces(
     .transpose()
 }
 
-/// Gives up the object stream whose graph passed its work slice, for the
-/// codec loss `why`. The object runs lie in the payload that the retained
-/// record `payload` keeps whole, so the part keeps only the digest of the
-/// payload bytes and links to that record.
 fn give_up_object_stream(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -1845,9 +1827,6 @@ fn surface_lane_charge_survives_scope(note: &cadmpeg_ir::report::loss::LossNote)
         || note.code == CatiaLossCode::GeometryNurbsDegree4InteriorInferred.kind()
 }
 
-/// A resolved sheet selection drops A5 notes whose tensor it does not name.
-/// An unmarked weight grid and a degree-4 interior stay attached to a sheet
-/// that remains in the model. A complete patch prunes that sheet and its notes.
 fn extend_scoped_a5_refusals(
     refusal: &mut crate::nurbs::LaneRefusals,
     notes_by_offset: BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>>,
@@ -1981,12 +1960,6 @@ fn freeform_surface_source(
     })
 }
 
-/// Index standard carrier surfaces by their serialized carrier tag.
-///
-/// A consolidated pcurve support id is admitted as a standard carrier only
-/// when that tag selects one decoded surface with known geometry. Duplicate
-/// tags and unknown geometry remain explicitly unresolved; an allocation id
-/// must not choose a face-local row by emission order.
 fn standard_carrier_surface_ids(ir: &CadIr) -> HashMap<u32, Option<SurfaceId>> {
     let mut by_tag = HashMap::new();
     for surface in &ir.geometry.surfaces {
@@ -2038,7 +2011,6 @@ fn standard_carrier_endpoint_loci(
         Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
         Err(_) => return Ok(None),
     };
-    // A non-finite locus is kept as the evaluation reached it.
     let locus = |uv: cadmpeg_ir::units::FinitePoint2| -> Result<_, cadmpeg_core::CodecError> {
         match cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
             ctx, surface, uv.u, uv.v,
@@ -2056,16 +2028,12 @@ fn standard_carrier_endpoint_loci(
     Ok(Some([start, end]))
 }
 
-/// One exact consolidated line carrier: the curve it states, the wire interval
-/// it owns, and the record position it was read at.
 struct ConsolidatedLineProfile {
     curve: Curve,
     range: [f64; 2],
     pos: usize,
 }
 
-/// Every exact consolidated line carrier the records state, independently of
-/// its parameter chart.
 fn consolidated_line_profiles(
     data: &[u8],
     records: &[crate::wire::records::ConsolidatedRecord],
@@ -2098,7 +2066,6 @@ fn consolidated_line_profiles(
     Ok(profiles)
 }
 
-/// Transfer every exact consolidated line carrier.
 fn append_consolidated_line_profiles(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -2750,8 +2717,6 @@ fn attach_closed_two_edge_face(
     Ok(())
 }
 
-/// Append standalone freeform carriers and return the number of consolidated
-/// surface curves bound to existing standard edges.
 pub(super) fn append_freeform_surface_pools(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -2981,9 +2946,7 @@ pub(in crate::families) struct ConsolidatedCurveBindingCounts {
     pub(super) partner_supports: usize,
     pub(super) partner_face_pcurve_pairs: usize,
     pub(super) standard_face_surfaces: usize,
-    /// Coedge pcurves bound after the endpoint-lift witness.
     pub(super) standard_face_pcurves: usize,
-    /// Recharts rejected because the derived pcurve coordinates were non-finite.
     pub(super) rechart_numeric_failures: usize,
 }
 
@@ -3061,13 +3024,6 @@ fn consolidated_jet_pcurve(
     )
 }
 
-/// Transfer resolved consolidated surface curves, reusing an existing
-/// pcurve-less standard edge construction when endpoint loci select one.
-/// The freeform surface pool a consolidated surface curve binds against.
-///
-/// The surfaces, the ids they were emitted under, and the alias tags that
-/// name them are one pool: the ids are index-aligned with the surfaces, and
-/// the alias tags resolve a record's support onto the same pool.
 #[derive(Clone, Copy)]
 struct FreeformSurfacePool<'a> {
     /// Decoded freeform surfaces in emission order.
@@ -3700,10 +3656,6 @@ fn append_resolved_consolidated_surface_curves(
                         let partner_pcurve = match &sides[partner].pcurve {
                             Some(pcurve) => pcurve.geometry.clone(),
                             None => {
-                                // The free side stores its jet in its own carrier's
-                                // chart, which is not the standard partner face's
-                                // chart. Recover the isometry between them from the
-                                // block's shared 3D loci.
                                 let partner_points = resolved.block.pcurves[partner]
                                     .sites
                                     .iter()
@@ -3718,8 +3670,6 @@ fn append_resolved_consolidated_surface_curves(
                                     )?,
                                     None => None,
                                 }) else {
-                                    // The free side has no defined chart relation
-                                    // to a non-planar or unresolved partner.
                                     return Ok(Some((identity, None)));
                                 };
                                 let Some(mut pcurve) = consolidated_jet_pcurve(
@@ -3779,9 +3729,6 @@ fn append_resolved_consolidated_surface_curves(
                                 .end()
                                 .and_then(|vertex| vertex_positions.get(vertex))),
                         ];
-                        // The shared coincidence bound, widened by whatever the
-                        // topology itself declares. A binding accepted here is one
-                        // the endpoint-incidence contract also accepts.
                         let edge_allowance = [
                             edge.tolerance,
                             edge.start()
@@ -3831,10 +3778,6 @@ fn append_resolved_consolidated_surface_curves(
                                 };
                                 geometry = reversed_geometry;
                             }
-                            // A pcurve binds to a face only when it lifts onto
-                            // the edge through that face's carrier. Without the
-                            // witness the side's chart is not this face's
-                            // chart, and the pcurve does not describe the edge.
                             let Some(surface_geometry) = ir
                                 .geometry
                                 .surfaces
@@ -3917,8 +3860,6 @@ fn append_resolved_consolidated_surface_curves(
             }
         }
         if bound_new_standard_surface {
-            // The new carrier can make both coedge pcurves resolvable. Replay this
-            // block after mutating the face geometry and emit only on that replay.
             pending.push_back(resolved);
             continue;
         }
@@ -3948,7 +3889,6 @@ fn append_resolved_consolidated_surface_curves(
                     binding_counts.partner_face_pcurve_pairs += 1;
                 }
                 binding_counts.standard_face_pcurves += partner_pcurves.coedges.len();
-                // Each geometry already runs in the direction of its coedge.
                 for (coedge_index, geometry) in partner_pcurves.coedges {
                     let pcurve_id = crate::resource::compose_index_id(
                         &cadmpeg_ir::identity_namespace!(
@@ -4051,18 +3991,8 @@ fn append_resolved_consolidated_surface_curves(
     Ok(binding_counts)
 }
 
-/// Tolerance in millimetres for consolidated definition-site agreement.
 const CONSOLIDATED_SITE_TOLERANCE: f64 = 2e-3;
 
-/// Solve the plane isometry that carries a consolidated side's stored chart
-/// onto `target`'s chart.
-///
-/// A consolidated side stores its definition sites in the carrier's own
-/// orthonormal chart. When the shared 3D loci of the block lie on `target` and
-/// `target` is a plane, both charts are isometric parameterizations of one
-/// plane, so a single rigid 2D motion relates them. The motion is recovered
-/// from the index-aligned site correspondence and is accepted only when it
-/// reproduces every site.
 fn solve_planar_chart_rechart(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     sites: &[[f64; 2]],
@@ -4076,8 +4006,6 @@ fn solve_planar_chart_rechart(
     {
         return Ok(None);
     }
-    // Target-chart image of each locus. A locus off the plane has no image,
-    // because the plane inverse discards the normal component.
     let images = loci
         .iter()
         .map(|locus| -> Result<_, cadmpeg_core::decode::ResourceLimit> {
@@ -4191,8 +4119,6 @@ fn solve_planar_chart_rechart(
             continue;
         }
         let (cosine, sine) = (dot / norm, cross / norm);
-        // A reflection about the target chart's first axis follows the
-        // rotation, so its second column changes sign.
         let linear = [[cosine, -sine * determinant], [sine, cosine * determinant]];
         let offset = [
             image_center[0] - (linear[0][0] * stored_center[0] + linear[0][1] * stored_center[1]),
@@ -4220,15 +4146,6 @@ fn solve_planar_chart_rechart(
     Ok(admissible)
 }
 
-/// Does `pcurve`, mapped through `surface`, reach `endpoints` over `range`?
-///
-/// A consolidated side binds to a standard face only when its stored chart is
-/// that face carrier's chart. This is the local geometric witness of that: the
-/// pcurve's parameter-interval extremes must lift onto the edge's vertex
-/// positions within `allowance`. Either endpoint assignment satisfies it,
-/// because pcurve parameter direction is independent of edge sense.
-///
-/// A carrier with no geometry has no chart and therefore admits no witness.
 fn pcurve_lift_reaches_endpoints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &PcurveGeometry,
@@ -4415,7 +4332,6 @@ fn same_surface_locus(left: &SurfaceGeometry, right: &SurfaceGeometry) -> bool {
         <= EPS_APEX_ALIGNMENT * scale
 }
 
-/// A rechart produced a non-finite pcurve coordinate.
 #[derive(Debug)]
 struct RechartFailure;
 
@@ -4576,6 +4492,7 @@ mod unselected_tests;
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_geometry::{self, cone_surface, line_pcurve};
 
     use super::{
         append_consolidated_line_profiles, append_freeform_surface_pools,
@@ -4621,8 +4538,6 @@ mod tests {
         })
     }
 
-    /// The codes that a pool charges for a jet whose first station has a chord
-    /// of 0.005 and states `angle`.
     fn pooled_rolling_ball_codes(angle: f64) -> Vec<String> {
         let mut bytes = crate::test_support::test_a5a8::a8_freeform_curve_stream();
         let chord = 0.005_f64;
@@ -4833,8 +4748,6 @@ mod tests {
     #[test]
     fn incidental_face_header_bytes_in_float_stream_are_not_valid_face_roots() {
         let topology = crate::test_support::test_b5::b5_closed_triangle_stream();
-        // Two IEEE-754 f32 values whose byte representation starts with `b5 03 5f`,
-        // followed by arbitrary float coordinates of the implied byte length.
         let mut float_stream = vec![0xb5, 0x03, 0x5f, 0x10];
         float_stream.extend_from_slice(&(-123.456_f32).to_le_bytes());
         for value in [1.25_f32, -2.5_f32, 3.75_f32, -4.125_f32] {
@@ -5036,23 +4949,8 @@ mod tests {
 
     #[test]
     fn paired_surface_lifts_require_one_matching_carrier() {
-        let plane = |z| {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, z),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            ))
-        };
-        let pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 0.0),
-                Point2::new(1.0, 0.0),
-            )
-            .expect("valid LinePcurve fixture"),
-        );
+        let plane = |z| test_geometry::xy_plane(Point3::new(0.0, 0.0, z));
+        let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
         let resolved = plane(0.0);
         let matching = plane(0.001);
         let distant = plane(1.0);
@@ -5082,21 +4980,8 @@ mod tests {
 
     #[test]
     fn paired_surface_lifts_keep_a_finite_midpoint_in_a_wide_parameter_range() {
-        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid plane"),
-        ));
-        let pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 0.0),
-                Point2::new(1.0, 0.0),
-            )
-            .expect("valid pcurve"),
-        );
+        let plane = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
+        let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
         assert_eq!(
             crate::test_support::with_service_context(|ctx| unique_paired_surface_lift_match(
                 ctx,
@@ -5113,17 +4998,14 @@ mod tests {
     #[test]
     fn cone_locus_equality_accepts_only_the_same_apex_shift() {
         let cone = |origin, radius| {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-                cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                    origin,
-                    Vector3::new(-1.0, 0.0, 0.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                    radius,
-                    1.0,
-                    std::f64::consts::FRAC_PI_4,
-                )
-                .expect("valid ConeSurface fixture"),
-            ))
+            cone_surface(
+                origin,
+                Vector3::new(-1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                radius,
+                1.0,
+                std::f64::consts::FRAC_PI_4,
+            )
         };
         let apex_form = cone(Point3::new(111.0, 0.0, 0.0), 0.0);
         let shifted = cone(Point3::new(107.5, 0.0, 0.0), 3.5);
@@ -5135,54 +5017,36 @@ mod tests {
     #[test]
     fn equivalent_cone_pcurve_moves_to_the_target_axial_origin() {
         let cone = |origin, radius| {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-                cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                    origin,
-                    Vector3::new(-1.0, 0.0, 0.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                    radius,
-                    1.0,
-                    std::f64::consts::FRAC_PI_4,
-                )
-                .expect("valid ConeSurface fixture"),
-            ))
+            cone_surface(
+                origin,
+                Vector3::new(-1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                radius,
+                1.0,
+                std::f64::consts::FRAC_PI_4,
+            )
         };
         let source = cone(Point3::new(107.5, 0.0, 0.0), 3.5);
         let target = cone(Point3::new(111.0, 0.0, 0.0), 0.0);
-        let pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.25, 1.5),
-                Point2::new(2.0, -0.5),
-            )
-            .expect("valid LinePcurve fixture"),
-        );
+        let pcurve = line_pcurve(Point2::new(0.25, 1.5), Point2::new(2.0, -0.5));
         assert_eq!(
             rechart_equivalent_surface_pcurve(&pcurve, &source, &target)
                 .expect("finite pcurve rechart"),
-            Some(PcurveGeometry::Line(
-                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                    Point2::new(0.25, 5.0),
-                    Point2::new(2.0, -0.5)
-                )
-                .expect("valid LinePcurve fixture")
-            ))
+            Some(line_pcurve(Point2::new(0.25, 5.0), Point2::new(2.0, -0.5)))
         );
     }
 
     #[test]
     fn equivalent_cone_rechart_reports_overflow_for_finite_nurbs_poles() {
         let cone = |origin, radius| {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-                cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                    origin,
-                    Vector3::new(-1.0, 0.0, 0.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                    radius,
-                    1.0,
-                    std::f64::consts::FRAC_PI_4,
-                )
-                .expect("valid ConeSurface fixture"),
-            ))
+            cone_surface(
+                origin,
+                Vector3::new(-1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                radius,
+                1.0,
+                std::f64::consts::FRAC_PI_4,
+            )
         };
         let shift = f64::MAX * 0.5;
         let source = cone(
@@ -5428,14 +5292,7 @@ mod tests {
             .expect("identity grammar");
         ir.geometry.surfaces.push(Surface {
             id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             source_object: Some(
                 crate::assemble::cgm_source("carrier", 0x1234)
                     .expect("build the CGM source object"),
@@ -5496,14 +5353,7 @@ mod tests {
             .expect("identity grammar");
         ir.geometry.surfaces.push(Surface {
             id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             source_object: Some(
                 crate::assemble::cgm_source("carrier", 0x1234)
                     .expect("build the CGM source object"),
@@ -5549,25 +5399,11 @@ mod tests {
         for (id, geometry) in [
             (
                 "known-0",
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid PlaneSurface fixture"),
-                )),
+                test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             ),
             (
                 "known-1",
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid PlaneSurface fixture"),
-                )),
+                test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             ),
             (
                 "unknown",
@@ -5643,14 +5479,11 @@ mod tests {
             )),
             tolerance: None,
         });
-        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(10.0, 20.0, 0.0),
-                Vector3::new(0.0, -1.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        ));
+        let plane = test_geometry::plane(
+            Point3::new(10.0, 20.0, 0.0),
+            Vector3::new(0.0, -1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
         let support_ids = [
             SurfaceId::mint("catia:test:surface#standard-plane%230".to_string())
                 .expect("identity grammar"),
@@ -5854,10 +5687,6 @@ mod tests {
         assert!(lowered > 0);
     }
 
-    /// A plane whose chart origin and axes differ from the stored chart used by
-    /// a consolidated side, together with definition sites on it. The stored
-    /// chart is the target chart turned by `angle` about the site origin and
-    /// shifted by `shift`, which is what a foreign carrier's chart looks like.
     fn foreign_plane_chart_sites(
         angle: f64,
         shift: [f64; 2],
@@ -5869,8 +5698,6 @@ mod tests {
             cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin, normal, u_axis)
                 .expect("valid PlaneSurface fixture"),
         );
-        // Sites in the target chart, deliberately not collinear so the
-        // isometry between the charts is uniquely determined.
         let target_sites = [[0.0, 0.0], [3.0, 1.0], [5.0, -2.0], [8.0, 4.0]];
         let loci = target_sites
             .iter()
@@ -6035,10 +5862,6 @@ mod tests {
         );
     }
 
-    /// A work-bounded object stream is a given-up part: its stub, not a
-    /// token that no record carries, is the record the charge names, and the
-    /// part keeps only the digest of the payload that the retained payload
-    /// record keeps whole.
     #[test]
     fn an_exhausted_object_stream_is_given_up_as_a_part_of_the_retained_payload() {
         let bytes = crate::test_support::test_container::standard_catpart();

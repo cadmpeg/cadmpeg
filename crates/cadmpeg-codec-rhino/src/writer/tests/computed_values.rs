@@ -5,8 +5,6 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// The writer refuses `written` with a `NotImplemented` error that names
-/// `field`, where it wrote an infinity.
 fn assert_refused(written: Result<Vec<u8>, CodecError>, field: &str) {
     let Err(CodecError::NotImplemented(message)) = written else {
         panic!("{field}: {written:?}");
@@ -14,7 +12,6 @@ fn assert_refused(written: Result<Vec<u8>, CodecError>, field: &str) {
     assert!(message.contains(field), "{message}");
 }
 
-/// A circle arc point past the largest finite `f64`.
 #[test]
 fn a_circle_whose_arc_point_overflows_is_refused() {
     assert_refused(
@@ -29,8 +26,6 @@ fn a_circle_whose_arc_point_overflows_is_refused() {
     );
 }
 
-/// A plane whose equation constant, the dot product of its normal and
-/// origin, overflows.
 #[test]
 fn a_plane_whose_equation_constant_overflows_is_refused() {
     assert_refused(
@@ -43,7 +38,6 @@ fn a_plane_whose_equation_constant_overflows_is_refused() {
     );
 }
 
-/// A rational NURBS curve pole whose coordinate times its weight overflows.
 #[test]
 fn a_nurbs_curve_whose_homogeneous_pole_overflows_is_refused() {
     let curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
@@ -60,8 +54,6 @@ fn a_nurbs_curve_whose_homogeneous_pole_overflows_is_refused() {
     );
 }
 
-/// A rational NURBS surface pole whose coordinate times its weight
-/// overflows.
 #[test]
 fn a_nurbs_surface_whose_homogeneous_pole_overflows_is_refused() {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};

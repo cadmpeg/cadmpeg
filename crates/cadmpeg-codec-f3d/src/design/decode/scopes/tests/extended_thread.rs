@@ -336,7 +336,6 @@ fn the_entry_count_and_the_tail_flag_state_a_modeled_thread() {
         construction.designation_offset,
         u64_from_index(34 + 16 + (4 + 4) + (4 + 14))
     );
-    // A modeled thread whose scope has no result stores result flag 0.
     let mut unflagged = Fixture::modeled();
     unflagged.modeled_flag = 0;
     let unflagged = unflagged.decode().expect("modeled thread without a result");
@@ -401,8 +400,6 @@ fn the_first_marker_byte_is_the_full_length_flag() {
     assert!(invalid.decode().is_none());
 }
 
-/// The bytes of `fixture` with the compact construction marker and the extended
-/// compact trailer, which names Hole 94.
 fn hole_owned(fixture: &Fixture) -> Vec<u8> {
     use crate::layout::thread_extended_standard_trailer as standard_trailer;
     use crate::layout::thread_standard_construction_tail as scalar;
@@ -483,7 +480,6 @@ fn a_word_prefixed_thread_reads_the_full_length_flag_as_an_assumption() {
             ..Fixture::cosmetic()
         };
         let mut bytes = hole_owned(&fixture);
-        // The word-prefixed form has no owner marker before its angle.
         bytes.drain(20..24);
         let read = fixture
             .decode_bytes_with_references(&bytes, HOLE_OWNED_REFERENCES.to_vec(), 0.0)
@@ -632,8 +628,6 @@ fn compact_owned_thread_validates_prefix_scalar_marker_and_trailer() {
             ..Fixture::cosmetic()
         };
         let bytes = fixture.bytes();
-        // Offset 43 is the high byte of the first class unit, so the class
-        // is no longer ASCII.
         for offset in [20, 24, 33, 37, 38, 43, bytes.len() - 1] {
             let mut damaged = bytes.clone();
             damaged[offset] ^= 1;

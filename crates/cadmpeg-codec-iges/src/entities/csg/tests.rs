@@ -36,8 +36,6 @@ fn assert_csg_refusal(bytes: &[u8], operation: &str, dimension: ResourceDimensio
     );
 }
 
-/// Asserts that `result` reports only that the solids of the Directory Entries
-/// `entries` have no body.
 #[track_caller]
 fn assert_no_body(result: &cadmpeg_ir::codec::DecodeResult, entries: &[&str]) {
     let reported = result

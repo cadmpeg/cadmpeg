@@ -120,7 +120,6 @@ pub(in crate::validate) fn arrangement(key: &str, kind: ArrangementKind) -> Arra
     }
 }
 
-/// The path through the occurrences `keys` name.
 pub(in crate::validate) fn occurrence_path(keys: &[&str]) -> OccurrencePath {
     let steps = keys.iter().map(|key| PathStep {
         occurrence: StepRef::Occurrence(id("occurrence", key)),
@@ -148,10 +147,6 @@ pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
     }
 }
 
-/// A unit cube whose part has one scope: a timeline of an extrude and a
-/// fillet, rolled to its end; two configurations; the current state after the
-/// fillet holding the cube; and an evaluation of the base configuration after
-/// the extrude, stored against the current state.
 pub(crate) fn document() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.model.product_definitions.clear();
@@ -213,7 +208,6 @@ pub(crate) fn document() -> CadIr {
     ir
 }
 
-/// The findings of one family of checks, run as `validate_neutral` runs it.
 pub(in crate::validate) fn family_findings(
     ir: &CadIr,
     family: Check,
@@ -286,10 +280,6 @@ pub(in crate::validate) fn assert_no_finding_containing(ir: &CadIr, fragment: &s
     );
 }
 
-/// Runs `work` on a 1 MiB stack, the smallest default stack of a supported
-/// target (a Windows main thread). The design walk and the canonical writer
-/// recurse once per JSON level, and a Windows debug frame is larger than a
-/// Linux one.
 pub(in crate::validate) fn on_the_smallest_default_stack<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> T {
@@ -301,7 +291,6 @@ pub(in crate::validate) fn on_the_smallest_default_stack<T: Send + 'static>(
         .unwrap()
 }
 
-/// An edge that touches no end of edge 0.
 pub(in crate::validate) fn apart(ir: &CadIr) -> usize {
     let ends: BTreeSet<_> = ir.geometry.edges[0].vertices().collect();
     ir.geometry
