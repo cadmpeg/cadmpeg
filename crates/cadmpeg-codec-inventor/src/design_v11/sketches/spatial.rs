@@ -17,6 +17,8 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::ids::Identity;
+use cadmpeg_ir::math::planar::ellipse;
+use cadmpeg_ir::math::planar::segment::angle_in_sweep;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
@@ -300,24 +302,6 @@ fn point_at(carrier: &CircleCurve, t: f64) -> Point3 {
     )
 }
 
-/// Whether an angle lies on the interval from `start` to `end`, counted
-/// counter-clockwise from `start` within one turn. `start_slack` and
-/// `end_slack` are the angular allowances at those ends.
-fn angle_within(angle: f64, start: f64, end: f64, start_slack: f64, end_slack: f64) -> bool {
-    let turn = 2.0 * std::f64::consts::PI;
-    if end - start >= turn {
-        return true;
-    }
-    let mut angle = angle;
-    while angle < start {
-        angle += turn;
-    }
-    while angle >= start + turn {
-        angle -= turn;
-    }
-    angle <= end + end_slack || start + turn - angle <= start_slack
-}
-
 /// Whether a transferred point lies on a transferred curve within the linear
 /// tolerance.
 fn point_on_curve_agrees(point: &CurveShape, curve: &CurveShape, tolerance: f64) -> bool {
@@ -362,7 +346,7 @@ fn point_on_curve_agrees(point: &CurveShape, curve: &CurveShape, tolerance: f64)
             let side = normal.cross(*reference);
             let angle = rel.dot(side).atan2(rel.dot(*reference));
             let slack = tolerance / *radius;
-            angle_within(angle, *start, *end, slack, slack)
+            angle_in_sweep(angle, *start, *end, slack)
         }
         (
             CurveShape::Point(point),
@@ -397,18 +381,9 @@ fn point_on_curve_agrees(point: &CurveShape, curve: &CurveShape, tolerance: f64)
             if radial > tolerance {
                 return false;
             }
-            // Speed at angle θ is hypot(major sin θ, minor cos θ). The slack
-            // at each end is the linear tolerance divided by that speed.
-            let speed =
-                |theta: f64| (*major_radius * theta.sin()).hypot(*minor_radius * theta.cos());
             let angle = along_minor.atan2(along_major);
-            angle_within(
-                angle,
-                *start,
-                *end,
-                tolerance / speed(*start),
-                tolerance / speed(*end),
-            )
+            let slack = tolerance / ellipse::speed([*major_radius, *minor_radius], angle);
+            angle_in_sweep(angle, *start, *end, slack)
         }
         (
             CurveShape::Point(point),

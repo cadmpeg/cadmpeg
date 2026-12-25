@@ -6,11 +6,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::design::construction::{
     AnyConstruction, InputRole, PostStep, Relation, ScalarDimension, Subject,
 };
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, CompositeStage, InstanceOrientation, LinearLayout, LinearRun, Locus,
     MirrorLayout, PatternLayout, PatternRun, RunSides, ScaleLayout, Spacing,
 };
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::OrderedSelection;
 
@@ -71,6 +73,7 @@ pub(super) fn state(
         center,
         dropped: &mut dropped,
         unstated: !read.mode_is_read,
+        native_options: NativeOptions::new(),
     };
     let stated = match &read.layout {
         ReadLayout::Single(stage) => widened(layout.stage(stage)?),
@@ -86,13 +89,17 @@ pub(super) fn state(
             }
         }
     };
-    let unstated = layout.unstated;
+    let Layout {
+        unstated,
+        native_options,
+        ..
+    } = layout;
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Pattern(Box::new(Pattern {
         seeds,
         layout: stated,
         instances: PatternInstances::Implicit(Vec::new()),
-        native_options: BTreeMap::new(),
+        native_options,
         source_settings: BTreeMap::new(),
     }));
     Some((operation, unstated))
@@ -164,6 +171,8 @@ struct Layout<'a> {
     dropped: &'a mut Vec<&'static str>,
     /// An operand that the pattern needs is stated nowhere.
     unstated: bool,
+    /// The values that no field of the layout takes.
+    native_options: NativeOptions,
 }
 
 impl Layout<'_> {
@@ -339,6 +348,14 @@ impl Layout<'_> {
                 pitch: Some(gap(self, gaps.offset.get())?),
             },
             Some(ReadSpacing::Gaps(gaps)) => {
+                // The list has no field for the count. The option keeps the
+                // parameter bound to the pattern.
+                let name = format!("Occurrences{suffix}");
+                let number = self.dimension(&name, i64::from(count), f64::from(count));
+                if matches!(number, Dimension::Parameter(_)) {
+                    self.native_options
+                        .insert(self.option_key(&name)?, NativeOption::Integer(number));
+                }
                 let offset = gap(self, gaps.offset.get())?;
                 Spacing::List(
                     (0..usize::try_from(count).ok()?.checked_sub(1)?)
@@ -359,6 +376,16 @@ impl Layout<'_> {
     fn holder(&self) -> &FeatureId {
         self.member
             .map_or(self.stating.feature, |member| &member.feature)
+    }
+
+    /// The key of the native option that keeps the property `name` of the
+    /// object.
+    fn option_key(&self, name: &str) -> Option<CodecName> {
+        let codec = cadmpeg_core::codec_id!("fcstd");
+        match self.member {
+            None => CodecName::new(&codec, name),
+            Some(member) => CodecName::new(&codec, &format!("{}.{name}", member.name)),
+        }
     }
 
     /// The parameter `name` of the object, where it holds a number.

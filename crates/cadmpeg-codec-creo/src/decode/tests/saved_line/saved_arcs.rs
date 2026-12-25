@@ -76,7 +76,7 @@ fn saved_arc_joins_through_order_table() {
 
     assert_eq!(
         saved_section_arc(&definition, &segment),
-        Some(crate::decode::sketch::geometry::SavedSectionArc {
+        Some(crate::decode::section::SectionGeometry::Arc {
             center: cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
                 .expect("finite center fixture"),
             radius: cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("positive length fixture"),

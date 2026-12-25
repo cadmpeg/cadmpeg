@@ -98,6 +98,10 @@ pub(crate) struct Walk {
     pub(crate) thread_values: Vec<reader::ThreadValues>,
     /// Where each thin wall spec starts, and its wall type.
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// Where each end of a revolution starts, and its end condition.
+    pub(crate) turn_ends: Vec<(usize, u32)>,
+    /// Where the data of each revolved surface starts, and its reverse byte.
+    pub(crate) surface_turns: Vec<(usize, u32)>,
     /// The counted lists of references read, in stream order.
     pub(crate) reference_lists: Vec<references::ReferenceList>,
     /// The chamfers read.
@@ -112,6 +116,8 @@ pub(crate) struct Walk {
     pub(crate) displayed: Vec<(usize, Option<f64>)>,
     /// The numbers of the child features that each feature object names, by its own number.
     pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
+    /// The surface extensions read, in stream order.
+    pub(crate) extensions: Vec<reader::WalkedExtension>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
@@ -133,6 +139,8 @@ pub(crate) struct Walk {
     pub(crate) native_body_lists: Vec<reader::V>,
     /// The body identifiers each hole wizard cuts, by its object id.
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
+    /// The identifiers of the bodies that each named feature makes in its body head.
+    pub(crate) made_bodies: Vec<(String, Vec<u32>)>,
     /// The object identifier of each hole whose scope lists bodies, where the list starts, and
     /// its count.
     pub(crate) hole_targets: Vec<(u32, usize, usize)>,
@@ -460,6 +468,10 @@ fn read<'b>(
         }
     }
     let reference_lists = references::lists(&r);
+    let made_bodies = r.made_bodies.iter();
+    let made_bodies = made_bodies
+        .filter_map(|(at, ids)| Some((r.names.get(at)?.clone(), ids.clone())))
+        .collect();
     let known_tags = r
         .known
         .iter()
@@ -497,11 +509,14 @@ fn read<'b>(
         thread_values: r.thread_values,
         reference_lists,
         thin_walls: r.thin_walls,
+        turn_ends: r.turn_ends,
+        surface_turns: r.surface_turns,
         chamfers: r.chamfers,
         combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,
         displayed: r.displayed,
         feature_children: r.feature_children,
+        extensions: r.extensions,
         mirrors: r.mirrors,
         starts: r.starts,
         start_types: r.start_types,
@@ -518,6 +533,7 @@ fn read<'b>(
         jumped: r.jumped,
         native_body_lists: Arc::unwrap_or_clone(r.native_body_lists),
         hole_scopes: r.hole_scopes,
+        made_bodies,
         hole_targets: r.hole_targets,
         cabinet_tails: r.cabinet_tails,
         block_flags: r.block_flags,

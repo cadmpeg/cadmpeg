@@ -297,21 +297,16 @@ impl SolvedGeometry {
         }
     }
 
-    pub(in crate::reader) fn arc_end(&self, start: bool) -> Mapping<Point2> {
-        let Self::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } = self
-        else {
-            return Err("the sketch point's position is missing".into());
+    /// The ends of a curve that has them. A circle and a whole ellipse start
+    /// and end at the parameter zero.
+    pub(in crate::reader) fn ends(&self) -> Mapping<Option<[Point2; 2]>> {
+        let EntityDefinition::Free(curve) = self.design()? else {
+            return Ok(None);
         };
-        let angle = if start { *start_angle } else { *end_angle };
-        Ok(Point2 {
-            u: center.u + radius * angle.cos(),
-            v: center.v + radius * angle.sin(),
-        })
+        let ends = curve
+            .ends()
+            .or_else(|| Some([curve.conic_point(0.0).filter(|_| curve.closes())?; 2]));
+        Ok(ends.map(|ends| ends.map(FinitePoint2::get)))
     }
 }
 
@@ -542,11 +537,7 @@ impl SolvedSketch {
 }
 
 /// The spline of `degree` over `knots` with the poles `points`.
-pub(in crate::reader) fn spline(
-    degree: &Value,
-    knots: &[Value],
-    points: &[Point2],
-) -> Mapping<PcurveNurbs> {
+fn spline(degree: &Value, knots: &[Value], points: &[Point2]) -> Mapping<PcurveNurbs> {
     let degree = degree
         .as_u64()
         .and_then(|degree| u32::try_from(degree).ok())

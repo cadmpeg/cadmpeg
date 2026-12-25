@@ -19,6 +19,7 @@ use crate::design::selection::{BoundaryUse, Fragment, SketchRegion};
 use crate::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::period::whole_periods;
+use crate::math::planar::segment::counterclockwise_sweep;
 use crate::math::planar::{
     circle_intersections, circle_touch, ellipse, line_circle_intersections, line_circle_touch,
     line_crossing,
@@ -299,12 +300,7 @@ impl Curve {
                 start,
                 end,
             }) => {
-                let sweep = end.get() - start.get();
-                let sweep = if sweep > 0.0 && sweep < TAU {
-                    sweep
-                } else {
-                    sweep.rem_euclid(TAU)
-                };
+                let sweep = counterclockwise_sweep(start.get(), end.get());
                 if sweep > 0.0 {
                     Kind::Curve(Self::Arc {
                         center: center.get(),
@@ -331,12 +327,7 @@ impl Curve {
                         radii,
                     }),
                     Some([start, end]) => {
-                        let sweep = end.get() - start.get();
-                        let sweep = if sweep > 0.0 && sweep < TAU {
-                            sweep
-                        } else {
-                            sweep.rem_euclid(TAU)
-                        };
+                        let sweep = counterclockwise_sweep(start.get(), end.get());
                         if sweep > 0.0 {
                             Kind::Curve(Self::EllipticalArc {
                                 center: center.get(),
