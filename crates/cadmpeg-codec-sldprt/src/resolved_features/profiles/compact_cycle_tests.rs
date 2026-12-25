@@ -4,6 +4,7 @@ use super::detached_legacy_sketch_tests::project_compact;
 use crate::design_read::nodes::Node;
 use crate::design_read::sketches::Sketch;
 use crate::records::{FeatureHistory, FeatureInputLane};
+use cadmpeg_test_support::ids::mint;
 
 /// The compact rectangle fixture with a sketch region whose chain cells name
 /// `addresses`, and the line class of those edges.
@@ -90,10 +91,8 @@ fn crossing_note(sketch: &cadmpeg_ir::design::ids::SketchId) -> cadmpeg_ir::repo
 /// a replaced reading is not reported.
 #[test]
 fn a_replaced_sketch_takes_its_crossing_charge_with_it() {
-    let compact =
-        cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#compact:1:30").unwrap();
-    let marker =
-        cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap();
+    let compact = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#compact:1:30");
+    let marker = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#markers:1:30");
     let mut losses = vec![crossing_note(&compact), crossing_note(&marker)];
     super::forget_sketch_notes(&mut losses, &compact);
     assert_eq!(losses.len(), 1);
@@ -104,10 +103,8 @@ fn a_replaced_sketch_takes_its_crossing_charge_with_it() {
 /// keeps the charge of the longer, which is another sketch of the document.
 #[test]
 fn a_replaced_sketch_keeps_the_charges_of_a_sketch_whose_id_extends_its_own() {
-    let shorter =
-        cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#compact:1:3").unwrap();
-    let longer =
-        cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#compact:1:30").unwrap();
+    let shorter = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#compact:1:3");
+    let longer = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#compact:1:30");
     let mut losses = vec![crossing_note(&shorter), crossing_note(&longer)];
     super::forget_sketch_notes(&mut losses, &shorter);
     assert_eq!(losses.len(), 1);
@@ -118,8 +115,7 @@ fn a_replaced_sketch_keeps_the_charges_of_a_sketch_whose_id_extends_its_own() {
 /// alone.
 #[test]
 fn a_replaced_sketch_takes_every_charge_that_names_it() {
-    let sketch =
-        cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#compact:1:30").unwrap();
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#compact:1:30");
     let mut losses = vec![
         crate::loss::SldprtLossCode::SketchPlaneBindingAssumed.note(format!(
             "Sketch {sketch} takes the plane of the face it lies on"
@@ -136,8 +132,7 @@ fn a_replaced_sketch_takes_every_charge_that_names_it() {
 /// that names only a record of the sketch keeps the identity of that record.
 #[test]
 fn a_replaced_sketch_takes_a_charge_that_names_it_before_a_colon() {
-    let sketch =
-        cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap();
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#markers:1:30");
     let mut losses = vec![
         crate::loss::SldprtLossCode::SketchMarkerRecordUnread.note(format!(
             "sketch {sketch}: marker sldprt:model:marker#7, which the marker layouts skip, \
@@ -244,7 +239,7 @@ fn the_configuration_pass_reads_no_compact_sketch_beside_its_marker_sketch() {
     );
     assert_eq!(entities.len(), 4);
 
-    let markers = SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap();
+    let markers = mint::<SketchId>("sldprt:model:sketch#markers:1:30");
     let mut sketches = vec![Sketch {
         id: markers.clone(),
         name: None,

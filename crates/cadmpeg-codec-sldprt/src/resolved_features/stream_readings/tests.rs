@@ -7,6 +7,7 @@ use crate::design_read::sketches::{
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_test_support::ids::mint;
 
 use super::{marker_reading, Addition, EntityIndex, MarkerReading, SolidEdges, UnboundReason};
 
@@ -43,7 +44,7 @@ fn sketch(id: &str, loops: &[&[&SketchEntity]]) -> Sketch {
 fn entity(id: &str, geometry: SketchGeometryDefinition) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{id}")).unwrap(),
-        SketchId::mint("synthetic:test:id#owner").unwrap(),
+        mint::<SketchId>("synthetic:test:id#owner"),
         SketchGeometry::try_from(geometry).unwrap(),
     )
 }

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn sketch_body_splits_project_their_curves_along_the_sketch_normal() {
-    let curve = cadmpeg_ir::design::ids::SketchEntityId::mint("inventor:design:sketch-entity#line")
-        .expect("curve");
+    let curve =
+        mint::<cadmpeg_ir::design::ids::SketchEntityId>("inventor:design:sketch-entity#line");
     let patch = "inventor:pmdc:selection#patch".to_owned();
     for (operation, expected) in [
         (

@@ -7,16 +7,16 @@ use crate::surface::cylinder_frame_readers::decode_complete_directrix_interval_c
 use crate::surface::{SurfaceParameterRecord, Type24RoundEdgeEnvelope};
 use crate::test_support::positional_cylinder_frame;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_test_support::bytes::push_fields;
 
 #[test]
 fn decodes_structurally_delimited_type24_round_edge_envelope() {
     let mut body = vec![0x34, 0xe0, 0x00];
-    body.extend_from_slice(&[0x56, 0, 0, 0, 0, 0, 0]);
-    body.extend_from_slice(&[0x00, 0x12, 0x68]);
-    body.extend_from_slice(&[0x6b, 0, 0, 0, 0, 0, 0]);
-    body.extend_from_slice(&[0x0f, 0xe4, 0x2f, 0x00, 0x00]);
-    body.extend_from_slice(&[0x0d, 0x2f, 0x00, 0x00, 0x0f]);
-    body.extend_from_slice(&[0xf7, 0x17]);
+    push_fields(
+        &mut body,
+        "56 00 00 00 00 00 00 00 12 68 6b 00 00 00 00 00 00 0f e4 2f 00 00 0d 2f 00 00 0f f7 \
+             17",
+    );
 
     let record = SurfaceParameterRecord {
         body,
@@ -50,13 +50,11 @@ fn decodes_structurally_delimited_type24_round_edge_envelope() {
 #[test]
 fn round_edge_envelope_accepts_model_reference_shell() {
     let mut body = vec![0x32, 0xe4, 0, 0, 0, 0, 0, 0];
-    body.extend_from_slice(&[0x0f, 0x12, 0xe4]);
-    body.extend_from_slice(&[0x2d, 0x00, 0, 0, 0, 0, 0, 0]);
-    body.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    body.push(0x0f);
-    body.extend_from_slice(&[0x2d, 0x10, 0, 0, 0, 0, 0, 0]);
-    body.extend_from_slice(&[0x46, 0x14, 0, 0, 0, 0, 0, 0]);
-    body.push(0xe4);
+    push_fields(
+        &mut body,
+        "0f 12 e4 2d 00 00 00 00 00 00 00 46 08 00 00 00 00 00 00 0f 2d 10 00 00 00 00 00 00 \
+             46 14 00 00 00 00 00 00 e4",
+    );
 
     let parameter = SurfaceParameterRecord {
         body,
@@ -80,12 +78,11 @@ fn round_edge_envelope_accepts_model_reference_shell() {
 #[test]
 fn round_edge_vertices_use_the_first_directrix_coordinate_lane() {
     let mut body = vec![0x18, 0x0f, 0x12, 0xe4];
-    body.extend_from_slice(&[0x2d, 0x00, 0, 0, 0, 0, 0, 0]);
-    body.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    body.push(0x0f);
-    body.extend_from_slice(&[0x2d, 0x10, 0, 0, 0, 0, 0, 0]);
-    body.extend_from_slice(&[0x46, 0x14, 0, 0, 0, 0, 0, 0]);
-    body.push(0xe4);
+    push_fields(
+        &mut body,
+        "2d 00 00 00 00 00 00 00 46 08 00 00 00 00 00 00 0f 2d 10 00 00 00 00 00 00 46 14 00 \
+             00 00 00 00 00 e4",
+    );
 
     let parameter = SurfaceParameterRecord {
         body,

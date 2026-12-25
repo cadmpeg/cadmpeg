@@ -374,6 +374,7 @@ mod tests {
     };
     use crate::decode::tests::opaque;
     use crate::test_support::blank_definition;
+    use cadmpeg_test_support::ids::mint;
 
     #[test]
     fn unresolved_saved_dummy_takes_an_offset_identity() {
@@ -385,8 +386,7 @@ mod tests {
                 offset: 9,
             },
         );
-        let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#5")
-            .expect("valid sketch ID");
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#5");
         let (entity, offset) = super::unresolved_saved_section_entity(
             &definition,
             &sketch,

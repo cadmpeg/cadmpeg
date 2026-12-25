@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::json;
@@ -50,7 +51,7 @@ fn appearance(id: &str) -> Appearance {
 
 #[test]
 fn the_appearance_on_a_retired_face_that_no_evaluation_states_goes_with_a_loss() {
-    let configuration = ConfigurationId::mint("sldprt:model:configuration#7:0").unwrap();
+    let configuration = mint::<ConfigurationId>("sldprt:model:configuration#7:0");
     let mut ir = CadIr::empty();
     ir.model
         .appearances
@@ -69,7 +70,7 @@ fn the_appearance_on_a_retired_face_that_no_evaluation_states_goes_with_a_loss()
         "sldprt:appearance:entity53#2@block@2",
     ));
     let mut unknowns = vec![UnknownRecord::retained(
-        UnknownId::mint("sldprt:file:block#1").unwrap(),
+        mint::<UnknownId>("sldprt:file:block#1"),
         0,
         Vec::new(),
         vec![FACE.to_owned(), KEPT_FACE.to_owned()],
@@ -117,10 +118,10 @@ fn the_appearance_on_a_retired_face_that_no_evaluation_states_goes_with_a_loss()
 /// holds its face (§8).
 #[test]
 fn the_appearance_on_a_retired_face_names_the_state_of_its_configuration() {
-    let configuration = ConfigurationId::mint("sldprt:model:configuration#7:0").unwrap();
-    let of = Evaluated::State(Position::After(Member::Feature(
-        FeatureId::mint("sldprt:history:feature#boss").unwrap(),
-    )));
+    let configuration = mint::<ConfigurationId>("sldprt:model:configuration#7:0");
+    let of = Evaluated::State(Position::After(Member::Feature(mint::<FeatureId>(
+        "sldprt:history:feature#boss",
+    ))));
     let mut ir = CadIr::empty();
     ir.model
         .appearances
@@ -131,8 +132,8 @@ fn the_appearance_on_a_retired_face_names_the_state_of_its_configuration() {
         "sldprt:appearance:entity53#1@block@1",
     ));
     ir.design.evaluations.push(Evaluation {
-        id: EvaluationId::mint("sldprt:design:evaluation#configuration:7:0").unwrap(),
-        scope: ProductDefinitionId::mint("sldprt:model:definition#part").unwrap(),
+        id: mint::<EvaluationId>("sldprt:design:evaluation#configuration:7:0"),
+        scope: mint::<ProductDefinitionId>("sldprt:model:definition#part"),
         configuration: Some(configuration.clone()),
         of: of.clone(),
         status: EvaluationStatus::Current,
@@ -168,9 +169,9 @@ fn the_appearance_on_a_retired_face_names_the_state_of_its_configuration() {
 /// top-level annotations go with it.
 #[test]
 fn a_retired_record_keeps_its_annotations_under_its_evaluation() {
-    let configuration = ConfigurationId::mint("sldprt:model:configuration#7:0").unwrap();
-    let evaluation = EvaluationId::mint("sldprt:design:evaluation#configuration:7:0").unwrap();
-    let id = PointId::mint("sldprt:brep:point#4@block@1").unwrap();
+    let configuration = mint::<ConfigurationId>("sldprt:model:configuration#7:0");
+    let evaluation = mint::<EvaluationId>("sldprt:design:evaluation#configuration:7:0");
+    let id = mint::<PointId>("sldprt:brep:point#4@block@1");
     let point = Point::new(
         id.clone(),
         FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
@@ -182,9 +183,9 @@ fn a_retired_record_keeps_its_annotations_under_its_evaluation() {
     records.points.push(point);
     ir.design.evaluations.push(Evaluation {
         id: evaluation.clone(),
-        scope: ProductDefinitionId::mint("sldprt:model:definition#part").unwrap(),
+        scope: mint::<ProductDefinitionId>("sldprt:model:definition#part"),
         configuration: Some(configuration.clone()),
-        of: Evaluated::Tool(FeatureId::mint("sldprt:history:feature#boss").unwrap()),
+        of: Evaluated::Tool(mint::<FeatureId>("sldprt:history:feature#boss")),
         status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,

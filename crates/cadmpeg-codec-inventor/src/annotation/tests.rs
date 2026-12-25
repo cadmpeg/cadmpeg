@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::bytes::push_lp_utf16;
 use std::collections::{HashMap, HashSet};
 
@@ -1219,9 +1220,7 @@ fn hole_value_after(between: &[u8], flags: [u32; 4], text: &str) -> Vec<u8> {
     }
     push_lp_utf16(&mut bytes, text);
     push_u32(&mut bytes, 4);
-    bytes.extend([0; 12]);
-    bytes.extend(0.0_f64.to_le_bytes());
-    bytes.extend((-0.02_f64).to_le_bytes());
+    push_fields(&mut bytes, "00*12 f64:0.0 f64:-0.02");
     bytes
 }
 

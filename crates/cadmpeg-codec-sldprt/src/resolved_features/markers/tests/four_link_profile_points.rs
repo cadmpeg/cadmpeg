@@ -7,6 +7,7 @@ use crate::resolved_features::markers::current_reverse_incidence_endpoint_offset
 use crate::resolved_features::markers::linked_profile_point;
 use crate::resolved_features::markers::marker_coordinates;
 use crate::resolved_features::markers::sketch_input_entities;
+use cadmpeg_test_support::bytes::set_fields;
 
 #[test]
 fn current_four_link_profile_point_decodes_and_drives_reverse_incidence() {
@@ -21,15 +22,11 @@ fn current_four_link_profile_point_decodes_and_drives_reverse_incidence() {
 
     payload[line..line + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
     payload[line + 5..line + 13].fill(0xff);
-    payload[line + 13..line + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[line + 17..line + 21].copy_from_slice(&1u32.to_le_bytes());
-    payload[line + 23..line + 29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[line + 31..line + 39]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[line + 48..line + 56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[line + 56..line + 60].copy_from_slice(&[2, 0, 5, 0]);
-    payload[line + 60..line + 64].copy_from_slice(&1u32.to_le_bytes());
-    payload[line + 64..line + 72].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut payload[line..],
+        "@13 00 00 80 bf u32:1 @23 04 00 02 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 \
+             02 00 05 00 u32:1 f64:-1.0",
+    );
 
     for (offset, object_index, local_id, coordinates, linked_curves) in [
         (first, 31u32, 32u32, [1.0f64, 2.0], [20u16, 20u16]),
@@ -38,13 +35,11 @@ fn current_four_link_profile_point_decodes_and_drives_reverse_incidence() {
         payload[offset - 4..offset].copy_from_slice(&object_index.to_le_bytes());
         payload[offset..offset + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
         payload[offset + 5..offset + 13].fill(0xff);
-        payload[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-        payload[offset + 17..offset + 21].copy_from_slice(&0u32.to_le_bytes());
-        payload[offset + 23..offset + 29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-        payload[offset + 31..offset + 39]
-            .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-        payload[offset + 48..offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
-        payload[offset + 56..offset + 58].copy_from_slice(&[0x1e, 0x00]);
+        set_fields(
+            &mut payload[offset..],
+            "@13 00 00 80 bf u32:0 @23 04 00 02 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 \
+                 f64:1.0 1e 00",
+        );
         payload[offset + 58..offset + 66].copy_from_slice(&coordinates[0].to_le_bytes());
         payload[offset + 66..offset + 74].copy_from_slice(&coordinates[1].to_le_bytes());
         payload[offset + 76..offset + 78].copy_from_slice(&4u16.to_le_bytes());
@@ -61,24 +56,20 @@ fn current_four_link_profile_point_decodes_and_drives_reverse_incidence() {
     payload[long - 4..long].copy_from_slice(&42u32.to_le_bytes());
     payload[long..long + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
     payload[long + 5..long + 13].fill(0xff);
-    payload[long + 13..long + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[long + 23..long + 29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[long + 31..long + 39]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[long + 48..long + 56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[long + 56..long + 58].copy_from_slice(&[0x1e, 0x00]);
-    payload[long + 58..long + 66].copy_from_slice(&5.0f64.to_le_bytes());
-    payload[long + 66..long + 74].copy_from_slice(&6.0f64.to_le_bytes());
-    payload[long + 76..long + 78].copy_from_slice(&4u16.to_le_bytes());
+    set_fields(
+        &mut payload[long..],
+        "@13 00 00 80 bf @23 04 00 02 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 1e 00 \
+             f64:5.0 f64:6.0 @76 u16:4",
+    );
     for (cell, linked_curve) in [(78, 20u16), (90, 20u16)] {
         payload[long + cell..long + cell + 2].copy_from_slice(&0x815au16.to_le_bytes());
         payload[long + cell + 2..long + cell + 4].copy_from_slice(&linked_curve.to_le_bytes());
         payload[long + cell + 4..long + cell + 8].fill(0xff);
     }
-    payload[long + 102..long + 108].copy_from_slice(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff]);
-    payload[long + 142..long + 144].copy_from_slice(&[0x02, 0x00]);
-    payload[long + 144..long + 148].copy_from_slice(&42u32.to_le_bytes());
-    payload[long + 154..long + 158].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(
+        &mut payload[long..],
+        "@102 00 00 fe ff ff ff @142 02 00 u32:42 @154 u32:1",
+    );
     payload[long_end..].copy_from_slice(SKETCH_MARKER);
 
     assert_eq!(

@@ -853,10 +853,11 @@ mod tests {
     use cadmpeg_ir::scalar::{Angle, Length};
     use cadmpeg_ir::units::FinitePoint2;
     use cadmpeg_test_support::design::bare_feature;
+    use cadmpeg_test_support::ids::mint;
     use std::collections::{BTreeSet, HashMap, HashSet};
 
     fn sketch() -> SketchId {
-        SketchId::mint("synthetic:test:sketch#helpers").unwrap()
+        mint::<SketchId>("synthetic:test:sketch#helpers")
     }
 
     fn entity_id(key: &str) -> SketchEntityId {
@@ -1394,7 +1395,7 @@ mod tests {
     /// A feature whose operation is [`whole_sketch_hole`].
     fn hole_on(sketch: SketchId) -> Feature {
         bare_feature(
-            FeatureId::mint("synthetic:test:feature#hole").unwrap(),
+            mint::<FeatureId>("synthetic:test:feature#hole"),
             whole_sketch_hole(sketch),
         )
     }
@@ -1743,7 +1744,7 @@ mod tests {
         };
         Feature {
             unstated: None,
-            id: FeatureId::mint("synthetic:test:feature#rib").unwrap(),
+            id: mint::<FeatureId>("synthetic:test:feature#rib"),
             name: None,
             suppressed: None,
             definition: FeatureDefinition {

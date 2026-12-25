@@ -15,6 +15,7 @@ use crate::test_support::history::bare_feature;
 use crate::test_support::records::feature_lane;
 use crate::test_support::records::input_class;
 use crate::test_support::records::input_name;
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 use std::collections::{BTreeMap, HashSet};
 
 #[test]
@@ -23,9 +24,7 @@ fn cosmetic_thread_cylinder_reference_uses_the_typed_child_layout() {
     let body_offset = 30;
     let marker = body_offset + 94;
     let mut payload = vec![0; marker - 12];
-    payload[body_offset..body_offset + 2].copy_from_slice(&0x802f_u16.to_le_bytes());
-    payload[body_offset + 2..body_offset + 4].copy_from_slice(&0x802b_u16.to_le_bytes());
-    payload[body_offset + 4..body_offset + 8].copy_from_slice(&2u32.to_le_bytes());
+    set_fields(&mut payload[body_offset..], "u16:0x802f u16:0x802b u32:2");
     let actual_marker = selection_vector_tail(&mut payload, &[3]);
     assert_eq!(actual_marker, marker);
     let (actual_marker, components) =
@@ -40,9 +39,7 @@ fn cosmetic_thread_cylinder_reference_uses_the_typed_child_layout() {
 
     let compact_marker = body_offset + 66;
     let mut compact = vec![0; compact_marker - 12];
-    compact[body_offset..body_offset + 2].copy_from_slice(&0x802f_u16.to_le_bytes());
-    compact[body_offset + 2..body_offset + 4].copy_from_slice(&0x802b_u16.to_le_bytes());
-    compact[body_offset + 4..body_offset + 8].copy_from_slice(&2u32.to_le_bytes());
+    set_fields(&mut compact[body_offset..], "u16:0x802f u16:0x802b u32:2");
     assert_eq!(selection_vector_tail(&mut compact, &[5]), compact_marker);
     let (actual_marker, components) =
         cosmetic_thread_cylinder_reference_at(&reference_ctx, &compact, body_offset)
@@ -56,10 +53,10 @@ fn cosmetic_thread_cylinder_reference_uses_the_typed_child_layout() {
 
     let selected_marker = body_offset + 70;
     let mut selected = vec![0; selected_marker - 12];
-    selected[body_offset..body_offset + 2].copy_from_slice(&0x802f_u16.to_le_bytes());
-    selected[body_offset + 2..body_offset + 4].copy_from_slice(&0x802b_u16.to_le_bytes());
-    selected[body_offset + 4..body_offset + 8].copy_from_slice(&2u32.to_le_bytes());
-    selected[body_offset + 8] = 0x40;
+    set_fields(
+        &mut selected[body_offset..],
+        "u16:0x802f u16:0x802b u32:2 40",
+    );
     assert_eq!(selection_vector_tail(&mut selected, &[7]), selected_marker);
     let (actual_marker, components) =
         cosmetic_thread_cylinder_reference_at(&reference_ctx, &selected, body_offset)
@@ -73,9 +70,7 @@ fn cosmetic_thread_cylinder_reference_uses_the_typed_child_layout() {
 
     let extended_marker = body_offset + 106;
     let mut extended = vec![0; extended_marker - 12];
-    extended[body_offset..body_offset + 2].copy_from_slice(&0x802f_u16.to_le_bytes());
-    extended[body_offset + 2..body_offset + 4].copy_from_slice(&0x802b_u16.to_le_bytes());
-    extended[body_offset + 4..body_offset + 8].copy_from_slice(&2u32.to_le_bytes());
+    set_fields(&mut extended[body_offset..], "u16:0x802f u16:0x802b u32:2");
     assert_eq!(selection_vector_tail(&mut extended, &[9]), extended_marker);
     let (actual_marker, components) =
         cosmetic_thread_cylinder_reference_at(&reference_ctx, &extended, body_offset)
@@ -89,9 +84,10 @@ fn cosmetic_thread_cylinder_reference_uses_the_typed_child_layout() {
 
     let compact_legacy_marker = body_offset + 46;
     let mut compact_legacy = vec![0; compact_legacy_marker - 12];
-    compact_legacy[body_offset..body_offset + 2].copy_from_slice(&0x802f_u16.to_le_bytes());
-    compact_legacy[body_offset + 2..body_offset + 4].copy_from_slice(&0x802b_u16.to_le_bytes());
-    compact_legacy[body_offset + 4..body_offset + 8].copy_from_slice(&2u32.to_le_bytes());
+    set_fields(
+        &mut compact_legacy[body_offset..],
+        "u16:0x802f u16:0x802b u32:2",
+    );
     assert_eq!(
         selection_vector_tail(&mut compact_legacy, &[10]),
         compact_legacy_marker
@@ -108,9 +104,7 @@ fn cosmetic_thread_cylinder_reference_uses_the_typed_child_layout() {
 
     let legacy_marker = body_offset + 102;
     let mut legacy = vec![0; legacy_marker - 12];
-    legacy[body_offset..body_offset + 2].copy_from_slice(&0x802f_u16.to_le_bytes());
-    legacy[body_offset + 2..body_offset + 4].copy_from_slice(&0x802b_u16.to_le_bytes());
-    legacy[body_offset + 4..body_offset + 8].copy_from_slice(&2u32.to_le_bytes());
+    set_fields(&mut legacy[body_offset..], "u16:0x802f u16:0x802b u32:2");
     assert_eq!(selection_vector_tail(&mut legacy, &[11]), legacy_marker);
     let (actual_marker, components) =
         cosmetic_thread_cylinder_reference_at(&reference_ctx, &legacy, body_offset)
@@ -124,9 +118,7 @@ fn cosmetic_thread_cylinder_reference_uses_the_typed_child_layout() {
 
     let extended_marker = body_offset + 110;
     let mut extended = vec![0; extended_marker - 12];
-    extended[body_offset..body_offset + 2].copy_from_slice(&0x802f_u16.to_le_bytes());
-    extended[body_offset + 2..body_offset + 4].copy_from_slice(&0x802b_u16.to_le_bytes());
-    extended[body_offset + 4..body_offset + 8].copy_from_slice(&2u32.to_le_bytes());
+    set_fields(&mut extended[body_offset..], "u16:0x802f u16:0x802b u32:2");
     assert_eq!(selection_vector_tail(&mut extended, &[12]), extended_marker);
     let (actual_marker, components) =
         cosmetic_thread_cylinder_reference_at(&reference_ctx, &extended, body_offset)
@@ -141,9 +133,7 @@ fn cosmetic_thread_cylinder_reference_uses_the_typed_child_layout() {
     for (relative, local_id) in [(62, 13), (90, 14)] {
         let marker = body_offset + relative;
         let mut payload = vec![0; marker - 12];
-        payload[body_offset..body_offset + 2].copy_from_slice(&0x802f_u16.to_le_bytes());
-        payload[body_offset + 2..body_offset + 4].copy_from_slice(&0x802b_u16.to_le_bytes());
-        payload[body_offset + 4..body_offset + 8].copy_from_slice(&2u32.to_le_bytes());
+        set_fields(&mut payload[body_offset..], "u16:0x802f u16:0x802b u32:2");
         assert_eq!(selection_vector_tail(&mut payload, &[local_id]), marker);
         let (actual_marker, components) =
             cosmetic_thread_cylinder_reference_at(&reference_ctx, &payload, body_offset)
@@ -162,12 +152,8 @@ fn cosmetic_thread_cylinder_reference_uses_the_typed_child_layout() {
     );
 
     let mut payload = vec![0; marker - 12];
-    payload[body_offset..body_offset + 2].copy_from_slice(&0x802f_u16.to_le_bytes());
-    payload[body_offset + 2..body_offset + 4].copy_from_slice(&0x802b_u16.to_le_bytes());
-    payload[body_offset + 4..body_offset + 8].copy_from_slice(&2u32.to_le_bytes());
-    payload.extend(3u32.to_le_bytes());
-    payload.extend([0, 2, 0, 0]);
-    payload.extend([0; 4]);
+    set_fields(&mut payload[body_offset..], "u16:0x802f u16:0x802b u32:2");
+    push_fields(&mut payload, "u32:3 00 02 00 00 00*4");
     payload.extend(COMPACT_EDGE_VECTOR_MARKER);
     payload.extend([0; 2]);
     for (instance, signature, local_id, gap) in [
@@ -200,9 +186,7 @@ fn cosmetic_thread_retains_unique_cylinder_marker_without_component_path() {
     let body_offset = 30;
     let marker = body_offset + 94;
     let mut payload = vec![0; marker - 12];
-    payload[body_offset..body_offset + 2].copy_from_slice(&0x802f_u16.to_le_bytes());
-    payload[body_offset + 2..body_offset + 4].copy_from_slice(&0x802b_u16.to_le_bytes());
-    payload[body_offset + 4..body_offset + 8].copy_from_slice(&2u32.to_le_bytes());
+    set_fields(&mut payload[body_offset..], "u16:0x802f u16:0x802b u32:2");
     assert_eq!(selection_vector_tail(&mut payload, &[3]), marker);
     payload.truncate(marker + 18);
     let feature = Feature {
@@ -239,9 +223,7 @@ fn cosmetic_thread_cylinder_reference_follows_its_owned_diameter_child() {
     let body_offset = 220;
     let marker = body_offset + 94;
     let mut payload = vec![0; marker - 12];
-    payload[body_offset..body_offset + 2].copy_from_slice(&0x802f_u16.to_le_bytes());
-    payload[body_offset + 2..body_offset + 4].copy_from_slice(&0x802d_u16.to_le_bytes());
-    payload[body_offset + 4..body_offset + 8].copy_from_slice(&2u32.to_le_bytes());
+    set_fields(&mut payload[body_offset..], "u16:0x802f u16:0x802d u32:2");
     assert_eq!(selection_vector_tail(&mut payload, &[3]), marker);
     payload.resize(500, 0);
 
@@ -403,16 +385,12 @@ fn cosmetic_thread_reads_component_edge_reference_through_edge_ref_child() {
     let edge_ref_body = edge_ref_offset + 6 + edge_ref_name.len();
     let mut payload = vec![0; edge_ref_body];
     declare_at(&mut payload, component_edge_offset, component_edge_name);
-    payload[component_edge_body..component_edge_body + 9]
-        .copy_from_slice(&[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0]);
-    payload[component_edge_body + 9..component_edge_body + 13]
-        .copy_from_slice(&102u32.to_le_bytes());
-    payload[component_edge_body + 13..component_edge_body + 17]
-        .copy_from_slice(&102u32.to_le_bytes());
+    set_fields(
+        &mut payload[component_edge_body..],
+        "2b 80 02 00 00 00 00 00 00 u32:102 u32:102",
+    );
     declare_at(&mut payload, edge_ref_offset, edge_ref_name);
-    payload.extend(4u32.to_le_bytes());
-    payload.extend([0, 2, 0, 0]);
-    payload.extend([0; 4]);
+    push_fields(&mut payload, "u32:4 00 02 00 00 00*4");
     let marker = payload.len();
     payload.extend(COMPACT_EDGE_VECTOR_MARKER);
     payload.extend([0; 2]);
@@ -470,17 +448,15 @@ fn cosmetic_thread_reads_repeated_component_edge_reference_through_edge_ref_chil
     let mut payload = vec![0; edge_ref_body];
     payload[component_token_offset..component_token_offset + 2]
         .copy_from_slice(&0x82e6_u16.to_le_bytes());
-    payload[component_body..component_body + 9]
-        .copy_from_slice(&[0x37, 0x81, 0x02, 0, 0, 0, 0, 0, 0]);
-    payload[component_body + 9..component_body + 13].copy_from_slice(&103u32.to_le_bytes());
-    payload[component_body + 13..component_body + 17].copy_from_slice(&103u32.to_le_bytes());
+    set_fields(
+        &mut payload[component_body..],
+        "37 81 02 00 00 00 00 00 00 u32:103 u32:103",
+    );
     payload[edge_ref_token_offset..edge_ref_token_offset + 2]
         .copy_from_slice(&0x82e9_u16.to_le_bytes());
     payload.resize(edge_ref_body + 8, 0);
     payload[edge_ref_body..edge_ref_body + 8].copy_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0]);
-    payload.extend(4u32.to_le_bytes());
-    payload.extend([0, 2, 0, 0]);
-    payload.extend([0; 4]);
+    push_fields(&mut payload, "u32:4 00 02 00 00 00*4");
     let marker = payload.len();
     payload.extend(COMPACT_EDGE_VECTOR_MARKER);
     payload.extend([0; 2]);
@@ -514,9 +490,7 @@ fn a_cylinder_reference_in_the_thread_object_precedes_its_diameter_child_tail() 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let write_reference = |payload: &mut Vec<u8>, body_offset: usize, local_id: u32| {
         payload.resize(body_offset + 94 - 12, 0);
-        payload[body_offset..body_offset + 2].copy_from_slice(&0x802f_u16.to_le_bytes());
-        payload[body_offset + 2..body_offset + 4].copy_from_slice(&0x802d_u16.to_le_bytes());
-        payload[body_offset + 4..body_offset + 8].copy_from_slice(&2u32.to_le_bytes());
+        set_fields(&mut payload[body_offset..], "u16:0x802f u16:0x802d u32:2");
         selection_vector_tail(payload, &[local_id])
     };
     let mut payload = Vec::new();

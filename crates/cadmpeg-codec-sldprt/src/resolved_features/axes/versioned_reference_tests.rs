@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::line_reference_tail_axes;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn versioned_axis() -> Vec<u8> {
     let mut payload = Vec::new();
     for _ in 0..3 {
         payload.extend([0xc7, 0xcf, 0xff, 0xff]);
     }
-    payload.extend(0_u32.to_le_bytes());
-    payload.extend(16000_u32.to_le_bytes());
-    payload.extend([0; 12]);
-    payload.extend([0xff; 4]);
-    payload.extend(0_f64.to_le_bytes());
+    push_fields(&mut payload, "u32:0 u32:16000 00*12 ff*4 f64:0");
     for value in [0.05_f64, 0.0, 0.0, 0.03, 0.0, 0.0, -1.0] {
         payload.extend(value.to_le_bytes());
     }

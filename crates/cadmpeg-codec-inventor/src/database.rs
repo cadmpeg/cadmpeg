@@ -586,6 +586,7 @@ mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::unknown::part::Cause;
+    use cadmpeg_test_support::bytes::push_fields;
 
     use super::{
         parse_database, parse_registry, parse_revisions, DatabaseHeader, RegistryKeys,
@@ -848,9 +849,7 @@ mod tests {
         push_version(&mut extension, 1);
         extension.extend_from_slice(&0_u64.to_le_bytes());
         push_version(&mut extension, 10);
-        extension.extend_from_slice(&19_u64.to_le_bytes());
-        extension.extend_from_slice(&[0x33; 16]);
-        extension.extend_from_slice(&0_u16.to_le_bytes());
+        push_fields(&mut extension, "u64:19 33*16 u16:0");
         push_u32(&mut extension, 1);
         push_u32(&mut extension, 2);
         push_utf16(&mut extension, "12");
@@ -900,9 +899,7 @@ mod tests {
         push_version(&mut bytes, 1);
         bytes.extend_from_slice(&0_u64.to_le_bytes());
         push_version(&mut bytes, 10);
-        bytes.extend_from_slice(&19_u64.to_le_bytes());
-        bytes.extend_from_slice(&[0x33; 16]);
-        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        push_fields(&mut bytes, "u64:19 33*16 u16:0");
         push_u32(&mut bytes, 3);
         push_u32(&mut bytes, 3);
         push_utf16(&mut bytes, "7");
@@ -1110,9 +1107,7 @@ mod tests {
     }
 
     fn push_registry_object(bytes: &mut Vec<u8>, node_count: u32) {
-        bytes.extend_from_slice(&[0x20; 16]);
-        bytes.extend_from_slice(&[0x30; 9]);
-        bytes.extend_from_slice(&[0x10; 16]);
+        push_fields(bytes, "20*16 30*9 10*16");
         push_u32(bytes, 13);
         push_u32(bytes, node_count);
     }
@@ -1126,9 +1121,7 @@ mod tests {
         for value in 15..15 + node_values {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-        bytes.extend_from_slice(&21_u16.to_le_bytes());
-        bytes.extend_from_slice(&22_u16.to_le_bytes());
-        bytes.extend_from_slice(&23_u16.to_le_bytes());
+        push_fields(bytes, "u16:21 u16:22 u16:23");
     }
 
     /// One registry entry with one node of `node_values` values and two key

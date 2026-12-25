@@ -10,6 +10,7 @@ use crate::resolved_features::LEGACY_SKETCH_MARKER;
 use crate::resolved_features::SKETCH_MARKER;
 use crate::test_support::sketch_records::{lane_marker, marker_payload};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_test_support::bytes::set_fields;
 
 const EPS_ARC_CENTER: f64 = 1.0e-8;
 
@@ -17,23 +18,21 @@ const EPS_ARC_CENTER: f64 = 1.0e-8;
 fn indexed_arcs_use_one_equidistant_center_marker() {
     let mut payload = vec![0; 104 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
     payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&1i32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@23 04 00 02 00 u16:1 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 @60 u32:1 f64:-1.0 \
+             i32:1",
+    );
     for offset in (78..94).step_by(4) {
         payload[offset..offset + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
     payload[104..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     assert!(indexed_arc_uses_coordinate_center(&payload, 0));
 
-    payload[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
-    payload[35..39].copy_from_slice(&[0x00, 0x00, 0x05, 0x00]);
-    payload[56..58].copy_from_slice(&8u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&10u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@23 05 00 01 00 @35 00 00 05 00 @56 u16:8 u16:10",
+    );
     let entity = |id: String, offset, object_index, coordinates_m: Option<[f64; 2]>| {
         lane_marker(
             &id,
@@ -78,15 +77,11 @@ fn indexed_arcs_use_one_equidistant_center_marker() {
     let mut compact_84 = vec![0; 84 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
     compact_84[..LEGACY_EXTENDED_SKETCH_MARKER.len()]
         .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    compact_84[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    compact_84[29..31].copy_from_slice(&1u16.to_le_bytes());
-    compact_84[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    compact_84[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    compact_84[56..60].copy_from_slice(&[15, 0, 16, 0]);
-    compact_84[60..64].copy_from_slice(&1u32.to_le_bytes());
-    compact_84[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    compact_84[72..76].copy_from_slice(&[0x00, 0x00, 0x01, 0x00]);
-    compact_84[80..84].copy_from_slice(&8u32.to_le_bytes());
+    set_fields(
+        &mut compact_84,
+        "@23 04 00 02 00 01 00 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 0f 00 10 00 u32:1 \
+             f64:-1.0 00 00 01 00 @80 u32:8",
+    );
     compact_84[84..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     assert!(indexed_arc_uses_coordinate_center(&compact_84, 0));
     compact_84[58..60].copy_from_slice(&15u16.to_le_bytes());
@@ -95,16 +90,11 @@ fn indexed_arcs_use_one_equidistant_center_marker() {
     let mut current = vec![0; 92 + SKETCH_MARKER.len()];
     current[..SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
     current[5..13].fill(0xff);
-    current[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    current[17..21].copy_from_slice(&2u32.to_le_bytes());
-    current[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    current[27..29].copy_from_slice(&1u16.to_le_bytes());
-    current[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    current[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    current[64..66].copy_from_slice(&1u16.to_le_bytes());
-    current[66..68].copy_from_slice(&2u16.to_le_bytes());
-    current[68..72].copy_from_slice(&1u32.to_le_bytes());
-    current[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut current,
+        "@13 00 00 80 bf u32:2 @23 04 00 02 00 u16:1 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 \
+             @64 u16:1 u16:2 u32:1 f64:-1.0",
+    );
     current[92..].copy_from_slice(SKETCH_MARKER);
     assert!(indexed_arc_uses_coordinate_center(&current, 0));
     assert!(current_undetailed_bounded_curve_is_line(&current, 0));
@@ -118,11 +108,10 @@ fn indexed_arcs_use_one_equidistant_center_marker() {
     extended[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
     assert!(!current_undetailed_bounded_curve_is_line(&extended, 0));
     let mut current_compact = current[..84].to_vec();
-    current_compact[29..31].copy_from_slice(&1u16.to_le_bytes());
-    current_compact[56..58].copy_from_slice(&1u16.to_le_bytes());
-    current_compact[58..60].copy_from_slice(&2u16.to_le_bytes());
-    current_compact[60..64].copy_from_slice(&1u32.to_le_bytes());
-    current_compact[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut current_compact,
+        "@29 u16:1 @56 u16:1 u16:2 u32:1 f64:-1.0",
+    );
     current_compact[72..84].fill(0);
     current_compact.extend_from_slice(SKETCH_MARKER);
     assert!(indexed_arc_uses_coordinate_center(&current_compact, 0));
@@ -148,13 +137,11 @@ fn indexed_arcs_use_one_equidistant_center_marker() {
     assert!(!indexed_arc_uses_coordinate_center(&current_compact, 0));
     let mut detailed = current.clone();
     detailed.resize(172, 0);
-    detailed[97..105].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0xff, 0xff]);
-    detailed[105..109].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    detailed[115..119].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    detailed[119..121].copy_from_slice(&2u16.to_le_bytes());
-    detailed[123..131].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
-    detailed[140..148].copy_from_slice(&1.0f64.to_le_bytes());
-    detailed[156..164].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut detailed,
+        "@97 ff ff ff ff 04 00 ff ff 00 00 80 bf @115 04 00 02 00 u16:2 @123 00 00 80 bf 00 \
+             00 0c 00 @140 f64:1.0 @156 f64:-1.0",
+    );
     assert!(!current_undetailed_bounded_curve_is_line(&detailed, 0));
     assert!(!current_indexed_arc_reverses_center_sweep(&current, 0));
     current[80..84].copy_from_slice(&[0x00, 0x00, 0x02, 0x00]);
@@ -187,15 +174,11 @@ fn indexed_arcs_use_one_equidistant_center_marker() {
 #[test]
 fn compact_legacy_bounded_arc_uses_its_diameter_center_marker() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 102);
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..60].copy_from_slice(&[4, 0, 0, 0]);
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&1i32.to_le_bytes());
-    payload[76..78].copy_from_slice(&5u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 05 00 01 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 04 00 00 00 \
+             u32:1 f64:-1.0 i32:1 u16:5",
+    );
     for relative in (78..94).step_by(4) {
         payload[relative..relative + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }

@@ -1,6 +1,7 @@
 use crate::test_support::carchive::inline_declaration;
 use crate::test_support::carchive::read_with;
 use crate::test_support::cstring;
+use cadmpeg_test_support::bytes::push_fields;
 
 use crate::carchive::reader::{Ptr, Stop, V};
 
@@ -9,9 +10,7 @@ fn side_face_identity_head() -> Vec<u8> {
     let mut bytes = inline_declaration("moSideFace3IntSurfIdRep_c");
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend(inline_declaration("moFR_c"));
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&7_u32.to_le_bytes());
-    bytes.extend_from_slice(&11_u32.to_le_bytes());
+    push_fields(&mut bytes, "00 00 u32:7 u32:11");
     bytes
 }
 
@@ -165,9 +164,7 @@ fn a_radiate_identity_holds_two_u32_after_its_frame() {
         let mut bytes = inline_declaration("moRadiateSurfIdRep_c");
         bytes.extend_from_slice(&[0, 0]);
         bytes.extend(inline_declaration("moFR_c"));
-        bytes.extend_from_slice(&[0, 0]);
-        bytes.extend_from_slice(&108_u32.to_le_bytes());
-        bytes.extend_from_slice(&0x6b09_3ec4_u32.to_le_bytes());
+        push_fields(&mut bytes, "00 00 u32:108 u32:0x6b093ec4");
         let mut own = Vec::new();
         for value in [kind, flag] {
             own.extend_from_slice(&value.to_le_bytes());
@@ -183,9 +180,7 @@ fn a_radiate_identity_cut_short_at_the_stream_end_stops_the_walk() {
     let mut bytes = inline_declaration("moRadiateSurfIdRep_c");
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend(inline_declaration("moFR_c"));
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.extend_from_slice(&[3, 0, 0, 0]);
+    push_fields(&mut bytes, "00 00 00*8 03 00 00 00");
     read_with(&bytes, None, |reader| {
         assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
     });
@@ -197,9 +192,7 @@ fn a_corner_relief_identity_holds_three_u32_after_its_frame() {
         let mut bytes = inline_declaration("moCornerRelief3IntSurfIdRep_c");
         bytes.extend_from_slice(&[0, 0]);
         bytes.extend(inline_declaration("moFR_c"));
-        bytes.extend_from_slice(&[0, 0]);
-        bytes.extend_from_slice(&5_u32.to_le_bytes());
-        bytes.extend_from_slice(&0x1234_5678_u32.to_le_bytes());
+        push_fields(&mut bytes, "00 00 u32:5 u32:0x12345678");
         let mut own = Vec::new();
         for value in own_words {
             own.extend_from_slice(&value.to_le_bytes());
@@ -215,9 +208,7 @@ fn a_corner_relief_identity_cut_short_at_the_stream_end_stops_the_walk() {
     let mut bytes = inline_declaration("moCornerRelief3IntSurfIdRep_c");
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend(inline_declaration("moFR_c"));
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.extend_from_slice(&[0; 8]);
+    push_fields(&mut bytes, "00 00 00*8 00*8");
     read_with(&bytes, None, |reader| {
         assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
     });
@@ -255,16 +246,11 @@ fn a_shell_identity_wraps_the_hop_of_the_face_it_offsets() {
     let mut bytes = inline_declaration("moShellSurfIdRep_c");
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend(inline_declaration("moFR_c"));
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&7_u32.to_le_bytes());
-    bytes.extend_from_slice(&11_u32.to_le_bytes());
+    push_fields(&mut bytes, "00 00 u32:7 u32:11");
     bytes.extend(inline_declaration("moSimpleSurfIdRep_c"));
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend(inline_declaration("moFR_c"));
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&8_u32.to_le_bytes());
-    bytes.extend_from_slice(&12_u32.to_le_bytes());
-    bytes.extend_from_slice(&5_u32.to_le_bytes());
+    push_fields(&mut bytes, "00 00 u32:8 u32:12 u32:5");
     let value = identity_before_two_bytes(bytes, &"");
     assert!(matches!(value.get("kid"), V::Ptr(_)));
 }
@@ -276,9 +262,7 @@ fn a_circular_identity_can_end_with_a_short_zero_before_the_next_hop() {
             let mut bytes = inline_declaration(class);
             bytes.extend([0; 2]);
             bytes.extend(inline_declaration("moFR_c"));
-            bytes.extend([0; 10]);
-            bytes.extend([0; 2]);
-            bytes.extend(5_u32.to_le_bytes());
+            push_fields(&mut bytes, "00*10 00*2 u32:5");
             bytes.extend(vec![0; if short { 2 } else { 4 }]);
             let end = bytes.len();
             let mut next = inline_declaration("moFromSktEntSurfIdRep_c");
@@ -301,17 +285,11 @@ fn wrapping_identity(class: &str, tail: &[u32]) -> Vec<u8> {
     let mut bytes = inline_declaration(class);
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend(inline_declaration("moFR_c"));
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&7_u32.to_le_bytes());
-    bytes.extend_from_slice(&11_u32.to_le_bytes());
+    push_fields(&mut bytes, "00 00 u32:7 u32:11");
     bytes.extend(inline_declaration("moFromSktEntSurfIdRep_c"));
     bytes.extend_from_slice(&[0, 0]);
     // The second `moFR_c` is a tag of the `moFR_c` class, map index 2.
-    bytes.extend_from_slice(&0x8002_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&5_u32.to_le_bytes());
-    bytes.extend_from_slice(&13_u32.to_le_bytes());
-    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    push_fields(&mut bytes, "u16:0x8002 00 00 u32:5 u32:13 u32:2");
     for word in tail {
         bytes.extend_from_slice(&word.to_le_bytes());
     }
@@ -341,9 +319,7 @@ fn a_circular_identity_ends_its_tail_before_eight_zero_bytes_and_a_handle_block_
     let mut bytes = inline_declaration("moCirPatternSurfIdRep_c");
     bytes.extend([0; 2]);
     bytes.extend(inline_declaration("moFR_c"));
-    bytes.extend([0; 10]);
-    bytes.extend([0; 2]);
-    bytes.extend(3_u32.to_le_bytes());
+    push_fields(&mut bytes, "00*10 00*2 u32:3");
     let end = bytes.len();
     bytes.extend([0; 8]);
     bytes.extend(4400_u32.to_le_bytes());
@@ -412,9 +388,7 @@ fn a_macro_identity_word_does_not_count_the_words_before_a_hop() {
     let tagged = [0x00, 0x80, 0, 0, 0x02, 0x80, 0, 0];
     for _ in 0..3 {
         bytes.extend(tagged);
-        bytes.extend([0; 8]);
-        bytes.extend([3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
-        bytes.extend([0; 8]);
+        push_fields(&mut bytes, "00*8 03 00 00 00 00 00 00 00 01 00 00 00 00*8");
     }
     assert_eq!(read_identity(&bytes).1, end);
 }

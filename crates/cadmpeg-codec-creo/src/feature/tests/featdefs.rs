@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::wire;
 
 use crate::test_support::build_prt;
@@ -65,9 +66,10 @@ fn scan_decodes_featdefs_records_and_parameter_frames() {
 #[test]
 fn scan_decodes_rank_two_featdefs_local_system() {
     let mut payload = b"feat_defs_40\0local_sys\0\xf9\x04\x03\x0f\x18\xe5\x18\xe5".to_vec();
-    payload.extend_from_slice(&[0x2d, 0x08, 0, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0x2d, 0x10, 0, 0, 0, 0, 0, 0]);
-    payload.push(0x18);
+    push_fields(
+        &mut payload,
+        "2d 08 00 00 00 00 00 00 2d 10 00 00 00 00 00 00 18",
+    );
     let data = build_prt("c", &[("FeatDefs", payload)]);
     let scan = container::scan_bytes_ok(data);
 
@@ -377,13 +379,12 @@ fn scan_decodes_named_var_arr_full_width_guess() {
 fn scan_decodes_featdefs_segtab_line_and_arc_rows() {
     let mut payload =
         b"feat_defs_40\0segtab_ptr\0\xf8\x05\xf7\x01\xfb\xe2schema\xf2\xf7\x01\xe2".to_vec();
-    payload.extend_from_slice(&[2, 0, 0, 0, 7, 8, 0xf6, 0, 0, 0xf6, 0xf6, 42, 0xe2, 0xe3]);
-    payload.extend_from_slice(&[3, 0, 0, 0, 8, 9, 10, 1, 0, 11, 12, 43, 0xe2, 0xe3]);
-    payload.extend_from_slice(&[2, 0, 0, 0, 9, 10, 0xf6, 0, 0, 0xf6, 0xf6, 0x80, 0xe3, 0xe2]);
-    payload.extend_from_slice(&[0xe3, 0xe2, 0, 0xf6, 0xe2, 0xc0, 0x80]);
-    payload.extend_from_slice(&[2, 0, 0, 0, 11, 12, 0xf6, 0, 0, 0xf6, 0xf6, 0, 0xe2]);
-    payload.extend_from_slice(&[0xe3, 0xe2, 0, 0xf6, 0xe2]);
-    payload.extend_from_slice(&[5, 1, 0, 0xe4, 13, 0xe4, 0xf6, 0, 2, 0xf6, 0xf6, 4, 0xe2]);
+    push_fields(
+        &mut payload,
+        "02 00 00 00 07 08 f6 00 00 f6 f6 2a e2 e3 03 00 00 00 08 09 0a 01 00 0b 0c 2b e2 e3 \
+             02 00 00 00 09 0a f6 00 00 f6 f6 80 e3 e2 e3 e2 00 f6 e2 c0 80 02 00 00 00 0b 0c f6 \
+             00 00 f6 f6 00 e2 e3 e2 00 f6 e2 05 01 00 e4 0d e4 f6 00 02 f6 f6 04 e2",
+    );
     payload.extend_from_slice(b"dimtab_ptr\0");
     payload.extend_from_slice(&[2, 0, 0, 0, 11, 12, 0xf6, 0, 0, 0xf6, 0xf6, 44, 0xe2]);
     let data = build_prt("c", &[("FeatDefs", payload)]);
@@ -682,9 +683,10 @@ fn scan_includes_named_segtab_prototype_as_data() {
 fn scan_decodes_featdefs_ent_tab_trimmed_entities() {
     let mut payload =
         b"feat_defs_40\0ent_tab\0\xe3entry_ptr(entity_entry)\0schema\xf2\xf7\x01\xe3".to_vec();
-    payload.extend_from_slice(&[42, 0, 100, 101, 0xf6, 0, 0xe3]);
-    payload.extend_from_slice(&[43, 0, 101, 102, 103, 0, 0xe3]);
-    payload.extend_from_slice(&[0x80, 0xe3, 0, 102, 104, 0xf6, 0, 0xe3]);
+    push_fields(
+        &mut payload,
+        "2a 00 64 65 f6 00 e3 2b 00 65 66 67 00 e3 80 e3 00 66 68 f6 00 e3",
+    );
     payload.extend_from_slice(b"vert_tab\0");
     let data = build_prt("c", &[("FeatDefs", payload)]);
     let scan = container::scan_bytes_ok(data.clone());

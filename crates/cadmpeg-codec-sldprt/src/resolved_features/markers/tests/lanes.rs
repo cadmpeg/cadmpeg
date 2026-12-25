@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch-marker lane decode, write-back, and native-validation tests.
 
+use cadmpeg_test_support::bytes::set_fields;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
@@ -69,9 +70,7 @@ fn decode_resolves_each_marker_link_by_trailing_local_id() {
         .windows(marker.len())
         .position(|window| window == marker)
         .expect("first sketch marker");
-    payload[offset + 64..offset + 66].copy_from_slice(&2u16.to_le_bytes());
-    payload[offset + 66..offset + 68].copy_from_slice(&99u16.to_le_bytes());
-    payload[offset + 68..offset + 70].copy_from_slice(&1u16.to_le_bytes());
+    set_fields(&mut payload[offset..], "@64 u16:2 u16:99 u16:1");
     payload[offset + 70..offset + 72].fill(0);
     payload[offset + 72..offset + 80].copy_from_slice(&(-1.0f64).to_le_bytes());
     source.extend(make_block(

@@ -1,6 +1,7 @@
 //! Byte-level tests of the sheet-metal rules.
 
 use crate::test_support::carchive::read_with;
+use cadmpeg_test_support::bytes::push_fields;
 use std::sync::Arc;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -67,11 +68,7 @@ fn a_fold_transform_property_data_ends_at_the_next_object() {
 /// the feature component, two u16 identities, u16 `0` and the u32 `flag`.
 fn fold_own_bytes(flag: u32) -> Vec<u8> {
     let mut bytes = vec![5, 0];
-    bytes.extend_from_slice(&2_u16.to_le_bytes());
-    bytes.extend_from_slice(&0x895_u16.to_le_bytes());
-    bytes.extend_from_slice(&0x49f_u16.to_le_bytes());
-    bytes.extend_from_slice(&[6, 0]);
-    bytes.extend_from_slice(&[0, 0]);
+    push_fields(&mut bytes, "u16:2 u16:0x895 u16:0x49f 06 00 00 00");
     put_u32(&mut bytes, flag);
     bytes.extend_from_slice(&[7, 0]);
     bytes
@@ -112,10 +109,7 @@ fn a_fold_flag_above_one_is_refused() {
 /// A declared `moUnitComponent_c` and its 79-byte body.
 fn unit_component() -> Vec<u8> {
     let mut bytes = crate::test_support::carchive::declaration("moUnitComponent_c");
-    bytes.extend([2, 0, 0, 0]);
-    bytes.extend([0; 39]);
-    bytes.extend([0xff; 16]);
-    bytes.extend([0; 20]);
+    push_fields(&mut bytes, "02 00 00 00 00*39 ff*16 00*20");
     bytes
 }
 

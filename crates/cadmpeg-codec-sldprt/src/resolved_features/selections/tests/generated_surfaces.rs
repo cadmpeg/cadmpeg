@@ -6,6 +6,7 @@ use crate::test_support::carchive::declaration;
 use crate::test_support::records::feature_lane;
 use crate::test_support::records::input_class;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::bytes::push_fields;
 
 #[test]
 fn generated_surface_identity_path_keeps_absent_source_component() {
@@ -15,10 +16,7 @@ fn generated_surface_identity_path_keeps_absent_source_component() {
     payload.extend([0, 0]);
     let offset = payload.len();
     payload.extend(prefix);
-    payload.extend(89u32.to_le_bytes());
-    payload.extend(1u32.to_le_bytes());
-    payload.extend(0x85b5u16.to_le_bytes());
-    payload.extend([0, 0]);
+    push_fields(&mut payload, "u32:89 u32:1 u16:0x85b5 00 00");
     payload.extend(prefix);
     payload.extend(u32::MAX.to_le_bytes());
     payload.extend(2u32.to_le_bytes());
@@ -92,14 +90,9 @@ fn split_surface_queries_reuse_one_scoped_identity_parse() {
     let mut payload = declaration(class_name);
     payload.extend([0, 0]);
     payload.extend(prefix);
-    payload.extend(711u32.to_le_bytes());
-    payload.extend(1u32.to_le_bytes());
-    payload.extend(0x80a7u16.to_le_bytes());
-    payload.extend([0, 0]);
+    push_fields(&mut payload, "u32:711 u32:1 u16:0x80a7 00 00");
     payload.extend(prefix);
-    payload.extend(314u32.to_le_bytes());
-    payload.extend(2u32.to_le_bytes());
-    payload.extend(3u32.to_le_bytes());
+    push_fields(&mut payload, "u32:314 u32:2 u32:3");
     payload.resize(4096, 0x22);
     let lane = FeatureInputLane {
         classes: vec![

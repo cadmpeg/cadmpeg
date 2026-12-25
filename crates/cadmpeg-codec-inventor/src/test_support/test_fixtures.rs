@@ -7,6 +7,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_protein::{
     CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
 };
+use cadmpeg_test_support::bytes::push_fields;
 pub(crate) use cadmpeg_test_support::bytes::push_lp_utf16 as push_utf16;
 use cadmpeg_test_support::bytes::{push_lp, put_u16, put_u32};
 use cadmpeg_test_support::compound::directory_entry;
@@ -1298,10 +1299,7 @@ fn kernel_trailer(kernel: &mut Vec<u8>, product: &str) {
 
 fn kernel_carrier_fixture(kernel: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&2_u16.to_le_bytes());
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(&4_u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:1 u16:2 u32:3 u32:4");
     bytes.extend_from_slice(kernel);
     bytes.extend_from_slice(&5_u32.to_le_bytes());
     bytes.push(1);
@@ -1377,9 +1375,7 @@ pub(crate) fn content(index: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&index.to_le_bytes()[..2]);
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&0x0002_0200u32.to_le_bytes());
-    bytes.extend_from_slice(&0x8000_0003u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:0 u32:0x00020200 u32:0x80000003");
     bytes.extend_from_slice(&index.to_le_bytes());
     bytes
 }

@@ -2,6 +2,7 @@ use super::super::M12345;
 use crate::carchive::reader::Stop;
 use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
+use cadmpeg_test_support::bytes::push_fields;
 
 /// The handle block of three i32 `-12345`, u32 `0`, `version`, 12 zero bytes and i32 `-1`.
 fn long_block(version: u32) -> Vec<u8> {
@@ -45,12 +46,7 @@ fn plane_geometry(block: &[u8], flag: u8, identifier: u32) -> Vec<u8> {
     for index in 0..if flag == 0 { 3 } else { 12 } {
         bytes.extend(f64::from(index).to_le_bytes());
     }
-    bytes.extend(1.0_f64.to_le_bytes());
-    bytes.extend([0; 21]);
-    bytes.extend([0; 4]);
-    bytes.extend(0.5_f64.to_le_bytes());
-    bytes.extend(1.5_f64.to_le_bytes());
-    bytes.extend([0; 24]);
+    push_fields(&mut bytes, "f64:1.0 00*21 00*4 f64:0.5 f64:1.5 00*24");
     bytes
 }
 

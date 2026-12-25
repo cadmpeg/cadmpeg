@@ -26,15 +26,14 @@ use crate::feature::definitions::FeatureSkampItem;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 #[test]
 fn section_solver_entity_identity_and_loci_require_unique_semantics() {
     let definition = base_definition();
-    let constraints = section_skamp_constraints(
-        &definition,
-        &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
-    );
+    let constraints =
+        section_skamp_constraints(&definition, &mint::<SketchId>("creo:model:sketch#917"));
     let mut solver_only = definition.clone();
     *declared_solver_rows(&mut solver_only.relations.as_mut().expect("relations").skamps) =
         vec![crate::feature::definitions::FeatureSkamp {
@@ -86,7 +85,7 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
     assert_eq!(
         section_skamp_constraints(
             &whole_entity_tangent,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[0]
         .0
         .kind,
@@ -130,12 +129,9 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
     );
     synchronize_skamp_count(&mut point_symmetry);
     assert_eq!(
-        section_skamp_constraints(
-            &point_symmetry,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-        )[0]
-        .0
-        .kind,
+        section_skamp_constraints(&point_symmetry, &mint::<SketchId>("creo:model:sketch#917"))[0]
+            .0
+            .kind,
         SectionRelationKind::PointSymmetric {
             first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
@@ -181,12 +177,9 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
         sense: 4,
     };
     assert_eq!(
-        section_skamp_constraints(
-            &point_symmetry,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-        )[0]
-        .0
-        .kind,
+        section_skamp_constraints(&point_symmetry, &mint::<SketchId>("creo:model:sketch#917"))[0]
+            .0
+            .kind,
         SectionRelationKind::PointSymmetric {
             first: SketchLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
@@ -213,12 +206,9 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
         .items[2]
         .sense = 1;
     assert!(matches!(
-        &section_skamp_constraints(
-            &point_symmetry,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-        )[0]
-        .0
-        .kind,
+        &section_skamp_constraints(&point_symmetry, &mint::<SketchId>("creo:model:sketch#917"))[0]
+            .0
+            .kind,
         SectionRelationKind::Native { .. }
     ));
 
@@ -238,7 +228,7 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
         .declared_count += 1;
     let incomplete_constraints = section_skamp_constraints(
         &incomplete_segments,
-        &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+        &mint::<SketchId>("creo:model:sketch#917"),
     );
     assert!(matches!(
         &incomplete_constraints[0].0.kind,
@@ -260,7 +250,7 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
         .items[0]
         .sense = 2;
     assert!(matches!(
-        &section_skamp_constraints(&locus_orientation, &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"))[0]
+        &section_skamp_constraints(&locus_orientation, &mint::<SketchId>("creo:model:sketch#917"))[0]
             .0
             .kind,
         SectionRelationKind::Native {
@@ -306,7 +296,7 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
         "offset:500"
     );
     assert!(matches!(
-        &section_skamp_constraints(&duplicate_entity, &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"))[0]
+        &section_skamp_constraints(&duplicate_entity, &mint::<SketchId>("creo:model:sketch#917"))[0]
             .0
             .kind,
         SectionRelationKind::Native {
@@ -378,14 +368,14 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
     );
     assert!(section_skamp_is_point(&opaque_point, &opaque_point_item));
     assert!(matches!(
-        section_skamp_locus(&opaque_point, &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"), &FeatureSkampItem {
+        section_skamp_locus(&opaque_point, &mint::<SketchId>("creo:model:sketch#917"), &FeatureSkampItem {
                 sense: 4,
                 ..opaque_point_item.clone()
             }),
         Some(SketchLocus::Entity(entity)) if entity.as_str().ends_with(":99")
     ));
     assert!(matches!(
-        section_skamp_midpoint(&opaque_point, &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"), &FeatureSkampItem {
+        section_skamp_midpoint(&opaque_point, &mint::<SketchId>("creo:model:sketch#917"), &FeatureSkampItem {
                 entity_id: 12,
                 sense: 0,
             }, &opaque_point_item, None),
@@ -395,7 +385,7 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
     assert_eq!(
         section_skamp_midpoint(
             &opaque_point,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             &opaque_point_item,
             &FeatureSkampItem {
                 entity_id: 12,
@@ -602,7 +592,7 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
     };
     assert!(section_skamp_is_line(&opaque_line, &opaque_line_item));
     assert!(matches!(
-        section_skamp_locus(&opaque_line, &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"), &FeatureSkampItem {
+        section_skamp_locus(&opaque_line, &mint::<SketchId>("creo:model:sketch#917"), &FeatureSkampItem {
                 sense: 2,
                 ..opaque_line_item
             }),
@@ -644,7 +634,7 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
     assert_eq!(
         section_skamp_constraints(
             &solver_only_point_midpoint,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[0]
         .0
         .kind,
@@ -714,7 +704,7 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
         .expect("skamp header")
         .declared_count = 1;
     assert_eq!(solver_only_section_entity_family(&opaque_line, 101), None);
-    let centered_sketch = SketchId::mint("creo:model:sketch#917").expect("valid test fixture");
+    let centered_sketch = mint::<SketchId>("creo:model:sketch#917");
     let centered_items = &opaque_line
         .relations
         .as_ref()
@@ -791,7 +781,7 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &opaque_line,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&BTreeMap::from([(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:101".to_string())
                     .expect("valid test fixture"),
@@ -810,7 +800,7 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &opaque_line,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&BTreeMap::from([
                 (
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:100".to_string())
@@ -837,7 +827,7 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &opaque_line,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&BTreeMap::from([
                 (
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:100".to_string())

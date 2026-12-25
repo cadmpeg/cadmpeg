@@ -245,6 +245,7 @@ pub(crate) fn sketch_pairs(bytes: &[u8]) -> Vec<Binary64Pair<SketchBinary64PairF
 
 #[cfg(test)]
 mod tests {
+    use cadmpeg_test_support::bytes::push_fields;
     fn datum_plane_pairs(bytes: &[u8]) -> Vec<super::Binary64Pair<super::DatumPlanePairForm>> {
         super::datum_plane_pairs(bytes)
     }
@@ -260,11 +261,10 @@ mod tests {
     #[test]
     fn om_datum_plane_object_scalar_pairs_require_the_complete_discriminator() {
         let mut bytes = vec![0x7f, 0x01, 0x01, 0xff];
-        bytes.extend_from_slice(&[
-            0x6d, 0x00, 0xf0, 0x08, 0x02, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80,
-            0x86, 0x02, 0x00, 0x03,
-        ]);
-        bytes.extend_from_slice(&[0x30, 0x24, 0, 0, 0, 0, 0, 0]);
+        push_fields(
+            &mut bytes,
+            "6d 00 f0 08 02 03 01 03 01 c0 45 04 00 80 86 02 00 03 30 24 00 00 00 00 00 00",
+        );
         bytes.push(0);
         bytes.extend_from_slice(&[0xb0, 0x34, 0, 0, 0, 0, 0, 0]);
         let pairs = datum_plane_pairs(&bytes);
@@ -284,11 +284,10 @@ mod tests {
     #[test]
     fn om_datum_csys_scalar_pairs_require_discriminator_and_separator() {
         let mut bytes = vec![0x2f, 0x2f, 0x41, 0x6d, 0x00, 0xf0];
-        bytes.extend_from_slice(&[
-            0x08, 0x02, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02, 0x00,
-            0x03,
-        ]);
-        bytes.extend_from_slice(&[0x30, 0x24, 0, 0, 0, 0, 0, 0]);
+        push_fields(
+            &mut bytes,
+            "08 02 03 01 03 01 c0 45 04 00 80 86 02 00 03 30 24 00 00 00 00 00 00",
+        );
         bytes.push(0);
         bytes.extend_from_slice(&[0xb0, 0x34, 0, 0, 0, 0, 0, 0]);
         let pairs = object_pairs(&bytes);
@@ -329,10 +328,10 @@ mod tests {
 
         let mut bytes = vec![0xaa, 0x00];
         let discriminator_offset = bytes.len();
-        bytes.extend_from_slice(&[
-            0x14, 0x14, 0x41, 0x00, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86,
-            0x02, 0x00, 0x03,
-        ]);
+        push_fields(
+            &mut bytes,
+            "14 14 41 00 03 01 03 01 c0 45 04 00 80 86 02 00 03",
+        );
         let first_offset = bytes.len();
         bytes.extend_from_slice(&shifted_f64_bytes(10.0));
         let second_offset = bytes.len();

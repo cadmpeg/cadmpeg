@@ -4,6 +4,7 @@
 use crate::decode::complete_resolved_configuration_parameter_snapshots;
 use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 #[test]
@@ -11,9 +12,9 @@ fn resolved_configuration_snapshots_inherit_only_independent_parameter_values() 
     use crate::design_read::parameters::{Parameter, ParameterValue};
 
     let mut read = crate::design_read::DesignRead::default();
-    let independent = ParameterId::mint("synthetic:test:id#independent").expect("identity grammar");
-    let overridden = ParameterId::mint("synthetic:test:id#overridden").expect("identity grammar");
-    let dependent = ParameterId::mint("synthetic:test:id#dependent").expect("identity grammar");
+    let independent = mint::<ParameterId>("synthetic:test:id#independent");
+    let overridden = mint::<ParameterId>("synthetic:test:id#overridden");
+    let dependent = mint::<ParameterId>("synthetic:test:id#dependent");
     let parameter = |id: ParameterId, value, dependencies: Vec<ParameterId>| Parameter {
         id,
         owner: None,
@@ -44,8 +45,7 @@ fn resolved_configuration_snapshots_inherit_only_independent_parameter_values() 
             vec![independent.clone()],
         ),
     ];
-    let configuration =
-        ConfigurationId::mint("synthetic:test:id#resolved").expect("identity grammar");
+    let configuration = mint::<ConfigurationId>("synthetic:test:id#resolved");
     read.values.insert(
         configuration.clone(),
         BTreeMap::from([(

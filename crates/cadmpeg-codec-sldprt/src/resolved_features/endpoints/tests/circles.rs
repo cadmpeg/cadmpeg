@@ -12,6 +12,7 @@ use crate::resolved_features::endpoints::extended_geometry_full_circle;
 use crate::resolved_features::endpoints::legacy_coordinate_circle_radius;
 use crate::test_support::sketch_records::{lane_marker, marker_payload};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
 const EPS_RADIUS: f64 = 1.0e-12;
 
@@ -19,17 +20,11 @@ const EPS_RADIUS: f64 = 1.0e-12;
 fn current_coordinate_circle_uses_its_complete_square_handle_grid() {
     let mut payload = vec![0; 284];
     payload[..SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
-    payload[5..13].copy_from_slice(&[0xff; 8]);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..35].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[35..39].copy_from_slice(&[0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&[0x1e, 0x00]);
-    payload[82..86].copy_from_slice(&1u32.to_le_bytes());
-    payload[92..96].copy_from_slice(&(-2i32).to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@5 ff*8 00 00 80 bf u32:2 @23 04 00 02 00 u16:1 @31 00 00 80 bf 00 00 04 00 @48 \
+             f64:1.0 @64 1e 00 @82 u32:1 @92 i32:-2",
+    );
     payload[142..142 + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
     let entity = |id: &str, ordinal, offset, kind, coordinates_m: Option<[f64; 2]>| {
         let mut constructed_marker =
@@ -73,15 +68,11 @@ fn current_coordinate_circle_uses_its_complete_square_handle_grid() {
 #[test]
 fn legacy_coordinate_circle_uses_its_trailing_radial_point() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 162 + LEGACY_SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&[0x1e, 0x00]);
-    payload[66..74].copy_from_slice(&0.037f64.to_le_bytes());
-    payload[74..82].copy_from_slice(&0.012f64.to_le_bytes());
-    payload[84..86].copy_from_slice(&2u16.to_le_bytes());
-    payload[86..90].copy_from_slice(&[0x19, 0x82, 0x02, 0x00]);
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 05 00 01 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 @64 1e 00 \
+             f64:0.037 f64:0.012 @84 u16:2 19 82 02 00",
+    );
     payload[90..94].fill(0xff);
     payload[98..102].copy_from_slice(&[0x19, 0x82, 0x01, 0x00]);
     payload[102..106].fill(0xff);
@@ -127,18 +118,11 @@ fn extended_full_circle_uses_center_and_radial_point_roster() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[29..31].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..60].copy_from_slice(&[0x02, 0x00, 0x02, 0x00]);
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&1i32.to_le_bytes());
-    payload[78..94].copy_from_slice(&[
-        0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff,
-        0xff,
-    ]);
+    set_fields(
+        &mut payload,
+        "@23 05 00 01 00 01 00 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 02 00 02 00 u32:1 \
+             f64:-1.0 i32:1 @78 fe ff ff ff fe ff ff ff fe ff ff ff fe ff ff ff",
+    );
     payload[104..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     let entity = |id: &str, offset, kind, coordinates_m: Option<[f64; 2]>| {
         lane_marker(id, "feature", 0, offset, kind, coordinates_m)
@@ -168,19 +152,11 @@ fn extended_geometry_kind_one_full_circle_uses_explicit_center_index() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[17..21].copy_from_slice(&1u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..60].copy_from_slice(&[0x02, 0x00, 0x02, 0x00]);
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&(-1i32).to_le_bytes());
-    payload[76..78].copy_from_slice(&1u16.to_le_bytes());
-    payload[78..94].copy_from_slice(&[
-        0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff,
-        0xff,
-    ]);
+    set_fields(
+        &mut payload,
+        "@17 u32:1 @23 05 00 01 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 02 00 02 \
+             00 u32:1 f64:-1.0 i32:-1 u16:1 fe ff ff ff fe ff ff ff fe ff ff ff fe ff ff ff",
+    );
     payload[104..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     let entity = |id: &str, offset, kind, coordinates_m: Option<[f64; 2]>| {
         lane_marker(id, "feature", 0, offset, kind, coordinates_m)
@@ -216,19 +192,11 @@ fn extended_profile_circle_accepts_one_unambiguous_radial_interpretation() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[17..21].copy_from_slice(&1u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[29..31].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..60].copy_from_slice(&[0x03, 0x00, 0x03, 0x00]);
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&1i32.to_le_bytes());
-    payload[78..94].copy_from_slice(&[
-        0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff,
-        0xff,
-    ]);
+    set_fields(
+        &mut payload,
+        "@17 u32:1 @23 04 00 02 00 01 00 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 03 00 03 \
+             00 u32:1 f64:-1.0 i32:1 @78 fe ff ff ff fe ff ff ff fe ff ff ff fe ff ff ff",
+    );
     payload[104..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     let entity = |id: &str, offset, object_index, kind, coordinates_m: Option<[f64; 2]>| {
         lane_marker(id, "feature", 0, offset, kind, coordinates_m)
@@ -297,9 +265,7 @@ fn extended_profile_circle_accepts_one_unambiguous_radial_interpretation() {
         Some(([0.0, 0.0], 3.0))
     );
     payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[17..21].copy_from_slice(&1u32.to_le_bytes());
-    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[56..60].copy_from_slice(&[0x03, 0x00, 0x03, 0x00]);
+    set_fields(&mut payload, "@17 u32:1 @23 04 00 02 00 @56 03 00 03 00");
     payload[104..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
 
     let mut conflicting = entities.clone();
@@ -314,22 +280,12 @@ fn extended_profile_circle_accepts_one_unambiguous_radial_interpretation() {
 #[test]
 fn current_profile_circle_dimension_uses_one_based_radial_roster() {
     let mut payload = marker_payload(SKETCH_MARKER, 145 + SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&1u32.to_le_bytes());
-    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[29..31].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&2u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&2u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&(-1i32).to_le_bytes());
-    payload[78..94].copy_from_slice(&[
-        0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff,
-        0xff,
-    ]);
-    payload[126..128].copy_from_slice(&4u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:1 @23 04 00 02 00 u16:1 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:2 \
+             u16:2 u32:1 f64:-1.0 i32:-1 @78 fe ff ff ff fe ff ff ff fe ff ff ff fe ff ff ff @126 \
+             u16:4",
+    );
     payload[128..132].copy_from_slice(CLASS_MARKER);
     payload[132..134].copy_from_slice(&11u16.to_le_bytes());
     payload[134..145].copy_from_slice(b"sgCircleDim");
@@ -377,14 +333,10 @@ fn compact_legacy_repeated_radial_records_define_full_circles() {
     let mut record = vec![0; 90 + LEGACY_SKETCH_MARKER.len()];
     record[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
     record[5..13].fill(0xff);
-    record[13..17].copy_from_slice(&1u32.to_le_bytes());
-    record[19..25].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    record[25..27].copy_from_slice(&1u16.to_le_bytes());
-    record[31] = 4;
-    record[42..46].copy_from_slice(&[1, 0, 1, 0]);
-    record[46..50].copy_from_slice(&1u32.to_le_bytes());
-    record[50..58].copy_from_slice(&(-1.0f64).to_le_bytes());
-    record[58..62].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(
+        &mut record,
+        "@13 u32:1 @19 04 00 02 00 01 00 u16:1 @31 04 @42 01 00 01 00 u32:1 f64:-1.0 u32:1",
+    );
     for cell in record[64..80].chunks_exact_mut(4) {
         cell.copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -397,10 +349,10 @@ fn compact_legacy_repeated_radial_records_define_full_circles() {
         payload[marker_offset..marker_offset + LEGACY_SKETCH_MARKER.len()]
             .copy_from_slice(LEGACY_SKETCH_MARKER);
         payload[marker_offset + 5..marker_offset + 13].fill(0xff);
-        payload[marker_offset + 13..marker_offset + 17].copy_from_slice(&1u32.to_le_bytes());
-        payload[marker_offset + 19..marker_offset + 25]
-            .copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-        payload[marker_offset + 31] = 4;
+        set_fields(
+            &mut payload[marker_offset..],
+            "@13 u32:1 @19 04 00 02 00 01 00 @31 04",
+        );
     }
     payload[205..213].fill(0);
     payload[circle_offset..].copy_from_slice(&record);
@@ -471,9 +423,10 @@ fn compact_legacy_terminal_diameter_circle_uses_embedded_coordinate_roster() {
                 .copy_from_slice(&id.to_le_bytes());
             payload[offset + relative + 4..offset + relative + 8].fill(0xff);
         }
-        payload[offset + 80..offset + 86].copy_from_slice(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff]);
-        payload[offset + 120..offset + 124].copy_from_slice(&2u32.to_le_bytes());
-        payload[offset + 128..offset + 132].copy_from_slice(&10u32.to_le_bytes());
+        set_fields(
+            &mut payload[offset..],
+            "@80 00 00 fe ff ff ff @120 u32:2 @128 u32:10",
+        );
     };
     let embedded_geometry = |payload: &mut [u8], offset: usize, coordinates: [f64; 2]| {
         payload[offset..offset + marker_size].copy_from_slice(LEGACY_SKETCH_MARKER);
@@ -499,16 +452,11 @@ fn compact_legacy_terminal_diameter_circle_uses_embedded_coordinate_roster() {
 
     payload[circle_offset..circle_offset + marker_size].copy_from_slice(LEGACY_SKETCH_MARKER);
     payload[circle_offset + 5..circle_offset + 13].fill(0xff);
-    payload[circle_offset + 13..circle_offset + 17].copy_from_slice(&1u32.to_le_bytes());
-    payload[circle_offset + 19..circle_offset + 25]
-        .copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[circle_offset + 25..circle_offset + 27].copy_from_slice(&1u16.to_le_bytes());
-    payload[circle_offset + 31..circle_offset + 42]
-        .copy_from_slice(&[0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    payload[circle_offset + 42..circle_offset + 44].copy_from_slice(&4u16.to_le_bytes());
-    payload[circle_offset + 46..circle_offset + 50].copy_from_slice(&1u32.to_le_bytes());
-    payload[circle_offset + 50..circle_offset + 58].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[circle_offset + 102..circle_offset + 104].copy_from_slice(&3u16.to_le_bytes());
+    set_fields(
+        &mut payload[circle_offset..],
+        "@13 u32:1 @19 04 00 02 00 01 00 u16:1 @31 04 00 00 00 00 00 00 00 00 00 00 u16:4 @46 \
+             u32:1 f64:-1.0 @102 u16:3",
+    );
     payload[circle_offset + 104..circle_offset + 108].copy_from_slice(CLASS_MARKER);
     payload[circle_offset + 108..circle_offset + 110].copy_from_slice(&11u16.to_le_bytes());
     payload[circle_offset + 110..circle_offset + 121].copy_from_slice(b"sgCircleDim");
@@ -549,13 +497,11 @@ fn packed_compact_legacy_curves_use_the_coordinate_roster() {
     let mut payload = vec![0; 76 + LEGACY_SKETCH_MARKER.len()];
     payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
     payload[5..13].fill(0xff);
-    payload[19..25].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[29] = 5;
-    payload[40..48].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[48..52].copy_from_slice(&[1, 0, 2, 0]);
-    payload[56..64].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[66..68].copy_from_slice(&1u16.to_le_bytes());
-    payload[72..76].copy_from_slice(&3u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@19 04 00 02 00 01 00 @29 05 @40 f64:1.0 01 00 02 00 @56 f64:-1.0 @66 u16:1 @72 \
+             u32:3",
+    );
     payload[76..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     assert_eq!(
@@ -566,10 +512,7 @@ fn packed_compact_legacy_curves_use_the_coordinate_roster() {
     assert!(!super::legacy_undetailed_profile_line(&payload, 0));
     assert!(!super::marker_is_selected_construction_line(&payload, 0));
 
-    payload[13..17].copy_from_slice(&1u32.to_le_bytes());
-    payload[23..25].copy_from_slice(&2u16.to_le_bytes());
-    payload[29] = 12;
-    payload[66..68].copy_from_slice(&2u16.to_le_bytes());
+    set_fields(&mut payload, "@13 u32:1 @23 u16:2 @29 0c @66 u16:2");
     assert_eq!(
         super::packed_compact_legacy_curve_endpoint_indices(&payload, 0),
         Some([1, 2])
@@ -594,14 +537,11 @@ fn equal_index_coordinate_roster_carries_center_and_following_radial_point() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[29..31].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x01, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..60].copy_from_slice(&[2, 0, 2, 0]);
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@23 05 00 01 00 01 00 u16:1 00 00 80 bf 00 00 01 00 @48 f64:1.0 02 00 02 00 u32:1 \
+             f64:-1.0 u32:1",
+    );
     for cell in payload[78..94].chunks_exact_mut(4) {
         cell.copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -641,13 +581,11 @@ fn equal_index_coordinate_roster_carries_center_and_following_radial_point() {
 #[test]
 fn dimensioned_extended_full_circle_uses_center_and_radial_point_roster() {
     let mut payload = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 72);
-    payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[29..31].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..60].copy_from_slice(&[0x02, 0x00, 0x02, 0x00]);
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@23 05 00 01 00 01 00 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 02 00 02 00 u32:1 \
+             f64:-1.0",
+    );
     payload.extend_from_slice(CLASS_MARKER);
     payload.extend_from_slice(&11u16.to_le_bytes());
     payload.extend_from_slice(b"moDimText_c");
@@ -669,12 +607,10 @@ fn dimensioned_extended_full_circle_uses_center_and_radial_point_roster() {
         Some(([1.0, 1.0], 2.0))
     );
     let mut tagged = payload[..72].to_vec();
-    tagged.extend_from_slice(&[0x1d, 0x81, 0xff, 0xfe, 0xff, 0x02, 0x4d, 0x00]);
-    tagged.extend_from_slice(&[0x35, 0x00]);
-    tagged.extend_from_slice(&[0; 16]);
-    tagged.extend_from_slice(&[0; 8]);
-    tagged.extend_from_slice(&1u32.to_le_bytes());
-    tagged.extend_from_slice(&[0x1f, 0x81, 0xff, 0xfe, 0xff, 0x06]);
+    push_fields(
+        &mut tagged,
+        "1d 81 ff fe ff 02 4d 00 35 00 00*16 00*8 u32:1 1f 81 ff fe ff 06",
+    );
     assert_eq!(
         equal_index_coordinate_roster_full_circle(&tagged, &circle, &markers),
         Some(([1.0, 1.0], 2.0))
@@ -699,22 +635,12 @@ fn dimensioned_extended_full_circle_uses_center_and_radial_point_roster() {
 #[test]
 fn wide_legacy_full_circle_uses_adjacent_center_and_radial_markers() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 112 + LEGACY_SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&1u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[29..31].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..68].copy_from_slice(&[0x02, 0x00, 0x02, 0x00]);
-    payload[68..72].copy_from_slice(&1u32.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[80..84].copy_from_slice(&1i32.to_le_bytes());
-    payload[84..86].copy_from_slice(&4u16.to_le_bytes());
-    payload[86..102].copy_from_slice(&[
-        0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff,
-        0xff,
-    ]);
-    payload[104..108].copy_from_slice(&6u32.to_le_bytes());
-    payload[108..112].copy_from_slice(&3u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:1 @23 04 00 02 00 01 00 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 @64 02 00 \
+             02 00 u32:1 f64:-1.0 i32:1 u16:4 fe ff ff ff fe ff ff ff fe ff ff ff fe ff ff ff \
+             @104 u32:6 u32:3",
+    );
     payload[112..].copy_from_slice(LEGACY_SKETCH_MARKER);
     let entity = |id: &str, offset, kind, coordinates_m: Option<[f64; 2]>| {
         lane_marker(id, "feature", 0, offset, kind, coordinates_m)
@@ -800,21 +726,12 @@ fn wide_legacy_full_circle_uses_adjacent_center_and_radial_markers() {
 #[test]
 fn legacy_profile_radial_circle_requires_one_selected_radial_locus() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 112 + LEGACY_SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&1u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[29..31].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..68].copy_from_slice(&[0x01, 0x00, 0x01, 0x00]);
-    payload[68..72].copy_from_slice(&1u32.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[80..84].copy_from_slice(&1i32.to_le_bytes());
-    payload[86..102].copy_from_slice(&[
-        0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff,
-        0xff,
-    ]);
-    payload[104..108].copy_from_slice(&2u32.to_le_bytes());
-    payload[108..112].copy_from_slice(&2u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:1 @23 04 00 02 00 01 00 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 @64 01 00 \
+             01 00 u32:1 f64:-1.0 i32:1 @86 fe ff ff ff fe ff ff ff fe ff ff ff fe ff ff ff @104 \
+             u32:2 u32:2",
+    );
     payload[112..].copy_from_slice(LEGACY_SKETCH_MARKER);
     let entity = |id: &str, offset, kind, coordinates_m: Option<[f64; 2]>| {
         lane_marker(id, "feature", 0, offset, kind, coordinates_m)
@@ -852,9 +769,7 @@ fn extended_coordinate_ellipse_uses_its_complete_corner_grid() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         134 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
+    set_fields(&mut payload, "@17 u32:2 @23 05 00 01 00 u16:1");
     payload[134..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     let entity = |id: &str, ordinal, offset, kind, coordinates_m: Option<[f64; 2]>| {
         let mut constructed_marker =

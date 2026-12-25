@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_test_support::ids::mint;
 
 /// A variable fillet with a station at each of `stations` millimetres along z,
 /// on a joined edge from 0 to 20 when `joined`.
@@ -9,8 +10,7 @@ fn variable_fillet(stations: &[f64], joined: bool) -> operation::Operation {
     let edge_read = if joined {
         operands::EdgeRead::Historical {
             edges: vec![operands::InputEdge {
-                id: cadmpeg_ir::ids::HistoricalEdgeId::mint("inventor:input-edge#synthetic-9")
-                    .expect("edge id"),
+                id: mint::<cadmpeg_ir::ids::HistoricalEdgeId>("inventor:input-edge#synthetic-9"),
                 selector: 9,
                 sample: EdgeGeometry {
                     start: point(0.0, 0.0, 0.0),

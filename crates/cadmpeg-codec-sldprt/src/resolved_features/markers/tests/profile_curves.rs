@@ -8,6 +8,7 @@ use crate::resolved_features::markers::inline_arc_coordinates;
 use crate::resolved_features::markers::marker_coordinates;
 use crate::resolved_features::markers::sketch_input_entities;
 use crate::test_support::sketch_records::marker_payload;
+use cadmpeg_test_support::bytes::set_fields;
 
 fn compact_legacy_142_profile_curve_payload(
     tag: [u8; 2],
@@ -16,11 +17,10 @@ fn compact_legacy_142_profile_curve_payload(
     end: [f64; 2],
 ) -> Vec<u8> {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 142 + LEGACY_SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 04 00 02 00 u16:1 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0",
+    );
     payload[56..64].fill(0);
     payload[64..66].copy_from_slice(&tag);
     payload[66..74].copy_from_slice(&auxiliary[0].to_le_bytes());

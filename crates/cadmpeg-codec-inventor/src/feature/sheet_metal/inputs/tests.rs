@@ -8,6 +8,7 @@ use crate::feature::operation::{
 };
 use crate::feature::{PmDcFeaturePropertyKind as Kind, PmDcFeatureReferenceFamily as Family};
 use crate::test_support::sheet_metal::{list, property, reference, Fixture};
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn paired_inputs_select_their_own_complete_independent_rows() {
@@ -61,8 +62,7 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
     .expect("operands");
     let selection = EdgeRead::Generated {
         edges: vec![GeneratedEdge {
-            feature: cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#base")
-                .expect("producer"),
+            feature: mint::<cadmpeg_ir::design::ids::FeatureId>("test:design:feature#base"),
             local_id: cadmpeg_core::text::NonBlankString::new("cap").expect("name"),
         }],
         native: fixture.property(reference(11)).expect("selection").id(),

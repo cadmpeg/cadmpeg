@@ -2,17 +2,15 @@
 
 use super::*;
 use super::{face_placement, projection};
+use cadmpeg_test_support::bytes::push_fields;
 
 fn spline_point_bytes(ordinal: u32, spline: u32, point: u32, mapped: bool) -> Vec<u8> {
     let mut bytes = if mapped {
         let mut bytes = content(ordinal);
-        bytes.extend_from_slice(&(-1i32).to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(&6u16.to_le_bytes());
-        bytes.extend_from_slice(&0x3000u16.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
+        push_fields(
+            &mut bytes,
+            "i32:-1 u32:0 u16:6 u16:0x3000 u32:1 u32:0 u32:0",
+        );
         bytes.extend_from_slice(&spline.to_le_bytes());
         bytes.extend_from_slice(&0.0f64.to_le_bytes());
         bytes.extend(list(6, &[]));

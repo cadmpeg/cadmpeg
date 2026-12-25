@@ -1,6 +1,7 @@
 use super::super::dimension::{component_dimension_handle, featdimhandle};
 use super::*;
 use crate::test_support::carchive::read_with_classes;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn component_handle(version: u32, gap: usize, following: &str) -> (Vec<u8>, usize) {
     let mut bytes = declaration("moUnitComponent_c");
@@ -27,17 +28,12 @@ fn component_handle(version: u32, gap: usize, following: &str) -> (Vec<u8>, usiz
             14
         }
     ]);
-    bytes.extend([0, 0xff, 0xff, 0xff, 0xff]);
-    bytes.extend([0; 6]);
-    bytes.extend(7_u16.to_le_bytes());
-    bytes.extend([0; 6]);
+    push_fields(&mut bytes, "00 ff ff ff ff 00*6 u16:7 00*6");
     for _ in 0..4 {
         bytes.extend([0xff, 0xfe, 0xff, 0]);
     }
     bytes.extend(vec![0; gap]);
-    bytes.extend([0xff, 0xfe, 0xff, 0]);
-    bytes.extend([0; 40]);
-    bytes.extend([0xff, 0xfe, 0xff, 0]);
+    push_fields(&mut bytes, "ff fe ff 00 00*40 ff fe ff 00");
     let end = bytes.len();
     bytes.extend(declaration(following));
     (bytes, end)

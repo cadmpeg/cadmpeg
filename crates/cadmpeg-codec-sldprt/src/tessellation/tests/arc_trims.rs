@@ -6,6 +6,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn circular_arc_trim_disambiguates_coincident_planar_supports() {
@@ -66,6 +67,6 @@ fn circular_arc_trim_disambiguates_coincident_planar_supports() {
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![target]);
     assert_eq!(
         ir.model.tessellations[0].of.body().cloned(),
-        Some(BodyId::mint("synthetic:test:body#body").expect("identity grammar"))
+        Some(mint::<BodyId>("synthetic:test:body#body"))
     );
 }

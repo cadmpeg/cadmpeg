@@ -8,6 +8,7 @@ use crate::om::{
     operation_state_journal, operation_state_journal_groups_before_boundary,
     operation_state_journal_start, operation_state_messages,
 };
+use cadmpeg_test_support::bytes::push_fields;
 
 #[test]
 fn operation_state_messages_decode_text_value_and_severity() {
@@ -67,15 +68,11 @@ fn operation_state_group_table_decodes_list_pair_and_empty_groups() {
 #[test]
 fn operation_state_group_table_anchors_to_counter_map_boundary() {
     let mut bytes = vec![0xaa, 0xbb, 0xcc];
-    bytes.extend([
-        0x01, 0x00, 0x01, 0x03, 0x4a, 0x83, 0xba, 0x01, 0xff, 0x4a, 0x83, 0xb7, 0x02, 0xff, 0x01,
-        0x01, 0x01, 0x02, 0x4f, 0xf1, 0x04, 0x2d, 0x83, 0xe1, 0xff, 0xff, 0x01, 0x01, 0x00, 0x01,
-        0x01,
-    ]);
-    bytes.extend([
-        0x05, 0x01, 0x83, 0x20, 0x01, 0x02, 0x4e, 0x05, 0x02, 0x90, 0x12, 0x34, 0x03, 0x04, 0x4e,
-    ]);
-    bytes.extend([0x99; 16]);
+    push_fields(
+        &mut bytes,
+        "01 00 01 03 4a 83 ba 01 ff 4a 83 b7 02 ff 01 01 01 02 4f f1 04 2d 83 e1 ff ff 01 01 \
+             00 01 01 05 01 83 20 01 02 4e 05 02 90 12 34 03 04 4e 99*16",
+    );
 
     let map = crate::om::state_counter::StateCounterMap::read(&bytes, 0).expect("counter map");
     let table = crate::test_support::with_decode_context(|ctx| {

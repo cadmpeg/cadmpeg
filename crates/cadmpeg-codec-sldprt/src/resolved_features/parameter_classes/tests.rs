@@ -9,6 +9,7 @@ use super::{
 use crate::records::{ArchiveParameterClass, FeatureInputLane};
 use crate::test_support::carchive::{config_object_stream, config_object_stream_declaring};
 use crate::test_support::container::{make_block, outer_header, scan};
+use cadmpeg_test_support::ids::mint;
 
 /// The map count the synthetic `Config-0` stream of
 /// [`config_object_stream_declaring`] ends at; it declares its class at 7.
@@ -584,7 +585,7 @@ fn a_proven_count_is_added_to_the_feature_without_an_f64() {
             .map(String::as_str),
         Some("1")
     );
-    let feature_id = cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#feature").unwrap();
+    let feature_id = mint::<cadmpeg_ir::design::ids::FeatureId>("synthetic:test:id#feature");
     let node = crate::design_read::nodes::Node {
         id: feature_id.clone(),
         name: None,
@@ -595,7 +596,7 @@ fn a_proven_count_is_added_to_the_feature_without_an_f64() {
         repeats: None,
     };
     let mut parameters = [crate::design_read::parameters::Parameter {
-        id: cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").unwrap(),
+        id: mint::<cadmpeg_ir::design::ids::ParameterId>("synthetic:test:id#parameter"),
         owner: Some(feature_id),
         ordinal: 0,
         name: "D2".into(),

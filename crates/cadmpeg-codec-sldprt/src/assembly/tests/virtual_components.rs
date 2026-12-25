@@ -6,6 +6,7 @@ use super::{
 };
 use crate::loss::SldprtLossCode;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 
 fn body(id: &str) -> cadmpeg_ir::topology::Body {
     json::from_value(cadmpeg_core::json!({ "id": id, "kind": "solid" })).expect("a body")
@@ -25,8 +26,7 @@ fn a_virtual_component_held_in_the_document_owns_the_bodies_of_its_section() {
     )
     .expect("native project")
     .into_projection();
-    let definition = cadmpeg_ir::ids::ProductDefinitionId::mint("sldprt:assembly:model#13")
-        .expect("the virtual component definition identity");
+    let definition = mint::<cadmpeg_ir::ids::ProductDefinitionId>("sldprt:assembly:model#13");
     assert_eq!(
         occurrence(&projection, "sldprt:assembly:occurrence#11").prototype,
         definition

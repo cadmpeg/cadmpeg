@@ -119,6 +119,7 @@ pub(super) fn curve_source(value: &V) -> Option<u32> {
 mod tests {
     use super::{at, options, WalkedSweepOptions};
     use crate::test_support::carchive::reader_over;
+    use cadmpeg_test_support::bytes::push_fields;
 
     fn read(edit: impl FnOnce(&mut Vec<u8>)) -> Option<WalkedSweepOptions> {
         let mut bytes = vec![0; options::LEN];
@@ -167,9 +168,7 @@ mod tests {
     fn the_options_of_a_surface_sweep_stand_after_the_reference_of_its_path() {
         let mut bytes = vec![0; 20];
         let component = bytes.len();
-        bytes.extend_from_slice(&[0xff; 16]);
-        bytes.extend_from_slice(&[0; 9]);
-        bytes.extend_from_slice(&1.0_f64.to_le_bytes());
+        push_fields(&mut bytes, "ff*16 00*9 f64:1.0");
         bytes.push(0);
         bytes.extend_from_slice(&[0xff; 8]);
         let end = bytes.len();

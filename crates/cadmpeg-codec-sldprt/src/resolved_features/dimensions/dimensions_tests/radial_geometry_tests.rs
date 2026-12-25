@@ -6,6 +6,7 @@ use super::super::{
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind, SketchInputLink};
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 use crate::test_support::sketch_records::marker_payload;
+use cadmpeg_test_support::bytes::set_fields;
 
 #[test]
 fn arc_dimension_center_requires_one_matching_radial_witness() {
@@ -205,16 +206,11 @@ fn terminal_radial_address_resolves_every_consecutive_equal_radius_pair() {
 #[test]
 fn extended_terminal_radial_record_carries_a_one_based_roster_address() {
     let mut payload = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 112);
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&12u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&12u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&(-1i32).to_le_bytes());
-    payload[76..78].copy_from_slice(&11u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 04 00 02 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:12 \
+             u16:12 u32:1 f64:-1.0 i32:-1 u16:11",
+    );
     for at in (78..94).step_by(4) {
         payload[at..at + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -236,15 +232,11 @@ fn duplicated_extended_curve_address_identifies_a_radial_circle_roster() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         112 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&7u16.to_le_bytes());
-    payload[66..68].copy_from_slice(&7u16.to_le_bytes());
-    payload[68..72].copy_from_slice(&1u32.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[80..84].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 04 00 02 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 @64 u16:7 \
+             u16:7 u32:1 f64:-1.0 u32:1",
+    );
     payload[112..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
 
     assert_eq!(extended_radial_circle_index(&payload, 0), Some(7));

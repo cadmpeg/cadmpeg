@@ -7,6 +7,7 @@ use crate::resolved_features::selections::coordinate_marker_local_links;
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 use crate::resolved_features::SKETCH_MARKER;
 use crate::test_support::sketch_records::marker_payload;
+use cadmpeg_test_support::bytes::set_fields;
 
 use super::super::raw2;
 #[test]
@@ -14,13 +15,10 @@ fn indexed_profile_framing_distinguishes_vertices_lines_and_arcs() {
     let mut vertex = vec![0; 74];
     vertex[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     vertex[5..13].fill(0xff);
-    vertex[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    vertex[17..21].copy_from_slice(&1u32.to_le_bytes());
-    vertex[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    vertex[27..29].copy_from_slice(&1u16.to_le_bytes());
-    vertex[56..58].copy_from_slice(&[0x1e, 0x00]);
-    vertex[58..66].copy_from_slice(&0.025f64.to_le_bytes());
-    vertex[66..74].copy_from_slice(&0.01f64.to_le_bytes());
+    set_fields(
+        &mut vertex,
+        "@13 00 00 80 bf u32:1 @23 04 00 02 00 u16:1 @56 1e 00 f64:0.025 f64:0.01",
+    );
     assert!(indexed_profile_vertex(&vertex, 0));
     assert_eq!(raw2(marker_coordinates(&vertex, 0)), Some([0.025, 0.01]));
     vertex[..SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
@@ -28,14 +26,11 @@ fn indexed_profile_framing_distinguishes_vertices_lines_and_arcs() {
     assert_eq!(raw2(marker_coordinates(&vertex, 0)), Some([0.025, 0.01]));
     vertex.resize(112 + LEGACY_EXTENDED_SKETCH_MARKER.len(), 0);
     vertex[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    vertex[17..21].copy_from_slice(&4u32.to_le_bytes());
-    vertex[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    vertex[27..31].copy_from_slice(&[1, 0, 1, 0]);
-    vertex[64..66].copy_from_slice(&[0x1e, 0x00]);
-    vertex[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    vertex[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    vertex[68..72].copy_from_slice(&1u32.to_le_bytes());
-    vertex[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut vertex,
+        "@17 u32:4 @23 04 00 02 00 01 00 01 00 @64 1e 00 @31 00 00 80 bf 00 00 04 00 @48 \
+             f64:1.0 @68 u32:1 f64:-1.0",
+    );
     vertex[80..84].copy_from_slice(&u32::MAX.to_le_bytes());
     vertex[84..86].copy_from_slice(&1u16.to_le_bytes());
     for offset in (86..102).step_by(4) {
@@ -48,10 +43,10 @@ fn indexed_profile_framing_distinguishes_vertices_lines_and_arcs() {
     let mut curve = vec![0; 84 + 39];
     curve[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     curve[5..13].fill(0xff);
-    curve[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    curve[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    curve[27..29].copy_from_slice(&1u16.to_le_bytes());
-    curve[60..64].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(
+        &mut curve,
+        "@13 00 00 80 bf @23 04 00 02 00 u16:1 @60 u32:1",
+    );
     curve[84..84 + LEGACY_EXTENDED_SKETCH_MARKER.len()]
         .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     curve[89..97].fill(0xff);
@@ -76,18 +71,11 @@ fn indexed_profile_framing_distinguishes_vertices_lines_and_arcs() {
 #[test]
 fn selector44_terminal_indexed_curve_is_a_line() {
     let mut curve = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 170);
-    curve[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    curve[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x44, 0x00]);
-    curve[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    curve[56..58].copy_from_slice(&0u16.to_le_bytes());
-    curve[58..60].copy_from_slice(&1u16.to_le_bytes());
-    curve[60..64].copy_from_slice(&1u32.to_le_bytes());
-    curve[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    curve[142..144].copy_from_slice(&[0x08, 0x80]);
-    curve[154..170].copy_from_slice(&[
-        0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00,
-        0x00,
-    ]);
+    set_fields(
+        &mut curve,
+        "@23 05 00 01 00 01 00 01 00 00 00 80 bf 00 00 44 00 @48 f64:1.0 u16:0 u16:1 u32:1 \
+             f64:-1.0 @142 08 80 @154 01 00 01 00 02 00 00 00 03 00 00 00 02 00 00 00",
+    );
 
     assert_eq!(
         legacy_extended_profile_curve_kind(&curve, 0),
@@ -112,11 +100,10 @@ fn geometry_locus_role_excludes_display_handles() {
 fn coordinate_marker_links_are_sentinel_terminated_reference_cells() {
     let mut payload = vec![0; 118];
     payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[64..66].copy_from_slice(&[0x1e, 0x00]);
-    payload[66..74].copy_from_slice(&1.25f64.to_le_bytes());
-    payload[74..82].copy_from_slice(&(-2.5f64).to_le_bytes());
-    payload[84..86].copy_from_slice(&3u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@13 00 00 80 bf @64 1e 00 f64:1.25 f64:-2.5 @84 u16:3",
+    );
     for (index, local_id) in [7u16, 11].into_iter().enumerate() {
         let start = 86 + index * 12;
         payload[start..start + 2].copy_from_slice(&0x8386u16.to_le_bytes());

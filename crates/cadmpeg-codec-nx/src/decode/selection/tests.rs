@@ -3,6 +3,7 @@
 
 use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::ids::{BodyId, LoopId, VertexId};
@@ -20,14 +21,14 @@ fn pruning_keeps_the_vertex_of_a_vertex_loop() {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example builds");
     let face = ir.geometry.faces[0].id.clone();
     let point = ir.geometry.points[0].id.clone();
-    let apex = VertexId::mint("test:model:vertex#apex").expect("identity grammar");
+    let apex = mint::<VertexId>("test:model:vertex#apex");
     ir.geometry.vertices.push(Vertex {
         id: apex.clone(),
         point,
         tolerance: None,
     });
     ir.geometry.loops.push(Loop {
-        id: LoopId::mint("test:model:loop#apex").expect("identity grammar"),
+        id: mint::<LoopId>("test:model:loop#apex"),
         face,
         boundary: LoopBoundary::Vertex {
             vertex: apex.clone(),
@@ -73,11 +74,11 @@ fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
         .iter()
         .all(|edge| edge.vertices().all(|end| *end != vertex)));
 
-    let point = PointId::mint("nx:test:point#other").expect("identity");
-    let other_vertex = VertexId::mint("nx:test:vertex#other").expect("identity");
-    let shell = ShellId::mint("nx:test:shell#other").expect("identity");
-    let region = RegionId::mint("nx:test:region#other").expect("identity");
-    let body = BodyId::mint("nx:test:body#other").expect("identity");
+    let point = mint::<PointId>("nx:test:point#other");
+    let other_vertex = mint::<VertexId>("nx:test:vertex#other");
+    let shell = mint::<ShellId>("nx:test:shell#other");
+    let region = mint::<RegionId>("nx:test:region#other");
+    let body = mint::<BodyId>("nx:test:body#other");
     ir.geometry.points.push(Point::new(
         point.clone(),
         cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(5.0, 5.0, 5.0))

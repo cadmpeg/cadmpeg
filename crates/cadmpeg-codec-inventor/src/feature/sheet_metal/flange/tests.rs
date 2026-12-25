@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::test_support::test_fixtures::{content_at, parse as with_view};
+use cadmpeg_test_support::bytes::push_fields;
 
 #[test]
 fn flange_children_follow_the_state_header_without_stamps() {
     for version in [19, 20, 23, 29, 31] {
         let mut bytes = content_at(73, version, &[]);
-        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
-        bytes.extend_from_slice(&2_u16.to_le_bytes());
-        bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
+        push_fields(&mut bytes, "i32:-1 u16:2 u16:0x3000");
         for value in [3_u32, 1, 0, 0x8000_0005, 6, 0x8000_0007, 0] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
@@ -43,9 +42,7 @@ fn lookup(table: &[Option<String>], ordinal: u32) -> Option<&str> {
 #[test]
 fn contour_flange_parent_has_the_flange_layout_and_its_own_kind() {
     let mut bytes = content_at(73, 31, &[]);
-    bytes.extend_from_slice(&(-1_i32).to_le_bytes());
-    bytes.extend_from_slice(&2_u16.to_le_bytes());
-    bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
+    push_fields(&mut bytes, "i32:-1 u16:2 u16:0x3000");
     for value in [3_u32, 3, 16, 0x8000_0005, 0x8000_0006, 0x8000_0007, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }

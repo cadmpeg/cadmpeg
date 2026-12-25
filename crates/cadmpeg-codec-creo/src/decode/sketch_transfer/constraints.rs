@@ -2110,6 +2110,7 @@ mod tests {
     use crate::test_support::variable_row;
     use cadmpeg_ir::design::ids::ParameterId;
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_test_support::ids::mint;
     use std::collections::BTreeSet;
 
     fn reference_fixture(value: f64, item: u32) -> crate::feature::definitions::FeatureDefinition {
@@ -2216,8 +2217,8 @@ mod tests {
 
     #[test]
     fn saved_reference_distance_binding() {
-        let sketch = SketchId::mint("creo:model:sketch#1").expect("sketch");
-        let parameter = ParameterId::mint("creo:model:parameter#2").expect("parameter");
+        let sketch = mint::<SketchId>("creo:model:sketch#1");
+        let parameter = mint::<ParameterId>("creo:model:parameter#2");
         let coordinates = std::collections::BTreeMap::from([
             (10, [Some(0.0), Some(0.0)]),
             (11, [Some(3.0), Some(4.0)]),
@@ -2292,7 +2293,7 @@ mod tests {
 
     #[test]
     fn equation_constraint_collects_one_scalar_equality_row() {
-        let sketch = SketchId::mint("creo:model:sketch#5").expect("valid sketch ID");
+        let sketch = mint::<SketchId>("creo:model:sketch#5");
         let definition = SectionRelationKind::ScalarEquality {
             first: 10,
             second: 11,
@@ -2330,7 +2331,7 @@ mod tests {
             }),
             ..blank_definition(5, None)
         };
-        let sketch = SketchId::mint("creo:model:sketch#5").expect("valid sketch ID");
+        let sketch = mint::<SketchId>("creo:model:sketch#5");
         let rows =
             super::section_segment_radius_constraints(&definition, &sketch).expect("radius row");
         assert_eq!(rows.len(), 1);
@@ -2338,9 +2339,7 @@ mod tests {
             rows[0].0.id.as_str(),
             "creo:featdefs:sketch_constraint#5:segtab-radius:42"
         );
-        let emitted = BTreeSet::from([
-            SketchEntityId::mint("creo:featdefs:sketch_entity#5:42").expect("valid entity ID")
-        ]);
+        let emitted = BTreeSet::from([mint::<SketchEntityId>("creo:featdefs:sketch_entity#5:42")]);
         assert_eq!(
             super::section_segment_radius_constraints_for_emitted(
                 &definition,
@@ -2373,7 +2372,7 @@ mod tests {
             ])),
             ..blank_definition(1, None)
         };
-        let sketch = SketchId::mint("creo:model:sketch#1").expect("valid sketch identity");
+        let sketch = mint::<SketchId>("creo:model:sketch#1");
         ({
             assert_eq!(
                 super::section_segment_radius_constraints(&definition, &sketch)
@@ -2416,8 +2415,7 @@ mod tests {
             }),
             ..blank_definition(40, None)
         };
-        let sketch =
-            SketchId::mint("creo:model:sketch#angle-difference").expect("valid test fixture");
+        let sketch = mint::<SketchId>("creo:model:sketch#angle-difference");
         let constraints =
             section_equation_function_sixteen_angle_difference_constraints(&definition, &sketch)
                 .expect("section_equation_function_sixteen_angle_difference_constraints admitted");
@@ -2455,8 +2453,7 @@ mod tests {
             }),
             ..blank_definition(40, None)
         };
-        let sketch =
-            SketchId::mint("creo:model:sketch#scalar-equality").expect("valid test fixture");
+        let sketch = mint::<SketchId>("creo:model:sketch#scalar-equality");
         let constraints =
             section_equation_function_five_scalar_equality_constraints(&definition, &sketch)
                 .expect("section_equation_function_five_scalar_equality_constraints admitted");
@@ -2505,14 +2502,11 @@ mod tests {
             }),
             ..blank_definition(1, None)
         };
-        let sketch = SketchId::mint("synthetic:test:id#synthetic:test:dimension-relation")
-            .expect("valid test fixture");
-        let missing = SketchEntityId::mint("synthetic:test:dimension-relation#missing")
-            .expect("valid test fixture");
+        let sketch = mint::<SketchId>("synthetic:test:id#synthetic:test:dimension-relation");
+        let missing = mint::<SketchEntityId>("synthetic:test:dimension-relation#missing");
         let mut constraint = SectionRelationKind::Distance {
             entities: vec![missing],
-            parameter: ParameterId::mint("synthetic:test:id#synthetic:test:dimension-parameter")
-                .expect("identity grammar"),
+            parameter: mint::<ParameterId>("synthetic:test:id#synthetic:test:dimension-parameter"),
         };
 
         assert!(reconcile_section_dimension_constraint(
@@ -2533,12 +2527,10 @@ mod tests {
             } if native_kind == "creo:relation:0" && entities.is_empty()
         ));
 
-        let emitted_entity = SketchEntityId::mint("synthetic:test:dimension-relation#emitted")
-            .expect("valid test fixture");
+        let emitted_entity = mint::<SketchEntityId>("synthetic:test:dimension-relation#emitted");
         let mut missing_parameter = SectionRelationKind::Distance {
             entities: vec![emitted_entity.clone()],
-            parameter: ParameterId::mint("synthetic:test:id#synthetic:test:dimension-parameter")
-                .expect("identity grammar"),
+            parameter: mint::<ParameterId>("synthetic:test:id#synthetic:test:dimension-parameter"),
         };
         assert!(reconcile_section_dimension_constraint(
             &mut missing_parameter,
@@ -2587,7 +2579,7 @@ mod tests {
             }),
             ..blank_definition(1, None)
         };
-        let sketch = SketchId::mint("creo:model:sketch#5").expect("valid sketch ID");
+        let sketch = mint::<SketchId>("creo:model:sketch#5");
         let admitted = crate::decode::with_service_context(|ctx| {
             super::section_dimension_constraints(ctx, &definition, &sketch)
         })
@@ -2608,6 +2600,7 @@ mod tests {
 mod binding_tests {
     use crate::test_support::blank_definition;
     use cadmpeg_ir::design::ids::SketchId;
+    use cadmpeg_test_support::ids::mint;
     #[test]
     fn dimension_constraints_preserve_original_row_after_skipped_candidates() {
         let relation = crate::feature::definitions::FeatureRelation {
@@ -2640,7 +2633,7 @@ mod binding_tests {
         retained.relation_id = 8;
         retained.offset = 13;
         table.rows.extend([skipped, retained]);
-        let sketch = SketchId::mint("creo:model:sketch#5").expect("valid sketch ID");
+        let sketch = mint::<SketchId>("creo:model:sketch#5");
         let constraints = crate::decode::with_service_context(|ctx| {
             super::section_dimension_constraints(ctx, &definition, &sketch)
         })

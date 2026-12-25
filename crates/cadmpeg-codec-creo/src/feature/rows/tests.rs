@@ -12,6 +12,7 @@ use crate::feature::rows::FeatureLoopHistoryBoundary;
 use crate::feature::rows::FeatureRow;
 use crate::feature::rows::FeatureRowBody;
 use crate::feature::rows::ReplayExtentSource;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeSet;
 
 use crate::psb;
@@ -186,10 +187,10 @@ fn class_913_round_replay_scalars_use_bounded_short_form_lane() {
     const EPS_ROUND_REPLAY_TEST: f64 = 1e-12;
     let mut body = vec![0x29, 0xdf, 0xff];
     let first_record_offset = body.len();
-    body.extend_from_slice(&[
-        0xf2, 0xf7, 0x80, 0xa0, 0x29, 0xdf, 0xff, 0x01, 0xf6, 0x19, 0x00, 0x29, 0x00, 0x00, 0x00,
-        0x00, 0x00,
-    ]);
+    push_fields(
+        &mut body,
+        "f2 f7 80 a0 29 df ff 01 f6 19 00 29 00 00 00 00 00",
+    );
     let first_scalar_offset = body.len();
     body.extend_from_slice(&[0x29, 0xdf, 0xff]);
     body.extend_from_slice(&[0xf3, 0xf7, 0x80, 0x97, 0xe2]);

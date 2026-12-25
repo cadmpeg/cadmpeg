@@ -30,6 +30,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::{Body, BodyKind};
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn section_segment_radius_constraints(
@@ -138,7 +139,7 @@ fn segment_verhor_projection_is_closed_and_lossless() {
         body: Vec::new(),
         offset: 40,
     };
-    let entity = SketchEntityId::mint("synthetic:test:id#entity").expect("valid test fixture");
+    let entity = mint::<SketchEntityId>("synthetic:test:id#entity");
     assert_eq!(
         section_segment_verhor_definition(&segment, entity.clone()),
         Some(SectionRelationKind::Vertical {
@@ -172,7 +173,7 @@ fn segment_verhor_projection_is_closed_and_lossless() {
     assert_eq!(
         section_segment_verhor_definition(
             &segment,
-            SketchEntityId::mint("synthetic:test:id#entity").expect("valid test fixture")
+            mint::<SketchEntityId>("synthetic:test:id#entity")
         ),
         None
     );

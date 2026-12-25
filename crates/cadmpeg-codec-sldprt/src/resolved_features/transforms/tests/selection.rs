@@ -33,6 +33,8 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::bytes::set_fields;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[test]
@@ -62,7 +64,7 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let mut entities = [(0.0, 0.0), (1.0, 2.0), (4.0, 7.0)]
         .into_iter()
@@ -174,16 +176,11 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
     }
     native_payload[84..84 + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
     native_payload[89..97].fill(0xff);
-    native_payload[97..101].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    native_payload[101..105].copy_from_slice(&2u32.to_le_bytes());
-    native_payload[107..111].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    native_payload[111..113].copy_from_slice(&1u16.to_le_bytes());
-    native_payload[115..123].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    native_payload[132..140].copy_from_slice(&1.0f64.to_le_bytes());
-    native_payload[148..150].copy_from_slice(&4u16.to_le_bytes());
-    native_payload[150..152].copy_from_slice(&6u16.to_le_bytes());
-    native_payload[152..156].copy_from_slice(&1u32.to_le_bytes());
-    native_payload[156..164].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut native_payload,
+        "@97 00 00 80 bf u32:2 @107 04 00 02 00 u16:1 @115 00 00 80 bf 00 00 04 00 @132 \
+             f64:1.0 @148 u16:4 u16:6 u32:1 f64:-1.0",
+    );
     native_payload[176..176 + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
     let lane = FeatureInputLane {
         id: "lane".into(),
@@ -444,9 +441,9 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
     .expect("find the profile loci for each marker");
     assert_eq!(
         loci["sldprt:feature-input:sketch-entity#qualified-curve:qualified-point"],
-        vec![SketchLocus::End(
-            SketchEntityId::mint("sldprt:model:sketch-entity#relation-line:lane:84",).unwrap()
-        )]
+        vec![SketchLocus::End(mint::<SketchEntityId>(
+            "sldprt:model:sketch-entity#relation-line:lane:84"
+        ))]
     );
     let markers = lane
         .sketch_entities
@@ -459,9 +456,9 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
             &markers,
             &loci,
         ),
-        Some(SketchLocus::End(
-            SketchEntityId::mint("sldprt:model:sketch-entity#relation-line:lane:84",).unwrap()
-        ))
+        Some(SketchLocus::End(mint::<SketchEntityId>(
+            "sldprt:model:sketch-entity#relation-line:lane:84"
+        )))
     );
 }
 
@@ -474,7 +471,7 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let mut entities = [(0.0, 0.0), (1.0, 2.0), (4.0, 7.0)]
         .into_iter()
@@ -504,7 +501,7 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
     markers.push(point_marker.clone());
     entities.push(
         SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#dimension-carrier").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#dimension-carrier"),
             sketch.clone(),
             SketchGeometry::try_from(SketchGeometryDefinition::Circle {
                 center: Point2::new(5.0, 6.0),
@@ -595,9 +592,9 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
         .expect("relation point");
     assert_eq!(
         loci[point_marker.id()],
-        vec![SketchLocus::Center(
-            SketchEntityId::mint("synthetic:test:id#dimension-carrier").unwrap()
-        )]
+        vec![SketchLocus::Center(mint::<SketchEntityId>(
+            "synthetic:test:id#dimension-carrier"
+        ))]
     );
     assert_eq!(
         loci[&super::qualified_point_marker_key(point_marker.id())],
@@ -617,7 +614,9 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
             MarkerEntityFilter::All
         )
         .unwrap(),
-        vec![SketchEntityId::mint("synthetic:test:id#dimension-carrier").unwrap()]
+        vec![mint::<SketchEntityId>(
+            "synthetic:test:id#dimension-carrier"
+        )]
     );
     assert_eq!(
         marker_point_locus(point_marker.id(), &markers, &loci),
@@ -627,7 +626,7 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
 
 #[test]
 fn relation_point_uses_resolved_sketch_frame_when_marker_transform_is_ambiguous() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let sketch_record = front_sketch(sketch.clone());
     let mut first_marker = marker("first-point", Some([-0.005, 0.002]));
@@ -712,7 +711,7 @@ fn relation_point_uses_resolved_sketch_frame_when_marker_transform_is_ambiguous(
 /// draws none.
 #[test]
 fn relation_points_stay_drawn_from_a_listed_curve_with_a_relation_code() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let sketch_record = front_sketch(sketch.clone());
     let project = |stored: SketchInputKind| {
@@ -868,7 +867,7 @@ fn symmetric_frames_require_the_same_dimensioned_circle_set() {
 #[test]
 fn cylinder_centers_resolve_dimensioned_circle_frame() {
     let sketch = Sketch {
-        id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#sketch"),
         name: None,
         configuration: None,
         placement: crate::design_read::sketches::SketchPlacement::try_resolved(
@@ -920,8 +919,8 @@ fn cylinder_centers_resolve_dimensioned_circle_frame() {
 
 #[test]
 fn circular_profile_binds_by_unique_diameter_signature() {
-    let sketch_id = SketchId::mint("synthetic:test:id#circle-profile").unwrap();
-    let entity_id = SketchEntityId::mint("synthetic:test:id#circle").unwrap();
+    let sketch_id = mint::<SketchId>("synthetic:test:id#circle-profile");
+    let entity_id = mint::<SketchEntityId>("synthetic:test:id#circle");
     let feature = |id: &str, name: &str, sketch| Node {
         id: FeatureId::mint(id).expect("identity grammar"),
         name: Some(name.into()),
@@ -1011,7 +1010,7 @@ fn dimensioned_circle_matching_keeps_large_radius_identity() {
     use crate::resolved_features::grid::GridCoordinate;
 
     let sketch = crate::design_read::sketches::Sketch {
-        id: cadmpeg_ir::design::ids::SketchId::mint("test:model:sketch#large-radius").unwrap(),
+        id: mint::<cadmpeg_ir::design::ids::SketchId>("test:model:sketch#large-radius"),
         name: None,
         configuration: None,
         native_ref: None,
@@ -1024,7 +1023,7 @@ fn dimensioned_circle_matching_keeps_large_radius_identity() {
         profiles: crate::design_read::sketches::SketchProfiles::default(),
     };
     let surface = Surface {
-        id: SurfaceId::mint("test:model:surface#large-cylinder").unwrap(),
+        id: mint::<SurfaceId>("test:model:surface#large-cylinder"),
         source_object: None,
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(

@@ -22,6 +22,7 @@ use cadmpeg_ir::{
     design::ids::ParameterId,
     scalar::{Angle, Length},
 };
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeSet;
 
 #[test]
@@ -33,8 +34,7 @@ fn equation_native_fallback_retains_untyped_row_slots_and_activity() {
             .to_vec(),
         ..blank_definition(40, None)
     };
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
-        .expect("valid test fixture");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#40");
     let constraints = section_equation_native_constraints(&definition, &sketch, &BTreeSet::new())
         .expect("section_equation_native_constraints admitted");
     assert_eq!(constraints.len(), 1);
@@ -101,8 +101,7 @@ fn equation_function_ten_transfers_axis_alignment_and_solves_missing_ordinate() 
             ],
         )
     };
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
-        .expect("valid test fixture");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#40");
     let constraints = section_equation_same_coordinate_constraints(&definition, &sketch)
         .expect("section_equation_same_coordinate_constraints admitted");
     assert_eq!(constraints.len(), 1);
@@ -111,14 +110,8 @@ fn equation_function_ten_transfers_axis_alignment_and_solves_missing_ordinate() 
         constraints[0].0.kind,
         SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SketchLocus::Entity(
-                    SketchEntityId::mint("creo:featdefs:sketch_entity#40:12",)
-                        .expect("valid test fixture")
-                ),
-                SketchLocus::Entity(
-                    SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
-                        .expect("valid test fixture")
-                ),
+                SketchLocus::Entity(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:12")),
+                SketchLocus::Entity(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:10")),
                 SectionAxis::V
             )
             .expect("valid test fixture")
@@ -181,14 +174,8 @@ fn equation_function_ten_transfers_axis_alignment_and_solves_missing_ordinate() 
         constraints[0].0.kind,
         SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SketchLocus::Entity(
-                    SketchEntityId::mint("creo:featdefs:sketch_entity#40:12",)
-                        .expect("valid test fixture")
-                ),
-                SketchLocus::Entity(
-                    SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
-                        .expect("valid test fixture")
-                ),
+                SketchLocus::Entity(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:12")),
+                SketchLocus::Entity(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:10")),
                 SectionAxis::U
             )
             .expect("valid test fixture")
@@ -246,8 +233,7 @@ fn equation_function_two_emits_radius_dimension_constraint_with_incomplete_segme
             vec![variable_row(3, 42, None), variable_row(0, 0, Some(5.0))],
         )
     };
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
-        .expect("valid test fixture");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#40");
     let constraints = section_equation_radius_dimension_constraints(&definition, &sketch)
         .expect("section_equation_radius_dimension_constraints admitted");
     assert_eq!(constraints.len(), 1);
@@ -260,10 +246,8 @@ fn equation_function_two_emits_radius_dimension_constraint_with_incomplete_segme
     assert_eq!(
         constraints[0].0.kind,
         SectionRelationKind::Radius {
-            entity: SketchEntityId::mint("creo:featdefs:sketch_entity#40:13")
-                .expect("valid test fixture"),
-            parameter: ParameterId::mint("creo:featdefs:parameter#40:100")
-                .expect("identity grammar"),
+            entity: mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:13"),
+            parameter: mint::<ParameterId>("creo:featdefs:parameter#40:100"),
         }
     );
 
@@ -302,8 +286,7 @@ fn equation_function_zero_emits_polar_distance_constraint() {
             ],
         )
     };
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
-        .expect("valid test fixture");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#40");
     let constraints = crate::decode::with_service_context(|ctx| {
         section_equation_polar_distance_constraints(ctx, &definition, &sketch)
     })
@@ -314,14 +297,8 @@ fn equation_function_zero_emits_polar_distance_constraint() {
     assert_eq!(
         constraints[0].0.kind,
         SectionRelationKind::PolarDistance {
-            first: SketchLocus::Start(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
-                    .expect("valid test fixture")
-            ),
-            second: SketchLocus::Start(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:11",)
-                    .expect("valid test fixture")
-            ),
+            first: SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:10")),
+            second: SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:11")),
             distance: Length::new(2.0).expect("finite length fixture"),
             angle: Some(Angle::new(std::f64::consts::FRAC_PI_2).expect("finite angle fixture")),
             distance_parameter: None,
@@ -351,14 +328,8 @@ fn equation_function_zero_emits_polar_distance_constraint() {
     assert_eq!(
         propagated_constraints[0].0.kind,
         SectionRelationKind::PolarDistance {
-            first: SketchLocus::Start(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
-                    .expect("valid test fixture")
-            ),
-            second: SketchLocus::Start(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:11",)
-                    .expect("valid test fixture")
-            ),
+            first: SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:10")),
+            second: SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:11")),
             distance: Length::new(2.0).expect("finite length fixture"),
             angle: Some(Angle::new(std::f64::consts::FRAC_PI_2).expect("finite angle fixture")),
             distance_parameter: None,
@@ -417,8 +388,7 @@ fn equation_function_six_emits_fixed_distance_constraint() {
             ],
         )
     };
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
-        .expect("valid test fixture");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#40");
     let constraints = crate::decode::with_service_context(|ctx| {
         section_equation_function_six_distance_constraints(ctx, &definition, &sketch)
     })
@@ -429,14 +399,8 @@ fn equation_function_six_emits_fixed_distance_constraint() {
     assert_eq!(
         constraints[0].0.kind,
         SectionRelationKind::DistanceLociValue {
-            first: SketchLocus::Start(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:10")
-                    .expect("valid test fixture")
-            ),
-            second: SketchLocus::Start(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:11")
-                    .expect("valid test fixture")
-            ),
+            first: SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:10")),
+            second: SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:11")),
             distance: Length::new(5.0).expect("finite length fixture"),
             parameter: None,
         }
@@ -490,8 +454,7 @@ fn equation_function_six_emits_fixed_distance_constraint() {
 
 #[test]
 fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
-        .expect("valid test fixture");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#40");
     let function_forty_two = crate::feature::definitions::FeatureDefinition {
         segments: Some(segment_table(vec![
             indexed_segment(
@@ -528,14 +491,8 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
     assert_eq!(
         midpoint_constraints[0].0.kind,
         SectionRelationKind::MidpointCoordinate {
-            first: SketchLocus::Start(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:30")
-                    .expect("valid test fixture")
-            ),
-            second: SketchLocus::Start(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:31")
-                    .expect("valid test fixture")
-            ),
+            first: SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:30")),
+            second: SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:31")),
             axis: crate::decode::sketch::axis::SectionAxis::U,
             value: Length::new(2.0).expect("finite length fixture"),
         }
@@ -564,14 +521,8 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
     assert_eq!(
         propagated_constraints[0].0.kind,
         SectionRelationKind::MidpointCoordinate {
-            first: SketchLocus::Start(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:30")
-                    .expect("valid test fixture")
-            ),
-            second: SketchLocus::Start(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:31")
-                    .expect("valid test fixture")
-            ),
+            first: SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:30")),
+            second: SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:31")),
             axis: crate::decode::sketch::axis::SectionAxis::U,
             value: Length::new(2.0).expect("finite length fixture"),
         }
@@ -640,10 +591,7 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
     assert_eq!(
         point_constraints[0].0.kind,
         SectionRelationKind::PointCoordinateValues {
-            point: SketchLocus::Start(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:30")
-                    .expect("valid test fixture")
-            ),
+            point: SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:30")),
             values: [
                 Length::new(2.0).expect("finite length fixture"),
                 Length::new(1.0).expect("finite length fixture")
@@ -674,10 +622,7 @@ fn equation_functions_thirty_one_and_forty_two_emit_coordinate_constraints() {
     assert_eq!(
         propagated_constraints[0].0.kind,
         SectionRelationKind::PointCoordinateValues {
-            point: SketchLocus::Start(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:30")
-                    .expect("valid test fixture")
-            ),
+            point: SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:30")),
             values: [
                 Length::new(2.0).expect("finite length fixture"),
                 Length::new(1.0).expect("finite length fixture")
@@ -749,8 +694,7 @@ fn equation_function_thirty_three_emits_equal_distance_pairs() {
             ],
         )
     };
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
-        .expect("valid test fixture");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#40");
     let constraints = section_equation_equal_distance_constraints(&definition, &sketch)
         .expect("section_equation_equal_distance_constraints admitted");
     assert_eq!(constraints.len(), 1);
@@ -763,24 +707,20 @@ fn equation_function_thirty_three_emits_equal_distance_pairs() {
         constraints[0].0.kind,
         SectionRelationKind::EqualDistance {
             first: LocusPair {
-                first: SketchLocus::Start(
-                    SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
-                        .expect("valid test fixture")
-                ),
-                second: SketchLocus::End(
-                    SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
-                        .expect("valid test fixture")
-                ),
+                first: SketchLocus::Start(mint::<SketchEntityId>(
+                    "creo:featdefs:sketch_entity#40:10"
+                )),
+                second: SketchLocus::End(mint::<SketchEntityId>(
+                    "creo:featdefs:sketch_entity#40:10"
+                )),
             },
             second: LocusPair {
-                first: SketchLocus::Start(
-                    SketchEntityId::mint("creo:featdefs:sketch_entity#40:11",)
-                        .expect("valid test fixture")
-                ),
-                second: SketchLocus::End(
-                    SketchEntityId::mint("creo:featdefs:sketch_entity#40:11",)
-                        .expect("valid test fixture")
-                ),
+                first: SketchLocus::Start(mint::<SketchEntityId>(
+                    "creo:featdefs:sketch_entity#40:11"
+                )),
+                second: SketchLocus::End(mint::<SketchEntityId>(
+                    "creo:featdefs:sketch_entity#40:11"
+                )),
             },
         }
     );
@@ -823,8 +763,7 @@ fn equation_function_thirty_five_emits_point_on_line() {
             ],
         )
     };
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
-        .expect("valid test fixture");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#40");
     let constraints = section_equation_point_on_line_constraints(&definition, &sketch)
         .expect("section_equation_point_on_line_constraints admitted");
     assert_eq!(constraints.len(), 1);
@@ -836,12 +775,8 @@ fn equation_function_thirty_five_emits_point_on_line() {
     assert_eq!(
         constraints[0].0.kind,
         SectionRelationKind::PointOnObject {
-            point: SketchLocus::Entity(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:12",)
-                    .expect("valid test fixture")
-            ),
-            entity: SketchEntityId::mint("creo:featdefs:sketch_entity#40:10")
-                .expect("valid test fixture"),
+            point: SketchLocus::Entity(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:12")),
+            entity: mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:10"),
         }
     );
 
@@ -916,8 +851,7 @@ fn equation_function_three_emits_parameterized_coordinate_distance() {
             ],
         )
     };
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
-        .expect("valid test fixture");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#40");
     let constraints = section_equation_unsigned_distance_constraints(&definition, &sketch)
         .expect("section_equation_unsigned_distance_constraints admitted");
     assert_eq!(constraints.len(), 1);
@@ -929,16 +863,9 @@ fn equation_function_three_emits_parameterized_coordinate_distance() {
     assert_eq!(
         constraints[0].0.kind,
         SectionRelationKind::HorizontalDistance {
-            first: SketchLocus::Start(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
-                    .expect("valid test fixture")
-            ),
-            second: SketchLocus::End(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
-                    .expect("valid test fixture")
-            ),
-            parameter: ParameterId::mint("creo:featdefs:parameter#40:27")
-                .expect("identity grammar"),
+            first: SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:10")),
+            second: SketchLocus::End(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:10")),
+            parameter: mint::<ParameterId>("creo:featdefs:parameter#40:27"),
         }
     );
 
@@ -1002,8 +929,7 @@ fn equation_function_forty_three_emits_parameterized_axis_distance() {
                 ],
             )
         };
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
-        .expect("valid test fixture");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#40");
     let horizontal = crate::decode::with_service_context(|ctx| {
         section_equation_axis_distance_constraints(ctx, &definition([10.0, 0.0], 10.0), &sketch)
     })
@@ -1013,16 +939,9 @@ fn equation_function_forty_three_emits_parameterized_axis_distance() {
     assert_eq!(
         horizontal[0].0.kind,
         SectionRelationKind::HorizontalDistance {
-            first: SketchLocus::Start(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:10")
-                    .expect("valid test fixture")
-            ),
-            second: SketchLocus::End(
-                SketchEntityId::mint("creo:featdefs:sketch_entity#40:10")
-                    .expect("valid test fixture")
-            ),
-            parameter: ParameterId::mint("creo:featdefs:parameter#40:27")
-                .expect("identity grammar"),
+            first: SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:10")),
+            second: SketchLocus::End(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:10")),
+            parameter: mint::<ParameterId>("creo:featdefs:parameter#40:27"),
         }
     );
 

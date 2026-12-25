@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::ids::mint;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -32,7 +33,7 @@ fn line(start: [f64; 2], end: [f64; 2]) -> Straight {
 fn entity(name: &str, definition: SketchGeometryDefinition) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
-        SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        mint::<SketchId>("synthetic:test:id#sketch"),
         SketchGeometry::try_from(definition).unwrap(),
     )
 }
@@ -99,7 +100,7 @@ fn a_relation_that_does_not_take_its_operand_is_contradicted() {
     );
     let entities = [&circle];
     let find = |id: &SketchEntityId| entities.into_iter().find(|entity| entity.id() == id);
-    let missing = SketchEntityId::mint("synthetic:test:id#missing").unwrap();
+    let missing = mint::<SketchEntityId>("synthetic:test:id#missing");
     let contradicted =
         |relation: StatedRelation<'_, _>, value| contradicts(&relation, value, find, &Exact);
     let radius = |of| StatedRelation::Radial {

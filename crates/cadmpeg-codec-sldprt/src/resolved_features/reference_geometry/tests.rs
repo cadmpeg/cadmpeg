@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed reference-plane frame and coordinate-system projection tests.
 
+use cadmpeg_test_support::bytes::set_fields;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -26,19 +27,11 @@ fn decode_projects_fixed_reference_plane_frame() {
     );
     resolved.extend_from_slice(b"moFixedRefPlnData_c");
     let mut frame = [0u8; 97];
-    frame[0..8].copy_from_slice(&2.5f64.to_le_bytes());
-    frame[8..16].copy_from_slice(&(-0.25f64).to_le_bytes());
-    frame[16..24].copy_from_slice(&1.5f64.to_le_bytes());
-    frame[24..32].copy_from_slice(&(-1.0f64).to_le_bytes());
-    frame[32..40].copy_from_slice(&0.0f64.to_le_bytes());
-    frame[40..48].copy_from_slice(&0.0f64.to_le_bytes());
-    frame[48] = 1;
-    frame[49..57].copy_from_slice(&0.0f64.to_le_bytes());
-    frame[57..65].copy_from_slice(&0.0f64.to_le_bytes());
-    frame[65..73].copy_from_slice(&(-1.0f64).to_le_bytes());
-    frame[73..81].copy_from_slice(&0.0f64.to_le_bytes());
-    frame[81..89].copy_from_slice(&(-1.0f64).to_le_bytes());
-    frame[89..97].copy_from_slice(&0.0f64.to_le_bytes());
+    set_fields(
+        &mut frame,
+        "f64:2.5 f64:-0.25 f64:1.5 f64:-1.0 f64:0.0 f64:0.0 01 f64:0.0 f64:0.0 f64:-1.0 \
+             f64:0.0 f64:-1.0 f64:0.0",
+    );
     resolved.extend_from_slice(&frame);
 
     let mut source = sldprt_with_body(&triangle_body());
@@ -103,10 +96,7 @@ fn decode_rejects_nonorthogonal_fixed_reference_plane_frame() {
     );
     resolved.extend_from_slice(b"moFixedRefPlnData_c");
     let mut frame = [0u8; 97];
-    frame[24..32].copy_from_slice(&1.0f64.to_le_bytes());
-    frame[48] = 1;
-    frame[49..57].copy_from_slice(&1.0f64.to_le_bytes());
-    frame[73..81].copy_from_slice(&1.0f64.to_le_bytes());
+    set_fields(&mut frame, "@24 f64:1.0 @48 01 f64:1.0 @73 f64:1.0");
     resolved.extend_from_slice(&frame);
 
     let mut source = sldprt_with_body(&triangle_body());

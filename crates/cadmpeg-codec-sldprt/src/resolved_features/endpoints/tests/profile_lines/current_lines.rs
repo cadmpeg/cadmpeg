@@ -8,20 +8,16 @@ use crate::resolved_features::endpoints::{
 };
 use crate::resolved_features::SKETCH_MARKER;
 use crate::test_support::sketch_records::marker_payload;
+use cadmpeg_test_support::bytes::set_fields;
 
 #[test]
 fn current_compact_104_line_indexes_coordinate_markers() {
     let mut payload = marker_payload(SKETCH_MARKER, 104 + SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&7u16.to_le_bytes());
-    payload[66..68].copy_from_slice(&2u16.to_le_bytes());
-    payload[68..72].copy_from_slice(&1u32.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[88..92].copy_from_slice(&[0x00, 0x00, 0x01, 0x00]);
-    payload[100..104].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 05 00 01 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 @64 u16:7 \
+             u16:2 u32:1 f64:-1.0 @88 00 00 01 00 @100 u32:1",
+    );
     payload[104..].copy_from_slice(SKETCH_MARKER);
 
     assert_eq!(
@@ -40,13 +36,11 @@ fn current_compact_104_line_indexes_coordinate_markers() {
 #[test]
 fn current_compact_84_line_falls_back_to_zero_based_point_roster() {
     let mut payload = marker_payload(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
-    payload[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[58..60].copy_from_slice(&1u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[80..84].copy_from_slice(&2u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@23 05 00 01 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 @58 u16:1 u32:1 \
+             f64:-1.0 @80 u32:2",
+    );
     payload[84..].copy_from_slice(SKETCH_MARKER);
 
     let entity = |id: &str, offset, object_index, coordinates_m| {
@@ -104,15 +98,11 @@ fn current_compact_84_line_falls_back_to_zero_based_point_roster() {
 #[test]
 fn current_compact_104_profile_record_is_a_line() {
     let mut payload = marker_payload(SKETCH_MARKER, 104 + SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&4u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&6u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 04 00 02 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:4 \
+             u16:6 u32:1 f64:-1.0 u32:1",
+    );
     for relative in [78, 82, 86, 90] {
         payload[relative..relative + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -129,16 +119,11 @@ fn current_compact_104_profile_record_is_a_line() {
 #[test]
 fn current_direct_92_profile_line_uses_point_object_ids() {
     let mut payload = marker_payload(SKETCH_MARKER, 92 + SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&6u16.to_le_bytes());
-    payload[66..68].copy_from_slice(&9u16.to_le_bytes());
-    payload[68..72].copy_from_slice(&1u32.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[84..88].copy_from_slice(&1u32.to_le_bytes());
-    payload[88..92].copy_from_slice(&6u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 04 00 02 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 @64 u16:6 \
+             u16:9 u32:1 f64:-1.0 @84 u32:1 u32:6",
+    );
     payload[92..].copy_from_slice(SKETCH_MARKER);
 
     assert_eq!(

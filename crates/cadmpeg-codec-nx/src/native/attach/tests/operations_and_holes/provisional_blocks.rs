@@ -3,13 +3,14 @@
 use crate::native::attach::feature_projection::{makes_new_body, NewBodyEvidence};
 use crate::native::history::BodyWriterHistory;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn nx_block_new_body_requires_no_preceding_operation_writer() {
     ({
-        let body = BodyId::mint("test:model:entity#body").expect("identity grammar");
+        let body = mint::<BodyId>("test:model:entity#body");
         let mut history = BodyWriterHistory::default();
-        let writer = cadmpeg_ir::design::ids::FeatureId::mint("nx:test:feature#writer").unwrap();
+        let writer = mint::<cadmpeg_ir::design::ids::FeatureId>("nx:test:feature#writer");
 
         assert!(makes_new_body(&NewBodyEvidence {
             has_complete_projection: true,

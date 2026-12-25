@@ -3,6 +3,7 @@
 
 use super::{Facts, FACE_COLOR_FAMILY};
 use cadmpeg_parasolid::xt::attribute::{attribute_facts, entity_51_records};
+use cadmpeg_test_support::bytes::push_fields;
 
 fn metadata(bytes: &[u8]) -> Facts {
     let attributes = attribute_facts(bytes).expect("the attribute records read");
@@ -59,12 +60,7 @@ fn attribute_definition(family: &str, definition: u16) -> Vec<u8> {
     bytes.extend_from_slice(&[0, 0x50]);
     bytes.extend_from_slice(&1_u32.to_be_bytes());
     bytes.extend_from_slice(&definition.to_be_bytes());
-    bytes.extend_from_slice(&1_u16.to_be_bytes());
-    bytes.extend_from_slice(&15_u16.to_be_bytes());
-    bytes.extend_from_slice(&8001_u32.to_be_bytes());
-    bytes.extend([0; 8]);
-    bytes.extend_from_slice(&1_u16.to_be_bytes());
-    bytes.extend([0; 14]);
+    push_fields(&mut bytes, "u16be:1 u16be:15 u32be:8001 00*8 u16be:1 00*14");
     bytes.push(2);
     bytes
 }

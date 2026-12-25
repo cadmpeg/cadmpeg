@@ -2,6 +2,7 @@
 
 use crate::test_support::history::bare_feature;
 use crate::test_support::records::{feature_node, input_name};
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashSet};
 
 use crate::design_read::nodes::{Node, Role};
@@ -87,8 +88,8 @@ fn sketch(id: &SketchId, name: &str, profiles: Vec<Vec<SketchEntityUse>>) -> Ske
 /// keeps A's name and binds to A, and B's marker sketch keeps B's name.
 #[test]
 fn a_configuration_pass_binds_the_dimensioned_stream_circle_to_its_feature() {
-    let stream_id = SketchId::mint("synthetic:test:id#stream-sketch").unwrap();
-    let marker_id = SketchId::mint("synthetic:test:id#markers-b").unwrap();
+    let stream_id = mint::<SketchId>("synthetic:test:id#stream-sketch");
+    let marker_id = mint::<SketchId>("synthetic:test:id#markers-b");
     let stream_circle = circle(&stream_id, "stream");
     let marker_circle = circle(&marker_id, "b");
     let duplicate = circle(&marker_id, "b-duplicate");
@@ -132,7 +133,7 @@ fn a_configuration_pass_binds_the_dimensioned_stream_circle_to_its_feature() {
         feature("b", "Sketch2", Some(marker_id.clone())),
     ];
     let parameters = [Parameter {
-        id: ParameterId::mint("synthetic:test:id#a-diameter").unwrap(),
+        id: mint::<ParameterId>("synthetic:test:id#a-diameter"),
         owner: Some(features[0].id.clone()),
         ordinal: 0,
         name: "D1".into(),

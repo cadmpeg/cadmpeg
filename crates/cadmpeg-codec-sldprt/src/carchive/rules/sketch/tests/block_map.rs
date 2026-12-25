@@ -4,6 +4,7 @@ use crate::carchive::rules::sketch::{block_map_follows, sgblock};
 use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 fn map(count: u32, identifier: u32, repeated: u32, class: &str) -> Vec<u8> {
@@ -48,12 +49,7 @@ fn block_through_handle(class: &str) -> Vec<u8> {
     let mut bytes = 0_u32.to_le_bytes().to_vec();
     bytes.extend(39_u32.to_le_bytes());
     bytes.extend(attribute_record());
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend([0; 10]);
-    bytes.extend((-1.0_f32).to_le_bytes());
-    bytes.extend([0; 13]);
-    bytes.extend(1.0_f64.to_le_bytes());
-    bytes.extend([0; 8]);
+    push_fields(&mut bytes, "u32:1 00*10 f32:-1.0 00*13 f64:1.0 00*8");
     for coordinate in [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] {
         bytes.extend(coordinate.to_le_bytes());
     }
@@ -65,13 +61,9 @@ fn block_through_handle(class: &str) -> Vec<u8> {
     for coordinate in [0.0_f64; 9] {
         bytes.extend(coordinate.to_le_bytes());
     }
-    bytes.extend(0.0_f64.to_le_bytes());
-    bytes.extend([0; 8]);
-    bytes.extend(1_u32.to_le_bytes());
+    push_fields(&mut bytes, "f64:0.0 00*8 u32:1");
     bytes.extend(declaration(class));
-    bytes.extend(3_u16.to_le_bytes());
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.extend(0_u32.to_le_bytes());
+    push_fields(&mut bytes, "u16:3 u32:2 u32:0");
     bytes
 }
 

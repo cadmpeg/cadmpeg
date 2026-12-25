@@ -7,6 +7,7 @@ use crate::record_identity::Located;
 use crate::test_support::mirror::new_body_form;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn mirror_new_body_uses_the_source_collection_and_generated_result() {
@@ -225,7 +226,7 @@ fn replacement_boolean_bytes_select_the_historical_body_and_offset_plane() {
 #[test]
 fn mirror_source_resolves_to_the_current_body_of_its_wrapper() {
     let (fixture, source) = new_body_form();
-    let body = cadmpeg_ir::ids::BodyId::mint("inventor:brep:entity#1").expect("body id");
+    let body = mint::<cadmpeg_ir::ids::BodyId>("inventor:brep:entity#1");
     let joined = std::collections::HashMap::from([(fixture.properties[3].id(), body.clone())]);
     let source_after = |bodies: &std::collections::HashMap<_, _>| {
         let mut operation = fixture

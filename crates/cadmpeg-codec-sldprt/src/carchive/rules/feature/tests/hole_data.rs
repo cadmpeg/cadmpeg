@@ -7,6 +7,7 @@ use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{
     named_feature_object, put_empty_cstring, put_f64s, put_u32, AFTER_NAMED_OBJECT,
 };
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -19,10 +20,7 @@ fn short_catalogue_hole(suffix: &[u8]) -> (Vec<u8>, usize) {
     let mut bytes = named_feature_object(false, false);
     bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
     // The body head: no input, no mask word, no groups, and an x word other than `1`, so no units.
-    bytes.extend([0; 6]);
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend(0_u16.to_le_bytes());
+    push_fields(&mut bytes, "00*6 u16:0 u16:0 u16:0");
     for _ in 0..5 {
         put_u32(&mut bytes, 0);
     }

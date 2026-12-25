@@ -14,6 +14,7 @@ use crate::test_support::decode_prt;
 use crate::test_support::nx_arena;
 use crate::test_support::test_om::composed_feature_history_payload;
 use crate::test_support::test_prt::prt_with_named_payloads;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
@@ -62,38 +63,23 @@ fn complete_body_image_outputs_reject_partial_and_duplicate_results() {
         let write_b = native_body_write("write-b");
         let writes = [&write_a, &write_b];
         let complete = BTreeMap::from([
-            (
-                "write-a",
-                BodyId::mint("test:model:entity#body-a").expect("identity grammar"),
-            ),
-            (
-                "write-b",
-                BodyId::mint("test:model:entity#body-b").expect("identity grammar"),
-            ),
+            ("write-a", mint::<BodyId>("test:model:entity#body-a")),
+            ("write-b", mint::<BodyId>("test:model:entity#body-b")),
         ]);
         assert_eq!(
             complete_operation_body_image_outputs(&writes, &complete),
             [
-                BodyId::mint("test:model:entity#body-a").expect("identity grammar"),
-                BodyId::mint("test:model:entity#body-b").expect("identity grammar")
+                mint::<BodyId>("test:model:entity#body-a"),
+                mint::<BodyId>("test:model:entity#body-b")
             ]
         );
 
-        let partial = BTreeMap::from([(
-            "write-a",
-            BodyId::mint("test:model:entity#body-a").expect("identity grammar"),
-        )]);
+        let partial = BTreeMap::from([("write-a", mint::<BodyId>("test:model:entity#body-a"))]);
         assert!(complete_operation_body_image_outputs(&writes, &partial).is_empty());
 
         let duplicate = BTreeMap::from([
-            (
-                "write-a",
-                BodyId::mint("test:model:entity#body").expect("identity grammar"),
-            ),
-            (
-                "write-b",
-                BodyId::mint("test:model:entity#body").expect("identity grammar"),
-            ),
+            ("write-a", mint::<BodyId>("test:model:entity#body")),
+            ("write-b", mint::<BodyId>("test:model:entity#body")),
         ]);
         assert!(complete_operation_body_image_outputs(&writes, &duplicate).is_empty());
     });
@@ -181,13 +167,13 @@ fn body_identity_outputs_require_one_body_per_unique_plain_binding() {
     let bodies = BTreeMap::from([
         (
             "binding-a",
-            vec![BodyId::mint("test:model:entity#body-a").expect("identity grammar")],
+            vec![mint::<BodyId>("test:model:entity#body-a")],
         ),
         (
             "binding-b",
             vec![
-                BodyId::mint("test:model:entity#body-b1").expect("identity grammar"),
-                BodyId::mint("test:model:entity#body-b2").expect("identity grammar"),
+                mint::<BodyId>("test:model:entity#body-b1"),
+                mint::<BodyId>("test:model:entity#body-b2"),
             ],
         ),
     ]);
@@ -197,7 +183,7 @@ fn body_identity_outputs_require_one_body_per_unique_plain_binding() {
 
         assert_eq!(
             outputs.get("write-a"),
-            Some(&BodyId::mint("test:model:entity#body-a").expect("identity grammar"))
+            Some(&mint::<BodyId>("test:model:entity#body-a"))
         );
         assert!(!outputs.contains_key("write-b"));
     });
@@ -206,27 +192,18 @@ fn body_identity_outputs_require_one_body_per_unique_plain_binding() {
 #[test]
 fn conflicting_body_output_witnesses_remain_unresolved() {
     ({
-        let mut outputs = BTreeMap::from([(
-            "write",
-            BodyId::mint("test:model:entity#body-a").expect("identity grammar"),
-        )]);
+        let mut outputs = BTreeMap::from([("write", mint::<BodyId>("test:model:entity#body-a"))]);
         let mut conflicts = BTreeSet::new();
 
         merge_operation_body_outputs(
             &mut outputs,
             &mut conflicts,
-            BTreeMap::from([(
-                "write",
-                BodyId::mint("test:model:entity#body-b").expect("identity grammar"),
-            )]),
+            BTreeMap::from([("write", mint::<BodyId>("test:model:entity#body-b"))]),
         );
         merge_operation_body_outputs(
             &mut outputs,
             &mut conflicts,
-            BTreeMap::from([(
-                "write",
-                BodyId::mint("test:model:entity#body-a").expect("identity grammar"),
-            )]),
+            BTreeMap::from([("write", mint::<BodyId>("test:model:entity#body-a"))]),
         );
 
         assert!(!outputs.contains_key("write"));
@@ -256,7 +233,7 @@ fn group_partition_witness_projects_every_write_of_the_bound_body_identity() {
         parasolid_group_members: Vec::new(),
     };
     let body = cadmpeg_ir::topology::Body {
-        id: BodyId::mint("nx:s4:body#8").expect("identity grammar"),
+        id: mint::<BodyId>("nx:s4:body#8"),
         kind: cadmpeg_ir::topology::BodyKind::Solid,
         transform: None,
         name: None,

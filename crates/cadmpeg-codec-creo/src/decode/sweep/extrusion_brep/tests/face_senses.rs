@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::decode::section::SectionUse;
+use cadmpeg_test_support::ids::mint;
 
 /// The span of [`admitted_extrusion_fixture`] along the section normal.
 const HEIGHT: f64 = 2.0;
@@ -11,7 +12,7 @@ const HEIGHT: f64 = 2.0;
 /// curves that it runs backwards marked.
 fn extruded_volume(profiles: &[Vec<(SectionGeometry, bool)>]) -> f64 {
     let (mut scan, mut ir, _) = admitted_extrusion_fixture();
-    let sketch_id = SketchId::mint("creo:model:sketch#7").expect("sketch identity");
+    let sketch_id = mint::<SketchId>("creo:model:sketch#7");
     let mut table = vec![table_entry(31, 204, None), table_entry(32, 203, None)];
     let mut surfaces = vec![31, 32];
     let mut entities = Vec::new();

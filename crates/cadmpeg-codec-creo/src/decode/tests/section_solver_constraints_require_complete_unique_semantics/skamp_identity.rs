@@ -10,14 +10,13 @@ use crate::feature::definitions::{ScalarLane, VariableType};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
     let definition = base_definition();
-    let constraints = section_skamp_constraints(
-        &definition,
-        &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
-    );
+    let constraints =
+        section_skamp_constraints(&definition, &mint::<SketchId>("creo:model:sketch#917"));
     let mut equivalent_skamp = definition.clone();
     let mut redundant = equivalent_skamp
         .relations
@@ -37,7 +36,7 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
     .push(redundant);
     let equivalent_constraints = section_skamp_constraints(
         &equivalent_skamp,
-        &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+        &mint::<SketchId>("creo:model:sketch#917"),
     );
     assert!(matches!(
         &equivalent_constraints[0].0.kind,
@@ -69,7 +68,7 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
     .push(duplicate);
     let duplicate_constraints = section_skamp_constraints(
         &duplicate_skamp_id,
-        &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+        &mint::<SketchId>("creo:model:sketch#917"),
     );
     assert!(matches!(
         &duplicate_constraints[0].0.kind,
@@ -117,7 +116,7 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
         .entity_id = 999;
     let unavailable_skamp_constraints = section_skamp_constraints(
         &unavailable_skamp_entity,
-        &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+        &mint::<SketchId>("creo:model:sketch#917"),
     );
     assert!(matches!(
         &unavailable_skamp_constraints[2].0.kind,
@@ -139,7 +138,7 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
         .status = 34;
     let stored_skamp_state = section_skamp_constraints(
         &stored_skamp_state,
-        &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+        &mint::<SketchId>("creo:model:sketch#917"),
     );
     assert!(matches!(
         &stored_skamp_state[2].0.kind,
@@ -183,7 +182,7 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
     assert_eq!(
         section_skamp_constraints(
             &center_coincidence,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[4]
         .0
         .kind,
@@ -234,12 +233,9 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
         },
     ];
     assert_eq!(
-        section_skamp_constraints(
-            &concentric,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-        )[4]
-        .0
-        .kind,
+        section_skamp_constraints(&concentric, &mint::<SketchId>("creo:model:sketch#917"))[4]
+            .0
+            .kind,
         SectionRelationKind::Concentric {
             first: SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                 .expect("valid test fixture"),
@@ -366,7 +362,7 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
     assert_eq!(
         section_skamp_constraints(
             &reversed_point_on_line,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[9]
         .0
         .kind,
@@ -384,12 +380,9 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
         .items[0]
         .entity_id = 12;
     assert_eq!(
-        section_skamp_constraints(
-            &line_type_three,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-        )[8]
-        .0
-        .kind,
+        section_skamp_constraints(&line_type_three, &mint::<SketchId>("creo:model:sketch#917"))[8]
+            .0
+            .kind,
         SectionRelationKind::PointOnObject {
             point: SketchLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())

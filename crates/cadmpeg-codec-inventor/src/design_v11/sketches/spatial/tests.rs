@@ -2,6 +2,7 @@
 
 use super::*;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_test_support::ids::mint;
 
 fn point(x: f64, y: f64, z: f64) -> CurveShape {
     CurveShape::Point(Point3::new(x, y, z))
@@ -179,8 +180,7 @@ fn unmatched_member_references_count_as_unemitted() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    let sketch =
-        SpatialSketchId::mint("inventor:design:spatial-sketch#segment-0").expect("sketch id");
+    let sketch = mint::<SpatialSketchId>("inventor:design:spatial-sketch#segment-0");
     let mut counts = NativeCounts::default();
     // A reference with no record ordinal and a reference that names no member
     // record both count as unemitted.

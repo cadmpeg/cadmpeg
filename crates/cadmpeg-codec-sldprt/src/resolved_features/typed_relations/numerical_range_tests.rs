@@ -3,11 +3,12 @@
 use super::*;
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_test_support::ids::mint;
 
 fn entity(name: &str, definition: SketchGeometryDefinition) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("f3d:test:entity#{name}")).unwrap(),
-        SketchId::mint("f3d:test:sketch#1").unwrap(),
+        mint::<SketchId>("f3d:test:sketch#1"),
         SketchGeometry::try_from(definition).unwrap(),
     )
 }

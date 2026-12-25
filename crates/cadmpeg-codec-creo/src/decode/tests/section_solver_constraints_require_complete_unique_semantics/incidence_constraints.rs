@@ -10,6 +10,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 #[test]
@@ -45,7 +46,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         .and_then(|table| table.header_mut())
         .expect("skamp header")
         .declared_count = 1;
-    let sketch = SketchId::mint("creo:model:sketch#917").expect("valid test fixture");
+    let sketch = mint::<SketchId>("creo:model:sketch#917");
     let point_pair_geometry = BTreeMap::from([
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
@@ -136,7 +137,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
     assert_eq!(
         section_skamp_constraints(
             &point_coincidence_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[0]
         .0
         .kind,
@@ -178,7 +179,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
     assert_eq!(
         section_skamp_constraints(
             &point_coincidence_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[0]
         .0
         .kind,
@@ -213,7 +214,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
     assert_eq!(
         section_skamp_constraints(
             &point_coincidence_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[0]
         .0
         .kind,
@@ -283,7 +284,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&incidence_geometry),
         ))
         .expect("test section solve")[0]
@@ -314,7 +315,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&incidence_geometry),
         ))
         .expect("test section solve")[0]
@@ -336,7 +337,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&incidence_geometry),
         ))
         .expect("test section solve")[0]
@@ -394,7 +395,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&unresolved_arc_geometry),
         )
     })
@@ -447,7 +448,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&unresolved_arc_geometry),
         ))
         .expect("test section solve")[0]
@@ -499,7 +500,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&unresolved_arc_geometry),
         )
     })
@@ -518,7 +519,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&unresolved_arc_geometry),
         ))
         .expect("test section solve")[0]
@@ -560,7 +561,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &inactive_tangent_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&unresolved_arc_geometry),
         ))
         .expect("test section solve")[0]
@@ -590,7 +591,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &inactive_tangent_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&unresolved_arc_geometry),
         ))
         .expect("test section solve")[0]
@@ -640,7 +641,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &inactive_point_on_curve_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&unresolved_curve_geometry),
         ))
         .expect("test section solve")[0]
@@ -668,7 +669,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &inactive_point_on_curve_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&unresolved_curve_geometry),
         ))
         .expect("test section solve")[0]
@@ -733,7 +734,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &inactive_point_symmetry_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&unresolved_point_symmetry_geometry),
         ))
         .expect("test section solve")[0]
@@ -767,7 +768,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &inactive_point_symmetry_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&unresolved_point_symmetry_geometry),
         ))
         .expect("test section solve")[0]
@@ -788,7 +789,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&unresolved_arc_geometry),
         )
     })
@@ -858,7 +859,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&incidence_geometry),
         ))
         .expect("test section solve")[0]
@@ -897,7 +898,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&incidence_geometry),
         ))
         .expect("test section solve")[0]
@@ -909,7 +910,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&incidence_geometry),
         ))
         .expect("test section solve")[1]
@@ -931,7 +932,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&incidence_geometry),
         ))
         .expect("test section solve")[0]

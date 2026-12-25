@@ -4,6 +4,7 @@ use super::{
     feature_sketch_record_id_in_scan, model_sketch_id, owning_feature_definition_ref,
     section_owner_feature_id, sketch_constraint_id, sketch_native_ref, sketch_table_headers,
 };
+use cadmpeg_test_support::ids::mint;
 
 use crate::decode::native_records::CreoSketchTableKind;
 use crate::feature::definitions::{
@@ -14,8 +15,7 @@ use crate::test_support::blank_definition;
 
 #[test]
 fn sketch_constraint_identity_and_native_ref_name_the_sketch() {
-    let sketch =
-        cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40").expect("sketch ID");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#40");
     assert_eq!(
         sketch_constraint_id(&sketch, "equation:offset:28")
             .expect("build the sketch constraint identity")
@@ -28,8 +28,7 @@ fn sketch_constraint_identity_and_native_ref_name_the_sketch() {
 #[test]
 fn section_owner_feature_identity_names_the_feature() {
     let scan = crate::test_support::empty_container_scan();
-    let sketch =
-        cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#917");
     assert_eq!(
         section_owner_feature_id(&scan, 917, &sketch)
             .expect("build the section owner feature identity")

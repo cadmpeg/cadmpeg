@@ -21,6 +21,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashMap};
 
 #[test]
@@ -32,9 +33,9 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let first = SketchEntityId::mint("synthetic:test:id#first").unwrap();
-    let second = SketchEntityId::mint("synthetic:test:id#second").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let first = mint::<SketchEntityId>("synthetic:test:id#first");
+    let second = mint::<SketchEntityId>("synthetic:test:id#second");
     let entities = vec![
         SketchEntity::new(
             first.clone(),
@@ -246,8 +247,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         .unwrap(),
         None
     );
-    let relation_point =
-        SketchEntityId::mint("sldprt:model:sketch-entity#relation-point:lane:1").unwrap();
+    let relation_point = mint::<SketchEntityId>("sldprt:model:sketch-entity#relation-point:lane:1");
     let point_handle = marker("point-handle", None);
     let mut point_horizontal = marker("point-horizontal", None);
     point_horizontal.reclassify(SketchInputKind::Relation(SketchRelationKind::Horizontal));
@@ -360,7 +360,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
             native_properties: std::collections::BTreeMap::new(),
             entities: vec![
                 first.clone(),
-                SketchEntityId::mint("synthetic:test:id#second").unwrap()
+                mint::<SketchEntityId>("synthetic:test:id#second")
             ],
             parameter: None,
             operands: vec![
@@ -394,9 +394,9 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         Some(SketchConstraintDefinitionInput::CoincidentLoci {
             loci: vec![
                 cadmpeg_ir::design::stated_relation::SketchLocus::Start(first.clone()),
-                cadmpeg_ir::design::stated_relation::SketchLocus::End(
-                    SketchEntityId::mint("synthetic:test:id#second").unwrap()
-                ),
+                cadmpeg_ir::design::stated_relation::SketchLocus::End(mint::<SketchEntityId>(
+                    "synthetic:test:id#second"
+                )),
             ],
         })
     );
@@ -417,9 +417,9 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         Some(SketchConstraintDefinitionInput::SameCoordinate {
             relation: crate::design_read::relations::SketchSameCoordinate::try_new(
                 cadmpeg_ir::design::stated_relation::SketchLocus::Start(first.clone()),
-                cadmpeg_ir::design::stated_relation::SketchLocus::End(
-                    SketchEntityId::mint("synthetic:test:id#second").unwrap()
-                ),
+                cadmpeg_ir::design::stated_relation::SketchLocus::End(mint::<SketchEntityId>(
+                    "synthetic:test:id#second"
+                )),
                 SketchCoordinateAxis::V
             )
             .unwrap()
@@ -440,9 +440,9 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         Some(SketchConstraintDefinitionInput::SameCoordinate {
             relation: crate::design_read::relations::SketchSameCoordinate::try_new(
                 cadmpeg_ir::design::stated_relation::SketchLocus::Start(first.clone()),
-                cadmpeg_ir::design::stated_relation::SketchLocus::End(
-                    SketchEntityId::mint("synthetic:test:id#second").unwrap()
-                ),
+                cadmpeg_ir::design::stated_relation::SketchLocus::End(mint::<SketchEntityId>(
+                    "synthetic:test:id#second"
+                )),
                 SketchCoordinateAxis::V
             )
             .unwrap()
@@ -469,7 +469,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
     midpoint_loci.insert(
         entity_marker.id().to_string(),
         vec![cadmpeg_ir::design::stated_relation::SketchLocus::End(
-            SketchEntityId::mint("synthetic:test:id#second").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#second"),
         )],
     );
     markers.insert(entity_marker.id(), &entity_marker);
@@ -484,7 +484,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         .unwrap(),
         Some(SketchConstraintDefinitionInput::Midpoint {
             point: cadmpeg_ir::design::stated_relation::SketchLocus::Start(first.clone()),
-            entity: SketchEntityId::mint("synthetic:test:id#second").unwrap(),
+            entity: mint::<SketchEntityId>("synthetic:test:id#second"),
         })
     );
     let mut arc_marker = marker("arc-marker", None);
@@ -493,7 +493,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
     arc_loci.insert(
         arc_marker.id().to_string(),
         vec![cadmpeg_ir::design::stated_relation::SketchLocus::Entity(
-            SketchEntityId::mint("synthetic:test:id#second").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#second"),
         )],
     );
     markers.insert(arc_marker.id(), &arc_marker);
@@ -523,7 +523,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
             )
             .unwrap(),
             Some(SketchConstraintDefinitionInput::ArcAngle {
-                entity: SketchEntityId::mint("synthetic:test:id#second").unwrap(),
+                entity: mint::<SketchEntityId>("synthetic:test:id#second"),
                 angle: cadmpeg_ir::scalar::PositiveAngle::new(angle).unwrap(),
             })
         );
@@ -538,7 +538,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
                 operands,
             ..
             }) if native_kind.as_str() == format!("sldprt:marker-relation:{}", kind.native_code())
-                && entities == vec![SketchEntityId::mint("synthetic:test:id#second").unwrap()]
+                && entities == vec![mint::<SketchEntityId>("synthetic:test:id#second")]
                 && operands.len() == 1
                 && operands[0].object_index == Some(1)
                 && operands[0].native_ref.as_deref() == Some("entity-marker")
@@ -572,7 +572,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
     };
     let parameter = |id: &str, display| Parameter {
         id: ParameterId::mint(id).expect("identity grammar"),
-        owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
+        owner: Some(mint::<FeatureId>("synthetic:test:id#feature")),
         ordinal: 0,
         name: id.to_string(),
         expression: String::new(),
@@ -583,7 +583,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         pmi: None,
         native_ref: None,
     };
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch_id = mint::<SketchId>("synthetic:test:id#sketch");
     let distance = parameter("synthetic:test:id#distance", None);
     assert!(matches!(
         typed_relation_definition(&cadmpeg_core::decode::test_support::service_decode_context(),
@@ -683,7 +683,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         ..circle
     };
     let circle_entity = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#dimensioned-circle").unwrap(),
+        mint::<SketchEntityId>("synthetic:test:id#dimensioned-circle"),
         sketch_id.clone(),
         SketchGeometry::try_from(SketchGeometryDefinition::Circle {
             center: Point2::new(0.0, 0.0),
@@ -704,7 +704,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
             if entity == circle_entity.id().clone()
     ));
     let duplicate_circle = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#duplicate-circle").unwrap(),
+        mint::<SketchEntityId>("synthetic:test:id#duplicate-circle"),
         circle_entity.sketch.clone(),
         circle_entity.geometry.clone(),
     )
@@ -736,7 +736,7 @@ fn line_handle_interior_points_identify_profile_entities() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let line_ids = [
         "synthetic:test:id#horizontal",
         "synthetic:test:id#vertical",
@@ -840,9 +840,9 @@ fn line_handle_interior_points_identify_profile_entities() {
 fn coordinate_less_point_handle_selects_one_shared_endpoint() {
     const EPS_ENDPOINT_QUANTIZATION: f64 = 1.0e-8;
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let first_id = SketchEntityId::mint("synthetic:test:id#first").unwrap();
-    let second_id = SketchEntityId::mint("synthetic:test:id#second").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let first_id = mint::<SketchEntityId>("synthetic:test:id#first");
+    let second_id = mint::<SketchEntityId>("synthetic:test:id#second");
     let first = SketchEntity::new(
         first_id.clone(),
         sketch.clone(),
@@ -972,8 +972,8 @@ fn symmetry_invariant_marker_identifies_profile_entity() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let circle = SketchEntityId::mint("synthetic:test:id#circle").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let circle = mint::<SketchEntityId>("synthetic:test:id#circle");
     let entity = SketchEntity::new(
         circle.clone(),
         sketch.clone(),

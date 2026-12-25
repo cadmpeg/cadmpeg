@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact delete-body selection decode and native-store tests.
 
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -29,19 +30,13 @@ fn decode_and_validate_compact_delete_body_selection() {
     let token = 0x89a4u16;
     let mut state = [0u8; 83];
     state[0..2].copy_from_slice(&token.to_le_bytes());
-    state[2..11].copy_from_slice(&[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0]);
-    state[11..15].copy_from_slice(&287u32.to_le_bytes());
-    state[15..19].copy_from_slice(&287u32.to_le_bytes());
+    set_fields(&mut state, "@2 2b 80 02 00 00 00 00 00 00 u32:287 u32:287");
     state[47..63].fill(0xff);
     payload.extend(state);
-    payload.extend([0x30, 0x80]);
-    payload.extend(1u32.to_le_bytes());
-    payload.extend([0; 4]);
-    payload.extend(11000u32.to_le_bytes());
-    payload.extend([0; 8]);
-    payload.extend(2u32.to_le_bytes());
-    payload.extend(287u32.to_le_bytes());
-    payload.extend(115u32.to_le_bytes());
+    push_fields(
+        &mut payload,
+        "30 80 u32:1 00*4 u32:11000 00*8 u32:2 u32:287 u32:115",
+    );
     payload.extend(u32::MAX.to_le_bytes());
     payload.extend([0; 12]);
     source.extend(make_block(

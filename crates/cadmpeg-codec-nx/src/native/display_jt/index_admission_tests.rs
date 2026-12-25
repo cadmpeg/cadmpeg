@@ -3,17 +3,13 @@
 
 use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
+use cadmpeg_test_support::bytes::push_fields;
 
 use crate::container::{Container, DirEntry, DirEntryBody, Region};
 
 fn one_row_index() -> Container<'static> {
     let mut data = Vec::new();
-    data.extend_from_slice(&9u32.to_le_bytes());
-    data.extend_from_slice(&1u32.to_le_bytes());
-    data.extend_from_slice(&0u32.to_le_bytes());
-    data.extend_from_slice(&1u32.to_le_bytes());
-    data.extend_from_slice(&0u32.to_le_bytes());
-    data.extend_from_slice(&24u32.to_le_bytes());
+    push_fields(&mut data, "u32:9 u32:1 u32:0 u32:1 u32:0 u32:24");
     data.extend_from_slice(b"Version ");
     Container {
         data: data.into(),

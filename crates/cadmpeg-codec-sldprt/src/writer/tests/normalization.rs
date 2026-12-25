@@ -3,12 +3,13 @@
 
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId};
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 #[test]
 fn normalized_appearance_bindings_remain_admissible_when_target_order_differs() {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("valid cube");
-    let appearance = AppearanceId::mint("sldprt:test:appearance#shared").unwrap();
+    let appearance = mint::<AppearanceId>("sldprt:test:appearance#shared");
     ir.model.appearances.push(Appearance {
         id: appearance.clone(),
         name: None,
@@ -24,7 +25,7 @@ fn normalized_appearance_bindings_remain_admissible_when_target_order_differs() 
     });
     ir.model.appearance_bindings = vec![
         AppearanceBinding {
-            id: AppearanceBindingId::mint("sldprt:test:binding#a-face").unwrap(),
+            id: mint::<AppearanceBindingId>("sldprt:test:binding#a-face"),
             target: AppearanceTarget::Face(ir.geometry.faces[0].id.clone()).into(),
             appearance: appearance.clone(),
             precedence: None,
@@ -34,7 +35,7 @@ fn normalized_appearance_bindings_remain_admissible_when_target_order_differs() 
             native_ref: None,
         },
         AppearanceBinding {
-            id: AppearanceBindingId::mint("sldprt:test:binding#b-body").unwrap(),
+            id: mint::<AppearanceBindingId>("sldprt:test:binding#b-body"),
             target: AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()).into(),
             appearance,
             precedence: None,

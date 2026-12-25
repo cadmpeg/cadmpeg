@@ -604,6 +604,7 @@ mod tests {
         unique_section_incidence_curve_family, SectionEntityIncidenceFamily,
     };
     use crate::decode::tests::opaque;
+    use cadmpeg_test_support::ids::mint;
 
     fn single_trim_profile() -> crate::feature::definitions::FeatureDefinition {
         let mut definition = definition(201, false);
@@ -629,8 +630,7 @@ mod tests {
     #[test]
     fn single_trim_profile_resolves_one_entity_use() {
         let definition = single_trim_profile();
-        let sketch =
-            cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#917");
         let emitted = std::collections::BTreeSet::from([42]);
         let profiles = resolved_profile_chains(&definition, &sketch, &emitted);
         assert_eq!(profiles.len(), 1);
@@ -644,8 +644,7 @@ mod tests {
     /// A sketch outside the `creo:model:sketch` namespace, whose entities have
     /// no identity.
     fn foreign_sketch() -> cadmpeg_ir::design::ids::SketchId {
-        let sketch =
-            cadmpeg_ir::design::ids::SketchId::mint("creo:test:sketch#917").expect("sketch ID");
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:test:sketch#917");
         assert_eq!(super::sketch_entity_id(&sketch, 42), None);
         sketch
     }
@@ -690,8 +689,7 @@ mod tests {
     #[test]
     fn two_segments_resolve_one_profile_chain() {
         let definition = two_segment_profile();
-        let sketch =
-            cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#917");
         let emitted = std::collections::BTreeSet::from([10, 11]);
         let profiles = resolved_profile_chains(&definition, &sketch, &emitted);
         assert_eq!(profiles.len(), 1);

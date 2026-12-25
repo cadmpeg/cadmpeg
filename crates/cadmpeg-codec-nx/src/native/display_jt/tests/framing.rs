@@ -3,6 +3,7 @@
 
 use crate::test_support::test_bytes::zlib_compress;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
 
 use cadmpeg_ir::hash::digest::Sha256Digest;
 
@@ -65,9 +66,7 @@ fn framed_jt_element() -> Vec<u8> {
     bytes.extend_from_slice(&21_u32.to_le_bytes());
     bytes.extend_from_slice(&[7; 16]);
     bytes.push(4);
-    bytes.extend_from_slice(&9_u32.to_le_bytes());
-    bytes.extend_from_slice(&16_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0xff; 16]);
+    push_fields(&mut bytes, "u32:9 u32:16 ff*16");
     bytes
 }
 

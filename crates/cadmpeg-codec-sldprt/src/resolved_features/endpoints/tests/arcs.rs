@@ -35,6 +35,7 @@ use crate::resolved_features::endpoints::wide_direct_line_endpoint_markers;
 use crate::resolved_features::endpoints::wide_indexed_curve_endpoint_indices;
 use crate::test_support::history::bare_lane;
 use crate::test_support::sketch_records::{lane_marker, marker_payload};
+use cadmpeg_test_support::bytes::set_fields;
 
 const EPS_RADIUS: f64 = 1.0e-12;
 
@@ -43,14 +44,10 @@ fn legacy_long_profile_line_uses_point_object_ids() {
     let mut payload = vec![0; 124];
     payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
     payload[5..13].fill(0xff);
-    payload[19..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..33].copy_from_slice(&4u16.to_le_bytes());
-    payload[42..44].copy_from_slice(&6u16.to_le_bytes());
-    payload[44..46].copy_from_slice(&8u16.to_le_bytes());
-    payload[46..50].copy_from_slice(&1u32.to_le_bytes());
-    payload[50..58].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[58..62].copy_from_slice(&1u32.to_le_bytes());
-    payload[62..64].copy_from_slice(&7u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@19 04 00 02 00 01 00 01 00 @31 u16:4 @42 u16:6 u16:8 u32:1 f64:-1.0 u32:1 u16:7",
+    );
     for relative in [64, 68, 72, 76] {
         payload[relative..relative + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -68,22 +65,18 @@ fn legacy_long_profile_line_uses_point_object_ids() {
 #[test]
 fn current_long_full_circle_indexes_its_radial_point() {
     let mut payload = marker_payload(SKETCH_MARKER, 154);
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..68].copy_from_slice(&[1, 0, 1, 0]);
-    payload[68..72].copy_from_slice(&1u32.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[80..84].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 05 00 01 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 @64 01 00 \
+             01 00 u32:1 f64:-1.0 u32:1",
+    );
     for relative in [86, 90, 94, 98] {
         payload[relative..relative + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
-    payload[134..136].copy_from_slice(&4u16.to_le_bytes());
-    payload[136..154].copy_from_slice(&[
-        0xf1, 0x80, 0x00, 0x00, 0x00, 0x00, 0xf3, 0x80, 0x04, 0x80, 0xff, 0xfe, 0xff, 0x02, 0x44,
-        0x00, 0x31, 0x00,
-    ]);
+    set_fields(
+        &mut payload,
+        "@134 u16:4 f1 80 00 00 00 00 f3 80 04 80 ff fe ff 02 44 00 31 00",
+    );
 
     assert_eq!(current_long_full_circle_radial_index(&payload, 0), Some(1));
 
@@ -97,15 +90,11 @@ fn extended_wide_construction_line_indexes_the_complete_marker_roster() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         92 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x02, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&14u16.to_le_bytes());
-    payload[66..68].copy_from_slice(&15u16.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[84..88].copy_from_slice(&1u32.to_le_bytes());
-    payload[88..92].copy_from_slice(&5u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 04 00 02 00 02 00 @31 00 00 80 bf 00 00 0c 00 @48 f64:1.0 @64 u16:14 \
+             u16:15 @72 f64:-1.0 @84 u32:1 u32:5",
+    );
     payload[92..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
 
     assert_eq!(
@@ -140,18 +129,11 @@ fn extended_wide_construction_line_indexes_the_complete_marker_roster() {
 fn extended_geometry_locus_construction_line_uses_direct_point_object_ids() {
     let mut payload = vec![0; 96 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
     payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0xff, 0xff]);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[17..21].copy_from_slice(&0u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x02, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&13u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&14u16.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[80..84].copy_from_slice(&[0x00, 0x00, 0x04, 0x00]);
-    payload[88..92].copy_from_slice(&2u32.to_le_bytes());
-    payload[92..96].copy_from_slice(&3u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@5 ff ff ff ff 04 00 ff ff 00 00 80 bf u32:0 @23 05 00 01 00 02 00 @31 00 00 80 bf \
+             00 00 0c 00 @48 f64:1.0 u16:13 u16:14 @64 f64:-1.0 @80 00 00 04 00 @88 u32:2 u32:3",
+    );
     payload[96..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
 
     assert_eq!(
@@ -187,15 +169,11 @@ fn extended_geometry_locus_construction_line_uses_direct_point_object_ids() {
 #[test]
 fn terminal_legacy_wide_curve_indexes_the_coordinate_roster() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 128);
-    payload[17..21].copy_from_slice(&1u32.to_le_bytes());
-    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&12u16.to_le_bytes());
-    payload[66..68].copy_from_slice(&13u16.to_le_bytes());
-    payload[68..72].copy_from_slice(&1u32.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:1 @23 04 00 02 00 u16:1 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 @64 u16:12 \
+             u16:13 u32:1 f64:-1.0",
+    );
 
     assert_eq!(
         super::wide_indexed_curve_endpoint_indices(&payload, 0),
@@ -216,16 +194,11 @@ fn terminal_legacy_wide_curve_indexes_the_coordinate_roster() {
 #[test]
 fn terminal_legacy_profile_curve_addresses_consecutive_point_identities() {
     let mut wide = marker_payload(LEGACY_SKETCH_MARKER, 92 + LEGACY_SKETCH_MARKER.len());
-    wide[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    wide[27..29].copy_from_slice(&1u16.to_le_bytes());
-    wide[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x05, 0x00]);
-    wide[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    wide[64..66].copy_from_slice(&15u16.to_le_bytes());
-    wide[66..68].copy_from_slice(&16u16.to_le_bytes());
-    wide[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    wide[80..84].copy_from_slice(&[0x00, 0x00, 0x02, 0x00]);
-    wide[84..88].copy_from_slice(&9u32.to_le_bytes());
-    wide[88..92].copy_from_slice(&12u32.to_le_bytes());
+    set_fields(
+        &mut wide,
+        "@23 04 00 02 00 u16:1 @31 00 00 80 bf 00 00 05 00 @48 f64:1.0 @64 u16:15 u16:16 @72 \
+             f64:-1.0 00 00 02 00 u32:9 u32:12",
+    );
     wide[92..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     assert_eq!(legacy_terminal_profile_endpoint_offset(&wide, 0), Some(64));
@@ -251,12 +224,11 @@ fn terminal_legacy_profile_curve_addresses_consecutive_point_identities() {
 #[test]
 fn unlocated_legacy_geometry_handle_has_no_neutral_geometry() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 142 + LEGACY_SKETCH_MARKER.len());
-    payload[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x05, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&[0x12, 0x00]);
-    payload[92..96].copy_from_slice(&[0xfe, 0xff, 0xff, 0xff]);
+    set_fields(
+        &mut payload,
+        "@23 05 00 01 00 u16:1 @31 00 00 80 bf 00 00 05 00 @48 f64:1.0 @64 12 00 @92 fe ff ff \
+             ff",
+    );
     payload[142..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     assert!(legacy_unlocated_geometry_handle(&payload, 0));
@@ -267,14 +239,11 @@ fn unlocated_legacy_geometry_handle_has_no_neutral_geometry() {
 #[test]
 fn compact_legacy_profile_selected_axis_indexes_the_coordinate_roster() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 92 + LEGACY_SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x02, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&7u16.to_le_bytes());
-    payload[66..68].copy_from_slice(&8u16.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[80..84].copy_from_slice(&[0x00, 0x00, 0x01, 0x00]);
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 04 00 02 00 02 00 @31 00 00 80 bf 00 00 0c 00 @48 f64:1.0 @64 u16:7 \
+             u16:8 @72 f64:-1.0 00 00 01 00",
+    );
     payload[92..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     assert_eq!(
@@ -325,15 +294,11 @@ fn compact_legacy_profile_selected_axis_indexes_the_coordinate_roster() {
 #[test]
 fn standard_legacy_compact_selected_axis_indexes_the_coordinate_roster() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 84 + LEGACY_SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[27..29].copy_from_slice(&2u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&7u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&8u16.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[74..76].copy_from_slice(&2u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 04 00 02 00 u16:2 @31 00 00 80 bf 00 00 0c 00 @48 f64:1.0 u16:7 u16:8 \
+             @64 f64:-1.0 @74 u16:2",
+    );
     payload[84..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     assert_eq!(
@@ -346,15 +311,11 @@ fn standard_legacy_compact_selected_axis_indexes_the_coordinate_roster() {
 #[test]
 fn compact_legacy_selected_axis_distinguishes_direct_and_roster_ids() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 84 + LEGACY_SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x02, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&2u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&3u16.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[74] = 1;
-    payload[80..84].copy_from_slice(&2u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 04 00 02 00 02 00 @31 00 00 80 bf 00 00 0c 00 @48 f64:1.0 u16:2 u16:3 \
+             @64 f64:-1.0 @74 01 @80 u32:2",
+    );
     payload[84..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     assert_eq!(
@@ -390,15 +351,11 @@ fn compact_legacy_selected_axis_distinguishes_direct_and_roster_ids() {
 #[test]
 fn legacy_code_six_axis_excludes_role_two_code_three_chords() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 92 + LEGACY_SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&6u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x02, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&7u16.to_le_bytes());
-    payload[66..68].copy_from_slice(&8u16.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[80..84].copy_from_slice(&[0x00, 0x00, 0x02, 0x00]);
-    payload[88..92].copy_from_slice(&2u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:6 @23 04 00 02 00 02 00 @31 00 00 80 bf 00 00 0c 00 @48 f64:1.0 @64 u16:7 \
+             u16:8 @72 f64:-1.0 00 00 02 00 @88 u32:2",
+    );
     payload[92..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     assert_eq!(
@@ -417,15 +374,11 @@ fn legacy_code_six_axis_excludes_role_two_code_three_chords() {
 #[test]
 fn legacy_code_five_axis_requires_distinct_trailing_identities() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 92 + LEGACY_SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&5u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x02, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&7u16.to_le_bytes());
-    payload[66..68].copy_from_slice(&8u16.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[84..88].copy_from_slice(&1u32.to_le_bytes());
-    payload[88..92].copy_from_slice(&3u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:5 @23 04 00 02 00 02 00 @31 00 00 80 bf 00 00 0c 00 @48 f64:1.0 @64 u16:7 \
+             u16:8 @72 f64:-1.0 @84 u32:1 u32:3",
+    );
     payload[92..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     assert_eq!(
@@ -444,13 +397,11 @@ fn legacy_code_five_axis_requires_distinct_trailing_identities() {
 #[test]
 fn compact_legacy_state_five_line_indexes_the_coordinate_roster() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 92 + LEGACY_SKETCH_MARKER.len());
-    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x05, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&6u16.to_le_bytes());
-    payload[66..68].copy_from_slice(&9u16.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@23 04 00 02 00 u16:1 @31 00 00 80 bf 00 00 05 00 @48 f64:1.0 @64 u16:6 u16:9 @72 \
+             f64:-1.0",
+    );
     payload[92..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     assert_eq!(
@@ -469,9 +420,7 @@ fn compact_legacy_state_five_line_indexes_the_coordinate_roster() {
 
     let mut compact = vec![0; 84 + LEGACY_SKETCH_MARKER.len()];
     compact[..56].copy_from_slice(&payload[..56]);
-    compact[56..58].copy_from_slice(&6u16.to_le_bytes());
-    compact[58..60].copy_from_slice(&9u16.to_le_bytes());
-    compact[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(&mut compact, "@56 u16:6 u16:9 @64 f64:-1.0");
     compact[84..].copy_from_slice(LEGACY_SKETCH_MARKER);
     assert_eq!(
         legacy_state_five_curve_endpoint_indices(&compact, 0),
@@ -504,11 +453,7 @@ fn legacy_geometry_locus_84_bounded_arc_without_detail_is_line() {
     payload[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
     payload[39..48].fill(0);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&0u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&6u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(&mut payload, "@48 f64:1.0 u16:0 u16:6 u32:1 f64:-1.0");
     payload[72..76].fill(0);
     payload[76..80].copy_from_slice(&4u32.to_le_bytes());
     payload[80..84].copy_from_slice(&3u32.to_le_bytes());
@@ -530,14 +475,11 @@ fn legacy_geometry_locus_84_bounded_arc_without_detail_is_line() {
 #[test]
 fn terminal_compact_indexed_curve_owns_its_endpoint_trailer() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 102);
-    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&7u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&9u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@23 04 00 02 00 u16:1 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:7 u16:9 u32:1 \
+             f64:-1.0",
+    );
     payload[72..76].copy_from_slice(&u32::MAX.to_le_bytes());
     payload[76..78].copy_from_slice(&8u16.to_le_bytes());
     for at in (78..94).step_by(4) {
@@ -557,22 +499,17 @@ fn terminal_compact_indexed_curve_owns_its_endpoint_trailer() {
 fn extended_compact_indexed_curves_own_their_endpoint_trailers() {
     let marker = |size: usize| {
         let mut payload = marker_payload(LEGACY_SKETCH_MARKER, size + LEGACY_SKETCH_MARKER.len());
-        payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-        payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-        payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-        payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-        payload[56..58].copy_from_slice(&4u16.to_le_bytes());
-        payload[58..60].copy_from_slice(&8u16.to_le_bytes());
-        payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-        payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
+        set_fields(
+            &mut payload,
+            "@23 04 00 02 00 u16:1 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:4 u16:8 u32:1 \
+                 f64:-1.0",
+        );
         payload[size..].copy_from_slice(LEGACY_SKETCH_MARKER);
         payload
     };
 
     let mut compact_96 = marker(96);
-    compact_96[82..84].copy_from_slice(&3u16.to_le_bytes());
-    compact_96[88..92].copy_from_slice(&4u32.to_le_bytes());
-    compact_96[92..96].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(&mut compact_96, "@82 u16:3 @88 u32:4 u32:1");
     assert_eq!(
         compact_indexed_curve_endpoint_indices(&compact_96, 0),
         Some([5, 9])
@@ -697,10 +634,10 @@ fn extended_compact_indexed_curves_own_their_endpoint_trailers() {
         super::extended_compact_indexed_curve_endpoint_indices(&continuation_120, 0),
         Some([5, 9])
     );
-    continuation_120[122..140].copy_from_slice(&[
-        0xf7, 0x81, 0x00, 0x00, 0x00, 0x00, 0xe6, 0x81, 0x1c, 0x81, 0xff, 0xfe, 0xff, 0x02, 0x44,
-        0x00, 0x31, 0x00,
-    ]);
+    set_fields(
+        &mut continuation_120,
+        "@122 f7 81 00 00 00 00 e6 81 1c 81 ff fe ff 02 44 00 31 00",
+    );
     assert_eq!(
         super::extended_compact_indexed_curve_endpoint_indices(&continuation_120, 0),
         Some([5, 9])
@@ -722,10 +659,10 @@ fn extended_compact_indexed_curves_own_their_endpoint_trailers() {
     reference_table_126[..SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
     reference_table_126[126..128].copy_from_slice(&12u16.to_le_bytes());
     reference_table_126[136..140].fill(0xff);
-    reference_table_126[154..158].copy_from_slice(&5u32.to_le_bytes());
-    reference_table_126[158..162].copy_from_slice(&2u32.to_le_bytes());
-    reference_table_126[166..170].copy_from_slice(&[0xfe, 0xff, 0x00, 0x00]);
-    reference_table_126[170..172].copy_from_slice(&0x88c5u16.to_le_bytes());
+    set_fields(
+        &mut reference_table_126,
+        "@154 u32:5 u32:2 @166 fe ff 00 00 u16:0x88c5",
+    );
     reference_table_126[174..178].fill(0xff);
     reference_table_126[190..194].fill(0xff);
     assert_eq!(
@@ -742,19 +679,11 @@ fn extended_compact_indexed_curves_own_their_endpoint_trailers() {
 #[test]
 fn legacy_compact_96_profile_line_falls_back_to_one_based_complete_roster() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 96 + LEGACY_SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&1u32.to_le_bytes());
-    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[29..31].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&15u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&3u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[82..84].copy_from_slice(&1u16.to_le_bytes());
-    payload[88..92].copy_from_slice(&6u32.to_le_bytes());
-    payload[92..96].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:1 @23 04 00 02 00 u16:1 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:15 \
+             u16:3 u32:1 f64:-1.0 @82 u16:1 @88 u32:6 u32:1",
+    );
     payload[96..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     let entity = |id: String, offset, kind, coordinates_m: Option<[f64; 2]>| {
@@ -789,27 +718,18 @@ fn legacy_compact_96_profile_line_falls_back_to_one_based_complete_roster() {
 fn wide_indexed_curve_owns_its_endpoint_trailer_in_all_generations() {
     let detail = 92;
     let mut payload = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, detail + 80);
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..35].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[35..39].copy_from_slice(&[0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&6u16.to_le_bytes());
-    payload[66..68].copy_from_slice(&10u16.to_le_bytes());
-    payload[68..72].copy_from_slice(&[0x01, 0x00, 0x00, 0x00]);
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 05 00 01 00 u16:1 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 @64 u16:6 \
+             u16:10 01 00 00 00 f64:-1.0",
+    );
     payload[detail..detail + LEGACY_EXTENDED_SKETCH_MARKER.len()]
         .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[detail + 5..detail + 13]
-        .copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0xff, 0xff]);
-    payload[detail + 13..detail + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[detail + 23..detail + 27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
-    payload[detail + 27..detail + 29].copy_from_slice(&2u16.to_le_bytes());
-    payload[detail + 31..detail + 35].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[detail + 35..detail + 39].copy_from_slice(&[0x00, 0x00, 0x0c, 0x00]);
-    payload[detail + 48..detail + 56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[detail + 64..detail + 72].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut payload[detail..],
+        "@5 ff ff ff ff 04 00 ff ff 00 00 80 bf @23 05 00 01 00 u16:2 @31 00 00 80 bf 00 00 \
+             0c 00 @48 f64:1.0 @64 f64:-1.0",
+    );
 
     assert_eq!(
         wide_indexed_curve_endpoint_indices(&payload, 0),
@@ -918,14 +838,10 @@ fn wide_indexed_curve_owns_its_endpoint_trailer_in_all_generations() {
     let mut coordinate_line = vec![0; 134 + SKETCH_MARKER.len()];
     coordinate_line[..SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
     coordinate_line[5..13].fill(0xff);
-    coordinate_line[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    coordinate_line[17..21].copy_from_slice(&2u32.to_le_bytes());
-    coordinate_line[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
-    coordinate_line[27..29].copy_from_slice(&1u16.to_le_bytes());
-    coordinate_line[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    coordinate_line[64..66].copy_from_slice(&[0x1e, 0x00]);
-    coordinate_line[66..74].copy_from_slice(&0.015f64.to_le_bytes());
-    coordinate_line[74..82].copy_from_slice(&0.0f64.to_le_bytes());
+    set_fields(
+        &mut coordinate_line,
+        "@13 00 00 80 bf u32:2 @23 05 00 01 00 u16:1 @48 f64:1.0 @64 1e 00 f64:0.015 f64:0.0",
+    );
     coordinate_line[134..].copy_from_slice(SKETCH_MARKER);
     assert_eq!(
         sketch_input_entities(&coordinate_line, "lane")[0].kind(),
@@ -952,11 +868,10 @@ fn wide_indexed_curve_owns_its_endpoint_trailer_in_all_generations() {
 
     let mut current_112 = legacy_112;
     current_112[..SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
-    current_112[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
-    current_112[29..31].copy_from_slice(&1u16.to_le_bytes());
-    current_112[35..39].copy_from_slice(&[0x00, 0x00, 0x44, 0x00]);
-    current_112[80..84].copy_from_slice(&(-1i32).to_le_bytes());
-    current_112[98..102].copy_from_slice(&(-2i32).to_le_bytes());
+    set_fields(
+        &mut current_112,
+        "@23 05 00 01 00 @29 u16:1 @35 00 00 44 00 @80 i32:-1 @98 i32:-2",
+    );
     current_112[112..112 + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
     assert_eq!(
         wide_indexed_curve_endpoint_indices(&current_112, 0),
@@ -983,9 +898,7 @@ fn wide_indexed_curve_owns_its_endpoint_trailer_in_all_generations() {
     let mut legacy_terminal = vec![0; 156];
     legacy_terminal[..80].copy_from_slice(&payload[..80]);
     legacy_terminal[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
-    legacy_terminal[17..21].copy_from_slice(&1u32.to_le_bytes());
-    legacy_terminal[80..84].copy_from_slice(&1i32.to_le_bytes());
-    legacy_terminal[84..86].copy_from_slice(&12u16.to_le_bytes());
+    set_fields(&mut legacy_terminal, "@17 u32:1 @80 i32:1 u16:12");
     for offset in (86..102).step_by(4) {
         legacy_terminal[offset..offset + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -1011,16 +924,11 @@ fn wide_indexed_curve_owns_its_endpoint_trailer_in_all_generations() {
 #[test]
 fn current_wide_arc_uses_direct_point_ids_with_an_arc_center_carrier() {
     let mut payload = marker_payload(SKETCH_MARKER, 92 + SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&6u16.to_le_bytes());
-    payload[66..68].copy_from_slice(&5u16.to_le_bytes());
-    payload[68..72].copy_from_slice(&1u32.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[84..88].copy_from_slice(&4u32.to_le_bytes());
-    payload[88..92].copy_from_slice(&3u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 04 00 02 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 @64 u16:6 \
+             u16:5 u32:1 f64:-1.0 @84 u32:4 u32:3",
+    );
     payload[92..].copy_from_slice(SKETCH_MARKER);
     let entity =
         |id: &str, object_index, coordinates_m: Option<[f64; 2]>, kind: SketchInputKind| {
@@ -1081,14 +989,11 @@ fn current_wide_arc_uses_direct_point_ids_with_an_arc_center_carrier() {
 #[test]
 fn wide_line_uses_direct_point_ids_after_one_based_resolution_fails() {
     let mut payload = marker_payload(SKETCH_MARKER, 92 + SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&1u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&7u16.to_le_bytes());
-    payload[66..68].copy_from_slice(&8u16.to_le_bytes());
-    payload[68..72].copy_from_slice(&1u32.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:1 @23 04 00 02 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 @64 u16:7 \
+             u16:8 u32:1 f64:-1.0",
+    );
     payload[92..].copy_from_slice(SKETCH_MARKER);
     let entity =
         |id: &str, object_index, coordinates_m: Option<[f64; 2]>, kind: SketchInputKind| {
@@ -1139,15 +1044,11 @@ fn extended_marker104_arc_prefers_point_roster_endpoints() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[17..21].copy_from_slice(&0u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&4u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&6u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&1i32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:0 @23 04 00 02 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:4 \
+             u16:6 u32:1 f64:-1.0 i32:1",
+    );
     for start in (78..94).step_by(4) {
         payload[start..start + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -1191,16 +1092,11 @@ fn extended_geometry_104_arc_uses_zero_based_roster_and_center_index() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[17..21].copy_from_slice(&0u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&1u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&2u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&1i32.to_le_bytes());
-    payload[76..78].copy_from_slice(&0u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:0 @23 05 00 01 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:1 \
+             u16:2 u32:1 f64:-1.0 i32:1 u16:0",
+    );
     for relative in (78..94).step_by(4) {
         payload[relative..relative + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -1250,15 +1146,11 @@ fn extended_compact_104_arc_uses_geometry_roster_for_center_index() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[17..21].copy_from_slice(&0u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&3u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&4u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&1i32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:0 @23 04 00 02 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:3 \
+             u16:4 u32:1 f64:-1.0 i32:1",
+    );
     for relative in (78..94).step_by(4) {
         payload[relative..relative + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -1291,15 +1183,11 @@ fn extended_compact_104_arc_uses_geometry_roster_for_center_index() {
 #[test]
 fn extended_terminal_102_profile_arc_uses_object_center_fallback() {
     let mut payload = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 102);
-    payload[17..21].copy_from_slice(&0u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&7u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&5u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&1i32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:0 @23 04 00 02 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:7 \
+             u16:5 u32:1 f64:-1.0 i32:1",
+    );
     for relative in (78..94).step_by(4) {
         payload[relative..relative + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -1358,16 +1246,11 @@ fn coordinate_roster_arc_center_requires_matching_indexed_endpoints() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[17..21].copy_from_slice(&0u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&2u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&3u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&1i32.to_le_bytes());
-    payload[76..78].copy_from_slice(&3u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:0 @23 05 00 01 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:2 \
+             u16:3 u32:1 f64:-1.0 i32:1 u16:3",
+    );
     for relative in (78..94).step_by(4) {
         payload[relative..relative + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -1401,16 +1284,11 @@ fn extended_geometry_116_arc_uses_relation_tail_and_center_index() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         116 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[17..21].copy_from_slice(&0u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&1u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&3u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&(-1i32).to_le_bytes());
-    payload[76..78].copy_from_slice(&2u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:0 @23 05 00 01 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:1 \
+             u16:3 u32:1 f64:-1.0 i32:-1 u16:2",
+    );
     for relative in (78..94).step_by(4) {
         payload[relative..relative + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -1448,15 +1326,11 @@ fn extended_geometry_116_arc_uses_relation_tail_and_center_index() {
 #[test]
 fn extended_geometry_terminal_circle_uses_dimension_tail() {
     let mut payload = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 160);
-    payload[17..21].copy_from_slice(&0u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&2u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&2u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&1i32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:0 @23 05 00 01 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:2 \
+             u16:2 u32:1 f64:-1.0 i32:1",
+    );
     for relative in (78..94).step_by(4) {
         payload[relative..relative + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -1464,9 +1338,7 @@ fn extended_geometry_terminal_circle_uses_dimension_tail() {
     payload[128..130].copy_from_slice(&4u16.to_le_bytes());
     payload[130..134].copy_from_slice(&7u32.to_le_bytes());
     payload[134..136].fill(0);
-    payload[136..140].copy_from_slice(&9u32.to_le_bytes());
-    payload[140..148].copy_from_slice(&[0xff, 0xfe, 0xff, 0x02, 0x44, 0x00, 0x31, 0x00]);
-    payload[148..156].copy_from_slice(&2.0f64.to_le_bytes());
+    set_fields(&mut payload, "@136 u32:9 ff fe ff 02 44 00 31 00 f64:2.0");
     payload[156..160].fill(0xff);
 
     let entity = |id: &str, offset, coordinates_m: Option<[f64; 2]>, kind| {
@@ -1487,17 +1359,11 @@ fn extended_geometry_terminal_circle_uses_dimension_tail() {
 #[test]
 fn legacy_compact_geometry_locus_code_two_is_a_profile_line() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 84 + LEGACY_SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&1u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&2u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[74..76].copy_from_slice(&2u16.to_le_bytes());
-    payload[76..80].copy_from_slice(&4u32.to_le_bytes());
-    payload[80..84].copy_from_slice(&3u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 05 00 01 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:1 \
+             u16:2 u32:1 f64:-1.0 @74 u16:2 u32:4 u32:3",
+    );
     payload[84..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     assert!(legacy_compact_profile_line(&payload, 0));
@@ -1515,9 +1381,7 @@ fn legacy_compact_geometry_locus_code_two_is_a_profile_line() {
     payload[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
     payload.resize(96 + LEGACY_SKETCH_MARKER.len(), 0);
     payload[72..96].fill(0);
-    payload[82..84].copy_from_slice(&2u16.to_le_bytes());
-    payload[88..92].copy_from_slice(&3u32.to_le_bytes());
-    payload[92..96].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(&mut payload, "@82 u16:2 @88 u32:3 u32:1");
     payload[96..].copy_from_slice(LEGACY_SKETCH_MARKER);
     assert!(legacy_compact_profile_line(&payload, 0));
     assert_eq!(
@@ -1536,15 +1400,11 @@ fn legacy_compact_geometry_locus_code_two_is_a_profile_line() {
 #[test]
 fn compact_legacy_bounded_curve_can_use_direct_point_ids() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 84 + LEGACY_SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[29..31].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&7u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&10u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 04 00 02 00 01 00 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:7 \
+             u16:10 u32:1 f64:-1.0",
+    );
     payload[84..].copy_from_slice(LEGACY_SKETCH_MARKER);
     let entity = |id: &str, object_index, coordinates_m: Option<[f64; 2]>, kind| {
         lane_marker(id, "profile", 0, 0, kind, coordinates_m).with_test_identity(object_index, None)

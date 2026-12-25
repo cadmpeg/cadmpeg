@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn shell_keeps_empty_removed_faces_and_unknown_side() {
@@ -27,8 +28,7 @@ fn shell_keeps_empty_removed_faces_and_unknown_side() {
 #[test]
 fn shell_wall_and_thicken_bind_their_thickness() {
     use cadmpeg_ir::design::options::Thickness;
-    let id = cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#thickness")
-        .expect("id");
+    let id = mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:design:parameter#thickness");
     let bound = |recorded: &operation::Operation, thickness_slot| {
         let (mut stated, _, _) = recorded::stated(recorded, selections::SketchData::default());
         bind_operands(&mut stated, recorded, &|slot| {
