@@ -8,8 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_parasolid::deltas::pmark_state::PmarkState;
-use cadmpeg_parasolid::records::deltas::{EventContent, Metadata};
+use cadmpeg_parasolid::deltas::replay::{MainLineError, MarkLine};
 use cadmpeg_parasolid::records::DeltasRecords;
 
 use crate::carchive::reader::MarkOwner;
@@ -94,6 +93,9 @@ pub(crate) enum Unread {
     NoFeatureMark { current: u32 },
     /// A record after the one at the current mark names a main-line mark.
     LaterMarkOnMainLine { current: u32 },
+    /// The links from the current mark do not reach the initial mark, so a
+    /// later record can name a main-line mark that the stream does not give.
+    MainLineBroken { current: u32, error: MainLineError },
     /// The archive walk names no feature around a record from the current mark on.
     HolderUnresolved { current: u32 },
     /// A record's feature names no single timeline feature.
@@ -135,6 +137,10 @@ impl std::fmt::Display for Unread {
             Self::LaterMarkOnMainLine { current } => write!(
                 f,
                 "a feature after the one at current mark {current} names a main-line mark"
+            ),
+            Self::MainLineBroken { current, error } => write!(
+                f,
+                "the main line from current mark {current} does not reach the initial mark: {error}"
             ),
             Self::HolderUnresolved { current } => write!(
                 f,
@@ -182,6 +188,8 @@ enum MarkClass {
 pub(crate) struct MarkChain {
     pub(crate) current: u32,
     pub(crate) main: Vec<u32>,
+    /// Why the main line can hold marks that `main` does not.
+    pub(crate) broken: Option<MainLineError>,
 }
 
 /// The `moPMarkRecord_c` records of each partition site that stores a
@@ -408,34 +416,12 @@ fn configuration_stream(partition: &str) -> Option<String> {
 
 /// The current mark of a deltas transmit and the main line back from it.
 fn mark_chain(records: &DeltasRecords<'_>) -> Option<MarkChain> {
-    let mut current = None;
-    let mut marks = BTreeMap::<u32, PmarkState>::new();
-    for event in records.events() {
-        match event.content() {
-            EventContent::PartitionPrefix(prefix) => current = Some(prefix.current_pmark()),
-            EventContent::Metadata(Metadata::Pmark(mark)) => {
-                marks.insert(mark.xmt(), *mark);
-            }
-            _ => {}
-        }
-    }
-    let current = current?;
-    let mut main = vec![current.identifier()];
-    let mut at = current;
-    let mut visited = HashSet::from([current.xmt()]);
-    while let Some(preceding) = at
-        .preceding()
-        .filter(|preceding| visited.insert(*preceding))
-    {
-        let Some(mark) = marks.get(&preceding) else {
-            break;
-        };
-        main.push(mark.identifier());
-        at = *mark;
-    }
+    let line = MarkLine::read(records)?;
+    let main: Vec<u32> = line.marks.iter().map(|mark| mark.identifier()).collect();
     Some(MarkChain {
-        current: current.identifier(),
+        current: *main.first()?,
         main,
+        broken: line.broken,
     })
 }
 
@@ -481,7 +467,7 @@ fn mark_class_in(map: Option<&BTreeMap<u32, String>>) -> Option<u32> {
 /// no index or several do.
 fn token_naming_marks(stream: &[u8], count: Option<u32>, chain: &MarkChain) -> Option<u32> {
     let marks = match chain.main.split_last() {
-        Some((_, later)) if !later.is_empty() => later,
+        Some((_, later)) if !later.is_empty() && chain.broken.is_none() => later,
         _ => chain.main.as_slice(),
     };
     let marks = marks.iter().copied().collect::<HashSet<_>>();
@@ -627,6 +613,9 @@ fn join(chain: &MarkChain, records: &[MarkRecord], owners: &[MarkOwner]) -> Read
     let later = &records[index + 1..];
     if later.iter().any(|record| main.contains(&record.mark)) {
         return Reading::Unread(Unread::LaterMarkOnMainLine { current });
+    }
+    if let Some(error) = chain.broken {
+        return Reading::Unread(Unread::MainLineBroken { current, error });
     }
     let (Some(after), Some(later)) = (
         holder(&records[index]),

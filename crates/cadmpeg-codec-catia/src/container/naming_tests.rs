@@ -96,7 +96,7 @@ fn zero_identifier_block_is_the_document_name() {
     .expect("scan the container");
     assert_eq!(scan.document_name.as_deref(), Some("Bracket.CATPart"));
     let matched = crate::dialect::classify(&scan).expect("classify");
-    let source = crate::assemble::source_meta(&scan, &matched).expect("source");
+    let source = crate::assemble::source_meta(&scan, &matched, &mut Vec::new()).expect("source");
     assert_eq!(
         source
             .attributes

@@ -150,6 +150,7 @@ fn surface_offset_boundary_carrier_refuses_a_nonpositive_tolerance() {
 fn circular_pattern_construction_refuses_a_zero_angle() {
     refuses_zero(
         &DesignCircularPatternConstruction {
+            axis_entity: None,
             axis_separator_flag_offset: None,
             symmetric: None,
             suppressed: None,

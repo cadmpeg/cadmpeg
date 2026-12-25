@@ -33,6 +33,7 @@ pub(crate) mod canvas;
 pub(crate) mod configuration_table;
 pub(crate) mod cut_paste;
 pub(crate) mod design_facts;
+pub(crate) mod direction_frame;
 pub(crate) mod flange_height_fixture;
 pub(crate) mod fold_fixture;
 pub(crate) mod hem_fixture;
@@ -738,6 +739,8 @@ pub(crate) mod placement_frame_fixture;
 pub(crate) mod pipe;
 
 pub(crate) mod work_plane;
+
+pub(crate) mod work_point;
 
 pub(crate) mod component_body_fixture;
 pub(crate) mod component_design;

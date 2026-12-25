@@ -243,8 +243,7 @@ fn projected_document(
             id: ParameterId::mint("inventor:design:parameter#kfactor").expect("id"),
             owner: None,
             name: STYLE_FACTOR_NAME.into(),
-            expression: "0.44".into(),
-            dependencies: Vec::new(),
+            formula: crate::test_support::formula("0.44", &[]),
             dimension: PmDcUnitDimension::Dimensionless,
             number: Some(value),
             symbol: None,
@@ -402,8 +401,10 @@ fn sheet_metal_projection_joins_parameter_literals_and_retains_unread_fields() {
         id: ParameterId::mint("inventor:design:parameter#thickness").expect("id"),
         owner: None,
         name: "Thickness".into(),
-        expression: "width / 2".into(),
-        dependencies: Vec::new(),
+        formula: crate::design::Formula {
+            text: "width / 2".into(),
+            ..Default::default()
+        },
         dimension: PmDcUnitDimension::Length,
         number: Some(FiniteReal::new(0.75).expect("length")),
         symbol: None,

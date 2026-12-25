@@ -2726,7 +2726,9 @@ the decoder emits a `Coincident` joint with `Alignment::Opposed` or
 `Alignment::Aligned`. For an active zero-offset 56-byte or 64-byte axial
 relation between two placed occurrences, the transformed axes are collinear;
 the decoder emits a `Concentric` joint without an alignment sense. Each typed
-joint retains its native `assembly_relations` record.
+joint retains its native `assembly_relations` record. The relation list
+states no history, so the joints are the members of one unordered group. Each
+joint states that it is not suppressed.
 
 An object of class `CLSID_JAsmPlanarConstraint` or `JAsmPlanarConstraint` is 52 bytes long and continues:
 
@@ -4995,7 +4997,8 @@ copies of omitted group-`4` option codes are omitted with no loss. For an
 emitted literal sketch dimension whose object identifier is not in the `Name
 Manager object`, a `0E` relation of the form `0E$1` (with optional `=` and
 spaces) binds `Dimension::Parameter` when input port `1` is a kept parameter
-with matching quantity and value within `1e-9` relative tolerance; any other
+with matching quantity and value within `1e-9` (relative above a magnitude
+of 1); any other
 `0E`, `1E`, or `0M` relation on an emitted literal sketch dimension keeps the
 literal value and adds one grouped `parameters.expression-unread` loss per
 kind.

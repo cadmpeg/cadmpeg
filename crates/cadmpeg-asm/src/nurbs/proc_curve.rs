@@ -9,13 +9,15 @@ use crate::nurbs::core::{
 };
 use crate::nurbs::pcurve::pcurve_block_with_end;
 use crate::nurbs::proc_surface::{
-    ellipse_to_nurbs, law_formula, nullable_embedded_pcurve, EmbeddedLawFormula,
+    ellipse_over, ellipse_to_nurbs, law_formula, nullable_embedded_pcurve,
+    DecodedProceduralSurface, DecodedProceduralSurfaceDefinition, EmbeddedLawFormula,
 };
 use crate::nurbs::reader::{normalized, Nullable, LEN_TO_MM};
 use crate::nurbs::support_chart::SupportChart;
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::sab::Token;
 use cadmpeg_ir::eval::nurbs_domain_knots;
+use cadmpeg_ir::geometry::helix::{HelixSurfaceConstruction, HelixSurfaceProfile};
 use cadmpeg_ir::geometry::isoline::Isoline;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
@@ -77,13 +79,16 @@ pub enum SupportSlot {
     DeclaredOnly,
     /// The support has a standalone geometry cache.
     Surface(SurfaceGeometry),
+    /// A cacheless `helix_spl_line`. Its `(u, v)` are the profile arc length
+    /// and the path angle, as its pcurves store them.
+    HelixLine(Box<HelixSurfaceConstruction>),
 }
 
 impl SupportSlot {
     pub(crate) fn into_surface(self) -> Option<SurfaceGeometry> {
         match self {
             Self::Surface(surface) => Some(surface),
-            Self::Absent | Self::DeclaredOnly => None,
+            Self::Absent | Self::DeclaredOnly | Self::HelixLine(_) => None,
         }
     }
 }
@@ -834,7 +839,7 @@ fn selected_support_pcurve<'a>(
     slot: usize,
 ) -> Option<&'a PcurveNurbs> {
     match surfaces.get(slot)? {
-        SupportSlot::Surface(_) => pcurves.get(slot)?.as_ref(),
+        SupportSlot::Surface(_) | SupportSlot::HelixLine(_) => pcurves.get(slot)?.as_ref(),
         SupportSlot::Absent | SupportSlot::DeclaredOnly => None,
     }
 }
@@ -856,7 +861,8 @@ fn selected_pcurve(decoded: &DecodedProceduralCurve, slot: usize) -> Option<&Pcu
         ProceduralCurveConstruction::Intersection(context, _) => {
             match context.surfaces.get(slot)? {
                 SupportSlot::Absent => return None,
-                SupportSlot::DeclaredOnly | SupportSlot::Surface(_) => {}
+                SupportSlot::DeclaredOnly | SupportSlot::Surface(_) | SupportSlot::HelixLine(_) => {
+                }
             }
             context.pcurves.get(slot)?.as_ref()
         }
@@ -1472,8 +1478,9 @@ fn context_tail(cur: &mut Cur<'_>) -> Option<ContextTail> {
 ///
 /// The bounds are in the stored parameter of the curve: the angle of an
 /// `ellipse`, and the multiple of the direction of a `straight`. The conic
-/// keeps that parameter as an analytic curve, and the line is a spline over
-/// the bounds.
+/// keeps that parameter as an analytic curve, or as a rational arc over the
+/// bounds when the neutral conic refuses it. The line is a spline over the
+/// bounds.
 pub(super) fn bounded_base_curve(
     cur: &mut Cur<'_>,
     table: &SubtypeTable,
@@ -1492,14 +1499,21 @@ pub(super) fn bounded_base_curve(
         let normal = cur.take_vector3()?;
         let major = cur.take_vector3()?;
         let ratio = cur.take_f64()?;
+        let bounds = take_bounds(cur)?;
         // A negative ratio turns the parameter about the axis.
         let axis = if ratio < 0.0 {
             normal.map(|component| -component)
         } else {
             normal
         };
-        let curve = analytic::ellipse(center, axis, major, ratio)?;
-        return Some((CurveGeometry::Solved(curve), take_bounds(cur)?));
+        // The neutral ellipse refuses a minor radius above the major one, and
+        // an axis that is not perpendicular to the major vector.
+        let curve = analytic::ellipse(center, axis, major, ratio).or_else(|| {
+            let range = conic_range(bounds);
+            ellipse_over(center, normal, major, ratio, [range, range])
+                .map(SolvedCurveGeometry::Nurbs)
+        })?;
+        return Some((CurveGeometry::Solved(curve), bounds));
     }
     let curve = embedded_base_curve_resolving_refs(cur, table)?;
     let bounds = take_bounds(cur)?;
@@ -1512,6 +1526,18 @@ pub(super) fn bounded_base_curve(
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
         bounds,
     ))
+}
+
+/// The angles over which a conic with the stored `bounds` runs: the bounds, or
+/// one turn from the lower one when they do not state a part of a turn.
+pub(crate) fn conic_range(bounds: [Option<f64>; 2]) -> [f64; 2] {
+    let turn = std::f64::consts::TAU;
+    let [low, high] = [bounds[0].unwrap_or(0.0), bounds[1].unwrap_or(turn)];
+    if low < high && high - low <= turn * (1.0 + 1.0e-9) {
+        [low, high]
+    } else {
+        [low, low + turn]
+    }
 }
 
 /// The line that `unit` runs over `0..1`, over the parameters `domain`.
@@ -2851,6 +2877,18 @@ impl EmbeddedSurfaceWithBounds {
     }
 }
 
+/// The support slot of a surface that has a construction and no cache.
+fn cacheless_support(decoded: DecodedProceduralSurface) -> SupportSlot {
+    match decoded.into_parts().0 {
+        DecodedProceduralSurfaceDefinition::Helix(construction)
+            if matches!(construction.profile(), HelixSurfaceProfile::Line(_)) =>
+        {
+            SupportSlot::HelixLine(construction)
+        }
+        _ => SupportSlot::DeclaredOnly,
+    }
+}
+
 /// Parse an optional embedded support surface and its U/V bounds.
 pub(super) fn optional_embedded_surface_with_bounds(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -2897,17 +2935,15 @@ pub(super) fn optional_embedded_surface_with_bounds(
                     SupportSlot::Surface(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                         propagate_resource!(surface),
                     )))
-                } else if propagate_resource!(
+                } else if let Some(decoded) = propagate_resource!(
                     crate::nurbs::proc_surface::procedural_surface_resolving_refs(
                         ctx,
                         target.tokens(),
                         table,
                     )
                     .transpose()
-                )
-                .is_some()
-                {
-                    SupportSlot::DeclaredOnly
+                ) {
+                    cacheless_support(decoded)
                 } else if reference.is_some() {
                     SupportSlot::Absent
                 } else {

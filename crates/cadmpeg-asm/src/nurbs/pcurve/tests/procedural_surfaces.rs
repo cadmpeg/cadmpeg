@@ -844,23 +844,34 @@ fn a_revolved_analytic_profile_keeps_the_parameter_of_its_bounds() {
         push_vector(bytes, [0.0, 0.0, 2.0]);
     };
     let (sin, cos) = 0.5_f64.sin_cos();
-    let cases: [(&dyn Fn(&mut Vec<u8>), Point3); 4] = [
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let cases: [(&dyn Fn(&mut Vec<u8>), f64, Point3); 5] = [
         (
             &ellipse(1.0),
+            0.5,
             Point3::new(40.0 + 20.0 * cos, 0.0, 20.0 * sin),
         ),
         (
             &ellipse(0.5),
+            0.5,
             Point3::new(40.0 + 20.0 * cos, 0.0, 10.0 * sin),
         ),
         (
             &ellipse(-0.5),
+            0.5,
             Point3::new(40.0 + 20.0 * cos, 0.0, -10.0 * sin),
         ),
-        (&straight, Point3::new(40.0, 0.0, 10.0)),
+        (&straight, 0.5, Point3::new(40.0, 0.0, 10.0)),
+        // A minor radius above the major one is a rational arc, which keeps
+        // the angle at its joints.
+        (
+            &ellipse(1.0 + 1.0e-12),
+            quarter,
+            Point3::new(40.0, 0.0, 20.0),
+        ),
     ];
-    let bounds = [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2];
-    for (push_profile, expected) in cases {
+    let bounds = [-quarter, quarter];
+    for (push_profile, parameter, expected) in cases {
         let mut bytes = vec![0x0f];
         push_ident(&mut bytes, "rot_spl_sur");
         put_int(&mut bytes, RefWidth::Four, 0x04, 23_100);
@@ -890,7 +901,7 @@ fn a_revolved_analytic_profile_keeps_the_parameter_of_its_bounds() {
             panic!("expected revision revolution surface");
         };
         assert_eq!(parameter_interval, bounds);
-        let point = cadmpeg_ir::eval::decode::curve_point_solved(&ctx, &directrix, 0.5)
+        let point = cadmpeg_ir::eval::decode::curve_point_solved(&ctx, &directrix, parameter)
             .expect("a parameter inside the bounds")
             .get();
         assert!(point.distance(expected) < 1.0e-9, "{point:?} {expected:?}");
@@ -1318,7 +1329,7 @@ fn intersection_selector_keeps_pcurve_for_cacheless_surface_support_in_both_form
             assert!(matches!(
                 context.surfaces,
                 [
-                    crate::nurbs::proc_curve::SupportSlot::DeclaredOnly,
+                    crate::nurbs::proc_curve::SupportSlot::HelixLine(_),
                     crate::nurbs::proc_curve::SupportSlot::Absent
                 ]
             ));

@@ -3,6 +3,7 @@
 
 use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
+use super::brep_source::historical_brep_source;
 use super::cache::SnapshotCache;
 use super::edge_operand_history::keep_first_error;
 use super::face_boundaries::{
@@ -10,11 +11,10 @@ use super::face_boundaries::{
     face_operand_support_candidates,
 };
 use super::face_resolution::{
-    effective_faces, grouped_reference_face_candidate, historical_brep_source,
-    resolve_bounded_face_recipe_target, resolve_direct_face_recipe_clauses,
-    resolve_draft_face_by_surface_transition, resolve_pattern_face_by_surface_radius,
-    resolve_split_tool_face, resolve_thread_face_by_transition,
-    select_legacy_extrude_face_candidate, LegacyFaceResolution,
+    effective_faces, grouped_reference_face_candidate, resolve_bounded_face_recipe_target,
+    resolve_direct_face_recipe_clauses, resolve_draft_face_by_surface_transition,
+    resolve_pattern_face_by_surface_radius, resolve_split_tool_face,
+    resolve_thread_face_by_transition, select_legacy_extrude_face_candidate, LegacyFaceResolution,
 };
 use super::profile_face_groups::bind_profile_face_group_cardinality;
 use super::projection_was_finalized;
@@ -1181,24 +1181,19 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     let mut reading = RecipeReading::Unique;
     if reads_index {
         let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
-        recipe_face = recipe_index.resolve(operand);
-        if recipe_face.is_none() {
-            match recipe_index.resolve_boundary_program(
-                operand,
-                &cadmpeg_core::decode::WorkBudget::new(
-                    super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK,
-                ),
-            ) {
-                Ok(face) => recipe_face = face,
-                Err(cadmpeg_core::decode::BudgetExhausted) => {
-                    withdrawals.losses.push(
-                        crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                            "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK ({}) while assigning counted face nodes to boundary edges; its source recipe is retained.",
-                            operand.id,
-                            super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK
-                        )),
-                    );
-                }
+        match recipe_index.resolve_complete(
+            operand,
+            &cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK),
+        ) {
+            Ok(face) => recipe_face = face,
+            Err(cadmpeg_core::decode::BudgetExhausted) => {
+                withdrawals.losses.push(
+                    crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                        "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK ({}) while assigning counted face nodes to boundary edges; its source recipe is retained.",
+                        operand.id,
+                        super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK
+                    )),
+                );
             }
         }
         if recipe_face.is_none()
@@ -1545,8 +1540,10 @@ let mut groups=matching_groups();
             {
                 bounded
             } else {
+                // The radius rule reads a seed face, a member of the seed group.
                 let pattern = if feature_family
                     == Some(crate::design::DesignFeatureFamily::CircularPattern)
+                    && operand.group_record_index().is_some()
                 {
                     if let Some(result) = history.topology(state) {
                         resolve_pattern_face_by_surface_radius(

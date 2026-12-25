@@ -4,6 +4,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
+use cadmpeg_ir::geometry::helix::{HelixFrame, HelixSurfaceConstruction, HelixSurfaceProfile};
 use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{
@@ -2123,60 +2124,8 @@ fn native_cacheless_procedural_surface_definition(
         return Ok(true);
     }
     if let ProceduralSurfaceDefinition::Helix { construction } = procedural.definition() {
-        use cadmpeg_ir::geometry::helix::HelixSurfaceProfile;
-        let angle_range = *construction.angle_range();
-        let dimension_range = *construction.dimension_range();
-        let path = construction.path();
-        let profile = *construction.profile();
-        let path_angle_range = *path.angle_range();
-        let center = *path.center();
-        let major = *path.major();
-        let minor = *path.minor();
-        let pitch = *path.pitch();
-        let apex_factor = path.apex_factor();
-        let axis = *path.axis();
         native_surface_base(bytes, "spline")?;
-        bytes.push(0x0f);
-        let circular = matches!(profile, HelixSurfaceProfile::Circle(_));
-        native_ident(
-            bytes,
-            if circular {
-                "helix_spl_circ"
-            } else {
-                "helix_spl_line"
-            },
-        )?;
-        for value in angle_range {
-            native_f64(bytes, value);
-        }
-        for value in dimension_range {
-            native_f64(bytes, value);
-        }
-        if let HelixSurfaceProfile::Circle(circle) = profile {
-            native_f64(bytes, circle.angle().get());
-        }
-        for value in path_angle_range {
-            native_f64(bytes, value);
-        }
-        native_length_point(bytes, [center.x, center.y, center.z]);
-        for vector in [major, minor, pitch] {
-            native_length_point(bytes, [vector.x, vector.y, vector.z]);
-        }
-        native_f64(bytes, apex_factor.get());
-        native_vector(bytes, [axis.x, axis.y, axis.z]);
-        for sentinel in ["null_surface", "null_surface", "nullbs", "nullbs"] {
-            native_ident(bytes, sentinel)?;
-        }
-        match profile {
-            HelixSurfaceProfile::Circle(circle) => {
-                native_f64(bytes, circle.radius().get() / LEN_TO_MM);
-            }
-            HelixSurfaceProfile::Line(line) => {
-                let direction = line.direction();
-                native_point(bytes, [direction.x, direction.y, direction.z / LEN_TO_MM]);
-            }
-        }
-        bytes.push(0x10);
+        native_helix_surface_subtype(bytes, construction)?;
         return Ok(true);
     }
     if let ProceduralSurfaceDefinition::Ruled { first, second, .. } = procedural.definition() {
@@ -4952,11 +4901,35 @@ pub(crate) fn native_procedural_curve(
         native_intcurve_base(bytes, reversed)?;
         bytes.push(0x0f);
         native_ident(bytes, "int_int_cur")?;
-        native_intcurve_support_context(bytes, target, context)?;
         // The Fusion record always carries the boolean. An unstated ASM form is that record with false.
-        bytes.push(native_bool(asm.is_some_and(|form| form.discontinuity_flag)));
-        native_nurbs_curve(bytes, solved_cache)?;
-        write_cache_fit_tolerance(bytes);
+        let discontinuity_flag = asm.is_some_and(|form| form.discontinuity_flag);
+        if has_helix_line_support(target, context) {
+            // A support without a cache reads only in the cache-first layout,
+            // whose closing integer is the boolean.
+            refuse_support_pcurve_intervals(context)?;
+            let fit_tolerance = procedural.cache_fit_tolerance().ok_or_else(|| {
+                CodecError::NotImplemented(
+                    "F3D intersection writing requires a fit tolerance on a helix surface support"
+                        .into(),
+                )
+            })?;
+            let form = cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm {
+                revision: cadmpeg_ir::scalar::PositiveI64::try_from(1)
+                    .map_err(CodecError::malformed)?,
+                cache: cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::SolvedCache {
+                    fit_tolerance,
+                },
+                support_bounds: [[None; 4]; 2],
+                solved_range: context.parameter_range().endpoints().map(Some),
+                extension: i64::from(discontinuity_flag),
+            };
+            native_cache_first_curve_context(bytes, target, context, &form, Some(solved_cache))?;
+        } else {
+            native_intcurve_support_context(bytes, target, context)?;
+            bytes.push(native_bool(discontinuity_flag));
+            native_nurbs_curve(bytes, solved_cache)?;
+            write_cache_fit_tolerance(bytes);
+        }
         bytes.push(0x10);
         return Ok(true);
     }
@@ -5534,25 +5507,31 @@ fn native_helix_fields(
     bytes: &mut Vec<u8>,
     helix_payload: &cadmpeg_ir::geometry::helix::HelixCurveConstruction,
 ) -> Result<(), CodecError> {
-    let angle_range = helix_payload.angle_range();
-    let center = helix_payload.center().as_raw();
-    let major = helix_payload.major();
-    let minor = helix_payload.minor();
-    let pitch = helix_payload.pitch();
-    let apex_factor = helix_payload.apex_factor();
-    let axis = helix_payload.axis();
-
     native_ident(bytes, "helix_int_cur")?;
-    for value in *angle_range {
+    for value in *helix_payload.angle_range() {
         native_optional_f64(bytes, Some(value));
     }
+    let frame = HelixFrame {
+        center: helix_payload.center().get(),
+        major: helix_payload.major().get(),
+        minor: helix_payload.minor().get(),
+        pitch: helix_payload.pitch().get(),
+        axis: helix_payload.axis().get(),
+    };
+    native_helix_frame(bytes, &frame, helix_payload.apex_factor());
+    Ok(())
+}
+
+/// The fields of a helix after its angle range, on a curve or as the path of
+/// a surface.
+fn native_helix_frame(bytes: &mut Vec<u8>, frame: &HelixFrame, apex_factor: FiniteReal) {
+    let center = frame.center;
     native_length_point(bytes, [center.x, center.y, center.z]);
-    for vector in [major, minor, pitch] {
+    for vector in [frame.major, frame.minor, frame.pitch] {
         native_length_point(bytes, [vector.x, vector.y, vector.z]);
     }
     native_f64(bytes, apex_factor.get());
-    native_vector(bytes, [axis.x, axis.y, axis.z]);
-    Ok(())
+    native_vector(bytes, [frame.axis.x, frame.axis.y, frame.axis.z]);
 }
 
 /// Write an analytic surface record: `head` with the record kind, the fields
@@ -5651,6 +5630,106 @@ pub(super) fn native_analytic_surface(
         None => bytes.extend_from_slice(&[0x0b; 4]),
     }
     Ok(true)
+}
+
+/// Write the `helix_spl_circ` or `helix_spl_line` subtype of `construction`.
+fn native_helix_surface_subtype(
+    bytes: &mut Vec<u8>,
+    construction: &HelixSurfaceConstruction,
+) -> Result<(), CodecError> {
+    let angle_range = *construction.angle_range();
+    let dimension_range = *construction.dimension_range();
+    let path = construction.path();
+    let profile = *construction.profile();
+    let path_angle_range = *path.angle_range();
+    bytes.push(0x0f);
+    let circular = matches!(profile, HelixSurfaceProfile::Circle(_));
+    native_ident(
+        bytes,
+        if circular {
+            "helix_spl_circ"
+        } else {
+            "helix_spl_line"
+        },
+    )?;
+    for value in angle_range {
+        native_f64(bytes, value);
+    }
+    for value in dimension_range {
+        native_f64(bytes, value);
+    }
+    if let HelixSurfaceProfile::Circle(circle) = profile {
+        native_f64(bytes, circle.angle().get());
+    }
+    for value in path_angle_range {
+        native_f64(bytes, value);
+    }
+    let frame = HelixFrame {
+        center: path.center().get(),
+        major: path.major().get(),
+        minor: path.minor().get(),
+        pitch: path.pitch().get(),
+        axis: path.axis().get(),
+    };
+    native_helix_frame(bytes, &frame, path.apex_factor());
+    for sentinel in ["null_surface", "null_surface", "nullbs", "nullbs"] {
+        native_ident(bytes, sentinel)?;
+    }
+    match profile {
+        HelixSurfaceProfile::Circle(circle) => {
+            native_f64(bytes, circle.radius().get() / LEN_TO_MM);
+        }
+        HelixSurfaceProfile::Line(line) => {
+            let direction = line.direction();
+            native_point(bytes, [direction.x, direction.y, direction.z / LEN_TO_MM]);
+        }
+    }
+    bytes.push(0x10);
+    Ok(())
+}
+
+/// The construction of `surface` when it is a `helix_spl_line` without a
+/// solved cache, a support that only the cache-first curve context holds.
+fn helix_line_support<'a>(
+    target: &'a CadIr,
+    surface: &cadmpeg_ir::geometry::Surface,
+) -> Option<&'a HelixSurfaceConstruction> {
+    if surface.geometry.solved().is_some() {
+        return None;
+    }
+    let id = surface.geometry.procedural_construction()?;
+    let procedural = target
+        .geometry
+        .procedural_surfaces
+        .iter()
+        .find(|procedural| procedural.id == *id)?;
+    match procedural.definition() {
+        ProceduralSurfaceDefinition::Helix { construction }
+            if matches!(construction.profile(), HelixSurfaceProfile::Line(_)) =>
+        {
+            Some(construction)
+        }
+        _ => None,
+    }
+}
+
+/// Whether a support of `context` is a `helix_spl_line`.
+fn has_helix_line_support(
+    target: &CadIr,
+    context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
+) -> bool {
+    context
+        .sides()
+        .iter()
+        .filter_map(|side| side.surface.as_ref())
+        .any(|id| {
+            target
+                .geometry
+                .surfaces
+                .iter()
+                .find(|surface| surface.id == *id)
+                .is_some_and(|surface| helix_line_support(target, surface).is_some())
+        })
 }
 
 fn native_embedded_surface(
@@ -6373,13 +6452,20 @@ fn native_cache_first_curve_context(
                         "cache-first intcurve references missing support {surface_id}"
                     ))
                 })?;
-            native_embedded_surface(bytes, &surface.geometry)?;
-            if matches!(
-                surface.geometry,
-                SurfaceGeometry::Solved(
-                    SolvedSurfaceGeometry::Nurbs(_) | SolvedSurfaceGeometry::Plane(_)
+            let spline = if let Some(construction) = helix_line_support(target, surface) {
+                native_ident(bytes, "spline")?;
+                native_helix_surface_subtype(bytes, construction)?;
+                true
+            } else {
+                native_embedded_surface(bytes, &surface.geometry)?;
+                matches!(
+                    surface.geometry,
+                    SurfaceGeometry::Solved(
+                        SolvedSurfaceGeometry::Nurbs(_) | SolvedSurfaceGeometry::Plane(_)
+                    )
                 )
-            ) {
+            };
+            if spline {
                 for bound in bounds {
                     native_optional_f64(bytes, *bound);
                 }

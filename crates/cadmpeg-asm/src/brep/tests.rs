@@ -600,6 +600,67 @@ End-of-ASM-data \n";
     .expect("fixture is within the service input limit");
 }
 
+/// Forward faces on self-intersecting tori. A negative major radius selects the
+/// inner sheet, where the neutral normal `Su × Sv` points toward the tube
+/// center, so there the positive-minor face reverses. The outer sheet and a
+/// ring torus with a negative major radius follow the minor-radius sign.
+#[test]
+fn an_inner_sheet_torus_face_reverses_for_a_positive_minor_radius() {
+    let source: &[u8] = b"23200 0 1 0 \n\
+14 cadmpeg-tests 4 ACIS 0 \n\
+1 1e-06 1e-10 \n\
+body $-1 -1 $-1 $1 $-1 $-1 #\n\
+lump $-1 -1 $-1 $-1 $2 $0 #\n\
+shell $-1 -1 $-1 $-1 $-1 $3 $-1 $1 #\n\
+face $-1 -1 $-1 $4 $-1 $2 $-1 $9 forward single #\n\
+face $-1 -1 $-1 $5 $-1 $2 $-1 $10 forward single #\n\
+face $-1 -1 $-1 $6 $-1 $2 $-1 $11 forward single #\n\
+face $-1 -1 $-1 $7 $-1 $2 $-1 $12 forward single #\n\
+face $-1 -1 $-1 $8 $-1 $2 $-1 $13 forward single #\n\
+face $-1 -1 $-1 $-1 $-1 $2 $-1 $14 forward single #\n\
+torus-surface $-1 -1 $-1 0 0 0 0 0 1 -1 -3 1 0 0 forward_v I I I I #\n\
+torus-surface $-1 -1 $-1 0 0 0 0 0 1 -1 3 1 0 0 forward_v I I I I #\n\
+torus-surface $-1 -1 $-1 0 0 0 0 0 1 1 -3 1 0 0 forward_v I I I I #\n\
+torus-surface $-1 -1 $-1 0 0 0 0 0 1 1 3 1 0 0 forward_v I I I I #\n\
+torus-surface $-1 -1 $-1 0 0 0 0 0 1 -6 -2 1 0 0 forward_v I I I I #\n\
+torus-surface $-1 -1 $-1 0 0 0 0 0 1 -6 2 1 0 0 forward_v I I I I #\n\
+End-of-ASM-data \n";
+    crate::test_support::with_service_context(source, |ctx| {
+        let parsed = crate::sat::parse(ctx, source).expect("synthetic SAT stream");
+        let header = parsed.header.as_kernel_header();
+        let brep = super::decode_with_header(
+            ctx,
+            &parsed.records,
+            source,
+            Some(&header),
+            "stream",
+            FORMAT,
+            DecodePurpose::Model,
+        )
+        .expect("synthetic torus faces decode");
+
+        let senses = brep.faces.iter().map(|face| face.sense).collect::<Vec<_>>();
+        assert_eq!(
+            senses,
+            [
+                cadmpeg_ir::topology::Sense::Forward,
+                cadmpeg_ir::topology::Sense::Reversed,
+                cadmpeg_ir::topology::Sense::Reversed,
+                cadmpeg_ir::topology::Sense::Forward,
+                cadmpeg_ir::topology::Sense::Reversed,
+                cadmpeg_ir::topology::Sense::Forward
+            ]
+        );
+        let flipped = brep
+            .face_sidedness
+            .iter()
+            .map(|sidedness| sidedness.carrier_flipped)
+            .collect::<Vec<_>>();
+        assert_eq!(flipped, [false, true, true, false, true, false]);
+    })
+    .expect("fixture is within the service input limit");
+}
+
 fn edge_by_record(brep: &AsmBrep, index: i64) -> &cadmpeg_ir::topology::Edge {
     let edge = EdgeId::mint(id(FORMAT, index).as_str()).expect("identity grammar");
     brep.edges

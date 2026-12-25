@@ -1804,6 +1804,19 @@ pub(super) fn ellipse_to_nurbs(
     major: [f64; 3],
     ratio: f64,
 ) -> Option<NurbsCurve> {
+    let turn = [0.0, std::f64::consts::TAU];
+    ellipse_over(center, normal, major, ratio, [turn, [0.0, 1.0]])
+}
+
+/// Exact rational quadratic NURBS of a native ellipse over the angles of
+/// `ranges`, on the knot domain that follows them.
+pub(super) fn ellipse_over(
+    center: [f64; 3],
+    normal: [f64; 3],
+    major: [f64; 3],
+    ratio: f64,
+    [angles, domain]: [[f64; 2]; 2],
+) -> Option<NurbsCurve> {
     let length = major[0].hypot(major[1]).hypot(major[2]);
     (length.is_finite() && length > 0.0).then_some(())?;
     let minor_direction = [
@@ -1822,7 +1835,7 @@ pub(super) fn ellipse_to_nurbs(
         minor_direction[2] * minor_scale,
     ];
     let [center, major, minor] = [center, major, minor].map(|lane| lane.map(|v| v * LEN_TO_MM));
-    RationalArc::circular([0.0, std::f64::consts::TAU], [0.0, 1.0])?
+    RationalArc::circular(angles, domain)?
         .curve(center.into(), major.into(), minor.into())
         .ok()
 }

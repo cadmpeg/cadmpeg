@@ -48,10 +48,14 @@ use crate::parse::{Exchange, RawRecord, Value};
 use super::claims::Claims;
 use super::index::{CarrierIndex, CurveIndex, PointIndex, SurfaceIndex};
 use super::placement2::placement2_references;
+use super::topology::pcurve_has_angular_parameterization;
 use super::{opaque_record_id, StageOutcome};
 
 mod units;
-pub(super) use self::units::{context_angle_unit_symbol, context_length_unit_symbol};
+use self::units::assigned_units;
+pub(super) use self::units::{
+    assigned_units_of, context_angle_unit_symbol, context_length_unit_symbol,
+};
 
 const EPS_GEOMETRY_READ_COARSE_GEOMETRY: f64 = 1.0e-6;
 const EPS_GEOMETRY_READ_GEOMETRY: f64 = 1.0e-9;
@@ -576,9 +580,12 @@ pub(super) fn decode(
     let angle_scale = match plane_angle_scale(exchange, ctx)? {
         Some(scale) => scale,
         None => {
-            losses.push(StepLossCode::DocumentAngleUnitUnresolved.note(
+            // An exchange with no instance states no angle to scale.
+            if !exchange.records().is_empty() {
+                losses.push(StepLossCode::DocumentAngleUnitUnresolved.note(
                     "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
                 ));
+            }
             PositiveReal::ONE
         }
     };
@@ -2637,6 +2644,7 @@ pub(super) fn decode(
             typed.insert(id);
         }
     }
+    typed.extend(units::redundant_exponents(exchange));
     Ok((
         StageOutcome {
             value: GeometryData {
@@ -3897,16 +3905,9 @@ pub(super) fn context_unit_scales(
     let Some(context) = exchange.records().get(id) else {
         return Ok((None, None));
     };
-    let Some(units) = context
-        .partial("GLOBAL_UNIT_ASSIGNED_CONTEXT")
-        .and_then(|partial| partial.parameters.first())
-        .and_then(Value::list)
-    else {
-        return Ok((None, None));
-    };
     let mut length_values = Vec::new();
     let mut angle_values = Vec::new();
-    for unit in units.iter().filter_map(Value::reference) {
+    for unit in assigned_units(context) {
         if let Some(scale) = unit_scale_mm(unit, exchange, &mut BTreeSet::new(), ctx)? {
             length_values.push(scale);
         }
@@ -4020,23 +4021,7 @@ fn plane_angle_scale(
     let mut has_context_unit = false;
 
     for record in exchange.records().values() {
-        let Some(units) = record
-            .partial("GLOBAL_UNIT_ASSIGNED_CONTEXT")
-            .and_then(|partial| partial.parameters.first())
-            .and_then(Value::list)
-        else {
-            continue;
-        };
-        let mut unit_ids = Vec::new();
-        for id in units.iter().filter_map(Value::reference) {
-            if exchange
-                .records()
-                .get(id)
-                .is_some_and(|unit| unit.partial("PLANE_ANGLE_UNIT").is_some())
-            {
-                unit_ids.push(id);
-            }
-        }
+        let unit_ids = assigned_units_of(record, "PLANE_ANGLE_UNIT", exchange).collect::<Vec<_>>();
         if unit_ids.is_empty() {
             continue;
         }
@@ -4079,10 +4064,11 @@ fn plane_angle_scale(
 const DEGREE_RADIANS: f64 = std::f64::consts::PI / 180.0;
 
 /// A stated degree factor within this fraction of `π/180` agrees with it.
-/// The bound lies far above the rounding of `π/180` to the 15 or more
-/// significant digits an exchange writes (about 1e-15) and far below the
-/// `1/57.3` approximation (about 7.4e-5).
-const DEGREE_FACTOR_RELATIVE_TOLERANCE: f64 = 1.0e-9;
+/// The bound is half a unit in the ninth significant digit of `π/180`,
+/// relative to it, so it holds each rounding of `π/180` to nine or more
+/// digits, such as `0.0174532925`. It lies far below the `1/57.3`
+/// approximation (about 7.4e-5).
+const DEGREE_FACTOR_RELATIVE_TOLERANCE: f64 = 0.5e-10 / DEGREE_RADIANS;
 
 /// Whether `record` is a plane-angle `CONVERSION_BASED_UNIT` named `degree`.
 fn is_degree_unit(record: &RawRecord, exchange: &Exchange) -> bool {
@@ -5393,10 +5379,7 @@ fn decode_pcurve_geometry(
                     let (basis, basis_records) = geometry_or_none!(decode_pcurve_geometry(
                         basis_id, exchange, sources, losses, active, ctx,
                     )?);
-                    let scale = if matches!(
-                        basis,
-                        PcurveGeometry::Circle(_) | PcurveGeometry::Ellipse(_)
-                    ) {
+                    let scale = if pcurve_has_angular_parameterization(&basis) {
                         angle_scale
                     } else {
                         1.0
@@ -5500,7 +5483,28 @@ fn trimmed_pcurve_parameterization(
     end: f64,
     sense: bool,
 ) -> ([f64; 2], bool) {
+    let ([start, end], sense) = kept_pcurve_trim(geometry, [start, end], sense);
     directed_parameter_range(pcurve_periodic_domain(geometry), start, end, sense)
+}
+
+/// `trim`, stated on the parameter of the STEP record of `basis`, on the
+/// parameter that `basis` keeps. A `TRIMMED_CURVE` has a local parameter that
+/// starts at zero at its first trim, and a trimmed pcurve keeps the parameter
+/// of its own basis.
+fn kept_pcurve_trim(basis: &PcurveGeometry, trim: [f64; 2], sense: bool) -> ([f64; 2], bool) {
+    match basis {
+        PcurveGeometry::Offset(offset) => kept_pcurve_trim(offset.basis(), trim, sense),
+        PcurveGeometry::Transformed(placed) => kept_pcurve_trim(placed.basis(), trim, sense),
+        PcurveGeometry::Trimmed(trimmed) => {
+            let [low, high] = trimmed.parameter_range().endpoints();
+            if trimmed.same_sense() {
+                (trim.map(|parameter| low + parameter), sense)
+            } else {
+                (trim.map(|parameter| high - parameter), !sense)
+            }
+        }
+        _ => (trim, sense),
+    }
 }
 
 fn pcurve_periodic_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {

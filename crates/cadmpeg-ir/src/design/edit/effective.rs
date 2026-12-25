@@ -21,7 +21,8 @@ use std::cell::Cell;
 use super::EditError;
 use crate::appearance::{AppearancePrecedence, AppearanceTarget};
 use crate::design::configuration::{Arrangement, ArrangementRef, OccurrenceOverride, Overrides};
-use crate::design::ids::ConfigurationId;
+use crate::design::ids::{ConfigurationId, ParameterId};
+use crate::design::parameter::ParameterValue;
 use crate::design::refs::{ConfigurationRef, StateRef};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{OccurrencePath, StepRef};
@@ -87,6 +88,9 @@ pub(crate) struct PathResolver<'a> {
     /// The configuration that applies in place of every other one of its
     /// scope.
     requested: Option<&'a ConfigurationId>,
+    /// The scope that spans the definition a path starts in, where that
+    /// definition has no scope of its own.
+    outer: Option<&'a DesignScope>,
 }
 
 impl<'a> PathResolver<'a> {
@@ -97,6 +101,7 @@ impl<'a> PathResolver<'a> {
             definitions: &ir.model.product_definitions,
             passed_over: Cell::new(false),
             requested: None,
+            outer: None,
         }
     }
 
@@ -198,6 +203,73 @@ impl CadIr {
             });
         }
         Ok(Some(resolved))
+    }
+
+    /// The cache a reference `through` an occurrence path reads (§5.13): the
+    /// occurrence the path reaches states its own override of the parameter
+    /// (`OccurrenceDesign.parameters`, §5.1), else the parameter's cache in
+    /// the configuration that occurrence uses of its prototype in force, else
+    /// in that prototype's active configuration. Each step resolves as
+    /// [`CadIr::effective_transform`] resolves it. `None` where no cache is
+    /// stated: an empty path, a `Native` step, an occurrence the document
+    /// does not hold, and an occurrence whose configuration is `Named` or
+    /// whose override states no value.
+    ///
+    /// # Errors
+    ///
+    /// As [`CadIr::parameter_cache`].
+    pub fn through_cache(
+        &self,
+        parameter: &ParameterId,
+        path: &OccurrencePath,
+    ) -> Result<Option<&ParameterValue>, EditError> {
+        let outer = occurrence_ids(path)
+            .and_then(|ids| ids.first().copied())
+            .and_then(|first| crate::products::owner(&self.model.product_definitions, first))
+            .filter(|owner| self.design.design_scope(&owner.id).is_none())
+            .and_then(|owner| {
+                self.design.scopes.iter().find(|scope| {
+                    self.spanned_definitions(&scope.definition)
+                        .contains(owner.id.as_str())
+                })
+            });
+        let resolver = PathResolver {
+            outer,
+            ..PathResolver::of(self)
+        };
+        let Some((levels, _)) = resolver.levels(path)? else {
+            return Ok(None);
+        };
+        let (Some(reached), Some(step)) = (levels.last(), path.0.last()) else {
+            return Ok(None);
+        };
+        let scope = reached
+            .scope
+            .and_then(|scope| self.design.design_scope(&scope.definition));
+        if let Some(scope) = scope.filter(|scope| scope.unstated.is_some()) {
+            return Err(EditError::Unstated(scope.definition.as_str().to_owned()));
+        }
+        if let Some(own) = scope
+            .and_then(|scope| scope.occurrences.get(reached.occurrence))
+            .and_then(|design| design.parameters.get(parameter))
+        {
+            return Ok(own.value.as_ref());
+        }
+        let selected = match resolver.selected_reference(reached, step.configuration.as_ref())? {
+            Some(ConfigurationRef::Named(_)) => return Ok(None),
+            Some(ConfigurationRef::Local(selected)) => Some(selected),
+            None => None,
+        };
+        let prototype = self.design.design_scope(reached.prototype);
+        let held = selected.filter(|selected| {
+            prototype.is_none_or(|prototype| resolver.holds(prototype, selected))
+        });
+        match held {
+            Some(selected) => self.parameter_cache(parameter, Some(&selected)),
+            None => {
+                self.parameter_cache(parameter, self.active_configuration_of(reached.prototype)?)
+            }
+        }
     }
 
     /// Whether the instance is suppressed or a definition it uses is inactive.
@@ -858,14 +930,13 @@ impl PathResolver<'_> {
     /// resolved in the configuration of its scope that applies to it: the
     /// path step's own, else its `OccurrenceDesign.configuration` resolved
     /// through that configuration and then through the arrangements in
-    /// force there (§5.1, §5.11). `None` where it selects none, or a
-    /// configuration by name, which the document does not hold.
-    fn selected_configuration(
+    /// force there (§5.1, §5.11).
+    fn selected_reference(
         &self,
         level: &Level<'_>,
         stated: Option<&ConfigurationRef>,
-    ) -> Result<Option<ConfigurationId>, EditError> {
-        let selected = match (stated, level.scope) {
+    ) -> Result<Option<ConfigurationRef>, EditError> {
+        Ok(match (stated, level.scope) {
             (Some(stated), _) => Some(stated.clone()),
             (None, None) => None,
             (None, Some(scope)) => {
@@ -894,8 +965,18 @@ impl PathResolver<'_> {
                         .and_then(|design| design.configuration.clone())
                 })
             }
-        };
-        Ok(match selected {
+        })
+    }
+
+    /// The configuration that [`PathResolver::selected_reference`] gives;
+    /// `None` where the occurrence selects none, or a configuration by name,
+    /// which the document does not hold.
+    fn selected_configuration(
+        &self,
+        level: &Level<'_>,
+        stated: Option<&ConfigurationRef>,
+    ) -> Result<Option<ConfigurationId>, EditError> {
+        Ok(match self.selected_reference(level, stated)? {
             Some(ConfigurationRef::Local(configuration)) => Some(configuration),
             Some(ConfigurationRef::Named(_)) => {
                 self.passed_over.set(true);
@@ -1071,7 +1152,8 @@ impl PathResolver<'_> {
                 return Ok(None);
             };
             let parent = levels.last();
-            let scope = self.owning_scope(occurrence, parent.and_then(|level| level.scope));
+            let scope =
+                self.owning_scope(occurrence, parent.map_or(self.outer, |level| level.scope));
             let requested = scope.and_then(|scope| self.requested_in(scope));
             let configuration = match parent {
                 _ if requested.is_some() => requested,

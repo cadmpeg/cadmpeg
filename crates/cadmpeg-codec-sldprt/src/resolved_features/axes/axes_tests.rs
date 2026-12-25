@@ -1621,6 +1621,48 @@ fn the_first_of_several_walked_lines_is_the_axis() {
     }
 }
 
+/// The object of a revolved surface holds its reverse byte in its own data.
+#[test]
+fn the_data_of_a_revolved_surface_state_its_turn_sense() {
+    use crate::resolved_features::turn_sense::TurnSense;
+    let held = [0.01, 0.0, length(9), 0.0, 0.0, 0.0, -1.0];
+    let (mut histories, lane) =
+        revolution_with_tail_records(&[(300, [0.0, length(9), 0.0], [0.0, 0.0, -1.0])]);
+    let revolution = histories[0].features.iter_mut();
+    let mut revolution = revolution.filter(|feature| feature.id == "revolution");
+    revolution.next().unwrap().input_class = Some("moRevolvRefSurf_c".to_owned());
+    for (turns, sense) in [
+        (vec![(280, 0)], Some(TurnSense::Stored)),
+        (vec![(280, 1)], Some(TurnSense::Reversed)),
+        (vec![], None),
+        (vec![(280, 0), (290, 1)], None),
+    ] {
+        let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+        exact.insert_lines(
+            "lane",
+            vec![crate::carchive::reader::WalkedLine {
+                at: 300,
+                sketch: 23,
+                slot: 0,
+                held,
+            }],
+        );
+        exact.insert_surface_turns("lane", turns);
+        let lanes = std::slice::from_ref(&lane);
+        let mut revolutions = super::revolution_inputs(&histories, lanes, None);
+        revolutions.add_walked_axes(&histories, lanes, &exact);
+        let input = &revolutions.inputs["revolution"];
+        assert_eq!(input.sense, sense);
+        let turned = input.turned_axis().expect("the axis").direction;
+        let z = if sense == Some(TurnSense::Reversed) {
+            1.0
+        } else {
+            -1.0
+        };
+        assert_eq!(Vector3::from(turned), Vector3::new(0.0, 0.0, z));
+    }
+}
+
 #[test]
 fn temporary_axis_handles_are_not_read_as_a_line_reference_tail() {
     let mut declaration = vec![0; 340];
