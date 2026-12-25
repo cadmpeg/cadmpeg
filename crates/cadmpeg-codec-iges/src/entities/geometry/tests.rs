@@ -12,6 +12,7 @@ use std::io::Cursor;
 use cadmpeg_core::decode::ResourceDimension;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Vector3;
 
@@ -1477,6 +1478,14 @@ fn a_short_arc_between_the_curves_of_a_composite_stays_short() {
         OwnedTestEntity::new(110, 0, "LAST", "00010000", "110,10,.0009,0,5,5,0;"),
     ]));
 
-    assert!((edge_range(&result, 5)[1] - 9.0e-5).abs() < 1.0e-9);
+    let [composite] = result.ir().geometry.procedural_curves.as_slice() else {
+        panic!("{:#?}", result.ir().geometry.procedural_curves);
+    };
+    let ProceduralCurveDefinition::Compound(compound) = composite.definition() else {
+        panic!("{composite:?}");
+    };
+    let joints = compound.parameters();
+    let arc = joints[2].get() - joints[1].get();
+    assert!((arc - 9.0e-5).abs() < 1.0e-9, "{joints:?}");
     assert_valid_model(result.ir());
 }
