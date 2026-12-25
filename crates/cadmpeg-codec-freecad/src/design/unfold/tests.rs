@@ -13,7 +13,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_test_support::polyhedron::polyhedron;
 
 use super::*;
-use crate::design::operand::ReadLink;
+use crate::design::operand::{ReadLink, ReadLinePick};
 use crate::native::{PropertyBody, PropertyFamily, RetainedXml};
 use crate::topology_transfer::TopologyOccurrence;
 
@@ -209,6 +209,7 @@ fn settle(strip: &Strip, planar: &[usize], length: f64) -> Result<(), &'static s
                 object: "folded".to_owned(),
                 target: None,
                 subelements: vec!["Face1".to_owned()],
+                line: ReadLinePick::None,
             })],
         },
         k_factor: FiniteReal::new(K_FACTOR).expect("K-factor"),
