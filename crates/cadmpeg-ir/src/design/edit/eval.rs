@@ -40,14 +40,16 @@ pub enum Value {
     Text(String),
 }
 
-/// The relative tolerance of a value that is neither a length nor an angle.
-const RELATIVE_TOLERANCE: f64 = 1e-9;
+/// The tolerance of a value that is neither a length nor an angle: relative
+/// for a magnitude above 1, and absolute below it, where operands that cancel
+/// leave a rounding error in place of zero.
+const NUMBER_TOLERANCE: f64 = 1e-9;
 
 impl Value {
     /// Whether two values of one parameter agree (part 10, Caches): a length
     /// within the linear tolerance, an angle within the angular tolerance,
-    /// another number within a relative 1e-9, and a Boolean or a text
-    /// exactly. Two values of a `rotation` agree modulo whole turns.
+    /// another number within 1e-9 (relative above a magnitude of 1), and a
+    /// Boolean or a text exactly. Two values of a `rotation` agree modulo whole turns.
     #[must_use]
     pub fn agrees(&self, other: &Self, tolerances: &Tolerances, rotation: bool) -> bool {
         let (
@@ -64,7 +66,7 @@ impl Value {
         let allowed = match *quantity {
             Quantity::LENGTH => tolerances.linear.get(),
             Quantity::ANGLE => tolerances.angular.get(),
-            _ => RELATIVE_TOLERANCE * value.abs().max(stated.abs()),
+            _ => NUMBER_TOLERANCE * value.abs().max(stated.abs()).max(1.0),
         };
         let mut difference = (value - stated).abs();
         if rotation && *quantity == Quantity::ANGLE {
