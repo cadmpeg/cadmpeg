@@ -967,6 +967,11 @@ fn an_extrude_with_two_drafts_retains_both_angles() {
     ));
     assert!(!boss.unread("a dimension that no operand holds"));
     assert!(boss.noted(SldprtLossCode::DesignExtrudeDraftSenseUnread));
+
+    // The second angle alone leaves the draft unread as well.
+    let boss = ended(&[("Depth", "10mm"), ("D4", "5deg")], None);
+    assert!(boss.unread("the draft of an extrude"));
+    assert_eq!(boss.unstated, Some(Unstated::Members));
 }
 
 #[test]

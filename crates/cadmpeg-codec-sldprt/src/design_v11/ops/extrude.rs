@@ -542,6 +542,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                 cadmpeg_ir::codec_name!("sldprt:second_draft_angle"),
                 NativeOption::Angle(value),
             );
+            reader.unread("the draft of an extrude");
             senseless = true;
         }
     }
