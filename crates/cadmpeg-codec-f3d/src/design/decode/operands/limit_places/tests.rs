@@ -21,3 +21,5 @@ fn the_letter_case_of_a_key_makes_no_other_occurrence() {
     assert_ne!(places.own.place.keys, places.target.place.keys);
     assert!(!places.apart());
 }
+
+mod profile_group;
