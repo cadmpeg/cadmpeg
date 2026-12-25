@@ -14,12 +14,8 @@ use serde::Serialize;
 use super::key::Key;
 use super::IdMap;
 
-/// The geometry of one face or edge, as bytes.
 type Signature = Vec<u8>;
 
-/// Add to `map`, from ids of `tip` to ids of `own`, each face and edge that
-/// `map` has no image for and whose geometry one face or edge of each shape
-/// has.
 pub(super) fn pair(tip: &Topology, own: &Topology, map: &mut IdMap) -> Result<(), CodecError> {
     let unpaired = tip
         .faces
@@ -49,7 +45,6 @@ pub(super) fn pair(tip: &Topology, own: &Topology, map: &mut IdMap) -> Result<()
     Ok(())
 }
 
-/// The id of each signature that one record has.
 fn unique<'a>(records: &'a [(&'a str, Signature)]) -> HashMap<&'a [u8], &'a str> {
     unique_index(
         records
@@ -61,8 +56,6 @@ fn unique<'a>(records: &'a [(&'a str, Signature)]) -> HashMap<&'a [u8], &'a str>
     .collect()
 }
 
-/// The wire value of `value` without its fields `skip`, with a zero of either
-/// sign as one value.
 fn bytes(value: &impl Serialize, skip: &[&str]) -> Result<Signature, CodecError> {
     let unmapped = IdMap::default();
     let mut key = Key::new(&unmapped, None).equating_zeros();
@@ -70,7 +63,6 @@ fn bytes(value: &impl Serialize, skip: &[&str]) -> Result<Signature, CodecError>
     Ok(key.finish().0)
 }
 
-/// `parts`, each with its length, in an order that does not depend on theirs.
 fn joined(mut parts: Vec<&[u8]>) -> Signature {
     parts.sort_unstable();
     let mut out = Vec::new();
@@ -81,9 +73,6 @@ fn joined(mut parts: Vec<&[u8]>) -> Signature {
     out
 }
 
-/// The signatures of the faces and of the edges of `records`. An edge is its
-/// curve, its range, and the points at its ends; a face is its surface, its
-/// sense, and its edges.
 fn signatures(records: &Topology) -> Result<[Vec<(&str, Signature)>; 2], CodecError> {
     let mut points = HashMap::new();
     for point in &records.points {

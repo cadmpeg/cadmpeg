@@ -133,7 +133,6 @@ fn scene_counted_name_and_complete_following_grammar_gate_admission() {
     assert!(losses.is_empty());
 }
 
-/// The id of the native record `name`.
 fn record(name: &str) -> String {
     format!("f3d:test:record#{name}")
 }
@@ -150,14 +149,10 @@ fn occurrence(id: &str, reference: Option<&str>) -> cadmpeg_ir::products::Occurr
     occurrence
 }
 
-/// States the instance tree `parents` names, by position, as the decoder
-/// builds it.
 fn place(ir: &mut cadmpeg_ir::CadIr, parents: &[Option<usize>]) {
     ir.model.product_definitions = crate::tree::owned_by(&mut ir.model.occurrences, parents);
 }
 
-/// Stores `rows` in the native namespace, binds them to the occurrences of `ir`
-/// and returns the rows as bound.
 #[track_caller]
 fn bind_rows(
     ctx: &DecodeContext<'_>,

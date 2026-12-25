@@ -22,7 +22,6 @@ use crate::xref::{
 
 pub(crate) mod insertion_frame;
 
-/// Repeat external placements below each instance of their local owner.
 pub(crate) fn project_occurrences(
     table: &XrefTable,
     sources: &LocalComponentSources<'_>,
@@ -236,7 +235,6 @@ pub(crate) fn project_occurrences(
     Ok(projection)
 }
 
-/// The rows of a stored pose; `None` is the stored identity form.
 fn pose_rows(transform: Option<XrefPlacementTransform>) -> [[f64; 4]; 4] {
     transform.map_or(IDENTITY_ROWS, XrefPlacementTransform::rows)
 }
@@ -246,7 +244,6 @@ fn current_pose(reference: &XrefReference) -> Option<[[f64; 4]; 4]> {
     Some(pose_rows(pose.transform))
 }
 
-/// The own component paths whose closing chain names owners.
 fn chain_poses(reference: &XrefReference) -> impl Iterator<Item = &XrefOwnedPose> {
     reference
         .owned_poses
@@ -254,7 +251,6 @@ fn chain_poses(reference: &XrefReference) -> impl Iterator<Item = &XrefOwnedPose
         .filter(|pose| crate::xref::owned_path_states_chain(&pose.frame_bytes))
 }
 
-/// What a placement at the document root states about its owner.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RootOwner {
     /// The placement states an owner that has no unique instance.
@@ -262,9 +258,6 @@ enum RootOwner {
     Unstated,
 }
 
-/// The pose that the two-element component paths give an occurrence that stands
-/// at the document root because its owner is not known. Reports the carriers
-/// among which none is selected.
 fn selected_root_pose(
     reference: &XrefReference,
     owner: RootOwner,
@@ -290,10 +283,6 @@ fn selected_root_pose(
     None
 }
 
-/// Whether an occurrence at the document root with `transform` stands at the
-/// pose of its only own component path whose chain names owners. Beside a chain
-/// of the placement alone, that path is selected only when the placement states
-/// its owner. A superseded path is not selected.
 pub(crate) fn stands_at_chain_pose(
     reference: &XrefReference,
     transform: Option<Transform>,
@@ -319,7 +308,6 @@ fn has_decoded_placement(reference: &XrefReference) -> bool {
         || reference.current_pose.is_some()
 }
 
-/// Construct document-frame placements before local owner expansion.
 pub(crate) fn root_occurrences(table: &XrefTable) -> Result<Vec<Occurrence>, CodecError> {
     let mut occurrences = Vec::new();
     for reference in &table.references {
@@ -395,8 +383,6 @@ pub(crate) mod operation_pose {
 
     type TargetPathEntry<'a> = (&'a [u64], Option<&'a OperationPose>);
 
-    /// The tables of each target record, and the containing chain of each instance of an
-    /// occurrence record.
     #[derive(Default)]
     struct PoseSelection<'a> {
         by_target: BTreeMap<(String, u64), Vec<TargetPathEntry<'a>>>,
@@ -409,9 +395,6 @@ pub(crate) mod operation_pose {
     }
 
     impl PoseSelection<'_> {
-        /// Whether an own component path places an instance of the occurrence.
-        /// A carrier whose chain is not the present chain of an instance is
-        /// superseded.
         fn own_path_places(&self, reference: &XrefReference) -> bool {
             let id = reference.id.as_str();
             let chains = match self.instance_paths.get(id) {
@@ -430,8 +413,6 @@ pub(crate) mod operation_pose {
             })
         }
 
-        /// The one table that fits every instance of the occurrence `id`. With
-        /// `exact`, its path is the complete chain of every instance.
         fn pose(
             &self,
             id: &str,
@@ -454,16 +435,12 @@ pub(crate) mod operation_pose {
             selected.cloned()
         }
 
-        /// Whether `path` names the innermost containing occurrences of an instance of
-        /// `id`, and the whole containing chain of none.
         fn is_superseded(&self, id: &str, path: &[u64]) -> bool {
             self.instance_paths.get(id).is_some_and(|chains| {
                 !chains.contains(path) && chains.iter().any(|chain| chain.ends_with(path))
             })
         }
 
-        /// The loss of the tables `entries` of the occurrence `id` where one of
-        /// them states a pose and the path of each is superseded.
         fn superseded(&self, id: &str, entries: &[TargetPathEntry<'_>]) -> Option<LossNote> {
             let tables = entries.iter().filter(|(_, pose)| pose.is_some()).count();
             (tables != 0 && entries.iter().all(|(path, _)| self.is_superseded(id, path))).then(
@@ -475,7 +452,6 @@ pub(crate) mod operation_pose {
             )
         }
 
-        /// The table of an occurrence that its component-path record places.
         fn overruled(
             &self,
             id: &str,
@@ -522,8 +498,6 @@ pub(crate) mod operation_pose {
         }
     }
 
-    /// The component-path records whose occurrence chain is the containing chain
-    /// of a projected instance.
     struct PathRecords {
         /// The poses of the records of one stream and chain.
         by_chain: BTreeMap<(String, Vec<u64>), Vec<Transform>>,
@@ -568,8 +542,6 @@ pub(crate) mod operation_pose {
             })
         }
 
-        /// Keep the record pose of the instance of `id` below `chain` that stands at
-        /// `world`, where every record of the chain states that pose.
         fn follow(&mut self, id: &str, stream: &str, chain: &[u64], world: Transform) {
             let key = (stream.to_owned(), chain.to_vec());
             if let Some(poses @ [pose, ..]) = self.by_chain.get(&key).map(Vec::as_slice) {
@@ -581,8 +553,6 @@ pub(crate) mod operation_pose {
             self.instances.insert(key, (id.to_owned(), world));
         }
 
-        /// The world pose that the table of the instance `chain` gives it below the
-        /// `records` of its containing occurrences.
         fn tabled_world(
             &self,
             (stream, chain): (&str, &[u64]),
@@ -624,8 +594,6 @@ pub(crate) mod operation_pose {
             Ok(pose)
         }
 
-        /// The occurrences with a table in `tables` for which, in one instance, the
-        /// innermost containing occurrence that stands at a record has no usable table.
         fn unconfirmed_containers(
             &self,
             tables: &BTreeMap<String, OperationPose>,
@@ -661,9 +629,6 @@ pub(crate) mod operation_pose {
             unconfirmed
         }
 
-        /// The number of instances that stand at a record, whose occurrence is not
-        /// `settled`, and whose nearest containing occurrence that an entry of `tables`
-        /// places is moved by its table.
         fn moved_away(
             &self,
             tables: &BTreeMap<String, OperationPose>,
@@ -698,9 +663,6 @@ pub(crate) mod operation_pose {
             Ok(moved)
         }
 
-        /// `table`, with the record at which the one instance of `id` stands. `None`
-        /// where a record overrules the table and only some of the `instances` of `id`
-        /// can stand at one.
         fn decide(
             &self,
             id: &str,
@@ -738,7 +700,6 @@ pub(crate) mod operation_pose {
         }
     }
 
-    /// Whether the document stores an own component path of the occurrence.
     fn has_own_path(reference: &XrefReference) -> bool {
         reference.current_pose.is_some() || !reference.owned_poses.is_empty()
     }
@@ -777,7 +738,6 @@ pub(crate) mod operation_pose {
         select_tables(ctx, token, table, &components, ir, paths, losses)
     }
 
-    /// The table that poses each occurrence of `ir`, by native record.
     pub(crate) fn select_tables(
         ctx: &DecodeContext<'_>,
         token: NativeToken,
@@ -802,14 +762,11 @@ pub(crate) mod operation_pose {
         bind(ctx, ns, &ir.model, table, &roots, local_paths, losses)
     }
 
-    /// The component that the root instance of a Design stream places.
     pub(crate) struct RootComponent {
         pub(crate) record: u64,
         pub(crate) entity: u64,
     }
 
-    /// The operation table that poses each occurrence record. `paths` are the
-    /// local component paths of the document, with its component structure.
     pub(crate) fn bind(
         ctx: &DecodeContext<'_>,
         ns: &cadmpeg_ir::NativeNamespace,
@@ -1073,7 +1030,6 @@ pub(crate) mod operation_pose {
             self.occurrence(i).map(|_| self.tree.parent(i))
         }
 
-        /// The occurrence that places the archive member that holds the occurrence `i`.
         fn insertion(
             &self,
             i: usize,
@@ -1126,8 +1082,6 @@ pub(crate) mod operation_pose {
                 .map_err(|_| CodecError::malformed("F3D operation pose overflow"))
         }
 
-        /// Whether the parent of the posed occurrence `i` stands away from the frame of
-        /// the pose, that of the occurrence `boundary`.
         fn parent_leaves_pose_frame(
             &self,
             i: usize,
@@ -1139,7 +1093,6 @@ pub(crate) mod operation_pose {
             Ok(!agree(world(self.parent(i)?)?, world(boundary)?))
         }
 
-        /// `pose` in the frame of the occurrence `boundary`, as a world pose.
         fn in_frame(
             &self,
             boundary: Option<usize>,
@@ -1151,8 +1104,6 @@ pub(crate) mod operation_pose {
                 .map_err(|_| CodecError::malformed("F3D operation pose overflow"))
         }
 
-        /// The innermost occurrence between `i` and `boundary` that stands at its
-        /// component-path record, with its native record.
         fn recorded_container<'r>(
             &self,
             i: usize,
@@ -1175,8 +1126,6 @@ pub(crate) mod operation_pose {
             Ok(None)
         }
 
-        /// Whether the placements that `path` names before its last one are the innermost
-        /// containing placements of the occurrence `i`.
         fn binds(
             &self,
             i: usize,
@@ -1233,8 +1182,6 @@ pub(crate) mod operation_pose {
         }
     }
 
-    /// The pose of a two-element component-path record, where it is finite in
-    /// millimetres.
     fn record_pose(pose: &crate::records::xref::XrefCurrentPose) -> Option<Transform> {
         crate::design::components::neutral_affine(pose.transform.map_or(
             crate::xref::IDENTITY_ROWS,
@@ -1294,24 +1241,16 @@ pub(crate) mod operation_pose {
         Ok(projection)
     }
 
-    /// The native arenas whose records a projection pass gives the pose of
-    /// their table.
     pub(crate) const POSED_ARENAS: [&str; 2] = ["xref_references", "design_component_occurrences"];
 
-    /// What one projection pass did, with its definitions by native record.
     #[derive(Default)]
     pub(crate) struct Projection {
-        /// The instances that take the pose of their table.
         pub(crate) occurrences: BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
-        /// Those of them whose own component paths are superseded.
         pub(crate) own_placed: Vec<OwnPlaced>,
-        /// The definitions whose pose stands in an assumed frame.
         pub(crate) assumed_frames: BTreeSet<(String, FrameAssumption)>,
-        /// The refused definitions with an instance that still has its earlier pose.
         pub(crate) kept: BTreeSet<String>,
     }
 
-    /// What the decoder assumes about the frame of a nested table pose.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     pub(crate) enum FrameAssumption {
         /// The table has an unsettled form.
@@ -1341,8 +1280,6 @@ pub(crate) mod operation_pose {
         }
     }
 
-    /// [`project_protected`] for a model that places archive member instances, whose
-    /// `instance_scopes` name the placement each member occurrence sits in.
     pub(crate) fn project_in_members_protected(
         ctx: &DecodeContext<'_>,
         token: NativeToken,

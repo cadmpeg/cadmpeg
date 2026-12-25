@@ -32,7 +32,6 @@ pub(crate) mod structure;
 pub(crate) mod substrate;
 pub(crate) mod toggle;
 
-/// Availability of typed native records during container retention.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TypedNative {
     /// Typed native extraction is available.
@@ -41,8 +40,6 @@ pub(crate) enum TypedNative {
     ContainerOnly,
 }
 
-/// Attach a pre-extracted [`crate::native::model::NativeModel`] to `ir`: annotations, namespace arenas,
-/// and semantic islands. Build the model with [`crate::native::model::NativeModel::extract`].
 pub(crate) fn attach_annotations(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -61,7 +58,6 @@ pub(crate) fn attach_annotations(
     attach::attach(ctx, token, ir, (model, scan), annotations, unknowns, losses)
 }
 
-/// Preserve container-layer records without extracting typed native entities.
 pub(crate) fn attach_container_layer(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -73,7 +69,6 @@ pub(crate) fn attach_container_layer(
     attach::attach_container_layer(ctx, ir, scan, annotations, unknowns, typed_native)
 }
 
-/// Admit construction target byte contracts and complete surface allocations.
 pub(crate) fn admit_construction_records(
     ctx: &DecodeContext<'_>,
     namespace: &cadmpeg_ir::native::NativeNamespace,
@@ -147,13 +142,11 @@ pub(crate) fn admit_deltas_records(
     parasolid::deltas_source::verify(ctx, namespace, source)
 }
 
-/// Failure injection into [`attach_annotations`] for decode tests.
 #[cfg(test)]
 pub(crate) mod attach_failure {
     use cadmpeg_core::CodecError;
     use std::cell::Cell;
 
-    /// Where the injected failure occurs.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) enum Point {
         /// Before attachment writes anything.
@@ -162,14 +155,12 @@ pub(crate) mod attach_failure {
         Exit,
     }
 
-    /// An injected failure: where it occurs and the error it returns.
     type Injection = (Point, fn() -> CodecError);
 
     std::thread_local! {
         static INJECTED: Cell<Option<Injection>> = const { Cell::new(None) };
     }
 
-    /// Clears the injected failure when dropped.
     pub(crate) struct Injected(());
 
     impl Drop for Injected {
@@ -178,7 +169,6 @@ pub(crate) mod attach_failure {
         }
     }
 
-    /// Fail attachment on this thread at `point` while the guard lives.
     pub(crate) fn inject(point: Point, error: fn() -> CodecError) -> Injected {
         INJECTED.set(Some((point, error)));
         Injected(())

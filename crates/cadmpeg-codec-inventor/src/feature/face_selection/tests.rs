@@ -31,7 +31,6 @@ fn thicken_losses(feature: &Feature) -> Vec<cadmpeg_ir::report::loss::LossNote> 
         operations: &operations,
     })
 }
-/// Join the face records and return the historical selections read.
 fn project(
     ctx: &DecodeContext<'_>,
     features: &mut [Feature],
@@ -68,7 +67,6 @@ fn selected_count(selection: &FaceRead) -> usize {
     }
 }
 
-/// Fields of a synthetic face selector.
 struct Fields {
     state: u32,
     form: u8,
@@ -357,7 +355,6 @@ fn feature_and_split_tags_leave_the_face_join_unchanged() {
     }
 }
 
-/// A generated name of a second family, the blend family.
 fn blend(index: usize, owner: i64, schema: u32, generator: i64) -> Record {
     naming_record(
         index,
@@ -555,8 +552,6 @@ fn face_item(ordinal: u32, sources: &[u32]) -> PmDcFeatureProperty {
     )
 }
 
-/// A Move Face feature with a collection of items 21 and 22, selecting
-/// selector sources 41 and 43.
 fn fixture(
     _ctx: &DecodeContext<'_>,
     sources: [&[u32]; 2],
@@ -779,7 +774,6 @@ fn a_feature_without_a_record_takes_no_face_join() {
     assert!(super::native_losses(&operations).is_empty());
 }
 
-/// Replaces the Move Face operation of a fixture.
 fn retarget(feature: &mut Feature, _tag: &str, operation: Operation) {
     feature.operation = operation;
 }
@@ -820,7 +814,6 @@ fn thread(native: String, diameter: Option<f64>) -> Operation {
     }
 }
 
-/// A thread annotation that selects the face of selector 41 on a surface.
 fn thread_fixture(
     ctx: &DecodeContext<'_>,
     surface: Surface,
@@ -964,8 +957,6 @@ fn a_thread_selects_exactly_one_face() {
     assert_faces_stay_native(&ctx, &inventory, &mut feature);
 }
 
-/// A Thicken feature whose selection list holds two wrappers. Each wrapper
-/// names a face collection of one face item.
 fn thicken_fixture(_ctx: &DecodeContext<'_>) -> (crate::feature::FeatureInventory, Feature) {
     let source = test_feature(10, 1, &[(0, 30)]);
     let properties = vec![
@@ -1029,8 +1020,6 @@ fn thicken_fixture(_ctx: &DecodeContext<'_>) -> (crate::feature::FeatureInventor
     (inventory, feature)
 }
 
-/// Asserts that `feature` reads the input faces 41 and 43 through its first
-/// property.
 #[track_caller]
 fn assert_joined_faces(inventory: &crate::feature::FeatureInventory, feature: &Feature) {
     let FaceRead::Historical {
@@ -1055,8 +1044,6 @@ fn assert_joined_faces(inventory: &crate::feature::FeatureInventory, feature: &F
     );
 }
 
-/// Asserts that the projection joins no state and leaves the faces of
-/// `feature` native.
 #[track_caller]
 fn assert_faces_stay_native(
     ctx: &DecodeContext<'_>,
@@ -1169,7 +1156,6 @@ fn plane(index: usize) -> Record {
     )
 }
 
-/// A face whose surface is record `surface`; field 8 is its sense.
 fn face_on(index: usize, surface: usize, reversed: bool) -> Record {
     let mut tokens = vec![Token::Ref(-1), Token::Long(-1)];
     tokens.extend(std::iter::repeat_n(Token::Ref(-1), 5));
@@ -1215,7 +1201,6 @@ fn a_selected_face_reports_the_surface_of_its_owner() {
     }
 }
 
-/// Two faces on separate surface records with matched attributes of one pair.
 fn two_owners(schema: u32, second: Record, reversed: bool) -> Vec<Record> {
     let mut records = archive(schema);
     records[0] = face_on(1, 3, false);
@@ -1636,7 +1621,6 @@ fn a_modified_schema_43_move_face_requires_its_input_revision_rule() {
     assert_faces_stay_native(&ctx, &inventory, &mut feature);
 }
 
-/// The history snapshot of a surface record.
 fn snapshot(surface: &Record) -> Record {
     let mut tokens = vec![
         Token::Ident(surface.head().into()),

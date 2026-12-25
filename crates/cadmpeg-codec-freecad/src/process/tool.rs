@@ -91,15 +91,12 @@ pub(super) fn read_controller<'a>(
     Ok(())
 }
 
-/// Whether the bit is of 1.1, which outputs the bit's direction. Before 1.1 a
-/// bit can hold a direction, and the controller's is output.
 fn states_spindle(graph: &Graph<'_>, bit: &ObjectRecord) -> bool {
     ["ShapeType", "ToolBitID"]
         .iter()
         .any(|name| graph.names.property(bit, name).is_some())
 }
 
-/// The direction in which a bit of 1.1 turns. A probe does not turn.
 fn bit_direction<'a>(
     fields: &mut Fields<'_, 'a>,
     bit: &'a ObjectRecord,
@@ -120,8 +117,6 @@ fn turning(option: &str) -> Option<SpindleDirection> {
     }
 }
 
-/// The class of a tool's shape, which 1.1 names by its shape type and 1.0 by
-/// its shape file.
 fn class(shape: &str) -> ToolClass {
     match shape
         .to_ascii_lowercase()

@@ -15,7 +15,6 @@ use tempfile::tempdir;
 use crate::binary_support::{cadmpeg, success_json};
 use crate::support::{cube_fixture, fixture};
 
-/// Run `diff A B --geometry --json` and return the exit code and report.
 #[cfg(any(feature = "step", feature = "fcstd"))]
 fn geometry_json(a: &str, b: &str) -> (Option<i32>, Value) {
     let output = cadmpeg()
@@ -58,7 +57,6 @@ fn geometry_diff_round_trip_agrees() {
     assert!(report["source_fidelity"].is_object());
 }
 
-/// Write `source` as STEP and return the export loss codes of the report.
 #[cfg(all(feature = "step", feature = "iges"))]
 fn step_export_loss_codes(source: &Path, written: &Path, report: &Path) -> Vec<String> {
     cadmpeg()
@@ -77,12 +75,6 @@ fn step_export_loss_codes(source: &Path, written: &Path, report: &Path) -> Vec<S
         .collect()
 }
 
-/// A face whose outer boundary is the natural boundary of an IGES Type 144
-/// support keeps its domain in STEP, or STEP reports that it cannot. The
-/// unbounded plane has no finite domain: the STEP writer omits the face and
-/// reports `topology.face-implicit-outer-bound-unwritable`. The bilinear
-/// patch states its parameter rectangle: the written face measures the patch
-/// less its hole, as the source does.
 #[cfg(all(feature = "step", feature = "iges"))]
 #[test]
 fn iges_implicit_outer_face_keeps_its_domain_in_step() {
@@ -107,9 +99,6 @@ fn iges_implicit_outer_face_keeps_its_domain_in_step() {
     assert_eq!(comparison["pairs"].as_array().unwrap().len(), 1);
 }
 
-/// The cylinder fixture moved by +1 mm in `x`: the four points of its axis
-/// placements and vertices shift. The bodies pair by signature, and their
-/// box rows disagree.
 #[cfg(feature = "step")]
 #[test]
 fn geometry_diff_detects_moved_body() {
@@ -164,7 +153,6 @@ fn geometry_diff_detects_moved_body() {
     assert_eq!(row("bbox.min.x")["agrees"], false);
 }
 
-/// `text` with the `x` coordinate of every `CARTESIAN_POINT` moved by `dx`.
 #[cfg(feature = "step")]
 fn shifted_x(text: &str, dx: f64) -> String {
     const POINT: &str = "CARTESIAN_POINT('',(";
@@ -181,9 +169,6 @@ fn shifted_x(text: &str, dx: f64) -> String {
         .join("\n")
 }
 
-/// A face whose loops bound no region compares by its signature. Its
-/// vertex box is the row that depends on position, so a copy moved by
-/// +100 mm in `x` disagrees, and the unmoved file agrees with itself.
 #[cfg(feature = "step")]
 #[test]
 fn geometry_diff_detects_a_moved_signature_body() {
@@ -337,8 +322,6 @@ fn geometry_diff_tsv() {
         .code(2);
 }
 
-/// A moved copy has no compatible partner; it pairs by signature, and each
-/// output marks the pair.
 #[test]
 fn geometry_diff_marks_signature_pairs() {
     use cadmpeg_ir::math::Vector3;

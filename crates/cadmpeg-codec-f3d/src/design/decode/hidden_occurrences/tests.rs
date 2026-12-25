@@ -23,8 +23,6 @@ fn reference(out: &mut Vec<u8>, target: u32) {
     out.extend_from_slice(&[0; 4]);
 }
 
-/// A hidden-occurrence record: eight zero bytes, `u8 1`, the u32 count, the
-/// marked references with two filler bytes between them, and a tail.
 fn hidden_record(out: &mut Vec<u8>, record_index: u32, references: &[u32]) {
     header(out, record_index);
     out.extend_from_slice(&[0; 8]);
@@ -111,7 +109,6 @@ fn occurrence_id(name: &str) -> OccurrenceId {
     OccurrenceId::mint(format!("f3d:model:occurrence#{name}")).unwrap()
 }
 
-/// The occurrence each named nested occurrence sits in.
 fn parents(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<OccurrenceId, OccurrenceId> {
     pairs
         .iter()
@@ -254,9 +251,6 @@ fn a_hidden_record_names_an_external_occurrence_by_its_placement_carrier() {
 const ROOT_COMPONENT: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const OCCURRENCE_PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 
-/// A legacy cross-document target: `u8 1`, the u64 entity, `u8 1`, the u64
-/// source occurrence identity, `u8 0`, the LP-ASCII type GUID and `u8 0`,
-/// then the element's u32 discriminator.
 fn legacy_element(out: &mut Vec<u8>, entity: u64, identity: u64, type_guid: &str) {
     out.push(1);
     out.extend_from_slice(&entity.to_le_bytes());
@@ -269,8 +263,6 @@ fn legacy_element(out: &mut Vec<u8>, entity: u64, identity: u64, type_guid: &str
     out.extend_from_slice(&2u32.to_le_bytes());
 }
 
-/// A same-segment element: `u8 1`, the u64 target and two zero flag bytes,
-/// then the element's u32 discriminator.
 fn local_element(out: &mut Vec<u8>, target: u64) {
     out.push(1);
     out.extend_from_slice(&target.to_le_bytes());
@@ -278,12 +270,6 @@ fn local_element(out: &mut Vec<u8>, target: u64) {
     out.extend_from_slice(&2u32.to_le_bytes());
 }
 
-/// A hidden-occurrence record as Fusion writes it for a part hidden inside a
-/// linked design: the linked design's root component and the part's
-/// occurrence placement in that design (legacy targets of one source
-/// occurrence identity), then this document's placement of the linked
-/// occurrence and its local owners; then the occurrence-identity path
-/// (`u8 3`, a u32 count and one u32 per level) and a zero tail.
 fn contained_hidden_record(
     out: &mut Vec<u8>,
     record_index: u32,

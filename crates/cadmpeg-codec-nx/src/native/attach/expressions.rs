@@ -2,7 +2,6 @@
 
 use super::{AnnotationBuilder, IdScope, ParameterId, StreamHandle};
 
-/// Notes where the file stores each expression that a design parameter states.
 pub(in crate::native) fn note_expression_parameters(
     expressions: &[crate::native::om::ParameterFormula],
     annotations: &mut AnnotationBuilder,

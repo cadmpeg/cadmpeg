@@ -707,7 +707,6 @@ fn each_set_gives_its_size_to_the_face_group_that_it_names() {
     assert_eq!(seeds(&held.sets[3].edges), [131]);
 }
 
-/// The one term of `selection`: its rule, and whether it chains its edges.
 fn term<O: MemberOrder>(selection: &Selection<O>) -> (&SelectionRule, bool) {
     let Picks::Rule { terms, .. } = &selection.picks else {
         panic!("expected a rule")
@@ -940,9 +939,6 @@ fn a_face_group_that_the_only_set_does_not_name_stays() {
     }
 }
 
-/// The sizes of the groups of a scope with the `Distance` parameters `sizes`,
-/// whose list has a set for each of `sets`: its edge group, its face group and
-/// its distance owner. The owner records are 20, 30 and so on.
 fn listed_sizes(
     sets: &[(Option<u32>, Option<u32>, u32)],
     groups: Vec<DesignConstructionOperandGroup>,
@@ -1481,8 +1477,6 @@ fn the_only_lane_of_a_fixed_fillet_belongs_to_its_only_group() {
     assert_eq!(section.size, Some(radius(5.0)));
 }
 
-/// One group of role `BODIES_A` whose one member is `member` and whose trailing
-/// run names one set flag.
 fn full_round_group(member: u32) -> DesignConstructionOperandGroup {
     let mut wire = json::to_value(group(0, 100, &[member], DesignOperandRole::BODIES_A)).unwrap();
     wire["frame"]["trailing_record_indices"] = cadmpeg_core::json!([225]);

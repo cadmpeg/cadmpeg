@@ -25,10 +25,6 @@ impl<'a> Timeline<'a> {
         )
     }
 
-    /// Rebase the name deltas of one alternate configuration, from its
-    /// Empty-based tip back through its earlier states. The native chain's
-    /// order and records are already stated. A producer that its CADIR
-    /// position cannot name remains in the native part of the entry.
     pub(super) fn project(
         &self,
         tip: &mut Evaluation,

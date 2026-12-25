@@ -12,7 +12,6 @@ use super::operand::{
 };
 use super::PropertyRecord;
 
-/// Which extrude the object is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ExtrudeClass {
     Pad,
@@ -20,7 +19,6 @@ pub(super) enum ExtrudeClass {
     PartExtrusion,
 }
 
-/// Where an explicit direction comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadDirectionSource {
     Custom,
@@ -29,7 +27,6 @@ pub(super) enum ReadDirectionSource {
     ProfileNormal,
 }
 
-/// The direction the extrude sweeps, after the reversal the properties state.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadDirection {
     ProfileNormal,
@@ -53,7 +50,6 @@ impl ReadDirection {
     }
 }
 
-/// How far one side of the extrude travels.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadTermination {
     Blind(NonZeroLength),
@@ -69,15 +65,12 @@ pub(super) enum ReadTermination {
     },
 }
 
-/// One side: its termination and its draft, where the taper property is not
-/// the stored zero.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadSide {
     pub(super) termination: ReadTermination,
     pub(super) draft: Option<SlopeAngle>,
 }
 
-/// The extent the side properties state.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadExtent {
     OneSided { side: ReadSide },
@@ -85,40 +78,33 @@ pub(super) enum ReadExtent {
     Symmetric { side: ReadSide },
 }
 
-/// How an inner wire tapers relative to the outer wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadInnerTaper {
     Inverted,
     SameAsOuter,
 }
 
-/// One pad, pocket, or part extrusion.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadExtrude {
     pub(super) class: ExtrudeClass,
     pub(super) profile: ReadProfile,
-    /// Normal of the profile object's placement, where that object is in the
-    /// document.
     pub(super) profile_normal: Option<Vector3>,
     pub(super) direction: ReadDirection,
     pub(super) extent: ReadExtent,
     pub(super) boolean: ReadBoolean,
     pub(super) solid: Option<bool>,
-    /// Face-maker class, where the extrusion states one the mode agrees with.
     pub(super) face_maker: Option<String>,
     pub(super) inner_wire_taper: Option<ReadInnerTaper>,
     pub(super) along_profile_normal: Option<bool>,
     pub(super) allow_multi_profile_faces: Option<bool>,
 }
 
-/// Drafts the extent kind carries. `second` is read only for a two-sided extent.
 struct Drafts {
     taper: Option<SlopeAngle>,
     second: Option<SlopeAngle>,
     reverse: Option<SlopeAngle>,
 }
 
-/// The profile and the document facts both extent readers share.
 struct Carried {
     profile: ReadProfile,
     profile_normal: Option<Vector3>,
@@ -126,7 +112,6 @@ struct Carried {
     starts_body: bool,
 }
 
-/// Shape flags that are not part of the extent.
 struct ShapeFlags {
     solid: Option<bool>,
     face_maker: Option<String>,
@@ -622,7 +607,6 @@ fn legacy_two_lengths(
         && super::enumeration_selector(ctx, properties, "Type", 0)? == Some(4))
 }
 
-/// 0 one-sided, 1 two-sided, 2 midplane.
 fn side_type(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],

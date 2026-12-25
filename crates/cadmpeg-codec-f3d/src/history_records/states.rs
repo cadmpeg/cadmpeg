@@ -21,8 +21,6 @@ pub(crate) fn unique_history_state(
     matches.next().is_none().then_some(state)
 }
 
-/// The states that a history holds once, by their id, each with the state that
-/// it follows.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct HistoryLinks(FastMap<i64, StateLink>);
 
@@ -67,18 +65,14 @@ impl HistoryLinks {
         Self(links.collect())
     }
 
-    /// The index of the state `id` in the history.
     pub(crate) fn state(&self, id: i64) -> Option<usize> {
         self.0.get(&id).map(|link| link.index)
     }
 
-    /// The state that the state `id` follows.
     pub(crate) fn previous(&self, id: i64) -> Option<i64> {
         self.0.get(&id)?.previous
     }
 
-    /// The indexes of the state `id` and of the state `previous`, from which
-    /// a chain of states leads to `id`.
     pub(crate) fn pair(&self, id: i64, previous: i64) -> Option<(usize, usize)> {
         let pair = (self.state(id)?, self.state(previous)?);
         let mut current = id;
@@ -96,8 +90,6 @@ impl HistoryLinks {
     }
 }
 
-/// The histories in which the state `id` follows the state `previous`, else
-/// those in which a chain of states leads from `previous` to `id`.
 pub(crate) fn pair_holders<'l>(
     histories: impl Iterator<Item = (usize, &'l HistoryLinks)> + Clone,
     id: i64,
@@ -117,8 +109,6 @@ pub(crate) fn pair_holders<'l>(
         .collect()
 }
 
-/// State ids are local to a history. Only unique states participate in pairs,
-/// and a direct link in any history takes priority over longer chains.
 pub(crate) struct StateLookup<'a> {
     names: FastMap<&'a str, Option<usize>>,
     holders: FastMap<i64, Vec<usize>>,
@@ -152,7 +142,6 @@ impl<'a> StateLookup<'a> {
         self.names.get(name).copied().flatten()
     }
 
-    /// The index in `history` of the state `id` that it holds once.
     pub(crate) fn state(&self, history: usize, id: i64) -> Option<usize> {
         self.histories.get(history)?.state(id)
     }
@@ -202,9 +191,6 @@ impl<'a> StateLookup<'a> {
     }
 }
 
-/// The histories that can hold the states of the scope `scope_id`: the one
-/// that it is bound to, or each one where it is bound to none. None where its
-/// binding does not name one history.
 pub(crate) fn histories_of_scope<'a>(
     scope_id: &str,
     scope_histories: &HashMap<String, String>,
@@ -217,8 +203,6 @@ pub(crate) fn histories_of_scope<'a>(
         .map_or(&[], |index| std::slice::from_ref(&histories[index]))
 }
 
-/// The state of a scope and the state that it follows, in the one history of
-/// `histories` that links them. `histories` are those of [`histories_of_scope`].
 pub(crate) fn scope_state_pair<'a>(
     scope: &crate::records::feature::scope::DesignParameterScope,
     histories: &'a [AsmHistory],
@@ -230,9 +214,6 @@ pub(crate) fn scope_state_pair<'a>(
     )
 }
 
-/// Read the scope's predecessor, else the bound transition predecessor, else
-/// the raw `next` link. Reject disagreement between the transition and link.
-/// `histories` are those of [`histories_of_scope`].
 pub(crate) fn effective_scope_previous_history_state_id(
     scope: &crate::records::feature::scope::DesignParameterScope,
     histories: &[AsmHistory],
@@ -244,7 +225,6 @@ pub(crate) fn effective_scope_previous_history_state_id(
     })
 }
 
-/// The history state a scope produces and the state it follows.
 #[derive(Clone, Copy)]
 pub(crate) struct ScopeStates {
     pub(crate) state_id: i64,
@@ -275,7 +255,6 @@ pub(crate) struct PlacedState {
     pub(crate) state_id: i64,
 }
 
-/// The state that a scope's history state follows.
 #[derive(Clone, Copy)]
 pub(crate) enum PreviousState {
     Linked(i64, PredecessorSource),
@@ -305,7 +284,6 @@ pub(crate) enum StateConflict {
     HeldTwice,
 }
 
-/// The state that the transition and the header of a state say it follows.
 enum StateFollows {
     Names(i64),
     Abstains,
@@ -313,7 +291,6 @@ enum StateFollows {
 }
 
 impl StateFollows {
-    /// `header` is the state that the header of `state` links it to.
     fn of(state: &AsmDeltaState, header: Option<i64>) -> Self {
         let transition = state
             .transition
@@ -351,8 +328,6 @@ fn state_follows(history: &AsmHistory, state_id: i64) -> Option<StateFollows> {
     ))
 }
 
-/// The state to which `histories` link `state_id`. A history that links it
-/// to no state abstains.
 fn linked_previous_state<'h>(
     histories: impl Iterator<Item = (usize, &'h AsmHistory)>,
     state_id: i64,
@@ -407,10 +382,6 @@ fn linked_previous_state<'h>(
     (previous, holder.filter(|_| !multiple))
 }
 
-/// Read the scope's states. Its previous state is the stored one, else the
-/// state to which the histories with the scope's bound history id link its
-/// state, else the state to which every history that holds its state links
-/// it.
 pub(crate) fn scope_states(
     scope: &crate::records::feature::scope::DesignParameterScope,
     scope_histories: &HashMap<String, String>,
@@ -482,9 +453,6 @@ pub(crate) fn bound_history_index(histories: &[AsmHistory], id: &str) -> Option<
     matching.next().is_none().then_some(index)
 }
 
-/// Read the scope's predecessor, else its history header predecessor.
-/// History reads use only `state_id`, `node_index`, and `next_ref`, so the
-/// result does not depend on history binding.
 pub(crate) fn header_scope_previous_history_state_id(
     scope: &crate::records::feature::scope::DesignParameterScope,
     histories: &[AsmHistory],
@@ -508,9 +476,6 @@ pub(crate) fn unique_history_state_pair(
     )
 }
 
-/// Resolve one state pair through history header links.
-/// Read only `state_id`, `node_index`, and `next_ref`, so the result does not
-/// depend on history binding.
 pub(crate) fn unique_header_history_state_pair(
     histories: &[AsmHistory],
     state_id: i64,
@@ -638,9 +603,6 @@ pub(crate) fn state_reaches_by(
     false
 }
 
-/// Read the unique predecessor through the history header's `next` link.
-/// Read only `state_id`, `node_index`, and `next_ref`, so the result does not
-/// depend on history binding.
 pub(crate) fn header_previous_state_id(history: &AsmHistory, state: &AsmDeltaState) -> Option<i64> {
     state.next_ref.and_then(|node_index| {
         let mut states = history
@@ -652,8 +614,6 @@ pub(crate) fn header_previous_state_id(history: &AsmHistory, state: &AsmDeltaSta
     })
 }
 
-/// Read the bound transition predecessor, else the raw `next` link.
-/// Reject disagreement between the transition predecessor and the header link.
 pub(crate) fn transition_or_header_previous_state_id(
     history: &AsmHistory,
     state: &AsmDeltaState,

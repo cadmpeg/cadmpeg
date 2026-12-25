@@ -60,7 +60,6 @@ pub(crate) struct SeparateScope<'a> {
     pub(crate) flag: Option<u8>,
     pub(crate) prefix_word: Option<u32>,
     pub(crate) outputs: Run<'a>,
-    /// The bytes before the source group reference.
     pub(crate) settings: &'a [u8],
     pub(crate) source: Option<Slot<'a>>,
     pub(crate) separator: Option<u8>,
@@ -70,7 +69,6 @@ pub(crate) struct SeparateScope<'a> {
 }
 
 impl SeparateScope<'_> {
-    /// The source group and the operation of a scope whose fields all parse.
     pub(crate) fn operation(&self) -> Option<(u32, DesignMeshOperation)> {
         let source = self.source?.admitted()?;
         let null = |at: usize| self.settings.get(at) == Some(&0);

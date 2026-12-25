@@ -9,7 +9,6 @@ use cadmpeg_core::decode::View;
 
 use crate::history_records::framing::PREAMBLE;
 
-/// The `.smbh` history stream of the Fusion archive `archive`.
 fn history_stream(archive: &'static [u8]) -> Vec<u8> {
     crate::test_support::with_decode_context(|ctx| {
         let scan =

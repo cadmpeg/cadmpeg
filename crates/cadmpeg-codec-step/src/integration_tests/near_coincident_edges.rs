@@ -402,9 +402,6 @@ fn a_short_arc_near_the_periodic_seam_keeps_its_parameter_midpoint() {
     assert!(point.position().get().distance(expected) <= UNCERTAINTY);
 }
 
-/// An open edge whose ends coincide, with no parameter of its curve strictly
-/// between its ends, is written as one edge and named, where the file was
-/// refused.
 #[test]
 fn an_open_edge_with_no_interior_parameter_is_written_unsplit() {
     let mut ir = arc_wire(UNCERTAINTY * 0.5, false);

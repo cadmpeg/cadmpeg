@@ -21,8 +21,6 @@ fn across() -> Vector3 {
     Vector3::new(1.0, 0.0, 0.0)
 }
 
-/// The number of findings with the bend face on `geometry` and the rib at
-/// (`x`, 5, 3).
 fn off(geometry: SolvedSurfaceGeometry, x: f64) -> usize {
     let mut ir = fixture::document();
     let face = bottom(&ir);
@@ -31,7 +29,6 @@ fn off(geometry: SolvedSurfaceGeometry, x: f64) -> usize {
     ruled(&ir, RULE).len()
 }
 
-/// `geometry` placed by the affine map of `rows`.
 fn placed(geometry: SolvedSurfaceGeometry, rows: [[f64; 4]; 3]) -> SolvedSurfaceGeometry {
     let placed = PlacedSurface::try_new(Box::new(geometry), Transform::affine(rows).unwrap());
     SolvedSurfaceGeometry::Transformed(placed.unwrap())

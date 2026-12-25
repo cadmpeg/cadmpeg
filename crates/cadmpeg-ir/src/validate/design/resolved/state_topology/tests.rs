@@ -15,8 +15,6 @@ use crate::validate::design::fixture::{
 };
 use crate::validate::design::records::DesignRecords;
 
-/// The records of the first evaluation's delta, which the baseline stores
-/// against the current state after the fillet.
 fn delta(ir: &mut CadIr) -> &mut Topology {
     &mut ir.design.evaluations[0]
         .content
@@ -53,8 +51,6 @@ fn messages(ir: &CadIr, fragment: &str) -> Vec<(Option<String>, String)> {
         .collect()
 }
 
-/// The first evaluation's delta restates the cube's corner at the origin,
-/// moved by `distance` along -z.
 fn move_origin_corner(ir: &mut CadIr, distance: f64) {
     let mut corner = ir
         .geometry
@@ -481,11 +477,6 @@ fn a_stale_state_keeps_its_breaches_of_the_topology_rules() {
     assert_finding(&ir, "miss the edge's vertex positions");
 }
 
-/// Each rule of `check_topology_rules`, with the references it follows from a
-/// record to the records it reads with it. A stored state's rules read the
-/// records its change reaches through references, so a rule that reads
-/// records no reference connects would report other findings there than on
-/// the whole state.
 const RULE_REFERENCES: &[(&str, &str)] = &[
     (
         "check_coedge_pairing",

@@ -40,8 +40,6 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// A `family` header declaring `save_format_version` and nothing else that
-/// classification reads.
 fn header(family: KernelFamily, save_format_version: Option<u32>) -> BinaryHeader {
     BinaryHeader {
         family,
@@ -274,8 +272,6 @@ fn acis_text(save_format_version: u32) -> Vec<u8> {
     .into_bytes()
 }
 
-/// One end-to-end case: real bytes, the row they must classify into, and
-/// whether semantic decode is admitted.
 struct Case {
     label: &'static str,
     bytes: Vec<u8>,

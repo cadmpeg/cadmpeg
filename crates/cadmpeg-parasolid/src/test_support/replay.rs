@@ -12,14 +12,10 @@ use crate::records::node_type::{FACE, GROUP, LIMIT, MEMBER_OF_GROUP, POINT};
 
 const SCHEMA: &[u8] = b"SCH_1_13006";
 const EMBEDDED_SCHEMA: &[u8] = b"SCH_1_1_13006";
-/// The maximum node type an embedded-schema header declares.
 const EMBEDDED_MAXIMUM: u16 = 250;
-/// The first-use declaration of a type's base field list.
 const BASE_DECLARATION: &[u8] = &[0xff];
-/// The first-use declaration of an empty field list: count `0`, then `Z`.
 const EMPTY_DECLARATION: &[u8] = &[0, b'Z'];
 
-/// The declarations an embedded-schema stream has written.
 #[derive(Debug, Clone, Default)]
 struct Declared(Option<BTreeSet<u16>>);
 
@@ -28,7 +24,6 @@ impl Declared {
         Self(Some(BTreeSet::new()))
     }
 
-    /// Write `declaration` when the stream is embedded and `kind` is new.
     fn write(&mut self, out: &mut Vec<u8>, kind: u16, declaration: &[u8]) {
         if self
             .0

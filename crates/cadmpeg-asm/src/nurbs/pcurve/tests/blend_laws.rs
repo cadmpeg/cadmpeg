@@ -416,8 +416,6 @@ fn rolling_ball_radii_are_found_at_both_integer_widths() {
     }
 }
 
-/// The endpoints of the slice range are doubles too, and a support that is a
-/// subtype reference stores no surface at its place.
 #[test]
 fn rolling_ball_radii_follow_referenced_supports_and_the_slice_range() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {

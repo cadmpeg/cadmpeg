@@ -31,7 +31,6 @@ fn only_face(report: &MeasureReport) -> &FaceMeasures {
     face
 }
 
-/// The value of the one complement candidate of a measured scalar.
 fn complement(quantity: &Quantity<Scalar>) -> f64 {
     let measured = quantity.measured().expect("measured");
     assert_eq!(measured.reading(), Some(Reading::Declared));
@@ -42,7 +41,6 @@ fn complement(quantity: &Quantity<Scalar>) -> f64 {
     candidate.value().value.get()
 }
 
-/// A box candidate under the complement reading.
 fn complement_box(quantity: &Quantity<BoxValue>) -> BoxValue {
     let measured = quantity.measured().expect("measured box");
     assert_eq!(measured.reading(), Some(Reading::Declared));
@@ -69,9 +67,6 @@ fn assert_box_value(value: &BoxValue, min: [f64; 3], max: [f64; 3], scale: f64) 
     }
 }
 
-/// The sphere `R = 10` about the origin with the circle of radius 8 at
-/// `z = 6` as its one loop, traversed counterclockwise about `+z` when
-/// `sense` is forward.
 fn cap(sense: Sense) -> CadIr {
     let mut builder = Builder::new();
     let vertex = builder.vertex([8.0, 0.0, 6.0]);
@@ -232,8 +227,6 @@ fn a_sphere_with_a_hole_keeps_its_poles() {
     );
 }
 
-/// The meridian half-circle of the sphere `R` about the origin at angle
-/// `u` from `+x`, from the south pole to the north pole.
 fn meridian(builder: &mut Builder, radius: f64, u: f64, poles: [&VertexId; 2]) -> EdgeId {
     let (sine, cosine) = u.sin_cos();
     builder.arc(
@@ -408,13 +401,6 @@ fn pole_vertex_loops_bound_the_whole_sphere() {
     );
 }
 
-/// The lune of the sphere of radius 10 about the `z` axis between the
-/// meridians at longitude 0 and π, the half `y ≤ 0`: up the meridian at
-/// longitude 0, down the meridian at longitude π, with the face on the left
-/// of the outward normal. The carrier stores `radius`; a negative radius
-/// turns its normal inward, and the face sense is reversed to keep the
-/// face. With `pole_edges` the loop meets each pole through a degenerate
-/// edge; otherwise the meridians meet at the pole vertices.
 fn half_lune(builder: &mut Builder, pole_edges: bool, radius: f64) -> [EdgeId; 2] {
     let south = builder.vertex([0.0, 0.0, -10.0]);
     let north = builder.vertex([0.0, 0.0, 10.0]);
@@ -487,9 +473,6 @@ fn a_lune_half_a_turn_wide_sweeps_half_a_turn() {
     }
 }
 
-/// The half ball `y ≤ 0` of radius 10: the lune of [`half_lune`] and the
-/// disc in the plane `y = 0` with the outward normal `+y`. The shell sign
-/// confirms the lune.
 #[test]
 fn a_half_ball_cut_through_the_axis_sweeps_half_a_turn() {
     let mut builder = Builder::new();
@@ -537,9 +520,6 @@ fn a_half_ball_cut_through_the_axis_sweeps_half_a_turn() {
     assert_half_turn(sweep, PI);
 }
 
-/// The cap `z ≥ 6` of [`cap`] on a carrier that stores the radius −10 with
-/// the face sense reversed: the same face, whose chart latitude is the
-/// negated latitude about the stored axis.
 #[test]
 fn a_negative_radius_cap_reads_its_latitude_about_the_stored_axis() {
     let mut builder = Builder::new();
@@ -589,9 +569,6 @@ fn a_negative_radius_cap_reads_its_latitude_about_the_stored_axis() {
     );
 }
 
-/// The half lune `y ≤ 0` on carriers that store the radius 10 and −10:
-/// longitudes from the stored reference direction about the stored axis,
-/// `[π, 2π]` for the face and `[0, π]` for its complement, for both.
 #[test]
 fn a_negative_radius_lune_sweeps_from_the_stored_reference_direction() {
     for radius in [10.0, -10.0] {

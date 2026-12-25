@@ -182,10 +182,8 @@ fn resolve_shell_faces(
     Ok(())
 }
 
-/// The definition that owns each body of a state.
 type Owners = BTreeMap<BodyId, ProductDefinitionId>;
 
-/// The state that a body details response stores, and the owners of its bodies.
 fn records(
     response: &Value,
     scope: &ProductDefinitionId,
@@ -373,7 +371,6 @@ fn records(
 
 type Ends = ([f64; 3], [f64; 3]);
 
-/// The start and end points in millimetres that an edge's geometry states.
 fn stated_ends(edge: &Value) -> Result<Option<Ends>, String> {
     let Some(geometry) = edge.get("geometry") else {
         return Ok(None);

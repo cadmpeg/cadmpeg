@@ -19,7 +19,6 @@ use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Vertex;
 use cadmpeg_ir::CadIr;
 
-/// A clamped polynomial curve of `degree` with one span along x from `start`.
 fn single_span_line(degree: usize, start: f64) -> NurbsCurve {
     let mut knots = vec![0.0; degree + 1];
     knots.extend(vec![1.0; degree + 1]);
@@ -220,8 +219,6 @@ fn bounded_analytic_carrier_uses_admitted_source_endpoint_witnesses() {
     });
 }
 
-/// A child whose knot vector is not clamped to its declared interval states
-/// that cause, not an endpoint join that was never tested.
 #[test]
 fn a_child_that_does_not_elevate_states_its_own_cause() {
     crate::test_support::with_service_context(&[], |decode_ctx| {

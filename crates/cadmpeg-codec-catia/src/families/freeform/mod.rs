@@ -70,7 +70,6 @@ const EPS_APEX_ALIGNMENT: f64 = 1.0e-12;
 // resource-cap: MAX_PATCH_RECORD_VISITS_PER_RECORD = 4
 const MAX_PATCH_RECORD_VISITS_PER_RECORD: usize = 64;
 
-/// The parameter at `fraction` of an interval, exact at both ends.
 fn interval_parameter([lo, hi]: [f64; 2], fraction: f64) -> f64 {
     if fraction == 0.0 {
         lo
@@ -95,7 +94,6 @@ pub(super) struct ConsolidatedRevolutionBinding {
     pub(super) profile_sweep: f64,
 }
 
-/// Transfer resolved consolidated axis-and-profile revolution carriers.
 pub(super) fn append_consolidated_revolutions(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -1598,10 +1596,6 @@ pub(super) fn try_decode_freeform_surfaces(
     .transpose()
 }
 
-/// Gives up the object stream whose graph passed its work slice, for the
-/// codec loss `why`. The object runs lie in the payload that the retained
-/// record `payload` keeps whole, so the part keeps only the digest of the
-/// payload bytes and links to that record.
 fn give_up_object_stream(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -1801,9 +1795,6 @@ fn surface_lane_charge_survives_scope(note: &cadmpeg_ir::report::loss::LossNote)
         || note.code == CatiaLossCode::GeometryNurbsDegree4InteriorInferred.kind()
 }
 
-/// A resolved sheet selection drops A5 notes whose tensor it does not name.
-/// An unmarked weight grid and a degree-4 interior stay attached to a sheet
-/// that remains in the model. A complete patch prunes that sheet and its notes.
 fn extend_scoped_a5_refusals(
     refusal: &mut crate::nurbs::LaneRefusals,
     notes_by_offset: BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>>,
@@ -1937,12 +1928,6 @@ fn freeform_surface_source(
     })
 }
 
-/// Index standard carrier surfaces by their serialized carrier tag.
-///
-/// A consolidated pcurve support id is admitted as a standard carrier only
-/// when that tag selects one decoded surface with known geometry. Duplicate
-/// tags and unknown geometry remain explicitly unresolved; an allocation id
-/// must not choose a face-local row by emission order.
 fn standard_carrier_surface_ids(ir: &CadIr) -> HashMap<u32, Option<SurfaceId>> {
     let mut by_tag = HashMap::new();
     for surface in &ir.geometry.surfaces {
@@ -2011,16 +1996,12 @@ fn standard_carrier_endpoint_loci(
     Ok(Some([start, end]))
 }
 
-/// One exact consolidated line carrier: the curve it states, the wire interval
-/// it owns, and the record position it was read at.
 struct ConsolidatedLineProfile {
     curve: Curve,
     range: [f64; 2],
     pos: usize,
 }
 
-/// Every exact consolidated line carrier the records state, independently of
-/// its parameter chart.
 fn consolidated_line_profiles(
     data: &[u8],
     records: &[crate::wire::records::ConsolidatedRecord],
@@ -2053,7 +2034,6 @@ fn consolidated_line_profiles(
     Ok(profiles)
 }
 
-/// Transfer every exact consolidated line carrier.
 fn append_consolidated_line_profiles(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -2705,8 +2685,6 @@ fn attach_closed_two_edge_face(
     Ok(())
 }
 
-/// Append standalone freeform carriers and return the number of consolidated
-/// surface curves bound to existing standard edges.
 pub(super) fn append_freeform_surface_pools(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -2937,9 +2915,7 @@ pub(in crate::families) struct ConsolidatedCurveBindingCounts {
     pub(super) partner_supports: usize,
     pub(super) partner_face_pcurve_pairs: usize,
     pub(super) standard_face_surfaces: usize,
-    /// Coedge pcurves bound after the endpoint-lift witness.
     pub(super) standard_face_pcurves: usize,
-    /// Recharts rejected because the derived pcurve coordinates were non-finite.
     pub(super) rechart_numeric_failures: usize,
 }
 
@@ -3027,13 +3003,6 @@ fn consolidated_jet_pcurve(
     )
 }
 
-/// Transfer resolved consolidated surface curves, reusing an existing
-/// pcurve-less standard edge construction when endpoint loci select one.
-/// The freeform surface pool a consolidated surface curve binds against.
-///
-/// The surfaces, the ids they were emitted under, and the alias tags that
-/// name them are one pool: the ids are index-aligned with the surfaces, and
-/// the alias tags resolve a record's support onto the same pool.
 #[derive(Clone, Copy)]
 struct FreeformSurfacePool<'a> {
     /// Decoded freeform surfaces in emission order.
@@ -4003,18 +3972,8 @@ fn append_resolved_consolidated_surface_curves(
     Ok(binding_counts)
 }
 
-/// Tolerance in millimetres for consolidated definition-site agreement.
 const CONSOLIDATED_SITE_TOLERANCE: f64 = 2e-3;
 
-/// Solve the plane isometry that carries a consolidated side's stored chart
-/// onto `target`'s chart.
-///
-/// A consolidated side stores its definition sites in the carrier's own
-/// orthonormal chart. When the shared 3D loci of the block lie on `target` and
-/// `target` is a plane, both charts are isometric parameterizations of one
-/// plane, so a single rigid 2D motion relates them. The motion is recovered
-/// from the index-aligned site correspondence and is accepted only when it
-/// reproduces every site.
 fn solve_planar_chart_rechart(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     sites: &[[f64; 2]],
@@ -4168,15 +4127,6 @@ fn solve_planar_chart_rechart(
     Ok(admissible)
 }
 
-/// Does `pcurve`, mapped through `surface`, reach `endpoints` over `range`?
-///
-/// A consolidated side binds to a standard face only when its stored chart is
-/// that face carrier's chart. This is the local geometric witness of that: the
-/// pcurve's parameter-interval extremes must lift onto the edge's vertex
-/// positions within `allowance`. Either endpoint assignment satisfies it,
-/// because pcurve parameter direction is independent of edge sense.
-///
-/// A carrier with no geometry has no chart and therefore admits no witness.
 fn pcurve_lift_reaches_endpoints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &PcurveGeometry,
@@ -4363,7 +4313,6 @@ fn same_surface_locus(left: &SurfaceGeometry, right: &SurfaceGeometry) -> bool {
         <= EPS_APEX_ALIGNMENT * scale
 }
 
-/// A rechart produced a non-finite pcurve coordinate.
 #[derive(Debug)]
 struct RechartFailure;
 
@@ -4569,8 +4518,6 @@ mod tests {
         })
     }
 
-    /// The codes that a pool charges for a jet whose first station has a chord
-    /// of 0.005 and states `angle`.
     fn pooled_rolling_ball_codes(angle: f64) -> Vec<String> {
         let mut bytes = crate::test_support::test_a5a8::a8_freeform_curve_stream();
         let chord = 0.005_f64;
@@ -6089,10 +6036,6 @@ mod tests {
         assert!(lowered > 0);
     }
 
-    /// A plane whose chart origin and axes differ from the stored chart used by
-    /// a consolidated side, together with definition sites on it. The stored
-    /// chart is the target chart turned by `angle` about the site origin and
-    /// shifted by `shift`, which is what a foreign carrier's chart looks like.
     fn foreign_plane_chart_sites(
         angle: f64,
         shift: [f64; 2],
@@ -6267,10 +6210,6 @@ mod tests {
         );
     }
 
-    /// A work-bounded object stream is a given-up part: its stub, not a
-    /// token that no record carries, is the record the charge names, and the
-    /// part keeps only the digest of the payload that the retained payload
-    /// record keeps whole.
     #[test]
     fn an_exhausted_object_stream_is_given_up_as_a_part_of_the_retained_payload() {
         let bytes = crate::test_support::test_container::standard_catpart();

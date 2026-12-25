@@ -172,10 +172,6 @@ fn named_local_system_advances_across_inherited_slots() {
     );
 }
 
-/// The bounded `local_sys` scalar body obeys the rules of the bounded scalar
-/// body it is: a body that ends before its declared count is refused rather
-/// than read as trailing absent slots, and a body with a byte left after its
-/// last declared slot is refused.
 #[test]
 fn a_named_local_system_body_that_is_not_exactly_its_declared_slots_is_refused() {
     let cache = scalar::ScalarCache::default();

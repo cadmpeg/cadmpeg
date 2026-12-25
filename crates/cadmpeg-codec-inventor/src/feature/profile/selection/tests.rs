@@ -43,7 +43,6 @@ fn edge(start: f64, end: f64) -> ProfileEdge {
     }
 }
 
-/// The free ends of an open path.
 fn path_endpoints(edges: &[ProfileEdge]) -> Option<[Point3; 2]> {
     let run = open_run(edges)?;
     Some([run.first()?[0], run.last()?[1]])
@@ -263,9 +262,6 @@ mod selected_path {
         line_entity(sketch, name, Point2::new(0.0, 0.0), Point2::new(30.0, 0.0))
     }
 
-    /// Resolves a one-edge path wire against the line `named` and, when
-    /// `twin` holds, a coincident line `unnamed`. The edge name joins to
-    /// `named` when `join_names` holds.
     fn resolve(join_names: bool, twin: bool) -> Option<SelectedPath> {
         resolve_with_tail(join_names, twin, None)
     }
@@ -381,7 +377,6 @@ mod selected_path {
         assert!(ambiguous.curves.is_empty());
     }
 
-    /// A named sketch line from its start to its end.
     type Segment<'a> = (&'a str, (f64, f64), (f64, f64));
 
     fn segment(name: &str, sketch: &SketchId, start: (f64, f64), end: (f64, f64)) -> ReadEntity {
@@ -406,9 +401,6 @@ mod selected_path {
         }
     }
 
-    /// Resolves an offset construction wire whose named edges `5` and `6`
-    /// run along the sketch lines `floor` and `wall`, with an unnamed edge
-    /// between them, against the sketch curves `curves`.
     fn open_path(edges: Vec<ProfileEdge>, curves: &[Segment<'_>]) -> Option<Vec<SketchEntityId>> {
         let id = SketchId::mint("test:design:sketch#open").expect("id");
         let sketch = plane_sketch(&id);
@@ -476,8 +468,6 @@ mod selected_path {
         assert!(open_path(offset_wire(), &closed).is_none());
     }
 
-    /// The edge count of the wire whose edges carry `names` of the given
-    /// naming type.
     fn numbered(names: &[i64], naming_type: i64) -> Option<usize> {
         let edges = names
             .iter()
@@ -636,8 +626,6 @@ fn line_edge(start: [f64; 3], end: [f64; 3]) -> (ProfileEdge, SweepCurve) {
     )
 }
 
-/// A quarter circle of radius 10 about the origin of the XY plane, from the
-/// point (10, 0, 0) to the point (0, 10, 0).
 fn quarter_arc() -> (ProfileEdge, SweepCurve) {
     let half = 10.0 * std::f64::consts::FRAC_1_SQRT_2;
     (

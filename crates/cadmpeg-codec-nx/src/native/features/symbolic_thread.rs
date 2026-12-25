@@ -70,7 +70,6 @@ impl SymbolicThreadConstruction {
     }
 }
 
-/// Whether a text frame is the mode frame.
 pub(super) fn is_mode(text: &str) -> bool {
     matches!(text, "CUT" | "Cut")
 }

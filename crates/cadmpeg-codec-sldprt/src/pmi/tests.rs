@@ -181,9 +181,6 @@ fn explicit_keywords_dimension_precedes_pmi_value() {
     );
 }
 
-/// One Keywords parameter `D1` of the feature `Pattern1` with `expression`
-/// and `value`, and the record `metres` of `subtype` for it, applied in a
-/// document of `unit` and `places`. The parameter and the lengths refined.
 fn bare_keywords_length_in(
     expression: &str,
     value: Option<ParameterValue>,
@@ -218,7 +215,6 @@ fn bare_keywords_length_in(
     (parameters.remove(0), refined)
 }
 
-/// [`bare_keywords_length_in`] in a document that states no unit or places.
 fn bare_keywords_length(
     expression: &str,
     value: Option<ParameterValue>,
@@ -277,7 +273,6 @@ fn a_bare_display_already_typed_as_a_length_takes_the_length_of_its_record() {
     assert_eq!(parameter.value, Some(stated));
 }
 
-/// Zero shows a zero record in any unit of length. Beside another number the record is contradicted.
 #[test]
 fn a_zero_display_takes_the_zero_length_of_its_record() {
     let read = |text: &str, metres: f64, unit| {
@@ -290,7 +285,6 @@ fn a_zero_display_takes_the_zero_length_of_its_record() {
     assert_eq!(length_of(&read("0.35", 0.0, Some(UnitSymbol::In))), None);
 }
 
-/// The number of a diameter or a radius stands between its modifier and its comment.
 #[test]
 fn a_noted_diameter_or_radius_takes_the_length_of_its_record() {
     let read = |text: &str, subtype: &str, metres: f64| {
@@ -334,7 +328,6 @@ fn a_display_that_no_unit_explains_keeps_keywords() {
     assert_eq!(kept.value, typed);
 }
 
-/// Absolute tolerance of a millimetre value derived by one multiplication.
 const EPS_TEST_MM: f64 = 1.0e-9;
 
 #[test]
@@ -426,8 +419,6 @@ fn a_display_that_no_two_units_share_is_taken_and_exponent_text_is_not() {
     assert!(refined.is_empty());
 }
 
-/// `D1` as a bare inch display of `0.08` refined to 2 mm by the record
-/// 0.002 m, and configurations holding `values` for it, converted.
 fn configuration_values_after_refinement(values: &[ParameterValue]) -> Vec<ParameterValue> {
     let (parameter, refined) = bare_keywords_length_in(
         "0.08",
@@ -1054,8 +1045,6 @@ fn multi_item_pmi_dimension_is_not_bound() {
     }));
 }
 
-/// Asserts that the decode of `source` names `count` semantic dimension
-/// records that bind no parameter.
 #[track_caller]
 fn assert_reports_unbound_dimensions(source: Vec<u8>, count: usize) {
     let decoded = SldprtCodec
@@ -1285,7 +1274,6 @@ fn decode_uses_pmi_dimension_to_project_sparse_extrusion() {
     );
 }
 
-/// Reconstruct the parameter readings from the native records used by the patcher.
 fn pmi_readings(ir: &cadmpeg_ir::CadIr) -> Vec<Parameter> {
     let native = sldprt_native(ir);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -1493,8 +1481,6 @@ fn pmi_patch_admits_records_at_the_maximum_field_depth() {
     ));
 }
 
-/// The default record with one more outer-map entry `key: value` after its
-/// fields, so every field keeps its offset.
 fn record_with_trailing_entry(key: &str, value: &[u8]) -> Vec<u8> {
     const GUID: &str = "01234567-89ab-cdef-0123-456789abcdef";
     let mut payload = pmi_semantic_payload();

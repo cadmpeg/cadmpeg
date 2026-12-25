@@ -18,7 +18,6 @@ use crate::F3dCodec;
 const CONTROLLER: &[u8] = include_bytes!("../../../../corpus/f3d/1WireRGBWController.f3d");
 const BULK_STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 
-/// The recipe member of a projection of one face to four lines.
 const MEMBER: u32 = 97_814;
 
 fn decode(bytes: &[u8]) -> DecodeResult {
@@ -27,7 +26,6 @@ fn decode(bytes: &[u8]) -> DecodeResult {
         .unwrap()
 }
 
-/// The one pick of the source of a derived curve.
 fn pick(entity: &SketchEntity<Planar>) -> Option<&Picked> {
     let EntityDefinition::Defined { form, .. } = &entity.definition else {
         return None;
@@ -44,7 +42,6 @@ fn pick(entity: &SketchEntity<Planar>) -> Option<&Picked> {
     Some(pick)
 }
 
-/// The curves whose source names `record`.
 fn curves_of(decoded: &DecodeResult, record: u32) -> Vec<&SketchEntity<Planar>> {
     let name = NativeNameValue::Integers(vec![i64::from(record)]);
     let entities = &decoded.ir().design.sketch_entities;
@@ -58,7 +55,6 @@ fn curves_of(decoded: &DecodeResult, record: u32) -> Vec<&SketchEntity<Planar>> 
         .collect()
 }
 
-/// The resolved source and its exactness, for each of `curves`.
 fn sources(
     decoded: &DecodeResult,
     curves: &[&SketchEntity<Planar>],
@@ -88,10 +84,8 @@ fn assumed(decoded: &DecodeResult) -> usize {
     losses.iter().filter(|loss| loss.code == code).count()
 }
 
-/// A length that holds the recipe member and ends before the next recipe.
 const MEMBER_SPAN: usize = 1024;
 
-/// The one position of `needle` in the recipe member at `start`.
 fn position(bytes: &[u8], start: usize, needle: &[u8]) -> usize {
     let mut found = bytes[start..start + MEMBER_SPAN]
         .windows(needle.len())

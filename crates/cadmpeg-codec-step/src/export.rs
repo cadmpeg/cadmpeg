@@ -136,20 +136,12 @@ pub(crate) fn write_step(
     plan.write_to(w).map_err(std::io::Error::other)
 }
 
-/// Report components produced by the STEP writer before the caller fixes its
-/// fidelity and source-target context.
 pub(crate) struct StepWriteOutcome {
     pub(crate) census: cadmpeg_ir::report::export::EntityCensus,
     pub(crate) losses: Vec<LossNote>,
     pub(crate) notes: Vec<String>,
 }
 
-/// Writes STEP bytes and returns the facts measured by the writer.
-///
-/// An occurrence whose prototype the document does not hold is left out with
-/// `occurrence.no-local-product`. A real the writer computes that is not
-/// finite is left out with the instances that need it
-/// (`export:value.unwritable`): Part 21 states no such number.
 #[cfg(test)]
 pub(crate) fn write_step_outcome_with_workers(
     ir: &CadIr,
@@ -389,10 +381,6 @@ fn write_step_outcome_inner(
     Ok(outcome)
 }
 
-/// `ir` without the occurrences whose prototype it does not hold, and the
-/// `occurrence.no-local-product` note naming them. No STEP product holds
-/// such an occurrence: `NEXT_ASSEMBLY_USAGE_OCCURRENCE` relates two product
-/// definitions. The definitions that list one stop listing it.
 fn without_dangling_occurrences(ir: &CadIr) -> (std::borrow::Cow<'_, CadIr>, Option<LossNote>) {
     let definitions = ir
         .model
@@ -456,9 +444,6 @@ mod tests {
         assert_eq!(super::step_triangle_index(u32::MAX), 4_294_967_296);
     }
 
-    /// A resource limit that refuses the elliptical cone net propagates out
-    /// of the surface emission instead of reducing the cone to a circular
-    /// carrier.
     #[test]
     fn a_refused_elliptical_cone_net_propagates_its_limit() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
@@ -497,8 +482,6 @@ mod tests {
         assert!(builder.surface_error.is_some(), "the refusal is recorded");
     }
 
-    /// A face whose instance the section no longer holds is not written, so
-    /// the inputs of its surface are not construction-only.
     #[test]
     fn a_face_the_section_does_not_hold_keeps_its_construction_inputs_a_warning() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
@@ -587,22 +570,16 @@ fn write_header(
     Ok(())
 }
 
-/// Whether two appearances write the same STEP style: the same base colour and
-/// the same colour name.
 fn same_style(left: &Appearance, right: &Appearance) -> bool {
     left.base_color == right.base_color && left.name == right.name
 }
 
-/// The colour name that a STEP style of `look` takes from its appearance.
 fn style_name(look: Look<'_>) -> &str {
     look.appearance
         .and_then(|appearance| appearance.name.as_deref())
         .unwrap_or("")
 }
 
-/// An analytic surface record in the emitted file, held as the IR carrier whose
-/// values that record carries. The export census counts these, so it states
-/// what the file holds and not what the document holds.
 enum WrittenAnalyticSurface<'a> {
     /// Written by `geometry::surface`, which takes a sphere radius and a torus
     /// tube radius through `abs()` and reverses a negative cone's axis. A
@@ -624,10 +601,8 @@ struct WrittenSurface {
 
 mod pcurves;
 
-/// A pcurve's parameter-space start and end.
 type PcurveEnds = ([f64; 2], [f64; 2]);
 
-/// One coedge's parameter-space use, including its own parameter interval.
 #[derive(Clone, Copy)]
 struct PcurveUse<'a> {
     use_: &'a cadmpeg_ir::topology::PcurveUse,
@@ -637,14 +612,9 @@ struct PcurveUse<'a> {
     face: &'a str,
 }
 
-/// A map keyed by text or ids the export writes, hashed with the
-/// document's deterministic identity hasher.
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
-/// A set of text or ids the export writes, hashed like [`FastMap`].
 type FastSet<T> = HashSet<T, FastBuildHasher>;
 
-/// A bounded batch of fitted helices. Defer error reporting and entity
-/// allocation until the writer reaches the construction.
 pub(super) struct Helices<'a, H, T> {
     pending: Vec<(&'a str, &'a H)>,
     ready: FastMap<&'a str, Result<T, HelixNurbsError>>,
@@ -658,7 +628,6 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
         }
     }
 
-    /// Fit the last `count` pending helices on up to `workers` threads.
     fn fit_tail(
         &mut self,
         workers: usize,
@@ -691,8 +660,6 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
     }
 }
 
-/// One shape item to write: a region, or one solid of a region whose shell
-/// roles the caller states.
 #[derive(Clone, Copy)]
 struct RegionItem<'a> {
     region: &'a cadmpeg_ir::topology::Region,
@@ -709,7 +676,6 @@ impl<'a> RegionItem<'a> {
     }
 }
 
-/// Whether `solids` lists each of `shells` once and no solid is empty.
 fn lists_every_shell_once(solids: &[Vec<ShellId>], shells: &[ShellId]) -> bool {
     let listed: BTreeSet<&ShellId> = solids.iter().flatten().collect();
     solids.iter().all(|solid| !solid.is_empty())
@@ -994,8 +960,6 @@ fn make_unique_id(candidate: String, used: &mut TakenNames) -> String {
     used.take_numbered(&mut 2, |number| format!("{candidate}-{number}"))
 }
 
-/// The meshes of the document by what they display, as indices into the
-/// tessellation arena.
 #[derive(Default)]
 struct MeshOwners<'a> {
     geometry: HashMap<&'a ProductDefinitionId, Vec<usize>>,
@@ -1023,9 +987,6 @@ impl<'a> MeshOwners<'a> {
         owners
     }
 
-    /// The meshes `product` shows, in arena order. `shared` is the
-    /// definition whose product it defines, `is_root` admits the unresolved
-    /// meshes, and `shows_bodies` the display meshes.
     fn of_product(
         &self,
         product: &ProductDefinition,
@@ -1739,7 +1700,6 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Records a loss about one region, which the note names by its id.
     fn region_loss(&mut self, region: &str, code: StepLossCode, message: String) {
         self.losses.push(code.note(message).with_entity(region));
     }
@@ -1865,8 +1825,6 @@ impl<'a> Builder<'a> {
         self.emit_validation_properties(context);
     }
 
-    /// The surfaces that a written face or geometric set uses, directly or as
-    /// the support of a written construction.
     fn used_surfaces(&self) -> FastSet<&'a str> {
         let mut pending: Vec<&'a str> = self
             .ir
@@ -1915,8 +1873,6 @@ impl<'a> Builder<'a> {
         used
     }
 
-    /// Whether the written curve `id` is a STEP construction or comes from a
-    /// solved carrier, and not only from a fit of its construction.
     fn curve_is_stated(&self, id: &str) -> bool {
         self.procedural_curves.get(id).is_none_or(|procedural| {
             let construction = procedural.id.as_str();
@@ -1929,8 +1885,6 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// Charges the carriers that the settled section does not hold, apart from
-    /// those only a construction of written geometry names.
     fn charge_unwritten_carriers(&mut self) {
         if self.unwritten_geometry_carriers.is_empty() {
             return;
@@ -2011,9 +1965,6 @@ impl<'a> Builder<'a> {
         self.losses.extend(later);
     }
 
-    /// Charges what the section [`Self::build`] wrote leaves out of the
-    /// document, after [`Self::drop_non_finite`]: a file whose records of
-    /// the document were all left out, at any stage, is empty.
     fn note_written(&mut self) {
         let holds_geometry = self
             .model_items
@@ -2304,8 +2255,6 @@ impl<'a> Builder<'a> {
         );
     }
 
-    /// Counts the bindings on the record that states `look` as written, but not
-    /// one that states another style.
     fn note_written_look(&mut self, display: &DisplayIndex<'a>, look: Look<'a>) {
         let Some(shown) = look.appearance else {
             return;
@@ -2416,8 +2365,6 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// The style assignment for `name` in `color`, written once per `key`.
-    /// `style` writes the style record over the `COLOUR_RGB` record.
     fn colour_style<'s>(
         &mut self,
         key: StyleCacheKey<'s>,
@@ -3241,14 +3188,10 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// Emit one shape item per region; visibility is represented separately
-    /// when the target application protocol supports `INVISIBILITY`.
     fn emit_shape_items(&mut self, context: Ref, workers: usize) -> Vec<Ref> {
         self.emit_shape_items_parallel(context, workers)
     }
 
-    /// The shape items of the document in region order. A solid region whose
-    /// shell roles are stated gives one item for each of its solids.
     fn region_items(&mut self) -> Vec<RegionItem<'a>> {
         let regions = &self.tables.ir.geometry.regions;
         let stated: FastMap<&str, &'a ShellRoles> = self
@@ -3309,8 +3252,6 @@ impl<'a> Builder<'a> {
         items
     }
 
-    /// Write the item over the written shells of a region, then its wire edges
-    /// and the geometry that no shell holds.
     fn finish_brep_region(
         &mut self,
         region: &'a cadmpeg_ir::topology::Region,
@@ -3382,8 +3323,6 @@ impl<'a> Builder<'a> {
         self.emit_region_fallback_geometry(region, shells, context, wire_written, items);
     }
 
-    /// Write the wire edges of a region as one item of its body. Returns
-    /// whether the region has an edge to write.
     pub(super) fn emit_region_wire(
         &mut self,
         region: &'a cadmpeg_ir::topology::Region,
@@ -3403,8 +3342,6 @@ impl<'a> Builder<'a> {
         true
     }
 
-    /// Write a region whose faces are whole bounded surfaces as one set of
-    /// them. Returns whether they are.
     pub(super) fn emit_region_set(
         &mut self,
         region: &'a cadmpeg_ir::topology::Region,
@@ -3423,7 +3360,6 @@ impl<'a> Builder<'a> {
         true
     }
 
-    /// Place `item` in its body as a shape item. Returns the placed item.
     fn add_body_item(
         &mut self,
         body: &BodyId,
@@ -3617,13 +3553,6 @@ impl<'a> Builder<'a> {
         self.region_recovery_items.insert(shape_item);
     }
 
-    /// The qualifying faces for a `GEOMETRIC_SET` of a region whose faces are
-    /// whole bounded surfaces: faces with no loops on a surface with no
-    /// procedural construction whose solved geometry is NURBS, or on a
-    /// rectangular parameter subset. A member with the opposite normal
-    /// qualifies only where the face has no bound. An exact NURBS can be written wider than
-    /// its face, and a sub-surface is written by its solved carrier, not a
-    /// trim to its ranges, so neither qualifies.
     fn qualifying_surface_set_faces(&self, shells: &[ShellId]) -> Option<Vec<&'a Face>> {
         let children = &self.children;
         let faces = shells
@@ -3698,16 +3627,6 @@ impl<'a> Builder<'a> {
         )
     }
 
-    /// Whether the members of a geometric set of `faces` would split
-    /// topology that the faces share. A set member states its own boundaries
-    /// and no edge or vertex, so the members read back with their own shells,
-    /// each boundary segment with its own edge, and each boundary with one
-    /// vertex per segment. So the faces qualify only when no edge is used
-    /// twice, by one loop or by two, no vertex is used by two loops, no loop
-    /// passes through a vertex twice, and no two faces share the curve of an
-    /// edge. A closed loop reaches each vertex it passes through by two
-    /// edge ends, so a vertex is used more than once by a loop when more
-    /// than two of the loop's edge ends name it.
     fn set_members_would_split_shared_topology(&self, faces: &[&Face]) -> bool {
         let mut edges: HashSet<&str> = HashSet::new();
         let mut vertices: HashMap<&str, usize> = HashMap::new();
@@ -3751,11 +3670,6 @@ impl<'a> Builder<'a> {
         false
     }
 
-    /// Whether `face` has a curve-bounded surface whose boundary curves
-    /// pair one to one with its loops: each loop has one coedge per segment
-    /// of its boundary, on that segment's curve, in the segments'
-    /// order or its reverse. A coedge with a pcurve keeps the face out, as a
-    /// set member writes no coedge and so no pcurve.
     fn bounded_by_its_boundaries(&self, face: &Face) -> bool {
         let Some(ProceduralSurfaceDefinition::CurveBounded { boundaries, .. }) = self
             .procedural_surfaces
@@ -3818,10 +3732,6 @@ impl<'a> Builder<'a> {
         true
     }
 
-    /// Whether a PMI annotation targets `face`, an edge of its loops, a
-    /// vertex of those edges, or the point of such a vertex. A
-    /// `CURVE_BOUNDED_SURFACE` member states none of them as an item that
-    /// the annotation can name.
     fn pmi_targets_topology_of(&self, face: &Face) -> bool {
         let ir = self.ir;
         let targets = self.topology_targets.get_or_init(|| {
@@ -3878,9 +3788,6 @@ impl<'a> Builder<'a> {
         false
     }
 
-    /// A face bounded by the boundary curves of its curve-bounded surface,
-    /// as a `CURVE_BOUNDED_SURFACE`. A boundary that shares a curve with the
-    /// face's outer loop is its `OUTER_BOUNDARY_CURVE`.
     fn emit_curve_bounded_member(&mut self, face: &Face) -> Option<Ref> {
         let ProceduralSurfaceDefinition::CurveBounded {
             support,
@@ -4171,8 +4078,6 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Whether to write the invisibility of `hidden` assignments of `subject`.
-    /// A target that cannot state it takes the loss `code`.
     fn writes_visibility(&mut self, hidden: usize, code: StepLossCode, subject: &str) -> bool {
         if hidden == 0 {
             return false;
@@ -4650,8 +4555,6 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Assign each coedge of an edge that these closed shells use more than
-    /// twice to a forward and reversed use pair written as its own edge.
     fn split_non_manifold_edges(&mut self, shells: &[ShellId]) {
         parallel::split_non_manifold_edges_into(&mut self.tables, shells);
     }
@@ -5284,8 +5187,6 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
 }
 
 impl Builder<'_> {
-    /// Runs the helix fit for `id` unless it failed before, and records a
-    /// failure for the loss report.
     fn settle_helix_fit<T>(
         &mut self,
         id: &str,
@@ -6345,10 +6246,6 @@ impl Builder<'_> {
         }
     }
 
-    /// Leaves out the instances that hold a non-finite real, with the
-    /// instances that need them, and charges `export:value.unwritable`
-    /// naming the carriers and constructions left out, and the document
-    /// record any other instance left out was written for.
     fn drop_non_finite(&mut self) {
         let dropped = self.emitter.drop_non_finite();
         let carriers = std::mem::take(&mut self.non_finite_carriers);
@@ -6405,11 +6302,6 @@ impl Builder<'_> {
     }
 }
 
-/// Whether `Builder::emit_procedural_surface` states `definition`, over the
-/// carrier's `solved` geometry, as a STEP construction. A replica under a
-/// transform that is not a similarity has no `SURFACE_REPLICA`; the solved
-/// carrier is written in its place, or the face is left out as on an
-/// unsupported surface.
 fn will_emit_procedural_surface(
     solved: Option<&SolvedSurfaceGeometry>,
     definition: &ProceduralSurfaceDefinition,
@@ -6440,7 +6332,6 @@ fn will_emit_procedural_surface(
     }
 }
 
-/// Whether `surface`, through any offsets, is a linear sweep.
 fn offsets_a_linear_sweep<'a>(
     mut surface: &'a str,
     procedural_surfaces: &FastMap<&str, &'a ProceduralSurface>,
@@ -6462,9 +6353,6 @@ fn offsets_a_linear_sweep<'a>(
     false
 }
 
-/// Whether `Builder::emit_procedural_curve` states `definition` as a STEP construction. A
-/// replica under a transform that is not a similarity is written as a surface replica is: the
-/// solved carrier, or no edge.
 fn will_emit_procedural_curve(definition: &ProceduralCurveDefinition) -> bool {
     match definition {
         ProceduralCurveDefinition::Subset(_) | ProceduralCurveDefinition::SpatialOffset(_) => true,
@@ -6495,8 +6383,6 @@ impl<'a> TopologyTargets<'a> {
     }
 }
 
-/// Whether a loop's coedge curves run on `segment_curves` one to one, in
-/// their order or its reverse.
 fn runs_on_segments(loop_curves: &[&str], segment_curves: &[&str]) -> bool {
     loop_curves == segment_curves || loop_curves.iter().rev().eq(segment_curves.iter())
 }
@@ -6528,8 +6414,6 @@ mod partial_tests;
 #[cfg(test)]
 mod shell_role_tests;
 
-/// A seam ring written as a `VERTEX_LOOP`: its pole, the carriers it leaves
-/// out, and the points of its other poles.
 #[derive(Clone)]
 struct SeamRing<'a> {
     pole: &'a VertexId,
@@ -6537,7 +6421,6 @@ struct SeamRing<'a> {
     other_points: Vec<&'a str>,
 }
 
-/// Why a helix B-spline fit failed, for the loss report.
 fn helix_fit_failure(error: &cadmpeg_ir::eval::helix_nurbs::HelixNurbsError) -> &'static str {
     match error {
         cadmpeg_ir::eval::helix_nurbs::HelixNurbsError::NotFinite => {
@@ -6550,7 +6433,6 @@ fn helix_fit_failure(error: &cadmpeg_ir::eval::helix_nurbs::HelixNurbsError) -> 
     }
 }
 
-/// The one vertex an edge starts and ends at.
 fn single_vertex(edge: &Edge) -> Option<&cadmpeg_ir::ids::VertexId> {
     edge.ends
         .as_ref()

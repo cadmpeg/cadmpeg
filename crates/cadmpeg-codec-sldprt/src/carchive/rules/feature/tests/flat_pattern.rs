@@ -6,8 +6,6 @@ use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The 269 bytes of a `moTemplateFlatPattern_c` block: 237 filler bytes, u32 `4` four times, i32 `-1`, u32 `0`, `count`
-/// and an identifier.
 fn template_flat_block(count: u32) -> Vec<u8> {
     let mut bytes = vec![0x13; 237];
     for word in [4_u32, 4, 4, 4] {
@@ -57,13 +55,10 @@ fn a_template_flat_pattern_block_refuses_a_zero_count_and_a_changed_run() {
     ));
 }
 
-/// The class tag of `moPerBodySheetMetalDataNew_c` in the reader's class map.
 const PER_BODY_TAG: u16 = 0x8010;
 
-/// The class tag of a class that is not `moPerBodySheetMetalDataNew_c`.
 const OTHER_TAG: u16 = 0x8011;
 
-/// Runs `read` on a reader over `bytes` whose class map names the two test classes.
 fn read_classed<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
     let known = HashMap::from([
         (0x10, Arc::<str>::from("moPerBodySheetMetalDataNew_c")),
@@ -72,8 +67,6 @@ fn read_classed<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
     read_with_classes(bytes, known, 0, None, read)
 }
 
-/// The 168 bytes that end a `moFlatPattern_c`: 128 filler bytes, u32 `4` four times, `id`, u32 `0`, `flag`, `previous`,
-/// i32 `-1` and u32 `0`.
 fn flat_tail(id: u32, flag: u32, previous: u32) -> Vec<u8> {
     let mut bytes = vec![0x21; 128];
     for word in [4_u32, 4, 4, 4, id, 0, flag, previous] {
@@ -171,7 +164,6 @@ fn bytes_that_are_no_flat_pattern_block_are_left_unread() {
     );
 }
 
-/// A `moPerBodySheetMetalDataNew_c` body: u16 `ids.len()`, `ids`, `own` and `last`.
 fn per_body(ids: &[u32], own: u32, last: u32) -> Vec<u8> {
     let count = u16::try_from(ids.len()).expect("count");
     let mut bytes = count.to_le_bytes().to_vec();

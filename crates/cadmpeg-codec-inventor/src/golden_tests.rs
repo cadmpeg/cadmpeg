@@ -45,9 +45,6 @@ fn golden_output_is_deterministic() {
     harness().check_determinism_inputs(&inputs(), &branches());
 }
 
-/// A geometry-depth decode agrees with the full decode outside the design
-/// arenas. A geometry request stops before design projection, so every input
-/// is cut.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let inputs = inputs();

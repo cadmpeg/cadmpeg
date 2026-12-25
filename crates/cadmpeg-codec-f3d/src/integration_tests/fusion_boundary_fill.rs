@@ -9,8 +9,6 @@ use crate::test_support::design_facts::{
 };
 use crate::test_support::native_fixture::decode_full_valid;
 
-/// The Boundary Fill of a corpus file, after checking that its cells are
-/// charged as native and that no tool is assumed.
 fn fill(bytes: &[u8]) -> Value {
     let result = decode_full_valid(bytes);
     let charged = |code: F3dLossCode| {
@@ -26,7 +24,6 @@ fn fill(bytes: &[u8]) -> Value {
     operation(feature(&wire, "BoundaryFill1"), "boundary_fill").clone()
 }
 
-/// The records of the cells, none of which resolves to an entity.
 fn cells(fill: &Value) -> Vec<Vec<Vec<u64>>> {
     let cells = rows(&fill["cells"]);
     for pick in cells.iter().flat_map(picks) {

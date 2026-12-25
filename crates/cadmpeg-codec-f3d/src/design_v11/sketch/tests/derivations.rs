@@ -7,8 +7,6 @@ use super::super::Incidence;
 use super::*;
 use crate::records::sketch_geometry::SketchDerivation;
 
-/// A derivation record of flag `projected` and kind word `kind` that made
-/// the records `results`.
 fn derivation(projected: bool, kind: u32, results: &[u32]) -> SketchDerivation {
     SketchDerivation {
         id: format!("{STREAM}:sketch-derivation#100"),
@@ -28,9 +26,6 @@ fn derivation(projected: bool, kind: u32, results: &[u32]) -> SketchDerivation {
     }
 }
 
-/// The model's sketch with the line, the circle, and the point `p0` stored
-/// as the curve records 10 and 11 and the point record 1, restated with the
-/// derivations `derivations`.
 fn derived(derivations: &[SketchDerivation]) -> (super::super::Sketches, Vec<LossNote>) {
     let mut model = model();
     for (entity, record) in model

@@ -22,45 +22,32 @@ use super::shape::MILLIMETRES_PER_METRE;
 use super::walk::{Instance, Record, Shell, TextFont, UserDataKind, WalkError, Walker};
 use crate::dialect::Grammar;
 
-/// Font `size_units` code for standard object-space units in `F` records.
 const FONT_SIZE_UNIT_OBJECT: u8 = 0;
-/// Font `size_units` code for object-space metres in observed `F` records.
 const FONT_SIZE_UNIT_OBJECT_METRES: u8 = 6;
 /// JPEG magic header.
 const JPEG_MAGIC: [u8; 3] = [0xff, 0xd8, 0xff];
 /// PNG magic header.
 const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
-/// Reopened side-object ids and text slot ids handled by drawings, structure,
-/// or annotations so unconsumed entries are counted once.
 #[derive(Debug, Default)]
 pub(super) struct ClaimedSide {
     pub(super) objects: BTreeSet<u32>,
     pub(super) texts: BTreeSet<u32>,
 }
 
-/// Most segments one model stream may open (including the virtual root).
 // resource-cap: MAX_SEGMENTS = 2
 pub(super) const MAX_SEGMENTS: usize = 1_000_000;
-/// Most object slots one stream may declare.
 // resource-cap: MAX_SLOTS = 2
 pub(super) const MAX_SLOTS: usize = 8_000_000;
-/// Most objects the store keeps.
 // resource-cap: MAX_OBJECTS = 2
 pub(super) const MAX_OBJECTS: usize = 8_000_000;
-/// Most duplicate object spans kept for individual give-up parts.
 // resource-cap: MAX_DUPLICATE_OBJECTS = 2
 const MAX_DUPLICATE_OBJECTS: usize = 1_000;
-/// Operation label for retained segment-tree storage.
 const RETAIN_TREE: &str = "edrawings_segment_tree";
-/// Operation label for admitted segment-tree entities.
 const ADMIT_TREE: &str = "edrawings_segment_tree_item";
-/// Amortized overhead charged per `BTreeMap` entry in the segment tree.
 const BTREE_ENTRY_OVERHEAD: usize = 64;
-/// ASCII bytes of the `UserIndexData` key that carries a UTF-8 name.
 const INDEX_KEY_NAME: &[u8; 4] = b"name";
 
-/// Converts a compact non-zero slot `closed_segment` reference to [`SegmentId`].
 pub(super) fn slot_segment(closed: Option<NonZeroU32>) -> Option<SegmentId> {
     closed.and_then(|id| usize::try_from(id.get()).ok().map(SegmentId))
 }
@@ -74,18 +61,15 @@ fn utf8_len_latin1(bytes: &[u8]) -> usize {
     bytes.iter().map(|&b| if b < 0x80 { 1 } else { 2 }).sum()
 }
 
-/// Byte range within the inflated model stream.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Span {
     pub(super) start: usize,
     pub(super) end: usize,
 }
 
-/// Index of a segment in [`SegmentTree::segments`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct SegmentId(pub(super) usize);
 
-/// What the object slot `q` that follows refers to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SlotKind {
     /// A null shell placeholder.
@@ -98,14 +82,12 @@ pub(super) enum SlotKind {
     Other,
 }
 
-/// Metadata extracted from the opening application-data header block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct HeaderMeta<'a> {
     pub(super) revision: u32,
     pub(super) include_path: &'a [u8],
 }
 
-/// One segment in the model stream hierarchy.
 #[derive(Debug, Default)]
 pub(super) struct Segment<'a> {
     pub(super) name: String,
@@ -116,7 +98,6 @@ pub(super) struct Segment<'a> {
     pub(super) records: Vec<SegmentRecord<'a>>,
 }
 
-/// One reopened side-object scope (`s <id> ... )`).
 #[derive(Debug)]
 pub(super) struct ReopenedObject<'a> {
     pub(super) id: u32,
@@ -124,21 +105,18 @@ pub(super) struct ReopenedObject<'a> {
     pub(super) records: Vec<SegmentRecord<'a>>,
 }
 
-/// An object record stored beside the tree and the bytes of its record.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StoredObject<'a> {
     pub(super) object: Object<'a>,
     pub(super) span: Span,
 }
 
-/// A shell record stored beside the tree.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StoredShell<'a> {
     pub(super) shell: Shell<'a>,
     pub(super) attributes: &'a [u8],
 }
 
-/// An object of the store.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Object<'a> {
     /// A shell (`S`).
@@ -147,14 +125,11 @@ pub(super) enum Object<'a> {
     Instance(Instance),
 }
 
-/// One record inside a segment or reopened scope.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct SegmentRecord<'a> {
     pub(super) kind: RecordKind<'a>,
 }
 
-/// Kept record payloads and byte ranges for stream records in stream order.
-/// Unread record kinds are walked without storing an entry.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum RecordKind<'a> {
     ViewCamera,
@@ -222,7 +197,6 @@ pub(super) enum RecordKind<'a> {
     Grid,
 }
 
-/// The parsed segment tree and side tables of one inflated model stream.
 #[derive(Debug)]
 pub(super) struct SegmentTree<'a> {
     pub(super) grammar: Grammar,
@@ -234,11 +208,8 @@ pub(super) struct SegmentTree<'a> {
     pub(super) reopened: BTreeMap<u32, ReopenedObject<'a>>,
     pub(super) texts: BTreeMap<u32, String>,
     pub(super) duplicate_objects: Vec<(u32, Span)>,
-    /// Duplicate object records beyond [`MAX_DUPLICATE_OBJECTS`].
     pub(super) duplicate_object_overflow: usize,
-    /// The error that stopped the walk early, if the stream was only read in part.
     pub(super) stop: Option<WalkError>,
-    /// Trailing user-data block that could not be parsed; earlier records were kept.
     pub(super) unparsed_trailer: Option<(usize, &'static str)>,
 }
 
@@ -247,7 +218,6 @@ pub(super) fn latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| char::from(b)).collect()
 }
 
-/// Decodes UTF-16LE bytes; a trailing odd byte and bad pairs become U+FFFD.
 pub(super) fn utf16(bytes: &[u8]) -> String {
     let mut view = View::over_retained(bytes);
     let units = std::iter::from_fn(|| view.u16_le());
@@ -256,8 +226,6 @@ pub(super) fn utf16(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// Decodes a `Text` record payload strictly according to its encoding byte.
-/// Never inserts replacement characters for malformed Unicode.
 pub(super) fn decode_text(encoding: Option<u8>, bytes: &[u8]) -> Option<String> {
     match encoding {
         None if bytes.is_ascii() => std::str::from_utf8(bytes).ok().map(str::to_owned),
@@ -287,7 +255,6 @@ pub(super) fn decode_text(encoding: Option<u8>, bytes: &[u8]) -> Option<String> 
     }
 }
 
-/// Decoded `TextFont` (`F`) fields shared across annotations and drawings.
 #[derive(Debug, Default, Clone)]
 pub(super) struct DecodedFont {
     pub(super) family: Option<String>,
@@ -296,7 +263,6 @@ pub(super) struct DecodedFont {
 }
 
 impl DecodedFont {
-    /// Converts this font into a neutral [`TextStyle`] when at least one field is set.
     pub(super) fn to_text_style(&self) -> Option<TextStyle> {
         let style = TextStyle {
             height: self.height_mm.and_then(PositiveLength::new),
@@ -306,7 +272,6 @@ impl DecodedFont {
     }
 }
 
-/// Parses the operands of an HSF `TextFont` (`F`) record, merging into `base`.
 pub(super) fn apply_text_font(font: &TextFont<'_>, version: (u16, u16), base: &mut DecodedFont) {
     let mut view = View::over_retained(font.operands);
     let enabled = font.mask & font.value;
@@ -363,7 +328,6 @@ pub(super) fn apply_text_font(font: &TextFont<'_>, version: (u16, u16), base: &m
     }
 }
 
-/// Identifies the MIME media type of a supported embedded image payload.
 pub(super) fn image_media_type(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&JPEG_MAGIC) {
         Some("image/jpeg")
@@ -392,7 +356,6 @@ pub(super) fn decode_colour_map(format: u8, count: u32, colours: &[u8]) -> Optio
     Some(table)
 }
 
-/// Parses three whitespace-separated finite floats clamped to `0..=1`.
 pub(super) fn parse_rgb_floats(value: &str) -> Option<[f64; 3]> {
     let mut iter = value
         .split_whitespace()
@@ -401,7 +364,6 @@ pub(super) fn parse_rgb_floats(value: &str) -> Option<[f64; 3]> {
     Some([r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)])
 }
 
-/// Parses one finite float clamped to `0..=1`.
 pub(super) fn parse_unit_float(value: &str) -> Option<f64> {
     value
         .trim()
@@ -411,8 +373,6 @@ pub(super) fn parse_unit_float(value: &str) -> Option<f64> {
         .map(|v| v.clamp(0.0, 1.0))
 }
 
-/// Builds the `/`-joined path of `seg_id` without a leading slash by walking
-/// parent links on demand.
 pub(super) fn segment_path(tree: &SegmentTree<'_>, seg_id: SegmentId) -> String {
     let mut parts = Vec::new();
     let mut cursor = Some(seg_id);
@@ -430,8 +390,6 @@ pub(super) fn segment_path(tree: &SegmentTree<'_>, seg_id: SegmentId) -> String 
     parts.join("/")
 }
 
-/// Decodes a `UserOption` or `UserOptionWide` record, yielding its text and
-/// whether a narrow record carried non-ASCII bytes whose code page is assumed.
 fn decode_option(kind: RecordKind<'_>) -> Option<(Cow<'_, str>, bool)> {
     match kind {
         RecordKind::UserOption(bytes) => {
@@ -448,8 +406,6 @@ fn decode_option(kind: RecordKind<'_>) -> Option<(Cow<'_, str>, bool)> {
     }
 }
 
-/// Visits every `(key, value, encoding_assumed)` field of a `UserOption` or
-/// `UserOptionWide` record. Returns whether `kind` was an option record.
 pub(super) fn for_each_option(kind: RecordKind<'_>, mut f: impl FnMut(&str, &str, bool)) -> bool {
     let Some((text, assumed)) = decode_option(kind) else {
         return false;
@@ -460,8 +416,6 @@ pub(super) fn for_each_option(kind: RecordKind<'_>, mut f: impl FnMut(&str, &str
     true
 }
 
-/// Parses `key=value` fields separated by commas, handling both single- and
-/// double-backtick quoted values.
 pub(super) fn option_fields(text: &str) -> Vec<(&str, &str)> {
     let mut fields = Vec::new();
     let mut rest = text;
@@ -495,7 +449,6 @@ pub(super) fn option_fields(text: &str) -> Vec<(&str, &str)> {
     fields
 }
 
-/// Reads the UTF-8 `name` entry from a `UserIndexData` (`m`) payload.
 pub(super) fn user_index_name(count: u32, entries: &[u8]) -> Option<String> {
     let mut view = View::over_retained(entries);
     for _ in 0..count {
@@ -523,10 +476,6 @@ enum Frame {
 }
 
 impl<'a> SegmentTree<'a> {
-    /// Walks `view` once and returns its segment tree and object store. When
-    /// the walk or a resource cap stops before the end of the stream, the
-    /// segments and objects read so far are kept and [`Self::stop`] records
-    /// the stop. Retained memory and entities are charged to `ctx`.
     pub(super) fn collect(
         ctx: &DecodeContext<'_>,
         view: View<'a>,
@@ -602,29 +551,24 @@ impl<'a> SegmentTree<'a> {
         Ok(builder.tree)
     }
 
-    /// Re-parses the single record stored at `span`.
     pub(super) fn parse_record(&self, span: Span) -> Option<Record<'a>> {
         Walker::new(View::over_retained(self.slice(span)), self.grammar)
             .next()
             .ok()
     }
 
-    /// Returns the virtual root segment id.
     pub(super) const fn root(&self) -> SegmentId {
         self.root
     }
 
-    /// Returns the segment at `id`.
     pub(super) fn segment(&self, id: SegmentId) -> Option<&Segment<'a>> {
         self.segments.get(id.0)
     }
 
-    /// Returns the direct children of segment `id`.
     pub(super) fn children(&self, id: SegmentId) -> &[SegmentId] {
         self.segment(id).map_or(&[], |s| s.children.as_slice())
     }
 
-    /// Returns the first direct child of `parent` whose name equals `name`.
     pub(super) fn child_named(&self, parent: SegmentId, name: &str) -> Option<SegmentId> {
         self.children(parent)
             .iter()
@@ -632,23 +576,18 @@ impl<'a> SegmentTree<'a> {
             .find(|&child| self.segment(child).is_some_and(|s| s.name == name))
     }
 
-    /// Looks up a reopened side-object scope (`s`) by object id.
     pub(super) fn reopened_object(&self, id: u32) -> Option<&ReopenedObject<'a>> {
         self.reopened.get(&id)
     }
 
-    /// Looks up a decoded text object by object id.
     pub(super) fn text(&self, id: u32) -> Option<&str> {
         self.texts.get(&id).map(String::as_str)
     }
 
-    /// Returns the raw stream bytes covered by `span`.
     pub(super) fn slice(&self, span: Span) -> &'a [u8] {
         self.stream.get(span.start..span.end).unwrap_or(&[])
     }
 
-    /// Counts reopened side-object scopes holding image or geometry primitives
-    /// whose ids are not in `excluded`.
     pub(super) fn annotation_object_count(&self, excluded: &BTreeSet<u32>) -> usize {
         self.reopened
             .values()

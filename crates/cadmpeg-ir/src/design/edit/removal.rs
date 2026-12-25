@@ -45,8 +45,6 @@ macro_rules! model_class_arenas {
     };
 }
 
-/// Whether a `Model` arena holds model-class records, as opposed to the
-/// design records of the earlier layer.
 fn model_class(arena: &str) -> bool {
     const ARENAS: &[(&str, &str, &str)] =
         crate::document::classified_arena_registry!(model_class_arenas);
@@ -55,7 +53,6 @@ fn model_class(arena: &str) -> bool {
         .any(|(field, class, home)| *field == arena && *class == "model" && *home == "model")
 }
 
-/// What a removal deletes from the design.
 struct Removal {
     /// The features among the removed member and the members under it.
     features: BTreeSet<FeatureId>,
@@ -72,13 +69,11 @@ impl Removal {
     }
 }
 
-/// Whether a name mentions a record of `records`.
 fn mentions(name: &TopoName, records: &BTreeSet<String>) -> Result<bool, EditError> {
     let json = crate::hash::finite_json::to_json_value(name).map_err(malformed)?;
     Ok(names_deleted(&json, records, &BTreeSet::new()))
 }
 
-/// The wire form of every record of every arena of a home, with its arena.
 fn arena_records<T: Serialize>(home: &T) -> Result<Vec<(String, Json)>, EditError> {
     let json = crate::hash::finite_json::to_json_value(home).map_err(malformed)?;
     let mut found = Vec::new();
@@ -92,8 +87,6 @@ fn arena_records<T: Serialize>(home: &T) -> Result<Vec<(String, Json)>, EditErro
     Ok(found)
 }
 
-/// How a referring record is reported: its id, a scope's definition, or a
-/// name entry's entity.
 fn label(arena: &str, record: &Json) -> String {
     let named = record
         .get("id")
@@ -104,7 +97,6 @@ fn label(arena: &str, record: &Json) -> String {
 }
 
 impl CadIr {
-    /// What removing `member` deletes from the design.
     fn removal(&self, history: &History, member: &Member) -> Removal {
         let members: BTreeSet<Member> = history.members_under(member).into_iter().collect();
         let mut features = BTreeSet::new();
@@ -250,8 +242,6 @@ impl CadIr {
         }
     }
 
-    /// [`Editor::remove_member`](super::Editor::remove_member) on the
-    /// document itself.
     pub(super) fn remove_member(&mut self, member: &Member) -> Result<(), EditError> {
         let history = History::new(&self.design);
         let step = history
@@ -385,9 +375,6 @@ impl CadIr {
         Ok(())
     }
 
-    /// Rebases every evaluation and process state based on the current
-    /// state at `at` onto `Empty`, its delta composed with that state's
-    /// extent, so its resolved state is unchanged.
     pub(super) fn rebase_off_current(
         &mut self,
         scope: &ProductDefinitionId,
@@ -421,9 +408,6 @@ impl CadIr {
         Ok(())
     }
 
-    /// Deletes an evaluation, and rebases every evaluation and process state
-    /// based on it onto its base, composing the two deltas, so their resolved
-    /// states are unchanged.
     fn delete_evaluation(&mut self, id: &EvaluationId) -> Result<(), EditError> {
         let Some(at) = self
             .design
@@ -460,10 +444,6 @@ impl CadIr {
         Ok(())
     }
 
-    /// Deletes the current states at `doomed` with the part of their extents
-    /// that no other body of the current geometry holds: their bodies and
-    /// the records only they reach, the name, owner, and instance-body
-    /// entries of those, and their poses. Returns the deleted records' ids.
     fn delete_current_states(
         &mut self,
         doomed: &[(ProductDefinitionId, Position)],
@@ -513,10 +493,6 @@ impl CadIr {
         Ok(leaving)
     }
 
-    /// Deletes each model-class record all of whose targets lie in the
-    /// deleted extent (`lost`) or in a deleted evaluation (`states`), and
-    /// each tessellation of `stored`; removes those targets from each
-    /// presentation layer's items. Returns the deleted records' ids.
     fn delete_model_targets(
         &mut self,
         lost: &BTreeSet<String>,
@@ -637,9 +613,6 @@ impl CadIr {
         Ok(())
     }
 
-    /// Takes out of every representation's list each body of `held`, the
-    /// listed bodies that their definition held before the removal, that it
-    /// no longer holds.
     fn unlist_bodies(&mut self, held: &ListedBodies) {
         let kept = self.held_listed_bodies();
         for definition in &mut self.model.product_definitions {
@@ -655,8 +628,6 @@ impl CadIr {
         }
     }
 
-    /// Deletes the removal's design records, and every override keyed by
-    /// one of them.
     fn delete_records(&mut self, removal: &Removal) {
         let gone = |id: &str| removal.records.contains(id);
         let design = &mut self.design;
@@ -719,10 +690,6 @@ impl CadIr {
         }
     }
 
-    /// Takes the member out of its container. In an ordered container a
-    /// rollback before it moves to the member after it, or to `End` where it
-    /// is the last member, an unstated rollback stays unstated, and a folder
-    /// loses it; one left with no member is removed.
     fn leave_container(&mut self, member: &Member, step: &Step) -> Result<(), EditError> {
         let record = self
             .design
@@ -757,8 +724,6 @@ impl CadIr {
         Ok(())
     }
 
-    /// The kept records that name a deleted record by id (`gone`), or a
-    /// record of the deleted part of the current geometry (`lost`).
     fn referring(
         &self,
         gone: &BTreeSet<String>,
@@ -783,9 +748,6 @@ impl CadIr {
     }
 }
 
-/// Cleans the names a state delta sets: a name mentioning a deleted record
-/// goes, and an entry left with neither name nor `native` removes the
-/// entity's entry.
 fn clean_delta_names(delta: &mut StateDelta, records: &BTreeSet<String>) -> Result<(), EditError> {
     for entry in delta.names.values_mut() {
         let Some(set) = entry else {

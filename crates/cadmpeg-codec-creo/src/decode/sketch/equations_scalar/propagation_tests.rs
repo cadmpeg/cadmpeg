@@ -85,7 +85,6 @@ fn definition(
     }
 }
 
-/// A table holding one resolved dimension of 5.0.
 fn five_dimension_table(
     dimension_type: u32,
     external_id: u32,

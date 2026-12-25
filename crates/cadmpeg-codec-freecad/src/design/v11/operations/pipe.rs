@@ -18,7 +18,6 @@ use super::{
     NativeOption, SolidOutput, Stating,
 };
 
-/// The design sweep or loft of `read`, and whether a stored operand is not in it.
 pub(super) fn state(
     read: &ReadPipe,
     stating: &Stating<'_>,

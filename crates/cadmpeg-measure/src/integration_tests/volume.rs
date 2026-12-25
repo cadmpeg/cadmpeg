@@ -12,7 +12,6 @@ use crate::test_support::builders::{
 };
 use crate::value::{Quantity, Reading};
 
-/// Rounding of a closure flux that vanishes exactly.
 const CLOSURE_ROUNDING: f64 = 1.0e-9;
 
 fn only_body(report: &crate::report::MeasureReport) -> &BodyMeasures {
@@ -156,9 +155,6 @@ fn a_face_on_natural_domain_edges_opens_its_shell() {
     }
 }
 
-/// The volume's model uncertainty of the cuboid `[0, 10]² × [0, 1]` with
-/// tolerances on its side `x = 10` and its edge `x = 10, z = 0`, and its
-/// origin vertex moved up by `corner`.
 fn cuboid_volume_model(side: Option<f64>, edge: Option<f64>, corner: f64) -> f64 {
     let mut ir = crate::test_support::builders::cuboid([0.0; 3], [10.0, 10.0, 1.0]);
     if let Some(point) = ir
@@ -232,9 +228,6 @@ fn cuboid_volume_model(side: Option<f64>, edge: Option<f64>, corner: f64) -> f64
     volume.model_uncertainty().get()
 }
 
-/// The centroid is `(5, 5, 0.5)`. Every edge box's farthest corner from it
-/// is a cuboid corner, `ρ = √50.25`. The area is 240 mm² and the edge uses
-/// are 168 mm long.
 #[test]
 fn each_face_and_edge_bounds_the_volume_by_its_own_tolerance() {
     let reach = 50.25_f64.sqrt();

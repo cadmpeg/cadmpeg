@@ -4,7 +4,6 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-/// A reader positioned at `offset` bytes into `record`.
 pub(crate) fn at(record: View<'_>, offset: usize) -> Result<View<'_>, CodecError> {
     let mut field = record;
     record
@@ -21,7 +20,6 @@ pub(crate) fn at(record: View<'_>, offset: usize) -> Result<View<'_>, CodecError
     Ok(field)
 }
 
-/// Takes the next `len` bytes of `view` as one record window.
 pub(crate) fn record<'a>(view: &mut View<'a>, len: usize) -> Result<View<'a>, CodecError> {
     Ok(view.req_take_child(len)?)
 }

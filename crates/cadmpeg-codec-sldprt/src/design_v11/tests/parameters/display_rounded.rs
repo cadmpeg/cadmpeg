@@ -7,8 +7,6 @@ use crate::test_support::design;
 
 const EPS_VALUE: f64 = 1.0e-9;
 
-/// One bare length display per feature: a boss extrusion depth or a fillet
-/// radius, each at most a few rounding steps from zero at two decimal places.
 const KEYWORDS: &[u8] = br#"<Keywords Name="Bracket">
     <Extrusion Name="Zero" Type="BossExtrude" id="7">
         <Dimension Name="D1">0</Dimension>
@@ -27,7 +25,6 @@ const KEYWORDS: &[u8] = br#"<Keywords Name="Bracket">
     </Fillet>
 </Keywords>"#;
 
-/// The features of [`KEYWORDS`] and the number each displays.
 const DISPLAYS: [(&str, f64); 5] = [
     ("Zero", 0.0),
     ("One", 1.0),
@@ -36,12 +33,6 @@ const DISPLAYS: [(&str, f64); 5] = [
     ("Fine", 0.01),
 ];
 
-/// Asserts that, in a part in `unit` whose units table states two decimal
-/// places and whose stored records value none of [`KEYWORDS`]' dimensions
-/// (the v10 reading of each is its bare displayed number), each feature of
-/// `expected` (feature, literal, millimetres) holds its displayed number as
-/// a literal in `unit` and as its value, that the display-rounded note names
-/// exactly those parameters, and that no parameter is charged as unvalued.
 fn assert_display_rounded(
     unit: cadmpeg_ir::design::units::UnitSymbol,
     expected: &[(&str, &str, f64)],

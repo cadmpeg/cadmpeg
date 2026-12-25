@@ -22,14 +22,10 @@ use crate::read::{at, record};
 use atom::StringPool;
 use element::Element;
 
-/// Leading member bytes that carry the structure signature.
 const SIGNATURE_LEN: usize = 10;
-/// Leading bytes of a binary structure member.
 const BINARY_PREFIX: &[u8] = b"PV-PVS";
-/// Leading bytes of an XML structure member.
 const XML_PREFIX: &[u8] = b"<PV_FILE";
 
-/// Element families of the PVS streams.
 mod family {
     /// String-pool stream root (§3.5).
     pub(super) const STRING_POOL: u8 = 0x01;
@@ -51,11 +47,8 @@ mod family {
 
 /// Stream types of the directory (§3.3).
 mod stream_type {
-    /// String pool.
     pub(super) const STRING_POOL: u8 = 1;
-    /// Structure.
     pub(super) const STRUCTURE: u8 = 2;
-    /// Property sets.
     pub(super) const PROPERTIES: u8 = 3;
 }
 
@@ -84,7 +77,6 @@ impl Generation {
         Self::Pvs0305,
     ];
 
-    /// The ASCII signature at the start of a binary member.
     pub(crate) const fn signature(self) -> &'static str {
         match self {
             Self::Pvs0301 => "PV-PVS0301",
@@ -95,7 +87,6 @@ impl Generation {
         }
     }
 
-    /// The four digits of the generation.
     pub(crate) const fn digits(self) -> &'static str {
         match self {
             Self::Pvs0301 => "0301",
@@ -107,7 +98,6 @@ impl Generation {
     }
 }
 
-/// The form of a structure member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Form {
     /// The binary form (§3.1).
@@ -116,7 +106,6 @@ pub(crate) enum Form {
     Xml,
 }
 
-/// A known generation and the form of the member that declares it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Declared {
     pub(crate) generation: Generation,
@@ -124,8 +113,6 @@ pub(crate) struct Declared {
 }
 
 impl Declared {
-    /// The declaration as the member stores it: the binary signature, or the
-    /// digits of the XML `version` attribute.
     pub(crate) fn text(self) -> &'static str {
         match self.form {
             Form::Binary => self.generation.signature(),
@@ -134,9 +121,6 @@ impl Declared {
     }
 }
 
-/// The known generation that `member` declares, if any: by its leading
-/// binary signature, or by the `version` attribute of a leading
-/// `<PV_FILE type="PVS">` start tag.
 pub(crate) fn declared(member: View<'_>) -> Option<Declared> {
     let window = member.window();
     if let Some(leading) = window.get(..SIGNATURE_LEN) {
@@ -175,18 +159,14 @@ pub(crate) enum DefinitionRole {
 pub(crate) struct Definition {
     pub(crate) name: Rc<str>,
     pub(crate) role: DefinitionRole,
-    /// The geometry member the definition's geometry element names.
     pub(crate) geometry: Option<Rc<str>>,
-    /// Child occurrences, in stored order.
     pub(crate) occurrences: Vec<ChildOccurrence>,
-    /// Properties from every property stream, in stream then stored order.
     pub(crate) properties: Vec<Property>,
 }
 
 /// One child occurrence (§3.9).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ChildOccurrence {
-    /// Definition index of the placed definition.
     pub(crate) definition: usize,
     pub(crate) placement: Placement,
     pub(crate) feature_id: Rc<str>,
@@ -195,34 +175,25 @@ pub(crate) struct ChildOccurrence {
 /// A placement (§3.10), in stored metres.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Placement {
-    /// `tx, ty, tz`; absent is the zero translation.
     pub(crate) translation: Option<[f64; 3]>,
-    /// The child X, Y, and Z axes in parent coordinates; absent is the
-    /// identity basis.
     pub(crate) basis: Option<[f64; 9]>,
 }
 
 /// One property (§3.13).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Property {
-    /// Name of the property stream; empty for the general stream.
     pub(crate) stream: Rc<str>,
     pub(crate) name: Rc<str>,
     pub(crate) value: Rc<str>,
 }
 
-/// The decoded model of one structure member.
 #[derive(Debug, Default)]
 pub(crate) struct Structure {
-    /// Definitions in definition-index order.
     pub(crate) definitions: Vec<Definition>,
-    /// Content the decoder read but did not transfer.
     pub(crate) residue: Residue,
-    /// The property streams that did not decode.
     pub(crate) given_up: Vec<GivenUpPart>,
 }
 
-/// Structure content that the model does not carry, counted for loss notes.
 #[derive(Debug, Default)]
 pub(crate) struct Residue {
     /// Elements of families or descriptors the model does not map, by family.
@@ -267,7 +238,6 @@ impl Residue {
         self.skipped_streams.extend(other.skipped_streams);
     }
 
-    /// One loss note per kind of content the model does not carry.
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         let mut losses = Vec::new();
         if !self.elements.is_empty() || !self.xml_elements.is_empty() {
@@ -436,7 +406,6 @@ fn read_binary(
     })
 }
 
-/// Expands one stream payload. Codec 1 is the only defined encoding.
 fn expand<'a>(ctx: &DecodeContext<'a>, stream: &Stream<'_>) -> Result<View<'a>, CodecError> {
     if stream.codec != stream_entry::CODEC_VALUE {
         return Err(CodecError::NotImplemented(format!(

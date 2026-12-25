@@ -13,13 +13,9 @@ pub(super) const TYPE: [u8; 16] = [
     0x46, 0x73, 0x7b, 0x31, 0xd3, 0x11, 0x7c, 0x7a, 0x60, 0x00, 0x1c, 0xb3, 0xd1, 0xc1, 0xfb, 0xb0,
 ];
 
-/// Width in bytes of every scalar of a stored curve lane.
 const SCALAR_WIDTH: u32 = 8;
-/// Body kind of a curve stored in the record.
 const KIND_CURVE: u32 = 4;
-/// Body kind of a curve stored as a reference value.
 const KIND_REFERENCE: u32 = 5;
-/// Marker of a type-2 list.
 const LIST_MARKER: u32 = 0x3000_0002;
 
 /// A planar curve member. The curve rule that selects a neutral curve from the
@@ -86,8 +82,6 @@ fn reals(
     Ok(values)
 }
 
-/// The auxiliary lists: one type-2 list, or a u32 gate pair. Gate `0, 0`
-/// stores no list. Gate `1, 0` stores one or two type-2 lists.
 fn auxiliary_lists(
     ctx: &DecodeContext<'_>,
     cursor: &mut Cursor<'_>,
@@ -233,7 +227,6 @@ impl MemberCurveRecord {
         }
     }
 
-    /// Why the record stays native.
     pub(super) fn native_reason(&self) -> &'static str {
         match &self.body {
             MemberCurveBody::Reference { .. } => {

@@ -7,7 +7,6 @@ use crate::test_support::test_dump::{
 };
 use cadmpeg_ir::math::Point3;
 
-/// Decodes as the member at source order 0 of an instance expansion.
 fn select_instance_member(context: &mut DecodeContext<'_>) {
     context.instance_selection = Some(
         super::super::InstanceSelection::new(
@@ -63,8 +62,6 @@ fn top_level_objects_do_not_count_toward_the_instance_entity_limit() {
     assert_eq!(ir, decode([1 << 20; 3]));
 }
 
-/// Decodes `object` as an instance member with room for `entities` entities and
-/// asserts that the decode leaves the member out with `warning`.
 #[track_caller]
 fn assert_instance_member_skipped(
     object: Vec<u8>,

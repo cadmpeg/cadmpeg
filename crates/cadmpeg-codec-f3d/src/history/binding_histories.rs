@@ -4,7 +4,6 @@
 use crate::history_records::{AsmDeltaState, AsmHistory};
 use cadmpeg_core::parallelism::Schedule;
 
-/// History access for a pass that visits states oldest first.
 pub(crate) enum BindingHistories<'a> {
     /// Keep only the visited state materialized between visits, advancing the
     /// previous visit's materialization to it. A visit reads the visited
@@ -273,8 +272,6 @@ fn warm_history_checkpoints(all: &[AsmHistory], checkpoint_warm: &FastMap<usize,
     }
 }
 
-/// Visit `(history_index, state_index, job)` groups oldest-first within each
-/// chunk, advancing one cloned topology in place per shared chunk.
 pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
     histories: BindingHistories<'_>,
     mut jobs: Vec<(usize, usize, J)>,
@@ -450,10 +447,6 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
     vec![result]
 }
 
-/// Visit `(history_index, state_index, job)` groups oldest-first within each
-/// chunk with a forked [`cadmpeg_core::decode::DecodeContext`] per chunk.
-/// Forks commit in deterministic chunk order, falling back serially for any
-/// chunk whose fork is refused.
 pub(super) fn visit_histories_with_topology_ctx<J: Sync, R: Send + Default>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     histories: &[AsmHistory],
@@ -648,8 +641,6 @@ pub(super) fn visit_histories_with_topology_ctx<J: Sync, R: Send + Default>(
     vec![result]
 }
 
-/// Visit the jobs of each `(history index, state index)` group, oldest state
-/// first within each history. Jobs keep their relative order within a group.
 pub(super) fn visit_state_groups_oldest_first<J>(
     mut histories: BindingHistories<'_>,
     mut jobs: Vec<(usize, usize, J)>,
@@ -730,10 +721,6 @@ pub(crate) struct RelatedHistoryOutputs {
         Result<super::face_operand_history::FaceOperandLosses, cadmpeg_core::CodecError>,
 }
 
-/// Run edge-identity, edge-operand, treatment-vertex, and face-operand
-/// history binding over a single shared [`visit_histories_with_topology`]
-/// sweep, sharing materialized previous topologies and stepped direct
-/// transitions across all four job kinds.
 pub(crate) fn bind_related_history_sweep(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     inputs: RelatedHistoryInputs<'_>,

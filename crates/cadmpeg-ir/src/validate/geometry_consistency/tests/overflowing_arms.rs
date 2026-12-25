@@ -76,8 +76,6 @@ fn a_coedge_placed_pcurve_whose_mapped_points_overflow_misses_the_vertices_by_na
     ));
 }
 
-/// The parabola with vertex `vertex` along x, opening in y, with focal
-/// distance `focal`: its point at `t` is `vertex + (focal t^2, 2 focal t, 0)`.
 fn parabola(vertex: Point3, focal: f64) -> SolvedCurveGeometry {
     SolvedCurveGeometry::Parabola(
         crate::geometry::analytic::ParabolaCurve::try_new(
@@ -90,7 +88,6 @@ fn parabola(vertex: Point3, focal: f64) -> SolvedCurveGeometry {
     )
 }
 
-/// Every finding's message, in order.
 fn messages(findings: &[crate::report::check::Finding]) -> Vec<&str> {
     findings
         .iter()
@@ -182,9 +179,6 @@ fn a_charted_tolerant_intersection_whose_end_overflows_misses_its_witnesses_by_n
     );
 }
 
-/// The unit cube whose first edge's curve is the parabola through the edge's
-/// start vertex at t = 0 with focal distance MAX / 64: at the edge's end
-/// parameter 10 its coefficient 100 MAX / 64 overflows.
 fn cube_with_an_overflowing_edge_curve() -> crate::document::CadIr {
     let mut ir = crate::examples::unit_cube().expect("valid unit cube fixture");
     let edge = ir.geometry.edges[0].clone();

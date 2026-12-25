@@ -36,7 +36,6 @@ impl RelationRecordCase {
     }
 }
 
-/// A relation of `state` with no members, auxiliary references or owner entity.
 pub(crate) fn memberless_relation(
     id: &str,
     record_index: u32,

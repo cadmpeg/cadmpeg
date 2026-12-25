@@ -235,11 +235,8 @@ pub fn transferable_wire_stream() -> Vec<u8> {
     stream
 }
 
-/// The null real of an unset transmitted real field.
 const NULL_REAL: f64 = -3.14158e13;
 
-/// Appends the type tag, the first-use base-layout byte when `first`, and the
-/// identity of one node.
 fn node_head(out: &mut Vec<u8>, kind: u16, first: bool, xmt: u16) {
     out.extend_from_slice(&kind.to_be_bytes());
     if first {

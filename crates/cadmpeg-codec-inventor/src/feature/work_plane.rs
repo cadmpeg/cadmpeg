@@ -9,13 +9,10 @@ use super::node::{Node, NodeKind};
 use super::operation::PlaneFrame;
 use super::PmDcWorkPlane;
 
-/// Unit-length and orthogonality bound of the stored in-plane axes.
 const EPS_WORK_PLANE_FRAME: f64 = 1.0e-10;
 
-/// Internal centimetres to model millimetres.
 const CENTIMETRE_TO_MILLIMETRE: f64 = 10.0;
 
-/// Native family of a work plane whose frame does not admit.
 pub(crate) const NATIVE_KIND: &str = "WorkPlane";
 
 /// The model-space plane of a work-plane record.
@@ -37,7 +34,6 @@ pub(crate) fn frame(record: &PmDcWorkPlane) -> Option<PlaneFrame> {
     PlaneFrame::new(Point3::new(origin[0], origin[1], origin[2]), u.cross(v), u)
 }
 
-/// The plane of a work-plane record, when its frame admits.
 pub(crate) fn plane(record: &PmDcWorkPlane) -> Option<PlaneValue> {
     let frame = frame(record)?;
     Some(PlaneValue {
@@ -47,7 +43,6 @@ pub(crate) fn plane(record: &PmDcWorkPlane) -> Option<PlaneValue> {
     })
 }
 
-/// One loss per history work plane that stays native.
 pub(crate) fn native_losses(nodes: &[Node]) -> Vec<LossNote> {
     nodes
         .iter()

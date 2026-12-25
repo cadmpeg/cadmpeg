@@ -20,8 +20,6 @@ fn native_scalar_refresh_preserves_radial_dimension_semantics() {
     );
 }
 
-/// A native scalar in metres whose millimetre value overflows has no
-/// expression; it was written as `inf`.
 #[test]
 fn native_scalar_whose_millimetre_value_overflows_has_no_expression() {
     let profile = feature("profile", Some("212"), 1);

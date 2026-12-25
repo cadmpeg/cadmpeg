@@ -18,7 +18,6 @@ use super::field_path::{reach, FieldPath, PathCheck, ValueKey};
 use super::item::{record_matches, WhereClause};
 use super::print_json;
 
-/// Input selection for `query group`.
 #[derive(Debug, Args)]
 #[command(group(
     clap::ArgGroup::new("arena_input")
@@ -69,7 +68,6 @@ struct Grouped {
     groups: Vec<Accum>,
 }
 
-/// Runs `query group` against one CADIR document or native CAD file.
 pub(super) fn run(
     inputs: &cadmpeg_registry::InputCatalog,
     args: &GroupArgs,
@@ -152,7 +150,6 @@ fn group_records(records: &[serde_json::Value], path: &str, clauses: &[WhereClau
     }
 }
 
-/// `value`, whose key is `key`, as the report states it.
 fn shown(key: &ValueKey, value: &serde_json::Value) -> serde_json::Value {
     match key {
         ValueKey::Array | ValueKey::Object => serde_json::Value::Null,

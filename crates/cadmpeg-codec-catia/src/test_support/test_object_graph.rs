@@ -77,8 +77,6 @@ pub(crate) fn entity_table_record_with_definition_and_value(
     bytes
 }
 
-/// A definition prefix whose class is the catalog entry at the class number
-/// of the head of `record`.
 pub(crate) fn class_definition(record: &[u8]) -> Vec<u8> {
     let class = if record[6] & 0x06 == 0x04 { 8 } else { 7 };
     match record.get(class) {
@@ -162,7 +160,6 @@ pub(crate) fn value_block_stream(payload: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The standard part with `stream` and then a catalog of `names` in its outer body.
 pub(crate) fn catpart_with_catalog(mut stream: Vec<u8>, names: &[&str]) -> Vec<u8> {
     let mut entries = vec!["CATCatalogManager", "catalogManager", "catalogLinks", ""];
     entries.extend_from_slice(names);
@@ -286,7 +283,6 @@ pub(crate) fn design_object(
     }
 }
 
-/// A nested entity body that holds only `value_payload`.
 pub(crate) fn nested_value_body(value_payload: Vec<u8>) -> CatiaEntityRecordBody {
     CatiaEntityRecordBody::Nested {
         definition_prefix: Vec::new(),

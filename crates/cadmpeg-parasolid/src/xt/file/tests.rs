@@ -4,7 +4,6 @@
 use super::{has_banner, read, write, PreambleEntry, PreambleError, TransmitFileForm};
 use crate::test_support::transmit::transmit_file_preamble;
 
-/// The preamble followed by the first stream bytes.
 fn file(format: &str, newline: &str) -> Vec<u8> {
     let mut bytes = transmit_file_preamble(format, newline);
     bytes.extend_from_slice(b"PS\0\0");

@@ -10,10 +10,8 @@ use crate::units::UnitVector3;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 const RADIUS: f64 = 100.0;
-/// The distance between a point of an exact image and its circle.
 const EXACT: f64 = 1.0e-10;
 
-/// A cylinder over heights 0 to 10 whose angle is `v`.
 fn cylinder(turn: RationalArc) -> NurbsSurface {
     let profile = NurbsCurve::new(
         1,

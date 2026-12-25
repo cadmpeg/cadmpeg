@@ -11,8 +11,6 @@ fn strip(payload: &[u8], ranges: &[(usize, usize)]) -> Vec<u8> {
         .collect()
 }
 
-/// Asserts that the words of `marked` that the layout of `class` and `version`
-/// names leave `plain` when removed.
 #[track_caller]
 fn assert_strips_to(class: [u8; 16], version: u8, marked: &[u8], plain: &[u8]) {
     let ranges = retained_ranges(class, version, marked).expect("layout");
@@ -141,8 +139,6 @@ fn a_feature_record_drops_the_word_before_its_final_value() {
     assert_strips_to(type_id(FEATURE), 10, &marked, &plain);
 }
 
-/// Inserts a class-offset word at each of `positions`, given in the marked
-/// record, into `plain`.
 fn mark(plain: &[u8], positions: &[usize]) -> Vec<u8> {
     let mut marked = Vec::new();
     let mut source = plain.iter().copied();

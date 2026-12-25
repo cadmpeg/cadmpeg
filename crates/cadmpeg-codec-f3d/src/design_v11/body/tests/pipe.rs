@@ -97,8 +97,6 @@ fn a_pipe_that_cuts_states_its_target_bodies() {
     }
 }
 
-/// A Pipe scope holds no sweep orientation, so a Pipe whose records are all
-/// read holds no operand that its sweep does not state.
 #[test]
 fn pipe_whose_records_are_all_read_is_complete() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();

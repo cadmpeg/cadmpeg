@@ -36,7 +36,6 @@ fn at(curve: &NurbsCurve, parameter: f64) -> Point3 {
         .get()
 }
 
-/// `part` at each parameter is `source` at the parameter that `source_at` gives.
 #[track_caller]
 fn assert_follows(
     source: &NurbsCurve,
@@ -74,7 +73,6 @@ fn rational_quadratic() -> NurbsCurve {
     )
 }
 
-/// A closed cubic with uniform knots over the period `[0, 5]`.
 fn periodic_cubic() -> NurbsCurve {
     let ring = [
         [2.0, 0.0, 0.0],
@@ -284,8 +282,6 @@ fn a_periodic_curve_is_clamped_across_its_seam() {
     }
 }
 
-/// The B-spline basis function `index` of `degree` over `knots` at
-/// `parameter`, from its recursive definition.
 fn basis(knots: &[f64], index: usize, degree: usize, parameter: f64) -> f64 {
     if degree == 0 {
         return f64::from(knots[index] <= parameter && parameter < knots[index + 1]);
@@ -410,8 +406,6 @@ fn a_range_without_a_part_is_refused_by_its_cause() {
     ));
 }
 
-/// Scaling all weights keeps the points of a raised spline whose weighted
-/// coordinates overflow.
 #[test]
 fn audit_regression_degree_elevation_normalizes_large_common_weights() {
     let line = |weight| {

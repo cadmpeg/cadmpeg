@@ -114,7 +114,6 @@ fn normalize_in(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Vec<String>, 
     Ok(given_up)
 }
 
-/// The walk over arena records, each one a part.
 struct Records<'f, 'c> {
     ctx: &'c DecodeContext<'c>,
     spellings: Spellings<'f>,
@@ -123,8 +122,6 @@ struct Records<'f, 'c> {
 }
 
 impl Records<'_, '_> {
-    /// Walks each record of an arena as a part, and notes each record whose
-    /// walk a part refusal stopped.
     fn arena<T: WalkMut + ArenaRecord>(&mut self, records: &mut [T]) -> Result<(), CodecError> {
         for record in records {
             let spellings = &mut self.spellings;
@@ -137,7 +134,6 @@ impl Records<'_, '_> {
     }
 }
 
-/// Puts each selection and construction it is given into its one spelling.
 struct Spellings<'f> {
     facts: &'f dyn ConstructionFacts,
 }

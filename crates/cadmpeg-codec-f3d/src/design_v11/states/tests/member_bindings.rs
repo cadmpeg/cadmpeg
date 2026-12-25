@@ -3,8 +3,6 @@
 use super::*;
 use cadmpeg_ir::design::dimension::Dimension;
 
-/// A tail that names `history` binds its state in the second history, which
-/// the blob `blob` stores.
 #[track_caller]
 fn assert_member_history_binds(blob: &'static str, history: &str) {
     let histories = histories(&[
@@ -141,8 +139,6 @@ fn a_current_linked_feature_has_an_explicit_after_state() {
     assert_eq!(content.delta, StateDelta::default());
 }
 
-/// A member scope reads the histories of the member's own document, not of
-/// the document whose xref table holds the member's `File` definition.
 #[test]
 fn a_member_scope_reads_the_histories_of_its_own_document() {
     assert_eq!(

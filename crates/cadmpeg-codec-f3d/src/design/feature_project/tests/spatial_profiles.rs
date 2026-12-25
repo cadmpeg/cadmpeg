@@ -120,7 +120,6 @@ fn an_elliptical_arc_closes_a_spatial_profile_loop() {
     assert_eq!(profile.boundary.len(), 3);
 }
 
-/// The profiles of `curves`, which are named in order.
 fn profiles_of(curves: &[SpatialSketchGeometry]) -> Vec<SpatialSketchProfile> {
     let sketch = SpatialSketchId::mint("synthetic:test:spatial-profile#sketch").unwrap();
     let entities = curves

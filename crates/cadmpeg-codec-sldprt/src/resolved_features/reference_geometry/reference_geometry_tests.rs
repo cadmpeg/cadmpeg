@@ -453,8 +453,6 @@ fn explicit_reference_axis_does_not_rank_unanchored_candidates() {
     assert_eq!(explicit_reference_axis_frame(&payload), None);
 }
 
-/// A payload that declares `class` at offset `16`, followed by `body_len` zero
-/// bytes, and the offset of those bytes.
 fn classed_payload(class: &str, body_len: usize) -> (Vec<u8>, usize) {
     let mut payload = vec![0; 16];
     put_class_declaration(&mut payload, 1, class);
@@ -544,8 +542,6 @@ fn axis_feature(id: &str, name: &str, source: u32) -> Feature {
     }
 }
 
-/// The lines of the axes named at `names` (offset, name) of a lane whose classes are `classes`
-/// (offset, class name).
 fn axis_lines(
     payload: Vec<u8>,
     classes: &[(usize, &str)],
@@ -967,8 +963,6 @@ fn face_plane_matrix_body(origin: [f64; 3], u: [f64; 3], v: [f64; 3], normal: [f
     body
 }
 
-/// A `moFaceRefPlnData_c` body with flag `0`: the origin in metres, the
-/// normal `(0, 0, 1)`, the flag, the negated origin and the scale `1`.
 fn face_plane_minimal_body(origin: [f64; 3]) -> Vec<u8> {
     use crate::layout::constructed_reference_plane_minimal_frame as minimal_plane;
     let mut body = vec![0; minimal_plane::LEN];
@@ -1585,7 +1579,6 @@ mod coordinate_systems;
 mod offset_planes;
 mod plane_frames;
 
-/// The walk readings `tags` and `stop` as one value.
 fn classes(
     tags: Option<&HashMap<u16, String>>,
     stop: Option<crate::carchive::WalkStop>,
@@ -1593,14 +1586,10 @@ fn classes(
     super::WalkedClasses { tags, stop }
 }
 
-/// The face frame of the whole of `payload`, read with `classes`.
 fn face_plane(payload: &[u8], classes: super::WalkedClasses<'_>) -> Option<super::FacePlane> {
     super::profile_face_plane_frame(payload, [0, payload.len()], classes)
 }
 
-/// The first matrix column is the u-axis: on a face whose normal is `+X`
-/// with u-axis `(0, 0, -1)`, the first matrix row is `(0, 0, 1)`. A body that
-/// reads no frame is skipped, and frames that differ give none.
 #[test]
 fn profile_face_plane_reads_the_matrix_and_the_minimal_forms() {
     use super::{FacePlane, WalkedClasses};
@@ -1648,12 +1637,6 @@ fn profile_face_plane_reads_the_matrix_and_the_minimal_forms() {
     );
 }
 
-/// A body behind six zero bytes and a class token is the class's where the
-/// walk's class map gives the token's index the class. Where the walk stopped
-/// before the class declaration, a token at or after the stop whose index is
-/// at or above the map counter at the stop is taken for the class, unless a
-/// declared body reads a frame; a walk that reached the end of its stream
-/// gives no such token.
 #[test]
 fn profile_face_plane_reads_tokens_by_the_walked_class_map() {
     use super::FacePlane;

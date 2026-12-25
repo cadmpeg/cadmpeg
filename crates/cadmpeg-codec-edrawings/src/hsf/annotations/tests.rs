@@ -157,7 +157,7 @@ fn projects_dimensions_notes_and_hole_markers_with_units() {
             .close()
             .close();
     }
-    s.close(); // dim_annot
+    s.close();
 
     s.open("hole markers")
         .open("axis7")
@@ -165,14 +165,14 @@ fn projects_dimensions_notes_and_hole_markers_with_units() {
         .open("star")
         .marker(9)
         .close()
-        .slot() // 4: star marker
+        .slot()
         .close()
-        .slot() // 5: axis line
-        .close() // hole markers
-        .close() // 2dmodel
-        .close() // view0
-        .close() // sheet0
-        .close(); // config0
+        .slot()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close();
 
     s.separator();
     side_text_at(&mut s, 0, [0.01, 0.02, 0.03], "20.00");

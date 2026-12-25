@@ -24,30 +24,22 @@ use super::operation::{Operation, Operations};
 use super::{PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
 use crate::pmdc::{state_content_header, u32_list_with_context, Cursor, PmDcReference};
 
-/// Type of a face naming selector record.
 pub(super) const SELECTOR_TYPE: [u8; 16] = [
     0x2c, 0x81, 0xaa, 0x03, 0xd2, 0x11, 0xff, 0x26, 0x00, 0x08, 0x1f, 0xbb, 0x32, 0xa3, 0xdc, 0x09,
 ];
 
-/// Type of a direct face selector record.
 pub(super) const DIRECT_SELECTOR_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d55);
 
-/// The largest generator array that a direct face selector stores.
 const DIRECT_GENERATOR_LIMIT: usize = 4;
 
-/// Type of the surface-body wrapper that a selector names.
 pub(super) const BODY_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d47);
 
-/// Type of the context record that a selector names.
 pub(super) const CONTEXT_TYPE: [u8; 16] = [
     0x42, 0x20, 0xe9, 0xcc, 0xd1, 0x11, 0xc5, 0x71, 0, 8, 0xa7, 0xba, 0x32, 0xa3, 0xdc, 9,
 ];
 
-/// The usual qualifier of a matching attribute on a face owner. A join
-/// through any other value is charged as an assumption.
 const FACE_QUALIFIER: i64 = 1;
 
-/// Stored state value for the feature-tag operand join.
 pub(crate) const NAMING_STATE_MODIFIED: i32 = 2;
 
 #[derive(Debug)]
@@ -76,7 +68,6 @@ impl FaceSelector {
         self.key
     }
 
-    /// The `topology` word.
     pub(crate) const fn topology(&self) -> u32 {
         self.body_source
     }
@@ -94,51 +85,29 @@ impl FaceSelector {
     }
 }
 
-/// The record form of a face selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::feature) enum SelectorForm {
     Naming,
     Direct,
 }
 
-/// A face revision that a selector selects.
 #[derive(Debug)]
 pub(in crate::feature) struct SelectedFace {
     pub(super) schema: u32,
-    /// Entity index of the matched face revision.
     pub(super) owner: i64,
-    /// Entity indexes of every matched owner, ascending. Several owners
-    /// state identical surface geometry and sense, and `owner` is the one
-    /// with the lowest entity index.
     pub(super) owners: Vec<i64>,
-    /// Length of the generator array of the selector.
     pub(super) generators: usize,
-    /// Record ordinal of the face item that lists the selector.
     pub(super) item: u32,
-    /// The pair has more than one matching attribute on the owner.
     pub(super) repeated_attribute: bool,
-    /// A matched owner carries a matching attribute whose qualifier is not
-    /// one.
     pub(super) qualifier_assumed: bool,
-    /// A generated-name family of the owner shares no feature source index
-    /// with the generator array, and another family of the owner does.
     pub(super) unshared_family: bool,
-    /// The selector form. A face selection of Move Face, Shell, Thread, and
-    /// Thicken does not join the direct form.
     pub(super) form: SelectorForm,
-    /// Surface class of the owner.
     pub(super) surface: Surface,
-    /// Plane or circular cylinder of the owner, in millimetres. A plane has
-    /// the outward normal of the face.
     pub(super) sample: Option<InlineSurface>,
-    /// The stored `state` word of the selector.
     pub(super) state: i32,
-    /// Source indexes that the `NMx_Brep_Feature_tag` and
-    /// `NMx_tweak_reblend_tag` attributes of the owner name, ascending.
     pub(super) feature_sources: Vec<u32>,
 }
 
-/// Surface class of a selected face revision.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::feature) enum Surface {
     /// The face stores no surface this reader classifies.
@@ -156,18 +125,11 @@ pub(in crate::feature) enum Surface {
     },
 }
 
-/// Largest `sine` magnitude of a cone that counts as a cylinder.
 const EPS_CYLINDER_SINE: f64 = 1e-9;
-/// Largest difference between a cylinder diameter and a stated thread
-/// diameter, in millimetres.
 const EPS_THREAD_DIAMETER_MM: f64 = 1e-6;
-/// Millimetres per unit of the archive length.
 const MM_PER_ARCHIVE_LENGTH: f64 = 10.0;
-/// Largest difference of the axis ratio of a cone from one.
 const EPS_CONE_RATIO: f64 = 1e-9;
 
-/// Parses a feature-operand face selector, or `None` for another selector
-/// form.
 pub(super) fn parse(
     ctx: &DecodeContext<'_>,
     payload: View<'_>,
@@ -176,8 +138,6 @@ pub(super) fn parse(
     parse_with_states(ctx, payload, version, &[0, NAMING_STATE_MODIFIED])
 }
 
-/// Parses a face selector whose state is one of `states`, or `None` for
-/// another selector form.
 pub(crate) fn parse_with_states(
     ctx: &DecodeContext<'_>,
     payload: View<'_>,
@@ -244,9 +204,6 @@ pub(crate) fn parse_with_states(
     }))
 }
 
-/// Parses a direct face selector, or `None` for another selector form. The
-/// direct form has the field order of the direct edge selector and ends with a
-/// face-item reference, a context reference, and the key.
 pub(super) fn parse_direct(
     ctx: &DecodeContext<'_>,
     payload: View<'_>,
@@ -301,9 +258,6 @@ pub(super) fn parse_direct(
     }))
 }
 
-/// Whether the `body`, `item`, and `context` of a selector are qualified
-/// references to a surface body, a record of `item_type`, and a context record,
-/// and its `topology` word equals the `source_index` of the body record.
 pub(super) fn selector_links(
     [body, item, context]: [PmDcReference; 3],
     body_source: u32,
@@ -334,15 +288,12 @@ pub(super) fn links(
     )
 }
 
-/// Whether the record is a surface of kind `kind`, directly or as a history
-/// snapshot.
 fn is_surface(record: &Record, kind: &str) -> bool {
     record.head() == kind
         || (super::edge_selection::history_section(&record.name)
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == kind))
 }
 
-/// The surface record of a face revision. Field 7 of a face is its surface.
 fn surface_record<'a>(
     face: &Record,
     by_index: &HashMap<i64, Option<&'a Record>>,
@@ -353,9 +304,6 @@ fn surface_record<'a>(
     by_index.get(index).copied().flatten()
 }
 
-/// Classifies the surface of a face revision. Fields 3 to 5 of a cone are its
-/// origin, axis, and major axis, field 6 is the axis ratio, and field 9 is the
-/// sine of the half-angle.
 fn classify_surface(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> Surface {
     let Some(surface) = surface_record(face, by_index) else {
         return Surface::Other;
@@ -386,8 +334,6 @@ fn classify_surface(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> 
     }
 }
 
-/// The plane or circular cylinder of a face revision, or `None` for another
-/// surface or an unread field.
 fn sample(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> Option<InlineSurface> {
     match classify_surface(face, by_index) {
         Surface::Plane => (),
@@ -422,12 +368,8 @@ fn sample(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> Option<Inl
     }
 }
 
-/// Surface record kinds that a face revision can name.
 const SURFACE_KINDS: [&str; 5] = ["plane", "cone", "sphere", "torus", "spline"];
 
-/// The surface fields and the sense of a face revision, for the comparison of
-/// the owners of one selector pair. `None` when the face stores no surface
-/// record or no sense.
 fn surface_signature<'a>(
     face: &'a Record,
     by_index: &HashMap<i64, Option<&'a Record>>,
@@ -453,20 +395,6 @@ fn is_face(record: &Record) -> bool {
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == "face"))
 }
 
-/// Selects the face revision that each selector names.
-///
-/// A selector selects a face when every matched owner of its source index and
-/// key is a face revision and a generated-name family of each owner, if it has
-/// any, includes a generator of the selector. The qualifier of a matching
-/// attribute is not read: a join through a qualifier other than one is
-/// charged as an assumption. Several matched owners select the owner with the
-/// lowest entity index when their surface records and senses are identical.
-/// A pair with several owners of different or unstored surfaces, or with an
-/// owner of another kind, selects nothing. The result states when the pair
-/// repeats its attribute on an owner, when another family of an owner shares
-/// no generator, and when a matched attribute carries a qualifier other than
-/// one; the owners list states several matched owners of identical surface
-/// geometry.
 pub(super) fn selected(
     records: &[Record],
     selectors: &[FaceSelector],
@@ -609,8 +537,6 @@ pub(super) fn selected(
         .collect()
 }
 
-/// Whether a face join reads the sources of a generated-name family. The
-/// feature tag and split tags only supply the corner name inventory.
 fn face_name_family(family: &str) -> bool {
     !matches!(
         family,
@@ -621,11 +547,6 @@ fn face_name_family(family: &str) -> bool {
     )
 }
 
-/// The owner and the feature source indexes of an `NMx_Brep_Feature_tag` or
-/// `NMx_tweak_reblend_tag` attribute in a class-chain naming carrier.
-/// After the five common fields the attribute stores the schema, a
-/// positive pair count, and that many `(feature_source_index, name_value)`
-/// pairs of integers.
 fn feature_tag_sources(record: &Record, fields: &[&Token], schema: u32) -> Option<(i64, Vec<u32>)> {
     if !super::edge_selection::class_chain_matched_schema(schema) {
         return None;
@@ -662,9 +583,6 @@ pub(in crate::feature) fn face_id(
         .map_err(CodecError::malformed)
 }
 
-/// The face collections that a native face selection names. A Move Face,
-/// Shell, or Thread selection is one face collection. A Thicken selection is
-/// a selection list whose members each name one face collection.
 fn face_collections<'a>(
     collection: &'a PmDcFeatureProperty,
     property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
@@ -693,9 +611,6 @@ fn face_collections<'a>(
     }
 }
 
-/// The `(face item ordinal, selector source index)` operands of a face
-/// selection in source order, or `None` for another form or a selection
-/// that selects no face.
 pub(crate) fn selection_sources<'a>(
     collection: &'a PmDcFeatureProperty,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
@@ -727,7 +642,6 @@ pub(crate) fn selection_sources<'a>(
     (!sources.is_empty()).then_some(sources)
 }
 
-/// Feature kinds whose face operands take the join.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     /// Move Face; the face collection is the native selection.
@@ -748,7 +662,6 @@ enum Kind {
 }
 
 impl Kind {
-    /// The kind of an operation record that takes the join.
     fn of(operation: &Operation) -> Option<Self> {
         match operation {
             Operation::MoveFaces { .. } => Some(Self::MoveFace),
@@ -762,7 +675,6 @@ impl Kind {
     }
 }
 
-/// The stated nominal diameter of a thread annotation, in millimetres.
 fn thread_diameter(operation: &Operation) -> Option<f64> {
     match operation {
         Operation::Thread { diameter, .. } => diameter.map(cadmpeg_ir::scalar::PositiveLength::get),
@@ -770,8 +682,6 @@ fn thread_diameter(operation: &Operation) -> Option<f64> {
     }
 }
 
-/// Whether the surface of a joined face admits a thread annotation. The face
-/// is a cylinder or a cone. A cylinder agrees with the stated diameter.
 fn thread_surface_admitted(surface: Surface, diameter: Option<f64>) -> bool {
     match surface {
         Surface::Cone { sine, radius, .. } if sine.abs() > EPS_CYLINDER_SINE && radius > 0.0 => {
@@ -784,8 +694,6 @@ fn thread_surface_admitted(surface: Surface, diameter: Option<f64>) -> bool {
     }
 }
 
-/// Whether a thread face that the tolerances admit differs from the exact form:
-/// a unit axis ratio, a zero sine for a cylinder, and the stated diameter.
 fn thread_tolerance_used(surface: Surface, diameter: Option<f64>) -> bool {
     let Surface::Cone {
         ratio,
@@ -802,16 +710,10 @@ fn thread_tolerance_used(surface: Surface, diameter: Option<f64>) -> bool {
             && diameter.is_some_and(|diameter| 2.0 * radius * MM_PER_ARCHIVE_LENGTH != diameter))
 }
 
-/// Whether a thread face stores a cone axis ratio that is not a finite number.
 fn thread_ratio_nonfinite(surface: Surface) -> bool {
     matches!(surface, Surface::Cone { ratio, .. } if !ratio.is_finite())
 }
 
-/// Replaces the native face selection of each Move Face, Shell, Thread, and
-/// Thicken feature whose face operands join stored face revisions, and
-/// returns the input states that hold those faces. Only Move Face keeps a
-/// partly joined collection. A Thread annotation joins one face whose surface
-/// is a cone or a cylinder of the stated diameter.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     nodes: &[Node],
@@ -1003,8 +905,6 @@ fn state_admitted(kind: Kind, face: &SelectedFace, own_source: u32) -> bool {
     }
 }
 
-/// One note counting Move Face features that retain an unresolved face
-/// operand.
 pub(crate) fn native_losses(operations: &Operations) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let count = operations
         .values()
@@ -1038,10 +938,6 @@ pub(crate) fn native_losses(operations: &Operations) -> Vec<cadmpeg_ir::report::
     notes
 }
 
-/// Notes counting the face-selecting features whose selected faces rest on a
-/// reading: that a matched revision is the input face of the feature, of a
-/// repeated matching attribute, of an unshared generated-name family, or of
-/// several owners of identical surface geometry.
 pub(crate) fn assumption_losses(
     operations: &Operations,
     inventory: &crate::feature::FeatureInventory,

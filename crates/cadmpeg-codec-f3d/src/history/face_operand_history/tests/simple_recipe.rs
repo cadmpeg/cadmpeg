@@ -26,13 +26,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossKind;
 use cadmpeg_ir::scalar::FiniteReal;
 
-/// The Design reference that faces 100, 101 and 103 share. It is also the
-/// record index of the recipe.
 const SHARED: i32 = 7;
 
-/// The faces that a simple face recipe of a feature of `kind` selects when the
-/// operation deletes `deleted` and changes face 101. The one operand of the
-/// recipe carries the shared name, and the own name of `own`.
 fn simple_recipe_faces(
     kind: DesignFeatureKind,
     deleted: &[i64],
@@ -175,10 +170,6 @@ fn an_offset_charges_changed_faces_that_the_names_do_not_single_out() {
     assert_eq!(case(&[100], Some(104)), (vec![100, 101], assumed()));
 }
 
-/// The faces that a member with the partly named `candidates` selects in an
-/// `OffsetFaces` group of two members, and the losses of the member. The
-/// operation changes three plane faces and moves faces 10 and 20 by its
-/// distance.
 fn member_of_a_moved_pair(candidates: &[i64]) -> (Vec<i64>, Vec<LossKind>) {
     let topology = |carrier: i64, heights: [f64; 3]| {
         let faces = [10, 20, 30];

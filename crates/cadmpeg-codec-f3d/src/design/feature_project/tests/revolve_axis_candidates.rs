@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/// A sketch with u = +x, v = -z, normal = +y and a stored translation of
-/// (5, 10, 2.5) mm.
 fn stored_origin_placement() -> crate::records::sketch_placement::DesignSketchPlacement {
     use crate::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, SketchPlacementMatrix,

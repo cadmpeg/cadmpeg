@@ -8,8 +8,6 @@ use serde_json::Value;
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{history_graph, operation, pick_records, rows, wire};
 
-/// A decode whose neutral model and native records validate, and whose
-/// Reverse Normal has a complete neutral definition.
 fn decoded(bytes: &[u8]) -> DecodeResult {
     let result = crate::test_support::native_fixture::decode_full_valid(bytes);
     let native = crate::test_support::with_decode_context(|ctx| {
@@ -28,8 +26,6 @@ fn decoded(bytes: &[u8]) -> DecodeResult {
     result
 }
 
-/// Checks that the one Reverse Normal selects the output bodies of the
-/// Revolves, in Revolve order, and depends on every Revolve.
 fn assert_reverse_selects_revolve_bodies(
     result: &DecodeResult,
     bytes: &[u8],
@@ -136,9 +132,6 @@ fn a_reverse_normal_of_two_revolved_bodies_selects_both_bodies() {
     assert_reverse_selects_revolve_bodies(&decoded, bytes, 2);
 }
 
-/// The IR of a corpus file as JSON, and whether the report charges
-/// `history.body-recipe-history-inferred`, after checking that the neutral
-/// model validates.
 fn decoded_with_inferred_history(bytes: &[u8]) -> (Value, bool) {
     let result = crate::test_support::native_fixture::decode_full(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
@@ -155,7 +148,6 @@ fn decoded_with_inferred_history(bytes: &[u8]) -> (Value, bool) {
     )
 }
 
-/// The Reverse Normal features of the design, in timeline order.
 fn reverse_normals(ir: &Value) -> Vec<&Value> {
     let features = rows(&ir["design"]["features"])
         .iter()
@@ -170,7 +162,6 @@ fn reverse_normals(ir: &Value) -> Vec<&Value> {
     positions.into_iter().map(|(_, feature)| feature).collect()
 }
 
-/// The position of `feature` among the members of the one timeline.
 fn timeline_position(ir: &Value, feature: &Value) -> usize {
     let [timeline] = rows(&ir["design"]["containers"]) else {
         panic!("one timeline");
@@ -181,7 +172,6 @@ fn timeline_position(ir: &Value, feature: &Value) -> usize {
         .expect("a timeline member")
 }
 
-/// The record of each body that a Reverse Normal feature reverses.
 fn reversed_records(feature: &Value) -> Vec<Vec<u64>> {
     pick_records(&operation(feature, "reverse_bodies")["bodies"])
 }

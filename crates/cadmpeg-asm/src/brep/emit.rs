@@ -183,13 +183,8 @@ use super::{id, FastSet, Reachable};
 use super::{AsmBrep, Carriers, FastMap, WireShellTopology};
 use cadmpeg_core::graph::follow;
 use std::ops::ControlFlow;
-/// Largest distance, relative to the knot magnitude and at least absolute,
-/// by which a tolerant-coedge interval end may fall outside the knot domain
-/// of its embedded curve and still name that domain end.
 const EPS_TOLERANT_COEDGE_KNOT_END: f64 = 1.0e-12;
 
-/// A copy of `entity`'s attribute-chain name, retained against the session.
-/// Many entities may share one name record, so each copy is charged.
 fn retained_attribute_name_dense(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     entity: &Record,
@@ -230,8 +225,6 @@ fn emit_carrier_surface(
     Ok(())
 }
 
-/// Emit a kept surface carrier and, when present, its procedural-surface
-/// construction and nested support carriers. Returns `(out_surface_idx, emitted_proc_surf)`.
 fn emit_carrier_surface_dense(
     out: &mut AsmBrep,
     r: &Record,
@@ -729,8 +722,6 @@ fn emit_carrier_surface_dense(
     Ok((out_idx, emitted_proc))
 }
 
-/// Emit a kept 3D curve carrier (with its `:reversed` clone when shared) and
-/// any procedural-curve construction and nested support carriers.
 fn emit_deformable_surface(
     out: &mut AsmBrep,
     i: i64,
@@ -992,9 +983,6 @@ fn emit_loft_path_curve(
     Some(LoftPathCurve { id, endpoints })
 }
 
-/// Emit the curves and support surfaces of one loft or net section. The two
-/// constructions key their profile members differently, so `member_keys` gives
-/// the curve key and the support key of one member of an entry.
 fn emit_loft_section(
     out: &mut AsmBrep,
     format: IdFormat,
@@ -1133,7 +1121,6 @@ fn emit_loft_surface(
     })
 }
 
-/// Emit the curves and support surfaces of one compound-loft scale under `stem`.
 fn emit_compound_loft_scale(
     out: &mut AsmBrep,
     format: IdFormat,
@@ -1214,7 +1201,6 @@ fn emit_compound_loft_scale(
     }
 }
 
-/// Emit a compound-loft direction. `key` names the curve of a curve direction.
 fn emit_compound_loft_direction(
     out: &mut AsmBrep,
     format: IdFormat,
@@ -3142,8 +3128,6 @@ fn emit_blend_surface(
     ))
 }
 
-/// The radius law two signed offsets state: constant when they are equal,
-/// linear from the first to the second otherwise.
 fn blend_radius_law(
     offsets: [f64; 2],
 ) -> Result<BlendRadiusLaw, cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError> {
@@ -3777,7 +3761,6 @@ fn emit_curve_support_surface(
     id
 }
 
-/// Emit the support surfaces of a two-sided intcurve context.
 fn emit_curve_supports(
     out: &mut AsmBrep,
     i: i64,
@@ -4084,7 +4067,6 @@ pub(super) fn emit_carrier_records_dense(
     Ok(surface_out_idx)
 }
 
-/// Emit reachable pcurve carriers with their wrapper and fit-tolerance tails.
 pub(super) fn emit_pcurves_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -4182,7 +4164,6 @@ pub(super) fn emit_pcurves_dense(
     Ok(())
 }
 
-/// Emit reachable point carriers, scaled to millimetres.
 pub(super) fn emit_points_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -4217,7 +4198,6 @@ pub(super) fn emit_points_dense(
     Ok(())
 }
 
-/// The evaluated tolerant-vertex slot, in the normalized record grammar.
 pub(super) fn evaluated_vertex_tolerance(record: &Record) -> Option<f64> {
     if record.head() != "tvertex" {
         return None;
@@ -4236,7 +4216,6 @@ fn invalid_vertex_tolerance(record: &Record) -> bool {
     })
 }
 
-/// Emit reachable vertices with their tolerant tails and ownership records.
 pub(super) fn emit_vertices_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -4343,7 +4322,6 @@ pub(super) fn emit_vertices_dense(
     Ok(())
 }
 
-/// Model-space tolerance following a tolerant edge's optional continuity.
 pub(super) fn edge_tolerance(record: &Record) -> Option<f64> {
     if record.head() != "tedge" {
         return None;
@@ -4356,8 +4334,6 @@ pub(super) fn edge_tolerance(record: &Record) -> Option<f64> {
     double_at(record, slot)
 }
 
-/// Emit reachable edges with parameter ranges, tolerant tails, ownership, and
-/// continuity records, folding reversed senses onto the shared carrier.
 pub(super) fn emit_edges_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -4519,8 +4495,6 @@ pub(super) fn emit_edges_dense(
     Ok(())
 }
 
-/// Emit reachable coedges with pcurve links, tolerant parameters, and any
-/// embedded use-curve carrier.
 pub(super) fn emit_coedges_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -4732,7 +4706,6 @@ pub(super) fn emit_coedges_dense(
     Ok(())
 }
 
-/// Emit reachable loops with their coedge rings filtered to kept coedges.
 pub(super) fn emit_loops_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -4770,8 +4743,6 @@ pub(super) fn emit_loops_dense(
     }
 }
 
-/// Emit reachable faces, folding surface reversal into the normalized sense and
-/// recording native sidedness.
 pub(super) fn emit_faces_dense(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
@@ -5351,8 +5322,6 @@ fn retain_record_dense(
     Ok(())
 }
 
-/// Preserve undecoded carriers and opaque cached procedural surfaces referenced
-/// by real topology as passthrough unknown records.
 pub(super) fn emit_passthrough_unknowns_dense(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
@@ -5382,7 +5351,6 @@ pub(super) fn emit_passthrough_unknowns_dense(
     Ok(())
 }
 
-/// Count record kinds that were neither emitted nor preserved.
 pub(super) fn count_other_records_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -5408,7 +5376,6 @@ pub(super) fn count_other_records_dense(
     }
 }
 
-/// Reachability bits with each curve marked by the senses its edges use.
 #[cfg(test)]
 fn curve_sense_reach_bits(
     view: &RecordTableView,

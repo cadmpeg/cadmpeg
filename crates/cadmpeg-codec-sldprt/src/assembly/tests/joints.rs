@@ -5,15 +5,10 @@ use crate::assembly::{read, TREE_SECTION};
 use crate::loss::SldprtLossCode;
 use crate::test_support::cstring;
 
-/// A one-mate list: a coincident mate between one face of the instance `Sub-1`
-/// and one face of `Sub-2`, in the `sides` order. `count` is the stored operand
-/// count.
 fn face_mate_list(count: u8, sides: &[(&str, &[&str])]) -> Vec<u8> {
     mate_list("moMateCoincident", 1, count, sides)
 }
 
-/// A one-mate list of the mate class `class` with the alignment word
-/// `alignment`, between the faces of `sides`.
 fn mate_list(class: &str, alignment: u16, count: u8, sides: &[(&str, &[&str])]) -> Vec<u8> {
     let mut bytes = vec![0xc8, 0, 0, 0, 1, 0, 0xff, 0xff, 1, 0];
     bytes.extend(u16::try_from(class.len()).expect("short").to_le_bytes());
@@ -157,7 +152,6 @@ fn a_mate_with_a_side_that_is_not_a_listed_face_picks_its_named_components() {
     }
 }
 
-/// The local codes of the losses of `decoded`.
 fn local_codes(decoded: &cadmpeg_ir::codec::Decoded) -> Vec<String> {
     decoded
         .body
@@ -167,8 +161,6 @@ fn local_codes(decoded: &cadmpeg_ir::codec::Decoded) -> Vec<String> {
         .collect()
 }
 
-/// The face joint of the one mate of `decoded`, with an entity connector
-/// for each of its two face picks.
 fn face_joint(decoded: &cadmpeg_ir::codec::Decoded) -> &cadmpeg_ir::design::ops::shared::Joint {
     let [feature] = decoded.ir.design.features.as_slice() else {
         panic!("one joint feature");
@@ -195,8 +187,6 @@ const FACE_SIDES: [(&str, &[&str]); 2] = [
     ("", &["Sub-2@Earlier", "moEndFaceSurfIdRep_c,40,1,0,"]),
 ];
 
-/// Asserts that `decoded` charges the faces of its joint as unresolved, charges
-/// no unresolved connector and notes that `unread` does not read.
 #[track_caller]
 fn assert_faces_picked_beside_unread(decoded: &cadmpeg_ir::codec::Decoded, unread: &str) {
     let codes = local_codes(decoded);

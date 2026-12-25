@@ -22,9 +22,7 @@ pub const VT_UI4: u16 = 0x0013;
 pub const VT_LPWSTR: u16 = 0x001f;
 /// The type of a count of 100-nanosecond intervals since 1601.
 pub const VT_FILETIME: u16 = 0x0040;
-/// The type of a vector element that states its own type.
 const VT_VARIANT: u16 = 0x000c;
-/// The bit of a vector type.
 const VT_VECTOR: u16 = 0x1000;
 
 /// The code page whose text is UTF-16, little-endian.
@@ -316,8 +314,6 @@ pub struct StoredText<'a> {
 }
 
 impl<'a> StoredText<'a> {
-    /// Takes `field`, which has `units` code units of `code_page`, from
-    /// `cursor`.
     pub(super) fn take_units(
         cursor: &mut View<'a>,
         units: u32,
@@ -407,7 +403,6 @@ fn encoding(code_page: u16) -> Option<&'static Encoding> {
     })
 }
 
-/// Names `field` in the fault of a read that the window cuts.
 fn field<T>(read: Result<T, ParseError>, field: &'static str) -> Result<T, Fault> {
     read.map_err(|error| Fault::Truncated {
         field,

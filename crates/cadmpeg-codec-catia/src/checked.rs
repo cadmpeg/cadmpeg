@@ -6,11 +6,6 @@ use std::marker::PhantomData;
 use cadmpeg_ir::math::Vector3;
 use serde::{Deserialize, Serialize};
 
-/// A tolerance on a direction's measured length deviating from one. Each
-/// implementing type names one tolerance, so a direction admits only within a
-/// tolerance it names. A tolerance is a copyable marker, so the direction it
-/// selects stays `Copy`. Each constructor states which measurement of the
-/// direction the tolerance is applied to.
 pub(crate) trait DeviationTolerance: Copy {
     /// The largest admitted deviation of the measured length from one.
     const TOLERANCE: f64;
@@ -32,15 +27,11 @@ impl DeviationTolerance for ExactDeviation {
     const TOLERANCE: f64 = 1.0e-12;
 }
 
-/// A measurement of a direction's length. Each implementing type names one
-/// measurement, so a direction admits only by a measurement it names. A
-/// measurement is a copyable marker, so the direction it selects stays `Copy`.
 pub(crate) trait LengthMeasurement: Copy {
     /// The direction's measured length.
     fn length(value: [f64; 3]) -> f64;
 }
 
-/// Measures a direction's length as the sum of its squared components.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SquaredLength;
 
@@ -50,8 +41,6 @@ impl LengthMeasurement for SquaredLength {
     }
 }
 
-/// Measures a direction's length as the square root of the sum of its squared
-/// components, the way `Vector3::norm` does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct NormLength;
 
@@ -61,8 +50,6 @@ impl LengthMeasurement for NormLength {
     }
 }
 
-/// Measures a direction's length as a chain of `hypot` calls, the way the
-/// records that store a planar pair do.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct HypotLength;
 
@@ -168,8 +155,6 @@ impl<Tolerance: DeviationTolerance> From<UnitVector2<Tolerance>> for [f64; 2] {
 impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
     UnitVector3<Tolerance, Measurement>
 {
-    /// Constructs a unit direction whose measured length is one within the
-    /// tolerance.
     pub(crate) fn new(value: [f64; 3]) -> Option<Self> {
         if !(value.iter().all(|component| component.is_finite())
             && (Measurement::length(value) - 1.0).abs() <= Tolerance::TOLERANCE)
@@ -180,9 +165,6 @@ impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
             .map(|direction| Self(direction, PhantomData))
     }
 
-    /// Constructs a unit direction from a `scale`-scaled stored vector whose
-    /// `hypot` length is `scale` within the tolerance. The divided components
-    /// must also pass this type's unit-length admission.
     pub(crate) fn from_scaled(stored: [f64; 3], scale: f64) -> Option<Self> {
         let length = stored[0].hypot(stored[1]).hypot(stored[2]);
         if !(length.is_finite() && ((length / scale) - 1.0).abs() <= Tolerance::TOLERANCE) {
@@ -191,7 +173,6 @@ impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
         Self::new(stored.map(|component| component / scale))
     }
 
-    /// Returns the direction components.
     pub(crate) fn get(self) -> [f64; 3] {
         (*self.0.as_raw()).into()
     }
@@ -223,15 +204,6 @@ impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
     }
 }
 
-/// Two perpendicular directions, each admitted by `Measurement` within
-/// `Tolerance`, held as the admitted IR frame.
-///
-/// Every route stores directions that carry this type's direction admission:
-/// the constant is exact, [`Self::right_handed`] stores two admitted
-/// directions unchanged, and the planar routes place an admitted planar
-/// direction with its `hypot` length bit for bit. The accessors therefore
-/// return admitted directions without a second test, and the conversion into
-/// the IR frame is total.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct UnitFrame3<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>(
     cadmpeg_ir::units::OrthonormalFrame3,
@@ -241,8 +213,6 @@ pub(crate) struct UnitFrame3<Tolerance: DeviationTolerance, Measurement: LengthM
 impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
     UnitFrame3<Tolerance, Measurement>
 {
-    /// The frame with first direction +X and second direction +Y. Every
-    /// measurement gives these directions a length of exactly one.
     pub(crate) const X_AXIS_Y_REFERENCE: Self = Self(
         cadmpeg_ir::units::OrthonormalFrame3::X_AXIS_Y_REFERENCE,
         PhantomData,
@@ -261,9 +231,6 @@ impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
             .map(|frame| Self(frame, PhantomData))
     }
 
-    /// Admits the frame of `axis` and `reference` when `transverse` is its
-    /// binormal by [`Self::right_handed`], or the reverse of its binormal. Returns
-    /// whether it is the reverse.
     pub(crate) fn either_handed(
         axis: UnitVector3<Tolerance, Measurement>,
         reference: UnitVector3<Tolerance, Measurement>,
@@ -276,20 +243,16 @@ impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
         Some((Self::right_handed(axis, reference, binormal)?, true))
     }
 
-    /// Returns the first direction.
     pub(crate) fn axis(self) -> UnitVector3<Tolerance, Measurement> {
         UnitVector3(*self.0.axis(), PhantomData)
     }
 
-    /// Returns the second direction.
     pub(crate) fn reference(self) -> UnitVector3<Tolerance, Measurement> {
         UnitVector3(*self.0.reference(), PhantomData)
     }
 }
 
 impl<Tolerance: DeviationTolerance> UnitFrame3<Tolerance, HypotLength> {
-    /// Places a planar direction in the XY plane as the first direction, with
-    /// its quarter turn `[-second, first, 0]` as the second direction.
     pub(crate) fn in_xy_plane(axis: UnitVector2<Tolerance>) -> Self {
         Self(
             cadmpeg_ir::units::OrthonormalFrame3::in_xy_plane(axis.0),
@@ -297,8 +260,6 @@ impl<Tolerance: DeviationTolerance> UnitFrame3<Tolerance, HypotLength> {
         )
     }
 
-    /// Takes +Y as the first direction and places a planar direction in the
-    /// XZ plane, as `[first, 0, second]`, as the second direction.
     pub(crate) fn about_y_axis(reference: UnitVector2<Tolerance>) -> Self {
         Self(
             cadmpeg_ir::units::OrthonormalFrame3::about_y_axis(reference.0),
@@ -333,8 +294,6 @@ impl ByteExtent for usize {
     }
 }
 
-/// Byte extents, searched by the bytes that they share with another extent. An
-/// extent whose end leaves the width is not among them.
 pub(crate) struct Extents<Extent> {
     /// The starts in increasing order.
     starts: Vec<Extent>,
@@ -343,7 +302,6 @@ pub(crate) struct Extents<Extent> {
 }
 
 impl<Extent: ByteExtent> Extents<Extent> {
-    /// The extents of `(start, length)` pairs in any order.
     pub(crate) fn new(extents: impl IntoIterator<Item = (Extent, Extent)>) -> Self {
         let mut ends = extents
             .into_iter()
@@ -359,13 +317,11 @@ impl<Extent: ByteExtent> Extents<Extent> {
         Self { starts, reach }
     }
 
-    /// The greatest end of the extents that start before `at`.
     fn reach_before(&self, at: Extent) -> Option<Extent> {
         let before = self.starts.partition_point(|start| *start < at);
         self.reach.get(before.checked_sub(1)?).copied()
     }
 
-    /// Whether one of the extents shares a byte with the extent.
     pub(crate) fn overlap(&self, start: Extent, len: Extent) -> bool {
         start
             .checked_sum(len)
@@ -373,7 +329,6 @@ impl<Extent: ByteExtent> Extents<Extent> {
             .is_some_and(|reach| start < reach)
     }
 
-    /// Whether one of the extents starts before the extent and holds it.
     pub(crate) fn hold(&self, start: Extent, len: Extent) -> bool {
         start
             .checked_sum(len)
@@ -393,8 +348,6 @@ mod tests {
 
     type RelaxedHypotFrame = UnitFrame3<RelaxedDeviation, HypotLength>;
 
-    /// The pair placed in the XY and the XZ plane, through the frames that
-    /// place it.
     fn placements(pair: RelaxedUnitVector2) -> [RelaxedHypotUnitVector3; 2] {
         [
             RelaxedHypotFrame::in_xy_plane(pair).axis(),

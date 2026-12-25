@@ -18,7 +18,6 @@ fn listed_of(features: &[Feature<'_>]) -> Vec<Listed> {
     }
 }
 
-/// The PSM streams of a document built by `feature_document`.
 fn streams(file: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     use cadmpeg_container::compound::CompoundSnapshot;
     let arena = DecodeArena::new();
@@ -53,8 +52,6 @@ fn kinds(navigator: Navigator) -> Vec<Kind> {
     }
 }
 
-/// The result of `read` on the cluster that holds `objects`, with `classes`
-/// as its type table.
 fn with_cluster<T>(
     objects: &[Object],
     classes: &[&str],
@@ -68,14 +65,12 @@ fn with_cluster<T>(
     read(&cluster, &types)
 }
 
-/// The kinds that the navigator of such a cluster lists.
 fn kinds_of(objects: &[Object], classes: &[&str]) -> Vec<Kind> {
     with_cluster(objects, classes, |cluster, types| {
         kinds(navigator(cluster, types))
     })
 }
 
-/// A reference plane object, as a part stores its principal planes.
 fn plane(id: u32) -> Object {
     Object {
         id,
@@ -679,7 +674,6 @@ fn rollback_uses_decoded_object_order_across_unreadable_features() {
     }
 }
 
-/// The entries of the first section, base planes included.
 fn listed_objects(entries: &super::Entries) -> Vec<u32> {
     let entries = &entries.sections[0].entries;
     entries.iter().map(|(_, object)| *object).collect()
@@ -744,8 +738,6 @@ fn predecessor_chain_rejects_incomplete_or_ambiguous_order() {
     }
 }
 
-/// The navigator result of three older part objects in the chain 90, 7, 31.
-/// Object 7 has the state word `state`; `last` is the owner's rollback word.
 fn older_chain(state: u32, last: Option<u32>) -> Navigator {
     use crate::layout::{feature_predecessor, part_owner_rollback};
     let mut objects: Vec<Object> = [(7, 90), (31, 7), (90, 0)]
@@ -887,8 +879,6 @@ fn predecessor_chain_reports_the_failed_rule() {
     }
 }
 
-/// The object of class `form` with the counted function name `function` and
-/// the predecessor `previous`.
 fn chained(id: u32, form: u16, function: &str, previous: u32) -> Object {
     let mut body = part_body(function);
     let at = body.len() + crate::layout::feature_predecessor::PREVIOUS;
@@ -983,8 +973,6 @@ fn predecessor_of_another_class_stays_unread() {
     assert_eq!(construction_chain(&objects), Navigator::Absent);
 }
 
-/// Build a single-section navigator with explicit `(link, object_id)` pairs
-/// after the three base planes, `last`, and trailing bytes after `final`.
 fn single_nav(pairs: &[(u32, u32)], last: u32, tail: &[u8]) -> Vec<u8> {
     let mut entries: Vec<u32> = vec![1, 2, 3];
     entries.extend(pairs.iter().map(|&(_, id)| id));

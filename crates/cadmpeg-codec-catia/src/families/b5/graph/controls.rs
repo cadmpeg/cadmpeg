@@ -1,4 +1,3 @@
-/// Counted face and loop framing controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(in crate::families) enum B5FramingControl {
@@ -9,7 +8,6 @@ pub(in crate::families) enum B5FramingControl {
 }
 
 impl B5FramingControl {
-    /// Admit a declared control byte.
     pub(super) const fn from_byte(byte: u8) -> Option<Self> {
         match byte {
             0x03 => Some(Self::Control03),
@@ -19,7 +17,6 @@ impl B5FramingControl {
     }
 
     #[cfg(test)]
-    /// Native control byte.
     pub(in crate::families::b5) const fn as_byte(self) -> u8 {
         match self {
             Self::Control03 => 0x03,
@@ -28,7 +25,6 @@ impl B5FramingControl {
     }
 }
 
-/// Physical-edge terminal controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(in crate::families) enum B5EdgeTerminalControl {
@@ -51,7 +47,6 @@ pub(in crate::families) enum B5EdgeTerminalControl {
 }
 
 impl B5EdgeTerminalControl {
-    /// Admit a declared control byte.
     pub(super) const fn from_byte(byte: u8) -> Option<Self> {
         match byte {
             0x01 => Some(Self::Control01),
@@ -67,7 +62,6 @@ impl B5EdgeTerminalControl {
     }
 
     #[cfg(test)]
-    /// Native control byte.
     pub(super) const fn as_byte(self) -> u8 {
         match self {
             Self::Control01 => 0x01,
@@ -82,7 +76,6 @@ impl B5EdgeTerminalControl {
     }
 }
 
-/// Vertex-incidence terminal controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(in crate::families) enum B5VertexIncidenceControl {
@@ -93,7 +86,6 @@ pub(in crate::families) enum B5VertexIncidenceControl {
 }
 
 impl B5VertexIncidenceControl {
-    /// Admit a declared control byte.
     pub(super) const fn from_byte(byte: u8) -> Option<Self> {
         match byte {
             0x00 => Some(Self::Control00),
@@ -103,7 +95,6 @@ impl B5VertexIncidenceControl {
     }
 
     #[cfg(test)]
-    /// Native control byte.
     pub(super) const fn as_byte(self) -> u8 {
         match self {
             Self::Control00 => 0x00,

@@ -192,7 +192,6 @@ fn assembly_metadata_lists_external_child_paths() {
     assert!(references[0].source_offset < references[1].source_offset);
 }
 
-/// Run `read` over the scanned external-reference fixture.
 fn with_external_reference_container<T>(
     read: impl FnOnce(&crate::container::Container<'_>) -> T,
 ) -> T {

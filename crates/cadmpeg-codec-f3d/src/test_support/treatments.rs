@@ -11,7 +11,6 @@ use cadmpeg_ir::ids::{EdgeId, FeatureInputTopologyId, HistoricalEdgeId};
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::{HashMap, HashSet};
 
-/// The edges that a treatment group selects.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum EdgeSelection {
     Unresolved,
@@ -73,14 +72,12 @@ impl EdgeSelection {
     }
 }
 
-/// The radius of a fillet group.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum RadiusSpec {
     Constant { radius: PositiveLength },
     Chordal { chord_length: PositiveLength },
 }
 
-/// The setback of a chamfer group.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ChamferSpec {
     Distance { distance: PositiveLength },
@@ -98,14 +95,12 @@ pub(crate) struct ChamferGroup {
     pub(crate) spec: ChamferSpec,
 }
 
-/// A fillet or chamfer definition.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Definition {
     Fillet { groups: Vec<FilletGroup> },
     Chamfer { groups: Vec<ChamferGroup> },
 }
 
-/// The history-input edge `slot` of `feature` at `state_id`.
 fn edge_id(feature: &FeatureId, state_id: i64, slot: i64) -> HistoricalEdgeId {
     HistoricalEdgeId::compose(
         &cadmpeg_ir::identity_namespace!("f3d", "history-input", "edge"),
@@ -113,7 +108,6 @@ fn edge_id(feature: &FeatureId, state_id: i64, slot: i64) -> HistoricalEdgeId {
     )
 }
 
-/// The slot of the history-input `edge` of `feature` at `state_id`.
 fn edge_slot(feature: &FeatureId, state_id: i64, edge: &HistoricalEdgeId) -> Option<i64> {
     let prefix = crate::ids::feature_input_prefix(feature, state_id);
     let (_, key) = edge.as_str().split_once('#')?;
@@ -126,7 +120,6 @@ fn edge_slot(feature: &FeatureId, state_id: i64, edge: &HistoricalEdgeId) -> Opt
     (edge_id(feature, state_id, slot) == *edge).then_some(slot)
 }
 
-/// `edges` as the selection of the group `native` of `feature`.
 pub(crate) fn selection(edges: &GroupEdges, feature: &FeatureId, native: &str) -> EdgeSelection {
     let selection = match edges {
         GroupEdges::Unread => None,
@@ -154,7 +147,6 @@ pub(crate) fn selection(edges: &GroupEdges, feature: &FeatureId, native: &str) -
     selection.unwrap_or_else(|| EdgeSelection::Native(native.to_owned()))
 }
 
-/// The edges that `selection` states for `feature`.
 pub(crate) fn group_edges(selection: &EdgeSelection, feature: &FeatureId) -> GroupEdges {
     let (state, edges, unresolved) = match selection {
         EdgeSelection::Native(_) => return GroupEdges::Unread,
@@ -185,7 +177,6 @@ pub(crate) fn group_edges(selection: &EdgeSelection, feature: &FeatureId) -> Gro
     }
 }
 
-/// The sets of a fillet or chamfer definition.
 pub(crate) fn sets<'a>(
     definition: &Definition,
     feature: &FeatureId,
@@ -239,7 +230,6 @@ pub(crate) fn sets<'a>(
     }
 }
 
-/// Write the edges of `sets` into `definition`.
 pub(crate) fn write(definition: &mut Definition, feature: &FeatureId, sets: Vec<TreatmentSet<'_>>) {
     let edges = sets
         .into_iter()
@@ -269,7 +259,6 @@ fn copy_treatment(
     }
 }
 
-/// The edge slots that a historical selection names, in order.
 #[track_caller]
 pub(crate) fn historical_slots(selection: &EdgeSelection) -> Vec<String> {
     let EdgeSelection::Historical { edges, .. } = selection else {

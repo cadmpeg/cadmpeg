@@ -2,12 +2,9 @@
 use super::*;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
 
-/// The length of a view-table prefix with three entries and one group header.
 pub(super) const TABLE_PREFIX: usize = ct::LEN + 3 * cte::LEN + cgl::LEN + cg::LEN;
-/// The offset of the primary record count of the first group in that prefix.
 pub(super) const TABLE_COUNT: usize = TABLE_PREFIX - cg::LEN + cg::COUNT;
 
-/// A zeroed view table of `size` bytes with three prefix entries and one group.
 pub(super) fn table_body(size: usize) -> Vec<u8> {
     let mut body = prefix(3, 1);
     body.extend(group_header(0));
@@ -42,7 +39,6 @@ fn group_header(count: u32) -> [u8; cg::LEN] {
     header
 }
 
-/// A line along x from the origin with `length` metres.
 fn line(length: f64, selector: u8, edge: u32) -> Vec<u8> {
     let mut raw = vec![0; cl::LEN];
     raw[0] = 0x67;
@@ -53,7 +49,6 @@ fn line(length: f64, selector: u8, edge: u32) -> Vec<u8> {
     raw
 }
 
-/// A complete circle or ellipse about the origin.
 fn complete_conic(ratio: f64, selector: u8, edge: u32) -> Vec<u8> {
     let mut raw = synthetic_conic(0x73, ratio, cc::LEN);
     raw[cp::FORM] = selector;
@@ -61,7 +56,6 @@ fn complete_conic(ratio: f64, selector: u8, edge: u32) -> Vec<u8> {
     raw
 }
 
-/// A group with its secondary records and `pairs` pairs after them.
 fn group(primary: &[Vec<u8>], secondary: &[Vec<u8>], pairs: u32) -> Vec<u8> {
     let count = |records: &[Vec<u8>]| u32::try_from(records.len()).expect("record count");
     let mut bytes = group_header(count(primary)).to_vec();
@@ -167,7 +161,6 @@ fn a_view_table_cut_short_keeps_the_records_before_the_cut() {
     assert_eq!(charged(&losses, Loss::DrawingCurveUnread), 1);
 }
 
-/// A quarter circle of radius 10 mm as a rational quadratic spline.
 fn quarter_circle(selector: u8) -> Vec<u8> {
     let mut raw = vec![0x7f];
     raw.extend(3_u32.to_le_bytes());

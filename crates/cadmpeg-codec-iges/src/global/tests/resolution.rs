@@ -299,8 +299,6 @@ fn readable_numeric_capabilities_are_retained_separately_from_projection_precisi
     );
 }
 
-/// Asserts that the point file with `value` in Global field `field` keeps its
-/// point and reports one `code` loss, in salvage and in strict mode.
 #[track_caller]
 fn assert_one_loss_in_salvage_and_strict_modes(field: usize, value: &str, code: IgesLossCode) {
     let bytes = point_file_with_field(field, value);

@@ -5,8 +5,6 @@ use super::{IndexRow, LinkedRow, TargetRow};
 use crate::om::compact::LocatedCompactIndex;
 use crate::om::{color::PaletteIndex, discriminators};
 
-/// Collect the rows that `frame` accepts where `prefix` occurs. `frame` returns
-/// the row, if it is admissible, and the end of its source frame.
 fn framed_rows<T, const N: usize>(
     bytes: &[u8],
     prefix: [u8; N],
@@ -28,7 +26,6 @@ fn framed_rows<T, const N: usize>(
     rows
 }
 
-/// Decode complete self-framed index rows from contiguous column storage.
 pub(crate) fn index_rows(bytes: &[u8]) -> Vec<IndexRow> {
     use super::{INDEX_MIDDLE as MIDDLE, INDEX_PREFIX as PREFIX, INDEX_SUFFIX as SUFFIX};
     framed_rows(bytes, PREFIX, |start| {
@@ -60,7 +57,6 @@ pub(crate) fn index_rows(bytes: &[u8]) -> Vec<IndexRow> {
     })
 }
 
-/// Decode complete linked index rows from contiguous column storage.
 pub(crate) fn linked_rows(bytes: &[u8]) -> Vec<LinkedRow> {
     use super::{ROW_SUFFIX as SUFFIX, TARGET_MIDDLE as MIDDLE};
     framed_rows(bytes, super::LINKED_PREFIX, |start| {
@@ -112,7 +108,6 @@ pub(crate) fn linked_rows(bytes: &[u8]) -> Vec<LinkedRow> {
     })
 }
 
-/// Decode complete target-index rows from contiguous column storage.
 pub(crate) fn target_rows(bytes: &[u8]) -> Vec<TargetRow> {
     use super::TARGET_PREFIX as PREFIX;
     use super::{ROW_SUFFIX as SUFFIX, TARGET_MIDDLE as MIDDLE};

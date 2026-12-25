@@ -10,7 +10,6 @@ use serde::{
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-/// Whether every data block names the offset store of the first one.
 pub(super) fn blocks_share_one_store(data_blocks: &[String]) -> bool {
     fn store(block: &str) -> Option<&str> {
         block.rsplit_once(":block#").map(|(store, _)| store)

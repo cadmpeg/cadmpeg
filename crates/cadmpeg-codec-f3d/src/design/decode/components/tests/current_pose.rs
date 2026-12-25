@@ -4,8 +4,6 @@
 use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
 use crate::test_support::{cross_document_reference, local_reference};
 
-/// A `CommonData` component-path carrier whose path is two local elements: a
-/// component record, then a local occurrence carrier of that component.
 fn local_component_path_carrier(
     entity_id: u64,
     component_record: u64,
@@ -179,7 +177,6 @@ fn a_local_component_path_with_typed_references_is_reported_unadmitted() {
 const COMPONENT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const OCCURRENCE_TYPE: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 
-/// The 51-byte typed same-segment reference to `target`.
 fn typed_local_reference(target: u64, type_guid: &str) -> Vec<u8> {
     let mut bytes = vec![1];
     bytes.extend_from_slice(&target.to_le_bytes());
@@ -189,8 +186,6 @@ fn typed_local_reference(target: u64, type_guid: &str) -> Vec<u8> {
     bytes
 }
 
-/// `carrier` with the first untyped reference to `target` replaced by the
-/// typed reference of `type_guid`.
 fn with_typed_reference(carrier: &[u8], target: u64, type_guid: &str) -> Vec<u8> {
     let untyped = local_reference(target);
     let at = carrier

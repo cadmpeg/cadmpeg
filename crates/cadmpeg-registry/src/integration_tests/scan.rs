@@ -2,7 +2,6 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_core::scan::{ManualClock, ScanLimits, StopReason};
 
-/// The scan of `source` under the default limits and an unadvanced clock.
 fn scan_with_defaults(source: &[u8]) -> cadmpeg_core::scan::DesignScan {
     crate::scan_design(
         View::over_retained(source),

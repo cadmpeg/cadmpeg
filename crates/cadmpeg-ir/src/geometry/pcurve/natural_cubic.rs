@@ -58,7 +58,6 @@ impl PcurveNurbs {
     }
 }
 
-/// The slope of the chord from point `i` to the next.
 fn chord_slope(points: &[Point2], spans: &[f64], i: usize) -> [f64; 2] {
     [
         (points[i + 1].u - points[i].u) / spans[i],
@@ -66,8 +65,6 @@ fn chord_slope(points: &[Point2], spans: &[f64], i: usize) -> [f64; 2] {
     ]
 }
 
-/// The first derivative at each of `points` of the natural cubic spline over
-/// `spans`, by elimination on its tridiagonal system.
 fn slopes(points: &[Point2], spans: &[f64]) -> Vec<[f64; 2]> {
     let last = spans.len();
     let chord = |i| chord_slope(points, spans, i);

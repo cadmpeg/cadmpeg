@@ -386,10 +386,6 @@ fn a_face_with_a_discriminator_is_a_candidate_where_its_name_settles_the_edge() 
     );
 }
 
-/// An edge recipe of a `kind` scope without selector contexts resolves to the
-/// edge that its first side's support faces share, and a Revolve also states
-/// the axis of that edge. The name and the tag of face 22 store
-/// `discriminator`.
 fn first_side_faces_share_the_operand_edge(
     kind: &crate::records::feature::scope::DesignFeatureKind,
     discriminator: u32,

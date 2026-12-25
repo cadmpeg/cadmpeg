@@ -13,8 +13,6 @@ use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::edge_recipe::DesignEdgeRecipeStructure;
 use std::collections::BTreeSet;
 
-/// The edge that the recipe of `operand` proves by its reference to the edge
-/// itself.
 pub(super) fn own_edge(
     operand: &DesignEdgeOperand,
     topology: &AsmHistoricalTopology,
@@ -32,12 +30,6 @@ pub(super) fn own_edge(
     }
 }
 
-/// The edges of `topology` that carry a name of the prefix reference to the
-/// edge itself and whose faces are those that the recipe counts.
-///
-/// A counted prelude stores the ordinal of that reference, a tag, the number
-/// of the faces at the edge, and the ordinal and a tag for each face. A free
-/// edge of a sheet has one face.
 pub(super) fn own_edges(
     operand: &DesignEdgeOperand,
     topology: &AsmHistoricalTopology,
@@ -97,8 +89,6 @@ fn bounded_own_edges(
     Some(edges)
 }
 
-/// The references of `lane` that name an entity. A negative Design reference
-/// marks what a feature changed and names nothing.
 fn naming(lane: &[DesignRecipeReference]) -> impl Iterator<Item = &DesignRecipeReference> {
     lane.iter()
         .filter(|reference| reference.design_reference >= 0)
@@ -111,9 +101,6 @@ fn edge_slots(reference: &DesignRecipeReference) -> impl Iterator<Item = i64> + 
         .filter_map(|edge| stable_ref(edge.as_str()))
 }
 
-/// The references of the first operand of a recipe prefix. Only a counted
-/// prefix stores where an operand starts; elsewhere the references of the
-/// first name are the operand.
 pub(super) fn first_operand(references: &[DesignRecipeReference]) -> &[DesignRecipeReference] {
     let counted = reference_lanes(references)
         .first()
@@ -123,22 +110,12 @@ pub(super) fn first_operand(references: &[DesignRecipeReference]) -> &[DesignRec
     &references[..counted.max(named)]
 }
 
-/// Whether two neighboring references are of one stored name.
 fn same_name(left: &DesignRecipeReference, right: &DesignRecipeReference) -> bool {
     left.operand_offset == right.operand_offset
         && left.token_offset == right.token_offset
         && left.token == right.token
 }
 
-/// The edge of `edges` that the recipe selects, each of which carries a name
-/// of the reference to the edge itself.
-///
-/// The edges whose persistent tag holds every Design reference of the name,
-/// and the edges between the ones that the clauses name at the two ends, prove
-/// an edge that alone satisfies both. A recipe whose clauses name such ends
-/// proves no edge that does not lie between them. Without such an edge, the tag that holds
-/// exactly the list of the name, then the clauses, then the first Design
-/// reference select, and the reading is assumed.
 pub(super) fn named_edge(
     edges: &BTreeSet<i64>,
     references: &[DesignRecipeReference],
@@ -207,7 +184,6 @@ pub(super) fn named_edge(
         .map(|edge| (edge, EdgeReading::FirstNamed))
 }
 
-/// The members of `edges` that `evidence` holds, or all where it holds none.
 fn narrowed(edges: BTreeSet<i64>, evidence: &BTreeSet<i64>) -> BTreeSet<i64> {
     if edges.is_disjoint(evidence) {
         edges
@@ -216,9 +192,6 @@ fn narrowed(edges: BTreeSet<i64>, evidence: &BTreeSet<i64>) -> BTreeSet<i64> {
     }
 }
 
-/// The edges that each clause of a two-clause recipe names at its end of the
-/// edge. Such a clause counts two edges at the vertex, `[2, a]` and `[b]`, and
-/// one of the two ordinals is that of the reference to the edge itself.
 fn end_edges(
     structure: &DesignEdgeRecipeStructure,
     lanes: &[&[DesignRecipeReference]],
@@ -246,7 +219,6 @@ fn end_edges(
     ])
 }
 
-/// Whether an edge of each set of `ends` meets its own end of `edge`.
 fn lies_between(edge: i64, ends: &[BTreeSet<i64>; 2], topology: &AsmHistoricalTopology) -> bool {
     let Some(row) = topology.edge_vertices.iter().find(|row| row.edge == edge) else {
         return false;

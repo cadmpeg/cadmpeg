@@ -304,9 +304,6 @@ fn face_context(
     }
 }
 
-/// One bounded-face member at `ordinal` of group 2 whose first recipe
-/// reference names the preceding face of `named` and whose unreferenced
-/// support face is the preceding face of `support`.
 fn named_face_member(
     ordinal: u32,
     transition: &[i64],
@@ -371,9 +368,6 @@ fn named_face_member(
     (identity, face)
 }
 
-/// A box whose top face 50 has edges 1-4, whose +X face 51 has edges 2, 5,
-/// 6, 7, whose bottom face 52 has edges 6, 8, 9, 10, and whose -X face 53
-/// has edges 4, 11, 12, 13.
 const TOP: &[i64] = &[1, 2, 3, 4];
 const PLUS_X: &[i64] = &[2, 5, 6, 7];
 const BOTTOM: &[i64] = &[6, 8, 9, 10];
@@ -461,8 +455,6 @@ fn bounded_face_identity_requires_a_complete_named_face_boundary() {
     assert_eq!(identities[0].resolved_edge_slots, [6]);
 }
 
-/// The support context of preceding face `face_slot` that the transition
-/// leaves unchanged.
 fn unchanged_face_context(
     active_face_slot: i64,
     face_slot: i64,

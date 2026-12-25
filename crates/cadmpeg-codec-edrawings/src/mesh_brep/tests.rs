@@ -70,7 +70,6 @@ fn cube_corners(origin: [f64; 3], size: f64) -> Positions {
     ]
 }
 
-/// Outward-facing quads over the eight corners; the top is the second.
 const CUBE_QUADS: [[u32; 4]; 6] = [
     [0, 3, 2, 1],
     [4, 5, 6, 7],
@@ -118,7 +117,6 @@ fn inside_out_cube_is_reversed() {
     assert_valid(&ir);
 }
 
-/// A tiny deterministic pseudo-random sequence in `[-1, 1]`.
 fn noise(state: &mut u64) -> f64 {
     *state = state
         .wrapping_mul(6_364_136_223_846_793_005)
@@ -127,14 +125,10 @@ fn noise(state: &mut u64) -> f64 {
     f64::from(high) / f64::from(1_u32 << 30) - 1.0
 }
 
-/// Every face of a cube as its own `n` by `n` grid with private vertices.
 fn grid_cube(n: u32, jitter: f64) -> (Positions, Triangles) {
     grid_cube_with([n; 6], jitter)
 }
 
-/// Every face of a cube as its own grid with private vertices; face `k` has
-/// `counts[k]` cells per side, so neighbouring faces disagree on their shared
-/// edge.
 fn grid_cube_with(counts: [u32; 6], jitter: f64) -> (Positions, Triangles) {
     let size = 10.0;
     let faces: [([f64; 3], [f64; 3], [f64; 3]); 6] = [
@@ -518,7 +512,6 @@ fn weld_joins_points_across_a_cell_boundary() {
     assert_eq!(welded.map, vec![0, 0, 1]);
 }
 
-/// UV sphere: `slices` by `stacks`, about `2 * slices * stacks` triangles.
 fn sphere(slices: u32, stacks: u32, radius: f64) -> (Positions, Triangles) {
     let mut positions = vec![[0.0, 0.0, radius]];
     for i in 1..stacks {
@@ -581,7 +574,6 @@ fn large_sphere_timing() {
     println!("validation {:?}", started.elapsed());
 }
 
-/// Axis-aligned box from the origin with the given side lengths.
 fn box_mesh(sides: [f64; 3]) -> (Positions, Triangles) {
     let positions = cube_corners([0.0; 3], 1.0)
         .into_iter()
@@ -832,7 +824,6 @@ fn unbalanced_non_manifold_edge_stays_unpaired() {
     assert!(!summary.closed);
 }
 
-/// Append a cube; `inward` winds its triangles to face the inside.
 fn add_cube(
     positions: &mut Positions,
     triangles: &mut Triangles,
@@ -985,9 +976,6 @@ fn cavity_thinner_than_the_plane_tolerance_is_kept() {
     assert_valid(&ir);
 }
 
-/// A cube whose top front edge carries a sliver triangle that tilts away from
-/// both neighbouring planes, so it becomes a face of its own. Its two far
-/// edges end at the same vertices once the collinear merge drops the apex.
 fn cube_with_sliver_on_top_edge() -> (Positions, Triangles) {
     let (mut positions, _) = cube();
     positions.push([5.0, 0.0004, 10.0003]);
@@ -1092,8 +1080,6 @@ fn closed_shell_of_two_faces_is_kept_as_a_sheet() {
     assert!(set.rings.iter().all(|r| !r.is_empty()));
 }
 
-/// Component analysis of `triangles` over `positions`, without the repair
-/// steps that would merge a tiny open piece away.
 fn nesting_of(
     positions: &[[f64; 3]],
     triangles: &[[u32; 3]],

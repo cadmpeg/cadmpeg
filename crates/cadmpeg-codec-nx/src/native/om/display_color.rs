@@ -27,7 +27,6 @@ impl RmDisplayColorAssignmentEncoding {
     }
 }
 
-/// The color token and its following row share one checked position.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::native) struct DisplayColorFrame {
     encoding: RmDisplayColorAssignmentEncoding,
@@ -93,7 +92,6 @@ fn finalize_assignments(
     Ok(assignments)
 }
 
-/// Decode explicit display-color assignments from `RMFastLoad` linked rows.
 pub(in crate::native) fn rm_display_color_assignments(
     container: &Container,
     color_definitions: &[PartColorDefinition],

@@ -13,8 +13,6 @@ const LENGTH: Kind = Kind::Quantity(Quantity::LENGTH);
 const ANGLE: Kind = Kind::Quantity(Quantity::ANGLE);
 const AREA: Kind = Kind::Quantity(Quantity::AREA);
 
-/// Properties by their components joined with `.`, one range, and whether a
-/// formula took a number of unstated value as an `int`.
 #[derive(Default)]
 struct Names {
     paths: HashMap<String, Value>,

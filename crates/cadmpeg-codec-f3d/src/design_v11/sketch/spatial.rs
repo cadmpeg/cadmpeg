@@ -37,9 +37,6 @@ use crate::design::sketches::{
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::unique_index;
 
-/// State `stored` as the sketch of `owner`, a selection of its records
-/// anchored at `at`. A dimension binds the design parameter of the scope that
-/// has its id and quantity.
 pub(super) fn restate(
     owner: &FeatureId,
     stored: &Stored<'_>,
@@ -195,8 +192,6 @@ pub(super) fn restate(
     });
 }
 
-/// The curve of `geometry`, else the name of a geometry that has no spatial
-/// curve.
 fn curve(geometry: &Geometry) -> Result<SpatialCurve, &'static str> {
     let bounded = |carrier, range| SpatialCurve::Bounded(BoundedCurve { carrier, range });
     let circle = |center: FinitePoint3,
@@ -267,8 +262,6 @@ fn curve(geometry: &Geometry) -> Result<SpatialCurve, &'static str> {
     }
 }
 
-/// The class of `geometry`, `None` for a surface and for a curve of another
-/// kind that the sketch keeps by name.
 const fn class(geometry: &Geometry) -> Option<EntityClass> {
     match geometry {
         Geometry::Point { .. } => Some(EntityClass::Point),
@@ -280,8 +273,6 @@ const fn class(geometry: &Geometry) -> Option<EntityClass> {
     }
 }
 
-/// The entities of one spatial sketch. Its relations name no point of a
-/// curve.
 struct Places<'a> {
     classes: HashMap<&'a SpatialSketchEntityId, EntityClass>,
     /// The one entity that each record states.
@@ -289,7 +280,6 @@ struct Places<'a> {
 }
 
 impl Places<'_> {
-    /// The operands that the record of the native relation `kind` stores.
     fn stored(&self, kind: &Kind, at: &Anchor) -> Vec<Operand<Spatial>> {
         let Kind::Native { operands, .. } = kind else {
             return Vec::new();
@@ -319,7 +309,6 @@ impl SketchPlaces<Spatial> for Places<'_> {
     }
 }
 
-/// The decoded name of `kind`, and what it states.
 fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Spatial>) {
     use StatedRelation as Stated;
     let distance = |first, second| Stated::Distance {
@@ -407,7 +396,6 @@ fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Spatial>) {
     }
 }
 
-/// `value` of the parameter of `kind`, and the values that `kind` stores.
 fn values(kind: &Kind, value: Option<ScalarDimension>) -> Vec<ScalarDimension> {
     let mut values = value.into_iter().collect::<Vec<_>>();
     match kind {
@@ -443,7 +431,6 @@ fn options(kind: &Kind) -> NativeOptions {
     options
 }
 
-/// The components of `direction`.
 fn components(direction: &UnitVector3) -> Option<ScalarDimension> {
     let raw = direction.as_raw();
     let literal = |value| FiniteReal::new(value).map(Dimension::Literal);

@@ -202,7 +202,6 @@ fn tag_6_tokens() -> Vec<Token> {
     tokens
 }
 
-/// Options that break the fixture in one place.
 #[derive(Clone, Copy, Default)]
 struct Break {
     /// Drop the last change of the oldest state, which leaves slot 1 live.
@@ -229,7 +228,6 @@ fn carrier(width: RefWidth, flaw: Break) -> Vec<u8> {
     out
 }
 
-/// The state index of a stream, or `None` when it holds no `delta_state`.
 fn read(bytes: &[u8], width: RefWidth, limit: usize) -> Option<Reading> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
@@ -309,8 +307,6 @@ fn a_walk_gives_the_states_from_the_newest_to_the_oldest_that_it_is_asked_for() 
     assert!(matches!(refused, Err(CodecError::Malformed(_))));
 }
 
-/// The fixture of [`carrier`] where the tag of source 6 leaves the middle
-/// state and an archived copy of it is live again in the oldest state.
 fn returning_tag_carrier(width: RefWidth) -> Vec<u8> {
     let mut out = header(width);
     put_record(&mut out, width, "asmheader", &[]);
@@ -548,7 +544,6 @@ fn token() -> cadmpeg_ir::ids::IdentityKey {
     cadmpeg_ir::identity_key!("fixture")
 }
 
-/// A surface-body wrapper record at `ordinal`.
 fn wrapper_property(ordinal: u32) -> PmDcFeatureProperty {
     Located::new(
         PmDcFeaturePropertyPayload {
@@ -587,7 +582,6 @@ fn node(feature: &PmDcFeature, family: &str) -> Node {
     .expect("node")
 }
 
-/// The record of a Base.
 fn base_record() -> crate::feature::operation::Operation {
     crate::feature::operation::Operation::Stored {
         keys: Vec::new(),
@@ -595,7 +589,6 @@ fn base_record() -> crate::feature::operation::Operation {
     }
 }
 
-/// The record of a blind extrusion.
 fn extrude_record() -> crate::feature::operation::Operation {
     use crate::feature::operation::{BodyBoolean, Extent, ExtrudeOrigin, Side, Termination};
     crate::feature::operation::Operation::Extrude {
@@ -876,7 +869,6 @@ fn a_validated_arena_refuses_a_forged_record() {
     assert_eq!(selected(&no_state).len(), 1);
 }
 
-/// The source indices of a naming tag, without its stored schema.
 fn naming_sources(record: &Record) -> Option<Vec<u32>> {
     naming_tag(record).map(|(_, sources)| sources)
 }

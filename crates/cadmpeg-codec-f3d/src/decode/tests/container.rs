@@ -28,9 +28,6 @@ use crate::test_support::smbh_header_fixture::synthetic_smbh;
 use crate::F3dCodec;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
-/// A document with no ASM BREP stream has no selected stream, so the geometry
-/// and topology losses must not name a decode failure of one. Stating a cause
-/// that was never reached misreports which carrier is missing.
 #[test]
 fn brep_less_part_reports_an_absent_stream_not_a_failed_decode() {
     let archive = f3d_without_brep("part-design", "part.f3d", &[]);
@@ -79,11 +76,6 @@ fn brep_less_part_reports_an_absent_stream_not_a_failed_decode() {
     );
 }
 
-/// A document whose only geometry carrier uses the text encoding does declare a
-/// carrier. Reporting an absent stream names the wrong gap: the geometry is in
-/// the archive and its encoding is not read. The two statements send a reader to
-/// A geometry-less text carrier is reported as a carrier whose decode
-/// produced nothing, not as an absent stream.
 #[test]
 fn a_text_only_carrier_without_geometry_is_reported_as_empty_not_absent() {
     let archive = f3d_with_text_brep(&[
@@ -137,9 +129,6 @@ fn a_text_only_carrier_without_geometry_is_reported_as_empty_not_absent() {
     );
 }
 
-/// A text carrier with a complete solid decodes through the shared B-rep
-/// path: the loopless closed sphere face reaches the model arenas with its
-/// radius in millimetres per the stream's unit rule.
 #[test]
 fn a_text_carrier_with_geometry_decodes_through_the_shared_brep_path() {
     let mut text = String::new();
@@ -198,9 +187,6 @@ fn a_text_carrier_with_geometry_decodes_through_the_shared_brep_path() {
     assert!((radius - 25.0).abs() < 1.0e-9);
 }
 
-/// Several BREP streams with no Design body map leave the selection ambiguous.
-/// The streams are present, so a note claiming none was found is false; the
-/// finding is that none of them is identified as the document's geometry.
 #[test]
 fn ambiguous_brep_selection_reports_the_streams_that_are_present() {
     let archive = synthetic_ambiguous_multi_brep_f3d();
@@ -306,10 +292,6 @@ fn corrupt_kernel_carrier_is_reported_beside_valid_kernel_layer() {
     assert!(loss.message.contains(corrupt_path), "{}", loss.message);
 }
 
-/// The text encoding of an ASM stream carries the same entity model as the
-/// binary one, so its archive members are geometry carriers and must classify as
-/// such. Leaving them unclassified is what let the report state that a document
-/// holding one declares no carrier at all.
 #[test]
 fn text_encoded_asm_members_classify_as_geometry_carriers() {
     for name in [
@@ -574,9 +556,6 @@ fn model_brep_reports_distinguish_failed_and_successful_empty_decodes() {
     }
 }
 
-/// A Design stream whose only records are a parameter scope of a native
-/// feature name, an owned parameter, its owner and its companion, under
-/// explicitly empty model-body maps, is an empty design.
 #[test]
 fn a_parameter_only_design_stream_decodes_as_an_empty_design() {
     let snapshot = crate::test_support::smbh_geometry_fixture::synthetic_wire_body_smbh();

@@ -77,8 +77,6 @@ fn push_section_entity(
     Ok(())
 }
 
-/// The identity of a section row. A row that a saved entity already states has
-/// none.
 fn section_row_id(
     sketch_id: &SketchId,
     materialized: &BTreeSet<u32>,
@@ -92,7 +90,6 @@ fn section_row_id(
     sketch_entity_id(sketch_id, suffix)
 }
 
-/// One section row as a sketch entity, with the source of its record.
 struct SectionRow {
     offset: usize,
     note: &'static str,
@@ -131,7 +128,6 @@ fn push_section_row(
     )
 }
 
-/// The note and exactness of a row whose geometry is solved or native.
 fn solved_or_native(
     solved: bool,
     solved_note: &'static str,
@@ -158,7 +154,6 @@ fn placed_source_object(
     })
 }
 
-/// Source sketch, resolved geometry, profiles, and destinations for entity transfer.
 pub(super) struct SectionEntityTransfer<'a> {
     pub scan: &'a ContainerScan<'a>,
     pub ir: &'a mut CadIr,

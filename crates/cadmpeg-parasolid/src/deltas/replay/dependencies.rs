@@ -50,9 +50,6 @@ impl XmtDependencyTracker {
         }
     }
 
-    /// The generations of a face and its supports include the boundary and
-    /// control data they consume. Exclude list links between peer faces and
-    /// body ownership links. Projected inputs are checked separately.
     fn affected(
         &self,
         delta: &Delta<'_>,
@@ -112,8 +109,6 @@ impl XmtDependencyTracker {
     }
 }
 
-/// A mark can affect an owner through an old pointer as well as a new one.
-/// On an opaque image or a dense change history, decline cross-mark solves.
 pub(crate) fn generations(
     primary: &PrimaryRecords<'_>,
     deltas: &[Delta<'_>],

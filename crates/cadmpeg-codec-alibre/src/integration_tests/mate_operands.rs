@@ -15,11 +15,7 @@ use crate::loss::AlibreLossCode;
 
 const CONE: &[u8] = include_bytes!("../../../../corpus/alibre/cone.AD_PRT");
 
-/// The lateral face of the pin `P16a`, the first operand of the concentric
-/// mate of `M02b`.
 const PIN_WALL: &str = "[{512,0,1,0,3,LF,1}]";
-/// The datum Z axes of the pin and of the plate, the operands of the
-/// concentric mate of `M02a`.
 const PIN_AXIS: &str = "3922767D-C201-427B-AD5C-9C63204D57C0";
 const PLATE_AXIS: &str = "EFC680D6-9B81-4703-AD01-2D39AC346F21";
 
@@ -34,8 +30,6 @@ pub(super) fn document(bytes: &[u8]) -> String {
     guid.expect("a document GUID")
 }
 
-/// The number of joints, and the one loss of the constraints that state none,
-/// of the assembly `bytes`.
 fn refusal(bytes: &[u8], files: &Files, what: &str) -> (usize, String) {
     let result = decode_with(bytes, files);
     assert_valid(&result, what);

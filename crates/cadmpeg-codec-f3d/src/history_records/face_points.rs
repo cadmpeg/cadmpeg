@@ -9,8 +9,6 @@ use super::{
 };
 use cadmpeg_ir::math::Point3;
 
-/// The rows of one state that lead from a face over its loops and coedges to
-/// its boundary edges.
 pub(crate) struct FaceBoundaries<'a> {
     pub(crate) face_loops: KeyedRows<'a, AsmHistoricalRelation>,
     pub(crate) loop_coedges: KeyedRows<'a, AsmHistoricalRelation>,
@@ -26,8 +24,6 @@ impl<'a> FaceBoundaries<'a> {
         }
     }
 
-    /// The edge of each coedge in the loops of `face`, once per coedge. A row
-    /// that the state lacks gives no edge.
     pub(crate) fn stated_edges(&self, face: i64) -> impl Iterator<Item = i64> + '_ {
         self.face_loops
             .members(face)
@@ -38,9 +34,6 @@ impl<'a> FaceBoundaries<'a> {
             .map(|coedge| coedge.edge)
     }
 
-    /// Give `visit` the edge of each coedge in the loops of `face`. The walk
-    /// stops with `None` where the state lacks or repeats a row that leads to
-    /// one of them.
     pub(crate) fn visit_complete_edges(&self, face: i64, mut visit: impl FnMut(i64)) -> Option<()> {
         for &loop_ in &self.face_loops.sole(face)?.member_refs {
             for &coedge in &self.loop_coedges.sole(loop_)?.member_refs {
@@ -51,8 +44,6 @@ impl<'a> FaceBoundaries<'a> {
     }
 }
 
-/// The rows that lead from a face to the positions of its boundary vertices.
-/// Among rows that share a key the first one counts.
 pub(crate) struct FacePoints<'a> {
     boundaries: FaceBoundaries<'a>,
     edges: KeyedRows<'a, AsmHistoricalEdge>,
@@ -70,8 +61,6 @@ impl<'a> FacePoints<'a> {
         }
     }
 
-    /// The distinct vertex positions that the state holds for `face`, in
-    /// boundary order. A missing row gives no position.
     pub(crate) fn stated(&self, face: i64) -> Vec<Point3> {
         let mut points = Vec::new();
         self.visit_edges(face, |edge| {
@@ -86,10 +75,6 @@ impl<'a> FacePoints<'a> {
         points
     }
 
-    /// The distinct vertex positions of `face` in boundary order, where the
-    /// state holds every row and the positions bound a face: three positions
-    /// span a polygon, and a boundary of closed edges, such as full circles,
-    /// has one vertex per edge.
     pub(crate) fn complete(&self, face: i64) -> Option<Vec<Point3>> {
         let mut points = Vec::new();
         let mut closed_edges_only = true;
@@ -104,8 +89,6 @@ impl<'a> FacePoints<'a> {
         (points.len() >= 3 || (closed_edges_only && !points.is_empty())).then_some(points)
     }
 
-    /// Give `visit` the edge of each coedge in the loops of `face`, or `None`
-    /// for a row that the state lacks. The walk stops when `visit` gives `None`.
     pub(crate) fn visit_edges(
         &self,
         face: i64,

@@ -369,8 +369,6 @@ fn numeric_tokens_agree(left: NumericToken<'_>, right: NumericToken<'_>) -> bool
     }
 }
 
-/// First numeric token in `text`: prefix before it, token metadata, and the
-/// remainder after it.
 fn next_numeric_token(text: &str) -> Option<(&str, NumericToken<'_>, &str)> {
     let bytes = text.as_bytes();
     let mut index = 0;
@@ -393,9 +391,6 @@ fn next_numeric_token(text: &str) -> Option<(&str, NumericToken<'_>, &str)> {
     None
 }
 
-/// Numeric token starting at `start`, or `None` when that byte is not the start
-/// of one. Directory-section `D` markers stay outside tokens because a `D`
-/// exponent is accepted only after a decimal point.
 fn match_numeric_at(bytes: &[u8], start: usize) -> Option<(usize, f64, bool)> {
     if start > 0 {
         let previous = bytes[start - 1];
@@ -452,7 +447,6 @@ fn match_numeric_at(bytes: &[u8], start: usize) -> Option<(usize, f64, bool)> {
     Some((index, value, saw_dot))
 }
 
-/// Walks two values in step, recording the path to the first disagreement.
 fn walk(left: &Value, right: &Value, path: &mut String) -> Result<(), String> {
     match (left, right) {
         (Value::Object(left_map), Value::Object(right_map)) => {
@@ -527,7 +521,6 @@ fn walk(left: &Value, right: &Value, path: &mut String) -> Result<(), String> {
     }
 }
 
-/// Renders one disagreement with the JSON path that located it.
 fn disagreement(path: &str, detail: &str) -> String {
     let location = if path.is_empty() { "<root>" } else { path };
     format!("at `{location}`: {detail}")
@@ -569,7 +562,6 @@ mod tests {
     const LINUX_CONE_V: f64 = 1.802_581_857_082_682;
     const WINDOWS_CONE_V: f64 = 1.802_581_857_082_681_5;
 
-    /// Parses two JSON texts and compares them.
     fn agree(left: &str, right: &str) -> Result<(), String> {
         let left = serde_json::from_str(left).expect("left test literal is JSON");
         let right = serde_json::from_str(right).expect("right test literal is JSON");

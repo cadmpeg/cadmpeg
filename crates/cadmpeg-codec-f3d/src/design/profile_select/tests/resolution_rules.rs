@@ -260,8 +260,6 @@ fn multiloop_fallback_fails_when_member_not_curve() {
     });
 }
 
-/// Whether the merged selection of `regions` stays when the explicit regions
-/// are the loops `explicit_profiles`.
 fn keeps_merged(
     sk_id: &SketchId,
     explicit_profiles: &[u32],
@@ -347,11 +345,11 @@ fn historical_extrude_to_distance_ignores_decoy_below_tenth_mm() {
         point_positions: vec![
             AsmHistoricalPoint {
                 point: 10,
-                position: Point3::new(0.0, 0.0, 0.05), // <= 0.1: decoy!
+                position: Point3::new(0.0, 0.0, 0.05),
             },
             AsmHistoricalPoint {
                 point: 11,
-                position: Point3::new(0.0, 0.0, 5.0), // > 0.1: valid target!
+                position: Point3::new(0.0, 0.0, 5.0),
             },
         ]
         .into(),
@@ -553,8 +551,6 @@ fn append_cylinder_face(topo: &mut AsmHistoricalTopology, base: i64, radius: f64
     });
 }
 
-/// The selection that the walk of `history` from state `from` back to state `to`
-/// reads for `sketch`.
 fn walk_selection(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -582,8 +578,6 @@ fn walk_selection(
     })
 }
 
-/// The selection that the walk from state 2 back to state 0 of a history of
-/// `topologies` reads for `sketch`.
 fn chained_walk(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -641,7 +635,6 @@ fn chained_walk_succeeds_when_intermediate_step_preserves_topology() {
     assert_eq!(result, Some(ResolvedProfileSelection::Loops(vec![0])));
 }
 
-/// The profile selection of `sketch` whose boundary holds `points`.
 fn selection_at(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -1344,8 +1337,6 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
     });
 }
 
-/// A one-face topology whose face 10 is bound to surface 50 with the given
-/// carrier row.
 fn face_member_topology(curved: bool) -> AsmHistoricalTopology {
     let mut topo = AsmHistoricalTopology::default();
     topo.faces.push(10);
@@ -1412,9 +1403,6 @@ fn historical_face_profile_requires_a_face_off_curved_carriers() {
     assert_eq!(historical_face_profile_of(true), None);
 }
 
-/// The tracking identity of an Extrude selection member can be the number of
-/// an entity in the state before the Extrude. A profile group of Sketch curves
-/// keeps the area of its rings.
 #[test]
 fn a_profile_of_sketch_curves_is_no_face_of_the_state_before() {
     use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};

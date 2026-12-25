@@ -48,9 +48,6 @@ fn an_inactive_direction_keeps_its_stored_record_out_of_the_direction_list() {
     assert_eq!(one.len(), 1);
 }
 
-/// A persistent entity selection `23` whose nested reference names record
-/// `nested`, with the identity record `26` holding `identity` and record `27`
-/// after it; `paired` headers with index `23` close the selection.
 fn selection_stream(nested: u32, identity: &[u8], paired: usize) -> Vec<u8> {
     use crate::test_support::indexed_header;
     let mut bytes = selection_envelope_head(

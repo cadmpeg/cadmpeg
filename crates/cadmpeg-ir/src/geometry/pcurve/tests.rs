@@ -146,8 +146,6 @@ fn in_place_pcurve_pole_scale_refuses_atomically() {
     assert_eq!(nurbs, original);
 }
 
-/// Asserts that a map which refuses the second of the two poles leaves
-/// `curve` as it was.
 #[track_caller]
 fn assert_second_pole_refusal_changes_nothing(curve: &mut PcurveNurbs) {
     use crate::units::FinitePoint2;
@@ -390,8 +388,6 @@ fn line_pcurve_direction_uses_the_shared_nonzero_vector_contract() {
     assert_eq!(json::from_value::<LinePcurve>(wire).unwrap(), line);
 }
 
-/// One-pcurve document built on the unit cube, used to drive the pcurve
-/// carriers over the same route a checked-in document takes.
 fn document_with_pcurve(geometry: &serde_json::Value) -> serde_json::Value {
     let mut document = json::to_value(unit_cube().expect("valid unit cube fixture")).unwrap();
     document["geometry"]["pcurves"] = cadmpeg_core::json!([{

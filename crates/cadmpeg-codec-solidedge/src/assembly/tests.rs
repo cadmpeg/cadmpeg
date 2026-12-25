@@ -18,7 +18,6 @@ use crate::test_support::{
     OccurrenceSpec, RecordSpec, SiteSpec,
 };
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 const ABSOLUTE: &str = "C:\\x\\a.par";
@@ -58,7 +57,6 @@ fn path<'a>(result: &'a DecodeResult, occurrence: &Occurrence) -> Option<&'a str
     }
 }
 
-/// A part point `p` mapped by the occurrence's transform as a column vector.
 fn place(occurrence: &Occurrence, p: [f64; 3]) -> [f64; 3] {
     let rows = occurrence.transform.unwrap().affine_rows();
     std::array::from_fn(|j| rows[j][0] * p[0] + rows[j][1] * p[1] + rows[j][2] * p[2] + rows[j][3])
@@ -81,7 +79,6 @@ fn site() -> SiteSpec<'static> {
     }
 }
 
-/// A document with one occurrence, object 20, of the site.
 fn single(change: impl FnOnce(&mut OccurrenceSpec)) -> DecodeResult {
     let mut spec = OccurrenceSpec::at_identity(20, SITE);
     change(&mut spec);
@@ -408,7 +405,6 @@ fn site_that_is_not_a_site_object_is_not_transferred() {
 const SHOWN: u32 = 0x4000_0001;
 const HIDDEN: u32 = 0x4000_0003;
 
-/// Two occurrences, objects 20 and 22, with the structure list `structure`.
 fn pair(structure: Option<Vec<u8>>) -> DecodeResult {
     decode(assembly_document_with_structure(
         &[20, 22],
@@ -568,8 +564,6 @@ fn family_places_the_occurrences_the_active_member_lists() {
     assert_eq!(occurrences(&result).len(), 2);
 }
 
-/// The notes of the occurrences on which the member record and the member
-/// storage disagree.
 fn mismatches(result: &DecodeResult) -> Vec<String> {
     cadmpeg_test_support::losses::charged_local(
         &result.report().losses,
@@ -688,11 +682,8 @@ fn family_naming_no_member_storage_places_nothing() {
     assert_eq!(count(&result, "family.member-unread"), 1);
 }
 
-/// Occurrence identifiers of a family of four, in insertion order.
 const FOUR: [u32; 4] = [20, 21, 22, 23];
 
-/// The suppression of each occurrence of a family of four whose second member
-/// excludes `excluded`, with the first record's last word `word`.
 fn suppression(word: u32, excluded: &[u32]) -> Vec<Option<bool>> {
     let table = member_table_of(&[
         RecordSpec {
@@ -733,8 +724,6 @@ fn family_member_state_suppresses_the_excluded_occurrences_it_keeps() {
     assert_eq!(suppression(1, &[21, 23]), [off, on, off, on]);
 }
 
-/// Four occurrences, objects 20 to 23, of the site, with a visibility table
-/// that hides `hidden`.
 fn four_with_visibility(hidden: &[u32]) -> DecodeResult {
     let specs: Vec<OccurrenceSpec> = (20..24)
         .map(|id| OccurrenceSpec::at_identity(id, SITE))
@@ -771,7 +760,6 @@ fn listed_objects_are_hidden() {
     }
 }
 
-/// Occurrences 20 to 22 of the site with the visibility stream `words`.
 fn three_with_visibility_words(words: &[u32]) -> DecodeResult {
     let specs = [20, 21, 22].map(|id| OccurrenceSpec::at_identity(id, SITE));
     decode(assembly_document_with_table(
@@ -796,11 +784,11 @@ fn a_visibility_record_without_the_hidden_flag_is_a_shown_occurrence() {
         0x25,
         4,
         0,
-        3, //
+        3,
         0x4000_0001,
         0,
         20,
-        0x8000_000D, //
+        0x8000_000D,
         0x9000_0002,
         0,
         21,
@@ -811,12 +799,12 @@ fn a_visibility_record_without_the_hidden_flag_is_a_shown_occurrence() {
         1,
         0x4000_0002,
         0,
-        20, //
+        20,
         0x4008_0003,
         0,
         22,
         0x8000_0074,
-        0x8000_0018, //
+        0x8000_0018,
         0x155,
     ];
     let result = three_with_visibility_words(&words);
@@ -854,17 +842,17 @@ fn the_short_visibility_form_reads_with_an_assumption() {
         1,
         0x8000_0000,
         0,
-        3, //
+        3,
         0x4000_0001,
         20,
-        3, //
+        3,
         0x8000_0000,
         21,
         2,
         0x4000_0002,
         22,
         0x4000_0000,
-        9, //
+        9,
         0x4001_00C2,
         22,
     ];

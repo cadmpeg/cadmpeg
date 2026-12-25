@@ -49,7 +49,6 @@ fn axis_value(y: f64) -> AxisValue {
     }
 }
 
-/// The edge at 106, whose curve shows the sketch Y axis.
 fn edge() -> DesignEdgeOperand {
     json::from_value(cadmpeg_core::json!({
         "id": "f3d:Design/BulkStream.dat:edge-operand#106",
@@ -76,7 +75,6 @@ fn edge() -> DesignEdgeOperand {
     .unwrap()
 }
 
-/// The sketch records that direct an axis.
 struct Drawn {
     sketch: Sketch,
     entities: Vec<SketchEntity>,
@@ -85,8 +83,6 @@ struct Drawn {
     operand: Option<DesignSketchProfileOperand>,
 }
 
-/// The axis along +y of a revolution of `profile`, after its direction is
-/// read, and what an assumed direction follows.
 fn directed(
     scope: &DesignParameterScope,
     drawn: Drawn,
@@ -95,7 +91,6 @@ fn directed(
     directed_by(scope, drawn, profile, &[])
 }
 
-/// As `directed`, where the profile group holds the entity selections `picked`.
 fn directed_by(
     scope: &DesignParameterScope,
     drawn: Drawn,
@@ -146,8 +141,6 @@ fn directed_by(
     (revolution.axis.clone(), revolution.axis_sense)
 }
 
-/// A sketch with one upright line at each of `places`, whose profile selection
-/// names the lines `named`, counted from one.
 fn drawn(places: &[f64], named: &[u32]) -> Drawn {
     let lines = places.iter().map(|u| line((*u, 0.0), (*u, 5.0))).collect();
     let members: Vec<_> = named.iter().map(|name| (*name, false, [1, 1])).collect();
@@ -160,15 +153,12 @@ fn drawn(places: &[f64], named: &[u32]) -> Drawn {
     }
 }
 
-/// The axis of a revolution of a whole sketch with one line at `u`.
 fn oriented(scope: &DesignParameterScope, u: f64) -> (Option<AxisValue>, Option<DesignAxisSense>) {
     let drawn = drawn(&[u], &[]);
     let whole = PlanarProfileRef::Sketch(drawn.sketch.id.clone());
     directed(scope, drawn, Some(whole))
 }
 
-/// The axis of a revolution whose profile `curves` bound: the given parts of
-/// them, or the whole curves where no part is given.
 fn oriented_by(
     scope: &DesignParameterScope,
     curves: &[(SketchGeometry, Option<[f64; 2]>)],
@@ -254,8 +244,6 @@ fn an_axis_whose_profile_shows_no_side_has_an_assumed_direction() {
     assert_eq!(directed(&quarter(), construction, None), selected);
 }
 
-/// The nested entity selection of the profile group that names the curve
-/// `curve` of the Sketch `sketch`.
 fn picked(sketch: u64, curve: u64) -> DesignEntitySelectionOperand {
     DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
         id: format!("f3d:Design/BulkStream.dat:entity-selection#{curve}"),
@@ -332,8 +320,6 @@ fn an_entity_selection_of_a_curve_in_two_loops_directs_the_axis() {
     }
 }
 
-/// The pieces of one source curve share its identity pair, and an entity
-/// selection of that curve names each piece.
 #[test]
 fn an_entity_selection_names_every_piece_of_a_split_curve() {
     let mut split = drawn(&[2.0, 3.0, -2.0, -3.0, -4.0], &[]);

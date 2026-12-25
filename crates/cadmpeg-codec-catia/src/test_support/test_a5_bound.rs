@@ -67,16 +67,12 @@ pub(crate) fn a5_torus_bound_edge_stream() -> Vec<u8> {
     bytes
 }
 
-/// Two sphere-bound jets on the radius-5 `b2_sphere_stream` carrier. Jet
-/// coordinates are azimuth and latitude multiplied by the sphere radius.
 pub(crate) fn a5_sphere_bound_edge_stream() -> Vec<u8> {
     const SPHERE_RADIUS: f64 = 5.0;
     let u = [0.0, SPHERE_RADIUS * std::f64::consts::FRAC_PI_2];
     sphere_bound_edge_stream(u, [[6.0, 2.0, 3.0], [1.0, 7.0, 3.0]])
 }
 
-/// The same carrier with an equatorial arc of a sixth of a turn, whose end
-/// azimuth differs from the stored coordinate modulo a full turn.
 pub(crate) fn a5_sphere_bound_sixth_turn_stream() -> Vec<u8> {
     const SPHERE_RADIUS: f32 = 5.0;
     let azimuth = std::f32::consts::FRAC_PI_3;
@@ -232,8 +228,6 @@ pub(crate) fn a5_nurbs_pair_bound_edge_stream(duplicate_first_surface: bool) -> 
     bytes
 }
 
-/// The pcurve pair of [`a5_nurbs_pair_bound_edge_stream`], then one bilinear
-/// A5 surface for each pole set.
 pub(crate) fn a5_nurbs_edge_stream_with_surfaces(surfaces: &[[[f64; 3]; 4]]) -> Vec<u8> {
     let mut bytes = a5_pcurve_stream_with_uv([0.0, 1.0], [0.0, 0.0]);
     bytes.extend_from_slice(&a5_pcurve_stream_with_uv([0.0, 0.0], [0.0, 1.0]));

@@ -23,7 +23,6 @@ fn shifted() -> Transform {
     .expect("a translation")
 }
 
-/// Shifts the second cube.
 fn placement(body: &Body) -> Option<Transform> {
     body.id
         .as_str()
@@ -31,7 +30,6 @@ fn placement(body: &Body) -> Option<Transform> {
         .then(shifted)
 }
 
-/// The unit cube with a composite curve on its first edge.
 fn cube() -> Topology {
     let mut geometry = unit_cube().expect("the example builds").geometry;
     let piece = add_curve(&mut geometry, "piece");
@@ -39,7 +37,6 @@ fn cube() -> Topology {
     geometry
 }
 
-/// [`cube`] and a second cube whose first edge is the one of the first cube.
 fn cubes_on_one_edge() -> Topology {
     let mut geometry = cube();
     geometry.append(twin());

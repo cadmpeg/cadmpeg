@@ -20,7 +20,6 @@ use cadmpeg_test_support::design::{
 
 use super::Caps;
 
-/// The faces of the 10 mm cube whose vertices all lie at height `z`.
 fn faces_at(ir: &CadIr, z: f64) -> Vec<FaceId> {
     let geometry = &ir.geometry;
     let points = geometry
@@ -76,7 +75,6 @@ fn end_face(producer: i64, end: i64) -> NameEntry {
     }
 }
 
-/// The 10 mm cube with its `Profile` sketch of `curves` and the `Boss` extrusion of it.
 fn extruded_cube(curves: Vec<PlanarCurve>) -> CadIr {
     let mut ir = cube();
     push_sketch(&mut ir, "Profile", frame(UnitVector3::Z_AXIS), curves);
@@ -84,7 +82,6 @@ fn extruded_cube(curves: Vec<PlanarCurve>) -> CadIr {
     ir
 }
 
-/// The faces of `ir` that are on neither cap.
 fn side_faces(ir: &CadIr, caps_faces: &[FaceId]) -> Vec<FaceId> {
     ir.geometry
         .faces
@@ -94,7 +91,6 @@ fn side_faces(ir: &CadIr, caps_faces: &[FaceId]) -> Vec<FaceId> {
         .collect()
 }
 
-/// Names `sides` as the side faces of producer 7, with the local identifiers from 1.
 fn named_side_faces(sides: &[FaceId]) -> BTreeMap<EntityRef, NameEntry> {
     sides
         .iter()
@@ -103,7 +99,6 @@ fn named_side_faces(sides: &[FaceId]) -> BTreeMap<EntityRef, NameEntry> {
         .collect()
 }
 
-/// The state that holds the records of `ir` under `names`.
 fn held(ir: &CadIr, names: BTreeMap<EntityRef, NameEntry>) -> HeldState {
     HeldState {
         records: ir.geometry.clone(),
@@ -111,7 +106,6 @@ fn held(ir: &CadIr, names: BTreeMap<EntityRef, NameEntry>) -> HeldState {
     }
 }
 
-/// The first four sketch entities as the generators of producer 7's side faces 1 to 4.
 fn square_generators(ir: &CadIr) -> HashMap<(u32, u32), SketchEntityId> {
     (1..=4_u32)
         .zip(ir.design.sketch_entities.iter().take(4))
@@ -119,7 +113,6 @@ fn square_generators(ir: &CadIr) -> HashMap<(u32, u32), SketchEntityId> {
         .collect()
 }
 
-/// The caps of `ir` with `Boss` as producer 7.
 fn caps_of<'a>(ir: &'a CadIr, generators: &'a HashMap<(u32, u32), SketchEntityId>) -> Caps<'a> {
     Caps {
         sketches: &ir.design.sketches,
@@ -137,7 +130,6 @@ fn boss(ir: &CadIr) -> &Feature {
         .unwrap()
 }
 
-/// The region that the only pick of `picks` names.
 #[track_caller]
 fn sole_region<O: MemberOrder + std::fmt::Debug>(picks: &Picks<O>) -> &SketchRegion {
     let Picks::Named(picks) = picks else {

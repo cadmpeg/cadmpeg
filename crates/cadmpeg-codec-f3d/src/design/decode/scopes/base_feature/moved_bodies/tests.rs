@@ -4,7 +4,6 @@ use super::*;
 use crate::test_support::{lp_utf16, push_marked_reference, translation};
 
 const KEY: &str = "eeeeeeee-0000-4000-8000-00000000000e";
-/// Arbitrary offset of the bytes after the owned-scope reference.
 const AT: usize = 40;
 
 fn owner(body_count: usize) -> TimelineBodyOwner {
@@ -33,8 +32,6 @@ fn locator(bytes: &mut Vec<u8>, path: &[u32]) {
     push_marked_reference(bytes, 3);
 }
 
-/// The bytes of an object that moves `bodies`, each with its transform, with
-/// `removals` removal scopes and the removal key `key`.
 fn object(bodies: &[(u32, Option<[[f64; 4]; 4]>)], removals: u32, key: &str) -> Vec<u8> {
     let mut bytes = vec![0; AT + 12];
     bytes.extend(u32::try_from(bodies.len()).unwrap().to_le_bytes());

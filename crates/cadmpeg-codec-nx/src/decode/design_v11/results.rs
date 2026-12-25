@@ -27,7 +27,6 @@ use crate::native::operation::{BodyOperand, EntityLineage, History, ResultState}
 #[cfg(test)]
 mod tests;
 
-/// The current faces, edges, and vertices of `ir` by kind and id.
 fn current(ir: &CadIr) -> BTreeMap<(NameKind, &str), EntityRef> {
     let faces = ir.geometry.faces.iter().map(|face| {
         (
@@ -50,7 +49,6 @@ fn current(ir: &CadIr) -> BTreeMap<(NameKind, &str), EntityRef> {
     faces.chain(edges).chain(vertices).collect()
 }
 
-/// The face, edge, and vertex members of `result` by kind.
 fn members(result: &ResultState) -> Vec<(NameKind, &str)> {
     [
         (NameKind::Face, &result.members.faces),
@@ -72,12 +70,9 @@ fn generated(kind: NameKind, feature: &FeatureId) -> TopoName {
     }
 }
 
-/// The number of features that modify one entity in the longest name that the
-/// decoder states.
 // resource-cap: MAX_MODIFIERS = 2
 const MAX_MODIFIERS: usize = 32;
 
-/// The name of an entity with `lineage`.
 fn lineage_name(kind: NameKind, lineage: &EntityLineage) -> TopoName {
     lineage
         .modifiers
@@ -90,8 +85,6 @@ fn lineage_name(kind: NameKind, lineage: &EntityLineage) -> TopoName {
         })
 }
 
-/// Names each current entity of a feature result state that no record names
-/// yet, and each current body that an operand names, by the operand's name.
 pub(super) fn state(
     ir: &CadIr,
     history: &History,

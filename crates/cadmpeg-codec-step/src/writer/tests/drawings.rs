@@ -49,8 +49,6 @@ fn drawing(name: &str, definition: &Value) -> Drawing {
     .unwrap_or_else(|error| panic!("{name}: {error}"))
 }
 
-/// The cube of 10 mm with a set of one sheet, which lists a view, and a group
-/// turned a quarter turn with a view turned by another quarter.
 fn document() -> CadIr {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
@@ -400,7 +398,6 @@ fn is_charged(report: &ExportReport, what: &str) -> bool {
     messages.any(|message| message.contains(what))
 }
 
-/// Writes a document whose geometry is not of one piece.
 fn write_loose(ir: &CadIr) -> (String, ExportReport) {
     let mut output = Vec::new();
     let options = StepWriteOptions::default();
@@ -409,7 +406,6 @@ fn write_loose(ir: &CadIr) -> (String, ExportReport) {
     (String::from_utf8(output).expect("STEP text"), report)
 }
 
-/// The document with a second body of 3 mm at x = 20, which no view shows.
 fn two_bodies() -> CadIr {
     let mut ir = document();
     let first = ir.geometry.bodies.len();
@@ -423,7 +419,6 @@ fn two_bodies() -> CadIr {
     ir
 }
 
-/// The parameters of the one `entity` record of the file.
 fn record<'t>(text: &'t str, entity: &str) -> &'t str {
     let opening = format!(" = {entity}(");
     let mut records = text.lines().filter_map(|line| line.split_once(&opening));
@@ -461,8 +456,6 @@ fn a_camera_of_all_the_bodies_shows_the_product() {
     assert!(!text.contains(" = SHAPE_REPRESENTATION("));
 }
 
-/// An assembly of `levels` definitions, each of which lists the next twice, with
-/// views that show `shows`.
 fn assembly(levels: usize, shows: &Value) -> CadIr {
     let mut ir = document();
     let definition_id = |level: usize| {
@@ -552,7 +545,6 @@ fn a_section_with_no_plane_has_no_camera() {
     assert!(view(&back, "Top").direction.is_some());
 }
 
-/// The document with its top face on a sphere of 1000 mm.
 fn domed() -> CadIr {
     let mut ir = document();
     let sphere = SphereSurface::try_new(

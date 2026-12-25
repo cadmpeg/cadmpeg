@@ -10,11 +10,8 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-/// The LP-ASCII key of the record.
 pub(crate) const ROOT_KEY: &str = "DesignConfigurationRoot";
 
-/// Active rows named by root records, and the count of root records outside
-/// the admitted form.
 #[derive(Debug, Default)]
 pub(crate) struct ConfigurationRoots {
     pub(crate) rows: Vec<DesignConfigurationActiveRow>,

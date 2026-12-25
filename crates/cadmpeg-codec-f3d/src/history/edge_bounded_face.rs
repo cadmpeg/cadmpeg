@@ -14,8 +14,6 @@ use crate::history_records::AsmHistoricalTopology;
 use crate::records::topology::face::DesignFaceOperand;
 use std::collections::BTreeSet;
 
-/// The unique named face whose boundary is the named edge set, when every
-/// `fallback` face slot of `operand` has a boundary that shares no edge with it.
 pub(super) fn unique_edge_bounded_face<'a>(
     operand: &DesignFaceOperand,
     fallback: &[i64],

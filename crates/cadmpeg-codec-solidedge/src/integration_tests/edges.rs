@@ -10,10 +10,6 @@ use super::{
 
 const EPS_ISOLINE_POLE_MM: f64 = 1.0e-9;
 
-/// A fin names an edge node that the partition does not hold. The loop is
-/// unreadable in a partition whose node framing ends at its terminator, and
-/// undecoded in one whose framing stops before it: the node can lie past the
-/// stop.
 #[test]
 fn a_loop_with_an_unresolved_edge_is_undecoded_after_an_early_stop() {
     let mut partition = test_support::cube_partition();
@@ -119,8 +115,6 @@ fn vertexless_ring_edge_is_bounded_by_one_vertex_on_its_carrier() {
     assert_geometry_valid(ir);
 }
 
-/// The plane and the cylinder solve to a circle, so no construction names the
-/// cylinder, and no face uses it.
 #[test]
 fn a_support_that_only_a_solved_intersection_names_leaves_the_body_stated() {
     let bytes = test_support::with_partitions(&[test_support::intersection_ring_partition()]);
@@ -219,9 +213,6 @@ fn a_support_isoline_that_misses_the_vertices_is_the_fallback_carrier() {
     )));
 }
 
-/// A vertexless edge with no carrier is given up with its node's span in the
-/// partition stream, from the start of the node sequence after any text
-/// header, and drops its loop, coedge, and face.
 #[test]
 fn a_vertexless_edge_with_no_carrier_is_given_up_at_its_node() {
     let partition = test_support::uncarried_ring_partition();

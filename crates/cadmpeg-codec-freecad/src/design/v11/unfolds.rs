@@ -21,7 +21,6 @@ use serde_json::Value;
 
 use super::sketches::Projected;
 
-/// The derived unfold of each object of `features` that has one.
 pub(crate) fn derived(features: &[Feature]) -> HashMap<&str, &FeatureId> {
     features
         .iter()
@@ -36,7 +35,6 @@ pub(crate) fn derived(features: &[Feature]) -> HashMap<&str, &FeatureId> {
         .collect()
 }
 
-/// The unfold with `operation` after `wall`.
 pub(super) fn after(wall: &Feature, operation: FeatureOperation) -> Result<Feature, CodecError> {
     Ok(Feature {
         id: FeatureId::mint(format!("{}:unfold", wall.id)).map_err(CodecError::malformed)?,
@@ -52,8 +50,6 @@ pub(super) fn after(wall: &Feature, operation: FeatureOperation) -> Result<Featu
     })
 }
 
-/// Puts each of `unfolds` after the wall it is keyed by, and names it in each
-/// other record that names the wall.
 pub(super) fn insert(
     ctx: &DecodeContext<'_>,
     unfolds: BTreeMap<FeatureId, Feature>,
@@ -111,8 +107,6 @@ pub(super) fn insert(
     Ok(())
 }
 
-/// Replaces in `record` each identity that `names` holds, except `own`, the
-/// record's own.
 fn rename<T: Serialize + DeserializeOwned>(
     ctx: &DecodeContext<'_>,
     record: &mut T,
@@ -131,7 +125,6 @@ fn rename<T: Serialize + DeserializeOwned>(
     Ok(())
 }
 
-/// Whether a text or a key of `value` was replaced.
 fn rename_value(value: &mut Value, names: &HashMap<String, String>, own: Option<&str>) -> bool {
     let renamed = |text: &str| names.get(text).filter(|_| own != Some(text)).cloned();
     match value {

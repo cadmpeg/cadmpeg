@@ -37,7 +37,6 @@ pub fn weighted_metres(millimetres: f64, weight: f64, length_scale: f64) -> f64 
     )
 }
 
-/// The candidate nearest `estimate` that `read` maps closest to `target`.
 fn preimage(estimate: f64, target: f64, read: impl Fn(f64) -> f64) -> f64 {
     if !estimate.is_finite() {
         return estimate;

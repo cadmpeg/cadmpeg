@@ -38,7 +38,6 @@ const SPECIMENS: [&str; 9] = [
     "nist_ftc_09_asme1_rd.stp",
 ];
 
-/// Each specimen's decode, made once for every test in the binary.
 static DECODED: [OnceLock<DecodeResult>; SPECIMENS.len()] =
     [const { OnceLock::new() }; SPECIMENS.len()];
 
@@ -306,8 +305,6 @@ fn datums(ir: &CadIr) -> Vec<String> {
     datums
 }
 
-/// Matches each expected item to a distinct decoded item and returns the
-/// decoded items that no expectation uses.
 fn assert_each_present<T: std::fmt::Debug + Clone>(
     expected: &[T],
     decoded: &[T],

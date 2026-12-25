@@ -12,7 +12,6 @@ fn unique_candidate_stops_after_second_hit() {
     assert_eq!(yielded, 2);
 }
 
-/// `record` with `payload` in place of its own, at the same offset and label.
 pub(super) fn with_payload<'a>(
     record: crate::om::operation_record::OperationPayload<'a>,
     payload: &'a [u8],
@@ -50,7 +49,6 @@ fn operation_records_with_labels_and_ordinals<'a>(
     }
 }
 
-/// `admits` refuses `classes` when any one definition in `required` is renamed.
 #[track_caller]
 pub(super) fn assert_classes_required(
     classes: &mut [crate::om::TypeDefinition<'_>],
@@ -65,7 +63,6 @@ pub(super) fn assert_classes_required(
     }
 }
 
-/// The registry budget the container gives one payload's section search.
 pub(super) fn section_budget() -> cadmpeg_core::decode::WorkBudget {
     cadmpeg_core::decode::WorkBudget::new(super::MAX_INDEXED_SECTION_REGISTRY_WORK)
 }

@@ -137,8 +137,6 @@ fn line_entity(sketch: &SketchId, name: &str, start: (f64, f64), end: (f64, f64)
     )
 }
 
-/// Four counterclockwise lines named `{name}-0` to `{name}-3` around the
-/// rectangle from `low` to `high`.
 fn rectangle(
     sketch: &SketchId,
     name: &str,
@@ -158,7 +156,6 @@ fn rectangle(
         .collect()
 }
 
-/// The member ring that names every curve of `entities` in one direction.
 fn ring(entities: &[SketchEntity], reversed: bool) -> Vec<(&SketchEntity, bool)> {
     entities.iter().map(|entity| (entity, reversed)).collect()
 }
@@ -171,7 +168,6 @@ fn member_regions(
     member_selection(sketch, entities, rings).map(|selected| selected.regions)
 }
 
-/// Whether the rings that `rings` select have an edge of coincident curves.
 fn selects_coincident_edge(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -191,7 +187,6 @@ fn member_selection(
     member_selection_without(sketch, entities, rings, &[])
 }
 
-/// The selection of `rings` when no member list names a curve of `unnamed`.
 fn member_selection_without(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -227,7 +222,6 @@ fn member_selection_without(
     .unwrap()
 }
 
-/// The exterior and hole rings of the one region that `rings` select.
 fn single_region(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -1413,8 +1407,6 @@ fn self_crossing_loop_over_the_candidate_limit_reports_the_cap() {
     assert!(loss.message.contains("MAX_CROSSING_LOOP_CANDIDATES (16)"));
 }
 
-/// A 10 x 5 rectangle whose bottom side lies on a longer line and on a
-/// duplicate of itself.
 fn bottom_shared_rectangle() -> (Sketch, Vec<SketchEntity>) {
     let id = SketchId::mint("synthetic:test:id#unnamed-bottom").unwrap();
     let entities = vec![

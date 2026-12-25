@@ -7,8 +7,6 @@ use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-/// The history of the model blob `BREP.<name>`, whose states 1, 2, ... hold
-/// a face with tags of the identities `states[0]`, `states[1]`, ....
 fn history_of(name: &str, states: &[&[i64]]) -> AsmHistory {
     let mut states = (1_i64..)
         .zip(states)
@@ -43,7 +41,6 @@ fn history_of(name: &str, states: &[&[i64]]) -> AsmHistory {
     )
 }
 
-/// A scope at `record` whose tail stores `state` after `state - 1`.
 fn scope(record: u32, state: i64) -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
@@ -60,8 +57,6 @@ fn scope(record: u32, state: i64) -> DesignParameterScope {
     scope
 }
 
-/// The blob that each of `scopes` takes, where `owned` holds the scope of
-/// each identity.
 fn bound(
     mut scopes: Vec<DesignParameterScope>,
     owned: &[(u64, u32)],

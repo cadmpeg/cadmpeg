@@ -8,13 +8,6 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use crate::decode::sweep::nurbs::interpolation_nurbs_curve;
 use crate::vecmath::points_agree_within;
 
-/// The first spline over the parameters 0 to 1, with one of the numbers of
-/// `intervals`, that goes through the stored `samples` within
-/// `sample_tolerance` and holds at the middle of each of its intervals.
-///
-/// `exact` sets the points of the curve at increasing parameters and gives its
-/// derivatives at both ends. `holds` tells whether a point of the spline lies
-/// on the curve.
 pub(super) fn fitted_spline(
     ctx: &DecodeContext<'_>,
     intervals: &[u32],

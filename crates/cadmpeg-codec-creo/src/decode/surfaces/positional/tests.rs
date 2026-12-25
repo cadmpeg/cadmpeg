@@ -240,7 +240,6 @@ const UPPER_SPHERE_BODY: [u8; 33] = [
     0x18,
 ];
 
-/// A torus-or-sphere row with `body`, followed by its torus prototype.
 fn push_envelope_sphere_row(payload: &mut Vec<u8>, id: u8, body: &[u8]) {
     payload.extend_from_slice(&[id, 0x26, 4, 0x01, 0, 0]);
     payload.extend_from_slice(body);

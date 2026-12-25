@@ -27,7 +27,6 @@ fn parameter<'a>(ir: &'a CadIr, key: &str) -> &'a DesignParameter {
     parameter
 }
 
-/// The parameter `key` is listed under the feature of `owner` as `name`.
 fn assert_listed(ir: &CadIr, key: &str, owner: &str, name: &str) {
     let parameter = parameter(ir, key);
     assert_eq!(
@@ -41,7 +40,6 @@ fn assert_listed(ir: &CadIr, key: &str, owner: &str, name: &str) {
     );
 }
 
-/// The wire form of a dimension that the parameter `key` holds.
 fn bound(key: &str) -> Value {
     json!({"kind": "parameter", "value": format!("{PARAMETER}{key}")})
 }
@@ -54,7 +52,6 @@ fn multi(stages: &[&str]) -> String {
     .concat()
 }
 
-/// The layout of the pattern of `name`.
 fn layout(ir: &CadIr, name: &str) -> Value {
     operation(ir, name)["value"]["layout"].clone()
 }

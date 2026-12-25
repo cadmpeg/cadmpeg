@@ -95,7 +95,6 @@ impl Builder<'_> {
         representation
     }
 
-    /// Records that `representation` holds `items`.
     fn hold(&mut self, items: &[Ref], representation: Ref) {
         for item in items {
             self.item_representations

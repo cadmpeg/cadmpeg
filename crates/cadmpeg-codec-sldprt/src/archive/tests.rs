@@ -19,9 +19,6 @@ fn end_count(payload: &[u8], resolved_count: Option<u32>) -> i64 {
         .end
 }
 
-/// `moPart_c` and `moNodeName_c` declared, then one more name object. The
-/// name tag `04 80 ff fe ff` puts the name class at 4 and the map's first
-/// index at 2: the part takes 2 and 3, the name class 4 and 5, the object 6.
 fn named_part() -> Vec<u8> {
     part_named_at(4)
 }
@@ -162,9 +159,6 @@ fn a_high_bit_data_word_can_open_an_object_at_its_anchor() {
     assert_eq!(end_count(&stream, Some(12)), 12);
 }
 
-/// `moColour_c`'s body opens with a small word and has a `CString` at body
-/// offset 4, its anchor. A tag whose next word is data opens an object only
-/// when a `CString` lies at that anchor.
 #[test]
 fn a_data_led_body_opens_an_object_at_its_anchor() {
     let mut stream = declaration("moPart_c");
@@ -299,8 +293,6 @@ fn a_seeded_walk_takes_the_seed_counter_and_map() {
     );
 }
 
-/// A `ResolvedFeatures` stream: a map count, a u16, and one object for each entry, a class
-/// tag and the object's opening.
 fn features_with(objects: &[(u16, [u8; 6])]) -> Vec<u8> {
     let mut stream = 0_u32.to_le_bytes().to_vec();
     stream.extend_from_slice(&[0, 0]);

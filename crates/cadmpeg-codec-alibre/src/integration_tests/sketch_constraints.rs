@@ -9,9 +9,6 @@ use cadmpeg_ir::design::ops::sketch::SketchRelation;
 use crate::loss::AlibreLossCode;
 use crate::AlibreCodec;
 
-/// The parts hold 426 `CONSTRAINTPAIRUV` records: 103 pairs of points, 96
-/// lines along a sketch axis, and 227 pairs of a curve and its own point,
-/// which the roles of the sketch points state. The geometry holds each one.
 #[test]
 fn every_constraint_of_the_corpus_agrees_with_its_sketch() {
     let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/alibre");

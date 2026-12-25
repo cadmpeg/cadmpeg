@@ -48,7 +48,6 @@ fn evaluation(key: u32) -> EvaluationId {
     EvaluationId::try_from(format!("test:design:evaluation#{key}")).unwrap()
 }
 
-/// `base` with its first point moved and its last vertex dropped.
 fn edited(base: &Topology) -> Topology {
     let mut state = base.clone();
     state.points[0].set_position(FinitePoint3::new(Point3::new(-1.0, -2.0, -3.0)).unwrap());

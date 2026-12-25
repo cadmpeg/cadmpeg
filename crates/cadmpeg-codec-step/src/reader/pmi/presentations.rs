@@ -29,7 +29,6 @@ use crate::ids::{self, kind};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
-/// What the presentation pass reads.
 pub(super) struct Source<'a> {
     pub(super) exchange: &'a Exchange,
     pub(super) geometry: &'a GeometryData,
@@ -37,23 +36,19 @@ pub(super) struct Source<'a> {
     pub(super) hidden: &'a BTreeSet<u64>,
 }
 
-/// What later passes need of the presentations.
 #[derive(Default)]
 pub(in crate::reader) struct Outcome {
-    /// Each annotation occurrence and the callout it is part of.
     pub(in crate::reader) folded: BTreeMap<u64, u64>,
     pub(in crate::reader) flat: Vec<FlatPlacement>,
 }
 
 impl Outcome {
-    /// The callouts and occurrences of the presentations that a drawing places.
     pub(in crate::reader) fn flat_items(&self) -> BTreeSet<u64> {
         let items = self.flat.iter().flat_map(|flat| flat.items.iter());
         items.copied().collect()
     }
 }
 
-/// A `DRAUGHTING_MODEL_ITEM_ASSOCIATION` and what its definition names.
 struct Link {
     id: u64,
     meaning: Meaning,
@@ -67,14 +62,12 @@ enum Meaning {
     Unstated,
 }
 
-/// An `ANNOTATION_PLANE` and the plane or planar box it states.
 struct Plane {
     id: u64,
     name: Option<String>,
     transform: Transform,
 }
 
-/// One text literal or symbol and the placement of its own.
 struct Carrier {
     id: u64,
     text: Option<(String, Option<String>)>,
@@ -94,8 +87,6 @@ struct Located {
     turned: bool,
 }
 
-/// The records of one presentation: a callout with its member occurrences, or
-/// one occurrence.
 struct Unit {
     id: u64,
     members: Vec<u64>,
@@ -108,8 +99,6 @@ impl Unit {
     }
 }
 
-/// The curves that the occurrences of a presentation draw, and each leader
-/// among those occurrences with its curves.
 struct Drawn {
     curves: Vec<CurveId>,
     leaders: Vec<(u64, Vec<CurveId>)>,
@@ -117,7 +106,6 @@ struct Drawn {
     partly: BTreeSet<u64>,
 }
 
-/// What one tessellated occurrence of the presentation `unit` draws.
 struct TessellatedWalk<'a> {
     unit: u64,
     name: Option<&'a str>,
@@ -126,9 +114,6 @@ struct TessellatedWalk<'a> {
     visited: BTreeMap<u64, bool>,
 }
 
-/// Leaves the curve of each occurrence in `strokes` to the view that draws it.
-/// A presentation that states no more than that curve is removed, and another
-/// one names the curve.
 pub(in crate::reader) fn settle_strokes(strokes: &BTreeMap<u64, (DrawingId, u32)>, ir: &mut CadIr) {
     let strokes = strokes
         .iter()
@@ -178,8 +163,6 @@ struct Reader<'a, 'b> {
     outcome: Outcome,
 }
 
-/// Reads one presentation for each callout and one for each annotation
-/// occurrence that is in no callout.
 pub(super) fn read(
     source: Source<'_>,
     ir: &mut CadIr,
@@ -339,7 +322,6 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
-    /// Adds the presentation of `unit`.
     fn push(
         &mut self,
         unit: &Unit,
@@ -431,8 +413,6 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
-    /// Charges, once for each fact of a record, what no member of a presentation
-    /// holds.
     fn charge(&mut self, id: u64, what: &str) {
         if self.charged.insert((id, what.to_owned())) {
             let name = self.record(id).and_then(RawRecord::simple_name);
@@ -473,8 +453,6 @@ impl Reader<'_, '_> {
         links.into_iter().collect()
     }
 
-    /// The visibility of a callout is that of the callout itself or of all its
-    /// occurrences that draw something. A placeholder draws nothing.
     fn visible(&mut self, unit: &Unit) -> Option<bool> {
         let hidden = self.source.hidden;
         let drawing = unit
@@ -500,8 +478,6 @@ impl Reader<'_, '_> {
         None
     }
 
-    /// Collects the text literals, the glyphs and the symbols that `item`
-    /// draws. `within` places the mapped item that holds `item`.
     fn carriers(
         &mut self,
         item: u64,
@@ -613,8 +589,6 @@ impl Reader<'_, '_> {
         })
     }
 
-    /// The point of the text that a text literal places. Charges another
-    /// alignment, and a writing direction that is not to the right.
     fn anchor(&mut self, id: u64, literal: &TextLiteral<'_>) -> Option<TextAnchor> {
         let alignment = literal.alignment.and_then(|value| {
             decode_text(
@@ -640,7 +614,6 @@ impl Reader<'_, '_> {
         anchor
     }
 
-    /// The font family that a text literal names. A blank name names none.
     fn font(&mut self, id: Option<u64>) -> Option<String> {
         let id = id?;
         let exchange = self.source.exchange;
@@ -824,7 +797,6 @@ impl Reader<'_, '_> {
         })
     }
 
-    /// The curves that `item` draws, and whether they are all that it draws.
     fn drawn(
         &mut self,
         item: u64,
@@ -869,9 +841,6 @@ impl Reader<'_, '_> {
         Ok((curves, complete))
     }
 
-    /// Whether the presentation holds the name of a set that it draws, which is
-    /// charged where it does not. The practices give a set the type of the
-    /// presented PMI as its name, for which a presentation has no member.
     fn holds_set_name(&mut self, set: u64, presentation: Option<&str>) -> bool {
         let exchange = self.source.exchange;
         let name = exchange
@@ -900,8 +869,6 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// Adds the curves that the tessellated `item` draws, and gives its meshes
-    /// to the presentation. Returns whether they are all that it draws.
     fn tessellated(
         &mut self,
         item: u64,
@@ -969,7 +936,6 @@ impl Reader<'_, '_> {
         Ok(self.mesh(item, index, walk.unit))
     }
 
-    /// Gives a mesh to the presentation of `unit`, where nothing else has it.
     fn mesh(&mut self, item: u64, index: usize, unit: u64) -> bool {
         let mesh = &mut self.ir.model.tessellations[index];
         match &mesh.of {
@@ -1034,8 +1000,6 @@ impl Reader<'_, '_> {
             .map(|_| PresentationForm::Symbol)
     }
 
-    /// `path` from its tip, the end at which a terminator of `leader` lies. A
-    /// leader with no terminator keeps the sense of its curve.
     fn tip_first(
         &self,
         leader: u64,
@@ -1066,8 +1030,6 @@ impl Reader<'_, '_> {
         path
     }
 
-    /// A draughting model that states nothing but a list of presentations is
-    /// read by reading them.
     fn claim_models(&mut self) {
         let exchange = self.source.exchange;
         for (id, record) in exchange.entities("DRAUGHTING_MODEL") {
@@ -1261,7 +1223,6 @@ fn contents(record: &RawRecord) -> Vec<u64> {
     ids
 }
 
-/// `styled_item.item` of an annotation occurrence.
 pub(in crate::reader) fn occurrence_item(record: &RawRecord) -> Option<u64> {
     match record.partial("STYLED_ITEM") {
         Some(partial) => partial.parameters.last()?.reference(),
@@ -1269,8 +1230,6 @@ pub(in crate::reader) fn occurrence_item(record: &RawRecord) -> Option<u64> {
     }
 }
 
-/// Whether the presentation holds what the occurrence draws. No member of it
-/// holds a fill area or the symbol of a terminator.
 fn is_read(record: &RawRecord) -> bool {
     let mut partials = record.partials.iter();
     partials.any(|partial| is_presentation_annotation(&partial.name))
@@ -1293,7 +1252,6 @@ fn is_placeholder(record: &RawRecord) -> bool {
     })
 }
 
-/// A symbol at an end of the curve that it annotates.
 fn is_terminator(record: &RawRecord) -> bool {
     let mut partials = record.partials.iter();
     partials.any(|partial| {
@@ -1304,7 +1262,6 @@ fn is_terminator(record: &RawRecord) -> bool {
     })
 }
 
-/// The item of an annotation occurrence that curves draw.
 pub(in crate::reader) fn drawn_item(record: &RawRecord) -> Option<u64> {
     let by_curves = record.partials.iter().any(|partial| {
         matches!(
@@ -1331,7 +1288,6 @@ struct TextLiteral<'a> {
     font: Option<u64>,
 }
 
-/// The point that an alignment of two words states.
 fn text_anchor(alignment: &str) -> Option<TextAnchor> {
     let (vertical, horizontal) = alignment.split_once(' ')?;
     Some(TextAnchor {
@@ -1351,8 +1307,6 @@ fn text_anchor(alignment: &str) -> Option<TextAnchor> {
     })
 }
 
-/// The attributes of a text literal. A simple instance states the name of the
-/// representation item before them; some writers leave it out.
 fn text_literal(record: &RawRecord) -> Option<TextLiteral<'_>> {
     let partial = record
         .partials
@@ -1386,7 +1340,6 @@ fn composite_text(record: &RawRecord) -> Option<&Value> {
     named_parameter(record, "COMPOSITE_TEXT", 0)
 }
 
-/// The mapping source and target of an annotation text or symbol.
 fn annotation_map(record: &RawRecord) -> Option<(u64, u64)> {
     record.partials.iter().find(|partial| {
         partial.name == "ANNOTATION_SYMBOL" || partial.name.starts_with("ANNOTATION_TEXT")
@@ -1401,7 +1354,6 @@ fn annotation_map(record: &RawRecord) -> Option<(u64, u64)> {
     ))
 }
 
-/// The origin and the representation of a representation map.
 fn map_source(record: &RawRecord) -> Option<(u64, u64)> {
     let parameters = match record.partial("REPRESENTATION_MAP") {
         Some(partial) => partial.parameters.as_slice(),
@@ -1418,8 +1370,6 @@ fn symbol_placement(record: &RawRecord) -> Option<u64> {
     named_parameter(record, "SYMBOL_TARGET", usize::from(simple))?.reference()
 }
 
-/// The placement of a glyph, of a defined symbol, or of an annotation
-/// placeholder.
 fn glyph_placement(exchange: &Exchange, record: &RawRecord) -> Option<u64> {
     let simple = usize::from(record.simple_name().is_some());
     if let Some(value) = named_parameter(record, "DEFINED_CHARACTER_GLYPH", simple + 1) {
@@ -1454,7 +1404,6 @@ fn placed_within(within: Option<Located>, own: Option<Located>) -> Option<Locate
     }
 }
 
-/// The transform of mapped items to the coordinates that hold the target.
 fn mapped_within(target: Option<Located>, origin: Option<Located>) -> Option<Located> {
     let target = target?;
     let origin = origin?;

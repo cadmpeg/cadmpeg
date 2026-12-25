@@ -16,7 +16,6 @@ fn vector(x: f64, y: f64, z: f64) -> Vector3 {
     Vector3::new(x, y, z)
 }
 
-/// One state of plane and cylinder faces. Face `n` uses surface `100 + n`.
 #[derive(Default)]
 struct State(AsmHistoricalTopology);
 
@@ -54,7 +53,6 @@ impl State {
     }
 }
 
-/// A 40 x 30 x 20 mm box: bottom 1, top 2, sides 3 to 6.
 fn box_faces() -> State {
     State::default()
         .plane(1, point(20.0, 15.0, 0.0), vector(0.0, 0.0, 1.0))
@@ -65,8 +63,6 @@ fn box_faces() -> State {
         .plane(6, point(40.0, 30.0, 0.0), vector(0.0, 1.0, 0.0))
 }
 
-/// The box shelled 2 mm inside with its top open: the top keeps its slot as
-/// the rim, and faces 11 to 15 are the inner walls of faces 1 and 3 to 6.
 fn inside_shell() -> State {
     box_faces()
         .plane(11, point(20.0, 15.0, 2.0), vector(0.0, 0.0, -1.0))

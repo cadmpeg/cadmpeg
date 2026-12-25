@@ -41,8 +41,6 @@ fn base(suffixes: &[i64]) -> FeatureOperation {
     }
 }
 
-/// The document of the timeline `before`, `base`, where each of `states`
-/// gives the bodies after one item.
 fn document(operation: FeatureOperation, states: &[(&str, &[&str])]) -> (CadIr, Scope) {
     let definition = ProductDefinitionId::mint("f3d:model:product-definition#root").unwrap();
     let mut ir = CadIr::empty();

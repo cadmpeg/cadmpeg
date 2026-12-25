@@ -119,7 +119,6 @@ fn ring(base: i64, face: i64, next: i64, partner: i64) -> [Record; 6] {
     ]
 }
 
-/// Face 10 gains inner loops 30 and 60, partnered with hole-wall faces 50 and 80.
 fn holed_fixture() -> BTreeMap<i64, Record> {
     let mut records = fixture();
     set_ref(&mut records, 12, 3, 30);

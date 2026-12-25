@@ -12,31 +12,20 @@ use crate::records::{Feature, FeatureInputLane, ObjectId};
 use crate::sole::unanimous;
 use std::ops::Range;
 
-/// The cross-section that a sweep object references before its wire contact.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::resolved_features) struct Section {
-    /// The offset that names the reference: its child prefix where a
-    /// declaration states one, else its record.
     pub(in crate::resolved_features) offset: usize,
-    /// The component source record of the reference, where one reads.
     pub(in crate::resolved_features) source: Option<Source>,
-    /// Whether the declared reference stands over a candidate that states no
-    /// class and whose record states a source at another offset.
     pub(in crate::resolved_features) preferred: bool,
 }
 
-/// The component source record of a cross-section.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::resolved_features) struct Source {
-    /// The child prefix that places the record.
     pub(in crate::resolved_features) prefix: usize,
-    /// The number of the feature that holds the cross-section.
     pub(in crate::resolved_features) feature: u32,
-    /// Whether the reference word of the record holds a feature identifier.
     pub(in crate::resolved_features) identified: bool,
 }
 
-/// One reference that can be the cross-section of a sweep object.
 struct Candidate {
     offset: usize,
     prefix: Option<usize>,
@@ -54,8 +43,6 @@ impl Candidate {
     }
 }
 
-/// The bytes of `lane` that hold the references of the sweep `record`: from
-/// its name to the next name that another object writes.
 pub(in crate::resolved_features) fn reference_span(
     record: &Feature,
     lane: &FeatureInputLane,
@@ -74,11 +61,6 @@ pub(in crate::resolved_features) fn reference_span(
     (start < end && end <= lane.native_payload.len()).then_some(start..end)
 }
 
-/// The one cross-section of the sweep object whose references are the bytes
-/// `object` of `lane`. References at several offsets give none.
-///
-/// A declaration whose source record reads as a component profile states the
-/// cross-section, so a reference that states no class cannot withdraw it.
 pub(in crate::resolved_features) fn section(
     lane: &FeatureInputLane,
     object: Range<usize>,
@@ -137,9 +119,6 @@ pub(in crate::resolved_features) fn section(
     })
 }
 
-/// The references of a sweep object from `start` to the end of `payload` that
-/// state no class, in byte order of each form: the compact forms, and the bare
-/// child prefix of the feature-identifier form before the wire contact body.
 fn unclassed(payload: &[u8], start: usize) -> Vec<Candidate> {
     let mut candidates = Vec::new();
     for offset in start..payload.len() {

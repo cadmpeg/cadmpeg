@@ -13,8 +13,6 @@ const STORED: [Stored; 2] = [
     },
 ];
 
-/// The entries of the timeline `a`, `b`, `c`, whose item `b` has the state
-/// `own` and the linked scopes `scopes`.
 fn entries(design: &Design, own: Kind, scopes: Vec<(u64, Kind)>) -> Vec<Entry<'_>> {
     let (entries, _) = walk(
         design,

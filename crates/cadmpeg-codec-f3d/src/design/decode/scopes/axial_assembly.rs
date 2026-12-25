@@ -199,8 +199,6 @@ pub(super) fn fill_identity_joint_origins(
     }
 }
 
-/// Bind the pathless axial assembly selectors after every scope in the Design
-/// stream has decoded its own construction.
 pub(super) fn bind_axial_assembly_operand_targets(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

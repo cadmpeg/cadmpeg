@@ -13,7 +13,6 @@ use crate::design::unfold::ReadFlat;
 
 use super::{Dimension, FeatureOperation, LossNote, NativeOption, NativeOptions, Stating};
 
-/// The corner relief of `read`, and whether a stored operand is not in it.
 pub(super) fn corner_relief(
     read: &ReadCut,
     stating: &Stating<'_>,
@@ -48,7 +47,6 @@ pub(super) fn corner_relief(
     (operation, false)
 }
 
-/// The flat pattern of `read`, and whether a stored operand is not in it.
 pub(super) fn flat_pattern(
     read: &ReadFlat,
     stating: &Stating<'_>,

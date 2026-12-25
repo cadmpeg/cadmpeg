@@ -15,7 +15,6 @@ use cadmpeg_parasolid::xt::policy::{
     EmittedProjectionHost, XtExactness, XtKeySources, XtProjectionSite,
 };
 
-/// The host identity profile: one `sldprt:brep` scope for every role.
 pub(super) struct SldprtIdentityProfile;
 
 impl XtIdentityProfile for SldprtIdentityProfile {
@@ -89,7 +88,6 @@ impl XtIdentityProfile for SldprtIdentityProfile {
     }
 }
 
-/// The host annotation profile: the record tags the graph writer emits.
 pub(super) struct SldprtAnnotationProfile;
 
 impl XtAnnotationProfile for SldprtAnnotationProfile {
@@ -143,13 +141,10 @@ impl XtAnnotationProfile for SldprtAnnotationProfile {
     }
 }
 
-/// The host identity profile every projection mint reads.
 pub(super) static SLDPRT_IDENTITY: SldprtIdentityProfile = SldprtIdentityProfile;
 
-/// The host annotation profile every projection label reads.
 pub(super) static SLDPRT_ANNOTATION: SldprtAnnotationProfile = SldprtAnnotationProfile;
 
-/// The host emitted-projection policy.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct SldprtProjectionPolicy;
 

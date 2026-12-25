@@ -92,7 +92,6 @@ pub(super) fn project_surface(
     projected
 }
 
-/// The terminations of an extrusion record.
 pub(super) fn terminations(operation: &Operation) -> Vec<&Termination> {
     let Operation::Extrude { extent, .. } = operation else {
         return Vec::new();
@@ -103,8 +102,6 @@ pub(super) fn terminations(operation: &Operation) -> Vec<&Termination> {
     }
 }
 
-/// The ends of the record that select a face by a stored record without a
-/// carrier: the parametric surface form and the face-item form.
 fn selected_face_targets(operation: &Operation, source: FaceSelection) -> usize {
     terminations(operation)
         .into_iter()
@@ -120,7 +117,6 @@ fn selected_face_targets(operation: &Operation, source: FaceSelection) -> usize 
         .count()
 }
 
-/// The body kind that an extrusion produces.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Output {
     Solid,
@@ -133,31 +129,17 @@ pub(super) struct Operands {
     pub(super) direction: UnitVector3,
     pub(super) origin: ExtrudeOrigin,
     pub(super) extent: Extent,
-    /// The terminating plane states no side of the profile plane, so the
-    /// stored reverse Boolean supplies the travel.
     pub(super) plane_side_assumed: bool,
 }
 
-/// Part-operation value of a surface feature. It creates a new surface body.
 const SURFACE_OPERATION: u16 = 5;
 
-/// Largest departure of the travel direction from the profile-plane normal,
-/// as a cosine deficit, that still counts as perpendicular to the profile plane.
 const EPS_TRAVEL_NORMAL: f64 = 1e-9;
-/// Smallest cosine between the travel direction and a face-plane normal for
-/// the travel to cross the plane. It is a cosine bound, not a distance.
 const EPS_TRAVEL_CROSSING: f64 = 1e-6;
-/// Largest departure of the cosine between two face-plane normals from 1, in
-/// absolute value, that still counts as parallel planes.
 const EPS_PLANE_PARALLEL: f64 = 1e-9;
-/// Smallest distance in millimetres, along the travel direction, between the
-/// start face plane and the end face plane.
 const EPS_FACE_GAP: f64 = 1e-6;
-/// Smallest distance in millimetres by which a work point lies ahead of the
-/// profile plane.
 const EPS_POINT_AHEAD: f64 = 1e-6;
 
-/// The axes of the planar sketch the extrusion consumes.
 fn profile_axes(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -215,7 +197,6 @@ pub(super) fn work_point_plane(
     }))
 }
 
-/// Where the plane of a to-plane extent lies along the travel.
 #[derive(Clone, Copy)]
 enum PlaneSide {
     /// The plane lies ahead of the profile plane.
@@ -228,9 +209,6 @@ enum PlaneSide {
     Unstated,
 }
 
-/// The side of the profile plane that the terminating plane lies on. A
-/// perpendicular plane ahead of or behind the profile plane states the side of
-/// the travel; any other plane states none.
 fn plane_side(
     travel: UnitVector3,
     axes: &crate::sketch::read::SketchAxes,
@@ -254,10 +232,6 @@ fn plane_side(
     }
 }
 
-/// The bodies an extrusion acts on, as its result collection names them: a new
-/// body names the body it makes, and a cut, join, or intersection names the
-/// bodies it changes. An empty operand when the collection is absent or holds a
-/// record that is not a surface-body wrapper.
 pub(super) fn target_bodies(
     source: &PmDcFeature,
     collection: Option<usize>,
@@ -292,8 +266,6 @@ pub(super) fn target_bodies(
     }
 }
 
-/// The wrapper records that new-body solid extrusions store in their result
-/// collections, each with the history position of its extrusion.
 pub(super) fn solid_result_wrappers<'a>(
     features: &'a [PmDcFeature],
     is_extrusion: impl Fn(&PmDcFeature) -> bool,
@@ -345,10 +317,6 @@ pub(super) fn solid_result_wrappers<'a>(
     wrappers
 }
 
-/// Whether slot 14 of a surface extrusion is null or selects the surface-body
-/// wrapper of a solid body that a new-body solid extrusion at an earlier
-/// history position created. The wrapper differs from the slot-16 result
-/// wrapper.
 pub(super) fn surface_input_is_solid(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> bool {
     let slots = source.properties.references();
     let Some(input) = slots.get(14).filter(|slot| slot.index() != 0) else {
@@ -505,10 +473,6 @@ pub(super) fn indexed_operands(
     })
 }
 
-/// The sketches, by record key, that hold a record which is not a construction
-/// line and has no neutral entity: a native line, a block instance, an arc
-/// whose end is off its circle or an entity whose id cannot be minted. The
-/// neutral curves of such a sketch do not bound its profile.
 pub(crate) fn incomplete_sketches<'a>(
     raw: &'a [crate::sketch::PmDcSketchEntity],
     neutral: &[crate::sketch::read::ReadEntity],
@@ -530,12 +494,6 @@ pub(crate) fn incomplete_sketches<'a>(
         .collect()
 }
 
-/// The model-space corners of the bounding boxes of the non-construction
-/// curves of the profile sketch. Every point of the profile lies inside the
-/// hull of these corners. `None` when the sketch is unplaced, holds a record
-/// without a neutral entity (see [`incomplete_sketches`]), or holds a curve
-/// kind whose box this function does not evaluate (points, lines, circles and
-/// arcs).
 fn profile_corners(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -594,16 +552,6 @@ fn profile_corners(
     Some(corners)
 }
 
-/// The surface extrusion extents that the format model defines: one side from
-/// the profile plane, a fixed distance, through all, or to a plane face; or
-/// from a start face to an end face, where the travel direction crosses both
-/// planes and the travel line through every profile point meets the start
-/// plane before the end plane by more than [`EPS_FACE_GAP`]. A fixed distance
-/// runs the slot-4 length along the travel from the profile plane; a nonzero
-/// taper angle keeps the record native. The distance between the two meeting
-/// points is affine in the profile point, so the corners of the profile
-/// curve boxes bound it. Without profile corners, parallel planes are ordered
-/// at the start plane origin, where their point-independent gap is exact.
 fn surface_extent(
     origin: &ExtrudeOrigin,
     extent: &Extent,
@@ -676,8 +624,6 @@ fn surface_extent(
     }
 }
 
-/// Slot 23 of a solid extrusion. Index 0 is the single boundary patch in
-/// slot 1. A nonzero slot 23 names that same patch.
 pub(super) fn boundary_patch_is_single_or_repeated(slots: &[crate::pmdc::PmDcReference]) -> bool {
     let (Some(repeated), Some(profile)) = (slots.get(23), slots.get(1)) else {
         return false;
@@ -770,8 +716,6 @@ pub(super) fn operand_loss() -> cadmpeg_ir::report::loss::LossNote {
         .note("Extrusion construction operands remain in the native feature definition.")
 }
 
-/// The zero-control fixed fields shared by a plane and a parametric face
-/// surface: three null references, the version-dependent extension, state 1.
 pub(super) fn zero_surface_controls(
     version: u8,
     references: [crate::pmdc::PmDcReference; 3],

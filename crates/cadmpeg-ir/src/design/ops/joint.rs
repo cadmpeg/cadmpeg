@@ -152,8 +152,6 @@ impl Joint {
                 .is_some_and(|frames| reversed(&frames, FrameAxis::X))
     }
 
-    /// The axis whose direction shows the sense: one that the half turn about
-    /// x reverses, and that the motion turns about no other axis.
     fn sense_axis(&self) -> Option<FrameAxis> {
         match &self.kind {
             JointKind::Motion { axes: Some(_), .. } => None,
@@ -171,12 +169,10 @@ impl Joint {
 
 const AXES: [FrameAxis; 3] = [FrameAxis::X, FrameAxis::Y, FrameAxis::Z];
 
-/// Whether `motion` can turn one frame about `axis` of the other.
 fn turns(motion: &JointMotion, axis: FrameAxis) -> bool {
     motion.leaves(DriveAxis::Rotation { axis }) != Some(false)
 }
 
-/// Whether `axis` of the two frames points in opposite directions.
 fn reversed([first, second]: &[Transform; 2], axis: FrameAxis) -> bool {
     let direction = |frame: &Transform| {
         let [x, y, z] = frame.affine_rows().map(|row| match axis {
@@ -189,7 +185,6 @@ fn reversed([first, second]: &[Transform; 2], axis: FrameAxis) -> bool {
     direction(first).dot(direction(second)) < 0.0
 }
 
-/// The listed picks of a construction input.
 fn picks(input: &ConstructionInput) -> &[Picked] {
     match &input.reference {
         Some(InputReference::Picks(Selection {

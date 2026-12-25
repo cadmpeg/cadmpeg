@@ -490,7 +490,6 @@ fn binds_only_the_direct_shape_entry_as_typed_payload() {
     assert!(matches!(payloads[0].payload, ShapePayload::Empty));
 }
 
-/// A persisted geometry property `name` of object `Shape`.
 fn shape_property(name: &str, type_name: &str, side_entries: &[&str], xml: &str) -> PropertyRecord {
     PropertyRecord {
         id: crate::native::native_id("property", format!("Shape:{name}")),
@@ -606,8 +605,6 @@ fn rejects_invalid_recursive_curve_domains() {
     assert!(error.to_string().contains("direction is zero"));
 }
 
-/// The binary records of [`rejects_invalid_recursive_curve_domains`] and their
-/// surface forms: a kind byte and the values before the basis.
 #[test]
 fn a_binary_record_refuses_a_reversed_range_and_a_zero_direction() {
     let record = |kind: u8, values: &[f64], basis: &[f64]| {

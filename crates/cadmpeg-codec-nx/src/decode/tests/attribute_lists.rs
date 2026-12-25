@@ -23,8 +23,6 @@ fn header(schema: &str, embedded: bool) -> Vec<u8> {
     )
 }
 
-/// A `VERTEX` whose attribute list is `LIST`, then its `POINT`; `program` is
-/// the schema byte of each.
 fn vertex(program: &[u8]) -> Vec<u8> {
     let mut bytes = 18u16.to_be_bytes().to_vec();
     bytes.extend_from_slice(program);
@@ -48,8 +46,6 @@ fn vertex(program: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The fixed fields of `ATTRIBUTE` `LIST`, owned by `VERTEX`, with no
-/// trailing fields.
 fn attribute_fields() -> Vec<u8> {
     let mut bytes = 7u32.to_be_bytes().to_vec();
     for pointer in [50, VERTEX, 1, 1, 1, 1, 1] {
@@ -58,8 +54,6 @@ fn attribute_fields() -> Vec<u8> {
     bytes
 }
 
-/// A terminated stream: `VERTEX`, `KEY`, `ATTRIB_DEF` with `definition`
-/// schema, and `ATTRIBUTE` with `attribute` schema.
 fn terminated_stream(attribute: &[u8], definition: &[u8]) -> Vec<u8> {
     let count = if attribute == [255] { 1 } else { 2 };
     let mut bytes = header("SCH_999_999_13006", true);
@@ -77,7 +71,6 @@ fn terminated_stream(attribute: &[u8], definition: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// A terminated stream with one `POINT`, so that the part transfers geometry.
 fn carrier_stream() -> Vec<u8> {
     let mut bytes = header("SCH_999_13006", false);
     bytes.extend(base_record(29, 2, 1, &[1, 1, 1, 1]));
@@ -97,7 +90,6 @@ fn reports_unresolved_list(stream: &[u8]) -> bool {
         .any(|loss| loss.code == NxLossCode::AttributeListUnresolved.kind())
 }
 
-/// An `ATTRIBUTE` schema edit that declares `fields` as a character field.
 fn character_fields_program() -> Vec<u8> {
     let mut program = vec![8];
     program.extend([b'C'; 7]);
@@ -107,7 +99,6 @@ fn character_fields_program() -> Vec<u8> {
     program
 }
 
-/// An `ATTRIB_DEF` schema edit that declares `legal_owners` as unsigned bytes.
 fn unsigned_owners_program() -> Vec<u8> {
     let mut program = vec![7, b'C', b'C', b'C', b'C', b'C', b'D', b'I'];
     program.extend(field_descriptor("legal_owners", 14, b'u'));
@@ -115,8 +106,6 @@ fn unsigned_owners_program() -> Vec<u8> {
     program
 }
 
-/// An unterminated stream whose type-81 list starts with an owner index cell
-/// that starts with `01` and does not frame in the status-prefixed form.
 fn unsettled_stream() -> Vec<u8> {
     let mut bytes = header("SCH_TEST_1_9999", false);
     bytes.extend(vertex(&[]));

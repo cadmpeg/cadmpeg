@@ -43,7 +43,6 @@ const HORIZONTAL: u32 = 49;
 const VERTICAL: u32 = 50;
 const MIDPOINT: u32 = 51;
 
-/// Transfer compact sketch constraints whose type and operands close.
 pub(super) fn transfer(
     ctx: &DecodeContext<'_>,
     records: &SketchRecords<'_, '_>,
@@ -88,8 +87,6 @@ pub(super) fn transfer(
     Ok(())
 }
 
-/// One compact sketch, its `ConstraintDYS` records, and the operands its
-/// constraints can name.
 struct SketchConstraints<'n, 'a> {
     named: &'n NamedRecords<'a>,
     sketch: cadmpeg_ir::design::ids::SketchId,
@@ -218,7 +215,6 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
     }
 }
 
-/// The axis records that the support of a sketch lists, as the axes of the sketch.
 fn frame_members(
     ctx: &DecodeContext<'_>,
     support: &NamedRecord<'_>,
@@ -240,7 +236,6 @@ fn frame_members(
         .collect())
 }
 
-/// The stored type, operand identities, and value identity of a constraint.
 #[derive(Debug, PartialEq, Eq)]
 struct StoredConstraint {
     kind: u32,
@@ -249,8 +244,6 @@ struct StoredConstraint {
 }
 
 impl StoredConstraint {
-    /// `None` where a byte of the payload belongs to no field, or a field
-    /// repeats.
     fn read(fields: &NamedFields<'_>) -> Option<Self> {
         fields.is_complete().then_some(())?;
         let value = if fields.contains("values") {
@@ -354,7 +347,6 @@ fn relation(kind: u32, operands: &[&Member], value: Option<f64>) -> Option<Sketc
     })
 }
 
-/// The curve of an operand pair whose other operand is `axis`.
 fn beside(operands: &[&Member], axis: PrincipalEntity) -> Option<Operand<Planar>> {
     match operands {
         [curve @ Member::Curve(..), Member::Frame(frame)]

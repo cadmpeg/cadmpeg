@@ -25,8 +25,6 @@ use crate::report::{CarrierMeasures, FaceMeasures, FaceQuantities, RegionRule, R
 use crate::tolerance::model_tolerance;
 use crate::value::{measured, BoxKind, Errors, Method, Scalar, Unit};
 
-/// What the measurement of a face on a polygonal carrier reads beyond the
-/// face input.
 pub(super) struct MeshFace<'a, 'ir> {
     pub(super) face: &'ir Face,
     pub(super) carrier: &'a Carrier<'ir>,
@@ -38,7 +36,6 @@ pub(super) struct MeshFace<'a, 'ir> {
 }
 
 impl<'ir> FaceInput<'_, 'ir> {
-    /// Measure one face on a polygonal carrier.
     pub(super) fn measure_mesh(
         &self,
         eval: &Eval<'_, '_>,

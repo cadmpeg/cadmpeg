@@ -50,7 +50,6 @@ fn circle(ordinal: u32, center: (f64, f64), radius: f64) -> ReadEntity {
     )
 }
 
-/// The four sides of an axis-aligned rectangle, numbered from `first`.
 fn rectangle(first: u32, low: (f64, f64), high: (f64, f64)) -> Vec<ReadEntity> {
     let corners = [low, (high.0, low.1), high, (low.0, high.1)];
     (0..4_u32)
@@ -84,7 +83,6 @@ fn sketch(profiles: Vec<Vec<CurveUse>>) -> ReadSketch {
     }
 }
 
-/// A 40 mm square (loop 0) followed by one loop per circle.
 fn square_and_circles(circles: &[((f64, f64), f64)]) -> (ReadSketch, Vec<ReadEntity>) {
     let mut entities = rectangle(1, (0.0, 0.0), (40.0, 40.0));
     for (ordinal, (center, radius)) in (10..).zip(circles) {

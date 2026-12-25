@@ -200,7 +200,6 @@ fn slot_tail_len(bytes: &[u8], version: u32) -> Res<Option<usize>> {
     read_with(bytes, Some(version), |reader| second_slot_tail_len(reader))
 }
 
-/// Twenty zero bytes, the u32 `flag`, `trailing` zero bytes and a declaration of `next`.
 fn second_slot_tail(trailing: usize, flag: u32, next: &str) -> Vec<u8> {
     let mut bytes = vec![0; 20];
     bytes.extend(flag.to_le_bytes());

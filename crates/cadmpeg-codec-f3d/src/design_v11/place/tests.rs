@@ -618,9 +618,6 @@ fn a_wide_cut_paste_retains_the_earlier_world_frame_without_a_placement_loss() {
     }
 }
 
-/// An insert of a linked design takes the display name of the design, over the
-/// name that its root component stores, and the ordinal of the placement record. Each name is charged, also the kind
-/// spelling that stands in where the design has neither name.
 #[test]
 fn an_insert_of_a_linked_design_is_named_after_its_occurrence() {
     use crate::records::xref::{XrefPlacementSource, XrefReference};

@@ -30,7 +30,6 @@ fn anchor(value: Option<&Value>) -> Option<FinitePoint3> {
     ))
 }
 
-/// The notes of `document`, as PMI notes.
 pub(crate) fn notes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     document: &serde_json::Map<String, Value>,

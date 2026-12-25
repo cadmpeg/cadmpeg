@@ -13,7 +13,6 @@ use crate::xt::record::FixedLayout;
 use crate::xt::{XtKind, XtOrigin, XtStream};
 use crate::{Carrier, OwnedSchemaToken};
 
-/// A fixed-record profile that names no record.
 struct FixtureLayout;
 
 impl FixedLayout for FixtureLayout {
@@ -131,7 +130,6 @@ fn unchanged_stream_views_borrow_the_inflated_bytes() {
     assert!(std::ptr::eq(parsed.stream(0).source, inflated.as_slice()));
 }
 
-/// One complete transmit header naming `schema` with no body.
 fn header_with_base(schema: &str, embedded: bool) -> Vec<u8> {
     transmit_header_of(
         b": TRANSMIT FILE (partition) created by test",
@@ -154,8 +152,6 @@ fn stream_with<'a>(kind: XtKind, bytes: &'a [u8], schema: &'a OwnedSchemaToken) 
     }
 }
 
-/// The stream keeps the embedded base 12006 at the end of `bytes` and reports
-/// no loss.
 #[track_caller]
 fn assert_embedded_base_retained(kind: XtKind, bytes: &[u8], schema: &str) {
     let schema = owned_schema(schema);
@@ -173,8 +169,6 @@ fn assert_embedded_base_retained(kind: XtKind, bytes: &[u8], schema: &str) {
     assert!(parsed.primary_facts().is_empty());
 }
 
-/// The stream keeps a direct base and reports base 12006 once at the end of
-/// `bytes`.
 #[track_caller]
 fn assert_direct_base_reported(kind: XtKind, bytes: &[u8], schema: &str) {
     let schema = owned_schema(schema);
@@ -237,7 +231,6 @@ fn a_direct_unestablished_delta_base_is_reported_once() {
     );
 }
 
-/// The base-schema fields of one ASSEMBLY node.
 fn assembly_fields() -> Vec<crate::test_support::sequence::F> {
     use crate::test_support::sequence::F;
     vec![
@@ -261,7 +254,6 @@ fn assembly_fields() -> Vec<crate::test_support::sequence::F> {
     ]
 }
 
-/// The base-schema fields of one INSTANCE node.
 fn instance_fields() -> Vec<crate::test_support::sequence::F> {
     use crate::test_support::sequence::F;
     vec![
@@ -289,7 +281,6 @@ fn family_facts(parsed: &ParsedStreams<'_>) -> Vec<(u16, u32)> {
         .collect()
 }
 
-/// The unread families of a partition that holds `bytes` under base 13006.
 #[track_caller]
 fn sequence_family_facts(bytes: &[u8]) -> Vec<(u16, u32)> {
     let schema = owned_schema("SCH_999_999_13006");
@@ -340,7 +331,6 @@ fn a_fixed_scan_stream_reports_no_unread_family() {
     assert!(family_facts(&parsed).is_empty());
 }
 
-/// The base-schema fields of one LIST node.
 fn list_fields() -> Vec<F> {
     use F::{I, L, P};
     vec![
@@ -359,13 +349,11 @@ fn list_fields() -> Vec<F> {
     ]
 }
 
-/// The base-schema fields of one `POINTER_LIS_BLOCK` node.
 fn pointer_list_block_fields() -> Vec<F> {
     use F::{Pointers, I, P};
     vec![I(20), P(1), Pointers(vec![2, 3])]
 }
 
-/// The base-schema fields of one WORLD node.
 fn world_fields() -> Vec<F> {
     use F::{I, L, P};
     vec![
@@ -383,13 +371,11 @@ fn world_fields() -> Vec<F> {
     ]
 }
 
-/// The base-schema fields of one `GEOMETRIC_OWNER` node.
 fn geometric_owner_fields() -> Vec<F> {
     use F::P;
     vec![P(2), P(1), P(1), P(31)]
 }
 
-/// The base-schema fields of one `PE_SURF` node.
 fn pe_surface_fields() -> Vec<F> {
     use F::{Pointers, C, I, P};
     vec![

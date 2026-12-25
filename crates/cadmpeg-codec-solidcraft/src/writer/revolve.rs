@@ -39,8 +39,6 @@ fn world_point(frame: &cadmpeg_ir::design::construction::FrameValue, p: [f64; 2]
         .translated(Vector3::from(frame.y_axis), p[1])
 }
 
-/// Whether a positive turn about the axis moves the centre of the profile
-/// against the sketch normal. The outer curves of its regions bound it.
 fn turns_from_normal(
     ir: &CadIr,
     sketch: &Sketch,

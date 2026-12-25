@@ -33,7 +33,6 @@ use cadmpeg_core::decode::InspectOptions;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-/// Environment variable that rewrites the pins instead of comparing them.
 const UPDATE_VAR: &str = "UPDATE_CORPUS_DIALECTS";
 
 #[derive(Debug, Deserialize)]
@@ -72,17 +71,6 @@ fn manifest_path() -> PathBuf {
     repo_root().join("corpus/manifest.toml")
 }
 
-/// Classifies one fixture: the primary layer's registry id, as the codec's
-/// classification path reads it.
-///
-/// The manifest's format vocabulary is the input catalog's ids, and
-/// `cadmpeg-registry` owns that catalog, so the lookup selects its input
-/// descriptor. A key the catalog does not know is a manifest that
-/// names a format this build does not ship, which is a failure and not a skip.
-///
-/// `None` means the codec identified no registry row for the primary layer —
-/// a real classification outcome, pinned as `"none"` so the manifest states it
-/// as the classified primary row.
 fn classify(format: &str, bytes: &[u8]) -> String {
     let catalog = cadmpeg_registry::InputCatalog::with_builtins();
     let codec = catalog
@@ -101,11 +89,6 @@ fn classify(format: &str, bytes: &[u8]) -> String {
         .to_owned()
 }
 
-/// Rewrites the `dialect` pin inside each `[[file]]` block, preserving comments.
-///
-/// The manifest is a hand-edited, comment-carrying document, so this edits the
-/// lines a pin occupies rather than reserializing the parsed value. The pin sits
-/// immediately after `format`, which every entry declares.
 fn rewrite(text: &str, pins: &[String]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut entry = 0;
@@ -181,10 +164,6 @@ fn corpus_manifest_dialects_are_pinned_from_classification() {
     );
 }
 
-/// Every pinned id is a row in the identity registry.
-///
-/// A pin that names no registry row is a dead string: nothing can join it back
-/// to a dialect's discriminants, witness, or support claims.
 #[test]
 fn corpus_manifest_dialects_name_registry_rows() {
     let manifest: Manifest =
@@ -211,8 +190,6 @@ fn corpus_manifest_dialects_name_registry_rows() {
     }
 }
 
-/// Every specimen passes `cadmpeg check`: it decodes, its neutral model and
-/// native namespaces validate, and its measurement completes.
 #[test]
 fn corpus_specimens_pass_check() {
     let manifest: Manifest =
@@ -282,7 +259,6 @@ fn corpus_specimens_pass_check() {
     );
 }
 
-/// Every `id` declared by a `[[dialect]]` row in the identity registry.
 fn registry_ids(registry: &str) -> std::collections::BTreeSet<String> {
     #[derive(Deserialize)]
     struct Registry {

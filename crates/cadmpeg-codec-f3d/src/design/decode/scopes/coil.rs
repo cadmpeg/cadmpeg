@@ -41,11 +41,8 @@ use crate::records::recipes::ConstructionRecipe;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-/// Frame length of the ten-reference `CoilPrimitive` form with compact
-/// discriminator lanes.
 const TEN_REFERENCE_COMPACT_FRAME: usize = 466;
 
-/// Ordered reference counts of the compact `CoilPrimitive` form.
 const COMPACT_COIL_REFERENCE_COUNTS: [usize; 2] = [7, 8];
 
 /// Decode the fixed discriminator block of the closed Coil scope forms.
@@ -676,8 +673,6 @@ fn exact_ten_reference_compact_coil(
     .unwrap_or(false)
 }
 
-/// The distance of the fields of a long Coil prologue from those of the
-/// unprefixed form: zero for the unprefixed prologue, four for the prefixed one.
 fn long_coil_shift(bytes: &[u8], start: usize) -> Option<usize> {
     let at = |offset: usize| start.checked_add(offset);
     let boolean = |offset: usize| {
@@ -697,8 +692,6 @@ fn long_coil_shift(bytes: &[u8], start: usize) -> Option<usize> {
     .then_some(coil_prefixed_long::OPERATION - coil_long::OPERATION)
 }
 
-/// The frame length and prologue shift of a scope that has the ten-reference
-/// long Coil envelope.
 fn long_coil_frame(
     bytes: &[u8],
     start: usize,

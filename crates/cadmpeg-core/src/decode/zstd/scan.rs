@@ -28,7 +28,6 @@ impl From<FrameFault> for StopReason {
     }
 }
 
-/// Refuses a frame whose window or content the decoder or the budget cannot hold.
 fn admit_window(facts: &FrameFacts, budget: &ScanBudget<'_>) -> Result<(), StopReason> {
     if facts.window > MAX_DECODER_WINDOW {
         return Err(StopReason::Unsupported("Zstandard window".into()));

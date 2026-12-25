@@ -11,7 +11,6 @@ use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::products::{relist, InstanceBodies, ProductDefinition};
 use crate::CadIr;
 
-/// Appends to `bodies` each of `incoming` that it does not hold yet.
 fn push_missing(bodies: &mut Vec<BodyId>, incoming: impl IntoIterator<Item = BodyId>) {
     let mut held: HashSet<BodyId> = bodies.iter().cloned().collect();
     for body in incoming {
@@ -21,7 +20,6 @@ fn push_missing(bodies: &mut Vec<BodyId>, incoming: impl IntoIterator<Item = Bod
     }
 }
 
-/// The definition whose instance the path starts at.
 fn instance_owner<'a>(
     path: &OccurrencePath,
     members: &'a BTreeMap<OccurrenceId, ProductDefinitionId>,
@@ -50,8 +48,6 @@ impl CadIr {
         Ok(())
     }
 
-    /// The ids of the records of the current geometry that `bodies` reach and
-    /// no other body of it reaches.
     pub(super) fn reached_only_by(
         &self,
         bodies: &BTreeSet<BodyId>,
@@ -75,8 +71,6 @@ impl CadIr {
             .collect())
     }
 
-    /// Removes the records `leaving` from the current geometry, their names,
-    /// and the listings of the bodies among them.
     pub(super) fn drop_current_records(&mut self, leaving: &BTreeSet<String>) {
         if leaving.is_empty() {
             return;

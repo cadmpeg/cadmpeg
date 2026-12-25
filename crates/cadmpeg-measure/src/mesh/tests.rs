@@ -10,10 +10,8 @@ use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
 use crate::test_support::builders::service_context;
 
-/// Rounding allowance of closed-form sums over a few unit triangles.
 const EXACT: f64 = 1.0e-12;
 
-/// The corners of the unit cube, index `x + 2y + 4z`.
 fn cube_vertices() -> Vec<Point3> {
     (0..8)
         .map(|index| {
@@ -23,8 +21,6 @@ fn cube_vertices() -> Vec<Point3> {
         .collect()
 }
 
-/// The twelve triangles of the unit cube, counterclockwise about the
-/// outward normal.
 const CUBE: [[u32; 3]; 12] = [
     [0, 2, 3],
     [0, 3, 1],

@@ -41,18 +41,10 @@ const DISPLAY_QUANTIZATION_ULPS: f64 = 8.0;
 // resource-cap: MAX_PLANAR_TRIM_ARC_SEGMENTS = 4
 const MAX_PLANAR_TRIM_ARC_SEGMENTS: usize = 4096;
 const MIN_TESSELLATION_NORMAL_ALIGNMENT: f64 = 1.0 - 1.0e-4;
-/// Floor of the work one surface-owner pass may spend on trims, containment
-/// tests and vertex measures. Tables left when it runs out stay unassigned.
 const TESSELLATION_OWNER_WORK: usize = 1 << 30;
 
-/// Work the surface-owner pass may spend per row of the model, above
-/// [`TESSELLATION_OWNER_WORK`]. The rows are the model's faces and coedges
-/// and the vertices and triangles of its tessellation tables.
 const TESSELLATION_OWNER_WORK_PER_ROW: usize = 1 << 17;
 
-/// The rows that size the surface-owner work, or `None` past `usize`. Tables
-/// that face keys or persistent identities already own still count, so
-/// owning them first leaves the remaining tables the same budget.
 fn tessellation_owner_rows(ir: &CadIr) -> Option<usize> {
     let mut rows = ir
         .geometry
@@ -67,7 +59,6 @@ fn tessellation_owner_rows(ir: &CadIr) -> Option<usize> {
     Some(rows)
 }
 
-/// The owner work over `rows`, where `None` means past `usize`.
 fn tessellation_owner_work_limit(rows: Option<usize>) -> usize {
     rows.and_then(|rows| rows.checked_mul(TESSELLATION_OWNER_WORK_PER_ROW))
         .map_or(TESSELLATION_OWNER_WORK, |work| {
@@ -75,8 +66,6 @@ fn tessellation_owner_work_limit(rows: Option<usize>) -> usize {
         })
 }
 
-/// Charges a step over `left` × `right` items. A product past `usize` cannot
-/// be paid, so it exhausts the budget.
 fn charge_product(work: &WorkBudget, left: usize, right: usize) -> bool {
     let Some(units) = left.checked_mul(right) else {
         work.exhaust();
@@ -127,7 +116,6 @@ impl FaceEvaluationTolerance {
         }))
     }
 
-    /// The tolerance value.
     fn get(self) -> f64 {
         self.0
     }
@@ -154,17 +142,14 @@ impl Default for Mesh {
 }
 
 impl Mesh {
-    /// Number of vertices the strips span.
     fn vertex_count(&self) -> usize {
         self.mesh.vertex_count()
     }
 
-    /// Number of triangles the strips expand to.
     fn triangle_count(&self) -> usize {
         self.mesh.triangle_count()
     }
 
-    /// Number of strips in the mesh.
     fn strip_count(&self) -> usize {
         self.mesh.strip_lengths().len()
     }
@@ -178,7 +163,6 @@ impl Mesh {
     }
 }
 
-/// A nonempty-or-empty byte interval whose end never precedes its start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ByteRange {
     start: usize,
@@ -186,22 +170,18 @@ pub(crate) struct ByteRange {
 }
 
 impl ByteRange {
-    /// The interval `start..end`, when it is ordered.
     fn new(start: usize, end: usize) -> Option<Self> {
         (start <= end).then_some(Self { start, end })
     }
 
-    /// First byte offset of the interval.
     pub(crate) fn start(self) -> usize {
         self.start
     }
 
-    /// One past the last byte offset of the interval.
     pub(crate) fn end(self) -> usize {
         self.end
     }
 
-    /// This interval truncated at `end`, empty when `end` precedes its start.
     fn truncated(self, end: usize) -> Self {
         Self {
             start: self.start,
@@ -210,7 +190,6 @@ impl ByteRange {
     }
 }
 
-/// One decoded `uoTempFaceTessData_c` descriptor table.
 #[derive(Debug, Clone)]
 pub(crate) struct DisplayFace {
     pub(crate) mesh: Mesh,
@@ -219,7 +198,6 @@ pub(crate) struct DisplayFace {
     pub(crate) surface_references: Vec<PersistentSurfaceReference>,
 }
 
-/// One framed persistent-surface reference in a display-face metadata slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PersistentSurfaceReference {
     /// A complete identity whose optional tail is entirely numeric.
@@ -231,7 +209,6 @@ pub(crate) enum PersistentSurfaceReference {
     },
 }
 
-/// Parse status of one framed saved surface-reference string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SurfaceTokenStatus {
     /// Every trailing field parses as a signed 32-bit value.
@@ -253,8 +230,6 @@ impl PersistentSurfaceReference {
         }
     }
 
-    /// The parse status of this reference: complete identities parsed whole,
-    /// source-only references kept an opaque tail.
     fn token_status(&self) -> SurfaceTokenStatus {
         match self {
             Self::Complete(_) => SurfaceTokenStatus::Complete,
@@ -263,8 +238,6 @@ impl PersistentSurfaceReference {
     }
 }
 
-/// Agreement over one table's saved surface references. Any invalid part
-/// withholds agreement, so doubt never promotes bytes to an owned mesh.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SurfaceTokenAgreement {
     /// Every duplicate reference states the same complete identity.
@@ -273,7 +246,6 @@ pub(crate) enum SurfaceTokenAgreement {
     Withhold(SurfaceTokenWithhold),
 }
 
-/// The reason saved surface references withhold agreement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SurfaceTokenWithhold {
     /// Identical source and local ids carry differing suffixes, or two
@@ -287,7 +259,6 @@ pub(crate) enum SurfaceTokenWithhold {
 }
 
 impl SurfaceTokenAgreement {
-    /// The agreed identity, when the references agree.
     #[cfg(test)]
     pub(crate) fn identity(self) -> Option<PersistentFaceIdentity> {
         match self {
@@ -297,9 +268,6 @@ impl SurfaceTokenAgreement {
     }
 }
 
-/// Agree the saved surface references of one display-face table. Complete
-/// references agree only when every duplicate states the same identity;
-/// an opaque tail or a missing complete identity withholds agreement.
 pub(crate) fn agree_surface_tokens(
     references: &[PersistentSurfaceReference],
 ) -> SurfaceTokenAgreement {
@@ -339,16 +307,11 @@ pub(crate) enum ReusedTagVerdict {
 /// Length of one reused-tag probe: the u16 tag and the two u32 counts.
 const REUSED_TAG_PROBE_LEN: usize = 10;
 
-/// Family bit of a u16 class reference. Tags without it are not classes.
 const CLASS_TAG_FAMILY_BIT: u16 = 0x8000;
 
-/// Absent wire values, which never name a class.
 const CLASS_TAG_ABSENT_HIGH: u16 = 0xffff;
-/// Absent wire values, which never name a class.
 const CLASS_TAG_ABSENT_LOW: u16 = 0x8000;
 
-/// Sorted, disjoint byte intervals of `"uoTempFaceTessData_c"` class declarations
-/// for logarithmic containment probes.
 pub(crate) struct FaceTessIntervals {
     ranges: Vec<(usize, usize)>,
 }
@@ -384,11 +347,6 @@ impl FaceTessIntervals {
     }
 }
 
-/// Admit the reused class tag before `face` only when exactly one tag
-/// candidate survives validation: the family bit set, neither absent value,
-/// the two counts after the tag agreeing with the table's mesh, and the tag
-/// offset contained in a face-tessellation class interval. Any ambiguity
-/// withholds, so doubt never promotes bytes to an owned mesh.
 #[cfg(test)]
 pub(crate) fn admit_reused_face_tag(
     payload: &[u8],
@@ -446,9 +404,6 @@ fn admit_reused_face_tag_indexed(
     }
 }
 
-/// Advisory verdict over joining one display-face table to a persistent
-/// identity. The verdict only withholds joins; the geometric and identity
-/// evidence that owns a mesh is unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PersistentJoinVerdict {
     /// The saved references agree and no reused tag disputes the table.
@@ -457,7 +412,6 @@ pub(crate) enum PersistentJoinVerdict {
     Withhold(PersistentJoinWithhold),
 }
 
-/// The reason a persistent join is withheld.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PersistentJoinWithhold {
     /// Duplicate complete identities disagree.
@@ -470,8 +424,6 @@ pub(crate) enum PersistentJoinWithhold {
     AmbiguousReusedTag,
 }
 
-/// Join one display-face table to its persistent identity only when its
-/// saved references agree and at most one reused tag stands before it.
 #[cfg(test)]
 pub(crate) fn persistent_join_verdict(
     payload: &[u8],
@@ -483,7 +435,6 @@ pub(crate) fn persistent_join_verdict(
     persistent_join_verdict_indexed(payload, faces, index, &intervals)
 }
 
-/// [`persistent_join_verdict`] using precomputed [`FaceTessIntervals`].
 pub(crate) fn persistent_join_verdict_indexed(
     payload: &[u8],
     faces: &[DisplayFace],
@@ -519,14 +470,12 @@ pub(crate) fn persistent_join_verdict_indexed(
     }
 }
 
-/// One `DisplayLists` table whose persistent surface identity can bind a B-rep face.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PersistentFaceBinding {
     pub(crate) tessellation: String,
     pub(crate) identity: PersistentFaceIdentity,
 }
 
-/// One `DisplayLists` table whose face key can bind a B-rep face.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FaceKeyBinding {
     pub(crate) tessellation: String,
@@ -534,7 +483,6 @@ pub(crate) struct FaceKeyBinding {
 }
 
 impl DisplayFace {
-    /// Return the source ID only when all duplicated references agree.
     pub(crate) fn feature_source_id(&self) -> Option<FeatureSourceId> {
         let mut sources = self
             .surface_references
@@ -660,8 +608,6 @@ pub(crate) fn auxiliary_channels_are_consistent(
     )
 }
 
-/// Whether the three auxiliary lanes, each a count and its data, agree with the
-/// strip lengths.
 fn auxiliary_lanes_are_consistent(
     strips: &[usize],
     [b, c, d]: [(Option<usize>, &[u8]); 3],
@@ -685,7 +631,6 @@ fn auxiliary_lanes_are_consistent(
             .all(|bytes| View::f32_le_at(bytes, 0).is_some_and(f32::is_finite))
 }
 
-/// The six descriptor channels of one display-list table, read as lanes.
 struct ProbedTable {
     strips: Vec<usize>,
     vertices: Vec<Point3>,
@@ -971,7 +916,6 @@ fn descriptor_table_offset(payload: &[u8], at: usize) -> usize {
     }
 }
 
-/// One display-list table: the byte range it spans and the mesh it states.
 type TableSpan = (usize, usize, Mesh);
 
 fn parse_table_sequence(
@@ -1015,9 +959,6 @@ fn parse_table_sequence(
     Ok(Some(meshes))
 }
 
-/// Classify one framed saved surface-reference string. Complete strings
-/// state a whole identity; strings with an opaque tail keep only their
-/// source identity; anything else carries no usable identity.
 fn classify_surface_token(text: &str) -> Result<PersistentSurfaceReference, SurfaceTokenStatus> {
     let mut fields = text.trim().split(',');
     let Some(_class_name) = fields
@@ -1137,7 +1078,6 @@ fn table_header_start(payload: &[u8], face: &DisplayFace) -> usize {
         .unwrap_or(face.table.start())
 }
 
-/// End of the metadata interval of `face`, before the header of the `next` table.
 fn bounded_metadata_end(payload: &[u8], face: &DisplayFace, next: Option<&DisplayFace>) -> usize {
     next.map_or(face.metadata.end(), |next| {
         face.metadata.end().min(table_header_start(payload, next))
@@ -1178,16 +1118,12 @@ struct SurfaceCandidate<'a> {
     patch_boxes: Option<NurbsPatchBoxes>,
 }
 
-/// The pole-patch boxes of a NURBS surface, with the placement that maps a
-/// body-frame point into the surface frame when the surface is placed.
 struct NurbsPatchBoxes {
     inverse: Option<cadmpeg_ir::transform::Transform>,
     boxes: cadmpeg_parasolid::xt::emitted::pole_hull::SurfaceBoxes,
 }
 
 impl NurbsPatchBoxes {
-    /// The boxes of a direct NURBS surface, or of one placed by a proper
-    /// rigid transform, as [`surface_measure_with`] reaches its inversion.
     fn of(surface: &SolvedSurfaceGeometry) -> Option<Self> {
         match surface {
             SolvedSurfaceGeometry::Nurbs(nurbs) => Some(Self {
@@ -1229,7 +1165,6 @@ impl NurbsPatchBoxes {
 }
 
 impl SurfaceCandidate<'_> {
-    /// `point` in the candidate's body frame, as `inverse.apply_point` maps it.
     fn local_point(&self, point: FinitePoint3) -> Option<Point3> {
         if self.identity_inverse {
             return Some(identity_point(point));
@@ -1245,9 +1180,6 @@ fn identity_point(point: FinitePoint3) -> Point3 {
     Point3::new(point.x + 0.0, point.y + 0.0, point.z + 0.0)
 }
 
-/// A mesh's positions, shading normals and triangles, which its accessors
-/// copy out of the stored layout. Every owner test against the mesh reads
-/// this one copy.
 struct MeshSamples {
     vertices: Vec<FinitePoint3>,
     normals: Vec<FiniteVector3>,
@@ -1757,10 +1689,6 @@ fn approximate_surface_owner(
     Ok(Some((*index, *deflection)))
 }
 
-/// Use a unique analytic trim as an ownership witness when stored display
-/// normals are absent or inconsistent. This path requires a bounded trim, so
-/// geometric coincidence on an unbounded analytic carrier cannot fabricate an
-/// owner without the normal agreement required above.
 fn approximate_trimmed_surface_owner(
     ctx: &DecodeContext<'_>,
     mesh: &MeshSamples,
@@ -1865,12 +1793,6 @@ fn contains_nurbs_surface(surface: &SolvedSurfaceGeometry) -> bool {
     }
 }
 
-/// Bind `DisplayLists` tables to faces through their complete persistent identity.
-///
-/// The identity is a source-declared face key, so it is stronger than a
-/// geometric coincidence test. A repeated key with different B-rep targets or
-/// repeated table IDs with different identities is rejected as ambiguous.
-/// A face of `stored` is no owner (see [`assign_unique_surface_owners`]).
 pub(crate) fn assign_persistent_owners(
     ir: &mut CadIr,
     face_identities: &[(FaceId, PersistentFaceIdentity)],
@@ -1930,8 +1852,6 @@ pub(crate) fn assign_face_key_owners(
     })
 }
 
-/// Gives each mesh without an owner the face that `face_of` states for its
-/// table, with the body of that face. Returns the meshes that gain an owner.
 fn assign_owners<'a>(
     meshes: &mut [cadmpeg_ir::tessellation::Tessellation],
     face_bodies: &HashMap<FaceId, BodyId>,
@@ -1957,7 +1877,6 @@ fn assign_owners<'a>(
     assigned
 }
 
-/// Each key's value, or `None` when the key occurs with two different values.
 fn unique_by_key<K: Eq + std::hash::Hash, V: PartialEq>(
     pairs: impl IntoIterator<Item = (K, V)>,
 ) -> HashMap<K, Option<V>> {
@@ -1968,8 +1887,6 @@ fn unique_by_key<K: Eq + std::hash::Hash, V: PartialEq>(
     found
 }
 
-/// Whether `face` may own a display table: its body, where it resolves, is
-/// not one of `stored`.
 fn owns_display(
     face_bodies: &HashMap<FaceId, BodyId>,
     face: &FaceId,
@@ -1980,7 +1897,6 @@ fn owns_display(
         .is_none_or(|body| !stored.contains(body))
 }
 
-/// The body of every face whose shell and region resolve.
 fn face_bodies(geometry: &cadmpeg_ir::document::Topology) -> HashMap<FaceId, BodyId> {
     let regions = geometry
         .regions
@@ -2393,7 +2309,6 @@ impl HoleConstraint<'_> {
     }
 }
 
-/// The indexed topology and curve maps that every trim grammar reads.
 #[derive(Clone, Copy)]
 struct TrimTopology<'a> {
     loops: &'a HashMap<&'a cadmpeg_ir::ids::LoopId, &'a cadmpeg_ir::topology::Loop>,
@@ -3215,8 +3130,6 @@ fn cone_angle(
         .then_some(angle.rem_euclid(std::f64::consts::TAU))
 }
 
-/// The start and the span of the smallest arc that holds `angles`, each in
-/// `[0, 2π)`: a full turn where they are one direction, on either side of zero.
 fn circular_interval(angles: &mut Vec<f64>) -> Option<(f64, f64)> {
     angles.retain(|angle| angle.is_finite());
     if angles.is_empty() {
@@ -3306,7 +3219,6 @@ fn signed_area_twice(left: Point2, middle: Point2, right: Point2) -> f64 {
     (middle.u - left.u) * (right.v - middle.v) - (middle.v - left.v) * (right.u - middle.u)
 }
 
-/// One edge of a polygon, with the box of its ends.
 #[derive(Debug, Clone)]
 struct SweptEdge {
     /// The index of the start vertex.
@@ -3318,7 +3230,6 @@ struct SweptEdge {
 }
 
 impl SweptEdge {
-    /// The edges of `polygon` by their lowest `u`.
     fn of(polygon: &[Point2]) -> Vec<Self> {
         let mut edges = polygon
             .iter()
@@ -3336,14 +3247,11 @@ impl SweptEdge {
         edges
     }
 
-    /// The edges of `later` that start within the `u` range of this edge.
-    /// `later` is in order and starts no lower than this edge.
     fn reached<'a>(&self, later: &'a [Self], tolerance: f64) -> impl Iterator<Item = &'a Self> {
         let limit = self.u.1 + tolerance;
         later.iter().take_while(move |other| other.u.0 <= limit)
     }
 
-    /// As [`segments_intersect`] answers.
     fn meets(&self, other: &Self, tolerance: f64) -> bool {
         other.v.0 <= self.v.1 + tolerance
             && self.v.0 <= other.v.1 + tolerance
@@ -3351,8 +3259,6 @@ impl SweptEdge {
     }
 }
 
-/// Whether the polygon with these `edges` is simple: at least three vertices, an
-/// area above the squared tolerance, and no two non-adjacent edges that meet.
 fn is_simple_polygon(polygon: &[Point2], edges: &[SweptEdge], tolerance: f64) -> bool {
     if polygon.len() < 3
         || cadmpeg_ir::math::planar::polygon_area_twice(polygon)
@@ -3480,19 +3386,8 @@ fn triangulate_polygon(
     Some(triangles)
 }
 
-/// The margin, relative to the largest coordinate, by which a point outside an
-/// edge's box must clear the tolerance before the edge is not measured. It is
-/// millions of times the few ulps by which [`point_segment_distance`] can fall
-/// below the true distance.
 const SEGMENT_BOX_MARGIN: f64 = 1.0e-9;
 
-/// Whether `point` lies within `tolerance` of an edge of `polygon`, as
-/// [`point_segment_distance`] measures it. A point or edge end that is not
-/// finite has no distance to measure.
-///
-/// A point outside an edge's box, widened by the tolerance and the margin, is
-/// farther from the edge than the tolerance by more than the measure's
-/// rounding, so the measure would refuse it too and the edge is not measured.
 fn polygon_boundary_within(polygon: &[Point2], point: Point2, tolerance: f64) -> bool {
     edges_within(polygon, 0..polygon.len(), point, tolerance)
 }
@@ -3522,8 +3417,6 @@ fn edges_within(
     })
 }
 
-/// Whether finite `point` lies beyond the box of the finite segment
-/// `start`-`end` on some axis by more than `tolerance` and the margin.
 fn segment_box_excludes(point: Point2, start: Point2, end: Point2, tolerance: f64) -> bool {
     let scale = [point.u, point.v, start.u, start.v, end.u, end.v]
         .into_iter()
@@ -3540,8 +3433,6 @@ fn polygon_contains(polygon: &[Point2], point: Point2, tolerance: f64) -> bool {
         || crossings_odd(polygon, 0..polygon.len(), point)
 }
 
-/// Whether a ray from `point` toward positive `u` crosses an odd number of
-/// the edges of `polygon` that start at `edges`.
 fn crossings_odd(
     polygon: &[Point2],
     edges: impl IntoIterator<Item = usize>,
@@ -3553,19 +3444,12 @@ fn crossings_odd(
     })
 }
 
-/// Polygons with fewer edges are scanned whole.
 const MIN_BANDED_POLYGON_EDGES: usize = 16;
-/// Band listings per edge past which [`EdgeBands`] tries fewer bands.
 // resource-cap: MAX_BAND_LISTINGS_PER_EDGE = N
 const MAX_BAND_LISTINGS_PER_EDGE: usize = 8;
-/// Fewest bands worth keeping; a polygon that needs fewer is scanned whole.
 const MIN_EDGE_BANDS: usize = 4;
-/// Polygons whose coordinates are all smaller than this are neither banded
-/// nor boxed, so the reach of [`EdgeBands::near`] and [`PolygonBox::excludes`]
-/// stays a normal number.
 const MIN_INDEXED_POLYGON_SCALE: f64 = 1.0e-200;
 
-/// A planar trim boundary and the indexes that its tests read.
 #[derive(Debug, Clone)]
 struct TrimPolygon {
     points: Vec<Point2>,
@@ -3604,8 +3488,6 @@ impl TrimPolygon {
         }
     }
 
-    /// Charges the edges that a containment test of `point` reads. `None` when
-    /// the budget is spent.
     fn charge_containment(&self, point: Point2, tolerance: f64, work: &WorkBudget) -> Option<()> {
         let read = self
             .bands
@@ -3615,7 +3497,6 @@ impl TrimPolygon {
         work.charge_by(read.max(1)).then_some(())
     }
 
-    /// [`polygon_boundary_within`] over this polygon.
     fn boundary_within(&self, point: Point2, tolerance: f64) -> bool {
         match self
             .bands
@@ -3627,12 +3508,10 @@ impl TrimPolygon {
         }
     }
 
-    /// [`polygon_contains`] over this polygon.
     fn contains(&self, point: Point2, tolerance: f64) -> bool {
         self.boundary_within(point, tolerance) || self.crossings_odd(point)
     }
 
-    /// [`polygon_strictly_contains`] over this polygon.
     fn strictly_contains(&self, point: Point2, tolerance: f64) -> bool {
         self.crossings_odd(point) && !self.boundary_within(point, tolerance)
     }
@@ -3650,11 +3529,6 @@ impl TrimPolygon {
 // resource-cap: MAX_BOXED_POLYGON_SCALE = N
 const MAX_BOXED_POLYGON_SCALE: f64 = 1.0e150;
 
-/// A finite polygon's box. A point beyond it by more than the reach of
-/// [`segment_box_excludes`], doubled to absorb rounding, is excluded by every
-/// edge's box. A ray from it toward positive `u` crosses no edge, or crosses
-/// each edge whose `v` range holds it, and a closed polygon has an even number
-/// of those. So the polygon does not contain it.
 struct PolygonBox {
     minimum: Point2,
     maximum: Point2,
@@ -3663,8 +3537,6 @@ struct PolygonBox {
 }
 
 impl PolygonBox {
-    /// `None` when a vertex or `tolerance` is not finite, or the coordinates
-    /// are too small or too large for the margin argument.
     fn new(polygon: &[Point2], tolerance: f64) -> Option<Self> {
         let (minimum, maximum) = polygon_bounds(polygon)?;
         let scale = [minimum.u, minimum.v, maximum.u, maximum.v]
@@ -3695,10 +3567,6 @@ impl PolygonBox {
     }
 }
 
-/// The edges of a polygon of finite vertices, listed by equal bands of `v`.
-/// An edge is listed in every band from the band of its lower end to the band
-/// of its upper end, and [`EdgeBands::band`] never decreases as `v` grows, so
-/// an edge whose `v` range holds a value is listed in that value's band.
 #[derive(Debug, Clone)]
 struct EdgeBands {
     v_min: f64,
@@ -3713,10 +3581,6 @@ struct EdgeBands {
 }
 
 impl EdgeBands {
-    /// One band per edge, or a quarter as many bands at a time while the edges
-    /// would take too many listings; `None` for a polygon that is small, has a
-    /// vertex that is not finite, is flat in `v`, or has too many long edges
-    /// for even [`MIN_EDGE_BANDS`] bands.
     fn new(polygon: &[Point2]) -> Option<Self> {
         let count = polygon.len();
         if count < MIN_BANDED_POLYGON_EDGES {
@@ -3753,8 +3617,6 @@ impl EdgeBands {
         None
     }
 
-    /// These bands with the edges of `polygon` listed, unless that takes
-    /// more than `listing_limit` listings.
     fn list(mut self, polygon: &[Point2], listing_limit: usize) -> Option<Self> {
         let mut listings = Vec::new();
         for index in 0..polygon.len() {
@@ -3778,9 +3640,6 @@ impl EdgeBands {
         (self.band(start.min(end)), self.band(start.max(end)))
     }
 
-    /// The whole band heights from the lowest vertex to `v`, clamped to the
-    /// bands. Every step is monotone, so the band never decreases as `v`
-    /// grows.
     fn band(&self, v: f64) -> usize {
         let last = self.last_band;
         let position = ((v - self.v_min) / self.band_height).floor();
@@ -3790,9 +3649,6 @@ impl EdgeBands {
         cadmpeg_core::convert::truncate_f64_to_usize(position).map_or(last, |band| band.min(last))
     }
 
-    /// The edges listed in the band of `point`: every edge whose `v` range
-    /// holds `point.v`, which are the only edges a ray toward positive `u`
-    /// can cross. `None` when `point` is not finite.
     fn at(&self, point: Point2) -> Option<&[usize]> {
         if !point.is_finite() {
             return None;
@@ -3801,11 +3657,6 @@ impl EdgeBands {
         Some(&self.edges[self.starts[band]..self.starts[band + 1]])
     }
 
-    /// Edges, some more than once, among them every edge that
-    /// [`segment_box_excludes`] does not exclude for `point` and `tolerance`.
-    /// The reach doubles that test's margin, which leaves room for rounding
-    /// millions of times larger than its few ulps. `None` when `point` or
-    /// `tolerance` is not finite.
     fn near(
         &self,
         point: Point2,
@@ -3826,9 +3677,6 @@ impl EdgeBands {
     }
 }
 
-/// Checks each triangle edge interval between polygon boundary intersections.
-/// A simple polygon that contains the complete triangle boundary contains its interior.
-/// A test the work budget cuts short answers false.
 struct CheckedPlanarPolygon<'a> {
     boundary: &'a TrimPolygon,
     tolerance: f64,
@@ -3938,7 +3786,6 @@ fn polygon_contains_triangle(boundary: &[Point2], triangle: [Point2; 3], toleran
         .is_some_and(|polygon| polygon.contains_triangle(triangle))
 }
 
-/// [`polygon_contains`] without the boundary band.
 fn polygon_strictly_contains(polygon: &[Point2], point: Point2, tolerance: f64) -> bool {
     crossings_odd(polygon, 0..polygon.len(), point)
         && !polygon_boundary_within(polygon, point, tolerance)
@@ -3975,7 +3822,6 @@ fn boxes_strictly_separated_2d(
         || first_min.v - second_max.v > clearance
 }
 
-/// Convexity of an already simple polygon.
 fn polygon_is_convex(boundary: &[Point2]) -> bool {
     let mut orientation = 0.0;
     for index in 0..boundary.len() {
@@ -4012,8 +3858,6 @@ fn polygon_bounds(polygon: &[Point2]) -> Option<(Point2, Point2)> {
     Some((minimum, maximum))
 }
 
-/// Whether `outer` contains `inner`. Both polygons passed the owning trim's
-/// simplicity check. `None` when the budget is spent.
 fn polygon_inside_polygon(
     inner: &TrimPolygon,
     outer: &TrimPolygon,
@@ -4057,8 +3901,6 @@ fn polygon_inside_polygon(
     Some(!boundaries_meet(inner, outer, tolerance, work)?)
 }
 
-/// Whether an edge of `first` meets an edge of `second`, as
-/// [`segments_intersect`] answers. `None` when the budget is spent.
 fn boundaries_meet(
     first: &TrimPolygon,
     second: &TrimPolygon,
@@ -4089,8 +3931,6 @@ fn boundaries_meet(
     Some(false)
 }
 
-/// Whether two simple polygons overlap or touch. `None` when the budget is
-/// spent.
 fn polygons_overlap(
     first: &TrimPolygon,
     second: &TrimPolygon,
@@ -4337,13 +4177,6 @@ struct SurfaceMeasure {
     normal: Option<Vector3>,
 }
 
-/// Whether `point` lies more than `tolerance` outside the box of `nurbs`'s
-/// poles on some axis, so that no point of the surface fits it.
-///
-/// Over its knot domain a surface whose weights are all positive lies in the
-/// convex hull of its poles. An evaluated point leaves that hull by rounding
-/// only, far less than [`EPS_POLE_BOX_ROUNDING`] of the coordinate scale. A
-/// weight of zero or less gives no such bound, so the answer is then `false`.
 fn outside_pole_box(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     point: Point3,
@@ -4393,7 +4226,6 @@ fn surface_measure(
     surface_measure_with(ctx, surface, point, fit_tolerance, true)
 }
 
-/// The residual [`surface_measure`] states, without its normal.
 fn surface_residual(
     ctx: &DecodeContext<'_>,
     surface: &SolvedSurfaceGeometry,

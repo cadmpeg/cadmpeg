@@ -28,13 +28,9 @@ use crate::object_graph::{has_owner_slot, persistent_identity};
 pub(super) const COMPONENTS: &str = "_Component";
 const REPRESENTATIONS: &str = "_BagRepsList";
 const POSITION: &str = "_Position";
-/// The field of a definition or an instance that lists its value records.
 const VALUES: &str = "_AttrForLiterals";
-/// The class of a record that lists the user's value records.
 const USER_VALUES: &str = "ParameterSet";
 
-/// The structure of the first graph that stores a product definition, with the
-/// constraints between its components and the show states in `displays`.
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -100,7 +96,6 @@ pub(super) fn read(
     Ok(Some(structure))
 }
 
-/// One object graph and the records of all graphs.
 #[derive(Clone, Copy)]
 pub(super) struct Graph<'r, 'a> {
     pub(super) named: &'r NamedRecords<'a>,
@@ -116,8 +111,6 @@ impl<'r, 'a> Graph<'r, 'a> {
         self.named.record(self.graph.id, entity_id)
     }
 
-    /// The representations that the instance lists. `None` for one that the
-    /// graph does not store.
     fn representations(
         self,
         instance: &'r NamedRecord<'a>,
@@ -126,9 +119,6 @@ impl<'r, 'a> Graph<'r, 'a> {
         members.into_iter().map(move |member| self.record(member?))
     }
 
-    /// The representation of a part names its shapes in `_Reps`. The
-    /// representation of an assembly has no such field, or in a legacy run
-    /// declares the role without storing shapes.
     fn document_kind(self, instance: &'r NamedRecord<'a>) -> Option<ProductDefinitionKind> {
         let mut kind = None;
         for representation in self.representations(instance).flatten() {
@@ -147,8 +137,6 @@ impl<'r, 'a> Graph<'r, 'a> {
         kind
     }
 
-    /// The transform of the only rigid `_Position` among the representations
-    /// that the instance lists.
     fn position(self, instance: &'r NamedRecord<'a>) -> Option<Transform> {
         let mut transforms = self.representations(instance).filter_map(|record| {
             let position = record?.properties().reals(POSITION)?;
@@ -158,9 +146,6 @@ impl<'r, 'a> Graph<'r, 'a> {
         transforms.next().is_none().then_some(transform)
     }
 
-    /// An instance stands at the frame of its assembly where every listed
-    /// representation is stored and states that it has no position. A legacy
-    /// instance without a stored position charges the assumption.
     fn placement(self, instance: &'r NamedRecord<'a>) -> Placement {
         if self.graph.legacy {
             let mut positions = Vec::new();
@@ -223,15 +208,11 @@ impl<'r, 'a> Graph<'r, 'a> {
     }
 }
 
-/// Whether the record is a product definition: it names itself as its
-/// reference product, or it has no owner and has a component field.
 fn is_definition(record: &NamedRecord<'_>) -> bool {
     record.fields().entity("_RefProduct") == Some(record.entity.entity_id)
         || (!has_owner_slot(&record.object.head) && record.fields().contains(COMPONENTS))
 }
 
-/// The part number that a definition prefix names. A prefix outside the
-/// compact form names it by its first field.
 fn part_number(record: &NamedRecord<'_>) -> Option<String> {
     let prefix = record.entity.definition_prefix();
     let entry = compact_entries(prefix, record.catalog)
@@ -240,7 +221,6 @@ fn part_number(record: &NamedRecord<'_>) -> Option<String> {
     stated(&entry.value)
 }
 
-/// A value that the user added to a definition or an instance.
 struct ListedValue<'r, 'a> {
     record: &'r NamedRecord<'a>,
     /// The name that the user gave the value, or else the name of its record.
@@ -249,22 +229,17 @@ struct ListedValue<'r, 'a> {
 }
 
 impl ListedValue<'_, '_> {
-    /// Whether the value repeats a parameter of another document.
     fn is_external(&self) -> bool {
         self.record.repeats_parameter()
     }
 }
 
-/// The product structure that one object graph stores.
 struct GraphStore<'c, 'r, 'a> {
     ctx: &'c DecodeContext<'c>,
     graph: Graph<'r, 'a>,
 }
 
 impl<'r, 'a> GraphStore<'_, 'r, 'a> {
-    /// The user's values of a definition or an instance, in stored order.
-    /// Several records can list one set, so each list and each text is charged
-    /// again.
     fn user_values(
         &self,
         record: &'r NamedRecord<'a>,
@@ -300,8 +275,6 @@ impl<'r, 'a> GraphStore<'_, 'r, 'a> {
         Ok(values)
     }
 
-    /// Adds the members of `field` of `record` to `pending`, the last one
-    /// first.
     fn list(
         &self,
         record: &NamedRecord<'_>,
@@ -318,7 +291,6 @@ impl<'r, 'a> GraphStore<'_, 'r, 'a> {
     }
 }
 
-/// A length is in millimetres and an angle in degrees.
 fn attribute_value(value: StoredValue<'_>) -> Option<AttributeValue> {
     match value {
         StoredValue::Real(value) => AttributeValue::float(value),

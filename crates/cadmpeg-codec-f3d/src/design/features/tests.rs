@@ -57,7 +57,6 @@ fn a_sketch_takes_the_display_name_of_the_placement_that_names_its_scope() {
     assert_ne!(other.name, "Mounting holes");
 }
 
-/// A stream that states no order leaves the features of the other streams.
 #[test]
 fn a_stream_without_an_order_states_no_feature() {
     let other = STREAM.replace("Design1", "Design2");
@@ -133,7 +132,6 @@ fn a_scope_without_states_is_suppressed_in_the_families_that_change_a_body() {
     }
 }
 
-/// The name of the feature of `scope` and whether a loss names it composed.
 fn named(scope: DesignParameterScope) -> (String, bool) {
     let scopes = [scope];
     let timelines = synthetic_feature_timelines(&scopes);

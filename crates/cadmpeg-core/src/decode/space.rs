@@ -18,7 +18,6 @@ impl SpaceId {
     /// The root input space, registered first by every decode.
     pub const ROOT: SpaceId = SpaceId(0);
 
-    /// Creates a session-local address-space identifier.
     pub(crate) const fn from_index(index: usize) -> Self {
         Self(index)
     }

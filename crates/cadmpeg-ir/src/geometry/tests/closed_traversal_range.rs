@@ -15,7 +15,6 @@ fn endpoints(geometry: &SolvedCurveGeometry) -> Option<[f64; 2]> {
         .map(crate::topology::IncreasingParameterInterval::endpoints)
 }
 
-/// A degree-1 square loop over the clamped knot domain `[1, 5]`.
 fn clamped_square() -> NurbsCurve {
     NurbsCurve::from_lanes(
         1,

@@ -371,7 +371,6 @@ mod tests {
         assert_flag_byte(3, super::CommonFrame::legacy_inactive_modules);
     }
 
-    /// State byte `index` reads as an unset flag, a set flag, or neither.
     #[track_caller]
     fn assert_flag_byte(
         index: usize,

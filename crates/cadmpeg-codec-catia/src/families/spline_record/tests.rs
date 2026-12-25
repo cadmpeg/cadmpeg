@@ -885,7 +885,6 @@ fn u32_space_spline_refuses_a_knot_count_that_its_bytes_cannot_hold() {
     assert!(space_spline(&oversized).is_none());
 }
 
-/// The implicit interior multiplicity does not depend on the integer width.
 #[test]
 fn implicit_interior_knots_follow_the_degree_in_both_widths() {
     for (degree, multiplicity) in [(1_u32, 1_u32), (2, 1), (3, 1), (5, 3)] {

@@ -23,7 +23,6 @@ use crate::loss::AlibreLossCode;
 
 const TOLERANCE_MM: f64 = 1.0e-6;
 
-/// A face of the body: its outward normal and a point on it.
 type Expected = ([f64; 3], [f64; 3]);
 
 const PLUS_X: Expected = ([1.0, 0.0, 0.0], [10.0, 0.0, 5.0]);
@@ -32,7 +31,6 @@ const PLUS_Y: Expected = ([0.0, 1.0, 0.0], [0.0, 15.0, 5.0]);
 const MINUS_Y: Expected = ([0.0, -1.0, 0.0], [0.0, -15.0, 5.0]);
 const TOP: Expected = ([0.0, 0.0, 1.0], [0.0, 0.0, 10.0]);
 
-/// The outward normal and the origin of a planar face.
 fn plane_of(ir: &CadIr, face: &FaceId) -> Option<Expected> {
     let face = ir.geometry.faces.iter().find(|f| &f.id == face)?;
     let surface = ir.geometry.surfaces.iter().find(|s| s.id == face.surface)?;
@@ -55,8 +53,6 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// Whether the planar face `face` has the outward normal and holds the point
-/// of `expected`.
 fn is_face(ir: &CadIr, face: &FaceId, expected: Expected) -> bool {
     let Some((normal, origin)) = plane_of(ir, face) else {
         return false;
@@ -70,8 +66,6 @@ fn is_face(ir: &CadIr, face: &FaceId, expected: Expected) -> bool {
     (dot(normal, want) - 1.0).abs() <= TOLERANCE_MM && dot(offset, want).abs() <= TOLERANCE_MM
 }
 
-/// The faces of the body that have the outward normal and hold the point of
-/// `expected`.
 fn faces_at(ir: &CadIr, expected: Expected) -> Vec<&FaceId> {
     ir.geometry
         .faces
@@ -81,7 +75,6 @@ fn faces_at(ir: &CadIr, expected: Expected) -> Vec<&FaceId> {
         .collect()
 }
 
-/// The name that the name table of the design gives to `face`.
 fn name_of_face<'a>(ir: &'a CadIr, face: &FaceId) -> Option<&'a TopoName> {
     ir.design
         .names
@@ -91,7 +84,6 @@ fn name_of_face<'a>(ir: &'a CadIr, face: &FaceId) -> Option<&'a TopoName> {
         .as_ref()
 }
 
-/// The role of the generated name of the one face at `expected`.
 fn role_at(ir: &CadIr, expected: Expected) -> Option<GenerationRole> {
     let faces = faces_at(ir, expected);
     let [face] = faces.as_slice() else {
@@ -103,7 +95,6 @@ fn role_at(ir: &CadIr, expected: Expected) -> Option<GenerationRole> {
     }
 }
 
-/// The face that the pick of the sketch `feature` is the name of.
 fn sketch_face<'a>(ir: &'a CadIr, feature: &str) -> Option<&'a FaceId> {
     let FeatureOperation::Sketch(id) = operation(ir, feature) else {
         panic!("sketch feature");
@@ -130,15 +121,11 @@ fn sketch_face<'a>(ir: &'a CadIr, feature: &str) -> Option<&'a FaceId> {
     Some(face_of_name(ir, name).expect("the name table names the face"))
 }
 
-/// Asserts that the sketch `feature` lies on the face `expected`, and that
-/// the pick is the name of that face.
 fn assert_sketch_on(ir: &CadIr, feature: &str, expected: Expected) {
     let face = sketch_face(ir, feature).unwrap_or_else(|| panic!("{feature} resolves"));
     assert!(is_face(ir, face, expected), "{feature}: {expected:?}");
 }
 
-/// The faces that the edge picks of the fillet `feature` name, as the pair of
-/// faces beside each edge.
 fn fillet_edges<'a>(ir: &'a CadIr, feature: &str) -> Vec<Vec<&'a FaceId>> {
     let FeatureOperation::Fillet(fillet) = operation(ir, feature) else {
         panic!("fillet");
@@ -167,8 +154,6 @@ fn fillet_edges<'a>(ir: &'a CadIr, feature: &str) -> Vec<Vec<&'a FaceId>> {
         .collect()
 }
 
-/// Asserts that the fillet `feature` rounds exactly the edges between the
-/// pairs of faces `expected`, in order.
 fn assert_fillet_edges(ir: &CadIr, feature: &str, expected: &[[Expected; 2]]) {
     let edges = fillet_edges(ir, feature);
     assert_eq!(edges.len(), expected.len(), "{feature}");
@@ -319,8 +304,6 @@ fn the_lateral_faces_of_an_extrusion_are_its_sides() {
     }
 }
 
-/// The curve of the sketch entity that generated the face at `expected`, for a
-/// face whose name states a generator and no discriminator.
 fn generating_curve(ir: &CadIr, expected: Expected) -> &PlanarCurve {
     let faces = faces_at(ir, expected);
     let [face] = faces.as_slice() else {

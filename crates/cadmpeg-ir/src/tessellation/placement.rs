@@ -95,7 +95,6 @@ impl TessellationMesh<FinitePoint3, FiniteVector3> {
         })
     }
 
-    /// The mesh with the opposite corner order in each triangle.
     fn turned_over(self) -> Self {
         let turned = |triangles: Vec<[u32; 3]>| {
             triangles
@@ -151,19 +150,16 @@ impl TessellationMesh<FinitePoint3, FiniteVector3> {
     }
 }
 
-/// Whether placing by `placement` turns each triangle.
 fn turns_triangles(placement: Transform) -> bool {
     placement.orientation().is_some_and(|sign| sign < 0.0)
 }
 
-/// Exchange the values of the last two corners of each triangle.
 fn turn_corners<T>(values: &mut [T]) {
     for corners in values.chunks_exact_mut(3) {
         corners.swap(1, 2);
     }
 }
 
-/// The map of normals under a transform.
 struct NormalMap {
     placement: Transform,
     /// The columns of a positive multiple of the inverse transpose of the

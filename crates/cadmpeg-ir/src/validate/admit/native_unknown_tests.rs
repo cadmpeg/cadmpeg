@@ -4,7 +4,6 @@ use super::{admit_with_annotations, admit_with_native_unknowns, RHINO_DRAFT};
 use crate::unknown::{NativeUnknownRecord, UnknownRecord};
 use cadmpeg_core::serde_erase::json;
 
-/// The native-link rules and the arena order rule.
 const NATIVE_LINKS_AND_ORDER: &super::Admission =
     &super::Admission::new(NATIVE_LINKS_AND_ORDER_RULES, false);
 

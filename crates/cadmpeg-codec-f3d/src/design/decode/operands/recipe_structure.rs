@@ -23,8 +23,6 @@ pub(crate) fn edge_recipe_structure(
     edge_recipe_structure_within(ctx, &WorkBudget::new(RECIPE_SIDE_SEARCH_WORK), program)
 }
 
-/// Decode the edge-recipe structure within `budget`. A search that exhausts
-/// the budget yields no structure.
 pub(crate) fn edge_recipe_structure_within(
     ctx: &DecodeContext<'_>,
     budget: &WorkBudget,
@@ -64,14 +62,10 @@ pub(in crate::design::decode) fn edge_recipe_prelude_length(
     Some(length)
 }
 
-/// Whether an edge-recipe program names the two faces of its edge and stores
-/// the endpoint clause count zero.
 pub(crate) fn names_faces_without_clauses(program: &[i32]) -> bool {
     matches!(program, [-1, -1, 2, 0, -1..=1, 1, -1..=1, 0, -1..=1])
 }
 
-/// The face-reference count `word` of a clause when `words` words follow it.
-/// Each reference takes an ordinal and a delimiter.
 pub(super) fn clause_face_count(word: i32, words: usize) -> Option<usize> {
     usize::try_from(word)
         .ok()
@@ -290,7 +284,6 @@ pub(super) enum RecipeSideGrammar {
 }
 
 impl RecipeSideGrammar {
-    /// The words after the delimiter between two sides.
     pub(super) fn delimiter(self, words: &[i32]) -> Option<&[i32]> {
         match self {
             Self::Edge => recipe_ordinal_tag(words),
@@ -299,7 +292,6 @@ impl RecipeSideGrammar {
     }
 }
 
-/// The words after the tag that follows an operand ordinal of a recipe.
 pub(crate) fn recipe_ordinal_tag(words: &[i32]) -> Option<&[i32]> {
     matches!(words.first(), Some(-1..=1)).then(|| &words[1..])
 }
@@ -478,8 +470,6 @@ pub(crate) fn face_recipe_structure(
     face_recipe_structure_within(ctx, &WorkBudget::new(RECIPE_SIDE_SEARCH_WORK), program)
 }
 
-/// Decode the face-recipe structure within `budget`. A search that exhausts
-/// the budget yields no structure.
 pub(crate) fn face_recipe_structure_within(
     ctx: &DecodeContext<'_>,
     budget: &WorkBudget,

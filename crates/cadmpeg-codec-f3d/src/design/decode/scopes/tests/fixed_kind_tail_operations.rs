@@ -54,7 +54,6 @@ fn tested_surface_offset_operation(
     surface_offset_operation_and_losses(bytes, records, scope).0
 }
 
-/// The decoded Offset Surface operation and the loss codes its reading adds.
 pub(super) fn surface_offset_operation_and_losses(
     bytes: &[u8],
     records: &crate::metastream::IndexedRecordOffsets,

@@ -23,8 +23,6 @@ enum Expected {
     Limits(f64, f64),
 }
 
-/// Whether the stated deviations are the expected ones; expected limits are
-/// deviations about `nominal`.
 fn tolerance_matches(
     actual: Option<&DimensionTolerance>,
     nominal: f64,
@@ -39,8 +37,6 @@ fn tolerance_matches(
         if close(lower.get(), low) && close(upper.get(), high))
 }
 
-/// The radius of the cylinder of a target face, or of the circle of a target
-/// edge.
 fn target_radius(topology: &Value, target: &PmiTarget) -> Option<f64> {
     let find = |arena: &str, id: &str| {
         topology[arena]
@@ -63,8 +59,6 @@ fn target_radius(topology: &Value, target: &PmiTarget) -> Option<f64> {
     geometry["value"]["radius"].as_f64()
 }
 
-/// Workbook dimensions, their tolerances and targets, frames and datums, and
-/// the same annotations at geometry depth, from one full decode.
 #[test]
 fn nist_ctc_01_transfers_its_annotations() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -370,8 +364,6 @@ fn transfers_feature_control_frames_and_datums(result: &DecodeResult) {
     }
 }
 
-/// The annotations are model records: a geometry-depth decode states the same
-/// PMI as the full decode.
 fn states_its_annotations_at_geometry_depth(bytes: &[u8], full: &DecodeResult) {
     let geometry = cadmpeg_test_support::depth::assert_geometry_agrees_with_decoded(
         &InventorCodec,

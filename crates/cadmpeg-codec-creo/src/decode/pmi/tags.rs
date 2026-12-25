@@ -206,7 +206,6 @@ pub(in crate::decode) fn transfer(
     Ok(())
 }
 
-/// The target that a datum tag's definition leader selects.
 #[derive(Debug, Clone, PartialEq)]
 enum DatumTarget {
     Unresolved,
@@ -248,7 +247,6 @@ fn datum_target(
     }
 }
 
-/// Counts of the datum targets of one decode, by selection rule.
 #[derive(Debug, Default)]
 struct TargetCounts {
     surface: usize,
@@ -289,7 +287,6 @@ impl TargetCounts {
     }
 }
 
-/// The unique bounded face of visible surface `id`.
 fn unique_surface_face(ir: &CadIr, id: u32) -> Option<PmiTarget> {
     let surface =
         crate::identity::compose_checked::<SurfaceId>(&crate::identity::VISIBGEOM_SURFACE, id)

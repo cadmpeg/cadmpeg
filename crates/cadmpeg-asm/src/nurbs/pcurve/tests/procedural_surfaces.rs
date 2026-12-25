@@ -871,8 +871,6 @@ fn revision_revolution_uses_the_shared_tails_solved_cache_domain() {
     }
 }
 
-/// The surface cache that `record` resolves through the subtype table of
-/// `active`.
 fn resolve_surface_cache(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     record: &[u8],
@@ -981,8 +979,6 @@ fn spring_layout_walks_both_integer_widths() {
     }
 }
 
-/// An open subtype scope `name` with two surface supports, their pcurves, the
-/// range `[-2, 3]`, and discontinuity lists of one, no, and two values.
 fn curve_context_record(name: &str, int_width: RefWidth) -> Vec<u8> {
     let mut bytes = vec![0x0f];
     push_ident(&mut bytes, name);
@@ -1070,8 +1066,6 @@ fn intersection_layout_walks_modern_and_legacy_names_at_both_widths() {
     }
 }
 
-/// Decodes the curve `record` with a subtype table that holds the surface scope
-/// `support` as entry 0 and then `record`.
 fn decode_over_support(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     support: &str,
@@ -1397,8 +1391,6 @@ fn an_early_close_projection_takes_the_curve_after_its_subtype() {
     }
 }
 
-/// The source curve of a projection is a reference, and its supports are blocks or
-/// references. The source curve is not the solved curve.
 #[test]
 fn an_early_close_projection_does_not_take_a_curve_that_it_refers_to() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
@@ -1601,10 +1593,6 @@ fn surface_offset_layout_walks_both_integer_widths() {
     }
 }
 
-/// The decoder states the support context of a reversed intcurve cache on
-/// `-t`. Patching that context writes the record's subtype parameter again,
-/// for a reversed record, for a curve used only by reversed edges, and not
-/// when the two reversals cancel.
 #[test]
 fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
     use crate::sab::{Record, Token};

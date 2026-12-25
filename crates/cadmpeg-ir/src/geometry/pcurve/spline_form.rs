@@ -8,7 +8,6 @@ use crate::geometry::nurbs::solved::SplineFormError;
 use crate::math::{Point2, Point3, Vector3};
 use crate::units::FinitePoint2;
 
-/// `axis` times `factor`.
 fn scaled(axis: &FinitePoint2, factor: f64) -> Point2 {
     let axis = axis.as_raw();
     Point2::new(axis.u * factor, axis.v * factor)

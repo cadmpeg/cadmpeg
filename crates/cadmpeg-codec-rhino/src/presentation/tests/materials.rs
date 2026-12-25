@@ -71,12 +71,6 @@ fn legacy_material_preserves_core_appearance_and_switches() {
     assert!(!material.disable_lighting);
 }
 
-/// The pre-2009 transparency substitution rests on the stamp.
-///
-/// The same bytes give diffuse under an old stamp and the stored
-/// [128, 128, 128] under none, so an unstamped archive emits a color the
-/// archive does not vouch for - unless diffuse already equals the stored
-/// color, where both readings agree and nothing was substituted.
 #[test]
 fn unstamped_legacy_material_charges_the_transparency_stamp_loss() {
     let bytes = legacy_material_bytes([5, 6, 7, 8]);

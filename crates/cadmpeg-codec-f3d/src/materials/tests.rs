@@ -67,8 +67,6 @@ pub(super) fn raw_body_map_pair(
     }
 }
 
-/// `InstanceProperties.bin` with three appearance records: two of `KnownSchema`
-/// and, between them, one of a schema the archive does not define.
 fn three_record_instance() -> Vec<u8> {
     let mut instance = Vec::new();
     for (schema, guid) in [
@@ -464,7 +462,6 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
     );
 }
 
-/// The appearance that `assignment` selects from `appearance` alone.
 fn selected<'a>(
     appearance: &'a cadmpeg_ir::appearance::Appearance,
     assignment: &crate::records::references::DesignMaterialAssignment,
@@ -927,8 +924,6 @@ fn duplicate_face_assignments_with_conflicting_colors_state_none() {
 
 mod generated_appearance;
 
-/// The head of the `record.unreadable` loss that gives up the first Protein
-/// asset entry of a generated archive.
 const PROTEIN_ENTRY_HEAD: &str =
     "part archive-entry \"FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein\" ";
 
@@ -1210,7 +1205,6 @@ fn decode_transfers_generated_sketch_curve_link() {
     assert_eq!((link.role, link.closure), (2, 3));
 }
 
-/// The one sketch-curve link a synthetic archive carries under `form`.
 fn decoded_sketch_link(
     form: SketchLinkForm<'_>,
 ) -> Option<crate::records::sketch_links::SketchCurveLink> {
@@ -1473,9 +1467,6 @@ fn protein_revision_suffix_distinguishes_visual_record_identity() {
     .is_err());
 }
 
-/// A report carrying the unconditional appearance loss that
-/// `build_container_report` and `build_geometry_report` state before appearance
-/// decoding runs.
 fn appearance_loss_report() -> cadmpeg_ir::codec::DecodeBody {
     {
         let mut body =
@@ -1519,8 +1510,6 @@ fn material_losses(report: &cadmpeg_ir::codec::DecodeBody) -> Vec<&str> {
         .collect()
 }
 
-/// The candidate window is the strings between the library identifier and the
-/// visual token, and the token itself is outside it.
 #[test]
 fn a_body_node_candidate_reads_the_strings_between_the_marker_and_the_visual_token() {
     const LIBRARY: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
@@ -1553,9 +1542,6 @@ fn a_body_node_candidate_reads_the_strings_between_the_marker_and_the_visual_tok
     );
 }
 
-/// Each sequence of up to six strings over the standard library, another
-/// library with its material token, two nodes and an unnamed string, read at
-/// every token by one window and by a direct scan.
 #[test]
 fn a_moving_body_node_window_reads_the_strings_of_each_token() {
     const STANDARD: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
@@ -1645,8 +1631,6 @@ mod appearance_assignments;
 
 mod bulkstream;
 
-/// A generic appearance whose diffuse color is opaque and whose transparency
-/// is `transparency`.
 fn transparent_generic_record(transparency: f64) -> cadmpeg_protein::DecodedRecord {
     use cadmpeg_protein::property::{DecodedProperty, PropertyContent, PropertyValue};
     appearance_record(

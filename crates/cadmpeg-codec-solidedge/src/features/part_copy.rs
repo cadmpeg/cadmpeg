@@ -23,9 +23,6 @@ use crate::container::DocStreams;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
-/// The definition of the document that site object `site` names, or `None`
-/// where its link does not read. `known` states of each definition whether its
-/// link reads.
 fn source_document<'a>(
     ctx: &DecodeContext<'a>,
     streams: &DocStreams<'_, 'a>,
@@ -182,9 +179,6 @@ pub(super) fn project<'a>(
     Ok(())
 }
 
-/// State the result body of an unsuppressed part copy that is the only feature
-/// that can change a body, when the document has one design body and the
-/// timeline is built to its end.
 pub(crate) fn resolve_bodies(designed: &[BodyId], ir: &mut CadIr, losses: &mut Vec<LossNote>) {
     let root = ir
         .model

@@ -52,7 +52,6 @@ fn placing(prototype: ProductDefinitionId, key: &str, transform: [[f64; 4]; 3]) 
     )
 }
 
-/// Adds `occurrence` after the occurrences the definition `owner` owns.
 pub(super) fn place(ir: &mut CadIr, owner: &ProductDefinitionId, occurrence: Occurrence) {
     ir.model
         .product_definitions
@@ -64,8 +63,6 @@ pub(super) fn place(ir: &mut CadIr, owner: &ProductDefinitionId, occurrence: Occ
     ir.model.occurrences.push(occurrence);
 }
 
-/// Points `inner` at a new definition stored in `document`, which is not
-/// read.
 fn place_inner_externally(ir: &mut CadIr, document: ExternalDocument) {
     let external =
         ProductDefinitionId::mint("test:model:product-definition#external").expect("identity");
@@ -81,25 +78,18 @@ fn place_inner_externally(ir: &mut CadIr, document: ExternalDocument) {
         .prototype = external;
 }
 
-/// The move by (100, 0, 0).
 const MOVE_X: [[f64; 4]; 3] = [
     [1.0, 0.0, 0.0, 100.0],
     [0.0, 1.0, 0.0, 0.0],
     [0.0, 0.0, 1.0, 0.0],
 ];
 
-/// The turn of +z onto +x and +x onto −z, then the move by (0, 50, 0).
 const TURN_AND_MOVE_Y: [[f64; 4]; 3] = [
     [0.0, 0.0, 1.0, 0.0],
     [0.0, 1.0, 0.0, 50.0],
     [-1.0, 0.0, 0.0, 0.0],
 ];
 
-/// The box from (0, 0, 0) to (2, 3, 4), its body moved by (0, 0, 5), in the
-/// `block` definition. The root definition owns `top` and `single`. `single`
-/// places `block` by (100, 0, 0). `top` places the `assembly` definition,
-/// which lists no body, by (100, 0, 0); `assembly` owns `inner`, which places
-/// `block`, turning +z onto +x and +x onto −z and moving by (0, 50, 0).
 fn placed_block() -> CadIr {
     let mut ir = cuboid([0.0; 3], [2.0, 3.0, 4.0]);
     ir.geometry.bodies[0].transform = Transform::affine([
@@ -152,18 +142,6 @@ fn assert_point(quantity: &Quantity<crate::value::Point>, expected: [f64; 3]) {
     }
 }
 
-/// `single`: the body's centroid (1, 1.5, 2) moves to (1, 1.5, 7), then to
-/// (101, 1.5, 7); its box to (100, 0, 5)..(102, 3, 9).
-///
-/// `inner`: `top ∘ inner ∘ body` maps `p` to
-/// `R(p + (0, 0, 5)) + (0, 50, 0) + (100, 0, 0)` with `R(x, y, z) = (z, y,
-/// −x)`. The centroid (1, 1.5, 7)
-/// turns to (7, 1.5, −1) and moves to (107, 51.5, −1); the box
-/// x ∈ [0, 2], y ∈ [0, 3], z ∈ [5, 9] turns to x ∈ [5, 9], z ∈ [−2, 0] and
-/// moves to (105, 50, −2)..(109, 53, 0).
-///
-/// `top`: its prototype lists no body; its subtree places the body through
-/// `inner` by the same composition, so the rows are those of `inner`.
 #[test]
 fn rows_are_placed_by_the_body_transform_then_the_occurrence_chain() {
     let ir = placed_block();
@@ -267,8 +245,6 @@ fn rows_are_placed_by_the_body_transform_then_the_occurrence_chain() {
     );
 }
 
-/// No row, no transform, and every document quantity unavailable with the
-/// space's reason, which the document histogram counts once.
 fn assert_no_rows(report: &MeasureReport, reason: UnavailableReason, entity: &str) {
     assert!(report.bodies().is_empty());
     assert!(report.faces().is_empty());
@@ -357,8 +333,6 @@ fn an_external_prototype_in_the_subtree_gives_no_rows() {
     );
 }
 
-/// `top` places `block` twice, through `inner` and through a second child:
-/// one row per body cannot hold both instances.
 #[test]
 fn a_body_placed_twice_in_the_subtree_gives_no_rows() {
     let mut ir = placed_block();
@@ -372,8 +346,6 @@ fn a_body_placed_twice_in_the_subtree_gives_no_rows() {
     );
 }
 
-/// An occurrence of a definition that lists no body and has no child has
-/// no body to measure; its document quantities are not a measured zero.
 #[test]
 fn an_occurrence_with_no_body_in_its_subtree_gives_no_rows() {
     let mut ir = placed_block();
@@ -398,8 +370,6 @@ fn an_occurrence_with_no_body_in_its_subtree_gives_no_rows() {
     assert_eq!(category, Some(Category::Undefined));
 }
 
-/// Without `top`, nothing places `assembly`, so the chain from `inner`
-/// stops at a definition that is not the root.
 #[test]
 fn a_chain_whose_owner_is_not_placed_gives_no_rows() {
     let mut ir = placed_block();
@@ -511,9 +481,6 @@ fn path_of(keys: &[&str]) -> cadmpeg_ir::design::selection::OccurrencePath {
     )
 }
 
-/// The root places an assembly as `outer`, which places `assembly` as `top`,
-/// and `top` states an override that lifts `inner` by 10. The query of
-/// `inner` and the enumeration of the instances give one placement.
 #[test]
 fn an_override_of_an_occurrence_below_the_top_places_its_nested_instance() {
     let mut ir = placed_block();
@@ -573,8 +540,6 @@ fn an_override_of_an_occurrence_below_the_top_places_its_nested_instance() {
     }
 }
 
-/// The root lists no body for `inner` in `top`, so neither query of that
-/// instance holds one.
 #[test]
 fn an_instance_shows_the_bodies_that_a_definition_above_lists_for_it() {
     let mut ir = placed_block();
@@ -597,8 +562,6 @@ fn an_instance_shows_the_bodies_that_a_definition_above_lists_for_it() {
     }
 }
 
-/// `placed_block` with the root also placing `assembly` at the identity as
-/// `again`, so that `inner` has two instances.
 fn assembly_placed_twice() -> CadIr {
     let mut ir = placed_block();
     place(
@@ -630,13 +593,6 @@ fn in_occurrence_through(ir: &CadIr, above: &[&str], key: &str) -> MeasureReport
     .expect("measured")
 }
 
-/// `inner` through `top` is placed as in
-/// `rows_are_placed_by_the_body_transform_then_the_occurrence_chain`, with
-/// its centroid at (107, 51.5, −1). Through `again`, the identity, the
-/// centroid is `inner`'s own (7, 51.5, −1). Without a listed occurrence the
-/// owner of `inner` is placed twice and the chain is broken; through
-/// `single`, which does not place that owner, it is broken too, and a
-/// listed occurrence that repeats breaks it.
 #[test]
 fn listed_occurrences_select_one_instance_of_a_reused_subassembly() {
     let ir = assembly_placed_twice();

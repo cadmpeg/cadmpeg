@@ -630,7 +630,6 @@ impl TryFrom<FeatureDraftConstructionTerminalLaneWire> for FeatureDraftConstruct
     }
 }
 
-/// Decode exact ordered draft construction references without assigning semantic roles.
 pub(in crate::native) fn feature_draft_construction_references(
     container: &Container,
 ) -> Result<Vec<FeatureDraftConstructionReference>, cadmpeg_core::CodecError> {
@@ -670,7 +669,6 @@ pub(in crate::native) fn feature_draft_construction_references(
     Ok(output)
 }
 
-/// Decode exact counted compact-index lanes preceding draft construction graphs.
 pub(in crate::native) fn feature_draft_construction_index_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureDraftConstructionIndexLane>, cadmpeg_core::CodecError> {
@@ -733,7 +731,6 @@ pub(in crate::native) fn feature_draft_construction_index_lanes(
     Ok(lanes)
 }
 
-/// Reconstruct ordered logical payloads from resolved draft index lanes.
 pub(in crate::native) fn feature_draft_construction_payloads(
     container: &Container,
     lanes: &[FeatureDraftConstructionIndexLane],
@@ -769,7 +766,6 @@ pub(in crate::native) fn feature_draft_construction_payloads(
     Ok(output)
 }
 
-/// Reconstruct ordered logical payloads from complete draft construction graphs.
 pub(in crate::native) fn feature_draft_construction_graph_payloads(
     container: &Container,
     lanes: &[FeatureDraftConstructionIndexLane],
@@ -837,7 +833,6 @@ pub(in crate::native) fn feature_draft_construction_graph_payloads(
     Ok(output)
 }
 
-/// Decode complete shifted-binary64 lanes from reconstructed draft graph payloads.
 pub(in crate::native) fn feature_draft_construction_binary64_lanes(
     _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
@@ -877,7 +872,6 @@ pub(in crate::native) fn feature_draft_construction_binary64_lanes(
     )
 }
 
-/// Decode complete shifted-binary32 lanes from reconstructed draft graph payloads.
 pub(in crate::native) fn feature_draft_construction_binary32_lanes(
     container: &Container,
     payloads: &[FeatureDraftConstructionGraphPayload],
@@ -912,7 +906,6 @@ pub(in crate::native) fn feature_draft_construction_binary32_lanes(
     )
 }
 
-/// Decode canonical printable strings from reconstructed draft graph payloads.
 pub(in crate::native) fn feature_draft_construction_graph_strings(
     container: &Container,
     payloads: &[FeatureDraftConstructionGraphPayload],
@@ -953,7 +946,6 @@ pub(in crate::native) fn feature_draft_construction_graph_strings(
     Ok(strings)
 }
 
-/// Decode complete identity frames from reconstructed draft construction payloads.
 pub(in crate::native) fn feature_draft_construction_identity_frames(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
@@ -990,7 +982,6 @@ pub(in crate::native) fn feature_draft_construction_identity_frames(
     )
 }
 
-/// Decode complete end-anchored terminal lanes from draft construction payloads.
 pub(in crate::native) fn feature_draft_construction_terminal_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureDraftConstructionTerminalLane>, cadmpeg_core::CodecError> {

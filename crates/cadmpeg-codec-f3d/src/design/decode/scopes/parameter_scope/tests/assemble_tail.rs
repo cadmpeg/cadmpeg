@@ -8,7 +8,6 @@ use crate::test_support::{indexed_header, lp_utf16, push_reference_u64};
 
 const SCOPE: u32 = 100;
 const CONSTRUCTION: u32 = 121;
-/// The tail offset of the feature ordinal in `scope_bytes`.
 const KIND_END: usize = 172;
 
 struct Tail<'a> {

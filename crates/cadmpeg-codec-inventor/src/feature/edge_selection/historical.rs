@@ -19,7 +19,6 @@ use crate::pmdc::{state_content_header, u32_list_with_context, Cursor, PmDcRefer
 
 mod state;
 
-/// The largest generator array that the reader admits in a direct edge selector.
 // resource-cap: MAX_SELECTOR_GENERATORS = 1
 const MAX_SELECTOR_GENERATORS: usize = 5;
 
@@ -100,7 +99,6 @@ pub(in crate::feature) fn parse(
     }))
 }
 
-/// Whether every secondary name of the selector is a feature source index of its segment.
 pub(super) fn secondary_names_known(selector: &StoredSelector, features: &HashSet<u32>) -> bool {
     selector
         .secondary
@@ -128,20 +126,12 @@ pub(in crate::feature) fn links(
 
 #[derive(Clone, Debug)]
 pub(in crate::feature) struct SelectedEdge {
-    /// The matched owner with the lowest record index.
     pub(in crate::feature) owner: i64,
-    /// Number of matched owners, all with the same geometry.
     pub(in crate::feature) owners: usize,
     pub(in crate::feature) item: u32,
     pub(in crate::feature) geometry: EdgeGeometry,
-    /// Entity indexes of the two faces that use the owner, when the edge has
-    /// exactly one matched owner and its coedge ring holds two distinct faces.
     pub(in crate::feature) faces: Option<[i64; 2]>,
-    /// A matched owner carries a matching attribute whose qualifier is not
-    /// zero.
     pub(in crate::feature) qualifier_assumed: bool,
-    /// Whether the geometry samples the fitted spline approximation of a
-    /// procedural carrier.
     pub(in crate::feature) fitted: bool,
 }
 
@@ -238,7 +228,6 @@ pub(in crate::feature) fn selected(
         .collect())
 }
 
-/// An edge treatment whose edges join the stored input revisions.
 #[derive(Clone, Copy)]
 enum Treatment {
     Fillet,
@@ -279,9 +268,6 @@ pub(crate) fn selection_sources<'a>(
     sources(collection, property, false)
 }
 
-/// The selector source indexes of the listed items of an edge collection.
-/// An item that stores an empty index-reference list selects no edge and
-/// contributes no source.
 pub(crate) fn listed_sources<'a>(
     collection: &crate::feature::PmDcFeatureProperty,
     property: impl Fn(PmDcReference) -> Option<&'a crate::feature::PmDcFeatureProperty>,
@@ -473,8 +459,6 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Join the selectors of the edge treatments of `nodes` to the edges of the
-/// state before each treatment, and keep the result in the inventory.
 fn join_input_states(
     ctx: &DecodeContext<'_>,
     nodes: &[Node],
@@ -566,7 +550,6 @@ fn join_input_states(
     Ok(())
 }
 
-/// The joins that a loss reads its input edges from.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EdgeJoin {
     /// The input-state join.
@@ -578,7 +561,6 @@ enum EdgeJoin {
     Either,
 }
 
-/// The ids of the input edges of `join` that `assumed` holds of.
 fn joined_ids(
     inventory: &crate::feature::FeatureInventory,
     join: EdgeJoin,
@@ -598,7 +580,6 @@ fn joined_ids(
         .collect()
 }
 
-/// The number of features that name one of `ids` as an input edge.
 fn features_selecting(operations: &Operations, ids: &HashSet<HistoricalEdgeId>) -> usize {
     operations
         .values()
@@ -612,8 +593,6 @@ fn features_selecting(operations: &Operations, ids: &HashSet<HistoricalEdgeId>) 
         .count()
 }
 
-/// The note that `note` makes of a count of features, or none where the count
-/// is zero.
 fn counted_note(
     count: usize,
     note: impl FnOnce(usize) -> cadmpeg_ir::report::loss::LossNote,
@@ -624,8 +603,6 @@ fn counted_note(
     }
 }
 
-/// One note counting the features that select a named edge that the state
-/// before the feature holds in several pieces.
 pub(super) fn pieces_losses(
     inventory: &crate::feature::FeatureInventory,
     operations: &Operations,
@@ -636,8 +613,6 @@ pub(super) fn pieces_losses(
     })
 }
 
-/// One note counting the features that use a selected input
-/// edge with several matched owners of identical geometry.
 pub(super) fn ambiguous_owner_losses(
     inventory: &crate::feature::FeatureInventory,
     operations: &Operations,
@@ -648,8 +623,6 @@ pub(super) fn ambiguous_owner_losses(
     })
 }
 
-/// One note counting the features that select an input edge whose geometry
-/// samples the fitted spline approximation of a procedural carrier.
 pub(super) fn fitted_losses(
     inventory: &crate::feature::FeatureInventory,
     operations: &Operations,
@@ -660,8 +633,6 @@ pub(super) fn fitted_losses(
     })
 }
 
-/// One note counting the features that select an input edge through a
-/// matching attribute whose qualifier is not zero.
 pub(super) fn qualifier_losses(
     inventory: &crate::feature::FeatureInventory,
     operations: &Operations,

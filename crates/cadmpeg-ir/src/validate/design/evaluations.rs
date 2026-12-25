@@ -153,7 +153,6 @@ pub(in crate::validate) fn check_resulting_position(
     !resultless
 }
 
-/// Whether `position` is `After(Container(c))` for an ordered container `c`.
 fn after_ordered_container(index: &DesignRecords<'_>, position: PositionKey<'_>) -> bool {
     matches!(
         position,
@@ -162,7 +161,6 @@ fn after_ordered_container(index: &DesignRecords<'_>, position: PositionKey<'_>)
     )
 }
 
-/// The positions of a scope's current states.
 fn current_positions<'a>(index: &DesignRecords<'a>, scope: &str) -> BTreeSet<PositionKey<'a>> {
     index
         .scopes
@@ -177,9 +175,6 @@ fn current_positions<'a>(index: &DesignRecords<'a>, scope: &str) -> BTreeSet<Pos
         .unwrap_or_default()
 }
 
-/// The evaluation rules. `max_chain_depth` is the caller's ceiling on a chain
-/// of state bases, `ResourceLimits::max_state_chain_depth`; a longer chain
-/// refuses the session.
 pub(super) fn check_evaluations(
     index: &DesignRecords<'_>,
     max_chain_depth: u64,
@@ -456,7 +451,6 @@ pub(super) fn is_stateless(
     Some(definition.operation.cannot_change_state())
 }
 
-/// The bodies a definition lists in `bodies` and in its `instance_bodies`.
 fn listed_bodies(definition: &ProductDefinition) -> impl Iterator<Item = &crate::ids::BodyId> {
     definition.bodies.iter().chain(
         definition

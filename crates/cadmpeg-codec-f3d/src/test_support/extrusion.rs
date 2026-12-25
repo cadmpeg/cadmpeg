@@ -24,7 +24,6 @@ use crate::records::topology::construction::{
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-/// An end at `length` that no draft changes.
 pub(crate) fn distance(length: f64) -> TravelEnd {
     TravelEnd::Distance {
         length,
@@ -32,7 +31,6 @@ pub(crate) fn distance(length: f64) -> TravelEnd {
     }
 }
 
-/// A travel from the plane of the profile along its normal.
 pub(crate) fn travel(operation: DesignExtrudeOperation, sides: TravelSides) -> ExtrudeTravel {
     ExtrudeTravel {
         operation,
@@ -42,8 +40,6 @@ pub(crate) fn travel(operation: DesignExtrudeOperation, sides: TravelSides) -> E
     }
 }
 
-/// A shifted prologue from the profile plane with its operation field at
-/// `operation_offset`.
 pub(crate) fn shifted_prologue(
     operation: DesignExtrudeOperation,
     operation_offset: u64,
@@ -69,7 +65,6 @@ pub(crate) fn shifted_prologue(
     }
 }
 
-/// The extrusion of `profile` that `scope` states.
 pub(crate) fn extrusion(
     scope: &DesignParameterScope,
     profile: ProfileRef,
@@ -86,7 +81,6 @@ pub(crate) fn extrusion(
     }
 }
 
-/// An extrusion of `profile` by one millimeter to a new body.
 pub(crate) fn new_body(scope: &DesignParameterScope, profile: ProfileRef) -> Extrusion<'_> {
     let sides = TravelSides::One(distance(1.0));
     extrusion(
@@ -96,7 +90,6 @@ pub(crate) fn new_body(scope: &DesignParameterScope, profile: ProfileRef) -> Ext
     )
 }
 
-/// The prologue of a new body from its profile plane along its normal.
 pub(crate) fn prologue(
     extent: DesignExtrudeExtent,
     start: DesignExtrudeStart,
@@ -122,7 +115,6 @@ pub(crate) fn prologue(
     }
 }
 
-/// The group of `members` at `record` of the scope at `scope`.
 pub(crate) fn group(
     scope: u32,
     record: u32,
@@ -155,7 +147,6 @@ pub(crate) fn group(
     .unwrap()
 }
 
-/// The group at `record` that holds the profile of the scope at `scope`.
 pub(crate) fn profile_group(scope: u32, record: u32) -> DesignConstructionOperandGroup {
     let role = DesignConstructionOperandRole::ExtrudeProfile;
     group(scope, record, &[record + 1], role)
@@ -184,7 +175,6 @@ pub(crate) fn parameter(record: u32, role: &str, unit: &str, value: f64) -> Desi
     .unwrap()
 }
 
-/// The record by which the scope at `scope` owns the parameter that follows it.
 pub(crate) fn owner(scope: u32, record: u32) -> DesignParameterOwner {
     DesignParameterOwner::try_from(DesignParameterOwnerWire {
         id: format!("{STREAM}:design-parameter-owner#{record}"),

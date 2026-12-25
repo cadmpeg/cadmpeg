@@ -96,9 +96,6 @@ pub(crate) fn expand_member<R: Read>(
     })
 }
 
-/// Holds the declared size of member `entry`, named `name`, to
-/// [`MAX_INFLATED_ENTRY_BYTES`], and to the per-expansion allowance of `ctx`
-/// when the member is compressed.
 fn check_member_size<R>(
     ctx: &DecodeContext<'_>,
     name: &str,
@@ -123,13 +120,6 @@ where
     Ok(())
 }
 
-/// Copies the ZIP `source` member by member, in its order and with its
-/// methods, with the bytes that `change` makes of each member. `open` gives
-/// the expanded bytes of a member, and `archive` names the archive in an error.
-///
-/// A Zstandard member that `change` leaves alone is copied as stored, so the
-/// output carries the frame of the source byte for byte. An edited one cannot
-/// be written as Zstandard: it is written as Deflate, with a note that names it.
 pub(crate) fn rewrite<'source, Expanded: AsRef<[u8]>>(
     ctx: &DecodeContext<'_>,
     source: &'source [u8],
@@ -238,8 +228,6 @@ mod tests {
         assert_eq!(session.resource_refusal(), None);
     }
 
-    /// A member larger than the 16 MiB a context with no input allows expands, because the
-    /// session reads the archive that holds it as input, as on read.
     #[test]
     fn a_zstandard_member_above_the_base_allowance_expands() {
         let plain = (0..17_u32 * 1024 * 1024)

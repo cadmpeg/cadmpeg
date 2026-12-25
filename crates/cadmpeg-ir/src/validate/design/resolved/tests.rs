@@ -78,8 +78,6 @@ fn a_resolved_state_is_closed_over_ids_in_no_topology() {
     );
 }
 
-/// The baseline with configuration `configuration` overriding feature
-/// `fillet`'s definition with a stored definition of `bodies`.
 fn stored_override(configuration: usize, bodies: Vec<BodyId>) -> CadIr {
     let mut ir = document();
     ir.design.configurations[configuration]
@@ -142,9 +140,6 @@ fn the_current_geometry_names_its_own_entities() {
     assert_finding(&ir, "which is no record of the current geometry's edges");
 }
 
-/// The baseline with evaluations after `extrude`, each of its own
-/// configuration: `e0` on `Empty`, whose delta has an owner entry for a body
-/// that no state holds, `e1` on `e0`, and `e2` and `e3` on `e1`.
 fn owner_chain() -> CadIr {
     let mut ir = document();
     for (at, base) in [(0, None), (1, Some(0)), (2, Some(1)), (3, Some(1))] {
@@ -169,7 +164,6 @@ fn owner_chain() -> CadIr {
     ir
 }
 
-/// The evaluations whose resolved state has the owner entry of `e0`.
 fn with_owner_entry(ir: &CadIr) -> BTreeSet<String> {
     design_findings(ir)
         .into_iter()

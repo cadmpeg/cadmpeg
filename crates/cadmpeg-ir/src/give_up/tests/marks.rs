@@ -7,7 +7,6 @@ use super::{assert_no_dangling_reference, lose, run, seed};
 use crate::topology::Unstated;
 use crate::CadIr;
 
-/// A scope that loses roots keeps its other roots in their order.
 #[test]
 fn a_scope_that_loses_a_root_keeps_its_other_roots() {
     use crate::design::container::{Container, UnorderedKind};
@@ -83,7 +82,6 @@ fn a_scope_that_loses_a_root_keeps_its_other_roots() {
             && scope.unstated == Some(Unstated::Members)));
 }
 
-/// The Error findings of `ir`.
 fn error_messages(ir: &CadIr) -> Vec<String> {
     crate::validate::validate_neutral(ir)
         .expect("validation runs")
@@ -94,8 +92,6 @@ fn error_messages(ir: &CadIr) -> Vec<String> {
         .collect()
 }
 
-/// A scope and a configuration that lose a configuration keep the rest of
-/// what they state, and say that they do not state all of it.
 #[test]
 fn a_lost_configuration_marks_its_scope_and_the_configurations_it_is_the_parent_of() {
     use crate::validate::design::fixture::{document, id};
@@ -123,8 +119,6 @@ fn a_lost_configuration_marks_its_scope_and_the_configurations_it_is_the_parent_
     assert_eq!(error_messages(&ir), Vec::<String>::new());
 }
 
-/// A definition that loses an occurrence keeps its other values, and the
-/// occurrence's prototype keeps all of its own.
 #[test]
 fn a_lost_occurrence_marks_the_definition_that_owns_it() {
     use crate::validate::design::fixture::id;
@@ -161,8 +155,6 @@ fn a_lost_occurrence_marks_the_definition_that_owns_it() {
     assert_eq!(error_messages(&ir), Vec::<String>::new());
 }
 
-/// A lost body takes its topology, and its definition and its scope keep
-/// the rest and are marked: no feature, container or parameter goes.
 #[test]
 fn a_lost_body_marks_its_definition_and_its_scope() {
     let mut ir = crate::validate::design::fixture::document();
@@ -194,9 +186,6 @@ where
     T::try_from(format!("test:process:{kind}#{key}")).unwrap()
 }
 
-/// A setup and a program that list an operation lose that step and keep the
-/// others when the operation is given up. The same mark drops an optional
-/// machine from each.
 #[test]
 fn a_setup_and_a_program_lose_a_listed_record() {
     use crate::process::setup::{ProgramStep, Step};
@@ -260,8 +249,6 @@ fn a_setup_and_a_program_lose_a_listed_record() {
     assert_eq!(error_messages(&ir), Vec::<String>::new());
 }
 
-/// A preset that loses its tool keeps its technology, and so does each
-/// operation that uses the preset.
 #[test]
 fn a_preset_loses_its_tool() {
     use crate::process::technology::JetCut;
@@ -290,8 +277,6 @@ fn a_preset_loses_its_tool() {
     assert_eq!(error_messages(&ir), Vec::<String>::new());
 }
 
-/// A step that binds a lost parameter goes, and its setup and its program
-/// keep the others.
 #[test]
 fn a_step_that_binds_a_lost_parameter_goes() {
     use crate::design::dimension::{Dimension, ParamRef};

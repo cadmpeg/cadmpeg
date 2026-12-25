@@ -22,9 +22,6 @@ use crate::test_support::plan_at;
 use crate::test_support::test_closed_cylinder::solid_cylinder;
 use crate::{IgesCodec, IgesVersion};
 
-/// The solid cylinder whose bottom and top cap boundaries each state
-/// `geometry` over `[0, end]` as their parameter curve in the cap's plane,
-/// whose `u` and `v` are the model x and y.
 fn cylinder_with_cap_pcurves(geometry: &PcurveGeometry, end: f64) -> CadIr {
     let mut ir = solid_cylinder();
     for cap in ["bottom", "top"] {
@@ -92,14 +89,8 @@ fn crowded_nurbs_circle() -> PcurveGeometry {
     }
 }
 
-/// The fraction of a range that the steps comparing a use with its coedge
-/// take from their starts.
 const DIRECTION_STEP: f64 = 1.0e-3;
 
-/// Whether the one parameter curve use of each coedge on a plane in `ir`
-/// runs in the coedge's traversal: its point a thousandth along its
-/// interval, on the plane, lies nearer the coedge's point a thousandth along
-/// its traversal than the one a thousandth before the traversal's end.
 fn plane_uses_run_with_their_coedges(ir: &CadIr) -> bool {
     use cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
     use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point};
@@ -244,8 +235,6 @@ fn caps_bounded_by_clockwise_circle_pcurves_keep_their_faces() {
     assert_round_trip(&cylinder_with_cap_pcurves(&cap_circle(false), TAU));
 }
 
-/// A closed pcurve whose parameter is not proportional to its edge's is
-/// still run in the direction of its edge use.
 #[test]
 fn caps_bounded_by_crowded_nurbs_circles_keep_their_faces() {
     assert_round_trip(&cylinder_with_cap_pcurves(&crowded_nurbs_circle(), 1.0));

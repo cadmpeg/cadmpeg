@@ -134,8 +134,6 @@ pub(crate) fn read<'a>(
     })
 }
 
-/// Whether the unchanged reading of the corner, control, relief, and secondary
-/// forms is the most likely one, not a proven one.
 fn assumed_treatment(values: &Operands) -> bool {
     !(values.corner_form == (8, 3)
         && matches!(
@@ -162,7 +160,6 @@ fn unchanged(
             .is_some_and(|names| !names.contains_key(&source))
 }
 
-/// The loss of an unchanged corner that has an assumed treatment form.
 fn assumed_treatment_loss(values: &Operands, node: &Node) -> Option<LossNote> {
     assumed_treatment(values).then(|| {
         InventorLossCode::FeatureCornerTreatmentAssumed.note(format!(
@@ -179,7 +176,6 @@ fn assumed_treatment_loss(values: &Operands, node: &Node) -> Option<LossNote> {
     })
 }
 
-/// The loss of an unchanged corner that selects more than one attachment edge.
 fn unchanged_edges_loss(values: &Operands, node: &Node) -> Option<LossNote> {
     let count = values.selection_sources.len();
     (count > 1).then(|| {
@@ -208,11 +204,8 @@ fn result_shared(source: &PmDcFeature, plate: &PmDcFeature) -> bool {
         .is_some_and(|plate_result| operands::same(pair.0, *plate_result))
 }
 
-/// The property count of a separate Corner Seam.
 const SEAM_SLOTS: usize = 20;
 
-/// The seam form and relief of a separate Corner Seam, or why the record has
-/// no seam reading.
 fn seam_read(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Result<SeamRead, &'static str> {
     let token = source.identity.segment_token.as_str();
     let slots = source.properties.references();
@@ -261,8 +254,6 @@ fn seam_read(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Result<SeamRe
     })
 }
 
-/// Whether `edges` names two edges of features that precede the seam in the
-/// history.
 fn seam_edges(
     edges: &EdgeRead,
     seam: u64,
@@ -284,7 +275,6 @@ fn seam_edges(
     Ok(())
 }
 
-/// Project unchanged corners and retain effectful corner controls.
 pub(in crate::feature) fn project(
     projected: &mut [HistoryItem<'_>],
     operations: &mut Operations,
@@ -566,7 +556,6 @@ pub(in crate::feature) fn project(
     Ok(added)
 }
 
-/// Preserve a source spelling, including an empty value, on the design feature.
 fn option(
     options: &mut cadmpeg_ir::design::options::NativeOptions,
     name: &str,

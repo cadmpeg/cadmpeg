@@ -16,11 +16,8 @@ use crate::units::FinitePoint3;
 use crate::CadIr;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
-/// Distance within which a stated parameter equals the expected one.
 const EPS_PARAMETER: f64 = 1.0e-12;
 
-/// A document whose one edge lies on `curve`, states no range, and runs from
-/// the first of `vertices` to the last.
 fn unranged(curve: SolvedCurveGeometry, vertices: &[Point3]) -> CadIr {
     let mut ir = CadIr::empty();
     let vertex = |key: usize| VertexId::mint(format!("test:model:vertex#{key}")).expect("id");
@@ -53,8 +50,6 @@ fn unranged(curve: SolvedCurveGeometry, vertices: &[Point3]) -> CadIr {
     ir
 }
 
-/// [`unranged`] on the part `range` of `source`, run against it where `sense`
-/// is false.
 fn unranged_on_trim(
     source: SolvedCurveGeometry,
     range: [f64; 2],
@@ -82,8 +77,6 @@ fn unranged_on_trim(
     ir
 }
 
-/// The plan for the edge of `ir`, whose direction a use fixes where
-/// `directed` is true.
 fn plan(ir: &CadIr, directed: bool) -> Option<EdgeRangePlan> {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
@@ -91,8 +84,6 @@ fn plan(ir: &CadIr, directed: bool) -> Option<EdgeRangePlan> {
     unstated_edge_ranges(&ctx, &index, &ir.geometry, |_| directed).expect("no resource limit")
 }
 
-/// The range that the plan states for the edge of `ir`, and whether the plan
-/// exchanges its ends.
 fn planned_range(mut ir: CadIr, directed: bool) -> Option<([f64; 2], bool)> {
     let plan = plan(&ir, directed)?;
     let start = ir.geometry.edges[0].start().cloned();
@@ -102,7 +93,6 @@ fn planned_range(mut ir: CadIr, directed: bool) -> Option<([f64; 2], bool)> {
     edge.param_range().map(|range| (range.get(), exchanged))
 }
 
-/// [`planned_range`] of the edge of [`unranged`].
 fn stated_range(
     curve: SolvedCurveGeometry,
     vertices: &[Point3],
@@ -111,7 +101,6 @@ fn stated_range(
     planned_range(unranged(curve, vertices), directed)
 }
 
-/// The point of [`unit_circle`] at `angle`.
 fn on_circle(angle: f64) -> Point3 {
     Point3::new(angle.cos(), angle.sin(), 0.0)
 }
@@ -128,7 +117,6 @@ fn unit_circle() -> SolvedCurveGeometry {
     )
 }
 
-/// The degree-1 curve through `poles` with a knot at each whole parameter.
 fn path(poles: &[[f64; 2]], periodic: bool) -> SolvedCurveGeometry {
     let last = u32::try_from(poles.len() - 1).expect("few poles");
     let mut knots = vec![0.0];
@@ -207,8 +195,6 @@ fn a_closed_edge_states_the_whole_of_a_curve_that_closes_at_its_vertex() {
     assert_eq!(planned_range(bottom, true), None);
 }
 
-/// Sweeps of a circle: the angle of the end of a third of a turn is past the
-/// sweep by one rounding step.
 const SWEEPS: [f64; 6] = [FRAC_PI_2, TAU / 3.0, PI, 3.2, 1.5 * PI, 6.0];
 
 #[test]
@@ -249,7 +235,6 @@ fn an_edge_over_a_trim_across_the_seam_of_a_periodic_spline_spans_the_trim() {
     assert_range(planned_range(trimmed, true), [0.0, 1.0], false);
 }
 
-/// The distances from the curve that the plan reports for the edge of `ir`.
 fn off_curve(ir: &CadIr) -> Vec<f64> {
     let plan = plan(ir, true).expect("a plan");
     plan.off_curve

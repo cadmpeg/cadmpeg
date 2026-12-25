@@ -124,9 +124,7 @@ pub struct XtStream<'a> {
 /// A stream byte range that a bounded read did not consume.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XtRemainder {
-    /// Ordinal of the stream in the caller's stream list.
     pub(crate) stream: usize,
-    /// Unconsumed range in that stream.
     pub(crate) range: Range<usize>,
 }
 

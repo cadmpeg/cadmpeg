@@ -23,7 +23,6 @@ use cadmpeg_ir::CadIr;
 
 use crate::feature::node::NodeKind;
 
-/// Curve ends by sketch, endpoint record and placement.
 type EndpointRoles<'a> =
     BTreeMap<&'a SketchId, BTreeMap<(&'a str, usize), Vec<(EntityRole<Planar>, FinitePoint2)>>>;
 
@@ -241,15 +240,11 @@ pub(super) fn project(
     Ok(losses)
 }
 
-/// The center roles that circle-center records state, by point entity, and
-/// the records they take the place of.
 struct CenterRoles {
     roles: HashMap<SketchEntityId, Vec<EntityRole<Planar>>>,
     stated: HashSet<SketchConstraintId>,
 }
 
-/// Bind each circle-center record whose point lies at its curve's center within
-/// `tolerance`. A record whose point lies elsewhere stays a native relation.
 fn center_roles(
     entities: &[crate::sketch::read::ReadEntity],
     constraints: &[crate::sketch::read::ReadConstraint],
@@ -294,9 +289,6 @@ fn center_roles(
     centers
 }
 
-/// The curve ends that name each endpoint record. The curves of one sketch
-/// that share a native record are the placements of one block curve, numbered
-/// in stored order.
 fn endpoint_roles(entities: &[crate::sketch::read::ReadEntity]) -> EndpointRoles<'_> {
     let mut roles: EndpointRoles<'_> = BTreeMap::new();
     let mut placements = HashMap::<(&SketchId, &str), usize>::new();

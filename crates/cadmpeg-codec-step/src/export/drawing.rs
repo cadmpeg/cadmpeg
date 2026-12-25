@@ -32,7 +32,6 @@ mod extent;
 
 use extent::Extents;
 
-/// The drawings that are written and where each frame is in the file.
 #[derive(Default)]
 pub(super) struct Plan<'a> {
     sets: Vec<(&'a Drawing, &'a DrawingSet)>,
@@ -60,14 +59,12 @@ struct PlannedView<'a> {
     group: &'a [InstanceTarget<PmiTarget>],
 }
 
-/// One place of a view on a sheet.
 struct Listing<'a> {
     view: &'a str,
     position: Option<[f64; 2]>,
     rotation: Option<f64>,
 }
 
-/// A frame in the coordinates of the items of a sheet or a view.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Frame<'a> {
     area: &'a str,
@@ -76,7 +73,6 @@ pub(super) struct Frame<'a> {
 }
 
 impl Frame<'_> {
-    /// The point `at` and the rotation `rotation` of the frame in the area.
     pub(super) fn place(&self, at: [f64; 2], rotation: Option<Angle>) -> ([f64; 2], Option<f64>) {
         let [x, y] = turned(at, self.turn);
         let rotation = match rotation {
@@ -87,7 +83,6 @@ impl Frame<'_> {
     }
 }
 
-/// A presentation that is written as an item of a sheet or a view.
 pub(super) struct Placement<'a> {
     pub(super) area: &'a str,
     pub(super) item: Ref,
@@ -100,8 +95,6 @@ fn turned([x, y]: [f64; 2], turn: f64) -> [f64; 2] {
     [cos * x - sin * y, sin * x + cos * y]
 }
 
-/// Where a list of placed items is on its sheet, and what a view in it takes
-/// from the group and the sheet that list it.
 #[derive(Clone, Copy)]
 struct Base<'a> {
     position: Option<[f64; 2]>,
@@ -110,7 +103,6 @@ struct Base<'a> {
     group: Option<&'a ProjectionGroup>,
 }
 
-/// The drawings that the writer drops or reduces, by what is lost.
 #[derive(Default)]
 struct Charges<'a> {
     by_code: BTreeMap<(StepLossCode, &'static str), BTreeSet<&'a str>>,
@@ -231,8 +223,6 @@ impl<'a> Plan<'a> {
         plan
     }
 
-    /// The place of a point of `on` in the items of a sheet or a view that is
-    /// written.
     pub(super) fn place(
         &self,
         on: &DrawingId,
@@ -445,7 +435,6 @@ struct Writer<'b, 'a> {
     hidden: Vec<Ref>,
 }
 
-/// A written view, and the map by which a sheet places it.
 struct Mapped {
     origin: Ref,
     view: Ref,
@@ -453,7 +442,6 @@ struct Mapped {
 }
 
 impl<'a> Builder<'a> {
-    /// Writes the drawings that `plan` holds, with `placements` as items.
     pub(super) fn emit_drawings(
         &mut self,
         plan: Plan<'a>,
@@ -527,8 +515,6 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// The context of the sheets and the views: a plane in millimetres and
-    /// radians.
     fn emit_flat_context(&mut self) -> Ref {
         let length = self.emit_length_unit();
         let angle = self.emit_angle_unit();
@@ -681,7 +667,6 @@ impl<'a> Writer<'_, 'a> {
         self.area(drawing, reference);
     }
 
-    /// The curves and the texts of the template of a sheet.
     fn template(&mut self, planned: &PlannedSheet<'a>) -> Vec<Ref> {
         let Some(DrawingDefinition::Template(Template {
             geometry: Some(geometry),
@@ -867,7 +852,6 @@ impl<'a> Writer<'_, 'a> {
     }
 }
 
-/// An `AXIS2_PLACEMENT_2D`. A placement that states no rotation states no axis.
 pub(super) fn flat_placement(e: &mut Emitter, at: [f64; 2], rotation: Option<f64>) -> Ref {
     let x_axis = rotation.map(|rotation| {
         let [x, y] = turned([1.0, 0.0], rotation);

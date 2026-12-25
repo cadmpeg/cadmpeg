@@ -13,8 +13,6 @@ use crate::test_support::test_bytes::be32;
 use crate::test_support::test_container::tetrahedron_topology_catpart;
 use crate::test_support::test_feature_tree::{display_value, displayed_part, VP_GLOBAL, VP_MESH};
 
-/// A standard part with one solid, whose main body and geometrical set store
-/// `properties`.
 fn part(material_owner: u32, properties: &[(u32, &[Vec<u8>])]) -> Vec<u8> {
     let mut file = tetrahedron_topology_catpart();
     file.splice(16..16, displayed_part(Some(material_owner), properties));

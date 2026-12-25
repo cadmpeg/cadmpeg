@@ -19,28 +19,19 @@ const FORM_FLAGGED: u8 = 3;
 /// that sets one of them has another width.
 const COUNT_WIDTH: u8 = 0x3;
 
-/// One entry of a collection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Entry<'a> {
     pub(super) object: u32,
-    /// The text of the entry without its terminator; empty where the entry
-    /// stores none.
     pub(super) text: &'a [u8],
 }
 
-/// The entries of a collection and the count it states.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Listing<'a> {
     pub(super) declared: usize,
-    /// The entries before the first one that does not fit in the object.
     pub(super) entries: Vec<Entry<'a>>,
-    /// The form byte of a collection with entries, where the grammar of form 3
-    /// is an assumption.
     pub(super) assumed_form: Option<u8>,
 }
 
-/// The listing of the collection object `bytes`. A count that does not read is
-/// zero.
 pub(super) fn listing(bytes: &[u8]) -> Listing<'_> {
     let declared = View::u32_le_at(bytes, header::COUNT)
         .and_then(|count| usize::try_from(count).ok())
@@ -59,9 +50,6 @@ pub(super) fn listing(bytes: &[u8]) -> Listing<'_> {
     }
 }
 
-/// The object identifiers of the list of form 3 whose form byte stands at
-/// `form_at`. `None` for another form, for no entry and where an entry does not
-/// fit.
 pub(crate) fn flagged_objects(bytes: &[u8], form_at: usize) -> Option<Vec<u32>> {
     let found = listing(bytes.get(form_at.checked_sub(header::FORM)?..)?);
     let complete = bytes.get(form_at) == Some(&FORM_FLAGGED)

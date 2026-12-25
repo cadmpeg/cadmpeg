@@ -80,11 +80,6 @@ fn every_write_target_names_a_fixed_ascii_row() {
     }
 }
 
-/// Resolves the Global section of a Fixed ASCII file carrying `version_flag`.
-///
-/// The physical representation does not reach the Global resolver: Compressed
-/// ASCII and Binary are normalized to fixed cards before this point, so one
-/// resolved Global serves every representation in the matrix below.
 fn resolved_global(version_flag: &str) -> crate::global::GlobalRecord {
     let bytes = fixed_ascii_with_global(&global_with_version_flag(version_flag));
     let scan = crate::card::scan(&bytes).unwrap();
@@ -104,8 +99,6 @@ fn global_charges_dialect_unverified(global: &crate::global::GlobalRecord) -> bo
     dialect_loss(global).is_some_and(|note| expected.contains(&note.code))
 }
 
-/// One matrix row: a field-23 declaration and what each representation must
-/// classify it as.
 struct Case {
     /// Field 23 as written on the card; empty means the field is omitted.
     declaration: &'static str,
@@ -274,7 +267,6 @@ fn each_declaration_classifies_into_the_row_its_discriminants_match() {
     }
 }
 
-/// Whether `result` charges the dialect-unverified loss.
 fn charges_dialect_unverified(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
     result
         .report()

@@ -21,10 +21,6 @@ fn key(kind: &str, name: &str) -> String {
     format!("test:{kind}:entity#{name}")
 }
 
-/// A torus face whose loop holds an edge without a pcurve, an edge whose
-/// pcurve runs from `(2.6, -3.0)` to `(2.4, -pi)`, and an edge on the line
-/// `v = pi` from `u = 2.4` to `u = 2.6`: the second pcurve ends one turn of
-/// `v` below the start of the third.
 fn torus_loop() -> ProjectedBrep {
     let surface = SurfaceId::mint(key("surface", "torus")).unwrap();
     let face = FaceId::mint(key("face", "torus")).unwrap();

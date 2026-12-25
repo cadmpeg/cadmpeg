@@ -13,10 +13,6 @@ use crate::validate::design::fixture::{
     after, design_findings, document, evaluation, feature, id, stored, unresolved,
 };
 
-/// The baseline document with `bodies` cubes in its current state after the
-/// fillet, and `evaluations` stored states after features placed before
-/// it: the last on the current state, each other on the next. Evaluation `k`
-/// restates one point of cube `k % bodies`.
 pub(super) fn history(bodies: usize, evaluations: usize) -> CadIr {
     let mut ir = document();
     let cube = std::mem::take(&mut ir.geometry);
@@ -90,7 +86,6 @@ fn a_stored_history_of_many_bodies_is_valid() {
     assert!(findings.is_empty(), "{findings:#?}");
 }
 
-/// Prints the design-validation time of stored histories of growing size.
 #[test]
 #[ignore = "timing probe: cargo test -p cadmpeg-ir --lib -- --ignored --nocapture stored_history_cost"]
 fn stored_history_cost() {

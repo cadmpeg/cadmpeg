@@ -20,15 +20,11 @@ const EPS_NURBS_GEOMETRY: f64 = 1.0e-9;
 
 const EPS_PERIODIC_SWEEP: f64 = EPS_NURBS_GEOMETRY;
 
-/// The arc over `angles` on the knot `domain`, within the spans that one
-/// native carrier materializes.
 pub(crate) fn bounded_arc(angles: [f64; 2], domain: [f64; 2]) -> Option<RationalArc> {
     RationalArc::circular(angles, domain)
         .filter(|arc| f64::from(arc.spans()) <= crate::MAX_EXACT_ARC_SPANS)
 }
 
-/// The poles and the knots of one unit arc whose spline parameter states the
-/// angle `angle_at` at each of the increasing `breaks`.
 pub(crate) fn arc_through_breaks(
     breaks: &[f64],
     angle_at: impl Fn(f64) -> f64,
@@ -62,14 +58,6 @@ fn pcurve_weights_are_positive(nurbs: &PcurveNurbs) -> bool {
     }
 }
 
-/// Sink for carrier records whose lanes the IR carrier refuses.
-///
-/// The IR carrier states which lanes disagree; the codec states which source
-/// record stated them. The sink is created once by the top-level decode and
-/// threaded through every route, so no `return None`, `?` or `.ok()?` between
-/// a refusal and the report can drop it, and N refusals in one document stay N
-/// notes. Every reader that records a refusal names its record, so each note
-/// carries a source location instead of a bare lane count.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LaneRefusals {
     notes: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -88,11 +76,8 @@ pub(crate) struct LaneRefusals {
 /// the record gives up as a part (`catia.md`, Partial decode).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SourceFrame<'a> {
-    /// The part kind the frame is given up as.
     pub(crate) kind: &'static str,
-    /// The frame's offset in the `CATPart` image.
     pub(crate) offset: usize,
-    /// The frame's bytes.
     pub(crate) bytes: &'a [u8],
 }
 
@@ -108,19 +93,15 @@ struct RefusedFrame {
 }
 
 impl LaneRefusals {
-    /// An empty sink.
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    /// Take every refusal recorded so far, in the order the readers stated
-    /// them, and leave the sink empty.
     pub(crate) fn take_notes(&mut self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         self.refused = 0;
         std::mem::take(&mut self.notes)
     }
 
-    /// Append previously collected refusal notes in order.
     pub(crate) fn extend(
         &mut self,
         notes: impl IntoIterator<Item = cadmpeg_ir::report::loss::LossNote>,
@@ -128,8 +109,6 @@ impl LaneRefusals {
         self.notes.extend(notes);
     }
 
-    /// Record what an earlier read refused, as a new read of the same records
-    /// records it.
     pub(crate) fn repeat(&mut self, read: &Self) {
         self.notes.extend_from_slice(&read.notes);
         self.refused += read.refused;
@@ -140,23 +119,10 @@ impl LaneRefusals {
         }
     }
 
-    /// How many refusals the sink holds, with each refusal of a record
-    /// given up.
-    ///
-    /// The router reads this before and after a route, so it can state how
-    /// many records a route refused before it transferred no model.
     pub(crate) fn note_count(&self) -> usize {
         self.notes.len() + self.refused
     }
 
-    /// Give up the frame of every refused source record recorded so far, and
-    /// leave the sink without them. `image` is the kept record that holds the
-    /// whole file image, when the decode keeps one: each part then keeps only
-    /// the digest of its frame and links to that record.
-    ///
-    /// # Errors
-    ///
-    /// The refusal of a part a decode cannot give up (`DecodeParts`).
     pub(crate) fn take_given_up(
         &mut self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -189,10 +155,6 @@ impl LaneRefusals {
             .collect()
     }
 
-    /// Give up the source record framed by `frame`, whose carrier the
-    /// document then holds nowhere, for `cause` as `why` states: the IR
-    /// carrier refuses lanes that the record states. The give-up is the one
-    /// entry for the record, so a further refusal of it adds nothing.
     fn give_up(
         &mut self,
         frame: SourceFrame<'_>,
@@ -212,16 +174,12 @@ impl LaneRefusals {
         }
     }
 
-    /// Whether the sink holds the frame of `kind` at `offset` and has not
-    /// given it up yet.
     pub(crate) fn holds(&self, kind: &str, offset: usize) -> bool {
         self.given_up
             .iter()
             .any(|frame| frame.kind == kind && frame.offset == offset)
     }
 
-    /// Names `records` as dropped because they need the frame of `kind` at
-    /// `offset` that the sink holds.
     pub(crate) fn drop_with(
         &mut self,
         kind: &str,
@@ -337,7 +295,6 @@ impl LaneRefusals {
         self.notes.push(note);
     }
 
-    /// Retain the identity that prevented a carrier population from merging.
     pub(crate) fn push_annotation_collision(
         &mut self,
         error: &cadmpeg_ir::annotations::AnnotationIdentityCollision,
@@ -346,8 +303,6 @@ impl LaneRefusals {
             .push(crate::loss::CatiaLossCode::SourceAnnotationCollision.note(format!("{error}")));
     }
 
-    /// Record that the zero-entity endpoint-pair and endpoint-locus candidate
-    /// search reached its work bound.
     pub(crate) fn push_zero_entity_candidates_bounded(&mut self, limit: usize) {
         self.notes.push(
             crate::loss::CatiaLossCode::TopologyZeroEntityCandidatesBounded.note(format!(
@@ -797,8 +752,6 @@ impl LaneRefusals {
         )));
     }
 
-    /// State once that stations of the rolling-ball jet `object_id` take
-    /// their angle from their chord.
     pub(crate) fn push_rolling_ball_chord_angles(&mut self, object_id: u32, stations: usize) {
         let note = crate::loss::CatiaLossCode::GeometryRollingBallAngleAssumed.note(format!(
             "{stations} station(s) of the rolling-ball jet of object {object_id:#x} state angle \
@@ -821,8 +774,6 @@ impl LaneRefusals {
         }
     }
 
-    /// State once that a swept surface takes its profile from the target of
-    /// the sampled map at `source`.
     pub(crate) fn push_sampled_map_profile(&mut self, source: usize) {
         let note = crate::loss::CatiaLossCode::GeometrySampledMapProfileAssumed.note(format!(
             "A swept surface names the sampled parameter map at offset {source} as its profile; \
@@ -833,8 +784,6 @@ impl LaneRefusals {
         }
     }
 
-    /// State once that a rolling-ball tail inner-limit flag disagrees with its
-    /// maximal U limits and knot range while the limits are consistent.
     pub(crate) fn push_rolling_tail_flag_inferred(&mut self, source: usize) {
         let note = crate::loss::CatiaLossCode::GeometryRollingTailFlagInferred.note(format!(
             "A rolling-ball tail at offset {source} states an inner-limit flag that disagrees with \
@@ -845,7 +794,6 @@ impl LaneRefusals {
         }
     }
 
-    /// Report exhaustion of a bounded sheet patch search.
     pub(crate) fn push_sheet_patch_search_bounded(
         &mut self,
         search: &str,
@@ -859,8 +807,6 @@ impl LaneRefusals {
         );
     }
 
-    /// Record the `7C02` catalog candidates the catalog scan skipped at its
-    /// walk allowance.
     pub(crate) fn push_catalog_scan_bounded(&mut self, bounded_candidates: usize) {
         if bounded_candidates == 0 {
             return;
@@ -875,8 +821,6 @@ impl LaneRefusals {
         );
     }
 
-    /// Record the `7C08` object-graph candidates the graph scan skipped at its
-    /// walk allowance.
     pub(crate) fn push_object_graph_scan_bounded(&mut self, bounded_candidates: usize) {
         if bounded_candidates == 0 {
             return;
@@ -891,8 +835,6 @@ impl LaneRefusals {
         );
     }
 
-    /// Record the object heads that both head grammars cover in a document
-    /// without a head that settles the form.
     pub(crate) fn push_object_head_form_assumed(&mut self, assumed_heads: usize) {
         if assumed_heads == 0 {
             return;
@@ -906,8 +848,6 @@ impl LaneRefusals {
         );
     }
 
-    /// Record the relations that kept no parameter dependencies at the
-    /// per-input-byte allowance.
     pub(crate) fn push_relation_dependencies_bounded(&mut self, bounded_relations: usize) {
         if bounded_relations == 0 {
             return;
@@ -922,8 +862,6 @@ impl LaneRefusals {
         );
     }
 
-    /// Record the B5 faces whose carrier sense or loop orientation withheld the
-    /// complete topology plan.
     pub(crate) fn push_b5_faces_withheld(&mut self, face_object_ids: &[u32]) {
         self.notes.push(
             crate::loss::CatiaLossCode::TopologyB5FacesWithheld.note(format!(
@@ -935,8 +873,6 @@ impl LaneRefusals {
         );
     }
 
-    /// Record the B5 pcurves whose stored interval is not a span of their curve,
-    /// so that their edge uses state no pcurve.
     pub(crate) fn push_b5_pcurves_unspanned(&mut self, pcurve_object_ids: &[u32]) {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryPcurveSourceUseUntransferred.note(format!(
@@ -948,8 +884,6 @@ impl LaneRefusals {
         );
     }
 
-    /// Record a planar face whose loops were left unclassified because its
-    /// boundaries state more points than the classification bound.
     pub(crate) fn push_planar_boundary_bounded(&mut self, first_loop: &str, points: usize) {
         self.notes.push(
             crate::loss::CatiaLossCode::TopologyPlanarBoundaryBounded.note(format!(
@@ -961,8 +895,6 @@ impl LaneRefusals {
         );
     }
 
-    /// Record the B5 topology runs of one object stream that were read without
-    /// their isolated geometry at the attached-bytes allowance.
     pub(crate) fn push_b5_population_bounded(&mut self, bounded_runs: usize) {
         if bounded_runs == 0 {
             return;
@@ -978,7 +910,6 @@ impl LaneRefusals {
         );
     }
 
-    /// Record a B5 population whose surface resolution stopped at its bound.
     pub(crate) fn push_surface_resolution_bounded(&mut self) {
         self.notes.push(
             crate::loss::CatiaLossCode::TopologyObjectStreamWorkSliceExhausted.note(format!(
@@ -990,15 +921,12 @@ impl LaneRefusals {
         );
     }
 
-    /// Record that a standard-family topology evidence search reached its
-    /// local work bound. `detail` names the bound and the evidence it skipped.
     pub(crate) fn push_standard_search_bounded(&mut self, detail: impl std::fmt::Display) {
         self.notes.push(
             crate::loss::CatiaLossCode::TopologyStandardSearchBounded.note(detail.to_string()),
         );
     }
 
-    /// Record one refusal against the record that stated it.
     fn push(
         &mut self,
         record: impl std::fmt::Display,
@@ -1007,12 +935,6 @@ impl LaneRefusals {
         self.notes.push(lane_refusal_note(record, error));
     }
 
-    /// Record one refusal a lane solver stated, against the record that stated
-    /// the lanes.
-    ///
-    /// This is the sink for a solver that answers "no representation" without
-    /// an IR carrier error, such as a jet whose stored samples do not lower to
-    /// a B-spline.
     pub(crate) fn push_solver(&mut self, record: impl std::fmt::Display, detail: &str) {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryAnalyticPayloadInvalid.note(format!(
@@ -1021,8 +943,6 @@ impl LaneRefusals {
         );
     }
 
-    /// Record a free curve whose stored limits select no range of its knots.
-    /// The curve stays, without a wire edge.
     pub(crate) fn push_free_curve_limits(&mut self, source_offset: usize) {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryParameterRangeInvalid.note(format!(
@@ -1032,8 +952,6 @@ impl LaneRefusals {
         );
     }
 
-    /// Record a refused source-stated parameter range against the record that
-    /// stated it.
     fn push_range(&mut self, record: impl std::fmt::Display, range: [f64; 2]) {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryParameterRangeInvalid.note(format!(
@@ -1054,12 +972,6 @@ fn lane_refusal_note(
     ))
 }
 
-/// Whether a source-stated parameter range is readable, and a named refusal in
-/// the sink when it is not.
-///
-/// The range is a value the record states, so a non-finite bound or a bound pair
-/// that does not increase is a refused record. `strict` states whether the two
-/// bounds must differ.
 fn readable_range(range: [f64; 2], strict: bool, refusal: &mut LaneRefusals, record: &str) -> bool {
     let ordered = if strict {
         range[0] < range[1]
@@ -1073,12 +985,6 @@ fn readable_range(range: [f64; 2], strict: bool, refusal: &mut LaneRefusals, rec
     false
 }
 
-/// Record a carrier refusal against the record that stated it, and answer
-/// `None`.
-///
-/// A record of the right kind whose lanes the IR carrier refuses is not a
-/// record of another kind: the reader answers `None` for the record it is
-/// reading, and the refusal travels, named, in the sink the caller owns.
 pub(crate) fn note_refusal<T>(
     result: Result<T, cadmpeg_ir::geometry::nurbs::NurbsError>,
     refusal: &mut LaneRefusals,
@@ -1093,13 +999,6 @@ pub(crate) fn note_refusal<T>(
     }
 }
 
-/// Record a carrier refusal against the source record that stated it, give
-/// up that record's frame, and answer `None`.
-///
-/// This is [`note_refusal`] for a reader of a source carrier record, whose
-/// refused lanes leave the document without that carrier; a carrier the
-/// decoder derives from records it keeps, or a record the caller keeps in
-/// another form, goes through [`note_refusal`].
 pub(crate) fn give_up_refused<T>(
     result: Result<T, cadmpeg_ir::geometry::nurbs::NurbsError>,
     refusal: &mut LaneRefusals,
@@ -1121,7 +1020,6 @@ pub(crate) fn give_up_refused<T>(
     }
 }
 
-/// The poles a record states, refused at the first one that is not finite.
 pub(crate) fn finite_poles(
     field: &str,
     poles: Vec<Point3>,
@@ -1138,7 +1036,6 @@ pub(crate) fn finite_poles(
         .collect()
 }
 
-/// The weights a record states, refused at the first one no pole can carry.
 pub(crate) fn usable_weights(
     field: &str,
     weights: Vec<f64>,
@@ -1156,11 +1053,6 @@ pub(crate) fn usable_weights(
         .collect()
 }
 
-/// Reverse a pcurve over an increasing source-stated range.
-///
-/// Invalid source ranges and reconstructed NURBS lanes record a refusal. A
-/// NURBS pcurve with a negative weight and a non-finite analytic
-/// reconstruction return `None`.
 pub(crate) fn reverse_pcurve_geometry(
     geometry: &PcurveGeometry,
     range: [f64; 2],
@@ -1186,11 +1078,6 @@ pub(crate) fn reverse_pcurve_geometry(
     reversed
 }
 
-/// Reverse a supported model-space curve over an increasing native range.
-///
-/// Invalid source ranges and reconstructed NURBS lanes record a refusal,
-/// as in [`reverse_pcurve_geometry`]. Unsupported geometry and non-finite
-/// analytic reconstructions return `None`.
 pub(crate) fn reverse_curve_geometry(
     geometry: &CurveGeometry,
     range: [f64; 2],
@@ -1280,7 +1167,6 @@ pub(crate) fn reverse_curve_geometry(
     }
 }
 
-/// Reverse a NURBS carrier in the stated parameter chart.
 pub(crate) fn reverse_nurbs_curve(
     curve: &NurbsCurve,
     range: [f64; 2],
@@ -1318,13 +1204,6 @@ fn domain_endpoint(
     (lower..=upper).contains(&parameter).then_some(parameter)
 }
 
-/// Normalize the parameter interval for a model-space carrier.
-///
-/// The interval is a value the record states, so a non-finite bound, a bound
-/// pair that does not increase, and a circular sweep this reader cannot
-/// normalize are each a refused record named in the sink, not a record of
-/// another kind. The remaining `None` exits re-read a domain the IR carrier
-/// already refined.
 pub(crate) fn canonical_model_curve_range(
     geometry: &CurveGeometry,
     range: [f64; 2],
@@ -1457,7 +1336,6 @@ pub(crate) fn reverse_helix_definition(
     })()
 }
 
-/// Normalize an increasing circular interval to the canonical one-turn domain.
 pub(crate) fn canonical_periodic_range(range: [f64; 2]) -> Option<[f64; 2]> {
     let sweep = range[1] - range[0];
     if !sweep.is_finite() || sweep <= 0.0 || sweep > std::f64::consts::TAU + EPS_PERIODIC_SWEEP {
@@ -1550,7 +1428,6 @@ pub(crate) fn quintic_jet_bspline<const N: usize>(
     Some((full_knots, finite_controls))
 }
 
-/// The least and the greatest parameter of `surface` on each axis.
 pub(crate) fn nurbs_surface_parameter_domain(surface: &NurbsSurface) -> Option<[[f64; 2]; 2]> {
     let u_degree = usize::try_from(surface.u_degree()).ok()?;
     let v_degree = usize::try_from(surface.v_degree()).ok()?;
@@ -1572,7 +1449,6 @@ pub(crate) fn nurbs_surface_parameter_domain(surface: &NurbsSurface) -> Option<[
         .then_some(domains)
 }
 
-/// The abscissae of the pole of `surface` nearest to `point`.
 pub(crate) fn nearest_pole_parameters(surface: &NurbsSurface, point: Point3) -> Option<Point2> {
     let mut nearest: Option<(f64, [usize; 2])> = None;
     for u in 0..surface.u_count() {

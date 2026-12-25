@@ -681,10 +681,6 @@ fn a_section_that_ends_on_the_last_byte_is_admitted() {
     );
 }
 
-/// Inside the scan a section carries the bytes it was admitted against, so a
-/// reader reads them with no second bound and no `Option`. The reader below
-/// takes `ScannedSection`; the owned `Section` carries no region and does not
-/// compile in its place.
 #[test]
 fn an_in_scan_reader_reads_the_region_its_section_was_admitted_against() {
     let data = b"#VisibGeom\nsrf_array\0";
@@ -776,10 +772,6 @@ fn a_section_region_is_exactly_the_bytes_between_the_section_offset_and_its_end(
         .starts_with(b"#Xsections\nABCD"));
 }
 
-/// `section_region` answers `None` on a slice the section's extent leaves. The
-/// bound is the slice's own, so this is a statement about the function, not
-/// about a decode route: no production caller passes anything but the scanned
-/// file.
 #[test]
 fn a_section_region_is_absent_from_a_slice_shorter_than_the_section() {
     let data = build_prt(

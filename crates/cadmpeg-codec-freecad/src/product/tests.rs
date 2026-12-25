@@ -24,7 +24,6 @@ mod graph_diagnostic_tests;
 mod partial;
 mod restoration;
 
-/// The identity of the definition that owns `occurrence`.
 pub(super) fn owner_id<'ir>(ir: &'ir cadmpeg_ir::CadIr, occurrence: &OccurrenceId) -> &'ir str {
     cadmpeg_ir::products::owner(&ir.model.product_definitions, occurrence)
         .expect("every occurrence has an owning definition")
@@ -32,8 +31,6 @@ pub(super) fn owner_id<'ir>(ir: &'ir cadmpeg_ir::CadIr, occurrence: &OccurrenceI
         .as_str()
 }
 
-/// The identity suffixes, from the last `#`, of the occurrences that the
-/// definition whose identity ends with `definition` owns, in its order.
 fn owned_suffixes<'ir>(ir: &'ir cadmpeg_ir::CadIr, definition: &str) -> Vec<&'ir str> {
     ir.model
         .product_definitions
@@ -56,7 +53,6 @@ fn gives_up(result: &cadmpeg_ir::DecodeResult, object: &str, name: &str) -> bool
     })
 }
 
-/// The product record of object `object`.
 fn product_node(
     result: &cadmpeg_ir::DecodeResult,
     object: &str,
@@ -72,7 +68,6 @@ fn product_node(
         .find(|node| node.object == format!("fcstd:native:object#{object}"))
 }
 
-/// The occurrence whose identity ends with `suffix`.
 fn occurrence<'ir>(
     result: &'ir cadmpeg_ir::DecodeResult,
     suffix: &str,
@@ -494,7 +489,6 @@ fn accepts_axis_angle_placement_values() {
     assert_valid_document(result.ir());
 }
 
-/// The placement rows of the product node of object `Occurrence`.
 #[track_caller]
 fn occurrence_rows(result: &cadmpeg_ir::DecodeResult) -> [[f64; 4]; 4] {
     let nodes = native_arena::<crate::native::ProductNodeRecord>(result.ir(), "product_nodes");
@@ -505,7 +499,6 @@ fn occurrence_rows(result: &cadmpeg_ir::DecodeResult) -> [[f64; 4]; 4] {
     occurrence.local_transform().expect("placement").rows()
 }
 
-/// Asserts that `matrix` turns a quarter about Z and moves to (2, 3, 4).
 #[track_caller]
 fn assert_quarter_turn_about_z(matrix: [[f64; 4]; 4]) {
     assert_eq!(matrix[0][3], 2.0);
@@ -1345,8 +1338,6 @@ fn preserves_external_copy_on_change_targets_when_local_names_collide() {
     assert_valid_document(result.ir());
 }
 
-/// Asserts that `Link` of `document` is given up with `loss` and keeps no
-/// prototype.
 #[track_caller]
 fn assert_link_without_prototype(document: &str, loss: &str) {
     let result = decode_product(document);

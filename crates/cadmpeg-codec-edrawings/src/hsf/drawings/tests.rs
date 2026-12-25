@@ -81,10 +81,10 @@ fn push_line_pattern_name(buf: &mut Vec<u8>, name: &str) {
 fn push_font(buf: &mut Vec<u8>, family: &str, size_m: f32) {
     buf.push(b'F');
     buf.push(0x03); // mask: names + size
-    buf.push(0x03); // val: names + size
+    buf.push(0x03);
     push_pstr(buf, family);
     buf.extend_from_slice(&size_m.to_le_bytes());
-    buf.push(6); // object-space metres
+    buf.push(6);
 }
 
 fn push_text(buf: &mut Vec<u8>, encoding: u8, anchor: [f32; 3], bytes: &[u8]) {
@@ -93,7 +93,7 @@ fn push_text(buf: &mut Vec<u8>, encoding: u8, anchor: [f32; 3], bytes: &[u8]) {
     buf.push(encoding);
     buf.push(u8::try_from(bytes.len()).expect("short text"));
     buf.extend_from_slice(bytes);
-    buf.push(0); // no region
+    buf.push(0);
 }
 
 fn push_text_with_region(
@@ -108,9 +108,9 @@ fn push_text_with_region(
     buf.push(encoding);
     buf.push(u8::try_from(bytes.len()).expect("short text"));
     buf.extend_from_slice(bytes);
-    buf.push(1); // has region
-    buf.push(0); // region options
-    buf.push(2); // two points
+    buf.push(1);
+    buf.push(0);
+    buf.push(2);
     push_pt(buf, anchor[0], anchor[1], anchor[2]);
     push_pt(buf, p1[0], p1[1], p1[2]);
 }
@@ -194,16 +194,16 @@ fn decodes_all_curve_kinds_preserving_exact_geometry() {
     push_colour(&mut s, 0x02, [255, 0, 0]);
     push_line_pattern_name(&mut s, "edw-dashed");
     push_close(&mut s);
-    s.push(b'q'); // slot 0 -> sub0
-    push_close(&mut s); // layer-1
+    s.push(b'q');
+    push_close(&mut s);
     push_open(&mut s, "hole markers");
     push_open(&mut s, "axis0");
     push_close(&mut s);
-    s.push(b'q'); // slot 1 -> axis0
-    push_close(&mut s); // hole markers
-    push_close(&mut s); // 2dmodel
-    push_close(&mut s); // view0
-    push_close(&mut s); // sheet0
+    s.push(b'q');
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
 
     push_reopen(&mut s, 0);
     s.push(b'l');
@@ -223,7 +223,7 @@ fn decodes_all_curve_kinds_preserving_exact_geometry() {
     push_pt(&mut s, 0.01, 0.0, 0.0);
     push_pt(&mut s, 0.0, 0.01, 0.0);
     push_pt(&mut s, -0.01, 0.0, 0.0);
-    s.push(0); // no explicit center
+    s.push(0);
     s.push(b'c');
     push_pt(&mut s, 0.01, 0.0, 0.0);
     push_pt(&mut s, 0.0, 0.01, 0.0);
@@ -240,8 +240,8 @@ fn decodes_all_curve_kinds_preserving_exact_geometry() {
     s.extend_from_slice(&0.0_f32.to_le_bytes());
     s.extend_from_slice(&0.25_f32.to_le_bytes());
     s.push(b'N');
-    s.push(0x02); // explicit knots, polynomial
-    s.push(2); // degree
+    s.push(0x02);
+    s.push(2);
     s.extend_from_slice(&3_u32.to_le_bytes());
     push_pt(&mut s, 0.0, 0.0, 0.0);
     push_pt(&mut s, 0.01, 0.02, 0.0);
@@ -261,12 +261,12 @@ fn decodes_all_curve_kinds_preserving_exact_geometry() {
     s.extend_from_slice(&0x1001_u16.to_le_bytes());
     s.extend_from_slice(&2_u32.to_le_bytes());
     s.extend_from_slice(&2_u32.to_le_bytes());
-    s.push(1); // scheme 1
+    s.push(1);
     for b in [0.0_f32, 0.0, 0.05, 0.05] {
         s.extend_from_slice(&b.to_le_bytes());
     }
-    s.extend_from_slice(&8_u32.to_le_bytes()); // 8 bits
-    s.extend_from_slice(&4_u32.to_le_bytes()); // 1 u32 word
+    s.extend_from_slice(&8_u32.to_le_bytes());
+    s.extend_from_slice(&4_u32.to_le_bytes());
     s.extend_from_slice(&0x0000_ffff_u32.to_le_bytes());
     s.push(b'X');
     push_pt(&mut s, 0.0, 0.0, 0.0);
@@ -375,19 +375,19 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
     push_open(&mut s, "borderview0");
     push_open(&mut s, "2dmodel");
     push_open(&mut s, "layer10");
-    s.push(0x0c); // colour map
-    s.push(0); // RGB format
+    s.push(0x0c);
+    s.push(0);
     s.extend_from_slice(&1_u32.to_le_bytes());
     s.extend_from_slice(&[255, 255, 255]);
     push_open(&mut s, "text0");
-    s.push(0x08); // colour by index 0 (u8 index)
+    s.push(0x08);
     s.push(0x02);
     s.push(0);
     push_font(&mut s, "sans-test", 0.003);
     s.push(b'*');
     s.push(0xa5);
     push_close(&mut s);
-    s.push(b'q'); // slot 0 -> borderview text
+    s.push(b'q');
     push_close(&mut s);
     push_close(&mut s);
     push_close(&mut s);
@@ -450,7 +450,7 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
     push_open(&mut s, "text1");
     push_font(&mut s, "sans-test", 0.005);
     push_close(&mut s);
-    s.push(b'q'); // slot 1 -> "DETAIL A"
+    s.push(b'q');
     push_close(&mut s);
     push_close(&mut s);
     push_close(&mut s);
@@ -567,11 +567,11 @@ fn embeds_png_image_asset_and_ignores_non_drawing_sheet() {
     push_open(&mut s, "2dmodel");
     s.push(b'i');
     push_pt(&mut s, 0.0, 0.0, 0.0);
-    s.extend_from_slice(&0x82_u32.to_le_bytes()); // RGB + name bit
+    s.extend_from_slice(&0x82_u32.to_le_bytes());
     push_pstr(&mut s, "logo");
     s.extend_from_slice(&1_u32.to_le_bytes());
     s.extend_from_slice(&1_u32.to_le_bytes());
-    s.push(2); // compressed stream
+    s.push(2);
     s.extend_from_slice(&u32::try_from(png.len()).unwrap().to_le_bytes());
     s.extend_from_slice(&png);
     push_close(&mut s);
@@ -782,7 +782,7 @@ fn reports_grid_in_reopened_drawing_segment() {
     push_close(&mut s);
     push_reopen(&mut s, 0);
     s.push(b'M');
-    s.push(0); // flags: raw, no attrs
+    s.push(0);
     s.extend_from_slice(&2_u32.to_le_bytes());
     s.extend_from_slice(&2_u32.to_le_bytes());
     push_pt(&mut s, 0.0, 0.0, 0.0);
@@ -836,11 +836,11 @@ fn caps_zero_axis_poly_polyline_batch_via_decode_context() {
     for _ in 0..prim_count {
         s.extend_from_slice(&2_u32.to_le_bytes());
     }
-    s.push(1); // scheme 1
+    s.push(1);
     for b in [0.0_f32, 0.0, 1.0, 1.0] {
         s.extend_from_slice(&b.to_le_bytes());
     }
-    s.extend_from_slice(&2_u32.to_le_bytes()); // 2 bits per axis
+    s.extend_from_slice(&2_u32.to_le_bytes());
     let packed_len = 500_000_usize; // (1_000_000 * 2 * 2) / 8
     s.extend_from_slice(&u32::try_from(packed_len).unwrap().to_le_bytes());
     s.resize(s.len() + packed_len, 0);

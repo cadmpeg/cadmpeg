@@ -147,9 +147,6 @@ fn feature_scope_keeps_distinct_four_word_owners_and_requires_unique_history_obj
     assert!(run(&histories, &lanes, 0x6523_4178).is_none());
 }
 
-/// Face 17 merged a face of feature 47 with a face of feature 48; face 23 is
-/// a face of feature 47 alone. Each feature's colour binds its faces, and a
-/// face of two features whose colours differ takes neither.
 #[test]
 fn a_face_of_merged_faces_is_a_face_of_each_feature_whose_list_it_carries() {
     use crate::brep::attrib::NativeIdentity;
@@ -343,9 +340,6 @@ fn display_key_names_one_active_configuration_whatever_display_state_it_states()
     assert!(state_bodies(&configurations, &["missing-separator"]).is_none());
 }
 
-/// The record of a face-scope appearance: the identity object that ends before
-/// its first byte, the words between them, then the 36-byte prefix of its
-/// definition.
 fn face_record_with_tail(
     producer: u32,
     timestamp: u32,
@@ -379,7 +373,6 @@ fn record_start(bytes: &[u8]) -> usize {
     bytes.len() - 36
 }
 
-/// The face row `owner` with the stored colour `colour`.
 fn topology_face(owner: u32, colour: Option<[u8; 3]>) -> cadmpeg_ir::topology::Face {
     use cadmpeg_ir::topology::{FaceLoops, Sense};
     cadmpeg_ir::topology::Face {

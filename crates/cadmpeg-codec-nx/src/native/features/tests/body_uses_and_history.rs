@@ -17,7 +17,6 @@ use crate::test_support::test_prt::prt_with_named_payloads;
 
 const SYNTHETIC_BOOLEAN_PAYLOAD: &[u8] = b"\x31\x00\x00\x01\x00\x14\x2f\xa4\x7a\xe1\x47\xae\x14\x7b\x03\x00\x00\xe0\x7f\xff\xff\xff\x01\x01\x01\x02\x01\x00\x01\x03\x02\x03\x00";
 
-/// The body reference `id` of `operation#0` to body `body`.
 fn body_reference(id: &str, body: u8, source_offset: u64) -> FeatureBodyReference {
     FeatureBodyReference {
         ordinal: None,
@@ -32,7 +31,6 @@ fn body_reference(id: &str, body: u8, source_offset: u64) -> FeatureBodyReferenc
     }
 }
 
-/// The input block in `slot` of `operation#0`.
 fn input_block(slot: u8, object_index: u8, data_block: &str) -> FeatureInputBlock {
     FeatureInputBlock {
         id: format!("input#{slot}"),
@@ -48,7 +46,6 @@ fn input_block(slot: u8, object_index: u8, data_block: &str) -> FeatureInputBloc
     }
 }
 
-/// A column block of the source entry `part`.
 fn part_block(id: &str, section_ordinal: u32, block_ordinal: u32) -> crate::native::om::DataBlock {
     crate::native::om::DataBlock {
         id: id.into(),
@@ -64,7 +61,6 @@ fn part_block(id: &str, section_ordinal: u32, block_ordinal: u32) -> crate::nati
     }
 }
 
-/// A one-byte column block with no source entry.
 fn empty_block(id: &str, section_ordinal: u32, block_ordinal: u32) -> crate::native::om::DataBlock {
     crate::native::om::DataBlock {
         byte_len: 1,
@@ -76,7 +72,6 @@ fn empty_block(id: &str, section_ordinal: u32, block_ordinal: u32) -> crate::nat
     }
 }
 
-/// The role-19 binding of stream `stream#0` to a body and its alias.
 fn segment_binding(
     stream_kind: crate::parasolid::StreamKind,
     body_object_index: u32,
@@ -730,7 +725,6 @@ fn section_label(
     }
 }
 
-/// The values of `labels` in chronological order.
 fn chronological_values(labels: &[FeatureOperationLabel]) -> Vec<&str> {
     feature_operation_chronological_labels(labels)
         .into_iter()

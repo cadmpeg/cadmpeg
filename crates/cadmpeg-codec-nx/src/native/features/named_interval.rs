@@ -7,15 +7,12 @@ use super::payload_name::FeaturePayloadName;
 use super::{parse_sketch_point_name, FeatureConstructionPayload, FeaturePayloadScalar};
 use cadmpeg_ir::units::FiniteVector;
 
-/// The bytes from one name field to the next, or to the end of the payload.
 pub(super) struct NameInterval<'a> {
     pub(super) name: &'a FeaturePayloadName,
     pub(super) end: u64,
 }
 
 impl NameInterval<'_> {
-    /// The records of one payload that lie inside this interval, in offset
-    /// order.
     pub(super) fn members<'a, T>(
         &self,
         records: &'a [T],
@@ -35,7 +32,6 @@ impl NameInterval<'_> {
     }
 }
 
-/// The name intervals of `payload` in offset order.
 pub(super) fn name_intervals<'a>(
     payload: &FeatureConstructionPayload,
     names: &'a [FeaturePayloadName],
@@ -54,7 +50,6 @@ pub(super) fn name_intervals<'a>(
     })
 }
 
-/// The `Point<positive decimal>` name that opens a record of one payload.
 pub(super) fn point_name<'a>(
     names: &'a [FeaturePayloadName],
     name_field: &str,
@@ -68,7 +63,6 @@ pub(super) fn point_name<'a>(
     Some(name.frame.value())
 }
 
-/// The two scalars of a point record that states exactly two.
 pub(super) fn point_scalars<'a>(
     scalars: &'a [FeaturePayloadScalar],
     scalar_fields: &[String],
@@ -91,8 +85,6 @@ pub(super) fn point_scalars<'a>(
     Some([find(first)?, find(second)?])
 }
 
-/// Groups the points of one operation and name, in order of first appearance.
-/// A name whose points disagree in any coordinate bit gives no group.
 pub(super) fn bit_identical_point_groups<'a, T>(
     points: &'a [T],
     key: impl Fn(&'a T) -> (&'a str, &'a str),

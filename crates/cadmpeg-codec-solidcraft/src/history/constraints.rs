@@ -26,16 +26,12 @@ use serde_json::Value;
 use super::expr::{Kind, Scope};
 use super::make;
 
-/// The entities of a sketch's points and curves, by index.
 #[derive(Debug, Default)]
 pub(super) struct Loci {
-    /// The point entity of each point.
     pub(super) points: BTreeMap<u64, SketchEntityId>,
-    /// The entity of each curve.
     pub(super) curves: BTreeMap<u64, SketchEntityId>,
 }
 
-/// A parameter that a dimension of the sketch states for itself.
 #[derive(Debug)]
 pub(super) struct DimensionParameter {
     pub(super) id: ParameterId,
@@ -45,40 +41,25 @@ pub(super) struct DimensionParameter {
     pub(super) driven: bool,
 }
 
-/// The relations of one sketch.
 #[derive(Debug, Default)]
 pub(super) struct Relations {
-    /// The neutral and native constraints.
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
-    /// The parameters of dimensions without a design parameter.
     pub(super) parameters: Vec<DimensionParameter>,
-    /// The design parameters that a dimension binds.
     pub(super) driven: Vec<String>,
-    /// The count of native relations.
     pub(super) native: usize,
-    /// The count of relations that neither a neutral nor a native record
-    /// admits.
     pub(super) dropped: usize,
-    /// The native relations with fields that no option states, by name.
     pub(super) omitted: Vec<(String, Vec<String>)>,
 }
 
-/// The sketch whose relations are decoded.
 pub(super) struct SketchScope<'s> {
-    /// The key of the sketch feature.
     pub(super) key: &'s str,
-    /// The neutral sketch id.
     pub(super) sketch: &'s SketchId,
-    /// The entities of the sketch.
     pub(super) loci: &'s Loci,
-    /// The parameter scope.
     pub(super) scope: &'s Scope,
 }
 
-/// Dimensions whose value is an angle.
 const ANGULAR: &[&str] = &["angle", "line_angle", "arc_sweep"];
 
-/// A dimension's bound value.
 #[derive(Clone)]
 enum Bound {
     Length(Dimension<Length>),
@@ -109,7 +90,6 @@ impl Bound {
 }
 
 impl SketchScope<'_> {
-    /// The operand of the point at `index`: its entity, or the sketch origin.
     fn point(&self, index: u64) -> Option<Operand<Planar>> {
         match self.loci.points.get(&index) {
             Some(entity) => Some(Operand::Entity(entity.clone())),
@@ -121,8 +101,6 @@ impl SketchScope<'_> {
         self.loci.curves.get(&record.get(field)?.as_u64()?).cloned()
     }
 
-    /// The relations of the sketch record `body`. `origin` is the entity of
-    /// the origin point, where the sketch holds one.
     pub(super) fn relations(&self, body: &Value, origin: Option<&SketchEntityId>) -> Relations {
         let known_curves: std::collections::BTreeSet<_> =
             self.loci.curves.values().cloned().collect();
@@ -201,8 +179,6 @@ impl SketchScope<'_> {
         }
     }
 
-    /// The parameter a dimension binds: the design parameter its `param`
-    /// names, where that is of the dimension's quantity, or one of its own.
     fn bind(
         &self,
         record: &Value,
@@ -385,8 +361,6 @@ impl SketchScope<'_> {
         })
     }
 
-    /// A native relation of `kind`: the operands its fields index, its bound
-    /// value, and its other scalar fields.
     fn native(
         &self,
         kind: cadmpeg_core::text::NonBlankString,

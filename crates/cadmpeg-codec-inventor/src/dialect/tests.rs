@@ -120,7 +120,6 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// One matrix row: a document's declarations and what they must classify as.
 struct Case {
     /// What the test is about, for assertion context.
     label: &'static str,
@@ -136,10 +135,6 @@ struct Case {
     meta_version: Option<&'static str>,
 }
 
-/// Declarations spanning both gates, in both directions.
-///
-/// Both gates degrade rather than refuse, so every row here decodes; only the
-/// classification and the loss differ.
 const CASES: &[Case] = &[
     Case {
         label: "no RSeDb and no segment: nothing is declared",
@@ -220,7 +215,6 @@ impl Case {
     }
 }
 
-/// The one match a decode of `bytes` reports, with the losses beside it.
 fn decoded(bytes: &[u8]) -> (DialectMatch, Vec<LossNote>) {
     let decoded = InventorCodec
         .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
@@ -234,7 +228,6 @@ fn decoded(bytes: &[u8]) -> (DialectMatch, Vec<LossNote>) {
     (primary.clone(), report.losses.clone())
 }
 
-/// Whether `losses` charges [`InventorLossCode::SourceDialectUnverified`].
 fn charges_dialect_unverified(losses: &[LossNote]) -> bool {
     let expected = InventorLossCode::SourceDialectUnverified.kind();
     losses.iter().any(|loss| loss.code == expected)
@@ -489,7 +482,6 @@ fn kernel_recovery_message_matches_asm_text() {
     );
 }
 
-/// The loss names what diverged, so a reader does not have to re-derive it.
 #[test]
 fn the_charged_loss_names_the_declaration_that_diverged() {
     let (_, losses) = decoded(&primary_envelope_fixture_with(EnvelopeDeclarations {
@@ -545,7 +537,6 @@ fn mixed_unframed_and_foreign_declarations_report_every_admission_cause() {
         .contains("marker \"RSe Meta Stream Version 9\" version 9 is declared"));
 }
 
-/// The coverage counts one decode of `bytes` reported.
 fn coverage(bytes: &[u8]) -> std::collections::BTreeMap<String, usize> {
     wire::field_or_default::<std::collections::BTreeMap<String, usize>>(
         &(InventorCodec

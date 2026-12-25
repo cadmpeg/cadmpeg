@@ -141,7 +141,6 @@ fn blank_parameter_field_is_an_omitted_value() {
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
-/// The one point of `bytes` decodes, and the only loss is the recovered card framing.
 #[track_caller]
 fn assert_card_framing_recovered(bytes: Vec<u8>, case: &dyn std::fmt::Display) {
     let result = decode(bytes);

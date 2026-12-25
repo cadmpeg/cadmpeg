@@ -129,8 +129,6 @@ fn scene_fully_tagged_local_paths_bind_without_changing_stored_placements() {
     );
 }
 
-/// The decode of `bytes`, and the losses of binding one override row that
-/// continues below its one external occurrence.
 fn bind_below_the_external_occurrence(
     bytes: Vec<u8>,
 ) -> (
@@ -198,7 +196,6 @@ fn a_row_of_an_unread_document_is_charged_with_and_without_an_assembly() {
     }
 }
 
-/// `bytes` with a B-rep blob of its own.
 fn with_own_brep(bytes: Vec<u8>) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new_append(std::io::Cursor::new(bytes)).unwrap();
     zip.start_file(

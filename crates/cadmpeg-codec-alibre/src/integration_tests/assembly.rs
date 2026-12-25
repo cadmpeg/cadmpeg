@@ -55,7 +55,6 @@ const REPEAT_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/asm_repeat.
 const NESTED_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/asm_nested.stp");
 const ROTATED_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/asm_rotated.stp");
 
-/// The assemblies, by name.
 pub(crate) fn assembly_specimens() -> [(&'static str, &'static [u8]); 16] {
     [
         ("asm_two", ASM_TWO),
@@ -77,13 +76,10 @@ pub(crate) fn assembly_specimens() -> [(&'static str, &'static [u8]); 16] {
     ]
 }
 
-/// Component files by name, each with its identity.
 #[derive(Debug)]
 pub(crate) struct Files(Vec<(&'static str, std::borrow::Cow<'static, [u8]>)>);
 
 impl Files {
-    /// The committed files of the specimens: the parts and the assemblies that
-    /// other assemblies place.
     pub(crate) fn corpus() -> Self {
         Self(vec![
             ("asm_box.AD_PRT", ASM_BOX.into()),
@@ -98,7 +94,6 @@ impl Files {
         ])
     }
 
-    /// The same files with the file `name` replaced by `bytes`.
     pub(crate) fn replacing(mut self, name: &str, bytes: Vec<u8>) -> Self {
         let entry = self
             .0
@@ -128,8 +123,6 @@ impl Companions for Files {
     }
 }
 
-/// Serves the assembly `asm_two` for every box request, each under a new
-/// identity, so that an assembly nests below itself without a repeated file.
 #[derive(Debug)]
 struct Endless {
     served: Cell<usize>,
@@ -175,7 +168,6 @@ impl Companions for Endless {
     }
 }
 
-/// Decodes `bytes` with the companion files `files`.
 pub(crate) fn decode_with(bytes: &[u8], files: &dyn Companions) -> DecodeResult {
     with_companions(&AlibreCodec, bytes, files).unwrap()
 }
@@ -184,7 +176,6 @@ fn decode_assembly(bytes: &[u8]) -> DecodeResult {
     decode_with(bytes, &Files::corpus())
 }
 
-/// `bytes` with every `from` replaced by `to` of the same length.
 pub(super) fn swap(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
     assert_eq!(from.len(), to.len());
     let mut bytes = bytes.to_vec();
@@ -203,8 +194,6 @@ fn find(bytes: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-/// The occurrence of the assembly being decoded with `name`: a subassembly
-/// can place a component of the same name, whose occurrence is not wanted.
 pub(super) fn named<'a>(ir: &'a CadIr, name: &str) -> &'a Occurrence {
     let root = ir
         .model
@@ -268,8 +257,6 @@ pub(super) fn assert_valid(result: &DecodeResult, name: &str) {
 
 pub(super) type Extent = ([f64; 3], [f64; 3]);
 
-/// The box of the bodies one occurrence places, in the instance space of the
-/// occurrence.
 pub(super) fn occurrence_extent(ir: &CadIr, occurrence: &OccurrenceId) -> Option<Extent> {
     measured_extent(
         ir,
@@ -280,8 +267,6 @@ pub(super) fn occurrence_extent(ir: &CadIr, occurrence: &OccurrenceId) -> Option
     )
 }
 
-/// The box of every placed instance of the bodies, also of a body that an
-/// assembly below the top one places more than once.
 pub(super) fn instances_extent(ir: &CadIr) -> Extent {
     measured_extent(
         ir,
@@ -293,7 +278,6 @@ pub(super) fn instances_extent(ir: &CadIr) -> Extent {
     .expect("a placed body")
 }
 
-/// The box of the bodies that a pass over `selection` measures.
 fn measured_extent(ir: &CadIr, selection: &Selection) -> Option<Extent> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
@@ -323,8 +307,6 @@ fn measured_extent(ir: &CadIr, selection: &Selection) -> Option<Extent> {
     extent
 }
 
-/// The box of the placed components: the union of the extents of the
-/// occurrences of the top definition that `keep` admits.
 pub(super) fn assembled_extent(ir: &CadIr, keep: impl Fn(&Occurrence) -> bool) -> Extent {
     let placed: std::collections::BTreeSet<_> = ir
         .model
@@ -374,7 +356,6 @@ pub(super) fn twin_extent(bytes: &[u8], keep: impl Fn(&Occurrence) -> bool) -> E
     assembled_extent(twin(bytes).ir(), keep)
 }
 
-/// The decoded STEP export of an assembly.
 pub(super) fn twin(bytes: &[u8]) -> DecodeResult {
     cadmpeg_codec_step::StepCodec::default()
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -803,9 +784,6 @@ const ROTATED_BOX_2: [[f64; 4]; 4] = [
     [0.0, 0.0, 40.0, 1.0],
 ];
 
-/// Asserts the rotation to 1e-6 and the translation to 1e-6 mm. The IR
-/// transform maps a column vector, so its column `c` is the image of local
-/// axis `c`, which is row `c` of the API array.
 fn assert_world(ir: &CadIr, name: &str, array: [[f64; 4]; 4]) {
     let rows = named(ir, name).transform.unwrap().affine_rows();
     for (r, row) in rows.iter().enumerate() {
@@ -860,7 +838,6 @@ fn the_rotated_assembly_matches_the_step_export() {
     );
 }
 
-/// The flexible state that the design scope states of an occurrence.
 fn flexible_of(ir: &CadIr, occurrence: &Occurrence) -> Option<bool> {
     let scope = root_scope(ir);
     scope.occurrences[&occurrence.id].flexible

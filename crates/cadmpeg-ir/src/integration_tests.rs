@@ -113,7 +113,6 @@ fn strip_one_namespace_component(id: &str) -> String {
     format!("{a}:{b}#{key}")
 }
 
-/// Wire body that owns one free vertex so `WireTopology` accepts the vertex.
 fn insert_free_vertex_shell(
     draft: &mut ModelDraft,
     point_id: &str,

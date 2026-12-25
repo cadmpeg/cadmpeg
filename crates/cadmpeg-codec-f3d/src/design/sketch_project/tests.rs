@@ -1403,9 +1403,6 @@ fn surface_only_owner_preserves_planar_and_spatial_projection_policies() {
     assert_eq!(spatial_entities.len(), 1);
 }
 
-/// Two split pieces of one Fusion sketch line keep one `(primary, secondary)`
-/// identity pair. Each piece projects to its own neutral entity, and a curve
-/// with an unshared pair keeps its identity-derived key.
 #[test]
 fn shared_curve_identity_pairs_project_distinct_entities() {
     let placement = DesignSketchPlacement {

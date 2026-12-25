@@ -17,7 +17,6 @@ fn sketch() -> Sketch {
     }
 }
 
-/// A marker sketch on its support plane's frame.
 fn marker_sketch(plane: PrincipalPlane) -> Sketch {
     let (origin, normal, u_axis) = principal_sketch_frame(plane);
     Sketch {
@@ -55,11 +54,6 @@ fn top_component_rectangle_and_blind_travel_use_intrinsic_coordinates() {
     }
 }
 
-/// The assumed-binding loss names the sketches whose frame the Top plane
-/// reference gave, by the route recorded where the frame was chosen. A compact
-/// sketch that a principal-plane component record placed, the unbound twin of
-/// a marker sketch of the same name, is not named; nor is a recorded sketch
-/// that no longer lies on the Top frame.
 #[test]
 fn top_plane_binding_names_only_sketches_the_plane_reference_placed() {
     use crate::resolved_features::compact_reference_planes::{PlaneBinding, PlaneBindings};
@@ -104,9 +98,6 @@ fn top_plane_binding_names_only_sketches_the_plane_reference_placed() {
     );
 }
 
-/// Each assumed route is named with the plane it gave; a later stored record
-/// of the same sketch clears it. A sketch bound by its own record is never
-/// named.
 #[test]
 fn assumed_plane_binding_names_each_route_and_its_plane() {
     use crate::resolved_features::compact_reference_planes::{PlaneBinding, PlaneBindings};
@@ -217,10 +208,6 @@ fn right_component_markers_are_sketch_coordinates_on_the_right_plane() {
     assert_eq!(point, Point3::new(0.0, 3.0, -2.0));
 }
 
-/// The routes of a padded declared record, of principal-plane records that
-/// turn their plane's axes in different ways, and of a single-frame component
-/// frame record with the trailer-kind word `3` are each named with the plane
-/// they gave.
 #[test]
 fn assumed_record_routes_are_named() {
     use crate::resolved_features::compact_reference_planes::{PlaneBinding, PlaneBindings};

@@ -41,8 +41,6 @@ pub struct PartStream {
     pub holder: Identity,
 }
 
-/// The part of `kind` over `bytes` at `pos` of `stream`, under the parts of
-/// `codec`.
 fn stream_part<'a>(
     codec: &'static str,
     stream: &PartStream,
@@ -56,12 +54,6 @@ fn stream_part<'a>(
         .digest_only()
 }
 
-/// Gives up the record `node` of `stream` for `cause` as `why` states, as a
-/// `parasolid-record` part of `codec`.
-///
-/// # Errors
-///
-/// Returns the refusal of the decode context, which a pinned decode states.
 pub(crate) fn give_up_record(
     ctx: &DecodeContext<'_>,
     codec: &'static str,
@@ -116,14 +108,6 @@ impl PendingParts {
         }
     }
 
-    /// Enters the part of `kind` over `bytes` at `pos` of `stream`, given up
-    /// for `cause` as `reason` states, and returns its stub id. `record` is
-    /// the kind and XMT index of the record that the part holds.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CodecError::Malformed`] when the stub id leaves the identity
-    /// grammar.
     pub(crate) fn push(
         &mut self,
         stream: &PartStream,
@@ -146,9 +130,6 @@ impl PendingParts {
         Ok(id)
     }
 
-    /// Enters the record `node` of `stream`, whose document id is `record`,
-    /// given up without a part for `cause` as `reason` states, and returns
-    /// `record`.
     pub(crate) fn push_named_record(
         &mut self,
         stream: &PartStream,
@@ -169,13 +150,6 @@ impl PendingParts {
         record
     }
 
-    /// Enters the record `node` of `stream` as a `parasolid-record` part
-    /// given up for `cause` as `reason` states, and returns its stub id.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CodecError::Malformed`] when the stub id leaves the identity
-    /// grammar.
     pub(crate) fn push_record(
         &mut self,
         stream: &PartStream,
@@ -191,8 +165,6 @@ impl PendingParts {
         )
     }
 
-    /// The kind, XMT index, and stub id of each part of the stream at `index`
-    /// that holds a node record.
     pub(crate) fn records_of(
         &self,
         index: usize,
@@ -203,12 +175,10 @@ impl PendingParts {
             .filter_map(|part| Some((part.record?, &part.id)))
     }
 
-    /// Names `record` among the records that the part `id` marks.
     pub(crate) fn mark(&mut self, id: Identity, record: Identity) {
         self.marks.entry(id).or_default().insert(record);
     }
 
-    /// Enters the charge of a record dropped with a part.
     pub(crate) fn charge(&mut self, loss: LossNote) {
         self.charges.push(loss);
     }
@@ -412,11 +382,6 @@ pub fn give_up_unread(
     Ok(())
 }
 
-/// The span of each record past `stop` of a stream that the decode reads or
-/// gives up as a part of its own outside its node graph: the intersection
-/// records, the NURBS arrays, control values and descriptors, the charts, and
-/// the LIMIT, blend-bound, and support-UV records that the readers scanning
-/// the whole stream read.
 fn records_read_past(
     view: &super::graph::StreamView<'_>,
     kind: XtKind,

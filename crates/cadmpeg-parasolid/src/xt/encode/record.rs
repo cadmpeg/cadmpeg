@@ -16,7 +16,6 @@ pub(super) fn bef64(out: &mut Vec<u8>, value: f64) {
     out.extend_from_slice(&value.to_be_bytes());
 }
 
-/// Reserves one one-word attribute cell, refusing past the cell range.
 pub(super) fn take_attr(next: &mut u16, label: &str) -> Result<u16, CodecError> {
     let attr = *next;
     // Bare records receive each attr and reference as a one-word cell.

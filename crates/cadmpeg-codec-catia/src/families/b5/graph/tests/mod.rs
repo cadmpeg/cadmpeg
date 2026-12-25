@@ -26,7 +26,6 @@ fn test_pcurve(object_id: u32, surface: u32) -> B5Pcurve {
     }
 }
 
-/// A pcurve whose arc 1 starts at knot `first_active`.
 fn object_stream_pcurve(
     surface: u32,
     distinct_knots: Vec<f64>,

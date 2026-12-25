@@ -29,7 +29,6 @@ use super::AsmBrep;
 use crate::ids::IdFormat;
 use crate::sab::Record;
 
-/// Why the decode leaves out a face whose record names no shell.
 const FACE_ON_NO_SHELL: &str =
     "standalone source face has no shell owner required by the IR; face omitted";
 

@@ -13,8 +13,6 @@ use crate::document::CadIr;
 use crate::topology::{BodyKind, Unstated};
 use crate::validate::design::fixture::{assert_finding, design_findings, document, set_base};
 
-/// The fixture with its fillet made a solid extrude that states `boolean`.
-/// The stored state entering it is the evaluation after the first extrude.
 fn extruding(boolean: Boolean) -> CadIr {
     let mut ir = document();
     ir.design.features[1].definition.operation = FeatureOperation::Extrude(Box::new(Extrude {
@@ -72,8 +70,6 @@ fn a_join_into_a_solid_and_a_first_new_body_break_no_rule() {
     assert_eq!(join_findings(&ir), Vec::<String>::new());
 }
 
-/// Replaces the body of the state entering the fillet with one of kind `Wire`,
-/// and removes its region where `emptied`.
 fn wire_input(ir: &mut CadIr, emptied: bool) {
     let mut body = ir.geometry.bodies[0].clone();
     body.kind = BodyKind::Wire;

@@ -10,7 +10,6 @@ use cadmpeg_ir::report::{
 };
 use std::collections::HashSet;
 
-/// Validate `SolidWorks` native feature-input byte references.
 pub(crate) fn validate_native(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

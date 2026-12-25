@@ -135,7 +135,6 @@ fn network_connectivity_valid(
             || (definition.iter().all(Option::is_some) && instance.iter().all(Option::is_some)))
 }
 
-/// How a Type 308 or Type 320 definition holds one member.
 #[derive(Clone, Copy)]
 enum Member {
     /// The member is not an instance, or it is a decodable instance of a
@@ -1427,8 +1426,6 @@ fn linear_nurbs_is_simple_closed(
     closed_points_are_simple(&points, context)
 }
 
-/// Whether a closed point sequence has no coincident points and, projected
-/// into the plane, no self-intersection.
 fn closed_points_are_simple(
     points: &[Point3],
     context: PlaneBoundarySimplicity<'_, '_, '_>,
@@ -1477,8 +1474,6 @@ struct PlaneBoundarySimplicity<'index, 'ir, 'ctx> {
     ctx: &'ctx DecodeContext<'ctx>,
 }
 
-/// The tolerance and point-pair allowance that one structure pass's plane
-/// boundary checks share.
 #[derive(Clone, Copy)]
 struct PlaneBoundaryRules<'pass> {
     resolution: f64,
@@ -1859,14 +1854,11 @@ struct LegacyPlaneSource<'a> {
     trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
 }
 
-/// A child of a Type 402 Form 9 relation that bounds no hole of the
-/// relation's face: the loop it would state, the child it names, and why.
 struct LostHole {
     loop_id: cadmpeg_ir::ids::LoopId,
     child: LostChild,
 }
 
-/// The child of a [`LostHole`].
 enum LostChild {
     Malformed,
     /// The child pointer names no Directory entry.
@@ -1875,8 +1867,6 @@ enum LostChild {
     Unbounded(u32, &'static str),
 }
 
-/// The face a Type 402 Form 9 relation states: its draft, the Type 108
-/// planes it bounds with, and the children that bound no hole of it.
 struct LegacyFace {
     draft: ModelDraft,
     planes: Vec<u32>,
@@ -2222,7 +2212,6 @@ fn flow_associativity(
         })
 }
 
-/// The structure admission failure for one product instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlacementRejection {
     MissingRecord,
@@ -2231,14 +2220,11 @@ pub(crate) enum PlacementRejection {
     InvalidMetadata { definition: u32 },
 }
 
-/// The local affine placement of a subfigure or network instance.
 pub(crate) enum PlacementAffineError {
     Invalid(PlacementFailure),
     Resource(CodecError),
 }
 
-/// Why the placement of a subfigure or network instance has no affine
-/// transform.
 #[derive(Debug)]
 pub(crate) enum PlacementFailure {
     /// The definition pointer or a supplied placement field has the wrong
@@ -2251,8 +2237,6 @@ pub(crate) enum PlacementFailure {
 }
 
 impl PlacementFailure {
-    /// The cause of the give-up of the instance that this failure keeps
-    /// from its placement.
     pub(crate) fn cause(&self) -> Cause {
         match self {
             Self::Field => Cause::Unreadable,
@@ -2261,8 +2245,6 @@ impl PlacementFailure {
         }
     }
 
-    /// The transformation entity that has no Directory Entry in the
-    /// projection.
     pub(crate) fn needs(&self) -> Option<u32> {
         match self {
             Self::Transform(failure) => failure.needs(),

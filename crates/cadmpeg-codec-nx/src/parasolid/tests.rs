@@ -253,7 +253,6 @@ fn parasolid_entity_51_records_retain_layout_selected_references() {
     });
 }
 
-/// The single type-81 record the scan frames at the start of `bytes`, if any.
 fn entity_51_record_at_start(
     bytes: &[u8],
 ) -> Option<cadmpeg_parasolid::xt::attribute::Entity51Record> {
@@ -570,8 +569,6 @@ fn extraction_rejects_zlib_members_with_invalid_integrity_trailers() {
     );
 }
 
-/// A segment index whose one wrapper holds `wrapped` and follows the `leading`
-/// members, which no index row addresses.
 fn indexed_wrapper_payload(leading: &[&[u8]], wrapped: &[u8]) -> Vec<u8> {
     let mut payload = Vec::new();
     for word in [0_u32, 9, 11, 1, 1, 24] {
@@ -1190,7 +1187,6 @@ fn overlapping_attribute_identifiers_are_rejected_in_one_pass() {
         .any(|loss| loss.code == crate::loss::NxLossCode::SourceScanBounded.kind()));
 }
 
-/// A text header ending in `**END_OF_HEADER` and `terminator_tail`.
 fn text_header(terminator_tail: &[u8]) -> Vec<u8> {
     let mut bytes = b"**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz****\n".to_vec();
     bytes.extend_from_slice(b"**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789****\n");
@@ -1316,8 +1312,6 @@ fn an_unestablished_schema_base_maps_to_its_named_loss() {
     assert!(note.message.contains("14000"), "{}", note.message);
 }
 
-/// The loss note of `fact` carries `code`, and its message starts with
-/// `message_start`.
 #[track_caller]
 fn assert_xt_loss_maps(
     fact: &cadmpeg_parasolid::xt::issue::XtLoss,

@@ -70,12 +70,6 @@ fn first_solidworks_envelope_selects_the_written_dialect() {
     assert_eq!(dialect, crate::dialect::SldprtDialect::SwVersionPre12000);
 }
 
-/// A synthetic `.sldprt` whose `Contents/SolidWorks` block declares
-/// `swVersion`, verbatim as given.
-///
-/// `test_support::container::add_solidworks_version` takes a `u32`, so it
-/// cannot express the declarations the padding rule rejects. Those are the
-/// interesting half of the table.
 fn container_declaring(sw_version: &str) -> Vec<u8> {
     let mut bytes = outer_header();
     bytes.extend(make_block(
@@ -238,7 +232,6 @@ fn inspect_exposes_the_same_host_admission_loss_as_decode() {
         .any(|loss| loss.code == SldprtLossCode::SourceDialectUnverified.kind()));
 }
 
-/// One `swVersion` declaration and the row it selects.
 struct Case {
     /// The attribute text, or `None` when the document declares nothing.
     declaration: Option<&'static str>,
@@ -246,11 +239,6 @@ struct Case {
     id: &'static str,
 }
 
-/// Declarations spanning every arm of the padding rule.
-///
-/// [`SldprtDialect::form_code_padding`] owns the rule over
-/// `swVersion.parse::<u32>()`, so the arms are: a parse failure, zero, below
-/// 12000, and 12000 or above. 11999 and 12000 pin the boundary.
 const CASES: &[Case] = &[
     Case {
         declaration: None,
@@ -490,8 +478,6 @@ fn exactly_one_entry_names_the_reporting_format() {
     );
 }
 
-/// A container whose sections carry the given names and no `swSolidWorks`
-/// envelope.
 fn container_with_sections(names: &[&str]) -> Vec<u8> {
     let mut bytes = outer_header();
     for name in names {

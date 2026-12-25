@@ -156,10 +156,6 @@ impl<V> Strips<V> {
         self.0.iter_mut().flat_map(Strip::vertices_mut)
     }
 
-    /// Map every vertex in strip order, keeping each strip's vertex count.
-    ///
-    /// Every strip keeps the count the mint proved, so the mapped strips
-    /// satisfy the same proof without a second check.
     fn try_map<W, E>(self, mut map: impl FnMut(V) -> Result<W, E>) -> Result<Strips<W>, E> {
         self.0
             .into_iter()
@@ -256,10 +252,6 @@ pub enum TessellationMesh<P = Point3, N = Vector3> {
     },
 }
 
-/// Expand strip runs into triangles in strip order.
-///
-/// [`Strips::new`] proves the strips span no more vertices than a `u32` index
-/// can name, so every index below is in range and the expansion is total.
 fn strip_triangles<V>(strips: &Strips<V>) -> Vec<[u32; 3]> {
     let mut triangles = Vec::new();
     let mut base: u32 = 0;
@@ -541,10 +533,6 @@ impl<P: Copy, N: Copy> TessellationMesh<P, N> {
         }
     }
 
-    /// Edit every vertex position in place, keeping every accepted edit.
-    ///
-    /// A refusal leaves the mesh partly edited, so the caller owns the copy
-    /// that states the prior positions.
     fn apply_positions(
         &mut self,
         mut edit: impl FnMut(&mut P) -> Result<(), TessellationError>,
@@ -574,10 +562,6 @@ impl<P: Copy, N: Copy> TessellationMesh<P, N> {
         Ok(())
     }
 
-    /// Edit every shading normal in place, keeping every accepted edit.
-    ///
-    /// A refusal leaves the mesh partly edited, so the caller owns the copy
-    /// that states the prior normals.
     fn apply_normals(
         &mut self,
         mut edit: impl FnMut(&mut N) -> Result<(), TessellationError>,
@@ -653,8 +637,6 @@ impl<P, N> TessellationMesh<P, N> {
         })
     }
 
-    /// Map every vertex position in mesh order, keeping the triangles, the
-    /// strip spans and the normals.
     fn try_map_points<Q, E>(
         self,
         mut point: impl FnMut(P) -> Result<Q, E>,
@@ -703,8 +685,6 @@ impl<P, N> TessellationMesh<P, N> {
         })
     }
 
-    /// Map every shading normal in mesh order, keeping the positions, the
-    /// triangles and the strip spans.
     fn try_map_normals<M, E>(
         self,
         mut normal: impl FnMut(N) -> Result<M, E>,
@@ -783,13 +763,11 @@ impl TessellationMesh<FinitePoint3, FiniteVector3> {
     }
 }
 
-/// Admit one mesh position whose every coordinate is finite.
 fn admit_vertex(point: Point3) -> Result<FinitePoint3, TessellationError> {
     FinitePoint3::new(point)
         .ok_or_else(|| tessellation_error("vertices contain a non-finite coordinate"))
 }
 
-/// Admit one shading normal whose every component is finite.
 fn admit_normal(normal: Vector3) -> Result<FiniteVector3, TessellationError> {
     FiniteVector3::new(normal)
         .ok_or_else(|| tessellation_error("normals contain a non-finite coordinate"))
@@ -1211,9 +1189,6 @@ fn require_triangle_indices<'a>(
     Ok(())
 }
 
-/// Requires each triangle of `mesh` to name vertices of it. A strip's
-/// triangles do so by construction: [`Strips::new`] proves that the vertex
-/// span fits a `u32` index, and [`Strip::new`] that a row holds a triangle.
 fn require_mesh_indices<P, N>(mesh: &TessellationMesh<P, N>) -> Result<(), TessellationError> {
     match mesh {
         TessellationMesh::List {
@@ -1326,8 +1301,6 @@ fn require_colors(
     }
 }
 
-/// Claims in `memberships` each triangle of `triangles`, which must rise
-/// strictly and name no triangle that is already claimed.
 fn claim_triangles(triangles: &[u32], memberships: &mut [bool]) -> bool {
     triangles
         .windows(2)

@@ -9,17 +9,14 @@ use cadmpeg_fuzz::seed_paths::seed_dir;
 const EPS_SEED_GEOMETRY_COARSE_GEOMETRY: f64 = 1.0e-6;
 const EPS_SEED_GEOMETRY_DEGENERATE: f64 = 1.0e-10;
 
-/// A compound-file FAT slot is one 32-bit sector number.
 const SLOT_BYTES: usize = 4;
 
-/// One chunk of zero padding, extended from repeatedly to reach any length.
 const ZERO_PAD: [u8; 64] = [0; 64];
 
 fn slot_offset(index: usize) -> usize {
     index * SLOT_BYTES
 }
 
-/// Append `count` zero bytes.
 fn pad_zeros(bytes: &mut Vec<u8>, count: usize) {
     let mut remaining = count;
     while remaining > 0 {
@@ -50,8 +47,6 @@ fn generate_acis_header_seed() -> Result<(), SeedError> {
     Ok(())
 }
 
-/// The fixed words, product strings and tolerance doubles of an ACIS binary
-/// stream.
 fn acis_header(save_format: u32) -> Result<Vec<u8>, SeedError> {
     let mut header = b"ACIS BinaryFile".to_vec();
     for value in [save_format, 0, 0, 0] {
@@ -88,31 +83,31 @@ fn generate_f3d_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/f3d_asm_header", "minimal", &asm_header)?;
 
     let sab_frame = vec![
-        0x04, 0x00, 0x00, 0x00, // record length
-        0x01, 0x00, 0x00, 0x00, // record type
-        0x00, 0x00, 0x00, 0x00, // payload
+        0x04, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/f3d_sab_frame", "minimal", &sab_frame)?;
 
     let nurbs_surface = vec![
-        0x01, 0x00, 0x00, 0x00, // count
-        0x02, 0x00, 0x00, 0x00, // surface type
-        0x00, 0x00, 0x00, 0x00, // degree u
-        0x00, 0x00, 0x00, 0x00, // degree v
+        0x01, 0x00, 0x00, 0x00,
+        0x02, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/f3d_nurbs_surfaces", "minimal", &nurbs_surface)?;
 
     let nurbs_curve = vec![
-        0x01, 0x00, 0x00, 0x00, // count
-        0x01, 0x00, 0x00, 0x00, // curve type
-        0x03, 0x00, 0x00, 0x00, // degree
+        0x01, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00,
+        0x03, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/f3d_nurbs_curves", "minimal", &nurbs_curve)?;
 
     let nurbs_pcurve = vec![
-        0x01, 0x00, 0x00, 0x00, // count
-        0x00, 0x00, 0x00, 0x00, // surface ref
-        0x00, 0x00, 0x00, 0x00, // curve ref
+        0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/f3d_nurbs_pcurves", "minimal", &nurbs_pcurve)?;
     Ok(())
@@ -120,9 +115,9 @@ fn generate_f3d_submodule_seeds() -> Result<(), SeedError> {
 
 fn generate_sldprt_submodule_seeds() -> Result<(), SeedError> {
     let parasolid = vec![
-        0x00, 0x00, 0x00, 0x00, // padding
-        b'P', b'a', b'r', b'a', b's', b'o', b'l', b'i', b'd', // magic
-        0x00, 0x00, 0x00, 0x00, // version
+        0x00, 0x00, 0x00, 0x00,
+        b'P', b'a', b'r', b'a', b's', b'o', b'l', b'i', b'd',
+        0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/sldprt_parasolid", "minimal", &parasolid)?;
 
@@ -136,19 +131,19 @@ fn generate_sldprt_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/sldprt_xt_stream", "minimal", &xt_stream)?;
 
     let entity = vec![
-        0x00, 0x00, 0x00, 0x00, // padding
-        0x01, 0x00, 0x00, 0x00, // entity count
-        0x00, 0x00, 0x00, 0x00, // entity type
+        0x00, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/sldprt_entity", "minimal", &entity)?;
 
     let container = vec![
-        0x9e, 0x14, 0x01, 0x00, // marker
-        0x01, 0x00, 0x00, 0x00, // type
-        0x00, 0x00, 0x00, 0x00, // crc
-        0x00, 0x00, 0x00, 0x00, // comp len
-        0x00, 0x00, 0x00, 0x00, // raw len
-        0x00, 0x00, 0x00, 0x00, // name len
+        0x9e, 0x14, 0x01, 0x00,
+        0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/sldprt_container_scan", "minimal", &container)?;
 
@@ -253,53 +248,53 @@ fn sldprt_pmi_seed(
 
 fn generate_catia_submodule_seeds() -> Result<(), SeedError> {
     let vertices = vec![
-        0x01, 0x00, 0x00, 0x00, // vertex count
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // x
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // y
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // z
+        0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/catia_geometry_vertices", "minimal", &vertices)?;
 
     let surfaces = vec![
-        0x01, 0x00, 0x00, 0x00, // surface count
-        0x00, 0x00, 0x00, 0x00, // surface type
+        0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/catia_geometry_surfaces", "minimal", &surfaces)?;
 
     let a8_surfaces = vec![
-        0x01, 0x00, 0x00, 0x00, // count
-        0x02, 0x00, 0x00, 0x00, // type
-        0x03, 0x00, 0x00, 0x00, // degree
+        0x01, 0x00, 0x00, 0x00,
+        0x02, 0x00, 0x00, 0x00,
+        0x03, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/catia_a8_surfaces", "minimal", &a8_surfaces)?;
 
     let a5_surfaces = vec![
-        0x01, 0x00, 0x00, 0x00, // count
-        0x05, 0x00, 0x00, 0x00, // type
+        0x01, 0x00, 0x00, 0x00,
+        0x05, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/catia_a5_surfaces", "minimal", &a5_surfaces)?;
 
     let b5 = vec![
-        0x00, 0x00, 0x00, 0x00, // padding
-        0x01, 0x00, 0x00, 0x00, // record count
+        0x00, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/catia_b5", "minimal", &b5)?;
 
     let e5 = vec![
-        0x00, 0x00, 0x00, 0x00, // padding
-        0x01, 0x00, 0x00, 0x00, // record count
+        0x00, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/catia_e5", "minimal", &e5)?;
 
     let zero_entity = vec![
-        0x00, 0x00, 0x00, 0x00, // padding
-        0x00, 0x00, 0x00, 0x00, // entity count
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/catia_zero_entity", "minimal", &zero_entity)?;
 
     let container_dir = vec![
-        0x00, 0x00, 0x00, 0x00, // padding
-        0x01, 0x00, 0x00, 0x00, // directory count
+        0x00, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/catia_container_dir", "minimal", &container_dir)?;
 
@@ -342,8 +337,8 @@ fn generate_catia_submodule_seeds() -> Result<(), SeedError> {
 
 fn generate_creo_submodule_seeds() -> Result<(), SeedError> {
     let psb_tokens = vec![
-        0x01, 0x00, 0x00, 0x00, // token count
-        0x00, 0x00, 0x00, 0x00, // token type
+        0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/creo_psb_tokens", "minimal", &psb_tokens)?;
 
@@ -353,25 +348,25 @@ fn generate_creo_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/creo_compact_int", "minimal", &compact_int)?;
 
     let short_float = vec![
-        0x00, 0x00, 0x00, // 3-byte float
+        0x00, 0x00, 0x00,
     ];
     write_seed("seeds/creo_short_form_float", "minimal", &short_float)?;
 
     let container = vec![
-        0x00, 0x00, 0x00, 0x00, // padding
-        0x01, 0x00, 0x00, 0x00, // block count
+        0x00, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/creo_container_scan", "minimal", &container)?;
 
     let surface_rows = vec![
-        0x01, 0x00, 0x00, 0x00, // row count
-        0x00, 0x00, 0x00, 0x00, // row type
+        0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/creo_surface_rows", "minimal", &surface_rows)?;
 
     let curve_protos = vec![
-        0x01, 0x00, 0x00, 0x00, // prototype count
-        0x00, 0x00, 0x00, 0x00, // prototype type
+        0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/creo_curve_prototypes", "minimal", &curve_protos)?;
 
@@ -382,43 +377,43 @@ fn generate_creo_submodule_seeds() -> Result<(), SeedError> {
 
 fn generate_nx_submodule_seeds() -> Result<(), SeedError> {
     let parasolid = vec![
-        0x78, 0x9c, // zlib header
-        0x00, 0x00, 0x00, 0x00, // compressed data
-        0x00, 0x00, 0x00, 0x00, // checksum
+        0x78, 0x9c,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/nx_parasolid", "minimal", &parasolid)?;
 
     let points = vec![
-        0x01, 0x00, 0x00, 0x00, // point count
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // x
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // y
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // z
+        0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/nx_geometry_points", "minimal", &points)?;
 
     let surfaces = vec![
-        0x01, 0x00, 0x00, 0x00, // surface count
-        0x00, 0x00, 0x00, 0x00, // surface type
+        0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/nx_geometry_surfaces", "minimal", &surfaces)?;
 
     let curves = vec![
-        0x01, 0x00, 0x00, 0x00, // curve count
-        0x00, 0x00, 0x00, 0x00, // curve type
+        0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/nx_geometry_curves", "minimal", &curves)?;
 
     let nurbs_surfaces = vec![
-        0x01, 0x00, 0x00, 0x00, // count
-        0x02, 0x00, 0x00, 0x00, // type
-        0x03, 0x00, 0x00, 0x00, // degree
+        0x01, 0x00, 0x00, 0x00,
+        0x02, 0x00, 0x00, 0x00,
+        0x03, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/nx_nurbs_surfaces", "minimal", &nurbs_surfaces)?;
 
     let nurbs_curves = vec![
-        0x01, 0x00, 0x00, 0x00, // count
-        0x01, 0x00, 0x00, 0x00, // type
-        0x03, 0x00, 0x00, 0x00, // degree
+        0x01, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00,
+        0x03, 0x00, 0x00, 0x00,
     ];
     write_seed("seeds/nx_nurbs_curves", "minimal", &nurbs_curves)?;
 
@@ -498,8 +493,6 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     Ok(())
 }
 
-/// Pads an RSe bulk record with zeros to the metadata body's length. A bulk
-/// record longer than the body is refused.
 fn pad_rse_bulk(mut bulk: Vec<u8>, body_len: usize) -> Result<Vec<u8>, SeedError> {
     let Some(padding) = body_len.checked_sub(bulk.len()) else {
         return Err(format!(
@@ -642,9 +635,6 @@ fn synthetic_cfb_seed() -> std::io::Result<Vec<u8>> {
 
 const NO_SECTOR: u32 = 0xffff_ffff;
 
-/// A three-sector compound file with the FAT in sector 1. Sector 0 holds a root
-/// storage of class `root_class` whose child is entry `root_child`, and the
-/// empty streams `streams` as index, name, left, and right.
 fn synthetic_storage_cfb(
     root_child: u32,
     root_class: [u8; 16],
@@ -712,8 +702,6 @@ fn synthetic_storage_cfb(
     Ok(file)
 }
 
-/// A part-document compound file: the `PSMroots` and `JSitesList` root entries
-/// below a root storage that carries the part class identifier.
 fn synthetic_solidedge_seed() -> std::io::Result<Vec<u8>> {
     // Part root class 23c52e80-4698-11ce-b307-0800363a1e02, first three fields little-endian.
     synthetic_storage_cfb(
@@ -729,8 +717,6 @@ fn synthetic_solidedge_seed() -> std::io::Result<Vec<u8>> {
     )
 }
 
-/// A scene compound file: the `Brep Data`, `Shape Data`, and `Document Data`
-/// root streams below a root storage that carries the scene class identifier.
 fn synthetic_ironcad_seed() -> std::io::Result<Vec<u8>> {
     // Scene root class 0002c52b-0000-0000-c000-000000000046, first three fields little-endian.
     synthetic_storage_cfb(
@@ -892,7 +878,6 @@ fn sab_long(value: i32) -> Vec<u8> {
     out
 }
 
-/// A header extension, a body, a lump, a repeated lump name, and the end marker.
 fn interned_acis_records() -> Option<Vec<u8>> {
     let prefix = [sab_ref(-1), sab_long(-1), sab_long(-1), sab_ref(-1)].concat();
     let mut out = vec![0x0a, 0x07, 3];
@@ -914,7 +899,6 @@ fn interned_acis_records() -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// A native transmit with an embedded declaration and one POINT node.
 fn native_parasolid_seed() -> Vec<u8> {
     let description = b": TRANSMIT FILE created by modeller version 3401176";
     let schema = b"SCH_3401176_34101_13006";
@@ -944,7 +928,6 @@ fn native_parasolid_seed() -> Vec<u8> {
     out
 }
 
-/// A tree node holding `items`, with its length counting the length field.
 fn tree_node(items: &[Vec<u8>]) -> Vec<u8> {
     let content = items.concat();
     let mut out = u64::try_from(content.len() + 8)
@@ -955,7 +938,6 @@ fn tree_node(items: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// A kernel record with canonical header words.
 fn kernel_record(kernel: u32, body: &[u8]) -> Vec<u8> {
     let mut out = u32::try_from(24 + body.len())
         .unwrap_or(0)
@@ -968,7 +950,6 @@ fn kernel_record(kernel: u32, body: &[u8]) -> Vec<u8> {
     out
 }
 
-/// One part pair: a feature record inside a node, then the result record.
 fn ironcad_tree_seed() -> Vec<u8> {
     tree_node(&[
         tree_node(&[
@@ -980,7 +961,6 @@ fn ironcad_tree_seed() -> Vec<u8> {
     ])
 }
 
-/// A scene-record name: `ff ff fe`, the code-unit count, and UTF-16LE units.
 fn scene_name(text: &str) -> Option<Vec<u8>> {
     let mut out = vec![0xff, 0xff, 0xfe];
     out.push(u8::try_from(text.encode_utf16().count()).ok()?);
@@ -988,7 +968,6 @@ fn scene_name(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// A `Public Access` property of `kind` with `value` bytes.
 fn scene_property(name: &str, kind: u16, value: &[u8]) -> Vec<u8> {
     let name: Vec<u8> = name
         .encode_utf16()
@@ -1017,8 +996,6 @@ fn scene_text(text: &str) -> Vec<u8> {
     out
 }
 
-/// A feature record, a part record with properties and a translated matrix,
-/// and an assembly record.
 fn public_access_seed() -> Option<Vec<u8>> {
     const PROPERTY_SET: [u8; 20] = [
         0x02, 0x00, 0x00, 0x00, 0x4a, 0x00, 0xe1, 0x3d, 0x2d, 0x92, 0xcf, 0x11, 0xac, 0x2e, 0x00,
@@ -1086,7 +1063,6 @@ fn sector_mut(file: &mut [u8], sector_size: usize, id: usize) -> &mut [u8] {
     &mut file[start..start + sector_size]
 }
 
-/// The fields of one compound-file directory entry.
 struct DirectoryEntry<'a> {
     name: &'a str,
     object_type: u8,

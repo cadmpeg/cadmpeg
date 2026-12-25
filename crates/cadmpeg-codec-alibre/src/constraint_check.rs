@@ -6,11 +6,8 @@ use std::collections::BTreeMap;
 
 use crate::history::{Constraint, Curve, PointRole, Primitive, SketchAxis, SketchPoint, Vec2};
 
-/// The distance, in millimetres, within which stored geometry holds a
-/// constraint: the linear tolerance that the header of the body states.
 const HOLDS_WITHIN_MM: f64 = 1e-5;
 
-/// The geometry of one sketch, by record.
 pub(crate) struct Geometry<'a> {
     points: BTreeMap<u32, &'a SketchPoint>,
     curves: BTreeMap<u32, Curve>,
@@ -31,8 +28,6 @@ impl<'a> Geometry<'a> {
         }
     }
 
-    /// The reason that the geometry does not hold a constraint between two
-    /// entities. A distance is compared where it is read.
     pub(crate) fn refuses(&self, constraint: &Constraint) -> Option<&'static str> {
         match *constraint {
             Constraint::Distance { .. } => None,
@@ -56,8 +51,6 @@ impl<'a> Geometry<'a> {
         }
     }
 
-    /// The reason that `point` is not the point of its own curve that a pair
-    /// of the kind `kind` states: 2 the centre, and 6 an end point.
     pub(crate) fn refuses_own_point(&self, kind: i64, point: u32) -> Option<&'static str> {
         let Some((point, (owner, role))) = self
             .points

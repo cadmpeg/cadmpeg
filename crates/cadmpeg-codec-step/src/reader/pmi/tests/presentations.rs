@@ -15,8 +15,6 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::presentation::PresentationItem;
 
-/// A dimension #10 on aspect #7, a text literal #20, a plane #30, and a curve
-/// #41 that is a polyline of that plane.
 const MODEL: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
 #2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
 #3=PRODUCT_DEFINITION_SHAPE('','',#9);

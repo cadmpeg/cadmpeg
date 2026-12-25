@@ -581,10 +581,6 @@ fn translation_normal_rejects_constant_parameter_axes() {
     }
 }
 
-/// The cylinder of radius `radius` about the z axis through the origin,
-/// optionally placed by a translation of `x` along x, under an offset of
-/// `distance` with a linear support extension, which leaves the
-/// parameters unclamped.
 fn offset_cylinder_model(
     support_origin_x: f64,
     placed_x: Option<f64>,
@@ -706,11 +702,8 @@ fn the_offset_refinement_halves_a_step_whose_placed_support_point_overflows() {
     assert!((refined.u - 0.3).abs() <= 1.0e-9, "{refined:?}");
 }
 
-/// Tolerance of a revolved millimetre point evaluated in binary64.
 const REVOLVED_POINT_TOLERANCE: f64 = 1.0e-12;
 
-/// A revolution about the `z` axis of the curve `profile`, with that curve,
-/// and the identity of the revolved surface.
 fn axis_revolution_on(
     profile: cadmpeg_ir::geometry::CurveGeometry,
 ) -> (CadIr, SurfaceGeometry, SurfaceId) {
@@ -751,8 +744,6 @@ fn axis_revolution_on(
     (ir, surface, surface_id)
 }
 
-/// Push an offset of `support` by `distance` onto `ir` and return its
-/// geometry and identity.
 fn push_offset(ir: &mut CadIr, support: SurfaceId, distance: f64) -> (SurfaceGeometry, SurfaceId) {
     let ordinal = ir.geometry.procedural_surfaces.len();
     let construction =
@@ -917,7 +908,6 @@ fn a_procedural_surface_without_periods_of_its_own_has_those_of_its_cache() {
     );
 }
 
-/// A derived lane of `surface` in `ir` after periodic continuation.
 fn continued_lane(ir: &CadIr, surface: &SurfaceId, mut uv: Vec<Point2>) -> Vec<Point2> {
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     cadmpeg_ir::geometry::periods::unwrap_lane(
@@ -958,8 +948,6 @@ fn a_derived_lane_on_an_offset_cylinder_continues_across_the_seam() {
     );
 }
 
-/// The degree-one prism over a square ring of five poles, periodic in U on
-/// `u_knots`, from `z = 0` to `z = 1`.
 fn periodic_prism(u_knots: Vec<f64>) -> NurbsSurface {
     let poles = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (1.0, 0.0)]
         .into_iter()

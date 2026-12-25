@@ -32,8 +32,6 @@ fn with_decompressed_total(ceiling: u64) -> ResourceLimits {
     }
 }
 
-/// The document of `decoded` with its component link renamed, an edit that
-/// the writer patches into the retained archive.
 fn renamed_link(decoded: DecodeResult) -> (CadIr, SourceFidelity) {
     let (mut ir, _, fidelity) = decoded.into_parts();
     update_f3d_native(&mut ir, |native| {
@@ -47,8 +45,6 @@ fn renamed_link(decoded: DecodeResult) -> (CadIr, SourceFidelity) {
     (ir, fidelity)
 }
 
-/// The least ceiling on the bytes expanded in all under which `source`
-/// decodes.
 fn least_decompressed_total(source: &[u8]) -> u64 {
     let (mut refused, mut admitted) = (0_u64, 1_u64 << 26);
     assert!(decode_within(source, with_decompressed_total(refused)).is_none());
@@ -64,8 +60,6 @@ fn least_decompressed_total(source: &[u8]) -> u64 {
     admitted
 }
 
-/// The inflated size the central directory of `archive` declares for its
-/// members in all.
 fn declared_member_total(archive: &[u8]) -> u64 {
     let mut archive = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     (0..archive.len())
@@ -95,7 +89,6 @@ fn a_patch_reuses_the_deflated_members_read_by_its_baseline() {
     assert_eq!(written.act_component_links[0].references.tracked_entity, 5);
 }
 
-/// A writer that holds the members of `archive`, each stored with `method`.
 fn repacked(archive: &[u8], method: CompressionMethod) -> zip::ZipWriter<Cursor<Vec<u8>>> {
     let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -110,8 +103,6 @@ fn repacked(archive: &[u8], method: CompressionMethod) -> zip::ZipWriter<Cursor<
     out
 }
 
-/// The component-link source with every member compressed, so that its
-/// decode and the patch each expand members.
 fn deflated_source() -> Vec<u8> {
     repacked(
         &f3d_with_act_component_links(&[(4, 0)]),
@@ -122,8 +113,6 @@ fn deflated_source() -> Vec<u8> {
     .into_inner()
 }
 
-/// `archive` with a Deflate member that the decoder does not read, whose
-/// stored CRC-32 its data does not match.
 fn with_corrupt_unread_member(archive: &[u8]) -> Vec<u8> {
     let mut out = repacked(archive, CompressionMethod::Stored);
     let deflated = cadmpeg_container::member_options(CompressionMethod::Deflated);
@@ -159,8 +148,6 @@ fn a_member_that_does_not_inflate_declines_the_patch() {
     assert_patch_declined(&ir, Some(&fidelity), &format!("ZIP entry {UNREAD_MEMBER}"));
 }
 
-/// `archive` with a Deflate member of `size` bytes that the decoder does not
-/// read.
 fn with_unread_member(archive: &[u8], name: &str, size: usize) -> Vec<u8> {
     let mut out = repacked(archive, CompressionMethod::Stored);
     let deflated = cadmpeg_container::member_options(CompressionMethod::Deflated);
@@ -169,8 +156,6 @@ fn with_unread_member(archive: &[u8], name: &str, size: usize) -> Vec<u8> {
     out.finish().unwrap().into_inner()
 }
 
-/// The largest inflated size the central directory of `archive` declares
-/// for one member.
 fn largest_member(archive: &[u8]) -> u64 {
     let mut archive = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     (0..archive.len())
@@ -179,7 +164,6 @@ fn largest_member(archive: &[u8]) -> u64 {
         .unwrap()
 }
 
-/// Why planning a write of `ir` under `limits` declines the patch.
 #[track_caller]
 fn planned_decline(ir: &CadIr, fidelity: &SourceFidelity, limits: ResourceLimits) -> String {
     let plan = F3dCodec
@@ -193,9 +177,6 @@ fn planned_decline(ir: &CadIr, fidelity: &SourceFidelity, limits: ResourceLimits
     reason.clone()
 }
 
-/// A member that declares more bytes than one expansion of the session
-/// admits is a member the patch cannot rewrite: the patch declines, and the
-/// session stays open for the synthesis.
 #[test]
 fn a_member_past_the_per_expansion_allowance_declines_the_patch() {
     let base = f3d_with_act_component_links(&[(4, 0)]);

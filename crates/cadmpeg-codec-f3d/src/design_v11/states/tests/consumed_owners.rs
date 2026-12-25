@@ -6,8 +6,6 @@ use crate::design::components::HistoryPairOwner;
 
 use super::*;
 
-/// The owner of a history-only pair placed with the current bodies
-/// `peers`, in the naming space of `definition`.
 fn pair(peers: &[&str], definition: Option<&ProductDefinitionId>) -> HistoryPairOwner {
     HistoryPairOwner {
         peers: peers.iter().map(|name| body(name, None).id).collect(),
@@ -172,7 +170,6 @@ fn a_consumed_body_with_no_current_peer_takes_its_cluster_definition_else_the_hi
     assert_eq!(alone.unowned, BTreeSet::from([79]));
 }
 
-/// A history-only body-map pair of the blob `BREP.x` that states `key`.
 fn history_only(key: u64) -> crate::records::bodies::DesignBodyBinding {
     let offset = 1000 * key;
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
@@ -192,11 +189,6 @@ fn history_only(key: u64) -> crate::records::bodies::DesignBodyBinding {
     .expect("a wire-valid history-only pair")
 }
 
-/// The scope's root definition owns the consumed bodies of a root component
-/// that the model does not hold, whether the container or the entity cluster
-/// names it, also where the current bodies of the history have another owner.
-/// A body of a component keeps that component, and one of a component that the
-/// model does not hold takes the owner of the current bodies, if any.
 #[test]
 fn only_the_consumed_bodies_of_the_root_component_take_the_root_definition() {
     let mut design = design(&["a", "tessellate"], "tessellate", Vec::new());
@@ -245,8 +237,6 @@ fn only_the_consumed_bodies_of_the_root_component_take_the_root_definition() {
     assert!(beside.unowned.is_empty());
 }
 
-/// The consumed bodies of the one history `BREP.x` whose current bodies have
-/// the owner `history`.
 fn consumed_of(
     design: &Design,
     pairs: &std::collections::HashMap<String, HistoryPairOwner>,

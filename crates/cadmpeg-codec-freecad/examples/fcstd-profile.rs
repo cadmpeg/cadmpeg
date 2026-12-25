@@ -646,13 +646,6 @@ fn collect_native_observations(
     Ok(())
 }
 
-/// Record every branch a feature operation selects, keyed by operation
-/// family.
-///
-/// A repeated operand carries the same branch taxonomy as a single operand, so
-/// a sequence field contributes its element branches under the enclosing path
-/// and neither the sequence field name nor an element index appears in the
-/// recorded name. The content of a tagged value takes the path of the value.
 fn collect_feature_branches(
     value: &Value,
     family: &str,

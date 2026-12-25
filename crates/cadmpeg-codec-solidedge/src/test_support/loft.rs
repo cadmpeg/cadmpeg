@@ -5,19 +5,12 @@ use super::{
     feature_with_groups, part_body, profile_group, slot_object, Member2d, ProfileFrame, Slot,
 };
 
-/// The first profile set of [`loft_document`]: section `k` is the group
-/// `LOFT_SET + 10 * k`.
 pub(crate) const LOFT_SET: u32 = 100;
 
-/// A document with one `JMLoftedProtrusionFunction` feature, object 10, whose
-/// section profiles are the groups given, in loft order. Section `k` is
-/// stored 72 + 20 `k` bytes after the name; the list ends with a word that
-/// names no profile.
 pub(crate) fn loft_document(sections: &[(ProfileFrame, Vec<Member2d>)]) -> Vec<u8> {
     loft_document_with(sections, &[], None)
 }
 
-/// The class names of [`loft_document_with`], by form.
 pub(super) const LOFT_CLASSES: [&str; 15] = [
     "ReferencePlaneObject",
     "CLSID_JMPart",
@@ -56,7 +49,6 @@ fn loft_extent_after(n: usize) -> [usize; 2] {
     [140 + 20 * n, 224 + 20 * n]
 }
 
-/// The first extent slot object of [`loft_document_with`].
 const LOFT_EXTENT_OBJECT: u32 = 400;
 
 /// As [`loft_document`], with the guide profiles `guides` (stored as the
@@ -70,9 +62,6 @@ pub(crate) fn loft_document_with(
     loft_document_with_classes(sections, guides, extent, GuideForm::Counted, &LOFT_CLASSES)
 }
 
-/// The slots and lists after the section list of a loft without a guide
-/// list at the fixed position, and the byte offset of the first guide
-/// identifier in them.
 fn operand_region(guides: usize, ended: bool) -> (Vec<u8>, usize) {
     fn list(region: &mut Vec<u8>, entries: usize) {
         region.extend_from_slice(&0x8000_0010_u32.to_le_bytes());

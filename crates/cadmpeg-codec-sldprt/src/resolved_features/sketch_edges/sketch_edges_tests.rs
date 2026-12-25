@@ -50,8 +50,6 @@ fn accepts_vertices_on_nondegenerate_analytic_carriers() {
     ));
 }
 
-/// One edge between a start and an end vertex on one carrier, with its stored
-/// range and tolerance.
 struct PlanarEdge {
     edge: cadmpeg_ir::topology::Edge,
     curve_id: cadmpeg_ir::ids::CurveId,
@@ -89,8 +87,6 @@ impl PlanarEdge {
         }
     }
 
-    /// Projects the edge onto the XY plane with its vertices at `start` and
-    /// `end` and the carrier range `range`.
     fn project(
         &self,
         geometry: &cadmpeg_ir::geometry::CurveGeometry,
@@ -125,7 +121,6 @@ fn xy_frame() -> super::SketchPlaneFrame {
     }
 }
 
-/// The degree-one carrier with a single span from `start` to `end`.
 fn segment_carrier(
     start: cadmpeg_ir::math::Point3,
     end: cadmpeg_ir::math::Point3,
@@ -398,7 +393,6 @@ fn a_rational_degree_one_span_inverts_through_its_weights() {
     assert!((parameter - 1.0 / 3.0).abs() < EPS_PARAMETER_E12);
 }
 
-/// A one-vertex edge on the closed square `(0,0) → (1,0) → (1,1) → (0,1) → (0,0)`.
 fn closed_square_edge(
     param_range: Option<[f64; 2]>,
 ) -> (
@@ -600,8 +594,6 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
     assert!((poles[poles.len() - 1].get().u - 2.25).abs() < EPS_PARAMETER_E9);
 }
 
-/// One planar edge between `start` and `end` on `geometry`, with its stored
-/// range and tolerance, projected onto the XY plane.
 fn project_planar_edge(
     geometry: &cadmpeg_ir::geometry::CurveGeometry,
     ends: [cadmpeg_ir::math::Point3; 2],

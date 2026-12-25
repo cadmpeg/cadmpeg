@@ -1092,8 +1092,6 @@ fn decode_b2_spatial_circle_arc_and_revolve_into_hemisphere() {
     assert!(apex.distance(Point3::new(center.x, center.y - radius, center.z)) < TOL);
 }
 
-/// A rolling ball with `count` stations along a winding spine. Its radius grows
-/// by `growth` for each unit of the spine parameter.
 fn winding_ball(
     count: u16,
     growth: f64,

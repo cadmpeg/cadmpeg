@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hidden-occurrence native record definitions.
 
-/// Type GUID of the hidden-occurrence record.
 pub(crate) const HIDDEN_OCCURRENCE_TYPE_GUID: &str = "2BB3BB69-B0FD-4D56-B4CD-DEBD30847BE3";
 
 /// One hidden-occurrence record resolved against the occurrence carriers of

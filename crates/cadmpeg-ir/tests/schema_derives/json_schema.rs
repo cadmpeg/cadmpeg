@@ -7,10 +7,6 @@ use std::collections::BTreeSet;
 use cadmpeg_core::serde_erase::json;
 use serde_json::{Map, Value};
 
-/// Whether `node` can admit `null`: false only where a keyword of the node,
-/// or of the definition it references, refuses it. `not` refuses `null`
-/// where its schema admits it, so `{"not": {}}`, the schema of an enum with
-/// no variant, admits no value.
 fn admits_null(node: &Value, defs: &Map<String, Value>, depth: usize) -> bool {
     let Value::Object(node) = node else {
         return node.as_bool().unwrap_or(false);
@@ -51,15 +47,6 @@ fn admits_null(node: &Value, defs: &Map<String, Value>, depth: usize) -> bool {
         || refuses("not", &|negated| admits_null(negated, defs, depth + 1)))
 }
 
-/// Every place in `schema` that admits `null` for a value that is not a list
-/// element, an array element, or a map value, as the path that reaches it.
-///
-/// Each such value is the root or a member that an object schema declares,
-/// required or not; `admits_null` follows the `$ref`, `anyOf`, `oneOf`, and
-/// `allOf` it states. An element or a map value may admit `null`, and the
-/// members of the objects it holds are checked in turn. A schema without
-/// `"type": "object"` refines members that another schema declares (`allOf`,
-/// `if`, `then`, `else`), so its members are left out.
 fn null_values(schema: &Value) -> BTreeSet<String> {
     let defs = schema["$defs"].as_object().unwrap();
     let mut walk = NullWalk {
@@ -78,7 +65,6 @@ struct NullWalk<'a> {
 }
 
 impl<'a> NullWalk<'a> {
-    /// A value at `at`: an element or a map value where `element` is true.
     fn value(&mut self, node: &'a Value, at: &str, element: bool) {
         if !element && admits_null(node, self.defs, 0) {
             self.found.insert(at.to_owned());
@@ -86,7 +72,6 @@ impl<'a> NullWalk<'a> {
         self.members(node, at);
     }
 
-    /// The values that `node`, or a schema it references or combines, holds.
     fn members(&mut self, node: &'a Value, at: &str) {
         let Value::Object(node) = node else {
             return;
@@ -156,8 +141,6 @@ impl<'a> NullWalk<'a> {
     }
 }
 
-/// Each member name and each string a schema node fixes (`const`, `enum`) in
-/// `node` and the schemas below it.
 fn wire_names<'a>(node: &'a Value, names: &mut BTreeSet<&'a str>) {
     match node {
         Value::Object(node) => {
@@ -229,11 +212,6 @@ fn null_is_admitted_only_as_an_element_or_a_map_value() {
     }
 }
 
-/// The walk finds the two spellings of an `Option` outside an element: a
-/// newtype variant's `value`, required, and an optional member whose
-/// definition is a newtype struct over an `Option`. It passes `null` as a
-/// list element, a pair key, and a map value, and checks the members of the
-/// objects they hold. A member with no value, `{"not": {}}`, admits no `null`.
 #[test]
 fn the_null_walk_finds_an_option_outside_an_element() {
     let schema = cadmpeg_core::json!({
@@ -285,8 +263,6 @@ fn the_null_walk_finds_an_option_outside_an_element() {
     );
 }
 
-/// A vertex `tolerance` stated `null` is refused by the reader and by the
-/// committed schema at its position.
 #[test]
 fn a_null_optional_member_fails_the_schema_and_the_reader() {
     let mut document =
@@ -319,8 +295,6 @@ fn a_null_optional_member_fails_the_schema_and_the_reader() {
     assert!(!admits_null(tolerance, defs, 0));
 }
 
-/// The writer writes a procedural carrier's `cache`, and the schema of the
-/// carrier's `procedural` arm, which admits no other member, states it.
 #[test]
 fn a_procedural_carrier_cache_is_a_member_of_its_schema() {
     use cadmpeg_ir::geometry::{

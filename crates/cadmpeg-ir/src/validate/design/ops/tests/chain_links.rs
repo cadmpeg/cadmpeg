@@ -18,18 +18,15 @@ use crate::design::ops::assembly::ComponentPattern;
 use crate::design::ops::shared::{ChainLayout, ChainLink, ChainLinks, PatternLayout};
 use crate::design::selection::{DefinitionRef, PickContext, PickTarget, Picked};
 
-/// `picked` inside the occurrences `keys` step through.
 fn under(mut picked: Picked, keys: &[&str]) -> Picked {
     picked.context = Some(PickContext::Occurrence(occurrence_path(keys)));
     picked
 }
 
-/// An axis through what the pick inside `path` picks.
 fn pin(path: &[&str]) -> Construction<kinds::Axis> {
     through(under(entity(NameKind::Edge, 1), path))
 }
 
-/// An axis through what `picked` picks.
 fn through(picked: Picked) -> Construction<kinds::Axis> {
     Construction {
         inputs: vec![ConstructionInput {

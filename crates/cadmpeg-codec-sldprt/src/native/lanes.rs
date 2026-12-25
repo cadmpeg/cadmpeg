@@ -131,8 +131,6 @@ pub(super) fn admit(
     Ok(())
 }
 
-/// Each lane of `native` with the lane its payload derives under the linear
-/// tolerance `linear`.
 pub(crate) fn expected_lanes<'a>(
     ctx: &DecodeContext<'_>,
     native: &'a SldprtNative,

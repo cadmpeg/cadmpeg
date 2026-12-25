@@ -2,8 +2,6 @@
 
 use super::*;
 
-/// A count binding record of `version`: the header without stamps, the marker,
-/// the parameter reference, and the count reference.
 fn count_binding(version: u8, parameter: u32, count: u32) -> Vec<u8> {
     let mut bytes = content_at(1, version, &[]);
     let qualified = |index: u32| index | 0x8000_0000;
@@ -86,8 +84,6 @@ fn count_binding_admits_a_repeated_count_once() {
     assert_eq!(operands.count_parameter("generated", 1304), None);
 }
 
-/// The count property ordinal of the fixture pattern's first direction, and the
-/// parameter record that ordinal 70 holds.
 const FIXTURE_COUNT: u32 = 86;
 
 fn bound_index(

@@ -9,8 +9,6 @@ use crate::test_support::component_insert_frames::exact;
 
 use super::{compact_carrier, indexed_header, NULL_GUID, ROLE, TRANSFORM};
 
-/// The carrier, its 57-byte relation, and one scope frame of `frame_length`
-/// bytes with the 404-byte (393) or 400-byte (399) prefix.
 fn fixture(
     frame_length: usize,
     carrier: &[u8],

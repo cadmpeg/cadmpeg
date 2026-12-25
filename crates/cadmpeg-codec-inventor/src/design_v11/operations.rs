@@ -23,7 +23,6 @@ pub(super) use swept::boolean;
 
 pub(super) use selections::{datum_feature, edge_witness, projected_source};
 
-/// The feature records that operations project from.
 #[derive(Clone, Copy)]
 pub(super) struct Records<'a> {
     pub(super) features: &'a [crate::feature::PmDcFeature],
@@ -362,7 +361,6 @@ pub(super) fn project(
     Ok(())
 }
 
-/// Names the radius parameter of each station of a variable radius.
 fn bind_stations<'a>(
     fillet: &mut cadmpeg_ir::design::ops::dressup::Fillet,
     sets: &[crate::feature::operation::operands::FilletSet],
@@ -382,7 +380,6 @@ fn bind_stations<'a>(
     }
 }
 
-/// The assumptions of a variable radius that the record does not settle.
 fn station_losses(
     feature: &cadmpeg_ir::design::ids::FeatureId,
     sets: &[crate::feature::operation::operands::FilletSet],
@@ -402,9 +399,6 @@ fn station_losses(
     losses
 }
 
-/// Leaves the resolved value of each plane whose axes the design check
-/// refuses out of `operation`, and returns whether there is one. The plane
-/// keeps the record it names.
 fn withhold_planes(operation: &mut FeatureOperation, tolerances: &Tolerances) -> bool {
     let mut planes = Vec::new();
     match operation {
@@ -438,7 +432,6 @@ fn withhold_planes(operation: &mut FeatureOperation, tolerances: &Tolerances) ->
     withheld
 }
 
-/// Whether a seam reading has a native design operation.
 fn unstated_seam(recorded: &Operation, operation: &FeatureOperation) -> bool {
     use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
     matches!(recorded, Operation::CornerSeam { seam: Some(_), .. })
@@ -446,7 +439,6 @@ fn unstated_seam(recorded: &Operation, operation: &FeatureOperation) -> bool {
             if matches!(sheet.kind, SheetMetalKind::CornerSeam { .. }))
 }
 
-/// Replace the literal seam gap and relief size by their parameters.
 fn bind_corner_seam(
     kind: &mut cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind,
     binding: &impl Fn(usize) -> Option<cadmpeg_ir::design::ids::ParameterId>,
@@ -640,8 +632,6 @@ fn bind_operands(
     }
 }
 
-/// Binds the pitch of each linear pattern run to the spacing parameter of its
-/// direction slot. Returns whether `operation` states a linear pattern.
 fn bind_pattern_pitches(
     operation: &mut FeatureOperation,
     slots: [usize; 2],
@@ -672,8 +662,6 @@ fn bind_pattern_pitches(
     true
 }
 
-/// Binds the angular run of a circular pattern to the first parameter its tail
-/// names.
 fn bind_circular_angle(
     operation: &mut FeatureOperation,
     mut slots: impl Iterator<Item = usize>,

@@ -30,7 +30,6 @@ fn only_face(report: &MeasureReport) -> &FaceMeasures {
     face
 }
 
-/// The value of the one complement candidate of a measured scalar.
 fn complement(quantity: &Quantity<Scalar>) -> f64 {
     let measured = quantity.measured().expect("measured");
     let [candidate] = measured.candidates() else {
@@ -57,8 +56,6 @@ fn unit(a: [f64; 3]) -> [f64; 3] {
     [a[0] / norm, a[1] / norm, a[2] / norm]
 }
 
-/// The minor great-circle arc of the sphere `radius` about the origin from
-/// the unit direction `start` to the unit direction `end`.
 fn great_arc(
     builder: &mut Builder,
     radius: f64,
@@ -80,17 +77,6 @@ fn great_arc(
     )
 }
 
-/// The geodesic triangle of the sphere `R = 10` about the origin with the
-/// corners `A` at 30° from the north pole toward `+y`, `B` at 20° from the
-/// north pole toward `−y`, and `C = (R, 0, 0)`. The arc `AB` lies in the
-/// plane `x = 0` and passes through the north pole 30° from `A`, between
-/// samples. `C` is the pole of the plane `x = 0`, so the corners at `A` and
-/// `B` are right angles and the corner at `C` is 50°. By Girard's theorem
-/// the area is `R²·(π/2 + π/2 + 5π/18 − π) = 5πR²/18`.
-///
-/// The face sense forward runs `A → B → C`; the face sense reversed runs
-/// `C → B → A` on the reversed coedges. Both bound the triangle on the left
-/// of the face normal.
 #[test]
 fn a_geodesic_triangle_with_an_edge_through_the_pole() {
     let radius = 10.0_f64;
@@ -134,13 +120,6 @@ fn a_geodesic_triangle_with_an_edge_through_the_pole() {
     }
 }
 
-/// The half ball of radius 5 about `(1, 2, 3)` on the `+y` or `−y` side of
-/// the plane `y = 2`. Its sphere face is bounded by the one closed great
-/// circle in that plane, which passes through both poles of the `+z` carrier
-/// axis: through the south pole at a sample and through the north pole
-/// between samples. The disc in the plane closes the body. The volume is
-/// `2πR³/3`, the sphere face's area `2πR²`, and the centroid lies `3R/8`
-/// from the plane.
 #[test]
 fn a_half_ball_bounded_by_a_great_circle_through_both_poles() {
     let radius = 5.0_f64;
@@ -206,17 +185,10 @@ fn a_half_ball_bounded_by_a_great_circle_through_both_poles() {
     }
 }
 
-/// The cone with apex `(0, 0, 0)`, axis `+z`, stored origin `(0, 0, 10)`,
-/// radius 5 at the origin and `tan α = 1/2`.
 fn cone(builder: &mut Builder) -> cadmpeg_ir::ids::SurfaceId {
     builder.cone(Frame::z_up([0.0, 0.0, 10.0]), 5.0, 0.5_f64.atan())
 }
 
-/// A sector of the cone between the apex and the circle of radius 10 at
-/// `z = 20`, of angle `φ` from `+x`. One polyline edge runs up from the rim
-/// at `φ` to the apex and down to the rim at angle 0, with its kink at the
-/// apex inside its interval; the rim arc closes the loop. The lateral area
-/// is `φ·ρ·L/2` with `ρ = 10` and slant length `L = 10√5`.
 #[test]
 fn a_cone_sector_whose_edge_turns_at_the_apex() {
     let slant = 10.0 * 5.0_f64.sqrt();
@@ -250,8 +222,6 @@ fn a_cone_sector_whose_edge_turns_at_the_apex() {
     }
 }
 
-/// A line of the cone through the apex from the rim point `(10, 0, 20)` to
-/// the point `(−10, 0, −20)` of the opposite nappe, and back.
 #[test]
 fn a_line_through_the_cone_apex_onto_the_opposite_nappe_is_refused() {
     let mut builder = Builder::new();

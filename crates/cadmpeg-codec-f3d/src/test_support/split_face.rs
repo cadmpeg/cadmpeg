@@ -122,7 +122,6 @@ pub(crate) fn metadata(
     bytes
 }
 
-/// A Split Face scope that has its frame and one reference but no operation.
 pub(crate) fn split_face_scope() -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#1",

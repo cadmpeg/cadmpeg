@@ -10,9 +10,7 @@ use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::SourceFidelity;
 
-/// Source attribute holding the metres per scene unit.
 const ATTRIBUTE_METERS_PER_UNIT: &str = "meters_per_unit";
-/// Source attribute naming the default prim.
 const ATTRIBUTE_DEFAULT_PRIM: &str = "default_prim";
 
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {

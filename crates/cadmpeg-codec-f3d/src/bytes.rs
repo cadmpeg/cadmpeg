@@ -21,11 +21,8 @@ pub(crate) mod reference_fields;
 pub(crate) mod utf16;
 use utf16::Utf16View;
 
-/// The least length of a property of a design record: two empty names and a
-/// Boolean value.
 pub(crate) const MIN_PROPERTY_LEN: usize = 9;
 
-/// Read a u32-length-prefixed byte slice and return it with the end offset.
 pub(crate) fn lp_u32_bytes_at(bytes: &[u8], offset: usize) -> Option<(&[u8], usize)> {
     let length = usize::try_from(View::u32_le_at(bytes, offset)?).ok()?;
     let start = offset.checked_add(4)?;
@@ -33,7 +30,6 @@ pub(crate) fn lp_u32_bytes_at(bytes: &[u8], offset: usize) -> Option<(&[u8], usi
     Some((bytes.get(start..end)?, end))
 }
 
-/// Take a u32-length-prefixed byte slice, advancing only on success.
 fn take_lp_u32_bytes<'a>(bytes: &'a [u8], position: &mut usize) -> Option<&'a [u8]> {
     let mut view = View::over_retained(bytes);
     view.seek(*position)?;
@@ -83,8 +79,6 @@ pub(crate) fn finite_reals_at<const N: usize>(
     Some(admitted)
 }
 
-/// Read a u32-length-prefixed ASCII string whose length lies in `bounds`,
-/// decoding it as strict UTF-8. Returns the string and the offset past it.
 pub(crate) fn lp_ascii_strict(
     bytes: &[u8],
     at: usize,
@@ -98,7 +92,6 @@ pub(crate) fn lp_ascii_strict(
     Some((std::str::from_utf8(raw).ok()?, end))
 }
 
-/// Read an ASCII-only length-prefixed field without copying its contents.
 pub(crate) fn lp_ascii_filtered_view(
     bytes: &[u8],
     at: usize,
@@ -159,18 +152,10 @@ pub(crate) fn lp_utf16_bounded(
     Some((text.to_owned_string(), end))
 }
 
-/// Take a u32-length-prefixed strict-UTF-8 string, advancing `at` past it on
-/// success.
 pub(crate) fn take_lp_utf8(bytes: &[u8], at: &mut usize) -> Option<String> {
     String::from_utf8(take_lp_u32_bytes(bytes, at)?.to_vec()).ok()
 }
 
-/// Advance `at` past a u32-length-prefixed byte string, reading none of it.
-///
-/// `None` is the refusal a declared length the record cannot carry states.
-/// The caller that reads no content states its skip through this, so a
-/// truncation moves `at` nowhere and is a refusal rather than a short read
-/// every following offset inherits.
 pub(crate) fn skip_lp_u32_bytes(bytes: &[u8], at: &mut usize) -> Option<()> {
     take_lp_u32_bytes(bytes, at).map(|_| ())
 }
@@ -207,7 +192,6 @@ pub(crate) enum Reference<G, L> {
 }
 
 impl<G: AsRef<str>, L> Reference<G, L> {
-    /// The target and inline type of a local reference.
     pub(crate) fn local(&self) -> Option<(u64, Option<&str>)> {
         match self {
             Self::Local {
@@ -218,7 +202,6 @@ impl<G: AsRef<str>, L> Reference<G, L> {
         }
     }
 
-    /// Consume a local reference and return its target and inline type.
     pub(crate) fn into_local(self) -> Option<(u64, Option<G>)> {
         match self {
             Self::Local {
@@ -229,7 +212,6 @@ impl<G: AsRef<str>, L> Reference<G, L> {
         }
     }
 
-    /// The target of a non-null reference.
     pub(crate) fn target(&self) -> Option<u64> {
         match self {
             Self::Null => None,
@@ -261,7 +243,6 @@ impl<G: AsRef<str>, L> Reference<G, L> {
 }
 
 impl Reference<String, String> {
-    /// The link name of a cross-document reference.
     pub(crate) fn link_name(&self) -> Option<&str> {
         match self {
             Self::CrossDocument { link_name, .. } => Some(link_name),
@@ -270,7 +251,6 @@ impl Reference<String, String> {
     }
 }
 
-/// Take one reference and copy the text it keeps.
 pub(crate) fn take_owned_reference(
     bytes: &[u8],
     at: &mut usize,
@@ -376,8 +356,6 @@ pub(crate) fn typed_local_reference_target(bytes: &[u8], at: usize) -> Option<u3
     typed_local_reference(bytes, at).map(|(target, _)| target)
 }
 
-/// The u32 target of the local reference at `at` in one spelling: the plain
-/// eleven-byte `01 + u32 + six zero bytes` or the 51-byte typed reference.
 pub(crate) fn local_reference_target(bytes: &[u8], at: usize, typed: bool) -> Option<u32> {
     if typed {
         typed_local_reference_target(bytes, at)
@@ -388,7 +366,6 @@ pub(crate) fn local_reference_target(bytes: &[u8], at: usize, typed: bool) -> Op
     }
 }
 
-/// Whether `value` is 36 to 38 characters of alphanumerics, `-`, and `_`.
 pub(crate) fn is_guid_relaxed(value: &str) -> bool {
     matches!(value.len(), 36..=38)
         && value
@@ -401,8 +378,6 @@ pub(crate) fn is_guid_prefix(value: &str) -> bool {
     value.get(..36).is_some_and(is_guid_hyphenated)
 }
 
-/// Encode `value` as a u32-code-unit-prefixed UTF-16LE byte sequence, the form
-/// used both as a search needle and by test fixtures.
 pub(crate) fn lp_utf16_bytes(value: &str) -> Result<Vec<u8>, CodecError> {
     let units: Vec<u8> = value.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let count = u32::try_from(units.len() / 2)
@@ -412,7 +387,6 @@ pub(crate) fn lp_utf16_bytes(value: &str) -> Result<Vec<u8>, CodecError> {
     Ok(out)
 }
 
-/// Zero-fill `bytes` to `length`, or truncate it when it is longer.
 pub(crate) fn zero_fill_to(bytes: &mut Vec<u8>, length: usize) {
     if let Some(additional) = length.checked_sub(bytes.len()) {
         for _ in 0..additional {

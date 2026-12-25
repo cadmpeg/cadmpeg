@@ -8,8 +8,6 @@ use cadmpeg_protein::appearance::{appearance_catalog, AppearanceCatalog};
 
 use crate::protein::ProteinInstanceRecords;
 
-/// The appearances of all library instances of a document. An appearance is
-/// admitted against the entity limit before it is built.
 pub(crate) fn project_catalog(
     ctx: &DecodeContext<'_>,
     instances: &[ProteinInstanceRecords],
@@ -183,8 +181,6 @@ mod tests {
         );
     }
 
-    /// A blue generic appearance whose diffuse color connects the texture
-    /// `texture_guid`.
     fn diffuse_record(texture_guid: &str) -> DecodedRecord {
         DecodedRecord {
             ordinal: 0,
@@ -248,7 +244,6 @@ mod tests {
         assert_eq!(catalog.ambiguous_textures, ["duplicate-texture"]);
     }
 
-    /// Each library instance of a document can repeat the assets of the others.
     #[test]
     fn a_texture_that_two_library_instances_repeat_stays_connected() {
         let [first] = one_connected_texture();

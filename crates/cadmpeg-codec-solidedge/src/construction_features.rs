@@ -30,11 +30,8 @@ use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::Unstated;
 use std::collections::BTreeMap;
 
-/// The function of an extruded construction surface.
 pub(crate) const EXTRUDE_FUNCTION: &str = "JMExtrudedSurfaceAssocFunc";
-/// The function of the curve where the faces of two features meet.
 pub(crate) const INTERSECTION_FUNCTION: &str = "JMIntersectionCurveAssocFunc";
-/// The counted name of a proxy that selects each face of one feature.
 const ALL_FACES_NAME: &[u8] = b"JMGetAllFacesOfFeature\0";
 
 fn function_end(bytes: &[u8]) -> Option<usize> {
@@ -198,8 +195,6 @@ fn read_intersection(
     })))
 }
 
-/// State the extruded surface or the intersection curve of the construction
-/// `entry`, which follows the `earlier` features.
 fn project_construction(
     cluster: &Cluster<'_>,
     types: &TypeTable,

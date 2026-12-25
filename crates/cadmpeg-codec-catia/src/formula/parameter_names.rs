@@ -6,7 +6,6 @@ use std::collections::HashSet;
 
 use super::record::Parameter;
 
-/// Preserve source names and reserve them before suffixing collisions.
 pub(super) fn normalize(parameters: &mut [Parameter]) -> Result<(), CodecError> {
     let mut reserved = HashSet::new();
     for parameter in parameters

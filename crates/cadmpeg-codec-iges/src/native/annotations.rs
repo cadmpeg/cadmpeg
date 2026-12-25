@@ -194,9 +194,6 @@ fn entity_link_id(sequence: u32) -> String {
     format!("iges:entity:directory#{sequence}")
 }
 
-/// One admitted directory entry under construction: its record, its
-/// precomputed clamped primary end, and the resolver context the link
-/// builders read.
 struct Subject<'a> {
     sequence: u32,
     form: i64,
@@ -294,7 +291,6 @@ impl Subject<'_> {
             .map(annotation_link_id)
     }
 
-    /// The pointer at `index`, resolved against the named expectation.
     fn named_target(
         &self,
         index: usize,

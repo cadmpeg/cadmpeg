@@ -19,7 +19,6 @@ fn decode(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
         .unwrap()
 }
 
-/// An occurrence turned by 90 degrees about z and moved by (1, 2, 3) m.
 fn occurrence() -> OccurrenceSpec {
     OccurrenceSpec {
         rotation: [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0],

@@ -21,7 +21,6 @@ const VALUE_TOLERANCE: f64 = 1.0e-8;
 const CYLINDER_AXIS_DIRECTION_TOLERANCE: f64 = 1.0e-8;
 const CYLINDER_AXIS_ORIGIN_TOLERANCE_MM: f64 = 1.0e-6;
 
-/// Each presentation's text and the sorted names of the annotations it depicts.
 fn depicted_names(ir: &CadIr) -> Vec<(Option<String>, Vec<String>)> {
     ir.model
         .pmi
@@ -49,7 +48,6 @@ fn depicted_names(ir: &CadIr) -> Vec<(Option<String>, Vec<String>)> {
         .collect()
 }
 
-/// The annotation of `ir` whose name is `name`.
 #[track_caller]
 fn annotation_named<'a>(ir: &'a CadIr, name: &str) -> &'a PmiAnnotation {
     ir.model
@@ -59,8 +57,6 @@ fn annotation_named<'a>(ir: &'a CadIr, name: &str) -> &'a PmiAnnotation {
         .unwrap_or_else(|| panic!("missing {name} PMI"))
 }
 
-/// The position tolerance `name`, asserted to have `magnitude` inches, the
-/// datum references `datums` and `modifiers`.
 fn named_tolerance<'a>(
     ir: &'a CadIr,
     name: &str,

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Suppressed-instance keys in the suffix of a rectangular-pattern payload.
 
-/// `distribution_payload` whose suffix stores the count of `keys` and `keys`.
 fn suppressed_payload(keys: &[u32]) -> Vec<u8> {
     let mut bytes = super::distribution_payload(0, None, 0);
     let zeros = bytes.len() - 11 - 4;

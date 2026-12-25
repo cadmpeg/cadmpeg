@@ -6,16 +6,12 @@ use std::rc::Rc;
 use cadmpeg_core::decode::{index_from_u64, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-/// Payload bits one ULEB128 byte carries.
 const ULEB_GROUP_BITS: u32 = 7;
 /// Bit 7 of a ULEB128 byte: another byte follows.
 const ULEB_CONTINUE: u8 = 0x80;
-/// Bits of a ULEB128 value the reader holds.
 const ULEB_VALUE_BITS: u32 = 64;
-/// Smallest string-pool entry: a zero length.
 const MIN_POOL_ENTRY_LEN: usize = 1;
 
-/// Reads one ULEB128 value.
 pub(super) fn uleb128(view: &mut View<'_>) -> Result<u64, CodecError> {
     let start = view.position();
     let mut value = 0_u64;
@@ -43,7 +39,6 @@ pub(super) fn uleb128(view: &mut View<'_>) -> Result<u64, CodecError> {
     }
 }
 
-/// Reads one ULEB128 value that counts or indexes in memory.
 pub(super) fn uleb_index(view: &mut View<'_>) -> Result<usize, CodecError> {
     let start = view.position();
     let value = uleb128(view)?;
@@ -54,7 +49,6 @@ pub(super) fn uleb_index(view: &mut View<'_>) -> Result<usize, CodecError> {
     })
 }
 
-/// Reads `len` bytes of UTF-8 text.
 fn utf8(view: &mut View<'_>, len: usize) -> Result<Rc<str>, CodecError> {
     let start = view.position();
     let bytes = view.req_take(len)?;
@@ -63,16 +57,12 @@ fn utf8(view: &mut View<'_>, len: usize) -> Result<Rc<str>, CodecError> {
     })
 }
 
-/// The shared strings of one PVS member, in stored order. A reference to an
-/// entry shares the entry; it does not copy it.
 #[derive(Debug, Default)]
 pub(crate) struct StringPool {
     entries: Vec<Rc<str>>,
 }
 
 impl StringPool {
-    /// Reads the string-pool payload: a count, then that many
-    /// length-prefixed strings that fill the payload exactly.
     pub(crate) fn read(ctx: &DecodeContext<'_>, mut payload: View<'_>) -> Result<Self, CodecError> {
         let declared = uleb128(&mut payload)?;
         let count = payload
@@ -97,7 +87,6 @@ impl StringPool {
         Ok(Self { entries })
     }
 
-    /// Reads one string atom, resolving a reference against this pool.
     pub(crate) fn atom(&self, view: &mut View<'_>) -> Result<Rc<str>, CodecError> {
         let start = view.position();
         let code = uleb128(view)?;

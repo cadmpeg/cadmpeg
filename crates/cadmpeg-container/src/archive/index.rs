@@ -45,7 +45,6 @@ impl Seek for NamespaceReader<'_> {
     }
 }
 
-/// Uses the dependency's central-name decoder before its namespace map merges keys.
 pub(super) fn declaration_name(
     bytes: &[u8],
     central: u64,

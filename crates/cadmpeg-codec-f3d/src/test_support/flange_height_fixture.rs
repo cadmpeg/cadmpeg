@@ -13,18 +13,13 @@ const TARGET_GROUP: u32 = 1510;
 const HEIGHT_OWNER: u32 = 1520;
 const OFFSET_OWNER: u32 = 1530;
 
-/// The record that selects the object of a height up to an object.
 pub(crate) const TARGET: u32 = 1515;
 
-/// The height and the side of the wall. Lengths are in millimetres.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Wall {
     pub(crate) height: f64,
-    /// The offset from the object that bounds the height.
     pub(crate) object_offset: Option<f64>,
-    /// Whether the frame leaves out the target group of `object_offset`.
     pub(crate) without_target: bool,
-    /// Whether the offset owner holds a parameter of another role.
     pub(crate) other_offset_role: bool,
     pub(crate) flipped: bool,
 }
@@ -45,8 +40,6 @@ fn length(source_kind: &'static str, millimetres: f64) -> Parameter {
     }
 }
 
-/// An archive whose one timeline item is an `EdgeFlange` of one edge with
-/// `wall`.
 pub(crate) fn f3d_with_flange_wall(smbh: &[u8], wall: Wall) -> Vec<u8> {
     let offset_owner = wall.object_offset.map(|_| OFFSET_OWNER);
     let target_group = offset_owner

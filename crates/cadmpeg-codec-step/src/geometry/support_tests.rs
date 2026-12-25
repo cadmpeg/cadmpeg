@@ -104,8 +104,6 @@ fn conical_surface_emits_a_positive_half_angle_and_reversed_axis() {
         .any(|line| line.contains("DIRECTION('',(-0.,-0.,-1.))")));
 }
 
-/// The deepest chain of affine placements the writer accepts over one basis
-/// carrier.
 const ACCEPTED_PLACEMENTS: usize = cadmpeg_ir::geometry::MAX_GEOMETRY_NESTING;
 
 fn placed_plane(
@@ -260,8 +258,6 @@ fn a_direction_whose_length_overflows_keeps_its_orientation() {
     assert_eq!(components[2], 0.0);
 }
 
-/// A transform with no `CARTESIAN_TRANSFORMATION_OPERATOR_3D` statement has
-/// no operator, and nothing is written for it.
 fn assert_no_operator(rows: [[f64; 4]; 3]) {
     let transform = Transform::affine(rows).expect("affine transform");
     assert!(!super::states_similarity(&transform));
@@ -270,8 +266,6 @@ fn assert_no_operator(rows: [[f64; 4]; 3]) {
     assert!(emitter.into_lines().is_empty());
 }
 
-/// A shear has no operator, where it was written as the rotation of its
-/// normalized columns.
 #[test]
 fn a_shear_has_no_transformation_operator() {
     assert_no_operator([
@@ -281,8 +275,6 @@ fn a_shear_has_no_transformation_operator() {
     ]);
 }
 
-/// A non-uniform scale has no operator, where it was written with the scale
-/// of its first column.
 #[test]
 fn a_non_uniform_scale_has_no_transformation_operator() {
     assert_no_operator([
@@ -292,8 +284,6 @@ fn a_non_uniform_scale_has_no_transformation_operator() {
     ]);
 }
 
-/// A zero column has no operator, where it was written as the direction
-/// `(0,0,1)`.
 #[test]
 fn a_zero_column_has_no_transformation_operator() {
     assert_no_operator([

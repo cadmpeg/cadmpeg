@@ -76,8 +76,6 @@ fn a_reference_to_a_package_composes_its_root_layer() {
     assert!(!has_loss(&result, UsdLossCode::CompositionLayerUnavailable));
 }
 
-/// A source that serves layers by URL, resolving a relative path against
-/// the URL of the layer that names it, and records each request.
 #[derive(Debug, Default)]
 struct Server {
     requests: std::cell::RefCell<Vec<(Option<String>, String)>>,

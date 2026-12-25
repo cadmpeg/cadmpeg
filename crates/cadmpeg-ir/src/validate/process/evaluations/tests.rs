@@ -305,7 +305,6 @@ fn a_process_state_meets_the_rules_of_one_topology() {
     );
 }
 
-/// Part 10: `ProcessState.feature` names a `MaterialRemoval` feature.
 #[test]
 fn a_removal_states_feature_is_a_material_removal_feature() {
     let removal = |operation: FeatureOperation| {

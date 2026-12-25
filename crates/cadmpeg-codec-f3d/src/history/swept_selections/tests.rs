@@ -20,7 +20,6 @@ fn curve(name: usize) -> SketchEntityId {
     SketchEntityId::mint(format!("f3d:model:sketch-entity#{name}")).unwrap()
 }
 
-/// A sketch with one loop of one curve for each of `loops`.
 fn sketch(loops: usize) -> Sketch {
     let profiles = (0..loops).map(|name| {
         vec![SketchEntityUse {
@@ -85,8 +84,6 @@ fn scope() -> DesignParameterScope {
     scope
 }
 
-/// What an extrusion of `profile` with one group of faces states, where the
-/// history gives `target` as the faces that it ends at.
 fn bound(
     profile: PlanarProfileRef,
     target: Option<(i64, i64)>,
@@ -96,7 +93,6 @@ fn bound(
     bound_under(false, profile, target, sketch, entities)
 }
 
-/// [`bound`], where a resolver narrows the profile with or without an assumption.
 fn bound_under(
     inferred: bool,
     profile: PlanarProfileRef,
@@ -176,7 +172,6 @@ fn a_group_holds_the_faces_that_its_operand_selects_in_the_input_state() {
     assert_eq!(bound(whole, None, sketch(1), &[]).group, None);
 }
 
-/// The assumption of a profile is not an assumption of the limits.
 #[test]
 fn a_profile_that_a_resolver_assumes_is_inferred() {
     let faces = PlanarProfileRef::historical_faces(4, vec![7, 9], vec![GROUP.into()]).unwrap();

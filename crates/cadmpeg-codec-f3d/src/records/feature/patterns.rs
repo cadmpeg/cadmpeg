@@ -96,7 +96,6 @@ cadmpeg_core::named_optional_field!(
     "axis_separator_flag_offset"
 );
 
-/// Proven origin and unit normal.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DesignPlane {
     origin: FinitePoint3,
@@ -118,11 +117,8 @@ impl DesignPlane {
     }
 }
 
-/// Entity kind of a circular-pattern axis that a face of revolution supplies.
 pub(crate) const AXIS_OF_FACE: u32 = 6;
-/// Entity kind of a circular-pattern axis that a circular edge supplies.
 pub(crate) const AXIS_OF_CIRCULAR_EDGE: u32 = 9;
-/// Entity kind of a circular-pattern axis that a sketch circle or arc supplies.
 pub(crate) const AXIS_OF_CIRCULAR_SKETCH_CURVE: u32 = 11;
 
 /// Axis construction carried by a fixed circular-pattern scope.
@@ -271,7 +267,6 @@ impl Serialize for DesignCircularPatternAxis {
     }
 }
 
-/// One historical axis wrapper and the location of its persistent identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DesignPatternAxisWrapper {
     pub(crate) record_index: u32,
@@ -460,21 +455,15 @@ impl From<DesignCircularPatternAxis> for DesignCircularPatternAxisWire {
     }
 }
 
-/// Instances one rectangular-pattern instance search admits.
 // resource-cap: MAX_RECTANGULAR_PATTERN_INSTANCES = 4
 pub(crate) const MAX_RECTANGULAR_PATTERN_INSTANCES: usize = 4_096;
 
-/// Bytes one instance record may span in a rectangular-pattern instance search.
 // resource-cap: MAX_RECTANGULAR_PATTERN_RECORD_BYTES = 4
 pub(crate) const MAX_RECTANGULAR_PATTERN_RECORD_BYTES: usize = 1 << 20;
 
-/// Bytes the instance records of one rectangular-pattern instance search may
-/// span together.
 // resource-cap: MAX_RECTANGULAR_PATTERN_SCANNED_BYTES = 4
 pub(crate) const MAX_RECTANGULAR_PATTERN_SCANNED_BYTES: usize = 1 << 24;
 
-/// Transform comparisons one rectangular-pattern instance search may make
-/// before it leaves the instances unresolved.
 pub(crate) const RECTANGULAR_PATTERN_RUN_WORK: usize = 1 << 20;
 
 /// The local cap that stopped a rectangular-pattern instance search.
@@ -499,7 +488,6 @@ impl RectangularPatternSearchCap {
         Self::RunWork,
     ];
 
-    /// The name of the constant that holds the cap.
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Instances => "MAX_RECTANGULAR_PATTERN_INSTANCES",
@@ -571,8 +559,6 @@ pub(crate) struct DesignRectangularPatternDistribution {
     pub(crate) suppressed: Located<Vec<u32>>,
 }
 
-/// The zero-based direction-one and direction-two grid position of
-/// suppressed-instance key `key`: `(s + 1)(s + 2) / 2 - v` with `s = u + v`.
 pub(crate) fn suppressed_instance_position(key: u32) -> Option<[u32; 2]> {
     let key = u64::from(key);
     // The largest diagonal `s` whose first key `s(s + 1) / 2 + 1` is at most `key`.
@@ -805,12 +791,10 @@ impl DesignRectangularPatternConstruction {
         self.instances.as_ref()
     }
 
-    /// The local cap that stopped the instance search, if one did.
     pub(crate) fn instance_search_cap(&self) -> Option<RectangularPatternSearchCap> {
         self.instance_search_cap
     }
 
-    /// Record that the instance search stopped at `cap`.
     pub(crate) fn mark_instance_search_capped(
         &mut self,
         cap: RectangularPatternSearchCap,
@@ -838,7 +822,6 @@ impl DesignRectangularPatternConstruction {
         Ok(())
     }
 
-    /// The directions that repeat the seed over a nonzero distance.
     pub(crate) fn active_directions(&self) -> [bool; 2] {
         [(self.u_count, self.u_extent), (self.v_count, self.v_extent)]
             .map(|(count, extent)| count.get() > 1 && extent != 0.0)
@@ -851,9 +834,6 @@ impl DesignRectangularPatternConstruction {
             .count()
     }
 
-    /// The count and the extent of the one direction with a count above one.
-    /// Only such a pattern stores its instances as one run. The other direction
-    /// counts even at zero distance, because its coincident instances are stored.
     pub(crate) fn single_run(&self) -> Option<(u32, f64)> {
         match (self.u_count.get(), self.v_count.get()) {
             (count @ 2.., 1) => Some((count, self.u_extent)),
@@ -862,8 +842,6 @@ impl DesignRectangularPatternConstruction {
         }
     }
 
-    /// The number of direction records the scope binds: the one U-direction
-    /// record beside a payload V direction, or one record per active direction.
     pub(crate) fn bound_direction_record_count(&self) -> usize {
         if self.secondary_direction.is_some() {
             1
@@ -883,7 +861,6 @@ impl DesignRectangularPatternConstruction {
         self.distribution = distribution;
     }
 
-    /// Direction records in U-then-V order; empty when direction binding fails.
     pub(crate) fn directions(&self) -> &[DesignRectangularPatternDirection] {
         &self.directions
     }

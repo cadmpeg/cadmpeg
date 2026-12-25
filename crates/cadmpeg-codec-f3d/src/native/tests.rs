@@ -418,12 +418,6 @@ fn decode_selects_tolerant_coedge_extension_from_save_format() {
     }
 }
 
-/// A tolerant coedge whose payload carries identifier tokens outside the
-/// embedded scope: the freestanding embedded-curve type name before the sense
-/// flag and trailing `null_curve` placeholders after the extension fields.
-/// Identifiers are not fields, so the extension decodes exactly as it does
-/// without them and the serialized token count stays defined over the value
-/// tokens.
 #[test]
 fn tolerant_coedge_extension_ignores_payload_identifiers() {
     let mut smbh = synthetic_geometry_smbh();
@@ -1504,7 +1498,6 @@ fn oversized_nested_protein_entry_is_rejected_before_allocation() {
 
 const PROTEIN_PROPERTIES: &[u8] = b"AssetData/InstanceProperties.bin";
 
-/// A Protein package whose deflated property entry holds `payload`.
 fn deflated_protein(payload: &[u8]) -> Vec<u8> {
     let mut nested = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let deflated = cadmpeg_container::member_options(CompressionMethod::Deflated);
@@ -1515,7 +1508,6 @@ fn deflated_protein(payload: &[u8]) -> Vec<u8> {
     nested.finish().unwrap().into_inner()
 }
 
-/// A document of the synthetic solid beside the Protein package `protein`.
 fn archive_with_protein(protein: &[u8]) -> Vec<u8> {
     manifest_archive(&[
         (
@@ -1673,8 +1665,6 @@ fn canonical_asm_change_and_history_record_fast_paths_match_serde() {
     }
 }
 
-/// Geometry-stating Design records count toward the design's content; an empty
-/// native store, and parameters with their scope, owner and companion, state none.
 #[test]
 fn geometry_record_count_counts_geometry_records_only() {
     use crate::test_support::parameter_machinery::{parameter_machinery_native, record_header};

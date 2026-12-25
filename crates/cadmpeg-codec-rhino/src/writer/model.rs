@@ -35,21 +35,10 @@ pub(super) struct WritableModel<'a> {
     pub(super) loops: Vec<WritableLoop<'a>>,
     pub(super) faces: Vec<WritableFace<'a>>,
     pub(super) surfaces: Vec<WritableFaceSurface<'a>>,
-    /// The losses of the Brep write: `export:record.invalid` for each record
-    /// it writes although its geometry disagrees, and
-    /// `rhino:writer.attributes-omitted` for the face names and colors a Brep
-    /// face does not hold.
     pub(super) losses: Vec<LossNote>,
-    /// The trims of the measured faces ([`Self::try_new`]) that leave
-    /// their edges.
     pub(super) trim_misses: Vec<TrimMiss>,
 }
 
-/// A trim of a measured face that fails a Brep write check at its trim
-/// tolerance: one that leaves its edge curve or its coedge's vertices by more
-/// than that tolerance or cannot be measured, leaves the parameter domain of
-/// its NURBS surface, or, singular, leaves its vertex. The face, and the edge
-/// with the finding.
 pub(super) struct TrimMiss {
     pub(super) face: String,
     pub(super) reason: String,
@@ -77,8 +66,6 @@ pub(super) enum WritableEdgeCurve<'a> {
 }
 
 impl WritableEdgeCurve<'_> {
-    /// The edge curve's point at `parameter`, or why it has no finite point
-    /// there. A NURBS parameter outside the evaluable domain has no value.
     pub(super) fn point(
         self,
         ctx: &DecodeContext<'_>,
@@ -101,7 +88,6 @@ impl WritableEdgeCurve<'_> {
     }
 }
 
-/// The edge a trim runs along.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TrimEdge {
     /// The edge at this position of [`WritableModel::edges`].
@@ -121,11 +107,8 @@ pub(super) struct WritableCoedge<'a> {
     /// coedge's way on a forward face and the other way on a reversed face.
     pub(super) reversed: bool,
     pub(super) c2: ([u8; 16], Vec<u8>),
-    /// The trim's parameter interval: its pcurve's, or its edge's where the
-    /// trim is the edge's projection.
     pub(super) domain: [f64; 2],
     pub(super) fit_tolerance: f64,
-    /// The 3DM iso value of the trim.
     pub(super) iso: i32,
 }
 
@@ -133,9 +116,7 @@ pub(super) struct WritablePcurve<'a> {
     pub(super) source: &'a Pcurve,
     pub(super) payload: ([u8; 16], Vec<u8>),
     pub(super) domain_extent_points: Vec<cadmpeg_ir::math::Point2>,
-    /// The parameter interval the trim runs over.
     pub(super) domain: [f64; 2],
-    /// Whether `payload` runs the pcurve record backwards over `domain`.
     pub(super) reversed: bool,
 }
 
@@ -151,7 +132,6 @@ pub(super) struct WritableFace<'a> {
     pub(super) loops: Vec<usize>,
 }
 
-/// A free curve admitted for native Rhino object writing.
 pub(super) struct WritableObjectCurve<'a> {
     geometry: ObjectCurveGeometry<'a>,
 }
@@ -169,7 +149,6 @@ enum ObjectCurveGeometry<'a> {
 }
 
 impl<'a> WritableObjectCurve<'a> {
-    /// Admits a free curve with writable attributes and geometry.
     pub(super) fn try_new(curve: &'a cadmpeg_ir::geometry::Curve) -> Result<Self, CodecError> {
         let geometry = match &curve.geometry {
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
@@ -256,7 +235,6 @@ impl<'a> WritableObjectCurve<'a> {
         Ok(Self { geometry })
     }
 
-    /// Encodes the admitted curve as a native class payload.
     pub(super) fn payload(&self) -> Result<([u8; 16], Vec<u8>), CodecError> {
         Ok(match &self.geometry {
             ObjectCurveGeometry::Line { from, to, domain } => (
@@ -285,8 +263,6 @@ impl<'a> WritableObjectCurve<'a> {
     }
 }
 
-/// The degree-1 NURBS curve through the samples of `polyline`, at their
-/// stated parameters or, where it states none, at their indexes.
 fn polyline_nurbs(
     polyline: &cadmpeg_ir::geometry::sampled::PolylineCurve,
 ) -> Result<NurbsCurve, String> {
@@ -402,7 +378,6 @@ fn positions<'a>(
     Ok(positions)
 }
 
-/// The position of the first record with each identifier.
 fn first_positions<'a>(ids: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, usize> {
     let mut positions = BTreeMap::new();
     for (position, id) in ids.enumerate() {
@@ -419,9 +394,6 @@ fn resolve(positions: &BTreeMap<&str, usize>, id: &str) -> Result<usize, CodecEr
 }
 
 impl<'a> WritableModel<'a> {
-    /// The writable Brep of `ir`, with the trims of the faces of `measured`
-    /// that a check finds off their edges measured against their trim
-    /// tolerance.
     pub(super) fn try_new(
         ctx: &DecodeContext<'_>,
         ir: &'a CadIr,

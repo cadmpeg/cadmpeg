@@ -22,7 +22,6 @@ fn utf16(out: &mut Vec<u8>, text: &str) {
     out.extend(units.into_iter().flat_map(u16::to_le_bytes));
 }
 
-/// A reference with a context token to a record of type `guid`.
 fn context_reference(out: &mut Vec<u8>, target: u32, guid: &str) {
     out.push(1);
     out.extend_from_slice(&u64::from(target).to_le_bytes());
@@ -33,7 +32,6 @@ fn context_reference(out: &mut Vec<u8>, target: u32, guid: &str) {
     out.push(0);
 }
 
-/// A reference to a record of type `guid` in a linked document.
 fn linked_reference(out: &mut Vec<u8>, target: u32, guid: &str) {
     out.push(1);
     out.extend_from_slice(&u64::from(target).to_le_bytes());
@@ -46,7 +44,6 @@ fn linked_reference(out: &mut Vec<u8>, target: u32, guid: &str) {
     out.push(0);
 }
 
-/// One freedom entry with its slot count.
 fn entry(out: &mut Vec<u8>, expression: &str, maximum: f64, word: u32, code: u32, value: f64) {
     out.extend_from_slice(&1u32.to_le_bytes());
     out.push(0);
@@ -61,9 +58,6 @@ fn entry(out: &mut Vec<u8>, expression: &str, maximum: f64, word: u32, code: u32
     out.extend_from_slice(&value.to_le_bytes());
 }
 
-/// A motion record whose parents are an occurrence, named by a reference with
-/// a context token, and the joint; then a property whose value is a
-/// reference, two child references, and the slots that `slots` writes.
 fn record(version: u32, slots: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
     let mut out = Vec::new();
     ascii(&mut out, "300");
@@ -110,8 +104,6 @@ fn read(bytes: &[u8], version: u32) -> Option<RegisteredMotion> {
     )
 }
 
-/// A rotation about z limited to one radian and a slide along x driven to
-/// `6 mm`.
 fn limited_and_driven(out: &mut Vec<u8>) {
     out.extend_from_slice(&[0; 8]);
     entry(out, "", 1.0, 3, 2, 0.0);
@@ -162,7 +154,6 @@ fn a_truncated_slot_run_is_no_motion_record() {
     assert!(read(&bytes[..bytes.len() - 7], 3).is_none());
 }
 
-/// The bytes after the slots: suppression, the u32 ordinal, light bulb.
 fn state(bytes: &mut [u8], suppressed: u8, ordinal: u32, light_bulb: u8) {
     let at = bytes.len() - 6;
     bytes[at] = suppressed;
@@ -271,9 +262,6 @@ fn a_locked_joint_keeps_its_freedoms() {
     );
 }
 
-/// A record without parents: one rotation, and the base level that names
-/// `joint` after `occurrences` occurrences. The base level of version 3 has as
-/// many u32 values.
 fn unparented(version: u32, occurrences: u32, joint: u32) -> Vec<u8> {
     let mut out = Vec::new();
     ascii(&mut out, "300");
@@ -341,8 +329,6 @@ fn a_version_3_base_level_can_have_the_members_of_version_2() {
     assert!(state.suppressed.value && !state.light_bulb.value);
 }
 
-/// A parent or the base level can name a joint of another document. Its record
-/// index names no joint of this one.
 #[test]
 fn a_joint_of_another_document_is_no_joint_of_the_record() {
     type Write = fn(&mut Vec<u8>, u32, &str);

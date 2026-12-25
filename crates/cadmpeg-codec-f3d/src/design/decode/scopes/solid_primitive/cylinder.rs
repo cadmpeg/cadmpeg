@@ -26,7 +26,6 @@ const TYPED_ROLES: [&str; 5] = [
     TYPE_GUID_CYLINDER_RESULT,
 ];
 
-/// The face selection, support placement, two parameter owners and result.
 const CYLINDER_MEMBERS: usize = 5;
 const MARKED_REFERENCE_LEN: usize = 11;
 const LEADING_WORD_LEN: usize = 4;
@@ -131,9 +130,6 @@ pub(super) fn read_extended_prologue(
     })
 }
 
-/// The index of the first of the five cylinder members in the ordered table:
-/// the four prefix references name the last four of them in reverse order,
-/// and the run opens or closes the table.
 fn cylinder_run(members: &[u32], prefix_references: [u32; 4]) -> Option<usize> {
     let last = members.len().checked_sub(CYLINDER_MEMBERS)?;
     [0, last].into_iter().find(|run| {
@@ -143,8 +139,6 @@ fn cylinder_run(members: &[u32], prefix_references: [u32; 4]) -> Option<usize> {
     })
 }
 
-/// The three counted reference runs that fill `bytes`: the created bodies, the
-/// consumed bodies and the target body group. A zero u32 can precede them.
 pub(super) fn read_bodies(bytes: &[u8]) -> Option<DesignCylinderBodies> {
     [0, LEADING_WORD_LEN]
         .into_iter()
@@ -180,7 +174,6 @@ fn counted_references(bytes: &[u8], at: &mut usize) -> Option<Vec<u32>> {
     Some(references)
 }
 
-/// The bytes by which the header moves the fields of the shifted form.
 fn header_shift(window: &[u8]) -> Option<usize> {
     if shifted_header(window).is_some() {
         return Some(0);

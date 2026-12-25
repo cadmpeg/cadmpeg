@@ -44,8 +44,6 @@ fn decode(source: &[u8]) -> CadIr {
     decoded(source).ir().clone()
 }
 
-/// The decode of a part whose keyword history is `keywords` and whose lane
-/// declares `classes`.
 fn decoded_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> DecodeResult {
     decoded(&with_history(
         sldprt_with_body(&triangle_body()),
@@ -100,7 +98,6 @@ fn scene_light_classes_keep_lights_out_of_the_design_timeline() {
     );
 }
 
-/// No seed list and no walked profile.
 fn witnessed() -> super::Witnessed<'static> {
     static NONE: LazyLock<(
         WalkedPatterns,
@@ -113,7 +110,6 @@ fn witnessed() -> super::Witnessed<'static> {
     }
 }
 
-/// The objects of `lanes`, with nothing [`witnessed`].
 fn objects<'a>(
     histories: &'a [crate::records::FeatureHistory],
     lanes: &'a [crate::records::FeatureInputLane],
@@ -131,7 +127,6 @@ pub(super) fn no_ids() -> super::Persistent<'static> {
     }
 }
 
-/// The note of `code` in `notes`.
 fn noted(notes: &[LossNote], code: SldprtLossCode) -> Option<&LossNote> {
     notes.iter().find(|note| note.code == code.kind())
 }
@@ -313,8 +308,6 @@ fn part_without_a_history_states_no_design() {
     );
 }
 
-/// The canonical text of a parameter's neutral expression, or its source
-/// tokens' JSON.
 fn expression_json(
     parameter: &cadmpeg_ir::design::parameter::DesignParameter,
 ) -> serde_json::Value {
@@ -391,7 +384,6 @@ fn configurations_mark_the_active_one() {
     assert_no_design_findings(&ir);
 }
 
-/// A configuration takes its place in the history's configuration list.
 #[test]
 fn a_configuration_is_placed_by_its_history_list() {
     let ir = part_with_history(
@@ -462,8 +454,6 @@ fn a_lone_configuration_without_source_index_is_the_active_one() {
     }
 }
 
-/// The triangle body whose face carries the `FACE_ID_2001` list `face` and
-/// whose body carries the `ATOM_ID_2001` list `[body]`.
 fn identified_triangle(face: &[u32], body: u32) -> Vec<u8> {
     use crate::test_support::parasolid::{int_list_attribute, triangle_nodes};
 
@@ -523,7 +513,6 @@ fn faces_and_bodies_are_named_by_their_persistent_ids() {
     assert_no_design_findings(&ir);
 }
 
-/// The name of the one face of a part whose face carries `face`.
 fn face_name_of(face: &[u32]) -> (CadIr, Option<TopoName>) {
     let ir = decode(&with_history(
         sldprt_with_body(&identified_triangle(face, 41)),
@@ -596,8 +585,6 @@ fn face_names_state_the_role_and_index_their_class_stores() {
     }
 }
 
-/// Asserts that a face of the path `path` under `keywords` has a native name and
-/// no neutral one.
 #[track_caller]
 fn assert_face_keeps_only_its_native_name(path: &[u32], keywords: &[u8]) {
     let ir = decode(&with_history(
@@ -754,9 +741,6 @@ fn a_configuration_flagged_for_rebuild_without_a_partition_is_stale() {
     assert_no_design_findings(&ir);
 }
 
-/// A part with the three built-in planes, a sketch on the Top plane, and an
-/// extrude of it, whose v10 records state a rectangle sketch with a
-/// horizontal and a vertical dimension and a blind extrusion.
 fn sketch_and_extrude() -> (
     CadIr,
     crate::native::SldprtNative,
@@ -1091,8 +1075,6 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
     );
 }
 
-/// The timeline of `ir`'s design, with its sketches and extrudes typed, and
-/// the parameter entries of its features.
 fn typed_timeline<'a>(
     ir: &CadIr,
     native: &'a crate::native::SldprtNative,
@@ -1104,8 +1086,6 @@ fn typed_timeline<'a>(
     typed_timeline_of(ir, native, None)
 }
 
-/// [`typed_timeline`] of a part whose active configuration has the slot
-/// `active`.
 fn typed_timeline_of<'a>(
     ir: &CadIr,
     native: &'a crate::native::SldprtNative,
@@ -1119,7 +1099,6 @@ fn typed_timeline_of<'a>(
     typed_timeline_with(ir, native, active, objects)
 }
 
-/// [`typed_timeline_of`] a part whose lane objects store `objects`.
 fn typed_timeline_with<'a>(
     ir: &CadIr,
     native: &'a crate::native::SldprtNative,
@@ -1156,8 +1135,6 @@ fn typed_timeline_with_read<'a>(
     typed_timeline_with_ids(ir, native, active, objects, read, None, no_ids())
 }
 
-/// The typed timeline of `ir`, whose stored solid builds the first `built`
-/// features where stated, and whose faces carry the stored lists `persistent`.
 fn typed_timeline_with_ids<'a>(
     ir: &CadIr,
     native: &'a crate::native::SldprtNative,
@@ -1411,14 +1388,6 @@ fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_wit
     );
 }
 
-/// Assert that the sketch of [`sketch_and_extrude`], after `change`, is the
-/// operation of its feature with a loss of `code` that names `named`; that
-/// its vertical dimension and the extrude's depth still state their
-/// parameters' quantity; that its reference dimensions still make their
-/// parameters `Driven`, the tree's hole diameter and one minted for a
-/// dimension no tree node lists; and that the design it states holds no
-/// finding. The fixture holds a parameter record `unlisted` of 50 mm, the
-/// sketch's width, that no tree node lists.
 fn assert_sketch_stated(
     change: impl FnOnce(&mut crate::design_read::DesignRead),
     code: SldprtLossCode,
@@ -1823,8 +1792,6 @@ fn folder_without_a_member_run_is_reported_and_end_marker_is_not_a_folder() {
         }));
 }
 
-/// A folder's run holds the sketch its extrude absorbs and the members of
-/// the folder nested in it.
 #[test]
 fn a_folder_states_its_nested_folder_and_absorbed_sketch_as_children() {
     let ir = part_with_history(

@@ -61,7 +61,6 @@ fn current_compact_spatial_point_marker(
     marker
 }
 
-/// An operand of `kind` on entity `entity_index`, with no reference.
 fn bare_operand(kind: FeatureInputOperandKind, entity_index: u16) -> FeatureInputOperand {
     FeatureInputOperand {
         offset: 0,
@@ -72,8 +71,6 @@ fn bare_operand(kind: FeatureInputOperandKind, entity_index: u16) -> FeatureInpu
     }
 }
 
-/// The driving scalar `"scalar"` of the lane `"lane"` and the feature `feature`
-/// at `offset`, of value `1`.
 fn binding_scalar(
     feature: &str,
     offset: u64,
@@ -95,8 +92,6 @@ fn binding_scalar(
     }
 }
 
-/// The 3D-sketch feature `native_ref`, of kind `kind`, projects from `lane`
-/// onto the node `suffix` as one sketch of the points at y = 15 and y = -15.
 #[track_caller]
 fn assert_projects_point_pair(native_ref: &str, kind: &str, suffix: &str, lane: &FeatureInputLane) {
     let history = FeatureHistory {
@@ -134,8 +129,6 @@ fn assert_projects_point_pair(native_ref: &str, kind: &str, suffix: &str, lane: 
     ));
 }
 
-/// A legacy marker record of `len` bytes with its head written, followed by
-/// the marker of the next record.
 fn bounded_legacy_record(len: usize) -> Vec<u8> {
     let mut payload = vec![0; len + LEGACY_SKETCH_MARKER.len()];
     payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);

@@ -9,7 +9,6 @@ use crate::validate::validate_neutral;
 use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
 
-/// The unit cube with the cage of the directed `SubD` example, and its id.
 fn cube_with_cage() -> (CadIr, SubdId) {
     let mut ir = unit_cube().unwrap();
     let cage = directed_subd_sum().unwrap().geometry.subds.remove(0);

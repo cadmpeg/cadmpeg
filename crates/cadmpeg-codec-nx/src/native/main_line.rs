@@ -14,9 +14,6 @@ use crate::parasolid::{Stream, StreamKind};
 #[cfg(test)]
 mod tests;
 
-/// The replayed Deltas streams of a part, and the Deltas streams that do not
-/// resolve in full, by stream ordinal. A stream whose main line replays and
-/// whose later bytes are unread is in both.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MainLines {
     replayed: BTreeMap<usize, Replayed>,
@@ -30,8 +27,6 @@ struct Replayed {
 }
 
 impl MainLines {
-    /// Replays each Deltas stream of `streams` from the partition that
-    /// `pairs` states for it.
     pub(super) fn read(
         streams: &[Stream],
         parsed: &ParsedStreams<'_>,
@@ -102,13 +97,10 @@ impl MainLines {
         Ok(lines)
     }
 
-    /// Each Deltas stream that does not resolve in full, with the reason.
     pub(crate) fn unresolved(&self) -> &BTreeMap<usize, String> {
         &self.unresolved
     }
 
-    /// The Deltas stream ordinal and node index of each mark whose state is
-    /// its partition or holds no topology.
     pub(super) fn redundant_marks(&self) -> BTreeSet<(usize, u32)> {
         self.replayed
             .iter()
@@ -121,7 +113,6 @@ impl MainLines {
             .collect()
     }
 
-    /// The lines of a part whose one partition has `history`.
     #[cfg(test)]
     pub(super) fn of_partition(partition: usize, history: PartitionHistory) -> Self {
         Self {
@@ -130,7 +121,6 @@ impl MainLines {
         }
     }
 
-    /// The history of the partition stream at `partition`.
     pub(super) fn history(&self, partition: usize) -> Option<&PartitionHistory> {
         self.replayed
             .values()

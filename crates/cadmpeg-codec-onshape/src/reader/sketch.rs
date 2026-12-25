@@ -155,7 +155,6 @@ pub(super) fn frame(
     }
 }
 
-/// The plane feature named by `dummyQuery(id+"<feature>.planeOp",EntityType.FACE)`.
 pub(super) fn dummy_plane_operation(query: &str) -> Option<String> {
     let compact = query
         .chars()
@@ -171,7 +170,6 @@ pub(super) fn dummy_plane_operation(query: &str) -> Option<String> {
     (!feature.is_empty() && !feature.contains('"')).then(|| feature.to_owned())
 }
 
-/// The plane feature that a sketch's `sketchPlane` query names, when it names one.
 pub(super) fn plane_feature(sketch: &Value) -> Option<String> {
     let [query] = queries(sketch, "sketchPlane").ok()? else {
         return None;
@@ -771,7 +769,6 @@ struct StatedConstraint {
     parameter: Option<Parameter>,
 }
 
-/// The sketch feature whose dimensions are read.
 struct DimensionScope<'a> {
     native: &'a str,
     /// Its position in the history.
@@ -779,7 +776,6 @@ struct DimensionScope<'a> {
     history: &'a History,
 }
 
-/// The relation of a constraint the reader does not read.
 fn native_row(
     constraint: &Value,
     native: &str,
@@ -798,8 +794,6 @@ fn native_row(
     })
 }
 
-/// The stored parameters of `constraint`, of which `dimension` is the row of a
-/// dimension.
 fn operands(
     constraint: &Value,
     loci: &BTreeMap<String, Locus>,
@@ -903,8 +897,6 @@ pub(super) fn constraint_output(constraint: &Value) -> Mapping<ConstraintOutput>
     })
 }
 
-/// The dimension that the parameter row `dimension` of the constraint
-/// `constraint` states.
 fn dimension_record(
     dimension: &Value,
     angular: bool,

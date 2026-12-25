@@ -78,7 +78,6 @@ pub fn final_pcurve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<P
     })
 }
 
-/// Read the 2D pcurve block at the byte `position`, and move `position` past it.
 pub(super) fn take_pcurve_block(
     bytes: &[u8],
     position: &mut usize,
@@ -99,7 +98,6 @@ pub fn decode_pcurve_cache(record_bytes: &[u8]) -> Option<PcurveNurbs> {
     decode_unique_cache(record_bytes, take_pcurve_block)
 }
 
-/// A 2D block with the token positions of the fields that an edit writes.
 struct PcurveBlock {
     pcurve: PcurveNurbs,
     /// The degree; the closure follows it.

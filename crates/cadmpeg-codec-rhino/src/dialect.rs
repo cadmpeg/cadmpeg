@@ -60,23 +60,9 @@ use self::registry_ids::{
 /// classification.
 const DECLARED_ARCHIVE_VERSION: &str = "archive_version";
 
-/// Key of the openNURBS writer-version stamp in [`DialectMatch::declared`].
-///
-/// The short `TCODE_OPENNURBS_VERSION` value in the properties table, verbatim.
-/// Absent when the archive carries no stamp, and absent on every path that does
-/// not read the properties table: header-only inspection and the archive-1 flat
-/// legacy grammar.
-///
-/// This is a declaration the decoder branches on — it decides strict-boolean
-/// reading and the legacy B-rep field layouts — but it is not an admission
-/// discriminant. A stamp-less archive is still read with the grammar its
-/// archive word declares; what it loses is charged per record
-/// ([`crate::loss::RhinoLossCode::SourceWriterStampUnverified`]), never at the
-/// archive level.
 const DECLARED_OPENNURBS_WRITER_VERSION: &str = "opennurbs_writer_version";
 
 impl ArchiveVersion {
-    /// Every dialect identity this enum can name.
     #[cfg(test)]
     const ALL: [Self; 11] = [
         Self::V1,
@@ -92,7 +78,6 @@ impl ArchiveVersion {
         Self::Other(0),
     ];
 
-    /// The registry-generated id for this variant.
     pub(crate) const fn id(self) -> DialectId {
         match self {
             Self::V1 => RHINO_ARCHIVE_1,
@@ -109,12 +94,6 @@ impl ArchiveVersion {
         }
     }
 
-    /// Classifies one document. The single construction path for a
-    /// [`DialectMatch`] in this codec, so a classification and the report can
-    /// never disagree.
-    ///
-    /// `writer_version` is the openNURBS stamp where the run read the
-    /// properties table, and `None` where it did not.
     pub(crate) fn classify(self, writer_version: Option<i64>) -> DialectMatch {
         let mut declared = BTreeMap::new();
         declared.insert(
@@ -136,13 +115,6 @@ impl ArchiveVersion {
     }
 }
 
-/// The dialect-unverified loss for a classified layer.
-///
-/// `None` exactly where `matched.admission` is neither
-/// [`Admission::Residual`] nor [`Admission::Unverified`], because this reads
-/// that field rather than reclassifying. The biconditional the decode policy
-/// requires is therefore structural: the note charged and the admission
-/// reported come from one value, not from two authors agreeing.
 pub(crate) fn admission_loss(
     matched: &DialectMatch,
 ) -> std::option::Option<cadmpeg_ir::report::loss::LossNote> {

@@ -23,7 +23,6 @@ const STREAM: &str = "f3d:Design/BulkStream.dat";
 const TOLERANCE: f64 = 1.0e-6;
 const OWNER: u32 = 42;
 
-/// A curve as its persistent identity pair and geometry.
 type Curve = ((u64, u64), SpatialSketchGeometry);
 
 fn line(start: (f64, f64), end: (f64, f64)) -> SpatialSketchGeometry {
@@ -44,9 +43,6 @@ fn circle(center: (f64, f64), radius: f64) -> SpatialSketchGeometry {
     .unwrap()
 }
 
-/// A square of curves 1 through 4, a circle 5 and a coincident circle 6
-/// drawn again, and four projected lines with secondary identities that bound
-/// no profile. Profiles: the square, circle 5, circle 6.
 fn fixture() -> (
     SpatialSketch,
     Vec<SpatialSketchEntity>,
@@ -116,8 +112,6 @@ fn fixture() -> (
     (sketch, entities, identities)
 }
 
-/// A frame whose nested selection has, per selected region, the rings of
-/// `(primary, secondary)` members.
 fn operand(regions: &[Vec<Vec<(u32, u32)>>]) -> DesignSketchProfileOperand {
     let mut loops = Vec::new();
     for (ordinal, rings) in regions.iter().enumerate() {
@@ -186,7 +180,6 @@ fn frame<'a>(
     }
 }
 
-/// The profiles that the stored rings of `regions` name in the fixture sketch.
 fn stored_profiles(regions: &[Vec<Vec<(u32, u32)>>]) -> Option<Vec<u32>> {
     let (sketch, entities, identities) = fixture();
     let operand = operand(regions);
@@ -355,9 +348,6 @@ fn only_one_distinct_profile_leaves_a_single_candidate() {
     assert_eq!(distinct_profiles(&circles, &[0, 1]), Some(vec![0]));
 }
 
-/// The profile that an Extrude with the region selection `regions` binds in
-/// the fixture sketch, whose profiles have the normal `normal`, whether it is
-/// inferred, and the losses, which all name the Extrude.
 fn bound(
     regions: &[Vec<Vec<(u32, u32)>>],
     normal: Vector3,
@@ -370,8 +360,6 @@ fn bound(
     bound_at(regions, normal, 0.0, TravelSides::One(end))
 }
 
-/// [`bound`] with profiles at `height` over the Sketch plane and an Extrude
-/// that travels to `sides`.
 fn bound_at(
     regions: &[Vec<Vec<(u32, u32)>>],
     normal: Vector3,

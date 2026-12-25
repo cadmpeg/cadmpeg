@@ -4,7 +4,6 @@
 
 use crate::test_support::design_facts::{feature, operation, wire};
 
-/// Whether `Extrude2` ends at the farthest place of its target.
 fn ends_farthest(bytes: &'static [u8]) -> bool {
     let result = super::corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();

@@ -11,12 +11,8 @@ use crate::units::FinitePoint2;
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-/// Angle in radians below a full turn at which an arc still bounds as its
-/// whole circle.
 const EPS_FULL_TURN: f64 = 1.0e-9;
 
-/// Relative distance from the segment and from the circle within which a
-/// computed crossing of a line and an arc lies on both.
 const EPS_CROSSING: f64 = 128.0 * f64::EPSILON;
 
 /// A bounded line, or a circular arc from one angle to another. An arc whose
@@ -211,7 +207,6 @@ fn gap(a: Point2, b: Point2) -> f64 {
     (a.u - b.u).portable_hypot(a.v - b.v)
 }
 
-/// The point of a circle at an angle.
 pub(crate) fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
     let (sin, cos) = angle.portable_sin_cos();
     Point2::new(center.u + radius * cos, center.v + radius * sin)

@@ -3,7 +3,6 @@ use cadmpeg_ir::transform::Transform;
 
 use super::{settle, Form, Frames, Refusal, Side, Unresolved};
 
-/// The rows of a rotation whose z axis is z, reversed z, or x.
 const UP: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 const DOWN: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]];
 const ACROSS: [[f64; 3]; 3] = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
@@ -24,8 +23,6 @@ fn frames(first: Transform, second: Transform) -> Frames {
     }
 }
 
-/// The frames of a first connector at the origin and a second at `origin`
-/// with axes `axes`.
 fn from_origin(origin: [f64; 3], axes: [[f64; 3]; 3]) -> Frames {
     frames(at([0.0; 3], UP), at(origin, axes))
 }

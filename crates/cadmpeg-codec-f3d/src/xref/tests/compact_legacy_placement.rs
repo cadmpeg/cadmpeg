@@ -9,13 +9,9 @@ const MATRIX: [[f64; 4]; 4] = [
     [0.0, 0.0, 1.0, 4.0],
     [0.0, 0.0, 0.0, 1.0],
 ];
-/// Offset of the instance discriminator in the legacy envelope.
 const DISCRIMINATOR: usize = 84;
-/// Offset of the two GUIDs in the wide legacy envelope.
 const WIDE_GUIDS: usize = 97;
 
-/// The compact envelope: the wide envelope with `u8 0` and `ordinal` after the
-/// instance discriminator in place of `u32 1`, `u8 0`, and `u32 1`.
 pub(super) fn compact_record(
     entity_id: u64,
     ordinal: u32,

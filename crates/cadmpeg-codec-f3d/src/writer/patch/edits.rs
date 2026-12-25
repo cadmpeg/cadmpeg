@@ -36,7 +36,6 @@ use crate::writer::generate::pcurve_supports::PcurveSupports;
 use crate::writer::primitives::normalized_face_sense_to_native;
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
 
-/// The base-type GUID text and its location, when the entry stores the field.
 fn located_base_guid(guid: &crate::records::entity_header::BaseTypeGuid) -> Option<(&str, u64)> {
     match guid {
         crate::records::entity_header::BaseTypeGuid::Absent => None,
@@ -47,8 +46,6 @@ fn located_base_guid(guid: &crate::records::entity_header::BaseTypeGuid) -> Opti
     }
 }
 
-/// Puts the value of `before` back at the location that `rest` states, where
-/// both sides store the field.
 fn restore_value<T: Clone>(rest: Option<&mut RecordedValue<T>>, before: Option<&RecordedValue<T>>) {
     if let (Some(rest), Some(before)) = (rest, before) {
         rest.value.clone_from(&before.value);
@@ -62,14 +59,11 @@ pub(in crate::writer) struct PatchNatives<'a> {
 }
 
 impl<'a> PatchNatives<'a> {
-    /// The baseline and target rows of one native arena. An absent side has none.
     fn rows<T>(self, arena: impl Fn(&'a F3dNative) -> &'a [T]) -> [&'a [T]; 2] {
         [self.baseline, self.target].map(|native| native.map_or(&[][..], &arena))
     }
 }
 
-/// Indexes both sides by the key of `entry`, and refuses with `changed_ids`
-/// unless the two sides hold the same keys.
 fn maps_by_id<'a, T, K: Ord, V>(
     baseline: &'a [T],
     target: &'a [T],
@@ -84,7 +78,6 @@ fn maps_by_id<'a, T, K: Ord, V>(
     Ok([baseline, target])
 }
 
-/// Pairs each baseline entry with the target entry of the same key, in key order.
 fn paired_by_id<'a, T, K: Ord, V>(
     baseline: &'a [T],
     target: &'a [T],
@@ -98,10 +91,6 @@ fn paired_by_id<'a, T, K: Ord, V>(
         .map(|((id, before), after)| (id, before, after)))
 }
 
-/// The records that the edit changed, each with its key and its baseline
-/// record. `restore` puts the baseline's value back into each field that the
-/// patch writes; an edit of another field is refused with
-/// `changed_elsewhere`.
 fn edited<'a, T: Clone + PartialEq, K: Ord + Display>(
     [baseline, target]: [&'a [T]; 2],
     key: impl Fn(&'a T) -> K,
@@ -118,7 +107,6 @@ fn edited<'a, T: Clone + PartialEq, K: Ord + Display>(
     })
 }
 
-/// The native record index that ends an entity id.
 fn record_index_of(id: &str) -> Option<i64> {
     id.rsplit_once('#')
         .and_then(|(_, index)| index.parse::<i64>().ok())
@@ -602,7 +590,6 @@ pub(super) enum PcurveEdit {
 }
 
 impl PcurveEdit {
-    /// The surface of the faces that use the pcurve.
     pub(super) fn support(&self) -> &str {
         match self {
             Self::Inline { support, .. } | Self::Ref { support, .. } => support,
@@ -620,7 +607,6 @@ impl PcurveEdit {
         }
     }
 
-    /// The edited pcurve in the writer's native support chart.
     pub(super) fn native_geometry(&self) -> &PcurveNurbs {
         match self {
             Self::Inline {
@@ -640,7 +626,6 @@ pub(super) struct ProceduralCurveEdit {
 }
 
 impl ProceduralCurveEdit {
-    /// An edit that changes at least one of the definition and the fit tolerance.
     fn new(
         definition: Option<cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition>,
         fit_tolerance: Option<f64>,
@@ -651,14 +636,12 @@ impl ProceduralCurveEdit {
         })
     }
 
-    /// Replacement procedural definition, when the edit changes it.
     pub(super) fn definition(
         &self,
     ) -> Option<&cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition> {
         self.definition.as_ref()
     }
 
-    /// Replacement cache fit tolerance, when the edit changes it.
     pub(super) fn fit_tolerance(&self) -> Option<f64> {
         self.fit_tolerance
     }
@@ -1460,17 +1443,12 @@ pub(super) fn validate_body_member_edits(
     Ok(edits)
 }
 
-/// The bytes that state whether one body is shown.
 pub(super) struct BodyVisibilityEdit {
-    /// Offset of the hidden flag of the browser node.
     pub(super) hidden_flag: u64,
-    /// The display members of the body-presentation record before the edit.
     pub(super) display: Option<crate::records::bodies::BodyDisplay>,
     pub(super) visible: bool,
 }
 
-/// The loss of the edits that change the display flag of a record version
-/// without settled display members.
 pub(super) fn assumed_body_display_loss(
     edits: &BTreeMap<String, Vec<BodyVisibilityEdit>>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
@@ -1732,9 +1710,6 @@ pub(super) fn validate_persistent_reference_edits(
     Ok(edits)
 }
 
-/// The three history-preamble fields a patch writes back, carried as
-/// non-optional values. [`validate_history_state_edits`] only builds one after
-/// it has confirmed both `stream_size` and `history_entry_count` are present.
 pub(in crate::writer::patch) struct PreambleEdit {
     pub(super) byte_offset: u64,
     pub(super) stream_size: i64,
@@ -1749,8 +1724,6 @@ pub(super) struct HistoryEdits {
     pub(super) changes: Vec<AsmEntityChange>,
 }
 
-/// `restore_children` fills the bulletin boards and history records of
-/// baseline histories that keep their state headers alone from the source.
 pub(super) fn validate_history_state_edits(
     native: PatchNatives<'_>,
     restore_children: impl Fn(&mut [AsmHistory]) -> Result<(), CodecError>,
@@ -1905,7 +1878,6 @@ pub(super) fn validate_history_state_edits(
     Ok(edits)
 }
 
-/// `history` without the bulletin boards and history records of its states.
 fn state_headers(history: &AsmHistory) -> AsmHistory {
     let mut headers = history.clone();
     for state in headers.states_mut() {
@@ -2035,7 +2007,6 @@ pub(super) fn encode_sketch_relation_state(
     }
 }
 
-/// The refusal of an edit of a sketch relation that the patch would lose.
 const SKETCH_RELATION_FIELDS: &str =
     "F3D sketch-relation edit changes fields outside its writable references and constraint mask";
 
@@ -2162,7 +2133,6 @@ fn collect_sketch_reference_edits(
     Ok(())
 }
 
-/// The bodies that the edit changed.
 pub(super) fn edited_bodies<'a>(
     baseline: &'a CadIr,
     target: &'a CadIr,
@@ -2202,7 +2172,6 @@ pub(super) fn validate_body_transform_edits(
     Ok(edits)
 }
 
-/// The new color of each edited body and face, by id.
 pub(super) fn validate_color_edits(
     bodies: &[(&str, &Body, &Body)],
     faces: &[(&str, &Face, &Face)],
@@ -2269,7 +2238,6 @@ pub(super) fn validate_edge_range_edits(
     Ok(edits)
 }
 
-/// The faces that the edit changed.
 pub(super) fn edited_faces<'a>(
     baseline: &'a CadIr,
     target: &'a CadIr,
@@ -2911,8 +2879,6 @@ pub(super) fn validate_procedural_curve_edits(
     Ok(edits)
 }
 
-/// The definition with the solved-cache contract it states cleared, so two
-/// definitions compare on their construction fields alone.
 fn definition_without_legacy_cache(
     definition: &cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition,
 ) -> cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition {
@@ -3038,7 +3004,6 @@ mod tests {
         )
     }
 
-    /// The first `count` poles of a fixed degree-1 control polygon.
     fn poles(count: usize) -> Vec<Point3> {
         [
             Point3::new(0.0, 0.0, 0.0),
@@ -3079,7 +3044,6 @@ mod tests {
         )
     }
 
-    /// An all-ones weight grid whose last row's first pole carries `last`.
     fn weight_grid(u_count: usize, v_count: usize, last: f64) -> Vec<Vec<f64>> {
         let mut rows = (0..u_count)
             .map(|_| (0..v_count).map(|_| 1.0).collect::<Vec<f64>>())

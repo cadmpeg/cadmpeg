@@ -5,7 +5,6 @@ use cadmpeg_test_support::swept::RevolvedSheet;
 
 use super::written_and_read;
 
-/// The distance that 1e-6 radian makes on the sheet, and the rounding of the file.
 const ON_EDGE: f64 = 1.1e-5;
 
 #[test]

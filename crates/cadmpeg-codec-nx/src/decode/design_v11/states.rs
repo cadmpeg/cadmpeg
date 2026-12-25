@@ -20,8 +20,6 @@ use crate::native::parasolid::deltas_metadata::stored_states;
 #[cfg(test)]
 mod tests;
 
-/// Charges each stored Parasolid state of `ir` by its mark, except the marks
-/// that `history` states as redundant.
 pub(in crate::decode) fn charge(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

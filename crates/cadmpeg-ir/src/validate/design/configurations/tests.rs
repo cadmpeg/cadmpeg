@@ -197,7 +197,6 @@ fn definition_mut<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut ProductDefinition
         .unwrap()
 }
 
-/// `ir` with a product definition `key` that has no bodies and no scope.
 fn add_definition(ir: &mut CadIr, key: &str) {
     ir.model.product_definitions.push(ProductDefinition {
         kind: Some(ProductDefinitionKind::Part),
@@ -205,8 +204,6 @@ fn add_definition(ir: &mut CadIr, key: &str) {
     });
 }
 
-/// `ir` with occurrence `key` of `prototype` at `transform`, owned by
-/// definition `owner`.
 fn place_at(ir: &mut CadIr, owner: &str, key: &str, prototype: &str, transform: Option<Transform>) {
     let occurrence = Occurrence::new(
         id("occurrence", key),
@@ -223,8 +220,6 @@ fn place(ir: &mut CadIr, owner: &str, key: &str, prototype: &str) {
     place_at(ir, owner, key, prototype, None);
 }
 
-/// `ir` with a product definition `key` that has no bodies and no scope,
-/// which configuration `base` overrides.
 fn override_definition(ir: &mut CadIr, key: &str) {
     add_definition(ir, key);
     ir.design.configurations[0].overrides.definitions.insert(
@@ -236,9 +231,6 @@ fn override_definition(ir: &mut CadIr, key: &str) {
     );
 }
 
-/// The baseline as a Fusion design: its scope `part` holds `extrude` of
-/// component `part` and `fillet` of component `bracket`, which has no scope
-/// and which configuration `base` overrides.
 fn fusion() -> CadIr {
     let mut ir = document();
     ir.design.features[0].component = Some(id("definition", "part"));
@@ -354,7 +346,6 @@ fn a_fusion_root_component_spans_the_components_its_root_occurrences_place() {
     );
 }
 
-/// An occurrence design that changes nothing.
 fn unchanged() -> OccurrenceDesign {
     OccurrenceDesign {
         configuration: None,

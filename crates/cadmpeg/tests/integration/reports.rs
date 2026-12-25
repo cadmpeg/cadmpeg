@@ -514,8 +514,6 @@ fn a_decode_sidecar_passed_as_the_model_is_named() {
     }
 }
 
-/// A cube with one vertex moved off its edges, so `check` has a finding for
-/// `repro` to cut, beside a decode sidecar that does not parse.
 fn cube_with_stale_sidecar(dir: &std::path::Path) -> std::path::PathBuf {
     let mut document = unit_cube().expect("unit cube fixture is admitted");
     document.geometry.points[0].set_position(

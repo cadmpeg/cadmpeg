@@ -10,9 +10,7 @@ use cadmpeg_ir::ContainerSummary;
 use crate::package::{MemberRole, Package};
 use crate::stream::{read_wrapper, BoundsShape, Wrapper};
 
-/// Entry attribute naming the stream version of the model member.
 const ATTRIBUTE_HSF_VERSION: &str = "hsf_version";
-/// Entry attribute naming why the model member wrapper did not read.
 const ATTRIBUTE_WRAPPER_ERROR: &str = "wrapper_error";
 
 pub(crate) fn inspect<'a>(
@@ -68,7 +66,6 @@ pub(crate) fn inspect<'a>(
     ))
 }
 
-/// One line naming the wrapper records.
 fn describe(wrapper: &Wrapper) -> String {
     let info = wrapper
         .info

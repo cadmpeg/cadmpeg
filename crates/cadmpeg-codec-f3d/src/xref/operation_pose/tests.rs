@@ -12,8 +12,6 @@ use crate::test_support::local_reference;
 use crate::xref_compose::operation_pose::{bind, bind_source_roots, project, RootComponent};
 use cadmpeg_ir::products::Occurrence;
 
-/// An operation table through its placement path, with `prefix` zero bytes
-/// before the path count.
 fn table_head(prefix: usize, path: &[u64]) -> Vec<u8> {
     let mut body = 3_u32.to_le_bytes().to_vec();
     body.extend(b"318");
@@ -1232,9 +1230,6 @@ fn version_0_to_3_multi_reference_paths_pose_occurrences_and_drop_removed_tails(
     assert!((ir.model.occurrences[0].transform.unwrap().rows()[0][3] + 15.0).abs() < 1e-9);
 }
 
-/// A containing chain, outermost first: the record index of each occurrence and its
-/// stored placement in millimetres. The operation table of the last one has the version
-/// `version` and `world` (centimetres) as its final matrix.
 fn project_chain(
     chain: &[(u64, [[f64; 4]; 3])],
     version: u32,
@@ -1243,7 +1238,6 @@ fn project_chain(
     project_table(chain, version, 2, [1, 0], world)
 }
 
-/// A table with `entries` equal entries, the last with `final_flags`.
 fn entry_frame(
     version: u32,
     path: &[u64],
@@ -1363,7 +1357,6 @@ fn frame_assumed(losses: &[cadmpeg_ir::report::loss::LossNote]) -> usize {
         .count()
 }
 
-/// A quarter turn about Z, then a translation of (100, 0, 0) mm.
 const TURNED: [[f64; 4]; 3] = [
     [0.0, -1.0, 0.0, 100.0],
     [1.0, 0.0, 0.0, 0.0],
@@ -1374,7 +1367,6 @@ const fn shifted(x: f64, y: f64, z: f64) -> [[f64; 4]; 3] {
     [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]]
 }
 
-/// `TURNED` takes the point (0, 30, 0) to (70, 0, 0).
 const TURNED_30: [[f64; 4]; 4] = [
     [0.0, -1.0, 0.0, 7.0],
     [1.0, 0.0, 0.0, 0.0],

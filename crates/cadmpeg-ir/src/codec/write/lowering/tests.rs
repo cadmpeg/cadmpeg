@@ -16,7 +16,6 @@ fn id(key: u32) -> FeatureId {
     FeatureId::mint(format!("test:model:feature#{key}")).unwrap()
 }
 
-/// A design whose features 2 and 3 are each driven by the one before.
 fn design() -> CadIr {
     let mut ir = CadIr::empty();
     for key in 1..=4 {
@@ -87,8 +86,6 @@ fn a_feature_is_frozen_kept_or_left_out() {
     );
 }
 
-/// The link from a frozen feature to one that stays editable is severed, and
-/// what the editable one names is not. Only an editable feature is live.
 #[test]
 fn a_boundary_names_the_links_it_severs_and_what_stays_live() {
     let ir = design();

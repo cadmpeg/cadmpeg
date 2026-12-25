@@ -16,8 +16,6 @@ fn body(number: u64) -> BodyId {
     BodyId::mint(format!("step:data:body#{number}")).expect("identity grammar")
 }
 
-/// Reads `records`, gives each root of `roots` the body of its number, and runs
-/// `use_bodies` with at most `max_entities` charged.
 fn with_bodies<T>(
     records: &str,
     roots: &[u64],
@@ -42,7 +40,6 @@ fn with_bodies<T>(
     with_policy_context(b"", &policy, |_, ctx| use_bodies(&exchange, &topology, ctx))
 }
 
-/// The bodies of each representation of `representations`, in that order.
 fn bodies_of(
     representations: impl IntoIterator<Item = u64>,
     exchange: &Exchange,
@@ -60,8 +57,6 @@ fn bodies_of(
         .collect()
 }
 
-/// `count` representations with the numbers from 1, where each one of `order`
-/// maps the one after it. The item of representation `n` is `n + 10,000`.
 fn mapped_chain(order: &[u64]) -> String {
     let mut records = String::new();
     for pair in order.windows(2) {

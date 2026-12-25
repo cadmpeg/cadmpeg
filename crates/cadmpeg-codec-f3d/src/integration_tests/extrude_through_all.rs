@@ -19,13 +19,10 @@ const ABSENT: (u32, u32) = (0, 0);
 const ASSUMED_CONTROL: F3dLossCode = F3dLossCode::FeatureExtrudeSideControlAssumed;
 const ASSUMED_ORDINAL: F3dLossCode = F3dLossCode::FeatureExtrudeShapeTargetOrdinalAssumed;
 
-/// The operation of the one `Extrude` of the design.
 fn extrude(travel: Travel) -> Value {
     extrude_and_assumptions(travel).0
 }
 
-/// The operation of the one `Extrude` of the design, and the sorted codes and
-/// messages of the losses that name a reading of its side fields.
 fn extrude_and_assumptions(travel: Travel) -> (Value, Vec<(String, String)>) {
     let bytes = f3d_with_cut(&synthetic_geometry_smbh(), travel);
     let result = F3dCodec
@@ -111,7 +108,6 @@ fn a_cut_with_a_distance_and_a_through_all_side_starts_through_all() {
     }
 }
 
-/// The literal integer that `extrude` keeps as the native option `name`.
 fn option(extrude: &Value, name: &str) -> Option<i64> {
     extrude["native_options"][name]["value"]["value"].as_i64()
 }

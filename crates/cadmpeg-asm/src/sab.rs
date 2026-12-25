@@ -49,7 +49,6 @@ pub(crate) fn exact_identifier_at(bytes: &[u8], at: usize, expected: &str) -> bo
         && payload.get(..usize::from(length)) == Some(expected.as_bytes())
 }
 
-/// The record that closes the solved partition of a binary stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Boundary {
     /// The first record of the construction history: the
@@ -61,8 +60,6 @@ pub(crate) enum Boundary {
 }
 
 impl Boundary {
-    /// The boundary that a record with the name chain `parts` marks. The names
-    /// are stored as one identifier or as one identifier per word.
     pub(crate) fn of(parts: &[&str]) -> Option<Self> {
         match parts {
             ["delta_state", ..]
@@ -87,7 +84,6 @@ impl Boundary {
     }
 }
 
-/// Number of words in the longest name chain that [`Boundary::of`] knows.
 const BOUNDARY_WORDS: usize = 5;
 
 enum SkippedToken<'a> {
@@ -167,9 +163,6 @@ fn skip_sab_token(
     Some(out)
 }
 
-/// Offset of the first construction-history record, found from record
-/// boundaries and names without constructing a record table. String payloads
-/// can store the same bytes as a name, so a byte search does not find it.
 pub(crate) fn scan_history_boundary(
     bytes: &[u8],
     start: usize,
@@ -613,8 +606,6 @@ impl TokenSlice {
         flags
     }
 
-    /// Build a [`TokenSlice`] referencing `[start..start + len]` inside `slab`
-    /// with precomputed `flags`.
     #[must_use]
     pub(crate) fn from_slab_parts(slab: Arc<[Token]>, start: u32, len: u32, flags: u8) -> Self {
         Self {
@@ -1123,7 +1114,6 @@ fn windows_1252(byte: u8) -> char {
     }
 }
 
-/// Tag that ends a record.
 const TERMINATOR_TAG: u8 = 0x11;
 
 /// Class identifier of the untagged naming block (asm.md §2.5).
@@ -1367,15 +1357,6 @@ impl ExtendedBaseRemoval {
     }
 }
 
-/// Rewrite records of a save format with the extended entity base to the base
-/// the shared decoders read: entity id, then pattern reference. Returns what
-/// it removed, for the caller to report.
-///
-/// A record qualifies when it is not an attribute record (attribute records
-/// keep their stored form) and its first four values are the extended base: a
-/// reference, two integers and a reference. The second integer is removed. A
-/// `body` record then also stores one integer before its first-lump reference,
-/// which is removed too.
 fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
     let mut removed = ExtendedBaseRemoval::default();
     for record in records {
@@ -1426,15 +1407,12 @@ fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
     removed
 }
 
-/// Identifier intern table of a stream that writes `name%<u32 LE>` for the
-/// first use of an identifier and `%<u32 LE>` for each later use.
 struct NameTable<'a> {
     enabled: bool,
     entries: crate::brep::FastMap<u32, &'a str>,
 }
 
 impl<'a> NameTable<'a> {
-    /// The identifier text with its table suffix resolved.
     fn resolve(&mut self, raw: RawIdent<'a>, offset: usize) -> Result<&'a str, StreamError> {
         if !self.enabled {
             return raw.text();
@@ -1621,7 +1599,6 @@ pub fn frame_history(
     .map(|framed| framed.records)
 }
 
-/// Where one framing pass stops. Every pass stops at a `delta_state` record.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Extent {
     /// At the limit, which follows the `0x11` terminator of the last record.
@@ -1632,7 +1609,6 @@ enum Extent {
     Solved,
 }
 
-/// How one framing pass treats the stream end and identifiers.
 #[derive(Clone, Copy)]
 struct FrameMode {
     extent: Extent,
@@ -1640,7 +1616,6 @@ struct FrameMode {
     intern_names: bool,
 }
 
-/// The records of one framing pass.
 struct Framed {
     records: Vec<Record>,
     /// Offset of the first byte that the pass left unread.
@@ -2013,7 +1988,6 @@ mod tests {
         );
     }
 
-    /// The solved records of a bare ACIS record stream of `save_format`.
     fn solved(save_format: u32, bytes: &[u8]) -> Result<super::SolvedPartition, StreamFailure> {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())
@@ -2193,8 +2167,6 @@ mod tests {
         assert_eq!(records[0].len, bytes.len());
     }
 
-    /// A `kernel` history section marker followed by the record `name` with
-    /// `references`, and the offset of that record.
     fn marked_history_record(kernel: &str, name: &str, references: &[i64]) -> (Vec<u8>, usize) {
         let mut bytes = Vec::new();
         for part in ["End", "of", kernel, "History"] {
@@ -2334,16 +2306,16 @@ mod tests {
     fn payload_identifiers_are_retained_and_skipped_by_chunk_indexing() {
         let mut bytes = vec![0x0d, 6];
         bytes.extend_from_slice(b"spline");
-        bytes.push(0x0a); // chunk 0
+        bytes.push(0x0a);
         bytes.push(0x0f); // chunk 1: subtype open
         bytes.extend_from_slice(&[0x0e, 4]);
         bytes.extend_from_slice(b"full"); // payload sub-identifier
         bytes.extend_from_slice(&[0x0d, 4]);
         bytes.extend_from_slice(b"nubs"); // payload identifier
-        bytes.push(0x06); // chunk 2
+        bytes.push(0x06);
         bytes.extend_from_slice(&1.5f64.to_le_bytes());
         bytes.push(0x10); // chunk 3: subtype close
-        bytes.push(0x0b); // chunk 4
+        bytes.push(0x0b);
         bytes.push(0x11);
 
         let records = frame(&bytes, 0, bytes.len(), RefWidth::Eight).expect("named subtype");
@@ -2534,7 +2506,6 @@ mod tests {
         }
     }
 
-    /// Appends each integer field as its tag and its value in the record width.
     fn push_ints(bytes: &mut Vec<u8>, ref_width: RefWidth, fields: &[(u8, i64)]) {
         for &(tag, value) in fields {
             bytes.push(tag);
@@ -2549,7 +2520,6 @@ mod tests {
         }
     }
 
-    /// Appends each position or vector as its tag and three values.
     fn push_triples(bytes: &mut Vec<u8>, fields: &[(u8, [f64; 3])]) {
         for &(tag, values) in fields {
             bytes.push(tag);
@@ -2559,13 +2529,11 @@ mod tests {
         }
     }
 
-    /// Appends one name part with its tag and length.
     fn push_name(bytes: &mut Vec<u8>, tag: u8, name: &str) {
         bytes.extend_from_slice(&[tag, u8::try_from(name.len()).expect("short name")]);
         bytes.extend_from_slice(name.as_bytes());
     }
 
-    /// The names and the attribute, ID, and owner fields of a `kind-base` record.
     fn geometry_head(kind: &str, base: &str, ref_width: RefWidth) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_name(&mut bytes, 0x0e, kind);
@@ -2574,7 +2542,6 @@ mod tests {
         bytes
     }
 
-    /// The name and the integer fields of a record with a one-part name.
     fn record_head(name: &str, ref_width: RefWidth, fields: &[(u8, i64)]) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_name(&mut bytes, 0x0d, name);
@@ -2907,7 +2874,6 @@ mod tests {
         }
     }
 
-    /// Asserts the payload field tags of the record that `generate` writes, at both widths.
     fn assert_payload_tags(generate: fn(RefWidth) -> Vec<u8>, name: &str, fields: &[(usize, u8)]) {
         for ref_width in [RefWidth::Four, RefWidth::Eight] {
             let bytes = generate(ref_width);
@@ -3321,7 +3287,6 @@ mod tests {
         out
     }
 
-    /// One identifier token with its name-table index.
     fn name(tag: u8, text: &str, id: u32) -> Vec<u8> {
         let mut out = vec![tag, u8::try_from(text.len() + 5).expect("short name")];
         out.extend_from_slice(text.as_bytes());
@@ -3330,16 +3295,12 @@ mod tests {
         out
     }
 
-    /// The extended entity base: attribute, entity id, extension integer,
-    /// pattern reference.
     fn extended_base() -> Vec<u8> {
         [reference(-1), long(-1), long(-1), reference(-1)].concat()
     }
 
     const END_OF_ACIS_DATA: &[u8] = b"\x0d\x10End-of-ACIS-data";
 
-    /// A body, two lumps (the second repeats the interned name), and the end
-    /// record.
     fn interned_stream() -> Vec<u8> {
         let mut out = name(0x0d, "body", 1);
         out.extend(extended_base());
@@ -3405,8 +3366,6 @@ mod tests {
         assert_eq!(framed.unread(), Some(history));
     }
 
-    /// The preamble of either branch starts the history, in one identifier or
-    /// one per word, also when the header declares no history.
     #[test]
     fn a_history_preamble_ends_the_solved_records() {
         for branch in ["ACIS", "ASM"] {

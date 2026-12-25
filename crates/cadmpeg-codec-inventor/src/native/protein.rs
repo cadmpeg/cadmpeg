@@ -250,7 +250,6 @@ pub(crate) struct ProteinRejectionRecord {
 }
 
 impl ProteinRejectionRecord {
-    /// The id of the asset record the rejection stands in place of.
     pub(crate) fn asset_id(&self) -> String {
         asset_id(self.entry_name.as_str(), self.ordinal)
     }
@@ -260,7 +259,6 @@ impl ProteinRejectionRecord {
     }
 }
 
-/// The id of the asset record at `ordinal` of the Protein entry `entry_name`.
 pub(crate) fn asset_id(entry_name: &str, ordinal: u64) -> String {
     format!(
         "inventor:protein:asset#{}-{ordinal}",

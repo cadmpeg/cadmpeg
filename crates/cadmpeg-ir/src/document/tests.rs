@@ -809,8 +809,6 @@ fn every_design_arena_is_classified_design() {
     );
 }
 
-/// The format identity is one tagged object, so an unclassified source states
-/// its format once and a classified one never restates its payload's format.
 #[test]
 fn an_unclassified_source_states_its_format_inside_the_identity() {
     let stored = "{\"identity\":{\"kind\":\"unclassified\",\"format\":\"rhino\"},\
@@ -1060,8 +1058,6 @@ fn an_arena_out_of_order_is_written_sorted_and_the_strict_reader_refuses_it() {
     assert!(CadIr::from_json(&wire.to_string()).is_err());
 }
 
-/// The wire writes every `model` arena but those the registry marks omitted,
-/// and the reader refuses those.
 #[test]
 fn model_wire_writes_every_model_arena() {
     let value = json::to_value(super::Model::default()).unwrap();

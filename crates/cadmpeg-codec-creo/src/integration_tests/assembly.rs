@@ -23,7 +23,6 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     )
 }
 
-/// The record each `record.unreadable` names, as its message's second token.
 fn unreadable_records(result: &EditableDecodeResult) -> Vec<String> {
     result
         .report()
@@ -245,7 +244,6 @@ fn the_golden_fixture_is_the_synthetic_assembly() {
     assert_eq!(fixture, build_asm());
 }
 
-/// Replace the first `from` in `bytes` with `to` (any lengths).
 fn replace_bytes(bytes: &mut Vec<u8>, from: &[u8], to: &[u8]) {
     let at = bytes
         .windows(from.len())
@@ -254,7 +252,6 @@ fn replace_bytes(bytes: &mut Vec<u8>, from: &[u8], to: &[u8]) {
     bytes.splice(at..at + from.len(), to.iter().copied());
 }
 
-/// Each placed occurrence of the root: its child model name and affine rows.
 fn placements(result: &EditableDecodeResult) -> Vec<(Option<String>, [[f64; 4]; 3])> {
     let model = &result.ir().model;
     let root = model
@@ -384,9 +381,6 @@ fn a_pinned_decode_refuses_a_frame_that_is_not_rigid() {
         .any(|token| token == "creo:model:occurrence#member-2575"));
 }
 
-/// Decodes the component table after `damage` changes the second row, which
-/// starts with `8a 0f 02`, and returns the single row give-up's message after
-/// checking that it covers that row through the end of the section.
 fn given_up_rows(damage: impl FnOnce(&mut [u8], usize), cause: &LossKind) -> String {
     let mut table = members_table();
     let in_table = table
@@ -446,7 +440,6 @@ fn given_up_rows(damage: impl FnOnce(&mut [u8], usize), cause: &LossKind) -> Str
     message
 }
 
-/// The offset of the second row's `tha_ref` byte from its start.
 const THA_REF: usize = b"\x8a\x0f\x02BRACKET\0BRACKET\0".len();
 
 #[test]
@@ -519,7 +512,6 @@ fn a_family_instance_row_has_an_unresolved_prototype() {
     );
 }
 
-/// The `record.undecoded` messages, in report order.
 fn charges(result: &EditableDecodeResult) -> Vec<String> {
     cadmpeg_test_support::losses::charged_kind(&result.report().losses, &record_undecoded_kind())
         .into_iter()
@@ -527,7 +519,6 @@ fn charges(result: &EditableDecodeResult) -> Vec<String> {
         .collect()
 }
 
-/// The start and end of each `NeuAsmSld` section of `bytes`.
 fn component_sections(bytes: &[u8]) -> Vec<(usize, usize)> {
     crate::container::scan_bytes_ok(bytes.to_vec())
         .framing
@@ -538,7 +529,6 @@ fn component_sections(bytes: &[u8]) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// The offset of each `members` field in `bytes`.
 fn member_fields(bytes: &[u8]) -> Vec<usize> {
     let field = b"\xe0\x00members\0";
     bytes
@@ -549,8 +539,6 @@ fn member_fields(bytes: &[u8]) -> Vec<usize> {
         .collect()
 }
 
-/// Asserts that `charge` gives up `bytes[start..end]` as a `component-table`
-/// part for `reason`, and that the decode retains those bytes on its stub.
 fn assert_table_given_up(
     result: &EditableDecodeResult,
     charge: &str,
@@ -585,7 +573,6 @@ fn assert_table_given_up(
     );
 }
 
-/// A component table whose array header does not frame a table.
 fn unframed_table() -> Vec<u8> {
     let mut table = members_table();
     replace_once(&mut table, b"members\0\xf1\xf8", b"members\0\xf1\xf9");

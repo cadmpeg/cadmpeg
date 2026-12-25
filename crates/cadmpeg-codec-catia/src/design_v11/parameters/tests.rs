@@ -106,8 +106,6 @@ fn source(
     })
 }
 
-/// A user parameter takes its rank in the stored order of the user
-/// parameters as its position.
 #[test]
 fn a_user_parameter_is_placed_by_its_stored_rank() {
     let result = decode(standard_catpart_with_formula_relation(4, false));
@@ -261,8 +259,6 @@ fn a_formula_that_is_one_text_or_integer_input_is_its_reference() {
     }
 }
 
-/// The conversion of a real to an integer has no neutral form, and a `Source`
-/// expression holds a text token.
 #[test]
 fn a_text_that_is_one_symbol_states_its_input_unplaced() {
     let result = decode(standard_catpart_with_typed_formula_relation(

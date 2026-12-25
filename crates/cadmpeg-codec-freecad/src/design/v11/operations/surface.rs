@@ -14,7 +14,6 @@ use super::{
     NonBlankString, SolidOutput, Stating,
 };
 
-/// The design face of `read`, and whether a stored operand is not in it.
 pub(super) fn face(
     read: &ReadFace,
     stating: &Stating<'_>,
@@ -46,8 +45,6 @@ pub(super) fn face(
     (operation, false)
 }
 
-/// The design loft of the two curves of `read`, and whether a stored operand
-/// is not in it. Orientation 0 lets the modeler pick the second curve's sense.
 pub(super) fn ruled(
     read: &ReadRuled,
     stating: &Stating<'_>,

@@ -27,7 +27,6 @@ use crate::records::topology::{
 pub(crate) struct Inputs<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) operands: &'a mut [DesignFaceOperand],
-    /// The faces that the recipes of operands name, not charged yet.
     pub(crate) own_names: &'a mut Vec<OwnNameFace>,
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a HashMap<String, String>,
@@ -35,19 +34,14 @@ pub(crate) struct Inputs<'a> {
     pub(crate) angular_tolerance: f64,
 }
 
-/// The faces that the extrusions of some scopes end at, by scope.
 pub(crate) type Targets = HashMap<String, Target>;
 
-/// What the group that an extrusion ends at selects.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Target {
     pub(crate) group: String,
-    /// The state and the face of it, where the stored caps show one.
     pub(crate) face: Option<(i64, i64)>,
 }
 
-/// State the face that the operand of each extrusion to one face selects,
-/// where its recipe and the stored caps show it, else no face.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     sketches: &[Sketch],
@@ -67,7 +61,6 @@ pub(crate) fn bind(
     Ok((targets, losses))
 }
 
-/// The face that `extrusion` ends at, where a recipe of its operand names one.
 fn reconciled(
     extrusion: &Extrusion<'_>,
     sketches: &[Sketch],
@@ -360,9 +353,6 @@ fn reconciled(
     }))
 }
 
-/// The target among the faces `closest`, which the recipe names equally well:
-/// the sole face, else the one that `retained` holds alone, else the first of
-/// faces in one plane.
 fn equal_target(
     closest: &[i64],
     retained: &BTreeSet<i64>,
@@ -379,7 +369,6 @@ fn equal_target(
     share_plane(closest, before, tolerances).then_some(first)
 }
 
-/// Whether `faces` lie on one plane of `topology`.
 pub(super) fn share_plane(
     faces: &[i64],
     topology: &AsmHistoricalTopology,
@@ -397,9 +386,6 @@ pub(super) fn share_plane(
     })
 }
 
-/// The transitions from the preceding state to the result state, in order: the
-/// result transition alone when it follows the preceding state, otherwise every
-/// transition of the complete chain.
 pub(super) fn transitions_between<'a>(
     histories: &[AsmHistory],
     history: &'a AsmHistory,
@@ -426,8 +412,6 @@ pub(super) fn transitions_between<'a>(
     }
 }
 
-/// The faces inserted or updated from the preceding state to the result
-/// state, in transition order.
 pub(super) fn changed_faces(
     histories: &[AsmHistory],
     history: &AsmHistory,

@@ -31,8 +31,6 @@ fn revolve_signature(
     (profile, *origin, *direction, *angle, *op)
 }
 
-/// A revolve of one profile selection about a work axis through
-/// (0.5, 0, 0) cm along the sketch v axis, with extent value `extent`.
 fn generated_revolve(extent: u16) -> Option<Result<(Operation, FeatureResult), CodecError>> {
     generated_revolve_with(extent, |_, _, _, _| {})
 }
@@ -62,8 +60,6 @@ fn generated_revolve_with_losses(
     generated_revolve_projection(extent, configure, losses, false)
 }
 
-/// `generated_revolve_with_losses`, also charging the operand refusal of an
-/// unprojected revolve.
 fn generated_revolve_with_refusal(
     extent: u16,
     configure: impl FnOnce(

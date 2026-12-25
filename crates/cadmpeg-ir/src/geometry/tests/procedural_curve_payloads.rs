@@ -438,8 +438,6 @@ fn law_definition(
     }
 }
 
-/// Every law-expression shape that carries a scalar, each with one slot set to
-/// the degenerate value and the rest admitted.
 fn degenerate_law_expressions(value: f64) -> Vec<crate::geometry::laws::LawExpression> {
     use crate::geometry::laws::LawExpression;
     let mut scalars = [0.0; 13];
@@ -609,7 +607,6 @@ fn numerical_audit_finite_law_checks_edge_curve_endpoints() {
     }
 }
 
-/// The recursion bound the law-expression walk states.
 const LAW_EXPRESSION_DEPTH_LIMIT_FOR_TEST: usize = 64;
 
 fn nested_algebraic_law(depth: usize) -> crate::geometry::laws::LawFormula {

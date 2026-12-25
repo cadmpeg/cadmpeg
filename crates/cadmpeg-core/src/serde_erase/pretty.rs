@@ -30,11 +30,6 @@ enum CompoundState {
     Variant { has_value: bool },
 }
 
-/// Reusable direct-to-`Vec<u8>` pretty JSON serializer.
-///
-/// Reusing one instance across all records in a chunk avoids allocating the
-/// container-state stack per record and eliminates all per-container heap
-/// allocations and virtual writer calls.
 pub(crate) struct PrettyVecRenderer {
     out: Vec<u8>,
     floats: JsonFloats,
@@ -193,7 +188,6 @@ impl PrettyVecRenderer {
         self.leave_depth();
     }
 
-    /// Writes a value that `serde_json` renders on one line.
     #[inline]
     pub(crate) fn write_scalar<T: Serialize>(&mut self, value: T) -> Result<(), SerError> {
         self.enter_depth();

@@ -16,7 +16,6 @@ use crate::records::{
     FeatureInputComponentPathEntry, FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind,
 };
 
-/// The feature-input lane `id` with no configuration, payload or records.
 pub(crate) fn bare_lane(id: &str) -> FeatureInputLane {
     FeatureInputLane {
         id: id.into(),
@@ -36,7 +35,6 @@ pub(crate) fn bare_lane(id: &str) -> FeatureInputLane {
     }
 }
 
-/// The history `history` that holds `features` and states nothing else.
 pub(crate) fn history(features: Vec<Feature>) -> FeatureHistory {
     FeatureHistory {
         id: "history".into(),
@@ -48,8 +46,6 @@ pub(crate) fn history(features: Vec<Feature>) -> FeatureHistory {
     }
 }
 
-/// The record `id` of the history `history`, a `Feature` element named after
-/// its identity that states no source id, class, parameter or content.
 pub(crate) fn bare_feature(id: &str) -> Feature {
     Feature {
         id: id.into(),
@@ -70,7 +66,6 @@ pub(crate) fn bare_feature(id: &str) -> Feature {
     }
 }
 
-/// A bare record whose source id and ordinal are both `source`.
 pub(crate) fn classed_feature(id: &str, source: u32, class: Option<&str>) -> Feature {
     Feature {
         source_id: FeatureSource::from_value(source),
@@ -91,15 +86,12 @@ pub(crate) fn sldprt_with_keyword_classes(
     ))
 }
 
-/// A triangle body with the keyword history `keywords`.
 pub(crate) fn sldprt_with_keywords(keywords: &[u8]) -> Vec<u8> {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source
 }
 
-/// `source` with the keyword history `keywords` and a lane that declares
-/// `classes`.
 pub(crate) fn with_history(
     mut source: Vec<u8>,
     keywords: &[u8],
@@ -316,8 +308,6 @@ pub(crate) fn sldprt_with_body_and_resolved_features(body: &[u8], codes: &[u32])
     file
 }
 
-/// `body` with a resolved-features block of `payload` and then one Parasolid
-/// stream per (description, sketch body) of `streams`.
 fn sldprt_with_feature_streams(
     body: &[u8],
     mut payload: Vec<u8>,
@@ -339,8 +329,6 @@ fn sldprt_with_feature_streams(
     file
 }
 
-/// `body` with the compact relation `payload`, whose operand tags become
-/// `operand_tags` in turn, and a triangle sketch.
 fn sldprt_with_compact_relation_payload(
     body: &[u8],
     mut payload: Vec<u8>,
@@ -470,8 +458,6 @@ pub(crate) fn sldprt_with_nested_elliptical_sketch(body: &[u8]) -> Vec<u8> {
     )
 }
 
-/// `body` with one nested triangle sketch per entry of `names`, each stream
-/// described by its name.
 pub(crate) fn sldprt_with_named_nested_sketches(body: &[u8], names: &[&str]) -> Vec<u8> {
     let triangle = triangle_body();
     sldprt_with_feature_streams(
@@ -495,7 +481,6 @@ pub(crate) fn sldprt_with_nested_nurbs_sketches(body: &[u8]) -> Vec<u8> {
     )
 }
 
-/// The id of the history record of `native` whose name is `name`.
 pub(crate) fn record_id(native: &crate::native::SldprtNative, name: &str) -> String {
     native.feature_histories[0]
         .features
@@ -506,8 +491,6 @@ pub(crate) fn record_id(native: &crate::native::SldprtNative, name: &str) -> Str
         .clone()
 }
 
-/// The face selection `ordinal` of a lane: the face whose component path is
-/// `path`, which `owner` produced and `consumer` selects.
 pub(crate) fn component_face(
     consumer: &str,
     owner: String,
@@ -536,9 +519,6 @@ pub(crate) fn component_face(
     }
 }
 
-/// A nine-scalar temporary-axis reference to the axis along `direction`
-/// through `origin`, in metres. `compact` names its child by the compact
-/// form; the other form declares the child class.
 pub(crate) fn authored_temporary_axis(
     origin: [f64; 3],
     direction: [f64; 3],

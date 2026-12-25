@@ -54,7 +54,6 @@ fn a_pattern_axis_tail_belongs_to_the_open_pattern() {
     assert!(reader.pattern_seeds[0].axis_line);
 }
 
-/// Gives `reader` a plane object at 20, that index `7` names, and one at 300.
 fn hold_two_planes(
     reader: &mut Reader<'_>,
     earlier: Option<u32>,
@@ -347,8 +346,6 @@ fn an_attempt_that_does_not_fit_leaves_the_reader_where_it_was() {
     assert_eq!(reader.p, 2);
 }
 
-/// An entry of a face or edge vector can refer back to a hop that an earlier object wrote. The
-/// list keeps that hop at the place of the entry.
 #[test]
 fn lists_keep_a_hop_that_an_entry_refers_back_to_in_its_place() {
     let ctx = service_decode_context();
@@ -385,7 +382,6 @@ fn lists_keep_a_hop_that_an_entry_refers_back_to_in_its_place() {
     assert_eq!(reader.lists_from(start), Some(Vec::new()));
 }
 
-/// The bytes of the handle block and the line of a sketch line reference.
 fn held_line(values: [f64; 7]) -> Vec<u8> {
     let mut bytes = vec![0x11; 6];
     for _ in 0..3 {
@@ -434,8 +430,6 @@ fn a_sketch_line_reference_keeps_the_line_after_its_handle_block() {
     assert!(read(&bytes[..bytes.len() - 1]).is_empty());
 }
 
-/// The identity that an edge component takes from a reference with the hops `entries`, each a
-/// class and a feature number, where `None` is a null entry.
 fn own_edge(entries: &[Option<(&str, u32)>]) -> Option<WalkedFaceHop> {
     use crate::test_support::carchive::inline_declaration;
     let words = |bytes: &mut Vec<u8>, words: &[u32]| {
@@ -473,8 +467,6 @@ fn own_edge(entries: &[Option<(&str, u32)>]) -> Option<WalkedFaceHop> {
     })
 }
 
-/// An edge reference counts the two faces beside the edge, what lies at its two ends and, where
-/// the edge has one, the identity of the edge itself. An edge of a sheet has no second face.
 #[test]
 fn the_fifth_entry_of_an_edge_reference_names_the_edge_itself() {
     let face = Some(("moFromSktEntSurfIdRep_c", 61));
@@ -488,8 +480,6 @@ fn the_fifth_entry_of_an_edge_reference_names_the_edge_itself() {
     assert_eq!(own_edge(&[face, None, bottom, top, face]), None);
 }
 
-/// A fifth entry that reads no hop leaves the edge without an identity, and does not take the
-/// hop before it.
 #[test]
 fn an_entry_without_a_hop_gives_the_edge_no_identity() {
     crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
@@ -504,7 +494,6 @@ fn an_entry_without_a_hop_gives_the_edge_no_identity() {
     });
 }
 
-/// The entity beside an extended surface is an edge where it wraps the identity of an edge.
 #[test]
 fn an_extension_neighbor_names_an_edge_where_it_wraps_one() {
     let neighbor = |class: &str| {
@@ -519,7 +508,6 @@ fn an_extension_neighbor_names_an_edge_where_it_wraps_one() {
     assert!(!neighbor("moEndFaceSurfIdRep_c"));
 }
 
-/// An edge component takes the identity of its edge where no lists of the faces are read.
 #[test]
 fn an_edge_component_takes_the_faces_beside_it_before_its_identity() {
     let named = |entries: u32| {
@@ -542,8 +530,6 @@ fn an_edge_component_takes_the_faces_beside_it_before_its_identity() {
     assert!(matches!(own, Some(WalkedEntity::Identity(_))), "{own:?}");
 }
 
-/// An edge between two faces whose reference has a hop without a list keeps the identities of its
-/// hops. A null entry in place of a face leaves no such edge.
 #[test]
 fn an_edge_component_keeps_its_hops_where_one_has_no_list() {
     let named = |classes: [&str; 4], entries: u32| {
@@ -567,8 +553,6 @@ fn an_edge_component_keeps_its_hops_where_one_has_no_list() {
     assert_eq!(named([face, face, edge, edge], 5), None);
 }
 
-/// A face component takes the list of its first hop. A hop of a class without
-/// a code has no list, and the component then takes its identity.
 #[test]
 fn a_face_component_takes_its_identity_where_its_class_has_no_list() {
     let named = |class: &str| {

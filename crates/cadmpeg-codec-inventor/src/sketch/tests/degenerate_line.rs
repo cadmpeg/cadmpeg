@@ -9,10 +9,8 @@ use crate::sketch::project;
 use crate::sketch::{degenerate_line, degenerate_line_loss, PmDcSketchEntityKind, SketchInventory};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-/// Native reference of the first square side.
 const FIRST_SIDE: &str = "inventor:pmdc:sketch-entity#segment-7";
 
-/// Index of the first square side in the entity list.
 fn first_side(inventory: &SketchInventory) -> usize {
     inventory
         .entities
@@ -21,7 +19,6 @@ fn first_side(inventory: &SketchInventory) -> usize {
         .expect("square side")
 }
 
-/// Makes the first square side end at its own start point.
 fn collapse_first_side(inventory: &mut SketchInventory) {
     let index = first_side(inventory);
     inventory.entities[index].edit(|payload| {

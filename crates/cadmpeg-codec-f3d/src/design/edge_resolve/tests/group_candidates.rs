@@ -29,7 +29,6 @@ fn fallback(
     );
 }
 
-/// The edges of state 7 that leave the operands `unresolved` out.
 fn partial(slots: &[i64], unresolved: &[&str]) -> GroupEdges {
     GroupEdges::State {
         state_id: 7,
@@ -195,8 +194,6 @@ fn changed_reference_context(edge: i64) -> DesignEdgeRecipeReferenceContext {
     .unwrap()
 }
 
-/// A Hem operand whose first reference changes no edge and whose three
-/// support references each change one boundary edge.
 fn hem_operand() -> crate::records::topology::edge_identity::DesignEdgeOperand {
     let mut operand = recipe_edge_operand(10, &[63, 106, 110, 167], &[]);
     operand.recipe_reference_contexts = [None, Some(167), Some(106), Some(110)]
@@ -518,7 +515,6 @@ fn deleted_recipe_singleton_completes_a_member_with_a_resolved_identity() {
     }
 }
 
-/// A member whose two referenced faces hold the changed edges listed.
 fn two_side_operand(
     record_index: u32,
     sides: [(&str, &[i64]); 2],

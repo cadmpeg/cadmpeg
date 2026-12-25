@@ -35,10 +35,7 @@ use super::{
     STANDARD_FACE_BOUNDS_TOLERANCE, SUPPORT_AGREEMENT_TOLERANCE,
 };
 
-/// How far the stored center and radius of a circle can lie from the values that
-/// its curve and its surface give, in millimeters.
 const CIRCLE_TOLERANCE: f64 = 2e-3;
-/// Largest sine of the angle between two planes that have no common line.
 const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
 
 const EDGE_ENDPOINT_EVALUATION_RESOLUTION: f64 = 5.684_341_886_080_802e-14;
@@ -63,10 +60,8 @@ fn measured_curve_end(
     }
 }
 
-/// The largest vertex miss that an edge states as its tolerance.
 const EDGE_TOLERANCE_LIMIT_MM: f64 = 0.1;
 
-/// The ranged edges whose curve ends miss their vertices, and by how much.
 fn edge_curve_misses(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<(usize, f64)>, CodecError> {
     let mut misses = Vec::new();
     let mut vertex_by_id: HashMap<_, _, cadmpeg_ir::index::FastBuildHasher> =
@@ -161,10 +156,6 @@ fn edge_curve_misses(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<(usize, 
     Ok(misses)
 }
 
-/// Keeps the edges whose curve misses a stored vertex.
-///
-/// Such an edge states a small miss as its tolerance. With a larger miss it
-/// keeps the curve without a parameter range.
 pub(super) fn state_edge_curve_misses<Storage: cadmpeg_ir::annotations::AnnotationStorage>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -250,8 +241,6 @@ pub(super) fn attach_free_vertices(
     Ok(())
 }
 
-/// Count the circular and elliptic edges that hold no interval between two
-/// distinct endpoints.
 pub(super) fn unresolved_conic_branches(ir: &CadIr) -> u64 {
     let conics = ir
         .geometry
@@ -451,8 +440,6 @@ pub(super) fn standard_pcurve_geometry(
     Ok(on_curve.then_some((PcurveGeometry::Line(line), [0.0, 1.0])))
 }
 
-/// Whether the circle about `center` on `torus` runs in u, about the axis. A
-/// circle of the tube runs in v.
 fn circle_runs_in_u(torus: &TorusSurface, center: Point3) -> bool {
     let offset = center.vector_from(torus.center().get());
     torus.frame().axis().as_raw().cross(offset).norm() <= CIRCLE_TOLERANCE
@@ -496,10 +483,6 @@ pub(super) fn witness_arc_end(start: f64, short_end: f64, witness: f64) -> Optio
     })
 }
 
-/// The end parameters of a circle arc on `surface` that runs from `uv[0]`
-/// through `witness`. `uv[1]` holds the end parameters of the shorter arc.
-///
-/// `None` where the parameters do not run evenly along the arc.
 fn witnessed_surface_circle_end(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     surface: &SurfaceGeometry,
@@ -566,8 +549,6 @@ pub(super) fn unwrap_standard_uv(surface: &SurfaceGeometry, value: &mut Point2, 
 
 pub(super) const STANDARD_SURFACE_POINT_TOLERANCE: f64 = 1e-3;
 
-/// Whether `point` lies on `surface`. `false` when the membership of the
-/// surface form is not known.
 pub(super) fn point_on_surface(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     point: Point3,
@@ -1163,11 +1144,9 @@ pub(super) struct BuildStandardEdgeCurveInputs<'a, 'entities, 'budget, Storage> 
     pub(super) admission: &'a mut FamilyEntityAdmission<'entities, 'budget>,
 }
 
-/// One physical edge's carrier and interval.
 pub(super) struct StandardEdgeCurve {
     pub(super) curve: Option<CurveId>,
     pub(super) param_range: Option<[f64; 2]>,
-    /// The stored display samples selected the interval.
     pub(super) sampled: bool,
 }
 
@@ -1809,9 +1788,6 @@ pub(super) fn build_standard_edge_curve_with_deferred(
     })
 }
 
-/// Move `pcurve`, drawn on the construction of its support, to the spline
-/// parameters when the record `surface` has no construction. Returns `false`
-/// when the curve has no finite image.
 fn draw_on_surface(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -2431,8 +2407,6 @@ fn plane_for_face(
     }
 }
 
-/// The parameters of the two ends of an edge. The apex of a cone has no
-/// azimuth: an end there takes the azimuth of the other end.
 fn end_parameters(surface: &SurfaceGeometry, ends: [Point3; 2]) -> Option<[Point2; 2]> {
     let apex_height = |end: Point3| {
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) = surface else {
@@ -2596,8 +2570,6 @@ mod edge_curve_miss_tests {
             .0
     }
 
-    /// The edge of a line that ends at `end`, after its misses are stated, and
-    /// the number of losses.
     fn stated_edge(end: Point3) -> (Edge, usize) {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();

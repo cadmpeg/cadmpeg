@@ -40,7 +40,6 @@ use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
 
 type Mapping<T> = Result<T, String>;
 pub(super) const ROWS: usize = 10_000;
-/// Nesting limit of referenced Part Studios.
 // resource-cap: MAX_REFERENCE_DEPTH = 2
 pub(super) const MAX_REFERENCE_DEPTH: usize = 7;
 
@@ -307,8 +306,6 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
         }
     }
 }
-/// The creator at `ordinal` made the only part of the final rollback state. The rollback
-/// ids are stable, so a derived feature cannot have supplied that part.
 fn creator_made_final_body(
     ordinal: usize,
     final_state: usize,
@@ -387,12 +384,9 @@ fn boolean_field(row: &Value, key: &str) -> Mapping<bool> {
         Some(_) => Err(format!("{key} must be Boolean")),
     }
 }
-/// The stored rollback bar: the IDs of the features at and after the bar,
-/// in timeline order. Empty states the bar after the last feature.
 #[derive(Debug, Default)]
 pub(super) struct RollbackBar(pub(super) Vec<String>);
 
-/// Reads `rollbackIndex`, the count of features before the rollback bar.
 fn rollback_bar(
     response: &Value,
     features: &[Value],
@@ -436,7 +430,6 @@ fn rollback_bar(
 fn suppression(feature: &Value) -> Mapping<bool> {
     Ok(boolean_field(feature, "suppressed")? | boolean_field(feature, "parentSuppressed")?)
 }
-/// Whether `feature` holds a `suppressed` or `parentSuppressed` key.
 pub(super) fn suppression_stated(feature: &Value) -> bool {
     ["suppressed", "parentSuppressed"]
         .iter()
@@ -566,7 +559,6 @@ pub(super) fn read(
     Ok(model)
 }
 
-/// The shared state of one decode across a host studio and its referenced studios.
 struct Session<'s, 'a> {
     ctx: &'s DecodeContext<'a>,
     bundle: &'s Bundle<'a>,
@@ -577,9 +569,6 @@ struct Session<'s, 'a> {
     studios: std::collections::BTreeMap<String, Result<std::rc::Rc<Model>, String>>,
 }
 
-/// The identities the bundle records about its own document: its id, the
-/// version it captures (its microversion where it captures a workspace), and
-/// the root element.
 fn root_document(
     manifest: &Value,
     element: Option<&str>,
@@ -599,9 +588,6 @@ fn root_document(
     }
 }
 
-/// The Part Studio element a manifest selects, or `None` when the manifest does not
-/// describe a Part Studio bundle. A manifest of several Part Studios names its own
-/// Part Studio in `root_element`.
 fn studio_root<'v>(manifest: &'v Value, elements: &'v [Value]) -> Result<Option<&'v str>, Error> {
     if elements.is_empty()
         || elements
@@ -635,8 +621,6 @@ fn studio_root<'v>(manifest: &'v Value, elements: &'v [Value]) -> Result<Option<
     text(element, "id").map(Some).map_err(Error::Decode)
 }
 
-/// Read one studio of a bundle. `folder` is the member folder of its manifest and
-/// `depth` counts the derived references above it.
 fn read_studio<'s>(
     session: &mut Session<'s, '_>,
     manifest: &'s Value,
@@ -1340,9 +1324,6 @@ fn retain_derived_studios(
     Ok(())
 }
 
-/// Project the design layer of the Part Studio `ir` as one part. A thin
-/// extrude whose design feature the projection refuses keeps its family, and
-/// its note names the refusal.
 fn project_design<'a>(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
@@ -1389,18 +1370,14 @@ pub(super) struct Model {
     pub(super) ir: cadmpeg_ir::CadIr,
     pub(super) body: cadmpeg_ir::codec::DecodeBody,
     pub(super) source_fidelity: cadmpeg_ir::SourceFidelity,
-    /// The text of the decoded STEP export, where it is UTF-8.
     pub(super) source_step: Option<String>,
-    /// Whether the final geometry comes from a decoded STEP export.
     pub(super) final_step: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Report {
     pub(super) notes: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// The members the decode gives up, in the order it gives them up.
     pub(super) parts: Vec<GivenUpPart>,
-    /// The manifest's schema string, as stored.
     pub(super) schema: Option<String>,
 }
 impl Report {
@@ -1408,9 +1385,6 @@ impl Report {
         self.notes
             .push(code.note(format!("{}; subject: {subject}", detail.into())));
     }
-    /// Gives up `record`, a member path of `bundle`, for `cause` as the
-    /// coded note states, as a part over its stored bytes. The member stays
-    /// an asset.
     fn give_up(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -1430,8 +1404,6 @@ impl Report {
             &mut self.parts,
         )
     }
-    /// Gives up `record`, the source address of `subject`, for `cause` as
-    /// the coded note states.
     fn give_up_as(
         &mut self,
         record: &str,
@@ -1459,7 +1431,6 @@ fn empty(ctx: &DecodeContext<'_>, root: View<'_>) -> Decoded {
 }
 
 impl Model {
-    /// A model with no STEP geometry.
     pub(super) fn from_decoded(decoded: Decoded) -> Self {
         Self {
             ir: decoded.ir,
@@ -1469,7 +1440,6 @@ impl Model {
             final_step: false,
         }
     }
-    /// A model of a decoded STEP export with its source text.
     pub(super) fn from_step(decoded: Decoded, source_step: Option<String>) -> Self {
         Self {
             source_step,
@@ -1477,8 +1447,6 @@ impl Model {
             ..Self::from_decoded(decoded)
         }
     }
-    /// Moves the decode of a component, whose `File` definition is `file`,
-    /// into this model.
     pub(super) fn append_component(
         &mut self,
         component: Decoded,
@@ -1500,8 +1468,6 @@ impl Model {
     }
 }
 
-/// States the exactness of the decoded records. A thin design feature in
-/// `assumed_sides` takes its wall side from an unresolved convention.
 fn annotate(
     model: &mut Model,
     features: &[Value],

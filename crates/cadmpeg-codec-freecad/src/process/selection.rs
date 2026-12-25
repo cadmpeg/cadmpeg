@@ -28,8 +28,6 @@ fn pick(target: PickTarget, native: Option<NonBlankString>) -> Picked {
     }
 }
 
-/// A pick of the whole of an object: the result of its design record, or the
-/// object by name.
 pub(super) fn object_pick(graph: &Graph<'_>, object: &ObjectRecord) -> Option<Picked> {
     Some(match graph.design(object) {
         Some(NativeOwner::Feature(id)) => pick(PickTarget::FeatureResult(id.clone()), None),
@@ -41,8 +39,6 @@ pub(super) fn object_pick(graph: &Graph<'_>, object: &ObjectRecord) -> Option<Pi
     })
 }
 
-/// A pick of a subelement of an object, or of the whole object where `sub` is
-/// empty, with the workpiece that places the object.
 pub(super) fn entry(
     graph: &Graph<'_>,
     workpieces: &Workpieces<'_>,
@@ -64,7 +60,6 @@ pub(super) fn entry(
     Some((place.map(|place| place.index), picked))
 }
 
-/// The entries as one selection for each workpiece, in source order.
 pub(super) fn source(entries: Vec<(Option<u32>, Picked)>) -> Option<GeometrySource> {
     let mut grouped: Vec<(Option<u32>, Vec<Picked>)> = Vec::new();
     for (workpiece, pick) in entries {
@@ -85,7 +80,6 @@ pub(super) fn source(entries: Vec<(Option<u32>, Picked)>) -> Option<GeometrySour
     (!selections.is_empty()).then_some(GeometrySource::Selection(selections))
 }
 
-/// Fixed points in setup space.
 pub(super) fn points(points: Vec<FinitePoint3>) -> GeometrySource {
     GeometrySource::Points(
         points

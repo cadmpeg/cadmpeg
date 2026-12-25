@@ -65,8 +65,8 @@ fn parallel_container_and_display_match_serial() {
         file[28..30].copy_from_slice(&0xfffe_u16.to_le_bytes());
         file[30..32].copy_from_slice(&9_u16.to_le_bytes());
         file[32..34].copy_from_slice(&6_u16.to_le_bytes());
-        file[44..48].copy_from_slice(&1_u32.to_le_bytes()); // 1 FAT sector
-        file[48..52].copy_from_slice(&1_u32.to_le_bytes()); // first directory sector = 1
+        file[44..48].copy_from_slice(&1_u32.to_le_bytes());
+        file[48..52].copy_from_slice(&1_u32.to_le_bytes());
         file[56..60].copy_from_slice(&4096_u32.to_le_bytes());
         file[60..64].copy_from_slice(&END.to_le_bytes());
         file[68..72].copy_from_slice(&END.to_le_bytes());
@@ -74,7 +74,7 @@ fn parallel_container_and_display_match_serial() {
             let offset = 76 + index * 4;
             file[offset..offset + 4].copy_from_slice(&NO_STREAM.to_le_bytes());
         }
-        file[76..80].copy_from_slice(&0_u32.to_le_bytes()); // FAT at sector 0
+        file[76..80].copy_from_slice(&0_u32.to_le_bytes());
 
         let write_fat_u32 = |buf: &mut [u8], sector_idx: usize, val: u32| {
             let off = SECTOR + sector_idx * 4;

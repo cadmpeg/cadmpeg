@@ -35,7 +35,6 @@ fn visible(result: &EditableDecodeResult) -> Option<bool> {
     body.visible
 }
 
-/// The colours of the body and of its coloured faces.
 fn colors(result: &EditableDecodeResult) -> Vec<cadmpeg_ir::topology::Color> {
     let ir = result.ir();
     let bodies = ir.geometry.bodies.iter();
@@ -118,9 +117,6 @@ fn the_opacity_of_a_body_without_a_colour_charges_a_loss() {
     assert_eq!(opacity_losses(&translucent), 1);
 }
 
-/// Decode the design of `display`, set the visibility of its body to `edited`,
-/// and write it. Returns the decoded written file and the number of charged
-/// assumptions on the display flag.
 fn write_visibility(display: Display, edited: bool) -> (EditableDecodeResult, usize) {
     let bytes = f3d_with_body_display(&synthetic_geometry_smbh(), display);
     let result = F3dCodec
@@ -143,7 +139,6 @@ fn write_visibility(display: Display, edited: bool) -> (EditableDecodeResult, us
     (decode(written), assumed)
 }
 
-/// The visibility of the browser node and the display flag of the one body.
 fn stored_flags(result: &EditableDecodeResult) -> (bool, Option<bool>) {
     let native = f3d_native(result.ir());
     let [visibility] = native.body_visibilities.as_slice() else {
@@ -153,8 +148,6 @@ fn stored_flags(result: &EditableDecodeResult) -> (bool, Option<bool>) {
     (visibility.visible, shown)
 }
 
-/// An edit that hides a body clears its display flag and leaves its browser
-/// node, and an edit that shows it sets the flag again.
 #[test]
 fn a_visibility_edit_writes_the_display_flag() {
     for (flag, edited) in [(1, false), (0, true)] {
@@ -165,8 +158,6 @@ fn a_visibility_edit_writes_the_display_flag() {
     }
 }
 
-/// The meaning of the display flag of another record version is assumed, so an
-/// edit writes the browser node with it and charges the assumption.
 #[test]
 fn a_visibility_edit_of_another_record_version_writes_the_browser_node_and_charges() {
     for version in [13, 18, 20] {

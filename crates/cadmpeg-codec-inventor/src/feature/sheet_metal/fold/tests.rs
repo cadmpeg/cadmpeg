@@ -7,7 +7,6 @@ use crate::record_identity::RecordTypeId;
 use crate::test_support::sheet_metal::{feature, list, property};
 use cadmpeg_core::serde_erase::json;
 
-/// An admitted fold record and its properties, with invented indexes.
 struct FoldFixture {
     record: PmDcFeature,
     properties: Vec<PmDcFeatureProperty>,

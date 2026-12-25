@@ -63,7 +63,6 @@ pub fn classify(header: KernelHeaderRef<'_>) -> DialectMatch {
     match_header(header).with_declared(declarations(header))
 }
 
-/// What the header states about its save format and reference width.
 fn declarations(header: KernelHeaderRef<'_>) -> BTreeMap<NonBlankString, String> {
     let (parsed, width) = match header {
         KernelHeaderRef::Binary(header) => (Some(&header.metadata), Some(header.width)),

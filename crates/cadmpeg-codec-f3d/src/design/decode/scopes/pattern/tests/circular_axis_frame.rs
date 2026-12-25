@@ -86,7 +86,6 @@ fn circular_pattern_axis_reads_the_spacing_direction_frame() {
     assert!(parse(&extent, 220).is_none());
 }
 
-/// Entity kind 6 is a face, 9 a circular edge, and 11 a sketch circle or arc.
 #[test]
 fn a_face_or_a_circular_curve_states_the_axis_of_the_spacing_frame() {
     use crate::records::feature::patterns::DesignCircularPatternAxis;
@@ -159,7 +158,6 @@ fn circular_axis_control_seven_reads_the_unpadded_direction_frame() {
     assert!(parse(&bytes).is_none());
 }
 
-/// The pattern scope that the payload fixtures name.
 fn payload_scope() -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:parameter-scope#10",
@@ -177,14 +175,10 @@ fn payload_scope() -> DesignParameterScope {
     scope
 }
 
-/// A circular-pattern payload of a pattern with three instances: the
-/// symmetric byte, `references` marked references, two entries, and three
-/// instance references.
 fn circular_payload(symmetric: u8, references: u32) -> Vec<u8> {
     circular_payload_with_keys(symmetric, references, &[])
 }
 
-/// `circular_payload` whose suffix stores the count of `keys` and `keys`.
 fn circular_payload_with_keys(symmetric: u8, references: u32, keys: &[u32]) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"355", 77);
@@ -222,8 +216,6 @@ fn circular_payload_with_keys(symmetric: u8, references: u32, keys: &[u32]) -> V
     bytes
 }
 
-/// `circular_payload_with_keys` without references, whose distribution block
-/// has neither the zero run nor the sentinel.
 fn older_circular_payload(symmetric: u8, keys: &[u32]) -> Vec<u8> {
     let mut bytes = circular_payload_with_keys(symmetric, 0, keys);
     bytes.drain(64..68);
@@ -351,7 +343,6 @@ fn circular_pattern_payload_reads_its_suppressed_instance_keys() {
     }
 }
 
-/// `axis` as a record of `length` bytes stores it.
 fn with_record_length(
     mut axis: crate::records::feature::patterns::DesignCircularPatternAxis,
     length: u32,

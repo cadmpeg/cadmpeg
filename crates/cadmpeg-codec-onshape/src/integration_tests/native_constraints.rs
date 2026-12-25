@@ -84,8 +84,6 @@ fn constraint(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> serde_jso
         .clone()
 }
 
-/// The cubic spline `wave` from the parameter 0 to 2, whose first knot is
-/// `first_knot`.
 fn wave(poles: [f64; 8], first_knot: f64) -> serde_json::Value {
     json!({
         "btType":"BTMSketchCurveSegment-155","entityId":"wave","startPointId":"wave.start","endPointId":"wave.end",

@@ -1319,12 +1319,10 @@ pub(crate) struct ProceduralCurveRow {
 }
 
 impl ProceduralSurfaceRow {
-    /// The construction's identity.
     pub(crate) fn id_str(&self) -> &str {
         self.id.as_str()
     }
 
-    /// The row a construction and its carrier state.
     pub(crate) fn new(surface: SurfaceId, procedural: &ProceduralSurface) -> Self {
         Self {
             id: procedural.id.clone(),
@@ -1334,7 +1332,6 @@ impl ProceduralSurfaceRow {
         }
     }
 
-    /// The carrier and the construction this row states.
     pub(crate) fn into_parts(self) -> (SurfaceId, ProceduralSurface) {
         (
             self.surface,
@@ -1344,12 +1341,10 @@ impl ProceduralSurfaceRow {
 }
 
 impl ProceduralCurveRow {
-    /// The construction's identity.
     pub(crate) fn id_str(&self) -> &str {
         self.id.as_str()
     }
 
-    /// The row a construction and its carrier state.
     pub(crate) fn new(curve: CurveId, procedural: &ProceduralCurve) -> Self {
         Self {
             id: procedural.id.clone(),
@@ -1358,7 +1353,6 @@ impl ProceduralCurveRow {
         }
     }
 
-    /// The carrier and the construction this row states.
     pub(crate) fn into_parts(self) -> (CurveId, ProceduralCurve) {
         (
             self.curve,

@@ -10,7 +10,6 @@ const STREAM: &str = "f3d:Design/BulkStream.dat";
 const NAME: &str = "Bracket:Left";
 const OWNER: u64 = 277;
 
-/// A fixed frame with owner entity `OWNER` and a closing header after it.
 fn fixed_frame(matrix: bool, empty_attributes: bool) -> Vec<u8> {
     if empty_attributes {
         let mut frame = empty_attribute_frame(matrix);
@@ -39,12 +38,10 @@ fn fixed_frame(matrix: bool, empty_attributes: bool) -> Vec<u8> {
     frame
 }
 
-/// The offset of the instance-name length in `fixed_frame(matrix, empty_attributes)`.
 fn name_at(matrix: bool, empty_attributes: bool) -> usize {
     209 + if matrix { 128 } else { 0 } + if empty_attributes { 4 } else { 0 }
 }
 
-/// Store `name` as the instance name at `at`, moving every later byte.
 fn with_name(mut frame: Vec<u8>, at: usize, name: &str, stored_units: u32) -> Vec<u8> {
     frame[at..at + 4].copy_from_slice(&stored_units.to_le_bytes());
     let units = name

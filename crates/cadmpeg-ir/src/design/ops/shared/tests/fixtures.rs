@@ -90,7 +90,6 @@ pub(in crate::design::ops) fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
     FinitePoint3::new(Point3 { x, y, z }).unwrap()
 }
 
-/// A selection of one named pick at the input.
 pub(in crate::design::ops) fn named<O: MemberOrder>(pick: Picked) -> Selection<O> {
     Selection {
         at: Anchor::Input,
@@ -99,7 +98,6 @@ pub(in crate::design::ops) fn named<O: MemberOrder>(pick: Picked) -> Selection<O
     }
 }
 
-/// A named selection of one sketch entity.
 pub(in crate::design::ops) fn selection<O: MemberOrder>(key: u32) -> Selection<O> {
     named(Picked {
         target: PickTarget::SketchEntity(id("sketch-entity", key)),
@@ -112,7 +110,6 @@ pub(in crate::design::ops) fn selection<O: MemberOrder>(key: u32) -> Selection<O
     })
 }
 
-/// A selection whose picks the decoder did not read.
 pub(in crate::design::ops) fn unread<O: MemberOrder>() -> Selection<O> {
     Selection {
         at: Anchor::Current,

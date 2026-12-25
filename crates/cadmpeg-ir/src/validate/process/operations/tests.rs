@@ -280,9 +280,6 @@ fn lead_angles() {
     assert_no_process_finding(&ir);
 }
 
-/// A radius `through` occurrence `pin` reads the pin's own override of
-/// `width`, else `width`'s cache in the configuration the pin uses; a lead
-/// whose radius reads zero there has no arc.
 #[test]
 fn a_through_arc_radius_reads_the_occurrences_cache() {
     let number = |x: f64| Some(ParameterValue::Number(FiniteReal::new(x).unwrap()));
@@ -628,8 +625,6 @@ fn ranged(carrier: InlineCurve, range: Option<[f64; 2]>) -> bool {
         .all(|finding| !finding.message.contains(UNBOUNDED))
 }
 
-/// Part 10: a profile curve on a line, a parabola, or a hyperbola states its
-/// range; a circle's `None` is one full turn.
 #[test]
 fn a_profile_curve_on_an_unbounded_carrier_states_its_range() {
     assert!(!ranged(line(), None));
@@ -651,8 +646,6 @@ fn a_profile_curve_on_an_unbounded_carrier_states_its_range() {
     assert!(!ranged(placed, None));
 }
 
-/// Part 10: `InPlane.plane` picks a plane, `ThroughLine.line` a line, and
-/// `NormalToSurface.surfaces` faces.
 #[test]
 fn a_tool_axis_control_picks_entities_of_its_kind() {
     use crate::design::names::{NameKind, TopoName};

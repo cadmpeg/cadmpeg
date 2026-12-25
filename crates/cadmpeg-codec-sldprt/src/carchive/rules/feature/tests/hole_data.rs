@@ -10,7 +10,6 @@ use crate::test_support::carchive::{
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// A declared class that follows a hole's catalogue prefix.
 const NEXT_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x08\x00sgSketch";
 
 /// A hole wizard record of a file of `swVersion` 9000 whose catalogue prefix ends at its sentinel,
@@ -67,8 +66,6 @@ fn short_catalogue_hole(suffix: &[u8]) -> (Vec<u8>, usize) {
     (bytes, at)
 }
 
-/// Whether the catalogue prefix recorded its layout assumption exactly once. The block rule records
-/// its own assumption about the fixture's block tail, which no object follows.
 fn assumes_short_prefix(assumptions: &[String]) -> bool {
     assumptions
         .iter()

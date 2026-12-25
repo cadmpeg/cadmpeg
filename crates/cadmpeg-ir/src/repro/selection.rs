@@ -18,8 +18,6 @@ impl<'a> Graph<'a> {
         self.nodes.push((arena, id));
     }
 
-    /// Indexes each node by its id. A design record keeps the id of the
-    /// model record it restates; the first node of an id keeps the index.
     pub(crate) fn index(&mut self) {
         for (index, (_, id)) in self.nodes.iter().enumerate() {
             self.ids.entry(id).or_insert(index);
@@ -56,7 +54,6 @@ impl<'a> Graph<'a> {
         Ok(())
     }
 
-    /// Add the edge from a parent to a child that names it.
     pub(crate) fn child(&mut self, parent: &str, child: &str) {
         if let (Some(&parent), Some(&child)) = (self.ids.get(parent), self.ids.get(child)) {
             self.edges[parent].push(child);

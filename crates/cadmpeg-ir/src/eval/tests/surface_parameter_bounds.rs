@@ -156,8 +156,6 @@ fn surface_patches_extract_split_and_bound_the_bilinear_net() {
         .expect("local exhaustion is not a session refusal");
 }
 
-/// A surface with double and single inner knots along `u` that is unclamped
-/// along `v`.
 fn surface_of_many_spans(rational: bool) -> NurbsSurface {
     let pole = |u: u8, v: u8| {
         let (u, v) = (f64::from(u), f64::from(v));

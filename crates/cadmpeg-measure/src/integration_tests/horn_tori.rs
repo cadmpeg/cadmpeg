@@ -24,17 +24,13 @@ use crate::value::Unavailable;
 
 const RADIUS: f64 = 5.0;
 
-/// The sweep angle of the wedges and elbows.
 const SWEEP: f64 = PI / 18.0;
 
-/// Major radii that equal the tube radius exactly and to rounding.
 const MAJORS: [f64; 3] = [RADIUS, RADIUS + 9.0e-15, RADIUS - 9.0e-15];
 
 const AREA_SCALE: f64 = RADIUS * RADIUS;
 const VOLUME_SCALE: f64 = RADIUS * RADIUS * RADIUS;
 
-/// The torus frames about `+z` and `−z`: the same surface with the corner at
-/// `v ∈ [π/2, π]` and at `v ∈ [−π, −π/2]`.
 const FRAMES: [Frame; 2] = [
     Frame::z_up([0.0; 3]),
     Frame {
@@ -58,8 +54,6 @@ fn only_face(report: &MeasureReport) -> &FaceMeasures {
     face
 }
 
-/// The meridian circle at the angle `u` about `+z`, whose parameter is the
-/// tube angle from the outer equator toward `+z`.
 fn meridian(u: f64) -> Circle {
     let (sine, cosine) = u.sin_cos();
     Circle {
@@ -72,9 +66,6 @@ fn meridian(u: f64) -> Circle {
     }
 }
 
-/// The edges of the wedge's rounded corner: the arc of the tube's top
-/// circle from the angle 0 to `sweep`, and the meridians at both angles from
-/// the top circle to the center.
 struct Corner {
     center: VertexId,
     tops: [VertexId; 2],
@@ -105,9 +96,6 @@ fn corner(builder: &mut Builder, sweep: f64) -> Corner {
     }
 }
 
-/// The rounded corner's face covers its own share of the torus and not the
-/// rest of it, in both senses and with the corner on either side of the
-/// center in `v`.
 #[test]
 fn a_rounded_corner_that_starts_at_the_center_covers_its_share_of_the_torus() {
     for major in MAJORS {
@@ -156,8 +144,6 @@ fn a_rounded_corner_that_starts_at_the_center_covers_its_share_of_the_torus() {
     }
 }
 
-/// The solid inside the tube between the plane `z = 0`, the cylinder about
-/// the axis through the tube's top circle and two meridian planes.
 #[test]
 fn a_wedge_with_a_rounded_corner_on_the_axis_encloses_its_volume() {
     for major in MAJORS {
@@ -261,8 +247,6 @@ fn a_wedge_with_a_rounded_corner_on_the_axis_encloses_its_volume() {
     }
 }
 
-/// The elbow between two whole meridians, which both pass through the
-/// center.
 #[test]
 fn an_elbow_whose_meridians_pass_through_the_center_covers_its_sweep() {
     for major in MAJORS {
@@ -285,7 +269,6 @@ fn an_elbow_whose_meridians_pass_through_the_center_covers_its_sweep() {
     }
 }
 
-/// The band about the outer equator between the planes `z = ±1`.
 #[test]
 fn a_band_on_a_horn_torus_covers_its_side() {
     let half = (1.0 / RADIUS).asin();
@@ -319,7 +302,6 @@ fn a_band_on_a_horn_torus_covers_its_side() {
     );
 }
 
-/// The whole horn torus has the area `4π²·R·r` and encloses `2π²·R·r²`.
 #[test]
 fn a_whole_horn_torus_encloses_its_solid_of_revolution() {
     let mut builder = Builder::new();

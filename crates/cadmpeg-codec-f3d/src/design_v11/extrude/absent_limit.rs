@@ -18,8 +18,6 @@ use crate::design_v11::exactness::{Mark, MarkOwner};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignScopePayload;
 
-/// What an extrusion states where the input state lacks its limit face, in
-/// place of its first reading.
 pub(crate) struct AbsentLimit {
     extrude: Extrude,
     /// Whether the two limits change places.
@@ -31,9 +29,6 @@ pub(crate) struct AbsentLimit {
 }
 
 impl AbsentLimit {
-    /// The second reading of the extrusion of `source`, whose first reading is
-    /// `first` with the losses `charged`. `None` where the two agree or where
-    /// each selected face carries every name of its recipe.
     pub(in crate::design_v11) fn read(
         first: &Extrude,
         charged: &[LossNote],
@@ -68,8 +63,6 @@ impl AbsentLimit {
         })
     }
 
-    /// Whether `held`, the extrusion with resolved picks, has given up the
-    /// witness of a limit face.
     fn applies(&self, held: &Extrude) -> bool {
         let held = limit_picks(held);
         limit_picks(&self.extrude)
@@ -81,7 +74,6 @@ impl AbsentLimit {
             })
     }
 
-    /// State this reading in `held`, whose picks stay.
     fn state(self, held: &mut Extrude) {
         let read = self.extrude;
         held.direction = read.direction;
@@ -119,8 +111,6 @@ impl AbsentLimit {
     }
 }
 
-/// State the second reading of each extrusion of `design` whose limit face has
-/// lost its witness, and take that reading from `readings`.
 pub(crate) fn take(
     design: &mut Design,
     readings: &mut BTreeMap<FeatureId, AbsentLimit>,
@@ -152,7 +142,6 @@ pub(crate) fn take(
     }
 }
 
-/// Name the other limit in each mark and each unresolved limit of `feature`.
 fn swap_paths(feature: &FeatureId, marks: &mut [Mark], losses: &mut [LossNote]) {
     let other = |text: &str, head: &str, tail: &str| {
         let rest = text.strip_prefix(head)?;
@@ -182,7 +171,6 @@ fn swap_paths(feature: &FeatureId, marks: &mut [Mark], losses: &mut [LossNote]) 
     }
 }
 
-/// Whether the start of the span of `first` is the end of the span of `second`.
 fn swapped(first: &Extrude, second: &Extrude) -> bool {
     let (Some(Span::Between { start: first, .. }), Some(Span::Between { start, end })) =
         (&first.span, &second.span)
@@ -192,7 +180,6 @@ fn swapped(first: &Extrude, second: &Extrude) -> bool {
     !same_target(first, start) && same_target(first, end)
 }
 
-/// Whether two limits have one target, whatever their offsets.
 fn same_target(first: &Limit<Length>, second: &Limit<Length>) -> bool {
     match (first, second) {
         (Limit::ToGeometry { target: first, .. }, Limit::ToGeometry { target: second, .. }) => {
@@ -202,7 +189,6 @@ fn same_target(first: &Limit<Length>, second: &Limit<Length>) -> bool {
     }
 }
 
-/// The picks that the limits of the span of `extrude` name.
 fn limit_picks(extrude: &Extrude) -> Vec<&Picked> {
     let Some(Span::Between { start, end }) = &extrude.span else {
         return Vec::new();

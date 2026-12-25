@@ -71,10 +71,6 @@ impl AppearancePlan {
     }
 }
 
-/// Object appearances that single-material shape appearances replace. Retiring
-/// an appearance takes its definition and every binding of it out of the plan,
-/// as if they were removed at that point; [`Retired::live_bindings`] counts the
-/// plan's bindings that way, and [`Retired::apply`] removes them all in one pass.
 pub(super) struct Retired {
     bindings_of: HashMap<AppearanceId, usize>,
     ids: HashSet<AppearanceId>,
@@ -120,9 +116,6 @@ impl Retired {
     }
 }
 
-/// The admitted native provider identity is the source of every neutral
-/// appearance key. The persisted display name remains separate so names such
-/// as `A B`, `#`, and the empty string remain legal source values.
 pub(super) fn provider_identity_key(name: &str) -> IdentityKey {
     IdentityKey::encode_segment(name)
 }
@@ -150,8 +143,6 @@ pub(super) fn shape_material_appearance_id(
     .map_err(CodecError::malformed)
 }
 
-/// The appearance of material `index` of a Tip on the faces of the Body
-/// `provider`.
 pub(super) fn tip_material_appearance_id(
     provider: &IdentityKey,
     index: usize,
@@ -167,8 +158,6 @@ pub(super) fn binding_id(text: std::fmt::Arguments<'_>) -> Result<AppearanceBind
     AppearanceBindingId::mint(text.to_string()).map_err(CodecError::malformed)
 }
 
-/// The lengths of a plan's appearances and bindings where a provider's
-/// transfer starts.
 #[derive(Clone, Copy)]
 pub(super) struct PlanStart {
     pub(super) appearances: usize,

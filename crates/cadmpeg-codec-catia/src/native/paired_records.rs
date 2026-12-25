@@ -8,7 +8,6 @@ use cadmpeg_core::decode::unique_index;
 use super::entity_record::CatiaEntityRecord;
 use super::CatiaObjectRecord;
 
-/// Each table maps a key that two or more records carry to `None`.
 pub(crate) struct PairedRecords<'e, 'o> {
     entities: HashMap<(&'e str, u32), Option<&'e CatiaEntityRecord>>,
     entity_ids: HashMap<&'e str, Option<&'e CatiaEntityRecord>>,

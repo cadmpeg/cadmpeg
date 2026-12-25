@@ -26,7 +26,6 @@ fn marked(bytes: &mut [u8], offset: usize, record_index: u32) {
     bytes[offset + 5..offset + 11].fill(0);
 }
 
-/// Decodes the placement of `scope` with no construction recipes.
 fn decode_coil_placement(
     bytes: &[u8],
     scope: &DesignParameterScope,

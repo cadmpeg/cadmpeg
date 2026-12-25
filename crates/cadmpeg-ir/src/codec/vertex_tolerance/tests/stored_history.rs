@@ -23,11 +23,6 @@ use crate::topology::Coedge;
 use crate::units::FinitePoint3;
 use crate::validate::design::fixture::{document, id};
 
-/// The design fixture with `bodies` cubes in its current state, and
-/// `evaluations` stored states: the last on the current state, each other on
-/// the next. Evaluation `k` restates the first point of cube `k % bodies`,
-/// moved by (-0.02, -0.02, -0.02): off the ends and the lines of the three
-/// edges at that corner.
 pub(super) fn history(bodies: usize, evaluations: usize) -> CadIr {
     let mut ir = document();
     let cube = std::mem::take(&mut ir.geometry);
@@ -325,8 +320,6 @@ fn measuring_the_changed_vertices_of_each_state_of_one_body_widens_as_measuring_
     assert_eq!(region, whole);
 }
 
-/// Prints the time of the vertex tolerance pass on stored histories of
-/// growing size.
 #[test]
 #[ignore = "timing probe: cargo test -p cadmpeg-ir --lib -- --ignored --nocapture stored_history_widening_cost"]
 fn stored_history_widening_cost() {

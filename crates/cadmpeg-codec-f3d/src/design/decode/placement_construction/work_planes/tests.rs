@@ -3,7 +3,6 @@
 use crate::test_support::zip_fixture::design_stream_archive;
 use cadmpeg_core::serde_erase::json;
 
-/// Binding leaves the work plane without a frame and charges one loss.
 #[track_caller]
 fn assert_frame_unbound(
     scope: &mut crate::records::feature::scope::DesignParameterScope,
@@ -308,7 +307,6 @@ fn feature_names(
 
 type WorkPlaneTestSpec<'a> = (&'a str, u64, u64, [u8; 2], u8, &'a str);
 
-/// The property block written at offset 20 and the offset of the entity ID.
 type PlaneEntityForm = (&'static [u8], usize);
 
 const WITHOUT_PROPERTIES: PlaneEntityForm = (&[0], 130);
@@ -452,8 +450,6 @@ fn work_plane_feature_name_reads_the_entity_id_after_the_property_block() {
     }
 }
 
-/// A version-0 plane entity stores the reference of its scope behind the
-/// property block, the upper display corner, an ordinal, and five zero bytes.
 #[test]
 fn a_plane_entity_without_an_id_references_its_work_plane_scope() {
     let frame = |zero_byte: u8, marked: bool| {
@@ -484,8 +480,6 @@ fn a_plane_entity_without_an_id_references_its_work_plane_scope() {
     assert_eq!(scope(&unmarked_block, 0), None);
 }
 
-/// The entity of a scope is the constructed plane entity directly before it
-/// whose reference names it.
 #[test]
 fn a_work_plane_scope_takes_the_plane_entity_that_references_it() {
     use crate::test_support::origin_types::{other_type_row, plane_entity_row};
@@ -683,7 +677,6 @@ fn work_plane_feature_name_rejects_corrupt_marker_safely() {
     });
 }
 
-/// The work plane scope at record 407 of `stream`, whose name the bind reads.
 fn named_plane_scope(stream: &str) -> crate::records::feature::scope::DesignParameterScope {
     let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
     scope.id = format!("f3d:{stream}:design-parameter-scope#407");

@@ -102,7 +102,6 @@ fn chart_snapping_moves_only_an_end_pole_within_the_fit_tolerance() {
     assert_eq!(poles[2].distance(middle), 0.0);
 }
 
-/// A degree-`degree` polynomial spline pcurve through the parameter-space poles `uv`.
 fn nurbs_pcurve(degree: u32, knots: Vec<f64>, uv: &[(f64, f64)]) -> PcurveGeometry {
     let points = uv
         .iter()
@@ -118,7 +117,6 @@ fn nurbs_pcurve(degree: u32, knots: Vec<f64>, uv: &[(f64, f64)]) -> PcurveGeomet
     PcurveGeometry::Nurbs { nurbs }
 }
 
-/// Adds the procedural curve that `pcurve` traces on `surface` and returns its identity.
 fn push_surface_curve(
     ir: &mut crate::CadIr,
     name: &str,
@@ -165,7 +163,6 @@ fn push_surface_curve(
     curve
 }
 
-/// The carrier a fresh approximator over `ir` gives `curve`.
 fn approximate(ir: &crate::CadIr, curve: &CurveId) -> Option<SolvedCurveGeometry> {
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
@@ -601,9 +598,6 @@ fn a_sharp_bend_refines_only_the_patches_around_it() {
     assert!(asked < 2_000, "{asked}");
 }
 
-/// Document with a unit cylinder about the Z axis and a bicubic spline surface `z = 0.3 x y`
-/// over `[-2, 2]²`, and a curve whose degree-one chart samples their intersection
-/// coarsely. Returns the document and the curve identity.
 fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
     use crate::geometry::analytic::CylinderSurface;
     use crate::geometry::intersection_curves::IntcurveSupportSide;
@@ -697,8 +691,6 @@ fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
     (ir, curve)
 }
 
-/// The largest departure of `fitted` from the cylinder and from the spline surface of
-/// [`cylinder_on_spline_intersection`], over the sampled parameters.
 fn departure_from_supports(fitted: &NurbsCurve, steps: u32) -> f64 {
     let domain = crate::eval::nurbs_curve_parameter_domain(fitted)
         .map(crate::topology::IncreasingParameterInterval::endpoints)
@@ -976,7 +968,6 @@ fn a_relaxed_worker_fit_commits_the_strict_refusal_only_at_its_original_balance(
     }
 }
 
-/// Fails unless `actual` and `expected` hold bit-identical spline carriers curve by curve.
 #[track_caller]
 fn assert_same_carriers(
     actual: &[Option<SolvedCurveGeometry>],

@@ -16,7 +16,6 @@ pub(crate) const TIMESTAMP_TYPE: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 pub(crate) const LOCATOR_TYPE: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 pub(crate) const TABLE_TYPE: &str = "549FBB80-B890-473E-A5C0-415D3D9BF4E6";
 
-/// The most constraints one scope stores.
 pub(crate) const CONSTRAINT_COUNT_LIMIT: usize = 3;
 
 /// Whether a relation record states a distance or an angle.
@@ -92,7 +91,6 @@ pub(crate) struct DesignGeometricRelationship {
 }
 
 impl DesignGeometricRelationship {
-    /// The operand whose table stores a pose for the scope.
     pub(crate) fn moved_operand(&self) -> Option<usize> {
         let mut moved = self
             .operands

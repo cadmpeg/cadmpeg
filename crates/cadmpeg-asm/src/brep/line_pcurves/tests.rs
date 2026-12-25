@@ -18,20 +18,14 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 const FORMAT: IdFormat = crate::asm_format!("f3d");
 
-/// The pcurve every face of [`line_pcurve_uses`] shares.
 const LINE_PCURVE: i64 = 1;
 
-/// One tolerant or ordinary coedge on a plane face. Its edge runs between the
-/// points of the pcurve line at `vertices`, and states `edge` as its interval.
 struct LineUseFixture {
     stated: Option<[f64; 2]>,
     edge: [f64; 2],
     vertices: [f64; 2],
 }
 
-/// Decode faces that share one line pcurve. The pcurve has poles (0, 0) and
-/// (1, 0) on the plane z = 0, so its point at `t` is (t, 0, 0) in native units.
-/// Return the pcurve knots and the range of each coedge use, in `uses` order.
 fn line_pcurve_uses(
     knots: [f64; 2],
     reversed: bool,
@@ -40,13 +34,11 @@ fn line_pcurve_uses(
     knots_and_ranges(&decoded_line_uses(knots, reversed, uses), uses.len())
 }
 
-/// The coedge of use `ordinal`.
 fn coedge_id(ordinal: usize) -> CoedgeId {
     let index = 12 + 10 * i64::try_from(ordinal).expect("test value fits");
     CoedgeId::mint(id(FORMAT, index).as_str()).expect("identity grammar")
 }
 
-/// The knots of the shared pcurve and the range of each of `uses` coedges.
 fn knots_and_ranges(brep: &AsmBrep, uses: usize) -> (Vec<f64>, Vec<[f64; 2]>) {
     let [pcurve] = brep.pcurves.as_slice() else {
         panic!("the faces share one pcurve");
@@ -94,7 +86,6 @@ fn decoded(records: &[Record], bytes: &[u8]) -> AsmBrep {
     .expect("the line pcurve fixture decodes")
 }
 
-/// The record table of [`line_pcurve_uses`] and the header bytes of its stream.
 fn line_use_records(
     knots: [f64; 2],
     reversed: bool,
@@ -387,8 +378,6 @@ fn a_shared_line_pcurve_keeps_its_span_for_a_use_without_a_range() {
     assert_eq!(ranges, [[2.0, 3.0], [0.0, 1.0]]);
 }
 
-/// A plain coedge whose edge and vertices lie at 2 and 3 on the line, past the
-/// knots. The decode holds the whole domain for it.
 fn moved_use() -> LineUseFixture {
     LineUseFixture {
         stated: None,

@@ -3,7 +3,6 @@ use crate::transform::Transform;
 
 const EPS_ROUNDING: f64 = 1.0e-14;
 
-/// The linear part by its rows, with the translation `[7, 8, 9]`.
 fn map([x, y, z]: [[f64; 3]; 3]) -> Transform {
     Transform::affine([
         [x[0], x[1], x[2], 7.0],
@@ -13,7 +12,6 @@ fn map([x, y, z]: [[f64; 3]; 3]) -> Transform {
     .expect("finite coefficients")
 }
 
-/// `factor` times the rotation of the unit quaternion `(1, 2, 3, 4) / √30`.
 fn turned(factor: f64) -> [[f64; 3]; 3] {
     [[-10.0, 2.0, 11.0], [10.0, -5.0, 10.0], [5.0, 14.0, 2.0]]
         .map(|row| row.map(|value| factor * value / 15.0))

@@ -6,8 +6,6 @@ use crate::records::feature::scope::DesignScopePayload;
 use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
-/// The findings for a new-body loft with two profile groups and no unclosed
-/// section.
 fn loft_findings(section_records: Vec<u32>) -> usize {
     loft_findings_with_unclosed(
         DesignExtrudeOperation::NewBody,
@@ -101,8 +99,6 @@ fn a_loft_section_that_names_an_unclosed_member_validates() {
     );
 }
 
-/// The reader takes a Boolean loft without an existing-body group, so an
-/// unclosed group that a list names does not have to be that group too.
 #[test]
 fn only_a_boolean_loft_has_a_body_group_beside_its_unclosed_sections() {
     let join = DesignExtrudeOperation::Join;

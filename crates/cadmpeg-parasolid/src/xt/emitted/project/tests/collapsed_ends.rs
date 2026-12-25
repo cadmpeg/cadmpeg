@@ -18,7 +18,6 @@ use crate::xt::emitted::evaluate::{curve_point, pcurve_uv, solved_surface_point}
 use crate::xt::emitted::project::site::refined_chart_pcurve;
 
 const RADIUS: f64 = 10.0;
-/// The angle an arc of these tests turns about the center of its circle.
 const ARC: f64 = 1.2;
 const NORTH: Vector3 = Vector3 {
     x: 0.0,
@@ -55,9 +54,6 @@ fn minus(vector: Vector3) -> Vector3 {
     vector.scale(-1.0)
 }
 
-/// The circle where a plane whose normal makes the angle `tilt` with the unit
-/// vector `through` cuts the sphere. It passes the sphere point `through` at
-/// parameter 0 in the direction `leaving`, or against it when `reversed`.
 fn circle_through(through: Vector3, leaving: Vector3, tilt: f64, reversed: bool) -> CurveGeometry {
     let normal = through.cross(leaving).scale(tilt.sin()) + through.scale(tilt.cos());
     let center = normal.scale(RADIUS * tilt.cos());
@@ -73,7 +69,6 @@ fn circle_through(through: Vector3, leaving: Vector3, tilt: f64, reversed: bool)
     ))
 }
 
-/// The degree-one pcurve through `points` at even steps of `range`.
 fn polyline([low, high]: [f64; 2], points: Vec<Point2>) -> PcurveGeometry {
     let steps = u32::try_from(points.len() - 1).unwrap();
     let mut knots = vec![low];
@@ -84,8 +79,6 @@ fn polyline([low, high]: [f64; 2], points: Vec<Point2>) -> PcurveGeometry {
     }
 }
 
-/// The stored pcurve of `chart` on the sphere: its exact parameters at even
-/// steps, with longitude 0 at a pole.
 fn stored_on_sphere(
     ctx: &DecodeContext<'_>,
     chart: &CurveGeometry,
@@ -117,8 +110,6 @@ fn nurbs_of(pcurve: &PcurveGeometry) -> (&PcurveNurbs, Vec<Point2>) {
     (nurbs, points.iter().map(|point| point.get()).collect())
 }
 
-/// The largest distance of the image of `pcurve` from `chart` at the same
-/// parameter, sampled evenly and at steps that halve toward both ends.
 fn departure(
     ctx: &DecodeContext<'_>,
     pcurve: &PcurveGeometry,

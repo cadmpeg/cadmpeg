@@ -27,7 +27,6 @@ use crate::test_support::origin_types::{component_row, origin_design_types};
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 const ANCHOR: DesignOperandRole = DesignOperandRole::ROLE_0X21;
 
-/// The identity of the XZ plane of the origin of `document`.
 const XZ: u64 = 44;
 
 fn stored(flags: Option<DesignDraftFlags>) -> DesignDraftOperation {
@@ -42,7 +41,6 @@ fn stored(flags: Option<DesignDraftFlags>) -> DesignDraftOperation {
     }
 }
 
-/// A draft whose anchor member is the XZ origin plane.
 fn document(stored: Option<DesignDraftOperation>) -> Document {
     let mut scope = scope(DesignFeatureKind::Draft);
     if let DesignScopePayloadMut::Draft(slot) = scope.payload_mut() {
@@ -186,8 +184,6 @@ fn two_anchor_groups_of_which_one_is_a_plane_part_the_faces() {
     assert_eq!(names(reference(&pull.inputs[0])), [101]);
 }
 
-/// One of the two anchor groups of the legacy layout does not close. A read
-/// prologue of the neutral-plane form names one anchor.
 #[test]
 fn an_anchor_beside_an_unclosed_group_is_the_neutral_plane_only_with_a_read_prologue() {
     let flags = DesignDraftFlags {
@@ -268,8 +264,6 @@ fn the_controls_of_a_parting_draft_are_native_options() {
     );
 }
 
-/// Both anchor groups of a fixed parting line have the role of an anchor. The
-/// angles of its two sides are typed, and a flipped pull exchanges them.
 #[test]
 fn a_fixed_parting_line_states_the_angles_of_its_sides() {
     let located = |value| Located { value, offset: 0 };
@@ -370,7 +364,6 @@ fn an_angle_outside_the_slope_domain_is_not_stated() {
     assert_eq!(angle(&stated), None);
 }
 
-/// A draft whose anchor member is the face at height 5 of the state before it.
 fn face_document(flags: Option<DesignDraftFlags>, reversed: bool) -> Document {
     let mut document = document(Some(stored(flags)));
     document.records.design_entity_selection_operands.clear();

@@ -19,7 +19,6 @@ fn run(ir: &CadIr) -> Vec<Finding> {
     found
 }
 
-/// The cube with the listed coedges of its first loop permuted by `order`.
 fn cube_with_listing(order: [usize; 4]) -> (CadIr, String, String) {
     let mut cube = cadmpeg_ir::examples::unit_cube().expect("fixture");
     let face_loop = &mut cube.geometry.loops[0];
@@ -104,9 +103,6 @@ fn a_ring_whose_coedges_do_not_chain_is_a_ring_order_warning() {
     );
 }
 
-/// A coedge whose pcurve uses are listed from its end to its start is one
-/// `pcurve_order` warning on the coedge, related to its face; listed in
-/// traversal order, it gives no finding.
 #[test]
 fn a_pcurve_chain_listed_backward_is_a_pcurve_order_warning() {
     let (ordered, _, _) = square_with_split_side(false);

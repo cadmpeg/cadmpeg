@@ -4,8 +4,6 @@
 use super::{features, literal};
 use cadmpeg_core::json;
 
-/// A circular pattern stores its total angle. The axis carries the direction
-/// of the copies, and a bound angle keeps its parameter at a full turn too.
 #[test]
 fn a_circular_pattern_spans_its_total_angle() {
     use std::f64::consts::{FRAC_PI_2, TAU};

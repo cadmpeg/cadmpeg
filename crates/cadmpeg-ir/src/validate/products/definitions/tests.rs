@@ -39,8 +39,6 @@ fn path(keys: &[&str]) -> OccurrencePath {
     )
 }
 
-/// The design fixture's part, placed by occurrence `b` in definition `sub`,
-/// which occurrence `a` places in definition `assembly`.
 fn assembly() -> CadIr {
     let mut ir = fixture::document();
     let mut assembly = ProductDefinition::new(definition("assembly"), Storage::Embedded);
@@ -96,7 +94,6 @@ fn listed(bodies: Vec<BodyId>) -> RepresentationContent {
     })
 }
 
-/// The representations of the definition `key`, which states them.
 fn representations<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut Vec<Representation> {
     definition_mut(ir, key)
         .representations
@@ -117,7 +114,6 @@ fn representation(text: &str, content: Option<RepresentationContent>) -> Represe
     }
 }
 
-/// The part with a representation named `simplified`.
 fn with_simplified() -> CadIr {
     let mut ir = assembly();
     let body = fixture::body(&ir);
@@ -359,8 +355,6 @@ fn an_override_is_checked_against_the_prototype_in_force() {
     assert!(found(&ir, ROW).is_empty());
 }
 
-/// The assembly with a member rule over instance `a`, and the sub-assembly
-/// with a representation named `simplified`.
 fn with_members(unlisted: Option<MemberAction>, action: MemberAction) -> CadIr {
     let mut ir = assembly();
     representations(&mut ir, "sub").push(representation("simplified", None));
@@ -500,8 +494,6 @@ fn a_definition_is_generated_from_another_definition() {
     assert_eq!(found(&with("sub"), FRAGMENT), error_on("sub", "definition"));
 }
 
-/// The fixture with definitions `generated-<i>`, each generated from the one
-/// of the index `factory` gives it.
 fn generated(count: usize, factory: impl Fn(usize) -> Option<usize>) -> CadIr {
     let key = |index: usize| definition(&format!("generated-{index:06}"));
     let mut ir = assembly();

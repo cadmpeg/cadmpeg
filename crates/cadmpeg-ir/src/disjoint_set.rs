@@ -141,8 +141,6 @@ pub fn flips(
     }
 }
 
-/// The root of `item`, and whether `item` flips apart from it. Points each
-/// item on the path directly at the root.
 fn root_and_side(parents: &mut [usize], apart: &mut [bool], item: usize) -> (usize, bool) {
     let mut root = item;
     let mut side = false;
@@ -246,7 +244,6 @@ mod tests {
         assert!(groups(&labels).is_empty());
     }
 
-    /// The groups that a search over every pair of items finds.
     fn pairwise(keys: &[Vec<usize>]) -> Vec<usize> {
         let mut labels = vec![usize::MAX; keys.len()];
         let mut next = 0;

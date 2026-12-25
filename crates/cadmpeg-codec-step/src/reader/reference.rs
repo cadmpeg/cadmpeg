@@ -13,8 +13,6 @@ struct Frame<'a, 'ctx> {
     _depth: DepthGuard<'ctx>,
 }
 
-/// Each frame holds one session depth level, so the session's recursion
-/// ceiling bounds the frame stack.
 pub(super) struct References<'a, 'ctx, 'arena> {
     frames: Vec<Frame<'a, 'ctx>>,
     root: Option<&'a Value>,

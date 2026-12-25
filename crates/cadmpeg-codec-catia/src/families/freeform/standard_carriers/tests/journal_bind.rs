@@ -17,7 +17,6 @@ impl Bound {
     }
 }
 
-/// Bind one unknown face whose tag is `face_address`.
 fn bind_face(stream: &[u8], face_address: u64) -> Bound {
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::ids::SurfaceId;
@@ -63,7 +62,6 @@ fn bind_face(stream: &[u8], face_address: u64) -> Bound {
     }
 }
 
-/// A loop record whose last reference is `surface` addresses back.
 fn loop_frame(surface: u32) -> Vec<u8> {
     b2_frame(
         0x62,
@@ -72,8 +70,6 @@ fn loop_frame(surface: u32) -> Vec<u8> {
     )
 }
 
-/// `surface_records` ends with the face surface. Append its face node, whose
-/// address is `face_address`, and one loop.
 fn face_stream(surface_records: &[Vec<u8>], terminal: &[u8]) -> Vec<u8> {
     let mut node = vec![0x82, 0x05, 0x03];
     node.extend_from_slice(terminal);
@@ -227,7 +223,6 @@ fn line_curve_payload() -> Vec<u8> {
     curve_pl
 }
 
-/// Two guides over `[0, 1]`. `guides` holds their V values.
 fn u32_guide_payload(guides: [f64; 2]) -> Vec<u8> {
     let mut payload = Vec::new();
     payload.extend_from_slice(&2_u32.to_le_bytes());
@@ -638,8 +633,6 @@ fn revolution_sweeps_the_target_curve_of_a_sampled_map() {
     assert!(is_unbound(&bind(0x83, false)));
 }
 
-/// A quarter rolling ball whose second station is `site`: two rails and a
-/// centre.
 fn rolling_ball_to(site: [f64; 9]) -> Vec<u8> {
     let mut payload = u32_rolling_ball_jet(false);
     let second_site = 13 + 16 + 1 + 80;

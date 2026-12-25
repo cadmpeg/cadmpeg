@@ -113,7 +113,6 @@ fn frame() -> Construction<kinds::Frame> {
     }))
 }
 
-/// A construction with no input, no step, and no resolved value.
 fn unbuilt<K: ConstructionKind>() -> Construction<K> {
     Construction {
         after: Vec::new(),
@@ -1026,8 +1025,6 @@ fn each_enum_has_its_tag_form() {
     );
 }
 
-/// A planar direction writes `[x, y]` and reads only a unit vector of two
-/// components.
 #[test]
 fn a_planar_direction_is_a_unit_pair() {
     let line = PlanarCurve::InfiniteLine {
@@ -1093,7 +1090,6 @@ fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
     refuses::<SketchEntity<Planar>>(&unknown.to_string());
 }
 
-/// Fixed-size operand lists write as arrays and refuse another length.
 #[test]
 fn fixed_operand_lists_refuse_another_length() {
     let ends = to_value(&Contact::<Spatial>::Ends([
@@ -1117,8 +1113,6 @@ fn fixed_operand_lists_refuse_another_length() {
     refuses::<AngleOperands<Planar>>(&short.to_string());
 }
 
-/// A spatial sketch's records name spatial ids, and a circular pattern's
-/// spacing is angular.
 #[test]
 fn each_space_names_its_own_records() {
     let entity = sketch_entities::<Spatial>().remove(0);
@@ -1141,7 +1135,6 @@ fn each_space_names_its_own_records() {
     );
 }
 
-/// The keys of the design root's sketch arenas, in the order it writes them.
 const SKETCH_ARENAS: [&str; 6] = [
     "sketches",
     "sketch_entities",
@@ -1151,8 +1144,6 @@ const SKETCH_ARENAS: [&str; 6] = [
     "spatial_sketch_constraints",
 ];
 
-/// A design whose sketch arenas each hold populated records and whose other
-/// arenas are empty.
 pub(in crate::design) fn sketch_arenas() -> Design {
     Design {
         sketches: sketches(),

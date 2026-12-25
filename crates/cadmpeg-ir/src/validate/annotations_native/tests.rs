@@ -354,8 +354,6 @@ fn a_native_record_links_no_neutral_record_while_a_stub_may() {
     );
 }
 
-/// The unit cube with one evaluation whose delta holds a copy of its first
-/// vertex, and the evaluation's id.
 fn cube_with_vertex_state() -> (crate::CadIr, crate::design::ids::EvaluationId) {
     use crate::design::evaluation::{
         Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -518,8 +516,6 @@ fn a_field_path_of_a_design_record_is_checked_against_that_record() {
     );
 }
 
-/// A design scope has the id of its product definition, and the CADIR wire
-/// carries both: a field path at that id names a field of either record.
 #[test]
 fn a_field_path_at_a_definition_id_names_a_field_of_the_definition_or_its_scope() {
     let ir = crate::validate::design::fixture::document();

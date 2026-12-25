@@ -8,7 +8,6 @@ use crate::loss::F3dLossCode;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::history::{bounded_face_operand, box_topology, recipe_operand_reference};
 
-/// One recipe operand per lane, each naming its faces.
 fn operand(lanes: &[&[i64]]) -> DesignFaceOperand {
     bounded_face_operand(
         lanes
@@ -31,7 +30,6 @@ fn fit(faces: &[i64], lanes: &[&[i64]]) -> LaneFit {
     fit_of(&operand(lanes), faces)
 }
 
-/// The slots and loss code that the check leaves for `slots`.
 fn check(slots: &[i64], lanes: &[&[i64]]) -> (Vec<i64>, Option<LossKind>) {
     let topology = box_topology();
     let mut queries = TopologyQueryCache::default();

@@ -9,7 +9,6 @@ use std::fmt;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{de::Visitor, Deserializer, Serializer};
 
-/// Serializes bytes as a standard, padded base64 string.
 pub(crate) fn serialize<S>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
@@ -61,8 +60,6 @@ fn encode_parallel(bytes: &[u8], workers: usize, out: &mut dyn fmt::Write) -> fm
     written
 }
 
-/// Streams `bytes` as a standard, padded base64 string directly to `writer`
-/// in chunks of at most 2 MiB, avoiding a full-payload encoded buffer.
 pub(crate) fn write_base64_streaming(
     bytes: &[u8],
     writer: &mut dyn std::io::Write,
@@ -101,7 +98,6 @@ pub(crate) fn write_base64_streaming(
     Ok(())
 }
 
-/// Deserializes a standard, padded base64 string into bytes.
 pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Vec<u8>, D::Error>
 where
     D: Deserializer<'de>,

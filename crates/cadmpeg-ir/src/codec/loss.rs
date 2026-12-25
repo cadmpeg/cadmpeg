@@ -19,7 +19,6 @@ use crate::report::{
 
 const NAMESPACE: LossNamespace<'static> = crate::loss_namespace!("decode");
 
-/// A stable, machine-readable identifier for one wrapper-charged decode loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DecodeLossCode {
     /// The document lacks a content class the requested depth names, or
@@ -64,7 +63,6 @@ pub(crate) enum DecodeLossCode {
 }
 
 impl DecodeLossCode {
-    /// The stable string identifier. This is the gating contract.
     const fn code(self) -> &'static str {
         match self {
             Self::DepthNotDelivered { .. } => "depth.not-delivered",
@@ -96,7 +94,6 @@ impl DecodeLossCode {
         }
     }
 
-    /// Shared category of the content the shallower depth left out.
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::DepthNotDelivered {
@@ -139,7 +136,6 @@ impl DecodeLossCode {
             .into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }

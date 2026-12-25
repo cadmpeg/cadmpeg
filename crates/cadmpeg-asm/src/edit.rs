@@ -18,7 +18,6 @@ use crate::asm_header;
 use crate::nurbs::reader::KnotLayout;
 use crate::nurbs::reader::{LEN_TO_MM, MAX_NURBS_DEGREE};
 
-/// Native lengths per canonical millimeter.
 const LENGTH_PER_MILLIMETRE: FiniteReal = match FiniteReal::new(1.0 / LEN_TO_MM) {
     Some(scale) => scale,
     None => panic!("the native length unit must be a finite nonzero millimeter count"),
@@ -215,7 +214,6 @@ impl AsmEditSet {
         Self::required_payload_field_at(bytes, record, self.ref_width, index, tag)
     }
 
-    /// Locate the value token of one payload field.
     fn payload_field(
         bytes: &[u8],
         record: &Record,
@@ -667,8 +665,6 @@ impl AsmEditSet {
         Ok(())
     }
 
-    /// Replace the degree of a spline block. A reader refuses a block whose
-    /// degree is outside the range that this function takes.
     fn patch_degree(
         bytes: &mut [u8],
         offset: usize,
@@ -951,8 +947,6 @@ impl AsmEditSet {
         )
     }
 
-    /// Write the fit tolerance that follows a solved cache ending at
-    /// `cache_end`.
     fn patch_cache_fit(
         bytes: &mut [u8],
         record: &Record,
@@ -1625,7 +1619,6 @@ fn patch_silhouette_definition(
     Ok(())
 }
 
-/// Refuse an edit for which the stored spline block of `record` has no room.
 fn refuse_shape_change(record: &sab::Record, what: &str, changed: bool) -> Result<(), CodecError> {
     if changed {
         return Err(CodecError::NotImplemented(format!(
@@ -2371,7 +2364,6 @@ mod tests {
         (bytes, record)
     }
 
-    /// A support context on `[4, 5]` with no surface and no pcurve.
     fn sideless_context(
         discontinuities: [Vec<f64>; 3],
     ) -> cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext {
@@ -2389,7 +2381,6 @@ mod tests {
         .unwrap()
     }
 
-    /// A ranged projection tail on the second surface.
     fn ranged_surf2_tail(
         range: [f64; 2],
     ) -> cadmpeg_ir::geometry::surface_curves::ProjectionTail<cadmpeg_ir::scalar::FiniteReal> {
@@ -2719,8 +2710,6 @@ mod tests {
         assert!(error.to_string().contains("BinaryFile4 range"));
     }
 
-    /// A record of one polynomial spline block of degree one with the knots
-    /// zero and one in each of its `directions`.
     fn spline_record(directions: u32) -> (Vec<u8>, Vec<crate::sab::Record>) {
         use crate::test_support::carrier::{put_double, put_int, put_name};
         let width = RefWidth::Eight;

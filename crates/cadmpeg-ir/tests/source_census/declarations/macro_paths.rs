@@ -19,8 +19,6 @@ enum Context<'a> {
 }
 
 impl Declarations {
-    /// The first of `names` that `tree` can name as `target`, resolving paths
-    /// from `(relative, &tree.scope)`.
     pub(super) fn tree_names_declaration(
         &self,
         relative: &str,
@@ -42,8 +40,6 @@ impl Declarations {
         )
     }
 
-    /// The first of `names` that `header`'s trait path can name as `target`,
-    /// resolving from `(relative, &header.scope)`.
     pub(super) fn header_names_trait(
         &self,
         relative: &str,
@@ -65,8 +61,6 @@ impl Declarations {
         )
     }
 
-    /// The first of `names` that a foreign macro tree or impl header trait
-    /// path, spelled by `stream`, can name as `target`.
     pub(super) fn foreign_stream_names_trait(
         &self,
         stream: &TokenStream,
@@ -76,8 +70,6 @@ impl Declarations {
         stream_names_declaration(self.resolver(), Context::Foreign, stream, target, names)
     }
 
-    /// Whether a qualified path `path` in `(file, scope)` is an associated item
-    /// or variant on a non-module prefix (such as `Enum::Variant`).
     pub(super) fn has_non_module_prefix(
         &self,
         file: &str,

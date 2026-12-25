@@ -13,13 +13,6 @@ use crate::design::expr::{Expression, Neutral};
 use crate::design::ids::ParameterId;
 use crate::design::parameter::{ParameterDefinition, ParameterValue};
 
-/// The Boolean value of `parameter` in the configuration whose chain,
-/// nearest first, is `chain`. `None` where no stated value and no in-IR
-/// arithmetic decides it.
-///
-/// The parameter's cache there decides. Where none is stated, the expression
-/// that applies there decides: that of the nearest override that states the
-/// parameter, else the parameter's own.
 pub(super) fn boolean_in<'a>(
     index: &DesignRecords<'a>,
     chain: &[&'a DesignConfiguration],
@@ -61,9 +54,6 @@ pub(super) fn boolean_in<'a>(
     }
 }
 
-/// The cache of `parameter` in the configuration whose chain, nearest first,
-/// is `chain` ([`ParameterCaches`]). `None` where no cache is stated there. An
-/// empty chain is the base.
 pub(super) fn cache_in<'a>(
     index: &DesignRecords<'a>,
     chain: &[&'a DesignConfiguration],

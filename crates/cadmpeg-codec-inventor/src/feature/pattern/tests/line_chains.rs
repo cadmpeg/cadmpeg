@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
-/// Cached selection of type `LINE_DIRECTION_TYPE` with one `(origin, span)` entry per element.
 fn chain(version: u8, entries: &[([f64; 3], [f64; 3])]) -> Vec<u8> {
     let form = u32::try_from(entries.len()).expect("small chain");
     let mut bytes = cached_selection_prefix(version, -1, form, 0, 23);

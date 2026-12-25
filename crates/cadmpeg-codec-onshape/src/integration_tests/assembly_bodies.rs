@@ -18,7 +18,6 @@ fn errors(model: &crate::reader::Model) -> Vec<String> {
         .map(|finding| format!("{finding:?}"))
         .collect()
 }
-/// The definitions that list each body.
 fn owners(model: &crate::reader::Model) -> BTreeMap<String, Vec<String>> {
     let mut owners: BTreeMap<String, Vec<String>> = model
         .ir

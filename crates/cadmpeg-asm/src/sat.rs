@@ -164,8 +164,6 @@ impl TextHeader {
     }
 }
 
-/// Convert a text length tolerance to the binary stream's centimetre unit.
-/// The second product keeps a positive result when `scale / 10` rounds to zero.
 fn resabs_cm(scale: PositiveReal, resabs: NonNegativeReal) -> f64 {
     let converted = resabs.get() * (scale.get() / 10.0);
     if converted == 0.0 && resabs.get() > 0.0 {
@@ -231,7 +229,6 @@ pub fn has_text_magic(bytes: &[u8]) -> bool {
 mod plane_pcurves;
 mod segments;
 
-/// One whitespace-delimited field, before typing.
 #[derive(Debug, Clone, PartialEq)]
 enum Prim {
     /// An exact signed decimal integer field.
@@ -306,8 +303,6 @@ impl<'a> FieldReader<'a> {
         }
     }
 
-    /// Consume the `@N` payload after its length field: one separator byte,
-    /// then `N` raw bytes.
     fn read_str_payload(&mut self, len: usize, at: usize) -> Result<String, StreamFailure> {
         if !self.bytes.get(self.pos).is_some_and(|byte| is_ws(*byte)) {
             return Err(StreamError {
@@ -336,7 +331,6 @@ impl<'a> FieldReader<'a> {
     }
 }
 
-/// Split one header line into whitespace-separated fields.
 fn header_line<'a>(bytes: &'a [u8], pos: &mut usize, what: &str) -> Result<&'a [u8], StreamError> {
     let start = *pos;
     let end = bytes[start..]
@@ -367,8 +361,6 @@ fn header_int<T: std::str::FromStr>(
         })
 }
 
-/// Read one `N <bytes>` counted string from a header line's raw byte slice.
-/// Header strings use a bare count without the record encoding's `@` prefix.
 fn counted_string<'a>(
     line: &'a [u8],
     pos: &mut usize,
@@ -411,9 +403,6 @@ fn counted_string<'a>(
     Ok(value)
 }
 
-/// Reads the header extension line after the tolerance line: the logical word
-/// `T` and one `@N` counted string, or the word `F`. A record name is never a
-/// bare logical word, so any other first field starts the records.
 fn header_extension(bytes: &[u8], pos: &mut usize) -> Result<Option<String>, StreamError> {
     let mut at = *pos;
     while bytes.get(at).is_some_and(|byte| is_ws(*byte)) {
@@ -454,7 +443,6 @@ fn header_extension(bytes: &[u8], pos: &mut usize) -> Result<Option<String>, Str
     }
 }
 
-/// The first save format whose header stores the product and units lines.
 const FIRST_UNITS_LINE_SAVE_FORMAT: u32 = 200;
 
 /// The first save format whose major version selects the ASM branch.
@@ -1085,7 +1073,6 @@ enum Slot {
     Sub,
 }
 
-/// Boolean word aliases for plain logical slots.
 fn logical_word(word: &str) -> Option<Token> {
     match word {
         "T" | "in" | "rotate" | "reflect" | "shear" => Some(Token::True),
@@ -1094,7 +1081,6 @@ fn logical_word(word: &str) -> Option<Token> {
     }
 }
 
-/// Closure enumeration words (`nubs`/`nurbs` block headers).
 const CLOSURE: &[(&str, i64)] = &[
     ("open", 0),
     ("closed", 1),
@@ -1105,7 +1091,6 @@ const CLOSURE: &[(&str, i64)] = &[
 ];
 /// Singularity enumeration words (surface block headers).
 const SINGULARITY: &[(&str, i64)] = &[("none", 0), ("NON_SINGULAR", 0)];
-/// Approximation-cache form words (the `law_spl_sur` selector naming).
 const CACHE_FORM: &[(&str, i64)] = &[
     ("full", 0),
     ("summary", 1),
@@ -1113,9 +1098,7 @@ const CACHE_FORM: &[(&str, i64)] = &[
     ("historical", 3),
     ("optimal", 4),
 ];
-/// Curve extension words.
 const EXTENSION: &[(&str, i64)] = &[("UNEXTENDED", 0), ("EXTEND_G1", 1), ("EXTEND_213_G2", -1)];
-/// Spring curve-direction words.
 const CURV_DIR: &[(&str, i64)] = &[("left", 0), ("right", 2)];
 
 macro_rules! push_token {
@@ -1125,7 +1108,6 @@ macro_rules! push_token {
     }};
 }
 
-/// A backtracking cursor over one record's primitive fields.
 struct Cur<'a, 'c, 'p> {
     prims: &'a [Prim],
     pos: usize,
@@ -1198,7 +1180,6 @@ impl<'a> Cur<'a, '_, '_> {
         );
     }
 
-    /// Type a field by its written shape when no record grammar matches.
     fn push_lexical_token(&mut self, out: &mut Vec<Token>, prim: &Prim) {
         match prim {
             Prim::Integer(value) => self.push_token(out, Token::Long(*value)),
@@ -1306,8 +1287,6 @@ impl<'a> Cur<'a, '_, '_> {
         Some(())
     }
 
-    /// Optional range bound: `I` is an absent bound; `F` is a present bound
-    /// followed by one dimensionless value.
     fn opt_bound(&mut self, out: &mut Vec<Token>) -> Option<()> {
         match self.word()? {
             "I" => {
@@ -1337,7 +1316,6 @@ impl<'a> Cur<'a, '_, '_> {
         Some(values)
     }
 
-    /// `LONG` count followed by that many dimensionless doubles.
     fn float_array(&mut self, out: &mut Vec<Token>) -> Option<()> {
         let mark = self.pos;
         let count = self.long()?;
@@ -1360,7 +1338,6 @@ impl<'a> Cur<'a, '_, '_> {
     }
 }
 
-/// Run one fixed slot against the cursor.
 fn take_slot(cur: &mut Cur<'_, '_, '_>, slot: Slot, out: &mut Vec<Token>) -> Option<()> {
     if cur.save_format < 200 && matches!(slot, Slot::Sense | Slot::Sides | Slot::UvSense | Slot::B)
     {
@@ -1497,7 +1474,6 @@ fn run_shape(cur: &mut Cur<'_, '_, '_>, slots: &[Slot], out: &mut Vec<Token>) ->
     Some(())
 }
 
-/// Try one candidate shape against the complete field list.
 fn try_shape(
     ctx: &DecodeContext<'_>,
     prims: &[Prim],
@@ -1773,7 +1749,6 @@ fn exact_spl_sur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option
     Some(())
 }
 
-/// A sense word: `forward` is `FALSE`, `reversed` is `TRUE`.
 fn sense_word(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     take_slot(cur, Slot::Sense, out)
 }
@@ -1933,10 +1908,6 @@ fn revision_surface_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Opt
     Some(())
 }
 
-/// `cyl_spl_sur` revision-gated payload after the subtype name: serializer
-/// stamp, the embedded directrix intcurve with two optional parameter
-/// endpoints, the extrusion direction, the native position, and the shared
-/// revision-gated surface tail.
 fn cyl_spl_sur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     let stamp = cur.long()?;
     push_token!(cur, out, Token::Long(stamp));
@@ -1951,9 +1922,6 @@ fn cyl_spl_sur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<(
     revision_surface_tail(cur, out)
 }
 
-/// `exact_spl_sur` revision-gated payload: serializer stamp, the shared
-/// surface tail, the U and V unextended intervals as optional bounds, and
-/// the extension enum.
 fn exact_spl_sur_revision_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     let stamp = cur.long()?;
     push_token!(cur, out, Token::Long(stamp));
@@ -1964,9 +1932,6 @@ fn exact_spl_sur_revision_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) 
     cur.enum_word(EXTENSION, out)
 }
 
-/// Type one balanced subtype scope. The scope opens with `{` and a
-/// construction name; tabled constructions get their grammar, and any other
-/// construction falls back to lexical typing of the balanced scope.
 fn type_subtype(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     let scope_start = cur.pos;
     let out_mark = out.len();
@@ -1981,11 +1946,6 @@ fn type_subtype(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     fallback_scope(cur, out)
 }
 
-/// Type one balanced subtype scope through a tabled construction grammar,
-/// with no lexical rescue. A grammar whose interior must decode — a support
-/// or directrix the shared decoders resolve — requires this form, so a
-/// record with an untypable interior falls back as a whole instead of
-/// decoding around a degraded nested construction.
 fn type_subtype_tabled(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     if cur.resource.is_some() {
         return None;
@@ -2067,7 +2027,6 @@ fn type_subtype_tabled(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Optio
     None
 }
 
-/// Lexically type one balanced subtype scope, `{` through its matching `}`.
 fn fallback_scope(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     if !matches!(cur.peek(), Some(Prim::Open)) {
         return None;
@@ -2176,9 +2135,6 @@ fn head_shapes(head: &str) -> &'static [&'static [Slot]] {
     }
 }
 
-/// Type one record's payload. Every tabled candidate must consume the
-/// complete field list; otherwise the record is typed lexically, one token
-/// per field.
 fn type_record(
     ctx: &DecodeContext<'_>,
     head: &str,
@@ -2367,8 +2323,6 @@ mod tests {
         text.into_bytes()
     }
 
-    /// A save-format 3100 ACIS text stream whose header extension line is
-    /// `extension`.
     fn extended_acis_stream(extension: &str, body: &str) -> Vec<u8> {
         let mut text = String::from("3100 0 1 0 \n");
         text.push_str("14 IronCAD - 32.0 12 ACIS 32.0 NT 24 Thu Nov 26 21:17:13 2026 \n");
@@ -3115,8 +3069,6 @@ mod tests {
         assert!(terminated(b"106 1 1 0 \nbody $-1 $-1 $-1 $-1 #\n"));
     }
 
-    /// An inch stream: one stream unit is 25.4 mm, so a stream length is 2.54
-    /// binary centimetres.
     fn inch_stream(body: &str) -> Vec<u8> {
         let mut text = String::from("23200 0 2 2 \n");
         text.push_str("16 Autodesk Neutron 21 ASM 232.4.0.65535 OSX 9 Synthetic \n");
@@ -3126,8 +3078,6 @@ mod tests {
         text.into_bytes()
     }
 
-    /// The pole coordinates of the BS2 block whose marker is the `ordinal`-th
-    /// `nubs` identifier of `tokens`.
     fn bs2_poles(tokens: &[Token], ordinal: usize) -> Vec<f64> {
         let marker = tokens
             .iter()

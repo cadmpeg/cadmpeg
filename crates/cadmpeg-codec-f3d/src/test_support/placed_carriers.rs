@@ -10,8 +10,6 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::transform::Transform;
 
-/// `ir` with each solved surface and curve stated as a basis under two
-/// nested translations that place it where it was.
 pub(crate) fn with_placed_carriers(mut ir: CadIr) -> CadIr {
     let along = |distance: f64| {
         Transform::affine([

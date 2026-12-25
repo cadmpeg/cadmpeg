@@ -15,7 +15,6 @@ use cadmpeg_ir::scalar::NonNegativeLength;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::FRAC_PI_2;
 
-/// A surface of degree two on `[0, 4]` in u and degree one on `[0, 2]` in v.
 pub(super) fn curved_spline_surface() -> SurfaceGeometry {
     let row = |v: f64| {
         vec![
@@ -80,8 +79,6 @@ fn a_chart_line_along_a_spline_axis_lifts_to_the_exact_isoparametric_curve() {
     }
 }
 
-/// A quarter rim between a cylinder, whose facet comes first and states the
-/// rim as a chart spline, and a plane, whose facet states it as a circle.
 fn quarter_rim(map_accuracy: f64) -> (E5Topology, [E5Surface; 2]) {
     let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
         cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
@@ -404,7 +401,6 @@ fn a_facet_takes_the_widest_accuracy_of_its_supports() {
     assert_eq!(accuracies[&20].get(), 1.0e-3);
 }
 
-/// The cylinder of the quarter rim, wider than the rim circle by `gap`.
 fn wide_cylinder(gap: f64) -> SurfaceGeometry {
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
         cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(

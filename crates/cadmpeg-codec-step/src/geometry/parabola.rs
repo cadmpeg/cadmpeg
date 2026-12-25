@@ -9,11 +9,8 @@ use cadmpeg_ir::geometry::pcurve::ParabolaPcurve;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 
-/// Two values that differ by less than this fraction are one value.
 const SAME_RELATIVE_TOLERANCE: f64 = 1.0e-12;
 
-/// The attributes of the `PARABOLA` record of a parabola, and the map
-/// `scale * t + offset` from a parameter of the parabola to one of the record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct WrittenParabola {
     pub(super) vertex: Point2,
@@ -65,14 +62,10 @@ impl WrittenParabola {
         (finite && focal_distance > 0.0).then_some(written)
     }
 
-    /// Whether the record has the points of the parabola at the same
-    /// parameters.
     pub(super) fn keeps_parameter(self) -> bool {
         self.scale == 1.0 && self.offset == 0.0
     }
 
-    /// `range` in the parameter of the record, and whether the record runs the
-    /// other way.
     pub(super) fn range(self, range: [f64; 2]) -> ([f64; 2], bool) {
         (
             range.map(|parameter| self.scale * parameter + self.offset),

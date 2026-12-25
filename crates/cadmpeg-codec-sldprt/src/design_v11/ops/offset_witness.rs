@@ -23,24 +23,16 @@ use crate::sole;
 /// along it, or the normal of a plane that lies across it. The cosine of this
 /// angle is `1 - 1e-6`.
 const EPS_ALONG_SINE: f64 = 1.414_213_208_819_66e-3;
-/// The least lean along the travel that gives an offset a side.
 const EPS_LEAN: f64 = 1.0e-3;
-/// How far, in millimetres, a cap can lie from the plane that the offset gives.
 const EPS_CAP: f64 = 1.0e-4;
-/// The end of an extrude in the identity of its cap.
 const END_CAP: u32 = 1;
 
-/// The offset of an end from a face.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Offset {
-    /// The offset lies farther along the travel than the face.
     pub(super) beyond: bool,
-    /// The face moves along the travel, not along its normals.
     pub(super) translated: bool,
 }
 
-/// The offset that the points `measured` of its dimension show, from the face
-/// to the end, relative to `travel`.
 pub(super) fn measured(measured: &[([f64; 3], [f64; 3])], travel: UnitVector3) -> Option<Offset> {
     sole::unanimous(measured.iter().map(|&(start, end)| {
         let offset = Point3::from(end).vector_from(Point3::from(start));
@@ -53,9 +45,6 @@ pub(super) fn measured(measured: &[([f64; 3], [f64; 3])], travel: UnitVector3) -
     }))?
 }
 
-/// The offset by `distance` millimetres that the solid shows between the
-/// plane of the face that `target` picks and the end cap of the extrude, both
-/// across `travel`.
 pub(super) fn solid(
     reader: &Reader<'_>,
     target: &SetSelection,
@@ -97,13 +86,11 @@ pub(super) fn solid(
     })
 }
 
-/// Whether `cap` lies `distance` after `face`, or before it.
 fn apart(face: f64, cap: f64, distance: f64) -> Option<bool> {
     let step = cap - face;
     (distance > EPS_CAP && (step.abs() - distance).abs() <= EPS_CAP).then_some(step > 0.0)
 }
 
-/// The one height of the planes `heights`.
 fn one_height(heights: &[Option<f64>]) -> Option<f64> {
     sole::unanimous_by(heights.iter().copied(), |height, first| {
         height
@@ -112,7 +99,6 @@ fn one_height(heights: &[Option<f64>]) -> Option<f64> {
     })?
 }
 
-/// How far along `travel` the plane of `face` lies, where it lies across it.
 fn height(reader: &Reader<'_>, face: &FaceId, travel: UnitVector3) -> Option<f64> {
     let context = reader.context;
     let face = context.faces.iter().find(|row| &row.id == face)?;

@@ -271,8 +271,6 @@ mod tests {
     use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
     use cadmpeg_test_support::design;
 
-    /// An unstated direction is the profile normal, and an amount on the
-    /// start side is the same material against it.
     #[test]
     fn the_direction_defaults_to_the_normal_and_follows_the_side_of_the_span() {
         let ir = design::cube();

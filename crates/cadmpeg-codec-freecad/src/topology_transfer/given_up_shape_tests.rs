@@ -39,7 +39,6 @@ Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +3 1 -2 1 *
     assert!(decoded.ir().geometry.curves.is_empty());
 }
 
-/// The messages of the losses that give up one shape record.
 fn given_up_shapes(result: &cadmpeg_ir::DecodeResult) -> Vec<String> {
     result
         .report()

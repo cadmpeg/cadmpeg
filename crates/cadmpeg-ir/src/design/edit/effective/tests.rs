@@ -107,10 +107,6 @@ fn placement(owner: usize, key: u32, prototype: u32, at: Transform) -> (usize, O
     )
 }
 
-/// Definitions 1 (the root), 2, 3, and 4, each placed once below the one
-/// before it: occurrence 1 of 2 in 1 at x 10, occurrence 2 of 3 in 2 at
-/// y 1, and occurrence 3 of 4 in 3 at z 100. Definitions 1 and 2 have
-/// scopes; 1's active configuration is 11, 2's is 21, and 2 also holds 22.
 fn assembly() -> CadIr {
     let mut document = CadIr::empty();
     for key in 1..=4 {
@@ -232,9 +228,6 @@ fn a_child_resolves_through_the_configuration_its_parent_selects() {
     );
 }
 
-/// A requested configuration applies to each occurrence whose scope holds
-/// it, in place of the active one and of the one its parent selects; the
-/// occurrences of other scopes keep theirs.
 #[test]
 fn a_requested_configuration_applies_in_the_scope_that_holds_it() {
     let mut document = assembly();
@@ -327,10 +320,6 @@ fn a_configuration_nested_entry_stands_before_the_base_list() {
     assert_eq!(transform_at(&document, &[1, 2]), Some([10.0, 6.0, 0.0]));
 }
 
-/// `assembly()` with a replacement for definition 2: definition 5, whose
-/// occurrence 5 of definition 6 sits at y 7. 5's active configuration 51
-/// places occurrence 5 at y 8, and its configuration 52 places it at y 9
-/// and hides it. The root also holds configuration 12, which is not active.
 fn with_replacement() -> CadIr {
     let mut document = assembly();
     for key in [5, 6] {
@@ -364,7 +353,6 @@ fn with_replacement() -> CadIr {
     document
 }
 
-/// Whether the body at `keys` is shown in the current geometry.
 fn shown_at(document: &CadIr, keys: &[u32]) -> bool {
     document
         .effective_visibility(&InstanceTarget {
@@ -375,8 +363,6 @@ fn shown_at(document: &CadIr, keys: &[u32]) -> bool {
         .unwrap()
 }
 
-/// The override of configuration `key` that replaces occurrence 1's
-/// prototype with definition 5, selecting `selects` of it where stated.
 fn replace_in(document: &mut CadIr, key: u32, selects: Option<u32>) {
     configured(document, key).occurrences.insert(
         occurrence(1),
@@ -947,7 +933,6 @@ fn visibility_is_every_stated_gate_combined_with_and() {
     assert!(shown(&document));
 }
 
-/// A hidden layer hides the items of the layers below it through `parent`.
 #[test]
 fn a_hidden_parent_layer_hides_its_sublayers_items() {
     let mut document = cube();
@@ -1253,8 +1238,6 @@ fn ordered(key: u32, members: Vec<Member>, rollback: Option<Rollback>) -> Contai
     }
 }
 
-/// [`assembly`] with features 1 and up of `operations`, in `containers`, of
-/// which the first is the root of the first scope.
 fn with_history(operations: Vec<FeatureOperation>, containers: Vec<Container>) -> CadIr {
     let mut document = assembly();
     document.design.features = (1..)
@@ -1488,9 +1471,6 @@ fn an_arrangement_nested_override_resolves_before_configuration_and_base() {
     assert!(!document.effective_visibility(&target).unwrap());
 }
 
-/// An arrangement in force in definition 1 chooses, by a `nested` entry, the
-/// arrangement of definition 2 that occurrence 1 shows, in place of the one
-/// occurrence 1's own design names; a named entry chooses none.
 #[test]
 fn a_nested_arrangement_is_in_force_for_the_instance_it_names() {
     let mut document = assembly();

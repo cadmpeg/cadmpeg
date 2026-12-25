@@ -14,13 +14,10 @@ use crate::geometry::{PlacedCurve, SolvedCurveGeometry};
 use crate::math::{Point3, Vector3};
 use crate::transform::Transform;
 
-/// Relative distance within which a curve and its spline agree at a parameter.
 const EXACT_FORM_AGREEMENT: f64 = 1e-9;
 
 const MAX_ARCS: u32 = 16;
 
-/// The spline of `curve` over `range`, which has the point of `curve` at each
-/// parameter where the spline states that parameter as `map` gives.
 #[track_caller]
 fn assert_nurbs_equals(
     curve: &SolvedCurveGeometry,

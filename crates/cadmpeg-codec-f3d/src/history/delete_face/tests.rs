@@ -43,9 +43,6 @@ fn group(role: u64, members: &[u32]) -> DesignConstructionOperandGroup {
     .unwrap()
 }
 
-/// The faces that the operands select and the loss codes, for a scope of
-/// `kind` that makes the last of `states` from the first. A state is a list of
-/// (face, surface).
 fn bind(
     kind: DesignFeatureKind,
     group: &DesignConstructionOperandGroup,
@@ -55,7 +52,6 @@ fn bind(
     bind_after(kind, group, operands, states, Withdrawals::default())
 }
 
-/// [`bind`] after operand rules that left `withdrawals`.
 fn bind_after(
     kind: DesignFeatureKind,
     group: &DesignConstructionOperandGroup,
@@ -105,8 +101,6 @@ fn bind_after(
     )
 }
 
-/// [`bind`] for a `DeleteFace` whose members 21, 22 and so on hold the listed
-/// faces.
 fn delete(
     held: &[&[i64]],
     states: &[&[(i64, i64)]],
@@ -129,8 +123,6 @@ fn delete(
     )
 }
 
-/// A `DeleteFace` that deletes faces 100, 101 and 102, whose members 21, 22
-/// and 23 hold `held` and have the deleted candidates `candidates`.
 fn delete_three(
     held: [&[i64]; 3],
     candidates: [&[i64]; 3],

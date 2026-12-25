@@ -10,9 +10,6 @@ use cadmpeg_ir::topology::{BodyKind, FaceBoundary};
 use super::AsmBrep;
 use crate::ids::{brep_id, IdFormat};
 
-/// Splits each shell of a sheet body into its connected faces. A shell that
-/// the model does not state in full, or that holds a wire edge, a free vertex,
-/// or a face without a stated loop, stays as it is.
 pub(super) fn split_sheet_shells(out: &mut AsmBrep, format: IdFormat) {
     let sheets: HashSet<_> = out
         .bodies

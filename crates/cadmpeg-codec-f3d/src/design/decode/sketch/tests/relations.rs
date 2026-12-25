@@ -565,8 +565,6 @@ fn registered_type(
     .unwrap()
 }
 
-/// Relation records come from the relation-class registrations of the type
-/// table, not from a sketch member run; other registrations do not count.
 #[test]
 fn relation_records_are_the_relation_class_registrations() {
     let relation = registered_type("60403D47-0C49-49B0-BDE8-1679608164A2", &[547, 548], 10);

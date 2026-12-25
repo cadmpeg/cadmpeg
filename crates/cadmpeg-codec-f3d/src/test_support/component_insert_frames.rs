@@ -26,8 +26,6 @@ pub(crate) fn legacy_target(bytes: &mut Vec<u8>) {
     bytes.push(0);
 }
 
-/// A compact legacy typed placement: identity flag `0` and `matrix`, or
-/// identity flag `1` where `matrix` is `None`.
 fn compact_placement(ordinal: u32, matrix: Option<[[f64; 4]; 4]>) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"298", 10);
@@ -56,7 +54,6 @@ fn compact_placement(ordinal: u32, matrix: Option<[[f64; 4]; 4]>) -> Vec<u8> {
     bytes
 }
 
-/// A compact legacy typed placement with identity flag `0`.
 pub(crate) fn compact_carrier(ordinal: u32, matrix: [[f64; 4]; 4]) -> Vec<u8> {
     compact_placement(ordinal, Some(matrix))
 }
@@ -68,7 +65,6 @@ pub(crate) fn typed_reference(bytes: &mut Vec<u8>, target: u32, type_guid: &str)
     typed_local_reference(bytes, u64::from(target), type_guid);
 }
 
-/// A typed 177-byte relation, its paired header, and the scope header.
 pub(crate) fn typed_relation(carrier_type: &str, scope_type: &str, scope: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"351", 20);
@@ -100,13 +96,10 @@ pub(crate) struct Form {
     pub(crate) class_tag: [u8; 3],
 }
 
-/// A compact legacy typed placement with identity flag `1`.
 pub(crate) fn identity_carrier() -> Vec<u8> {
     compact_placement(1, None)
 }
 
-/// The placement that the 404-byte frame names: the equal transform before
-/// the occurrence-role GUID and the placement marker.
 pub(crate) fn shifted_matrix_carrier() -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"298", 10);
@@ -118,8 +111,6 @@ pub(crate) fn shifted_matrix_carrier() -> Vec<u8> {
     bytes
 }
 
-/// A carrier that stores the occurrence-role GUID, two zero bytes and the
-/// equal transform.
 pub(crate) fn generic_carrier() -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"298", 10);
@@ -131,9 +122,6 @@ pub(crate) fn generic_carrier() -> Vec<u8> {
     bytes
 }
 
-/// The carrier, a relation of `relation_length` bytes, and one scope frame
-/// of `form`: its prologue, the one-member reference table, the history-state
-/// identity, the family name and a scope tail of `form.tail` bytes.
 pub(crate) fn fixture(
     carrier: &[u8],
     relation_length: usize,
@@ -191,10 +179,6 @@ pub(crate) fn fixture(
     (bytes, scope, scope_at)
 }
 
-/// Appends one `Component Insert` scope frame: the primary header,
-/// `prologue`, three zero bytes, a one-member reference table holding
-/// `reference`, the history-state identity, the family name, a scope tail of
-/// `tail` bytes, and the paired header.
 pub(crate) fn push_scope(
     bytes: &mut Vec<u8>,
     class_tag: [u8; 3],
@@ -212,8 +196,6 @@ pub(crate) fn push_scope(
     )
 }
 
-/// [`push_scope`] with the family `kind` and the reference table `references`
-/// (record index and stored reference bytes).
 pub(crate) fn push_scope_with(
     bytes: &mut Vec<u8>,
     kind: crate::records::feature::scope::DesignFeatureKind,
@@ -306,18 +288,14 @@ pub(crate) fn exact(
     .unwrap()
 }
 
-/// The byte length of an indexed record header.
 pub(crate) fn header_length() -> usize {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"298", 10);
     bytes.len()
 }
 
-/// The byte length of the LP-UTF16 occurrence role.
 pub(crate) const LP_ROLE_LENGTH: usize = 4 + 2 * ROLE.len();
 
-/// The offset of the matrix in a compact legacy carrier: it ends at the zero
-/// u32, the LP-UTF16 role and the twelve closing bytes.
 pub(crate) fn compact_carrier_matrix_at(carrier: &[u8]) -> usize {
     carrier.len() - 12 - LP_ROLE_LENGTH - 4 - 128
 }
@@ -329,10 +307,6 @@ pub(crate) const SHIFTED_MATRIX: Form = Form {
     class_tag: *b"388",
 };
 
-/// A repeated-target carrier that stores `carrier_matrix`, the typed 177-byte
-/// relation whose last reference names `relation_scope`, and one typed scope
-/// frame with the marked or ten-zero head, the matrix or identity placement,
-/// a typed reference table and the 196-byte typed tail.
 pub(crate) fn typed_fixture(
     marked: bool,
     matrix: bool,

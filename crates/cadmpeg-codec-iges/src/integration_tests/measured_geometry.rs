@@ -27,11 +27,8 @@ use crate::test_support::test_drawing_and_trimming::{
 use crate::test_support::test_owned::explicit_void_solid_file;
 use crate::{IgesCodec, IgesVersion};
 
-/// Allowance of a measured value against its expression beyond the value's
-/// numeric error, per unit of the larger of the expected magnitude and 1.
 const TEST_ABSOLUTE_FLOOR: f64 = 1.0e-9;
 
-/// The rows of `ir` that `selection` names, measured in model space.
 fn measured_rows(ir: &CadIr, selection: &Selection) -> MeasureReport {
     measured_selection("selected rows", ir, selection).expect("measured")
 }
@@ -44,9 +41,6 @@ fn assert_close(computed: f64, expected: f64, numeric: f64) {
     );
 }
 
-/// A solid cylinder whose circle edges store no parameter range: volume
-/// `π r² h` and area `2π r h + 2π r²`, which are `3000π` and `800π` for
-/// `r = 10` and `h = 30`.
 #[test]
 fn closed_circle_edges_without_range_keep_measured_cylinder_geometry() {
     let ir = solid_cylinder();
@@ -72,7 +66,6 @@ fn closed_circle_edges_without_range_keep_measured_cylinder_geometry() {
     assert_close(area, 2.0 * PI * r * h + 2.0 * PI * r * r, area_error);
 }
 
-/// Asserts that `ir` has one face, which measures an area of 1 with no caveat.
 #[track_caller]
 fn assert_one_unit_area_face(ir: &CadIr) {
     let selection = Selection {
@@ -105,8 +98,6 @@ fn round_tripped(ir: &CadIr) -> CadIr {
     decoded(output)
 }
 
-/// The face senses and the loop windings of every body of `report` give one
-/// orientation reading.
 fn assert_one_orientation_reading(report: &MeasureReport) {
     for body in report.bodies() {
         let orientation = body.orientation();
@@ -116,8 +107,6 @@ fn assert_one_orientation_reading(report: &MeasureReport) {
     }
 }
 
-/// The right tetrahedron with legs 4 less the void right tetrahedron with
-/// legs 0.5: `32/3 − 1/48 = 511/48`.
 #[test]
 fn void_solid_measures_one_orientation_reading() {
     let (bytes, ..) = explicit_void_solid_file();
@@ -154,8 +143,6 @@ fn trimmed_inner_loop_write_round_trip_keeps_measured_geometry() {
     assert_round_trip_keeps_measured_geometry("trimmed inner loop", &ir);
 }
 
-/// `ir` and its IGES write round trip measure one orientation reading each
-/// and agree.
 #[track_caller]
 fn assert_round_trip_keeps_measured_geometry(label: &str, ir: &CadIr) {
     let written = round_tripped(ir);
@@ -181,9 +168,6 @@ fn mixed_sense_outer_loop_write_round_trip_keeps_measured_geometry() {
     );
 }
 
-/// A sense-2 Type 141 item whose parameter curve runs in the model-curve
-/// direction decodes to the face of the same boundary stated in the traversal,
-/// and its write round trip keeps that face.
 #[test]
 fn edge_direction_parameter_curve_measures_the_traversal_face() {
     let ir = decoded(edge_direction_parameter_curve_square_file(1));
@@ -210,8 +194,6 @@ fn reversed_nurbs_outer_boundary_write_round_trip_keeps_measured_geometry() {
     assert_round_trip_keeps_measured_geometry("reversed NURBS outer boundary", &ir);
 }
 
-/// The cylinder's curves carry no source association, so only the edges
-/// that use them state their ownership.
 #[test]
 fn topology_owned_curves_without_a_role_round_trip_as_one_solid() {
     let ir = cadmpeg_test_support::solids::solid_cylinder();
@@ -221,9 +203,6 @@ fn topology_owned_curves_without_a_role_round_trip_as_one_solid() {
         .expect("the round trip keeps its measured geometry");
 }
 
-/// The unit square face used through a false `OF`: its coedge with two
-/// parameter curves resolves as one chain from the coedge's start to its end,
-/// and the face measures area 1, before and after a write round trip.
 #[test]
 fn reversed_face_use_parameter_curve_chain_measures_the_face() {
     let ir = decoded(reversed_face_use_multi_pcurve_loop_file());

@@ -7,7 +7,6 @@ use std::ops::Add;
 
 pub(crate) const BODY_IMAGE_CLASS: &str = "UGS::CM_BREF_DATA";
 
-/// Canonical feature indices plus the packed and f1 operation-reference forms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BodyWriteIndex(StateIndexToken);
 
@@ -63,7 +62,6 @@ impl<O> BodyWriteFrame<O> {
     pub(crate) fn endpoint_class_index(&self) -> NonZeroU8 {
         self.endpoint_class_index
     }
-    /// Resolve the selector in the complete owning section registry.
     pub(crate) fn selects_body_image_class(&self, classes: &[super::TypeDefinition<'_>]) -> bool {
         classes
             .get(usize::from(self.endpoint_class_index.get()) - 1)
@@ -124,8 +122,6 @@ macro_rules! positioned_frame {
                 offset.checked_add(<$offset>::try_from(frame.byte_len()).ok()?)?;
                 Some(frame)
             }
-            /// One pair from a fully validated ordered result list. Its two
-            /// tokens need not be adjacent; the span ends after the image's ff.
             pub(crate) fn listed(
                 body_identity: u8,
                 group_node: BodyWriteIndex,

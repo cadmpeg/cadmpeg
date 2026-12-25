@@ -18,7 +18,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 const FIT_TOLERANCE: f64 = 1.0e-7;
 
-/// An offset distance above the minor radius of the ellipse directrix.
 const OFFSET_DISTANCE: f64 = 0.9;
 
 fn push_surface(ir: &mut CadIr, name: &str, definition: ProceduralSurfaceDefinition) -> SurfaceId {
@@ -39,8 +38,6 @@ fn push_surface(ir: &mut CadIr, name: &str, definition: ProceduralSurfaceDefinit
     id
 }
 
-/// The sweep of `directrix` along a direction oblique to its plane, and
-/// the offset of that sweep by [`OFFSET_DISTANCE`].
 fn sweep_model(directrix: SolvedCurveGeometry) -> (CadIr, SurfaceId, SurfaceId) {
     let curve = CurveId::mint("test:nx:curve#directrix").expect("identity grammar");
     let mut ir = CadIr::empty();

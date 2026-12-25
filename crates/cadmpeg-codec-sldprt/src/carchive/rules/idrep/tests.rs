@@ -4,7 +4,6 @@ use crate::test_support::cstring;
 
 use crate::carchive::reader::{Ptr, Stop, V};
 
-/// A declared side-face identity and its declared `moFR_c` frame, up to the own bytes.
 fn side_face_identity_head() -> Vec<u8> {
     let mut bytes = inline_declaration("moSideFace3IntSurfIdRep_c");
     bytes.extend_from_slice(&[0, 0]);
@@ -26,8 +25,6 @@ fn a_side_face_identity_cut_short_at_the_stream_end_stops_the_walk() {
     });
 }
 
-/// The value of the identity that `bytes` holds. Asserts that the read ends
-/// where `bytes` ends, with two more bytes behind it. `case` names a failure.
 #[track_caller]
 fn identity_before_two_bytes(mut bytes: Vec<u8>, case: &dyn std::fmt::Debug) -> V {
     let end = bytes.len();
@@ -54,16 +51,12 @@ fn a_side_face_identity_holds_three_u32_after_its_frame() {
     assert_eq!(value.get("own"), &V::Bytes(own));
 }
 
-/// The gap of a `moExtObject_c` object between its document strings and its
-/// configuration name: a zero byte and sixteen bytes that hold no marker.
 fn extobject_gap() -> Vec<u8> {
     let mut gap = vec![0];
     gap.extend((1..=16).map(|byte| 0x10 + byte));
     gap
 }
 
-/// A `moExtObject_c` object with null path and name pointers, `strings`
-/// document strings, the gap, the configuration name `cfg` and `after` bytes.
 fn extobject_bytes(strings: &[&str], cfg: &str, after: usize) -> Vec<u8> {
     let mut bytes = vec![0; 4];
     bytes.extend_from_slice(&[2, 0, 0]);
@@ -77,8 +70,6 @@ fn extobject_bytes(strings: &[&str], cfg: &str, after: usize) -> Vec<u8> {
     bytes
 }
 
-/// Reads the `moExtObject_c` object at the start of `bytes` as a file of
-/// `version`; returns its configuration name and where the read ended.
 fn read_extobject(bytes: &[u8], version: Option<u32>) -> Result<(String, usize), Stop> {
     read_with(bytes, version, |reader| {
         let object = super::extobject(reader)?;
@@ -223,8 +214,6 @@ fn a_corner_relief_identity_cut_short_at_the_stream_end_stops_the_walk() {
     });
 }
 
-/// The hop that wraps another is the entry of the reference, and its list holds that of the hop
-/// it wraps after its own words.
 #[test]
 fn a_wrapping_identity_is_the_entry_of_its_reference() {
     for (class, tail, head) in [
@@ -295,8 +284,6 @@ fn a_circular_identity_can_end_with_a_short_zero_before_the_next_hop() {
     }
 }
 
-/// A declared identity `class` with its declared `moFR_c` frame, then a
-/// declared side-face identity it wraps, then the wrapper's `tail` words.
 fn wrapping_identity(class: &str, tail: &[u32]) -> Vec<u8> {
     let mut bytes = inline_declaration(class);
     bytes.extend_from_slice(&[0, 0]);
@@ -355,7 +342,6 @@ fn a_circular_identity_ends_its_tail_before_eight_zero_bytes_and_a_handle_block_
     });
 }
 
-/// Reads the identity at the start of `bytes`; returns its value and where it ended.
 fn read_identity(bytes: &[u8]) -> (V, usize) {
     read_with(bytes, Some(13000), |reader| {
         let Ptr::Obj { value, .. } = reader.ptr(None).expect("identity") else {

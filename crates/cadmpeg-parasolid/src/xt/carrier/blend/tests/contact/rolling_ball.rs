@@ -956,8 +956,6 @@ fn a_cached_blend_frame_charges_no_work() {
     });
 }
 
-/// Supports x = 0 and y = 0, ball radius 2, centre line x = y = 2. The
-/// contact on x = 0 is (0, 2, z) and the contact on y = 0 is (2, 0, z).
 fn two_plane_blend(
     spine_direction: Vector3,
 ) -> (cadmpeg_ir::document::CadIr, cadmpeg_ir::ids::SurfaceId) {
@@ -1075,7 +1073,6 @@ fn support_ir(
     (ir, support)
 }
 
-/// The exact contact on `support` from `seed` for the ball at `center`.
 fn exact_contact_from_seed(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &cadmpeg_ir::document::CadIr,

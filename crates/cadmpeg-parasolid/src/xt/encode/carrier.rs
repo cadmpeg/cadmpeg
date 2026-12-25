@@ -340,7 +340,6 @@ fn homogeneous_grid_poles(
     Ok(out)
 }
 
-/// Collapses a knot vector into distinct values and their multiplicities.
 pub(super) fn unique_knots(
     knots: &[f64],
     entity: &str,
@@ -363,7 +362,6 @@ pub(super) fn unique_knots(
     Ok(out)
 }
 
-/// The header of a counted value array of `kind` that holds `len` values.
 fn array_header(
     out: &mut Vec<u8>,
     kind: u8,

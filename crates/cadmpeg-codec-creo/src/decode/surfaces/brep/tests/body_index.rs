@@ -11,7 +11,6 @@ fn feature_four_plane_row(id: u32, offset: usize) -> crate::surface::SurfaceRow 
     crate::test_support::surface_row(id, crate::surface::SurfaceKind::Plane, 4, offset)
 }
 
-/// Adds a plane row and its stored owner for each surface, offset by position.
 fn push_owned_planes(
     scan: &mut crate::container::ContainerScan<'_>,
     owners: &[(u32, SurfaceOwner)],
@@ -44,12 +43,10 @@ fn datum_cylinder(id: u32) -> crate::datum::DatumCylinder {
     }
 }
 
-/// A shell of whole faces that retains no wire curves.
 fn shell(faces: &[u32]) -> NeutralShellSpec {
     super::wire_shell(faces, &[])
 }
 
-/// Body 368 owns plane 1.
 fn body_plane_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
     scan.framing.layout = crate::container::Layout::Nd;

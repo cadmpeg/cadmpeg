@@ -22,7 +22,6 @@ fn uses(sketch: &SketchId, records: &[u32]) -> Vec<SketchEntityUse> {
         .collect()
 }
 
-/// With one curve per entry the loop holds exactly those curves.
 #[test]
 fn single_candidates_require_the_exact_loop() {
     let sketch = sketch();
@@ -41,8 +40,6 @@ fn single_candidates_require_the_exact_loop() {
     ));
 }
 
-/// An identity pair that names split pieces of one curve selects every piece
-/// that the loop holds, and at least one of them.
 #[test]
 fn split_curve_entry_names_the_pieces_the_loop_holds() {
     let sketch = sketch();

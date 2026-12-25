@@ -3,9 +3,6 @@
 
 use super::local_reference;
 
-/// A component path carrier under `class_tag`: the header, the counted path
-/// elements, each with its discriminator, the transform (`None` states the
-/// identity), the `closing` section and the two owner references.
 pub(crate) fn carrier_record(
     class_tag: &[u8; 3],
     entity_id: u64,
@@ -37,14 +34,11 @@ pub(crate) fn carrier_record(
     bytes
 }
 
-/// A path element: `reference` followed by its discriminator.
 pub(crate) fn element(mut reference: Vec<u8>, discriminator: u32) -> Vec<u8> {
     reference.extend_from_slice(&discriminator.to_le_bytes());
     reference
 }
 
-/// A closing section that names one `record`, followed when `type_row` is set by
-/// the row that names type record 8.
 pub(crate) fn single_closing_reference(record: u64, type_row: bool) -> Vec<u8> {
     let mut bytes = 1_u32.to_le_bytes().to_vec();
     bytes.extend(local_reference(record));

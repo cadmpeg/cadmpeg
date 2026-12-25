@@ -564,7 +564,6 @@ fn occurrence_key_separates_same_role_references_with_reset_ordinals() {
     );
 }
 
-/// The fields of a record of `arena` as the member `part/occurrence-2` holds it.
 fn rescoped_fields(
     arena: &str,
     record: &serde_json::Value,
@@ -1196,8 +1195,6 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
     }
 }
 
-/// A standalone model with one insertion occurrence, one `Assemble` feature
-/// and one joint of the same scope whose first operand descends by `keys`.
 fn standalone_joint_model(
     keys: Vec<String>,
 ) -> (Model, Vec<ScopeJoint>, cadmpeg_ir::ids::OccurrenceId) {

@@ -42,7 +42,6 @@ fn legacy_spline_topology_filter_is_layout_scoped() {
     assert!(topology_ignored_surface_ids(&scan).is_empty());
 }
 
-/// Curve 7 between faces 10 and 11, with one stored endpoint chart on each.
 fn curve_7_scan(
     face_0_endpoints: [[f64; 2]; 2],
     face_1_endpoints: [[f64; 2]; 2],
@@ -69,7 +68,6 @@ fn curve_7_scan(
     scan
 }
 
-/// Gives face 10 a loop that runs along curve 7.
 fn push_face_10_loop(scan: &mut crate::container::ContainerScan<'static>) {
     scan.topology.loops.push(crate::test_support::closed_loop(
         std::num::NonZeroU32::new(10),
@@ -98,7 +96,6 @@ fn diagnose_endpoints(
     .expect("resolve the pcurve edge endpoint evidence")
 }
 
-/// Transfers the analytic pcurve carriers into a model with no source carriers.
 fn transfer_carriers(
     scan: &crate::container::ContainerScan<'_>,
     ir: &mut CadIr,
@@ -226,8 +223,6 @@ fn pcurve_evidence_preserves_one_plane_path() {
     assert_eq!(diagnostics.accepted_records, 1);
 }
 
-/// An angular-selected frame whose second stored face reference is zero
-/// can still establish one-sided endpoint evidence from its only chart.
 #[test]
 fn single_face_angular_two_chart_retains_one_sided_endpoint_evidence() {
     let (mut scan, ir) = one_plane_pcurve_fixture();
@@ -1375,7 +1370,4 @@ fn linear_pcurve_carrier_accepts_near_constant_torus_and_sphere_endpoints() {
     }
 }
 
-/// A plane whose origin is the largest finite x coordinate: the pcurve
-/// point u = MAX lifts to a point without a finite x, and u = -MAX lifts
-/// onto the plane x = 0.
 mod overflowing_and_envelope;

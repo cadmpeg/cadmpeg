@@ -16,8 +16,6 @@ use crate::records::{
     HistoryElementContent,
 };
 
-/// A history as the source document held it: the record, its member name and
-/// the member payload.
 pub(crate) type RetainedHistory<'a> = (&'a FeatureHistory, String, Vec<u8>);
 
 /// What precedes the root element of a generated Keywords member with no
@@ -74,7 +72,6 @@ pub(crate) fn history_member(
     checked_member(section, built, source, losses, ctx)
 }
 
-/// What of a Keywords member's source the output can hold.
 #[derive(Clone, Copy)]
 enum Source<'a> {
     /// The retained source member.
@@ -111,10 +108,6 @@ fn prefix(member: &[u8]) -> Option<&[u8]> {
     Some(&member[..lead + declaration + space])
 }
 
-/// The member of the regenerated text when the decoder reads it back under
-/// the policy of `ctx`, else the source, charging what is not written. The
-/// read-back charges `ctx`, and a read-back the session refuses refuses the
-/// write.
 fn checked_member(
     section: &str,
     built: Result<String, String>,
@@ -159,12 +152,6 @@ fn checked_member(
     Ok(source.bytes().map(<[u8]>::to_vec))
 }
 
-/// Reads `text`, the text of `member`, as the decoder reads it from a written
-/// file under the policy of `ctx`: under the per-expansion allowance of a
-/// decode whose input is no larger than the compressed block the writer writes
-/// for the member. The written file holds that block, so its decode has at
-/// least this allowance. The parse of `text` charges `ctx` its expanded
-/// bytes; the block is output of the write, so it charges no input.
 fn read_back(
     ctx: &DecodeContext<'_>,
     section: &str,
@@ -188,7 +175,6 @@ fn read_back(
     ctx.parse_xml(text, "the Keywords text").map(drop)
 }
 
-/// The message of `error` without the prefix its kind adds.
 fn detail(error: &CodecError) -> String {
     match error {
         CodecError::NotImplemented(message) | CodecError::Malformed(message) => message.clone(),
@@ -395,7 +381,6 @@ fn write_element(text: &mut KeywordsXml, element: &HistoryElement) {
     text.end(&element.tag);
 }
 
-/// A Keywords text being written.
 #[derive(Default)]
 struct KeywordsXml {
     out: String,
@@ -615,9 +600,6 @@ mod tests {
         )
     }
 
-    /// The decode of a written block admits 16 MiB and 256 bytes for each
-    /// byte of the block. A 64 MiB text of `<a/>` elements deflates to less
-    /// than 192 KiB, so its read-back is refused; a 240 kB one reads back.
     #[test]
     fn the_read_back_allows_what_the_decode_of_the_written_block_allows() {
         assert!(written(&wide(60_000), Source::Stored(0)).ends_with(b"</Keywords>"));
@@ -631,8 +613,6 @@ mod tests {
         );
     }
 
-    /// The parse of the read-back charges the encode session's ceiling on the
-    /// bytes expanded in all, and a refusal there refuses the write.
     #[test]
     fn a_read_back_past_the_expanded_bytes_ceiling_refuses_the_write() {
         let mut limits = cadmpeg_core::decode::ResourceLimits::desktop();
@@ -659,8 +639,6 @@ mod tests {
         assert!(losses.is_empty(), "{losses:?}");
     }
 
-    /// The written block is output of the write: its read-back charges the
-    /// session no input bytes.
     #[test]
     fn a_read_back_charges_no_input() {
         let limits = cadmpeg_core::decode::ResourceLimits {

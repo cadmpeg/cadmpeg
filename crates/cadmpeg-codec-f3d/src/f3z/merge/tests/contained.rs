@@ -20,8 +20,6 @@ const ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
 const ROOT_COMPONENT: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 
-/// The path elements that name record 8506 and then each of `owners`, numbered
-/// from zero.
 fn owner_elements(owners: &[u64]) -> impl Iterator<Item = Vec<u8>> + '_ {
     std::iter::once(8506)
         .chain(owners.iter().copied())
@@ -29,8 +27,6 @@ fn owner_elements(owners: &[u64]) -> impl Iterator<Item = Vec<u8>> + '_ {
         .map(|(target, discriminator)| element(local_reference(target), discriminator))
 }
 
-/// A component-path carrier: the referenced design's root component and its
-/// placement `contained`, this document's placement 8506, then `owners`.
 fn carrier(
     entity_id: u64,
     first_type: &str,
@@ -56,8 +52,6 @@ fn carrier(
     )
 }
 
-/// A component-path carrier of the external occurrence itself: the referenced
-/// design's root component, this document's placement 8506, then `owners`.
 fn owned_carrier(entity_id: u64, owners: &[u64], transform: [[f64; 4]; 4]) -> Vec<u8> {
     let locals = std::iter::once(8506)
         .chain(owners.iter().copied())
@@ -65,8 +59,6 @@ fn owned_carrier(entity_id: u64, owners: &[u64], transform: [[f64; 4]; 4]) -> Ve
     owned_path_carrier(entity_id, &locals, &[8506], transform)
 }
 
-/// [`owned_carrier`] with the local path elements and the closing occurrence
-/// chain given in their stored order.
 fn owned_path_carrier(
     entity_id: u64,
     locals: &[u64],
@@ -212,8 +204,6 @@ fn a_contained_component_path_carrier_names_its_external_placement_and_owners() 
     assert!(!crate::xref::contained_poses_match(&placement));
 }
 
-/// The instance tree of a model: each occurrence and the occurrence it sits
-/// in, `None` at the top level.
 type Parents = Vec<(String, Option<String>)>;
 
 fn occurrence(id: &str, native_ref: Option<&str>, x: f64) -> Occurrence {
@@ -230,9 +220,6 @@ fn occurrence(id: &str, native_ref: Option<&str>, x: f64) -> Occurrence {
     occurrence
 }
 
-/// States `parents` as the decoder builds the expanded tree: each occurrence
-/// places a definition of its own, which lists the occurrences that sit in
-/// it.
 fn own(model: &mut cadmpeg_ir::document::Model, parents: &Parents) {
     for occurrence in &model.occurrences {
         model.product_definitions.push(ProductDefinition::new(
@@ -280,9 +267,6 @@ fn local_carrier(id: &str, record_index: u32) -> DesignComponentOccurrence {
     .unwrap()
 }
 
-/// An owner at x = 5 mm holding the external instance (stored at 10 mm), whose
-/// member root holds parts 496 at x = 30 mm and 497 at x = -30 mm, with these
-/// contained poses. Returns the instance's placement and the loss codes.
 fn place(poses: Vec<XrefContainedPose>) -> (Transform, Vec<cadmpeg_ir::report::loss::LossKind>) {
     place_reference(reference(poses))
 }
@@ -294,8 +278,6 @@ fn place_reference(
     (transform, losses)
 }
 
-/// [`place_reference`] with the instance stored at `stored_x` millimetres, and
-/// the number of instances that left the identity.
 fn place_reference_stored_at(
     reference: XrefReference,
     stored_x: f64,
@@ -586,7 +568,6 @@ fn an_owned_external_occurrence_takes_its_own_pose_unless_a_contained_pose_place
 
 const NESTED_ROLE: &str = "ccccdddd-eeee-ffff-0000-111122223333";
 
-/// An inline-typed cross-document element, as the nested generation stores it.
 fn inline_cross_document(target: u64, type_guid: &str, link_name: &str) -> Vec<u8> {
     use crate::test_support::{lp_ascii, lp_utf16};
     let mut bytes = vec![1];
@@ -601,7 +582,6 @@ fn inline_cross_document(target: u64, type_guid: &str, link_name: &str) -> Vec<u
     bytes
 }
 
-/// A same-document element that carries its inline type.
 fn inline_local(target: u64, type_guid: &str) -> Vec<u8> {
     use crate::test_support::lp_ascii;
     let mut bytes = vec![1];
@@ -611,10 +591,6 @@ fn inline_local(target: u64, type_guid: &str) -> Vec<u8> {
     bytes
 }
 
-/// A nested-design component-path carrier: the root component of the design
-/// that the referenced design places, this document's placement 8506 and that
-/// nested occurrence's placement `contained` in the referenced design. The
-/// document placement follows the root component unless `placement_first`.
 fn nested_carrier(
     entity_id: u64,
     placement_first: bool,
@@ -933,8 +909,6 @@ fn conflicting_contained_carriers_keep_the_child_and_place_the_insertion() {
     );
 }
 
-/// Adds a copy of occurrence `source` as `id`, with its own definition and the
-/// parent of `source`.
 fn repeat_occurrence(ir: &mut cadmpeg_ir::CadIr, parents: &mut Parents, source: usize, id: &str) {
     let mut repeated = ir.model.occurrences[source].clone();
     repeated.id = OccurrenceId::mint(id).unwrap();
@@ -1377,10 +1351,6 @@ fn component_path_chain_requires_the_nested_target_in_a_mixed_reference() {
     assert!(losses.contains(&F3dLossCode::XrefContainedPoseNative.kind()));
 }
 
-/// Four placements of one external document below one local owner share the
-/// member definition. Each placement's contained occurrences sit in the
-/// member instance scope the placement names, so each placement takes its own
-/// pose.
 #[test]
 fn placements_of_one_shared_member_each_take_their_own_contained_pose() {
     const OWNER: &str = "f3d:Design/BulkStream.dat:design-component-occurrence#9222";
@@ -1467,12 +1437,6 @@ fn placements_of_one_shared_member_each_take_their_own_contained_pose() {
     }
 }
 
-/// A holder member placed `holders` times, each instance holding one
-/// insertion of a nested member that a top-level occurrence also places. The
-/// nested member's leaf part sits at 7 mm. The holder's carrier stores the
-/// part at (3, 4, 5) cm in the holder's frame. Returns the model, the
-/// holder's reference table with the occurrences that place the holder, and
-/// the member instance scopes.
 fn nested_member_placed_several_times(
     holders: usize,
 ) -> (
@@ -1583,10 +1547,6 @@ fn nested_member_placed_several_times(
     (ir, tables, scopes)
 }
 
-/// Places the holder boundaries of [`nested_member_placed_several_times`] and
-/// checks that each holder instance's part takes the carrier's pose in that
-/// holder's frame, while the top-level placement of the nested member keeps
-/// its part.
 fn assert_each_holder_places_its_nested_part(holders: usize) {
     let (mut ir, tables, scopes) = nested_member_placed_several_times(holders);
     let mut losses = Vec::new();
@@ -1642,16 +1602,11 @@ fn assert_each_holder_places_its_nested_part(holders: usize) {
     );
 }
 
-/// A holder member placed once holds an insertion of a member that a
-/// top-level occurrence also places: the nested member's part sits in the
-/// insertion whose instance scope names it.
 #[test]
 fn a_member_boundary_places_a_nested_member_that_another_occurrence_also_places() {
     assert_each_holder_places_its_nested_part(1);
 }
 
-/// A holder member placed twice: each holder placement places the part of its
-/// own nested member instance in its own frame.
 #[test]
 fn a_member_boundary_places_the_nested_member_in_each_placement_of_its_holder() {
     assert_each_holder_places_its_nested_part(2);

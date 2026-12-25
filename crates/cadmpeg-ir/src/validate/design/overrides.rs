@@ -76,7 +76,6 @@ fn check_overrides(
     }
 }
 
-/// A dimension's arm and its value or parameter.
 struct Found {
     arm: String,
     value: Value,
@@ -88,8 +87,6 @@ impl Found {
     }
 }
 
-/// The relative difference below which two literal reals are equal when it
-/// exceeds the document's tolerances.
 const LITERAL_RELATIVE_TOLERANCE: f64 = 1e-9;
 
 fn close(left: &Value, right: &Value, tolerance: f64) -> bool {
@@ -124,8 +121,6 @@ fn close(left: &Value, right: &Value, tolerance: f64) -> bool {
 
 type Places = BTreeMap<Vec<String>, Found>;
 
-/// Every dimension of a definition, by place. `None` where a value of it does
-/// not serialize.
 fn dimensions(definition: &FeatureDefinition) -> Option<Places> {
     let reader = RefCell::new(Reader::default());
     let structs: &dyn Structs = &reader;
@@ -139,7 +134,6 @@ fn dimensions(definition: &FeatureDefinition) -> Option<Places> {
     Some(reader.into_inner().found)
 }
 
-/// What an open struct is to the walk.
 enum Role {
     /// Its fields are places.
     Entered,
@@ -149,7 +143,6 @@ enum Role {
     Dimension { place: Vec<String>, from: usize },
 }
 
-/// An open JSON container and the member being written in it.
 enum Container {
     Array {
         index: usize,
@@ -166,8 +159,6 @@ enum Container {
     },
 }
 
-/// Reads a definition's JSON text as it is written, with the structs and
-/// maps that write it.
 #[derive(Default)]
 struct Reader {
     text: Vec<u8>,
@@ -258,7 +249,6 @@ impl Reader {
         }
     }
 
-    /// The place of the value about to be written.
     fn place(&self) -> Vec<String> {
         let mut place = Vec::new();
         for container in &self.containers {
@@ -310,7 +300,6 @@ fn json(text: &[u8]) -> Option<Value> {
         .and_then(|text| crate::native::replay::value(text).ok())
 }
 
-/// The text of a JSON string.
 fn string(text: &[u8]) -> Option<String> {
     match json(text)? {
         Value::String(text) => Some(text),
@@ -318,8 +307,6 @@ fn string(text: &[u8]) -> Option<String> {
     }
 }
 
-/// The tag a `kind` member's value names: a string, a whole number, or a
-/// boolean.
 fn tag(text: &[u8]) -> Option<String> {
     match json(text)? {
         Value::String(text) => Some(text),
@@ -329,7 +316,6 @@ fn tag(text: &[u8]) -> Option<String> {
     }
 }
 
-/// The arm and value of a dimension's JSON text.
 fn dimension(text: &[u8]) -> Option<Found> {
     let Value::Object(mut members) = json(text)? else {
         return None;
@@ -358,7 +344,6 @@ impl Structs for RefCell<Reader> {
     }
 }
 
-/// Feeds the written JSON text to a [`Reader`].
 struct Sink<'a>(&'a RefCell<Reader>);
 
 impl std::io::Write for Sink<'_> {

@@ -2,7 +2,6 @@
 use super::transform_from_stored;
 use cadmpeg_ir::transform::Transform;
 
-/// The stored triples are the images of X, Y, and Z, then the translation.
 #[test]
 fn the_occurrence_rows_are_the_transpose_of_the_stored_rotation() {
     let stored = [

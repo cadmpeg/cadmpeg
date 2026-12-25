@@ -1236,7 +1236,6 @@ fn parameter_transform_in_an_unrelated_section_has_no_definition_owner() {
     );
 }
 
-/// The one frame of the one definition that a `FeatDefs` section holds.
 fn single_section_frame(payload: Vec<u8>) -> crate::feature::definitions::FeatureParameterFrame {
     let data = build_prt("c", &[("FeatDefs", payload)]);
     let scan = container::scan_bytes_ok(data);

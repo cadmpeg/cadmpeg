@@ -47,8 +47,6 @@ pub(super) fn recover(
     })
 }
 
-/// Reads the member at the cursor of `walk` and steps over it, or over the
-/// rest of the archive where its frame is not readable.
 fn read(walk: &mut View<'_>) -> Option<EntryRecord> {
     let bytes = walk.unread();
     let local = LocalHeader::read(bytes)?;
@@ -88,8 +86,6 @@ fn read(walk: &mut View<'_>) -> Option<EntryRecord> {
     Some(record)
 }
 
-/// Completes `record` from the frame of the member at the start of `bytes`,
-/// the rest of `archive`, and gives the length of that frame.
 fn frame(
     archive: &[u8],
     bytes: &[u8],

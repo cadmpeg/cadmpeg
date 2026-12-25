@@ -140,7 +140,6 @@ pub fn measured_selection(
     Ok(report)
 }
 
-/// `before` and `after` compared without entity identities.
 fn compared(
     label: &str,
     before: &CadIr,
@@ -223,8 +222,6 @@ pub fn measures_decide(label: &str, ir: &CadIr) -> Result<Option<MeasureReport>,
     Ok(decides.then_some(report))
 }
 
-/// The quantity names, sides and causes that keep `comparison` from
-/// agreeing, as one line.
 fn disagreements(comparison: &Comparison) -> String {
     let disagreeing = |rows: &[Row]| -> Vec<String> {
         rows.iter()

@@ -29,7 +29,6 @@ fn plane() -> (cadmpeg_ir::CadIr, SurfaceId) {
     });
     (ir, id)
 }
-/// The fit of `pcurve` over [-1, 1] to the declared ends (0, 0, 0) and (7, 7, 7).
 #[track_caller]
 fn declared_fit(ir: &cadmpeg_ir::CadIr, id: &SurfaceId, pcurve: &PcurveGeometry) -> Option<f64> {
     pcurve_declared_endpoint_fit_directed(
@@ -328,7 +327,6 @@ fn numerical_0922b_pcurve_retains_finite_seed_when_step_overflows() {
     );
 }
 
-/// A plane whose origin x coordinate is `origin_x`.
 fn plane_at(origin_x: f64) -> (cadmpeg_ir::CadIr, SurfaceId) {
     let (mut ir, id) = plane();
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(

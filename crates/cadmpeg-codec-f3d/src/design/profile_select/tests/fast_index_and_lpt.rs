@@ -100,13 +100,13 @@ fn extrude_fast_index_matches_linear_scan_including_duplicate_rejection() {
         };
 
         let cases = [
-            (5, 10, None),    // unique match -> Some(&e_unique)
-            (5, 20, None),    // duplicate entity id -> None
-            (5, 30, Some(7)), // secondary disambiguates -> Some(&e_sec)
-            (5, 30, None),    // multiple curves with no secondary -> None
-            (5, 40, None),    // multiple curves with primary 40 -> None
-            (5, 99, None),    // missing curve -> None
-            (9, 10, None),    // wrong owner_reference -> None
+            (5, 10, None),
+            (5, 20, None),
+            (5, 30, Some(7)),
+            (5, 30, None),
+            (5, 40, None),
+            (5, 99, None),
+            (9, 10, None),
         ];
         for (owner_ref, primary, secondary) in cases {
             let member = mk_member(primary, secondary);

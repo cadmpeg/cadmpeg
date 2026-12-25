@@ -57,10 +57,6 @@ impl From<&OccurrenceOverride> for InstanceState {
     }
 }
 
-/// One step of a path being resolved: its occurrence, the scope that states
-/// its design, the configuration of that scope that applies to it, the
-/// prototype in force in that configuration, and the arrangements in force
-/// for it, at most one of each kind.
 struct Level<'a> {
     occurrence: &'a OccurrenceId,
     record: &'a Occurrence,
@@ -70,7 +66,6 @@ struct Level<'a> {
     arrangements: Vec<&'a Arrangement>,
 }
 
-/// The resolved occurrences of a path and their ids, outermost first.
 type Levels<'a> = (Vec<Level<'a>>, Vec<&'a OccurrenceId>);
 
 /// The records an occurrence path resolves through: the design, and the
@@ -100,7 +95,6 @@ impl<'a> PathResolver<'a> {
         }
     }
 
-    /// The requested configuration where it is one of `scope`.
     fn requested_in(&self, scope: &DesignScope) -> Option<ConfigurationId> {
         self.requested
             .filter(|requested| self.holds(scope, requested))
@@ -132,8 +126,6 @@ pub(crate) struct Selected<'a> {
     pub(crate) configuration: Option<ConfigurationId>,
 }
 
-/// The occurrence ids of a path, outermost first; `None` where a step is
-/// `Native`, an occurrence the document does not hold.
 fn occurrence_ids(path: &OccurrencePath) -> Option<Vec<&OccurrenceId>> {
     path.0
         .iter()
@@ -144,14 +136,10 @@ fn occurrence_ids(path: &OccurrencePath) -> Option<Vec<&OccurrenceId>> {
         .collect()
 }
 
-/// Whether `path` names the instance that `ids` reaches.
 fn names(path: &OccurrencePath, ids: &[&OccurrenceId]) -> bool {
     path.names(ids.iter().copied())
 }
 
-/// The record of `target`, where [`DisplayIndex`] answers for it: the target
-/// names no instance and no state, and no edge or vertex, whose body colours it
-/// only where the body has no faces.
 fn in_display_index(target: &InstanceTarget<AppearanceTarget>) -> Option<&Identity> {
     if target.path.is_some()
         || target.state.is_some()
@@ -746,7 +734,6 @@ impl CadIr {
         Ok(held.and_then(|statement| statement.color))
     }
 
-    /// The held state that supplies an instance target's geometry.
     fn display_state(
         &self,
         target: &InstanceTarget<AppearanceTarget>,
@@ -822,9 +809,6 @@ impl CadIr {
         Ok(None)
     }
 
-    /// The topology of a state: the current geometry for `None`, else the
-    /// resolved records of the evaluation `state` names, empty where it
-    /// names none with content.
     fn state_topology(&self, state: Option<&StateRef>) -> Result<Cow<'_, Topology>, EditError> {
         let Some(state) = state else {
             return Ok(Cow::Borrowed(&self.geometry));
@@ -905,11 +889,6 @@ impl PathResolver<'_> {
         })
     }
 
-    /// The configuration of `scope`, the scope that states the design of an
-    /// occurrence below `parent`, that applies to that occurrence: where
-    /// `scope` is the scope of `parent`'s prototype, the configuration
-    /// `parent` selects of it, else that scope's active one; otherwise the
-    /// configuration that applies to `parent`.
     fn applies_below(
         &self,
         parent: &Level<'_>,
@@ -936,7 +915,6 @@ impl PathResolver<'_> {
         }
     }
 
-    /// Whether `configuration` is a configuration of `scope`.
     fn holds(&self, scope: &DesignScope, configuration: &ConfigurationId) -> bool {
         self.design
             .configurations
@@ -944,8 +922,6 @@ impl PathResolver<'_> {
             .any(|candidate| &candidate.id == configuration && candidate.scope == scope.definition)
     }
 
-    /// Whether `configuration` resolves through its parents and is a
-    /// configuration of `scope`; no configuration applies in every scope.
     fn applies_in(
         &self,
         scope: Option<&DesignScope>,
@@ -957,8 +933,6 @@ impl PathResolver<'_> {
         })
     }
 
-    /// Whether a scope entry, or an override of a configuration or an
-    /// arrangement, states a value for `occurrence`.
     fn mentioned(&self, occurrence: &OccurrenceId) -> bool {
         self.design
             .scopes
@@ -976,18 +950,6 @@ impl PathResolver<'_> {
                 .any(|arrangement| arrangement.overrides.occurrences.contains_key(occurrence))
     }
 
-    /// What the instance at `path` shows, where the path establishes it: the
-    /// prototype in force at its last occurrence, the scope of that
-    /// prototype (its own, else the scope of its occurrence, which spans
-    /// it), and the configuration of that scope that the instance selects,
-    /// each occurrence resolved as [`PathResolver::levels`] resolves it.
-    /// `None` where the path does not establish it: an empty path; a step
-    /// that is `Native` or states a configuration; an occurrence that the
-    /// document holds other than once, that no definition owns, or that the
-    /// prototype in force above it does not own; an occurrence whose scope
-    /// is not established and that a record states a value for; a
-    /// configuration that does not resolve or is not one of the scope it
-    /// applies in; and a selection that resolution passes over.
     pub(crate) fn selected<'x>(&'x self, path: &'x OccurrencePath) -> Option<Selected<'x>> {
         if path.0.is_empty() || path.0.iter().any(|step| step.configuration.is_some()) {
             return None;
@@ -1029,8 +991,6 @@ impl PathResolver<'_> {
         )
     }
 
-    /// The arrangements in force in the configuration of an occurrence's
-    /// scope that applies to it.
     fn in_force_at(&self, level: &Level<'_>) -> Result<Vec<&Arrangement>, EditError> {
         let Some(scope) = level.scope else {
             return Ok(Vec::new());
@@ -1039,8 +999,6 @@ impl PathResolver<'_> {
             .arrangements_in_force(&scope.definition, level.configuration.as_ref())
     }
 
-    /// Resolves every occurrence of a path, outermost first; `None` where a
-    /// step is `Native` or names an occurrence the document does not hold.
     fn resolve_path(&self, path: &OccurrencePath) -> Result<Option<Vec<InstanceState>>, EditError> {
         let Some((levels, ids)) = self.levels(path)? else {
             return Ok(None);
@@ -1052,11 +1010,6 @@ impl PathResolver<'_> {
         Ok(Some(resolved))
     }
 
-    /// Each occurrence of a path, outermost first, with the scope that
-    /// states its design, the configuration of that scope that applies to
-    /// it, its prototype in force there, and the arrangements in force for
-    /// it; `None` where a step is `Native` or names an occurrence the
-    /// document does not hold.
     fn levels<'x>(&'x self, path: &'x OccurrencePath) -> Result<Option<Levels<'x>>, EditError> {
         let Some(ids) = occurrence_ids(path) else {
             return Ok(None);
@@ -1121,7 +1074,6 @@ impl PathResolver<'_> {
             .unwrap_or(&record.prototype))
     }
 
-    /// Resolves the occurrence at `at` of a path whose levels are `levels`.
     fn resolve_level(
         &self,
         levels: &[Level<'_>],
@@ -1272,8 +1224,6 @@ impl PathResolver<'_> {
         Ok(in_force)
     }
 
-    /// The arrangement of `scope` that `reference` names; `None` for one
-    /// named by name or one the scope does not hold.
     fn arrangement_of(
         &self,
         reference: &ArrangementRef,
@@ -1314,14 +1264,12 @@ impl PathResolver<'_> {
             .map(|(_, pose)| *pose)
     }
 
-    /// Whether `definition` lists `occurrence` among the occurrences it owns.
     fn owned_by(&self, occurrence: &OccurrenceId, definition: &ProductDefinitionId) -> bool {
         crate::products::owner(self.definitions, occurrence)
             .is_some_and(|owner| &owner.id == definition)
     }
 }
 
-/// The body that holds an entity in `topology`.
 fn face_bodies(
     topology: &Topology,
 ) -> std::collections::BTreeMap<&crate::ids::FaceId, Option<&BodyId>> {

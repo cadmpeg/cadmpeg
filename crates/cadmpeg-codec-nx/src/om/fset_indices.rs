@@ -16,7 +16,6 @@ pub(crate) enum FsetIndexValues {
     Counted(CountedIndexMembers<LocatedCompactIndex<u64>, 1>),
 }
 
-/// A complete class-prefixed lane and exact file positions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FsetIndexLane {
     parameter_class_index: NonZeroU8,

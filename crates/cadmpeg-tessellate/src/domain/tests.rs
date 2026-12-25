@@ -77,8 +77,6 @@ fn a_hole_lies_in_its_outer_loop() {
     assert_eq!(found[0].holes.len(), 1);
 }
 
-/// A hole in an island inside a hole belongs to the island, wherever the
-/// island stands in the list of loops.
 #[test]
 fn a_hole_belongs_to_the_innermost_outer_loop() {
     let square = |low: f64, high: f64, outer: bool| {
@@ -209,8 +207,6 @@ fn a_loop_out_and_back_along_one_chord_bounds_no_region() {
     assert!(regions(vec![ring], &cylinder()).unwrap().is_empty());
 }
 
-/// A loop on a plane that ends `gap` from its start in the parameter plane,
-/// around a 1 by `width` rectangle.
 fn unclosed_strip(width: f64, gap: f64) -> Ring {
     let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, width], [0.0, width]];
     Ring {

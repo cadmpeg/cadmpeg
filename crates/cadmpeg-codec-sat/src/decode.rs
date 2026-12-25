@@ -24,15 +24,11 @@ use crate::dialect::{dialect_loss, layers, RecordStreamStart, StreamEvidence, Te
 use crate::loss::SatLossCode;
 use crate::registry_ids::FORMAT;
 
-/// The part kind of a text stream's bytes from the point where reading
-/// stops to the end of the source.
 pub(crate) const UNREAD_PART: &str = "stream-remainder";
 
 const GEOMETRY_NATIVE_NOTE: &str =
     "a geometry-depth decode omits the sat native record arenas; the source stream holds their records";
 
-/// What the ASM decode materializes: at `Geometry` depth, the neutral model
-/// without the native records that only the design-depth document holds.
 fn purpose(ctx: &DecodeContext<'_>) -> DecodePurpose {
     if ctx.depth() == DecodeDepth::Geometry {
         DecodePurpose::Neutral
@@ -55,8 +51,6 @@ pub(crate) fn decode(
     }
 }
 
-/// The solved records of a binary stream, without the integers that its
-/// extended entity base adds.
 fn frame_binary(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -77,7 +71,6 @@ fn frame_binary(
         })
 }
 
-/// Decode one binary stream.
 fn decode_binary(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -340,7 +333,6 @@ fn decode_text(
     Ok(result)
 }
 
-/// Retain recovered source extents that no framed record carries.
 fn retain_source<'a>(
     ctx: &DecodeContext<'_>,
     result: &mut Decoded,
@@ -381,8 +373,6 @@ fn retain_source<'a>(
     Ok(())
 }
 
-/// Refusal for bytes whose SAT discriminant matched but whose stream did not
-/// frame. Inspection reports the same primary match.
 fn unsupported_unframed(evidence: &StreamEvidence<'_>, message: impl Into<String>) -> CodecError {
     let (matched, kernel) = layers(evidence);
     let dialects = match DialectLayers::of(matched).with(kernel) {
@@ -549,8 +539,6 @@ fn build_result(
     })
 }
 
-/// The loss that the report states for `loss`, if the format has a code for
-/// it.
 fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
     let code = match loss {
         AsmLoss::RecordRetained(RetainedKind::Vertex) => SatLossCode::VertexToleranceUnresolved,
@@ -576,8 +564,6 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
     Some(code.note(loss.to_string()))
 }
 
-/// Gives up `part`, a source record that no neutral topology holds. A stream
-/// that a retained record holds whole keeps the part's bytes already.
 fn give_up_record(
     ctx: &DecodeContext<'_>,
     part: Part<'_>,
@@ -606,8 +592,6 @@ fn unmapped_support_chart_losses(ir: &CadIr) -> Vec<LossNote> {
     losses
 }
 
-/// The kernel header facts a decoded document keeps; the declared entity
-/// count is a count of source records.
 fn source_header_attributes(
     header: &KernelHeader,
     family: KernelFamily,

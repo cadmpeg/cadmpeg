@@ -4,10 +4,6 @@
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;
 
-/// Normalize a finite, nonzero direction, retaining its representation.
-///
-/// Scale by the largest component before measuring length. The IR route
-/// keeps the exact component-division order used by CATIA readers.
 pub(crate) fn unit_vector<V>(value: V) -> Option<UnitVector3>
 where
     V: Into<[f64; 3]>,
@@ -15,7 +11,6 @@ where
     UnitVector3::normalized_by_largest_component(Vector3::from(value.into()))
 }
 
-/// Euclidean distance without squaring large or tiny coordinate differences.
 pub(crate) fn distance<P: Into<[f64; 3]>>(left: P, right: P) -> f64 {
     let left = left.into();
     let right = right.into();
@@ -24,10 +19,6 @@ pub(crate) fn distance<P: Into<[f64; 3]>>(left: P, right: P) -> f64 {
         .hypot(left[2] - right[2])
 }
 
-/// Whether `distance(left, right) <= limit`.
-///
-/// A faithfully rounded `hypot` is never below either argument, so a
-/// coordinate difference above `limit` gives the answer without the distance.
 pub(crate) fn distance_at_most<P: Into<[f64; 3]>>(left: P, right: P, limit: f64) -> bool {
     let left = left.into();
     let right = right.into();

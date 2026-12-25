@@ -16,9 +16,6 @@ use std::collections::{HashMap, HashSet};
 
 const DISCRIMINATOR: u32 = 0x0400_0200;
 
-/// A member whose one updated boundary edge is `updated` and whose prefix
-/// holds one name with `discriminator`. The name joins a face that bounds the
-/// changed edges `named`, or no face.
 fn member(
     record_index: u32,
     updated: i64,
@@ -50,7 +47,6 @@ fn member(
     operand
 }
 
-/// The group 2 with `members`.
 fn group_of(members: &[u32]) -> DesignConstructionOperandGroup {
     let mut group = group(2, 10);
     group
@@ -67,12 +63,10 @@ fn group_of(members: &[u32]) -> DesignConstructionOperandGroup {
     group
 }
 
-/// The members 10 and 11 of the group 2.
 fn two_member_group() -> DesignConstructionOperandGroup {
     group_of(&[10, 11])
 }
 
-/// The selection that `group` states for `edges`.
 fn bound(
     mut group: DesignConstructionOperandGroup,
     edges: GroupEdges,
@@ -111,23 +105,18 @@ fn select(
     (edges, losses)
 }
 
-/// The loss for the member `record_index` that takes its updated edge.
 fn assumed(record_index: u32) -> LossNote {
     F3dLossCode::HistoricalEdgeSelectionUpdatedEdgeAssumed.note(format!(
         "Operand f3d:test:edge-operand#{record_index} is read with the assumption that the one boundary edge that the flange updates is the selected edge; the names of its recipe select no edge."
     ))
 }
 
-/// The loss for the member `record_index` that takes its updated edge although
-/// its names join faces that do not bound it.
 fn assumed_against_faces(record_index: u32) -> LossNote {
     F3dLossCode::HistoricalEdgeSelectionUpdatedEdgeAssumed.note(format!(
         "Operand f3d:test:edge-operand#{record_index} is read with the assumption that the one boundary edge that the flange updates is the selected edge; the names of its recipe select no edge, and no face that they join bounds this edge."
     ))
 }
 
-/// A member whose one updated boundary edge is `updated` and whose prefix holds
-/// no name.
 fn nameless(record_index: u32, updated: i64) -> DesignEdgeOperand {
     let mut operand = member(record_index, updated, 0, None);
     operand.recipe_references.clear();
@@ -135,7 +124,6 @@ fn nameless(record_index: u32, updated: i64) -> DesignEdgeOperand {
     operand
 }
 
-/// The edges `slots` of state 7 without the member `unresolved`.
 fn without(slots: &[i64], unresolved: u32) -> GroupEdges {
     GroupEdges::State {
         state_id: 7,

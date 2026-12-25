@@ -27,9 +27,6 @@ fn parameter(class: &str, name: &str, value: f64) -> ParameterRecord {
     }
 }
 
-/// A walked circular pattern `CirPattern1` of seed `Cut-Extrude2` about the
-/// axis through (0, 0.5, 0) mm along +Y, with a count `D1` of 4 and an angle
-/// `D3` of `angle`, and a second direction `D4`, `D5`.
 fn pattern(name: &str, angle: f64) -> PatternSeeds {
     PatternSeeds {
         at: 0,
@@ -150,8 +147,6 @@ fn feature(name: &str, source: &str, class: &str, parameters: &[(&str, &str)]) -
     }
 }
 
-/// A history of the seed `Cut-Extrude2` (source 41) and the circular pattern
-/// `CirPattern1` that lists `D1` and `D3`.
 fn history() -> [FeatureHistory; 1] {
     [crate::test_support::history::history(vec![
         feature("Cut-Extrude2", "41", "moExtrusion_c", &[]),
@@ -288,9 +283,6 @@ fn a_listed_value_unlike_the_walked_one_leaves_the_record() {
     assert_eq!(property(&other_count, "SeedSources"), None);
 }
 
-/// A lane whose payload names `CirPattern1` (source 86) at offset 100 and
-/// `Cut-Extrude2` (source 41) at offset 10, holding `between` from offset
-/// 120.
 fn lane(between: &[u8]) -> FeatureInputLane {
     let mut payload = vec![0; 400];
     payload[120..120 + between.len()].copy_from_slice(between);
@@ -328,8 +320,6 @@ fn a_carrier_in_the_patterns_lane_interval_leaves_the_record() {
     assert_eq!(property(&clear, "SeedSources"), Some("41"));
 }
 
-/// A seed identity record at `offset` whose path opens with a component of
-/// the feature of source `first` and ends at surface 2 of source 41.
 fn identity(offset: u64, first: u32) -> FeatureInputGeneratedSurfaceIdentity {
     let signature = |source: u32, local: u32| {
         let mut signature = [0; 12];

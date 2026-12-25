@@ -5,15 +5,8 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
-/// How far the ends of two curves of a chain can lie apart, in millimetres.
 const EPS_CHAIN_END_MM: f64 = 1.0e-6;
 
-/// The order in which `curves` make one chain, open or closed, by their
-/// indices. The chain runs the way in which more of its curves run from their
-/// own start to their own end; the flag is whether the stored curves state that
-/// way and its start: all of them run it, and an end is free. A closed chain
-/// has no free end, so its start is the first curve. `None` where they make
-/// none, or where a curve has no known ends and is not alone.
 pub(super) fn order(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
     if let [curve] = curves {
         let open = ends(curve).is_some_and(|[start, end]| !meets(start, end));
@@ -54,8 +47,6 @@ fn meets(one: Point2, other: Point2) -> bool {
     (one.u - other.u).hypot(one.v - other.v) <= EPS_CHAIN_END_MM
 }
 
-/// The walk along the curves of `ends` from the end `side` of the curve
-/// `first`: how many curves it runs through from start to end, and their order.
 fn walk(ends: &[[Point2; 2]], (first, side): (usize, usize)) -> Option<(usize, Vec<usize>)> {
     let mut at = ends[first][1 - side];
     let mut order = vec![first];
@@ -72,7 +63,6 @@ fn walk(ends: &[[Point2; 2]], (first, side): (usize, usize)) -> Option<(usize, V
     Some((along, order))
 }
 
-/// The ends of an open curve.
 fn ends(curve: &PlanarCurve) -> Option<[Point2; 2]> {
     match curve {
         PlanarCurve::Line { start, end } => Some([start.get(), end.get()]),
@@ -94,7 +84,6 @@ fn ends(curve: &PlanarCurve) -> Option<[Point2; 2]> {
     }
 }
 
-/// Whether the curve starts at its first pole and ends at its last.
 fn starts_at_its_first_pole(curve: &PcurveNurbs) -> bool {
     let knots = curve.knots().as_slice();
     usize::try_from(curve.degree()).is_ok_and(|degree| {
@@ -104,7 +93,6 @@ fn starts_at_its_first_pole(curve: &PcurveNurbs) -> bool {
     })
 }
 
-/// The curve of a sketch entity.
 pub(super) fn curve(definition: &EntityDefinition<Planar>) -> Option<&PlanarCurve> {
     match definition {
         EntityDefinition::Free(curve) => Some(curve),

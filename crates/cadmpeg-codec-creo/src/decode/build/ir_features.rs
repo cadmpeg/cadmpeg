@@ -51,8 +51,6 @@ fn compose_feature_id(feature_id: u32) -> Result<IrFeatureId, cadmpeg_core::Code
     IrFeatureId::mint(text).map_err(cadmpeg_core::CodecError::malformed)
 }
 
-/// Restates the output bodies of every admitted feature from `output_index`,
-/// which indexes the current IR.
 pub(in crate::decode) fn refresh_feature_outputs(
     output_index: &FeatureOutputIndex<'_, '_>,
     source_carriers: &mut SourceUnitCarriers,
@@ -74,17 +72,12 @@ fn refresh_outputs_from(
     Ok(())
 }
 
-/// A record that lists a feature of the model.
 #[derive(Debug, Clone, Copy)]
 enum Listing<'a> {
     Operation(&'a FeatureOperation),
     Row(&'a FeatureRow),
 }
 
-/// The records that list the model's features, one for each feature, in the
-/// order the file regenerates them: the stored operations in their order, and
-/// each feature that has rows alone directly after the last operation whose
-/// row precedes its own.
 fn listings(features: &FeatureScan) -> Vec<Listing<'_>> {
     let mut places = BTreeMap::new();
     let mut operations = Vec::new();
@@ -238,7 +231,6 @@ pub(super) fn emit_model_features(
     Ok(geometry_generator_feature_count)
 }
 
-/// The operation of a datum plane record.
 fn datum_operation(scan: &ContainerScan, datum: &crate::datum::DatumPlaneRecord) -> Operation {
     if unique_feature_datum_plane(&scan.planes.datums, datum.feature_id).is_some() {
         datum_plane_operation(&datum.plane())
@@ -374,7 +366,6 @@ fn emit_row_feature(
     })
 }
 
-/// The operation of a feature with a stored operation state.
 fn stated_operation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -419,7 +410,6 @@ fn stated_operation(
     )
 }
 
-/// The operation of a feature with a row and no stored operation state.
 fn row_operation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,

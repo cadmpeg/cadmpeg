@@ -141,8 +141,6 @@ fn a_dimension_annotation_reads_its_members_beside_another_property() {
     }
 }
 
-/// The frame of `annotation_bytes(None)` with its empty metadata block
-/// replaced by the single absent byte.
 fn absent_metadata_bytes() -> (Vec<u8>, usize) {
     let (mut bytes, paired) = annotation_bytes(None);
     bytes.drain(70..74);

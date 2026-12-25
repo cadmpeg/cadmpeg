@@ -67,15 +67,12 @@ pub fn fitted(points: &[Point2]) -> Option<(FinitePoint2, f64)> {
     chart.circle([mean[0] + u, mean[1] + v], radius)
 }
 
-/// Coordinates from one point of a set, with the largest between 0.5 and 1.
 struct Chart {
     origin: Point2,
     exponent: i32,
 }
 
 impl Chart {
-    /// `None` where no point differs from `origin` or a coordinate is not
-    /// finite.
     fn over(origin: Point2, points: &[Point2]) -> Option<Self> {
         let extent = points.iter().fold(0.0_f64, |extent, point| {
             extent

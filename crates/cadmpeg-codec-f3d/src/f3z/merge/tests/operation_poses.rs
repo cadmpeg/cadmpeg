@@ -121,8 +121,6 @@ fn local_carrier(record_index: u64) -> String {
     format!("f3d:Design1/BulkStream.dat:design-component-occurrence#{record_index}")
 }
 
-/// A holder at 5 mm with `children` instances of one occurrence record, whose stored
-/// placement is the identity.
 fn holder_with(children: usize) -> cadmpeg_ir::CadIr {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut ir = cadmpeg_ir::CadIr::empty();
@@ -179,7 +177,6 @@ fn holder_with(children: usize) -> cadmpeg_ir::CadIr {
     ir
 }
 
-/// A version-three table for record 10 inside record 12.
 fn nested_pose(world_cm: f64) -> BTreeMap<String, OperationPose> {
     BTreeMap::from([(
         local_carrier(10),

@@ -69,8 +69,6 @@ struct Bound {
     losses: Vec<LossNote>,
 }
 
-/// Bind the pick of record `picked` in a sketch with `count` derivations that
-/// `fill` completes.
 fn bind(
     live_faces: &[&str],
     occurrence_records: &[u32],
@@ -297,7 +295,6 @@ fn bind_assumed(
     bind_shared(live_faces, occurrence_records, transform, brep, 1)
 }
 
-/// Bind the pick of a selection record that `count` derivations use.
 fn bind_shared(
     live_faces: &[&str],
     occurrence_records: &[u32],

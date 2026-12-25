@@ -814,7 +814,6 @@ mod tests {
         }
     }
 
-    /// A non-line carrier without a knot vector.
     fn value_domain(range: [f64; 2]) -> Domain<'static> {
         Domain {
             range,

@@ -52,7 +52,6 @@ fn wrapped_frame(stream: &[u8], member: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// The chained section `section` after its length.
 fn length_prefixed(section: &[u8]) -> Vec<u8> {
     let mut payload = u32::try_from(section.len()).unwrap().to_le_bytes().to_vec();
     payload.extend_from_slice(section);
@@ -375,8 +374,6 @@ fn wrapped_member_requires_the_parasolid_header_at_byte_zero() {
     );
 }
 
-/// Bytes after a chained section's frames that are neither a frame nor zero
-/// padding cut the section there: the frames before them read.
 #[test]
 fn a_malformed_chained_continuation_keeps_the_frames_before_it() {
     let arena = DecodeArena::new();
@@ -396,9 +393,6 @@ fn a_malformed_chained_continuation_keeps_the_frames_before_it() {
     assert_eq!(extracted.unread, [cut]);
 }
 
-/// A chained section whose first frame holds the whole stream keeps it when
-/// a second frame does not read: one whose member does not inflate, or one
-/// whose member runs past the section. The second frame is reported unread.
 #[test]
 fn a_second_chained_frame_that_does_not_read_keeps_the_first() {
     let arena = DecodeArena::new();
@@ -432,8 +426,6 @@ fn a_second_chained_frame_that_does_not_read_keeps_the_first() {
     }
 }
 
-/// A frame of a chained section whose sizes are zero holds an empty stream:
-/// the frames on either side of it make the section's stream.
 #[test]
 fn a_zero_frame_between_chained_frames_adds_no_bytes() {
     let arena = DecodeArena::new();
@@ -603,8 +595,6 @@ fn body_stream_identity_follows_the_partition_deltas_descriptions() {
     }
 }
 
-/// A wrapper whose frame header states a zero uncompressed size and a zero
-/// member size holds an empty stream: no stream and no member to give up.
 #[test]
 fn an_empty_wrapper_holds_no_stream_and_no_unread_member() {
     let arena = DecodeArena::new();

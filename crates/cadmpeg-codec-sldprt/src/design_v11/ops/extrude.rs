@@ -41,7 +41,6 @@ use crate::resolved_features::terminations::{
     EndSpec, FaceCondition, SecondDirection, SecondEnd, Termination, WalkedFace,
 };
 
-/// What the extrudes of a part state with a loss.
 #[derive(Default)]
 pub(super) struct Losses {
     pub(super) profiles: Profiles,
@@ -499,23 +498,14 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// The largest departure from `1` of the cosine between a stored travel and
-/// the profile normal, or its negative, where the travel lies on that line.
 const EPS_STORED_TRAVEL_ALIGNMENT: f64 = 1.0e-9;
 
-/// The clause of an extrude whose start is unread.
 const STARTS_AT: &str = "where an extrude starts";
-/// The clause of an extrude that ends at a face that is unread.
 const ENDS_AT: &str = "the face an extrude ends at";
 
-/// The names of the dimension of the first depth, and of the second.
 const DEPTHS: [[&str; 2]; 2] = [["Depth", "D1"], ["Depth2", "D2"]];
 
 impl Reader<'_> {
-    /// The plane where an extrude of the profile `sketch` with `direction`
-    /// starts, offset from the profile plane by the dimension that `spec`
-    /// names, on the side of the profile plane that the dimension's span
-    /// takes relative to the travel of the first direction.
     fn start_offset(
         &mut self,
         spec: &EndSpec,
@@ -557,8 +547,6 @@ impl Reader<'_> {
         Some(ExtrudeOrigin::Offset(distance))
     }
 
-    /// The origin of an extrude whose start names a face, a plane or a
-    /// vertex.
     fn start(&mut self, spec: &EndSpec) -> Option<ExtrudeOrigin> {
         if let Some(face) = &spec.start_face {
             return Some(ExtrudeOrigin::Faces {
@@ -587,10 +575,6 @@ impl Reader<'_> {
         })
     }
 
-    /// Gives each limit of `span` at an offset from a face its offset, which
-    /// `native_options` holds, as the points of the offset dimension or the
-    /// solid show it ([`offset_witness`]). `travel` is that of the first
-    /// direction.
     fn offset_limits(
         &mut self,
         span: &mut Span<Length>,
@@ -647,8 +631,6 @@ impl Reader<'_> {
         }
     }
 
-    /// The name of the dimension that holds the offset of the end `side`: that
-    /// of its depth, else the one dimension of the record.
     fn offset_name(&self, side: usize) -> Option<&str> {
         let parameters = &self.record.parameters;
         let depth = DEPTHS[side]
@@ -661,10 +643,6 @@ impl Reader<'_> {
         })
     }
 
-    /// The draft of an extrude, whose sense the solid shows: `D3` for the first
-    /// direction or both sides of a symmetric extent, and `D4` for the second
-    /// direction. `adds` states that the volume that the extrude sweeps is that
-    /// of its material.
     fn draft(
         &mut self,
         span: &Span<Length>,
@@ -701,14 +679,12 @@ impl Reader<'_> {
         })
     }
 
-    /// The draft angle `name` in radians.
     fn draft_angle(&self, name: &str) -> Option<f64> {
         let Value(read) = self.value(name, &ANGLE, Angle::new)?;
         let radians = read.or_else(|| parse_angle_rad(self.record.parameters.get(name)?))?;
         Some(radians.get())
     }
 
-    /// The draft `name` of one side, negated where that side does not narrow.
     fn draft_side(&mut self, name: &str, narrows: bool) -> Option<Dimension<Angle>> {
         let angle = self.named_size(name, &ANGLE, Angle::new)?;
         Some(if narrows {
@@ -718,9 +694,6 @@ impl Reader<'_> {
         })
     }
 
-    /// Whether the draft of each side of an extrude of the profile `sketch`
-    /// that runs both ways from its plane, first along `travel`, narrows it.
-    /// The draft `D3` is that of both sides of a `symmetric` extent.
     fn side_drafts(
         &self,
         sketch: &SketchId,
@@ -739,9 +712,6 @@ impl Reader<'_> {
         super::draft_witness::narrow_sides(&leans, [first, second], adds)
     }
 
-    /// Whether the first direction of a cut of the profile `sketch` that runs
-    /// both ways travels against the profile normal, where its drafts `D3` and
-    /// `D4` fit the walls of the solid for one side alone.
     fn drafted_side(&self, sketch: &SketchId, span: &Span<Length>, adds: bool) -> Option<bool> {
         if !matches!(span, Span::Between { start, .. } if **start != Limit::AtOrigin) {
             return None;
@@ -759,8 +729,6 @@ impl Reader<'_> {
         }
     }
 
-    /// The unit travel of the first direction of an extrude of the profile
-    /// `sketch` with `direction`, in model coordinates.
     fn first_travel(&self, sketch: &SketchId, direction: &ExtrudeDirection) -> Option<UnitVector3> {
         match direction {
             ExtrudeDirection::ProfileNormal { reversed } => {
@@ -776,9 +744,6 @@ impl Reader<'_> {
         }
     }
 
-    /// Whether the stored `travel` of the first direction lies against the
-    /// normal of the profile `sketch`, where the travel lies along the
-    /// normal or against it.
     fn stored_reversal(&self, sketch: &SketchId, travel: [f64; 3]) -> Option<bool> {
         let (_, normal, _) = self.context.stored.get(sketch)?.frame?;
         let normal = normal.get();
@@ -858,13 +823,6 @@ impl Reader<'_> {
         Some(side)
     }
 
-    /// The direction of an extrude whose record states that it is
-    /// `reversed`, as the solid settles it for the extrude `swept`. `stored`
-    /// says the reversal is the travel its depth dimension stores, which needs
-    /// no assumption where the solid is silent. The end caps of a
-    /// two-direction extrude give its side over its record. `stated` says the
-    /// record states a side, by its flag or its stored travel; a solid that
-    /// overrules it is charged.
     fn direction(
         &mut self,
         reversed: bool,
@@ -905,8 +863,6 @@ impl Reader<'_> {
         })
     }
 
-    /// The extrude of the profile `sketch` over `span`, as the solid tests its
-    /// travel.
     fn travel(
         &self,
         sketch: &SketchId,
@@ -977,8 +933,6 @@ impl Reader<'_> {
         })
     }
 
-    /// The curves of the profile `loops` of `sketch`, or of the whole sketch
-    /// where it has no loop.
     fn curves(&self, sketch: &SketchId, loops: &[Vec<SketchEntityId>]) -> Option<Vec<Curve>> {
         let mut drawn = HashMap::new();
         for entity in self.context.entities {
@@ -1007,8 +961,6 @@ impl Reader<'_> {
         entities.into_iter().map(curve).collect()
     }
 
-    /// The span that `termination` states, else the end condition words of the
-    /// history record. The depth ends the extrude where neither states an end.
     fn span(
         &mut self,
         termination: Option<&Termination>,
@@ -1109,8 +1061,6 @@ impl Reader<'_> {
         Span::between(self.limit(start), self.limit(end))
     }
 
-    /// The limit of the direction `side` that `termination` ends. `sole` states
-    /// whether the one dimension of the record can be that of this direction.
     fn end(
         &mut self,
         termination: &Termination,
@@ -1207,8 +1157,6 @@ impl Reader<'_> {
         })
     }
 
-    /// The end at the vertex or the face that an attribute of the history
-    /// record names under the end condition `condition`.
     fn named_end(
         &mut self,
         condition: &str,
@@ -1255,7 +1203,6 @@ impl Reader<'_> {
         })
     }
 
-    /// The depth of an extrude whose lanes state no termination.
     fn unstated_depth(&mut self) -> Option<Limit<Length>> {
         let record = self.record;
         let named = DEPTHS[0].iter().any(|name| {
@@ -1273,14 +1220,12 @@ impl Reader<'_> {
         depth.map(Limit::Amount)
     }
 
-    /// The depth that a dimension of `DEPTHS[side]` holds.
     fn depth(&mut self, side: usize) -> Option<Dimension<Length>> {
         DEPTHS[side]
             .iter()
             .find_map(|name| self.named_size(name, &LENGTH, length))
     }
 
-    /// The depth that the one dimension of the record holds.
     fn sole_depth(&mut self) -> Option<Dimension<Length>> {
         let mut names = self.record.parameters.keys();
         let name = names.next().filter(|_| names.next().is_none())?;
@@ -1293,15 +1238,11 @@ impl Reader<'_> {
         Some(depth)
     }
 
-    /// The depth that the lanes hold as `depth_m` metres.
     fn lane_depth(&mut self, side: usize, depth_m: Option<f64>) -> Option<Dimension<Length>> {
         let depth = PositiveLength::new(depth_m? * 1000.0)?;
         self.bind(DEPTHS[side][1], &LENGTH, Some(Length::from(depth)))
     }
 
-    /// The vertex `picked`, else the one whose reference in the lanes is
-    /// `reference`, at `point_m` in metres where the reference stores its
-    /// position.
     fn vertex(
         &mut self,
         reference: &str,
@@ -1315,9 +1256,6 @@ impl Reader<'_> {
         Some(Limit::ToPoint(vertex))
     }
 
-    /// The face that the surface selection `selection` holds, else the face `walked`,
-    /// whose reference in the lanes is `reference`; `clause` states the operand
-    /// where neither is read.
     fn face(
         &mut self,
         selection: Option<&str>,
@@ -1361,9 +1299,6 @@ impl Reader<'_> {
     }
 }
 
-/// The termination that the words `condition` and `second` of the attributes
-/// `EndCondition` and `EndCondition2` state. An end at a face or a vertex has
-/// none: the attribute that names it has no lane record.
 fn worded_termination(condition: &str, second: Option<&str>) -> Option<Termination> {
     Some(match condition {
         "Blind" => Termination::Blind { depth_m: None },
@@ -1383,8 +1318,6 @@ fn worded_termination(condition: &str, second: Option<&str>) -> Option<Terminati
     })
 }
 
-/// The native option that keeps the offset of the end of the direction `side`
-/// from its face.
 fn face_offset(side: usize) -> CodecName {
     if side == 0 {
         cadmpeg_ir::codec_name!("sldprt:face_offset")
@@ -1393,12 +1326,10 @@ fn face_offset(side: usize) -> CodecName {
     }
 }
 
-/// The point at `point_m`, in metres, in the model's millimetres.
 fn model_point([x, y, z]: [f64; 3]) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(x * 1000.0, y * 1000.0, z * 1000.0))
 }
 
-/// The curve of `entity`, where the solid can test it.
 fn curve(entity: &SketchEntity<Planar>) -> Option<Curve> {
     let curve = match &entity.definition {
         EntityDefinition::Free(curve) => curve,

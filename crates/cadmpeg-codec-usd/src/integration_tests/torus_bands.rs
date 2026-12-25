@@ -12,12 +12,9 @@ use cadmpeg_ir::CadIr;
 use super::circle_sheets::{circle_sheet, CircleLoop};
 use crate::test_support::{assert_written_on, losses};
 
-/// Distance from the torus center to the tube center.
 const MAJOR: f64 = 10.0;
-/// Tube radius.
 const MINOR: f64 = 2.0;
 
-/// Where a whole circle of the torus lies.
 #[derive(Clone, Copy)]
 enum Place {
     /// The circle about the axis at tube angle `v`; its parameter is `u`.
@@ -26,7 +23,6 @@ enum Place {
     Meridian(f64),
 }
 
-/// One loop of a face: one coedge on a whole circle of the torus.
 #[derive(Clone, Copy)]
 struct Circle {
     key: &'static str,
@@ -34,8 +30,6 @@ struct Circle {
     sense: Sense,
 }
 
-/// The loop of `circle`: its whole circle with the line pcurve of its
-/// parameter.
 fn circle_loop(circle: &Circle) -> CircleLoop {
     let Circle { key, place, sense } = *circle;
     match place {
@@ -62,10 +56,6 @@ fn circle_loop(circle: &Circle) -> CircleLoop {
     }
 }
 
-/// A sheet with one face on the torus about `z` through the origin, with
-/// major radius [`MAJOR`] and tube radius [`MINOR`]. Each loop is one
-/// coedge on a whole circle, with the line pcurve of the circle's parameter
-/// over the edge range `t ∈ [0, 2π]`, run in the coedge direction.
 fn band(sense: Sense, circles: &[Circle]) -> CadIr {
     let surface = TorusSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -85,13 +75,10 @@ fn band(sense: Sense, circles: &[Circle]) -> CadIr {
     )
 }
 
-/// The area of the tube band from `v0` to `v1 > v0` over a whole turn of
-/// `u`: `∫∫ r (R + r cos v) du dv`.
 fn band_area(v0: f64, v1: f64) -> f64 {
     TAU * MINOR * (MAJOR * (v1 - v0) + MINOR * (v1.sin() - v0.sin()))
 }
 
-/// The face is written on the tube band from `v0` to `v1`.
 fn assert_band_written(ir: &CadIr, v0: f64, v1: f64) {
     assert_written_on(ir, band_area(v0, v1), 1, [v0, v1]);
 }
@@ -123,7 +110,6 @@ fn a_reversed_band_below_its_inner_circle_is_written_on_that_band() {
     assert_band_written(&ir, INNER, BOTTOM + TAU);
 }
 
-/// The band does not depend on the order of the two loops.
 #[test]
 fn the_band_does_not_depend_on_the_order_of_its_loops() {
     let ir = band(
@@ -136,9 +122,6 @@ fn the_band_does_not_depend_on_the_order_of_its_loops() {
     assert_band_written(&ir, INNER, BOTTOM + TAU);
 }
 
-/// A forward face lies left of its loops: with the circle at `v = −π/2`
-/// running toward −u and the one at `v = π` toward +u, on the band from `π`
-/// to `3π/2`.
 #[test]
 fn a_forward_band_left_of_loops_that_run_the_other_way_is_written_below_its_inner_circle() {
     let ir = band(
@@ -151,8 +134,6 @@ fn a_forward_band_left_of_loops_that_run_the_other_way_is_written_below_its_inne
     assert_band_written(&ir, INNER, BOTTOM + TAU);
 }
 
-/// Where the loops bound the band between their pcurve values, the face is
-/// written on that band, as from the range of its pcurves.
 #[test]
 fn a_band_between_its_pcurve_values_is_written_on_that_band() {
     let ir = band(
@@ -165,8 +146,6 @@ fn a_band_between_its_pcurve_values_is_written_on_that_band() {
     assert_band_written(&ir, BOTTOM, INNER);
 }
 
-/// Two loops that both have the face on the side toward −v do not decide
-/// its band, so the body is not written as a B-rep.
 #[test]
 fn a_band_whose_loops_have_it_on_the_same_side_is_not_written() {
     let ir = band(
@@ -186,8 +165,6 @@ fn a_band_whose_loops_have_it_on_the_same_side_is_not_written() {
     );
 }
 
-/// Two tube circles bound a sector of the torus about its axis, which keeps
-/// the range of its pcurves.
 #[test]
 fn a_sector_between_two_tube_circles_keeps_the_range_of_its_pcurves() {
     let ir = band(

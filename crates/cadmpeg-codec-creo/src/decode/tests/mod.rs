@@ -58,13 +58,11 @@ pub(super) fn equation_definition(body: &[u8], rows: Vec<FeatureVariableRow>) ->
     }
 }
 
-/// A segment whose byte offset is its external identity.
 pub(super) fn indexed_segment(kind: FeatureSegmentKind, external_id: u32) -> FeatureSegment {
     let offset = usize::try_from(external_id).expect("fixture index fits usize");
     feature_segment(kind, external_id, offset)
 }
 
-/// A relation table whose only skamp is unsatisfied and joins to `equation_id`.
 pub(super) fn disabling_relations(equation_id: u32) -> FeatureRelationTable {
     FeatureRelationTable {
         rows_end: None,
@@ -252,7 +250,6 @@ pub(in crate::decode) fn service_feature_plane_equations(
         })
 }
 
-/// The radius a round feature holds constant, under a service context and default unit carriers.
 #[track_caller]
 pub(in crate::decode) fn service_constant_radius(
     scan: &crate::container::ContainerScan<'_>,
@@ -271,7 +268,6 @@ pub(in crate::decode) fn service_constant_radius(
     .expect("round constant radius")
 }
 
-/// The operation a feature schema resolves to under a service context and default unit carriers.
 #[track_caller]
 pub(in crate::decode) fn service_schema_operation(
     scan: &crate::container::ContainerScan<'_>,

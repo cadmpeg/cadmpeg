@@ -381,7 +381,6 @@ fn shell_container(bytes: &[u8]) -> Option<Vec<AllocationReference>> {
     (at == bytes.len()).then_some(refs)
 }
 
-/// A non-empty counted reference lane and the offset that follows it.
 fn counted_allocation_references(bytes: &[u8]) -> Option<(Vec<AllocationReference>, usize)> {
     let (count, mut at) = match *bytes.first()? {
         0x08 => (usize::from(*bytes.get(1)?), 2),
@@ -473,8 +472,6 @@ fn header_steps(frame: &ConsolidatedRecord, journal: Journal) -> bool {
     }
 }
 
-/// Each frame start of the journals of `source` in stream order, with the start
-/// of the contiguous run that reaches it.
 fn journal_runs(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
@@ -501,8 +498,6 @@ fn journal_runs(
     runs
 }
 
-/// The start of the run that reaches the frame at `seed`, or `seed` when no run
-/// reaches it.
 fn run_reaching(runs: &[(usize, usize)], seed: usize) -> usize {
     runs.binary_search_by_key(&seed, |&(position, _)| position)
         .map_or(seed, |index| runs[index].1)
@@ -930,8 +925,6 @@ impl Allocations {
         Some(output)
     }
 
-    /// Faces of a body group whose one shell slot is not the slot after the
-    /// group. The slot is the last slot of the sheet frame.
     fn distant_faces(
         &self,
         bytes: &[u8],
@@ -1041,7 +1034,6 @@ fn add_site(sites: &mut Sites, body: (usize, usize), id: usize, point: Point3) {
     keep_agreeing_point(sites.entry(body).or_default(), id, point);
 }
 
-/// Keep the first point of `id` while every later reading agrees with it.
 fn keep_agreeing_point(sites: &mut BTreeMap<usize, Option<Point3>>, id: usize, point: Point3) {
     sites
         .entry(id)
@@ -1069,7 +1061,6 @@ pub(super) struct Sheets {
     pub(super) selection: Option<SelectedGroups>,
     pub(super) roots: BodyRoots,
     pub(super) containers: BTreeMap<(usize, usize), (usize, usize)>,
-    /// The kernel tag of each face, by its source and its position.
     pub(super) tags: BTreeMap<(usize, usize), u32>,
     pub(super) selected_face_count: usize,
     pub(super) unresolved_selected_groups: usize,

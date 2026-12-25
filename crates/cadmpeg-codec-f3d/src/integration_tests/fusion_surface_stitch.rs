@@ -7,8 +7,6 @@ use cadmpeg_ir::topology::BodyKind;
 
 use crate::test_support::design_facts::{bodies_after, feature, operation, picks, rows, wire};
 
-/// Decode a save whose items `makers` each add one surface, and check that
-/// `SurfaceStitch1` leaves one body of `kind` in place of them all.
 fn check_stitch(bytes: &'static [u8], makers: &[&str], kind: BodyKind) {
     let result = super::corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();

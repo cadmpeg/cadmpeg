@@ -19,56 +19,32 @@
 use crate::layout;
 use cadmpeg_core::decode::View;
 
-/// One compact record family's body-relative layout, after the type tag and
-/// optional `ff`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct RecordLayout {
-    /// Complete body length in bytes.
     pub(crate) len: usize,
-    /// Offset of the ATTRIBUTE-chain head.
     pub(crate) attributes_head: usize,
-    /// Offset of the stored tolerance.
     pub(crate) tolerance: usize,
-    /// Offset of the first reference cell.
     pub(crate) refs: usize,
-    /// Offset of the orientation marker.
     pub(crate) sense: usize,
-    /// Offset of the surface front references.
     pub(crate) surface_front_refs: usize,
-    /// Offset of the persistent node id.
     pub(crate) node_id: usize,
-    /// Offset of the owner reference.
     pub(crate) owner: usize,
-    /// Offset of the first world-point coordinate.
     pub(crate) xyz: usize,
 }
 
-/// The compact record layouts of one emitted XT dialect.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CompactLayout {
-    /// FACE, partition framing.
     pub(crate) face_bare: RecordLayout,
-    /// FACE, Deltas framing.
     pub(crate) face_tripled: RecordLayout,
-    /// EDGE, partition framing.
     pub(crate) edge_bare: RecordLayout,
-    /// EDGE, Deltas framing.
     pub(crate) edge_tripled: RecordLayout,
-    /// LOOP, partition framing.
     pub(crate) loop_bare: RecordLayout,
-    /// LOOP, Deltas framing.
     pub(crate) loop_tripled: RecordLayout,
-    /// FIN, partition framing.
     pub(crate) fin_bare: RecordLayout,
-    /// FIN, Deltas framing.
     pub(crate) fin_tripled: RecordLayout,
-    /// VERTEX, partition framing.
     pub(crate) vertex_bare: RecordLayout,
-    /// VERTEX, Deltas framing.
     pub(crate) vertex_tripled: RecordLayout,
-    /// POINT, partition framing.
     pub(crate) point_bare: RecordLayout,
-    /// POINT, Deltas framing.
     pub(crate) point_tripled: RecordLayout,
 }
 
@@ -208,7 +184,6 @@ pub(crate) const LAYOUT: CompactLayout = CompactLayout {
     },
 };
 
-/// The tag and optional first-of-type byte readings at one offset.
 pub(crate) fn record_starts(bytes: &[u8], offset: usize, tag: u8) -> impl Iterator<Item = usize> {
     let at = offset
         .checked_add(2)
@@ -318,7 +293,6 @@ mod world_pt_delta {
     pub(crate) const XYZ: usize = LAYOUT.point_tripled.xyz;
 }
 
-/// The emitted compact layouts must match the generated layout table.
 const _: () = {
     assert!(face_body::LEN == LAYOUT.face_bare.len);
     assert!(face_body::ATTRIBUTES_HEAD == LAYOUT.face_bare.attributes_head);

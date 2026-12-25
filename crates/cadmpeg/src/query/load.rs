@@ -22,39 +22,23 @@ use crate::application::refusal::ApplicationError;
 use super::document::reject_non_cadir;
 use super::read_input;
 
-/// Native-decode selection for a query view that accepts a CAD file.
-///
-/// These flags select a native decode. A JSON artifact keeps the query
-/// reader's own limits.
 #[derive(Debug, Clone, Copy, clap::Args)]
 pub(super) struct QueryDecodeArgs {
-    /// Treat a native CAD file as this format.
-    ///
-    /// `-` reads a JSON artifact from standard input. Without this flag,
-    /// native format detection runs first. An unrecognized JSON object is
-    /// a JSON artifact.
     #[arg(
         long,
         visible_alias = "from",
         value_parser = crate::input_format::input_format_parser()
     )]
     pub(super) input_format: Option<ForcedInput>,
-    /// Fail a native decode if required content cannot be decoded. Salvage
-    /// is off.
     #[arg(long)]
     pub(super) no_salvage: bool,
-    /// Resource-limit profile for a native decode: `desktop` (generous, the
-    /// default) or `service` (tight ceilings for unattended use).
     #[arg(long, value_enum, default_value_t = crate::LimitProfile::Desktop)]
     pub(super) limits: crate::LimitProfile,
-    /// Override the profile's maximum number of physical input bytes for a
-    /// native decode.
     #[arg(long)]
     pub(super) max_input_bytes: Option<u64>,
 }
 
 impl QueryDecodeArgs {
-    /// The desktop profile with no forced format.
     pub(super) const DESKTOP: Self = Self {
         input_format: None,
         no_salvage: false,
@@ -74,7 +58,6 @@ impl QueryDecodeArgs {
     }
 }
 
-/// One query input: artifact bytes, or a native file decoded at design depth.
 pub(super) enum QueryInput {
     /// A command report, CADIR JSON document, or decode sidecar.
     Json(Vec<u8>),
@@ -82,12 +65,6 @@ pub(super) enum QueryInput {
     Native(Box<LoadedDocument>),
 }
 
-/// Loads `path` for a CADIR-accepting query view.
-///
-/// `-` and a forced `cadir` format read a JSON artifact. A forced native format
-/// decodes through [`crate::loader::load_artifact`] at design depth. Otherwise
-/// native format detection runs first, and an unrecognized JSON object is a
-/// JSON artifact.
 pub(super) fn load_query_input(
     inputs: &InputCatalog,
     path: &Path,
@@ -118,18 +95,12 @@ pub(super) fn load_query_input(
     Ok(QueryInput::Native(Box::new(document)))
 }
 
-/// The caller's `--max-input-bytes` applies only after a native codec is selected.
-/// Detection reads a bounded prefix under the profile cap.
 fn detection_policy(decode: &QueryDecodeArgs) -> DecodePolicy {
     let mut policy = decode.options().policy;
     policy.limits.max_input_bytes = decode.limits.limits(None).max_input_bytes;
     policy
 }
 
-/// Whether unforced detection selects no native codec and the prefix is a JSON object.
-///
-/// Command reports and decode sidecars take this path. Plain-JSON `SolidCraft`
-/// and `{`-prefixed IGES take the native path when a codec recognizes them.
 pub(super) fn is_json_artifact(
     inputs: &InputCatalog,
     path: &Path,
@@ -144,8 +115,6 @@ pub(super) fn is_json_artifact(
     }
 }
 
-/// The source that detection selects for `path` under the detection policy
-/// of `decode`.
 fn peek_source<'a>(
     inputs: &'a InputCatalog,
     path: &Path,
@@ -194,10 +163,6 @@ fn classify<'a>(
         })
 }
 
-/// CADIR JSON bytes for a view that projects records.
-///
-/// A native document is serialized in memory. A JSON artifact is returned as
-/// read, after a report or a sidecar is refused.
 pub(super) fn load_cadir_bytes(
     inputs: &InputCatalog,
     path: &Path,
@@ -213,8 +178,6 @@ pub(super) fn load_cadir_bytes(
     }
 }
 
-/// Refuses a native CAD file on a view that reads only JSON artifacts, and
-/// names the `produce` command line that writes one.
 pub(super) fn refuse_native(
     inputs: &InputCatalog,
     path: &Path,
@@ -249,9 +212,6 @@ fn canonical_json(ir: &CadIr) -> Result<Vec<u8>, ApplicationError> {
     }
 }
 
-/// Arena lengths of `ir`, in the order `query counts` prints a CADIR document.
-///
-/// `design.names` serializes as a pair list. Its length is the entry count.
 pub(super) fn arena_counts(ir: &CadIr) -> Vec<(String, String, u64)> {
     let census = ir.census();
     let mut rows = Vec::new();

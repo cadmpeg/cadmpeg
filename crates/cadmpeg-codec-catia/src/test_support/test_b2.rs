@@ -883,8 +883,6 @@ pub(crate) fn inner_no_directory_b2_catpart() -> Vec<u8> {
     file
 }
 
-/// A pcurve payload over `support_ref`: the line from (0, 0) to (1, 0) in the
-/// parameters of the support.
 pub(crate) fn uv_line_payload(support_ref: u8) -> Vec<u8> {
     let mut out = vec![support_ref, 0x00, 0x00];
     for v in [0.0_f64, 0.0, 1.0, 0.0, 0.0, 1.0] {

@@ -22,8 +22,6 @@ pub(super) fn replace_query(query: &mut Value, value: &Value) {
     ));
 }
 
-/// The plain-text form of the query object `value`: every sketch entity is a bound variable and
-/// every other query one call.
 pub(super) fn replace_query_plain(query: &mut Value, value: &Value) {
     fn call(value: &Value, vars: &mut Vec<String>) -> String {
         let text = |key: &str| value[key].as_str().unwrap().to_owned();

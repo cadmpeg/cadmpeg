@@ -13,7 +13,6 @@ use crate::records::references::DesignClassTag;
 
 const STREAM: &str = "f3d:test/BulkStream.dat";
 
-/// An indexed record header in the test Design stream.
 pub(crate) fn record_header(record_index: u32, class_tag: &str) -> DesignRecordHeader {
     DesignRecordHeader {
         id: format!(
@@ -26,8 +25,6 @@ pub(crate) fn record_header(record_index: u32, class_tag: &str) -> DesignRecordH
     }
 }
 
-/// One parameter scope with an owned parameter, its owner and its companion,
-/// and the indexed headers of those four records.
 pub(crate) fn parameter_machinery_native() -> F3dNative {
     let stream = STREAM;
     let tag = |value: &str| DesignClassTag::try_from(value.to_owned()).unwrap();

@@ -19,7 +19,6 @@ const ACCEPTS: &str = "a convert or edit command report";
 const PRODUCE: &str =
     "cadmpeg convert FILE --to FORMAT --dry-run --report - | cadmpeg query lowering -";
 
-/// Input selection and output format for `query lowering`.
 #[derive(Debug, Args)]
 pub(crate) struct LoweringArgs {
     /// JSON file, or `-` for standard input.
@@ -32,7 +31,6 @@ pub(crate) struct LoweringArgs {
     json: bool,
 }
 
-/// Projects `export.lowering` from a command report.
 pub(super) fn run(inputs: &InputCatalog, args: &LoweringArgs) -> Result<(), ApplicationError> {
     super::load::refuse_native(inputs, &args.file, "lowering", ACCEPTS, PRODUCE)
         .map_err(ApplicationError::from)?;
@@ -202,7 +200,6 @@ fn project(artifact: &Artifact, path: &Path, args: &LoweringArgs) -> Result<()> 
     Ok(())
 }
 
-/// `code: message` of a refused report.
 fn refusal_text(report: &ReportProbe) -> Option<String> {
     if report.status != "refused" {
         return None;
@@ -294,7 +291,6 @@ fn opt(text: Option<&str>) -> String {
     text.map(cell).unwrap_or_default()
 }
 
-/// A comma-separated list cell.
 fn join(items: &[String]) -> String {
     items
         .iter()

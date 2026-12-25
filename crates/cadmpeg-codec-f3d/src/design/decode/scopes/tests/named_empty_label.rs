@@ -5,8 +5,6 @@ use cadmpeg_core::serde_erase::json;
 
 use crate::test_support::lp_utf16;
 
-/// A `CylinderPrimitive` scope whose 78-byte tail has an empty label, lane
-/// value 1, preceding history state `previous` and evaluation epoch `epoch`.
 fn empty_label_scope(previous: u32, epoch: u32) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());

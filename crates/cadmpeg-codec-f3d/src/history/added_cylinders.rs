@@ -10,7 +10,6 @@ use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::math::Vector3;
 use std::sync::Arc;
 
-/// The states before and after one feature, for the cylinders it adds.
 pub(super) struct AddedCylinders<'a> {
     pub(super) before: Arc<AsmHistoricalTopology>,
     after: Arc<AsmHistoricalTopology>,
@@ -38,8 +37,6 @@ impl<'a> AddedCylinders<'a> {
     }
 }
 
-/// The inner and the outer radius of two cylinders about one axis line. The
-/// inner radius can be zero.
 pub(super) fn coaxial_radii(
     first: &AsmHistoricalCylinder,
     second: &AsmHistoricalCylinder,

@@ -7,15 +7,12 @@ use crate::test_support::sketch_records::{
 };
 use std::f64::consts::{FRAC_PI_2, PI};
 
-/// Agreement of computed lengths and angles.
 const EPS_TEST: f64 = 1.0e-12;
 
 fn point(out: &mut Vec<u8>, u: f64, v: f64) -> usize {
     coded_point_record(out, 1, u, v)
 }
 
-/// A curve record: endpoint indices, a u32, f64 `-1`, the sense word, and for
-/// an arc the centre index and four i32 `-2`.
 fn curve(out: &mut Vec<u8>, start: u16, end: u16, sense: i32, center: Option<u16>) -> usize {
     let at = out.len();
     sketch_record_head(out);
@@ -45,8 +42,6 @@ fn header(out: &mut Vec<u8>, count: u32) {
     out.extend_from_slice(&1u32.to_le_bytes());
 }
 
-/// Points 0 (the centre), 1 and 2, a line 1-2, an arc 1-2 about 0 and a full
-/// circle through 1 about 0.
 struct Sample {
     payload: Vec<u8>,
     points: [usize; 3],
@@ -76,25 +71,19 @@ fn sample() -> Sample {
     }
 }
 
-/// Metres to millimetres, no other change.
 fn millimetres(point: [f64; 2]) -> Option<Point2> {
     scaled(point, 1.0)
 }
 
-/// Metres to millimetres with the v axis mirrored.
 fn mirrored(point: [f64; 2]) -> Option<Point2> {
     scaled(point, -1.0)
 }
 
-/// Metres to millimetres with the v axis scaled by `v_sign`; `None` for a
-/// coordinate that does not stay finite.
 fn scaled(point: [f64; 2], v_sign: f64) -> Option<Point2> {
     let (u, v) = (point[0] * 1000.0, v_sign * point[1] * 1000.0);
     (u.is_finite() && v.is_finite()).then_some(Point2::new(u, v))
 }
 
-/// What [`listed_entity`] reads at `offset` when every point record belongs
-/// to the marker's feature object.
 fn read(
     payload: &[u8],
     offset: usize,
@@ -104,7 +93,6 @@ fn read(
     listed_entity(payload, &lists, offset, &|_| true, project, None)
 }
 
-/// The geometry [`listed_entity`] reads at `offset`.
 fn listed_geometry(
     payload: &[u8],
     offset: usize,
@@ -123,7 +111,6 @@ fn expected(definition: SketchGeometryDefinition) -> Option<SketchGeometry> {
     SketchGeometry::try_from(definition).ok()
 }
 
-/// Centre, radius and the two angles of an arc.
 fn arc_parts(geometry: Option<SketchGeometry>) -> (Point2, f64, f64, f64) {
     let geometry = geometry.expect("arc record did not read");
     let SketchGeometryDefinition::Arc {
@@ -143,7 +130,6 @@ fn arc_parts(geometry: Option<SketchGeometry>) -> (Point2, f64, f64, f64) {
     )
 }
 
-/// The sample line reads by point-record position, from `(10,0)` to `(0,10)`.
 #[track_caller]
 fn assert_reads_point_record_line(sample: &Sample) {
     assert_eq!(
@@ -159,8 +145,6 @@ fn assert_reads_point_record_line(sample: &Sample) {
     );
 }
 
-/// A point record is a point, whatever its u32 at +17 (`1` here, a curve
-/// code in a marker's roster).
 #[test]
 fn point_records_supply_points() {
     let sample = sample();
@@ -291,8 +275,6 @@ fn an_unread_curve_type_and_an_index_past_the_points_stay_unresolved() {
     assert_eq!(listed_geometry(&payload, past, &millimetres), None);
 }
 
-/// Points 0 (the centre), 1 at 0 degrees and 2 at 90 degrees, then `arc`
-/// joining endpoint indices `start` and `end` about point 0 in `sense`.
 fn quarter_points_arc(start: u16, end: u16, sense: i32) -> (Vec<u8>, usize) {
     let mut payload = vec![0; 7];
     header(&mut payload, 3);
@@ -304,8 +286,6 @@ fn quarter_points_arc(start: u16, end: u16, sense: i32) -> (Vec<u8>, usize) {
     (payload, arc)
 }
 
-/// Sense `1` sweeps counterclockwise from the first index to the second, also
-/// past half a turn: from 90 degrees to 0 degrees is three quarters of a turn.
 #[test]
 fn a_counterclockwise_arc_can_sweep_past_half_a_turn() {
     let (payload, arc) = quarter_points_arc(2, 1, 1);
@@ -317,7 +297,6 @@ fn a_counterclockwise_arc_can_sweep_past_half_a_turn() {
     assert!((start_angle - FRAC_PI_2).abs() < EPS_TEST);
 }
 
-/// Sense `-1` sweeps clockwise from the first index to the second.
 #[test]
 fn a_clockwise_arc_runs_from_its_second_index_counterclockwise() {
     let (payload, arc) = quarter_points_arc(2, 1, -1);
@@ -371,8 +350,6 @@ fn unresolved_handles_name_the_record_failure() {
     );
 }
 
-/// A slot that holds a curve record which no curve list holds: the list can end
-/// before the record, so the handle keeps its marker role and its reason.
 #[test]
 fn a_handle_whose_record_no_curve_list_holds_names_that_failure() {
     let sample = sample();
@@ -393,12 +370,9 @@ fn put_u32(payload: &mut [u8], at: usize, value: u32) {
     payload[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-/// Where a current-layout line record stores its trailer u32.
 const LINE_TRAILER: usize = 84;
-/// Where a current-layout line record stores its identity.
 const LINE_IDENTITY: usize = 88;
 
-/// A line's indices select point records whatever its trailer and identity.
 #[test]
 fn a_line_reads_point_positions_whatever_its_trailer_and_identity() {
     for (trailer, identity) in [(1, 7), (0, 7), (0, u32::MAX)] {
@@ -415,8 +389,6 @@ fn a_line_reads_point_positions_whatever_its_trailer_and_identity() {
     }
 }
 
-/// Selectors `68` and `132` have bit 0 clear: their indices select point
-/// records.
 #[test]
 fn a_link_bearing_selector_reads_point_positions() {
     for selector in [0x44, 0x84] {
@@ -517,8 +489,6 @@ fn a_curve_after_a_projected_or_unread_record_belongs_to_the_preceding_sketch() 
     }
 }
 
-/// A line or an arc names the point records it runs between, the first at
-/// the start of its geometry; a full circle names none.
 #[test]
 fn a_curve_names_its_endpoint_point_records_from_its_start() {
     let sample = sample();
@@ -537,7 +507,6 @@ fn a_curve_names_its_endpoint_point_records_from_its_start() {
     assert_eq!(endpoints(sample.circle, &millimetres), Some(None));
 }
 
-/// Selector bit 3 (`12`, `8`) marks a construction curve.
 #[test]
 fn selector_bit_three_marks_construction() {
     for (selector, construction) in [(4, false), (12, true), (8, true)] {
@@ -552,8 +521,6 @@ fn selector_bit_three_marks_construction() {
     }
 }
 
-/// A curve record of state `0` (+29) stands outside the sketch's profile, and
-/// one of state `1` or `2` belongs to it.
 #[test]
 fn a_curve_record_of_state_zero_stands_outside_the_profile() {
     for (state, outside_profile) in [(1u16, false), (2, false), (0, true)] {
@@ -569,8 +536,6 @@ fn a_curve_record_of_state_zero_stands_outside_the_profile() {
     }
 }
 
-/// A curve record that indexes a point record outside the marker's feature
-/// object gives no entity; the marker keeps its other readings.
 #[test]
 fn a_curve_indexing_a_point_record_of_another_object_gives_no_entity() {
     let sample = sample();
@@ -594,10 +559,6 @@ fn a_curve_indexing_a_point_record_of_another_object_gives_no_entity() {
     .is_some_and(|read| read.is_ok()));
 }
 
-/// A projection that stretches the sketch's v axis by `stretch` moves the
-/// record's end point record off the circle through its start, so the arc
-/// reads only when the stretch moves that end by at most the linear
-/// resolution.
 #[test]
 fn a_sensed_record_whose_arc_ends_off_its_point_records_conflicts() {
     let sample = sample();
@@ -615,10 +576,6 @@ fn a_sensed_record_whose_arc_ends_off_its_point_records_conflicts() {
         .contains("ends off its endpoint point records"));
 }
 
-/// The arc that [`listed_entity`] refuses for ending off its point records
-/// reads through [`off_chord_arc`]: about its centre point record from its
-/// start, to the direction of its end, without endpoints. Another record
-/// reads as [`listed_entity`] reads it.
 #[test]
 fn an_arc_that_ends_off_its_point_records_reads_off_the_chord() {
     let sample = sample();
@@ -716,8 +673,6 @@ fn a_sense_word_that_is_neither_a_line_nor_an_arc_conflicts() {
     ));
 }
 
-/// A line that a reading other than [`listed_entity`] gives conflicts with
-/// every arc record, the full circle included, and with no line record.
 #[test]
 fn an_arc_record_conflicts_with_a_line_no_chord_test_compared() {
     let sample = sample();
@@ -765,10 +720,6 @@ fn geometry_locus_arcs_and_circles_keep_point_record_readings() {
     );
 }
 
-/// A framed 92-byte selector-4 line on locus `05 00 01 00` reads by
-/// point-record position whether or not a record head follows it: the four
-/// lines of a corner rectangle are such records, and only positions close
-/// the rectangle on the corners of the solid extruded from it.
 #[test]
 fn current_prefix_92_byte_selector_four_geometry_locus_line_uses_point_record_positions() {
     let mut sample = sample();
@@ -862,7 +813,6 @@ fn selector_bit_three_marks_a_construction_record() {
     assert!(lists.listed_curve(&sample.payload, sample.line).is_some());
 }
 
-/// A record projected from outside the sketch: an object pointer at +35.
 fn projected(out: &mut Vec<u8>) -> usize {
     let at = out.len();
     sketch_record_head(out);
@@ -907,15 +857,11 @@ fn projected_records_alone_frame_no_list() {
     assert_eq!(lists.record(first), None);
 }
 
-/// Writes the external flag `1` of the record that starts next.
 fn flag_next_external(payload: &mut [u8]) {
     let at = payload.len() - EXTERNAL_FLAG_BEFORE;
     payload[at..at + 2].copy_from_slice(&1u16.to_le_bytes());
 }
 
-/// A sketch of points alone, closed by a projected record with its external
-/// flag, frames its point records: each reads as a point whatever its u32 at
-/// +17, and one whose selector has bit 0 set is a helper.
 #[test]
 fn a_sketch_of_points_alone_frames_its_point_records() {
     let mut payload = vec![0; 7];
@@ -941,8 +887,6 @@ fn a_sketch_of_points_alone_frames_its_point_records() {
     assert_eq!(helper(&payload, open), Some(Helper::Stated));
 }
 
-/// A sketch of points alone that the first point record of the next sketch
-/// follows frames, and so does the next sketch.
 #[test]
 fn a_sketch_of_points_alone_before_the_next_sketch_frames() {
     let mut payload = vec![0; 7];
@@ -959,9 +903,6 @@ fn a_sketch_of_points_alone_before_the_next_sketch_frames() {
     assert!(lists.listed_curve(&payload, line).is_some());
 }
 
-/// A header-shaped run frames no sketch of points alone where its records are
-/// all projected, or where neither a flagged projected record nor the next
-/// sketch follows its points.
 #[test]
 fn a_run_of_points_alone_without_its_closing_frames_no_list() {
     let mut payload = vec![0; 7];
@@ -978,9 +919,6 @@ fn a_run_of_points_alone_without_its_closing_frames_no_list() {
     assert_eq!(SketchRecordLists::new(&payload).record(first), None);
 }
 
-/// A marker on a point record of a sketch is a point of the sketch whatever
-/// its u32 at +17, and states no relation; a marker on a point record outside
-/// every sketch can.
 #[test]
 fn markers_on_listed_point_records_state_no_relation() {
     use crate::records::{SketchInputEntity, SketchInputKind};
@@ -1095,8 +1033,6 @@ fn spline(
     at
 }
 
-/// Three point records and a spline of degree 2 through them with `knots`
-/// and three control points whose ends are the first and the last point.
 fn spline_sample(knots: &[f64], weights: u32) -> (Vec<u8>, [usize; 3], usize) {
     let mut payload = vec![0; 7];
     header(&mut payload, 3);
@@ -1116,12 +1052,8 @@ fn spline_sample(knots: &[f64], weights: u32) -> (Vec<u8>, [usize; 3], usize) {
     (payload, points, record)
 }
 
-/// Where the first fit point's index stands in the record of
-/// [`spline_sample`]: past the head, the curve fields to the u16 `4`, the
-/// class declaration of `cptsSplineList_c`, the count and the class tag.
 const FIRST_FIT_INDEX: usize = 64 + 22 + 6 + 16 + 2 + 2;
 
-/// The reason [`read`] gives a spline record of `payload` at `record`.
 fn spline_conflict(payload: &[u8], record: usize) -> &'static str {
     match read(payload, record, &millimetres) {
         Some(Err(ChordConflict::SplineUnread(reason))) => reason,
@@ -1201,9 +1133,6 @@ fn a_spline_ends_where_de_boor_evaluates_its_domain_ends() {
     assert!((start[0] - 0.5).abs() <= EPS_TEST && (start[1] - 1.0).abs() <= EPS_TEST);
 }
 
-/// De Boor's algorithm divides by the length of a knot interval; knots out
-/// of order give an empty interval there and no point, as does a pole that
-/// is not finite.
 #[test]
 fn a_spline_point_needs_ordered_knots_and_finite_poles() {
     let poles = [[0.0, 0.0], [1.0, 2.0], [3.0, 2.0], [4.0, 0.0]];
@@ -1294,10 +1223,6 @@ fn a_curve_type_one_record_with_a_spline_list_is_a_spline() {
     );
 }
 
-/// A type-1 record whose `0xffff` is followed by a class reference is a
-/// spline only when the lane class map names a spline-list class. A null
-/// pointer stays an unread spline. A reference the map does not resolve to
-/// a list class, and a reference with no map, is an ellipse.
 #[test]
 fn a_type_one_class_reference_is_a_spline_only_for_a_spline_list_class() {
     let (payload, points, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
@@ -1416,8 +1341,6 @@ fn helper_records_are_open_records_and_helper_point_types() {
     assert_eq!(helper(&sample.payload, 0), None);
 }
 
-/// A spline record whose selector has bit 0 set gives its own curve and is
-/// no helper.
 #[test]
 fn a_spline_record_with_selector_bit_0_is_no_helper() {
     let (mut payload, _, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
@@ -1464,9 +1387,6 @@ fn a_curve_record_that_holds_a_text_object_is_a_helper() {
     assert_eq!(helper(&sample.payload, sample.line), None);
 }
 
-/// Points 0 (the centre, kind `3`), 1 (kind `2`) and 2, lines 1-2 and 2-1
-/// whose u16 after the f64 `-1` is `2` and `1`, an arc 1-2 about 0 and a full
-/// circle through 1 about 0.
 struct ShorterSample {
     payload: Vec<u8>,
     points: [usize; 3],
@@ -1523,8 +1443,6 @@ fn shorter_heads_hold_point_and_curve_records() {
     }
 }
 
-/// A line after the 42-byte head reads as a line whatever its u16 after the
-/// f64 `-1`: `2` is no spline and `1` no arc without the four i32 `-2`.
 #[test]
 fn shorter_head_lines_join_their_point_records() {
     for form in [ShorterHead::Bytes48, ShorterHead::Bytes42] {
@@ -1568,9 +1486,6 @@ fn shorter_head_arcs_and_circles_read_about_their_centre() {
     }
 }
 
-/// A 42-byte-head line ends where a record head, a curve list header, the
-/// zero bytes that close the list, or a list's u32 count and u16 `0` follow
-/// its 68 bytes; elsewhere it states no form the decoder reads.
 #[test]
 fn a_shorter_head_line_ends_at_a_record_a_list_header_or_zero_bytes() {
     let sample = shorter_sample(ShorterHead::Bytes42);
@@ -1600,9 +1515,6 @@ fn a_shorter_head_line_ends_at_a_record_a_list_header_or_zero_bytes() {
     }
 }
 
-/// A curve record with selector bit 0 set is no marker, nor is a record that
-/// writes an object at its object pointer. A point record with selector bit 0
-/// set is a marker and a helper, listed or not.
 #[test]
 fn shorter_head_markers_leave_open_curves_and_external_records_out() {
     let mut sample = shorter_sample(ShorterHead::Bytes42);
@@ -1623,8 +1535,6 @@ fn shorter_head_markers_leave_open_curves_and_external_records_out() {
     assert!(!shorter_head_marker(&sample.payload, point));
 }
 
-/// A curve record after a 42-byte head whose curve type place holds a
-/// `moDimText_c` class declaration is a text's record, no line.
 #[test]
 fn a_shorter_head_text_record_is_a_helper() {
     let mut payload = vec![0; 7];
@@ -1644,13 +1554,10 @@ fn a_shorter_head_text_record_is_a_helper() {
     assert_eq!(curve_form(&payload, at), None);
 }
 
-/// Writes `word` at the head word of the record at `at`.
 fn head_word(payload: &mut [u8], at: usize, word: u16) {
     payload[at + head::SCHEMA..at + head::SCHEMA + 2].copy_from_slice(&word.to_le_bytes());
 }
 
-/// Two point records and a u32, the point list and separator a sketch's curve
-/// records follow.
 fn point_list(payload: &mut Vec<u8>) {
     header(payload, 2);
     point(payload, 0.0, 0.0);
@@ -1658,8 +1565,6 @@ fn point_list(payload: &mut Vec<u8>) {
     payload.extend_from_slice(&0u32.to_le_bytes());
 }
 
-/// A curve record whose head word is `18 00` is no record head: the scan
-/// lists it apart from the records it reads, so no list holds it.
 #[test]
 fn a_curve_record_head_word_no_reader_reads_is_listed_apart() {
     let mut payload = vec![0; 7];
@@ -1674,8 +1579,6 @@ fn a_curve_record_head_word_no_reader_reads_is_listed_apart() {
     assert!(lists.record(unread).is_none());
 }
 
-/// A helper curve record of an unread head word is listed apart as well: no
-/// reader reads a curve of such a record, whatever its selector.
 #[test]
 fn a_helper_curve_record_of_an_unread_head_word_is_listed_apart() {
     let mut payload = vec![0; 7];
@@ -1690,8 +1593,6 @@ fn a_helper_curve_record_of_an_unread_head_word_is_listed_apart() {
     assert!(lists.record(helper).is_none());
 }
 
-/// The lane that holds such a record charges the loss naming the record and
-/// its head word.
 #[test]
 fn a_lane_whose_curve_record_heads_19_00_charges_the_unread_head_loss() {
     let mut payload = vec![0; 7];
@@ -1717,10 +1618,6 @@ fn a_lane_whose_curve_record_heads_19_00_charges_the_unread_head_loss() {
     );
 }
 
-/// The lane that holds a spline record whose point list is a class reference
-/// that its class map does not resolve charges the assumed list class; the
-/// same record charges nothing where the map resolves the reference to
-/// another class.
 #[test]
 fn a_spline_list_class_that_does_not_resolve_charges_the_assumed_class() {
     let (payload, _points, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);

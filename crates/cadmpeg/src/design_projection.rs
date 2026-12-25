@@ -32,43 +32,30 @@ use cadmpeg_ir::CadIr;
 use crate::digits::number;
 use crate::selection::{select, Candidate, Selector};
 
-/// One scope resolved in one configuration.
 pub(crate) struct ScopeProjection<'a> {
-    /// The scope's definition label, or its source name.
     pub(crate) label: Option<String>,
-    /// Parameters in display order: owner, then the owner's list position,
-    /// then document order.
     pub(crate) parameters: Vec<ProjectedParameter<'a>>,
-    /// Timeline features in timeline order.
     pub(crate) features: Vec<ProjectedFeature<'a>>,
 }
 
-/// One parameter with its expression and cache in the resolved configuration.
 pub(crate) struct ProjectedParameter<'a> {
     pub(crate) record: &'a DesignParameter,
-    /// The owner's name, where the owner has one.
     pub(crate) owner: Option<String>,
-    /// The name that selects this parameter in its scope: the bare name
-    /// where it is unique, else `owner.name` where that is unique.
     pub(crate) key: Option<String>,
     pub(crate) expression: Option<Expression>,
     pub(crate) value: Option<ParameterValue>,
-    /// A configuration or an arrangement in force states the parameter.
     pub(crate) overridden: bool,
 }
 
-/// One timeline feature with its state in the resolved configuration.
 pub(crate) struct ProjectedFeature<'a> {
     pub(crate) entry: HistoryEntry,
     pub(crate) feature: &'a Feature,
     /// The definition that an override states, where one does.
     configured: Option<ConfiguredFeature>,
-    /// `None` where nothing states the suppression.
     pub(crate) suppressed: Option<bool>,
 }
 
 impl ProjectedFeature<'_> {
-    /// The operation in force: an override's, else the feature's own.
     pub(crate) fn operation(&self) -> &FeatureOperation {
         self.configured
             .as_ref()
@@ -78,7 +65,6 @@ impl ProjectedFeature<'_> {
             })
     }
 
-    /// The feature name, where it states a non-blank one.
     pub(crate) fn name(&self) -> Option<&str> {
         self.feature
             .name
@@ -88,14 +74,6 @@ impl ProjectedFeature<'_> {
     }
 }
 
-/// Resolves `scope` of the document of `index` in `configuration`, or in its
-/// base where it is `None`.
-///
-/// # Errors
-///
-/// Returns the [`EditError`] of the configured resolvers, and
-/// [`EditError::UnknownFeature`] for a timeline feature the document does
-/// not hold.
 pub(crate) fn project<'a>(
     index: &DesignIndex<'a>,
     dependencies: &DesignDependencies,
@@ -221,8 +199,6 @@ fn base_expression(definition: &ParameterDefinition) -> Option<Expression> {
     }
 }
 
-/// The design records of a document by id. The first record of an id answers
-/// for it. Each arena is indexed by its first lookup.
 pub(crate) struct DesignIndex<'a> {
     pub(crate) ir: &'a CadIr,
     parameters: OnceCell<HashMap<&'a ParameterId, &'a DesignParameter>>,
@@ -256,12 +232,10 @@ impl<'a> DesignIndex<'a> {
             .copied()
     }
 
-    /// The name that a feature states, blank or not.
     pub(crate) fn feature_name(&self, id: &FeatureId) -> Option<&'a str> {
         self.feature(id)?.name.as_deref()
     }
 
-    /// The name of a parameter's owner: a feature, container, or attribute.
     fn label(&self, owner: &ParameterOwner) -> Option<String> {
         let raw = match owner {
             ParameterOwner::Feature(id) => self.feature_name(id),
@@ -298,8 +272,6 @@ fn first_by_id<'a, I: Eq + std::hash::Hash, T>(
     index
 }
 
-/// The definition's label, or its source name when it has no label. A blank
-/// one counts as absent.
 pub(crate) fn definition_name(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
     let definition = ir
         .model
@@ -313,8 +285,6 @@ pub(crate) fn definition_name(ir: &CadIr, id: &ProductDefinitionId) -> Option<St
         .cloned()
 }
 
-/// The parameter names that select `record`: its name, and its owner-
-/// qualified name where the owner has a name.
 fn parameter_names(owners: &DesignIndex<'_>, record: &DesignParameter) -> Vec<String> {
     let Some(name) = record.name.as_ref().map(|name| name.as_str().to_owned()) else {
         return Vec::new();
@@ -327,7 +297,6 @@ fn parameter_names(owners: &DesignIndex<'_>, record: &DesignParameter) -> Vec<St
     std::iter::once(name).chain(qualified).collect()
 }
 
-/// A value in `unit` where it is a number and the unit converts it.
 pub(crate) fn value_in_unit(value: &ParameterValue, unit: Option<&Unit>) -> Option<f64> {
     let ParameterValue::Number(number) = value else {
         return None;
@@ -339,12 +308,10 @@ pub(crate) fn value_in_unit(value: &ParameterValue, unit: Option<&Unit>) -> Opti
     (factor.is_finite() && factor != 0.0).then(|| number.get() / factor)
 }
 
-/// `value` as [`number`] rounds it.
 fn rounded(value: f64) -> f64 {
     number(value).parse().unwrap_or(value)
 }
 
-/// A parameter value as text, numbers in `unit`.
 pub(crate) fn value_text(value: &ParameterValue, unit: Option<&Unit>) -> String {
     match value {
         ParameterValue::Number(stated) => {
@@ -356,7 +323,6 @@ pub(crate) fn value_text(value: &ParameterValue, unit: Option<&Unit>) -> String 
     }
 }
 
-/// A parameter value as JSON, numbers in `unit`.
 pub(crate) fn value_json(value: &ParameterValue, unit: Option<&Unit>) -> serde_json::Value {
     match value {
         ParameterValue::Number(number) => {
@@ -370,7 +336,6 @@ pub(crate) fn value_json(value: &ParameterValue, unit: Option<&Unit>) -> serde_j
     }
 }
 
-/// The value kind's name: a quantity's name, or the kind.
 pub(crate) fn kind_text(kind: &ValueKind) -> String {
     match kind {
         ValueKind::Quantity(quantity) => quantity_text(*quantity),
@@ -399,7 +364,6 @@ fn quantity_text(quantity: Quantity) -> String {
     }
 }
 
-/// The quantity a unit measures, where its exponents fit.
 pub(crate) fn unit_quantity(unit: &Unit) -> Option<Quantity> {
     let mut exponents = [0_i8; 4];
     for factor in &unit.0 {
@@ -418,7 +382,6 @@ pub(crate) fn unit_quantity(unit: &Unit) -> Option<Quantity> {
     Some(Quantity::of(length, mass, angle, time))
 }
 
-/// The driver of a parameter's value.
 pub(crate) fn driver_text(
     definition: &ParameterDefinition,
     expression: Option<&Expression>,
@@ -434,8 +397,6 @@ pub(crate) fn driver_text(
     }
 }
 
-/// An operation's name: the typed kind, `unresolved:FAMILY`, or
-/// `native:KIND`.
 pub(crate) fn operation_text(operation: &FeatureOperation) -> String {
     match operation {
         FeatureOperation::Sketch(..) => "sketch".to_owned(),
@@ -499,8 +460,6 @@ pub(crate) fn operation_text(operation: &FeatureOperation) -> String {
     }
 }
 
-/// The operation family `diff --design` compares: the typed kind, the
-/// unresolved family, `import`, `stored`, or `native`.
 pub(crate) fn family_label(operation: &FeatureOperation) -> String {
     match operation {
         FeatureOperation::Native { .. } => "native".to_owned(),
@@ -520,7 +479,6 @@ fn family_name(family: OperationFamily) -> String {
     }
 }
 
-/// An expression with each reference replaced by the parameter name.
 pub(crate) fn expression_text(ir: &CadIr, expression: &Expression) -> String {
     match expression {
         Expression::Neutral(neutral) => match print(&neutral.0) {
@@ -636,11 +594,6 @@ fn spell_name(name: &str) -> String {
     }
 }
 
-/// Selects a scope by `request`: its label, else its source name.
-///
-/// # Errors
-///
-/// Returns the miss or ambiguity message of [`crate::selection`].
 pub(crate) fn select_scope(
     ir: &CadIr,
     flag: &str,
@@ -672,12 +625,6 @@ pub(crate) fn select_scope(
     Ok(ir.design.scopes[index].definition.clone())
 }
 
-/// Selects a configuration of `scope`, or of the document where `scope` is
-/// `None`, by `request`: its name.
-///
-/// # Errors
-///
-/// Returns the miss or ambiguity message of [`crate::selection`].
 pub(crate) fn select_configuration<'a>(
     ir: &'a CadIr,
     flag: &str,
@@ -708,14 +655,6 @@ pub(crate) fn select_configuration<'a>(
     Ok(records[index])
 }
 
-/// Selects a parameter of `scope`, or of the document where `scope` is
-/// `None`, by `request`: its name, else its owner-qualified name
-/// `owner.name`, the name `diff --design` prints for a name its scope
-/// repeats.
-///
-/// # Errors
-///
-/// Returns the miss or ambiguity message of [`crate::selection`].
 pub(crate) fn select_parameter(
     ir: &CadIr,
     flag: &str,
@@ -745,12 +684,6 @@ pub(crate) fn select_parameter(
     Ok(records[index].id.clone())
 }
 
-/// Selects a timeline feature of `scope`, or of the document where `scope`
-/// is `None`, by `request`: its name.
-///
-/// # Errors
-///
-/// Returns the miss or ambiguity message of [`crate::selection`].
 pub(crate) fn select_feature(
     ir: &CadIr,
     dependencies: &DesignDependencies,
@@ -779,11 +712,6 @@ pub(crate) fn select_feature(
     Ok(records[index].id.clone())
 }
 
-/// Selects an evaluation by `request`: its id or a unique id suffix.
-///
-/// # Errors
-///
-/// Returns the miss or ambiguity message of [`crate::selection`].
 pub(crate) fn select_evaluation<'a>(
     ir: &'a CadIr,
     flag: &str,

@@ -13,14 +13,9 @@ const fn flag(offset: u64) -> DesignStoredFlag {
     DesignStoredFlag { value: 1, offset }
 }
 
-/// Length of the scope body and of the scope frame in the validator
-/// fixtures.
 const BODY: u64 = 100;
 const FRAME: u64 = 220;
 
-/// The path-feature findings of a Loft whose operation is `operation` bytes
-/// after its scope header, whose flags are at those offsets from it, and
-/// whose section list names its two groups when `listed`.
 fn loft_findings(operation: u64, closed: Option<u64>, solid: Option<u64>, listed: bool) -> usize {
     edited_loft_findings(operation, listed, |loft, start| {
         loft.closed_flag = closed.map(|offset| flag(start + offset));
@@ -28,8 +23,6 @@ fn loft_findings(operation: u64, closed: Option<u64>, solid: Option<u64>, listed
     })
 }
 
-/// The path-feature findings of a Loft whose operation is `operation` bytes
-/// after its scope header, after `edit` with the offset of that header.
 fn edited_loft_findings(
     operation: u64,
     listed: bool,
@@ -149,15 +142,10 @@ fn loft_end_conditions_validate_in_body_order_with_listed_owners() {
     assert_eq!(findings(Some(90), Some(47), Some(999)), 1);
 }
 
-/// The path-feature findings of a joining six-lane or two-lane Sweep whose
-/// operation is `operation` bytes after its scope header, with the solid flag
-/// at `solid` bytes after the operation.
 fn sweep_findings(lanes: usize, operation: u64, solid: Option<u64>) -> usize {
     sweep_findings_with(lanes, operation, solid, None, None)
 }
 
-/// [`sweep_findings`] with an orientation of its stored value and its place
-/// after the operation, and with a profile scaling.
 fn sweep_findings_with(
     lanes: usize,
     operation: u64,

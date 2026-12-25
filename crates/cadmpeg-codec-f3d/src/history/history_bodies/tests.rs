@@ -36,8 +36,6 @@ fn carrier_bytes(width: RefWidth) -> Vec<u8> {
     out
 }
 
-/// [`read_kinds`] for `count` wants of the body of slot 1 at `state`, with a
-/// work cap of `work`.
 fn run(
     bytes: &[u8],
     width: RefWidth,
@@ -84,8 +82,6 @@ fn decode_history(ctx: &DecodeContext<'_>, bytes: &[u8], width: RefWidth) -> Asm
     history
 }
 
-/// [`read_kinds`] for `wants` of two sources that both hold the history of
-/// `bytes`.
 fn run_wants(
     bytes: &[u8],
     width: RefWidth,

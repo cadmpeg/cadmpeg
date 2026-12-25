@@ -170,7 +170,6 @@ pub fn unopened<'a>(
     })
 }
 
-/// `part` with the digest of the bytes that the sector chain of `entry` reaches.
 fn stored<'a>(
     snapshot: &CompoundSnapshot<'a>,
     entry: &CompoundStreamEntry,
@@ -197,7 +196,6 @@ mod tests {
         Part::at("test", "stream", 0, bytes, [ArenaClass::Model])
     }
 
-    /// Runs `test` on the stream `Payload` of `file`.
     fn with_payload(
         file: &[u8],
         test: impl for<'a> FnOnce(&DecodeContext<'a>, &CompoundSnapshot<'a>, &CompoundStreamEntry),

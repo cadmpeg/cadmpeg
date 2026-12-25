@@ -109,7 +109,6 @@ fn a_block_without_a_direction_two_record_reads_when_direction_one_has_count_one
     assert!(construction(&no_displacement).distribution().is_none());
 }
 
-/// The spacing direction record `20` renumbered to `30`, with selection `33`.
 fn second_direction_frame() -> Vec<u8> {
     let mut bytes = super::spacing_direction_frame();
     for offset in [7, 123, 185, 199, 228] {

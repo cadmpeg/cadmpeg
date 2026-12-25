@@ -9,7 +9,6 @@ use crate::topology::Color;
 use crate::transform::Transform;
 use crate::units::{FinitePoint2, FiniteVector3};
 
-/// The mirror `x -> -x` times two, moved by 10 along x.
 fn mirror() -> Transform {
     Transform::affine([
         [-2.0, 0.0, 0.0, 10.0],
@@ -59,7 +58,6 @@ fn quad() -> TessellationMesh {
     }
 }
 
-/// The normal that the corner order of each triangle gives.
 fn facings(mesh: &Tessellation) -> Vec<Vector3> {
     let vertices = mesh.vertices();
     mesh.triangles()

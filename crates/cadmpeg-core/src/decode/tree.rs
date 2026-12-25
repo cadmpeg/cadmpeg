@@ -31,9 +31,6 @@ const XML_ATTRIBUTE_BYTES: u64 = 72;
 const XML_TEMP_ATTRIBUTE_BYTES: u64 = 80;
 /// The temporary attributes roxmltree reserves before it grows their vector.
 const XML_TEMP_ATTRIBUTE_SLOTS: u64 = 16;
-/// One name in the scan's prefix set: a slice and its control byte, in a
-/// table that keeps an eighth of its buckets free and can hold its old and
-/// its doubled buckets at once.
 const XML_PREFIX_BYTES: u64 = 4 * (16 + 1);
 /// Bounds one roxmltree 0.21.1 `Namespace` with its sorted index.
 const XML_NAMESPACE_BYTES: u64 = 64;
@@ -45,32 +42,23 @@ const XML_LEVEL_BYTES: u64 = 3 * (16 + 4 + 8);
 /// One text piece that roxmltree keeps to merge with adjacent CDATA, a
 /// `Cow<str>` in a growing vector.
 const XML_TEXT_PIECE_BYTES: u64 = 3 * 24;
-/// The initial text buffer and the padded shared-string header of one
-/// copied text or attribute value.
 const XML_COPY_BYTES: u64 = 32 + 24;
 /// While roxmltree copies one text or value, it can hold the growing
 /// buffer, the merged pieces, their join and two shared strings. None is
 /// longer than the source of that text, and earlier copies keep one shared
 /// string each.
 const XML_COPY_FACTOR: u64 = 5;
-/// Parser state and the initial capacities of the parser and the scan.
 const XML_FIXED_BYTES: u64 = 1024 + 16 * 1024;
 /// One roxmltree 0.21.1 `Entity`, a name and a value span, in a growing
 /// vector.
 const XML_ENTITY_BYTES: u64 = 3 * 40;
-/// One 32-byte `serde_json::Value` in an array that may hold twice its
-/// length.
 const JSON_VALUE_BYTES: u64 = 64;
-/// Bounds one `BTreeMap<String, Value>` node of `serde_json` 1.0.151 without
-/// `preserve_order`: eleven keys and values, twelve edges and parent links.
 const JSON_MAP_NODE_BYTES: u64 = 768;
 /// The allocation of one short JSON string, with allocator rounding.
 const JSON_STRING_BYTES: u64 = 32;
-/// Deserializer state and initial capacities.
 const JSON_FIXED_BYTES: u64 = 1024;
 
 impl DecodeContext<'_> {
-    /// Holds `depth` nesting guards for the duration of `run`.
     fn at_depth<T>(
         &self,
         depth: u64,
@@ -90,8 +78,6 @@ impl DecodeContext<'_> {
         CodecError::malformed(format_args!("{error}"))
     }
 
-    /// The session holds the document's depth, so the parser's own
-    /// recursion limit does not apply.
     fn deserialize_json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, CodecError> {
         let mut deserializer = serde_json::Deserializer::from_str(text);
         deserializer.disable_recursion_limit();
@@ -100,11 +86,6 @@ impl DecodeContext<'_> {
             .map_err(Self::tree_malformed)
     }
 
-    /// Charges the storage of a `serde_json::Value` tree of `text` as
-    /// expanded bytes against the caller's ceiling on the bytes expanded in
-    /// all, and returns the depth the parse can reach. A refusal is
-    /// `ResourceLimit` of `scope: Session`: its `additional` is the storage
-    /// bound, `u64::MAX` where the bound passes `u64`.
     fn admit_json(&self, text: &str, operation: &'static str) -> Result<u64, CodecError> {
         if let Some(limit) = self.budget.fused() {
             return Err(CodecError::ResourceLimit(limit));
@@ -284,8 +265,6 @@ impl DecodeContext<'_> {
         }
     }
 
-    /// Refuses a tree parse whose bound `need` passes the expanded bytes that
-    /// the session has left.
     fn refuse_tree(
         &self,
         ceiling: u64,
@@ -397,7 +376,6 @@ pub struct XmlNote {
     pub references: u64,
 }
 
-/// What a parse of an XML text holds and spends, admitted before it runs.
 struct XmlPlan {
     /// The most nodes roxmltree makes.
     nodes: u64,
@@ -436,10 +414,6 @@ impl XmlPlan {
     }
 }
 
-/// Plans a parse of `text`. `check` runs before each byte the scans read,
-/// `admit_prefix` before the prefix set grows, with its new length and the
-/// analysis bytes, and `admit_analysis` before the DOCTYPE analysis
-/// allocates.
 fn plan_xml<E>(
     text: &str,
     mut check: impl FnMut() -> Result<(), E>,
@@ -503,7 +477,6 @@ fn plan_xml<E>(
     })
 }
 
-/// The bytes a tree parse holds and spends.
 #[derive(Clone, Copy)]
 enum TreeNeed {
     Bytes(u64),
@@ -512,7 +485,6 @@ enum TreeNeed {
 }
 
 impl TreeNeed {
-    /// The need as a refusal's `additional`, which saturates at `u64::MAX`.
     fn saturated_bytes(self) -> u64 {
         match self {
             Self::Bytes(bytes) => bytes,
@@ -573,13 +545,10 @@ impl XmlCounts {
         }
     }
 
-    /// Counts a node inside `open` elements.
     fn contains(&mut self, open: u64) {
         self.depth = self.depth.max(open + 1);
     }
 
-    /// These counts and `times` the counts of `other`; the widest tag and
-    /// the deepest node of either.
     fn plus(&self, other: &Self, times: u64) -> Option<Self> {
         let sum = |own: u64, more: u64| own.checked_add(more.checked_mul(times)?);
         Some(Self {
@@ -600,8 +569,6 @@ impl XmlCounts {
     }
 }
 
-/// What a DOCTYPE adds to a parse besides the counts of the text its
-/// references expand to.
 #[derive(Clone, Copy, Default)]
 struct XmlExpansion {
     /// Entity references roxmltree expands, nested ones included. Each
@@ -618,7 +585,6 @@ struct XmlExpansion {
     attributes: bool,
 }
 
-/// The bytes a scan reads.
 struct XmlScope {
     range: Range<usize>,
     /// A DOCTYPE inside `range`, of which only `<` and `=` count.
@@ -628,8 +594,6 @@ struct XmlScope {
     open: u64,
 }
 
-/// Adds a declared prefix, after `admit` accepts the set's new length when
-/// the name is new.
 fn add_prefix<'text, E>(
     prefixes: &mut HashSet<&'text [u8]>,
     name: &'text [u8],
@@ -890,8 +854,6 @@ fn xml_parse_cost(
         .checked_add(nodes.checked_mul(3 * XML_NODE_BYTES)?)?;
     Some((nodes, cost))
 }
-/// Upper bounds on a JSON parse: the nesting depth it can reach and the
-/// parts of a `serde_json::Value` tree.
 #[derive(Default)]
 struct JsonShape {
     depth: u64,
@@ -903,11 +865,6 @@ struct JsonShape {
     strings: u64,
 }
 
-/// Scans `text` once, counting delimiters outside strings. With the
-/// `raw_value` feature, a string that spells the private raw-value token is
-/// parsed again, so its escaped delimiters can add depth and values that the
-/// visible delimiters do not show; when such a string occurs, every delimiter
-/// and escape counts.
 fn json_shape(text: &str) -> JsonShape {
     let mut depth = 0_u64;
     let mut visible = JsonShape {
@@ -960,10 +917,6 @@ fn json_shape(text: &str) -> JsonShape {
     }
 }
 
-/// Bytes that a `serde_json::Value` tree of `shape` may need. String
-/// contents, the deserializer's scratch buffer, which may hold twice the
-/// longest string, and a replayed raw value each stay within the text
-/// length. Every map node but a root holds at least five members.
 fn json_storage_bytes(length: u64, shape: &JsonShape) -> Option<u64> {
     let map_nodes = shape.maps.checked_add(shape.members / 5)?;
     JSON_FIXED_BYTES
@@ -994,7 +947,6 @@ impl JsonStringScan {
         }
     }
 
-    /// Returns true only when a completed string spells the raw-value token.
     fn byte(&mut self, byte: u8) -> bool {
         if self.unicode_digits != 0 {
             if let Some(digit) = char::from(byte).to_digit(16) {
@@ -1048,10 +1000,7 @@ mod tests {
     };
     use crate::CodecError;
 
-    /// Per-thread heap observation for the storage-bound tests.
     pub(super) mod heap {
-        /// The most heap bytes that `action` held at once on this thread,
-        /// besides what it returns.
         pub(in crate::decode::tree) fn peak<R>(action: impl FnOnce() -> R) -> (R, u64) {
             let mut result = None;
             let info = allocation_counter::measure(|| {
@@ -1061,8 +1010,6 @@ mod tests {
         }
     }
 
-    /// The counts of a scan of the whole `text` and the namespace prefixes
-    /// it declares.
     fn xml_scan(text: &str) -> (XmlCounts, HashSet<&[u8]>) {
         let mut prefixes = HashSet::new();
         let scope = XmlScope {
@@ -1100,7 +1047,6 @@ mod tests {
         }
     }
 
-    /// What a parse of `text` charges to the session as expanded bytes.
     fn xml_cost(text: &str) -> u64 {
         xml_plan(text).cost
     }
@@ -1109,12 +1055,10 @@ mod tests {
         (0..count).map(part).collect()
     }
 
-    /// One empty element with `count` attributes.
     fn wide_tag(count: usize) -> String {
         format!("<r{}/>", repeated(count, |index| format!(" a{index}=''")))
     }
 
-    /// `count` elements that each declare their own namespace prefix.
     fn declared_prefixes(count: usize) -> String {
         format!(
             "<r>{}</r>",
@@ -1122,7 +1066,6 @@ mod tests {
         )
     }
 
-    /// A FreeCAD-shaped document: indented objects with typed properties.
     fn realistic_document(objects: usize) -> String {
         let declarations = repeated(objects, |index| {
             format!("\n        <Object type=\"Part::Feature\" name=\"Box{index}\" id=\"{index}\"/>")
@@ -1145,8 +1088,6 @@ mod tests {
         )
     }
 
-    /// Documents whose DOCTYPE declares entities that `count` references
-    /// expand, with a label each.
     fn doctype_documents(count: usize) -> Vec<(&'static str, String)> {
         let big = "y".repeat(4096);
         vec![
@@ -1507,7 +1448,6 @@ mod tests {
         });
     }
 
-    /// A session with no root input, as an encode opens, under `limits`.
     fn with_session<T>(
         limits: impl FnOnce(&mut DecodePolicy),
         run: impl FnOnce(&DecodeContext<'_>) -> T,
@@ -1518,7 +1458,6 @@ mod tests {
         run(&DecodeContext::new(&arena, &policy, DecodeDepth::Design))
     }
 
-    /// A session whose ceiling on the bytes expanded in all is `bytes`.
     fn with_expanded_ceiling<T>(bytes: u64, run: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
         with_session(
             |policy| policy.limits.max_decompressed_bytes_total = bytes,
@@ -1526,8 +1465,6 @@ mod tests {
         )
     }
 
-    /// The `(scope, limit, used, additional)` of an expanded-bytes refusal,
-    /// after it checks that the refusal fuses the session.
     fn expanded_refusal<T: std::fmt::Debug>(
         ctx: &DecodeContext<'_>,
         result: &Result<T, CodecError>,
@@ -1602,8 +1539,6 @@ mod tests {
         });
     }
 
-    /// The limit that refuses an input parse of `text`, and its
-    /// `(dimension, scope, limit, used, additional)`.
     #[track_caller]
     fn input_parse_refusal(
         ctx: &DecodeContext<'_>,

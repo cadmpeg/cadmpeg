@@ -27,10 +27,6 @@ use crate::decode::sketch_transfer::loci::section_saved_entity;
 const EPS_POINT_NONZERO: f64 = 1.0e-12;
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 const EPS_DENOMINATOR_NONZERO: f64 = 1.0e-12;
-/// Bounds every slot of a saved section conic's twelve-slot local system: the two in-plane axis
-/// lengths, their dot product, their `2x2` determinant, and the out-of-plane slots the section
-/// record holds at zero or one. This is a plane record, not the three-dimensional direction pair
-/// of [`cadmpeg_ir::units::OrthonormalFrame3::new`].
 const EPS_SECTION_FRAME_ORTHONORMAL: f64 = 1.0e-9;
 const EPS_PARAMETER_AGREEMENT: f64 = 1.0e-9;
 const EPS_PARAMETER_FULL_TURN: f64 = 1.0e-9;
@@ -397,7 +393,6 @@ pub(in crate::decode) fn saved_section_arc_carrier(
     SectionArcCarrier::new([center_u, center_v], radius)
 }
 
-/// The arc facts recovered from a saved-section row.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::decode) struct SavedSectionArc {
     pub(in crate::decode) center: cadmpeg_ir::units::FinitePoint2,
@@ -786,8 +781,6 @@ fn saved_points_coincide(first: [f64; 2], second: [f64; 2]) -> bool {
     points_agree_within(first, second, EPS_PARAMETER_AGREEMENT)
 }
 
-/// The closed profiles of the saved curves: the full circles, then the loops
-/// that the other curves close, by their least external id.
 pub(in crate::decode) fn saved_profile_chains(
     sketch: &SketchId,
     geometries: &[(u32, SectionGeometry)],

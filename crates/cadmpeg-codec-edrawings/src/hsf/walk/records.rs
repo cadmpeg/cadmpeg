@@ -12,23 +12,15 @@ use super::{
     PRECISION_BYTE_VERSION,
 };
 
-/// Marker byte of the application user-data envelope (`[`).
 const USER_DATA_MARKER: u8 = 0xbe;
-/// Declared length carried by the terminal user-data envelope.
 const TRAILER_DECLARED_LEN: u32 = 9;
-/// Size of one DIB bitmap carrier inside a terminal bitmap envelope.
 const BITMAP_CARRIER_LEN: u32 = 96;
-/// Size of the `BITMAPINFOHEADER` prefix inside a bitmap carrier.
 const DIB_HEADER_LEN: u32 = 40;
-/// Zero bytes following the revision in a plain terminal envelope.
 const TRAILER_ZERO_BYTES: usize = 12;
-/// Maximum bitmap width or height accepted in a terminal envelope.
 // resource-cap: MAX_BITMAP_DIM = 2
 const MAX_BITMAP_DIM: u32 = 4096;
-/// Maximum parameter width accepted on shell or grid attributes.
 // resource-cap: MAX_PARAMETER_WIDTH = 2
 const MAX_PARAMETER_WIDTH: u8 = 128;
-/// Supported second-word mask bits on `R` rendering options records.
 const RENDER_HIGH_ALLOWED: u32 = 2
     | 4
     | 0x10
@@ -50,12 +42,8 @@ const RENDER_HIGH_ALLOWED: u32 = 2
     | 0x800_0000
     | 0x1000_0000
     | 0x8000_0000;
-/// Supported third-word mask bits on `R` rendering options records.
 const RENDER_MORE_ALLOWED: u32 = 2 | 4 | 0x100 | 0x200;
 
-/// Returns the byte length of packed quantized values.
-///
-/// Legacy 8-bit XYZ triplets pack to bytes; all other widths pack to 32-bit words.
 fn packed_length(count: u32, width: u8, bits: u8) -> u64 {
     let values = u64::from(count) * u64::from(width);
     if crate::hsf::mesh_decode::is_byte_packed(width, bits) {

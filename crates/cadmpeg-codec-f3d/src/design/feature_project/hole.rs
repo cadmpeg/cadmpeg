@@ -6,10 +6,8 @@ use crate::records::feature::scope::DesignParameterScope;
 
 use crate::records::topology::face::DesignFaceOperand;
 
-/// Tap type of a simple Hole.
 pub(crate) const HOLE_TAP_SIMPLE: u32 = 0;
 
-/// Tap type of a clearance Hole.
 pub(crate) const HOLE_TAP_CLEARANCE: u32 = 1;
 
 /// Whether the face operands of a Hole scope name at most its start face: no

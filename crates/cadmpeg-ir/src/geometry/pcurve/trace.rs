@@ -9,8 +9,6 @@
 use super::PcurveNurbs;
 use crate::math::Point2;
 
-/// Fractions of a span at which it is compared with its curve. An error of
-/// odd shape vanishes at the middle and shows at the quarters.
 const CHECKS: [f64; 3] = [0.5, 0.25, 0.75];
 
 /// One place of a traced pcurve.

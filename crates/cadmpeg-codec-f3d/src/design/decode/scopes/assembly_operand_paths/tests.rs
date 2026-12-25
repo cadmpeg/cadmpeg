@@ -50,7 +50,6 @@ fn write_reference(bytes: &mut [u8], at: usize, index: u32) {
     bytes[at + 1..at + 5].copy_from_slice(&index.to_le_bytes());
 }
 
-/// The wrapper (record 66) of the path record 65, then the next header.
 fn push_wrapper_and_next_header(bytes: &mut Vec<u8>, wrapper_class: [u8; 3]) {
     let mut wrapper = vec![0; 37];
     wrapper[0..4].copy_from_slice(&3_u32.to_le_bytes());
@@ -113,8 +112,6 @@ fn push_guid(bytes: &mut Vec<u8>, guid: &str) {
     }
 }
 
-/// An identity-qualified counted path record whose dynamic class tag is
-/// `class_tag`: one occurrence GUID, then the four identity GUIDs.
 fn identity_qualified_path_bytes(class_tag: [u8; 3], identities: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3_u32.to_le_bytes());
@@ -165,8 +162,6 @@ fn typed_path_record_reads_whatever_its_class_tag() {
     assert!(!path.admitted_by_type());
 }
 
-/// A wide locator (record 64) with or without its transform, then the path
-/// (65), its wrapper (66) and the next header.
 fn wide_envelope_bytes(scope_record_index: u32, transform: bool) -> Vec<u8> {
     let mut locator = vec![0; 68];
     locator[0..4].copy_from_slice(&3_u32.to_le_bytes());
@@ -228,7 +223,6 @@ fn wide_scope_locator_is_admitted_by_its_record_type() {
     }
 }
 
-/// A typed path names a local occurrence by its decimal occurrence key.
 #[test]
 fn typed_path_reads_a_decimal_occurrence_key() {
     use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID as TYPED;
@@ -246,8 +240,6 @@ fn typed_path_reads_a_decimal_occurrence_key() {
     assert_eq!(path.identity_guids().len(), 4);
 }
 
-/// A typed path's identity GUIDs can be followed by a zero word, a list count
-/// and that many counted lists of occurrence identities.
 #[test]
 fn typed_path_reads_a_list_of_four_occurrence_identities() {
     use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID as TYPED;
@@ -398,8 +390,6 @@ fn typed_path_reads_its_occurrence_identity_pairs() {
     );
 }
 
-/// A wide locator's typed path can continue over a second typed path record;
-/// the wrapper then counts and names both records.
 #[test]
 fn wide_locator_path_continues_over_typed_records() {
     use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID as TYPED;

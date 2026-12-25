@@ -42,7 +42,6 @@ impl std::error::Error for HistoryError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MarkOrdinal(usize);
 
-/// A `MEMBER_OF_GROUP` node's image at the mark whose change creates it.
 #[derive(Debug, Clone, Copy)]
 struct Membership {
     created: MarkOrdinal,
@@ -60,7 +59,6 @@ pub struct PartitionHistory {
     redundant: BTreeSet<u32>,
 }
 
-/// Whether a state that holds a node of type `kind` holds topology.
 const fn is_topology(kind: u16) -> bool {
     matches!(kind, BODY | FACE | EDGE | VERTEX)
 }

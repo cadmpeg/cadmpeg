@@ -283,7 +283,6 @@ pub(crate) fn counted_face_references(payload: &[u8]) -> Option<CountedFaceRefer
     })
 }
 
-/// Whether a record is of a class that a face node names as its surface.
 pub(crate) fn surface_carrier(record: &ConsolidatedRecord) -> bool {
     matches!(
         (record.family(), record.class()),
@@ -353,7 +352,6 @@ mod tests {
         ]
     }
 
-    /// Bind edge 4 of the closure stream `data` to its owner occurrences.
     fn bind_edge_four(data: &[u8]) -> Option<[OwnerOccurrence; 2]> {
         let records = consolidated_records(data);
         let journal = AllocationJournal::new(&records);

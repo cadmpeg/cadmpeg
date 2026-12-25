@@ -20,7 +20,6 @@ fn at(u: f64, v: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2::new(u, v)).unwrap()
 }
 
-/// A line from (0, 0) to (4, 0), a circle about (4, 0), and the points `points`.
 fn sketch(points: &[(&str, [f64; 2])]) -> Vec<(SketchEntityId, Option<PlanarCurve>)> {
     let line = PlanarCurve::Line {
         start: at(0.0, 0.0),

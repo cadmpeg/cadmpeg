@@ -10,7 +10,6 @@ use super::{
 };
 use cadmpeg_core::serde_erase::json;
 
-/// Asserts that `namespace` stops loading once `arena_name` is empty.
 #[track_caller]
 fn assert_load_requires_arena(mut namespace: cadmpeg_ir::NativeNamespace, arena_name: &str) {
     namespace

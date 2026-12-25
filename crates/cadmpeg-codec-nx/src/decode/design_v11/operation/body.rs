@@ -15,7 +15,6 @@ use super::{pick, selected, sheet_output, unread, Operands, Stated};
 use crate::native::features::FeatureBooleanKind;
 use crate::native::operation::BodyOperand;
 
-/// The bodies of `operand`, one pick for each body object it names.
 pub(super) fn selection<O: MemberOrder>(operand: &BodyOperand) -> Selection<O> {
     match operand {
         BodyOperand::Unread => unread(),
@@ -29,8 +28,6 @@ pub(super) fn selection<O: MemberOrder>(operand: &BodyOperand) -> Selection<O> {
     }
 }
 
-/// A Boolean of bodies. A tool in the current geometry was not consumed by
-/// the operation, and the record states no disposition of its own.
 pub(super) fn combine(
     kind: FeatureBooleanKind,
     target: &BodyOperand,
@@ -78,7 +75,6 @@ pub(super) fn split(targets: SetSelection, tools: SetSelection) -> FeatureOperat
     }))
 }
 
-/// `operation`, whose one operand is `operand`.
 pub(super) fn of(operand: &BodyOperand, operation: FeatureOperation) -> Stated {
     if operand.known().is_none() {
         Stated::input_unread(operation)

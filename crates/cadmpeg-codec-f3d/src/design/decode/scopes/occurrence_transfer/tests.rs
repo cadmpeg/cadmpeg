@@ -60,14 +60,11 @@ fn context(out: &mut Vec<u8>, component: u32, context: u32, collection: u32) {
     reference(out, component);
     header(out, collection);
 }
-/// Type GUID that `CopyPaste` and `CutPaste` scopes share.
 const PASTE_TYPE: &str = "D57B1A22-9D5A-4D7D-A909-E08C579612CA";
 
 fn fixture(cut: bool, identity: bool, shift: usize) -> (Vec<u8>, DesignParameterScope) {
     fixture_with(cut, identity, shift, false)
 }
-/// A paste scope with a localized kind, an 88-byte tail, and for a copy the
-/// 58-byte relation, typed through the shared paste GUID.
 fn localized_fixture(cut: bool, shift: usize) -> (Vec<u8>, DesignParameterScope) {
     fixture_with(cut, false, shift, true)
 }
@@ -552,8 +549,6 @@ fn a_component_after_its_relation_is_not_joined_to_the_occurrence() {
     assert_eq!(intent.component_record_index, None);
 }
 
-/// The scope of `bytes`, a changed [`fixture`] whose scope starts `inserted`
-/// bytes later.
 fn moved(bytes: &[u8], scope: &DesignParameterScope, inserted: usize) -> DesignParameterScope {
     let start = scope.byte_offset() + u64::try_from(inserted).unwrap();
     parse(bytes, start, false).unwrap()

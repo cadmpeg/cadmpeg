@@ -17,8 +17,6 @@ use crate::test_support::parasolid::triangle_body;
 use crate::writer::SourceInput;
 use crate::{SemanticFidelity, SemanticPath, SldprtCodec, Written};
 
-/// The losses of a part written as stored name the records that differ from
-/// the source, and a decode the session refuses refuses the write.
 #[test]
 fn stored_losses_name_the_records_that_differ_from_the_source() {
     let image = sldprt_with_body(&triangle_body());

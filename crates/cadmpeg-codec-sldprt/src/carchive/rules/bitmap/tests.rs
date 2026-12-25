@@ -22,7 +22,6 @@ fn a_sketch_picture_tail_is_u32_zero_or_one() {
     }
 }
 
-/// A u16, the u16 length of `image` and `image`, then the next object.
 fn image_then_object(image: &[u8], stated: u16) -> (Vec<u8>, usize, usize) {
     let mut bytes = vec![0, 0];
     bytes.extend(stated.to_le_bytes());

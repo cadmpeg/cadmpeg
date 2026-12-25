@@ -9,7 +9,6 @@ use cadmpeg_core::CodecError;
 use super::DecodeResult;
 use crate::unknown::part::{charged, name_released, needs, Cause, GivenUpRecord};
 
-/// One give-up loss of the report and the records it drops.
 struct Charge {
     /// The loss's index in the report.
     at: usize,
@@ -174,7 +173,6 @@ impl DecodeResult {
     }
 }
 
-/// The id of each record of the arenas of `ir`.
 fn record_ids(ir: &crate::CadIr) -> BTreeSet<String> {
     ir.arenas()
         .record_ids()
@@ -184,9 +182,6 @@ fn record_ids(ir: &crate::CadIr) -> BTreeSet<String> {
         .collect()
 }
 
-/// Names in the charge at `index` each record that needs, transitively, a
-/// record it names, other than one with a give-up of its own or one an
-/// earlier charge names.
 fn reach(
     charges: &mut [Charge],
     index: usize,

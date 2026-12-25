@@ -20,8 +20,6 @@ fn write(ir: &CadIr, version: RhinoArchiveVersion) -> (ExportReport, CadIr) {
     (report, decoded)
 }
 
-/// The export report, the decoded document, and the messages of the decode
-/// losses and notes.
 fn write_and_read(ir: &CadIr, version: RhinoArchiveVersion) -> (ExportReport, CadIr, Vec<String>) {
     let (report, decoded) = write_and_decode(ir, version);
     let messages = decoded
@@ -89,8 +87,6 @@ fn an_archive_70_cage_reports_its_end_sharpness() {
     assert_eq!(decoded.geometry.bodies.len(), 2);
 }
 
-/// A cage body written as a mesh of the cage's control net, with a loss that
-/// names the cage and its body.
 fn assert_control_mesh(report: &ExportReport, decoded: &CadIr, cage: &CageBody) {
     assert!(
         report.losses.iter().any(|loss| {
@@ -139,8 +135,6 @@ fn an_archive_50_cage_body_is_written_as_a_subd_mesh_proxy() {
     );
 }
 
-/// A document of the planar tetrahedron and a T-spline cage body of
-/// `two_quad_cage`, named and colored.
 fn t_spline_cage_body() -> (CadIr, CageBody, Color) {
     let mut ir = planar_tetrahedron();
     let cage = push_cage(&mut ir, "rhino", two_quad_cage());

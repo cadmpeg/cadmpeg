@@ -49,7 +49,6 @@ pub fn f32_from_f64(value: f64) -> Option<f32> {
     }
 }
 
-/// The integral part of `value`, where `range` holds it.
 fn truncated_within(value: f64, range: Range<f64>) -> Option<f64> {
     let value = value.trunc();
     range.contains(&value).then_some(value)

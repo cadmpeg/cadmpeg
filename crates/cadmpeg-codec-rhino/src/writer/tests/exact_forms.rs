@@ -21,7 +21,6 @@ use cadmpeg_ir::units::FiniteVector;
 use super::{adjacent_quad_sheet, polygon_sheet, written};
 use crate::loss::RhinoLossCode;
 
-/// Distance within which a written NURBS form lies on its analytic source.
 const EXACT_FORM_AGREEMENT: f64 = 1e-9;
 
 const RADIUS: f64 = 2.0;
@@ -53,9 +52,6 @@ fn half_cylinder_sheet() -> CadIr {
     cylinder_sheet(PI)
 }
 
-/// The part of the cylinder of radius 2 about the z axis over angles
-/// `[0, sweep]` and heights `[0, 3]`, bounded by two arcs and two rulings, each
-/// with its line pcurve on the cylinder.
 fn cylinder_sheet(sweep: f64) -> CadIr {
     let far = Vector3::new(sweep.cos(), sweep.sin(), 0.0);
     let at = |direction: Vector3, z| Point3::new(RADIUS * direction.x, RADIUS * direction.y, z);
@@ -192,8 +188,6 @@ fn a_cylinder_face_with_arc_edges_is_written_as_its_rational_nurbs_form() {
         .expect("the round trip keeps its measured geometry");
 }
 
-/// The first half circle of the sheet with two pcurves, in the order in which
-/// its coedge walks them. `against` runs both pcurves from π to 0.
 fn sheet_with_two_pcurves_on_an_arc(against: bool) -> CadIr {
     let mut ir = half_cylinder_sheet();
     let (start, direction, ranges) = if against {
@@ -259,9 +253,6 @@ fn the_pcurves_of_one_coedge_join_in_traversal_order() {
     }
 }
 
-/// The two pcurves of a three-quarter arc meet at 60 degrees, and only their
-/// records state intervals. The end of the first one lies nearer the start of the
-/// arc than its end, so the ends of one pcurve do not tell its direction.
 #[test]
 fn the_pcurves_of_one_coedge_take_one_direction() {
     let [joint, sweep] = [PI / 3.0, 1.5 * PI];

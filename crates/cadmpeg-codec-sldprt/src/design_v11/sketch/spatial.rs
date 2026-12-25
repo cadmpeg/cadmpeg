@@ -33,28 +33,20 @@ use crate::design_read::spatial_sketches::{
     SpatialSketchGeometryDefinition as Geometry,
 };
 
-/// A spatial sketch, its entities, and its relations.
 #[derive(Debug)]
 pub(in crate::design_v11) struct Restated {
     pub(in crate::design_v11) sketch: SpatialSketch,
     pub(in crate::design_v11) configuration: Option<String>,
     pub(in crate::design_v11) entities: Vec<SketchEntity<Spatial>>,
     pub(in crate::design_v11) constraints: Vec<SketchConstraint<Spatial>>,
-    /// The lines with no direction, stated by their native kind.
     pub(in crate::design_v11) native_entities: Vec<SpatialSketchEntityId>,
-    /// The relations stated by their native kind.
     pub(in crate::design_v11) native_relations: Vec<SpatialSketchConstraintId>,
-    /// The dimensions that bind no parameter of the design.
     pub(in crate::design_v11) unbound: Vec<SpatialSketchConstraintId>,
-    /// The entities whose point record is no position of a hole
-    /// ([`crate::design_read::sketches::Helper::no_position`]).
     pub(in crate::design_v11) helper_points:
         HashMap<SpatialSketchEntityId, crate::design_read::sketches::Helper>,
 }
 
 impl Restated {
-    /// The points of the sketch that are positions of a hole, each with its
-    /// place in model space: no construction points and no helper points.
     pub(in crate::design_v11) fn position_points(
         &self,
     ) -> impl Iterator<Item = (&SketchEntity<Spatial>, [f64; 3])> {
@@ -72,8 +64,6 @@ impl Restated {
     }
 }
 
-/// State `read` as the sketch of `owner`, whose selections anchor at `at`. Its
-/// dimensions bind the parameters of the tree.
 pub(super) fn restate(
     owner: &FeatureId,
     read: &record::SpatialSketch,
@@ -224,8 +214,6 @@ fn curve(geometry: &record::SpatialSketchGeometry) -> Option<SpatialCurve> {
     }
 }
 
-/// The parameter that the dimension `kind` names and the quantity it
-/// measures: that of the value its record stores for a native dimension.
 fn dimension<'k>(kind: &'k Kind, records: &Records<'_>) -> Option<(&'k ParameterId, Quantity)> {
     match kind {
         Kind::PointLineDistance { parameter, .. } => Some((parameter, Quantity::LENGTH)),
@@ -236,8 +224,6 @@ fn dimension<'k>(kind: &'k Kind, records: &Records<'_>) -> Option<(&'k Parameter
     }
 }
 
-/// The entities of one spatial sketch. Its relations name no point of a
-/// curve.
 struct Places<'a>(HashMap<&'a SpatialSketchEntityId, &'a record::SpatialSketchGeometry>);
 
 impl SketchPlaces<Spatial> for Places<'_> {

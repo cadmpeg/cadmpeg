@@ -671,7 +671,6 @@ mod carrier_admission;
 
 const ELLIPSE_TYPE: u8 = 0x1e;
 
-/// A complete positional ellipse body with the given flip-slot bytes.
 fn ellipse_body(flip: &[u8]) -> Vec<u8> {
     let mut body = super::POSITIONAL_CONIC_GENERAL_INFO.to_vec();
     body.extend_from_slice(flip);
@@ -680,7 +679,6 @@ fn ellipse_body(flip: &[u8]) -> Vec<u8> {
     body
 }
 
-/// An `ent_list(conic)` section whose one row carries the given flip-slot bytes.
 fn ellipse_section(flip: &[u8]) -> Vec<u8> {
     let mut section = b"ent_list(conic)\0\xf2\xf7\x0e\xe2\x2b\xe3\x2b".to_vec();
     section.extend([ELLIPSE_TYPE, 0xe2]);

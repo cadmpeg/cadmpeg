@@ -36,7 +36,6 @@ use crate::writer::primitives::f3d_native;
 
 use super::design::Edit;
 
-/// The parameter edits of a patch, and the byte patches that write them.
 pub(super) struct Parameters {
     changes: BTreeMap<ParameterId, Change>,
     bulk: BTreeMap<String, Vec<Replacement>>,
@@ -44,8 +43,6 @@ pub(super) struct Parameters {
     pub(super) written: BTreeMap<ParameterId, Written>,
 }
 
-/// The expression text and the cached value that a byte patch stores in a
-/// parameter record.
 pub(in crate::writer) struct Written {
     pub(in crate::writer) expression: Option<String>,
     pub(in crate::writer) value: Option<CellValue>,
@@ -339,8 +336,6 @@ impl Replacement {
 }
 
 impl Change {
-    /// Whether `read`, the parameter as the written archive states it, holds
-    /// the edit. `records` are the stored records of that archive.
     fn reads_back(
         &self,
         read: Option<&DesignParameter>,

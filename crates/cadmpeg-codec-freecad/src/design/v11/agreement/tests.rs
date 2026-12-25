@@ -17,8 +17,6 @@ use crate::FcstdCodec;
 
 const LENGTH: &str = "fcstd:design:parameter#Box:Length";
 
-/// A box whose length stores `stored` and is bound to `formula`, beside a
-/// sheet of the cells `(address, content)`.
 fn document(stored: f64, formula: &str, cells: &[(String, String)]) -> String {
     let count = cells.len();
     let cells = cells
@@ -48,7 +46,6 @@ fn cells(cells: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The decoded document, and the messages of its disagreement losses.
 fn decode(document: &str) -> (CadIr, Vec<String>) {
     let decoded = FcstdCodec
         .decode(

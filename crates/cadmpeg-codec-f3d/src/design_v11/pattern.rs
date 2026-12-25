@@ -37,8 +37,6 @@ use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
 const EPS_DIRECTION_AGREEMENT: f64 = 1e-9;
 
-/// Give the parameters that state an instance count of a pattern or the face
-/// count of a mesh reduction an integer value.
 pub(crate) fn type_counts<'a>(
     features: impl IntoIterator<Item = &'a Feature>,
     scopes: &[DesignParameterScope],
@@ -114,8 +112,6 @@ pub(crate) fn type_counts<'a>(
     }
 }
 
-/// Give the parameters that state an instance count of a sketch pattern an
-/// integer value.
 pub(crate) fn type_sketch_counts(
     sketches: &crate::design::sketches::Sketches,
     parameters: &mut [DesignParameter],
@@ -144,7 +140,6 @@ pub(crate) fn type_sketch_counts(
     }
 }
 
-/// Whether the source stores `parameter` with the role `role`.
 pub(super) fn has_role(parameter: &DesignParameter, role: &str) -> bool {
     matches!(
         parameter.source_settings.get(&cadmpeg_ir::codec_name!("f3d:role")),
@@ -313,8 +308,6 @@ pub(super) fn rectangular(
     Some(operation)
 }
 
-/// State a stored Compute option as the method of feature seeds. For face seeds
-/// it is a native option, and for body seeds a source setting.
 pub(super) fn state_compute_option(
     option: u32,
     seeds: &mut PatternSeeds,
@@ -345,8 +338,6 @@ pub(super) fn state_compute_option(
     );
 }
 
-/// The instance that a stored key suppresses: an odd position of a symmetric
-/// direction lies along it, and an even one lies against it.
 fn suppressed_instance(
     stored: &DesignRectangularPatternConstruction,
     key: u32,
@@ -354,7 +345,6 @@ fn suppressed_instance(
     instance(stored, suppressed_instance_position(key)?)
 }
 
-/// The instance at `position` of the grid of the pattern.
 fn instance(
     stored: &DesignRectangularPatternConstruction,
     position: [u32; 2],
@@ -374,9 +364,6 @@ fn instance(
     Some(InstanceIndex(vec![index[0]?, index[1]?]))
 }
 
-/// Whether the run of `axis` lies on both sides of its seed. The second
-/// generated frame of the one active run lies opposite the first one where it
-/// does.
 fn symmetric(stored: &DesignRectangularPatternConstruction, axis: usize) -> Option<bool> {
     if let Some(distribution) = stored.distribution() {
         let sides = [&distribution.symmetric, &distribution.symmetric_two];
@@ -390,7 +377,6 @@ fn symmetric(stored: &DesignRectangularPatternConstruction, axis: usize) -> Opti
     Some(first.dot(second) < 0.0)
 }
 
-/// The displacement from the seed to the instance at `position` of the run.
 fn displacement(stored: &DesignRectangularPatternConstruction, position: usize) -> Option<Vector3> {
     let mut frames = stored.instances()?.frames();
     let seed = &frames.next()?.transform.value;
@@ -402,9 +388,6 @@ fn displacement(stored: &DesignRectangularPatternConstruction, position: usize) 
     ))
 }
 
-/// The origin axis that the selection of a kind-`8` direction `record` names,
-/// where `direction`, the direction of the run, lies along that axis. An axis
-/// across the direction charges the disagreement of the record.
 fn origin_axis(
     record: &DesignRectangularPatternDirection,
     direction: Option<UnitVector3>,

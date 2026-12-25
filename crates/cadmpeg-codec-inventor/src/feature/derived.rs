@@ -103,8 +103,6 @@ pub(super) fn parser(
     }
 }
 
-/// The version-dependent layout of the two records. The source property holds
-/// the stamps of its version's content header; the component holds none.
 #[derive(Clone, Copy)]
 struct Shape {
     source_stamps: usize,
@@ -301,10 +299,6 @@ pub(crate) fn operands<'a>(
     matches.next().is_none().then_some((source, transform))
 }
 
-/// The external-reference entry whose path leaf the feature label names.
-///
-/// The label text, or the text after its last `::`, must equal that leaf,
-/// ignoring ASCII case. Zero matches and more than one match name nothing.
 pub(crate) fn external_document<'a>(
     name: Option<&str>,
     references: impl IntoIterator<Item = (&'a str, &'a str)>,

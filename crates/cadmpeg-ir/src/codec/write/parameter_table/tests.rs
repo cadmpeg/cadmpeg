@@ -4,7 +4,6 @@ use super::*;
 use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::expr::{Neutral, Node};
 
-/// Parameter `n`, whose expression is the sum of `reads`.
 fn parameter(n: usize, reads: &[usize]) -> (ParameterId, Option<Expression>) {
     let sum = reads
         .iter()
@@ -22,9 +21,6 @@ fn id(n: usize) -> ParameterId {
     ParameterId::mint(format!("test:table:parameter#{n}")).expect("identity grammar")
 }
 
-/// The rows of the table of `parameters`, each with whether its expression
-/// states it, the positions it leaves out, and those that close a cycle. The
-/// parameters `valued` have a stored value.
 fn table(
     parameters: &[(ParameterId, Option<Expression>)],
     valued: &[usize],

@@ -35,7 +35,6 @@ fn a_span_gives_the_sketch_lines_whose_references_start_in_it() {
     assert_eq!(exact.lines("lane", &(10..50)), [line(10), line(40)]);
 }
 
-/// A face reference that starts at `start` and whose first hop has the producer `fid`.
 fn reference(start: usize, fid: u32) -> crate::carchive::reader::WalkedFaceReference {
     crate::carchive::reader::WalkedFaceReference {
         start,
@@ -91,7 +90,6 @@ fn a_span_gives_the_one_face_of_this_part_that_its_references_name() {
     assert_eq!(exact.sole_foreign_face("lane", &(0..100)), None);
 }
 
-/// The bodies of a feature are the first run of body components in its object, each once.
 #[test]
 fn a_span_gives_the_first_run_of_its_bodies() {
     use crate::carchive::reader::WalkedEntity;

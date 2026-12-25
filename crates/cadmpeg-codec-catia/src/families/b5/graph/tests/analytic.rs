@@ -1008,7 +1008,6 @@ fn an_arc_has_its_native_parameter_at_each_station() {
     }
 }
 
-/// The unit plane `x = 0` with U along Y and V along Z.
 fn unit_plane_record(object_id: u32) -> B5Record {
     use crate::layout::b5_plane_payload as layout;
     let mut payload = vec![0; layout::LEN];

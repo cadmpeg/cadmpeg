@@ -15,25 +15,16 @@ use cadmpeg_ir::units::Tolerances;
 use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
 
-/// The tolerance of a value that is neither a length nor an angle: relative
-/// for a magnitude above 1, and absolute below it.
 const RELATIVE: f64 = 1e-9;
 
-/// The components of a rotation that the decoder computes from the stored
-/// axis and angle, where other values can state the same rotation.
 const DERIVED: [&str; 3] = [
     "AttachmentOffset.Rotation.Yaw",
     "AttachmentOffset.Rotation.Pitch",
     "AttachmentOffset.Rotation.Roll",
 ];
 
-/// The component whose value states a rotation modulo whole turns.
 const TURN: &str = "AttachmentOffset.Rotation.Angle";
 
-/// Evaluates the neutral expression of each parameter of `stored` that an
-/// `ExpressionEngine` binds, and states the source's text where the value is
-/// not the one the property stores, with a loss. An expression that reads a
-/// value the file does not decide is not tested.
 pub(super) fn check(
     parameters: &mut [DesignParameter],
     stored: [&[StoredParameter]; 2],
@@ -94,12 +85,10 @@ fn tree(parameter: &DesignParameter) -> Option<&Node<ParameterRef>> {
     }
 }
 
-/// The value that `parameter` stores, as an expression's value.
 fn held(parameter: &DesignParameter) -> Option<Value> {
     cache_value(parameter.kind.as_ref()?, parameter.value.as_ref()?)
 }
 
-/// The distinct references of `tree`, in order of first use.
 fn references(tree: &Node<ParameterRef>) -> Vec<ParameterRef> {
     let mut found = Vec::new();
     let mut pending = vec![tree];
@@ -116,7 +105,6 @@ fn references(tree: &Node<ParameterRef>) -> Vec<ParameterRef> {
     found
 }
 
-/// The parameter of this document that `reference` names.
 fn target(reference: &ParameterRef) -> Option<&str> {
     match (&reference.target, &reference.through) {
         (RefTarget::Parameter(id), None) => Some(id.as_str()),
@@ -124,8 +112,6 @@ fn target(reference: &ParameterRef) -> Option<&str> {
     }
 }
 
-/// The value of each parameter: the stored one, or for a parameter that stores
-/// none, such as a formula cell, the one its expression gives.
 struct Values {
     known: HashMap<String, Option<Value>>,
 }
@@ -145,8 +131,6 @@ impl Values {
         values
     }
 
-    /// Gives the parameter `root` a value, after the parameters its expression
-    /// reads. A parameter whose expression reads itself has none.
     fn settle<'p>(&mut self, root: &'p str, records: &HashMap<&'p str, &'p DesignParameter>) {
         let mut open = HashSet::new();
         let mut pending = vec![root];
@@ -187,7 +171,6 @@ impl Values {
     }
 }
 
-/// The parameters that `tree` reads.
 fn reads(tree: &Node<ParameterRef>) -> impl Iterator<Item = &str> {
     let mut pending = vec![tree];
     std::iter::from_fn(move || {
@@ -203,9 +186,6 @@ fn reads(tree: &Node<ParameterRef>) -> impl Iterator<Item = &str> {
     })
 }
 
-/// Whether `evaluated` is `held`: a length and an angle within the document's
-/// tolerance, the angle modulo whole turns where `turn`, another number within
-/// a relative tolerance, and a Boolean or a text exactly.
 fn agree(evaluated: &Value, held: &Value, turn: bool, tolerances: &Tolerances) -> bool {
     let (
         Value::Number {
@@ -235,7 +215,6 @@ fn agree(evaluated: &Value, held: &Value, turn: bool, tolerances: &Tolerances) -
     left == right && difference <= allowed
 }
 
-/// A value for a loss: a number in the canonical unit of its quantity.
 fn spelling(value: &Value) -> String {
     match value {
         Value::Number { value, quantity } => match *quantity {

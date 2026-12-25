@@ -116,9 +116,6 @@ const BRACKET: &str = "f3d:model:component#bracket";
 const BOLT: &str = "f3d:model:component#bolt";
 const ROOT_OCCURRENCE: &str = "f3d:model:occurrence#root-context";
 
-/// The root component, placed by its identity occurrence, holds two
-/// placements of a bracket, which holds one bolt; the decoder lists the bolt
-/// of each placement.
 fn shared_bracket() -> CadIr {
     let mut ir = CadIr::empty();
     let mut root_occurrence = occurrence(ROOT_OCCURRENCE, ROOT_COMPONENT, 0.0);
@@ -348,7 +345,6 @@ fn placements_that_agree_state_no_override() {
         .all(|occurrence| occurrence.overrides.is_empty()));
 }
 
-/// A joint whose second operand is `selected`.
 fn bolt_joint(selected: &str, path: &[&str]) -> Vec<ScopeJoint> {
     let mut bolt = Operand::occurrence(occurrence_id(selected), "bolt".to_owned(), Vec::new());
     if let OperandContainer::Occurrence {
@@ -364,7 +360,6 @@ fn bolt_joint(selected: &str, path: &[&str]) -> Vec<ScopeJoint> {
     )]
 }
 
-/// The container of the second operand of the only joint.
 fn bolt_container(joints: &[ScopeJoint]) -> &OperandContainer {
     let [joint] = joints else { panic!("one joint") };
     &joint.connectors[1].operand.container
@@ -604,8 +599,6 @@ fn selected_world_pose(ir: &CadIr, joints: &[ScopeJoint]) -> Transform {
     pose
 }
 
-/// The world pose of the joint origin: the world pose of the occurrence the
-/// operand reaches, followed by the stored connector frame.
 fn selected_joint_origin(ir: &CadIr, joints: &[ScopeJoint]) -> Transform {
     selected_world_pose(ir, joints)
         .compose(joints[0].connectors[1].frame)
@@ -670,10 +663,6 @@ fn a_two_level_reference_keeps_the_outer_insertion_and_native_keys() {
     assert_eq!(selected_joint_origin(&ir, &joints), original);
 }
 
-/// A joint operand names an inserted-document instance in `occurrence_path` by
-/// the final segment of its identity, not by its design key: a consumer finds
-/// a path element by the end of an occurrence identity, which for an external
-/// placement is `xref-N-M`.
 #[test]
 fn an_operand_names_an_external_instance_by_its_identity_segment() {
     const KEY: &str = "cb5cf1ed-f1ee-4933-8103-02ea3faf9dd6";

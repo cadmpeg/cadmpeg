@@ -185,8 +185,6 @@ fn surface_trim_rejects_nonzero_cell_table_tail() {
     assert!(decode(&bytes, &scope).is_none());
 }
 
-/// The header of the scope at record 800, a run of the piece lists `lists`, and
-/// the reference to its tool group.
 fn scope_with_lists(property_flag: u8, lists: &[u32]) -> (Vec<u8>, DesignParameterScope) {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"344", 800);
@@ -218,9 +216,6 @@ fn piece_list(bytes: &mut Vec<u8>, record: u32, recipes: &[u32]) {
     bytes.extend_from_slice(&[0; 9]);
 }
 
-/// A recipe record whose first operand is the name `6` of the face that the
-/// Design feature 304 generates, with the token integer `number`, and whose
-/// second operand has a name without a Design reference.
 fn recipe(bytes: &mut Vec<u8>, record: u32, number: u32) {
     indexed_header(bytes, *b"411", record);
     bytes.extend_from_slice(&[0; 10]);

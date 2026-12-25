@@ -130,7 +130,6 @@ fn a_path_to_another_target_type_does_not_take_owners_from_its_chain() {
     assert!(super::super::super::component_path_pose(&body, None).is_some());
 }
 
-/// The stored `Properties.dat` payload of an assembly document.
 fn assembly_properties() -> Vec<u8> {
     let properties = br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     let mut framed = u32::try_from(properties.len())
@@ -188,7 +187,6 @@ fn a_legacy_chain_record_names_the_target_entity_and_the_identity_of_its_placeme
     }
 }
 
-/// A placement at 7 cm that states no owner.
 fn placement() -> Vec<u8> {
     super::super::occurrence_record_with_serializer_magic(
         ROLE,
@@ -199,8 +197,6 @@ fn placement() -> Vec<u8> {
     )
 }
 
-/// A document that merges no member, with one placement and own paths at
-/// 12 cm, 13 cm and so on with these chains.
 fn document(mut placement: Vec<u8>, chains: &[&[u64]]) -> Vec<u8> {
     placement[4..7].copy_from_slice(b"256");
     let mut bulk = placement;
@@ -318,9 +314,6 @@ fn a_compact_placement_that_no_own_path_places_reports_its_insertion_frame() {
     }
 }
 
-/// The nested component design with one placement in the component `owner`
-/// and one own path of it. Occurrences 401 and 404 place component 201 in the
-/// root component 101, and occurrences 402 and 403 place component 301 in 201.
 fn nested_document(owner: u64, chain: &[u64]) -> Vec<u8> {
     let mut placement =
         super::super::repeated_target_occurrence_record(ROLE, PLACEMENT, 1, Some(translation(7.0)));

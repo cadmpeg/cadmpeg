@@ -24,7 +24,6 @@ use crate::{SourceProvenance, StreamName};
 
 const BODY: &str = "test:model:body#1";
 
-/// The place of the identity `id` of a component with the key `part`.
 fn in_part(id: &str) -> Option<String> {
     id.strip_prefix("test:")
         .map(|rest| format!("test:part@{rest}"))
@@ -37,7 +36,6 @@ fn with_ctx<T>(check: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
     check(&ctx)
 }
 
-/// A decode of `file` whose document names the body [`BODY`] `name`.
 fn decoded(file: &[u8], name: &str) -> Decoded {
     let mut ir = CadIr::empty();
     let entry = NameEntry {
@@ -201,7 +199,6 @@ fn the_losses_of_a_component_name_its_records_and_its_streams() {
     assert_eq!(plain.entity.as_deref(), Some("test:part@model:body#1"));
 }
 
-/// The source stream that the provenance of `loss` names.
 fn stream_of(loss: &LossNote) -> Option<&str> {
     let provenance = loss.provenance.as_ref()?;
     provenance.source_stream().map(StreamName::as_str)

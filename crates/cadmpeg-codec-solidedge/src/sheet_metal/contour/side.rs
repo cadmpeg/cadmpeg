@@ -11,7 +11,6 @@ use crate::sketches::current_members::{curve_ends, EPS_ENDPOINT};
 
 type Point = (f64, f64);
 
-/// How the start of the walk of a profile is read.
 const FIRST_FREE_END: &str =
     "the walk is read from the free end of the first profile member, with \
                               side value 1 on its left";
@@ -20,7 +19,6 @@ const STORED_DIRECTION: &str =
 const FIRST_NEIGHBOUR: &str = "the first profile member has a neighbour at each end, and the walk \
                                is read towards the neighbour that is listed first";
 
-/// The chain walk of a profile, relative to one of its curves.
 #[derive(Debug, PartialEq, Eq)]
 struct Walk {
     /// The walk runs against the stored direction of the curve.
@@ -29,8 +27,6 @@ struct Walk {
     assumed: &'static str,
 }
 
-/// The curves other than `index` that have an end at end `side` of it, each
-/// with the end that joins.
 fn neighbours(curves: &[[Point; 2]], index: usize, side: usize) -> Vec<(usize, usize)> {
     let at = curves[index][side];
     curves
@@ -47,9 +43,6 @@ fn neighbours(curves: &[[Point; 2]], index: usize, side: usize) -> Vec<(usize, u
         .collect()
 }
 
-/// The walk along the open chain `curves`, which are in member list order,
-/// relative to the curve `target`. The walk starts at the free end of the
-/// first curve.
 fn walk(curves: &[[Point; 2]], target: usize) -> Result<Walk, String> {
     if curves.is_empty() {
         return Err("the profile has no line or arc".to_owned());
@@ -94,9 +87,6 @@ fn walk(curves: &[[Point; 2]], target: usize) -> Result<Walk, String> {
         .ok_or_else(|| "the first curve of the sketch is not in the profile".to_owned())
 }
 
-/// The side of the first curve of the sketch of `profile` on which the
-/// thickness lies, and the assumption that gives the start of the walk.
-/// `left` states that the thickness lies on the left of the walk.
 pub(super) fn thickness_side(
     ir: &CadIr,
     cluster: &Cluster<'_>,

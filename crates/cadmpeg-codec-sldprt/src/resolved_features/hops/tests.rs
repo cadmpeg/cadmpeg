@@ -11,7 +11,6 @@ const SIDE: &str = "moFromSktEntSurfIdRep_c";
 const END: &str = "moEndFaceSurfIdRep_c";
 const FILLET: &str = "moFilletSurfIdRep_c";
 
-/// The hops of each vector of `lane`, in stream order.
 fn hops(
     lane: &FeatureInputLane,
     declared: &[&str],
@@ -32,7 +31,6 @@ fn lane(vectors: &[&[Option<Hop<'_>>]]) -> FeatureInputLane {
     lane.lane()
 }
 
-/// The lane whose one vector, of a face, holds `hops`.
 fn face_lane(hops: &[Option<Hop<'_>>]) -> FeatureInputLane {
     let mut lane = lane(&[hops]);
     let vector = lane.edge_selections.remove(0);
@@ -227,7 +225,6 @@ fn face_id_list_builds_persistent_words_and_checks_own_width() {
     assert_eq!(super::face_id_list("moUnknown_c", 20, 1, &[]), None);
 }
 
-/// The code and the count of own words of the classes of bent, drafted, blended and side faces.
 #[test]
 fn an_identity_class_gives_its_code_and_takes_its_own_words() {
     for (class, code, words) in [
@@ -346,8 +343,6 @@ fn tags_that_join_only_the_same_class_take_their_declaration_order() {
     );
 }
 
-/// The own-word counts of the classes the table holds, and none for a class
-/// that wraps another hop.
 #[test]
 fn own_words_states_the_count_of_a_class_that_wraps_nothing() {
     assert_eq!(super::own_words(SIDE), Some(1));
@@ -355,9 +350,6 @@ fn own_words_states_the_count_of_a_class_that_wraps_nothing() {
     assert_eq!(super::own_words("moMirPatternSurfIdRep_c"), None);
 }
 
-/// A run of `FACE_ID_2001` lists ends at the first word that no class of
-/// established own-word count delimits: `face_list_prefix` keeps the lists
-/// before it, and `face_lists` states the run only when they fill it.
 #[test]
 fn a_face_list_prefix_ends_at_a_class_whose_own_words_the_table_does_not_hold() {
     let side: &[i64] = &[74, 9, 100, 0, 4];

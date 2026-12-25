@@ -403,9 +403,6 @@ fn part_operation_one_is_a_new_body_and_three_is_a_join() {
     assert_eq!(f.admitted_with_op(), Err(NativeReason::Slot(1)));
 }
 
-/// A surface loft fixture: slot 6 holds the result wrapper, slot 13 is null,
-/// the first section is the face loop (its `source_value` is its own source
-/// index), and the second section selects a sketch wire.
 fn surface_fixture() -> Fixture {
     let mut f = Fixture::new();
     f.source = test_feature(20, 14, &[(0, 0), (1, 1), (2, 2), (9, 3), (10, 4), (6, 5)]);

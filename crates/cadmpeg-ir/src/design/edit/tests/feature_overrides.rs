@@ -3,8 +3,6 @@
 
 use super::*;
 
-/// A point datum on one unread coincident input, at (1, 0, 0) in the active
-/// configuration and at (2, 0, 0) in configuration 2.
 fn point_datum(key: u32) -> Feature {
     let point = |x: f64| FinitePoint3::from_coordinates(real(x), real(0.0), real(0.0));
     let unread = Selection {

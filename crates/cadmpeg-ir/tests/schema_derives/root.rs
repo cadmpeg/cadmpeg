@@ -23,8 +23,6 @@ use cadmpeg_ir::{
     cadir_json_schema, CadIr, Exactness, SourceObjectAssociation, StreamName, IR_VERSION,
 };
 
-/// No committed schema reaches these types. The sidecar schema leaves
-/// `report` open.
 #[test]
 fn every_part_of_the_uncommitted_schemas_has_a_description() {
     macro_rules! check {

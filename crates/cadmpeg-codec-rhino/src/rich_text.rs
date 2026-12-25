@@ -38,12 +38,8 @@ const HIGH: [Option<char>; 32] = [
     Some('Ÿ'),
 ];
 
-/// The destinations whose content no text shows.
 const HIDDEN: [&str; 5] = ["fonttbl", "colortbl", "stylesheet", "info", "pict"];
 
-/// The plain form of a stored text, with a line feed between its lines. A
-/// text that is not RTF is plain already. `None` where the text's characters
-/// do not read.
 pub(crate) fn plain(text: &str) -> Option<String> {
     let text = match text.find("{\\rtf") {
         Some(start) => Reader::new(&text[start..]).read()?,
@@ -52,21 +48,15 @@ pub(crate) fn plain(text: &str) -> Option<String> {
     Some(stacked_fractions(&text))
 }
 
-/// `text` with a line feed between its lines.
 pub(crate) fn line_feeds(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// Whether `text` has a field, which the application evaluates when it shows
-/// the text.
 pub(crate) fn has_field(text: &str) -> bool {
     text.find("%<")
         .is_some_and(|start| text[start..].contains(">%"))
 }
 
-/// A stacked fraction is `[[`, the delimiter `/` or `|` or none, the
-/// numerator, that delimiter or `/`, the denominator, and `]]`. A space keeps it apart from a whole number
-/// before it.
 fn stacked_fractions(text: &str) -> String {
     let mut plain = String::new();
     let mut rest = text;

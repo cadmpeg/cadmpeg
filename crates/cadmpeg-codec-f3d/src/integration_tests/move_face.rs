@@ -119,9 +119,6 @@ fn project(fixture: &MoveFaceFixture) -> Projection {
     })
 }
 
-/// The design states the stored matrix, its translation in millimetres, as
-/// the motion, and, where `resolved`, the members of the marked face group as
-/// the moved faces.
 fn assert_projected(result: &Projection, source: [[f64; 4]; 4], resolved: bool) {
     const EPS_RECONSTRUCTION: f64 = 1.0e-12;
     let FeatureOperation::MoveFaces(moved) = &result.operation else {

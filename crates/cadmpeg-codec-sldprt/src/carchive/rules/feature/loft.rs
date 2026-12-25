@@ -4,10 +4,8 @@
 use super::{bodyhead, feature, framed_members, isclass, objat, units, BODY_SELECTOR_IDS, PMARK};
 use crate::carchive::reader::{bad, Reader, Res, V};
 
-/// The most bytes a loft's block spans between its objects.
 const LOFT_FRAME_REACH: usize = 32768;
 
-/// The classes a loft's block holds among its values.
 const LOFT_MEMBERS: &[&str] = &[
     "moGeneralCurveRef_w",
     "moCompEntGroup_c",
@@ -82,7 +80,6 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
 const LOFT_OPTIONS: [u8; 30] = [
     1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
 ];
-/// The most profile ids a loft holds.
 const LOFT_PROFILES: u32 = 1024;
 
 /// A loft's u32 profile count and that many u32 profile ids.
@@ -100,7 +97,6 @@ fn loft_ids(r: &mut Reader<'_>) -> Res<V> {
 
 /// The zero bytes before u32 `1` in a body head that lists bodies after that word.
 pub(super) const BODY_LIST_HEAD_ZEROS: usize = 10;
-/// The most bodies such a head lists.
 const BODY_LIST_HEAD_BODIES: u16 = 64;
 
 /// Whether ten zero bytes, u32 `1`, u32 `1`, a u16 count and an object stand at `at`.
@@ -131,8 +127,6 @@ pub(super) fn head_bodies(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(bodies))
 }
 
-/// The length of the body selector at the read position when the next body follows it: a u32
-/// count, that many identifiers and twelve bytes.
 fn body_selector_before_object(r: &Reader<'_>) -> Option<usize> {
     let raw = r.pu32(r.p).ok()?;
     let len = 4 + 4 * usize::try_from(raw).ok()? + 12;

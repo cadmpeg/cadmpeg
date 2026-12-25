@@ -16,7 +16,6 @@ const FORWARD: &[u8] = include_bytes!("../../../../corpus/f3d/fold_two_angles.f3
 const REVERSED: &[u8] = include_bytes!("../../../../corpus/f3d/fold_two_angles_rev.f3d");
 
 const EPS_FOLD: f64 = 1e-6;
-/// The stored position of a line at the center of its bend.
 const CENTER: u32 = 1;
 const ORDER_ASSUMED: &str = "feature.bend-line-owner-order-assumed";
 
@@ -27,7 +26,6 @@ fn record<'a>(ir: &'a Value, arena: &str, id: &Value) -> &'a Value {
         .unwrap_or_else(|| panic!("{arena} record {id}"))
 }
 
-/// The model x of the start of the sketch line that `pick` names.
 fn line_x(ir: &Value, pick: &Value) -> f64 {
     assert_eq!(pick["target"]["kind"], "sketch_entity", "{pick}");
     let entity = record(ir, "sketch_entities", &pick["target"]["value"]);
@@ -39,7 +37,6 @@ fn line_x(ir: &Value, pick: &Value) -> f64 {
     at(&plane["origin"], "x") + at(start, "u") * at(axis, "x") + at(start, "v") * y_axis_x
 }
 
-/// The x and the angle in degrees of each fold line, in listed order.
 fn folds(bytes: &[u8]) -> Vec<(f64, f64)> {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())

@@ -7,9 +7,6 @@ use crate::loss::StepLossCode;
 use crate::test_support::exchange::{decode_source, written_step};
 use crate::StepSchema;
 
-/// STEP has no layer hierarchy: a sublayer is written as a top-level layer,
-/// hidden where a layer above it is hidden, and the writer reports the
-/// flattening.
 #[test]
 fn a_sublayer_of_a_hidden_layer_is_written_hidden() {
     use cadmpeg_ir::ids::LayerId;

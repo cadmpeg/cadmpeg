@@ -118,7 +118,6 @@ impl Form {
 }
 
 impl BodyOwnership {
-    /// Whether the membership names its owner by an untyped reference.
     pub(crate) fn names_untyped_owner(&self) -> bool {
         matches!(
             self.references,
@@ -128,7 +127,6 @@ impl BodyOwnership {
         )
     }
 
-    /// The component definition that owns `body`.
     pub(crate) fn component_for(&self, body: u64) -> Option<u64> {
         let owner = self.owner_for(body)?;
         let Some(roster) = &self.roster else {
@@ -139,7 +137,6 @@ impl BodyOwnership {
             .flatten()
     }
 
-    /// The record that the Body container of `body` names as its owner.
     pub(crate) fn owner_for(&self, body: u64) -> Option<u64> {
         if self.body_ordinal >= self.body_count {
             return None;
@@ -224,9 +221,6 @@ impl BodyOwnership {
     }
 }
 
-/// Build an ownership proof from the terminal Body-container reference on a
-/// body presentation record and the matching-form terminal component reference
-/// on that container record.
 pub(crate) fn back_reference_proof<'a>(
     body_frame: &[u8],
     body_frame_start: usize,

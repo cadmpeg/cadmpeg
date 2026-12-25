@@ -143,7 +143,6 @@ fn subtransform_wire_rejects_missing_resolved_payload() {
     }
 }
 
-/// The wire carries source programs and rejects additional graph fields.
 #[test]
 fn a_tspline_construction_states_no_program_graph_on_its_wire() {
     use super::super::tsplines::TSplineSurfaceConstruction;

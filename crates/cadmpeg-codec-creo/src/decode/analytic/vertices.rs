@@ -36,12 +36,6 @@ const EPS_CURVE_SAMPLE: f64 = 1.0e-7;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const CARRIER_VERTEX_SAMPLE_LIMIT: usize = 8;
 
-/// Model curves keyed by the native curve identifier their canonical
-/// visible-geometry identity names.
-///
-/// [`VisibleModelCurves::unique`] returns the curve a scan for the identity
-/// `creo:visibgeom:curve#{id}` finds when exactly one curve carries it.
-/// Lookups take the curve slice the index was built from.
 pub(super) struct VisibleModelCurves {
     /// `None` marks an identity that two or more curves carry.
     indices: HashMap<u32, Option<usize>>,
@@ -69,14 +63,10 @@ impl VisibleModelCurves {
     }
 }
 
-/// Admit a model point for the agreement test. A point outside the finite
-/// range has no admitted form, and agrees with no point.
 pub(in crate::decode) fn finite_model_point(point: [f64; 3]) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::from(point))
 }
 
-/// Whether two points agree within a tolerance relative to their largest
-/// coordinate. Both points are finite, so the tolerance is finite.
 pub(in crate::decode) fn model_points_agree(first: FinitePoint3, second: FinitePoint3) -> bool {
     model_points_agree_within(first, second, EPS_AGREE)
 }
@@ -107,8 +97,6 @@ fn pcurve_candidate_agrees_with_fixed_points(
     })
 }
 
-/// A vertex whose pcurve endpoint candidates do not all agree. A candidate
-/// outside the finite range agrees with no other candidate.
 fn pcurve_endpoint_is_ambiguous(candidates: &[[f64; 3]]) -> bool {
     candidates.first().is_some_and(|first| {
         candidates.iter().skip(1).any(|candidate| {
@@ -490,7 +478,6 @@ pub(in crate::decode) struct TopologicalVertexSolveDiagnostics {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(in crate::decode) struct SolvedTopologicalVertices {
     pub(in crate::decode) points: BTreeMap<u32, [f64; 3]>,
-    /// The pcurve endpoint evidence of each curve that the solve read.
     pub(in crate::decode) endpoint_evidence: BTreeMap<u32, PcurveEndpointEvidence>,
     pub(in crate::decode) diagnostics: TopologicalVertexSolveDiagnostics,
 }
@@ -818,8 +805,6 @@ mod tests {
     const CHART_V_AXIS: [f64; 3] = [0.0, 1.0, 0.0];
     const EPS_TEST_CONIC_RESIDUAL: f64 = 1.0e-6;
 
-    /// A circle of the given radius centred on the chart origin, whose frame is
-    /// the chart frame.
     fn chart_circle(radius: f64) -> PlanarConicEquation {
         planar_conic(
             CHART_ORIGIN,
@@ -830,8 +815,6 @@ mod tests {
         )
     }
 
-    /// The conic's own equation at a model point. Every conic here has constant
-    /// -1, so the value is dimensionless and zero exactly on the curve.
     fn conic_value(conic: PlanarConicEquation, point: [f64; 3]) -> f64 {
         let offset: [f64; 3] =
             std::array::from_fn(|coordinate| point[coordinate] - conic.origin[coordinate]);
@@ -844,7 +827,6 @@ mod tests {
             + conic.constant
     }
 
-    /// The model point of a chart parameter pair.
     fn chart_point(parameter: [f64; 2]) -> [f64; 3] {
         std::array::from_fn(|coordinate| {
             CHART_ORIGIN[coordinate]
@@ -864,7 +846,6 @@ mod tests {
         .expect("conic parameters")
     }
 
-    /// A chart-plane conic with no linear terms and constant -1.
     fn planar_conic(
         origin: [f64; 3],
         x_axis: [f64; 3],

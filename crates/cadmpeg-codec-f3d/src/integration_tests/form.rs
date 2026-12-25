@@ -275,8 +275,6 @@ fn f3z_form_evidence_survives_shared_and_distinct_occurrences() {
     assert_eq!(foreign_sources.len(), 2);
 }
 
-/// A radial map is the source's native map, so a map that repeats a source
-/// decodes with the cage and is kept whole.
 #[test]
 fn a_radial_map_that_repeats_a_source_decodes_and_keeps_the_map() {
     let mut program = crate::test_support::zip_fixture::generated_form_tsm();
@@ -309,10 +307,6 @@ fn a_radial_map_that_repeats_a_source_decodes_and_keeps_the_map() {
     assert_eq!(ef.pairs, vec![[0, 1], [0, 2]]);
 }
 
-/// A repeated radial source over live edges: a pair is a neutral
-/// correspondence only where its target has one source and the reverse map
-/// holds its inverse. The native maps stay whole, and each affected pair is
-/// charged as unresolved.
 #[test]
 fn a_repeated_radial_source_over_live_edges_projects_only_pairs_with_an_inverse() {
     for (reverse_edges, edge_pairs, unresolved) in [
@@ -366,8 +360,6 @@ fn a_repeated_radial_source_over_live_edges_projects_only_pairs_with_an_inverse(
     }
 }
 
-/// The creased edges, and the corner, crease and smooth vertices, of the only
-/// cage of a design.
 fn sharpness(bytes: &[u8]) -> (usize, [usize; 3]) {
     let decoded = super::decode(bytes.to_vec());
     let code = crate::loss::F3dLossCode::TsplineSharpListAssumed.kind();
@@ -391,17 +383,12 @@ fn sharpness(bytes: &[u8]) -> (usize, [usize; 3]) {
     )
 }
 
-/// Fusion evaluates the 40 x 30 mm plane to a rectangle with four sharp
-/// corners, so the corner vertices of its cage are corners.
 #[test]
 fn a_fusion_form_plane_keeps_its_four_corners_sharp() {
     let bytes = include_bytes!("../../../../corpus/f3d/form_plane.f3d");
     assert_eq!(sharpness(bytes), (8, [4, 4, 1]));
 }
 
-/// Fusion evaluates the sharp 3 mm thicken of the plane to a block of
-/// 3600 mm3 with twelve straight edges, so the cage edges along them are
-/// creases although no cage face has a free side.
 #[test]
 fn a_fusion_sharp_thicken_creases_the_edges_of_the_block() {
     let bytes = include_bytes!("../../../../corpus/f3d/form_plane_thickened.f3d");

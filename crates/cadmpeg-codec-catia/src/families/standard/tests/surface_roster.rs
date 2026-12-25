@@ -197,8 +197,6 @@ fn standard_curve_supports_admit_ffff_spline_rows() {
     assert!(crate::families::standard::records::supports_use_ffff_spline(&bytes, &rows));
 }
 
-/// A header that counts the surface records puts another section between the
-/// records and the support rows.
 #[test]
 fn a_counted_surfacic_reps_header_separates_the_roster_from_the_supports() {
     let mut surfaces = vec![0; 9];
@@ -234,7 +232,6 @@ fn a_counted_surfacic_reps_header_separates_the_roster_from_the_supports() {
     assert_eq!(supports.len(), 3);
 }
 
-/// Null cores fill the surface slots of face rows outside the run.
 #[test]
 fn null_surface_cores_separate_the_roster_from_the_supports() {
     let mut null_core = vec![0; 46];

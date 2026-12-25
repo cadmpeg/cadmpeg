@@ -8,7 +8,6 @@ use cadmpeg_ir::math::Point2;
 
 use super::marker_sketch_profiles;
 
-/// Corner positions of a unit square, by endpoint reference.
 const CORNERS: [(&str, [f64; 2]); 5] = [
     ("a", [0.0, 0.0]),
     ("b", [1.0, 0.0]),
@@ -21,7 +20,6 @@ fn id(name: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("synthetic:test:id#line-{name}")).unwrap()
 }
 
-/// The line `name` from corner `start` to corner `end`.
 fn line(name: &str, start: &str, end: &str) -> SketchEntity {
     let at = |corner: &str| {
         let [u, v] = CORNERS
@@ -43,7 +41,6 @@ fn line(name: &str, start: &str, end: &str) -> SketchEntity {
     .with_endpoint_refs(vec![start.to_owned(), end.to_owned()])
 }
 
-/// The four sides of the square, each read from its `sgSketch` record.
 fn square() -> Vec<SketchEntity> {
     vec![
         line("ab", "a", "b"),
@@ -53,7 +50,6 @@ fn square() -> Vec<SketchEntity> {
     ]
 }
 
-/// The member names of each profile, sorted.
 fn members(profiles: &[Vec<crate::design_read::sketches::SketchEntityUse>]) -> Vec<Vec<String>> {
     profiles
         .iter()
@@ -76,9 +72,6 @@ fn members(profiles: &[Vec<crate::design_read::sketches::SketchEntityUse>]) -> V
         .collect()
 }
 
-/// The square's sides, read from their records, close a profile alone. A
-/// line of another marker reading branches it at a corner, so the sketch's
-/// profiles are those of the record-read curves.
 #[test]
 fn record_read_curves_that_close_more_profiles_alone_give_the_profiles() {
     let mut entities = square();
@@ -92,8 +85,6 @@ fn record_read_curves_that_close_more_profiles_alone_give_the_profiles() {
     assert_eq!(members(&profiles), [["ab", "bc", "cd", "da"]]);
 }
 
-/// A diagonal read from a curve record of state `0` joins no profile; read as
-/// a profile curve it would branch the square at two corners.
 #[test]
 fn a_curve_outside_the_profile_joins_none() {
     let mut entities = square();

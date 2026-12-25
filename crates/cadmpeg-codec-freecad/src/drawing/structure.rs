@@ -43,8 +43,6 @@ use crate::facts::{attribute, link_targets, link_text, point, Facts};
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, sole_named_property, DrawingRecord, ObjectRecord, PropertyRecord};
 
-/// The stored properties that change nothing the drawing shows or means: how
-/// the application edits, updates, and displays the record.
 const SETTINGS: &[&str] = &[
     "AutoDistribute",
     "FileGeomPattern",
@@ -160,12 +158,6 @@ pub(crate) fn transfer(
     Ok(losses)
 }
 
-/// States the model object of each target of a view or an annotation that
-/// names one object whole. A drawing shows an object where it stands, so that
-/// is the object's one occurrence, else its one product definition, else its
-/// one feature. An entry that a view shows is in the frame of the view: an
-/// occurrence in a container has the path to it from the document, and an
-/// object that does not stand in that frame stays a name.
 pub(crate) fn resolve_targets(
     ir: &mut CadIr,
     parents: &HashMap<OccurrenceId, OccurrenceId>,
@@ -324,7 +316,6 @@ pub(crate) fn resolve_targets(
     }
 }
 
-/// The coordinates in which a view shows an occurrence.
 enum Standing {
     /// The document's, by the path to the occurrence from there.
     Document(Option<OccurrencePath>),
@@ -332,7 +323,6 @@ enum Standing {
     Container(OccurrenceId),
 }
 
-/// The containers of the occurrences, and where they stand.
 struct Containers<'a> {
     parents: &'a HashMap<OccurrenceId, OccurrenceId>,
     placements: HashMap<&'a OccurrenceId, &'a Occurrence>,
@@ -340,9 +330,6 @@ struct Containers<'a> {
 }
 
 impl Containers<'_> {
-    /// Where a view shows the occurrence of the object `name`. `FreeCAD`
-    /// places a link by the link's own placement alone, and any other object
-    /// by its containers too.
     fn standing(&self, name: &str, occurrence: &OccurrenceId) -> Option<Standing> {
         let mut chain = Vec::new();
         let mut link = occurrence;
@@ -368,9 +355,6 @@ impl Containers<'_> {
     }
 }
 
-/// Whether a view or an annotation names, as a name that stays unresolved, an
-/// object that the design projection reads as a feature. A depth without the
-/// design class does not hold it.
 pub(crate) fn targets_feature(ir: &CadIr, objects: &[ObjectRecord]) -> bool {
     let names = objects
         .iter()
@@ -391,14 +375,11 @@ pub(crate) fn targets_feature(ir: &CadIr, objects: &[ObjectRecord]) -> bool {
     })
 }
 
-/// Where a lister places a record.
 struct Placement {
     position: Option<FiniteVector<2>>,
     rotation: Option<Angle>,
 }
 
-/// The stored position and rotation of `record`. A projection group does not
-/// turn on its page.
 fn placement(
     ctx: &DecodeContext<'_>,
     record: &DrawingRecord,
@@ -459,7 +440,6 @@ fn scale_from(
     )
 }
 
-/// What the records list of each other.
 struct Graph<'a> {
     /// The objects a page, a group, or a clip lists.
     listed: BTreeSet<&'a str>,
@@ -537,15 +517,12 @@ impl<'a> Graph<'a> {
         Ok(graph)
     }
 
-    /// The group of a projection group's item. The item has the group's
-    /// scale: its own scale and scale source are not read.
     fn group_of(&self, record: &DrawingRecord, id: &DrawingId) -> Option<&DrawingId> {
         self.groups
             .get(id)
             .filter(|_| record.kind.as_str() == "TechDraw::DrawProjGroupItem")
     }
 
-    /// The scale in force of a view or a group.
     fn scale(&self, record: &DrawingRecord, id: &DrawingId) -> Option<PositiveReal> {
         let id = self.group_of(record, id).unwrap_or(id);
         let (own, from) = *self.scales.get(id)?;
@@ -557,7 +534,6 @@ impl<'a> Graph<'a> {
 }
 
 impl Role {
-    /// Whether a record of this role lists a record of role `item`.
     fn lists(self, item: Self) -> bool {
         match self {
             Self::Sheet | Self::Clip => {
@@ -569,8 +545,6 @@ impl Role {
     }
 }
 
-/// The drawing that the single link `name` of `record` names, where it has
-/// role `role`.
 fn one_link(
     record: &DrawingRecord,
     name: &str,
@@ -586,7 +560,6 @@ fn one_link(
         .map(|(id, _)| id.clone())
 }
 
-/// Reads one record's stored properties and keeps which of them it stated.
 struct Reader<'a, 'ctx> {
     record: &'a DrawingRecord,
     facts: Facts<'a, 'ctx>,
@@ -796,8 +769,6 @@ impl Reader<'_, '_> {
         })
     }
 
-    /// The listed records, each placed. A repeated link lists its record
-    /// once. An annotation states its own place and is no item.
     fn items(
         &mut self,
         role: Role,
@@ -836,8 +807,6 @@ impl Reader<'_, '_> {
         items
     }
 
-    /// The record a single link names, where it has role `role`. A link to
-    /// anything else is left out.
     fn link(&mut self, name: &'static str, targets: &LinkTargets, role: Role) -> Option<DrawingId> {
         let links = self.record.relationships.get(name)?;
         self.facts.consumed.insert(name);
@@ -872,7 +841,6 @@ impl Reader<'_, '_> {
         Ok(shows)
     }
 
-    /// The stored scale. A record that takes the page's scale states none.
     fn scale(&mut self, from: Option<ScaleFrom>) -> Result<Option<PositiveReal>, CodecError> {
         if from == Some(ScaleFrom::Sheet) {
             return Ok(None);
@@ -892,8 +860,6 @@ impl Reader<'_, '_> {
         Ok(from)
     }
 
-    /// The projection angle. `Default` is the page's, which a group states
-    /// by stating none.
     fn projection(&mut self, built_in: &[&str]) -> Result<Option<ProjectionAngle>, CodecError> {
         let selected = enumeration_property(self.facts.ctx, self.facts.owned, "ProjectionType")?;
         let angle = match enumeration_entry(selected.as_ref(), built_in) {
@@ -906,8 +872,6 @@ impl Reader<'_, '_> {
         Ok(angle)
     }
 
-    /// `Focus` is the distance from the view plane to the eye of the scaled
-    /// shape. It means something where `Perspective` is on.
     fn perspective(
         &mut self,
         scale: Option<PositiveReal>,

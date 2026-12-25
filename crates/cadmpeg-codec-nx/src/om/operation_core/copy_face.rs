@@ -18,7 +18,6 @@ fn selector(r: &mut Reader<'_>) -> Option<u8> {
     NonZeroU8::new(r.byte()?).map(NonZeroU8::get)
 }
 
-/// Return selectors only after the entire record grammar admits.
 pub(super) fn read(bytes: &[u8]) -> Option<[u8; 7]> {
     let mut r = Reader { bytes, at: 0 };
     let owner = selector(&mut r)?;

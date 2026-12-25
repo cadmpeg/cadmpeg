@@ -11,15 +11,9 @@ use cadmpeg_ir::geometry::{
 use super::edges::{nurbs_control_extent, nurbs_intrinsic_parameter_range};
 
 const EPS_AGREE: f64 = 1.0e-9;
-/// The limit of a sine, and of one minus a cosine.
 const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 
-/// The line in the chart of a surface of revolution that a conic about the
-/// axis, a meridian circle or a generator follows, with the annotation tag of
-/// the construction. The angles are principal at the parameter zero of the
-/// curve. A meridian of a sphere takes the half and the latitude that it has at
-/// `middle`, because its line holds only as far as the next pole.
 pub(in crate::decode) fn revolved_curve_pcurve(
     surface: &SurfaceGeometry,
     geometry: &CurveGeometry,

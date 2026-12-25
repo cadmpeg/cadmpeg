@@ -6,7 +6,6 @@ use crate::math::portable::Portable;
 use crate::math::Point3;
 use cadmpeg_core::convert::f64_from_index;
 
-/// The restricted polygon has one control per input control.
 pub(super) fn restrict_homogeneous_bezier(
     controls: &[[f64; 4]],
     start: f64,

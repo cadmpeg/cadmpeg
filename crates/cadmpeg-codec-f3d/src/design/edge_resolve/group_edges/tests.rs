@@ -11,7 +11,6 @@ fn a_member_keeps_the_selected_edge_that_it_states() {
     );
 }
 
-/// The order of the members does not give the edges that are left over.
 #[test]
 fn an_edge_that_no_member_states_belongs_to_the_set() {
     assert_eq!(

@@ -9,8 +9,6 @@ fn parameter_text_field(text: &str) -> Vec<u8> {
     field
 }
 
-/// The parameter tail is a reference to the stream's parameter collection, so
-/// every header form admits any collection record index.
 #[test]
 fn parameter_tail_names_any_collection_record() {
     let set_target = |frame: &mut Vec<u8>, target: u32| {
@@ -65,7 +63,6 @@ fn parameter_tail_names_any_collection_record() {
     assert!(parse_design_parameter_record(&longer).is_none());
 }
 
-/// A family discriminator does not depend on the source kind or the tail.
 #[test]
 fn parameter_discriminator_is_independent_of_source_kind_and_tail() {
     for discriminator in [0u64, 1, 2, 3, 4, 5, 6] {
@@ -98,8 +95,6 @@ fn parameter_discriminator_is_independent_of_source_kind_and_tail() {
     assert!(parse_design_parameter_record(&frame).is_none());
 }
 
-/// Discriminator 0 leaves offsets 22 through 29 zero, so the narrow reading is
-/// tried first and the wide reading follows when the narrow reading does not close.
 #[test]
 fn wide_parameter_with_discriminator_0_reads_after_the_narrow_form_fails() {
     for (source_ordinal, owner) in [(4u32, 229u32), (1, 201), (0x200, 0x2_C2E2), (0x100, 0x100)] {

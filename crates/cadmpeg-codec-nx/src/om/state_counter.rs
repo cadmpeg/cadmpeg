@@ -96,7 +96,6 @@ impl StateCounter {
     }
 }
 
-/// Contiguous map with at least two complete rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StateCounterMap {
     first: [StateCounter<usize>; 2],
@@ -112,21 +111,12 @@ impl StateCounterMap {
         self.first.into_iter().chain(self.rest)
     }
 
-    /// Decode the contiguous operation-state counter-map suffix of a bounded area.
-    ///
-    /// The map is the longest run of complete `05, row_kind, index, state,
-    /// state, 4e` rows whose remaining bounded tail is small enough to be an
-    /// area footer, and the earliest of equal runs. This end anchor prevents a
-    /// syntactically valid short lane in an operation payload from becoming a
-    /// state map.
     pub(super) fn read(bytes: &[u8], base_offset: usize) -> Option<Self> {
         // resource-cap: MAX_COUNTER_TAIL_BYTES = 1
         const MAX_COUNTER_TAIL_BYTES: usize = 64;
 
-        /// The bytes of a row with the widest object token.
         const WIDEST_ROW: usize = 8;
 
-        /// The contiguous rows from one byte on.
         #[derive(Clone, Copy)]
         struct Run {
             rows: usize,

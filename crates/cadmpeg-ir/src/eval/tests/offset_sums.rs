@@ -4,9 +4,6 @@
 use crate::eval::{offset, summed_offset};
 use crate::math::{Point3, Vector3};
 
-/// Coordinates that reach every branch of the sum: zeros, subnormals,
-/// values near the ends of the finite range, non-finite values, and values
-/// that cancel one another.
 const VALUES: [f64; 16] = [
     0.0,
     -0.0,

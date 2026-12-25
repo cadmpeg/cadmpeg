@@ -58,28 +58,20 @@ mod body;
 use body::{faces_only, revolved, revolved_about};
 
 const TOLERANCE: f64 = 1e-9;
-/// The loss code of a feature written without its state.
 const EVALUATION_MISSING: &str = "export/evaluation.missing";
-/// The tube's inner and outer radius and its height, in mm.
 const INNER: f64 = 2.0;
 const OUTER: f64 = 4.0;
 const HEIGHT: f64 = 6.0;
-/// The offset of the item tail in the written scope frame.
 const TAIL: usize = 287;
 
-/// The tube's half-plane rectangle, counterclockwise in `(r, z)`.
 fn tube() -> Vec<(f64, f64)> {
     vec![(INNER, 0.0), (OUTER, 0.0), (OUTER, HEIGHT), (INNER, HEIGHT)]
 }
 
-/// The solid cylinder's half-plane rectangle, its first side... its last side
-/// on the axis.
 fn cylinder() -> Vec<(f64, f64)> {
     vec![(0.0, 0.0), (OUTER, 0.0), (OUTER, HEIGHT), (0.0, HEIGHT)]
 }
 
-/// The origin plane of a profile sketch, which holds the half-plane of
-/// [`revolved`] or of [`revolved_about`] `+y`.
 #[derive(Clone, Copy)]
 enum Plane {
     /// `XZ`: sketch point `(u, v)` at `(u, 0, -v)`, `r` along `+x` and `z`
@@ -103,7 +95,6 @@ impl Plane {
         )
     }
 
-    /// The sketch point of the half-plane point `(r, z)`.
     fn at(self, r: f64, z: f64) -> FinitePoint2 {
         match self {
             Self::Xz => point2(r, -z),
@@ -112,15 +103,10 @@ impl Plane {
     }
 }
 
-/// [`profile_on`] `XZ`.
 fn profile(corners: &[(f64, f64)], centreline: Option<f64>) -> Source {
     profile_on(Plane::Xz, corners, centreline)
 }
 
-/// A sketch on `plane` of the polygon `corners` of `(r, z)` points: line
-/// `l<i>` from corner `i` to the next. `centreline` adds the construction
-/// line `axis` of constant `r` at that radius, from `z = -1` to
-/// `z = HEIGHT + 1`.
 fn profile_on(plane: Plane, corners: &[(f64, f64)], centreline: Option<f64>) -> Source {
     let mut sketch = plane.sketch();
     let count = corners.len();
@@ -162,7 +148,6 @@ fn profile_on(plane: Plane, corners: &[(f64, f64)], centreline: Option<f64>) -> 
     sketch
 }
 
-/// The `+z` axis through the origin.
 fn z_axis() -> AxisValue {
     AxisValue {
         origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite"),
@@ -170,8 +155,6 @@ fn z_axis() -> AxisValue {
     }
 }
 
-/// A `Coincident` pick of the whole sketch entity `line` of the profile
-/// sketch, valued `z_axis`.
 fn axis(line: &str) -> Construction<cadmpeg_ir::design::construction::kinds::Axis> {
     Construction {
         inputs: vec![ConstructionInput {
@@ -218,8 +201,6 @@ fn revolve(axis: Option<Construction<cadmpeg_ir::design::construction::kinds::Ax
     }
 }
 
-/// `body` with a timeline of the `profile` sketch and `revolve`, rolled to
-/// its end, and the current state after the revolve.
 fn design(mut ir: CadIr, profile: Source, revolve: Revolve) -> CadIr {
     let sketch = profile.add_to(&mut ir);
     ir.design.features.push(feature(
@@ -257,7 +238,6 @@ fn design(mut ir: CadIr, profile: Source, revolve: Revolve) -> CadIr {
     ir
 }
 
-/// The tube about a construction centreline.
 fn tube_design() -> CadIr {
     design(
         revolved(&tube()),
@@ -266,8 +246,6 @@ fn tube_design() -> CadIr {
     )
 }
 
-/// The item the design writes for `ir`'s revolve, or the reason the Base
-/// Feature holds it.
 fn decided(ir: &CadIr) -> Result<usize, String> {
     let design = plan(ir, MissingStateForm::GeometryTrue, &Fallback::default())
         .expect("a plan")
@@ -296,13 +274,11 @@ fn f64_at(bytes: &[u8], at: usize) -> f64 {
     f64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes"))
 }
 
-/// The target of the marked reference at `at`.
 fn reference_at(bytes: &[u8], at: usize) -> u64 {
     assert_eq!(bytes[at], 1, "a marked reference at {at}");
     u64_at(bytes, at + 1)
 }
 
-/// The decoded Revolve operation in the design.
 fn decoded_revolve(decoded: &CadIr) -> &Revolve {
     decoded
         .design
@@ -835,7 +811,6 @@ fn a_full_turn_whose_body_is_a_sheet_stays_in_the_base_feature() {
     }
 }
 
-/// The user angle parameter `Turn` of `degrees`.
 fn turn_parameter(degrees: f64) -> DesignParameter {
     let mut turn = parameter(
         "turn",
@@ -847,8 +822,6 @@ fn turn_parameter(degrees: f64) -> DesignParameter {
     turn
 }
 
-/// The tube about its centreline, whose angle binds the parameter `turn`,
-/// with the user parameters `parameters`.
 fn bound_to(parameters: Vec<DesignParameter>) -> CadIr {
     let mut operation = revolve(Some(axis("axis")));
     operation.span = Some(Span::Between {
@@ -860,8 +833,6 @@ fn bound_to(parameters: Vec<DesignParameter>) -> CadIr {
     ir
 }
 
-/// The `AlongAngle` parameter of the Revolve the design writes for `ir`, or
-/// the reason the Base Feature holds it.
 fn planned_angle(ir: &CadIr) -> Result<OwnedParameter, String> {
     let design = plan(ir, MissingStateForm::GeometryTrue, &Fallback::default())
         .expect("a plan")
@@ -876,7 +847,6 @@ fn planned_angle(ir: &CadIr) -> Result<OwnedParameter, String> {
     }
 }
 
-/// The decoded parameter `name` and the decoded `Revolve` feature.
 fn decoded_parameter<'a>(
     decoded: &'a CadIr,
     name: &str,
@@ -1080,8 +1050,6 @@ fn a_rolled_back_revolve_follows_the_marker_with_its_definition() {
     );
 }
 
-/// A circle apart from the tube's rectangle, on the same side of the axis,
-/// is a second region of the sketch.
 #[test]
 fn one_region_of_two_is_turned_as_that_region() {
     let with = |targets: Vec<PickTarget>| {
@@ -1123,8 +1091,6 @@ fn one_region_of_two_is_turned_as_that_region() {
     );
 }
 
-/// A line inside the profile region that bounds nothing is no entry of the
-/// Revolve's loops.
 #[test]
 fn an_open_curve_inside_the_turned_region_is_named() {
     let mut sketch = profile(&tube(), Some(0.0));

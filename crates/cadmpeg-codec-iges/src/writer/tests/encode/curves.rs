@@ -109,9 +109,6 @@ fn a_spline_under_a_scale_is_its_scaled_poles() {
     );
 }
 
-/// The Type 126 closed flag (PROP2) states whether the curve starts and ends
-/// at one point over the parameter range that the entity states, within the
-/// Global minimum resolution.
 #[test]
 fn the_type_126_closed_flag_follows_the_stated_parameter_range() {
     let circle = SolvedCurveGeometry::Circle(
@@ -178,8 +175,6 @@ fn spline_entity(body: &str, claims: Option<Vec<Point3>>) -> crate::writer::Enti
     }
 }
 
-/// A control point whose distance from the first is not finite leaves the
-/// control points without a plane, so `PROP1` is 0 with zero normal fields.
 #[test]
 fn control_points_beyond_the_finite_range_define_no_plane() {
     let mut entities = [spline_entity(
@@ -205,8 +200,6 @@ fn control_points_beyond_the_finite_range_define_no_plane() {
     );
 }
 
-/// The writer refuses a Type 126 body that does not hold each claim once, and
-/// any body that keeps a claim it did not state.
 #[test]
 fn an_unstated_spline_claim_is_refused() {
     let points = vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)];

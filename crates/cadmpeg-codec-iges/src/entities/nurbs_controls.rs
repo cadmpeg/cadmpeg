@@ -21,8 +21,6 @@ pub(crate) fn bezier_blends(spans: usize, degree: usize) -> Option<usize> {
     spans.checked_mul(width)?.checked_mul(width)
 }
 
-/// The nonempty spans of the non-decreasing `knots` inside `domain`: one
-/// more than the distinct knots strictly between its ends.
 pub(crate) fn bezier_span_count(knots: &[f64], domain: [f64; 2]) -> usize {
     let mut previous = None;
     let mut interior = 0_usize;
@@ -35,11 +33,6 @@ pub(crate) fn bezier_span_count(knots: &[f64], domain: [f64; 2]) -> usize {
     interior + 1
 }
 
-/// The part of `surface` over its active `ranges`, in the same parameters.
-/// `None` where a range has no part of the surface, or ends at a break.
-///
-/// A surface takes the pole after a full inner knot as its point there. The
-/// part before the knot ends at the pole before it, so the two must agree.
 pub(crate) fn trim_surface(surface: &NurbsSurface, ranges: [[f64; 2]; 2]) -> Option<NurbsSurface> {
     let [rows, columns] = [surface.u_count(), surface.v_count()];
     let u_domain_end = surface.u_knots()[rows];

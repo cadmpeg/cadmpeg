@@ -12,7 +12,6 @@ use crate::report::{
     Severity,
 };
 
-/// `seen` is absent when every visited identity is known to be distinct.
 fn push_identity<'a>(
     seen: &mut Option<BorrowedIdentities<'a, bool>>,
     file_keys: &BTreeSet<&str>,
@@ -149,9 +148,6 @@ macro_rules! define_model_identity_checks {
 }
 crate::document::arena_registry!(define_model_identity_checks);
 
-/// Check model and native identities and preserve arena-ordered findings.
-/// `file_keys` are the keys of the `File` definitions of the document that
-/// holds the records.
 pub(super) fn check_identity_and_order(
     ids: &crate::index::ModelIndex<'_>,
     file_keys: &BTreeSet<&str>,

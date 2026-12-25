@@ -837,10 +837,6 @@ pub(in super::super) fn section_skamp_midpoint(
     }
 }
 
-/// Whether the entity is a line by evidence other than a sense-zero type-35
-/// target role: its decoded or centered line row, its saved line, or a unique
-/// line family from its other incidence roles. An endpoint role alone
-/// establishes a bounded curve, not a line.
 fn section_skamp_line_without_type35_target(
     definition: &crate::feature::definitions::FeatureDefinition,
     item: &crate::feature::definitions::FeatureSkampItem,

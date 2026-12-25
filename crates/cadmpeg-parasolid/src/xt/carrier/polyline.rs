@@ -16,50 +16,32 @@ use super::linked;
 use crate::records::primary::Node;
 use crate::records::PrimaryRecords;
 
-/// The polyline curve node type.
 const POLYLINE: u16 = 200;
-/// The polyline data node type.
 const POLYLINE_DATA: u16 = 185;
-/// The point-values node type that holds the polyline positions.
 const POINT_VALUES: u16 = 85;
-/// Model-space millimetres per Parasolid metre.
 const MILLIMETRES_PER_METRE: f64 = 1000.0;
-/// The fewest positions of one polyline.
 const MINIMUM_POSITIONS: usize = 2;
 
-/// A polyline states its positions without a chordal deviation.
 pub(crate) const SOURCE_CHORDAL_DEFLECTION: f64 = 0.0;
 
-/// One decoded polyline curve.
 pub(crate) struct Polyline {
-    /// Stream-local identity of the POLYLINE node.
     pub(crate) xmt: u32,
-    /// Byte offset of the POLYLINE node within the stream.
     pub(crate) pos: usize,
-    /// Whether the record sense is negative.
     pub(crate) reversed: bool,
-    /// The curve in model millimetres with its source parameters.
     pub(crate) geometry: PolylineCurve,
 }
 
-/// One POLYLINE record that states no usable curve.
 pub(crate) struct PolylineRefusal {
-    /// Byte offset of the POLYLINE node within the stream.
     pub(crate) pos: usize,
-    /// Why the record has no curve.
     pub(crate) cause: &'static str,
 }
 
-/// All polyline curves and refusals decoded from one stream.
 #[derive(Default)]
 pub(crate) struct Parsed {
-    /// Decoded polyline curves.
     pub(crate) curves: Vec<Polyline>,
-    /// POLYLINE records with no usable curve.
     pub(crate) refusals: Vec<PolylineRefusal>,
 }
 
-/// Reads every POLYLINE record of one primary stream.
 #[must_use]
 pub(crate) fn parse(records: &PrimaryRecords<'_>) -> Parsed {
     let mut parsed = Parsed::default();
@@ -79,7 +61,6 @@ pub(crate) fn parse(records: &PrimaryRecords<'_>) -> Parsed {
     parsed
 }
 
-/// Decodes the positions of one POLYLINE record.
 fn curve(polyline: &Node<'_>, nodes: &BTreeMap<u32, Node<'_>>) -> Result<Polyline, &'static str> {
     let reversed = match polyline.char("sense") {
         Some(b'+') => false,

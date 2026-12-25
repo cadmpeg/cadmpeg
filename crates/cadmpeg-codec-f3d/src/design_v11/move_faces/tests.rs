@@ -14,8 +14,6 @@ use cadmpeg_ir::report::loss::LossNote;
 const TRANSFORM_RECORD: u32 = 200;
 const GROUP_RECORD: u32 = 100;
 
-/// A Move Face scope whose ordered reference table is `table`, marking
-/// `GROUP_RECORD` as its face group and `TRANSFORM_RECORD` as its transform.
 fn move_scope(rows: [[f64; 4]; 4], table: &[u32]) -> DesignParameterScope {
     let mut scope = scope(DesignFeatureKind::MoveFace);
     scope

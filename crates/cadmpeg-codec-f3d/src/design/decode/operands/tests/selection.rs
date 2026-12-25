@@ -28,7 +28,6 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::indexed_header;
 use crate::test_support::lp_utf16;
 
-/// One mutation of a sketch-profile tail.
 type TailEdit<'a> = &'a dyn Fn(&mut Vec<u8>);
 
 #[test]
@@ -992,7 +991,6 @@ fn sketch_profile_region_selection_derives_companion_after_header_shaped_member(
 mod counted_frames;
 mod short_members;
 
-/// A loop of curves `ids` followed by its exterior byte.
 fn region_loop(bytes: &mut Vec<u8>, ids: &[u32], exterior: u8) {
     bytes.extend_from_slice(&u32::try_from(ids.len()).unwrap().to_le_bytes());
     for id in ids {
@@ -1001,8 +999,6 @@ fn region_loop(bytes: &mut Vec<u8>, ids: &[u32], exterior: u8) {
     bytes.push(exterior);
 }
 
-/// A selection of two regions. The first is the union of two atomic
-/// regions split by curve 12; the second is one atomic region.
 fn atomic_region_frame(atomic_count: u32) -> (Vec<u8>, usize) {
     let profile_record_index = 100;
     let mut bytes = Vec::new();
@@ -1141,8 +1137,6 @@ fn sketch_profile_region_member_retains_its_secondary_curve_identity() {
     }
 }
 
-/// A nested entity-selection member 100 whose `N+3` identity record carries
-/// `identity` after its indexed header.
 fn nested_selection_with_identity(identity: &[u8]) -> Vec<u8> {
     nested_selection_with_context(identity, "2b40eee7-408c-429b-9216-8b6f7e9a62c9")
 }
@@ -1240,8 +1234,6 @@ fn a_nested_selection_reads_the_compact_sketch_point_identity() {
     }
 }
 
-/// A nested entity-selection member 100 whose reference to its `N+3` record is
-/// the typed reference of the inline-typed generation.
 fn typed_nested_selection(identity: &[u8]) -> Vec<u8> {
     use crate::test_support::indexed_header;
     let record_index = 100;
@@ -1502,8 +1494,6 @@ fn sketch_region_companion_closes_before_a_later_face_recipe() {
     });
 }
 
-/// A typed-reference nested selection 100: its `N+3` reference is the 51-byte
-/// typed spelling and `N+3` holds the 45-byte curve identity.
 fn typed_reference_selection(presence: u32) -> Vec<u8> {
     use crate::test_support::indexed_header;
     let record_index: u32 = 100;

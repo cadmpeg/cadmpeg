@@ -40,8 +40,6 @@ pub(crate) struct DesignDeletedMembers {
 }
 
 impl DesignDeletedMembers {
-    /// Offset of the record index of table entry `ordinal`; the owner entry
-    /// follows the counted entries.
     pub(crate) fn entry_index_offset(&self, ordinal: usize) -> Option<u64> {
         let stride = u64::try_from(entry::LEN).ok()?;
         self.table_byte_offset
@@ -50,9 +48,6 @@ impl DesignDeletedMembers {
             .checked_add(u64::try_from(entry::RECORD_INDEX).ok()?)
     }
 
-    /// Whether every entry and the owner sit on the table's entry grid, the
-    /// owner names `scope_record_index`, and the members are distinct table
-    /// entries.
     pub(crate) fn frame_holds(&self, scope_record_index: u32) -> bool {
         let grid_holds = self.entries.iter().enumerate().all(|(ordinal, entry)| {
             self.entry_index_offset(ordinal) == Some(entry.record_index.offset)

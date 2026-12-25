@@ -5,7 +5,6 @@ use crate::loss::IgesLossCode;
 use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
 use crate::test_support::{code_count, decode, reported_count, GLOBAL_V5_0};
 
-/// `attachments`, the two joined lines, then a Type 102 composite of `members`.
 fn attached_composite(
     attachments: impl IntoIterator<Item = OwnedTestEntity>,
     members: &str,

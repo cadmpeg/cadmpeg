@@ -21,7 +21,6 @@ use std::collections::BTreeMap;
 mod literals;
 mod plane_support;
 
-/// Reads the stateful scalar run that starts `bytes`, with no previous value.
 fn stateful_run(bytes: &[u8], kind: super::StatefulScalarKind) -> Option<(f64, usize, usize)> {
     super::decode_stateful_scalar_run(bytes, 0, None, &ScalarCache::default(), kind)
 }
@@ -45,8 +44,6 @@ fn with_depth_limit<T>(
     )
 }
 
-/// `decode` finds nothing in `bytes` within two recursive steps, and a one-step
-/// limit refuses the second step as `operation`.
 #[track_caller]
 fn assert_depth_refusal(
     bytes: &[u8],
@@ -253,9 +250,6 @@ fn scalar_cache_checked_preserves_first_image_order_and_tail_conflicts() {
     assert_eq!(checked.entries.len(), 2);
     assert_eq!(checked.paired_byte_1(&[1, 2, 3, 4, 5, 6]), None);
 }
-/// Every arm of the surface-row lane reads the bytes it reports: a decode
-/// that states a value advances the cursor and stops inside the body. The
-/// slot readers rest on that, so no caller tests the token for emptiness.
 #[test]
 fn a_surface_row_lane_decode_advances_inside_the_body() {
     const SECOND: [u8; 12] = [

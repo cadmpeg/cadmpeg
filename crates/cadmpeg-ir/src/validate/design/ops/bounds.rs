@@ -15,8 +15,6 @@ use crate::design::configuration::DesignConfiguration;
 use crate::design::dimension::{Bound, Dimension};
 use crate::report::check::Finding;
 
-/// The values a bound rule reads: the literals, or, in a configuration, the
-/// literals and the stated caches of the parameters the dimensions bind.
 pub(super) struct Values<'v, 'a> {
     configuration: Option<(&'v DesignRecords<'a>, &'v [&'a DesignConfiguration])>,
     /// Whether the rule read a dimension that binds a parameter.
@@ -31,10 +29,6 @@ impl<'v, 'a> Values<'v, 'a> {
         }
     }
 
-    /// The value of `dimension`: its literal, or its parameter's cache in the
-    /// configuration, with the opposite sign or the complement under
-    /// `Negated`. `None` where no cache is stated, or where the dimension's
-    /// type does not admit it.
     pub(super) fn get<T: Bound + Clone>(&self, dimension: &Dimension<T>) -> Option<T> {
         let (parameter, negated) = match dimension {
             Dimension::Literal(value) => return Some(value.clone()),
@@ -48,10 +42,6 @@ impl<'v, 'a> Values<'v, 'a> {
 }
 
 impl<'a> Site<'_, 'a> {
-    /// Checks a rule that bounds the values `breach` reads, which returns the
-    /// rule's message where they break it. A breach among the literals alone
-    /// is an Error. Where the rule reads a bound dimension, a breach in a
-    /// configuration is a Warning.
     pub(super) fn bound(
         self,
         findings: &mut Vec<Finding>,
@@ -93,12 +83,6 @@ impl<'a> Site<'_, 'a> {
         }
     }
 
-    /// The configurations in which the site's definition is in force: each
-    /// configuration of the scope whose chain states no other definition of
-    /// the feature, or the base where the scope has no configuration. None
-    /// where an arrangement may state another definition of the feature. A
-    /// site with no definition, a sketch's, is in force in every
-    /// configuration of its scope.
     fn configurations(self) -> Vec<Option<&'a str>> {
         let (Some(index), Some(scope)) = (self.index, self.scope) else {
             return Vec::new();

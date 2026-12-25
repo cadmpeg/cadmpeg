@@ -193,8 +193,6 @@ fn piece(
     })
 }
 
-/// The points where two carriers cross, or else the point where they come
-/// within the offset agreement of a contact. Two crossings that agree are one.
 fn intersections(first: Support, second: Support) -> Vec<Point2> {
     let found = match (first, second) {
         (Support::Line { start: a, end: b }, Support::Line { start: c, end: d }) => {

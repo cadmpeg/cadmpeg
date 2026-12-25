@@ -77,7 +77,6 @@ impl CodecBackend for XtCodec {
 impl EncoderBackend for XtCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "XT";
-    /// The transmit stream carries B-Rep topology, carriers, and occurrences.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;

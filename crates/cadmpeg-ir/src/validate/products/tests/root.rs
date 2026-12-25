@@ -7,7 +7,6 @@ use crate::report::check::{Check, Finding};
 use crate::test_support::root_file_source;
 use crate::transform::Transform;
 
-/// A decoded document: one that a root file holds.
 fn decoded() -> CadIr {
     CadIr::decoded(root_file_source())
 }
@@ -32,8 +31,6 @@ fn summary(ir: &CadIr) -> Vec<(Check, Option<String>, String)> {
         .collect()
 }
 
-/// A document whose model arenas hold one occurrence, of an embedded
-/// definition.
 fn with_model_record(mut ir: CadIr) -> CadIr {
     let mut part = ProductDefinition::new(
         "test:model:product-definition#part".try_into().unwrap(),

@@ -12,13 +12,6 @@ use super::stored::{StoredParameter, StoredValue};
 use super::{design_identity_text, feature_id, is_design_object, property};
 use crate::native::{ObjectRecord, PropertyRecord};
 
-/// One parameter for each component of a design object's `AttachmentOffset`
-/// that its `ExpressionEngine` binds, named by the component's path below the
-/// object (`AttachmentOffset.Base.x`), owned by the object's feature, and
-/// holding the expression and the stored value: `Base.x`, `.y`, and `.z`
-/// as lengths, and `Rotation.Yaw`, `.Pitch`, `.Roll`, and `.Angle` as
-/// angles. `FreeCAD` evaluates a yaw, pitch, roll, or angle expression in
-/// degrees and stores the axis and angle of the rotation (`PropertyGeo.cpp`).
 pub(super) fn append(
     reads: &mut Vec<StoredParameter>,
     objects: &[ObjectRecord],

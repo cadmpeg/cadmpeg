@@ -25,7 +25,6 @@ fn nested_override(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::products::N
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({"path": path})).unwrap()
 }
 
-/// Two root meshes, `A` and `B`.
 fn decode_two_meshes() -> cadmpeg_ir::codec::DecodeResult {
     decode(&format!(
         "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Mesh \"B\"\n{{\n        {MESH}\n}}\n"
@@ -552,7 +551,6 @@ fn a_solid_with_no_tessellation_is_written_as_a_brep_array_and_a_mesh() {
     assert_eq!(mesh.of.body(), Some(&geometry.bodies[0].id));
 }
 
-/// Appends the free curve `key` of `shape` over the unit interval.
 fn push_curve(
     ir: &mut cadmpeg_ir::CadIr,
     key: &str,
@@ -625,7 +623,6 @@ fn a_free_composite_curve_is_written_as_its_pieces() {
     assert!(has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
 }
 
-/// The two curves of the sum surface have no use of their own.
 #[test]
 fn a_curve_that_only_supports_another_carrier_is_a_loss_and_no_free_curve() {
     let mut ir = cadmpeg_ir::examples::directed_subd_sum().unwrap();
@@ -652,8 +649,6 @@ fn a_curve_that_only_supports_another_carrier_is_a_loss_and_no_free_curve() {
     assert_eq!(count(&ir).as_deref(), Some("3"));
 }
 
-/// A cube whose body a red appearance is bound to, by a binding that `state`
-/// changes.
 fn bound_cube(
     state: impl FnOnce(&mut cadmpeg_ir::appearance::AppearanceBinding),
 ) -> cadmpeg_ir::CadIr {
@@ -664,7 +659,6 @@ fn bound_cube(
     ir
 }
 
-/// The faces that show another colour than their body colour their triangles.
 #[test]
 fn a_face_colour_colours_the_triangles_of_the_face() {
     use cadmpeg_ir::topology::Color;
@@ -711,8 +705,6 @@ fn a_binding_that_hides_its_body_hides_the_prim() {
     );
 }
 
-/// A mesh that the layer itself holds, of the root definition or of none, is
-/// hidden by its layer as a mesh in the prim of a definition is.
 #[test]
 fn a_hidden_layer_hides_the_meshes_at_the_top_of_the_file() {
     use cadmpeg_ir::ids::ProductDefinitionId;
@@ -768,7 +760,6 @@ fn a_hidden_layer_hides_the_meshes_at_the_top_of_the_file() {
     assert_eq!(hidden_prims(&ir), 2);
 }
 
-/// An appearance of one placed instance is no appearance of the body.
 #[test]
 fn a_binding_on_one_instance_is_a_loss_and_not_the_material_of_the_body() {
     let (text, report) = encode(&bound_cube(|binding| {
@@ -902,8 +893,6 @@ fn written_empty(report: &cadmpeg_ir::report::export::ExportReport) -> bool {
         .any(|loss| loss.code.to_string() == "export/output.empty")
 }
 
-/// A document that states nothing USD holds is written as the layer metadata
-/// alone, with `export:output.empty`.
 #[test]
 fn a_document_that_states_nothing_is_written_empty() {
     let (text, report) = encode(&cadmpeg_ir::CadIr::empty());

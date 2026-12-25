@@ -422,15 +422,6 @@ fn is_external_assembly_loss(code: &cadmpeg_ir::report::loss::LossKind) -> bool 
     code.namespace() == NX_LOSS_NAMESPACE && code.local_code() == EXTERNAL_ASSEMBLY_LOSS_CODE
 }
 
-/// Return the target's effective color under the neutral appearance contract.
-///
-/// An absent direct color is a complete no-assignment state when no
-/// topology-targeted binding exists. A direct color is sufficient when no
-/// topology-targeted binding exists. If a binding exists, it must be the sole
-/// binding and agree with the direct color; without a direct color it must
-/// resolve to exactly one appearance with a normalized base color.
-/// Source-carrier bindings and ambiguous target bindings do not supply a
-/// topology color.
 fn has_effective_color(ir: &CadIr, direct_color: Option<Color>, target: &AppearanceTarget) -> bool {
     let bindings = ir
         .model

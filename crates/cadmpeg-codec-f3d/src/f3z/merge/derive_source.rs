@@ -16,10 +16,6 @@ use crate::xref_compose::insertion_frame::InsertionFrames;
 use crate::xref_compose::operation_pose::{project_protected, POSED_ARENAS};
 use crate::xref_compose::own_path::place_with_rigid_groups;
 
-/// Charges the placements `frames` of the derive source `ir` by the poses that
-/// the source states for its own occurrences. The archive places none of them,
-/// so `ir` keeps its occurrences and native records, and the losses of the
-/// pose passes describe no output.
 pub(crate) fn charge_insertion_frames(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

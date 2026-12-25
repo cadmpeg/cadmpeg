@@ -6,14 +6,12 @@ use crate::stage::{compose, Prim};
 use crate::test_support::{prim_layer, with_context};
 use crate::text::grammar::parse_layer;
 
-/// Runs `run` over the first prim of a layer whose root body is `body`.
 pub(crate) fn with_prim<T>(body: &str, run: impl FnOnce(&Prim<'_>, &mut Issues) -> T) -> T {
     with_layer(&prim_layer(body), |stage, issues| {
         run(&stage.prims[0], issues)
     })
 }
 
-/// Runs `run` over the stage of `text`.
 pub(crate) fn with_layer<T>(
     text: &str,
     run: impl FnOnce(&crate::stage::Stage<'_>, &mut Issues) -> T,

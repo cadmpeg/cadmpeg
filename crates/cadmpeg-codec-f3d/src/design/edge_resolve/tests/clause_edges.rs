@@ -14,7 +14,6 @@ fn member(record_index: u32, clause_edges: &[i64]) -> DesignEdgeOperand {
     operand
 }
 
-/// The edges that a group selects whose members' clauses bind `candidates`.
 fn select(candidates: &[&[i64]]) -> Option<Vec<i64>> {
     let operands = (10..)
         .zip(candidates)
@@ -24,8 +23,6 @@ fn select(candidates: &[&[i64]]) -> Option<Vec<i64>> {
     clause_edge_group_assignment(&operands)
 }
 
-/// The edges of a one-member treatment group whose recipe has no standard
-/// structure and binds `clause_edges`.
 fn select_without_structure(clause_edges: &[i64]) -> GroupEdges {
     let selection_group = group(2, 10);
     let mut operand = member(10, clause_edges);

@@ -10,7 +10,6 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use crate::test_support::native_fixture::f3d_native_mut;
 use crate::F3dCodec;
 
-/// The sketch-constraint fixture, decoded.
 fn sketch_constraint_fixture() -> (CadIr, SourceFidelity) {
     let source = include_bytes!("../../../tests/golden/fixtures/design_sketch_constraints.f3d");
     let (ir, _, fidelity) = F3dCodec
@@ -23,7 +22,6 @@ fn sketch_constraint_fixture() -> (CadIr, SourceFidelity) {
     (ir, fidelity)
 }
 
-/// `fidelity` with its source image retained as a digest only.
 fn digest_only_source(fidelity: &SourceFidelity) -> SourceFidelity {
     let mut digest_only = fidelity.clone();
     let source = digest_only
@@ -50,7 +48,6 @@ fn digest_only_source(fidelity: &SourceFidelity) -> SourceFidelity {
     digest_only
 }
 
-/// The findings of validating `ir` beside the retained source `fidelity`.
 #[track_caller]
 fn source_findings(ir: &CadIr, fidelity: Option<&SourceFidelity>, context: &str) -> Vec<Finding> {
     crate::test_support::with_decode_context(|ctx| {

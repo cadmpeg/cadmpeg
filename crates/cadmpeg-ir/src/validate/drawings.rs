@@ -298,8 +298,6 @@ mod tests {
         DrawingDefinition::Native { native_type: None }
     }
 
-    /// The names of the records `first` and the records every case holds are
-    /// flagged for.
     fn flagged_beside(first: DrawingDefinition) -> Vec<String> {
         let mut ir = CadIr::empty();
         ir.model.drawings = vec![

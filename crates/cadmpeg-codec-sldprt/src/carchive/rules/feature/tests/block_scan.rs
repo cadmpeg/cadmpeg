@@ -11,10 +11,8 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The map counter at which the reads of this file start.
 const COUNTER: u32 = 0x9000;
 
-/// Runs `check` on a reader over `bytes` of a file of `version` with the class map `known`.
 fn with_known<T>(
     bytes: &[u8],
     known: &[(u32, &str)],
@@ -110,7 +108,6 @@ fn a_scan_takes_a_reference_whose_component_is_null_or_an_object_read_before() {
     }
 }
 
-/// The head of a compressed body of `len` bytes after its two lengths.
 fn compressed_head(len: u32) -> Vec<u8> {
     let mut bytes = vec![0];
     put_u32(&mut bytes, len + 5);
@@ -220,7 +217,6 @@ fn the_transforms_of_an_in_context_body_open_no_object() {
     });
 }
 
-/// A mark record's range form with no hop, reference or list, and `zeros` zero bytes.
 fn range(zeros: usize) -> Vec<u8> {
     let mut bytes = vec![0; 16 + 4 + 30 + 4 + 2];
     bytes.extend(vec![0; zeros]);
@@ -261,8 +257,6 @@ fn a_shell_whose_face_list_stands_after_its_mark_record_is_read_as_a_block() {
     );
 }
 
-/// An i32 `-1`, a u16 `0`, a u16 `1` and a class tag hold the bytes of a
-/// declaration with a name of one byte. The object starts at the tag.
 #[test]
 fn a_marker_before_one_letter_opens_no_object() {
     let bytes = [0xff, 0xff, 0xff, 0xff, 0, 0, 1, 0, 0x4a, 0x80, 0, 0];

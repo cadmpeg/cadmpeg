@@ -120,7 +120,6 @@ fn the_states_after_a_state_keep_its_records_only_where_each_holds_equal_ones() 
     assert_eq!(kept(&[equal(), equal()], 9), (false, false));
 }
 
-/// The read of the head of the history `bytes`, charged to `budget`.
 fn read_head(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -143,7 +142,6 @@ fn read_head(
     )
 }
 
-/// The wanted states that a read gives, in order.
 #[derive(Default)]
 struct Collected(Vec<(Want, Result<StateRecords, String>)>);
 
@@ -155,7 +153,6 @@ impl super::Sink for Collected {
     }
 }
 
-/// The entities that `work` charges under the desktop policy.
 fn entities(work: impl FnOnce(&DecodeContext<'_>)) -> u64 {
     crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
         work(ctx);
@@ -163,8 +160,6 @@ fn entities(work: impl FnOnce(&DecodeContext<'_>)) -> u64 {
     })
 }
 
-/// The read of the head of the history `bytes` under an allowance of `limit`
-/// entities, which leaves the decode unrefused.
 fn read_within(bytes: &[u8], limit: u64) -> Result<Read, String> {
     let mut policy = DecodePolicy::desktop();
     policy.limits.max_entities = limit;
@@ -367,7 +362,6 @@ fn a_plain_want_of_the_head_state_holds_its_unnamed_bodies_only_where_the_states
     }
 }
 
-/// The wants of the states `states` that keep no consumed body.
 fn plain_wants(states: &[i64]) -> BTreeSet<Want> {
     states
         .iter()
@@ -378,9 +372,6 @@ fn plain_wants(states: &[i64]) -> BTreeSet<Want> {
         .collect()
 }
 
-/// The read of the wants `wanted` of the history `bytes`, whose states keep
-/// the unnamed bodies of its head, by `reader`, with the wanted states it
-/// gives in order.
 fn read_unnamed(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -461,8 +452,6 @@ fn a_plain_head_want_takes_no_work_beyond_that_of_the_head() {
     });
 }
 
-/// A history whose states insert bodies, update edges of earlier bodies, and
-/// insert and delete a tool body.
 const CHANGES: crate::test_support::history_stream::DesignScale =
     crate::test_support::history_stream::DesignScale {
         states: 6,
@@ -471,7 +460,6 @@ const CHANGES: crate::test_support::history_stream::DesignScale =
         updates_per_state: 2,
     };
 
-/// The bodies of the head of the history `bytes` and each of its states.
 fn head_bodies_and_states(bytes: &[u8]) -> (BTreeSet<cadmpeg_ir::ids::BodyId>, BTreeSet<Want>) {
     let wanted = super::state_ids(&blob(bytes))
         .expect("state headers")
@@ -492,8 +480,6 @@ fn head_bodies_and_states(bytes: &[u8]) -> (BTreeSet<cadmpeg_ir::ids::BodyId>, B
     (current, wanted)
 }
 
-/// The states `wanted` of the history `bytes` whose head bodies `current`
-/// are current, read on `ctx`.
 fn read_states(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -540,7 +526,6 @@ fn each_stored_state_decodes_as_the_model_decode_does() {
     }
 }
 
-/// A sink that uses no state after the first `left` states it takes.
 struct Taking {
     left: usize,
     taken: Vec<Want>,
@@ -773,8 +758,6 @@ fn a_stored_state_names_as_dirty_only_the_records_of_the_bodies_it_changes() {
     assert_eq!(narrowed, CHANGES.states);
 }
 
-/// The wanted states that a read gives, in order, where the sink releases
-/// the records of each state it takes for the state read next.
 #[derive(Default)]
 struct Releasing {
     states: Vec<(Want, Result<StateRecords, String>)>,
@@ -1163,8 +1146,6 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
     }
 }
 
-/// One read of `targets` by `workers` workers under `work_limit`: the steps it
-/// settles, the work it consumes and its refusal.
 fn read_targets(
     bytes: &[u8],
     current_bodies: &BTreeSet<cadmpeg_ir::ids::BodyId>,

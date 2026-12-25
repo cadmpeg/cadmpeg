@@ -193,9 +193,6 @@ impl BodyCopies {
     }
 }
 
-/// Whether a body can have its own copy of `record`. A coedge, a loop, a face,
-/// a shell and a region name the record above them, so another body cannot use
-/// a copy of one.
 const fn has_copies(record: UsedRecord<'_>) -> bool {
     matches!(
         record,
@@ -208,8 +205,6 @@ const fn has_copies(record: UsedRecord<'_>) -> bool {
     )
 }
 
-/// Links each coedge at `positions` to the next coedge of its radial ring that
-/// is on the same edge.
 fn close_rings(geometry: &mut Topology, positions: &[usize]) {
     let coedges = &geometry.coedges;
     let by_id: HashMap<&str, usize, FastBuildHasher> = (positions.iter())

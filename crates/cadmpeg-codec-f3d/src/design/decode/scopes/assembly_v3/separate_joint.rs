@@ -27,19 +27,13 @@ use crate::records::identity::Located;
 use crate::records::mesh::DesignOccurrenceKey;
 use crate::records::parameters::DesignParameterOwner;
 
-/// The version of the joint record whose connector lists are read.
 pub(super) const JOINT_VERSION: u32 = 5;
 const FREEDOM_SLOTS: usize = 6;
-/// The bytes of a freedom lane after its self-reference.
 const LANE_AFTER_SELF_REFERENCE: usize = 40;
 const FRAME_MATRIX_LEN: usize = 128;
 
-/// The joint records of a stream that joint scopes claim, each with its scope,
-/// or `None` where several scopes claim it.
 pub(in crate::design::decode::scopes) type JointClaims = HashMap<u32, Option<u32>>;
 
-/// The claims of a stream. An `Assemble` or `As-built` scope claims each joint
-/// record that it references and the joint record at the index before it.
 pub(in crate::design::decode::scopes) fn joint_claims(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -85,8 +79,6 @@ fn is_joint(types: &StreamTypes<'_>, record: u32) -> bool {
         .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(JOINT_TYPE_GUID))
 }
 
-/// The stream of a scope, with the parameter owners and the local occurrences
-/// of the design.
 pub(in crate::design::decode::scopes) struct Sources<'a> {
     pub(in crate::design::decode::scopes) bytes: &'a [u8],
     pub(in crate::design::decode::scopes) records: &'a IndexedRecordOffsets,
@@ -239,7 +231,6 @@ fn names_paths(
     Some(())
 }
 
-/// The target of the same-segment reference at the cursor.
 fn reference(record: &[u8], view: &mut View<'_>) -> Option<u32> {
     let mut at = view.position();
     let (target, _) = take_reference(record, &mut at)?.local()?;

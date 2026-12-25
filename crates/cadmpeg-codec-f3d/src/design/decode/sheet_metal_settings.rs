@@ -20,8 +20,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use std::collections::{HashMap, HashSet};
 
-/// Settings also occur in the flat-pattern asset's Design segment. This does
-/// not admit that asset to feature or parameter decoding.
 pub(super) fn is_settings_stream(
     scan: &ContainerScan,
     entry: &ContainerEntry,
@@ -66,7 +64,6 @@ pub(crate) fn linked_record_indices(settings: &[DesignSheetMetalSettings]) -> Ve
         .collect()
 }
 
-/// The losses of the settings records that decode under an assumption.
 pub(crate) fn assumptions(settings: &[DesignSheetMetalSettings]) -> Vec<LossNote> {
     let mut losses = Vec::new();
     for settings in settings {
@@ -211,9 +208,6 @@ fn local(view: &mut View<'_>) -> Result<Option<u64>, ()> {
         _ => Err(()),
     }
 }
-/// The target of the nullable local reference at `view`, and whether the
-/// reference carries an inline type GUID. The GUID is that of the target's
-/// registration.
 fn typed_local(
     view: &mut View<'_>,
     types: &crate::design::decode::meta::StreamTypes<'_>,
@@ -237,7 +231,6 @@ fn typed_local(
     Some(read)
 }
 
-/// What the settings of a rule repeat from its record.
 #[derive(Clone, Default)]
 struct Rule {
     thickness: Option<(PositiveReal, u64)>,
@@ -248,8 +241,6 @@ struct Rule {
     assumed: bool,
 }
 
-/// The primary frames of one settings stream and the registrations that type
-/// them.
 struct SettingsStream<'a> {
     entry_name: &'a str,
     bytes: &'a [u8],
@@ -294,7 +285,6 @@ impl SettingsStream<'_> {
         })
     }
 
-    /// The settings record at `frame`, with the values of the rule it names.
     fn record(
         &self,
         frame: &PrimaryRecordFrame,

@@ -77,8 +77,6 @@ fn fixture_with(
     fixture_with_flags(geometry, profile_entities, &members)
 }
 
-/// The fixture whose counted members carry a primary curve identity and the
-/// first incidence value.
 fn fixture_with_flags(
     geometry: Vec<SketchGeometry>,
     profile_entities: &[&[usize]],
@@ -111,8 +109,6 @@ fn bound_fixture(
     bound_fixture_with_losses(fixture).0
 }
 
-/// `bound_fixture` with the losses of its profile geometry work and of the
-/// binding.
 fn bound_fixture_with_losses(
     fixture: (
         Sketch,
@@ -124,7 +120,6 @@ fn bound_fixture_with_losses(
     bound_placed_fixture(fixture, &[])
 }
 
-/// `bound_fixture_with_losses` with the Sketch placements of the design.
 fn bound_placed_fixture(
     (sketch, entities, curves, scope): (
         Sketch,
@@ -143,8 +138,6 @@ fn bound_placed_fixture(
     (profile, losses)
 }
 
-/// Bind the Extrudes of `scopes` in one design with the budget of `work`. The
-/// profile of each comes with whether it is inferred.
 fn bound_scopes(
     (sketch, entities, curves, scopes): (
         Sketch,
@@ -205,8 +198,6 @@ fn bound_scopes(
     (profiles, losses)
 }
 
-/// The outer and hole boundaries of the one trimmed region that `profile`
-/// selects; `expected` names that region in the failure message.
 #[track_caller]
 fn one_trimmed_region<'a>(
     profile: &'a ProfileRef,
@@ -312,8 +303,6 @@ fn counted_members_name_each_fragment_of_a_curve_split_on_the_region_boundary() 
     ));
 }
 
-/// Two squares of side two, offset so that the top of the first and the bottom
-/// of the second overlap along one stretch.
 fn squares_sharing_a_stretch() -> Vec<SketchGeometry> {
     vec![
         line((-1.0, -1.0), (1.0, -1.0)),
@@ -329,7 +318,6 @@ fn squares_sharing_a_stretch() -> Vec<SketchGeometry> {
 
 const SHARED_STRETCH_LOOPS: &[&[usize]] = &[&[0, 1, 2, 3], &[4, 5, 6, 7]];
 
-/// The counted members that name both curves of the shared stretch.
 const SHARED_STRETCH_MEMBERS: [(u32, bool, [u32; 2]); 6] = [
     (1, false, [1, 1]),
     (2, false, [1, 1]),
@@ -794,8 +782,6 @@ fn a_divided_whole_loop_charges_unless_its_list_names_the_loop_with_its_pieces()
     }
 }
 
-/// The rings name the loop with its pieces. When their own budget ends before
-/// they are read, the division stays an assumption and the cap is reported.
 #[test]
 fn own_rings_that_reach_their_cap_charge_the_division_and_the_cap() {
     let (sketch, entities, curves, scope) = fixture_with_pieces(
@@ -829,9 +815,6 @@ fn own_rings_that_reach_their_cap_charge_the_division_and_the_cap() {
         .any(|note| note.code == F3dLossCode::FeatureProfileArrangementCapped.kind()));
 }
 
-/// A whole loop that holds an unlisted loop comes first, and its own rings are
-/// read. The part of a divided rectangle comes next, and its reading needs work
-/// of the budget that the profiles of the design share.
 #[test]
 fn the_own_rings_of_a_profile_leave_the_shared_budget_to_the_next_one() {
     let whole = [1, 2, 3, 4].map(|primary| (primary, false, [1, 1]));

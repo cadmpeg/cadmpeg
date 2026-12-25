@@ -52,12 +52,9 @@ fn gradient_payload(archive: ArchiveVersion, major: i32) -> Vec<u8> {
     );
     let mut body = 1_i32.to_le_bytes().to_vec();
     body.extend(
-        [
-            1.0_f64, 2.0, 3.0, // gradient start
-            4.0, 5.0, 6.0, // gradient end
-        ]
-        .into_iter()
-        .flat_map(f64::to_le_bytes),
+        [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0]
+            .into_iter()
+            .flat_map(f64::to_le_bytes),
     );
     body.extend(1.5_f64.to_le_bytes());
     body.extend(2_i32.to_le_bytes());
@@ -235,8 +232,6 @@ fn current_gradient_userdata_retains_the_hatch_loop() {
     assert_valid(&result);
 }
 
-/// The hatch of a version 80 document keeps its curve and its object record
-/// when its gradient userdata fails with `cause`.
 #[track_caller]
 fn assert_gradient_userdata_failure(hatch: &[u8], cause: &str) {
     let result = decode(support::archive_writer(

@@ -25,18 +25,13 @@ use super::typed::counted_note;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::base_flanges::{BaseFlange, Side};
 
-/// What typing the base flanges states.
 #[derive(Default)]
 pub(super) struct BaseFlanges {
-    /// The quantity of each parameter a wall binds.
     pub(super) bound: HashMap<ParameterId, Quantity>,
-    /// The base flanges left native, with the reason.
     pub(super) unprojected: Vec<(FeatureId, &'static str)>,
-    /// The typed walls whose first tail flag word is unread.
     pub(super) first_flag_unread: Vec<FeatureId>,
 }
 
-/// Type each native base flange of `features` that starts a sheet.
 pub(super) fn project(
     features: &mut [Feature],
     context: &Context<'_>,
@@ -65,8 +60,6 @@ pub(super) fn project(
     out
 }
 
-/// The wall of the base flange at `at` in `features`, and the parameter that
-/// holds its thickness.
 fn wall(
     features: &[Feature],
     at: usize,
@@ -152,7 +145,6 @@ fn wall(
     ))
 }
 
-/// The note naming the base flanges that stay native, with why.
 pub(super) fn note(unprojected: &[(FeatureId, &'static str)]) -> Option<LossNote> {
     counted_note(
         SldprtLossCode::DesignSheetWallUnread,
@@ -162,8 +154,6 @@ pub(super) fn note(unprojected: &[(FeatureId, &'static str)]) -> Option<LossNote
     )
 }
 
-/// The note naming the typed base flanges whose first tail flag word is
-/// unread.
 pub(super) fn first_flag_note(unread: &[FeatureId]) -> Option<LossNote> {
     counted_note(
         SldprtLossCode::DesignSheetWallFirstFlagUnread,

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Row lists that hold one row without a heap allocation.
 
-/// Inline storage for the common single-row key, spilling to a heap vector
-/// only when multiple rows share the same key.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 pub(super) enum Rows<T> {

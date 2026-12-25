@@ -18,14 +18,10 @@ use cadmpeg_ir::scalar::NonNegativeLength;
 use cadmpeg_ir::topology::{EdgeCarrier, ParameterInterval};
 use serde_json::Value;
 
-/// A fillet of the edge of the cube from (0, 0, 10) to (10, 0, 10), with a
-/// radius at each fraction of `stations` and the curve `curve` of its edge.
 fn fillet(stations: &[f64], curve: &Value) -> Feature {
     fillet_chain(stations, curve, &[[0.0, 10.0]])
 }
 
-/// A fillet of the parts of that edge from the first to the second x of each of
-/// `parts`.
 fn fillet_chain(stations: &[f64], curve: &Value, parts: &[[f64; 2]]) -> Feature {
     let points = stations
         .iter()
@@ -88,9 +84,6 @@ fn line() -> Value {
     })
 }
 
-/// The cube, whose right face stands for the blend of the edge. The poles of
-/// its rail on the front lie `front` below the edge, and those of its rail on
-/// the top lie `top` behind it, evenly from x 0 to x `reach`.
 fn blend(front: &[f64], top: &[f64], reach: f64) -> Topology {
     let mut geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
     let place = |plane, x, depth| match plane {
@@ -128,8 +121,6 @@ fn blend(front: &[f64], top: &[f64], reach: f64) -> Topology {
     geometry
 }
 
-/// The law that `feature` states after the pass, where the feature at `maker`
-/// made the right face of `geometry`, and the fields that the pass states.
 fn law(
     feature: Feature,
     geometry: &Topology,
@@ -138,7 +129,6 @@ fn law(
     law_with(feature, &[], geometry, maker)
 }
 
-/// [`law`], where the feature binds its radii to `parameters`.
 fn law_with(
     feature: Feature,
     parameters: &[DesignParameter],
@@ -248,7 +238,6 @@ fn a_fillet_without_its_own_blend_on_its_edge_states_no_law() {
     assert_eq!(law(fillet(&ENDS, &circle), &geometry, 0), none);
 }
 
-/// `feature` with the values `radii` at its two stations.
 fn with_radii(mut feature: Feature, radii: [Dimension<NonNegativeLength>; 2]) -> Feature {
     let FeatureOperation::Fillet(fillet) = &mut feature.definition.operation else {
         panic!("expected a fillet")
@@ -265,7 +254,6 @@ fn with_radii(mut feature: Feature, radii: [Dimension<NonNegativeLength>; 2]) ->
     feature
 }
 
-/// A length parameter of `value` millimetres.
 fn length(ordinal: usize, value: f64) -> DesignParameter {
     json::from_value(json!({
         "id": format!("sldprt:model:parameter#900:7:{ordinal}"),

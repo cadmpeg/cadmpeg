@@ -95,17 +95,12 @@ mod surface_parameter_bounds;
 mod variable_blend;
 
 thread_local! {
-    /// While set, an evaluation pays no work in one charge: an inversion
-    /// reuses no kept local surface evaluation, and each sum, span and basis
-    /// charges each step as it goes.
     pub(super) static CHARGE_EACH_STEP: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
 
 const EPS_DEGREE_ZERO_SURFACE_BOUND: f64 = 1.0e-12;
 
-/// A contact track through `point` whose track tangent is `tangent`: the
-/// support's first `u` partial is the tangent and the pcurve runs along `u`.
 fn contact_track(point: Point3, tangent: Vector3) -> crate::eval::ContactTrack {
     let finite = |vector| crate::units::FiniteVector3::new(vector).unwrap();
     crate::eval::ContactTrack {
@@ -120,7 +115,6 @@ fn contact_track(point: Point3, tangent: Vector3) -> crate::eval::ContactTrack {
     }
 }
 
-/// A scalar law operand with value `value` and derivative `derivative`.
 fn law_operand(value: f64, derivative: f64) -> crate::eval::sweep_law::ScalarSweepDifferential {
     crate::eval::sweep_law::ScalarSweepDifferential {
         value: crate::scalar::FiniteReal::new(value).unwrap(),
@@ -1941,8 +1935,6 @@ mod differentials;
 
 mod periodic_pcurves;
 
-/// A model holding `directrix` and the surface `surface`, which `definition`
-/// constructs under the identity `construction`.
 fn constructed_surface_model(
     directrix: crate::geometry::Curve,
     surface: &crate::ids::SurfaceId,

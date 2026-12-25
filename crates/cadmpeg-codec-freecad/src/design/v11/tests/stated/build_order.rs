@@ -19,7 +19,6 @@ const END_OFFSET: &[u8] = include_bytes!(concat!(
     "/../../corpus/freecad_fcstd/fixtures/end_offset.FCStd"
 ));
 
-/// A Body whose `Group` lists `members` in order and whose `Tip` is `tip`.
 fn body(tip: &str, members: &[(&str, &str, &str)]) -> CadIr {
     let names = members.iter().map(|(name, _, _)| *name).collect::<Vec<_>>();
     let stored = [link_list_property("Group", &names), link("Tip", tip)].concat();
@@ -27,8 +26,6 @@ fn body(tip: &str, members: &[(&str, &str, &str)]) -> CadIr {
     document(&[&[body], members].concat())
 }
 
-/// The members of the one Body, by object, and the member its rollback is
-/// before.
 fn members(ir: &CadIr) -> (Vec<&str>, Option<&str>) {
     let name = |member: &Member| match member {
         Member::Feature(feature) => ir
@@ -59,7 +56,6 @@ fn members(ir: &CadIr) -> (Vec<&str>, Option<&str>) {
         .unwrap()
 }
 
-/// A pad of `profile` up to the whole of `target`.
 fn pad(profile: &str, target: &str) -> String {
     [
         link("Profile", profile),
@@ -80,7 +76,6 @@ fn end_picks(ir: &CadIr, name: &str) -> Value {
     limit["value"]["target"]["picks"].clone()
 }
 
-/// The plane construction that the end of `name` states.
 fn end_plane(ir: &CadIr, name: &str) -> Value {
     let operation = operation(ir, name);
     let limit = &operation["value"]["span"]["end"];
@@ -88,7 +83,6 @@ fn end_plane(ir: &CadIr, name: &str) -> Value {
     limit["value"].clone()
 }
 
-/// The target of the one pick of the one input of `plane`.
 fn picked_plane(plane: &Value) -> Value {
     plane["inputs"][0]["reference"]["value"]["picks"]["value"][0]["target"].clone()
 }
@@ -108,7 +102,6 @@ fn turned(x: f64, w: f64) -> String {
     )
 }
 
-/// A pad up to the datum plane `Plane`, offset by 2.
 fn offset_pad() -> String {
     [pad("Sketch", "Plane"), float("Offset", "Length", 2.0)].concat()
 }
@@ -176,8 +169,6 @@ fn an_offset_from_a_datum_plane_is_measured_along_its_normal() {
     }
 }
 
-/// The author script of the fixture checks each end height against the solid
-/// that `FreeCAD` builds.
 #[test]
 fn an_offset_moves_an_end_plane_along_the_side_as_freecad_builds_it() {
     let ir = super::decode(END_OFFSET, DecodeDepth::Design);

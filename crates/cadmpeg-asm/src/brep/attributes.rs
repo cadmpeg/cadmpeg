@@ -10,9 +10,6 @@ use cadmpeg_ir::ids::{AttributeId, IdentityComponent, UnknownId};
 use cadmpeg_ir::topology::Color;
 use std::collections::HashMap;
 
-/// Follow the attribute chain that starts at record `first`, emitting each
-/// record that `mark_emitted` accepts as a [`SourceAttribute`] bound to
-/// `target`.
 pub(super) fn collect_attributes<'r>(
     first: i64,
     target: &AttributeTarget,
@@ -193,8 +190,6 @@ pub(super) fn source_attribute(
     })
 }
 
-/// The attribute value one token carries, or `None` for a number that is not
-/// finite.
 fn attribute_value(token: &Token, id_cache: &mut super::dense::IdCache) -> Option<AttributeValue> {
     Some(match token {
         Token::Char(value) => AttributeValue::Integer(i64::from(*value)),
@@ -311,10 +306,6 @@ fn packed_rgb(packed: u32) -> Option<Color> {
     Some(Color::from_rgba8(red, green, blue, 255))
 }
 
-/// Decode one well-formed exact direct-color attribute.
-///
-/// Palette, material-library, inherited truecolor, and malformed records do
-/// not define a neutral RGB color.
 fn direct_attribute_color(record: &Record) -> Option<DirectAttributeColor> {
     let payload = attribute_base(record)?.payload();
     match record.name.as_str() {
@@ -443,8 +434,6 @@ pub fn attribute_chain_name(
     attribute_chain_name_text(entity, by_index).map(str::to_owned)
 }
 
-/// The first non-empty name attribute on `entity`'s attribute chain, borrowed
-/// from the record that holds it.
 pub(crate) fn attribute_chain_name_text<'a>(
     entity: &Record,
     by_index: &HashMap<i64, &'a Record, impl std::hash::BuildHasher>,
@@ -495,7 +484,6 @@ pub(super) fn attribute_chain_name_with<'a>(
     None
 }
 
-/// The identity kind of a retained record whose name has no leading component.
 pub(super) const UNNAMED_RECORD: &str = "untyped-record";
 
 /// The `UnknownId` for a preserved carrier record. Shared by the passthrough

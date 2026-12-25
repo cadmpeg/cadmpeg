@@ -21,33 +21,23 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::decode::unique_index;
 
-/// One extrusion. The resolvers narrow its profile to what the sketches and
-/// the states of the design show that it selects.
 #[derive(Clone)]
 pub(crate) struct Extrusion<'a> {
     pub(crate) scope: &'a DesignParameterScope,
     pub(crate) feature: FeatureId,
     pub(crate) profile: ProfileRef,
-    /// Whether a resolver narrowed the profile under an assumption.
     pub(crate) inferred: bool,
     pub(crate) travel: ExtrudeTravel,
-    /// Set when the stored profile names a curve that its Sketch lacks.
     pub(crate) absent_curves: Option<AbsentProfileCurves>,
-    /// What the states show beside the profile.
     pub(crate) properties: BTreeMap<NonBlankString, String>,
 }
 
-/// What the records state about the curves that a stored profile names and
-/// its Sketch does not hold.
 #[derive(Clone)]
 pub(crate) struct AbsentProfileCurves {
-    /// Their primary identities.
     pub(crate) identities: BTreeSet<u64>,
-    /// The curves that the tracked-results table of the extrusion names.
     pub(crate) tracked: Vec<TrackedCurve>,
 }
 
-/// The records of the extrusions of a design.
 pub(crate) struct Sources<'a> {
     pub(crate) timelines: &'a [DesignFeatureTimeline],
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
@@ -57,8 +47,6 @@ pub(crate) struct Sources<'a> {
     pub(crate) parameters: &'a [DesignParameter],
 }
 
-/// The extrusions that the timelines hold, where the records give their
-/// prologue and their profile.
 pub(crate) fn read<'a>(
     ctx: &DecodeContext<'_>,
     scopes: &'a [DesignParameterScope],

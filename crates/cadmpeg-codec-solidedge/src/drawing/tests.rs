@@ -13,7 +13,6 @@ use crate::SolidEdgeCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use view_tables::{table_body, table_curve_indices, table_curves, TABLE_COUNT, TABLE_PREFIX};
 
-/// The sheet, which the transfer records first.
 #[track_caller]
 fn first_sheet(ir: &CadIr) -> &cadmpeg_ir::drawings::Sheet {
     let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[0].definition else {
@@ -22,7 +21,6 @@ fn first_sheet(ir: &CadIr) -> &cadmpeg_ir::drawings::Sheet {
     sheet
 }
 
-/// The view, which the transfer records after its sheet.
 #[track_caller]
 fn listed_view(ir: &CadIr) -> &cadmpeg_ir::drawings::View {
     let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
@@ -606,8 +604,6 @@ fn edge_broker(identifiers: &[u32]) -> Vec<u8> {
     body
 }
 
-/// An angular dimension 20 whose header member 11 and entry member 13 are
-/// listed by view member association 10, which each view in `views` lists.
 fn transfer_attached_dimension(views: &[u32]) -> (CadIr, Vec<LossNote>) {
     transfer_attached_dimension_kind(views, 259)
 }

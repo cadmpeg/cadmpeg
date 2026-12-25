@@ -36,7 +36,6 @@ use super::StateRecords;
 
 mod live;
 
-/// No row, position or node.
 const NONE: usize = usize::MAX;
 const NONE_U32: u32 = u32::MAX;
 const NO_ROW: u32 = u32::MAX;
@@ -61,31 +60,22 @@ fn pack_pos(pos: usize) -> u32 {
     }
 }
 
-/// Number of entity arenas tracked for uniqueness on [`Graph`].
 const ENTITY_ARENAS: usize = 12;
 
-/// Entity arena index of `vertices` inside [`patch!`] (`0..12`).
 const VERTEX_ARENA_IDX: u8 = 7;
 
-/// Sentinel in `Graph::key_arena` for an unused node.
 const UNUSED_ARENA: u8 = u8::MAX;
 
-/// Sentinel in `Graph::key_arena` when multiple entity arenas share a node.
 const MULTI_ARENA: u8 = u8::MAX - 1;
 
-/// The guards under which [`Brep::qualify_ids`] rewrites a row of an
-/// [`AsmBrep`] arena.
 const ASM_ROW: [&str; 3] = [
     "rewrite F3D BREP typed fields",
     "rewrite ASM graph fields",
     "identity rewrite sequence",
 ];
 
-/// The guards under which [`Brep::qualify_ids`] rewrites a field of an
-/// [`AsmBrep`].
 const ASM_FIELD: [&str; 2] = ["rewrite F3D BREP typed fields", "rewrite ASM graph fields"];
 
-/// Runs `work` under the depth guards `operations`, outermost first.
 fn within<R>(
     ctx: &DecodeContext<'_>,
     operations: &[&'static str],
@@ -129,10 +119,8 @@ fn enter_within<R>(
     }
 }
 
-/// An edge of the retention graph: from a node to a node it depends on.
 type Link = (u32, u32);
 
-/// The edge from `source` to `target`, nodes of a [`Graph`].
 fn edge(source: usize, target: usize) -> Result<Link, CodecError> {
     id_from_index(source)
         .zip(id_from_index(target))
@@ -213,8 +201,6 @@ impl SmallAdj {
     }
 }
 
-/// Result of [`Graph::reach`]; incremental node lists live in
-/// `Graph::gained_scratch` and `Graph::lost_scratch`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum ReachDelta {
     Unchanged,
@@ -225,8 +211,6 @@ enum ReachDelta {
 const UNLINKED_TARGET_LIMIT: usize = 2048;
 const SUSPECT_NODE_LIMIT: usize = 16_384;
 
-/// The ids of the graphs of a walk, and, of the last decoded graph, the ids
-/// each one depends on, as [`Brep::retain_bodies`] links them.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 struct Graph {
@@ -478,8 +462,6 @@ impl Graph {
         self.has_last_reach && self.visit_marks.get(node).copied() == Some(self.visit_epoch)
     }
 
-    /// Computes reachability from `seeds`, returning an incremental delta when
-    /// valid and bounded or [`ReachDelta::Full`] after a full-graph BFS.
     fn reach(&mut self, seeds: &[usize]) -> ReachDelta {
         if self.has_last_reach && !self.force_full_reach {
             let seeds_same = self.last_seeds.as_slice() == seeds;
@@ -748,8 +730,6 @@ impl Graph {
     }
 }
 
-/// Adds to `edges` an edge from `source` to each id that `row` refers to
-/// other than `owner`, as [`Brep::retain_bodies`] does.
 fn depends(
     ctx: &DecodeContext<'_>,
     graph: &mut Graph,
@@ -886,7 +866,6 @@ impl Row for UnknownRecord {
     }
 }
 
-/// One arena of the last decoded graph.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 struct Arena {
@@ -917,8 +896,6 @@ impl Arena {
     }
 }
 
-/// How the rows of an arena match those of the last state, plus displaced old
-/// metadata for `changed()` when `Arena` was patched in place.
 enum PrefixSpan {
     Copy {
         new_start: usize,
@@ -996,8 +973,6 @@ mod match_cursor_tests {
     }
 }
 
-/// Sequential cursor over [`MatchOrigins`] that advances across prefix
-/// segments in O(1) amortized time during ascending row scans.
 struct MatchCursor<'a> {
     origins: &'a MatchOrigins,
     span_idx: usize,
@@ -1160,7 +1135,6 @@ impl MatchOrigins {
     }
 }
 
-/// The rows of an arena of a graph that retention keeps.
 struct Kept {
     /// Leading arena rows `0..prefix_len` whose kept status is unchanged.
     prefix_len: usize,
@@ -1215,8 +1189,6 @@ impl Kept {
 }
 
 impl Arena {
-    /// Patches this arena in place from `rows` and `origins`, linking new rows
-    /// into `graph` and unlinking removed rows.
     fn matches<T: Row>(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -1632,7 +1604,6 @@ impl Arena {
         identity_prefix
     }
 
-    /// The rows that `graph` reachability keeps.
     fn kept(&self, arena_id: u8, matches: &MatchOrigins, graph: &Graph, reach: ReachDelta) -> Kept {
         let prefix_len_opt = match matches {
             MatchOrigins::Identity => Some(self.keys.len()),
@@ -1956,7 +1927,6 @@ impl Arena {
         }
     }
 
-    /// Commits `kept` into `self` after `Patch::records` succeeds.
     fn commit(&mut self, kept: Kept) {
         if kept.unchanged {
             return;
@@ -1972,9 +1942,6 @@ impl Arena {
     }
 }
 
-/// The rows whose qualification the records of a graph depend on: the
-/// rows of the kept rows that equal no kept row of the last graph, as
-/// [`Brep::qualify_ids`] qualifies them.
 struct Qualify<'q> {
     map: Option<IdentityMap<'q>>,
     /// Whether a source id lacks the format prefix of the qualifier.
@@ -2020,7 +1987,6 @@ impl<'q> Qualify<'q> {
         })
     }
 
-    /// `row` qualified.
     fn row<T: RewriteIdentities>(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -2032,7 +1998,6 @@ impl<'q> Qualify<'q> {
         }
     }
 
-    /// Qualifies the ids of `row` and drops them.
     fn check<T: RewriteIdentities>(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -2044,8 +2009,6 @@ impl<'q> Qualify<'q> {
         }
     }
 
-    /// Fails where a qualification failed or met an id that the qualifier
-    /// would give the id of another.
     fn finish(&self) -> Result<(), CodecError> {
         if let Some(map) = &self.map {
             map.finish()?;
@@ -2059,22 +2022,13 @@ impl<'q> Qualify<'q> {
     }
 }
 
-/// Of each arena of a [`Topology`], the positions of the records of a
-/// state and of the records of the state decoded before it that may differ:
-/// each other record of either state has an equal record with its id in the
-/// other state.
 #[derive(Default, Debug)]
 pub(crate) struct Dirty {
-    /// The sequence number of the state decoded before.
     pub(crate) prior: u64,
     pub(crate) arenas: DirtyArenas,
-    /// True once every live kept position matching `changed` slots has been
-    /// merged into `arenas.*.here`.
     pub(crate) revised_included: bool,
 }
 
-/// The positions in one arena of the records of a state, `here`, and of the
-/// state decoded before it, `there`, that may differ, in order.
 #[derive(Default, Debug)]
 pub(crate) struct Candidates {
     pub(crate) here: Vec<usize>,
@@ -2083,7 +2037,6 @@ pub(crate) struct Candidates {
 
 macro_rules! dirty_arenas {
     ($($field:ident),*) => {
-        /// The candidates of each arena of a [`Topology`].
         #[derive(Default, Debug)]
         pub(crate) struct DirtyArenas {
             $(pub(crate) $field: Candidates,)*
@@ -2150,7 +2103,6 @@ fn candidates(arena: &Arena, kept: &Kept, forced: &[usize]) -> Candidates {
     Candidates { here, there }
 }
 
-/// Every position of an arena of `here` records and of `there`.
 fn all(here: usize, there: usize) -> Candidates {
     Candidates {
         here: (0..here).collect(),
@@ -2164,7 +2116,6 @@ macro_rules! patch {
         procedurals { $($procedural:ident,)* }
         natives { $($native:ident,)* }
     ) => {
-        /// What each arena of the last decoded graph leaves for the next.
         #[derive(Default)]
         #[cfg_attr(test, derive(Clone))]
         struct Arenas {
@@ -2174,7 +2125,6 @@ macro_rules! patch {
             unknowns: Arena,
         }
 
-        /// The match origins of each arena of a graph.
         struct AllMatches {
             $($entity: MatchOrigins,)*
             $($procedural: MatchOrigins,)*
@@ -2182,7 +2132,6 @@ macro_rules! patch {
             unknowns: MatchOrigins,
         }
 
-        /// The kept rows of each arena of a graph.
         struct AllKept {
             $($entity: Kept,)*
             $($procedural: Kept,)*
@@ -2238,8 +2187,6 @@ macro_rules! patch {
         );
 
         impl AllKept {
-            /// Populates `geometry`, `unknowns`, and returns the qualified
-            /// procedural arenas directly without a full intermediate `AsmBrep`.
             fn qualify_into_topology(
                 &self,
                 ctx: &DecodeContext<'_>,
@@ -2293,11 +2240,9 @@ patch!(
     }
 );
 
-/// What the records of the last decoded graph of a walk leave for the next.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 pub(super) struct Patch {
-    /// The units of the last decoded record table, and its graph.
     pub(super) units: StreamUnits,
     graph: Graph,
     arenas: Arenas,
@@ -2320,8 +2265,6 @@ pub(super) struct Patch {
     scratch_added: Vec<Link>,
 }
 
-/// The records of a graph that a patch gives, and what the patch keeps of
-/// the graph once the caller takes them.
 pub(super) struct Patched {
     pub(super) records: StateRecords,
     kept: AllKept,
@@ -2334,14 +2277,12 @@ pub(super) struct Patched {
 }
 
 impl Patched {
-    /// The records of the last state that the records were built from.
     pub(super) fn restore(self) -> Option<StateRecords> {
         let undo = self.undo?;
         undo.restore(&self.kept, self.records.records, self.records.unknowns)
     }
 }
 
-/// The records of a graph decoded from all its kept rows.
 struct Full {
     records: Topology,
     unknowns: Vec<UnknownRecord>,
@@ -2351,14 +2292,6 @@ struct Full {
 }
 
 impl Patch {
-    /// The records of `asm` that the bodies `selected` reach, as
-    /// [`super::StateDecoder::fresh`] of `decoder` gives them, numbered
-    /// `sequence`. `origins` names the row of the last graph that each row
-    /// of `asm` is; with none, no row is one. Where the sink gave back the
-    /// records of the last decoded graph to `decoder`, the records may take
-    /// them; the records that they do not take are those of the records'
-    /// `prior`. An error leaves the records given back as they are. The
-    /// patch is left for [`Patch::commit`] or to be dropped.
     pub(super) fn records(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -2555,9 +2488,6 @@ impl Patch {
         })
     }
 
-    /// The records of the kept rows of `asm`, each qualified, transferred,
-    /// admitted and given the identity prefix of `decoder`, as
-    /// [`super::StateDecoder::fresh`] gives them.
     fn full(
         ctx: &DecodeContext<'_>,
         decoder: &super::StateDecoder<'_>,
@@ -2627,8 +2557,6 @@ impl Patch {
         })
     }
 
-    /// Keeps the rows of `asm` and what `patched` made of them for the
-    /// next graph.
     pub(super) fn commit(&mut self, asm: AsmBrep, patched: Patched) -> StateRecords {
         self.arenas.commit(patched.kept);
         self.units.keep(asm);
@@ -2641,9 +2569,6 @@ impl Patch {
         records
     }
 
-    /// Merges every live kept position whose `#<slot>` is in `changed` into
-    /// `dirty.arenas.*.here` in O(|changed|) time so `step_with_revisions`
-    /// can skip full-arena `revised()` scans.
     pub(super) fn extend_revised(&self, changed: &super::Slots, dirty: &mut Dirty) {
         if dirty.revised_included || changed.is_empty() {
             return;
@@ -2730,8 +2655,6 @@ impl Patch {
         dirty.revised_included = true;
     }
 
-    /// The candidates of the records of a graph against those of the last
-    /// graph.
     fn dirty(&mut self, asm: &AsmBrep, matches: &AllMatches, kept: &AllKept) -> DirtyArenas {
         let proc_surfaces = changed(
             &self.arenas.procedural_surfaces,
@@ -2826,8 +2749,6 @@ impl Patch {
         }
     }
 
-    /// Sorted kept edge positions whose projection reads one of the dirty
-    /// `curves`, `vertices` or `points`.
     fn projects(
         &mut self,
         kept: &AllKept,
@@ -2887,9 +2808,6 @@ impl Patch {
     }
 }
 
-/// The key, row and graph of each kept row of an arena of a graph that
-/// reuses no kept row of the last graph, `true` for the graph, and of each
-/// kept row of the last graph that no kept row reuses, `false`.
 fn changed(arena: &Arena, matches: &MatchOrigins, kept: &Kept) -> Vec<(usize, usize, bool)> {
     let old_kept_len = arena.kept_rows.len();
     let old_tail_len = old_kept_len - kept.identity_prefix;
@@ -2917,7 +2835,6 @@ fn changed(arena: &Arena, matches: &MatchOrigins, kept: &Kept) -> Vec<(usize, us
     keys
 }
 
-/// Sorted kept positions whose key is one of `keys`.
 fn owned(keys: &FastSet<usize>, arena: &Arena, kept: &Kept) -> Vec<usize> {
     let mut forced = Vec::new();
     if !keys.is_empty() {
@@ -2930,10 +2847,6 @@ fn owned(keys: &FastSet<usize>, arena: &Arena, kept: &Kept) -> Vec<usize> {
     forced
 }
 
-/// Asserts that `dirty` names each record of `after` and of `before`, the
-/// records decoded before it, that may differ: the other records of each
-/// arena of the two are equal by id, and no candidate takes the id of such a
-/// record of the other state.
 #[cfg(test)]
 pub(super) fn verify(
     dirty: &Dirty,

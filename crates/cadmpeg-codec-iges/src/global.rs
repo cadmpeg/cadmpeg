@@ -123,7 +123,6 @@ enum SuppliedReal {
     Malformed,
 }
 
-/// Global field boundaries recovered from the card stream, with no values resolved.
 #[derive(Debug)]
 struct RawGlobal {
     parameter_delimiter: u8,
@@ -195,13 +194,6 @@ impl GlobalTable {
         !byte.is_ascii() || (byte.is_ascii_control() && !matches!(self, Self::V4_0))
     }
 
-    /// Whether an empty field has no specification default in this Global table.
-    ///
-    /// A required-no-default field must contain a supplied value. Its data
-    /// type's implicit default does not override that category. V4.0 names
-    /// only fields 1, 2, and 23 as defaulted. V5.0's Recommended Practices
-    /// Guide marks its unconditional required fields explicitly; conditional
-    /// requirements remain with the consumer that can observe the condition.
     const fn field_requires_value(self, index: usize) -> bool {
         match self {
             Self::V4_0 => {
@@ -229,7 +221,6 @@ impl GlobalTable {
     }
 }
 
-/// Global field values, fallbacks, and absences after one resolution pass.
 #[derive(Debug)]
 pub(crate) struct ResolvedGlobal {
     pub(crate) parameter_delimiter: u8,
@@ -275,7 +266,6 @@ impl GlobalRecord {
     }
 }
 
-/// Length-valued Global view. It exists only when the millimetre factor resolved.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ProjectedGlobal {
     /// The millimetre length of the model unit, before the model scale.
@@ -693,7 +683,6 @@ fn parse_bytes(bytes: &[u8]) -> Result<RawOutcome, CodecError> {
     }))
 }
 
-/// A Global field as the source wrote it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SourceField {
     Omitted,
@@ -754,12 +743,10 @@ pub(crate) fn resolved(bytes: &[u8]) -> Option<ResolvedGlobal> {
     Some(resolve(raw).0)
 }
 
-/// Whether `bytes` is a Global date the `table` grammar admits.
 pub(crate) fn date_is_valid(bytes: &[u8], table: GlobalTable) -> bool {
     date_value_is_valid(bytes, table.accepts_four_digit_date())
 }
 
-/// Recover the Global field boundaries, then resolve every field once.
 pub(crate) fn parse(scan: &CardScan) -> Result<(ResolvedGlobal, Vec<LossNote>), CodecError> {
     match parse_outcome(scan)? {
         RawOutcome::Closed(raw) => Ok(resolve(raw)),
@@ -767,14 +754,11 @@ pub(crate) fn parse(scan: &CardScan) -> Result<(ResolvedGlobal, Vec<LossNote>), 
     }
 }
 
-/// The Global record when the file ends before the Directory Entry section.
 pub(crate) enum GlobalParse {
     Resolved(Box<ResolvedGlobal>, Vec<LossNote>),
     Unfinished,
 }
 
-/// Resolve a finished Global record. An unfinished record, whose record
-/// delimiter the file never reaches, is [`GlobalParse::Unfinished`].
 pub(crate) fn parse_if_complete(scan: &CardScan) -> Result<GlobalParse, CodecError> {
     match parse_outcome(scan)? {
         RawOutcome::Open(_)
@@ -850,8 +834,6 @@ fn delegated_unit_factor_mm(name: &str) -> Option<f64> {
     }
 }
 
-/// The millimetre length of the unit that a Type 406 Form 17 drawing-units
-/// property states: its flag, or for flag 3 its unit name.
 pub(crate) fn drawing_unit_factor_mm(flag: i64, name: &[u8]) -> Option<f64> {
     if flag == 3 {
         std::str::from_utf8(name)
@@ -1035,12 +1017,6 @@ impl Resolution {
         self.losses.push(note);
     }
 
-    /// Charges the field when the declaration states no value the model can use.
-    ///
-    /// This is the one place a metadata field states its defect. Every
-    /// metadata method below resolves its declaration into a `Supplied` and
-    /// then calls this; the value-returning methods hand the value on, and
-    /// the charging methods state the charge alone.
     fn charge_metadata<T>(
         &mut self,
         index: usize,
@@ -1060,7 +1036,6 @@ impl Resolution {
         );
     }
 
-    /// The supplied integer, with a value the field does not admit read as malformed.
     fn admitted_integer(&self, index: usize, admits: fn(i64) -> bool) -> Supplied<i64> {
         match self.supplied_integer(index) {
             Supplied::Value(value) if admits(value) => Supplied::Value(value),
@@ -1078,7 +1053,6 @@ impl Resolution {
         }
     }
 
-    /// Charges a metadata string field whose value the model does not carry.
     fn charge_metadata_string(&mut self, index: usize, global_table: GlobalTable) {
         let supplied = self.supplied_string(index);
         self.charge_metadata(index, &supplied, global_table);
@@ -1110,12 +1084,6 @@ impl Resolution {
         supplied
     }
 
-    /// Charges the maximum-coordinate field.
-    ///
-    /// The coordinate is not carried into the model, so the charge the
-    /// absent and malformed arms state is the whole effect and there is no
-    /// value for a caller to take. The arms are the ones the reading kept;
-    /// only the values they answered are gone.
     fn charge_maximum_coordinate(&mut self, global_table: GlobalTable) {
         match self.supplied_real(FIELD_MAXIMUM_COORDINATE) {
             SuppliedReal::Absent if global_table == GlobalTable::V5_0 => {}
@@ -1384,7 +1352,6 @@ impl Resolution {
     }
 }
 
-/// Global fields 13 through 15 and the millimetre factor they resolve to.
 struct LengthUnit {
     model_scale: Option<PositiveReal>,
     units_flag: Option<i64>,
@@ -1567,7 +1534,6 @@ fn resolve(raw: RawGlobal) -> (ResolvedGlobal, Vec<LossNote>) {
 }
 
 impl ResolvedGlobal {
-    /// The projection view, present only when the millimetre length factor resolved.
     pub(crate) fn length_context(&self) -> Option<ProjectedGlobal> {
         let length_factor_mm = self.length_factor_mm?;
         Some(ProjectedGlobal {
@@ -1635,12 +1601,10 @@ impl ResolvedGlobal {
         self.drafting_standard
     }
 
-    /// The version flag as declared, with the specification default for an absent field.
     pub(crate) fn declared_version_flag(&self) -> i64 {
         self.declaration.declared_flag()
     }
 
-    /// The exact field-23 table entry, before postprocessor recovery.
     pub(crate) fn declared_version(&self) -> Option<VersionFlag> {
         VersionFlag::exact(self.declared_version_flag())
     }
@@ -1653,7 +1617,6 @@ impl ResolvedGlobal {
         }
     }
 
-    /// The declared version flag after the specification's postprocessor clamp.
     pub(crate) fn effective_version_flag(&self) -> i64 {
         self.declaration.effective_version().value()
     }
@@ -1707,12 +1670,6 @@ impl ResolvedGlobal {
         losses
     }
 
-    /// Inspection notes for this Global section.
-    ///
-    /// Any recovery other than [`DialectRecovery::Verified`] means the
-    /// effective Global table was not verified for the source declaration. In
-    /// that case, retain the declared flag and label the effective version as
-    /// recovery rather than presenting it as the document's verified version.
     pub(crate) fn summary_notes(&self) -> Vec<String> {
         let mut notes = Vec::new();
         notes.push(format!(
@@ -1757,7 +1714,6 @@ impl ProjectedGlobal {
         self.length_factor_mm.get()
     }
 
-    /// The millimetre length of the model unit, before the model scale.
     pub(crate) fn unit_mm(&self) -> f64 {
         self.unit_mm.get()
     }

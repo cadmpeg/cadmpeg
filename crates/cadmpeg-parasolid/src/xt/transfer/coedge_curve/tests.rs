@@ -34,7 +34,6 @@ fn finish_transmit_stream(mut stream: Vec<u8>) -> Vec<u8> {
     stream
 }
 
-/// One transmit stream with a FIN, a `TRIMMED_CURVE`, and its LINE basis.
 fn local_curve_stream() -> Vec<u8> {
     let mut stream = transmit_header();
     stream.extend_from_slice(&17_u16.to_be_bytes());

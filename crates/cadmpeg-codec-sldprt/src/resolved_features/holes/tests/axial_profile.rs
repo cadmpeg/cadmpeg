@@ -373,8 +373,6 @@ fn single_diameter_axial_profile_resolves_flat_and_drilled_holes() {
     );
 }
 
-/// The first native feature, with an entry diameter `12.2`, a terminal
-/// diameter `13.66623` and a depth `42`.
 fn tapered_hole_feature() -> crate::records::Feature {
     let mut profile = native_history().features.remove(0);
     profile.parameters = [
@@ -393,8 +391,6 @@ fn tapered_hole_feature() -> crate::records::Feature {
     profile
 }
 
-/// Asserts the plain, flat-tipped hole of diameter `12.2` and depth `42`
-/// whose wall goes from `entry_radius` to `terminal_radius`.
 #[track_caller]
 fn assert_tapered_hole(
     construction: &crate::resolved_features::hole_profile::HoleProfile,
@@ -479,8 +475,6 @@ fn tapered_profile_reconstructs_missing_edges_from_endpoint_points() {
     assert_tapered_hole(&construction, 6.1, 6.833_115);
 }
 
-/// Each size of a counterbored hole is the dimension that draws it, and no
-/// dimension where two draw one value.
 #[test]
 fn axial_profile_names_the_dimension_of_each_role() {
     for (extra, recess) in [("6.2", Some("b")), ("5.7", None)] {

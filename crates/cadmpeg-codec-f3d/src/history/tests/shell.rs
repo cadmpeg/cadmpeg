@@ -13,8 +13,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:scope#42";
 const GROUP_ID: &str = "f3d:Design/BulkStream.dat:group#43";
 
-/// Faces 1 to 6 of a 40 x 30 x 20 mm box with the top as face 2, and the
-/// inner walls 11 and 13 to 16 that a 2 mm inside shell adds to the others.
 fn topology(walled: bool) -> AsmHistoricalTopology {
     let mut faces = vec![
         (1, Point3::new(20.0, 15.0, 0.0), Vector3::new(0.0, 0.0, 1.0)),
@@ -70,7 +68,6 @@ fn topology(walled: bool) -> AsmHistoricalTopology {
     }
 }
 
-/// A state whose faces in `revised` carry a second record revision.
 fn state(
     state_id: i64,
     topology: AsmHistoricalTopology,

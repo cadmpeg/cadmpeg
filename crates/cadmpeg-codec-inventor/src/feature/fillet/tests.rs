@@ -292,8 +292,6 @@ fn fillet_fifth_reference_and_continuity_require_the_exact_controls() {
     assert!(read(&source, &properties, 2.0, true).is_ok());
 }
 
-/// Fixture with a second edge set. Its collection holds one item for each given
-/// index-reference list.
 fn two_set_fixture(second_items: &[Vec<u32>]) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     let (source, mut properties) = fixture();
     change(&mut properties[1], |kind| {
@@ -488,8 +486,6 @@ pub(crate) fn project_native_fixture(
     project_inventory_fixture(inventory, Vec::new(), &[])
 }
 
-/// Projects an inventory through the whole feature projection. The raw
-/// parameters join the document, and the neutral parameters carry their values.
 pub(crate) fn project_inventory_fixture(
     mut inventory: crate::feature::FeatureInventory,
     raw_parameters: Vec<crate::design::PmDcParameter>,

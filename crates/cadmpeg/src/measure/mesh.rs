@@ -27,7 +27,6 @@ pub(super) enum MeshStatus {
 }
 
 impl MeshStatus {
-    /// The JSON and text spelling.
     pub(super) const fn as_str(self) -> &'static str {
         match self {
             Self::Meshed => "meshed",
@@ -73,11 +72,6 @@ pub(super) struct MeshReport {
     summary: MeshSummary,
 }
 
-/// Tessellate the bodies in scope.
-///
-/// `--body` limits the scope. `--occurrence` limits it to that occurrence's
-/// bodies. `--instances` limits it to the bodies the pass placed. A face,
-/// edge, or surface selector does not drop a body.
 pub(super) fn diagnose(
     ir: &CadIr,
     selection: &Selection,
@@ -118,7 +112,6 @@ pub(super) fn diagnose(
     }
 }
 
-/// The text section: the summary, the tolerances, and each face that did not mesh.
 pub(super) fn write_text(out: &mut impl Write, report: &MeshReport) -> io::Result<()> {
     let summary = &report.summary;
     writeln!(
@@ -152,7 +145,6 @@ pub(super) fn write_text(out: &mut impl Write, report: &MeshReport) -> io::Resul
     Ok(())
 }
 
-/// The TSV table: one row per face in scope.
 pub(super) fn write_tsv(out: &mut impl Write, report: &MeshReport) -> io::Result<()> {
     writeln!(
         out,
@@ -186,7 +178,6 @@ fn mesh_options(chord: Option<f64>, angle: Option<f64>) -> Options {
     }
 }
 
-/// `None` means every body. An empty set means the pass placed no body.
 fn scope_ids(
     ir: &CadIr,
     selection: &Selection,

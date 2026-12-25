@@ -80,12 +80,9 @@ pub enum CurveOffsetRange<R = f64> {
     },
 }
 
-/// The refusal of a curve offset whose distance, side, range or law is
-/// invalid.
 pub(crate) const INVALID_CURVE_OFFSET: &str =
     "curve offset distance, side, range, or law is invalid";
 
-/// Admit a curve-offset interval with the curve-offset refusal.
 pub(super) fn admit_curve_offset_interval(
     range: [f64; 2],
 ) -> Result<crate::topology::IncreasingParameterInterval, ProceduralGeometryError> {
@@ -93,7 +90,6 @@ pub(super) fn admit_curve_offset_interval(
         .ok_or(ProceduralGeometryError::Payload(INVALID_CURVE_OFFSET))
 }
 
-/// Read a curve-offset interval with the curve-offset refusal.
 pub(super) fn deserialize_curve_offset_interval<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<crate::topology::IncreasingParameterInterval, D::Error> {

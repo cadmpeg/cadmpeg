@@ -112,7 +112,6 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
     }
 }
 
-/// Reconstruct ordered logical payloads from complete surface-construction graphs.
 pub(in crate::native) fn feature_surface_construction_payloads(
     _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
@@ -327,7 +326,6 @@ pub(in crate::native) fn feature_surface_construction_payloads(
     Ok(output)
 }
 
-/// Admit complete allocation ownership against the retained native records.
 pub(in crate::native) fn admit_surface_allocations(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     namespace: &cadmpeg_ir::native::NativeNamespace,

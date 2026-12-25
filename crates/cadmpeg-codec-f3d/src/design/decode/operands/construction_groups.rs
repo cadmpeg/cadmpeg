@@ -248,7 +248,6 @@ pub(super) fn push_construction_operand_group(
     out.push(*group);
 }
 
-/// Outcome of reading a scope reference member as a construction-operand group.
 pub(crate) enum ConstructionOperandGroupParse {
     /// The record does not open a construction-operand group.
     NotAGroup,
@@ -259,7 +258,6 @@ pub(crate) enum ConstructionOperandGroupParse {
 }
 
 impl ConstructionOperandGroupParse {
-    /// The group, where the record carried a complete one.
     #[cfg(test)]
     pub(super) fn complete(self) -> Option<DesignConstructionOperandGroup> {
         match self {
@@ -269,8 +267,6 @@ impl ConstructionOperandGroupParse {
     }
 }
 
-/// Extrude operand role before the ordered face groups are separated into
-/// start and termination uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PendingExtrudeRole {
     BodiesA,
@@ -349,7 +345,6 @@ pub(super) fn extrude_operand_role(
     }
 }
 
-/// Indexed frame identity and stream position.
 #[derive(Clone, Debug)]
 pub(crate) struct RecordFrame {
     pub(crate) record_index: u32,
@@ -739,7 +734,6 @@ pub(super) fn construction_tracking_registry<'cache>(
     Ok(registry.as_ref())
 }
 
-/// Bind exact typed records selected by construction-group trailing runs.
 pub(crate) fn bind_construction_operand_trailing_records(
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
@@ -852,7 +846,6 @@ pub(super) fn parse_construction_operand_flag(
     )
 }
 
-/// Bind exact persistent-entity path records selected by construction groups.
 pub(crate) fn bind_construction_operand_paths(
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
@@ -1070,9 +1063,6 @@ pub(super) fn parse_construction_operand_dual_transform(
     )
 }
 
-/// Take one reference naming a record of the same segment, advancing `at` past
-/// every byte it owns. Returns the record index and the byte offset of the low
-/// word of the target entity id.
 pub(super) fn take_record_reference(bytes: &[u8], at: &mut usize) -> Option<(u32, u64)> {
     let target_at = at.checked_add(1)?;
     let reference = take_reference(bytes, at)?;
@@ -1080,7 +1070,6 @@ pub(super) fn take_record_reference(bytes: &[u8], at: &mut usize) -> Option<(u32
     Some((u32::try_from(target).ok()?, u64::try_from(target_at).ok()?))
 }
 
-/// Decode the persistent identity frame named by each construction-operand group.
 pub(crate) fn decode_construction_operand_identities(
     scan: &ContainerScan,
     groups: &[DesignConstructionOperandGroup],

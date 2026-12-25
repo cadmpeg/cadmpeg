@@ -66,8 +66,6 @@ fn modern_localized_scale_resolves_explicit_point_data_center() {
     }
 }
 
-/// `Scale` scope 100 of `frame_length` bytes that references
-/// `reference_members`.
 fn scale_scope(frame_length: u64, reference_members: Vec<u32>) -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
         "generated:scale#100",
@@ -125,8 +123,6 @@ fn legacy_scale_fixture(extra_reference: bool) -> (Vec<u8>, DesignParameterScope
     (bytes, scope, position_at)
 }
 
-/// Appends the scale center, point record 105. Returns the offset of its
-/// position.
 fn append_scale_center(bytes: &mut Vec<u8>) -> usize {
     append_point_data(bytes, 105, [1.25, -2.5, 3.75], 7, [104, 103])[1]
 }

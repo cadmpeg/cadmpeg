@@ -6,7 +6,6 @@ use super::operation_record::OperationPayload;
 use super::reference_index::PayloadIndexToken;
 
 u8_discriminator! {
-    /// Position in the eight-reference datum-CSYS construction lane.
     #[derive(PartialOrd, Ord)]
     pub(crate) DatumCsysSlot {
         Zero = 0,

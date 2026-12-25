@@ -20,23 +20,16 @@ use crate::test_support::history_carrier::{
     carrier_bytes, carrier_bytes_with_name, framed_carrier, CURRENT_BODY_KEY, SPHERE_BODY_KEY,
 };
 
-/// Source index that a naming tag first lists in the older state of the
-/// carrier, and in its head state.
 const OLDER: u32 = 5;
 const HEAD: u32 = 6;
-/// Second source index that the older state first lists.
 const ALIAS: u32 = 7;
 
-/// Runs `check` on the two-state carrier: the older state holds a sphere
-/// solid, and the head state holds a different solid body.
 fn with_chain<R>(
     check: impl FnOnce(&DecodeContext<'_>, &ActiveCarrier<'_>, &Closed<'_>) -> R,
 ) -> R {
     with_edited_index(|_| {}, check)
 }
 
-/// Runs `check` on the two-state carrier after `edit` changed its state
-/// index.
 fn with_edited_index<R>(
     edit: impl FnOnce(&mut StateIndex),
     check: impl FnOnce(&DecodeContext<'_>, &ActiveCarrier<'_>, &Closed<'_>) -> R,
@@ -74,7 +67,6 @@ fn with_carrier<R>(
     check(&ctx, &carrier, &closed)
 }
 
-/// Runs `check` on views over the carrier with a work cap of `limit`.
 fn with_views<R>(
     limit: usize,
     check: impl FnOnce(&DecodeContext<'_>, &StateViews<'_, '_>) -> R,
@@ -82,8 +74,6 @@ fn with_views<R>(
     with_chain(|ctx, carrier, closed| check(ctx, &StateViews::new(carrier, closed, limit)))
 }
 
-/// Work of the view of each state, head state first: the changes of the states
-/// that the walk passes, and the records of the state it stops at.
 fn view_costs(closed: &Closed<'_>) -> Vec<usize> {
     let mut passed = 0;
     let mut costs = Vec::new();
@@ -381,9 +371,6 @@ fn no_state_precedes_the_oldest_state_or_an_unlisted_source() {
     });
 }
 
-/// A state that does not list the sum-spline definition still resolves
-/// `{ref 1}` against that definition. The face keeps the sum and the
-/// definition's bilinear patch as its cache.
 #[test]
 fn a_state_that_omits_a_definition_resolves_its_subtype_ref() {
     let arena = DecodeArena::new();

@@ -72,9 +72,6 @@ impl<'ir> SourceOwnership<'ir> {
         }
     }
 
-    /// The status of a carrier that exported topology uses. A carrier with no
-    /// stated geometry role is support of that topology; only an explicit
-    /// `independent` role also makes it standalone geometry.
     pub(super) fn topology_status(&self, source: Option<&SourceObjectAssociation>) -> EntityStatus {
         let status = self.status(source);
         if source.and_then(|source| source.geometry_role).is_none() {
@@ -93,7 +90,6 @@ impl<'ir> SourceOwnership<'ir> {
     }
 }
 
-/// `status` with physical dependence added.
 const fn physically_dependent(status: EntityStatus) -> EntityStatus {
     match status {
         EntityStatus::Independent | EntityStatus::Definition => EntityStatus::PhysicallyDependent,

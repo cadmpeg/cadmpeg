@@ -22,7 +22,6 @@ pub(super) fn u32_to_usize(value: u32) -> usize {
     }
 }
 
-/// Compact record-head classification assigned during the single pre-scan.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RecordKind {
@@ -160,7 +159,6 @@ impl RecordLookup {
     }
 }
 
-/// Pre-scanned per-record classification, flags, index lookup, and kind buckets.
 pub(super) struct RecordTableView {
     pub(super) indices: Vec<i64>,
     pub(super) kinds: Vec<RecordKind>,
@@ -178,8 +176,6 @@ pub(super) struct RecordTableView {
 }
 
 impl RecordTableView {
-    /// Scan `records` once to populate classifications, flags, buckets, and the
-    /// adaptive index lookup table.
     pub(super) fn new(
         ctx: Option<&DecodeContext<'_>>,
         records: &[impl AsRef<Record>],
@@ -425,7 +421,6 @@ pub(super) const R_KEPT_TRANSFORM: u32 = 1 << 21;
 pub(super) const R_PCURVE_INTCURVE: u32 = 1 << 22;
 pub(super) const R_RANGED_EDGE: u32 = 1 << 23;
 
-/// Exact per-arena entity counts tracked on `0 -> 1` reachability transitions.
 #[derive(Default)]
 pub(super) struct ReachCounts {
     pub(super) faces: usize,
@@ -439,7 +434,6 @@ pub(super) struct ReachCounts {
     pub(super) pcurves: usize,
 }
 
-/// Dense per-record bitset replacing per-arena `FastSet<i64>` tables inside `decode_graph`.
 pub(super) struct ReachableBits {
     pub(super) neutral: bool,
     bits: Vec<u32>,
@@ -699,7 +693,6 @@ impl VisitedMarks {
     }
 }
 
-/// Per-`decode_graph` identity cache sharing a single `Arc<str>` per entity.
 pub(super) struct IdCache {
     prefix: AdmittedPrefix,
     by_pos: Vec<Option<Identity>>,

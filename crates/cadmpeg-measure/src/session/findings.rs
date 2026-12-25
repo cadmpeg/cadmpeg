@@ -58,7 +58,6 @@ use crate::report::{BodyMeasures, ListedOrder, NormalReading, WitnessKind};
 use crate::traversal::traverse_counted;
 use crate::witness::{established, WitnessInput};
 
-/// The serialized name of a normal reading.
 const fn reading_name(reading: NormalReading) -> &'static str {
     match reading {
         NormalReading::Surface => "surface",
@@ -85,8 +84,6 @@ fn warning(
 }
 
 impl<'ir> MeasureSession<'_, 'ir> {
-    /// The ring-order and orientation findings of the document, under one
-    /// pass allowance. A session refusal of `ctx` ends the call.
     pub(super) fn orientation_findings(
         &self,
         ctx: &DecodeContext<'_>,
@@ -95,9 +92,6 @@ impl<'ir> MeasureSession<'_, 'ir> {
             .map(|(findings, _)| findings)
     }
 
-    /// The findings of the document with the rows of the bodies in
-    /// `declared_scope`. Such a body is measured once, for its row and for
-    /// its findings, under a pass allowance for the rows.
     pub(super) fn combined_findings_and_rows(
         &self,
         ctx: &DecodeContext<'_>,
@@ -108,12 +102,6 @@ impl<'ir> MeasureSession<'_, 'ir> {
         self.findings_under(ctx, &pass, &row_pass, declared_scope)
     }
 
-    /// The findings under `pass`, and the rows of the bodies in
-    /// `declared_scope` under `row_pass`. What `row_pass` did not finish of
-    /// them is measured under `pass` with the other bodies. A face or edge
-    /// whose slice refused a charge is starved: no finding names it or the
-    /// body that owns it, and the info finding counts the faces and bodies
-    /// left unchecked.
     fn findings_under(
         &self,
         ctx: &DecodeContext<'_>,
@@ -201,12 +189,10 @@ impl<'ir> MeasureSession<'_, 'ir> {
         Ok((findings, rows))
     }
 
-    /// Whether a loop of `face` uses an edge in `starved`.
     fn uses_starved_edge(&self, face: &Face, starved: &BTreeSet<&str>) -> bool {
         self.face_edges(face).any(|edge| starved.contains(edge))
     }
 
-    /// The edges that the loops of `face` use, once for each use.
     fn face_edges<'a>(&'a self, face: &'a Face) -> impl Iterator<Item = &'ir str> + 'a {
         face.loops
             .stated()
@@ -216,9 +202,6 @@ impl<'ir> MeasureSession<'_, 'ir> {
             .map(|coedge| coedge.edge.as_str())
     }
 
-    /// One finding per face ring whose listed coedges are not a closed
-    /// traversal by vertex identity, and the faces with a ring left
-    /// unchecked when the face's slice ran out.
     fn ring_findings(&self, pass: &PassAllowance) -> (Vec<Finding>, BTreeSet<&'ir str>) {
         let mut findings = Vec::new();
         let mut unchecked = BTreeSet::new();
@@ -287,7 +270,6 @@ impl<'ir> MeasureSession<'_, 'ir> {
     }
 }
 
-/// What the stages measured.
 #[derive(Default)]
 struct Measured<'ir> {
     edges: FastMap<&'ir str, EdgeGeometry<'ir>>,
@@ -303,7 +285,6 @@ struct Measured<'ir> {
 }
 
 impl<'ir> Measured<'ir> {
-    /// Whether the stages did all the work that the findings of `body` read.
     fn finished(&self, owners: &Owners<'_, 'ir>, body: &str) -> bool {
         !self.witnesses_ran_out
             && !self.starved.contains(body)
@@ -331,7 +312,6 @@ impl<'ir> Measured<'ir> {
     }
 }
 
-/// Measurement work under one allowance.
 struct Stage<'a, 'ir> {
     measurer: &'a MeasureSession<'a, 'ir>,
     ctx: &'a DecodeContext<'a>,
@@ -340,7 +320,6 @@ struct Stage<'a, 'ir> {
 }
 
 impl<'ir> Stage<'_, 'ir> {
-    /// Every quantity of the rows of the bodies in `scope`.
     fn rows(&self, scope: &BTreeSet<&'ir str>) -> Result<Measured<'ir>, ResourceLimit> {
         let owners = &self.measurer.owners;
         let mut measured = Measured::default();
@@ -392,9 +371,6 @@ impl<'ir> Stage<'_, 'ir> {
         Ok(measured)
     }
 
-    /// What the findings read of every face and body, where `measured` lacks
-    /// it: no stage measured it, or a slice of the stage before did not
-    /// finish it.
     fn checks(&self, measured: &mut Measured<'ir>) -> Result<(), ResourceLimit> {
         let starved = std::mem::take(&mut measured.starved);
         measured.witnesses_ran_out = false;
@@ -428,7 +404,6 @@ impl<'ir> Stage<'_, 'ir> {
         self.witnesses(measured)
     }
 
-    /// Measure the edges `ids` under `work`.
     fn edges(
         &self,
         measured: &mut Measured<'ir>,
@@ -468,8 +443,6 @@ impl<'ir> Stage<'_, 'ir> {
         Ok(())
     }
 
-    /// The bodies that `member` admits whose shells are all closed over
-    /// `edges`.
     fn closed(
         &self,
         edges: &FastMap<&'ir str, EdgeGeometry<'ir>>,
@@ -484,8 +457,6 @@ impl<'ir> Stage<'_, 'ir> {
             .collect()
     }
 
-    /// Give each of `bodies` a reference point for its fluxes. A body keeps
-    /// the one that its measured faces refer to.
     fn origins(&self, measured: &mut Measured<'ir>, bodies: &BTreeSet<&'ir str>) {
         let Measured { edges, origins, .. } = measured;
         for &body in bodies {
@@ -496,8 +467,6 @@ impl<'ir> Stage<'_, 'ir> {
         }
     }
 
-    /// `faces` in order under `work`, each with whether its slice ran out.
-    /// A face has a flux when its body has a reference point.
     fn faces(
         &self,
         measured: &Measured<'ir>,
@@ -535,7 +504,6 @@ impl<'ir> Stage<'_, 'ir> {
         )
     }
 
-    /// Keep the results of `faces`.
     fn keep_faces(
         &self,
         measured: &mut Measured<'ir>,
@@ -552,10 +520,6 @@ impl<'ir> Stage<'_, 'ir> {
         }
     }
 
-    /// Measure again, with their areas or adaptive errors, the faces of
-    /// `coarse` whose orientation readings leave that detail open. A
-    /// shell-sign witness bounds its uncertainty with the area of every
-    /// member, and a closure warning prints the adaptive error.
     fn detail(
         &self,
         measured: &mut Measured<'ir>,
@@ -620,7 +584,6 @@ impl<'ir> Stage<'_, 'ir> {
         Ok(())
     }
 
-    /// Run the witnesses over the measured faces.
     fn witnesses(&self, measured: &mut Measured<'ir>) -> Result<(), ResourceLimit> {
         let slice = self.pass.face_slice();
         WitnessInput {
@@ -640,7 +603,6 @@ impl<'ir> Stage<'_, 'ir> {
     }
 }
 
-/// The placement of `body` in `placements`, the identity for no body.
 fn placement_in(
     placements: &FastMap<&str, Outcome<Placement>>,
     body: Option<&str>,
@@ -650,8 +612,6 @@ fn placement_in(
         .unwrap_or(Ok(Placement::identity()))
 }
 
-/// Whether `body` states all of its shells, and each has faces and is closed
-/// over `edges`.
 fn all_shells_closed<'ir>(
     owners: &Owners<'_, 'ir>,
     edges: &FastMap<&'ir str, EdgeGeometry<'ir>>,
@@ -673,8 +633,6 @@ fn all_shells_closed<'ir>(
         })
 }
 
-/// Whether the sign of the volume of `shell` can settle its unconfirmed
-/// faces: every face has a flux and none of them conflicts.
 fn can_settle_by_sign(
     owners: &Owners<'_, '_>,
     faces: &FastMap<&str, FaceResult<'_>>,
@@ -693,8 +651,6 @@ fn counted(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-/// One finding per coedge of the face whose pcurve uses are listed from its
-/// end to its start.
 fn pcurve_order_findings<'a>(result: &'a FaceResult<'_>) -> impl Iterator<Item = Finding> + 'a {
     result
         .row
@@ -784,8 +740,6 @@ mod tests {
         rotated_cuboid, rotation, service_context, TEST_ABSOLUTE_FLOOR,
     };
 
-    /// The cube with its first face flipped and its first ring listed in
-    /// reversed order: one ring-order and two orientation findings.
     fn defective_cube() -> cadmpeg_ir::CadIr {
         let mut cube = cadmpeg_ir::examples::unit_cube().expect("fixture");
         cube.geometry.faces[0].sense = match cube.geometry.faces[0].sense {
@@ -803,14 +757,10 @@ mod tests {
         declared_findings_under(allowance, 0, &[])
     }
 
-    /// The findings of the defective cube where `declared` bodies have a row
-    /// under an allowance of `rows`.
     fn declared_findings_under(allowance: usize, rows: usize, declared: &[&str]) -> Vec<Finding> {
         findings_of(&defective_cube(), allowance, rows, declared)
     }
 
-    /// The findings of `ir` where `declared` bodies have a row under an
-    /// allowance of `rows`.
     fn findings_of(
         ir: &cadmpeg_ir::CadIr,
         allowance: usize,
@@ -843,8 +793,6 @@ mod tests {
         found.iter().map(|finding| finding.check).collect()
     }
 
-    /// The one info finding of a pass that ran out, with the faces and
-    /// bodies it did not check.
     fn incomplete(found: &[Finding]) -> &Finding {
         let [finding] = found
             .iter()
@@ -858,8 +806,6 @@ mod tests {
         finding
     }
 
-    /// The split square lies inside the first span of a triangular prism.
-    /// Its other two spans close the seam in v.
     fn periodic_square(implicit_outer: bool) -> cadmpeg_ir::CadIr {
         use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
         use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -1022,9 +968,6 @@ mod tests {
         assert_eq!(area.reason(), UnavailableReason::RegionDomainUnsupported);
     }
 
-    /// Items whose slices charge different work, some more than a slice
-    /// holds: under every allowance the parallel measurement gives the
-    /// results, charges and exhaustion of measuring them in order.
     #[test]
     fn items_measured_in_parallel_charge_and_run_out_as_in_order() {
         use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
@@ -1079,9 +1022,6 @@ mod tests {
         );
     }
 
-    /// A body with a declared measure has the findings of the same body
-    /// without one, under every allowance of its row. An allowance that ends
-    /// inside the row leaves the checks to the findings allowance.
     #[test]
     fn a_declared_measure_changes_no_finding_and_no_unchecked_count() {
         let cube = defective_cube();
@@ -1095,8 +1035,6 @@ mod tests {
         assert_eq!(declared_findings_under(0, 0, &[body]), findings_under(0));
     }
 
-    /// One face on a curved patch with straight sides over the unit square,
-    /// with the sense against its ring.
     fn reversed_patch() -> cadmpeg_ir::CadIr {
         use cadmpeg_ir::topology::BodyKind;
 
@@ -1133,8 +1071,6 @@ mod tests {
         builder.finish(BodyKind::Sheet)
     }
 
-    /// No finding reads a flux of an open body, so a declared measure of one
-    /// spends nothing on it.
     #[test]
     fn a_declared_measure_of_an_open_body_takes_no_work_from_its_checks() {
         let patch = reversed_patch();
@@ -1179,8 +1115,6 @@ mod tests {
             .ends_with("before 6 faces and 1 body were checked"));
     }
 
-    /// The volume and closure fluxes of every planar face of `ir`, from the
-    /// findings pass and from a measurement pass, about one flux origin.
     fn planar_fluxes(ir: &cadmpeg_ir::CadIr) -> Vec<(Flux, Flux)> {
         let ctx = service_context();
         let input = MeasureInput {
@@ -1237,9 +1171,6 @@ mod tests {
         fluxes
     }
 
-    /// On a plane `d·N` is constant over the face, so the findings pass
-    /// takes the volume and closure fluxes from the area: they agree with
-    /// the quadrature of a measurement pass within both error estimates.
     #[test]
     fn planar_findings_fluxes_agree_with_the_measured_fluxes() {
         let half = [500.0, 0.5, 2.0];
@@ -1278,10 +1209,6 @@ mod tests {
         }
     }
 
-    /// A 100 000 × 1 × 1 bar turned about (1, 2, 3). Each end face lies far
-    /// from the body's flux origin relative to its own size; on a plane the
-    /// volume and closure fluxes follow from the area, so the whole bar is
-    /// checked within the findings allowance and has no finding.
     #[test]
     fn a_needle_bar_is_checked_within_the_findings_allowance() {
         let length = 100_000.0;

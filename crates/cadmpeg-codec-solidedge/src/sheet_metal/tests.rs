@@ -13,7 +13,6 @@ use crate::test_support::{
     break_stream, extent_document_with_streams, variable_table, ProfileFrame, Slot, Slots,
 };
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 const XY: ProfileFrame = ProfileFrame {
@@ -31,9 +30,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .collect()
 }
 
-/// The records of a sheet-metal document: thickness 2 mm, bend radius 3 mm,
-/// relief width 1 mm and length 4 mm, neutral factor 0.4, the lengths of
-/// indices 9 to 12, and bend method `method`.
 fn records(method: f64) -> Vec<(u32, f64)> {
     vec![
         (2, 7800.0),

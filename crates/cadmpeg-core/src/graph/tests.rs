@@ -156,7 +156,6 @@ fn a_cycle_without_a_stop_answers_none() {
     assert_eq!(stop(0), Some(0));
 }
 
-/// What a walk of `graph` from `roots` does with each edge, in its order.
 fn descended(
     graph: &[&[usize]],
     roots: &[usize],

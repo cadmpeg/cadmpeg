@@ -15,7 +15,6 @@ pub(crate) enum Carrier<'a> {
     Cone(&'a AsmHistoricalCone),
 }
 
-/// The face bindings and the plane, cylinder and cone rows of one state.
 pub(crate) struct StateRows<'a> {
     bindings: FastMap<i64, Option<&'a AsmHistoricalCarrierBinding>>,
     planes: FastMap<i64, Option<&'a AsmHistoricalPlane>>,
@@ -46,7 +45,6 @@ impl<'a> StateRows<'a> {
             .map(|binding| binding.carrier)
     }
 
-    /// The one plane or cylinder row of a face's surface.
     pub(crate) fn carrier(&self, face: i64) -> Option<Carrier<'a>> {
         let surface = (*self.bindings.get(&face)?)?.carrier;
         match (self.planes.get(&surface), self.cylinders.get(&surface)) {
@@ -56,7 +54,6 @@ impl<'a> StateRows<'a> {
         }
     }
 
-    /// The one plane, cylinder or cone row of a face's surface.
     pub(crate) fn moving_carrier(&self, face: i64) -> Option<Carrier<'a>> {
         if let Some(carrier) = self.carrier(face) {
             return Some(carrier);

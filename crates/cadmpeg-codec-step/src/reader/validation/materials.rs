@@ -25,18 +25,14 @@ use super::collect_unit_records;
 /// Kilograms in one gram.
 const GRAM_IN_KILOGRAMS: f64 = 1.0e-3;
 
-/// Two densities that differ by at most this fraction of the larger state
-/// the same density.
 const DENSITY_AGREEMENT_RELATIVE_TOLERANCE: f64 = 1.0e-12;
 
-/// What a material property states.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     Name,
     Density,
 }
 
-/// One read material property and the records it consumed.
 struct Read {
     property: u64,
     value: Value,
@@ -50,8 +46,6 @@ enum Value {
 }
 
 impl Value {
-    /// Whether two statements of one quantity state the same value: the same
-    /// name, or densities within [`DENSITY_AGREEMENT_RELATIVE_TOLERANCE`].
     fn agrees(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Name(left), Self::Name(right)) => left == right,
@@ -64,9 +58,6 @@ impl Value {
     }
 }
 
-/// The material properties that `exchange` states, as physical materials and
-/// mass properties of their product definitions. Returns the records read and
-/// the losses of the properties that stay unread.
 pub(super) fn decode(
     exchange: &Exchange,
     definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
@@ -293,9 +284,6 @@ pub(super) fn decode(
     Ok((claims, losses))
 }
 
-/// The material name that a `DESCRIPTIVE_REPRESENTATION_ITEM` states in its
-/// description, the last attribute of its descriptive partial in the simple
-/// form and in a complex instance alike.
 fn material_name(
     exchange: &Exchange,
     id: u64,
@@ -321,16 +309,8 @@ fn material_name(
         .ok_or("its item states no material name in its description")
 }
 
-/// A density with its unit record and the records of the conversion-based
-/// units under it, or why the item states none.
 type DensityRead = Result<(Value, Option<u64>, Vec<u64>), &'static str>;
 
-/// The density in kilograms per cubic millimetre that a
-/// `MEASURE_REPRESENTATION_ITEM` states in its unit, with that unit's record
-/// and the records of the conversion-based units under it. The value and unit
-/// follow the item name in the measure partial; where that partial holds
-/// none, as in a complex instance, they are those of its `MEASURE_WITH_UNIT`
-/// partial.
 fn density(
     exchange: &Exchange,
     record: &RawRecord,
@@ -363,9 +343,6 @@ fn density(
         .ok_or("its density is not a positive number"))
 }
 
-/// Kilograms per cubic millimetre in one unit of the `DERIVED_UNIT` `unit`:
-/// one mass unit at exponent one and one length unit at exponent minus
-/// three. Adds the records of the conversion-based units to `records`.
 fn density_scale(
     exchange: &Exchange,
     unit: u64,
@@ -453,7 +430,6 @@ fn mass_scale_kg(
     Ok(scale.filter(|scale| scale.is_finite() && *scale > 0.0))
 }
 
-/// The value and the base unit of the factor of a `CONVERSION_BASED_UNIT`.
 fn conversion_factor(exchange: &Exchange, record: &RawRecord) -> Option<(f64, u64)> {
     let factor = exchange.records().get(
         record
@@ -474,8 +450,6 @@ fn conversion_factor(exchange: &Exchange, record: &RawRecord) -> Option<(f64, u6
     ))
 }
 
-/// Adds to `records` the factor records, base units and dimensional
-/// exponents of the conversion-based units from `unit` down.
 fn conversion_records(
     exchange: &Exchange,
     unit: u64,

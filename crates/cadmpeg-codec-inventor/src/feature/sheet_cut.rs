@@ -7,7 +7,6 @@ pub(super) const CLASS_ID: ClassId = ClassId(cadmpeg_ir::native::bytes::NativeBy
     0x55, 0xdb, 0xdf, 0x16, 0xd3, 0x11, 0x8c, 0x9b, 0x60, 0x00, 0xf2, 0xb2, 0x1d, 0x6e, 0xef, 0xb0,
 ]));
 
-/// The slots that a 34-property Cut leaves null (section 13.5).
 const LONG_FORM_NULL_SLOTS: [std::ops::RangeInclusive<usize>; 4] =
     [8..=14, 16..=25, 27..=30, 32..=32];
 
@@ -35,7 +34,6 @@ pub(super) fn losses() -> [cadmpeg_ir::report::loss::LossNote; 2] {
     ]
 }
 
-/// The cut-across-bends and cut-normal-to-flat Boolean slots.
 pub(super) fn control_slots(source: &PmDcFeature) -> [usize; 2] {
     if source.properties.references().len() == 34 {
         [31, 33]
@@ -106,7 +104,6 @@ mod tests {
         }
     }
 
-    /// The Boolean property at `ordinal` that holds `value`.
     fn boolean_property(ordinal: u32, value: bool) -> super::super::PmDcFeatureProperty {
         super::super::tests::test_property(
             ordinal,

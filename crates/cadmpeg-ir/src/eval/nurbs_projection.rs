@@ -333,8 +333,6 @@ impl SupportFeet {
     }
 }
 
-/// A direct NURBS jet spends only evaluation steps. A smaller slice must
-/// run the solve to reach the same refused step and leave the same balance.
 #[cfg(test)]
 pub(super) fn foot(
     admission: EvaluationAdmission<'_, '_>,
@@ -347,8 +345,6 @@ pub(super) fn foot(
     foot_with_token(admission, surface, point, start, &mut token, solve)
 }
 
-/// [`foot`], reusing a surface registration token pinned to one immutable
-/// support surface within a [`SupportFeet`] instance.
 pub(super) fn foot_with_token(
     admission: EvaluationAdmission<'_, '_>,
     surface: &NurbsSurface,
@@ -613,8 +609,6 @@ mod tests {
         });
     }
 
-    /// The foot `store` gives `surface` at `point`, where a miss charges `work`
-    /// of a 100-unit slice and solves to `solved`.
     fn foot_in(
         store: &Arc<SupportFeet>,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,

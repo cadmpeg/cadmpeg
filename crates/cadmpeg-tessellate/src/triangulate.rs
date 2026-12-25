@@ -8,7 +8,6 @@
 use crate::face::Refusal;
 use crate::plane::{cross2, signed_area, Uv};
 
-/// The rings of one region by vertex index: the outer ring and its holes.
 pub(crate) struct Rings<'a> {
     pub(crate) points: &'a [Uv],
     pub(crate) outer: Vec<usize>,
@@ -19,8 +18,6 @@ fn ring_area(points: &[Uv], ring: &[usize]) -> f64 {
     signed_area(&ring.iter().map(|at| points[*at]).collect::<Vec<_>>())
 }
 
-/// Whether the segments `a`–`b` and `c`–`d` cross at a point interior to
-/// both.
 fn segments_cross(a: Uv, b: Uv, c: Uv, d: Uv) -> bool {
     if (0..2).any(|i| a[i].max(b[i]) < c[i].min(d[i]) || c[i].max(d[i]) < a[i].min(b[i])) {
         return false;
@@ -33,7 +30,6 @@ fn segments_cross(a: Uv, b: Uv, c: Uv, d: Uv) -> bool {
         && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
 }
 
-/// Whether `p` lies on the segment `a`–`b` strictly between its ends.
 fn on_segment(a: Uv, b: Uv, p: Uv) -> bool {
     if p == a || p == b || cross2(a, b, p) != 0.0 {
         return false;
@@ -43,8 +39,6 @@ fn on_segment(a: Uv, b: Uv, p: Uv) -> bool {
     along > 0.0 && along < length
 }
 
-/// Whether the bridge `from`–`to` crosses no ring segment and passes
-/// through no ring vertex, which would make the joined ring touch itself.
 fn visible(points: &[Uv], from: usize, to: usize, rings: &[&[usize]]) -> bool {
     let (a, b) = (points[from], points[to]);
     for ring in rings {
@@ -78,7 +72,6 @@ fn in_wedge(at: Uv, next: Uv, previous: Uv, point: Uv) -> bool {
     }
 }
 
-/// Joins each hole to `outer` with a bridge.
 fn bridge(
     points: &[Uv],
     mut outer: Vec<usize>,
@@ -156,8 +149,6 @@ fn inside(points: &[Uv], a: usize, b: usize, c: usize, p: usize) -> bool {
     cross2(pa, pb, pp) >= 0.0 && cross2(pb, pc, pp) >= 0.0 && cross2(pc, pa, pp) >= 0.0
 }
 
-/// A repeated vertex or crossing needs explicit diagonal tests. Sweep the
-/// segments by their left ends so that disjoint ranges cost no tests.
 fn simple(points: &[Uv], ring: &[usize]) -> bool {
     let mut segments: Vec<_> = (0..ring.len())
         .map(|i| {
@@ -205,7 +196,6 @@ pub(crate) fn triangulate(rings: Rings<'_>) -> Result<Vec<[usize; 3]>, Refusal> 
     Ok(clip(points, &ring))
 }
 
-/// Ring positions distinguish the visits to each end of a bridge.
 fn clip(points: &[Uv], ring: &[usize]) -> Vec<[usize; 3]> {
     let size = ring.len();
     if size < 3 {

@@ -69,8 +69,6 @@ fn profile_roster_construction_axis_test(
     Some((axis.origin, axis.direction.into()))
 }
 
-/// The source of the axis that [`profile_roster_construction_axis`] takes from
-/// `lane`'s markers.
 fn profile_axis_source_test(
     lane: &FeatureInputLane,
     profile_native: &str,
@@ -318,8 +316,6 @@ fn ten_scalar_axis_reference_rejects_invalid_records() {
     }
 }
 
-/// The axis line ends at the start plus the length times the direction; two
-/// records of one axis with different lengths state no end.
 #[test]
 fn axis_reference_states_the_end_of_its_line_where_its_records_agree() {
     use crate::test_support::history::revolution_axis_reference;
@@ -396,14 +392,12 @@ fn revolution_binds_the_profile_and_axis_of_a_ten_scalar_line_reference() {
     assert!(notes.is_empty(), "{notes:?}");
 }
 
-/// Writes a run of `count` handle markers at `at`.
 fn write_handles(payload: &mut [u8], at: usize, count: usize) {
     for marker in payload[at..at + 4 * count].chunks_exact_mut(4) {
         marker.copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
     }
 }
 
-/// Asserts that the line reference of the object after byte 32 places the axis.
 #[track_caller]
 fn assert_reads_axis(payload: &[u8], origin: Point3, direction: Vector3) {
     assert_eq!(
@@ -483,9 +477,6 @@ fn revolution_line_reference_inputs_decode_profile_owner_and_placed_axis() {
     );
 }
 
-/// The u16 after the class token of the source cell is the position of the
-/// axis line among the line records of the profile sketch; two cells that
-/// name different positions name no line.
 #[test]
 fn revolution_line_reference_source_cell_names_the_axis_line() {
     let record = |line: u16| {
@@ -681,14 +672,10 @@ fn revolution_line_reference_inputs_decode_declared_post_handle_address() {
     );
 }
 
-/// A two-handle record with the pre-handle words `0`, `1`, `1`: its scalar
-/// record at handle `+16` holds `[source cell ... handles, 0, address]`
-/// followed by eight or nine values and one zero byte before the next class.
 fn two_handle_axis_payload(values: &[f64]) -> Vec<u8> {
     two_handle_axis_payload_padded(values, 1)
 }
 
-/// [`two_handle_axis_payload`] with `padding` zero bytes before the next class.
 fn two_handle_axis_payload_padded(values: &[f64], padding: usize) -> Vec<u8> {
     let mut payload = vec![0; 320];
     let handles = 128;
@@ -1453,10 +1440,6 @@ fn revolution_consumes_the_preceding_profile_object() {
     );
 }
 
-/// A profile object and a revolution object whose interval holds, at each
-/// handle offset, an `moLineRef_w` record without a source cell: two handle
-/// words, 24 zero bytes and a tail stating `point` (metres) and `direction`,
-/// with its zero byte before a class declaration.
 fn revolution_with_tail_records(
     records: &[(usize, [f64; 3], [f64; 3])],
 ) -> ([FeatureHistory; 1], FeatureInputLane) {
@@ -1474,8 +1457,6 @@ fn revolution_with_tail_records(
     revolution_with_payload(payload)
 }
 
-/// A profile object named at lane offset 100 and a revolution object named
-/// at offset 200, whose interval runs to the end of `payload`.
 fn revolution_with_payload(payload: Vec<u8>) -> ([FeatureHistory; 1], FeatureInputLane) {
     let feature = |id: &str, source: &str, class: &str| Feature {
         id: id.into(),
@@ -1575,8 +1556,6 @@ fn unread_line_reference_records_with_different_tails_give_no_axis() {
     assert!(note.message.ends_with("DI-86): revolution."));
 }
 
-/// Two references to different sketch lines state different axes. The first line is the axis, and
-/// the input tells that another one stands beside it.
 #[test]
 fn the_first_of_several_walked_lines_is_the_axis() {
     let (histories, lane) = revolution_with_tail_records(&[
@@ -1648,8 +1627,6 @@ fn temporary_axis_handles_are_not_read_as_a_line_reference_tail() {
     assert!(notes.is_empty(), "{notes:?}");
 }
 
-/// [`revolution_with_tail_records`] of one tail axis along `direction`, with
-/// a turn block whose reverse byte is `reverse` at lane offset 220.
 fn revolution_turning(
     direction: [f64; 3],
     reverse: Option<u8>,

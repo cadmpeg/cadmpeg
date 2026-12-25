@@ -8,24 +8,18 @@ use crate::test_support::component_body_fixture::{append_body_owners, body_type,
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::{indexed_header, lp_ascii, lp_utf16};
 
-/// A repeated local module with two children and one existing body-map binding.
 pub(crate) fn nested_local_component_design(body_owners: &[u64]) -> (Vec<u8>, Vec<u8>) {
     component_design(body_owners, true, &[], &[])
 }
 
-/// A record that a component design stores beside its own.
 pub(crate) struct ExtraRecord {
     pub(crate) type_guid: &'static str,
     pub(crate) version: u32,
-    /// The module of the record type.
     pub(crate) module: &'static str,
     pub(crate) entity: u32,
-    /// The bytes after the indexed header.
     pub(crate) payload: Vec<u8>,
 }
 
-/// The nested local module design with `body_payload` in its body-presentation
-/// record and with the `extra` records.
 pub(crate) fn nested_local_component_design_with(
     body_owners: &[u64],
     body_payload: &[u8],
@@ -34,8 +28,6 @@ pub(crate) fn nested_local_component_design_with(
     component_design(body_owners, true, body_payload, extra)
 }
 
-/// The nested local module design with its occurrence placement records
-/// removed: three component definitions, one body-map binding, no occurrence.
 pub(crate) fn flat_component_design(body_owners: &[u64]) -> (Vec<u8>, Vec<u8>) {
     component_design(body_owners, false, &[], &[])
 }

@@ -17,13 +17,10 @@ fn refused() -> Refusal {
     Refusal::form("the compressed query encoding is not supported yet")
 }
 
-/// Whether the stored query string states a query object, compressed or in plain text.
 pub(super) fn is_expression(string: &str) -> bool {
     string.contains("qCompressed(") || script::is_script(string)
 }
 
-/// Whether the stored query is the plain-text form of a `DUMMY` query, the form of a built-in
-/// plane or datum operation.
 pub(super) fn is_plain_dummy(query: &Value) -> bool {
     query
         .get("queryString")
@@ -184,7 +181,6 @@ pub(crate) fn resolved(query: &Value) -> Reading<Value> {
     Ok(value)
 }
 
-/// One value of the compressed query.
 #[derive(Clone)]
 struct Expanded {
     value: Value,

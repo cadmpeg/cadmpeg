@@ -69,7 +69,6 @@ const TCODE_LINEAR_DIMENSION: u32 = 0x0020_0006;
 const TCODE_ANGULAR_DIMENSION: u32 = 0x0020_0007;
 const TCODE_RADIAL_DIMENSION: u32 = 0x0020_0008;
 const TCODE_ANNOTATION_LEADER: u32 = 0x0020_0005;
-/// Byte length of the CRC16 a V1 legacy wrapper shares with its final stuff child.
 const SHARED_CRC16_LEN: usize = 2;
 const TCODE_RHINOIO_OBJECT_NURBS_CURVE: u32 = 0x0002_0008;
 const TCODE_RHINOIO_OBJECT_NURBS_SURFACE: u32 = 0x0002_0009;
@@ -563,7 +562,6 @@ fn retain_v1_record(
     retention.record(ctx, id, data, chunk.range(), "Rhino V1 source record bytes")
 }
 
-/// Gives up the V1 record `chunk` for `cause` with the `code` text `message`.
 fn v1_record_given_up(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -1530,7 +1528,6 @@ fn curve_domain(curve: &NurbsCurve) -> Result<[f64; 2], CodecError> {
     Ok([curve.knots()[degree], curve.knots()[end]])
 }
 
-/// The points of `curve` at the two ends of its domain.
 fn curve_ends(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
@@ -2410,7 +2407,6 @@ fn legacy_mesh(
     .map_err(|err| CodecError::Malformed(err.to_string()))
 }
 
-/// Decodes the V1 flat geometry stream.
 pub(crate) fn decode_v1(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -3323,14 +3319,10 @@ mod tests {
     }
 
     fn v1_plane() -> Vec<u8> {
-        [
-            0.0_f64, 0.0, 0.0, // origin
-            1.0, 0.0, 0.0, // x axis
-            0.0, 1.0, 0.0, // y axis
-        ]
-        .into_iter()
-        .flat_map(f64::to_le_bytes)
-        .collect()
+        [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+            .into_iter()
+            .flat_map(f64::to_le_bytes)
+            .collect()
     }
 
     fn v1_string(value: &str) -> Vec<u8> {
@@ -3626,7 +3618,6 @@ mod tests {
         )
     }
 
-    /// The sealed result of a version 1 archive that decodes.
     #[track_caller]
     fn sealed_v1(data: &[u8], expectation: &str) -> cadmpeg_ir::codec::DecodeResult {
         crate::decode::seal_for_test(decode_v1(data).expect(expectation), false)

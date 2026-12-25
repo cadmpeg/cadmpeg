@@ -25,12 +25,7 @@ const EPS_PARAM_UNIQUE: f64 = 1.0e-7;
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
-/// Largest sine of the angle between two planes that are parallel.
 const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
-/// Largest sine of the angle between the normal of a plane and an axis that
-/// the plane is perpendicular to: their cosine is within `1e-10` of one. The
-/// section of a cone is then a circle that is off the cone by at most this sine
-/// times the slope of the cone and the radius of the circle.
 const EPS_PERPENDICULAR_SINE: f64 = 1.414_213_562_373_095e-5;
 
 const F64_EXPONENT_MASK: u64 = 0x7ff0_0000_0000_0000;
@@ -42,12 +37,10 @@ pub(in crate::decode) struct PlaneEquation {
 }
 
 impl PlaneEquation {
-    /// A point of the plane and its unit normal.
     pub(in crate::decode) fn directed(self) -> Option<(Point3, UnitVector3)> {
         Some((Point3::from(self.origin), unit_direction(self.normal)?))
     }
 
-    /// The line in which two planes meet, unless they are parallel.
     pub(in crate::decode) fn line_with(self, other: Self) -> Option<LineCurve> {
         plane_plane(
             self.directed()?,
@@ -66,7 +59,6 @@ pub(in crate::decode) struct CylinderEquation {
 }
 
 impl CylinderEquation {
-    /// The section by a plane, and the direction of the axis.
     pub(in crate::decode) fn section(
         self,
         plane: PlaneEquation,
@@ -97,13 +89,6 @@ pub(in crate::decode) struct ConeEquation {
 }
 
 impl ConeEquation {
-    /// A cone with finite radius, positive finite ratio, and half-angle in [0, pi/2).
-    ///
-    /// The half angle enters the equation only through its tangent, so zero is in the domain:
-    /// it makes the quadric the cylinder of `radius`, which every consumer here evaluates.
-    /// This is a wider domain than [`crate::surface::ApexConeHalfAngle`], which admits
-    /// the half angle of an apex cone record, where a zero angle leaves the axis line and no
-    /// surface. A consumer that needs a nonzero slope states that itself.
     pub(in crate::decode) fn new(
         origin: [f64; 3],
         axis: [f64; 3],
@@ -125,32 +110,25 @@ impl ConeEquation {
             half_angle,
         })
     }
-    /// The cone reference origin.
     pub(in crate::decode) const fn origin(self) -> [f64; 3] {
         self.origin
     }
-    /// The cone axis direction.
     pub(in crate::decode) const fn axis(self) -> [f64; 3] {
         self.axis
     }
-    /// The cone reference radial direction.
     pub(in crate::decode) const fn ref_direction(self) -> [f64; 3] {
         self.ref_direction
     }
-    /// The radius at the reference origin.
     pub(in crate::decode) const fn radius(self) -> f64 {
         self.radius
     }
-    /// The radial aspect ratio.
     pub(in crate::decode) const fn ratio(self) -> f64 {
         self.ratio
     }
-    /// The cone half-angle in radians.
     pub(in crate::decode) const fn half_angle(self) -> f64 {
         self.half_angle
     }
 
-    /// The conic in which a plane that misses the apex cuts the cone.
     pub(in crate::decode) fn section(self, plane: PlaneEquation) -> Option<SolvedCurveGeometry> {
         let cone = ConeSurface::try_new(
             Point3::from(self.origin),
@@ -195,7 +173,6 @@ pub(in crate::decode) enum CarrierEquation {
 }
 
 impl CarrierEquation {
-    /// Stable carrier family name for diagnostics.
     pub(super) fn kind_str(&self) -> &'static str {
         match self {
             Self::Plane(_) => "plane",
@@ -206,10 +183,6 @@ impl CarrierEquation {
         }
     }
 
-    /// The distance from `point`, positive outside, and the radius that a
-    /// relative tolerance is a part of. On a cone it is the radius at the
-    /// height of the point or at the origin of the cone, the larger one: at the
-    /// apex the first is zero. A plane has none.
     pub(in crate::decode) fn distance_and_radius(
         self,
         point: [f64; 3],
@@ -650,11 +623,6 @@ fn polynomial_is_exactly_zero(coefficients: &[BoundedCoefficient], parameter: f6
     value == 0.0
 }
 
-/// A polynomial coefficient beside the bound on its distance from the exact
-/// coefficient of the exact polynomial.
-///
-/// The two travel together because the degree of a polynomial formed by
-/// cancelling sums is stated by its leading coefficient against that bound.
 #[derive(Clone, Copy)]
 struct BoundedCoefficient {
     value: f64,
@@ -674,13 +642,6 @@ struct BoundedCoefficient {
 /// that same ratio. The fifth multiple covers both.
 const POLYNOMIAL_ERROR_FACTOR: f64 = 5.0;
 
-/// A real-root candidate beside its certified or uncertain location interval.
-///
-/// A certified candidate's interval contains a root of every exact polynomial
-/// admitted by the coefficient bounds. An uncertain derivative-station
-/// candidate spans the complete root bound and does not state that a root
-/// exists. `multiple` is true only when exact arithmetic states that the
-/// polynomial and its derivative both vanish at the candidate value.
 #[derive(Clone, Copy)]
 struct PolynomialRoot {
     value: f64,
@@ -1087,8 +1048,6 @@ struct RefinedParameters {
     correction: Option<[f64; 2]>,
 }
 
-/// The term magnitudes `plane_conic_value` sums at a parameter pair: each
-/// coefficient's own terms scaled by the monomial it multiplies.
 fn plane_conic_terms(conic: PlaneConicEquation, u: f64, v: f64) -> f64 {
     conic.uu.terms() * u * u
         + conic.uv.terms() * (u * v).abs()
@@ -1098,20 +1057,10 @@ fn plane_conic_terms(conic: PlaneConicEquation, u: f64, v: f64) -> f64 {
         + conic.constant.terms()
 }
 
-/// The bound on the distance between `plane_conic_value` and the exact conic's
-/// value at the same pair.
-///
-/// Each coefficient's own bound reaches the value scaled by the monomial it
-/// multiplies, which over the six is one `cancellation_bound` of the weighted
-/// term magnitudes. The evaluation is six products and five additions over
-/// values no larger than those same weighted terms, which is `17 u` against
-/// the bound's `128 u`, so a second `cancellation_bound` covers it.
 fn plane_conic_value_bound(conic: PlaneConicEquation, u: f64, v: f64) -> f64 {
     2.0 * cancellation_bound(plane_conic_terms(conic, u, v))
 }
 
-/// The gradient of a chart conic at a parameter pair, beside the term
-/// magnitudes each of its two entries was summed from.
 fn plane_conic_gradient(conic: PlaneConicEquation, u: f64, v: f64) -> ([f64; 2], [f64; 2]) {
     (
         [
@@ -1125,12 +1074,6 @@ fn plane_conic_gradient(conic: PlaneConicEquation, u: f64, v: f64) -> ([f64; 2],
     )
 }
 
-/// The bound on `values[0] * values[1] - values[2] * values[3]` where each
-/// factor is within its own entry of `bounds` of the exact one.
-///
-/// The bars reach the difference through the other factor of their product and
-/// through each other, and the arithmetic itself is two multiplications and one
-/// fused difference, which is `3 u` against the `cancellation_bound`'s `128 u`.
 fn product_difference_bound(values: [f64; 4], bounds: [f64; 4]) -> f64 {
     let [first, second, third, fourth] = values;
     let [first_bound, second_bound, third_bound, fourth_bound] = bounds;
@@ -1143,8 +1086,6 @@ fn product_difference_bound(values: [f64; 4], bounds: [f64; 4]) -> f64 {
         + cancellation_bound((first * second).abs() + (third * fourth).abs())
 }
 
-/// A pair of equations in the chart parameters, each quantity beside the bound
-/// on its distance from the exact one.
 struct NewtonSystem {
     values: [f64; 2],
     value_bounds: [f64; 2],
@@ -1152,8 +1093,6 @@ struct NewtonSystem {
     jacobian_bounds: [[f64; 2]; 2],
 }
 
-/// The steps a refinement takes before it states that the iteration has not
-/// settled.
 const REFINEMENT_STEPS: usize = 12;
 
 /// Newton's method on a pair of equations that state their own accuracy.
@@ -1241,8 +1180,6 @@ fn plane_conic_residual_bound(conic: PlaneConicEquation, refined: RefinedParamet
         + conic.vv.terms() * correction_v * correction_v
 }
 
-/// The pair `first = 0, second = 0`, whose root is a transversal intersection
-/// of the two conics.
 fn plane_conic_pair_system(
     first: PlaneConicEquation,
     second: PlaneConicEquation,
@@ -1344,13 +1281,6 @@ fn refine_plane_conic_tangency(
     )
 }
 
-/// The conic parameters v that satisfy the conic at the given u.
-///
-/// `conic.vv` is the quadratic coefficient of the problem and reaches
-/// `real_roots` with the error bar its own constructor gave it, so the degree
-/// decision there is the one that constructor made. The two sums formed here
-/// scale that same bar by the powers of `u` they multiply it with, which bounds
-/// each sum against the exact coefficients rather than against the stated ones.
 fn conic_v_roots(conic: PlaneConicEquation, u: f64) -> QuadraticRoots {
     real_roots(
         conic.vv,

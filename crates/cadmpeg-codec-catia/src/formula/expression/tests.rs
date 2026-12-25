@@ -15,7 +15,6 @@ const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
 const ANGLE: ValueKind = ValueKind::Quantity(Quantity::ANGLE);
 const REAL: ValueKind = ValueKind::Quantity(Quantity::REAL);
 
-/// The parameters of the symbols `#1_` to `#6_`.
 fn references() -> Vec<ParameterRef> {
     (1..=6)
         .map(|index| ParameterRef {
@@ -27,8 +26,6 @@ fn references() -> Vec<ParameterRef> {
         .collect()
 }
 
-/// Reads `text` where `#1_` to `#6_` are a length, an angle, a real, an
-/// integer, a Boolean, and a text, and `#7_` is an unread operand.
 fn reading(text: &str, result: &ValueKind) -> Option<Reading> {
     let kinds = [
         LENGTH,
@@ -88,7 +85,6 @@ fn each_operator_and_function_has_its_neutral_form() {
     }
 }
 
-/// An angle and a dimensionless number are one quantity, in radians.
 #[test]
 fn an_angle_is_its_number_of_radians() {
     for (text, result, neutral) in [
@@ -160,7 +156,6 @@ fn a_text_outside_the_grammar_or_the_types_has_no_reading() {
     }
 }
 
-/// The source states no rule for the integer that a real result gives.
 #[test]
 fn a_real_result_of_an_integer_is_not_exact() {
     for (text, neutral, exact) in [

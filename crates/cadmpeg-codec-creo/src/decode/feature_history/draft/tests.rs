@@ -205,7 +205,6 @@ fn placed_plane() -> crate::surface::OutlinePlane {
     }
 }
 
-/// The unbounded plane of feature 5 is the datum at y = 1 that faces +y.
 #[track_caller]
 fn assert_unbounded_plane_datum(scan: &crate::container::ContainerScan<'_>, ir: &CadIr) {
     assert_eq!(
@@ -734,8 +733,6 @@ fn datum_places_its_owned_nonvisible_plane_from_the_prototype_local_system() {
     );
 }
 
-/// A scan of feature 4 with one definition whose `local_sys` turns the first
-/// axis of the model frame by `skew` toward the third.
 fn skewed_local_system_scan(skew: f64) -> crate::container::ContainerScan<'static> {
     use crate::feature::definitions::{
         FeatureParameterFrame, FeatureParameterFrameKind, FeatureParameterFrameOwner,

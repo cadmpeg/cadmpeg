@@ -38,8 +38,6 @@ fn feature(scope: &DesignParameterScope, operation: FeatureOperation) -> Feature
     }
 }
 
-/// A design with a stated Combine, a stated Split, and a stated Chamfer, each
-/// complete in its operation.
 fn fixture() -> (Records, Design) {
     let scopes = [
         scope(1, DesignFeatureKind::Combine),
@@ -65,8 +63,6 @@ fn ids(design: &Design, at: &[usize]) -> BTreeSet<FeatureId> {
         .collect()
 }
 
-/// The losses after a report of `incomplete` and `native` and a restate with
-/// `cleared`.
 fn restated(
     records: &Records,
     design: &Design,

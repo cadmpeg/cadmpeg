@@ -111,10 +111,6 @@ fn nested_solid_transmit_has_feature_input_solid_body_retained_loss() {
     }
 }
 
-/// A support-face snapshot whose face lies off the plane of the profile sketch
-/// keeps its native form. The face is either parallel to that plane at another
-/// offset or at an angle to it, so a comparison of the normals alone and one of
-/// the offsets alone each reject both sheets.
 #[test]
 fn support_face_sheet_off_the_sketch_planes_is_retained() {
     let description = ": TRANSMIT FILE created by modeller version 2400000";

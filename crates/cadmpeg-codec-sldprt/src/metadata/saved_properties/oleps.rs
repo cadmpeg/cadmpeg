@@ -15,7 +15,6 @@ use std::collections::HashSet;
 
 use super::{Alias, SavedValue, Stored, Table};
 
-/// The bit that the identifier of a value's formula adds to the value's own.
 const FORMULA_PID: u32 = 0x0100_0000;
 
 pub(super) fn table(ctx: &DecodeContext<'_>, payload: &[u8]) -> Result<Table, CodecError> {
@@ -31,7 +30,6 @@ fn property_set_stream(root: View<'_>) -> Result<PropertySetStream<'_>, CodecErr
     }
 }
 
-/// Reads the user-defined set, which is the last section of `stream`.
 fn user_defined(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
@@ -159,7 +157,6 @@ fn read_dictionary(
     Ok(aliases)
 }
 
-/// Reads the value that fills `slot`.
 fn stored(ctx: &DecodeContext<'_>, slot: View<'_>, code_page: u16) -> Result<Stored, CodecError> {
     let mut cursor = slot;
     let type_code = ValueHeader::read_padded(&mut cursor)?.type_code;
@@ -198,7 +195,6 @@ fn stored(ctx: &DecodeContext<'_>, slot: View<'_>, code_page: u16) -> Result<Sto
     Ok(stored)
 }
 
-/// Whether `bytes` only fill a value to a multiple of four bytes.
 fn is_padding(bytes: &[u8]) -> bool {
     bytes.len() < 4 && bytes.iter().all(|byte| *byte == 0)
 }
@@ -215,7 +211,6 @@ fn unsupported(what: &str) -> CodecError {
     CodecError::malformed(what)
 }
 
-/// A stored form the decoder does not read, as opposed to malformed content.
 fn form(what: &str) -> CodecError {
     CodecError::NotImplemented(format!("{what} is not read"))
 }

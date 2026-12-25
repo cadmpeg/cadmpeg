@@ -219,7 +219,6 @@ fn face_split_reads_several_items_and_charges_the_count() {
     );
 }
 
-/// The face fixture with a second face item that lists `selectors`.
 fn several_face_items(selectors: &[u32]) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     let (source, mut properties) = fixture(false);
     let mut second = crate::feature::tests::test_property(75, face_item(selectors));
@@ -861,8 +860,6 @@ fn sketch_face_split_refuses_invalid_patch_controls_and_slot_five() {
     assert!(check(&source, &props).is_err());
 }
 
-/// The sketch face fixture turned into a solid split (mode 3) or a body trim
-/// (mode 1).
 fn sketch_body_split(mode: u16, results: &[u32]) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     let (mut source, mut properties, ..) = sketch_face_fixture();
     set_kind(

@@ -18,16 +18,13 @@ const EPS_AXIS: f64 = 1.0e-9;
 const ASSUMED: &str = "feature.axis-line-assumed";
 const NOT_TRANSFERRED: &str = "feature.operand-not-transferred";
 
-/// A plane, by a point and its normal.
 type Plane = [[f64; 3]; 2];
 const X1: Plane = [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
 const Y3: Plane = [[0.0, 3.0, 0.0], [0.0, 1.0, 0.0]];
 const Z2: Plane = [[0.0, 0.0, 2.0], [0.0, 0.0, 1.0]];
 const SEED: [Plane; 3] = [X1, Y3, Z2];
-/// Where a shape states no edge of interest.
 const EDGE: [[f64; 3]; 2] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
 
-/// Records 2, 4, and 5 are construction lines, among the drawn lines 1 and 3.
 const LINES: [([f64; 4], bool); 5] = [
     ([0.0, 0.0, 10.0, 0.0], false),
     ([0.0, 0.0, 0.0, 10.0], true),
@@ -36,7 +33,6 @@ const LINES: [([f64; 4], bool); 5] = [
     ([1.0, 1.0, 2.0, 2.0], true),
 ];
 
-/// A solid of plane faces on one wire, whose `Edge1` has the curve `curve`.
 fn brep_with(planes: &[Plane], [start, along]: [[f64; 3]; 2], curve: &str) -> String {
     let faces = planes.len();
     let mut text = format!(
@@ -113,7 +109,6 @@ fn brep(planes: &[Plane], edge: [[f64; 3]; 2]) -> String {
     brep_with(planes, edge, &line)
 }
 
-/// One case: a Body of a sketch, a seed box, and the feature `Run`.
 struct Case<'a> {
     kind: &'a str,
     properties: String,
@@ -200,7 +195,6 @@ fn link(name: &str, object: &str, sub: &str) -> String {
     )
 }
 
-/// A pattern of two instances whose axis link is `object`.`sub`.
 fn pattern<'a>(kind: &'a str, object: &str, sub: &str, shapes: Vec<(&'a str, String)>) -> Case<'a> {
     let (carrier, extent) = match kind {
         "PartDesign::LinearPattern" => (
@@ -233,12 +227,8 @@ fn operation<'a>(result: &'a DecodeResult, name: &str) -> &'a FeatureOperation {
     &feature_of(result.ir(), name).definition.operation
 }
 
-/// A resolved origin, where the layout has one, and direction.
 type Resolved = (Option<Point3>, Vector3);
 
-/// The input of the axis of the feature `name`, and its resolved origin and
-/// direction. A linear run has no origin, and the direction of a mirror is the
-/// normal of its plane.
 fn axis(result: &DecodeResult, name: &str) -> (ConstructionInput, Option<Resolved>) {
     match operation(result, name) {
         FeatureOperation::Revolve(revolve) => {
@@ -292,8 +282,6 @@ fn only_pick(input: &ConstructionInput) -> &Picked {
     pick
 }
 
-/// The number of the sketch record that `input` picks, and `None` for a pick
-/// that is no sketch entity. The pick keeps the stored name `sub`.
 fn picked_record(input: &ConstructionInput, sub: &str) -> Option<usize> {
     let pick = only_pick(input);
     assert!(
@@ -413,12 +401,10 @@ fn a_straight_edge_is_the_axis_of_a_pattern() {
     assert_vector(direction, [0.0, 0.0, 1.0]);
 }
 
-/// The relation that `input` states to the line it selects.
 fn relation(input: &ConstructionInput) -> Option<Relation> {
     input.role.as_ref().map(|role| role.relation.clone())
 }
 
-/// A circle of radius 5 about +Z through the origin.
 const CIRCLE: &str = "2 0 0 0 0 0 1 1 0 0 0 1 0 5";
 
 #[test]
@@ -498,21 +484,16 @@ fn a_draft_pull_along_a_selected_line_states_that_the_reading_is_assumed() {
     assert_eq!(assumed.len(), 1, "{assumed:?}");
 }
 
-/// The decoded fixture with these `bytes`.
 fn fixture(bytes: &[u8]) -> Arc<DecodeResult> {
     cached_full_decode(bytes).expect("decode the fixture")
 }
 
-/// The start and the length along each axis of the construction lines A, B,
-/// and C of the fixture sketches.
 const AUTHORED: [([f64; 2], [f64; 2]); 3] = [
     ([-9.0, -3.0], [15.0, 8.0]),
     ([-2.0, -6.0], [5.0, 13.0]),
     ([-8.0, 4.0], [17.0, -6.0]),
 ];
 
-/// The sketch records of A, B, and C: in a sketch with its drawn lines, and in
-/// a sketch with a profile instead.
 const RECORDS: [usize; 3] = [2, 7, 8];
 const PROFILE_RECORDS: [usize; 3] = [1, 5, 6];
 
@@ -522,7 +503,6 @@ fn along(number: usize) -> [f64; 3] {
     [u / length, v / length, 0.0]
 }
 
-/// Asserts the pick and the resolved axis of the feature `name`.
 #[track_caller]
 fn assert_axis(
     result: &DecodeResult,

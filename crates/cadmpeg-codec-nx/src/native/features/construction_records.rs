@@ -39,8 +39,6 @@ use crate::om::reference_index::{PayloadIndexToken, ReferenceIndexToken};
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// One decoded entry of an ordered reference field: the index of its data
-/// block, with any further value that the field states for it.
 pub(super) trait ReferenceEntry: Copy {
     fn block_index(self) -> u32;
 }
@@ -106,8 +104,6 @@ pub(super) fn resolved_feature_payload_references<E: ReferenceEntry>(
     Ok(references)
 }
 
-/// Decode and resolve the exact ordered construction-reference field in
-/// projected-curve payloads without assigning semantic roles to its slots.
 pub(in crate::native) fn feature_projected_curve_references(
     container: &Container,
 ) -> Result<Vec<FeatureProjectedCurveReference>, CodecError> {
@@ -160,7 +156,6 @@ pub(in crate::native) fn feature_projected_curve_references(
     Ok(output)
 }
 
-/// Reconstruct ordered logical payloads from projected-curve reference fields.
 pub(in crate::native) fn feature_projected_curve_construction_payloads(
     container: &Container,
     labels: &[FeatureOperationLabel],
@@ -258,7 +253,6 @@ pub(in crate::native) fn feature_projected_curve_construction_payloads(
     Ok(payloads)
 }
 
-/// Decode canonical printable strings from reconstructed projected-curve payloads.
 pub(in crate::native) fn feature_projected_curve_construction_strings(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
@@ -300,7 +294,6 @@ pub(in crate::native) fn feature_projected_curve_construction_strings(
     Ok(strings)
 }
 
-/// Decode exact point-feature construction headers without assigning coordinate semantics.
 pub(in crate::native) fn feature_point_construction_headers(
     container: &Container,
 ) -> Result<Vec<FeaturePointConstructionHeader>, cadmpeg_core::CodecError> {
@@ -344,7 +337,6 @@ pub(in crate::native) fn feature_point_construction_headers(
     Ok(headers)
 }
 
-/// Decode exact scalar lanes selected by uniquely resolved point-feature headers.
 pub(in crate::native) fn feature_point_construction_scalar_lanes(
     container: &Container,
     headers: &[FeaturePointConstructionHeader],
@@ -461,8 +453,6 @@ pub(in crate::native) fn feature_point_construction_scalar_lanes(
     lanes
 }
 
-/// Decode and resolve the exact common reference envelope in surface-feature
-/// payloads without assigning section or guide semantics to its slots.
 pub(in crate::native) fn feature_surface_construction_references(
     container: &Container,
 ) -> Result<Vec<FeatureSurfaceConstructionReference>, CodecError> {
@@ -481,7 +471,6 @@ pub(in crate::native) fn feature_surface_construction_references(
     surface_reference_records(references, "surface-construction-reference")
 }
 
-/// Preserve the eight exactly bounded post-branch Studio storage selectors.
 pub(in crate::native) fn feature_studio_post_branch_references(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -536,7 +525,6 @@ fn surface_reference_records(
     Ok(output)
 }
 
-/// Decode the exact leading construction envelope in each `THRU_CURVE` payload.
 pub(in crate::native) fn feature_thru_curve_construction_envelopes(
     container: &Container,
 ) -> Result<Vec<FeatureThruCurveConstructionEnvelope>, cadmpeg_core::CodecError> {
@@ -586,10 +574,6 @@ fn class_declared_once<'a>(
         .then_some(class.name)
 }
 
-/// The parameter-class name that a `SKIN` record's one-based class index
-/// selects, when that class name is declared once in the owning section. A
-/// reference-list run that a fallback registry scan keeps shifts class
-/// ordinals; a name declared twice leaves the shift undecided.
 pub(in crate::native) fn skin_parameter_class<'a>(
     types: &[crate::om::TypeDefinition<'a>],
     parameter: std::num::NonZeroU8,
@@ -597,8 +581,6 @@ pub(in crate::native) fn skin_parameter_class<'a>(
     class_declared_once(types, parameter)
 }
 
-/// The parameter-class name of each bounded `SKIN` record, by the
-/// operation-label id of its operation.
 pub(in crate::native) fn feature_skin_parameter_classes(
     container: &Container,
 ) -> Result<std::collections::BTreeMap<String, String>, cadmpeg_core::CodecError> {
@@ -623,10 +605,6 @@ pub(in crate::native) fn feature_skin_parameter_classes(
     Ok(classes)
 }
 
-/// The parameter-class name that a `SWP104` branch's one-based class indices
-/// select, when the profile class is `UGS::CM_profile` and each selected name
-/// is declared once. A reference-list run that a fallback registry scan keeps
-/// shifts class ordinals; a name declared twice leaves the shift undecided.
 pub(in crate::native) fn swp104_parameter_class<'a>(
     types: &[crate::om::TypeDefinition<'a>],
     parameter: std::num::NonZeroU8,
@@ -638,8 +616,6 @@ pub(in crate::native) fn swp104_parameter_class<'a>(
         .flatten()
 }
 
-/// The parameter-class name of each exact leading `SWP104` construction
-/// branch, by the operation-label id of its operation.
 pub(in crate::native) fn feature_swp104_parameter_classes(
     container: &Container,
 ) -> Result<std::collections::BTreeMap<String, String>, cadmpeg_core::CodecError> {
@@ -668,7 +644,6 @@ pub(in crate::native) fn feature_swp104_parameter_classes(
     Ok(classes)
 }
 
-/// Decode and resolve each exact leading `SWP104` construction branch.
 pub(in crate::native) fn feature_swp104_leading_branches(
     container: &Container,
 ) -> Result<Vec<FeatureSwp104LeadingBranch>, cadmpeg_core::CodecError> {
@@ -709,7 +684,6 @@ pub(in crate::native) fn feature_swp104_leading_branches(
     Ok(branches)
 }
 
-/// Decode exact scalar-pair frames from reconstructed surface payloads.
 pub(in crate::native) fn feature_surface_construction_scalar_pairs(
     container: &Container,
     payloads: &[FeatureSurfaceConstructionPayload],
@@ -744,7 +718,6 @@ pub(in crate::native) fn feature_surface_construction_scalar_pairs(
     )
 }
 
-/// Decode exact printable string frames from reconstructed surface payloads.
 pub(in crate::native) fn feature_surface_construction_strings(
     container: &Container,
     payloads: &[FeatureSurfaceConstructionPayload],
@@ -785,7 +758,6 @@ pub(in crate::native) fn feature_surface_construction_strings(
     Ok(strings)
 }
 
-/// Decode and resolve the witnessed ordered profile list in extrusion payloads.
 pub(in crate::native) fn feature_extrude_profile_references(
     container: &Container,
 ) -> Result<Vec<FeatureExtrudeProfileReference>, cadmpeg_core::CodecError> {
@@ -837,7 +809,6 @@ pub(in crate::native) fn feature_extrude_profile_references(
     Ok(references)
 }
 
-/// Decode fixed scalar headers from bounded extrusion payloads.
 pub(in crate::native) fn feature_extrude_payload_headers(
     container: &Container,
 ) -> Result<Vec<FeatureExtrudePayloadHeader>, cadmpeg_core::CodecError> {
@@ -874,7 +845,6 @@ pub(in crate::native) fn feature_extrude_payload_headers(
     Ok(headers)
 }
 
-/// Decode typed scalar clauses anchored to operation body-reference fields.
 pub(in crate::native) fn feature_operation_body_scalar_triples(
     container: &Container,
 ) -> Result<Vec<FeatureOperationBodyScalarTriple>, cadmpeg_core::CodecError> {
@@ -912,7 +882,6 @@ pub(in crate::native) fn feature_operation_body_scalar_triples(
     Ok(triples)
 }
 
-/// Decode ordered member lanes following branch-`11` operation body clauses.
 pub(in crate::native) fn feature_operation_body_members(
     container: &Container,
 ) -> Result<Vec<FeatureOperationBodyMember>, cadmpeg_core::CodecError> {
@@ -961,7 +930,6 @@ pub(in crate::native) fn feature_operation_body_members(
     Ok(members)
 }
 
-/// Resolve wrapped operation members that name known feature-body identities.
 pub(in crate::native) fn feature_operation_body_operands(
     members: &[FeatureOperationBodyMember],
     references: &[FeatureBodyReference],
@@ -1024,7 +992,6 @@ pub(in crate::native) fn feature_operation_body_operands(
     operands
 }
 
-/// Decode exact continuations following `TRIM BODY` branch-`11` member lanes.
 pub(in crate::native) fn feature_operation_body_11_continuations(
     container: &Container,
 ) -> Result<Vec<FeatureOperationBody11Continuation>, cadmpeg_core::CodecError> {
@@ -1076,7 +1043,6 @@ pub(in crate::native) fn feature_operation_body_11_continuations(
     Ok(continuations)
 }
 
-/// Decode complete unwrapped counted reference lanes following body scalar clauses.
 pub(in crate::native) fn feature_operation_body_reference_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureOperationBodyReferenceLane>, cadmpeg_core::CodecError> {
@@ -1155,7 +1121,6 @@ pub(in crate::native) fn feature_operation_body_reference_lanes(
     Ok(lanes)
 }
 
-/// Join the two exact encodings of an extrusion construction profile.
 pub(in crate::native) fn feature_extrude_construction_profiles(
     references: &[FeatureExtrudeProfileReference],
 ) -> Vec<FeatureExtrudeConstructionProfile> {
@@ -1212,7 +1177,6 @@ pub(in crate::native) fn feature_extrude_construction_profiles(
     profiles
 }
 
-/// Decode structured `32` branches following extrusion body-reference fields.
 pub(in crate::native) fn feature_extrude_payload_32_branches(
     container: &Container,
 ) -> Result<Vec<FeatureExtrudePayload32Branch>, cadmpeg_core::CodecError> {
@@ -1246,7 +1210,6 @@ pub(in crate::native) fn feature_extrude_payload_32_branches(
     Ok(branches)
 }
 
-/// Join exact profile fields to self-witnessed structured extrusion branches.
 pub(in crate::native) fn feature_extrude_32_constructions(
     references: &[FeatureExtrudeProfileReference],
     branches: &[FeatureExtrudePayload32Branch],
@@ -1339,7 +1302,6 @@ pub(in crate::native) fn feature_extrude_32_constructions(
     Ok(constructions)
 }
 
-/// Decode and resolve ordered construction references in `BLOCK` payloads.
 pub(in crate::native) fn feature_block_construction_references(
     container: &Container,
 ) -> Result<Vec<FeatureBlockConstructionReference>, cadmpeg_core::CodecError> {
@@ -1390,7 +1352,6 @@ pub(in crate::native) fn feature_block_construction_references(
     Ok(references)
 }
 
-/// Join complete, uniquely resolved `BLOCK` construction-reference fields.
 pub(in crate::native) fn feature_block_constructions(
     references: &[FeatureBlockConstructionReference],
 ) -> Vec<FeatureBlockConstruction> {
@@ -1452,7 +1413,6 @@ pub(in crate::native) fn feature_block_constructions(
     constructions
 }
 
-/// Reconstruct complete `BLOCK` construction payloads in reference order.
 pub(in crate::native) fn feature_block_construction_payloads(
     container: &Container,
     constructions: &[FeatureBlockConstruction],
@@ -1487,7 +1447,6 @@ pub(in crate::native) fn feature_block_construction_payloads(
     Ok(payloads)
 }
 
-/// Decode exact framed scalar fields across reconstructed `BLOCK` payloads.
 pub(in crate::native) fn feature_block_payload_scalars(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
@@ -1524,7 +1483,6 @@ pub(in crate::native) fn feature_block_payload_scalars(
     )
 }
 
-/// Decode exact compact-code name fields across reconstructed `BLOCK` payloads.
 pub(in crate::native) fn feature_block_payload_names(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
@@ -1566,7 +1524,6 @@ pub(in crate::native) fn feature_block_payload_names(
     Ok(names)
 }
 
-/// Join complete `BLOCK` payload names to scalar fields in their intervals.
 pub(in crate::native) fn feature_block_payload_named_records(
     payloads: &[FeatureConstructionPayload],
     names: &[FeaturePayloadName],
@@ -1599,7 +1556,6 @@ pub(in crate::native) fn feature_block_payload_named_records(
     records
 }
 
-/// Type exact two-scalar `Point<positive decimal>` `BLOCK` payload intervals.
 pub(in crate::native) fn feature_block_payload_points(
     records: &[FeatureBlockPayloadNamedRecord],
     names: &[FeaturePayloadName],
@@ -1643,7 +1599,6 @@ pub(in crate::native) fn feature_block_payload_points(
     points
 }
 
-/// Group every bit-identical same-name `BLOCK` construction-point witness.
 pub(in crate::native) fn feature_block_payload_point_groups(
     points: &[FeatureBlockPayloadPoint],
 ) -> Vec<FeatureBlockPayloadPointGroup> {
@@ -1663,7 +1618,6 @@ pub(in crate::native) fn feature_block_payload_point_groups(
     .collect()
 }
 
-/// Resolve the consecutive three-parameter dimension run of `BLOCK` features.
 pub(in crate::native) fn feature_block_dimensions(
     constructions: &[FeatureBlockConstruction],
     bindings: &[FeatureParameterBinding],
@@ -1782,7 +1736,6 @@ pub(in crate::native) fn feature_block_dimensions(
     dimensions
 }
 
-/// Decode persistent object frames from bounded offset-store blocks.
 pub(in crate::native) fn data_block_object_frames(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,

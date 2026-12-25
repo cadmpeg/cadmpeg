@@ -26,7 +26,6 @@ use std::ops::{Deref, DerefMut};
 /// equal-length constant four, well inside it.
 const EPS_QUADRATIC_CANCELLATION: f64 = 64.0 * f64::EPSILON;
 
-/// Zero, one, or two finite roots kept in ascending order without heap storage.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct QuadraticRoots {
     values: [f64; 2],
@@ -96,12 +95,6 @@ impl IntoIterator for QuadraticRoots {
     }
 }
 
-/// The bound on the difference between a sum of products computed in f64 and
-/// the exact sum of the exact products.
-///
-/// `terms` is the sum of the magnitudes of those products. Callers that form a
-/// value from several such sums, or from products of them, state their own
-/// multiple of this bound beside the operation count that earns it.
 pub(super) fn cancellation_bound(terms: f64) -> f64 {
     EPS_QUADRATIC_CANCELLATION * terms.abs()
 }
@@ -136,8 +129,6 @@ impl Coefficient {
         Self { value, terms }
     }
 
-    /// A coefficient that is one value rather than a sum of several, so its own
-    /// magnitude is its only term and it states zero only when it is zero.
     pub(super) fn single(value: f64) -> Self {
         Self {
             value,
@@ -145,12 +136,10 @@ impl Coefficient {
         }
     }
 
-    /// The value the coefficient states.
     pub(super) const fn stated(self) -> f64 {
         self.value
     }
 
-    /// The sum of the magnitudes of the products that formed the coefficient.
     pub(super) const fn terms(self) -> f64 {
         self.terms
     }

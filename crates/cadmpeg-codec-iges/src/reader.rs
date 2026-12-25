@@ -260,8 +260,6 @@ fn record_retained_transfer(
     );
 }
 
-/// The first ledger entry whose target names no record of the IGES native
-/// namespace, which holds every directory record and given-up part.
 fn unresolved_transfer_target<'a>(
     token: NativeToken,
     ledger: &'a TransferLedger,
@@ -428,10 +426,6 @@ impl<'a> PhysicalParse<'a> {
         losses
     }
 
-    /// The framing recoveries, the give-up by `give_up` of the part of each
-    /// quarantined record in `image` with its error text and the consequence
-    /// that `costing` states for its Directory sequence, and the notes of
-    /// unreadable Parameter Data literals.
     fn record_losses(
         &self,
         image: &entities::CardImage<'_>,
@@ -564,7 +558,6 @@ pub(crate) fn decode(
     )
 }
 
-/// The caps one decode applies.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DecodeLimits {
     pub(crate) occurrences: native::ProductOccurrenceLimits,
@@ -573,7 +566,6 @@ pub(crate) struct DecodeLimits {
 
 #[cfg(test)]
 impl DecodeLimits {
-    /// The caps of a decode under the default policy, with `projection`.
     pub(crate) const fn with_projection(projection: entities::geometry::ProjectionLimits) -> Self {
         Self {
             occurrences: native::ProductOccurrenceLimits::new(
@@ -978,9 +970,6 @@ fn decode_with_limits(
     })
 }
 
-/// One `projection.invalid` loss for each error-severity finding of the
-/// projected IR. The decode keeps the document; each loss names the record
-/// the finding is about.
 fn invalid_semantic_ir(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<LossNote>, CodecError> {
     let validation = cadmpeg_ir::validate::validate_neutral_for_decode(ctx, ir)?;
     Ok(validation

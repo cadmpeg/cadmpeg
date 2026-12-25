@@ -48,9 +48,6 @@ fn a_typed_prologue_reference_fixes_the_operation() {
     assert!(!typed_extrude_anchor_valid(100, 126, 172));
 }
 
-/// A plain reference-aware Extrude scope whose operation fields start at
-/// `operation_offset`, with seven absent extent slots and a one-sided
-/// distance extent.
 fn plain_one_sided_scope(operation_offset: u64) -> DesignParameterScope {
     let first_side = operation_offset + 49;
     let mut scope = DesignParameterScope::empty(SCOPE_ID, DesignFeatureKind::Extrude, 3970);
@@ -133,7 +130,6 @@ fn plain_scope_frame_rejects_operation_at_22_or_25() {
     }
 }
 
-/// The opaque-word rule of the decoder also decides which frames are valid.
 #[test]
 fn plain_scope_frame_rejects_an_opaque_distance_word_at_23_only() {
     use crate::layout::current_extrude_non_target_extent_pair as pair;
@@ -173,8 +169,6 @@ fn plain_scope_frame_rejects_an_opaque_distance_word_at_23_only() {
     }
 }
 
-/// A typed-reference Extrude scope with a distance prologue of direction and
-/// face extension, side extents, extent, opaque word, and tail measurement.
 fn typed_distance_scope(
     direction_face_extend: [u32; 2],
     side_extents: [u32; 2],
@@ -323,8 +317,6 @@ fn typed_scope_frame_takes_an_opaque_word_at_the_end_of_a_distance() {
     }
 }
 
-/// An eleven-byte-reference scope takes the word of a symmetric distance only
-/// with two side extents.
 #[test]
 fn plain_scope_frame_takes_an_opaque_word_of_a_symmetric_distance_with_two_extents() {
     use crate::layout::current_extrude_non_target_extent_pair as pair;

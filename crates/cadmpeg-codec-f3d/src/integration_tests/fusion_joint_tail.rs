@@ -166,10 +166,6 @@ fn a_joint_with_a_suppressed_timeline_item_projects_suppressed_without_an_assump
     }
 }
 
-/// The motion record of a joint with a suppressed timeline item has no parent;
-/// its base level names the joint. The decoded document omits the motion
-/// records that its source image holds, so the state is read from the scan, and
-/// its effect from the same save with the light-bulb byte cleared.
 #[test]
 fn the_light_bulb_of_a_joint_with_a_suppressed_timeline_item_reaches_its_feature() {
     let bytes = include_bytes!("../../../../corpus/f3d/joint_suppressed.f3d");

@@ -143,12 +143,10 @@ pub fn b_surface(
     .map_err(Refusal::Lanes)
 }
 
-/// `values` in rows of `width`.
 fn rows<T: Clone>(values: &[T], width: usize) -> Vec<Vec<T>> {
     values.chunks(width.max(1)).map(<[T]>::to_vec).collect()
 }
 
-/// The full knot count of `vertex_count` control points of `degree`.
 fn knot_total(vertex_count: usize, degree: u32) -> Result<usize, Refusal> {
     vertex_count
         .checked_add(usize::try_from(degree).map_err(|_| Refusal::Fields)?)
@@ -156,9 +154,6 @@ fn knot_total(vertex_count: usize, degree: u32) -> Result<usize, Refusal> {
         .ok_or(Refusal::Fields)
 }
 
-/// The full knot vector of `knots`: each of the declared distinct knots
-/// repeated by its positive multiplicity. Entries past the declared count
-/// are not read.
 fn expand(knots: &Knots<'_>, expected: usize) -> Result<Vec<f64>, Refusal> {
     let multiplicities = knots
         .multiplicities
@@ -181,7 +176,6 @@ fn expand(knots: &Knots<'_>, expected: usize) -> Result<Vec<f64>, Refusal> {
         .ok_or(Refusal::Fields)
 }
 
-/// The positive weight of a homogeneous control point.
 fn weight(pole: &[f64], rational: bool) -> Result<f64, Refusal> {
     let weight = if rational {
         pole.last().copied().ok_or(Refusal::Fields)?
@@ -211,8 +205,6 @@ fn planar_poles(vertices: &[f64], count: usize, rational: bool) -> Result<Lanes<
     })
 }
 
-/// The `count` poles of `DIMENSION` coordinates at the start of `vertices`, each
-/// followed by its weight when `rational`. The rest of the lane is zero.
 fn poles<P, const DIMENSION: usize>(
     vertices: &[f64],
     count: usize,

@@ -3,8 +3,6 @@
 
 use cadmpeg_ir::transform::Transform;
 
-/// The transform whose stored coefficients are three axes and an origin. `None`
-/// where they state no proper rigid motion.
 pub(super) fn transform_from_stored(coeffs: &[f64; 12]) -> Option<Transform> {
     let transform = Transform::affine([
         [coeffs[0], coeffs[3], coeffs[6], coeffs[9]],

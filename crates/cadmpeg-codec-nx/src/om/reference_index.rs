@@ -137,7 +137,6 @@ impl TryFrom<ReferenceIndexWire> for FeatureReferenceToken {
     }
 }
 
-/// Feature reference encoded with the shortest permitted token width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CanonicalFeatureReferenceToken(FeatureReferenceToken);
 

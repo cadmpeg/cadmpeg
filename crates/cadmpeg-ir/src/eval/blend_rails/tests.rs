@@ -18,8 +18,6 @@ use crate::math::{interpolate, Point3, Vector3};
 use crate::topology::{EdgeCarrier, ParameterInterval};
 
 pub(super) const RESOLUTION: f64 = 1.0e-5;
-/// The length of the straight edge, and the radius of the cylinder beside it
-/// and of each arc.
 pub(super) const LENGTH: f64 = 10.0;
 pub(super) const AROUND: f64 = 20.0;
 
@@ -44,12 +42,10 @@ pub(super) const ORIGIN: Point3 = Point3 {
     z: 0.0,
 };
 
-/// The radius falls from 2 to 1.
 pub(super) fn linear(t: f64) -> f64 {
     2.0 - t
 }
 
-/// The radius falls from 2 to 1 and is level at both ends.
 fn smooth(t: f64) -> f64 {
     2.0 - t * t * (3.0 - 2.0 * t)
 }
@@ -68,7 +64,6 @@ pub(super) fn named<'a>(geometry: &'a Topology, name: &str) -> &'a FaceId {
     faces.find(|id| id.as_str().ends_with(name)).unwrap()
 }
 
-/// Gives the face `name` of the cube the surface `surface`.
 pub(super) fn set_surface(geometry: &mut Topology, name: &str, surface: SolvedSurfaceGeometry) {
     let mut faces = geometry.faces.iter();
     let face = faces.find(|face| face.id.as_str().ends_with(name)).unwrap();
@@ -77,13 +72,10 @@ pub(super) fn set_surface(geometry: &mut Topology, name: &str, surface: SolvedSu
     carrier.unwrap().geometry = SurfaceGeometry::Solved(surface);
 }
 
-/// Runs the edge between two faces of the cube straight from each of `points`
-/// to the next, at even steps of its parameter from 0 to 1.
 pub(super) fn set_border(geometry: &mut Topology, faces: [&str; 2], points: &[Point3]) {
     set_border_over(geometry, faces, points, [0.0, 1.0]);
 }
 
-/// As [`set_border`], with the parameter over `range`.
 fn set_border_over(geometry: &mut Topology, faces: [&str; 2], points: &[Point3], range: [f64; 2]) {
     let [start, end] = range;
     let last = points.len() - 1;
@@ -118,13 +110,10 @@ fn set_border_over(geometry: &mut Topology, faces: [&str; 2], points: &[Point3],
     edge.carrier = EdgeCarrier::Bounded(id, ParameterInterval::new(range).unwrap());
 }
 
-/// The points at 17 even fractions of an edge.
 fn track(at: impl Fn(f64) -> Point3) -> Vec<Point3> {
     (0..=16_u8).map(|step| at(f64::from(step) / 16.0)).collect()
 }
 
-/// The cube, whose right face stands for a blend between its front and its top
-/// face, and ends at its bottom and its back face.
 pub(super) struct Case {
     pub(super) sides: [SolvedSurfaceGeometry; 2],
     pub(super) ends: [SolvedSurfaceGeometry; 2],
@@ -161,8 +150,6 @@ impl Case {
     }
 }
 
-/// A blend of `radius` below a plane and inside a cylinder whose axis lies in
-/// the plane, along the straight edge from (20, 0, 0) to (20, 10, 0).
 pub(super) fn beside_cylinder(radius: impl Fn(f64) -> f64) -> Case {
     let center = |t: f64| {
         let radius = radius(t);
@@ -183,7 +170,6 @@ pub(super) fn beside_cylinder(radius: impl Fn(f64) -> f64) -> Case {
     }
 }
 
-/// `start + (end - start)` is greater than `end` for this range.
 #[test]
 fn a_border_whose_range_rounds_past_its_end_is_read_to_its_end() {
     let range = [-1.000_000_000_135_890_4, -7.311_447_974_833_74e-11];
@@ -204,16 +190,10 @@ fn straight() -> BlendEdge {
     BlendEdge::line(at(0.0), at(LENGTH)).unwrap()
 }
 
-/// The point at the distance `out` from the Z axis, the angle `angle`, and the
-/// height `z`.
 pub(super) fn turned(out: f64, angle: f64, z: f64) -> Point3 {
     Point3::new(out * angle.cos(), out * angle.sin(), z)
 }
 
-/// A blend below the plane at the height zero and inside `side`, along the arc
-/// of radius 20 from the angle zero through `sweep`. `contacts` gives, for a
-/// radius, the distance from the axis of the contact on the plane, and the
-/// distance and the height of the contact on `side`.
 pub(super) fn along_arc(
     side: SolvedSurfaceGeometry,
     sweep: f64,
@@ -368,15 +348,12 @@ fn a_face_about_another_axis_than_the_arc_states_no_law() {
     }
 }
 
-/// The radii of a chain of an arc and a straight edge that leaves it along its
-/// tangent, each at a fraction of its edge.
 struct Chain {
     on_arc: fn(f64) -> f64,
     on_line: fn(f64) -> f64,
 }
 
 const STRAIGHT: f64 = 15.0;
-/// The part of the length of the chain that the arc takes.
 const JOINT: f64 = AROUND * FRAC_PI_2 / (AROUND * FRAC_PI_2 + STRAIGHT);
 
 impl Chain {
@@ -439,9 +416,6 @@ fn a_chain_whose_radii_part_at_a_joint_or_turn_there_states_no_law() {
     }
 }
 
-/// Two blends below the plane at the height zero and inside the cylinder about
-/// the Z axis, each from the first to the second angle of one of `spans`, with
-/// the radius that `radius` gives for the angle.
 fn on_one_circle(spans: [[f64; 2]; 2], radius: fn(f64) -> f64) -> Topology {
     let mut geometry = crate::examples::unit_cube().unwrap().geometry;
     set_surface(&mut geometry, "#front", plane(ORIGIN, Z));

@@ -161,7 +161,6 @@ fn diff_reports_dialect_admission_and_declaration_changes() {
         .stderr(predicate::str::is_empty());
 }
 
-/// A document with no source metadata against one that has some must not panic.
 #[test]
 fn diff_handles_absent_source_metadata() {
     let dir = tempdir().unwrap();

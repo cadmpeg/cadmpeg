@@ -256,9 +256,6 @@ fn base_slots_require_two_distinct_surface_wrappers_and_null_tail() {
     }
 }
 
-/// Inspects the framed carrier of one body under the service policy, then runs
-/// `checks` with a context that admits no entity, the body key, and the cache
-/// that holds that inspection.
 fn after_a_first_inspection(
     checks: impl FnOnce(
         &DecodeContext<'_>,
@@ -395,7 +392,6 @@ fn history_candidate_refuses_a_link_that_does_not_select_the_carrier() {
     assert!(!history_candidate(&output, &changed, "seg", 0, &[]));
 }
 
-/// States of a fixed answer.
 struct Fixed {
     introduces: bool,
     outcome: fn(&CadIr) -> StateModel,
@@ -421,13 +417,10 @@ fn holding(model: &CadIr) -> StateModel {
     StateModel::Model(crate::test_support::history_carrier::state_evidence(model))
 }
 
-/// Projects the two Base features of the fixture with a final model that
-/// holds no body key, and returns the transferred count and the losses.
 fn project_without_final_body(states: &Fixed) -> (usize, Vec<LossKind>) {
     project_records_without_final_body(fixtures(), states)
 }
 
-/// As `project_without_final_body`, for the given synthetic records.
 fn project_records_without_final_body(
     (design_recs, base_recs): (SyntheticRecords, BaseEnvelopeRecords),
     states: &Fixed,

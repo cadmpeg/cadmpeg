@@ -190,7 +190,6 @@ fn split_cylinder_outline_requires_the_exact_terminal_layout() {
     assert!(split_cylinder_outline_bounds(&wrong_separator, &slots).is_none());
 }
 
-/// Appends the tabulated-cylinder replay row 9 and its four separated lanes.
 fn push_tabulated_cylinder_replay(payload: &mut Vec<u8>) {
     payload.extend_from_slice(&[
         9, 0x13, 0xe2, 0x01, 0x00, 0x03, 0x18, 0xe6, 0x0f, 0xe6, 0xf8, 0x04, 0xf7, 32, 0xfb, 0xe2,
@@ -1328,8 +1327,7 @@ fn decodes_positional_0x2a_ruled_srf_arc_z_pair_and_preserves_linear_extrusion()
     let mut linear_payload = vec![9, 0x2a, 4, 0x01, 0, 0];
     linear_payload.extend_from_slice(&[
         0x0f, 0x0f, 0xe4, // direction [0, 0, 1]
-        0x00, 0x0c, 0x9a, // tabulated directrix marker
-        0x4a, 0x00, 0, 0, 0, 0, 0, 0x0f, 0x0f, // directrix start [2, 0, 0]
+        0x00, 0x0c, 0x9a, 0x4a, 0x00, 0, 0, 0, 0, 0, 0x0f, 0x0f, // directrix start [2, 0, 0]
         0x4a, 0x10, 0, 0, 0, 0, 0, 0x0f, 0x0f, // directrix end [4, 0, 0]
         0xe3,
     ]);

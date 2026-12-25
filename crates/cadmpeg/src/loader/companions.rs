@@ -8,8 +8,6 @@ use std::path::{Path, PathBuf};
 
 use cadmpeg_core::decode::{Companion, CompanionError, Companions};
 
-/// Opens the files that an input names, relative to the file that names
-/// them. A file's identity is its canonical path.
 #[derive(Debug)]
 pub(crate) struct Directory {
     input: PathBuf,
@@ -24,7 +22,6 @@ impl Directory {
 }
 
 impl Directory {
-    /// The canonical path of the file that `path` names from `anchor`.
     fn resolve(&self, anchor: Option<&str>, path: &str) -> Result<PathBuf, CompanionError> {
         let anchor = anchor.map_or(self.input.as_path(), Path::new);
         let named = Path::new(path);

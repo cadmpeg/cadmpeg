@@ -638,8 +638,6 @@ fn names(ir: &CadIr) -> Vec<Option<&str>> {
         .collect()
 }
 
-/// A label owned by the wrapper record `owner`; its stored name is
-/// `Feature {index}`.
 fn name_label(owner: u32, index: u32) -> crate::feature::PmDcFeatureLabel {
     crate::feature::tests::test_label(owner, index, crate::feature::FILLET_CLASS_ID, &[])
 }
@@ -682,9 +680,6 @@ fn body_takes_the_stored_name_of_the_label_that_owns_its_wrapper() {
     assert_eq!(names(&ir), [Some("Feature 3"), Some("Feature 4")]);
 }
 
-/// The bodies of a decoded history state take their names by the rule of
-/// the current bodies: a state body under the identity of a joined current
-/// body takes its name, and a body that no wrapper joins keeps none.
 #[test]
 fn every_decoded_history_state_names_its_joined_bodies() {
     let wrapper = wrapper_at(7);
@@ -1512,7 +1507,6 @@ fn native_base_source_wrapper_keeps_split_target_native() {
     check_native_base_split(1, Some(false), false, true);
 }
 
-/// The stored bodies of a carrier and the kinds their descriptors state.
 fn stored_bodies() -> (Topology, Vec<BodyNativeKey>) {
     use cadmpeg_ir::topology::BodyKind;
     let mut geometry = Topology::default();

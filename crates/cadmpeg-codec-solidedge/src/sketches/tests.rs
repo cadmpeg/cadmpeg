@@ -21,12 +21,8 @@ use crate::test_support::{
 
 mod elliptical_arc;
 
-/// Agreement of a computed millimetre coordinate with the hand-computed one.
 const EPS_MM: f64 = 1e-9;
-/// The profile group's set object.
 const SET: u32 = 100;
-/// The extrusion function, whose profile identifier stands 72 bytes after the
-/// function name.
 const EXTRUDE: &str = "JMProtrusionFunction";
 
 const XY: ProfileFrame = ProfileFrame {
@@ -74,8 +70,6 @@ fn curves(result: &DecodeResult) -> Vec<PlanarCurve> {
         .collect()
 }
 
-/// The model point (millimetres) of a sketch point on `frame`: origin + u·x +
-/// v·y.
 fn model(frame: &FrameValue, point: FinitePoint2) -> [f64; 3] {
     let at = point.get();
     let origin = frame.origin.get();
@@ -809,8 +803,6 @@ fn an_arc_through_angle_zero_starts_below_its_end() {
     }
 }
 
-/// The decoded profile whose member tables are `first` and `second`. The
-/// objects of `members` have the identifiers 200 and up.
 fn with_tables(members: &[Member2d], first: &[u32], second: &[u32]) -> DecodeResult {
     with_marked_tables(members, first, second, 1)
 }
@@ -831,8 +823,6 @@ fn with_marked_tables(
     decode(sketch_document(EXTRUDE, 72, SET + 1, vec![group]))
 }
 
-/// Two sides of a triangle, its third side, and a deleted object: the
-/// identifiers 200 to 203.
 const TRIANGLE: [Member2d; 4] = [
     Member2d::Line([0.0, 0.0, 0.01, 0.0]),
     Member2d::Line([0.01, 0.0, 0.0, 0.01]),
@@ -1090,15 +1080,12 @@ fn an_invalid_second_table_marker_reads_the_first_table_with_assumption_loss() {
     assert_eq!(messages(&result, CURRENT).len(), 1);
 }
 
-/// The profile group whose profile is object 111 and whose own members start at
-/// object 210.
 fn second_group(members: &[Member2d]) -> Vec<crate::test_support::Object> {
     profile_group(110, &XY, 1, 210, members)
 }
 
 const SHARED_LINK: &str = "sketch.shared-curve-link-not-transferred";
 
-/// The key, sketch and curve of each stated sketch entity.
 fn stated(result: &DecodeResult) -> Vec<(String, String, PlanarCurve)> {
     let key = |id: &str| id.rsplit('#').next().unwrap().to_owned();
     let design = &result.ir().design;

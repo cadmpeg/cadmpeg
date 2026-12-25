@@ -18,8 +18,6 @@ use crate::records::feature::assembly::DesignAssemblyOperandFrame;
 use crate::records::feature::assembly::DesignAssemblyOperandPath;
 use crate::records::feature::scope::DesignParameterScope;
 
-/// Operand reference and transform offsets of a wide-family scope:
-/// first reference, first transform, second reference, second transform.
 pub(crate) fn wide_family_frame_offsets(
     variant: crate::design::assembly::AssemblyOperandFrameVariant,
 ) -> Option<[usize; 4]> {
@@ -226,7 +224,6 @@ pub(super) fn exact_assembly_operand_frames(
     (first.reference_record_index != second.reference_record_index).then_some([first, second])
 }
 
-/// Read the operand frames from admitted as-built locator envelopes.
 pub(super) fn exact_as_built_operand_frames(
     bytes: &[u8],
     paths: &[DesignAssemblyOperandPath; 2],
@@ -242,8 +239,6 @@ pub(super) fn exact_as_built_operand_frames(
     (first.reference_record_index != second.reference_record_index).then_some([first, second])
 }
 
-/// The operand frame one as-built locator carries, as
-/// [`exact_as_built_operand_frames`] reads it.
 pub(super) fn exact_as_built_operand_frame(
     bytes: &[u8],
     path: &DesignAssemblyOperandPath,

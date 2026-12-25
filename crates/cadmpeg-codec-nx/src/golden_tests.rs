@@ -125,7 +125,6 @@ use cadmpeg_test_support::golden::{snapshot_text, Branch, Harness};
 
 use crate::NxCodec;
 
-/// Arena names the native catalogue can emit.
 const KNOWN_ARENAS: &[&str] = &[
     "assembly_placements",
     "class_definitions",
@@ -382,7 +381,6 @@ const KNOWN_ARENAS: &[&str] = &[
     "string_values",
 ];
 
-/// Minimum distinct arenas the golden fixtures must collectively populate.
 const ARENA_COVERAGE_FLOOR: usize = 126;
 
 const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-nx golden";
@@ -398,7 +396,6 @@ fn inputs() -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-/// Covering fixture set as `(golden name, full `.prt` bytes)`.
 fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut f: Vec<(&'static str, Vec<u8>)> = Vec::new();
 
@@ -971,7 +968,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
     f
 }
 
-/// Serialize decode + inspect output as stable pretty JSON. Errors are frozen.
 fn snapshot(bytes: &[u8]) -> String {
     let decode = match NxCodec.decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default()) {
         Ok(result) => {
@@ -997,7 +993,6 @@ fn golden_snapshots_are_byte_identical() {
     harness().check_inputs(&inputs(), &[Branch::root(snapshot)]);
 }
 
-/// Export only the code-built inputs for independent executable comparisons.
 #[test]
 #[ignore = "requires CADMPEG_NX_FIXTURE_DIR for explicit fixture export"]
 fn export_golden_fixture_inputs() {
@@ -1010,14 +1005,11 @@ fn export_golden_fixture_inputs() {
     }
 }
 
-/// Guards against nondeterministic codec output (`HashMap` iteration order,
-/// timestamps): decoding the same bytes twice must produce identical JSON.
 #[test]
 fn golden_output_is_deterministic() {
     harness().check_determinism_inputs(&inputs(), &[Branch::root(snapshot)]);
 }
 
-/// Union of `nx`-namespace arenas the fixture set populates.
 static COVERED_ARENAS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
     let mut covered = BTreeSet::new();
     for (_, bytes) in fixtures() {
@@ -1035,8 +1027,6 @@ static COVERED_ARENAS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
     covered
 });
 
-/// Every arena a fixture populates must be a name production actually writes,
-/// and collective arena coverage across the fixture set must meet the floor.
 #[test]
 fn arena_coverage_is_a_subset_and_meets_floor() {
     let covered = &*COVERED_ARENAS;
@@ -1073,8 +1063,6 @@ fn arena_coverage_is_a_subset_and_meets_floor() {
     );
 }
 
-/// Every catalogue arena appears once, and the catalogue arena set equals
-/// `KNOWN_ARENAS`.
 #[test]
 fn catalogue_arenas_match_known_arenas() {
     use crate::native::catalogue::CATALOGUE;
@@ -1106,8 +1094,6 @@ fn catalogue_arenas_match_known_arenas() {
     );
 }
 
-/// A geometry-depth decode agrees with the full decode outside the design
-/// arenas. This codec has no geometry-depth cut, so every input delivers full.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let summary =

@@ -41,7 +41,6 @@ use super::{
 };
 use crate::test_support::placed_carriers::with_placed_carriers;
 
-/// `lines` (see [`planned`]) then one circle per `(center, radius)`, in cm.
 pub(super) fn with_circles<'a>(
     id: &'a cadmpeg_ir::design::ids::FeatureId,
     sketch: &'a cadmpeg_ir::design::ids::SketchId,
@@ -69,7 +68,6 @@ fn exterior(entries: Vec<LoopEntry>) -> ProfileLoop {
     }
 }
 
-/// A hole of one circle, run against its direction: traversal flag `1`.
 fn hole(curve: usize) -> ProfileLoop {
     ProfileLoop {
         exterior: false,
@@ -169,9 +167,6 @@ fn profiles_outside_one_region_are_refused() {
     }
 }
 
-/// Two loops whose boundaries cross or touch bound a region whose boundary
-/// is no loop of whole curves, so "Profile with circular holes" does not
-/// describe it.
 #[test]
 fn loops_that_cross_or_touch_are_refused() {
     const MEET: &str = "loops of its profile meet";
@@ -211,7 +206,6 @@ fn loops_that_cross_or_touch_are_refused() {
     }
 }
 
-/// The planar face of `ir` normal to z at height `z` mm.
 fn cap(ir: &CadIr, z: f64) -> FaceId {
     ir.geometry
         .faces
@@ -231,9 +225,6 @@ fn cap(ir: &CadIr, z: f64) -> FaceId {
         .expect("a cap face")
 }
 
-/// Drills a round hole of `radius` mm about `(center, z)` through the prism
-/// of `ir` from `z = 0` to `height`: a cylindrical side face whose seam is
-/// at `+x`, and an inner loop on each cap.
 fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) {
     let (bottom, top) = (cap(ir, 0.0), cap(ir, height));
     let shell = ir
@@ -403,7 +394,6 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
     ir.finalize();
 }
 
-/// The cube's square with a round hole of radius 2 mm at its centre.
 pub(super) fn plate() -> CadIr {
     let mut profile = square();
     profile.entity(
@@ -419,12 +409,8 @@ pub(super) fn plate() -> CadIr {
     ir
 }
 
-/// The radius of the holes of [`tube`] and [`disc`], in mm.
 const HOLE_RADIUS: f64 = 4.0;
 
-/// The solid cylinder of `cadmpeg_test_support` as `Sketch` (its bottom
-/// circle and one circle for each of `holes`) and `Extrude`, with the
-/// holes drilled through it.
 fn cylinder_with_holes(holes: &[[f64; 2]], radius: f64) -> CadIr {
     let mut profile = Source::new(
         "profile",
@@ -480,17 +466,14 @@ fn tube() -> CadIr {
     cylinder_with_holes(&[[0.0, 0.0]], HOLE_RADIUS)
 }
 
-/// The cylinder with two holes, the first written at `+x`.
 fn disc() -> CadIr {
     cylinder_with_holes(&[[5.0, 0.0], [-5.0, 0.0]], 2.0)
 }
 
-/// The decoded Extrude's one-sided blind depth, in mm.
 pub(super) fn depth(decoded: &CadIr) -> f64 {
     super::decoded_depth(decoded)
 }
 
-/// The decoded face of each side token, with its surface.
 pub(super) fn named_faces(decoded: &CadIr) -> Vec<(String, SolvedSurfaceGeometry)> {
     let native = crate::test_support::native_fixture::f3d_native(decoded);
     native
@@ -518,7 +501,6 @@ pub(super) fn named_faces(decoded: &CadIr) -> Vec<(String, SolvedSurfaceGeometry
         .collect()
 }
 
-/// The radius of the cylinder named `token`.
 fn cylinder_radius(faces: &[(String, SolvedSurfaceGeometry)], token: &str) -> f64 {
     match faces.iter().find(|(name, _)| name == token) {
         Some((_, SolvedSurfaceGeometry::Cylinder(cylinder))) => cylinder.radius().get(),
@@ -526,8 +508,6 @@ fn cylinder_radius(faces: &[(String, SolvedSurfaceGeometry)], token: &str) -> f6
     }
 }
 
-/// The token of the face that owns each sketch link's coedge, with the
-/// link's curve and sense.
 pub(super) fn links(decoded: &CadIr) -> Vec<(String, i64, Option<i64>)> {
     let native = crate::test_support::native_fixture::f3d_native(decoded);
     let mut links = native
@@ -658,7 +638,6 @@ fn an_extrude_that_states_another_nesting_or_the_outside_is_not_written() {
     }
 }
 
-/// The `Extrude` operation of `ir`.
 pub(super) fn extrude_of(ir: &mut CadIr) -> &mut Extrude {
     ir.design
         .features
@@ -670,8 +649,6 @@ pub(super) fn extrude_of(ir: &mut CadIr) -> &mut Extrude {
         .expect("an extrude")
 }
 
-/// Each side entry of the tracked-results table of the `Extrude` scope
-/// `scope`: its key and its curve record.
 pub(super) fn tracked_sides(
     design: &super::super::roster::Segment,
     scope: u64,

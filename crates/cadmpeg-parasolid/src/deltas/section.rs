@@ -77,13 +77,11 @@ impl MapEntry {
         Some(MapRead::Entry(Self(xmt, MapKind::try_from(kind).ok()?)))
     }
 
-    /// Node index of the entry.
     #[must_use]
     pub(crate) fn index(self) -> u32 {
         self.0.into()
     }
 
-    /// Node type of the entry.
     #[must_use]
     pub(crate) fn kind(self) -> u16 {
         self.1.into()

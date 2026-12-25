@@ -174,7 +174,6 @@ fn python_body_member_resolves_tip_and_unresolved_tip_keeps_body() {
     }
 }
 
-/// Asserts that no resolved state record refers to a record its state omits.
 #[track_caller]
 fn assert_state_records_close(ir: &cadmpeg_ir::CadIr) {
     let findings = cadmpeg_ir::validate_neutral(ir).unwrap().findings;

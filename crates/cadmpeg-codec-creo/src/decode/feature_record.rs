@@ -9,7 +9,6 @@ use cadmpeg_ir::ids::BodyId;
 use super::operation::Operation;
 use crate::feature::schema::SchemaClass;
 
-/// A value a feature's rows store.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum RowValue {
     Blank,
@@ -27,8 +26,6 @@ pub(super) enum RowValue {
     Generated(Vec<GeneratedEntity>),
 }
 
-/// An entity a feature generates from an entity of its section, with the
-/// class of its table entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct GeneratedEntity {
     pub(super) entity: u32,
@@ -73,43 +70,30 @@ impl std::fmt::Display for RowValue {
     }
 }
 
-/// A value of a feature's rows under its stored name. A name may repeat.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct RowParameter {
     pub(super) name: String,
     pub(super) value: RowValue,
 }
 
-/// A feature of the model.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct FeatureRecord {
     pub(super) id: FeatureId,
-    /// The name the file stores.
     pub(super) name: Option<String>,
     pub(super) operation: Operation,
     pub(super) class: Option<SchemaClass>,
-    /// Schema classes stated by the feature's rows, independently of consensus.
     pub(super) row_classes: BTreeSet<SchemaClass>,
-    /// The family in the display name the file stores for the operation.
     pub(super) family: Option<String>,
-    /// Whether the rows hold choices of the feature, whose meaning the decoder
-    /// does not read.
     pub(super) choices: bool,
-    /// The values of the rows that name the feature, in row order.
     pub(super) parameters: Vec<RowParameter>,
-    /// The admitted source recipe and its exact stored name.
     pub(super) recipe: Option<crate::feature::operations::FeatureRecipe>,
-    /// The admitted recipe's parent feature, when that feature is present.
     pub(super) recipe_parent: Option<FeatureId>,
-    /// The features the rows state that the feature builds on.
     pub(super) dependencies: Vec<FeatureId>,
-    /// The bodies of the current geometry that the feature leaves.
     pub(super) outputs: Vec<BodyId>,
     pub(super) native_ref: Option<String>,
 }
 
 impl FeatureRecord {
-    /// A feature with an operation and nothing else.
     pub(super) fn new(id: FeatureId, operation: Operation) -> Self {
         Self {
             id,

@@ -18,14 +18,11 @@ pub(crate) mod test_tabulated_surfaces;
 /// A Global section that declares version 4.0, in millimetres.
 pub(crate) const GLOBAL_V4_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
 
-/// As [`GLOBAL_V4_0`], with a receiver product identifier.
 pub(crate) const GLOBAL_V4_0_NAMED_RECEIVER: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
 
 /// A Global section that declares version 5.0, in millimetres.
 pub(crate) const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
 
-/// Asserts that `loss` is the give-up of `part`: the part of kind `part.0`
-/// of the record of Directory sequence `part.1`.
 pub(crate) fn assert_given_up(loss: &cadmpeg_ir::report::loss::LossNote, part: (&str, u32)) {
     assert!(cadmpeg_ir::unknown::part::gives_up(&loss.code), "{loss:#?}");
     let (kind, sequence) = part;
@@ -37,7 +34,6 @@ pub(crate) fn assert_given_up(loss: &cadmpeg_ir::report::loss::LossNote, part: (
     );
 }
 
-/// Asserts that the give-ups of `report` give up `parts`, in report order.
 pub(crate) fn assert_gives_up(
     report: &cadmpeg_ir::report::decode::DecodeReport,
     parts: &[(&str, u32)],
@@ -53,9 +49,6 @@ pub(crate) fn assert_gives_up(
     }
 }
 
-/// The retained bytes of the part that `result` gives up for `part`, as
-/// [`assert_given_up`] names it, after asserting that the document holds the
-/// part's stub and no native quarantine arena.
 pub(crate) fn given_up_part_bytes(
     result: &cadmpeg_ir::codec::DecodeResult,
     part: (&str, u32),
@@ -93,7 +86,6 @@ pub(crate) fn given_up_part_bytes(
         .to_vec()
 }
 
-/// Parses a scanned Global section with a test-owned decode session.
 pub(crate) fn parse_global(
     scan: &crate::card::CardScan<'_>,
 ) -> Result<
@@ -106,11 +98,6 @@ pub(crate) fn parse_global(
     crate::global::parse(scan)
 }
 
-/// Plans a write at one Fixed ASCII target, the request the command line
-/// builds for an explicit `--to`.
-///
-/// The tests here assert what the writer produces at a version, not how the
-/// request that names it is spelled, so the spelling lives in one place.
 pub(crate) fn plan_at(
     version: crate::IgesVersion,
     ir: &cadmpeg_ir::CadIr,
@@ -124,14 +111,12 @@ pub(crate) fn plan_at(
     )
 }
 
-/// Decode options in strict mode.
 pub(crate) fn strict_options() -> cadmpeg_ir::codec::DecodeOptions {
     let mut options = cadmpeg_ir::codec::DecodeOptions::default();
     options.strictness.pinned = true;
     options
 }
 
-/// Decodes a synthesized stream at container depth.
 pub(crate) fn decode_container(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_ir::codec::Codec as _;
 
@@ -146,7 +131,6 @@ pub(crate) fn decode_container(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResul
         .unwrap()
 }
 
-/// The refusal of a decode of `bytes` under `options`.
 #[track_caller]
 pub(crate) fn strict_rejection(
     bytes: Vec<u8>,
@@ -160,7 +144,6 @@ pub(crate) fn strict_rejection(
     }
 }
 
-/// Decodes a synthesized stream with default options.
 #[track_caller]
 pub(crate) fn decode(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_ir::codec::Codec as _;
@@ -173,7 +156,6 @@ pub(crate) fn decode(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
         .unwrap()
 }
 
-/// The records of the arena `name` in the IGES native namespace of `result`.
 #[track_caller]
 pub(crate) fn iges_arena<'a>(
     result: &'a cadmpeg_ir::codec::DecodeResult,
@@ -182,7 +164,6 @@ pub(crate) fn iges_arena<'a>(
     &result.ir().native.namespace_any("iges").unwrap().arenas()[name]
 }
 
-/// The NURBS carrier of the first surface of `result`.
 #[track_caller]
 pub(crate) fn first_nurbs_surface(
     result: &cadmpeg_ir::codec::DecodeResult,
@@ -195,7 +176,6 @@ pub(crate) fn first_nurbs_surface(
     surface
 }
 
-/// The NURBS carrier of the first curve of `result`.
 #[track_caller]
 pub(crate) fn first_nurbs_curve(
     result: &cadmpeg_ir::codec::DecodeResult,
@@ -208,7 +188,6 @@ pub(crate) fn first_nurbs_curve(
     curve
 }
 
-/// The point of `surface` at `(u, v)` under standard admission.
 pub(crate) fn nurbs_surface_at(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     u: f64,
@@ -224,7 +203,6 @@ pub(crate) fn nurbs_surface_at(
     .map(cadmpeg_ir::units::FinitePoint3::get)
 }
 
-/// The point of `curve` at `parameter` under standard admission.
 pub(crate) fn nurbs_curve_at(
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     parameter: f64,
@@ -238,7 +216,6 @@ pub(crate) fn nurbs_curve_at(
     .map(cadmpeg_ir::units::FinitePoint3::get)
 }
 
-/// The first record of `records` whose field `key` equals `value`.
 #[track_caller]
 pub(crate) fn record_where<'a, T>(
     records: &'a [cadmpeg_ir::native::NativeRecord],
@@ -255,8 +232,6 @@ where
         .unwrap_or_else(|| panic!("no record with {key} {value:?}"))
 }
 
-/// Asserts one side of a resolution bracket. An admitted case holds its
-/// carrier and does not charge `refusal`; a refused case does the reverse.
 #[track_caller]
 pub(crate) fn assert_resolution_bracket(
     result: &cadmpeg_ir::codec::DecodeResult,
@@ -270,7 +245,6 @@ pub(crate) fn assert_resolution_bracket(
     assert_valid_model(result.ir());
 }
 
-/// Asserts that the decode of `result` reported no loss.
 #[track_caller]
 pub(crate) fn assert_lossless(result: &cadmpeg_ir::codec::DecodeResult) {
     assert!(
@@ -280,7 +254,6 @@ pub(crate) fn assert_lossless(result: &cadmpeg_ir::codec::DecodeResult) {
     );
 }
 
-/// Asserts that `result` reported one loss, with the code `code`.
 #[track_caller]
 pub(crate) fn assert_single_loss(
     result: &cadmpeg_ir::codec::DecodeResult,
@@ -295,15 +268,12 @@ pub(crate) fn assert_single_loss(
     assert_eq!(result.report().losses[0].code, code.kind());
 }
 
-/// Asserts that neutral validation of `ir` finds no fault.
 #[track_caller]
 pub(crate) fn assert_valid_model(ir: &cadmpeg_ir::CadIr) {
     let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
-/// The document that the written file `bytes` reads back as. The reader
-/// charges a loss of each code in `expected` and no other loss.
 pub(crate) fn decoded_with(bytes: &[u8], expected: &[&str]) -> cadmpeg_ir::CadIr {
     let decoded = decode(bytes.to_vec());
     let losses = &decoded.report().losses;
@@ -320,7 +290,6 @@ pub(crate) fn decoded_with(bytes: &[u8], expected: &[&str]) -> cadmpeg_ir::CadIr
     decoded.ir().clone()
 }
 
-/// Decodes a synthesized stream that must also detect at high confidence.
 pub(crate) fn detect_and_decode(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_ir::codec::Codec as _;
 
@@ -336,8 +305,6 @@ pub(crate) fn detect_and_decode(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResu
         .expect("synthesized IGES stream should decode")
 }
 
-/// Whether `loss` reports the codec loss `code`: a loss of `code`, or the
-/// give-up that carries the text of a loss of `code`.
 pub(crate) fn reports(
     loss: &cadmpeg_ir::report::loss::LossNote,
     code: crate::loss::IgesLossCode,
@@ -376,14 +343,12 @@ pub(crate) fn split_keeping_levels(
     )
 }
 
-/// The source tag of `loss`, when it records one.
 pub(crate) fn source_tag(loss: &cadmpeg_ir::report::loss::LossNote) -> Option<&str> {
     loss.provenance
         .as_ref()
         .and_then(|provenance| provenance.tag.as_deref())
 }
 
-/// Whether a loss of `report` has the code `code` and the source tag `tag`.
 pub(crate) fn code_has_tag(
     report: &cadmpeg_ir::report::decode::DecodeReport,
     code: crate::loss::IgesLossCode,
@@ -395,7 +360,6 @@ pub(crate) fn code_has_tag(
         .any(|loss| loss.code == code.kind() && source_tag(loss) == Some(tag))
 }
 
-/// The number of losses of `report` that report the codec loss `code`.
 pub(crate) fn reported_count(
     report: &cadmpeg_ir::report::decode::DecodeReport,
     code: crate::loss::IgesLossCode,
@@ -407,7 +371,6 @@ pub(crate) fn reported_count(
         .count()
 }
 
-/// The number of losses of `report` that have exactly the code `code`.
 pub(crate) fn code_count(
     report: &cadmpeg_ir::report::decode::DecodeReport,
     code: crate::loss::IgesLossCode,
@@ -419,8 +382,6 @@ pub(crate) fn code_count(
         .count()
 }
 
-/// Whether a loss of `report` reports `code`, as [`reports`] decides it, with
-/// `text` in its message.
 pub(crate) fn reports_text(
     report: &cadmpeg_ir::report::decode::DecodeReport,
     code: crate::loss::IgesLossCode,
@@ -432,7 +393,6 @@ pub(crate) fn reports_text(
         .any(|loss| reports(loss, code) && loss.message.contains(text))
 }
 
-/// Whether a loss of exactly `code` has `text` in its message.
 pub(crate) fn code_has_text(
     report: &cadmpeg_ir::report::decode::DecodeReport,
     code: crate::loss::IgesLossCode,
@@ -444,12 +404,10 @@ pub(crate) fn code_has_text(
         .any(|loss| loss.code == code.kind() && loss.message.contains(text))
 }
 
-/// Whether the message of any loss of `report` has `text`.
 pub(crate) fn mentions(report: &cadmpeg_ir::report::decode::DecodeReport, text: &str) -> bool {
     report.losses.iter().any(|loss| loss.message.contains(text))
 }
 
-/// Asserts that each loss of `result` has exactly the code `code`.
 #[track_caller]
 pub(crate) fn assert_only_code(
     result: &cadmpeg_ir::codec::DecodeResult,
@@ -466,7 +424,6 @@ pub(crate) fn assert_only_code(
     );
 }
 
-/// The coedges of `loop_` in traversal order.
 #[track_caller]
 pub(crate) fn coedges_of<'a>(
     ir: &'a cadmpeg_ir::CadIr,
@@ -485,7 +442,6 @@ pub(crate) fn coedges_of<'a>(
         .collect()
 }
 
-/// A Directory Entry whose fields are zero apart from the two named here.
 pub(crate) fn directory_target(
     sequence: u32,
     entity_type: i64,
@@ -526,8 +482,6 @@ pub(crate) fn global_with_version_flag(version_flag: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// The one dialect match of a report. The primary-layer invariant makes it the
-/// primary layer, so no consumer here indexes by position for any other reason.
 pub(crate) fn only_match(
     dialects: Option<&cadmpeg_core::dialect::DialectLayers>,
 ) -> &cadmpeg_core::dialect::DialectMatch {
@@ -559,7 +513,6 @@ pub(crate) fn with_policy_context<T>(
     use_context(&ctx)
 }
 
-/// Runs `use_context` in one session under the desktop resource limits.
 pub(crate) fn with_desktop_context<T>(
     use_context: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
@@ -572,16 +525,12 @@ pub(crate) fn with_desktop_context<T>(
     )
 }
 
-/// Decodes the exact bytes of a native wire payload for byte assertions.
 pub(crate) fn native_bytes(value: &serde_json::Value) -> Vec<u8> {
     json::from_value::<cadmpeg_ir::native::bytes::NativeBytes>(value.clone())
         .expect("native hexadecimal byte string")
         .into_inner()
 }
 
-/// The Parameter Data tokens of the native entity `record` of `result`, read
-/// from its `parameter_bytes` under the Global context of the retained
-/// source image, as JSON of the decoder's token form.
 pub(crate) fn native_parameters(
     result: &cadmpeg_ir::codec::DecodeResult,
     record: &cadmpeg_ir::native::NativeRecord,

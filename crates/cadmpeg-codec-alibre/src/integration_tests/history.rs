@@ -293,7 +293,6 @@ fn fillet_history_adds_a_constant_radius() {
         .any(|loss| loss.code == AlibreLossCode::HistoryEdgeSelectionUnresolved.kind()));
 }
 
-/// The face of the body that the name table gives `name` to.
 pub(super) fn face_of_name<'a>(ir: &'a CadIr, name: &TopoName) -> Option<&'a FaceId> {
     ir.design
         .names
@@ -305,7 +304,6 @@ pub(super) fn face_of_name<'a>(ir: &'a CadIr, name: &TopoName) -> Option<&'a Fac
         })
 }
 
-/// The station fractions and radii of the variable fillet `VarFillet3`.
 fn variable_fillet_stations(ir: &CadIr) -> Vec<(f64, f64)> {
     let FeatureOperation::Fillet(fillet) = operation(ir, "VarFillet3") else {
         panic!("fillet");
@@ -499,7 +497,6 @@ fn loft_history_joins_a_square_and_a_circle_on_an_offset_plane() {
     assert_eq!(sections, [first.as_str(), second.as_str()]);
 }
 
-/// The arcs of a sketch as `(centre, radius, start angle, end angle)`.
 fn arcs(curves: &[PlanarCurve]) -> Vec<([f64; 2], f64, f64, f64)> {
     curves
         .iter()
@@ -520,8 +517,6 @@ fn arcs(curves: &[PlanarCurve]) -> Vec<([f64; 2], f64, f64, f64)> {
         .collect()
 }
 
-/// The sweep of a circle of the given diameter on the YZ plane along a path of
-/// two lines and an arc on the XY plane.
 fn assert_swept_circle(bytes: &[u8], diameter: f64) {
     let result = decode(bytes);
     let ir = result.ir();
@@ -663,8 +658,6 @@ fn a_sketch_on_a_face_resolves_the_face_of_the_body() {
     ));
 }
 
-/// `bytes` with the one occurrence of `from` replaced by `to`, of the same
-/// length.
 fn with_text_replaced(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     assert_eq!(from.len(), to.len());
     let at = bytes
@@ -702,8 +695,6 @@ fn a_signature_whose_edge_has_one_face_keeps_the_edge_loss() {
     ));
 }
 
-/// Overwrites the `DATA;` section keyword of the `STEP_DATA` stream, so the
-/// stream no longer reads as Part 21.
 fn without_step_data_section(bytes: &[u8]) -> Vec<u8> {
     let keyword = b"\nDATA;";
     let at = bytes
@@ -1195,8 +1186,6 @@ mod synthetic {
         }
     }
 
-    /// The boolean that an extrusion of the sketch states when it follows the
-    /// features of `h`.
     #[track_caller]
     fn appended_extrusion_boolean(
         mut h: History,
@@ -1566,8 +1555,6 @@ mod synthetic {
     }
 }
 
-/// The `subType` pair of the document profile of every corpus file: 1 in the
-/// `AD_PRT` files, 2 in the `AD_ASM` files, and 4 in `smp_box.AD_SMP`.
 #[test]
 fn corpus_profile_subtype_follows_the_document_extension() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};

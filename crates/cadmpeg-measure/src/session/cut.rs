@@ -18,7 +18,6 @@ use crate::owners::Owners;
 use crate::value::Quantity;
 use crate::{FastMap, MIN_PARALLEL_ITEMS};
 
-/// A decision taken over item results in item order.
 pub(super) trait Cut<I, T> {
     /// Whether this decision always reads every item in the slice.
     const ALWAYS_FULL: bool = false;
@@ -36,7 +35,6 @@ pub(super) trait Cut<I, T> {
     fn ended(&self) -> bool;
 }
 
-/// The decision that needs every item.
 #[derive(Clone, Copy)]
 pub(super) struct Every;
 
@@ -54,20 +52,6 @@ impl<I, T> Cut<I, T> for Every {
     }
 }
 
-/// `measure` of the items in order, each under the slice of `kind` it draws
-/// from `pass`, with whether that slice ran out, up to the item after which
-/// `cut` needs no more.
-///
-/// While the work committed before an item leaves at least a full slice in
-/// the pass, the item's slice is full and its result does not depend on the
-/// items before it. Up to `workers` forks of the context therefore measure
-/// the items under copies of the pass and stop once their total work leaves
-/// less than a full slice, or once a copy of `cut`, read over the items they
-/// have finished, ends before an item. A fork measuring an item after that
-/// end has its charges refused and drops the item. The results commit in item order
-/// ([`DecodeContext::commit_fork`]) until `cut` ends, and the items after the
-/// committed ones are measured in order on this thread until it ends. No
-/// item after the end reaches the pass or the context.
 #[derive(Clone, Copy)]
 pub(super) struct MeasureRun<'a, 'ctx> {
     pub(super) ctx: &'a DecodeContext<'ctx>,
@@ -492,8 +476,6 @@ fn advance_frontier<T>(
     }
 }
 
-/// A copy of a cut read ahead of the commits, over the items the forks have
-/// finished, which tells the forks the first item it no longer needs.
 struct Ahead<C, M> {
     /// The position of the last item the cut needs; every item once unknown.
     last: Arc<AtomicUsize>,
@@ -523,8 +505,6 @@ impl<C, M: Copy> Ahead<C, M> {
         position > self.last.load(Ordering::Relaxed)
     }
 
-    /// Record the mark of the item at `position`, and read the copy on over
-    /// the finished prefix.
     fn finish<I, T>(&self, position: usize, mark: M)
     where
         C: Cut<I, T, Mark = M>,
@@ -547,20 +527,14 @@ impl<C, M: Copy> Ahead<C, M> {
     }
 }
 
-/// What a body row's reader needs measured: its area, its volume, or every
-/// quantity.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct BodyReads {
-    /// The body's area.
     pub(crate) area: bool,
-    /// The body's volume or solid centroid.
     pub(crate) volume: bool,
-    /// The sheet centroid needs the area moments of every face.
     pub(crate) every: bool,
 }
 
 impl BodyReads {
-    /// The quantities either reader reads.
     pub(crate) const fn union(self, other: Self) -> Self {
         Self {
             area: self.area || other.area,
@@ -570,7 +544,6 @@ impl BodyReads {
     }
 }
 
-/// What the declared volume and solid centroid can still read.
 #[derive(Debug, Clone)]
 enum VolumeNeed<'ir> {
     Decided,
@@ -584,16 +557,6 @@ enum VolumeNeed<'ir> {
     Closure,
 }
 
-/// The faces of one body, in ID order, that its area and volume read.
-///
-/// The area is the sum over the faces in ID order and names the first face
-/// whose area is unavailable. The first such face that awaits no witness
-/// decides it, together with the verdicts of the faces before it that
-/// await one, which their witnesses settle
-/// ([`measure_witness_neighbourhood`]) over the shells they need.
-/// The volume of a body whose shells are complete is unavailable as soon as
-/// one shell is open; a shell that every edge closes is open when one of
-/// its faces reaches a natural domain edge, so that face decides it.
 #[derive(Debug, Clone)]
 pub(super) struct FaceCut<'ir> {
     area: bool,
@@ -658,13 +621,10 @@ impl<'ir> FaceCut<'ir> {
         !self.open.contains(face.shell.as_str())
     }
 
-    /// After the first missing flux, a natural edge can still change the
-    /// volume failure to an open shell.
     pub(super) fn needs_closure(&self) -> bool {
         matches!(self.volume, VolumeNeed::Closure)
     }
 
-    /// The cut after reading `faces`, measured in order.
     pub(super) fn read_all<'a>(
         mut self,
         faces: impl IntoIterator<Item = (&'a (&'ir str, &'ir Face), &'a FaceResult<'ir>)>,
@@ -678,13 +638,11 @@ impl<'ir> FaceCut<'ir> {
         self
     }
 
-    /// The faces read before the area's decision that await a witness.
     pub(super) fn witnessed(&self) -> &[&'ir str] {
         &self.witnessed
     }
 }
 
-/// What a face cut reads of one face.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FaceMark<'ir> {
     face: &'ir str,
@@ -739,19 +697,11 @@ impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for FaceCut<'ir> {
         }
     }
 
-    /// A witness that needs a shell sign reads that whole shell in the
-    /// neighbourhood pass. It need not keep unrelated shells in this pass.
     fn ended(&self) -> bool {
         !self.area && !matches!(self.volume, VolumeNeed::Flux { .. })
     }
 }
 
-/// Measure with `measure` the faces the witness pass reads to settle
-/// `witnessed`, faces in `faces` that await a witness, so that it settles
-/// them as over every face. A tangent-edge or shared-sphere witness of a
-/// face reads its edge neighbours and, through those that await a witness
-/// too, theirs; a shell sign reads every face of a shell that the faces
-/// measured do not show open.
 pub(super) fn measure_witness_neighbourhood<'ir>(
     owners: &Owners<'_, 'ir>,
     edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
@@ -809,7 +759,6 @@ pub(super) fn measure_witness_neighbourhood<'ir>(
     Ok(())
 }
 
-/// The faces other than `face` whose coedges use an edge of `face`.
 fn edge_neighbours<'a, 'ir>(
     owners: &'a Owners<'a, 'ir>,
     face: &'ir str,
@@ -872,7 +821,6 @@ mod tests {
         assert!(cut.needs_closure());
     }
 
-    /// A decision that needs only the first item.
     #[derive(Clone, Copy)]
     struct First {
         read: bool,

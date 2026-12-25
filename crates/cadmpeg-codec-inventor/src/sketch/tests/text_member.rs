@@ -8,26 +8,20 @@ use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
 use crate::sketch::text::{is_text_member_type, TextMember};
 use crate::sketch::{SketchInventory, SKETCH_TYPE};
-/// Record type of a sketch text.
 const TEXT: [u8; 16] = [
     0x01, 0x3c, 0xbb, 0x1f, 0xd2, 0x11, 0x4d, 0x68, 0xa0, 0x00, 0x9e, 0x9a, 0x3c, 0x3a, 0xa0, 0x76,
 ];
-/// Record type of a text anchor.
 const ANCHOR: [u8; 16] = [
     0x7f, 0x34, 0x10, 0x25, 0xae, 0x4a, 0x79, 0x96, 0x1d, 0x90, 0x47, 0x86, 0x9d, 0x5f, 0x4e, 0x48,
 ];
-/// Record type of the group of box entities of a text.
 const GROUP: [u8; 16] = [
     0x0e, 0xad, 0x98, 0x7a, 0xb9, 0x49, 0x5c, 0xee, 0xfc, 0x18, 0x67, 0x87, 0xa2, 0xa2, 0x06, 0x43,
 ];
-/// Record type of a planar curve member, which is not a text member.
 const CURVE_MEMBER: [u8; 16] = [
     0x2b, 0x11, 0x7b, 0x31, 0xd3, 0x11, 0x7c, 0x7a, 0x60, 0x00, 0x1c, 0xb3, 0xd1, 0xc1, 0xfb, 0xb0,
 ];
-/// Ordinal of the listed text record; the square uses ordinals below it.
 const TEXT_ORDINAL: u32 = 30;
 
-/// Lists a record of `ordinal` in the sketch.
 pub(super) fn list_member(inventory: &mut SketchInventory, ordinal: u32) {
     let sketch = &inventory.sketches[0];
     let (marker, metadata, mut references) = sketch.entities.clone().into_parts();

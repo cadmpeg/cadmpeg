@@ -13,15 +13,12 @@ use super::{
     Real, SerializedOffsetId, StringPayload, StringValue, ValueRecord,
 };
 
-/// One record's canonical text, its identity, and the container depth of the
-/// text, the record object included.
 pub(crate) struct CanonicalRecord {
     pub(crate) id: String,
     pub(crate) text: String,
     pub(crate) depth: usize,
 }
 
-/// A record member value whose canonical text this module writes.
 pub(crate) trait CanonicalValue {
     /// Append the canonical text of the value and return the number of
     /// containers it nests, or `None` when the value has no canonical text.
@@ -193,7 +190,6 @@ impl<K: LegacyCode> ValueRecord<K>
 where
     K::Payload: CanonicalValue,
 {
-    /// The canonical text of this record.
     pub(crate) fn canonical(&self) -> Option<CanonicalRecord> {
         canonical_record(
             &self.id(),
@@ -211,7 +207,6 @@ where
 }
 
 impl ObjectRecord {
-    /// The canonical text of this record.
     pub(crate) fn canonical(&self) -> Option<CanonicalRecord> {
         canonical_record(
             &self.id(),
@@ -228,7 +223,6 @@ impl ObjectRecord {
     }
 }
 
-/// The members every legacy record holds besides its identity and payload.
 struct RecordFields<'a> {
     attribute_id: u32,
     depth: u32,

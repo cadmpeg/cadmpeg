@@ -103,40 +103,22 @@ use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::parameter_classes::{stated_parameters, StatedParameter, Statement};
 use crate::resolved_features::relation_geometry::is_reference_relation_parameter;
 
-/// The kind of a dimension whose quantity the decoder has not read: a bare
-/// number, or an expression over other parameters, that no stored record
-/// types.
 const UNREAD_KIND: &str = "sldprt:dimension";
 
-/// Relative tolerance within which the decoder's value is a reading of a
-/// display's number.
 const EPS_DISPLAY_READING: f64 = 1.0e-12;
 
-/// Relative tolerance within which a stored value is a number a display
-/// shows, beyond the display's own rounding.
 const EPS_STORED_DISPLAY: f64 = 1.0e-9;
 
-/// Millimetres in a metre: a length scalar stores metres.
 const MM_PER_M: f64 = 1000.0;
 
-/// The decoder's readings of the part's dimensions: its own parameters by
-/// id, the archive class of each `ResolvedFeatures` scalar by id (`None`
-/// where two lanes give one id two classes), what each scalar's own record
-/// states of its parameter, and the scalars each history feature holds under
-/// each name.
 pub(super) struct Decoded<'a> {
     pub(super) parameters: HashMap<&'a str, &'a Parameter>,
     pub(super) classes: HashMap<&'a str, Option<ArchiveParameterClass>>,
     pub(super) stated: HashMap<&'a str, Statement>,
     pub(super) named: HashMap<(&'a str, &'a str), Vec<NamedScalar>>,
-    /// The keys of `named` whose feature follows from the order of the object
-    /// numbers ([`holders`]).
     pub(super) numbered: HashSet<(&'a str, &'a str)>,
 }
 
-/// A scalar a history feature holds under a dimension's name: what its
-/// record states of its parameter, whether it drives the model, the real its
-/// value cell stores, and its archive class.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct NamedScalar {
     pub(super) stated: Option<Statement>,
@@ -202,19 +184,6 @@ impl<'a> Decoded<'a> {
         }
     }
 
-    /// The kind of a dimension and its cache, from the decoder's parameter of
-    /// the same id and name: the archive class of the scalar it is bound to,
-    /// else the parameter that scalar's record states where it agrees with
-    /// the dimension's bare display `display` in the part's length unit
-    /// `unit` and length precision `places` (Rule H1), else the quantity of
-    /// its value. The cache is that value only where a stored record gave it:
-    /// a bound scalar, or a value that is no reading of the display; else the
-    /// stated parameter's value. `Ok(None)` where none of these states a
-    /// kind. A bound scalar whose class token the decoder's class sources
-    /// name differently, or whose archive class differs from the class its
-    /// record states, gives no kind and no value, whatever the earlier
-    /// reading: [`Unvalued::ClassesDisagree`]. The kind is assumed where it
-    /// is the class of a [`Statement::Assumed`].
     fn dimension(
         &self,
         id: &ParameterId,
@@ -275,19 +244,6 @@ impl<'a> Decoded<'a> {
         }))
     }
 
-    /// The kind and value of a dimension of the history feature `feature`
-    /// named `name` whose text is the bare display `display`, from the
-    /// scalars the feature holds under that name, under Rule H1: a scalar
-    /// counts where the parameter its record states shows `display` at the
-    /// part's length precision `places` (see [`agrees`]), and, for a length
-    /// in a part whose length unit `unit` is not read, where it drives the
-    /// model, a reading that holds on the stored results of typed
-    /// dimensions. A driving scalar outranks the others. The scalars that
-    /// count state one parameter where they state one class and values that
-    /// are one number (see [`same_parameter`]); its class is the kind and the
-    /// first counted scalar's stored value the value, assumed where every one
-    /// of them is a [`Statement::Assumed`]. Otherwise the reason the
-    /// dimension has no value.
     fn named_dimension(
         &self,
         feature: &str,
@@ -344,22 +300,6 @@ impl<'a> Decoded<'a> {
         })
     }
 
-    /// The value of a length or angle dimension `kind` of the history feature
-    /// `feature` named `name` whose bare display is `display`, from the
-    /// scalars the feature holds under that name: the real a scalar whose
-    /// record states no parameter class stores, read in metres or radians,
-    /// where it shows `display` in the part's length unit `unit` at its
-    /// length precision `places` or in degrees, and every scalar that shows
-    /// the display states one number (see [`same_parameter`]). A scalar
-    /// counts where its record states the kind's class, or where its record
-    /// states none and its archive class is that class or unread. An angle
-    /// display without decimals shows its number exactly. That real states
-    /// the class where it shows the display in one reading only (see
-    /// [`sole_reading`]). The flag is set where no counted scalar that shows
-    /// the display states the kind's class in its record or its archive class,
-    /// and no counted scalar's real shows the display in one reading only.
-    /// `None` for another kind, where a scalar's classes are contested, or
-    /// where no one number shows the display.
     fn unclassed(
         &self,
         feature: &str,
@@ -417,10 +357,6 @@ impl<'a> Decoded<'a> {
         typed(*first).map(|(_, value)| (value, unread))
     }
 
-    /// Whether every scalar that the history feature `feature` holds under
-    /// `name` is a plain real (`moScalerParameter_c`) of the value `real`, and
-    /// no record of one states another class. Two lanes that hold one
-    /// dimension can leave its parameter bound to no scalar.
     fn named_real(&self, feature: &str, name: &str, real: f64) -> bool {
         let scalars = self.named.get(&(feature, name));
         scalars.is_some_and(|scalars| {
@@ -498,7 +434,6 @@ impl<'a> Decoded<'a> {
         }
     }
 
-    /// The decoder's parameter of id `id` named `name`.
     fn parameter(&self, id: &ParameterId, name: &str) -> Option<&'a Parameter> {
         self.parameters
             .get(id.as_str())
@@ -507,18 +442,12 @@ impl<'a> Decoded<'a> {
     }
 }
 
-/// A dimension's kind and cache as the decoder's readings type it, and
-/// whether its kind is the class a compound-file lane's own declarations
-/// alone give its scalar's class token ([`Statement::Assumed`]).
 struct Typed {
     kind: ValueKind,
     value: Option<ParameterValue>,
     assumed: bool,
 }
 
-/// Whether a stored record gave the value of the decoder's `parameter`: a
-/// bound scalar, or a value that is no reading of the dimension's bare
-/// display `display`.
 fn stored(parameter: &Parameter, display: Option<f64>) -> bool {
     parameter.native_ref.is_some()
         || display.is_some_and(|display| {
@@ -529,8 +458,6 @@ fn stored(parameter: &Parameter, display: Option<f64>) -> bool {
         })
 }
 
-/// A bare display: the number Keywords shows, and half a unit in its last
-/// decimal place, the most the shown number can differ from the value.
 #[derive(Debug, Clone, Copy)]
 struct Shown {
     number: f64,
@@ -538,7 +465,6 @@ struct Shown {
 }
 
 impl Shown {
-    /// The display `text` shows where it is a bare number.
     fn of(text: &str) -> Option<Self> {
         let body = display_body(text);
         let number = body
@@ -570,23 +496,18 @@ impl Shown {
         }
     }
 
-    /// Whether `value` is a number this display shows.
     fn shows(self, value: f64) -> bool {
         (value - self.number).abs()
             <= self.rounding + EPS_STORED_DISPLAY * value.abs().max(self.number.abs())
     }
 }
 
-/// A bare number Keywords shows for a length, and the millimetres in one of
-/// the unit it is in.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DisplayedLength {
     pub(crate) number: f64,
     pub(crate) mm_per_unit: f64,
 }
 
-/// Millimetres per unit of the units a length display can be in where the
-/// document states none: millimetre, inch and metre.
 const UNSTATED_UNIT_MM: [f64; 3] = [1.0, 25.4, 1000.0];
 
 /// The unit and number of the bare display `text` of a length whose
@@ -657,14 +578,10 @@ pub(crate) fn displayed_length(
     })
 }
 
-/// Whether two stored values are one number within [`EPS_STORED_DISPLAY`],
-/// relative to the larger.
 fn same_stored(a: f64, b: f64) -> bool {
     (a - b).abs() <= EPS_STORED_DISPLAY * a.abs().max(b.abs())
 }
 
-/// Whether the records `a` and `b` state one parameter: one class, and one
-/// count or real values that are one number (see [`same_stored`]).
 fn same_parameter(a: StatedParameter, b: StatedParameter) -> bool {
     match (a, b) {
         (StatedParameter::Length(a), StatedParameter::Length(b))
@@ -675,10 +592,6 @@ fn same_parameter(a: StatedParameter, b: StatedParameter) -> bool {
     }
 }
 
-/// Whether the value of `stated` is what `display` shows: a length in the
-/// part's length unit `unit` at its length precision `places`, an angle in
-/// degrees, a count or a real as itself. `None` for a length in a part whose
-/// length unit is not read.
 fn agrees(
     stated: StatedParameter,
     display: Shown,
@@ -697,11 +610,6 @@ fn agrees(
     Some(display.shows(shown))
 }
 
-/// Whether the real `value` of a scalar whose record states no parameter
-/// class shows the display `display` in exactly one class reading: as metres
-/// in the part's length unit `unit` at its length precision `places`, as
-/// radians in degrees, or as itself. That one reading states the class of
-/// the scalar's cell.
 fn sole_reading(value: f64, display: Shown, unit: Option<UnitSymbol>, places: Option<u32>) -> bool {
     [
         StatedParameter::Length(value),
@@ -714,7 +622,6 @@ fn sole_reading(value: f64, display: Shown, unit: Option<UnitSymbol>, places: Op
         == 1
 }
 
-/// The kind and canonical value of the parameter `stated`.
 fn typed(stated: StatedParameter) -> Option<(ValueKind, ParameterValue)> {
     let number = |quantity, value: f64| {
         Some((
@@ -733,8 +640,6 @@ fn typed(stated: StatedParameter) -> Option<(ValueKind, ParameterValue)> {
     }
 }
 
-/// Whether the decoder's `value` is the display's number read in a unit the
-/// display does not state: as millimetres, metres, or radians, or as itself.
 fn reads_display(value: &crate::design_read::parameters::ParameterValue, display: f64) -> bool {
     use crate::design_read::parameters::ParameterValue as Stored;
     let number = match value {
@@ -753,8 +658,6 @@ fn reads_display(value: &crate::design_read::parameters::ParameterValue, display
     close(display) || close(display * 1000.0) || close(display.to_radians())
 }
 
-/// The cache of the decoder's `value` for a parameter of `kind`, or `None`
-/// where the value is not of that kind.
 pub(crate) fn typed_cache(
     kind: &ValueKind,
     value: crate::design_read::parameters::ParameterValue,
@@ -786,8 +689,6 @@ pub(crate) fn bare_display_number(text: &str) -> Option<f64> {
         .filter(|number| number.is_finite())
 }
 
-/// The number text of a dimension display, after its count, its diameter or
-/// radius modifier, and a parenthesized comment.
 pub(crate) fn display_body(text: &str) -> &str {
     let mut body = text.trim();
     if let Some((count, rest)) = body.split_once(['X', 'x']) {
@@ -818,7 +719,6 @@ pub(crate) fn display_body(text: &str) -> &str {
     body
 }
 
-/// One parameter of the source, before its expression is read.
 struct Entry<'a> {
     feature: &'a Feature,
     owner: Option<FeatureId>,
@@ -832,37 +732,20 @@ struct Entry<'a> {
     added: bool,
 }
 
-/// What the decoder read beside a parameter's text: its own parameters and
-/// scalar classes, the definition's length unit, and the kind of each
-/// dimension that binds a parameter.
 pub(super) struct Readings<'a> {
     pub(super) decoded: Decoded<'a>,
     pub(super) length_unit: Option<UnitSymbol>,
-    /// The number of decimal places at which the part shows lengths, where
-    /// its units tables state one (the largest, where they differ).
     pub(super) length_places: Option<u32>,
     pub(super) bound: HashMap<ParameterId, ValueKind>,
-    /// The parameters a fillet bound as its conic ratio.
     pub(super) conic_ratio: HashSet<ParameterId>,
-    /// The parameters a radius or diameter dimension binds, by what it
-    /// measures: such a parameter states no display of that measure.
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
-    /// The parameters a reference dimension binds.
     pub(super) driven: HashSet<ParameterId>,
-    /// The value the active configuration's equation manager stores beside
-    /// each dimension its lines name: metres, radians, or a count.
     pub(super) manager: HashMap<ParameterId, f64>,
-    /// The dimensions whose stored value the line that drives them gives,
-    /// evaluated over the values stored beside the names it reads.
     pub(super) confirmed: HashSet<ParameterId>,
-    /// The length in metres that a record of the object stream states for a
-    /// dimension whose Keywords text rounds it: the thickness and bend radius
-    /// of a sheet-metal template.
     pub(super) exact: HashMap<ParameterId, f64>,
 }
 
 impl<'a> Readings<'a> {
-    /// What the decoder read before an operand binds a parameter.
     pub(super) fn new(
         decoded: Decoded<'a>,
         length_unit: Option<UnitSymbol>,
@@ -884,8 +767,6 @@ impl<'a> Readings<'a> {
     }
 }
 
-/// The parameters of the timeline's features and of the equations folders,
-/// before their expressions are read.
 pub(super) struct Entries<'a> {
     list: Vec<Entry<'a>>,
     /// The decoder's parameters of the features outside the timeline that
@@ -899,14 +780,9 @@ pub(super) struct Entries<'a> {
     pub(super) length_unit: Option<UnitSymbol>,
     /// Dimensions seen only in another configuration have no active value.
     configuration_only: HashSet<ParameterId>,
-    /// The records whose dimensions each record shows again
-    /// ([`repeats::shown_records`]).
     pub(super) shown: HashMap<&'a str, Vec<&'a str>>,
 }
 
-/// The decoder's parameter of a dimension of a feature outside the timeline
-/// that is no equations folder: one the node's record lists, or one the
-/// decoder read from another record.
 struct Outside {
     id: ParameterId,
     /// The feature lies under a tree node that is no member.
@@ -914,9 +790,6 @@ struct Outside {
 }
 
 impl<'a> Entries<'a> {
-    /// The parameters of `parameter_histories`, the copy of `histories`
-    /// whose features also hold the dimensions the decoder read from other
-    /// records.
     pub(super) fn new(
         histories: &'a [FeatureHistory],
         parameter_histories: &'a [FeatureHistory],
@@ -995,7 +868,6 @@ impl<'a> Entries<'a> {
         }
     }
 
-    /// Read each parameter from `readings`, which hold what no operand states.
     pub(super) fn hold(&mut self, readings: &Readings<'_>) {
         self.length_unit = readings.length_unit;
         let names = parameter_names(&self.list);
@@ -1014,7 +886,6 @@ impl<'a> Entries<'a> {
         self.held = held.collect();
     }
 
-    /// What `parameter` holds before an operand binds it.
     pub(super) fn held(&self, parameter: &ParameterId) -> Option<&(ValueKind, Option<f64>)> {
         self.held.get(parameter)
     }
@@ -1093,12 +964,10 @@ impl<'a> Entries<'a> {
         })
     }
 
-    /// The parameter of `owner` named `name`.
     pub(super) fn owned(&self, owner: &FeatureId, name: &str) -> Option<&ParameterId> {
         self.by_owner.get(&(owner.clone(), name.to_owned()))
     }
 
-    /// The names of the parameters that `owner` holds.
     pub(super) fn names_of(&self, owner: &FeatureId) -> Vec<&str> {
         self.by_owner
             .keys()
@@ -1107,12 +976,10 @@ impl<'a> Entries<'a> {
             .collect()
     }
 
-    /// Whether `id` is one of these parameters.
     pub(super) fn contains(&self, id: &ParameterId) -> bool {
         self.ids.contains(id)
     }
 
-    /// Names equation values the source did not cache after configuration samples are applied.
     pub(super) fn uncached_equations(
         &self,
         parameters: &[DesignParameter],
@@ -1165,10 +1032,6 @@ impl<'a> Entries<'a> {
         losses
     }
 
-    /// Gives each dimension of `read` without a value the reading of the
-    /// dimension that it shows again: the first one with a value, its name and
-    /// its text among the records that [`Self::shown`] gives its own record,
-    /// and the ones that these show in turn.
     fn repeat_readings(&self, read: &mut [Reading]) {
         let places = self
             .list
@@ -1211,7 +1074,6 @@ impl<'a> Entries<'a> {
         }
     }
 
-    /// The parameters and their expressions, with notes on unread values.
     pub(super) fn parameters(
         &self,
         scope: &ProductDefinitionId,
@@ -1377,12 +1239,6 @@ impl<'a> Entries<'a> {
     }
 }
 
-/// The entries of the features of `parameter_histories`, each id the
-/// decoder's own (its ordinal among the enriched feature's names), and the
-/// ids of the parameters of the features outside the timeline that are no
-/// equations folder and no member of the sketches' `Group`. A dimension the
-/// history names keeps the history's feature and text: each enriched
-/// feature is paired with the feature of the same record in `histories`.
 fn entries<'a>(
     histories: &'a [FeatureHistory],
     parameter_histories: &'a [FeatureHistory],
@@ -1505,11 +1361,6 @@ fn entries<'a>(
     Ok((entries, outside))
 }
 
-/// A dimension's text that is one literal followed by its own name
-/// (`0.13Port1 C`, `15°"Lg (E)"`) is that literal: the name states the
-/// dimension, not a reference to it. `names` are the names the dimension
-/// answers to, compared in any letter case, bare or double-quoted. A text
-/// whose head is not one literal, or that ends in another name, is unchanged.
 pub(crate) fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a str {
     let trimmed = text.trim_end();
     for name in names.iter().flatten().filter(|name| !name.is_empty()) {
@@ -1594,9 +1445,6 @@ struct Reading {
 }
 
 impl Reading {
-    /// Whether the dimension can take the reading of one that it shows again:
-    /// it has no value, and its text names no parameter. The same name in the
-    /// text of the other dimension can be another parameter.
     fn repeats(&self) -> bool {
         let named = match &self.expression {
             source @ Expression::Source { .. } => !source.references().is_empty(),
@@ -1605,8 +1453,6 @@ impl Reading {
         self.value.is_none() && !named
     }
 
-    /// The reading of a dimension that shows this one again, where this one
-    /// has a value.
     fn repeated(&self) -> Option<Self> {
         self.value.as_ref()?;
         Some(Self {
@@ -1622,7 +1468,6 @@ impl Reading {
     }
 }
 
-/// Where a reading's value comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Origin {
     /// The records the reading names, or no value.
@@ -1635,8 +1480,6 @@ enum Origin {
     ClassUnread,
 }
 
-/// Why a dimension whose text is a bare number has no value. Of the reasons
-/// the scalars under its name give, a later variant is the more specific.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Unvalued {
     /// No record types the dimension, or binds it to a stored value of its
@@ -1674,7 +1517,6 @@ impl Unvalued {
         Self::Coarse,
     ];
 
-    /// The note's words for the dimensions with this reason.
     fn why(self) -> &'static str {
         match self {
             Self::Kind => "whose dimension no record types or binds to a stored value of its kind",
@@ -1695,11 +1537,6 @@ impl Unvalued {
     }
 }
 
-/// A fillet dimension the operation bound as the conic ratio. Its text is
-/// the radius marker and a number in (0, 1), and the number is
-/// dimensionless. This replaces the radius-display length of that dimension
-/// only. A PMI record and the equation manager still supply a length for
-/// every other dimension, including a radius whose text carries the marker.
 fn conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>) -> Option<Reading> {
     if !readings.conic_ratio.contains(&entry.id) {
         return None;
@@ -1717,7 +1554,6 @@ fn conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>) -> Option<Reading> {
     })
 }
 
-/// `reading`, or the conic ratio when `entry` is one.
 fn with_conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>, reading: Reading) -> Reading {
     conic_ratio(entry, readings).unwrap_or(reading)
 }
@@ -2147,8 +1983,6 @@ pub(super) fn references_unbound(
     })
 }
 
-/// Whether two caches are one value at [`LITERAL_DIGITS`] significant
-/// digits.
 pub(super) fn same_value(left: &ParameterValue, right: &ParameterValue) -> bool {
     match (left, right) {
         (ParameterValue::Number(left), ParameterValue::Number(right)) => {
@@ -2158,8 +1992,6 @@ pub(super) fn same_value(left: &ParameterValue, right: &ParameterValue) -> bool 
     }
 }
 
-/// The literal of the canonical `value` in the unit of `expression`, where
-/// that expression is one signed number literal.
 pub(super) fn literal_like(
     expression: &Expression,
     value: &ParameterValue,
@@ -2249,7 +2081,6 @@ fn link_bare_references(
     as_text
 }
 
-/// The reference of a `Source` expression whose text is that reference alone.
 fn bare_reference(expression: &Expression) -> Option<&ParameterRef> {
     let Expression::Source { unplaced, .. } = expression else {
         return None;
@@ -2329,7 +2160,6 @@ fn displayed_literal(
 /// Significant decimal digits of one stored value (§5.12).
 const LITERAL_DIGITS: usize = 15;
 
-/// `value` rounded to [`LITERAL_DIGITS`] significant decimal digits.
 fn significant(value: f64) -> Option<f64> {
     format!("{value:.*e}", LITERAL_DIGITS - 1)
         .parse::<f64>()
@@ -2337,9 +2167,6 @@ fn significant(value: f64) -> Option<f64> {
         .filter(|rounded| rounded.is_finite())
 }
 
-/// The kind and canonical cache of a value the v10 literal reader parsed. A
-/// bare number reaches here only for a global variable, which has no
-/// declared quantity, so a whole number is a dimensionless real.
 fn cache(
     value: crate::design_read::parameters::ParameterValue,
 ) -> Option<(ValueKind, ParameterValue)> {
@@ -2360,8 +2187,6 @@ fn cache(
     }
 }
 
-/// Text that is a word or phrase, not an expression: no operator, no quoted
-/// name, and no qualified name.
 fn is_text(text: &str) -> bool {
     let text = text.trim();
     !text.is_empty()
@@ -2371,7 +2196,6 @@ fn is_text(text: &str) -> bool {
         && text.parse::<f64>().is_err()
 }
 
-/// The units a `SolidWorks` literal may carry, longest suffix first.
 pub(crate) const LITERAL_UNITS: [(&str, UnitSymbol); 11] = [
     ("deg", UnitSymbol::Deg),
     ("rad", UnitSymbol::Rad),
@@ -2436,8 +2260,6 @@ fn literal(text: &str, user: bool) -> Option<(Node<ParameterRef>, ValueKind, Par
     Some((Node::literal(signed, unit)?, kind, value))
 }
 
-/// The names in the source text that resolve to one parameter, with their
-/// byte ranges.
 fn named_parameters(
     text: &str,
     owner: Option<&FeatureId>,
@@ -2466,7 +2288,6 @@ fn named_parameters(
         .collect()
 }
 
-/// The names by which the texts of `entries` reach their parameters.
 fn parameter_names(entries: &[Entry<'_>]) -> ParameterNames {
     let mut names = ParameterNames::default();
     for entry in entries {

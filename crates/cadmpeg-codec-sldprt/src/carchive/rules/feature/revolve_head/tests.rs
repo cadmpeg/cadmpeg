@@ -2,7 +2,6 @@ use super::axis_list_after_text;
 use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
 
-/// `lead` bytes of values, a Unicode `CString` of `text`, `gap` zero bytes and `next`.
 fn head(lead: usize, text: &str, gap: usize, next: &[u8]) -> Vec<u8> {
     let mut bytes = vec![1; lead];
     bytes.extend([0xff, 0xfe, 0xff, u8::try_from(text.len()).unwrap()]);

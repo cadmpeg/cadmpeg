@@ -21,7 +21,6 @@ fn padded(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-/// A typed value of the variant type `kind`.
 pub(in crate::metadata) fn typed_value(kind: u16, payload: &[u8]) -> Vec<u8> {
     let mut value = kind.to_le_bytes().to_vec();
     value.extend([0, 0]);
@@ -33,7 +32,6 @@ pub(in crate::metadata) fn i4_value(value: i32) -> Vec<u8> {
     typed_value(VT_I4, &value.to_le_bytes())
 }
 
-/// The character count of `text` with its terminator, and its bytes.
 fn counted_text(text: &str, codepage: u16) -> (u32, Vec<u8>) {
     if codepage == UTF16 {
         let units = text.encode_utf16().chain([0]).collect::<Vec<_>>();
@@ -56,8 +54,6 @@ pub(in crate::metadata) fn text_value(text: &str, codepage: u16) -> Vec<u8> {
     typed_value(VT_LPSTR, &payload)
 }
 
-/// A property set of `values` and the dictionary `aliases`, which is its last
-/// record.
 fn property_set(codepage: u16, values: &[(u32, Vec<u8>)], aliases: &[(u32, &str)]) -> Vec<u8> {
     let mut dictionary = u32::try_from(aliases.len()).unwrap().to_le_bytes().to_vec();
     for (pid, name) in aliases {
@@ -86,7 +82,6 @@ fn property_set(codepage: u16, values: &[(u32, Vec<u8>)], aliases: &[(u32, &str)
     set
 }
 
-/// A property set stream of `sets`.
 fn stream(version: u16, sets: &[([u8; 16], Vec<u8>)]) -> Vec<u8> {
     let mut out = vec![0; 28 + sets.len() * 20];
     out[..2].copy_from_slice(&0xfffeu16.to_le_bytes());
@@ -102,7 +97,6 @@ fn stream(version: u16, sets: &[([u8; 16], Vec<u8>)]) -> Vec<u8> {
     out
 }
 
-/// A stream of one property set, which holds user properties.
 pub(in crate::metadata) fn user_stream(
     codepage: u16,
     values: &[(u32, Vec<u8>)],
@@ -117,7 +111,6 @@ pub(in crate::metadata) fn user_stream(
     )
 }
 
-/// A stream of a summary set and a set of user properties.
 pub(in crate::metadata) fn summary_and_user_stream(
     values: &[(u32, Vec<u8>)],
     aliases: &[(u32, &str)],
@@ -146,7 +139,6 @@ fn read_stream(bytes: &[u8]) -> Result<Table, CodecError> {
     oleps::table(&ctx, bytes)
 }
 
-/// The scalars that the records of `pid` store.
 fn scalars(table: &Table, pid: u32) -> Vec<&AttributeValue> {
     table
         .values

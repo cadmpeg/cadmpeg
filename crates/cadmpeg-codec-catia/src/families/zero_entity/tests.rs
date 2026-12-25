@@ -51,7 +51,6 @@ fn decode_zero_entity_falls_back_to_metadata() {
         .any(|l| l.message.contains("catia:zero-entity")));
 }
 
-/// Scan `file` and decode the native records of its consolidated ranges.
 fn scan_and_decode(
     file: Vec<u8>,
 ) -> (

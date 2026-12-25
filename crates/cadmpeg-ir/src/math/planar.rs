@@ -424,7 +424,6 @@ pub fn line_projection_parameter(start: Point2, end: Point2, point: Point2) -> O
     finite_line_projection_parameter(start, end, point)
 }
 
-/// [`line_projection_parameter`] over points admitted finite.
 fn finite_line_projection_parameter(
     start: FinitePoint2,
     end: FinitePoint2,
@@ -696,7 +695,6 @@ mod tests {
         assert!(!encloses(diamond, [-2.0, -1.0]));
     }
 
-    /// The side crosses the ray at a third, which lies above its nearest f64.
     #[test]
     fn a_crossing_next_to_the_point_keeps_its_side() {
         let (start, end) = (Point2::new(0.0, 0.0), Point2::new(1.0, 3.0));

@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 
 use super::decode;
 
-/// The component of each named design feature.
 fn components(ir: &cadmpeg_ir::document::CadIr) -> BTreeMap<String, Option<String>> {
     ir.design
         .features

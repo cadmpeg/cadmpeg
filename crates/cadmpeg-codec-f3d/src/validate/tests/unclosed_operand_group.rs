@@ -74,9 +74,6 @@ fn a_scope_without_unclosed_groups_reports_no_unread_operand() {
     assert!(findings.is_empty());
 }
 
-/// The unclosed groups of a decoded Pipe scope that references a Hole
-/// point-data record with its type row at `row`, and the unread-operand
-/// warnings that validation reports for them.
 fn point_data_reference(row: crate::test_support::pipe::PointDataRow) -> (Vec<u32>, usize) {
     use crate::test_support::pipe::{Config, Fixture, Layout};
     crate::test_support::with_decode_context(|decode| {

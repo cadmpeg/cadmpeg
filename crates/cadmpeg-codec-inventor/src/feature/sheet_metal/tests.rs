@@ -31,8 +31,6 @@ fn exact_record(bytes: &[u8], kind: [u8; 16], version: u8) -> PmDcFeaturePropert
     exact_record_with_shorter_form(bytes, kind, version, None)
 }
 
-/// As `exact_record`, but the prefix that ends at `shorter` is a complete
-/// record of a shorter layout.
 fn exact_record_with_shorter_form(
     bytes: &[u8],
     kind: [u8; 16],
@@ -451,7 +449,6 @@ fn corner_loss_input(family: &str) -> Node {
     }
 }
 
-/// The operation of a corner that leaves its bend unchanged.
 fn unchanged_corner() -> Operation {
     Operation::Corner {
         bend: FeatureId::mint("test:model:feature#bend").expect("bend identity"),

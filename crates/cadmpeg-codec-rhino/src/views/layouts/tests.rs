@@ -48,7 +48,6 @@ const TOP: Camera = Camera {
     view_scale: [1.0, 1.0, 1.0],
 };
 
-/// A viewport whose x axis is the model's y axis, seen along the z axis.
 fn viewport(id: [u8; 16], camera: Camera) -> Vec<u8> {
     let mut bytes = vec![0x15];
     for value in [camera.valid, camera.valid, 1, camera.projection] {
@@ -133,7 +132,6 @@ fn object(
     )
 }
 
-/// A border from (20, 10) to (100, 50) of the page.
 fn border() -> Vec<u8> {
     segment_curve_payload(3, &[20.0, 10.0, 0.0, 100.0, 50.0, 0.0])
 }
@@ -146,7 +144,6 @@ fn detail(view: &[u8], ratio: Option<f64>, name: &str, page: Option<[u8; 16]>) -
     object(crate::detail::CLASS.to_wire(), &payload, DETAIL, page, name)
 }
 
-/// A linear dimension at (50, 40) of its page, of distance scale 2.
 fn dimension(x_axis: [f64; 2], measured: [u8; 16], page: Option<[u8; 16]>) -> Vec<u8> {
     let [x, y] = x_axis;
     let plane = crate::dimensions::tests::plane_bytes(
@@ -177,7 +174,6 @@ fn dimension(x_axis: [f64; 2], measured: [u8; 16], page: Option<[u8; 16]>) -> Ve
     )
 }
 
-/// A text at (50, 40) of its page, turned by 0.25 in its plane.
 fn text(x_axis: [f64; 2]) -> Vec<u8> {
     aligned_text(x_axis, "T", [0, 1], true)
 }
@@ -229,7 +225,6 @@ fn dot_of(text: &str) -> Vec<u8> {
     )
 }
 
-/// Decodes a file in metres whose pages are in `page_unit`.
 fn decode(objects: &[Vec<u8>], page_unit: StandardUnit) -> DecodeResult {
     let mut views = 1_i32.to_le_bytes().to_vec();
     views.extend(nested_crc_chunk(

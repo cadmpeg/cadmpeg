@@ -36,7 +36,6 @@ fn parameter<'a>(ir: &'a CadIr, id: &str) -> &'a DesignParameter {
         .unwrap_or_else(|| panic!("{id}"))
 }
 
-/// The canonical text and reference ids of a neutral expression.
 fn neutral(parameter: &DesignParameter) -> (String, Vec<String>) {
     let wire = json::to_value(&parameter.definition).unwrap();
     assert_eq!(wire["kind"], "expression", "{wire}");
@@ -509,7 +508,6 @@ fn a_lone_reference_to_a_formula_cell_takes_the_cells_quantity() {
     );
 }
 
-/// Decodes `document` and returns its IR and loss notes.
 fn decode_with_losses(document: &str) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let decoded = FcstdCodec
         .decode(
@@ -532,8 +530,6 @@ fn charged(
         .any(|loss| loss.code == code && loss.message.contains(id))
 }
 
-/// The `Length` of an object `Consumer`, with the stored `value` and bound to
-/// `expression`, beside an object `Operand` with a `Length` of 5.
 fn consumer(
     property_type: &str,
     value: &str,
@@ -544,8 +540,6 @@ fn consumer(
     ))
 }
 
-/// The object `Length` has a `Size` and no `Value`, and `Consumer` has a
-/// `Length` of its own.
 #[test]
 fn a_path_whose_object_has_no_such_property_names_the_own_property() {
     for (expression, named) in [
@@ -855,8 +849,6 @@ fn a_comparison_freecad_refuses_an_aggregate_and_a_remainder_take_freecads_kind(
     }
 }
 
-/// A sketch outside a body whose one distance constraint, with the driving
-/// flag `is_driving`, is bound to a sheet alias.
 fn bound_constraint(is_driving: &str) -> CadIr {
     let document = format!(
         r#"<Document SchemaVersion="4" FileVersion="1">
@@ -922,8 +914,6 @@ fn driven_constraint_keeps_its_source_expression_on_the_named_native_object() {
     ));
 }
 
-/// A sketch's constraint parameters take their index in its constraint
-/// list as their position.
 #[test]
 fn a_constraint_parameter_is_placed_by_its_index_in_the_constraint_list() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
@@ -943,8 +933,6 @@ fn a_constraint_parameter_is_placed_by_its_index_in_the_constraint_list() {
     }
 }
 
-/// A spreadsheet orders its cell parameters by its cells, so a cell
-/// parameter states no position.
 #[test]
 fn a_spreadsheet_cell_parameter_states_no_position() {
     let ir = decode_valid(SHEET_BOUND);

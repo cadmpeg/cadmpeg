@@ -376,8 +376,6 @@ const CAP_CLASS: &str =
 const SIDE_CLASS: &str =
     "NMx_Loft_Surface_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib";
 
-/// Two caps and one planar side of generator 17, plus one planar face named
-/// by a later generator 99.
 pub(super) fn legacy_model() -> CadIr {
     let mut model = model();
     model.geometry.surfaces[2].geometry = json::from_value(json!({"kind":"solved","value":{
@@ -520,7 +518,6 @@ fn legacy_loft_refuses_a_cap_side_or_name_that_is_not_the_positional_form() {
     assert!(check(&other_body).is_none());
 }
 
-/// `legacy_model` with the tail of its side face replaced by `tail`.
 fn legacy_side(tail: &[i64]) -> CadIr {
     let mut model = legacy_model();
     let values = &mut model.model.attributes[2].values;
@@ -532,9 +529,6 @@ fn legacy_side(tail: &[i64]) -> CadIr {
     model
 }
 
-/// The side tail of one face between a first-section boundary of curves 8
-/// and 9 and a last-section boundary of curve 3: two groups of the first
-/// section, then one of the last.
 const MERGED_SIDE: [i64; 16] = [3, 8, 19, 258, 0, 0, 9, 19, 258, 0, 0, 3, 23, 258, 0, 0];
 
 fn merged_curves(section: usize) -> Vec<i64> {
@@ -621,8 +615,6 @@ fn the_screen_reads_a_merged_side_tail_like_the_two_group_form() {
     ]));
 }
 
-/// A source of history-state models that answers every request with one
-/// fixed outcome and records the source indices it was asked for.
 struct FixedStates {
     outcome: fn(&CadIr) -> StateModel,
     model: CadIr,
@@ -673,16 +665,12 @@ fn proof(final_model: Option<&CadIr>, states: Option<&dyn ResultStates>) -> Resu
     )
 }
 
-/// The legacy loft of `legacy_model` after a later feature consumed the cap
-/// of the first section: no face carries that cap name.
 fn consumed_cap() -> CadIr {
     let mut model = legacy_model();
     model.model.attributes.remove(0);
     model
 }
 
-/// The legacy loft after a later feature copied its first cap: a second face
-/// carries the name of the cap.
 fn copied_cap() -> CadIr {
     let mut model = legacy_model();
     let mut copy = model.model.attributes[0].clone();
@@ -961,7 +949,6 @@ fn a_naming_tag_of_a_real_carrier_reaches_a_typed_loft_through_the_state_index()
 
 const GENERATOR: u32 = 17;
 
-/// The sweep tags `(section, span, role)` of a face and its surface.
 type TaggedFace = ((i64, i64, i64), serde_json::Value);
 
 fn plane_json(origin: [f64; 3], normal: [f64; 3], u_axis: [f64; 3]) -> serde_json::Value {
@@ -972,8 +959,6 @@ fn cylinder_json(origin: [f64; 3], radius: f64) -> serde_json::Value {
     json!({"kind":"cylinder","origin":{"x":origin[0],"y":origin[1],"z":origin[2]},"axis":{"x":0.0,"y":0.0,"z":1.0},"ref_direction":{"x":1.0,"y":0.0,"z":0.0},"radius":radius})
 }
 
-/// A solid whose faces carry the sweep tags `(section, span, role)` of the
-/// generator `GENERATOR`, each with the given surface.
 fn tagged_model(faces: &[TaggedFace]) -> CadIr {
     let name = |kind: &str, i: usize| format!("test:model:{kind}#{kind}{i}");
     let mut partial = json!({
@@ -1012,8 +997,6 @@ fn model_line(start: [f64; 3], end: [f64; 3]) -> SweepCurve {
     }
 }
 
-/// The rectangle with corners (2, 0, 0), (4, 0, 0), (4, 0, 5), (2, 0, 5) in
-/// the plane y = 0, as four section curves named 1 to 4.
 fn rectangle() -> Vec<(i64, SweepCurve)> {
     vec![
         (1, model_line([2.0, 0.0, 0.0], [4.0, 0.0, 0.0])),
@@ -1027,7 +1010,6 @@ fn pt(x: f64, y: f64, z: f64) -> Point3 {
     Point3::new(x, y, z)
 }
 
-/// The plane y = 0 of the rectangle, as a point and a normal.
 fn rectangle_plane() -> (Point3, cadmpeg_ir::math::Vector3) {
     (
         pt(0.0, 0.0, 0.0),
@@ -1079,14 +1061,10 @@ fn path_line(name: i64, from: Point3, to: Point3) -> PathSpan {
     }
 }
 
-/// A quarter turn of radius 3 about the z axis, as the one path span 9.
 fn quarter_turn() -> Vec<PathSpan> {
     vec![path_arc(9, pt(0.0, 0.0, 0.0), pt(3.0, 0.0, 0.0), true)]
 }
 
-/// The faces of the rectangle turned a quarter about the z axis: the annulus
-/// planes z = 0 and z = 5 from the horizontal sides, the cylinders of radius 4
-/// and 2 from the vertical sides, and the two cap planes that hold the axis.
 fn rectangle_faces(axis_x: f64) -> Vec<TaggedFace> {
     let x = [1.0, 0.0, 0.0];
     vec![
@@ -1236,10 +1214,6 @@ fn line_and_arc_sections_along_line_and_arc_paths_generate_their_pair_surfaces()
     assert!(!check(minor, y_plane, turn, cylinder_json([0.0; 3], 5.0)));
 }
 
-/// The rectangle swept 10 along +y from (3, 0, 2.5), then a quarter turn of
-/// radius 4 about the axis through (-1, 10) along z. The faces are the
-/// planes of the line span, then the planes z = 0 and z = 5 and the
-/// cylinders of radius 5 and 3 about that axis.
 fn line_then_arc() -> (Vec<PathSpan>, Vec<TaggedFace>) {
     let line = path_line(12, pt(3.0, 0.0, 2.5), pt(3.0, 10.0, 2.5));
     let arc = path_arc(15, pt(-1.0, 10.0, 2.5), pt(3.0, 10.0, 2.5), true);
@@ -1580,8 +1554,6 @@ fn a_path_with_both_ends_in_the_section_plane_proves_from_either_end() {
     assert!(!check(&faces(3.0), &backward));
 }
 
-/// History states of a joined loft: the state after it and the state before
-/// it, each with its own outcome.
 pub(super) struct PairStates {
     pub(super) after: (CadIr, fn(&CadIr) -> StateModel),
     pub(super) before: (CadIr, fn(&CadIr) -> StateModel),
@@ -1610,8 +1582,6 @@ fn join_proof(states: Option<&dyn ResultStates>) -> Result<(), Unproved> {
     loft_join_proof(&ctx, states, 17, [19, 23], legacy_curves, no_points)
 }
 
-/// The complete legacy loft with its foreign face removed: the result body
-/// holds the faces of the loft only.
 fn unmerged() -> CadIr {
     let mut model = legacy_model();
     model.geometry.faces.pop();
@@ -1687,7 +1657,6 @@ fn a_joined_loft_requires_the_named_result_in_the_state_after_it() {
     ));
 }
 
-/// A state model read for a test history state.
 type StateRead = fn(&CadIr) -> StateModel;
 
 #[test]
@@ -1732,8 +1701,6 @@ fn a_joined_loft_requires_a_solid_with_enough_faces_in_the_state_before_it() {
     ));
 }
 
-/// `legacy_model` with the attribute of the cap face `index` replaced by the
-/// generator `generator` and the tail `tail`.
 fn legacy_cap(index: usize, generator: i64, tail: [i64; 3]) -> CadIr {
     let mut model = legacy_model();
     let values = &mut model.model.attributes[index].values;
@@ -1787,7 +1754,6 @@ fn a_joined_loft_with_split_caps_is_proved_by_the_preceding_state() {
     assert!(join_proof(Some(&states)).is_ok());
 }
 
-/// `model()` with its last face moved into a second solid body.
 fn two_bodies() -> CadIr {
     let mut model = model();
     let mut geometry = json::to_value(&model.geometry).expect("topology");
@@ -1819,7 +1785,6 @@ fn two_bodies() -> CadIr {
     model
 }
 
-/// `legacy_model` with two more faces that the loft does not name.
 fn three_foreign_faces() -> CadIr {
     let mut model = legacy_model();
     for id in ["f4", "f5"] {

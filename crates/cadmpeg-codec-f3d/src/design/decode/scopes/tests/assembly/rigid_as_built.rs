@@ -378,7 +378,6 @@ fn assert_compact_placement(
     assert!(project(&[], &model_occurrences).joints.is_empty());
 }
 
-/// `motion` with the freedom `codes` in place of its own.
 fn freed(
     motion: &crate::records::feature::joint_motion::DesignJointMotion,
     codes: &[u32],
@@ -393,8 +392,6 @@ fn freed(
     }
 }
 
-/// The nil GUID, an empty reference table, no history state and the
-/// `As-built` kind.
 fn push_as_built_kind_without_references(bytes: &mut Vec<u8>) {
     lp_utf16(bytes, "00000000-0000-0000-0000-000000000000");
     bytes.extend_from_slice(&[0; 3]);
@@ -423,9 +420,6 @@ fn push_ordinary_tail(bytes: &mut Vec<u8>, additional_reference: bool, wide_fiel
     bytes.extend_from_slice(&[0; 2]);
 }
 
-/// A 257-byte rigid as-built scope (record 10) whose operand
-/// locators are records 64 and 67, then its paired header, the two wide
-/// operand paths and the next header.
 fn rigid_as_built_stream() -> Vec<u8> {
     let mut bytes = Vec::new();
     push_header(&mut bytes, b"405", 10);
@@ -674,8 +668,6 @@ fn rigid_group_operand_in_the_root_component_takes_its_current_pose() {
     assert!(!applied);
 }
 
-/// A 268-byte rigid group of three members (record 10, class tags 328/264)
-/// whose locators are records 64, 67, and 73.
 fn three_member_rigid_group_stream() -> Vec<u8> {
     let mut bytes = Vec::new();
     push_header(&mut bytes, b"328", 10);

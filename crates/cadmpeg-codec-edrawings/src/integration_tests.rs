@@ -20,7 +20,6 @@ use crate::EdrawingsCodec;
 
 /// Signature of a ZIP central directory header.
 const CENTRAL_SIGNATURE: &[u8] = b"PK";
-/// Cuts at or below this length leave no complete local file header.
 const MIN_HEADER_LEN: usize = 4;
 
 fn inspect(bytes: &[u8]) -> Result<ContainerSummary, CodecError> {

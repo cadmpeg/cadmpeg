@@ -3,7 +3,6 @@
 
 use super::*;
 
-/// Agreement of an inverted curve parameter with its specified value.
 const PARAMETER_TOLERANCE: f64 = 1.0e-10;
 
 #[test]

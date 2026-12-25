@@ -7,8 +7,6 @@ use super::plan::{provider_identity_key, AppearancePlan};
 use super::Graph;
 use crate::native::PropertyRecord;
 
-/// The appearances of the faces of a provider, one for each entry of a list:
-/// its materials, its face colors, and the materials of a Tip on its Body.
 const FACE_LISTS: [&str; 3] = [
     "fcstd:appearance:shape-material#",
     "fcstd:appearance:face#",

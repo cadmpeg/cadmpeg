@@ -2,7 +2,6 @@
 
 use super::super::{operation_states, operations};
 
-/// Two `mtrack_record_ptr` rows with `modif_time` 2013-05-07 09:20:10.
 const TIMESTAMPED_ROWS: &[u8] = b"\xe1C77\0\xe2\x0a\x14\x09\x05\x07qProtrusion id 6210\0\
     \xf6\x82\x15\xe4\xe1C77\0\xe2\x0a\x14\x09\x05\x07qDatum Plane id 6211\0";
 

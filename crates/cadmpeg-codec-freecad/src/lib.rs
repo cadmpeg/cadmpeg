@@ -65,8 +65,6 @@ use native::EntryFacts as _;
 
 const NATIVE_RECORDS: RuleName = cadmpeg_ir::rule_name!("freecad/lib.native-records");
 
-/// The decode note of a `Geometry` decode, which keeps of the `fcstd` native
-/// records only those the model names.
 const GEOMETRY_NATIVE_NOTE: &str = "a geometry-depth decode keeps of the fcstd native records \
      only the document, its objects, and the entries of the model's assets; the source archive \
      holds the others";
@@ -128,7 +126,6 @@ impl FcstdCodec {
     }
 }
 
-/// The identity and dependency findings over the application objects.
 fn object_findings(objects: &[native::ObjectRecord]) -> Vec<Finding> {
     let object_ids = objects
         .iter()
@@ -1601,9 +1598,6 @@ impl CodecBackend for FcstdCodec {
         })
     }
 
-    /// Only this codec's writer reads this digest, and only a `Design`
-    /// document retains the archive entries it patches, so the serialization
-    /// and hash are not paid below that depth.
     fn record_codec_digests(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1624,8 +1618,6 @@ impl CodecBackend for FcstdCodec {
 impl EncoderBackend for FcstdCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "FCStd";
-    /// Reads design records for retained-document patches and uses neutral
-    /// topology when no `FCStd` graph is present.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;
@@ -1650,8 +1642,6 @@ mod golden_tests;
 #[cfg(test)]
 mod integration_tests;
 
-/// Whether `value` can name an `FCStd` object or element: a letter or `_`, then
-/// letters, digits, `_`, `-` and `.`.
 fn is_identifier(value: &str) -> bool {
     let mut characters = value.chars();
     characters

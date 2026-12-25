@@ -22,8 +22,6 @@ use crate::decode::operation::{self, Effect, ExtrudeExtent, Travel};
 
 use super::{selections, Projected, Stated};
 
-/// The largest departure from ±1 of the cosine between the travel and the
-/// section normal at which the travel is the section normal.
 const PARALLEL: f64 = 1e-9;
 
 fn output(effect: Effect, solid: Option<bool>) -> SolidOutput {
@@ -63,8 +61,6 @@ fn span(value: ExtrudeExtent) -> Option<Span<Length>> {
     })
 }
 
-/// The travel's sense against a resolved section normal, or its vector when
-/// the section frame is unread. A conflicting travel remains unstated.
 fn direction(value: Travel, holder: &FeatureId, stated: &Stated<'_>) -> Option<ExtrudeDirection> {
     let Travel::Vector(vector) = value else {
         return None;

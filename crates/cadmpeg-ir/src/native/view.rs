@@ -21,8 +21,6 @@ impl<'a> NativeEntity<'a> {
         }
     }
 
-    /// The string members of this entity's links. A product record parses
-    /// them from its text, so they are owned; source links are borrowed.
     pub(crate) fn links(self) -> impl Iterator<Item = Cow<'a, str>> {
         let product = match self {
             Self::Product(record) => match record.field("links") {
@@ -86,7 +84,6 @@ impl<'a> NativeView<'a> {
         Self { ir, unknowns }
     }
 
-    /// Visit native arenas in map order, replacing one unknown arena by source facts.
     pub(crate) fn visit<E>(
         self,
         mut visit: impl FnMut(&'a str, &'a str, NativeArena<'a>) -> Result<(), E>,
@@ -130,7 +127,6 @@ impl<'a> NativeView<'a> {
         Ok(())
     }
 
-    /// Visit native arenas in the order of [`Self::visit`] with a callback that cannot fail.
     pub(crate) fn for_each(self, mut visit: impl FnMut(&'a str, &'a str, NativeArena<'a>)) {
         let Ok(()) = self.visit::<std::convert::Infallible>(|format, arena, records| {
             visit(format, arena, records);

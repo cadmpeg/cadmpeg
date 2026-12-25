@@ -12,15 +12,11 @@ use super::{effects_after_first, targets_of};
 use crate::features::{feature_id, Listed};
 use crate::loss::SolidEdgeLossCode;
 
-/// Whether `targets` names no body that the decoder read.
 fn unread(targets: &Targets) -> bool {
     matches!(targets, Targets::Selected(selection)
         if matches!(selection.picks, Picks::Unread) && selection.native.is_none())
 }
 
-/// State the one design body as the target of each active Boolean feature and
-/// hole that has no target yet. The caller has proved one design body in the
-/// final state.
 pub(crate) fn project(listed: &[Listed], ir: &mut CadIr, losses: &mut Vec<LossNote>) {
     let Some((first, effects)) = effects_after_first(listed) else {
         return;

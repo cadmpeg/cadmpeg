@@ -220,7 +220,6 @@ fn a_law_whose_derivative_has_no_value_keeps_its_value() {
     assert_eq!(law.derivative, Err(crate::eval::EvaluationFailure::NoValue));
 }
 
-/// A finite test parameter.
 fn finite(value: f64) -> crate::scalar::FiniteReal {
     crate::scalar::FiniteReal::new(value).unwrap()
 }
@@ -533,9 +532,6 @@ fn numerical_seventh_normalized_derivative_keeps_finite_results() {
     assert_eq!(derivative.unwrap(), Vector3::new(0.0, 2.0, 0.0));
 }
 
-/// A cacheless law-driven sweep of the x-axis profile along the vertical
-/// spine through (7, 11, 13), displaced by `first_law` along the section
-/// normal.
 pub(super) fn law_sweep_model(first_law: LawExpression) -> (CadIr, SurfaceId) {
     let profile_id = CurveId::mint("test:model:entity#profile").expect("valid identity");
     let spine_id = CurveId::mint("test:model:entity#spine").expect("valid identity");

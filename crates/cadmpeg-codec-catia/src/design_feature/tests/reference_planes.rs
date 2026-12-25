@@ -96,8 +96,6 @@ fn a_definition_record_that_a_plane_owns_states_its_owner() {
     }
 }
 
-/// The objects that transfer as planes: an object of class `class` with the
-/// declaration of an offset plane, in an owner of class `owner`.
 fn planes(class: &str, owner: Option<&str>) -> Vec<String> {
     let parent = match owner {
         Some(owner) => declared_object(

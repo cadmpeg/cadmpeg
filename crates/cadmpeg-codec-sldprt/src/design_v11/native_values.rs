@@ -21,21 +21,14 @@ use crate::classification::{classify, FeatureClass};
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 
-/// Property that marks a net blend whose reference cells were read.
 const NET_BLEND_FIRST_CELL: &str = "NetBlendReferenceCell1";
 
-/// What the typed design already states, so that it is not repeated as native values.
 pub(super) struct Stated<'a> {
-    /// Sketch block instances, by native record id.
     pub(super) instances: HashSet<&'a str>,
-    /// Of those, the ones whose insertion, angle and scale are all stated.
     pub(super) complete_instances: HashSet<&'a str>,
-    /// Sheet-metal rules, whose thickness, bend radius and K-factor are typed.
     pub(super) rules: &'a [SheetMetalRule],
 }
 
-/// The parameters a sheet-metal rule states as its thickness, bend radius or
-/// K-factor. Those have a typed place, so they are not native options too.
 fn rule_parameters(rules: &[SheetMetalRule]) -> HashSet<&ParameterId> {
     fn stated<T>(dimension: &Dimension<T>) -> Option<&ParameterId> {
         match dimension {
@@ -305,8 +298,6 @@ pub(super) fn project(
     }
 }
 
-/// The parameters that the limits of `span` bind.
-/// The parameter that states the thickness of `wall`.
 fn wall_parameter(wall: &ThinWall) -> Option<ParameterId> {
     let (Thickness::OneSide {
         value: Some(value), ..

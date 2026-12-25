@@ -38,7 +38,6 @@ fn decode_alignment(
     .unwrap()
 }
 
-/// The joints projected from `scope` with `decoded` as its alignment.
 fn project_alignment(
     mut scope: DesignParameterScope,
     decoded: DesignAssemblyAlignment,
@@ -78,7 +77,6 @@ fn versioned_fixture(
     )
 }
 
-/// The `versioned_fixture` scope storing family name `name`.
 fn named_fixture(
     version: u32,
     reference_count: u32,
@@ -1055,7 +1053,6 @@ fn version_four_expanded_connector_guids_preserve_frames_and_alignment() {
     assert!(parse(&bytes, &scope, &types).is_none());
 }
 
-/// What a joint scope with stored state bytes states.
 struct StatedJoint {
     scope: DesignParameterScope,
     alignment: Option<DesignAssemblyAlignment>,
@@ -1063,13 +1060,10 @@ struct StatedJoint {
     assumed: Vec<cadmpeg_ir::report::loss::LossKind>,
 }
 
-/// A version-`version` joint with paths, whose three state bytes are `state`
-/// and whose no-result and rolled-back flags are `flags`.
 fn joint_with_state(version: u32, state: [u8; 3], flags: [u8; 2]) -> StatedJoint {
     joint_with_marker(version, state, None, flags)
 }
 
-/// As [`joint_with_state`], with `marker` in the byte before the two flags.
 fn joint_with_marker(
     version: u32,
     state: [u8; 3],

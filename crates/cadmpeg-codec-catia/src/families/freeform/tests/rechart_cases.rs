@@ -162,7 +162,6 @@ fn endpoint_lift_witness_refuses_a_pcurve_from_a_foreign_chart() {
     );
 }
 
-/// Carriers the freeform fallback builds with the whole stream as its one source.
 fn fallback_carriers(bytes: &[u8]) -> Vec<crate::families::freeform::FreeformSurfaceCarrier> {
     let records = crate::wire::records::consolidated_records(bytes);
     freeform_surface_carriers(
@@ -421,7 +420,6 @@ fn assert_loci_keep_the_overflowing_end((cone, pcurve): (SurfaceGeometry, Pcurve
     assert_eq!(loci[1], Point3::new(1.0, 0.0, 0.0));
 }
 
-/// Whether the lift of `pcurve` over `[0, 1]` reaches `endpoints`.
 fn lift_reaches((cone, pcurve): (SurfaceGeometry, PcurveGeometry), endpoints: [Point3; 2]) -> bool {
     crate::test_support::with_service_context(|ctx| {
         pcurve_lift_reaches_endpoints(
@@ -449,7 +447,6 @@ fn a_pcurve_lift_with_an_overflowing_end_is_measured_at_its_finite_end() {
     ));
 }
 
-/// The overflowing cone lift with the cone under the identity placement.
 fn placed_overflowing_cone_lift() -> (SurfaceGeometry, PcurveGeometry) {
     let (cone, pcurve) = overflowing_cone_lift();
     let SurfaceGeometry::Solved(cone) = cone else {

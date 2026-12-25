@@ -5,7 +5,6 @@ use super::{apart, ball, Place, Profile, Rail, Rails, Sample};
 const RESOLUTION: f64 = 1.0e-5;
 const EXACT: f64 = 1.0e-9;
 
-/// The line of the places at the height zero, with its normal upward.
 const LEVEL: Profile = Profile::Line {
     normal: [0.0, 1.0],
     offset: 0.0,
@@ -77,8 +76,6 @@ fn two_profiles_meet_at_the_place_near_the_start_of_the_search() {
     assert!(LEVEL.meeting(LEVEL, [1.0, 1.0]).is_none());
 }
 
-/// A rail on `profile` from the first to the second of `points`, over a length
-/// of 10.
 fn rail(profile: Profile, points: [Place; 2]) -> Rail {
     let samples = [0.0, 10.0].into_iter().zip(points);
     Rail {

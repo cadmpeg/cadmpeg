@@ -72,7 +72,6 @@ fn body_mirrors_select_the_listed_body_wrappers_under_the_input_collection() {
     );
 }
 
-/// Labels that name the seeds at ordinals 2 and 4 with `classes`.
 fn seed_labels(classes: [ClassId; 2]) -> Vec<PmDcFeatureLabel> {
     [2, 4]
         .into_iter()

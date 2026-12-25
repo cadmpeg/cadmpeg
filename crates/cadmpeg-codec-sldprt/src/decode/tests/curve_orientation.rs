@@ -11,8 +11,6 @@ use crate::test_support::parasolid::{triangle_line, triangle_sheet, Triangle};
 use crate::SldprtCodec;
 use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
-/// The triangle whose EDGE 41, stored from VERTEX 50 at (0, 0, 0) to VERTEX
-/// 51 at (1, 0, 0), is on the curve 71 that `curve` adds.
 fn decode_curve_edge(
     curve: impl FnOnce(&mut XtNodes),
 ) -> (String, String, Sense, Option<[f64; 2]>) {
@@ -55,8 +53,6 @@ fn decode_line_edge(forward: bool) -> (String, String, Sense) {
     (start, end, sense)
 }
 
-/// A circle about +z whose short arc from (1, 0, 0) to (0, 0, 0) in the
-/// direction of increasing parameter spans `SHORT_ARC_DEGREES`.
 const SHORT_ARC_DEGREES: f64 = 1.5;
 
 fn short_arc_radius() -> f64 {
@@ -68,8 +64,6 @@ fn short_arc_center() -> [f64; 3] {
     [0.5, -(radius * radius - 0.25).sqrt(), 0.0]
 }
 
-/// The sweep in degrees from the neutral start vertex to the neutral end
-/// vertex in the direction of increasing circle parameter.
 fn circle_sweep_degrees(start: &str, end: &str) -> f64 {
     let center = short_arc_center();
     let vertex = |name: &str| match name {
@@ -133,9 +127,6 @@ fn against_marker_reverses_the_stored_edge_direction() {
     assert_eq!(sense, Sense::Reversed);
 }
 
-/// The triangle's EDGE 41, stored from (0, 0, 0) to (1, 0, 0), on a
-/// degree-one B-spline from `first` to `last` over the knot domain `[0, 1]`.
-/// The ascending vertex parameters are the derived EDGE range.
 fn decode_spline_edge(
     first: [f64; 3],
     last: [f64; 3],

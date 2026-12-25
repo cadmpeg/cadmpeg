@@ -58,9 +58,6 @@ fn path(carrier: u64, elements: &[(u64, Kind)], rows: [[f64; 4]; 4]) -> DesignCo
     }
 }
 
-/// The nested fixture plus a sub-module (record 500, definition 150) of the
-/// module (record 100) that holds a leaf (record 600) of definition 159.
-/// `modules` is the number of root-contained instances of the module.
 fn fixture(
     modules: usize,
 ) -> (
@@ -118,7 +115,6 @@ fn by_record(carriers: &[DesignComponentOccurrence], record: u32) -> &DesignComp
         .unwrap()
 }
 
-/// The instance of `record` below the chain of records `outer`, outermost first.
 fn instance(carriers: &[DesignComponentOccurrence], chain: &[u32]) -> OccurrenceId {
     let (first, rest) = chain.split_first().unwrap();
     let mut id = crate::record_ids::neutral_component_occurrence_id(
@@ -135,8 +131,6 @@ fn instance(carriers: &[DesignComponentOccurrence], chain: &[u32]) -> Occurrence
     id
 }
 
-/// The world placement of the projected instance `id`: its placement under
-/// each instance it sits in, outermost first.
 fn world(projection: &super::super::LocalComponentProjection, id: &OccurrenceId) -> [[f64; 4]; 4] {
     let transform = |id: &OccurrenceId| {
         projection
@@ -174,7 +168,6 @@ fn local(projection: &super::super::LocalComponentProjection, id: &OccurrenceId)
         .rows()
 }
 
-/// A centimetre pose as the millimetre world matrix it states.
 fn millimetres(mut rows: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
     for row in &mut rows[..3] {
         row[3] *= 10.0;
@@ -443,7 +436,6 @@ fn multiply(left: [[f64; 4]; 4], right: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
     product
 }
 
-/// A millimetre world matrix as the centimetre pose a carrier stores.
 fn centimetres(mut rows: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
     for row in &mut rows[..3] {
         row[3] /= 10.0;
@@ -451,7 +443,6 @@ fn centimetres(mut rows: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
     rows
 }
 
-/// The pose of a leaf with definition-local pose `local` inside `holder`.
 fn pose_in(
     projection: &super::super::LocalComponentProjection,
     carriers: &[DesignComponentOccurrence],
@@ -464,7 +455,6 @@ fn pose_in(
     ))
 }
 
-/// A root-contained instance of the module at the placement of record 100.
 fn module_at_first(record: u64, guid_suffix: u32) -> DesignComponentOccurrence {
     let mut module = carrier(
         record,
@@ -1240,7 +1230,6 @@ fn object_snapshot(carrier: &mut DesignComponentOccurrence) {
     object_snapshot_with_prefix(carrier, 0);
 }
 
-/// An object-prelude carrier whose one-byte ordinal prefix is `prefix`.
 fn object_snapshot_with_prefix(carrier: &mut DesignComponentOccurrence, prefix: u8) {
     let mut wire = json::to_value(&*carrier).unwrap();
     wire["attributed"] = cadmpeg_core::json!({
@@ -1661,8 +1650,6 @@ fn project_with_scopes(
     .unwrap()
 }
 
-/// A `Qualified`-form assembly alignment without a frame sense whose two
-/// operand occurrence paths name `occurrence_guid`.
 fn qualifier_scope(occurrence_guid: &str) -> crate::records::feature::scope::DesignParameterScope {
     use crate::records::feature::assembly::{
         DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
@@ -1740,7 +1727,6 @@ const EYE_4: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-/// Guid of the module carrier, record 100.
 const MODULE_GUID: &str = "00000000-0000-4000-8000-000000000001";
 
 #[test]

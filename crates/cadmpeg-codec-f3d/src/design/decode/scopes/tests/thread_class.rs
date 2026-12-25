@@ -75,8 +75,6 @@ impl Record<'_> {
     }
 }
 
-/// A compact trailer that names the Hole, two null owner slots, byte `01`,
-/// the zero block, and the counted groups.
 fn hole_trailer(groups: &[u32]) -> Vec<u8> {
     let mut trailer = vec![1];
     trailer.extend(HOLE.to_le_bytes());

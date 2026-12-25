@@ -13,7 +13,6 @@ use crate::test_support::{
     OccurrenceSpec, RelationSpec, SiteSpec,
 };
 
-/// The joints of the container that the root scope lists for the relations.
 fn joints(result: &DecodeResult) -> Vec<&Joint> {
     let design = &result.ir().design;
     let listed = |container: &cadmpeg_ir::design::container::Container| {
@@ -38,10 +37,8 @@ fn joints(result: &DecodeResult) -> Vec<&Joint> {
         .collect()
 }
 
-/// Agreement of a computed value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
-/// The occurrence objects, the pick objects and the relation objects.
 const FIRST: u32 = 20;
 const SECOND: u32 = 21;
 const PICKS: [u32; 2] = [40, 41];
@@ -62,8 +59,6 @@ fn sites() -> [SiteSpec<'static>; 2] {
     ]
 }
 
-/// The two occurrences: the first grounded at identity and the second free,
-/// 10 mm along x.
 fn occurrences() -> [OccurrenceSpec; 2] {
     let mut first = OccurrenceSpec::at_identity(FIRST, 10);
     first.state = 2;
@@ -129,7 +124,6 @@ fn count(result: &DecodeResult, code: &str) -> usize {
         .count()
 }
 
-/// The records of the native arena of relations.
 fn records(result: &DecodeResult) -> Vec<serde_json::Map<String, Value>> {
     result
         .ir()
@@ -365,7 +359,6 @@ fn a_document_without_a_relation_list_leaves_its_grounded_occurrence_unrelated()
     assert!(records(&result).is_empty());
 }
 
-/// The grounding of each occurrence, in stored order.
 fn grounded(result: &DecodeResult) -> Vec<Option<bool>> {
     let [scope] = result.ir().design.scopes.as_slice() else {
         panic!("one scope")
@@ -379,14 +372,11 @@ fn grounded(result: &DecodeResult) -> Vec<Option<bool>> {
         .collect()
 }
 
-/// The translation of the first occurrence, in millimetres.
 fn placed_at(result: &DecodeResult) -> Option<[f64; 3]> {
     let transform = result.ir().model.occurrences[0].transform?;
     Some(transform.affine_rows().map(|row| row[3]))
 }
 
-/// Decodes the assembly of `occurrences` that stores `list` as its relation
-/// list, or none.
 fn decode_list(
     occurrences: &[OccurrenceSpec],
     list: Option<Vec<u8>>,

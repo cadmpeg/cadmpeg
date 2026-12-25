@@ -427,8 +427,6 @@ fn unsupported_manager_fields_keep_a_retained_member() {
     assert_eq!(sections, before);
 }
 
-/// An attribute no record can hold, stored in a member the write does not
-/// hold, is named as not written, not as kept in its retained bytes.
 #[test]
 fn a_null_value_in_an_unavailable_owner_is_named_as_not_written() {
     let (decoded, _) = shared_member();

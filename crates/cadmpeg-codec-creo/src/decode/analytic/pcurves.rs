@@ -59,8 +59,6 @@ const SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT: f64 = 1.0e3;
 const PCURVE_MISMATCH_SAMPLE_LIMIT: usize = 4;
 const PCURVE_CARRIER_PARALLEL_EPS_SQUARED: f64 = 1e-18;
 const PCURVE_CARRIER_SAMPLE_PARAMETERS: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
-/// Surface identity namespaces a native face identifier selects, in the
-/// order a lookup tries them.
 const MODEL_SURFACE_PREFIXES: [&str; 3] = [
     "creo:visibgeom:surface#",
     "creo:novisgeom:surface#",
@@ -71,8 +69,6 @@ fn unique_model_surface(surfaces: &[Surface], face_id: u32) -> Option<&Surface> 
     surfaces.get(unique_model_surface_position(surfaces, face_id)?)
 }
 
-/// The position of the one surface that carries the face under the first
-/// model prefix that names it.
 fn unique_model_surface_position(surfaces: &[Surface], face_id: u32) -> Option<usize> {
     for prefix in MODEL_SURFACE_PREFIXES {
         let mut matches = surfaces.iter().enumerate().filter_map(|(index, surface)| {
@@ -87,12 +83,6 @@ fn unique_model_surface_position(surfaces: &[Surface], face_id: u32) -> Option<u
     None
 }
 
-/// Model surfaces keyed by the native face identifier and namespace that
-/// their canonical identity names.
-///
-/// [`ModelSurfaceIndex::unique`] returns what `unique_model_surface` returns
-/// for the indexed slice. A pass that looks up a surface for every pcurve
-/// path builds one index instead of scanning every surface per path.
 pub(in crate::decode) struct ModelSurfaceIndex<'a> {
     surfaces: &'a [Surface],
     positions: ModelSurfacePositions,
@@ -106,13 +96,10 @@ impl<'a> ModelSurfaceIndex<'a> {
         }
     }
 
-    /// Return the only surface in the first namespace that names `face_id`.
     pub(in crate::decode) fn unique(&self, face_id: u32) -> Option<&'a Surface> {
         self.positions.unique(self.surfaces, face_id)
     }
 
-    /// Return the surfaces whose canonical identity is `prefix` followed by
-    /// `face_id`, or `None` when no surface carries it.
     pub(in crate::decode) fn named(
         &self,
         prefix: &str,
@@ -123,16 +110,11 @@ impl<'a> ModelSurfaceIndex<'a> {
             .map(|named| named.map(|position| &self.surfaces[position]))
     }
 
-    /// Release the surface borrow, keeping the positions.
     pub(in crate::decode) fn into_positions(self) -> ModelSurfacePositions {
         self.positions
     }
 }
 
-/// Positions of model surfaces keyed like [`ModelSurfaceIndex`].
-///
-/// It borrows nothing, so a pass that appends to the model while it looks
-/// surfaces up keeps one and records each surface it appends.
 pub(in crate::decode) struct ModelSurfacePositions {
     /// `None` marks an identity that two or more surfaces carry.
     positions: HashMap<(u32, usize), Option<usize>>,
@@ -149,7 +131,6 @@ impl ModelSurfacePositions {
         indexed
     }
 
-    /// Index the surface at `position`, which must not be indexed yet.
     pub(in crate::decode) fn admit(&mut self, surfaces: &[Surface], position: usize) {
         let id = surfaces[position].id.as_str();
         for (namespace, prefix) in MODEL_SURFACE_PREFIXES.into_iter().enumerate() {
@@ -163,8 +144,6 @@ impl ModelSurfacePositions {
         }
     }
 
-    /// Return the only surface of the indexed `surfaces` in the first
-    /// namespace that names `face_id`.
     pub(in crate::decode) fn unique<'a>(
         &self,
         surfaces: &'a [Surface],
@@ -177,8 +156,6 @@ impl ModelSurfacePositions {
             .map(|position| &surfaces[position])
     }
 
-    /// Return the positions of the surfaces whose canonical identity is
-    /// `prefix` followed by `face_id`, or `None` when no surface carries it.
     pub(in crate::decode) fn named(
         &self,
         prefix: &str,
@@ -194,7 +171,6 @@ impl ModelSurfacePositions {
     }
 }
 
-/// The model surfaces that carry one canonical identity.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::decode) enum NamedSurfaces<T> {
     Unique(T),
@@ -300,7 +276,6 @@ pub(in crate::decode) enum TwoChartEndpointSets {
 }
 
 impl TwoChartEndpointSets {
-    /// The endpoint path for each face.
     pub(in crate::decode) fn paths(self) -> [Option<[[f64; 2]; 2]>; 2] {
         match self {
             Self::Both(paths) => paths.map(Some),
@@ -482,8 +457,6 @@ pub(in crate::decode) fn mapped_pcurve_endpoints(
 pub(in crate::decode) struct PcurveEndpointEvidence {
     pub(super) points: [[f64; 3]; 2],
     pub(in crate::decode) complete: bool,
-    /// The endpoints came from a complete native grammar that is allowed to
-    /// override an inconsistent inferred analytic intersection at a vertex.
     pub(super) authoritative: bool,
 }
 
@@ -532,17 +505,14 @@ pub(in crate::decode) struct PcurveEndpointDiagnostics {
 }
 
 impl PcurveEndpointDiagnostics {
-    /// Returns the total number of path outcomes.
     pub(in crate::decode) fn paths(&self) -> usize {
         self.mapped_paths + self.missing_surfaces + self.unevaluable_paths
     }
 
-    /// Returns the number of records with at least one mapped chart.
     pub(in crate::decode) fn two_chart_mapped_records(&self) -> usize {
         self.two_chart_complete_records + self.two_chart_partial_records
     }
 
-    /// Returns the number of paths without a carrier decision.
     pub(in crate::decode) fn carrier_unknown_paths(&self) -> usize {
         self.carrier_unknown_missing_surface_paths
             + self.carrier_unknown_missing_carrier_paths
@@ -703,7 +673,6 @@ fn pcurve_plane_carrier_status(
     Ok(PcurveCarrierStatus::Validated)
 }
 
-/// The surface of one pcurve face, its carrier and the other face's carrier.
 fn pcurve_face_carriers<'a>(
     model_surfaces: &ModelSurfaceIndex<'a>,
     carriers: &BTreeMap<u32, CarrierEquation>,
@@ -787,15 +756,6 @@ fn pcurve_endpoint_carrier_status(
     })
 }
 
-/// Mirrors an apex cone through its apex: the same shape a cone surface record carries, so it
-/// takes its half angle as a [`crate::surface::ApexConeHalfAngle`].
-///
-/// The frame is not examined. A `ConeSurface` holds an
-/// [`cadmpeg_ir::units::OrthonormalFrame3`], whose only admission is
-/// [`cadmpeg_ir::units::OrthonormalFrame3::new`]: both directions are unit length and
-/// perpendicular within the analytic frame tolerance, so every component is finite.
-/// [`cadmpeg_ir::units::OrthonormalFrame3::reverse_axis`] negates components and keeps that
-/// guarantee, and `ConeSurface::new` moves the frame across without a new admission.
 fn mirrored_support_apex_cone(geometry: &SurfaceGeometry) -> Option<SurfaceGeometry> {
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) = geometry else {
         return None;
@@ -878,8 +838,6 @@ fn unique_model_surface_mut(surfaces: &mut [Surface], face_id: u32) -> Option<&m
     surfaces.get_mut(position)
 }
 
-/// Reconcile the signed frame of a radius-zero support cone from a pcurve
-/// endpoint and an independently placed adjacent plane.
 pub(in crate::decode) fn reconcile_support_apex_cone_parameter_branches(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -1536,11 +1494,6 @@ fn sampled_surface_intersection_carrier(
     carrier_intersection_curve(face_carrier, other_carrier).map(|(geometry, _)| geometry)
 }
 
-/// The curve of a straight parameter path on an analytic surface: a line of a
-/// plane, or the ruling, circle or ellipse on which one parameter is constant.
-/// A line starts at the first endpoint. The curve of a path of constant
-/// parameter runs with the other parameter, not from the first endpoint to the
-/// second.
 pub(in crate::decode) fn linear_pcurve_carrier(
     surface: &SurfaceGeometry,
     endpoints: [[f64; 2]; 2],
@@ -2127,13 +2080,6 @@ pub(in crate::decode) fn solve_pcurve_vertex_domains(
     )
 }
 
-/// Solve endpoint domains while preserving exact native one-sided witnesses.
-///
-/// An authoritative point is emitted only by a parser for a complete native
-/// grammar. Such a point is still checked against fixed carrier solutions and
-/// other pcurve constraints by the caller, but an inferred analytic
-/// intersection or carrier curve must not erase it merely because that
-/// inferred geometry is inconsistent.
 pub(super) fn solve_pcurve_vertex_domains_with_authoritative_points(
     constraints: &[PcurveVertexConstraint],
     fixed_points: &BTreeMap<u32, [f64; 3]>,
@@ -2515,9 +2461,6 @@ pub(in crate::decode) fn pcurve_backed_periodic_conic_parameter_range(
     orient_periodic_conic_edge_carrier(ctx, geometry, selected, points)
 }
 
-/// Resolve the increasing parameter interval of a periodic conic edge from
-/// one stored two-chart sample interior point on its adjacent transferred
-/// surfaces.
 pub(in crate::decode) fn sampled_pcurve_periodic_conic_parameter_range(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &crate::container::ContainerScan<'_>,

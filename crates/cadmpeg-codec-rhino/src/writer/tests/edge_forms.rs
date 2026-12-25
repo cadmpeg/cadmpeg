@@ -27,7 +27,6 @@ use crate::test_support::test_archive::{
 };
 use crate::RhinoCodec;
 
-/// Distance within which a decoded coordinate equals the written one.
 const EPS_COORDINATE: f64 = 1e-12;
 
 fn omitted<'a>(losses: &'a [String], id: &str) -> Vec<&'a String> {
@@ -91,8 +90,6 @@ fn a_singular_edge_is_written_as_a_singular_trim() {
     );
 }
 
-/// A square sheet whose first edge runs from (0, 0) to (4, 0) over [0, 4]
-/// along a compound whose second component starts at `second_start`.
 fn compound_edge_sheet(second_start: Point3) -> cadmpeg_ir::CadIr {
     let mut ir = polygon_sheet(&[
         Point3::new(0.0, 0.0, 0.0),
@@ -124,9 +121,6 @@ fn compound_edge_sheet(second_start: Point3) -> cadmpeg_ir::CadIr {
     ir
 }
 
-/// Makes the curve of edge `edge` of `ir` a compound of `first` over
-/// `[parameters[0], parameters[1]]` and `second` over
-/// `[parameters[1], parameters[2]]`.
 fn set_compound_edge_curve(
     ir: &mut cadmpeg_ir::CadIr,
     edge: usize,
@@ -386,10 +380,6 @@ fn a_gapped_compound_edge_two_faces_share_splits_into_paired_edges() {
     assert_shared_split(true);
 }
 
-/// Splits the edge that the rational NURBS face and the plane face of
-/// [`mixed_plane_nurbs_sheet`] share, with its pieces leaving a gap from
-/// y = 0.4 to y = 0.5. The NURBS face's use carries a pcurve; `reversed`
-/// runs the edge from (1, 1, 0) to (1, 0, 0), so that use is reversed.
 fn assert_shared_split(reversed: bool) {
     let mut ir = mixed_plane_nurbs_sheet();
     let line = |id: &str, from: Point3, to: Point3| {

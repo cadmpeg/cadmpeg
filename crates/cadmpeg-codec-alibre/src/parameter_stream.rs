@@ -6,14 +6,10 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-/// How far a stored value may differ from the value of the parameter, relative
-/// to the larger magnitude: `STEP_DATA` writes 15 significant digits of the
-/// double that this stream holds.
 const VALUE_TOLERANCE: f64 = 1e-12;
 
 const CM_TO_MM: f64 = 10.0;
 
-/// The value of one entry, in millimetres, radians, or the stored unit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Stored {
     Length(f64),
@@ -28,8 +24,6 @@ struct Entry<'a> {
     value: Stored,
 }
 
-/// The entries of a stream that holds one set of values. `None` for any other
-/// layout.
 fn parse(mut stream: View<'_>) -> Option<Vec<Entry<'_>>> {
     let count = stream.u32_le()?;
     let count = stream.counted(u64::from(count), 6)?.get();
@@ -79,9 +73,6 @@ fn holds(parameter: &DesignParameter, stored: Stored) -> bool {
         && (value - number).abs() <= VALUE_TOLERANCE * value.abs().max(number.abs())
 }
 
-/// Whether the stream reads and each of its entries names one parameter of
-/// `parameters`, without regard to ASCII case, with its unit and value. The
-/// stream then states nothing that the model does not hold.
 pub(crate) fn is_carried(stream: View<'_>, parameters: &[DesignParameter]) -> bool {
     let Some(entries) = parse(stream) else {
         return false;

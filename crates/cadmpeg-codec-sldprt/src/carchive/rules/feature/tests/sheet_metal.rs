@@ -4,16 +4,12 @@ use crate::test_support::carchive::{read_with, read_with_classes};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The window in which the display object of a group lies.
 const WINDOW: usize = 120;
 
-/// The class tag of a display class in the reader's class map.
 const DISPLAY_TAG: u16 = 0x8021;
 
-/// The class tag of a class that is no display class in the reader's class map.
 const OTHER_TAG: u16 = 0x8022;
 
-/// A declaration of a class.
 fn declaration() -> Vec<u8> {
     let mut bytes = vec![0xff, 0xff, 1, 0];
     bytes.extend(7_u16.to_le_bytes());
@@ -21,7 +17,6 @@ fn declaration() -> Vec<u8> {
     bytes
 }
 
-/// `lead` zero bytes, `object`, and zero bytes that fill the window.
 fn stream(lead: usize, object: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0; lead];
     bytes.extend(object);

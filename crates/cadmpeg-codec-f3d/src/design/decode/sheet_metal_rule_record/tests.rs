@@ -47,7 +47,6 @@ fn a_rule_that_closes_states_its_name() {
     assert!(values(Rule::new(1), 0).unwrap().name.is_none());
 }
 
-/// A rule whose gap, relief and corner values differ.
 fn relieved(version: u32) -> Rule {
     Rule {
         three_bend_radius: Some(0.11),
@@ -222,8 +221,6 @@ fn a_truncated_rule_or_another_version_is_refused() {
     assert!(values(Rule::new(2), 0).is_none());
 }
 
-/// A version-1 rule body with the inline tail in place of its second name and
-/// the values after it.
 fn inline_tail_body() -> Vec<u8> {
     let entry = |bytes: &mut Vec<u8>, expression: &str, value: f64| {
         lp_utf16(bytes, expression);

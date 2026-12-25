@@ -11,8 +11,6 @@ use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{rows, scalar, wire};
 use crate::F3dCodec;
 
-/// The document and its last Extrude. Of the assumptions for the offsets, the
-/// direction to a target and the through-all controls, the decode charges none.
 fn last_extrude(bytes: &[u8]) -> (Value, Value) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -41,11 +39,6 @@ fn last_extrude(bytes: &[u8]) -> (Value, Value) {
     (ir, extrude)
 }
 
-/// The offset of 2 mm runs along the outward normal of the target face, and the
-/// neutral offset counts along the stated direction. The bottom face of the box
-/// lies ahead of the start and points against the direction. The 45 degree face
-/// lies behind the start in the whole profile and points against the direction
-/// too.
 #[test]
 fn a_target_face_offset_runs_along_its_outward_normal() {
     for (bytes, reversed) in [
@@ -76,8 +69,6 @@ fn a_target_face_offset_runs_along_its_outward_normal() {
     }
 }
 
-/// The Extrude ends at a plane at z = -12 mm with the normal +Z, behind its
-/// start, and travels against the profile normal.
 #[test]
 fn a_target_plane_offset_keeps_its_sense_against_the_travel() {
     let (ir, extrude) = last_extrude(include_bytes!(

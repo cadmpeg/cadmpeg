@@ -740,8 +740,6 @@ fn a_split_tool_states_its_extension_and_its_silhouette() {
     assert_eq!(silhouette, direction);
 }
 
-/// A combine's new component is omitted for `None`, refuses `null`, and
-/// names an occurrence when stated.
 #[test]
 fn a_combine_states_its_new_component_only_when_it_makes_one() {
     let mut combine = combines().pop().unwrap();
@@ -762,8 +760,6 @@ fn a_combine_states_its_new_component_only_when_it_makes_one() {
     refuses::<Combine>(&text.to_string());
 }
 
-/// A fixed-length array writes `null` for an unstated element and refuses
-/// another length.
 #[test]
 fn fixed_length_arrays_hold_their_length() {
     let flex = flexes().pop().unwrap();

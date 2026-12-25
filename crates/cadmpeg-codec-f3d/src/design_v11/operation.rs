@@ -6,8 +6,6 @@ use cadmpeg_ir::design::feature::{OperationFamily, TimelineMarker};
 
 use crate::records::feature::scope::DesignFeatureKind as Kind;
 
-/// The family that a source kind establishes, or the native kind of one whose
-/// family part 6 does not establish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Family {
     /// The §6 family of the operation.
@@ -16,10 +14,6 @@ pub(super) enum Family {
     Native(String, Option<TimelineMarker>),
 }
 
-/// Timeline item types that hold no parameter scope, with the name of the
-/// operation each stores: a new component's group scope, whose members are
-/// the component's creation and its occurrence step; the grounding of an
-/// occurrence; and a paste or body-to-component object.
 const ITEM_TYPES: &[(&str, &str, Option<TimelineMarker>)] = &[
     (
         "54F9ACE8-B5B8-4A6E-B582-64F629511DE4",
@@ -39,9 +33,6 @@ const ITEM_TYPES: &[(&str, &str, Option<TimelineMarker>)] = &[
     ("BA3059E4-4B23-4D02-9D18-E7BB95C991F3", "Paste", None),
 ];
 
-/// The family of a timeline item with no scope record, from its record's type
-/// GUID: the family of the feature kind the type stores, or the native kind
-/// the type names.
 pub(super) fn type_family(guid: &str) -> Family {
     let Some(kind) = crate::design::decode::scopes::parameter_scope::family::from_type_guid(guid)
     else {
@@ -54,7 +45,6 @@ pub(super) fn type_family(guid: &str) -> Family {
     family(&kind)
 }
 
-/// The family of a timeline item whose scope record is of `kind`.
 pub(super) fn family(kind: &Kind) -> Family {
     let family = match kind {
         Kind::Sketch => OperationFamily::Sketch,

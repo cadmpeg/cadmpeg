@@ -153,21 +153,16 @@ pub(crate) struct ReferenceSignature {
     second_field_offset: usize,
 }
 
-/// One-based catalog ordinals of the wide field tokens in front of the
-/// signature and of the value after it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ConsecutiveFields(u32);
 
 impl ConsecutiveFields {
-    /// Consecutive ordinals starting at `first`.
     pub(crate) fn new(first: u32) -> Option<Self> {
         first.checked_add(1).map(|_| Self(first))
     }
-    /// One-based catalog ordinal of the signature field.
     pub(crate) fn first(self) -> u32 {
         self.0
     }
-    /// One-based catalog ordinal of the field after the signature.
     pub(crate) fn second(self) -> u32 {
         self.0 + 1
     }
@@ -237,35 +232,28 @@ impl ReferenceSignatureToken {
 }
 
 impl ReferenceSignature {
-    /// One-based catalog ordinal of the signature field.
     pub(crate) fn first_field(&self) -> u32 {
         self.fields.first()
     }
-    /// One-based catalog ordinal of the field after the signature.
     pub(crate) fn second_field(&self) -> u32 {
         self.fields.second()
     }
-    /// Exact signature text.
     pub(crate) fn signature(&self) -> String {
         self.tokens
             .iter()
             .map(ReferenceSignatureToken::text)
             .collect()
     }
-    /// Variable compact atom preceding the nested signature frame.
     pub(crate) fn prefix(&self) -> ReferenceSignaturePrefix {
         self.prefix
     }
-    /// Offset of the first signature byte.
     #[cfg(test)]
     pub(crate) fn signature_offset(&self) -> usize {
         self.signature_offset
     }
-    /// Byte offset of the second field token within the value payload.
     pub(crate) fn second_field_offset(&self) -> usize {
         self.second_field_offset
     }
-    /// Source-ordered signature instructions.
     pub(crate) fn signature_program(&self) -> Vec<ReferenceSignatureInstruction> {
         let mut offset = self.signature_offset;
         self.tokens
@@ -278,7 +266,6 @@ impl ReferenceSignature {
             .collect()
     }
 
-    /// Instruction and token counts without materializing the program.
     pub(crate) fn instruction_and_token_counts(&self) -> (usize, usize) {
         let qualifier_count = self
             .tokens
@@ -535,7 +522,6 @@ pub(crate) enum EntityValuePacket {
 }
 
 impl EntityValuePacket {
-    /// Complete byte range occupied by this packet within its value payload.
     pub(crate) fn byte_range(&self) -> Option<std::ops::Range<usize>> {
         match self {
             Self::Numeric {
@@ -559,7 +545,6 @@ impl EntityValuePacket {
     }
 }
 
-/// Decode every exact packet in source order from a `7C07` value payload.
 #[must_use]
 pub(crate) fn value_packets(
     payload: &[u8],
@@ -766,20 +751,14 @@ fn parse_numeric_value_packet(
     (range.end == at).then_some((packet, range))
 }
 
-/// One length-closed `7C05` entity-table record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EntityRecord {
-    /// Byte offset of the `7C05` marker.
     pub(crate) pos: usize,
-    /// Byte between the `7C05` length and nested `7C06` marker.
     pub(crate) lead: u8,
-    /// Stored entity identity.
     pub(crate) entity_id: u32,
-    /// Inline body or nested definition/value frames.
     pub(crate) body: EntityBody,
 }
 
-/// Body of a length-closed `7C05` entity-table record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum EntityBody {
     /// Complete alternate inline body, including its lead byte.
@@ -798,7 +777,6 @@ pub(crate) enum EntityBody {
 }
 
 impl EntityRecord {
-    /// Total framed byte length.
     pub(crate) fn total_len(&self) -> usize {
         match &self.body {
             EntityBody::Inline(bytes) => 6 + bytes.len(),
@@ -811,7 +789,6 @@ impl EntityRecord {
         }
     }
 
-    /// Complete reference-signature view when the entire value payload has that production.
     pub(crate) fn reference_signature(&self) -> Option<ReferenceSignature> {
         match &self.body {
             EntityBody::Nested { value_payload, .. } => parse_reference_signature(value_payload),
@@ -820,7 +797,6 @@ impl EntityRecord {
     }
 }
 
-/// Parse every maximal contiguous run of length-closed `7C05` records.
 pub(crate) fn parse_runs(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -849,7 +825,6 @@ pub(crate) fn parse_runs(
     Ok(runs)
 }
 
-/// Identify 7C05 runs paired to object graphs without retaining record bodies.
 pub(crate) fn paired_object_graph_roots(data: &[u8]) -> std::collections::HashMap<usize, usize> {
     let mut roots = std::collections::HashMap::new();
     for candidates in parse_candidate_runs(data) {
@@ -928,9 +903,6 @@ enum EntityRecordLayout {
     Inline,
 }
 
-/// How many monotone paths reach one candidate. The run is unique only when
-/// exactly one path reaches its final layer, so paths beyond the second are
-/// never distinguished and never counted.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PathCount {
     None,
@@ -939,7 +911,6 @@ enum PathCount {
 }
 
 impl PathCount {
-    /// Paths reaching a candidate through either of two disjoint predecessors.
     fn join(self, other: Self) -> Self {
         match (self, other) {
             (Self::None, count) | (count, Self::None) => count,
@@ -1099,11 +1070,6 @@ fn parse_candidate_variants(data: &[u8], pos: usize) -> Option<EntityRecordCandi
     })
 }
 
-/// The only identity of a nested definition that opens with a compact prefix.
-///
-/// When the byte after the prefix is `EA` and the nonzero identity after it
-/// still lies in the definition frame, that delimiter is the record's only
-/// identity. A later `EA` is not a delimiter.
 fn compact_prefix_identity(
     data: &[u8],
     start: usize,
@@ -1680,7 +1646,6 @@ mod tests {
         );
     }
 
-    /// The bytes of a stamp can hold the identity delimiter.
     #[test]
     fn a_proxy_record_joins_the_run_with_its_one_identity() {
         let proxy = |stamp: &[u8], entity_id: u32| {

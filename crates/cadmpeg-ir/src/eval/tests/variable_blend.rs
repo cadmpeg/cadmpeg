@@ -613,8 +613,6 @@ fn cacheless_circular_variable_blend_rejects_an_undetermined_center_tangent() {
     .is_err());
 }
 
-/// The constant rolling ball of radius 3 between the planes `z = 0` and
-/// `x = 0`, with `slice` as its section-center curve.
 fn constant_rolling_ball_fixture(slice: CurveGeometry) -> (CadIr, SurfaceId) {
     let (mut ir, blend_surface) = variable_blend_eval_fixture(
         Point3::new(0.0, 0.0, 0.0),
@@ -967,8 +965,6 @@ fn cacheless_constant_rolling_ball_uses_its_spine_as_section_center() {
     .is_err());
 }
 
-/// Both surface routes of `surface` at `(u, v)` left the finite range at a
-/// point with no coordinate.
 fn both_routes_reach_no_coordinate(ir: &CadIr, surface: &SurfaceId, u: f64, v: f64) -> bool {
     let index = crate::index::ModelIndex::build(ir);
     let geometry = &ir
@@ -1170,9 +1166,6 @@ fn steep_plane_support() -> SurfaceGeometry {
     ))
 }
 
-/// The contacts `(3, v, 0)` and `(0, v, 3)` of a blend between the planes
-/// `z = 0` and `x = 0`, with `cross_section`, whose first support is
-/// [`steep_plane_support`].
 fn steep_support_blend_fixture(cross_section: VariableBlendCrossSection) -> (CadIr, SurfaceId) {
     let (mut ir, blend_surface) = variable_blend_eval_fixture(
         Point3::new(0.0, 0.0, 0.0),
@@ -1187,7 +1180,6 @@ fn steep_support_blend_fixture(cross_section: VariableBlendCrossSection) -> (Cad
     (ir, blend_surface)
 }
 
-/// The first support's partials at the contact `(3, 0.5, 0)` overflow.
 fn assert_first_support_partial_overflows(ir: &CadIr) {
     let index = crate::index::ModelIndex::build(ir);
     assert_eq!(

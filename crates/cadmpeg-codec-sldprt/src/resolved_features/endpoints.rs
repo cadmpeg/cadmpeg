@@ -1232,11 +1232,6 @@ fn unique_marker_pair(
     }
 }
 
-/// Resolve all accepted index pairs against the owner-consistent marker
-/// roster. A pair is successful only when both indices select one
-/// coordinate-bearing marker. Multiple successful pairs are equivalent only
-/// when they describe the same endpoint coordinates, in either direction.
-/// The marker IDs provide a stable tie-break for coincident markers.
 fn resolve_indexed_marker_candidates<'a>(
     candidates: impl IntoIterator<Item = Vec<&'a SketchInputEntity>>,
 ) -> (Vec<&'a SketchInputEntity>, bool) {
@@ -1914,7 +1909,6 @@ fn points_at_distance(first: [f64; 2], second: [f64; 2], distance: f64) -> bool 
     same_dimension_length((first[0] - second[0]).hypot(first[1] - second[1]), distance)
 }
 
-/// The indices that distance constraints join to `seed`, with `seed`.
 fn point_distance_component(seed: u32, neighbors: &HashMap<u32, Vec<(u32, f64)>>) -> Vec<u32> {
     let mut reached = HashSet::new();
     reached.insert(seed);
@@ -2198,19 +2192,15 @@ pub(super) fn extended_identity_inline_line_record(payload: &[u8], offset: usize
     View::u32_le_at(payload, offset + 130).is_some_and(|identity| !matches!(identity, 0 | u32::MAX))
 }
 
-/// Whether `center` is equally far from both `ends` and at neither.
 fn equidistant(ends: [[f64; 2]; 2], center: [f64; 2]) -> bool {
     let [first, second] = ends.map(|[u, v]| (u - center[0]).hypot(v - center[1]));
     first > 0.0 && same_dimension_length(first, second)
 }
 
-/// Whether two coordinate pairs are one point.
 fn same_marker_point(left: &[f64; 2], right: &[f64; 2]) -> bool {
     same_dimension_length(left[0], right[0]) && same_dimension_length(left[1], right[1])
 }
 
-/// The one centre of a curve among the point markers of its feature that are
-/// not its `endpoints` and that pass `centered`.
 fn point_marker_center(
     curve: &SketchInputEntity,
     markers: &[&SketchInputEntity],
@@ -5076,7 +5066,6 @@ pub(super) fn one_based_u16_endpoint_pair(
     Some([endpoint(relative)?, endpoint(relative + 2)?])
 }
 
-/// The one-based pair of [`one_based_u16_endpoint_pair`] when its ends differ.
 pub(super) fn distinct_one_based_u16_endpoint_pair(
     payload: &[u8],
     offset: usize,
@@ -5085,8 +5074,6 @@ pub(super) fn distinct_one_based_u16_endpoint_pair(
     one_based_u16_endpoint_pair(payload, offset, relative).filter(|[first, second]| first != second)
 }
 
-/// The two stored u16 endpoint words at `relatives`, when `admits` holds for
-/// each and they differ.
 pub(super) fn distinct_u16_endpoints(
     payload: &[u8],
     offset: usize,
@@ -5494,11 +5481,6 @@ pub(super) fn compact_indexed_curve_record_end(
     }
 }
 
-/// Return the class-declaration offset for a terminal sketch relation carrier.
-///
-/// The byte shape alone is not enough to remove a marker from sketch geometry:
-/// the caller must join this declaration to a parsed relation instance owned by
-/// the same feature.
 pub(super) fn terminal_relation_class_offset(payload: &[u8], offset: usize) -> Option<usize> {
     let current_terminal = payload.get(offset..offset + SKETCH_MARKER.len()) == Some(SKETCH_MARKER)
         && marker_native_code(payload, offset) == Some(2)
@@ -5567,12 +5549,6 @@ pub(super) fn wide_indexed_curve_endpoint_indices(
     one_based_u16_endpoint_pair(payload, offset, 64)
 }
 
-/// Recognize legacy profile curves whose endpoint fields are roster ordinals.
-///
-/// These records share the wide curve body with indexed records, but their
-/// endpoint namespace is the feature-local coordinate-bearing marker roster.
-/// Keep them outside `wide_indexed_curve_endpoint_indices`: that decoder's
-/// result is an object-index pair and feeds indexed-marker normalization.
 pub(super) fn legacy_wide_profile_roster_curve(payload: &[u8], offset: usize) -> bool {
     let common = payload.get(offset..offset + LEGACY_SKETCH_MARKER.len())
         == Some(LEGACY_SKETCH_MARKER)
@@ -5907,10 +5883,6 @@ pub(super) fn auxiliary_profile_record(payload: &[u8], offset: usize) -> bool {
         && compact_legacy_radial_circle_index(payload, offset).is_none()
 }
 
-/// A compact indexed curve whose endpoint namespace contains a relation
-/// marker is a relation display carrier, not an independent sketch curve.
-/// Profile curves use the same feature-local namespace, but both endpoint
-/// identifiers must resolve to distinct coordinate-bearing point markers.
 pub(super) fn relation_reference_curve_record(
     payload: &[u8],
     curve: &SketchInputEntity,
@@ -6000,7 +5972,6 @@ pub(super) fn relation_reference_curve_record(
         || matches!(second.kind(), SketchInputKind::Relation(_))
 }
 
-/// The head of a legacy line record that states a selected axis.
 fn legacy_selected_axis_head(payload: &[u8], offset: usize) -> bool {
     marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         && payload.get(offset + 23..offset + 27) == Some(&[0x04, 0x00, 0x02, 0x00])

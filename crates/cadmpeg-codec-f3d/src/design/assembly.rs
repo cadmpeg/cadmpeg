@@ -44,7 +44,6 @@ pub(crate) enum LegacyAsBuilt421Generation {
     Class457,
 }
 
-/// Operand-frame form for a non-axial `Assemble` scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AssemblyOperandFrameVariant {
     Standard,
@@ -60,8 +59,6 @@ pub(crate) enum AssemblyOperandFrameVariant {
 }
 
 impl AssemblyOperandFrameVariant {
-    /// Whether the scope lists its owners first and uses the wide
-    /// operand-path locator.
     pub(crate) fn is_wide_family(self) -> bool {
         matches!(self, Self::Wide | Self::CompactWide)
     }
@@ -82,7 +79,6 @@ pub(crate) fn variable_reference_assembly_generation(
     )
 }
 
-/// The operand, owner-lane, and locator layout of one assembly scope.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AssemblyScopeGeneration {
     operand_frame: Option<AssemblyOperandFrameVariant>,
@@ -97,7 +93,6 @@ enum AssemblyAlignmentLanes {
 }
 
 impl AssemblyScopeGeneration {
-    /// Classify the scope's three coupled layout projections.
     pub(crate) fn new(frame_length: u64, class_tag: &str, paired_class_tag: &str) -> Self {
         use AssemblyOperandFrameVariant::{
             Axial, Compact, CompactWide, LegacyClass388, Standard, Wide,
@@ -204,12 +199,10 @@ impl AssemblyScopeGeneration {
         }
     }
 
-    /// Operand-frame grammar admitted by the scope classes.
     pub(crate) fn operand_frame_variant(self) -> Option<AssemblyOperandFrameVariant> {
         self.operand_frame
     }
 
-    /// Half-open alignment range for the supplied owner count.
     pub(crate) fn alignment_lane_bounds(self, owner_count: usize) -> Option<(usize, usize)> {
         let fallback = match self.alignment {
             AssemblyAlignmentLanes::Variable(_)
@@ -224,7 +217,6 @@ impl AssemblyScopeGeneration {
         (owner_count == count).then_some((start, end))
     }
 
-    /// Marker offsets of the two ordered operand-path locators.
     pub(crate) fn operand_path_locator_offsets(self) -> Option<[usize; 2]> {
         self.locator_offsets
     }
@@ -274,7 +266,6 @@ pub(crate) fn joint_placed_identity_occurrences<'a>(
     direct + unnamed.min(documents.len())
 }
 
-/// The loss note for joint-placed identity occurrences, when there are any.
 pub(crate) fn joint_placed_occurrence_loss(
     joint_placed: usize,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
@@ -285,7 +276,6 @@ pub(crate) fn joint_placed_occurrence_loss(
     })
 }
 
-/// The count that a joint-placed occurrence note carries.
 fn joint_placed_count(note: &cadmpeg_ir::report::loss::LossNote) -> Option<usize> {
     if note.code != F3dLossCode::JointPlacedOccurrenceUnsolved.kind() {
         return None;
@@ -544,16 +534,11 @@ pub(crate) fn rigid_as_built_scope(scope: &DesignParameterScope) -> bool {
     RigidGroupLayout::for_scope(scope).is_some()
 }
 
-/// The kind code of an `As-built` joint without freedoms.
 const RIGID_JOINT_CODE: u32 = 0;
-/// The kind code of a rigid group.
 const RIGID_GROUP_CODE: u32 = 11;
 
-/// The type version of the joint record whose kind code `0` is read as in the
-/// later versions.
 const JOINT_CODE_ASSUMED_VERSION: u32 = 3;
 
-/// What an `As-built` scope in the rigid-group layout is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RigidAsBuilt {
     Joint,
@@ -573,8 +558,6 @@ impl RigidAsBuilt {
     }
 }
 
-/// The kind of `scope`, by its member count, and the kind code and the type
-/// version of its joint record. `None` in another layout.
 pub(crate) fn rigid_as_built_kind(
     scope: &DesignParameterScope,
     joint_version: Option<u32>,
@@ -602,7 +585,6 @@ pub(crate) fn rigid_as_built_kind(
     })
 }
 
-/// Whether the kind code of `scope` stands in the rigid-group layout.
 pub(crate) fn joint_code_holds(scope: &DesignParameterScope) -> bool {
     scope
         .assembly_alignment()
@@ -610,8 +592,6 @@ pub(crate) fn joint_code_holds(scope: &DesignParameterScope) -> bool {
         || rigid_as_built_scope(scope)
 }
 
-/// The placement-ordered `As-built` form, whose first four owners are
-/// `OffsetX`, `OffsetY`, `OffsetZ`, and `AngleZ` in local order.
 pub(crate) fn placement_ordered_as_built_scope(scope: &DesignParameterScope) -> bool {
     !rigid_as_built_scope(scope)
         && !ownerless_as_built_scope(scope)
@@ -655,8 +635,6 @@ fn path_wrapper_skips_index(locator: u32, path: u32, wrapper: u32) -> bool {
     locator.checked_add(1) == Some(path) && path.checked_add(2) == Some(wrapper)
 }
 
-/// Whether the wrapper of an operand path of `scope` can skip the index after
-/// the path record.
 pub(crate) fn typed_path_wrapper_gap(
     scope: &DesignParameterScope,
     locator: u32,
@@ -695,8 +673,6 @@ pub(crate) fn typed_path_wrapper_gap(
         })
 }
 
-/// Whether the wrapper of a path with the keys of `path` can skip an index: an
-/// `As-built` path has two keys, an `Assemble` path two or more.
 pub(crate) fn path_keys_allow_wrapper_gap(
     scope: &DesignParameterScope,
     path: &DesignAssemblyOperandPath,
@@ -708,7 +684,6 @@ pub(crate) fn path_keys_allow_wrapper_gap(
     }
 }
 
-/// Whether the wrapper of `path` skips the index after its one typed record.
 pub(crate) fn path_has_wrapper_gap(
     scope: &DesignParameterScope,
     path: &DesignAssemblyOperandPath,
@@ -725,7 +700,6 @@ pub(crate) fn path_has_wrapper_gap(
         )
 }
 
-/// Whether one typed record holds `path`: each record has four identity GUIDs.
 fn one_typed_record(path: &DesignAssemblyOperandPath) -> bool {
     path.admitted_by_type() && path.identity_guids().len() == 4
 }
@@ -865,7 +839,6 @@ pub(crate) fn wide_as_built_scope(scope: &DesignParameterScope) -> bool {
         || (placement_ordered_as_built_scope(scope) && !compact_placement_as_built_scope(scope))
 }
 
-/// Admit the legacy 383/258 assembly scope only as its exact generation.
 pub(super) fn legacy_class_383_258_scope(
     frame_length: u64,
     class_tag: &str,
@@ -877,7 +850,6 @@ pub(super) fn legacy_class_383_258_scope(
 }
 
 impl LegacyAsBuilt421Generation {
-    /// Owner-frame primary class for the six scalar lanes.
     pub(super) const fn owner_class_tag(self) -> &'static str {
         match self {
             Self::Class364 => "293",
@@ -887,7 +859,6 @@ impl LegacyAsBuilt421Generation {
         }
     }
 
-    /// Owner-frame paired class.
     const fn owner_paired_class_tag(self) -> &'static str {
         match self {
             Self::Class364 => "272",
@@ -897,7 +868,6 @@ impl LegacyAsBuilt421Generation {
         }
     }
 
-    /// Solved connector-frame primary class named by reference-table entry 8.
     pub(crate) const fn frame_class_tag(self) -> &'static str {
         match self {
             Self::Class364 => "376",
@@ -907,12 +877,10 @@ impl LegacyAsBuilt421Generation {
         }
     }
 
-    /// Solved connector-frame paired class.
     pub(super) const fn frame_paired_class_tag(self) -> &'static str {
         self.owner_paired_class_tag()
     }
 
-    /// Byte length from the solved frame primary header to its paired header.
     pub(super) const fn frame_length(self) -> usize {
         match self {
             Self::Class364 => 389,
@@ -921,7 +889,6 @@ impl LegacyAsBuilt421Generation {
         }
     }
 
-    /// Offset of the four-byte marker immediately before the solved matrix.
     pub(super) const fn matrix_prefix(self) -> usize {
         match self {
             Self::Class420 | Self::Class417 => 46,
@@ -929,7 +896,6 @@ impl LegacyAsBuilt421Generation {
         }
     }
 
-    /// Offset of the first f64 in the solved row-major matrix.
     pub(crate) const fn matrix_offset(self) -> usize {
         match self {
             Self::Class420 | Self::Class417 => 50,
@@ -937,7 +903,6 @@ impl LegacyAsBuilt421Generation {
         }
     }
 
-    /// Domain of the two limit lanes.
     pub(crate) const fn limit_kind(self) -> DesignAssemblyLimitKind {
         match self {
             Self::Class364 => DesignAssemblyLimitKind::Angular,
@@ -945,13 +910,11 @@ impl LegacyAsBuilt421Generation {
         }
     }
 
-    /// Whether source limit lanes are stored maximum then minimum.
     pub(crate) const fn reverse_limit_order(self) -> bool {
         matches!(self, Self::Class420 | Self::Class417)
     }
 }
 
-/// Admit one exact 421-byte `As-built` scope generation.
 pub(crate) fn legacy_as_built_421_generation(
     frame_length: u64,
     class_tag: &str,
@@ -969,7 +932,6 @@ pub(crate) fn legacy_as_built_421_generation(
     }
 }
 
-/// Assembly joints and the losses of the joint scopes that do not project.
 #[derive(Debug, Default)]
 pub(crate) struct AssemblyJointProjection {
     pub(crate) joints: Vec<ScopeJoint>,
@@ -1020,8 +982,6 @@ pub(crate) fn project_assembly_joints(
     )
 }
 
-/// Whether the second identity GUID of the root operand path `path` is the
-/// body context of a component of `stream`.
 fn names_component_body_context(
     path: &DesignAssemblyOperandPath,
     stream: &str,
@@ -1331,15 +1291,12 @@ fn scope_limits(
     }))
 }
 
-/// Finite limits whose maximum is at or above their minimum.
 fn ordered_limits(minimum: f64, maximum: f64) -> Option<(FiniteReal, FiniteReal)> {
     (minimum <= maximum)
         .then(|| Some((FiniteReal::new(minimum)?, FiniteReal::new(maximum)?)))
         .flatten()
 }
 
-/// The activation bytes of the motion record of the joint, or of the rigid
-/// group, of an `Assemble` or `As-built` scope.
 pub(crate) fn assemble_joint_activation(
     scope: &DesignParameterScope,
     motion: Option<&crate::records::feature::joint_motion::DesignJointMotion>,
@@ -1349,8 +1306,6 @@ pub(crate) fn assemble_joint_activation(
     })
 }
 
-/// The decoded motion of an `Assemble` scope's joint: the one motion of
-/// [`scope_joint_motions`].
 pub(crate) fn scope_joint_motion<'a>(
     scope: &DesignParameterScope,
     stream: &str,
@@ -1362,8 +1317,6 @@ pub(crate) fn scope_joint_motion<'a>(
     }
 }
 
-/// The decoded motions that bind to an `Assemble` scope's joint: those of its
-/// [`separate_joint::joint_record`].
 pub(crate) fn scope_joint_motions<'a>(
     scope: &DesignParameterScope,
     stream: &str,
@@ -1378,8 +1331,6 @@ pub(crate) fn scope_joint_motions<'a>(
         .collect()
 }
 
-/// Whether the one rotation of a motion stores limits and a maximum in its
-/// freedom entry that the joint record's maximum does not equal.
 pub(crate) fn conflicting_rotation_limits(
     motion: &crate::records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
@@ -1393,8 +1344,6 @@ pub(crate) fn conflicting_rotation_limits(
     }
 }
 
-/// Whether a rotation stores limits in its lane of the joint record and, in its
-/// freedom entry, a maximum that the maximum of the lane does not equal.
 pub(crate) fn conflicting_rotation_lane(
     code: u32,
     entry: Option<&crate::records::feature::joint_motion::DesignJointFreedomWord>,
@@ -1593,9 +1542,6 @@ fn project_assembly_joint(
     Ok(Some(joint))
 }
 
-/// The fixed joints of a rigid group's members after its first two, with the
-/// number of those joints whose operand paths carry occurrence identity lists
-/// and the number of members that do not project.
 #[derive(Default)]
 struct RigidGroupMemberJoints {
     joints: Vec<ScopeJoint>,
@@ -1838,8 +1784,6 @@ fn project_qualified_operands(
     ])
 }
 
-/// The current-document-root operand named by a `JointOrigin` scope whose
-/// solved frame projects.
 fn project_joint_origin_operand(
     scope_record_index: u32,
     stream: &str,

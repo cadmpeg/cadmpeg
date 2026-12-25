@@ -33,10 +33,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossKind;
 use std::collections::HashMap;
 
-/// Two equal bodies of faces 100 to 103 and 104 to 107. A face of the first
-/// body carries the names of Design references `n` and 9, and its copy in the
-/// second body carries the name of `n`. The recipe names face 100 in full, and
-/// its nodes bind a unique complete boundary on the copy, face 104, alone.
 fn copied_body() -> (DesignFaceOperand, AsmHistoricalTopology) {
     let mut topology = two_tetrahedra_topology();
     let names = (0..4).map(|face| face_name_tag(100 + face, "copied", &[face, 9]));
@@ -76,7 +72,6 @@ fn limit_group(usage: DesignExtrudeFaceRole) -> DesignConstructionOperandGroup {
     group
 }
 
-/// A start face at a stored offset, for a distance of 1.
 fn from_face(offset: f64) -> (TravelStart, TravelSides) {
     let start = TravelStart::Faces {
         group: GROUP.into(),
@@ -85,7 +80,6 @@ fn from_face(offset: f64) -> (TravelStart, TravelSides) {
     (start, TravelSides::One(distance(1.0)))
 }
 
-/// An end at a stored offset from a face.
 fn to_face(offset: f64) -> TravelEnd {
     TravelEnd::Faces {
         group: GROUP.into(),
@@ -111,10 +105,6 @@ fn inclined_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64, norma
     });
 }
 
-/// [`limit_in`], where the own face 100 lies at `own`, the bound face 104 at
-/// `bound`, and the cap 106 at `cap`. The outward normals point along the travel
-/// where `forward`, and else against it. Without `forward`, the states do not
-/// give them.
 fn limit(
     travels: (TravelStart, TravelSides),
     [own, bound, cap]: [f64; 3],
@@ -133,9 +123,6 @@ fn limit(
     limit_in(travels, (operand, topology), updated)
 }
 
-/// The face and the codes of the losses of the limit of an Extrude from a
-/// sketch in the plane at 0 along its normal. The Extrude gives the cap 106 and
-/// each face of `updated` another record.
 fn limit_in(
     travels: (TravelStart, TravelSides),
     recipe: (DesignFaceOperand, AsmHistoricalTopology),
@@ -144,8 +131,6 @@ fn limit_in(
     limit_after(travels, recipe, updated, Vec::new())
 }
 
-/// [`limit_in`], where the state before the Extrude follows the states
-/// `earlier`, newest first.
 fn limit_after(
     (start, sides): (TravelStart, TravelSides),
     (operand, topology): (DesignFaceOperand, AsmHistoricalTopology),
@@ -240,15 +225,12 @@ fn limit_after(
     (operand.resolved_face_slots, codes)
 }
 
-/// The selected face and the code of its loss.
 type Found = ([i64; 1], Option<F3dLossCode>);
 
-/// The heights of the planes, the updated faces and the result of [`limit`].
 type Case<'a> = ([f64; 3], &'a [i64], Found);
 
 const OWN: Found = ([100], Some(F3dLossCode::FeatureFaceRecipeOwnNameAssumed));
 const BOUND: Found = ([104], None);
-/// The bound face, which the states do not support alone.
 const ASSUMED: Found = (
     [104],
     Some(F3dLossCode::FeatureExtrudeFaceRecipeBoundFaceAssumed),
@@ -350,7 +332,6 @@ fn an_end_with_an_unread_offset_keeps_the_bound_face() {
     assert_limit(&unread, ASSUMED);
 }
 
-/// The bound face of the first row has no plane.
 #[test]
 fn a_bound_face_without_a_plane_stays() {
     for (bound, expected) in [(None, ASSUMED), (Some(20.0), OWN)] {
@@ -365,7 +346,6 @@ fn a_bound_face_without_a_plane_stays() {
     }
 }
 
-/// A plane that is not across the travel can be that of a side wall.
 #[test]
 fn a_cap_in_an_inclined_plane_does_not_support_an_end() {
     for (normal, expected) in [
@@ -405,8 +385,6 @@ fn a_limit_without_a_state_that_supports_its_own_face_alone_keeps_the_bound_face
     }
 }
 
-/// A state id that the history holds twice leaves the changes of the Extrude
-/// open. The Extrude updates the own face.
 #[test]
 fn a_bound_face_without_known_state_changes_is_assumed() {
     for (ids, expected) in [([8, 9], OWN), ([9, 9], ASSUMED)] {

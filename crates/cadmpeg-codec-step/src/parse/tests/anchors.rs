@@ -109,8 +109,6 @@ fn parser_resolves_cyclic_local_references_to_null_values() {
     );
 }
 
-/// The anchor values and the parameters of instance `#1` of an exchange with
-/// the given ANCHOR entries and instance parameters.
 fn resolved_anchors(
     anchors: &str,
     parameters: &str,

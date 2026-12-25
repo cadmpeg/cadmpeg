@@ -23,7 +23,6 @@ use crate::test_support::test_formula::{
 use crate::test_support::test_parameters::{inputs, name, stored, text, Value};
 use crate::CatiaCodec;
 
-/// The count that opens the message of the loss `code`.
 fn loss_count(decoded: &DecodeResult, code: crate::loss::CatiaLossCode) -> Option<usize> {
     let loss = decoded
         .report()

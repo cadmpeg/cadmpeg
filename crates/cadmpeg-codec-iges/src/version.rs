@@ -21,7 +21,6 @@ pub(crate) enum DialectRecovery<'a> {
     Unverified(UnverifiedDialectRecovery<'a>),
 }
 
-/// Why the selected Global table was not verified for the source declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UnverifiedDialectRecovery<'a> {
     /// Field 23 does not read as an integer; the specification default stood in.
@@ -86,10 +85,6 @@ impl VersionFlag {
     ];
     const MIN: i64 = 1;
 
-    /// The entry after this one in the version table.
-    ///
-    /// Exhaustive over the variants, so a new version must state its place and
-    /// the const block above then proves `ALL` carries it.
     const fn next(self) -> Option<Self> {
         match self {
             Self::V1_0 => Some(Self::AnsiY1426M1981),
@@ -106,7 +101,6 @@ impl VersionFlag {
         }
     }
 
-    /// Returns the exact table entry, without applying postprocessor recovery.
     pub(crate) const fn exact(value: i64) -> Option<Self> {
         let mut index = 0;
         while index < Self::ALL.len() {

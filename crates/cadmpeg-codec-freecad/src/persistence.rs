@@ -50,30 +50,20 @@ struct DependencyInfo {
     order: usize,
 }
 
-/// Recovered persistence graph.
 pub(crate) struct Graph {
-    /// Declared objects.
     pub(crate) objects: Vec<ObjectRecord>,
-    /// Dynamic extensions.
     pub(crate) extensions: Vec<ExtensionRecord>,
-    /// Document and object properties.
     pub(crate) properties: Vec<PropertyRecord>,
-    /// Diagnostics for source-only persistence metadata.
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// The properties one unreadable archive entry removes from the graph.
 #[derive(Debug, Default)]
 pub(crate) struct UnreadableDrops {
-    /// Ids of the dropped properties.
     pub(crate) records: Vec<String>,
 }
 
 const EXACT_SHAPE_TYPE: &str = "Part::PropertyPartShape";
 
-/// The side files a Geometry property needs to hold its value: the entry
-/// of an exact shape's direct `Part` carrier, or of a mesh or point-cloud
-/// value root. A geometry list stores its value inline.
 fn payload_side_files(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     property: &PropertyRecord,
@@ -95,8 +85,6 @@ fn payload_side_files(
         .collect())
 }
 
-/// Drops every Geometry property whose payload is in an unreadable archive
-/// entry. The owning object keeps every other property it read.
 pub(crate) fn drop_unreadable(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &mut Graph,
@@ -130,12 +118,6 @@ pub(crate) fn drop_unreadable(
     Ok(drops)
 }
 
-/// Required property payload references must resolve, except the one an exact
-/// shape names: a missing shape entry is a loss and the other shapes stay.
-/// Missing naming sidecars stay in exact value XML, but cannot enter the
-/// admitted reference graph.
-/// An entry in `given_up` is absent because the decode gave it up; that
-/// give-up states the loss, so the reference to it adds no note.
 pub(crate) fn resolve_side_entries(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     properties: &mut [PropertyRecord],
@@ -186,15 +168,12 @@ pub(crate) fn resolve_side_entries(
     Ok(())
 }
 
-/// Whether a value attribute `attribute` of a property of type `type_name`
-/// names an archive entry.
 pub(crate) fn names_side_entry(type_name: &str, attribute: &str) -> bool {
     (matches!(attribute, "file" | "File") && !is_xlink_type(type_name))
         || (property_family(type_name) == PropertyFamily::File
             && matches!(attribute, "name" | "Name"))
 }
 
-/// Recover the persistence graph from an already admitted document.
 pub(crate) fn parse_document(
     xml: &XmlDocument<'_>,
     schema: Vocabulary,
@@ -517,7 +496,6 @@ pub(crate) fn parse_document(
     })
 }
 
-/// XML element boundaries and identities own the population, not its redundant count.
 fn check_count(
     node: roxmltree::Node<'_, '_>,
     field: &str,

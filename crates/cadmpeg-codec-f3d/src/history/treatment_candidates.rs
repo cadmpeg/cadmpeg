@@ -155,9 +155,6 @@ pub(super) fn treatment_edge_candidates<'a>(
     (radii_out, transitions_out)
 }
 
-/// Each edge that two of `supports` share, after those two supports, in the
-/// order of `supports`. `boundaries` holds the edges of the faces of the input
-/// state; a support that it lacks shares no edge.
 pub(super) fn shared_support_edges<'a>(
     supports: &'a [i64],
     boundaries: &'a BoundaryEdges,
@@ -174,9 +171,6 @@ pub(super) fn shared_support_edges<'a>(
         })
 }
 
-/// Each of `inserted_faces` on a carrier that the preceding state lacks, with
-/// that carrier, its support faces in the preceding state, and whether the
-/// supports are complete.
 pub(super) fn treatment_face_supports(
     inserted_faces: &[i64],
     result: &AsmHistoricalTopology,

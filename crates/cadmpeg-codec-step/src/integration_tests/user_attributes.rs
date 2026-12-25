@@ -45,9 +45,6 @@ fn text_attributes(result: &DecodeResult) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Every user-defined attribute that a specimen's attribute validation
-/// property counts on the part is found, read or reported: no part count
-/// differs or fails to read.
 #[test]
 fn each_specimen_states_as_many_part_attributes_as_the_decode_finds() {
     for name in SPECIMENS {

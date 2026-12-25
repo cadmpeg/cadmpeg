@@ -5,16 +5,12 @@ use std::collections::BTreeSet;
 
 use crate::container::Container;
 
-/// Reference code of the entries whose order the part references follow.
 const ORDER_CODE: &str = "O";
-/// Reference code of the entries that restrict the ordered children.
 const RESTRICT_CODE: &str = "R";
 
-/// Child-part names in the order of the ascending distinct part references.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(in crate::native) struct AssemblyChildren {
     pub(in crate::native) names: Vec<String>,
-    /// `O` children without an `R` entry were removed from the order.
     pub(in crate::native) restricted: bool,
 }
 
@@ -23,9 +19,6 @@ fn is_part_name(name: &str) -> bool {
         .is_some_and(|(stem, extension)| !stem.is_empty() && extension.eq_ignore_ascii_case("prt"))
 }
 
-/// Child names of the `O` entries in first serialized order, without the
-/// owning part at string ordinal zero. When a child has an `R` entry, the
-/// children without one leave the order.
 fn ordered_children(strings: &[String], entries: &[[u32; 4]]) -> AssemblyChildren {
     let mut ordered = Vec::new();
     let mut seen = BTreeSet::new();

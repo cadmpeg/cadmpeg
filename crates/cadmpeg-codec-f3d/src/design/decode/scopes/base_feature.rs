@@ -31,8 +31,6 @@ fn marked_u64_reference(bytes: &[u8], marker_offset: usize, marker_value: u8) ->
     View::u64_le_at(bytes, marker_offset + 1)
 }
 
-/// Whether the block at `at` stores only a true `TagBodyBasedOnFaces` and a
-/// zero byte follows it.
 fn is_body_based_on_faces(bytes: &[u8], at: usize) -> bool {
     PropertyBlock::read(bytes, at).is_some_and(|properties| {
         properties.count() == 1
@@ -688,7 +686,6 @@ fn read_base_feature_entry_at(
     Some(entry)
 }
 
-/// Reads the marked null reference at `at` and returns its flag.
 fn marked_null_reference_flag(bytes: &[u8], at: usize) -> Option<bool> {
     if bytes.get(at + null_count::NULL_REFERENCE_MARKER) != Some(&1)
         || bytes.get(at + null_count::NULL_REFERENCE..at + null_count::NULL_REFERENCE_FLAG)
@@ -704,8 +701,6 @@ fn marked_null_reference_flag(bytes: &[u8], at: usize) -> Option<bool> {
     }
 }
 
-/// Repeated-run form selected by the count field of a result-body envelope
-/// whose class pair has no row of its own.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UnclassedResultBodyCount {
     /// `u8 1`, six zero bytes, u32 count: the passive references repeat.
@@ -739,23 +734,13 @@ fn unclassed_result_body_count(
     }
 }
 
-/// Distance from the null GUID length field of the typed zero-body form to
-/// the scope kind.
 const TYPED_ZERO_BODY_GUID_COUNT_BEFORE_KIND: usize = 142;
-/// Offset of the kind payload in a zero-body frame with a 76-byte scope tail.
 const ZERO_BODY_SHORT_TAIL_KIND_OFFSET: u64 = 157;
-/// Distance from the end of the kind payload to the previous history-state
-/// identity in a 76-byte scope tail.
 const SHORT_TAIL_PREVIOUS_STATE: u64 = 30;
-/// Length of a zero-body frame with a 77-byte scope tail, less its kind
-/// payload.
 const ZERO_BODY_LENGTH: u64 = 234;
 /// UTF-16 length in bytes of the kind `Base Feature`.
 const ENGLISH_KIND_LENGTH: u64 = 24;
 
-/// Length in bytes of the kind payload of `scope`: the stored code-unit count
-/// where the payload ends at the feature ordinal, else that of `Base Feature`.
-/// The kind name follows the language of the design.
 fn kind_length(bytes: &[u8], scope: &DesignParameterScope) -> u64 {
     usize::try_from(scope.kind_offset())
         .ok()
@@ -767,7 +752,6 @@ fn kind_length(bytes: &[u8], scope: &DesignParameterScope) -> u64 {
         .unwrap_or(ENGLISH_KIND_LENGTH)
 }
 
-/// Length of the frame of `scope` less its kind payload.
 fn length_without_kind(bytes: &[u8], scope: &DesignParameterScope) -> Option<u64> {
     scope.frame_length().checked_sub(kind_length(bytes, scope))
 }
@@ -830,12 +814,9 @@ fn exact_typed_zero_body_base_feature(
     })
 }
 
-/// Paste object whose owned scope stores the pasted bodies.
 pub(crate) const PASTE_BODIES_TYPE_GUID: &str = "BA3059E4-4B23-4D02-9D18-E7BB95C991F3";
-/// Body-to-component object whose owned scope stores the moved bodies.
 pub(crate) const BODY_TO_COMPONENT_TYPE_GUID: &str = "56225BC7-69B7-446A-9AEA-6AA25BC7806E";
 
-/// A timeline object's reference to the Base Feature scope it owns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct TimelineBodyOwner {
     record: u32,
@@ -861,8 +842,6 @@ impl TimelineBodyOwner {
         self.keeps_sources
     }
 
-    /// Whether this is the paste object `record`, whose owned scope states
-    /// the source and the copy of each pasted body.
     pub(super) fn is_copy_paste(&self, record: u32) -> bool {
         self.keeps_sources && self.record == record
     }
@@ -950,8 +929,6 @@ fn name_after_key(
     })
 }
 
-/// Index the paste and body-to-component timeline objects that name each
-/// scope, in ascending object record order.
 pub(super) fn timeline_body_owners<'a>(
     bytes: &[u8],
     records: &crate::metastream::IndexedRecordOffsets,
@@ -1038,8 +1015,6 @@ fn parse_timeline_body_owner(
     ))
 }
 
-/// Read the counted GUID pair of each pasted body after the body runs: the
-/// first GUID of each pair and the offset of its code units.
 fn paste_source_pairs(bytes: &[u8], at: usize, body_count: usize) -> Option<Vec<PasteGuidPair>> {
     if bytes.get(at + paste_pairs::MARKER) != Some(&1)
         || bytes.get(at + paste_pairs::ZERO_RUN_4..at + paste_pairs::PAIR_COUNT)? != [0; 4]
@@ -1070,24 +1045,16 @@ fn paste_source_pairs(bytes: &[u8], at: usize, body_count: usize) -> Option<Vec<
         .collect()
 }
 
-/// One GUID pair of a paste: the browser-node GUID of the source body and the
-/// scene-node GUID that the copy's body presentation stores.
 struct PasteGuidPair {
     source: String,
     source_offset: u64,
     copy: String,
 }
 
-/// The joins that name the source and the copy of each pasted body.
 #[derive(Default)]
 pub(super) struct PasteNodes {
-    /// Browser-node GUID, in lower case, to the Design entity suffix of the
-    /// node; `None` when two typed browser-node frames store the GUID.
     pub(super) sources: HashMap<String, Option<u64>>,
-    /// Body-presentation entity to the scene-node GUID it stores, in lower
-    /// case.
     pub(super) copies: HashMap<u64, String>,
-    /// Body group to the source body that its one member selects.
     pub(super) groups: HashMap<u64, DesignPasteSource>,
 }
 
@@ -1263,9 +1230,6 @@ pub(super) fn exact_timeline_owned_base_feature(
     )))
 }
 
-/// The source of each copy of a paste object that keeps its sources: the
-/// source that its GUID pair names, else the one that its body group selects.
-/// `runs_end` is the offset after the body runs of `scope`.
 fn copy_sources(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -1378,7 +1342,6 @@ fn exact_wide_shifted_zero_body_base_feature(
     shifted_zero_body_construction(bytes, scope, start)
 }
 
-/// Read the zero-body frame that stores a `TagBodyBasedOnFaces` property block.
 fn exact_property_zero_body_base_feature(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -1407,8 +1370,6 @@ fn exact_property_zero_body_base_feature(
     )
 }
 
-/// Read a zero-body frame from its shared-metadata marker on, where the marker
-/// is at its offset in the shifted wide form counted from `base`.
 fn shifted_zero_body_construction(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -1486,8 +1447,6 @@ fn shifted_zero_body_construction(
     })
 }
 
-/// Body entity suffixes of each Base Feature in one Design `BulkStream` whose
-/// ordinary result run stores `1` in the byte before its shared metadata record.
 pub(crate) fn flagged_base_feature_body_entities(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
@@ -1529,8 +1488,6 @@ pub(super) fn exact_base_feature_construction(
     exact_base_feature_construction_flagged(bytes, scope).map(|found| found.map(|(value, _)| value))
 }
 
-/// The construction of a Base Feature scope and whether its ordinary result-run
-/// form stores `1` in the byte before the shared metadata record.
 pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -2004,11 +1961,8 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
 /// Distance from the LP-UTF16 GUID length of the scope tail to its reference
 /// count.
 const TYPED_RESULT_BODY_GUID_BEFORE_REFERENCE_COUNT: u64 = 79;
-/// Distance from the reference count to the scope kind with one typed
-/// reference in the table: the count, the reference, and eight bytes.
 const TYPED_RESULT_BODY_KIND_AFTER_REFERENCE_COUNT: u64 = 12 + 51;
 
-/// The 51-byte typed local reference at `at`: its u64 target and type GUID.
 fn typed_local_target(bytes: &[u8], at: usize) -> Option<(u64, &str)> {
     use crate::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
     let mut next = at;
@@ -2017,7 +1971,6 @@ fn typed_local_target(bytes: &[u8], at: usize) -> Option<(u64, &str)> {
     Some((target, guid?))
 }
 
-/// One 55-byte body-run element: a typed Body reference and its member.
 fn typed_body_run_entry(bytes: &[u8], cursor: &mut usize) -> Option<DesignBaseFeatureEntry<u64>> {
     use crate::layout::timeline_owned_base_feature_typed_body_entry as typed_row;
     let at = *cursor;
@@ -2056,7 +2009,6 @@ fn typed_plain_entry<'a>(
     ))
 }
 
-/// The length of a `TagBodyBasedOnFaces` property block with its marker.
 const BODY_BASED_ON_FACES_PROPERTY_LENGTH: usize =
     class_377::PARAMETER_REFERENCE_GROUP_MARKER - class_377::TAG_BODY_BASED_ON_FACES_MARKER;
 
@@ -2257,12 +2209,8 @@ fn exact_typed_result_bodies(
     )))
 }
 
-/// Kind-offset increase per body of a suffix result-body frame: one entity
-/// entry, one repeated entry and one result entry.
 const SUFFIX_RESULT_BODY_KIND_STRIDE: usize = 37;
-/// Kind offset of a suffix result-body frame less one stride per body.
 const SUFFIX_RESULT_BODY_KIND_BASE: usize = 169;
-/// Distance from the end of the zero tail to the scope kind.
 const SUFFIX_RESULT_BODY_TAIL_END_BEFORE_KIND: usize = 102;
 
 /// The suffix result-body form: u32 `N` at offset 20, `N` body entries, the

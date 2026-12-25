@@ -124,7 +124,6 @@ pub enum RevisionCacheForm<P = RevisionSurfaceParameterization> {
 }
 
 impl<P> RevisionCacheForm<P> {
-    /// State the fit tolerance this form carries for its solved cache.
     pub(super) fn write_fit_tolerance(&mut self, write: ToleranceWrite) -> RevisionCacheWrite {
         match self {
             Self::SolvedCache { fit_tolerance } => {
@@ -201,7 +200,6 @@ pub enum VariableBlendCache<R = f64> {
 }
 
 impl<R> VariableBlendCache<R> {
-    /// Scale the tolerance only when this cache carries a solved one.
     pub(super) fn scale_fit_tolerance(
         &mut self,
         scale: crate::scalar::PositiveReal,
@@ -276,7 +274,6 @@ pub struct RevisionSurfaceParameterization<R = f64> {
 }
 
 impl<R> Default for RevisionSurfaceParameterization<R> {
-    /// Absent interval bounds and zero enums.
     fn default() -> Self {
         Self {
             u_interval: [None, None],
@@ -770,8 +767,6 @@ pub enum RevisionCompoundLoftTail<T, S = f64> {
 }
 
 impl<T> RevisionCompoundLoftTail<T> {
-    /// The tail with admitted bounds, absent when a stored bound is not
-    /// finite.
     pub(super) fn admit(self) -> Option<RevisionCompoundLoftTail<T, FiniteReal>> {
         Some(match self {
             Self::Unbounded {} => RevisionCompoundLoftTail::Unbounded {},

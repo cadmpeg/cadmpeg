@@ -54,9 +54,6 @@ fn cached_void_roots_preserve_the_outer_shell_role() {
     });
 }
 
-/// Adds `records` and unused points to `source`, decodes its geometry and then
-/// its topology, and checks that one hundred faces on the shared shell resolve
-/// their pcurves.
 #[track_caller]
 fn assert_every_pcurve_resolves(source: &str, mut records: String) {
     for id in 10_000..11_000 {

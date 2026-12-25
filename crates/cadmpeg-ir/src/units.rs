@@ -90,9 +90,6 @@ pub const COINCIDENCE_TOLERANCE: f64 = 0.01;
 /// the largest magnitude that enters the evaluation: 2⁻⁴⁴.
 pub(crate) const EVALUATION_RESOLUTION: f64 = 5.684_341_886_080_802e-14;
 
-/// The tolerance in force where a rule compares positions of faces, edges,
-/// and vertices: the largest of their `tolerances`, each that states none
-/// taking `linear`, and `linear` where the rule compares none.
 pub(crate) fn tolerance_in_force(
     linear: crate::scalar::PositiveLength,
     tolerances: &[Option<f64>],
@@ -187,8 +184,6 @@ impl<const N: usize> PartialEq<[f64; N]> for FiniteVector<N> {
 }
 
 impl<const N: usize> From<[crate::scalar::FiniteReal; N]> for FiniteVector<N> {
-    /// Carry finite scalars as coordinates. Every scalar is finite, so
-    /// nothing is checked.
     fn from(value: [crate::scalar::FiniteReal; N]) -> Self {
         Self(value.map(crate::scalar::FiniteReal::get))
     }
@@ -210,16 +205,12 @@ impl<const N: usize> IntoIterator for FiniteVector<N> {
 }
 
 impl From<crate::topology::ParameterInterval> for FiniteVector<2> {
-    /// Carry an interval's endpoints. The interval admits only finite
-    /// endpoints, so nothing is checked.
     fn from(value: crate::topology::ParameterInterval) -> Self {
         Self(value.endpoints())
     }
 }
 
 impl From<crate::topology::IncreasingParameterInterval> for FiniteVector<2> {
-    /// Carry an increasing interval's endpoints. The interval admits only
-    /// finite endpoints, so nothing is checked.
     fn from(value: crate::topology::IncreasingParameterInterval) -> Self {
         Self(value.endpoints())
     }
@@ -724,8 +715,6 @@ impl UnitVector3 {
         Self(Vector3::new(first, 0.0, second))
     }
 }
-/// Divide `value` by `largest`, its nonzero largest component magnitude, and
-/// then by the `hypot` length of the quotients.
 fn divided_by_largest_component(value: Vector3, largest: f64) -> Vector3 {
     let scaled = [value.x / largest, value.y / largest, value.z / largest];
     let length = scaled[0]
@@ -1278,15 +1267,12 @@ impl From<FinitePoint2> for Point2 {
     }
 }
 impl From<HypotDirection2> for FinitePoint2 {
-    /// Keep the finite coordinates of an admitted planar direction.
     fn from(value: HypotDirection2) -> Self {
         let [u, v] = value.get();
         Self(Point2::new(u, v))
     }
 }
 impl From<FinitePoint2> for FiniteVector<2> {
-    /// Carry a finite point's coordinates. Every coordinate is finite, so
-    /// nothing is checked.
     fn from(value: FinitePoint2) -> Self {
         Self([value.0.u, value.0.v])
     }
@@ -1338,8 +1324,6 @@ impl From<NonzeroPoint2> for Point2 {
     }
 }
 impl From<NonzeroPoint2> for FinitePoint2 {
-    /// Carry an admitted direction as a point. The nonzero admission
-    /// requires finite coordinates, so no admission can refuse it.
     fn from(value: NonzeroPoint2) -> Self {
         Self(value.0)
     }
@@ -1460,7 +1444,6 @@ impl FinitePoint3 {
         ))
     }
 
-    /// Admit every point, or none of them.
     pub(crate) fn array<const N: usize>(values: [Point3; N]) -> Option<[Self; N]> {
         values
             .iter()
@@ -1476,7 +1459,6 @@ impl FinitePoint3 {
 }
 
 impl From<FiniteVector<3>> for FinitePoint3 {
-    /// Carry three admitted finite coordinates into a model-space point.
     fn from(value: FiniteVector<3>) -> Self {
         let [x, y, z] = value.get();
         Self(Point3::new(x, y, z))
@@ -1524,7 +1506,6 @@ impl FiniteVector3 {
         Self(Vector3::new(-self.0.x, -self.0.y, -self.0.z))
     }
 
-    /// Admit every vector, or none of them.
     pub(crate) fn array<const N: usize>(values: [Vector3; N]) -> Option<[Self; N]> {
         values
             .iter()
@@ -1548,7 +1529,6 @@ checked_feature_geometry!(
 );
 
 impl From<UnitVector3> for FiniteVector3 {
-    /// Carry an admitted unit direction as a finite displacement. Its components are finite, so no admission can refuse it.
     fn from(value: UnitVector3) -> Self {
         Self(*value.as_raw())
     }
@@ -1592,8 +1572,6 @@ impl Transform {
 }
 
 impl From<NonzeroVector3> for FiniteVector3 {
-    /// Carry an admitted direction as a finite displacement. A finite squared
-    /// norm states finite components, so no admission can refuse it.
     fn from(value: NonzeroVector3) -> Self {
         Self(value.0)
     }
@@ -2600,7 +2578,6 @@ mod tests {
         assert!(route(UnitVector3::Z_AXIS, UnitVector3::X_AXIS, skewed).is_none());
     }
 
-    /// `route` keeps `axis` and the X reference, and `from_units` gives the same frame.
     #[track_caller]
     fn assert_admits_axis(route: RightHandedRoute, axis: UnitVector3, message: &str) {
         let frame = route(axis, UnitVector3::X_AXIS, UnitVector3::Y_AXIS).expect(message);

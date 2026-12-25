@@ -71,9 +71,7 @@ pub(in crate::design_v11) struct Latest<'a> {
     pub(in crate::design_v11) at: &'a Position,
     pub(in crate::design_v11) names: &'a BTreeMap<EntityRef, NameEntry>,
     pub(in crate::design_v11) evaluations: &'a mut [Evaluation],
-    /// The sketch geometry the caps of each extrusion are read against.
     pub(in crate::design_v11) caps: Option<&'a Caps<'a>>,
-    /// The operation that each break corner states from its records.
     pub(in crate::design_v11) corner_breaks: &'a BTreeMap<FeatureId, FeatureOperation>,
 }
 
@@ -82,25 +80,15 @@ pub(in crate::design_v11) struct Between {
     pub(in crate::design_v11) evaluations: Vec<Evaluation>,
     pub(in crate::design_v11) records: usize,
     pub(in crate::design_v11) annotations: Annotations,
-    /// The operations whose picks resolve in the state before them.
     pub(in crate::design_v11) resolved: Vec<Resolved>,
-    /// Generated-identity blend edge picks whose geometry is unavailable in
-    /// the resolved input state, by feature.
     pub(in crate::design_v11) blend_unavailable: Vec<BlendUnavailable>,
     /// The stored states beside each break corner.
     corner_solids: Vec<CornerSolid>,
-    /// What the states beside each break corner that stays native do not
-    /// state.
     pub(in crate::design_v11) corners_unproven: BTreeMap<FeatureId, &'static str>,
-    /// The extrusions whose caps give their profile regions.
     pub(in crate::design_v11) regions: Vec<Regions>,
-    /// Hole starts whose input state carries the start list on at least one
-    /// face. The later pass names a start only from the faces the current
-    /// body still holds on the placement sketch's plane.
     pub(in crate::design_v11) hole_start_carriers: Vec<HoleStartCarriers>,
 }
 
-/// A stored state beside a break corner.
 struct CornerSolid {
     feature: FeatureId,
     side: CornerSide,
@@ -120,8 +108,6 @@ pub(in crate::design_v11) struct HoleStartCarriers {
     at: Evaluated,
 }
 
-/// The profile regions of an extrusion that its caps in its own stored state
-/// bound.
 pub(in crate::design_v11) struct Regions {
     pub(in crate::design_v11) feature: FeatureId,
     pub(in crate::design_v11) picks: cadmpeg_ir::design::selection::OrderedSelection,
@@ -145,8 +131,6 @@ pub(in crate::design_v11) struct BlendUnavailable {
     pub(in crate::design_v11) reasons: Vec<&'static str>,
 }
 
-/// Operations, blend edges, hole starts, and break corners read from one
-/// stored state.
 #[derive(Default)]
 struct ResolvedFromState {
     resolved: Vec<Resolved>,
@@ -156,10 +140,6 @@ struct ResolvedFromState {
 }
 
 impl Between {
-    /// State each break corner of `stated` whose shape the states beside it
-    /// prove. `current` holds the surfaces of the current state, which stands
-    /// for a state after the feature that is not stored. `parameters` hold the
-    /// sizes.
     fn prove_corners(
         &mut self,
         stated: &BTreeMap<FeatureId, FeatureOperation>,
@@ -200,9 +180,6 @@ impl Between {
         self.corner_solids.clear();
     }
 
-    /// Keep the resolved picks that read a state of the configuration `active`
-    /// alone, and mark what the decoder derived of them. `others` are the
-    /// states of the part beside those between features.
     fn settle(&mut self, active: Option<&ConfigurationId>, others: &[Evaluation]) {
         let elsewhere = others
             .iter()
@@ -234,8 +211,6 @@ impl Between {
     }
 }
 
-/// The current geometry's faces, the stored lists they carry, and the timeline
-/// position of the feature that made each of them.
 pub(in crate::design_v11) fn current_faces<'a>(
     identities: &'a [NativeIdentity<FaceId>],
     makers: &'a HashMap<&'a FaceId, usize>,
@@ -251,9 +226,6 @@ pub(in crate::design_v11) fn current_faces<'a>(
     }
 }
 
-/// Name a hole start from the input-state faces the current body still holds
-/// on the placement sketch's plane, or from the faces of one body of the
-/// current geometry when that state supplies none of them.
 pub(in crate::design_v11) fn apply_plane_starts(
     features: &mut [Feature],
     starts: &[HoleStartCarriers],
@@ -271,10 +243,6 @@ pub(in crate::design_v11) fn apply_plane_starts(
     hole_start::apply_plane_starts(features, &carriers, current, sketches, entities)
 }
 
-/// State the radius law of each variable fillet whose blend in `geometry`
-/// proves it, and mark it in `annotations` as derived. `parameters` states the
-/// radii, and `makers` holds the position in `features` of the feature that made
-/// each face.
 pub(in crate::design_v11) fn apply_radius_laws(
     features: &mut [Feature],
     parameters: &[DesignParameter],
@@ -292,8 +260,6 @@ pub(in crate::design_v11) fn apply_radius_laws(
     Ok(())
 }
 
-/// Emit a named loss when any fillet or chamfer edge selected by generated
-/// identity still carries no source curve or midpoint geometry.
 pub(in crate::design_v11) fn blend_edge_geometry_losses(
     features: &[Feature],
     unavailable: &[BlendUnavailable],
@@ -745,8 +711,6 @@ impl Held<'_> {
         })
     }
 
-    /// The stored lists of the faces of the state. A stored evaluation keeps
-    /// the lists in the native names of the state's own name entries.
     fn identities<'n>(&self, names: &Names<'n>) -> Cow<'n, [NativeIdentity<FaceId>]> {
         match self {
             Self::Current { .. } => Cow::Borrowed(names.identities()),
@@ -764,10 +728,6 @@ impl Held<'_> {
     }
 }
 
-/// The stored lists of the faces a state keeps in its name entries: a face's
-/// native name is one `FACE_ID_2001` list, or the lists of the faces it
-/// merged, end to end, of which the decoder delimits those whose class states
-/// its own words.
 fn face_identities(names: &BTreeMap<EntityRef, Option<NameEntry>>) -> Vec<NativeIdentity<FaceId>> {
     let mut identities = Vec::new();
     for (entity, entry) in names {
@@ -798,9 +758,6 @@ fn face_identities(names: &BTreeMap<EntityRef, Option<NameEntry>>) -> Vec<Native
     identities
 }
 
-/// The lists of a state, given the lists of the state it rests on and those
-/// its own decode states: a face the decode states carries the decode's
-/// lists, and every other face the lists of the state it rests on.
 fn state_identities(
     base: &[NativeIdentity<FaceId>],
     state: Vec<NativeIdentity<FaceId>>,
@@ -1304,8 +1261,6 @@ impl Reader<'_, '_> {
         Ok(found)
     }
 
-    /// The surfaces that the break corner at `index`, or before stateless
-    /// features that end there, leaves in `state`.
     fn broken_corner(&self, index: usize, state: &HeldState) -> Option<CornerSolid> {
         let feature = self
             .features
@@ -1425,7 +1380,6 @@ fn read_state_written(
     })))
 }
 
-/// Write the replayed state and read it on `ctx`.
 fn write_and_read(
     ctx: &DecodeContext<'_>,
     read: &(impl Fn(&DecodeContext<'_>, Written, u32, &Prefix) -> Result<ReadResult, TransmitError>
@@ -1438,13 +1392,6 @@ fn write_and_read(
     read(ctx, written, mark, prefix)
 }
 
-/// States a second replay writes ahead of the replay loop for worker
-/// threads to read. The second replay predicts the states the loop reads by
-/// assuming that each read succeeds; the loop reads any other state itself.
-/// Each read starts from the decode budget when its state was written and
-/// records its operations. The loop accepts them in replay order, or reads
-/// the state again where they do not apply, so the output and each resource
-/// refusal are those of the serial replay.
 struct Ahead<'q, 'a, 'r> {
     queue: &'q Queue,
     scout: Option<Replay<'a, 'r>>,
@@ -1464,34 +1411,21 @@ struct Ahead<'q, 'a, 'r> {
     issued: BTreeSet<usize>,
 }
 
-/// Extra states the scout keeps pre-written ahead of the active workers.
 const LOOKAHEAD_STATES: usize = 2;
-/// Threads that read states at once. Each holds the decode of a whole
-/// state, so more threads add memory faster than they save time.
 // resource-cap: MAX_STATE_WORKERS = N
 const MAX_STATE_WORKERS: usize = 12;
-/// Count completed and queued states against the same memory bound.
 // resource-cap: MAX_PENDING_STATES = N
 const MAX_PENDING_STATES: usize = 16;
-/// Primary partitions larger than this threshold hold large decoded state graphs,
-/// so clamp worker/pending concurrency to bound peak RSS.
 const HEAVY_PRIMARY_PARTITION_BYTES: usize = 2 * 1024 * 1024;
 const HEAVY_STATE_WORKERS: usize = 12;
 const HEAVY_PENDING_STATES: usize = 14;
 const MEDIUM_PENDING_STATES: usize = 14;
-/// Maximum completed state outcomes buffered in `shared.done` when zero-byte
-/// outcomes would otherwise bypass `DONE_RESULTS_BYTES_CAP`.
 const HEAVY_DONE_STATES_CAP: usize = 64;
-/// Maximum completed state outcomes buffered in `shared.done` for medium parts.
 const MEDIUM_DONE_STATES_CAP: usize = 64;
-/// Cap approximate heap bytes of completed outcomes buffered in `shared.done` at 64 MiB.
 const DONE_RESULTS_BYTES_CAP: usize = 64 * 1024 * 1024;
-/// Cap queued written transmit buffers at 40 MiB across pending jobs.
 const PENDING_WRITTEN_BYTES_CAP: usize = 40 * 1024 * 1024;
 
 impl Ahead<'_, '_, '_> {
-    /// Step the scout by one delta and enqueue a job if the mark is pending
-    /// and changed. Returns `Some((index, error))` if `scout.step()` fails.
     fn step_one(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -1547,8 +1481,6 @@ impl Ahead<'_, '_, '_> {
         }
     }
 
-    /// Advance the scout through delta `target` if it has not reached it yet,
-    /// returning the replay error if one occurred at `target`.
     fn step_past(&mut self, ctx: &DecodeContext<'_>, target: usize) -> Option<ReplayError> {
         if let Some((err_index, error)) = self.step_error {
             if err_index == target {
@@ -1570,8 +1502,6 @@ impl Ahead<'_, '_, '_> {
         target_error
     }
 
-    /// The read of the state after delta `index`, when the scout wrote it and
-    /// its operations apply to `ctx`.
     fn take(&mut self, ctx: &DecodeContext<'_>, index: usize) -> Option<ReadResult> {
         self.issued = self.issued.split_off(&index);
         let ready = {
@@ -1636,8 +1566,6 @@ impl Ahead<'_, '_, '_> {
         ctx.accept_trace(&trace).then_some(result)
     }
 
-    /// Write the states the loop is predicted to read while active/queued decodes stay below
-    /// `capacity`, buffered states stay below `done_cap`, and buffered bytes stay within caps.
     fn issue(&mut self, ctx: &DecodeContext<'_>) {
         if self.scout.is_none() {
             return;
@@ -1658,12 +1586,10 @@ impl Ahead<'_, '_, '_> {
     }
 }
 
-/// The value behind `mutex`, also after a thread panicked while it held it.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A state written for a worker to read.
 struct Job {
     index: usize,
     mark: u32,
@@ -1672,8 +1598,6 @@ struct Job {
     checkpoint: DecodeCheckpoint,
 }
 
-/// A read, and the decode operations it recorded; `None` when the written
-/// state does not frame back, which the loop reports itself.
 type Outcome = Option<(ReadResult, DecodeTrace)>;
 
 enum WaitStep {
@@ -1691,7 +1615,6 @@ fn outcome_approx_bytes(outcome: &Outcome) -> usize {
         + read.losses.len() * 128
 }
 
-/// The states written for the workers and the reads they finished.
 #[derive(Default)]
 struct Queue {
     shared: Mutex<Shared>,
@@ -1770,8 +1693,6 @@ impl Queue {
         }
     }
 
-    /// Wait for the outcome of the read of the state after delta `index`, or
-    /// wake early to refill workers when `in_flight` drops below `capacity`.
     fn wait_or_refill(&self, index: usize, can_refill: bool, capacity: usize) -> WaitStep {
         let mut shared = lock(&self.shared);
         loop {
@@ -1799,7 +1720,6 @@ impl Queue {
     }
 }
 
-/// Stops the workers when the replay loop ends.
 struct Closing<'q>(&'q Queue);
 
 impl Drop for Closing<'_> {
@@ -1809,7 +1729,6 @@ impl Drop for Closing<'_> {
     }
 }
 
-/// Tells the loop that a worker panicked, so that it stops waiting for it.
 struct Failing<'q>(&'q Queue);
 
 impl Drop for Failing<'_> {

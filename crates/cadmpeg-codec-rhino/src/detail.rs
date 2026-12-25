@@ -17,11 +17,8 @@ pub(crate) const CLASS: Uuid = Uuid::from_canonical([
 
 #[derive(Debug, Clone)]
 pub(crate) struct Detail {
-    /// The children of the view record.
     pub(crate) view: Range<usize>,
-    /// The border of the detail on its page.
     pub(crate) boundary: NurbsCurve,
-    /// Page length per model length.
     pub(crate) page_per_model_ratio: Option<NonNegativeReal>,
 }
 

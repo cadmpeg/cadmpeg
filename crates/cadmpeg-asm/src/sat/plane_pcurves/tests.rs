@@ -16,8 +16,6 @@ fn refs(fields: &[i64]) -> Vec<Token> {
     fields.iter().copied().map(Token::Ref).collect()
 }
 
-/// A ring of `count` coedges from `first`, owned by loop `owner`, each bound
-/// to pcurve `pcurve + position`.
 fn ring(first: i64, count: i64, owner: i64, pcurve: i64) -> Vec<Record> {
     (0..count)
         .map(|coedge| {

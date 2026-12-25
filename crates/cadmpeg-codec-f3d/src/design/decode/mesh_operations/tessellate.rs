@@ -18,7 +18,6 @@ pub(crate) struct MeshTessellateScope {
     pub(crate) owners: [Option<u32>; 4],
     pub(crate) operand_count: Option<u32>,
     pub(crate) operands: Vec<Option<u32>>,
-    /// The operation joins triangle pairs into quads.
     pub(crate) quads: Option<bool>,
     pub(crate) refinement: Option<u8>,
     pub(crate) tail_error: Option<MeshOperationFraming>,

@@ -210,21 +210,12 @@ fn construct_complete(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> 
     }
 }
 
-/// Native `fcstd` arenas this writer handles itself: property values patch
-/// `Document.xml`, entry payloads are repacked, and object and extension
-/// declaration edits are reported as dropped.
 const CARRIED_NATIVE_ARENAS: &[&str] = &["entries", "extensions", "objects", "properties"];
 
 /// The codec digest (§3.1, Rule B) under which a `Full` decode records
 /// [`uncarried_digest`] and an `FCStd` write compares it.
 pub(crate) const UNCARRIED_DIGEST: &str = "fcstd_uncarried_local_sha256";
 
-/// The digest an `FCStd` write compares to find edits it cannot write.
-///
-/// Covers every neutral arena, the source metadata, and every native record
-/// except [`CARRIED_NATIVE_ARENAS`]. Outside those arenas the writer reads only
-/// the physical ledger, to order the archive, so a change to anything this
-/// digest covers does not reach the output.
 pub(crate) fn uncarried_digest(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -242,7 +233,6 @@ pub(crate) fn uncarried_digest(
     })
 }
 
-/// What [`admit_unedited`] could establish about edits since decode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Baseline {
     /// The digest matches: nothing outside [`CARRIED_NATIVE_ARENAS`] changed.
@@ -256,13 +246,6 @@ enum Baseline {
     Unrecorded,
 }
 
-/// Compare the document with the digest its decode recorded.
-///
-/// A document whose sidecar records no digest (no sidecar, or every decode
-/// below `Design`) is [`Baseline::Unrecorded`]. A held digest that does not
-/// compute, for a reason other than a resource ceiling, shows an edit. A
-/// document that the caller states unedited is [`Baseline::Unedited`] where
-/// its decode records the digest or would: a `Design` decode of `FCStd`.
 fn admit_unedited(
     ctx: &DecodeContext<'_>,
     input: &EncodeInput<'_>,
@@ -363,8 +346,6 @@ fn finish(
     })
 }
 
-/// Decide what to write, from the request and the source: the retained
-/// document, and the row it is where the resolution names another.
 fn resolve<'a>(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -387,16 +368,6 @@ fn resolve<'a>(
     ))
 }
 
-/// The retained archive the write repacks, witnessed by its own
-/// `Document.xml`.
-///
-/// The entries are the whole baseline: this path patches the retained
-/// `Document.xml` and constructs none, so it writes exactly when the `fcstd` entry records hold a
-/// `Document.xml` that the decoder admits. Its `SchemaVersion` and
-/// document facts come from those bytes, which are what the output holds. A
-/// `Container` decode retains no entry. An entry record that does not read, or
-/// whose name an earlier entry already takes, is left out of the archive and
-/// reported. `target` is the dialect the resolution names.
 pub(super) fn retained_baseline<'a>(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -456,7 +427,6 @@ pub(super) struct Retained {
 }
 
 impl Retained {
-    /// The entry's stored `data`, which `encoding` states the bytes by.
     pub(super) fn data(&self) -> &[u8] {
         self.entry.data()
     }
@@ -469,8 +439,6 @@ impl Retained {
         self.crc32
     }
 
-    /// The entry's bytes, expanded under the session limits of `ctx` where
-    /// the record stores them deflated.
     pub(super) fn expanded(
         &self,
         ctx: &DecodeContext<'_>,
@@ -502,8 +470,6 @@ impl EntryFacts for Retained {
     }
 }
 
-/// The entry records of `namespace` whose bytes check, each checked on a
-/// worker thread, and the ids of the others, both in arena order.
 fn read_entries(
     ctx: &DecodeContext<'_>,
     namespace: &cadmpeg_ir::native::NativeNamespace,
@@ -547,8 +513,6 @@ fn read_entries(
     Ok((records, unreadable))
 }
 
-/// The member names the entry records `ids` state, for each record whose
-/// name reads.
 fn entry_names(
     ctx: &DecodeContext<'_>,
     namespace: &cadmpeg_ir::native::NativeNamespace,
@@ -571,8 +535,6 @@ fn entry_names(
         .collect()
 }
 
-/// The document facts, `SchemaVersion`, and vocabulary that `bytes` declare,
-/// or `None` where they do not read as a `Document.xml` the decoder admits.
 fn read_declaration(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],

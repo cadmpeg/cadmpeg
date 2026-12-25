@@ -10,7 +10,6 @@ fn source(header: &str) -> String {
     )
 }
 
-/// The decoded source attributes whose keys name a header record.
 fn header_attributes(header: &str) -> BTreeMap<String, String> {
     let result = decode_source(source(header).into_bytes());
     result

@@ -19,9 +19,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::tree::Timeline;
 use crate::loss::SldprtLossCode;
 
-/// Apply the active partition's regeneration order and `picks`, each a
-/// picked feature with the feature that picks it. Returns the note of the
-/// folders that no longer form a run.
 pub(super) fn regeneration_order<'a>(
     timeline: &mut Timeline,
     picks: &[(FeatureId, FeatureId)],
@@ -57,8 +54,6 @@ pub(super) fn regeneration_order<'a>(
     })
 }
 
-/// The member indices in regeneration order, or `None` where that is the
-/// present order or the picks form a cycle.
 fn order<'a>(
     timeline: &Timeline,
     picks: &[(FeatureId, FeatureId)],
@@ -129,9 +124,6 @@ fn sorted<'a>(
     (order.len() == priority.len()).then_some(order)
 }
 
-/// `folders` after the members that do not stay leave their timeline, and the
-/// names of the folders that lose every member. `stays` states for each member
-/// in timeline order whether it stays.
 pub(super) fn keep_folders<'a>(
     folders: impl IntoIterator<Item = &'a Folder>,
     stays: impl IntoIterator<Item = bool>,

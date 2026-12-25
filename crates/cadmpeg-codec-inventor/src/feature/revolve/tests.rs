@@ -143,8 +143,6 @@ mod axis_side {
         FinitePoint2::new(Point2::new(u, v)).expect("point")
     }
 
-    /// A square loop in the plane whose u axis is -X and whose v axis is +Z,
-    /// with u in `[left, 4]` and v in `[0, 5]`.
     fn square(left: f64) -> (ReadSketch, Vec<ReadEntity>) {
         let corners = [[left, 0.0], [4.0, 0.0], [4.0, 5.0], [left, 5.0]];
         let entities = (0..4)
@@ -180,8 +178,6 @@ mod axis_side {
         }
     }
 
-    /// The whole-loop region over the curves of `entities`. The arena index
-    /// names no loop of the sketch, as for a loop that the read appends.
     fn profile(entities: &[ReadEntity]) -> ProfileRead {
         ProfileRead::Regions {
             sketch: cadmpeg_ir::design::ids::SketchId::mint("inventor:test:sketch#1")
@@ -238,12 +234,10 @@ mod axis_side {
         );
     }
 
-    /// One curve in the same plane as [`square`], as a one-entity profile loop.
     fn single_verdict(geometry: &PlanarCurve, axis: &Axis) -> Option<bool> {
         loop_verdict(std::slice::from_ref(geometry), axis)
     }
 
-    /// The curves in the same plane as [`square`], as one profile loop.
     fn loop_verdict(curves: &[PlanarCurve], axis: &Axis) -> Option<bool> {
         let entities: Vec<_> = (0..)
             .zip(curves)

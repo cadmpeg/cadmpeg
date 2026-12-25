@@ -4,9 +4,6 @@
 use super::*;
 use crate::loss::F3dLossCode;
 
-/// The configuration properties that the projection of one active row with
-/// `cells` names, where the scope's definition states `part_number` and
-/// `description`.
 fn unprojected_active_cells(
     cells: &[(&str, &str)],
     part_number: Option<&str>,

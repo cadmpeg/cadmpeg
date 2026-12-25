@@ -9,8 +9,6 @@ use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell,
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Model records looked up by id. A lookup returns the first record with the
-/// id in arena order.
 pub(super) trait ModelRecords {
     /// The model that holds the records.
     fn ir(&self) -> &CadIr;
@@ -40,8 +38,6 @@ impl ModelRecords for CadIr {
     }
 }
 
-/// The first record of each id in the arenas that the semantic writer reads
-/// per topology use, and the face supports of each pcurve.
 pub(super) struct TopologyIndex<'ir> {
     pub(super) ir: &'ir CadIr,
     pub(super) model: ModelIndex<'ir>,
@@ -105,8 +101,6 @@ impl<'ir> TopologyIndex<'ir> {
         }
     }
 
-    /// The surfaces of the faces with a loop coedge that uses `pcurve`, in id
-    /// order.
     pub(super) fn pcurve_support_surfaces(
         &self,
         pcurve: &str,

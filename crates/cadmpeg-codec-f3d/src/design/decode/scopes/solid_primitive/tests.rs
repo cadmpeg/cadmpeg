@@ -150,7 +150,6 @@ fn named_solid_primitives_bind_ordered_parameter_owners() {
     ));
 }
 
-/// A parameter of source kind `kind` held by the owner `owner_record_index`.
 fn parameter(owner_record_index: u32, kind: &str) -> crate::records::parameters::DesignParameter {
     crate::records::parameters::DesignParameter::try_from(
         crate::records::parameters::DesignParameterDraft {
@@ -459,8 +458,6 @@ mod typed_reference_box {
         bytes
     }
 
-    /// A scope whose layout is that of the 1295-byte form, shortened by one
-    /// 51-byte entry for each reference fewer than eight.
     fn scope(members: &[u32]) -> DesignParameterScope {
         let shortfall = 51 * (8 - members.len());
         let frame_length = 1295 - shortfall;
@@ -647,8 +644,6 @@ mod typed_reference_box {
     }
 }
 
-/// The runs of the created and consumed bodies and of the body group `group`
-/// after a zero u32. The consumed run holds one body when `consumed`.
 fn box_body_runs(group: u32, consumed: bool) -> Vec<u8> {
     let mut runs = vec![0; 8];
     runs.extend_from_slice(&u32::from(consumed).to_le_bytes());

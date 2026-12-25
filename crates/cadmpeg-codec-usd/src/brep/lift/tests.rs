@@ -6,7 +6,6 @@ use crate::brep::nurbs::Nurbs;
 use crate::brep::patch::distance;
 use crate::brep::{Form, NurbsSurfaceRecord};
 
-/// Agreement of a lifted point with its closed form.
 const EXACT: f64 = 1e-12;
 
 fn line(a: [f64; 2], b: [f64; 2]) -> Nurbs<2> {
@@ -18,7 +17,6 @@ fn line(a: [f64; 2], b: [f64; 2]) -> Nurbs<2> {
     }
 }
 
-/// `S(u, v) = (u, v, u·v)` on `[0, 1]²`, with an interior u knot at 0.5.
 fn saddle() -> NurbsSurfaceRecord {
     NurbsSurfaceRecord {
         u_order: 2,

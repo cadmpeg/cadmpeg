@@ -118,8 +118,6 @@ fn a_displacement_across_both_parameters_runs_along_neither() {
     assert!(!along_one_parameter([0.0, 0.0]));
 }
 
-/// Bisect `curve` over `[0, 1]` under the default options, and give the
-/// parameters and points of the samples.
 #[track_caller]
 fn bisect_unit(
     curve: &dyn Fn(f64) -> Result<Point3, crate::face::Refusal>,

@@ -193,7 +193,6 @@ fn periodic_pcurve_seams_choose_the_same_one_sided_derivative() {
     }
 }
 
-/// The poles of a parameter line around a surface with period 8 in `v`.
 #[test]
 fn a_periodic_pcurve_that_goes_around_a_surface_advances_by_its_period() {
     let weights = [None, Some(vec![1.0; 2])];

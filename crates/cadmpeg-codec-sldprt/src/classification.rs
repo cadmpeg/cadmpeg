@@ -5,7 +5,6 @@
 use crate::records::Feature;
 use crate::records::{FeatureInputClassRole, FeatureInputRelationFamily};
 
-/// Canonical role of a built-in reference plane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrincipalPlane {
     /// Front plane through the model origin.
@@ -16,7 +15,6 @@ pub(crate) enum PrincipalPlane {
     Right,
 }
 
-/// Semantic family established by native record identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureClass {
     Sketch,
@@ -65,7 +63,6 @@ pub(crate) enum FeatureClass {
     Thread,
 }
 
-/// Semantic kind of a serialized native object class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeClassKind {
     /// A native modeling operation identified by its semantic feature family.
@@ -200,7 +197,6 @@ impl NativeClassKind {
     }
 }
 
-/// What a feature-tree node that models nothing holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TreeNodeRole {
     Annotations,
@@ -234,8 +230,6 @@ pub(crate) enum TreeNodeRole {
     Tables,
 }
 
-/// Whether the classes `left` and `right` are of extrusions, each with a wall
-/// or without one, or of sketches, each planar or spatial.
 pub(crate) fn are_variants(left: &str, right: &str) -> bool {
     let kind = |name| match name {
         "moBossThin_c" | "moCutThin_c" => NativeClassKind::Extrusion,
@@ -248,7 +242,6 @@ pub(crate) fn are_variants(left: &str, right: &str) -> bool {
     ) && left == kind(right)
 }
 
-/// Resolve a serialized class name through the format-wide object taxonomy.
 pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
     match name {
         "moExtrusion_c" | "moICE_c" | "moCut_c" => NativeClassKind::Extrusion,
@@ -453,7 +446,6 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
     }
 }
 
-/// Classify a feature from serialized object identity, never its display name.
 pub(crate) fn classify(feature: &Feature) -> Option<FeatureClass> {
     let evidence = [
         classify_input_class(feature.input_class.as_deref()),
@@ -465,7 +457,6 @@ pub(crate) fn classify(feature: &Feature) -> Option<FeatureClass> {
     classes.all(|class| class == first).then_some(first)
 }
 
-/// Classify a built-in principal plane from its native class and reserved identity.
 pub(crate) fn principal_plane(feature: &Feature) -> Option<PrincipalPlane> {
     if native_object_class(feature.input_class.as_deref()?) != NativeClassKind::ReferencePlane
         || !feature.parameters.is_empty()
@@ -481,7 +472,6 @@ pub(crate) fn principal_plane(feature: &Feature) -> Option<PrincipalPlane> {
     }
 }
 
-/// Classify a built-in principal plane from a complete reserved-identity triplet.
 pub(crate) fn principal_plane_with_siblings(
     feature: &Feature,
     siblings: &[Feature],
@@ -601,7 +591,6 @@ pub(crate) fn classify_type_token(kind: &str) -> Option<FeatureClass> {
     })
 }
 
-/// Whether `record` is a feature that makes a curve and no sketch.
 pub(crate) fn makes_curve(record: &Feature) -> bool {
     record.input_class.as_deref() == Some("moRefCurve_c")
         || matches!(

@@ -18,7 +18,6 @@ const FIRST_INPUT: u32 = 41;
 const SECOND_INPUT: u32 = 42;
 const RECIPE_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
 const DIRECT_SELECTION_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
-/// A `refType` to which the decoder assigns no construction rule.
 const UNASSIGNED_RULE: u32 = 7;
 
 enum Input {
@@ -166,8 +165,6 @@ struct ReadAxis {
     fidelity: cadmpeg_ir::SourceFidelity,
 }
 
-/// The work axis that the design states: none where the scope stores neither
-/// a line nor a reference.
 struct StatedAxis<'a>(&'a crate::design::datum::axis::Axis);
 
 impl<'a> StatedAxis<'a> {
@@ -288,8 +285,6 @@ fn point_direction_carrier_supplies_the_solved_axis_of_an_unassigned_rule() {
 
 const NORMAL_AT_POINT_LINE: [f64; 8] = [2.0, 2.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
-/// The axis that a `refType` 18 carrier of `version` with `inputs` states,
-/// where `points` gives the point-data records that the inputs name.
 fn normal_at_point(version: u32, inputs: Vec<Input>, points: &[(u32, [f64; 3])]) -> ReadAxis {
     let mut bytes = Vec::new();
     Carrier {

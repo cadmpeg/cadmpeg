@@ -130,8 +130,6 @@ impl Transform2 {
     }
 }
 
-/// Add one cyclic cofactor multiplied by a finite scalar. Cyclic row and
-/// column order includes the alternating cofactor sign.
 fn add_cofactor_product(
     sum: &mut ExactSignedSum,
     matrix: &[[f64; 3]; 3],
@@ -319,9 +317,6 @@ impl Transform {
         self.apply_point_reaching(point).ok()
     }
 
-    /// Applies this affine transform to a point, or gives the point it
-    /// reaches when a coordinate is not finite. Such a coordinate is the
-    /// plain sum of its row's products.
     pub(crate) fn apply_point_reaching(self, point: Point3) -> Result<FinitePoint3, Point3> {
         let components = [point.x, point.y, point.z, 1.0];
         match self.rows.map(|row| finite_dot(row, components)) {
@@ -371,7 +366,6 @@ impl Transform {
         self.apply_finite_normal(*normal.as_raw())
     }
 
-    /// The inverse-transpose map of a normal with finite components.
     fn apply_finite_normal(self, normal: Vector3) -> Option<UnitVector3> {
         let matrix = self.rows.map(|row| [row[0], row[1], row[2]]);
         let determinant = linear_determinant(&matrix)?;

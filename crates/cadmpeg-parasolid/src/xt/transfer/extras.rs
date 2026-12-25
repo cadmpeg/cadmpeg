@@ -5,48 +5,32 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::records::{node_type, PrimaryRecords};
 
-/// One SHELL record's wireframe-edge chain.
 pub(crate) struct PrimaryWireShell {
-    /// Shell identity.
     pub(crate) shell_xmt: u32,
-    /// Owning body identity.
     pub(crate) body_xmt: u32,
-    /// Owning region identity.
     pub(crate) region_xmt: Option<u32>,
-    /// Source offset of the shell record.
     pub(crate) pos: usize,
-    /// Wireframe edges in chain order, as persisted identifier and identity.
     pub(crate) edges: Vec<(u32, u32)>,
-    /// Free vertices in chain order, as stream-local identities.
     pub(crate) vertices: Vec<u32>,
 }
 
 /// One GROUP record and the owner identities of its member records.
 pub struct PrimaryGroup {
-    /// Group node identity.
     pub(crate) node_id: u32,
-    /// Group type byte.
     pub(crate) kind: u8,
-    /// Source offset of the group record.
     pub(crate) pos: usize,
-    /// Member owner identities.
     pub(crate) members: Vec<u32>,
 }
 
 /// The primary topology material one transmit stream states beyond the face graph.
 #[derive(Default)]
 pub struct PrimaryExtras {
-    /// BODY records whose body type is wire.
     pub(crate) wire_bodies: BTreeSet<u32>,
-    /// SHELL records with a wireframe-edge chain.
     pub(crate) wire_shells: Vec<PrimaryWireShell>,
-    /// FIN-carried local curve references: FIN identity and curve record.
     pub(crate) coedge_curves: Vec<(u32, u32)>,
-    /// `SP_CURVE` identities whose `b_curve` reference is null.
     pub(crate) unserialized_pcurves: BTreeSet<u32>,
     /// GROUP records with their member owner identities.
     pub groups: Vec<PrimaryGroup>,
-    /// Solid REGION records that head no shell, with their owning BODY.
     pub(crate) faceless_solid_regions: Vec<(u32, u32)>,
 }
 

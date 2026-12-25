@@ -9,10 +9,8 @@ use super::{
 use crate::records::feature::path_features::DesignStoredFlag;
 use cadmpeg_core::decode::u64_from_index;
 
-/// Length of a same-segment reference and of a typed reference in a list.
 const REFERENCE: usize = 11;
 const TYPED_REFERENCE: usize = 51;
-/// Length of the body head before the first reference of the Loft body.
 const BODY_HEAD: usize = 12;
 
 fn flag(value: u8, offset: usize) -> DesignStoredFlag {
@@ -123,9 +121,6 @@ fn six_lane_sweep_scopes_store_the_solid_flag_eleven_bytes_after_the_operation()
     }
 }
 
-/// The bytes that a short six-lane Sweep sets from its operation at
-/// `operation`: the lead bytes, the solid flag, the scaling bytes, the
-/// references at `guides`, and the orientation.
 fn short_sweep(
     operation: usize,
     guide_flag: u8,
@@ -257,8 +252,6 @@ fn a_six_lane_sweep_of_another_prologue_or_scope_body_start_stores_no_solid_flag
     }
 }
 
-/// The standard and the compact four-flag Loft whose merge flag is `merge`,
-/// with a body that omits the condition word.
 fn four_flag_lofts(merge: u8) -> [Vec<u8>; 2] {
     let mut standard = loft_prefix(29, true, false);
     standard[28] = merge;

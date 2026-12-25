@@ -25,8 +25,6 @@ use crate::design::sketch_measure::Shape;
 use crate::math::portable::Portable;
 use crate::report::check::Finding;
 
-/// The configurations that state the values of the feature `owner`, `None`
-/// where they are not known.
 fn active_chain<'a>(
     index: &DesignRecords<'a>,
     owner: &'a str,
@@ -39,7 +37,6 @@ fn active_chain<'a>(
     index.configuration_chain(scope, active)
 }
 
-/// The canonical value of the dimension that `relation` is.
 fn stated_value<'a, S: SketchSpace>(
     index: &DesignRecords<'a>,
     chain: &[&'a DesignConfiguration],
@@ -58,8 +55,6 @@ fn stated_value<'a, S: SketchSpace>(
     }
 }
 
-/// Each active constraint of `constraints` that the geometry `shape` misses,
-/// and by how much.
 fn missed<'c, 'a, S: SketchSpace>(
     index: &'c DesignRecords<'a>,
     chain: &'c [&'a DesignConfiguration],
@@ -209,7 +204,6 @@ pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Findi
     }
 }
 
-/// An entity's solved curve, where the entity is `Free` or a `Frame` point.
 fn solved(entity: &SketchEntity<Planar>) -> Option<&PlanarCurve> {
     match &entity.definition {
         EntityDefinition::Free(curve) => Some(curve),

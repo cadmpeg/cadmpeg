@@ -1169,9 +1169,6 @@ fn owned_sphere_class_1d_pcurve_enters_the_transfer_plan() {
     ));
 }
 
-/// One closed spherical component of a synthetic B5 graph. `face`, `loop_`,
-/// `pcurve`, and `surface` are persistent object ids; `edges` names the three
-/// edge object ids and `vertices` the three vertex-point rows.
 struct SyntheticSphericalComponent {
     face: u32,
     loop_: u32,

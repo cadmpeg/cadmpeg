@@ -38,7 +38,6 @@ fn profiles_of(sketch: &SketchId, entities: &[SketchEntity]) -> ClosedSketchProf
     .unwrap()
 }
 
-/// The identities of the curves of each profile, in the order of the identities.
 fn members(profiles: &ClosedSketchProfiles) -> Vec<Vec<&str>> {
     let mut members = profiles
         .iter()
@@ -55,7 +54,6 @@ fn members(profiles: &ClosedSketchProfiles) -> Vec<Vec<&str>> {
     members
 }
 
-/// The four sides of the rectangle from (-10, -8) to (10, 8).
 fn rectangle(sketch: &SketchId) -> Vec<SketchEntity> {
     let corners = [(-10.0, -8.0), (10.0, -8.0), (10.0, 8.0), (-10.0, 8.0)];
     (0..4)
@@ -70,7 +68,6 @@ fn rectangle(sketch: &SketchId) -> Vec<SketchEntity> {
         .collect()
 }
 
-/// The sketch of `entities` with the profile loops that they close.
 fn sketch_of(id: SketchId, entities: &[SketchEntity]) -> Sketch {
     let profiles = profiles_of(&id, entities).profiles;
     Sketch {
@@ -225,7 +222,6 @@ fn full(id: &SketchId, name: &str, center: (f64, f64), radii: [f64; 2]) -> Sketc
     )
 }
 
-/// The upper half of an ellipse inside [`rectangle`], closed by its chord.
 fn half_ellipse(id: &SketchId) -> Vec<SketchEntity> {
     vec![
         ellipse(
@@ -240,8 +236,6 @@ fn half_ellipse(id: &SketchId) -> Vec<SketchEntity> {
     ]
 }
 
-/// The outer loop and the holes of the region that `points` select. A loop has
-/// the name of the first of its curves.
 fn selected(entities: &[SketchEntity], points: &[(f64, f64)]) -> Option<(String, Vec<String>)> {
     let sketch = sketch_of(sketch_id(), entities);
     let points = points

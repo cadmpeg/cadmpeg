@@ -26,8 +26,6 @@ fn described(walked: (Result<(), CanonicalJsonError>, Measured)) -> Walked {
     (walked.0.map_err(|error| error.to_string()), walked.1)
 }
 
-/// The walk of the canonical writer through `Measure`, and the probe's walk,
-/// of `value` under `admission`.
 fn walks(
     admission: CanonicalAdmission<'_, '_>,
     floats: Floats,

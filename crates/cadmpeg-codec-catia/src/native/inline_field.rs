@@ -157,7 +157,6 @@ fn incidence(
     }
 }
 
-/// Bind strict bodies in their complete paired graph; never assign ordinary head roles.
 pub(crate) fn derive(
     graphs: &[CatiaObjectGraph],
     entities: &[CatiaEntityRecord],

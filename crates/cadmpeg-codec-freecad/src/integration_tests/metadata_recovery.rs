@@ -88,7 +88,6 @@ fn damaged_late_optional_frame_validates_in_identity_sorted_native_arenas() {
     assert_eq!(retained.data(), Some(&changed[start..end]));
 }
 
-/// A document whose `Thumbnail.png` payload breaks its stored checksum.
 fn unreadable_thumbnail_archive() -> Vec<u8> {
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#;
     let original = archive_entries(&[
@@ -201,7 +200,6 @@ fn an_empty_unreadable_payload_is_given_up_with_no_bytes() {
     assert_eq!(retained.data(), Some([].as_slice()));
 }
 
-/// The stub and retained bytes of each archive entry the decode gave up.
 fn given_up_entries(
     result: cadmpeg_ir::DecodeResult,
 ) -> Vec<(

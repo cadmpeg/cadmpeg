@@ -11,10 +11,6 @@ use crate::history_records::states::{histories_of_scope, scope_state_pair};
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{HashMap, HashSet};
 
-/// Resolve persistent vertex recipes in the last history-bearing feature state
-/// that precedes their owning construction in authored timeline order, and
-/// the losses of the three-point constructions withheld for want of a checked
-/// resolution.
 pub(crate) fn bind_vertex_recipe_history(
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
     timelines: &[crate::records::entity_header::DesignFeatureTimeline],
@@ -313,7 +309,6 @@ pub(super) fn visit_edge_treatment_vertex_group(
     }
 }
 
-/// Resolve edge-treatment corner recipes in their bound feature-input state.
 pub(crate) fn bind_edge_treatment_vertex_history(
     operands: &mut [crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand],
     scopes: &[crate::records::feature::scope::DesignParameterScope],
@@ -422,7 +417,6 @@ pub(super) fn boundary_vertices_for_faces(
     (!vertices.is_empty()).then_some(vertices)
 }
 
-/// The one vertex that the boundaries of every face set share.
 fn sole_common_vertex(
     face_sets: impl IntoIterator<Item = impl IntoIterator<Item = i64>>,
     index: &VertexBoundaryIndex,

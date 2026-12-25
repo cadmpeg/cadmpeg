@@ -85,23 +85,8 @@ use self::registry_ids::{INVENTOR_CFB3_RSE31_META8, INVENTOR_UNKNOWN};
 /// Evidence the codec reports and never branches on: the shared compound
 /// parser admits major 3 and major 4 alike.
 const DECLARED_CFB_MAJOR_VERSION: &str = "cfb_major_version";
-/// Key of the `RSeDb` schema declarations in [`DialectMatch::declared`].
-///
-/// A document may carry several `V<n>/RSeDb` streams. The value is every
-/// distinct schema they declared, ascending, separated by `,`. The key is
-/// absent when no `RSeDb` stream read as far as its schema word.
 const DECLARED_RSE_DB_SCHEMA: &str = "rse_db_schema";
-/// Key of the `RSe` Meta Stream marker declarations in [`DialectMatch::declared`].
-///
-/// Every distinct marker the segment metadata streams declared, in ascending
-/// order, separated by `,`. Absent when no metadata stream read as far as its
-/// marker.
 const DECLARED_META_STREAM_MARKER: &str = "meta_stream_marker";
-/// Key of the `RSe` Meta Stream version declarations in [`DialectMatch::declared`].
-///
-/// Every distinct version word the segment metadata streams declared,
-/// ascending, separated by `,`. Absent under the same condition as
-/// [`DECLARED_META_STREAM_MARKER`].
 const DECLARED_META_STREAM_VERSION: &str = "meta_stream_version";
 
 fn join(values: impl IntoIterator<Item = String>) -> String {
@@ -119,11 +104,9 @@ enum InventorDialect {
 }
 
 impl InventorDialect {
-    /// Every dialect identity this enum can name.
     #[cfg(test)]
     const ALL: [Self; 2] = [Self::Cfb3Rse31Meta8, Self::Unknown];
 
-    /// The registry-generated id for this variant.
     const fn id(self) -> DialectId {
         match self {
             Self::Cfb3Rse31Meta8 => INVENTOR_CFB3_RSE31_META8,
@@ -132,13 +115,6 @@ impl InventorDialect {
     }
 }
 
-/// The version declarations one document carries, read where the decoder reads
-/// them.
-///
-/// Built once from the parsed container and consulted by both the admission and
-/// the loss. Nothing here re-reads bytes: the `RSeDb` schema survives its own
-/// rejection on [`crate::database::DatabaseHeader`], and the Meta Stream marker
-/// and version survive theirs on [`crate::rse::SegmentMetaState`].
 pub(crate) struct DialectRecovery {
     /// CFB major version, as the compound header declared it.
     cfb_major_version: u16,
@@ -154,7 +130,6 @@ pub(crate) struct DialectRecovery {
 }
 
 impl DialectRecovery {
-    /// Collects every version declaration the decode read from `container`.
     pub(crate) fn of(container: &InventorContainer<'_>) -> Self {
         let mut schemas = Vec::new();
         for descriptor in &container.rse.databases {
@@ -201,7 +176,6 @@ impl DialectRecovery {
         }
     }
 
-    /// Evaluate identity and admission once from the parsed facts.
     pub(crate) fn classify(&self) -> DialectMatch {
         let identity_verified = !self.schemas.is_empty()
             && self
@@ -265,8 +239,6 @@ impl DialectRecovery {
         .with_declared(declared)
     }
 
-    /// The loss charged when the document's declarations do not select the
-    /// grammar this codec read it with.
     fn unverified_loss(&self) -> LossNote {
         let mut reasons = Vec::new();
         if !self.unframed_schemas.is_empty() {
@@ -342,10 +314,6 @@ impl DialectRecovery {
     }
 }
 
-/// The dialect-unverified loss required by a classified admission.
-///
-/// Presence is derived from `matched`; recovery evidence supplies only the
-/// message detail and cannot independently select whether a loss exists.
 pub(crate) fn dialect_loss(matched: &DialectMatch, recovery: &DialectRecovery) -> Option<LossNote> {
     if matches!(
         matched.admission(),
@@ -380,8 +348,6 @@ fn kernel_layer_for_state(state: &ActiveCarrierState<'_>) -> Option<DialectMatch
     }
 }
 
-/// The complete host and optional kernel identity reported by both inspection
-/// and decode.
 pub(crate) fn layers(
     primary: &DialectMatch,
     carrier: &ActiveCarrierState<'_>,
@@ -393,7 +359,6 @@ pub(crate) fn layers(
     Ok(layers)
 }
 
-/// The recovery loss the kernel layer charges, if it recovered.
 pub(crate) fn kernel_dialect_loss(matched: &DialectMatch) -> Option<LossNote> {
     if matched.format() != cadmpeg_asm::dialect::registry_ids::FORMAT {
         return None;

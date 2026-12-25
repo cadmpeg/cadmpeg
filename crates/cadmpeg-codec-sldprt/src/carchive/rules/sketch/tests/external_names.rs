@@ -13,11 +13,8 @@ use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::M12345;
 use crate::test_support::carchive::{put_f64s, put_u32};
 
-/// The bytes from a named handle block's pair to the end of the entity: the pair, four zero bytes,
-/// the version, eighteen zero bytes and a one-letter name.
 const PAIR_FROM_END: usize = 8 + 4 + 4 + 18 + 6;
 
-/// `bytes` with two u32 (an identifier and a count) in place of the named block's two i32 `-12345`.
 fn with_words(mut bytes: Vec<u8>) -> Vec<u8> {
     let pair = bytes.len() - PAIR_FROM_END;
     assert_eq!(&bytes[pair..pair + 8], &M12345[..8]);
@@ -25,8 +22,6 @@ fn with_words(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-/// Where the component of an external entity built by these helpers ends: `tail` bytes before
-/// the end of `bytes`.
 fn component_end(bytes: &[u8], tail: usize) -> usize {
     bytes.len() - tail
 }
@@ -81,8 +76,6 @@ fn a_named_edge_block_with_two_words_and_a_zero_version_ends_the_entity_at_its_c
 /// 10000 (two i32 `-12345`, u32 `0`, the version, eighteen zero bytes) and the name.
 const NAMED_FACE_TAIL: usize = 6 + 50 + 6;
 
-/// A face in a sketch's external entity (`sgExtEnt_c`, `moSketchExtRef_w`) when `extent` is set,
-/// or a `moSketchExtRef_w` alone, whose face has a name.
 fn named_face(extent: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     if extent {
@@ -102,7 +95,6 @@ fn named_face(extent: bool) -> Vec<u8> {
     bytes
 }
 
-/// Where the read of the object at the start of `bytes` ends in a file of `swVersion` `version`.
 fn read_object(bytes: &[u8], version: u32) -> Result<usize, Stop> {
     read_with(bytes, Some(version), |reader| {
         reader.ptr(None)?;
@@ -125,8 +117,6 @@ fn a_named_face_outside_a_sketch_external_entity_ends_at_its_component() {
     );
 }
 
-/// A `moContextChainComponent_c` of form B: its declaration, u16 `2`, null pointers, u16 `0`, kind,
-/// u32 `1`, flag, identifier, two transform blocks and six u32 that end with `version`.
 fn form_b_context(version: u32) -> Vec<u8> {
     let mut bytes = b"\xff\xff\x01\x00\x19\x00moContextChainComponent_c".to_vec();
     bytes.extend_from_slice(&[2, 0, 0, 0, 0, 0, 0, 0, 0x6f, 0]);
@@ -150,8 +140,6 @@ fn form_b_context(version: u32) -> Vec<u8> {
     bytes
 }
 
-/// A vertex whose reference is followed by `lead` zero bytes, a form B context component whose six
-/// u32 end with `version`, `zeros` zero bytes and the name `v`.
 fn in_context_vertex(file_version: u32, lead: usize, version: u32, zeros: usize) -> Vec<u8> {
     let mut bytes = b"\xff\xff\x01\x00\x0e\x00moCompVertex_c".to_vec();
     bytes.extend(unit_component(file_version));
@@ -195,8 +183,6 @@ fn an_in_context_vertex_needs_the_handle_block_version_and_eighteen_zero_bytes_b
     }
 }
 
-/// An edge whose reference is followed by `lead` zero bytes, a form B context component,
-/// eighteen zero bytes and the name `e`.
 fn in_context_edge(file_version: u32, lead: usize) -> Vec<u8> {
     let mut bytes = b"\xff\xff\x01\x00\x0c\x00moCompEdge_c".to_vec();
     bytes.extend(unit_component(file_version));
@@ -230,8 +216,6 @@ fn an_edge_second_context_component_after_the_narrow_lead_from_10000_ends_the_en
     );
 }
 
-/// A temporary axis with a null entry, u16 `0`, u16 `1`, a form B context component, `word`,
-/// `zeros` zero bytes, its seven f64, seven zero bytes and the name `a`.
 fn in_context_axis(word: u32, zeros: usize) -> Vec<u8> {
     let mut bytes = vec![0, 0, 0, 0, 1, 0];
     bytes.extend(form_b_context(4400));
@@ -243,7 +227,6 @@ fn in_context_axis(word: u32, zeros: usize) -> Vec<u8> {
     bytes
 }
 
-/// Where `tempaxis` ends the axis at the start of `bytes` in a file of `swVersion` 9000.
 fn read_axis(bytes: &[u8]) -> Result<usize, Stop> {
     read_with(bytes, Some(9000), |reader| {
         tempaxis(reader)?;

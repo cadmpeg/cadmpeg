@@ -70,7 +70,6 @@ pub(crate) struct SurfaceLimits {
 }
 
 impl SurfaceLimits {
-    /// Length of a program whose two descriptors store no second count.
     pub(crate) const LEN: usize = crate::layout::e5_nurbs_surface_limits::LEN;
     const SUFFIX_LEN: usize = 6;
 
@@ -116,8 +115,6 @@ impl SurfaceLimits {
     }
 }
 
-/// Whether `controls` is two descriptors `<count:u16> <presence:u8>`, each with
-/// a second `u16` count when its presence byte is one.
 fn is_descriptor_pair(controls: &[SuffixControl]) -> bool {
     let mut rest = controls;
     for _ in 0..2 {

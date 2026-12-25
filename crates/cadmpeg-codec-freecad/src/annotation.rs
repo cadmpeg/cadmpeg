@@ -96,8 +96,6 @@ pub(crate) fn is_annotation_type(type_name: &str) -> bool {
     AnnotationRuntimeType::from_label(type_name).is_some()
 }
 
-/// The property whose text an annotation of the runtime type shows, with its
-/// property type.
 fn text_carrier(runtime_type: AnnotationRuntimeType) -> Option<(&'static str, &'static str)> {
     use AnnotationRuntimeType as Kind;
     match runtime_type {
@@ -176,7 +174,6 @@ fn optional_vector_property(
     }
 }
 
-/// The value of a Boolean property.
 pub(crate) fn bool_property(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
@@ -196,8 +193,6 @@ pub(crate) fn bool_property(
     }
 }
 
-/// The selected index of an enumeration property, with its label where the
-/// file stores the enumeration's list.
 pub(crate) fn enumeration_property(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
@@ -232,8 +227,6 @@ pub(crate) fn enumeration_property(
     Ok(Some((index, label)))
 }
 
-/// The selected entry of an enumeration property: its stored label, or the
-/// built-in list's entry at its index.
 pub(crate) fn enumeration_entry<'a>(
     selected: Option<&'a (usize, Option<String>)>,
     built_in: &[&'a str],
@@ -242,7 +235,6 @@ pub(crate) fn enumeration_entry<'a>(
     label.as_deref().or_else(|| built_in.get(*index).copied())
 }
 
-/// The property `name`, where it has one of the expected types.
 fn typed_property<'a>(
     properties: &[&'a PropertyRecord],
     name: &str,
@@ -252,7 +244,6 @@ fn typed_property<'a>(
         .filter(|property| type_names.contains(&property.type_name.as_str())))
 }
 
-/// The text fragments of the annotation's text property, blank ones too.
 fn texts(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
@@ -468,7 +459,6 @@ fn has_non_whitespace_text(value: roxmltree::Node<'_, '_>) -> bool {
         .any(|child| child.is_text() && child.text().is_some_and(|text| !text.trim().is_empty()))
 }
 
-/// What a dimension object measures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DimensionType {
     Distance,
@@ -483,8 +473,6 @@ pub(crate) enum DimensionType {
     Other(NativeNameValue),
 }
 
-/// The selection of a dimension's `Type`. A dimension that stores none has
-/// the first.
 pub(crate) fn dimension_type(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
@@ -602,7 +590,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// The stated value of one stored property.
     fn option(annotation: &PmiAnnotation, name: &str) -> serde_json::Value {
         let (_, value) = annotation
             .native_options

@@ -37,15 +37,12 @@ mod floats;
 /// The origin of a row that the last graph does not hold.
 pub const NEW: u32 = u32::MAX;
 
-/// No unit or record.
 const NONE: usize = usize::MAX;
 
 macro_rules! count {
     ($($arena:ident),*) => {
-        /// The number of row arenas of an [`AsmBrep`].
         const ARENAS: usize = [$(stringify!($arena)),*].len();
 
-        /// The number of rows of each arena of `graph`.
         fn lens(graph: &AsmBrep) -> [usize; ARENAS] {
             [$(graph.$arena.len()),*]
         }
@@ -66,8 +63,6 @@ pub enum TableDelta<'a> {
     },
 }
 
-/// A pass of the graph decode that emits rows, in the order the decode runs
-/// the passes.
 #[derive(Clone, Copy)]
 pub(crate) enum Pass {
     Faces,
@@ -115,12 +110,10 @@ impl Pass {
     }
 }
 
-/// The order of the rows that `pass` emits for the record `index`.
 fn key(pass: Pass, index: usize) -> u64 {
     (pass.ordinal() << 48) | (u64_from_index(index) & ((1 << 48) - 1))
 }
 
-/// The rows of one arena that one pass emits for one record of one unit.
 #[derive(Clone, Copy, Debug)]
 struct Run {
     key: u64,
@@ -217,8 +210,6 @@ macro_rules! mark_arena {
 }
 
 impl AsmBrep {
-    /// Starts the rows that `pass` emits for the record `index`, where the
-    /// decode records the order of the rows.
     pub(crate) fn mark(&mut self, pass: Pass, index: usize) {
         let Some(order) = self.order.as_deref_mut() else {
             return;
@@ -429,7 +420,6 @@ pub struct Decoded {
     pub origins: Origins,
 }
 
-/// What the decode of one unit gave besides its rows.
 struct Unit {
     /// The resource operations of its decode.
     trace: Rc<DecodeTrace>,
@@ -445,8 +435,6 @@ struct Unit {
     open: bool,
 }
 
-/// One record revision of a record table: its slot, its token buffer and
-/// its byte extent in the stream.
 #[derive(Clone)]
 struct Held {
     index: usize,
@@ -465,8 +453,6 @@ impl Held {
         }
     }
 
-    /// Whether `record` is this revision. The held token slice stays
-    /// allocated, so no other revision shares its slab range.
     fn is(&self, record: &Record) -> bool {
         self.index == record.index
             && self.tokens.ptr_eq(&record.tokens)
@@ -475,7 +461,6 @@ impl Held {
     }
 }
 
-/// Persistent mapping from `record.index` slot to position in `records`.
 #[derive(Clone)]
 enum PersistentSlotIndex {
     Dense { table: Vec<u32>, max_slot: usize },
@@ -573,7 +558,6 @@ impl PersistentSlotIndex {
     }
 }
 
-/// Additive charge totals and depth-peak histogram across clean units.
 #[derive(Clone, Default)]
 struct TraceSummary {
     amounts: [u128; 3],
@@ -646,10 +630,8 @@ impl TraceSummary {
     }
 }
 
-/// One per-kind count map and the map of the same kind that changes it.
 type KindCounts<'a> = (&'a mut BTreeMap<String, usize>, &'a BTreeMap<String, usize>);
 
-/// The per-kind count maps of `dst`, each with the same map of `src`.
 fn kind_counts<'a>(dst: &'a mut Stats, src: &'a Stats) -> [KindCounts<'a>; 5] {
     [
         (
@@ -752,7 +734,6 @@ impl Default for StreamUnits {
     }
 }
 
-/// The slots that `record` refers to.
 fn references(record: &Record) -> impl Iterator<Item = usize> + '_ {
     let slice = if record.tokens.has_ref() {
         record.tokens.as_slice()
@@ -769,8 +750,6 @@ fn malformed(what: &'static str) -> CodecError {
     CodecError::malformed(what)
 }
 
-/// The rows of one arena of a graph, the row of the last graph that each
-/// is, and their runs.
 struct Merged<T> {
     rows: Vec<T>,
     origins: Vec<u32>,
@@ -791,8 +770,6 @@ fn order_error() -> CodecError {
     malformed("an ASM unit's rows do not follow the order of its decode")
 }
 
-/// One newly decoded run emitted into `segments[seg_idx]` at
-/// `seg_off..seg_off + run.len` and `out_rows[row_start..row_start + run.len]`.
 struct NewRun {
     seg_idx: usize,
     seg_off: usize,
@@ -800,16 +777,12 @@ struct NewRun {
     run: Run,
 }
 
-/// Result of splicing one dirty arena tail.
 struct TailSpliced<T> {
     segments: Vec<TailSegment>,
     new_runs: Vec<NewRun>,
     stale: Merged<T>,
 }
 
-/// Fused single-pass prune and merge for a tail slice `prefix_len..` of one
-/// arena: coalesces clean runs into [`TailSegment::Copy`] chunks without
-/// materializing flat `u32` origins for clean rows.
 fn prune_and_merge_tail<T>(
     out_rows: &mut Vec<T>,
     out_runs: &mut Vec<Run>,
@@ -1103,7 +1076,6 @@ fn prune_and_merge_tail<T>(
     })
 }
 
-/// Flattens [`TailSegment`]s back into per-row origin indices for `test` helpers.
 #[cfg(test)]
 fn flatten_segments(segments: &[TailSegment]) -> Vec<u32> {
     let mut out = Vec::new();
@@ -1172,9 +1144,6 @@ fn prune_and_merge<T>(
     ))
 }
 
-/// The rows of one arena of the last graph, `rows`, split into those that
-/// the units `clean` keep and those of the other units, each with the
-/// position of each row in the last graph and their runs.
 #[cfg(test)]
 fn prune<T>(rows: Vec<T>, runs: &[Run], clean: &[bool]) -> Result<[Merged<T>; 2], CodecError> {
     let mut counts = [0_usize; 2];
@@ -1308,7 +1277,6 @@ struct StaleSlice<'a, T> {
     runs: &'a [Run],
 }
 
-/// Reclaims equal stale rows ONLY on newly decoded dirty runs in `new_runs`.
 fn reclaim_segments<T>(
     rows: &[T],
     segments: &mut [TailSegment],
@@ -1368,9 +1336,6 @@ struct ShrunkTail {
     removed: Vec<u32>,
 }
 
-/// Attempts in-place tail shrink when an arena has broken runs but no new
-/// decoded units (`parts.is_empty()`). Returns `Ok(None)` when too many
-/// fragmented broken intervals exist (caller falls back to split/merge).
 fn try_shrink_clean_tail<T>(
     out_rows: &mut Vec<T>,
     out_runs: &mut Vec<Run>,
@@ -1529,9 +1494,6 @@ fn reclaim<T>(
     }
 }
 
-/// The rows of one arena of a graph: the rows `last` of the units that
-/// keep their rows, with the rows of each decoded unit, in the order of
-/// their runs.
 #[cfg(test)]
 fn merge<T>(
     last: Merged<T>,

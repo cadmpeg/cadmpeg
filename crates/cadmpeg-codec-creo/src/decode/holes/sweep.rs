@@ -74,7 +74,6 @@ pub(in crate::decode) fn simple_hole_geometry<'a>(
     })
 }
 
-/// The corners of the one visible envelope of a cap.
 fn cap_corners(scan: &ContainerScan<'_>, surface_id: u32) -> Option<[[f64; 3]; 2]> {
     let envelope = exactly_one(
         scan.planes
@@ -489,8 +488,6 @@ pub(in crate::decode) fn extrusion_extent_and_direction(
     )
 }
 
-/// The stated extent and travel of an interval along the section normal. An
-/// interval on one side of the section plane travels away from it.
 pub(in crate::decode) fn extrusion_extent(
     span: ExtrusionSpan,
     normal: [f64; 3],

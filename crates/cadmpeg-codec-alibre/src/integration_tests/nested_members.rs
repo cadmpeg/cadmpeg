@@ -20,14 +20,10 @@ const TOP_NESTED_HIDDEN_TWIN: &[u8] =
     include_bytes!("../../../../corpus/alibre/top_nested_hidden.stp");
 const TOP_TWO_SUBS_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/top_two_subs.stp");
 
-/// The member that `top_nested_hidden` hides: the first cylinder of `sub3`.
 const HIDDEN: &str = "9900A340-590E-48C3-A1F3-5267C729AE71";
-/// The member of `sub3` for its second cylinder.
 const SECOND_CYLINDER: &str = "C441B953-E343-49AE-B0A8-CF95C40DEE97";
-/// The member of `asm_nested` that names the cylinder of `asm_two`.
 const TWO_LEVELS_DOWN: &str = "8B47C122-B7D9-441D-8F4C-0363B2485E8F";
 
-/// The occurrence `name` that the definition of `outer` places.
 fn below<'a>(ir: &'a CadIr, outer: &Occurrence, name: &str) -> &'a Occurrence {
     let inner = definition(ir, outer);
     ir.model
@@ -114,7 +110,6 @@ fn a_member_below_a_subassembly_that_does_not_decode_hides_nothing() {
     );
 }
 
-/// The messages of the losses of `code`.
 fn messages(result: &cadmpeg_ir::codec::DecodeResult, code: AlibreLossCode) -> Vec<&str> {
     cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
 }

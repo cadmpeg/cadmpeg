@@ -5,7 +5,6 @@ use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::{inline_declaration, put_u32, reader_over};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-/// A `moSingleBendData_c` declaration and object, standing in for a body.
 fn body() -> Vec<u8> {
     let mut bytes = inline_declaration("moSingleBendData_c");
     bytes.extend((-1.0_f64).to_le_bytes());
@@ -13,7 +12,6 @@ fn body() -> Vec<u8> {
     bytes
 }
 
-/// Ten zero bytes, u32 `1`, u32 `1`, u16 `2`, a body, a selector of one identifier and a body.
 fn head() -> Vec<u8> {
     let mut bytes = vec![0; BODY_LIST_HEAD_ZEROS];
     put_u32(&mut bytes, 1);

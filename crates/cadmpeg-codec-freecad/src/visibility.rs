@@ -162,8 +162,6 @@ fn stored_bool(values: &[ValueRecord]) -> Option<bool> {
     parse_bool(value.attributes.get("value")?)
 }
 
-/// The objects that no view provider gives a visibility and whose own
-/// `Visibility` property is false.
 fn application_hidden<'p>(
     properties: &'p [PropertyRecord],
     provided: &HashMap<&str, bool>,
@@ -180,7 +178,6 @@ fn application_hidden<'p>(
         .collect()
 }
 
-/// Hides the bodies of the `Shape` of each object in `objects`.
 fn hide_shapes(
     ir: &mut CadIr,
     properties: &[PropertyRecord],

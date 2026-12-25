@@ -20,8 +20,6 @@ use std::io::{Cursor, Write};
 
 const BULK: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
 
-/// A vertex-recipe input envelope at record 200 whose standard recipe prefix
-/// names the three persistent tokens `tokens`, each with Design reference 301.
 fn vertex_input(tokens: [u8; 3]) -> (Vec<u8>, usize, usize) {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"369", 200);
@@ -67,9 +65,6 @@ fn tag(token: &str, face: i64) -> PersistentSubentityTag {
     }
 }
 
-/// A `WorkPoint` vertex input takes its carrier, the candidate faces of its
-/// persistent names, and then the historical vertex those faces share, in
-/// the state that precedes the `WorkPoint` in authored order.
 #[test]
 fn a_work_point_vertex_input_resolves_the_vertex_its_persistent_names_select() {
     let stream = crate::ids::native_scope(BULK);

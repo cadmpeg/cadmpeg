@@ -4,8 +4,6 @@
 
 use crate::test_support::design_facts::{feature, operation, pick_records, rows, wire};
 
-/// The design operation of `Combine1` and the decode loss codes of a corpus
-/// file.
 fn combine_operands(bytes: &[u8]) -> (serde_json::Value, Vec<String>, Vec<String>) {
     let result = crate::test_support::native_fixture::decode_full(bytes);
     let native = crate::test_support::native_fixture::f3d_native(result.ir());

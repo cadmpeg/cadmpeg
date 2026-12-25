@@ -605,8 +605,6 @@ fn counted_linear_graph_projects_exact_auxiliary_relations() {
     assert!(exact_counted_dimension_relation(&[&outside_arc, &arc]).is_none());
 }
 
-/// One vertical two-point distance dimension `d4` of 2 mm in a sketch of
-/// stream `f3d:A`: its records and its projected point entities.
 struct ExactPair {
     stream: &'static str,
     placement: DesignSketchPlacement,
@@ -1422,8 +1420,6 @@ fn diagonal_annotation_point_dimension_takes_its_payload_orientation() {
     assert!(same_point.is_none());
 }
 
-/// The constraints that one two-point annotation frame of a `Linear
-/// Dimension` projects, with its points at `positions`.
 fn project_two_point_annotation(
     value_mm: f64,
     operands: [u32; 2],

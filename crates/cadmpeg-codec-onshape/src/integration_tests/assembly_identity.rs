@@ -151,10 +151,6 @@ fn a_repeated_record_charges_only_when_its_content_differs() {
         1
     );
 }
-/// A later element declaration, `subAssemblies` record, or `parts` record
-/// whose content differs from the first has the reading the specification
-/// states: the first stands. A pinned decode admits the bundle, and each
-/// later record charges one Warning `assembly.record-repeated`.
 #[test]
 fn repeated_records_with_other_content_keep_the_first_under_a_pinned_decode() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};

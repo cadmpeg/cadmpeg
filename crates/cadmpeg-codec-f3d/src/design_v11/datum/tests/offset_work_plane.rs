@@ -25,13 +25,9 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
     const XY_PLANE: u64 = ORIGIN + 3;
     const XZ_PLANE: u64 = ORIGIN + 4;
     const YZ_PLANE: u64 = ORIGIN + 5;
-    /// The evaluated `AlongDistance` value in millimetres.
     const DISTANCE: f64 = 5.0;
-    /// The angular tolerance of the document, in radians.
     const ANGULAR: f64 = 1e-3;
 
-    /// The solved frame that a case's placement stores, relative to the
-    /// origin plane of the case.
     #[derive(Clone, Copy, PartialEq)]
     enum Stored {
         /// The origin plane moved by the distance along its normal.

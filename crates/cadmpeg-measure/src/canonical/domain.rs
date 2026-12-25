@@ -23,8 +23,6 @@ use crate::reason::UnavailableReason;
 use crate::select::SurfaceKind;
 
 impl<'ir> Carrier<'ir> {
-    /// The carrier of `surface` placed by `body`, with procedural
-    /// constructions resolved through `owners`.
     pub(crate) fn resolve_in(
         owners: &Owners<'_, 'ir>,
         surface: &'ir Surface,
@@ -47,9 +45,6 @@ impl<'ir> Carrier<'ir> {
         Ok(carrier)
     }
 
-    /// `resolve_in`; a curve-bounded construction is followed to its support
-    /// only when `follow_support` is set, so a support chain stops after one
-    /// step.
     fn resolve_procedural(
         owners: &Owners<'_, 'ir>,
         surface: &'ir Surface,
@@ -205,9 +200,6 @@ impl<'ir> Carrier<'ir> {
         Ok(Some(carrier))
     }
 
-    /// The canal of a constant-radius circular blend with a spine and two
-    /// supports, or why it has none. A support that is a zero-radius blend
-    /// is its spine curve.
     fn canal_chart(
         owners: &Owners<'_, 'ir>,
         blend: &'ir BlendSurfacePayload,
@@ -271,9 +263,6 @@ impl<'ir> Carrier<'ir> {
         })
     }
 
-    /// The chart of a construction the IR evaluates directly, with its chain
-    /// leaf: an extrusion or a linear sweep of a directrix, and a revolution
-    /// of a directrix about an axis.
     fn evaluated_chart(
         owners: &Owners<'_, 'ir>,
         surface: &'ir Surface,
@@ -345,18 +334,12 @@ impl<'ir> Carrier<'ir> {
     }
 }
 
-/// Inversion grid intervals along a directrix.
 const DIRECTRIX_SEED_COUNT: u32 = 16;
 
-/// Inversion grid intervals of a revolution angle.
 const REVOLUTION_ANGLE_SEED_COUNT: u32 = 16;
 
-/// A directrix's period, inversion grid interval and clamp interval.
 type DirectrixParameters = (Option<f64>, [f64; 2], Option<[f64; 2]>);
 
-/// A directrix's period, the parameter interval an inversion grid spans,
-/// and the interval a non-periodic parameter stays in. `None` when the
-/// directrix does not resolve or has no parameterization.
 fn directrix_parameters(
     owners: &Owners<'_, '_>,
     directrix: &CurveId,
@@ -374,7 +357,6 @@ fn directrix_parameters(
     })
 }
 
-/// The absolute radius of a circular blend with a constant radius law.
 fn constant_radius(blend: &BlendSurfacePayload) -> Option<f64> {
     match (blend.radius(), blend.cross_section()) {
         (BlendRadiusLaw::Constant { signed_radius }, BlendCrossSection::Circular) => {
@@ -384,8 +366,6 @@ fn constant_radius(blend: &BlendSurfacePayload) -> Option<f64> {
     }
 }
 
-/// Whether `surface` is an offset whose chain of offset supports reaches a
-/// blend or does not end.
 fn offsets_a_blend(owners: &Owners<'_, '_>, surface: &Surface) -> bool {
     let mut current = surface;
     let mut seen = std::collections::HashSet::new();
@@ -415,11 +395,6 @@ fn offsets_a_blend(owners: &Owners<'_, '_>, surface: &Surface) -> bool {
     }
 }
 
-/// The sampled fit `geometry` of `surface`, its oriented normal turned away
-/// from the ball centre where `surface` is a constant-radius circular blend
-/// with no native construction, as the canal chart of such a blend states
-/// it. A sampled section is an arc shorter than a half circle: its middle
-/// lies away from the centre beyond the chord between its ends.
 pub(crate) fn sampled_blend_facing_away(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     owners: &Owners<'_, '_>,

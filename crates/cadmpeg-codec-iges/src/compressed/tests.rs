@@ -280,13 +280,6 @@ fn compressed_ascii_derives_fixed_cards_and_inherits_directory_fields() {
     assert!(displacement.message.contains("iges:5.3-fixed-ascii"));
 }
 
-/// Preservation is not synthesis: a Compressed ASCII source replays its own
-/// bytes under an inherit request even though no input makes the semantic
-/// writer emit Compressed ASCII.
-///
-/// The retained image is the original bytes, so the resolved dialect is the
-/// source's by construction and the replay law admits the copy. This is the
-/// capability an explicit Fixed ASCII target cannot ask for.
 #[test]
 fn compressed_ascii_replays_its_own_bytes_under_an_inherit_request() {
     let source = compressed_points_file();

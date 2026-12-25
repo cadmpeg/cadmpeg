@@ -257,8 +257,6 @@ pub(crate) fn fit_edge_with_error(
     fit_edge_with_error_seeded(range, &[], evaluate, tolerance)
 }
 
-/// [`fit_edge_with_error_seeded`] for an evaluation that can refuse. The first
-/// refusal is the result.
 pub(crate) fn fit_refusable_edge<E>(
     range: [f64; 2],
     seed_knots: &[f64],

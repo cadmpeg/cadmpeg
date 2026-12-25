@@ -3,7 +3,6 @@
 use super::{PropertyBlock, PropertyValue};
 use crate::test_support::lp_ascii;
 
-/// A present block with a property of each type and one byte behind it.
 fn block_of_each_type() -> Vec<u8> {
     let mut wide = 2_u32.to_le_bytes().to_vec();
     wide.extend("ab".encode_utf16().flat_map(u16::to_le_bytes));

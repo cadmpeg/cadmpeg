@@ -262,8 +262,6 @@ fn without_classification(bytes: &mut Vec<u8>, count: u32) {
     bytes[at..at + 4].copy_from_slice(&count.to_le_bytes());
 }
 
-/// Assert that `bytes` parse to one reference, whose target document has its
-/// identity and version and charges no loss.
 fn assert_target_identity_without_loss(bytes: &[u8]) {
     crate::test_support::with_decode_context(|ctx| {
         let table = parse(ctx, View::over_retained(bytes)).unwrap();

@@ -6,8 +6,6 @@ use crate::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
 };
 
-/// A line entity and a curve identity for each of `ends`, with the primaries
-/// numbered from 1.
 fn numbered_lines(
     sketch_id: &SketchId,
     ends: &[LineEnds],
@@ -31,8 +29,6 @@ fn numbered_lines(
     (entities, identities)
 }
 
-/// Square 1 with both diagonals: primary ids 1..=4 are the sides and 5, 6 the
-/// diagonals.
 fn x_braced_square() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
     let sketch_id = neutral_sketch_id(&placement());
     let (entities, identities) = numbered_lines(
@@ -50,8 +46,6 @@ fn x_braced_square() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
     (sketch, entities, identities)
 }
 
-/// The regions that one profile group selects through `selections` in the
-/// sketch of `fixture`, with no history.
 fn resolve_selections(
     fixture: (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>),
     selections: &[DesignProfileCurveSelection],
@@ -220,8 +214,6 @@ fn entry_operands_that_differ_from_the_face_report_no_assumption() {
     assert!(work.losses().is_empty());
 }
 
-/// A circle profile (primary 1) inside a square profile (primaries 4 to 7),
-/// both divided by an unprofiled line (primary 2).
 fn line_divided_circle() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
     let (mut sketch, _, _) = x_braced_square();
     let circle = SketchEntity::new(
@@ -267,7 +259,6 @@ fn line_divided_circle() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>
     (sketch, entities, identities)
 }
 
-/// One group: the whole circle, then the halves above and below the line.
 fn divided_circle_selection(record_index: u32, ordinal: u32) -> DesignProfileCurveSelection {
     let mut selection = loop_selection(record_index, ordinal, &[1], true);
     selection.groups[0].region[0].entries[0].entry_fields = [0, 1, 1];
@@ -398,11 +389,8 @@ fn a_holed_profile_reports_pruned_crossing_runs_and_obeys_the_assumption_policy(
     }
 }
 
-/// The start and end point of a line.
 type LineEnds = ((f64, f64), (f64, f64));
 
-/// A 4 by 4 square (primaries 1 to 4) that an unprofiled line (primary 5)
-/// divides at height 2, with `extra` lines from primary 6 on.
 fn divided_square(extra: &[LineEnds]) -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
     let (sketch, _, _) = x_braced_square();
     let mut ends = vec![
@@ -417,9 +405,6 @@ fn divided_square(extra: &[LineEnds]) -> (Sketch, Vec<SketchEntity>, Vec<SketchC
     (sketch, entities, identities)
 }
 
-/// One single-exterior selection group: the first region, then the further
-/// regions. Each entry is a primary id with its traversal flag, piece
-/// ordinal, and piece count.
 fn union_group_selection(
     record_index: u32,
     ordinal: u32,
@@ -467,9 +452,6 @@ fn union_group_selection(
     selection
 }
 
-/// The two halves that a square group selects when its first region names a
-/// line `top`, with that line's entry in the upper half when `upper_top` names
-/// it.
 fn resolve_divided_square(
     top: LineEnds,
     first_top: (u64, [u32; 3]),

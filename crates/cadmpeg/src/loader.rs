@@ -20,17 +20,10 @@ use crate::application::refusal::{ApplicationError, ConversionRefusal};
 
 pub(crate) mod companions;
 
-/// Restates a detection failure with the flag that overrides it.
-///
-/// The registry states the fact; naming `--input-format` is this crate's job,
-/// because the flag is this crate's.
 pub(crate) fn detection_failure(error: &ResolveSourceError) -> anyhow::Error {
     anyhow!("{error}; pass --input-format")
 }
 
-/// The ids of the formats this build reads, comma-separated, for a refusal
-/// that names no recognized format. `with_cadir` keeps the CADIR document
-/// format in the list.
 pub(crate) fn supported_formats(catalog: &InputCatalog, with_cadir: bool) -> String {
     cadmpeg_registry::format_rows(catalog)
         .iter()
@@ -40,19 +33,6 @@ pub(crate) fn supported_formats(catalog: &InputCatalog, with_cadir: bool) -> Str
         .join(", ")
 }
 
-/// Load CADIR from a native CAD file or CADIR JSON.
-///
-/// A native decode failure is classified into an [`ApplicationError`] here,
-/// at the only site that knows the path and the selected codec.
-///
-/// An explicit input format bypasses detection. Without one, the registered
-/// codec with the strongest match decodes the file. An input beginning with a
-/// JSON object is parsed as CADIR when no native codec recognizes it.
-///
-/// Every command loads through here, so here is where the load's notices go
-/// to stderr: a decode sidecar the load ignored, each entry of a CADIR read's
-/// report, a document whose scope is below full, and a detection below high
-/// confidence.
 pub(crate) fn load_artifact(
     catalog: &InputCatalog,
     path: &Path,
@@ -75,9 +55,6 @@ pub(crate) enum DigestReaders {
     Writer(FormatId),
 }
 
-/// [`load_artifact`], with a native decode that leaves the canonical JSON of
-/// the document in `spool` ([`LoadedDocument::rendering`]) and records the
-/// content digest for `readers`.
 pub(crate) fn load_artifact_spooled(
     catalog: &InputCatalog,
     path: &Path,
@@ -276,8 +253,6 @@ fn load(
     Ok(loaded)
 }
 
-/// Whether the file name has the decode-sidecar suffix that `dump` writes
-/// beside a CADIR document.
 fn names_decode_sidecar(path: &Path) -> bool {
     path.file_name()
         .and_then(std::ffi::OsStr::to_str)

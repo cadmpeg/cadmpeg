@@ -334,9 +334,6 @@ fn component_reference_data_is_an_open_json_object() {
     assert!(super::parse_component_reference_data(&ctx, b"not-json").is_err());
 }
 
-/// One occurrence-placement record: a target path whose last element
-/// carries `role` as its cross-document link name, the identity marker,
-/// and the three closing reference runs.
 fn occurrence_record(
     role: &str,
     entity_id: u64,
@@ -414,8 +411,6 @@ fn document_with_placement(role: &str, mut placement: Vec<u8>) -> Vec<u8> {
     document_with_streams(role, &meta, &placement)
 }
 
-/// A document whose table names `role` and whose Design segment stores
-/// `meta` and `bulk`.
 fn document_with_streams(role: &str, meta: &[u8], bulk: &[u8]) -> Vec<u8> {
     let properties =
         br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
@@ -823,8 +818,6 @@ fn legacy_typed_placements_decode_identity_and_matrix_forms() {
     );
 }
 
-/// `frame` with each legacy target typed as the referenced design's root
-/// component.
 fn root_component_targets(frame: Vec<u8>) -> Vec<u8> {
     let placeholder = b"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
     let root = b"E03784ED-5E19-4E14-B9F2-3B07017018CD";
@@ -978,8 +971,6 @@ fn attributed_legacy_external_placements_keep_the_transform_owner_and_source() {
     }
 }
 
-/// Insert `leading` path elements, each stored as its bytes and a u32
-/// discriminator, before the target of an attributed legacy placement.
 fn with_leading_path_elements(frame: &[u8], leading: &[Vec<u8>]) -> Vec<u8> {
     use crate::layout::legacy_attributed_external_placement_prefix as prefix;
 
@@ -1338,8 +1329,6 @@ fn tagged_placement_tail_requires_the_modern_serializer_magic() {
     );
 }
 
-/// An assembly archive whose design segment holds `placement`, tagged `256`, as
-/// the typed placement record of `part.f3d` under `role`.
 fn paired_design_archive(role: &str, mut placement: Vec<u8>) -> Vec<u8> {
     placement[4..7].copy_from_slice(b"256");
     let meta = design_metastream_with_records(
@@ -1542,8 +1531,6 @@ fn identity_insert_carrier_requires_duplicate_targets_and_exact_closure() {
     assert!(super::identity_component_insert_carrier(&body, 0, body.len(), 10).is_none());
 }
 
-/// A `CommonData` component-path carrier whose path is the occurrence's
-/// cross-document element followed by a local element naming its placement.
 fn component_path_carrier(
     role: &str,
     entity_id: u64,

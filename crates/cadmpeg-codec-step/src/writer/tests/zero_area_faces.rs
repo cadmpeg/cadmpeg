@@ -36,9 +36,6 @@ fn line_pcurve(id: &str, u: f64) -> Pcurve {
     }
 }
 
-/// Adds a seam edge on the first edge of a [`unit_cube`] loop and two
-/// coedges of it in `loop_id`, forward on the pcurve line `u = 0` and
-/// reversed on the line `u = reversed_u` in its own record.
 fn seam_ring(source: &mut CadIr, loop_id: &LoopId, reversed_u: f64) -> Vec<CoedgeId> {
     let first = source
         .geometry
@@ -95,7 +92,6 @@ fn seam_ring(source: &mut CadIr, loop_id: &LoopId, reversed_u: f64) -> Vec<Coedg
     vec![up, down]
 }
 
-/// [`unit_cube`] with one face's loop replaced by a [`seam_ring`].
 fn cube_with_a_seam_face(reversed_u: f64) -> CadIr {
     let mut source = unit_cube().expect("unit cube fixture is admitted");
     let loop_index = source
@@ -112,8 +108,6 @@ fn cube_with_a_seam_face(reversed_u: f64) -> CadIr {
     source
 }
 
-/// [`unit_cube`] with a second shell in its region whose one face is bounded
-/// by a [`seam_ring`] with two equal pcurves.
 fn cube_with_a_zero_area_shell() -> CadIr {
     let mut source = unit_cube().expect("unit cube fixture is admitted");
     let shell_id = ShellId::mint("test:model:shell#zero-area").unwrap();
@@ -161,8 +155,6 @@ fn written(source: &CadIr) -> (usize, Vec<String>, String) {
     )
 }
 
-/// A seam edge used forward and reversed on two equal pcurves runs out and
-/// back on one (u, v) line: the face encloses no area and is left out.
 #[test]
 fn writer_omits_a_face_whose_seam_loop_has_two_equal_pcurves() {
     let (plain, _, _) = written(&unit_cube().expect("unit cube fixture is admitted"));
@@ -171,7 +163,6 @@ fn writer_omits_a_face_whose_seam_loop_has_two_equal_pcurves() {
     assert!(losses.contains(&ZERO_AREA.to_owned()), "{losses:?}");
 }
 
-/// A seam whose two pcurves differ bounds a band, and its face is kept.
 #[test]
 fn writer_keeps_a_face_whose_seam_loop_has_two_different_pcurves() {
     let (plain, _, _) = written(&unit_cube().expect("unit cube fixture is admitted"));
@@ -180,8 +171,6 @@ fn writer_keeps_a_face_whose_seam_loop_has_two_different_pcurves() {
     assert!(!losses.contains(&ZERO_AREA.to_owned()), "{losses:?}");
 }
 
-/// A shell whose only face encloses no area is left out with that face:
-/// the region keeps its solid, with no void-shell or wire-recovery loss.
 #[test]
 fn writer_leaves_out_a_shell_of_only_a_zero_area_face() {
     let (plain, _, plain_text) = written(&unit_cube().expect("unit cube fixture is admitted"));

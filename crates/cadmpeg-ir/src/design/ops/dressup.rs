@@ -2089,8 +2089,6 @@ pub struct DecalPlacement {
     pub mirrored: Option<bool>,
 }
 
-/// Reads a stated `centers` set, refusing `null`, a repeated member, and
-/// members out of order.
 fn deserialize_centers<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<BTreeSet<CenterSource>>, D::Error> {

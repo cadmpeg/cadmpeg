@@ -33,9 +33,6 @@ fn cylinder() -> SolvedSurfaceGeometry {
     )
 }
 
-/// A chart polygon of three quarters of the circle section. Interior
-/// points lie `offset` outside the cylinder and above the plane, end
-/// points `end_offset`.
 fn chart(count: u32, offset: f64, end_offset: f64) -> NurbsCurve {
     let mut points = Vec::new();
     for step in 0..=count {
@@ -210,8 +207,6 @@ fn parallel_supports_do_not_trace() {
     ctx.finish_session().expect("session");
 }
 
-/// Two planes through the origin whose normals differ by `angle` radians, and
-/// a straight chart of three segments `offset` from their intersection line.
 fn tilted_planes(angle: f64) -> [SolvedSurfaceGeometry; 2] {
     let tilted = SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(

@@ -19,8 +19,6 @@ use crate::test_support::tessellation::display_list_payload;
 use crate::test_support::tessellation::sldprt_with_body_and_display_list;
 use crate::SldprtCodec;
 
-/// Asserts that a decode of `source` refuses `operation` under a retained-byte
-/// limit of `limit`, and that the service policy decodes it.
 #[track_caller]
 fn assert_retained_refusal(
     source: Vec<u8>,
@@ -271,8 +269,6 @@ fn strict_accepts_operator_requested_container_only() {
         .expect("strict container-only decode is accepted");
 }
 
-/// A container decode of a part whose metadata and history a full decode
-/// states as model records states none of them, so its container scope holds.
 #[test]
 fn a_container_decode_states_no_model_record() {
     for fixture in [

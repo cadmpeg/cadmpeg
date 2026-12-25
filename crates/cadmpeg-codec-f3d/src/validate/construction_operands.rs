@@ -10,9 +10,6 @@ use crate::{design, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{BTreeSet, HashSet};
 
-/// Report each distinct construction operand group of a scope whose frame
-/// does not close as an unread selection operand of that scope, related to
-/// the group's indexed record.
 pub(super) fn validate_unclosed_operand_groups(ctx: &Ctx, findings: &mut Vec<Finding>) {
     for scope in &ctx.native.design_parameter_scopes {
         let native_stream = design_stream(&scope.id);
@@ -37,7 +34,6 @@ pub(super) fn validate_unclosed_operand_groups(ctx: &Ctx, findings: &mut Vec<Fin
     }
 }
 
-/// Validate construction operand groups and their role discriminators.
 pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec<Finding>) {
     use crate::records::feature::mesh_operation::DesignMeshSettings;
     use crate::records::feature::scope::DesignFeatureKind;
@@ -631,7 +627,6 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
     }
 }
 
-/// Validate construction operand identity chains; returns identity-backed groups.
 pub(super) fn validate_construction_operand_identities<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -778,8 +773,6 @@ pub(super) fn validate_construction_operand_identities<'a>(
     operand_identity_groups
 }
 
-/// Whether a Thicken scope owns an operand group of this role: a face run, or
-/// the target-body run of its stored Join, Cut, or Intersect operation.
 pub(super) fn thicken_group_role_admitted(
     scope: &records::feature::scope::DesignParameterScope,
     group: &records::topology::construction::DesignConstructionOperandGroup,
@@ -797,9 +790,6 @@ pub(super) fn thicken_group_role_admitted(
     }
 }
 
-/// Whether a `PathPattern` seed group sits at its reference ordinal: ordinal
-/// one, or ordinal three when references one and two name the count and
-/// distance parameter owners of the scope.
 pub(super) fn path_pattern_seed_ordinal(
     ctx: &Ctx,
     scope: &records::feature::scope::DesignParameterScope,

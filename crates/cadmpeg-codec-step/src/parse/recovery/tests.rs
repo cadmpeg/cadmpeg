@@ -102,7 +102,6 @@ fn bounded_defects_preserve_independent_instances_and_exact_bytes() {
     }
 }
 
-/// The names (`#12`, `<name>`) of the records dropped with `statement`.
 fn dropped_names(statement: &crate::parse::GivenUpStatement) -> Vec<String> {
     statement
         .dropped
@@ -211,8 +210,6 @@ fn a_set_loses_only_its_given_up_entries_and_a_positional_list_drops_its_record(
         .any(|item| item.kind == ParseDiagnosticKind::RecordOmitted));
 }
 
-/// Decodes `data` with one `CARTESIAN_POINT`, #3, given up, and returns the
-/// source, the decode, and its one `record.unreadable` loss message.
 fn decode_with_point_three_given_up(data: &str) -> (String, cadmpeg_ir::DecodeResult, String) {
     let source = exchange(&format!(
         "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(1.,0.,0.));\
@@ -613,9 +610,6 @@ fn strict_decode_rejects_the_reported_given_up_record() {
     );
 }
 
-/// A real past the binary64 range is valid Part 21 text that the reader has
-/// no value for: one `record.undecoded` give-up states its statement, and a
-/// pinned decode admits the document.
 #[test]
 fn a_pinned_decode_admits_a_real_past_the_binary64_range() {
     let mut options = DecodeOptions::default();

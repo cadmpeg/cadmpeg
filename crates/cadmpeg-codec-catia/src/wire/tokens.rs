@@ -69,7 +69,6 @@ pub(crate) fn entity_identity(data: &[u8], at: usize) -> Option<(u32, usize)> {
     }
 }
 
-/// The zero-based catalog entry that the field tag `34..=FD` selects.
 pub(crate) fn tag_entry(tag: u8) -> Option<usize> {
     match tag {
         0x34..=0xfd => Some(usize::from(tag - 0x34)),
@@ -77,8 +76,6 @@ pub(crate) fn tag_entry(tag: u8) -> Option<usize> {
     }
 }
 
-/// The zero-based catalog entry that the stored word of a wide field selects.
-/// The word is a one-based ordinal.
 pub(crate) fn ordinal_entry(ordinal: u32) -> Option<usize> {
     usize::try_from(ordinal.checked_sub(1)?).ok()
 }
@@ -94,9 +91,6 @@ pub(crate) fn catalog_entry(data: &[u8], at: usize) -> Option<(usize, usize)> {
     }
 }
 
-/// The compact definition prefix `<lead> <flags> <class> <second>` at `at`,
-/// where the class and the second field are each a field token: the offsets of
-/// the two tokens and the end of the prefix.
 pub(crate) fn compact_prefix(data: &[u8], at: usize) -> Option<(usize, usize, usize)> {
     const LEAD_BITS: u8 = 0x1f;
     const FLAG_BITS: u8 = 0x0d;
@@ -110,8 +104,6 @@ pub(crate) fn compact_prefix(data: &[u8], at: usize) -> Option<(usize, usize, us
     Some((class, second, end))
 }
 
-/// Read a catalog field token from `view` and return the zero-based entry it
-/// selects.
 pub(crate) fn read_catalog_entry(view: &mut View<'_>) -> Option<u32> {
     let entry = match view.u8()? {
         0x32 => ordinal_entry(view.u32_le()?)?,

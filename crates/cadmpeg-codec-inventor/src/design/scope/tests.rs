@@ -23,7 +23,6 @@ fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-/// The model-root words ahead of its value list.
 fn model_root_header() -> Vec<u8> {
     let mut bytes = Vec::new();
     push_u32(&mut bytes, 0);
@@ -38,7 +37,6 @@ fn model_root_header() -> Vec<u8> {
     bytes
 }
 
-/// A model-root payload whose parameter table is the one-based `table`.
 fn model_root_bytes(table: u32, repeat: u32, segment: &str) -> Vec<u8> {
     let mut bytes = model_root_header();
     for index in 0..15 {
@@ -85,7 +83,6 @@ fn identified_model_root_bytes(table: u32, repeat: u32, later_values: usize) -> 
     bytes
 }
 
-/// A parameter-table payload with context `context` and one named member.
 fn parameter_table_bytes(context: u32, member: u32, name: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
     push_u32(&mut bytes, 0);

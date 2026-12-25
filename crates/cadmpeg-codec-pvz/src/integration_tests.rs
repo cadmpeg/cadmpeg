@@ -302,7 +302,6 @@ fn a_pinned_decode_refuses_an_exact_stream_that_does_not_decode() {
     assert_eq!(rejection.loss().message, given_up.message);
 }
 
-/// A package whose structure places one leaf definition `count` times.
 fn wide_package(count: usize) -> Vec<u8> {
     use crate::test_support::pvs::{self, definition, occurrence, Node, Place};
     let pool = Node::leaf(0x01, pvs::string_pool_payload(&[])).encode();

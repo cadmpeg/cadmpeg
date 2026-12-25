@@ -63,7 +63,6 @@ macro_rules! v2_id {
     };
 }
 
-/// Face input used to construct [`unit_cube`].
 type FaceDef = (
     IdentityKey,
     (f64, f64, f64),

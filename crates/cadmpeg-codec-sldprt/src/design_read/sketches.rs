@@ -11,22 +11,17 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector2};
 
-/// A planar sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Sketch {
     pub(crate) id: SketchId,
     pub(crate) name: Option<String>,
-    /// The configuration whose lane states the sketch.
     pub(crate) configuration: Option<String>,
     pub(crate) placement: SketchPlacement,
-    /// The chains of curves, open or closed, in stored order.
     pub(crate) profiles: SketchProfiles,
-    /// The id of the lane that states the sketch.
     pub(crate) native_ref: Option<String>,
 }
 
 impl Sketch {
-    /// The frame of the sketch in model space, where it is read.
     pub(crate) fn resolved_placement(
         &self,
     ) -> Option<(FinitePoint3, FiniteVector3, FiniteVector3)> {
@@ -40,20 +35,11 @@ pub(crate) struct SketchText {
     pub(crate) id: SketchEntityId,
     pub(crate) sketch: SketchId,
     pub(crate) content: String,
-    /// Its character format's font and size. `None` for a text with no
-    /// format of its own, which takes the document's.
     pub(crate) format: Option<(String, SketchTextSize)>,
-    /// Its position in the sketch's coordinates. `None` for a text on a
-    /// path, whose path curve the decoder does not resolve, and for a
-    /// position that does not project.
     pub(crate) anchor: Option<Point2>,
-    /// The curves of each closed loop of its stored glyph outline, in the
-    /// sketch's coordinates. `None` for a text that is not on a path and where
-    /// the record leaves them open.
     pub(crate) outline: Option<Vec<Vec<PlanarCurve>>>,
 }
 
-/// The size a sketch text's character format states.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum SketchTextSize {
     /// The cap height.
@@ -65,17 +51,14 @@ pub(crate) enum SketchTextSize {
     Unread,
 }
 
-/// Where the coordinates of a sketch lie in model space.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum SketchPlacement {
     Unresolved {},
     Resolved { frame: SketchPlaneFrame },
 }
 
-/// Largest cosine between the axes of a sketch frame.
 const EPS_SKETCH_FRAME_ORTHOGONALITY: f64 = 1.0e-9;
 
-/// A finite origin with nonzero perpendicular axes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SketchPlaneFrame {
     origin: FinitePoint3,
@@ -87,7 +70,6 @@ pub(crate) struct SketchPlaneFrame {
 }
 
 impl SketchPlacement {
-    /// The frame of a finite origin and nonzero perpendicular axes.
     pub(crate) fn try_resolved(
         origin: Point3,
         normal: Vector3,
@@ -115,8 +97,6 @@ impl SketchPlacement {
         })
     }
 
-    /// The same frame, whose record marks a normal that points into the face
-    /// the sketch lies on where `inward` holds.
     #[must_use]
     pub(crate) fn with_inward_normal(self, inward: bool) -> Self {
         match self {
@@ -127,13 +107,10 @@ impl SketchPlacement {
         }
     }
 
-    /// Whether the record of the frame marks a normal that points into the
-    /// face the sketch lies on.
     pub(crate) fn inward_normal(self) -> bool {
         matches!(self, Self::Resolved { frame } if frame.inward)
     }
 
-    /// The same axes at `origin`.
     #[must_use]
     pub(crate) fn with_origin(self, origin: FinitePoint3) -> Self {
         match self {
@@ -144,7 +121,6 @@ impl SketchPlacement {
         }
     }
 
-    /// The origin, normal and first axis, where the frame is read.
     pub(crate) fn resolved(self) -> Option<(FinitePoint3, FiniteVector3, FiniteVector3)> {
         match self {
             Self::Unresolved {} => None,
@@ -153,7 +129,6 @@ impl SketchPlacement {
     }
 }
 
-/// The chains of a sketch, none of them empty.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct SketchProfiles(Vec<Vec<SketchEntityUse>>);
 
@@ -199,12 +174,10 @@ impl SketchProfiles {
         &self.0
     }
 
-    /// Appends a chain of one entity.
     pub(crate) fn push_single(&mut self, entity: SketchEntityUse) {
         self.0.push(vec![entity]);
     }
 
-    /// Keeps the uses that `keep` holds for, and each chain that keeps one.
     pub(crate) fn retain_uses(&mut self, mut keep: impl FnMut(&SketchEntityUse) -> bool) {
         for profile in &mut self.0 {
             profile.retain(&mut keep);
@@ -213,15 +186,12 @@ impl SketchProfiles {
     }
 }
 
-/// An entity in a chain.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchEntityUse {
     pub(crate) entity: SketchEntityId,
-    /// Whether the chain runs against the entity's stored direction.
     pub(crate) reversed: bool,
 }
 
-/// Why a record of a sketch is no entity of the sketch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Helper {
     /// A text's record; a point record whose selector has bit 0 set; a line,
@@ -260,7 +230,6 @@ impl Helper {
     }
 }
 
-/// A point or a curve of a planar sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchEntity {
     id: SketchEntityId,
@@ -270,13 +239,9 @@ pub(crate) struct SketchEntity {
     projection_instance: Option<String>,
     /// The entity of the block definition that the entity is a copy of.
     projection_source: Option<SketchEntityId>,
-    /// The id of the record that states the entity.
     pub(crate) native_ref: Option<String>,
-    /// The id of the curve carrier the entity lies on.
     pub(crate) geometry_ref: Option<String>,
-    /// The ids of the records of its ends, in its stored direction.
     pub(crate) endpoint_refs: Vec<String>,
-    /// The id of the center record of an arc or a circle.
     pub(crate) center_ref: Option<String>,
     /// Whether the record states a helper that is no sketch entity of its
     /// own (`docs/formats/sldprt.md` §2.3), and on what evidence.
@@ -312,26 +277,21 @@ impl SketchEntity {
         self
     }
 
-    /// Sets the construction flag that a record states.
     #[must_use]
     pub(crate) fn with_read_construction(mut self, construction: bool) -> Self {
         self.read_construction(construction);
         self
     }
 
-    /// Sets the construction flag that a record states.
     pub(crate) fn read_construction(&mut self, construction: bool) {
         self.construction = construction;
         self.construction_read = true;
     }
 
-    /// Whether a record states the construction flag.
     pub(crate) fn construction_read(&self) -> bool {
         self.construction_read
     }
 
-    /// Sets the block instance the entity is a copy for. The references of
-    /// an entity name records of its own instance.
     #[must_use]
     pub(crate) fn with_projection_instance(mut self, instance: Option<String>) -> Self {
         self.projection_instance = instance;
@@ -342,7 +302,6 @@ impl SketchEntity {
         self.projection_instance.as_deref()
     }
 
-    /// Sets the entity of the block definition that the entity is a copy of.
     #[must_use]
     pub(crate) fn with_projection_source(mut self, source: SketchEntityId) -> Self {
         self.projection_source = Some(source);
@@ -378,14 +337,12 @@ impl SketchEntity {
     }
 }
 
-/// The radii of an ellipse.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct EllipseRadii<L> {
     pub(crate) major_radius: L,
     pub(crate) minor_radius: L,
 }
 
-/// The positive radii of an ellipse, the major one no smaller.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct OrderedMajorRadius {
     major: PositiveLength,
@@ -406,8 +363,6 @@ impl OrderedMajorRadius {
     }
 }
 
-/// The solved geometry of an entity, or the native kind of a record whose
-/// geometry is not read.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SketchGeometryDefinition<P = Point2, L = Length, M = EllipseRadii<L>> {
     Point {
@@ -443,11 +398,9 @@ pub(crate) enum SketchGeometryDefinition<P = Point2, L = Length, M = EllipseRadi
     },
 }
 
-/// A geometry definition whose numbers are in range.
 pub(crate) type SketchGeometryKind =
     SketchGeometryDefinition<FinitePoint2, PositiveLength, OrderedMajorRadius>;
 
-/// The geometry of a sketch entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchGeometry(SketchGeometryKind);
 
@@ -460,8 +413,6 @@ impl SketchGeometry {
         Self(SketchGeometryDefinition::Nurbs { curve })
     }
 
-    /// The geometry of checked numbers. The major radius of an ellipse is at
-    /// least its minor radius.
     pub(crate) fn from_parts(
         definition: SketchGeometryDefinition<FinitePoint2, PositiveLength>,
     ) -> Result<Self, &'static str> {
@@ -502,7 +453,6 @@ impl SketchGeometry {
         &self.0
     }
 
-    /// The curve that the entity states, where its record is read.
     pub(crate) fn planar_curve(&self) -> Option<PlanarCurve> {
         use SketchGeometryDefinition as Definition;
         Some(match self.definition() {

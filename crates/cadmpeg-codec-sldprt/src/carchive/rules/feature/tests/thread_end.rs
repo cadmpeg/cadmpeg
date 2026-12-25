@@ -4,7 +4,6 @@ use super::super::thread;
 use crate::carchive::reader::{Reader, V};
 use crate::test_support::carchive::read_with;
 
-/// `lead` zero bytes, the point `point` and `tail` zero bytes.
 fn thread_end(lead: usize, point: [f64; 3], tail: usize) -> Vec<u8> {
     let mut bytes = vec![0; lead];
     for value in point {
@@ -22,7 +21,6 @@ fn end_point_at(bytes: &[u8]) -> Option<usize> {
     with_reader(bytes, |reader| thread::end_point_at(reader))
 }
 
-/// The point read, the position after it and the layout assumptions charged.
 fn end_point(bytes: &[u8]) -> (V, usize, Vec<String>) {
     with_reader(bytes, |reader| {
         let point = thread::end_point(reader).expect("end point");

@@ -7,17 +7,14 @@ use super::UseIntervals;
 use crate::document::CadIr;
 use crate::eval::admission::EvaluationAdmission;
 
-/// The largest parameter error of an interval derived from closed forms.
 const EPS_DERIVED_PARAMETER: f64 = 1.0e-9;
 
-/// The resolution of the target of these tests.
 const RESOLUTION: f64 = 1.0e-5;
 
 fn uses(ir: &CadIr) -> UseIntervals<'_, 'static, 'static> {
     UseIntervals::new(ir, EvaluationAdmission::Standard, RESOLUTION)
 }
 
-/// The surface parameters of the start and the end of the first coedge's edge.
 fn first_coedge_ends(ir: &CadIr) -> [Point2; 2] {
     let model = uses(ir);
     let coedge = &ir.geometry.coedges[0];
@@ -102,8 +99,6 @@ fn an_unranged_circle_pcurve_on_a_closed_edge_takes_one_turn() {
     );
 }
 
-/// The cube whose first coedge has a closed edge on a circle in the face plane
-/// that turns about the plane normal.
 fn circle_edge_cube() -> CadIr {
     use crate::geometry::analytic::CircleCurve;
     use crate::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -142,8 +137,6 @@ fn circle_edge_cube() -> CadIr {
     ir
 }
 
-/// The pcurve of a closed edge starts a quarter turn after the edge, so only
-/// the sense in which it turns states the direction of the use.
 #[test]
 fn a_use_on_a_closed_edge_takes_the_sense_in_which_its_pcurve_turns() {
     let ir = circle_edge_cube();
@@ -178,7 +171,6 @@ fn a_use_on_a_closed_edge_takes_the_sense_in_which_its_pcurve_turns() {
     }
 }
 
-/// Moves the vertex `end` of the first coedge's edge to `position`.
 fn move_vertex(ir: &mut CadIr, end: usize, position: crate::math::Point3) {
     let edge_id = ir.geometry.coedges[0].edge.clone();
     let edges = &ir.geometry.edges;
@@ -194,8 +186,6 @@ fn move_vertex(ir: &mut CadIr, end: usize, position: crate::math::Point3) {
     point.expect("the vertex point").set_position(position);
 }
 
-/// The two vertices of a full circle lie within the resolution of each other,
-/// so rounding decides which of them an end of the pcurve is nearer to.
 #[test]
 fn a_ring_between_two_vertices_at_one_place_takes_the_sense_in_which_it_turns() {
     let mut ir = circle_edge_cube();
@@ -238,8 +228,6 @@ fn a_ring_between_two_vertices_at_one_place_takes_the_sense_in_which_it_turns() 
     );
 }
 
-/// On an open edge the ends of the pcurve decide the sense: along the edge,
-/// against it, and undecided where both ends lie as far from either vertex.
 #[test]
 fn a_use_on_an_open_edge_takes_the_order_of_its_ends() {
     let ir = crate::examples::unit_cube().expect("the example cube");
@@ -256,8 +244,6 @@ fn a_use_on_an_open_edge_takes_the_order_of_its_ends() {
     assert_eq!(sense([half, half]), None);
 }
 
-/// Three pcurves run along the edge one after the other. The middle one turns
-/// back, so its own ends tell another direction than the whole chain.
 #[test]
 fn a_chain_of_pcurves_takes_one_sense_from_its_two_ends() {
     let ir = crate::examples::unit_cube().expect("the example cube");
@@ -290,8 +276,6 @@ fn a_chain_of_pcurves_takes_one_sense_from_its_two_ends() {
     }
 }
 
-/// One of two circle pcurves around a closed edge states no interval: a full
-/// turn is that of the whole edge, not its own.
 #[test]
 fn one_pcurve_of_a_chain_takes_no_interval_from_the_edge_ends() {
     let mut ir = circle_edge_cube();
@@ -334,7 +318,6 @@ fn one_pcurve_of_a_chain_takes_no_interval_from_the_edge_ends() {
     assert!(!ranged(&ir));
 }
 
-/// The spline pcurve from `ends[0]` to `ends[1]` over the knots `domain`.
 fn spline(ends: [Point2; 2], [low, high]: [f64; 2]) -> Pcurve {
     let nurbs = crate::geometry::pcurve::PcurveNurbs::from_lanes(
         1,
@@ -387,8 +370,6 @@ fn a_pcurve_on_another_surface_than_the_face_takes_no_range() {
     assert!(directed(&curve).is_none());
 }
 
-/// A line beside its edge takes the interval of its vertices within the
-/// resolution, and none beyond it.
 #[test]
 fn a_line_pcurve_reaches_its_vertices_within_the_resolution() {
     let ir = crate::examples::unit_cube().expect("the example cube");
@@ -446,11 +427,6 @@ fn a_vertex_parameter_on_a_plane_takes_no_period_lift() {
     );
 }
 
-/// The cube whose first coedge lies on a B-spline sheet folded across
-/// `v = 0.5`, with a line pcurve use `(t, t)` and no range. The sheet point
-/// at `(u, v)` is `(u, (v - 0.5)², 0)`, so `(u, v)` and `(u, 1 - v)` share
-/// each point; the edge is free and its vertices lie at the line parameters
-/// `ends`.
 fn folded_sheet_line_cube(ends: [f64; 2]) -> crate::document::CadIr {
     use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};

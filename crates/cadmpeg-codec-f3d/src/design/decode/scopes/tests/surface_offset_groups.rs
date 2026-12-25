@@ -4,8 +4,6 @@
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignSurfaceOffsetSupport;
 
-/// Append a second support group, renumbered from `grouped`, and check that a
-/// different ordinal adds the ordinal loss.
 pub(super) fn assert_differing_group_ordinals_are_assumed(
     bytes: &[u8],
     grouped: &[u8],

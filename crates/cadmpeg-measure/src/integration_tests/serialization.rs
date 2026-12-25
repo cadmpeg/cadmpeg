@@ -5,7 +5,6 @@ use crate::select::Selection;
 use crate::test_support::builders::{measure, plate_with_hole};
 use cadmpeg_core::serde_erase::json;
 
-/// The keys of the top-level object of a JSON text, in text order.
 fn keys(text: &str) -> Vec<String> {
     let mut keys = Vec::new();
     let mut depth = 0_i32;
@@ -124,9 +123,6 @@ fn a_face_report_serializes_members_in_contract_order() {
     );
 }
 
-/// A quantity that does not apply is absent, not `null`: a face report has
-/// no document totals, and an occurrence space that places nothing has no
-/// transform.
 #[test]
 fn quantities_that_do_not_apply_are_absent() {
     let ir = plate_with_hole(true);
@@ -188,8 +184,6 @@ fn quantities_that_do_not_apply_are_absent() {
     assert_eq!(block["unavailable"]["reason"], "placement.occurrence-empty");
 }
 
-/// Each mass property is a value object with a `value` member: the tensor
-/// entries under `value`, and one value per principal moment and axis.
 #[test]
 fn mass_properties_are_value_objects() {
     let ir = crate::test_support::builders::cylinder_solid(10.0, 30.0);

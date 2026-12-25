@@ -709,7 +709,6 @@ fn a_curve_with_no_proved_interval_withholds_only_the_faces_it_bounds() {
     assert_eq!(losses.len(), 1);
 }
 
-/// A loop on face 5 that traverses side zero of each curve.
 fn side_zero_loop(curve_ids: impl IntoIterator<Item = u32>) -> crate::topology::Loop {
     crate::test_support::closed_loop(
         std::num::NonZeroU32::new(5),
@@ -717,7 +716,6 @@ fn side_zero_loop(curve_ids: impl IntoIterator<Item = u32>) -> crate::topology::
     )
 }
 
-/// Side-zero vertex incidences from `(curve, start vertex, end vertex)`.
 fn side_zero_bindings(
     ends: impl IntoIterator<Item = (u32, u32, u32)>,
 ) -> Vec<crate::topology::HalfEdgeVertexIncidence> {
@@ -733,7 +731,6 @@ fn side_zero_bindings(
         .collect()
 }
 
-/// A model circle about the Z axis at the origin.
 fn z_circle_curve(id: u32, radius: f64) -> Curve {
     Curve {
         parameter_range: None,
@@ -748,8 +745,6 @@ fn z_circle_curve(id: u32, radius: f64) -> Curve {
     }
 }
 
-/// Two four-edge face-5 boundaries on a cylinder of radius 2, with their
-/// vertices and parameter lines.
 struct CylinderBoundaries {
     surface: SurfaceGeometry,
     bindings: Vec<crate::topology::HalfEdgeVertexIncidence>,

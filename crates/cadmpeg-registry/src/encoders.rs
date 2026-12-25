@@ -29,13 +29,6 @@ mod tests {
     use super::build_encoder;
     use crate::Format;
 
-    /// Every request an encoder catalog can be asked for, checked against the
-    /// identity registry and against the catalog's own rules.
-    ///
-    /// The catalog is a claim about what a format's writer produces, so a typo
-    /// in an id or a row that names no declared dialect is a failure of the
-    /// claim, not of style. CADIR is the one encoder with no catalog: it writes
-    /// the neutral document, which has no dialect.
     #[test]
     fn every_catalog_names_declared_dialects() {
         for format in Format::all() {
@@ -64,9 +57,6 @@ mod tests {
         }
     }
 
-    /// Each encoder's decode demand, pinned: a geometry writer that starts
-    /// reading a design arena, or a writer that starts reading a product its
-    /// demand skips, must widen its demand here, where review sees it.
     #[test]
     fn every_encoder_declares_its_decode_demand() {
         for format in Format::all() {
@@ -85,9 +75,6 @@ mod tests {
         }
     }
 
-    /// Each encoder's edit support, pinned: a geometry writer that starts
-    /// admitting parameter edits, or a history writer whose cache-free edit
-    /// reopen becomes verified, must change the pin here, where review sees it.
     #[test]
     fn every_encoder_declares_its_edit_support() {
         use cadmpeg_ir::codec::write::EditSupport;
@@ -103,13 +90,6 @@ mod tests {
         }
     }
 
-    /// An explicit id the catalog does not carry is refused, and the refusal
-    /// names the catalog so the caller can correct the request.
-    ///
-    /// Asked of `plan`, not of a request-level helper: catalog membership is
-    /// the first step of every encoder's resolution, so an empty document is
-    /// enough to reach it and the assertion covers the resolution each encoder
-    /// actually runs.
     #[test]
     fn an_unknown_explicit_target_is_refused_with_the_catalog() {
         let ir = cadmpeg_ir::CadIr::empty();
@@ -152,13 +132,6 @@ mod tests {
         }
     }
 
-    /// No accepted target token collides with an output-format name.
-    ///
-    /// The Rust half of the checker rule that keeps `--to VALUE` unambiguous:
-    /// a bare value is read as a format first and as a dialect alias second,
-    /// so a local id or alias that is also a format name would be unreachable.
-    /// `registry::tests::compiled_write_catalogs_match_registry_policy` applies
-    /// the same rule to every catalog compiled into the current build.
     #[test]
     fn no_target_token_is_an_output_format_name() {
         for format in Format::all() {

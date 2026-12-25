@@ -25,7 +25,6 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
 
-/// Decode compact counted selections in Extrude and Emboss scopes.
 pub(crate) fn decode_extrude_selection_groups(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -172,7 +171,6 @@ pub(super) fn parse_extrude_selection_group(
     Ok(DesignExtrudeSelectionGroup::try_from(wire?).ok())
 }
 
-/// Decode the fixed-width records named by Extrude selection groups.
 pub(crate) fn decode_extrude_selection_members(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -229,8 +227,6 @@ pub(crate) fn decode_extrude_selection_members(
     Ok(out)
 }
 
-/// Resolve selection-member local identities against persistent point and
-/// curve identities owned by the Extrude scope's selected Sketch.
 pub(crate) fn bind_extrude_selection_geometry(
     members: &mut [DesignExtrudeSelectionMember],
     groups: &[DesignExtrudeSelectionGroup],
@@ -297,8 +293,6 @@ pub(crate) fn bind_extrude_selection_geometry(
     }
 }
 
-/// Bind selection members to construction-operand identity chains that
-/// terminate at the same fixed persistent identity record.
 pub(crate) fn bind_extrude_selection_identities(
     members: &mut [DesignExtrudeSelectionMember],
     identities: &[DesignConstructionOperandIdentity],
@@ -368,9 +362,7 @@ pub(super) fn parse_extrude_selection_member(
     .ok()
 }
 
-/// Width of a same-segment marked reference.
 pub(super) const MARKED_REFERENCE_LEN: usize = 11;
-/// Bytes between the two chain references of a selection-member scope tail.
 pub(super) const EXTRUDE_SCOPE_TAIL_SEPARATOR: [u8; 3] = [1, 0, 0];
 
 pub(super) struct ParsedExtrudeIdentityMember {
@@ -433,8 +425,6 @@ pub(super) fn parse_extrude_selection_scope_tail(
     ))
 }
 
-/// Fields shared by every selection-member tail form: the identity run up to
-/// and including the optional-slot marker.
 pub(super) struct ExtrudeIdentityFrame {
     pub(super) local_id: u64,
     pub(super) asset_id: String,
@@ -481,7 +471,6 @@ pub(super) fn parse_extrude_identity_frame(
     })
 }
 
-/// Longest extended selection-member tail that a following record header ends.
 pub(super) const EXTRUDE_EXTENDED_TAIL_MAX: usize = 1024;
 
 /// End of an extended selection-member tail that starts at `tail_start`.

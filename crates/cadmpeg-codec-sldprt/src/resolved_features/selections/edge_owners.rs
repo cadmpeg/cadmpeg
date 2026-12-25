@@ -44,7 +44,6 @@ pub(crate) fn resolve(
     Ok(resolve_path(&path, components, features, consumer_ref))
 }
 
-/// [`resolve`] of the path that a selection vector states.
 pub(crate) fn resolve_path(
     path: &CompactEdgePath,
     components: &[FeatureInputComponentPathEntry],

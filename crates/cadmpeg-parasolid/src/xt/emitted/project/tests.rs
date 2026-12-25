@@ -33,12 +33,10 @@ mod cylindrical_pcurve;
 mod linear_sweep_patch;
 mod revolved_circle;
 
-/// The minted identity of the synthetic entity `name`.
 fn key(name: &str) -> String {
     format!("test:model:entity#synthetic:{name}")
 }
 
-/// The plane through the origin with `normal` and the x axis as reference.
 fn plane(name: &str, normal: Vector3) -> Surface {
     Surface {
         id: SurfaceId::mint(key(name)).unwrap(),
@@ -54,11 +52,9 @@ fn plane(name: &str, normal: Vector3) -> Surface {
     }
 }
 
-/// The identity profile of the derived-pass tests.
 const DERIVED_PASS_PROFILE: crate::xt::identity::ParasolidIdentityProfile<'static> =
     crate::xt::identity::ParasolidIdentityProfile::new("nx");
 
-/// A policy that mints each derived record from its composite key.
 struct DerivedPassPolicy;
 
 impl crate::xt::policy::EmittedProjectionHost for DerivedPassPolicy {

@@ -5,13 +5,10 @@ const NAVIGATOR_GUID: [u8; 16] = [
     0x50, 0x6D, 0xF6, 0x44, 0xD1, 0x4D, 0xCE, 0x11, 0xBF, 0x4E, 0x08, 0x00, 0x36, 0x01, 0xC7, 0x2A,
 ];
 
-/// The bytes after the frame of a navigator object that lists the three base
-/// planes `planes` and then `features`.
 pub(crate) fn navigator_body(planes: [u32; 3], features: &[u32]) -> Vec<u8> {
     navigator_body_last(planes, features, features.last().copied().unwrap_or(0))
 }
 
-/// As [`navigator_body`], with the last-feature identifier `last`.
 pub(crate) fn navigator_body_last(planes: [u32; 3], features: &[u32], last: u32) -> Vec<u8> {
     let mut body = 0_u32.to_le_bytes().to_vec();
     body.extend_from_slice(&NAVIGATOR_GUID);
@@ -42,8 +39,6 @@ pub(crate) fn navigator_body_last(planes: [u32; 3], features: &[u32], last: u32)
     body
 }
 
-/// A counted navigator section: its kind word, its last feature and its pairs
-/// of a link word and an object identifier.
 #[derive(Clone, Copy)]
 pub(crate) struct NavigatorSection<'a> {
     pub(crate) kind: u32,
@@ -51,8 +46,6 @@ pub(crate) struct NavigatorSection<'a> {
     pub(crate) entries: &'a [(u32, u32)],
 }
 
-/// The bytes after the frame of a navigator with a solver record and
-/// `sections`. Each section names object 7 as its owner.
 pub(crate) fn navigator_body_sections(sections: &[NavigatorSection<'_>]) -> Vec<u8> {
     let word = |body: &mut Vec<u8>, value: u32| body.extend_from_slice(&value.to_le_bytes());
     let count = |length: usize| u32::try_from(length).unwrap();
@@ -84,8 +77,6 @@ pub(crate) fn navigator_body_sections(sections: &[NavigatorSection<'_>]) -> Vec<
     body
 }
 
-/// The bytes after the frame of a `CLSID_JMPart` object with function name
-/// `function`.
 pub(crate) fn part_body(function: &str) -> Vec<u8> {
     part_body_state(function, 0)
 }
@@ -102,8 +93,6 @@ pub(crate) fn part_body_state(function: &str, state: u32) -> Vec<u8> {
     body
 }
 
-/// The bytes after the frame of a `CLSID_JMFeatureGroup` object that lists
-/// `members`, each pair led by `marker`.
 pub(super) fn folder_body(members: &[u32], marker: u32) -> Vec<u8> {
     let mut body = u32::try_from(members.len()).unwrap().to_le_bytes().to_vec();
     for member in members {

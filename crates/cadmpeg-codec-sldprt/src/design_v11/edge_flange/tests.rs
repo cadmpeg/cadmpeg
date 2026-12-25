@@ -83,8 +83,6 @@ fn a_dimension_reads_the_number_of_its_design_parameter_by_quantity() {
     assert_eq!(angle_of(&parameters, &length_id), None);
 }
 
-/// The cube of the shared example, 10 on a side, whose first two faces are
-/// carried by coaxial cylinders about the x axis.
 fn cube_with_bend(inner: f64, outer: f64) -> cadmpeg_ir::CadIr {
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};

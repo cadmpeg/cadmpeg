@@ -67,8 +67,6 @@ fn attached_population_bytes_append_the_detached_frame() {
     assert_eq!(&*populations[0], expected);
 }
 
-/// `surfaces` isolated surface frames, then `runs` topology runs whose faces
-/// each reference every surface. Every run is separated from the next.
 fn runs_sharing_isolated_surfaces(surfaces: u32, runs: u32) -> (Vec<u8>, Vec<u8>) {
     const LOOP: u32 = 9;
     let mut bytes = Vec::new();
@@ -1202,7 +1200,6 @@ fn single_closed_triangle_stream_is_selected_as_the_population() {
     assert_eq!(selected.source(), bytes);
 }
 
-/// The closed-triangle stream with the flag of its face record replaced.
 fn closed_triangle_stream_with_face_flag(flag: u8) -> Vec<u8> {
     let mut bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
     let face = object_stream_frames(&bytes)
@@ -1231,15 +1228,12 @@ fn a_datum_face_and_its_loop_are_in_no_population_and_no_census() {
     assert_eq!(both.source(), result);
 }
 
-/// The closed-triangle stream without its trailing vertex rows, so that more
-/// object records can follow it in one run.
 fn open_ended_triangle_stream() -> Vec<u8> {
     let mut bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
     bytes.truncate(object_stream_frames(&bytes).last().expect("record").end);
     bytes
 }
 
-/// A counted payload of object references.
 fn counted_references(ids: &[u32]) -> Vec<u8> {
     let mut payload = vec![0x80 + u8::try_from(ids.len()).expect("few references")];
     for &id in ids {
@@ -1248,7 +1242,6 @@ fn counted_references(ids: &[u32]) -> Vec<u8> {
     payload
 }
 
-/// The payload of a face on `surface` that `bound` bounds.
 fn face_payload(surface: u32, bound: u32) -> Vec<u8> {
     let mut payload = counted_references(&[surface, bound]);
     payload.push(0x03);

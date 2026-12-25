@@ -37,9 +37,7 @@ use crate::decode::sketch_transfer::recipe::{
 };
 use crate::vecmath::dot;
 
-/// Positional residual tolerance for reconstructed cylinders.
 const EPS_CYLINDER_POSITION: f64 = 1.0e-8;
-/// General reconstructed cylinder geometry tolerance.
 const EPS_CYLINDER_GEOMETRY: f64 = 1.0e-9;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -323,8 +321,6 @@ pub(in super::super) fn report_unresolved_round_carriers(
     }
 }
 
-/// Admit the cylinder that cap outlines give one visible-geometry row, unless
-/// the model already holds that surface.
 fn admit_cap_outline_cylinder(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,

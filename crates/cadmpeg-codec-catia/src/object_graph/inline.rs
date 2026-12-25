@@ -4,21 +4,18 @@
 use crate::wire::tokens::entity_identity;
 use cadmpeg_core::decode::View;
 
-/// One entity identity with its inline-body position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FieldReference {
     pub(crate) identity: u32,
     pub(crate) offset: usize,
 }
 
-/// Exact schema-tuple dialect, retaining both wide selectors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SchemaTuple {
     Compact,
     Words { outer: u32, field: u32 },
 }
 
-/// Three distinct entity roles after complete grammar consumption.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct InlineField {
     pub(crate) owner_field: FieldReference,
@@ -34,7 +31,6 @@ fn reference(body: &[u8], at: &mut usize) -> Option<FieldReference> {
     Some(FieldReference { identity, offset })
 }
 
-/// Recognize only the complete strict production; opaque bodies have no roles.
 pub(crate) fn parse(body: &[u8]) -> Option<InlineField> {
     body.strip_prefix(&[0x10, 0xfe])?;
     let mut at = 2;

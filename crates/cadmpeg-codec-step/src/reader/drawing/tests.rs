@@ -12,7 +12,6 @@ use crate::test_support::exchange::decode_inline;
 use crate::test_support::has_loss;
 use crate::test_support::retains_record;
 
-/// Millimetre and degree contexts of the sheet, the view, and the model.
 const UNITS: &str = "#900=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
 #901=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.CENTI.,.METRE.));
 #902=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));
@@ -34,7 +33,6 @@ fn definition(drawing: &Drawing) -> serde_json::Value {
     json::to_value(&drawing.definition).expect("definition")
 }
 
-/// The messages of the losses that name what a drawing does not state.
 fn unstated(result: &DecodeResult) -> Vec<&str> {
     cadmpeg_test_support::losses::charged_kind(
         &result.report().losses,
@@ -148,8 +146,6 @@ fn a_sheet_places_its_views_from_the_lower_left_corner() {
     assert_valid(result.ir());
 }
 
-/// The position on a sheet of 297 by 210 mm, its corner at (100, 50), of a
-/// view mapped to (110, 70).
 fn placed_view(box_axis: &str, size: &str) -> (DecodeResult, serde_json::Value) {
     let result = decode_inline(&format!(
         "{UNITS}#1=CARTESIAN_POINT('',(100.,50.));
@@ -246,9 +242,6 @@ fn what_a_sheet_does_not_state_is_retained_and_named() {
     assert_valid(result.ir());
 }
 
-/// A view whose one camera is `camera`, at scale one to two, with the view
-/// volume `projection`. The eye is at the origin of the view reference system
-/// and looks along its z axis, and the window and the image are centred.
 fn camera_source(camera: &str, projection: &str) -> String {
     format!(
         "{UNITS}#1=CARTESIAN_POINT('',(-5.,-2.5));
@@ -288,7 +281,6 @@ fn camera_view(camera: &str, projection: &str) -> DecodeResult {
     decode_inline(&camera_source(camera, projection))
 }
 
-/// The view of a `CAMERA_MODEL_D3` with each text replaced by the other.
 fn changed_camera_view(
     projection: &str,
     changes: &[(&str, &str)],
@@ -304,7 +296,6 @@ fn changed_camera_view(
     (result, view)
 }
 
-/// An eye in front of the view plane, so that the z axis points to the viewer.
 const EYE_IN_FRONT: (&str, &str) = ("'eye',(0.,0.,0.)", "'eye',(0.,0.,500.)");
 
 #[test]

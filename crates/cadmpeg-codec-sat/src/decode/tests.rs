@@ -36,8 +36,6 @@ fn sphere_radius(result: &DecodeResult) -> f64 {
     sphere_surface.radius().get()
 }
 
-/// Decodes `bytes`, which must keep the geometry and model of `expected` and
-/// retain the source header up to `header_end`.
 #[track_caller]
 fn recover_keeping_header(
     bytes: &[u8],
@@ -171,13 +169,8 @@ fn text_scale_selects_the_length_unit() {
     assert!((inch.ir().tolerances.linear.get() - expected_resabs_mm).abs() < f64::EPSILON);
 }
 
-/// Millimetre distance within which a pcurve endpoint reaches its vertex.
 const EPS_VERTEX_MM: f64 = 1.0e-9;
 
-/// A triangle on the `reverse_v` plane through `(1, 2, 0)` with normal `+z`
-/// and u along `+x`, so v runs along `-y`. Its vertices are at native plane
-/// coordinates `(0, 0)`, `(2, 0)`, and `(0, 1)`, and each coedge carries the
-/// pcurve of its edge in those coordinates.
 fn text_plane_triangle_stream(scale: f64, [du, dv]: [f64; 2]) -> Vec<u8> {
     use std::fmt::Write as _;
     let mut text = format!(
@@ -919,9 +912,6 @@ End-of-ACIS-data\n";
     );
 }
 
-/// The stub of the part of `kind` that the one loss naming it gives up as
-/// undecoded over the source record `record`, whose bytes stand once in
-/// `source`, for the error that contains `why`.
 fn given_up_part(
     losses: &[cadmpeg_ir::report::loss::LossNote],
     source: &[u8],
@@ -1121,7 +1111,6 @@ point $-1 0 0 0#\npoint $-1 5 0 0#\nEnd-of-ACIS-data\n";
     );
 }
 
-/// The losses of the text sphere decoded with `graph` as its projection.
 fn sphere_losses_with(
     graph: cadmpeg_asm::brep::AsmBrep,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {

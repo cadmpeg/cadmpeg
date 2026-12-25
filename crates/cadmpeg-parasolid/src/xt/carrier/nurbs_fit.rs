@@ -11,9 +11,6 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint2;
 
-/// Fit a stored support or contact point to `surface`, the carrier of the
-/// model surface `id`. `budget` keeps each fit it completes, and the same fit
-/// under it charges nothing more.
 pub(crate) fn fit_nurbs_surface_parameter(
     id: &SurfaceId,
     surface: &NurbsSurface,
@@ -38,8 +35,6 @@ pub(crate) fn fit_nurbs_surface_parameter(
     Ok(parameter)
 }
 
-/// A local branch needs only a forward residual certificate; a failed local
-/// fit retains the complete search.
 pub(super) fn search_nurbs_surface_parameter(
     ctx: &DecodeContext<'_>,
     surface: &NurbsSurface,
@@ -60,8 +55,6 @@ pub(super) fn search_nurbs_surface_parameter(
     })
 }
 
-/// Return a forward-certified local candidate without starting a complete
-/// search. Callers with several stored seeds can try all local branches first.
 pub(crate) fn fit_nurbs_surface_parameter_locally(
     ctx: &DecodeContext<'_>,
     surface: &NurbsSurface,

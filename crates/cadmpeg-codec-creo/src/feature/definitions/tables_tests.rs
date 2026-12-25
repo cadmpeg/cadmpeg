@@ -53,7 +53,6 @@ fn reconciled_points(
 }
 const POSITIONAL_DIMENSION_INPUT: &[u8] = &[1, 0x00, 0x04, 0xa6, 0, 0x18, 44];
 
-/// A variable row that states a value and no guess or solver attributes.
 fn unguessed_row(variable_type: u32, key: u32, value: f64, offset: usize) -> FeatureVariableRow {
     FeatureVariableRow {
         guess: ScalarLane::Undefined,

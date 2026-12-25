@@ -8,7 +8,6 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::CadIr;
 
-/// The feature that the derived-component record of the fixture projects to.
 fn derived_feature(ir: &CadIr) -> &Feature {
     ir.design
         .features

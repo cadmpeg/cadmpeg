@@ -61,7 +61,6 @@ fn square(half: f64, z: f64) -> Sketch {
     }
 }
 
-/// The four poles of a row between a point of each section.
 type Row = fn(Point3, Point3) -> [Point3; 4];
 
 fn straight(low: Point3, high: Point3) -> [Point3; 4] {
@@ -74,8 +73,6 @@ fn straight(low: Point3, high: Point3) -> [Point3; 4] {
     ]
 }
 
-/// A row that leaves both sections along their normal with a derivative of
-/// the height.
 fn normal(low: Point3, high: Point3) -> [Point3; 4] {
     let up = Vector3::new(0.0, 0.0, HEIGHT);
     [
@@ -86,7 +83,6 @@ fn normal(low: Point3, high: Point3) -> [Point3; 4] {
     ]
 }
 
-/// The four side faces between the ring of the first section and `top`.
 fn sides(top: [Vec2; 8], row: impl Fn(usize, Point3, Point3) -> [Point3; 4]) -> Vec<Surface> {
     let bottom = ring(LOW);
     [0, 2, 4, 6]
@@ -154,7 +150,6 @@ fn every(row: Row) -> impl Fn(usize, Point3, Point3) -> [Point3; 4] {
     move |_, low, high| row(low, high)
 }
 
-/// The end is normal, with a derivative between these multiples of the height.
 fn assert_normal(end: End, expected: [f64; 2]) {
     let End::Normal { least, greatest } = end else {
         panic!("{end:?}");

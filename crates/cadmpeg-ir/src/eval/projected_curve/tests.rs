@@ -124,8 +124,6 @@ fn a_circle_offsets_to_a_circle_only_about_its_own_axis() {
     assert_eq!(radius(rounded), Some(2.0));
 }
 
-/// The ellipse of radii 6 and 2 about Z, and its offset by `distance` without
-/// a solved form.
 fn offset_ellipse(distance: f64) -> (CadIr, CurveId) {
     let source = CurveId::mint("test:offset:curve#source").unwrap();
     let owner = CurveId::mint("test:offset:curve#offset").unwrap();

@@ -31,7 +31,6 @@ use crate::session::cut::BodyReads;
 use crate::session::{MeasureError, MeasureInput, MeasureOptions, MeasureSession};
 use crate::value::{Point, Quantity, Scalar};
 
-/// Why a declared measure has no measured counterpart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Gap {
     /// The target names no bodies of the document.
@@ -67,8 +66,6 @@ impl Gap {
     }
 }
 
-/// A declared measure with no measured counterpart: the reason code, the
-/// entity it names, and human text.
 #[derive(Debug)]
 struct Unmeasured {
     code: &'static str,
@@ -86,7 +83,6 @@ impl Unmeasured {
     }
 }
 
-/// A measured aggregate with its two error terms.
 #[derive(Debug, Clone, Copy)]
 struct Reading<T> {
     value: T,
@@ -94,7 +90,6 @@ struct Reading<T> {
     model_uncertainty: f64,
 }
 
-/// Resolved targets and required body scope for a document's declared measures.
 pub(crate) struct ResolvedDeclared<'ir> {
     members: Vec<Result<Vec<&'ir Body>, Unmeasured>>,
     pub(crate) scope: BTreeSet<&'ir str>,
@@ -127,7 +122,6 @@ pub(crate) fn resolve_declared(ir: &CadIr) -> ResolvedDeclared<'_> {
     ResolvedDeclared { members, scope }
 }
 
-/// Compare each declared measure of `ir` against precomputed body rows.
 pub(crate) fn findings_from_rows(
     ir: &CadIr,
     resolved: ResolvedDeclared<'_>,
@@ -260,8 +254,6 @@ fn declared_findings_inner<'ir>(
     Ok(findings_from_rows(ir, resolved, &rows))
 }
 
-/// What the comparisons of `ir`'s declared measures read of each member
-/// body.
 pub(crate) fn body_reads<'ir>(
     ir: &CadIr,
     resolved: &ResolvedDeclared<'ir>,
@@ -292,7 +284,6 @@ pub(crate) fn body_reads<'ir>(
     reads
 }
 
-/// The identities the target names.
 fn target_ids(target: &DeclaredTarget) -> Vec<String> {
     match target {
         DeclaredTarget::Definition { definition } => vec![definition.to_string()],
@@ -301,7 +292,6 @@ fn target_ids(target: &DeclaredTarget) -> Vec<String> {
     }
 }
 
-/// The bodies a declared measure covers.
 fn member_bodies<'ir>(
     bodies_by_id: &FastMap<&'ir str, &'ir Body>,
     definitions_by_id: &FastMap<&'ir str, &'ir cadmpeg_ir::products::ProductDefinition>,
@@ -372,8 +362,6 @@ fn member_bodies<'ir>(
     }
 }
 
-/// `None` when the measured quantity agrees with the declared one, the
-/// disagreement text when it does not.
 fn compare(
     measure: &DeclaredMeasure,
     bodies: &[&Body],
@@ -457,7 +445,6 @@ fn compare(
     }
 }
 
-/// A body-row quantity and its name.
 type Field<T> = (&'static str, fn(&BodyMeasures) -> Option<&Quantity<T>>);
 
 const VOLUME: Field<Scalar> = ("volume", |row| row.volume().as_ref());
@@ -465,7 +452,6 @@ const AREA: Field<Scalar> = ("area", |row| row.area().as_ref());
 const CENTROID: Field<Point> = ("centroid", |row| row.centroid().as_ref());
 const AREA_CENTROID: Field<Point> = ("area centroid", |row| row.area_centroid().as_ref());
 
-/// The measured value of `quantity` on `row`, or the reason it has none.
 fn measured<'a, T>(
     row: &BodyMeasures,
     name: &str,
@@ -490,7 +476,6 @@ fn measured<'a, T>(
     }
 }
 
-/// The sum of a scalar over the member rows; errors add.
 fn sum(
     rows: &[&BodyMeasures],
     (name, quantity): Field<Scalar>,
@@ -518,8 +503,6 @@ fn sum(
     Ok(total)
 }
 
-/// The centroid weighted by volume or area. Error bounds include uncertainty
-/// in both the member locations and their weights.
 fn centroid(
     rows: &[&BodyMeasures],
     (weight_name, weight): Field<Scalar>,
@@ -655,8 +638,6 @@ fn point_disagreement(
     }))
 }
 
-/// The distance within which a stored point lies of the computed point when
-/// each of its three coordinates lies within `precision` of its own.
 fn point_error(precision: f64) -> f64 {
     precision * 3.0_f64.sqrt()
 }

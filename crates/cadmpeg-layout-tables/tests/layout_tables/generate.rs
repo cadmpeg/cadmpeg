@@ -18,7 +18,6 @@ use crate::{
     RecordKind, Source, TokenConst, TokenDecl,
 };
 
-/// Render a layout file as the markdown page the specification links to.
 pub(crate) fn render(file: &LayoutFile) -> String {
     let mut out = String::new();
     render_into(&mut out, file).expect("a String write cannot fail");
@@ -259,13 +258,10 @@ fn render_into(out: &mut String, file: &LayoutFile) -> std::fmt::Result {
     Ok(())
 }
 
-/// Escape a value for a markdown table cell.
 fn cell(text: &str) -> String {
     normalize(text).replace('|', "\\|")
 }
 
-/// Table stem → generated Rust path, repo-relative. `step` is absent because
-/// it has no byte-layout records.
 pub(crate) const GENERATED_LAYOUT_RS: &[(&str, &str)] = &[
     ("asm", "crates/cadmpeg-asm/src/layout.rs"),
     ("catia", "crates/cadmpeg-codec-catia/src/layout.rs"),
@@ -399,7 +395,6 @@ fn record_doc(record: &Record, text: &str) -> String {
     }
 }
 
-/// Turn one validated table into the checked-in `layout.rs` source.
 pub(crate) fn emit_layout_rs(
     file: &LayoutFile,
     source_root: &std::path::Path,
@@ -411,7 +406,6 @@ pub(crate) fn emit_layout_rs(
     })
 }
 
-/// Why one layout module could not be emitted.
 enum EmitFailure {
     /// The layout file states a name or an offset the emitter refuses.
     Invalid(Vec<String>),
@@ -754,12 +748,8 @@ fn emit_layout_source(file: &LayoutFile, reads: &read_set::Reads) -> Result<Stri
     Ok(out)
 }
 
-/// A record template and the `(offset, width)` of its unstated slots.
 type RecordTemplate = (Vec<u8>, Vec<(usize, usize)>);
 
-/// A byte record's stated bytes: the record with each field that states a
-/// `value` written at its offset and zero bytes elsewhere, and the
-/// `(offset, width)` of every other field in offset order.
 fn record_template(file: &LayoutFile, record: &Record) -> Result<RecordTemplate, String> {
     let size = record
         .size
@@ -801,7 +791,6 @@ fn record_template(file: &LayoutFile, record: &Record) -> Result<RecordTemplate,
     Ok((template, unstated))
 }
 
-/// The bytes of a stated field value of type `ty`, `width` bytes wide.
 fn field_value_bytes(
     raw: &toml::Value,
     ty: &str,
@@ -895,7 +884,6 @@ fn field_value_bytes(
     Ok(bytes)
 }
 
-/// Format all generated files in one rustfmt invocation.
 pub(crate) fn format_outputs(outputs: &mut [(std::path::PathBuf, String)]) {
     let directory = tempfile::tempdir().expect("create rustfmt directory");
     let paths: Vec<_> = outputs

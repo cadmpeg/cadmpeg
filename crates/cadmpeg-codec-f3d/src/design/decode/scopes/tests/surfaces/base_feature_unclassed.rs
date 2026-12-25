@@ -6,7 +6,6 @@ use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::u64_from_index;
 
-/// Count field written after the two parallel 15-byte runs.
 #[derive(Clone, Copy)]
 enum Count {
     /// `u8 1`, six zero bytes, u32 count.
@@ -17,8 +16,6 @@ enum Count {
     Ordinary,
 }
 
-/// A result-body frame with bodies `101..`, passive references `201..`,
-/// metadata record 301, and results `401..`, under the given class pair.
 fn frame(
     count: Count,
     metadata_width: usize,
@@ -177,8 +174,6 @@ fn ordinary_base_feature_envelopes_select_their_layout_before_stream_local_class
     }
 }
 
-/// Shortens the frame to the 76-byte scope tail, with the identity of the
-/// `previous` history state 30 bytes after the kind payload.
 fn shorten_tail(bytes: &mut Vec<u8>, scope: &mut DesignParameterScope, previous: Option<i64>) {
     let frame_length = bytes.len() - 1;
     bytes.truncate(frame_length);

@@ -13,12 +13,9 @@ use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_core::serde_erase::json;
 use std::collections::HashMap;
 
-/// The edge that the treatment deletes, and its two faces.
 const TREATED: i64 = 31;
 const FACES: [i64; 2] = [10, 20];
 
-/// One loop of one edge on each face of `edges`, an `(edge, faces, start
-/// vertex, end vertex)` list.
 fn topology(edges: &[(i64, &[i64], i64, i64)]) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology {
         faces: FACES.to_vec().into(),
@@ -79,8 +76,6 @@ fn topology(edges: &[(i64, &[i64], i64, i64)]) -> AsmHistoricalTopology {
     topology
 }
 
-/// The edge that a one-clause recipe of `values` selects across a transition
-/// from `before` that deletes the treated edge, and the notes of the reading.
 fn bind(
     kind: DesignFeatureKind,
     values: [i32; 2],
@@ -102,12 +97,8 @@ fn bind(
     (operand.resolved_edge_slot, notes)
 }
 
-/// The names of one prefix reference, each a token and its Design references.
 pub(super) type Names<'a> = &'a [(&'a str, &'a [i64])];
 
-/// The operand of a recipe `program` over the prefix references
-/// `references`, read across the transition from `before` to `after`, and the
-/// notes of the reading.
 pub(super) fn bind_recipe(
     kind: DesignFeatureKind,
     program: &[i32],
@@ -118,8 +109,6 @@ pub(super) fn bind_recipe(
     bind_recipe_updating(kind, program, references, before, after, &[])
 }
 
-/// As [`bind_recipe`], across a transition that also gives each entity of
-/// `updated` a new record revision.
 pub(super) fn bind_recipe_updating(
     kind: DesignFeatureKind,
     program: &[i32],
@@ -237,9 +226,6 @@ pub(super) fn bind_recipe_updating(
     (operand, notes)
 }
 
-/// The edges that a recipe without endpoint clauses over the prefix references
-/// `references` binds across a transition from `before`, the edge that it
-/// selects, and the notes of the reading.
 fn bind_without_clauses(
     references: &[Names<'_>],
     before: &AsmHistoricalTopology,
@@ -265,7 +251,6 @@ fn bind_without_clauses(
     fillet
 }
 
-/// One prefix reference for each face of [`FACES`].
 const ONE_NAME_EACH: [Names<'static>; 2] = [&[("first", &[50])], &[("second", &[50])]];
 
 #[test]

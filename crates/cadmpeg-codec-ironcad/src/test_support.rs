@@ -5,7 +5,6 @@ use std::io::Write as _;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 
-/// Inflated block size of a frame.
 pub(crate) const BLOCK_SIZE: u32 = 0x40000;
 
 /// A framed stream whose zlib blocks each inflate to `block` bytes: as many
@@ -36,12 +35,10 @@ pub(crate) fn framed_with(payload: &[u8], block: u32, declared: u64) -> Vec<u8> 
     stream
 }
 
-/// A canonical framed stream holding `payload`.
 pub(crate) fn framed(payload: &[u8]) -> Vec<u8> {
     framed_with(payload, BLOCK_SIZE, u64::try_from(payload.len()).unwrap())
 }
 
-/// A tree node holding `items` in order.
 pub(crate) fn node(items: &[Vec<u8>]) -> Vec<u8> {
     let content: Vec<u8> = items.concat();
     let mut bytes = u64::try_from(content.len() + 8)
@@ -52,7 +49,6 @@ pub(crate) fn node(items: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
-/// A kernel record with the given kernel tag, header words, and kernel bytes.
 pub(crate) fn record_with(kernel: u32, words: [u32; 4], body: &[u8]) -> Vec<u8> {
     let mut bytes = u32::try_from(24 + body.len())
         .unwrap()
@@ -67,7 +63,6 @@ pub(crate) fn record_with(kernel: u32, words: [u32; 4], body: &[u8]) -> Vec<u8> 
     bytes
 }
 
-/// A kernel record with canonical header words.
 pub(crate) fn record(kernel: u32, body: &[u8]) -> Vec<u8> {
     record_with(kernel, [1, 1, 1, 0], body)
 }
@@ -82,7 +77,6 @@ pub(crate) fn parasolid_prologue(description: &str, schema: &str) -> Vec<u8> {
     bytes
 }
 
-/// Bytes of a committed `IronCAD` specimen.
 pub(crate) fn corpus(name: &str) -> Vec<u8> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/ironcad")
@@ -90,7 +84,6 @@ pub(crate) fn corpus(name: &str) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 
-/// One item of an interned ACIS binary stream.
 #[derive(Clone, Copy)]
 pub(crate) enum Sab {
     /// A record name token that defines the next name id.
@@ -106,7 +99,6 @@ pub(crate) enum Sab {
     End,
 }
 
-/// An ACIS 32.0 binary save stream with interned names.
 pub(crate) fn acis_stream(items: &[Sab]) -> Vec<u8> {
     let mut bytes = b"ACIS BinaryFile".to_vec();
     for word in [3200_u32, 0, 1, 0] {
@@ -170,19 +162,14 @@ pub(crate) fn acis_stream(items: &[Sab]) -> Vec<u8> {
     bytes
 }
 
-/// A solid made of one unbounded plane face, in interned ACIS 32.0 form.
 pub(crate) fn plane_face_body() -> Vec<u8> {
     face_body("plane")
 }
 
-/// A solid made of one face on a surface record of class `surface`, in
-/// interned ACIS 32.0 form.
 pub(crate) fn face_body(surface: &'static str) -> Vec<u8> {
     face_body_on(surface, 4)
 }
 
-/// The solid of [`face_body`], whose face names the record `surface_ref` as
-/// its surface.
 pub(crate) fn face_body_on(surface: &'static str, surface_ref: i32) -> Vec<u8> {
     use Sab::{End, False, Long, Name, Position, Ref, SubName, True, Vector};
     let low = Position([0.0, 0.0, 0.0]);
@@ -247,8 +234,6 @@ pub(crate) fn face_body_on(surface: &'static str, surface_ref: i32) -> Vec<u8> {
     acis_stream(&items)
 }
 
-/// A native binary Parasolid transmit with no nodes: the prologue, the
-/// maximum node type, `user_fields`, and the terminator.
 pub(crate) fn parasolid_record(description: &str, user_fields: u32) -> Vec<u8> {
     let mut bytes = parasolid_prologue(description, "SCH_3401176_34101_13006");
     bytes.extend_from_slice(&231_u16.to_le_bytes());

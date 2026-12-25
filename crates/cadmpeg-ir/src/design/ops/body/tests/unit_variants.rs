@@ -26,8 +26,6 @@ fn every_adjacent_unit_variant_refuses_a_stated_value() {
     assert_units_refuse_value(&[file], &BTreeMap::from(readers));
 }
 
-/// A unit variant of an enum tagged by `kind` alone is `{"kind": name}` and
-/// refuses every other key, `value` among them.
 #[test]
 fn every_internally_tagged_unit_variant_refuses_another_key() {
     let units: [(&str, Reader); 7] = [

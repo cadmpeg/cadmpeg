@@ -5,8 +5,6 @@
 use super::{feature, framed_tail_from, isclass, FRAME_REACH, GORDON_FRAME_REACH, PMARK};
 use crate::carchive::reader::{bad, Reader, Res, V};
 
-/// The bytes between a dome's or Gordon surface's feature block and its
-/// mark record.
 const DOME_LEAD: usize = 58;
 
 /// `moDome_c`, `moPPGordonFeature_c`: a feature, 58 bytes, a mark record

@@ -30,35 +30,25 @@ use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::convert::f64_from_index;
 
 const SECTION_ITERATIONS: usize = 64;
-/// A well-conditioned section converges within this many plain steps.
 const SECTION_PLAIN_ITERATIONS: usize = 8;
-/// Distance residual in millimetres at which a section counts as solved.
 const SECTION_RESIDUAL: f64 = 1.0e-10;
 /// Distance in millimetres between a section's plane and its target at which an ill-conditioned
 /// solve stops trying. This moves the section along the blend without taking it off the surface.
 const SECTION_PLANE_RESIDUAL: f64 = 1.0e-7;
 const SECTION_MIN_DETERMINANT: f64 = 1.0e-12;
-/// Surfaces with a sine of crossing angle below this meet too tangentially to fix
-/// a point to the residual limit.
 const INTERSECTION_MIN_DETERMINANT: f64 = 1.0e-9;
 const NURBS_ITERATIONS: usize = 32;
 const SPINE_SEARCH_STEPS: usize = 128;
 const SPINE_BISECTIONS: usize = 48;
-/// Fraction of a spine's span that a face may run past either end of the spine.
 const SPINE_END_REACH: f64 = 0.5;
-/// Fraction of a face's span added on each side, so that its trims stay on the
-/// carrier when an edge is a chordal approximation of the true rail.
 const DOMAIN_PADDING: f64 = 0.02;
 
-/// A section's center and its contact point on each support.
 #[derive(Debug, Clone, Copy)]
 struct RollingBallSection {
     center: Point3,
     contacts: [Point3; 2],
 }
 
-/// Solved sections of constant circular blends, by payload address and the bits of `u`,
-/// while a [`with_section_memo`] scope is open on this thread.
 type SectionMemo = HashMap<(usize, u64), Option<RollingBallSection>>;
 
 thread_local! {
@@ -92,8 +82,6 @@ pub fn with_section_memo<R>(body: impl FnOnce() -> R) -> R {
     body()
 }
 
-/// The section at `u`, from the open memo where it holds one. A failure is not kept, so a
-/// refusal is met again by the next evaluation.
 fn memoized_section(
     payload: &BlendSurfacePayload,
     u: f64,
@@ -117,7 +105,6 @@ fn memoized_section(
     }
 }
 
-/// The surface point of a constant circular blend that stores no section cache.
 pub(super) fn spine_rolling_ball_point(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
@@ -213,15 +200,8 @@ pub fn spine_rolling_ball_domain(
     Ok(u_range.map(|u_range| [u_range, v_range]))
 }
 
-/// The share of its radius by which a ball at a seed can miss the surface that it
-/// touches. A ball that misses one nappe of a cone by more touches the other one,
-/// and a point of the ball that is farther from the surface is on the side of the
-/// ball.
 const SEEDED_MISS: f64 = 1.0e-2;
 
-/// A solved surface under a solve. It keeps its NURBS parameters between solver
-/// steps, so that each closest point starts from the previous one, and the nappe
-/// of a cone, so that no closest point changes to the other one.
 struct Support<'surface, 'ctx, 'arena> {
     admission: admission::EvaluationAdmission<'ctx, 'arena>,
     geometry: Option<&'surface SurfaceGeometry>,
@@ -280,8 +260,6 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
         self.geometry?.solved()?.nappe_at(point)
     }
 
-    /// The nappes that a solve near `point` can hold: the one that it holds, or
-    /// both of a cone. The only one of another support is `None`.
     fn nappes(&self, point: Point3) -> impl Iterator<Item = Option<Nappe>> + Clone {
         let both = self.nappe.is_none() && self.nappe_at(point).is_some();
         let first = if both {
@@ -292,12 +270,6 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
         std::iter::once(first).chain(both.then_some(Some(Nappe::Negative)))
     }
 
-    /// By how much a ball of `radius` about `center` misses this support, and the
-    /// nappe that it touches.
-    ///
-    /// The nearest nappe is no answer: a ball that touches one nappe near the
-    /// apex can reach through the other one. Where both fit, it is the nappe with
-    /// the positive radius, on which the frame of the cone is.
     fn touch(
         &mut self,
         center: Point3,
@@ -321,8 +293,6 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
         Ok(touched)
     }
 
-    /// Whether a contact is on the nappe that this solve holds, and not past the
-    /// apex.
     fn holds(&self, contact: Point3) -> bool {
         self.nappe.is_none() || self.nappe_at(contact) == self.nappe
     }
@@ -381,7 +351,6 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
         }
     }
 
-    /// The closest point and the unit normal there.
     fn foot_and_normal(
         &mut self,
         point: Point3,
@@ -474,7 +443,6 @@ pub fn exact_blend_rail_point<'surface>(
     admit_point(*section.contacts.get(side).ok_or(no_value)?)
 }
 
-/// Whether each contact of `section` is on the nappe that its support holds.
 fn hold_contacts(supports: &[Support<'_, '_, '_>; 2], section: &RollingBallSection) -> bool {
     supports
         .iter()
@@ -482,8 +450,6 @@ fn hold_contacts(supports: &[Support<'_, '_, '_>; 2], section: &RollingBallSecti
         .all(|(support, contact)| support.holds(contact))
 }
 
-/// The ball sits at the end of one of `arms`, each to one side of the surface at
-/// `foot`; the other support's distance from each candidate center selects it.
 fn ball_center_on_supported_side(
     other: &mut Support<'_, '_, '_>,
     foot: Point3,
@@ -560,7 +526,6 @@ pub fn exact_blend_cap_point<'surface>(
     Err(no_value)
 }
 
-/// The point of a rolling ball's surface nearest `point`, and the normal there.
 fn closest_on_blend(
     supports: &mut [Support<'_, '_, '_>; 2],
     radius: f64,
@@ -638,7 +603,6 @@ pub fn surface_intersection_point_near<'surface>(
         .and_then(|(point, tangent)| tangent.map(|tangent| (point, tangent))))
 }
 
-/// The point of the intersection of two solved surfaces nearest `seed`.
 fn intersection_point(
     supports: [Support<'_, '_, '_>; 2],
     seed: Point3,
@@ -646,8 +610,6 @@ fn intersection_point(
     Ok(intersection_point_with_tangent(supports, seed)?.map(|(point, _)| point))
 }
 
-/// The point and optional unit tangent of the intersection of two solved surfaces
-/// nearest `seed`.
 fn intersection_point_with_tangent(
     mut supports: [Support<'_, '_, '_>; 2],
     seed: Point3,
@@ -688,7 +650,6 @@ fn intersection_point_with_tangent(
 
 type SpineDomain = ([f64; 2], bool, bool);
 
-/// The parameter interval of a spine and whether it is periodic.
 fn spine_domain(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
@@ -722,8 +683,6 @@ fn nurbs_closes_on_itself(nurbs: &crate::geometry::nurbs::NurbsCurve) -> bool {
         .is_some_and(|(first, last)| first.distance(*last) <= CLOSED_SPINE_GAP)
 }
 
-/// The spine parameter whose section plane holds `point`, on the sheet of the
-/// spine nearest to the point.
 fn spine_parameter(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
@@ -783,8 +742,6 @@ fn spine_parameter(
     Ok(past.map(|(u, _)| u))
 }
 
-/// The fraction of the section arc at which `point` lies. It leaves `[0, 1]` for
-/// a point past a contact.
 fn section_parameter(section: RollingBallSection, point: Point3) -> Option<f64> {
     let first = difference(section.contacts[0], section.center);
     let second = difference(section.contacts[1], section.center);
@@ -796,8 +753,6 @@ fn section_parameter(section: RollingBallSection, point: Point3) -> Option<f64> 
     (sweep > 0.0).then_some(angle / sweep)
 }
 
-/// Move periodic parameters onto one sheet, with the widest gap between them
-/// outside the resulting interval.
 fn unwrapped(parameters: &[f64], period: f64) -> Vec<f64> {
     let mut sorted = parameters.to_vec();
     sorted.sort_by(f64::total_cmp);
@@ -1017,10 +972,6 @@ fn sweep_foot(
     }))
 }
 
-/// The parameter of a local minimum of the distance from `point` to the
-/// directrix, both seen along the unit `direction`, from `start`. Absent when
-/// the search ends at a maximum or where the directrix is not normal to the
-/// line to `point`.
 fn descend_to_sweep_foot(
     admission: admission::EvaluationAdmission<'_, '_>,
     curve: &SolvedCurveGeometry,
@@ -1116,8 +1067,6 @@ fn supported_section(
     Ok(section.filter(|section| hold_contacts(&supports, section)))
 }
 
-/// The Greville parameters of the control point nearest `point`. A surface stays
-/// close to its control net, and this seed spends no surface evaluations.
 fn nearest_pole_parameters(nurbs: &NurbsSurface, point: Point3) -> Option<[f64; 2]> {
     let mut best: Option<(f64, usize)> = None;
     let poles = nurbs.poles();
@@ -1213,7 +1162,6 @@ fn closest_nurbs_point(
     Ok(None)
 }
 
-/// A NURBS surface point with what a closest-point step needs from it.
 struct NurbsFoot {
     foot: Point3,
     arm: Vector3,
@@ -1247,7 +1195,6 @@ impl NurbsFoot {
     }
 }
 
-/// The surface at `uv`, or `None` where it has no first derivatives, such as at a collapsed edge.
 fn nurbs_foot(
     admission: admission::EvaluationAdmission<'_, '_>,
     geometry: &SurfaceGeometry,
@@ -1279,8 +1226,6 @@ fn nurbs_foot(
     }))
 }
 
-/// The point near the section center and the direction of the section's plane
-/// at each parameter of a spine.
 enum SpineSeeds<'a> {
     /// A degree-one spine is a coarse chart whose kinks would make the section
     /// vary unevenly along it.
@@ -1370,7 +1315,6 @@ impl SmoothChart {
         })
     }
 
-    /// The point and derivative at `u`.
     fn sample(&self, u: f64) -> (Point3, Vector3) {
         let [(x, dx), (y, dy), (z, dz)] = self
             .axes
@@ -1380,8 +1324,6 @@ impl SmoothChart {
     }
 }
 
-/// Second derivatives of a natural cubic spline at its nodes, by the tridiagonal
-/// sweep.
 fn natural_spline_curvatures(parameters: &[f64], values: &[f64]) -> Vec<f64> {
     let count = parameters.len();
     let mut curvatures = vec![0.0; parameters.len()];
@@ -1426,8 +1368,6 @@ fn spline_value(parameters: &[f64], values: &[f64], curvatures: &[f64], u: f64) 
     (value, slope)
 }
 
-/// Solve for the point at distance `radius` from both supports that is closest to
-/// `seed`. `tangent` is the section direction where the supports are parallel.
 fn rolling_ball_section(
     closest: impl FnMut(usize, Point3) -> Result<Option<Point3>, EvaluationFailure<Point3>>,
     seed: Point3,
@@ -1437,8 +1377,6 @@ fn rolling_ball_section(
     anchored_rolling_ball_section(closest, seed, seed, None, tangent, radius)
 }
 
-/// Solve a section from the center `start`, holding `target` in the section's
-/// plane through the center or, with `anchor`, through that side's contact point.
 fn anchored_rolling_ball_section(
     mut closest: impl FnMut(usize, Point3) -> Result<Option<Point3>, EvaluationFailure<Point3>>,
     start: Point3,
@@ -1505,8 +1443,6 @@ fn anchored_rolling_ball_section(
     Ok(settled)
 }
 
-/// The distance of `point` along an axis and the unit direction from the axis to
-/// the point. A point on the axis has no direction.
 fn axial_parts(point: Point3, origin: Point3, axis: Vector3) -> Option<(f64, Vector3)> {
     let arm = difference(point, origin);
     let along = arm.dot(axis);
@@ -1550,7 +1486,6 @@ mod tests {
         ]
     }
 
-    /// The plane z = 0 and the same flat NURBS patch in the plane x = 0.
     fn plane_and_nurbs_wall() -> [SurfaceGeometry; 2] {
         let plane = SolvedSurfaceGeometry::Plane(
             PlaneSurface::try_new(
@@ -2131,7 +2066,6 @@ mod tests {
         assert!((parameters[0] - 0.5).abs() < 1.0e-9);
     }
 
-    /// A straight degree-one chart along y, offset by `x` and `z`.
     #[test]
     fn ball_on_a_plane_and_a_cliff_edge_touches_the_plane_and_passes_through_the_edge() {
         let plane = SolvedSurfaceGeometry::Plane(
@@ -2439,7 +2373,6 @@ mod tests {
         assert!(arm.cross(normal).norm() < 1.0e-9);
     }
 
-    /// A cone about the z axis with its apex at the origin, and the plane y = 2.
     fn cone_and_plane(half_angle: f64) -> [SurfaceGeometry; 2] {
         let cone = ConeSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),

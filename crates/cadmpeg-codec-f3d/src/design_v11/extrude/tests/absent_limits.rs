@@ -13,8 +13,6 @@ const ASSUMED: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
 const OFFSET: F3dLossCode = F3dLossCode::FeatureExtrudeTargetOffsetAssumed;
 const UNRESOLVED: F3dLossCode = F3dLossCode::FeatureExtrudeLimitFaceUnresolved;
 
-/// `document`, where the recipe of the face operand 121 has two references and
-/// its face carries the first one, and the second one where `named` holds.
 fn with_names(mut document: Document, named: bool) -> Document {
     let second: &[i64] = if named { &[7] } else { &[] };
     document.records.design_face_operands[0].recipe_references = vec![
@@ -24,7 +22,6 @@ fn with_names(mut document: Document, named: bool) -> Document {
     document
 }
 
-/// Drop the witness of each pick that a limit of `operation` names.
 fn withdraw(operation: &mut FeatureOperation) {
     let FeatureOperation::Extrude(extrude) = operation else {
         panic!("expected an extrusion")
@@ -44,8 +41,6 @@ fn withdraw(operation: &mut FeatureOperation) {
     }
 }
 
-/// `stated` after the pick resolution, which withdraws the witness of the
-/// limit face where `absent` holds.
 fn resolved(id: FeatureId, mut stated: Stated, absent: bool) -> Stated {
     if absent {
         withdraw(&mut stated.operation);
@@ -84,9 +79,6 @@ fn distance(limit: &Limit<Length>) -> Option<&Dimension<Length>> {
     }
 }
 
-/// A limit face that the input state lacks gives no direction: the stored
-/// reversal gives it under a loss, and the offset keeps its side of the face
-/// under another one.
 #[test]
 fn an_absent_limit_face_gives_no_direction() {
     for (z, stored) in [(-8.0, false), (8.0, true), (8.0, false)] {
@@ -115,8 +107,6 @@ fn an_absent_limit_face_gives_no_direction() {
     }
 }
 
-/// The two targets of an extrusion with an absent limit face take the places
-/// that the stored reversal gives them, and so do the losses of their picks.
 #[test]
 fn an_absent_limit_face_gives_no_order_of_two_targets() {
     let form = to(DesignExtrudeExtent::TwoSidedToFaces);
@@ -157,7 +147,6 @@ fn an_absent_limit_face_gives_no_order_of_two_targets() {
     assert!(!stated.losses.contains(&note("start")));
 }
 
-/// A face that carries every name of its recipe has one reading.
 #[test]
 fn a_fully_named_limit_face_keeps_its_direction() {
     let form = to(DesignExtrudeExtent::OneSidedToFace);

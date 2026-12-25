@@ -26,10 +26,8 @@ use crate::pmi_words;
 const EPS_DATUM_TARGET_LENGTH: f64 = 1.0e-3;
 const EPS_DATUM_TARGET_DIRECTION: f64 = 1.0e-6;
 
-/// What the representations of one datum target state.
 #[derive(Default)]
 pub(super) struct Parameters {
-    /// Whether the target moves.
     pub(super) movable: bool,
     lengths: BTreeMap<String, PositiveLength>,
     placement: Coordinates<Transform>,
@@ -38,7 +36,6 @@ pub(super) struct Parameters {
     links: BTreeSet<u64>,
 }
 
-/// A value in the coordinates of the part, and the items that state it.
 struct Coordinates<T> {
     value: Option<T>,
     items: Vec<u64>,
@@ -62,7 +59,6 @@ impl<T: PartialEq> Coordinates<T> {
 }
 
 impl Parameters {
-    /// The form that `description` names, with the sizes it has.
     pub(super) fn form(&mut self, description: &str) -> Option<DatumTargetForm> {
         let mut size = |name: &str| self.lengths.remove(name);
         let mut form = pmi_words::target_form(description)?;
@@ -83,7 +79,6 @@ impl Parameters {
         Some(form)
     }
 
-    /// Charges each size that the form of target `id` does not have.
     pub(super) fn charge_unplaced(&self, id: u64, losses: &mut Vec<LossNote>) {
         for name in self.lengths.keys() {
             losses.push(StepLossCode::PmiDatumTargetParameterUnread.note(format!(
@@ -93,8 +88,6 @@ impl Parameters {
     }
 }
 
-/// The parameters by datum target, from the
-/// `SHAPE_REPRESENTATION_WITH_PARAMETERS` that represent it.
 pub(super) fn parameters(
     exchange: &Exchange,
     geometry: &GeometryData,
@@ -157,7 +150,6 @@ enum Settled {
     Later,
 }
 
-/// Reads one item of the representation `used`, or says why it is not read.
 fn parameter(
     item: u64,
     used: u64,
@@ -225,9 +217,6 @@ fn hold<T: PartialEq>(slot: &mut Option<T>, value: Option<T>) -> Result<(), &'st
     Ok(())
 }
 
-/// States the placement and the direction of each datum target in `all` where
-/// the document holds their frame and the geometry of the target agrees with
-/// them, and charges the others.
 pub(super) fn state_coordinates(
     all: BTreeMap<u64, Parameters>,
     products: &BTreeMap<u64, ProductDefinitionId>,
@@ -303,8 +292,6 @@ pub(super) fn state_coordinates(
     }
 }
 
-/// Whether `placement` gives the region that the geometry in `targets` and
-/// `basis` also gives.
 fn agrees(
     placement: &Transform,
     form: Option<&DatumTargetForm>,
@@ -352,7 +339,6 @@ fn agrees(
     Ok(())
 }
 
-/// The geometry of a target that a placement can be compared with.
 enum Shape {
     Point(Point3),
     Line(Point3, Vector3),

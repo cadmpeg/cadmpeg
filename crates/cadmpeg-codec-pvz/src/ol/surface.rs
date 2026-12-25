@@ -19,46 +19,34 @@ const NO_APPEARANCE: u32 = 0xffff_ffff;
 const LAYOUT_NORMAL: u8 = 0x01;
 /// Vertex layout bit 2: a texture coordinate follows.
 const LAYOUT_TEXTURE: u8 = 0x04;
-/// Bytes of a position, and of a normal.
 const VECTOR_LEN: usize = 12;
-/// Bytes of a texture coordinate.
 const TEXTURE_LEN: usize = 8;
-/// Bytes of one primitive vertex index.
 const INDEX_LEN: usize = 4;
 /// Tag of the edge header that opens a line group (§6.1, §7.2); the
 /// singular-use record of the exact stream (§8.13) has the same tag.
 const LINE_GROUP_HEADER: u32 = token::EXACT_SINGULAR_USE;
 
-/// One triangle mesh: the patches of a member that share an appearance and
-/// a vertex layout.
 #[derive(Debug, Default)]
 pub(crate) struct Mesh {
-    /// The `base_index` of the shared appearance, if any.
     pub(crate) appearance: Option<u32>,
-    /// Positions in stored metres.
     pub(crate) positions: Vec<[f32; 3]>,
-    /// One normal per position, when the vertex layout carries normals.
     pub(crate) normals: Option<Vec<[f32; 3]>>,
     pub(crate) triangles: Vec<[u32; 3]>,
-    /// Triangle ordinals of each patch, by patch ordinal in the stream.
     pub(crate) patches: Vec<(usize, Vec<u32>)>,
 }
 
-/// The vertex block that triangle primitives currently index.
 struct Block {
     mesh: usize,
     base: u32,
     count: u32,
 }
 
-/// The patch whose records are being read.
 struct Patch {
     ordinal: usize,
     appearance: Option<u32>,
     block: Option<Block>,
 }
 
-/// Reads the surface tessellation stream.
 pub(crate) fn read(
     mut stream: View<'_>,
     stream_id: u32,

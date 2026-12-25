@@ -23,13 +23,8 @@ use crate::loss::FreecadLossCode;
 use crate::test_support::test_archive::{archive_entries, assert_valid_document};
 use crate::FcstdCodec;
 
-/// One curve of a loop, from its start to the start of the next one. A curve
-/// with a middle pole is a spline of degree 2.
 type Side = ([f64; 2], Option<[f64; 2]>);
 
-/// The text of a shape of flat faces, each a group of loops. The outer loop of
-/// a face is not necessarily the first. The faces are at `height` over the
-/// plane of the text.
 fn brep(faces: &[&[&[Side]]], height: f64) -> String {
     let mut curves = Vec::new();
     let mut shapes = Vec::<(String, Vec<usize>)>::new();
@@ -115,8 +110,6 @@ fn square(x: f64, y: f64, size: f64) -> [Side; 4] {
     ]
 }
 
-/// Two letters: a square with one spline side and a square hole, whose hole is
-/// stored first, and a plain square.
 fn letters() -> String {
     let hole = square(3.0, 3.0, 2.0);
     let mut outer = square(0.0, 0.0, 10.0);
@@ -125,8 +118,6 @@ fn letters() -> String {
     brep(&[&[&hole, &outer], &[&second]], 0.0)
 }
 
-/// A Body that holds the text `Label` and the pad `Raised` of it. The members
-/// are in the order `members`.
 fn body_document(members: [&str; 2]) -> String {
     let [first, second] = members;
     format!(
@@ -152,7 +143,6 @@ fn decode(document: &str, shape: &str) -> cadmpeg_ir::DecodeResult {
         .expect("a document with a text profile decodes")
 }
 
-/// The messages of the losses of `code`.
 fn messages(result: &cadmpeg_ir::DecodeResult, code: FreecadLossCode) -> Vec<&str> {
     let code = code.note("").code;
     result

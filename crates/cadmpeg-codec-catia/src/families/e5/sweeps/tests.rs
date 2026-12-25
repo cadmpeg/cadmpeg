@@ -23,7 +23,6 @@ fn scalars(values: &[f64]) -> Vec<u8> {
         .collect()
 }
 
-/// The swept carriers of `stream` with a face record after it.
 fn swept(stream: &[u8]) -> Vec<E5Surface> {
     let mut stream = stream.to_vec();
     append_e5_record(&mut stream, 0x00, FACE, &[]);
@@ -60,7 +59,6 @@ fn revolution(frame_v: [f64; 3], angle_scale: f64) -> Vec<u8> {
     payload
 }
 
-/// A circle of radius 2 about the chart point `(3, 4)` of the fixture plane.
 fn plane_circle() -> Vec<u8> {
     let mut payload = vec![0x81, 0x80 + u8::try_from(PLANE).expect("short id")];
     payload.extend_from_slice(&scalars(&[3.0, 4.0]));

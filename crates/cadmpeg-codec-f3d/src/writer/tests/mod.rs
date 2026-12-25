@@ -15,9 +15,6 @@ mod topology_edits;
 
 mod user_knots;
 
-/// Decode the generated document with its protein assets, apply `edit` to its
-/// native arenas, and assert that the patch writer declines the result with
-/// `message`.
 #[track_caller]
 fn assert_protein_native_edit_declined(
     message: &str,

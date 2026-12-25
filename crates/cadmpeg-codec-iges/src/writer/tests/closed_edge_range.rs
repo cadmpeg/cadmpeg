@@ -15,7 +15,6 @@ use std::f64::consts::TAU;
 
 const MISSING_RANGE: &str = "IGES semantic writer requires a parameter range for edge";
 
-/// A document with one vertex per position, keyed `v0`, `v1`, ...
 fn vertices_at(positions: &[Point3]) -> CadIr {
     let mut ir = CadIr::empty();
     for (index, position) in positions.iter().enumerate() {

@@ -23,7 +23,6 @@ fn entity(name: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("synthetic:test:id#{name}")).expect("identity grammar")
 }
 
-/// A record with the words `state` and `next`, and the line from `a` to `b`.
 fn record(state: u32, next: u32, line: Option<([f64; 2], [f64; 2])>) -> Record {
     Record {
         sides: LineSides {
@@ -38,8 +37,6 @@ fn ids(values: &[u32]) -> BTreeSet<u32> {
     values.iter().copied().collect()
 }
 
-/// The line from `start` to `end` as the entity `name` and its lane marker at
-/// `offset`.
 fn profile_line(
     sketch: &SketchId,
     name: &str,
@@ -67,8 +64,6 @@ fn profile_line(
     )
 }
 
-/// Puts the markers of `items` in the profile of `lane` and derives the side
-/// generators of extrusion 45 over their entities.
 fn extrusion_over(
     lane: &mut FeatureInputLane,
     items: &[(SketchInputEntity, SketchEntity)],
@@ -98,7 +93,6 @@ fn extrusion_over(
     generators
 }
 
-/// The four sides of a square, in contour order.
 fn square() -> [([f64; 2], [f64; 2]); 4] {
     [
         ([0.0, 0.0], [1.0, 0.0]),
@@ -224,7 +218,6 @@ fn a_line_whose_geometry_is_not_read_does_not_break_the_contour() {
     assert!(records[1].read.is_none());
 }
 
-/// A record whose `+84` word is the direct-form selector.
 fn direct_form(line: Option<([f64; 2], [f64; 2])>) -> Record {
     Record {
         sides: LineSides {
@@ -304,8 +297,6 @@ fn class(offset: u64, name: &str) -> FeatureInputClass {
     input_class(&format!("class-{offset}"), "lane", offset, name)
 }
 
-/// An end-face class declared at 100 and a side-face class at 200, each with
-/// its first identity inline, then identities that carry the classes' cells.
 fn surface_lane(side: u16, end: u16) -> FeatureInputLane {
     let mut lane = bare_lane("lane");
     lane.classes = vec![
@@ -378,7 +369,6 @@ fn a_class_declared_after_the_first_use_of_every_cell_takes_none() {
     assert_eq!(SurfaceClasses::of(&lane, None), None);
 }
 
-/// The classes of hop tags `classes`, by map index.
 fn tag_classes(classes: &[(u16, &str)]) -> HashMap<u16, String> {
     classes
         .iter()
@@ -455,8 +445,6 @@ fn a_face_with_two_generators_has_none() {
     assert!(generators.into_stated(|_| true).is_empty());
 }
 
-/// A 92-byte record at 0 with the words `state` at +80 and `next` at +84,
-/// followed by the next sketch marker.
 fn record_bytes(state: u32, next: u32) -> Vec<u8> {
     let mut bytes = vec![0u8; 97];
     bytes[..5].copy_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
@@ -697,9 +685,6 @@ fn cached_result_classes_do_not_take_repeated_cells() {
     assert!(!classes.assumed);
 }
 
-/// The generators that the extrusion of a square whose last line is a
-/// zero-tail geometry line states, with `extra` identities in its lane and
-/// `tags` the classes its hops give their tags.
 fn zero_tail_generators(
     extra: Vec<FeatureInputGeneratedSurfaceIdentity>,
     tags: &super::LaneTagClasses,

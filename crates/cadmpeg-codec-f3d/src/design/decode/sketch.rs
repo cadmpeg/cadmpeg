@@ -266,8 +266,6 @@ const SKETCH_CONTAINER_MEMBER_VERSION: u32 = 4;
 
 type SketchContainerRow = (u64, DesignSketchVisibility, Option<String>);
 
-/// The visibility and display name of one current sketch container, or `None`
-/// where its entity header has no recognised form.
 fn sketch_container_row(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
@@ -665,7 +663,6 @@ fn parse_sketch_folder(bytes: &[u8]) -> Option<SketchFolder> {
     })
 }
 
-/// The member run of an ordinal collection and the byte length of each of its references.
 fn ordinal_collection_members(bytes: &[u8], version: u32) -> Option<(&[u8], usize)> {
     use crate::layout::sketch_geometry_ordinal_collection_reference as reference;
     use crate::layout::sketch_ordinal_collection_prefix as collection;
@@ -797,7 +794,6 @@ fn sketch_member_display_name_field(
     lp_utf16_bounded_view(bytes, collection_at, 0..=256)
 }
 
-/// The Sketch scope that owns a member-run sketch entity.
 fn member_run_sketch_scope<'a>(
     scopes: &'a [DesignParameterScope],
     stream: &str,
@@ -1206,8 +1202,6 @@ fn decode_persistent_references_from_stream(
     Ok(())
 }
 
-/// Decode every indexed `EDGE_REFERENCE_LOST` record from each design
-/// `BulkStream` entry in `scan`.
 pub(crate) fn decode_lost_edge_references(
     scan: &ContainerScan,
 ) -> Result<Vec<LostEdgeReference>, CodecError> {
@@ -1318,7 +1312,6 @@ pub(super) fn parse_settled_entity_header(bytes: &[u8], start: usize) -> Option<
     })
 }
 
-/// An admitted entity identity and its source header locations.
 pub(super) struct NamedEntityHeader {
     pub(super) entity_id: crate::records::identity::DesignEntityId,
     pub(super) entity_id_offset: usize,
@@ -1431,10 +1424,7 @@ fn parse_sketch_member_run(
 /// Offset of the u32 sketch ordinal in a typed member-run record: the
 /// 51-byte head-placement reference at offset 19 ends here.
 const TYPED_RUN_ORDINAL: usize = 19 + crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
-/// Offset of the u32 character count of the sketch name in a typed
-/// member-run record.
 const TYPED_RUN_NAME_LENGTH: usize = TYPED_RUN_ORDINAL + 6;
-/// Offset of the first UTF-16LE code unit of the sketch name.
 const TYPED_RUN_NAME: usize = TYPED_RUN_NAME_LENGTH + 4;
 /// Largest sketch name, in UTF-16 code units, that a typed member-run record
 /// stores.
@@ -1818,9 +1808,6 @@ pub(crate) fn decode_record_headers(
     decode_headers_for_indices(scan, &wanted)
 }
 
-/// Record indices of the sketch-relation records a type table registers:
-/// every entity of a sketch-relation class type, whose entity ID repeats its
-/// record index.
 pub(in crate::design) fn registered_relation_record_indices<'a>(
     types: impl IntoIterator<Item = &'a crate::records::entity_header::SegmentType>,
 ) -> Vec<u32> {
@@ -2106,8 +2093,6 @@ fn decode_sketch_relation_or_give_up(
     .map(|_| ())
 }
 
-/// The final byte of a shared-grammar relation record whose mask and return
-/// count agree with `state` and `return_count`.
 pub(crate) fn plain_relation_final_byte(
     record: &[u8],
     state: u64,
@@ -2130,7 +2115,6 @@ pub(crate) fn decode_sketch_relation_record(
     decode_admitted_sketch_relation(out, stream, record, payload, type_guid, version).map(|_| ())
 }
 
-/// Decode one sketch relation and return its final byte when it is admitted.
 fn decode_admitted_sketch_relation(
     out: &mut Vec<SketchRelation>,
     stream: &str,
@@ -2636,8 +2620,6 @@ const TEXT_REFERENCE_SLOTS: [TextReferenceSlot; 2] =
 /// Bytes between a sketch-text record's last class member and its
 /// owning-sketch reference, in either identity form.
 const SKETCH_TEXT_TRAILING_RUN: usize = 30;
-/// Zero bytes a `textex_tag` record can store between its trailing run and
-/// its owning-sketch reference.
 const TEXTEX_OWNER_PADDING: usize = 4;
 
 /// How far a placement-transform element may sit from the constant a planar
@@ -2656,8 +2638,6 @@ const TXT_TAG_POST_ROTATION_RUN: usize = 5;
 /// holds the glyph outline.
 const TXT_TAG_ANCHOR_RUN: usize = 11;
 
-/// The `txt_tag` class version that adds the eleventh byte of the run between
-/// the text anchor and the text count.
 const TXT_TAG_ANCHOR_MEMBER_VERSION: u32 = 4;
 
 /// The `txt_tag` class version from which a record writes its persistent
@@ -2671,19 +2651,14 @@ const TXT_TAG_IDENTITY_KEY_VERSION: u32 = 4;
 /// of the text count.
 const TXT_TAG_OUTLINE_VERSION: u32 = 2;
 
-/// The eight-byte lane that follows the `txt_tag` anchor coordinates.
 const TXT_TAG_ANCHOR_LANE: usize = 8;
 
-/// Bytes of one `txt_tag` outline curve ahead of its three counted arrays.
 const TXT_TAG_OUTLINE_CURVE_HEAD: usize = 14;
 
-/// The eight-byte token that follows the degree of a `txt_tag` outline curve.
 const TXT_TAG_OUTLINE_CURVE_TOKEN: [u8; 8] = [0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e];
 
-/// Bytes of one `txt_tag` outline curve after its three counted arrays.
 const TXT_TAG_OUTLINE_CURVE_TAIL: usize = 26;
 
-/// Bytes of one `txt_tag` outline line.
 const TXT_TAG_OUTLINE_LINE: usize = 48;
 
 /// Three unknown bytes, one i32 font weight, and eight further bytes between
@@ -2691,8 +2666,6 @@ const TXT_TAG_OUTLINE_LINE: usize = 48;
 const TXT_TAG_MEMBER_RUN: usize = 15;
 const TXT_TAG_FONT_WEIGHT_AT: usize = 3;
 
-/// Which identity key a sketch-text record carries. The key selects the layout
-/// the record uses from the property block onward.
 #[derive(Clone, Copy, PartialEq)]
 enum SketchTextIdentity {
     /// `textex_tag`: a `1` byte, the width factor, a zero byte between the font
@@ -2703,8 +2676,6 @@ enum SketchTextIdentity {
     TxtTag { rotation: Angle },
 }
 
-/// Read one parameter-reference slot in the given form, advancing `cursor` by
-/// what that form occupies. An omitted member reads as a null reference.
 fn read_text_reference<'a>(
     payload: &'a [u8],
     cursor: &mut usize,
@@ -2734,7 +2705,6 @@ fn read_sketch_text_color(payload: &[u8], cursor: &mut usize) -> Option<Color> {
     Color::new(r, g, b, a)
 }
 
-/// Placement a frame-text record's 4×4 transform describes.
 enum FrameTextPlacement {
     /// A planar rigid placement: an anchor in millimetres and a rotation.
     Planar(TextPlacement<FinitePoint2>),
@@ -2784,14 +2754,12 @@ fn read_text_placement(payload: &[u8], cursor: &mut usize) -> Option<FrameTextPl
     }))
 }
 
-/// The record index a reference names, absent when the reference is null.
 fn reference_index<G: AsRef<str>, L>(reference: &Reference<G, L>) -> Option<u32> {
     reference
         .target()
         .and_then(|target| u32::try_from(target).ok())
 }
 
-/// Class-level fields of a sketch-text record, ending at the text height.
 struct SketchTextHead {
     entity_genesis: Option<u64>,
     persistent_id: Option<u64>,
@@ -2803,7 +2771,6 @@ struct SketchTextHead {
     cursor: usize,
 }
 
-/// Fields following the height, whose framing depends on the two slot forms.
 struct SketchTextTail {
     layout: SketchTextLayout,
     text: String,
@@ -2836,7 +2803,6 @@ fn read_sketch_text_leading_block(payload: &[u8], cursor: &mut usize) -> Option<
     Some(())
 }
 
-/// Read the record prefix, property block, and the metrics up to the height.
 fn decode_sketch_text_head(
     payload: &[u8],
     class_version: u32,
@@ -3004,12 +2970,8 @@ fn textex_class_tail(
     Some((placement, mirrored, reference_index(&owner)?))
 }
 
-/// Reads the class tail that closes a sketch text record.
 type ReadClassTail = fn(&[u8], usize) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)>;
 
-/// Read the alignment fields, text content, and class tail under one pair of
-/// slot forms, requiring the walk to end exactly on the owning-sketch
-/// reference. `class_tail` reads the tail of the record class.
 fn decode_sketch_text_tail(
     payload: &[u8],
     mut cursor: usize,
@@ -4219,12 +4181,8 @@ const SKETCH_ELLIPSE_TYPE: (&str, u32, &str) =
     ("FF23079A-D99C-47AB-940E-2F4E18F022AB", 2, "Geometry");
 const SKETCH_TEXT_FRAME_LINE_TYPE_GUID: &str = "16DEFC4D-1816-4FB0-8E39-9BDA23954248";
 const SKETCH_CONIC_TYPE: (&str, u32, &str) = ("111A78C2-801B-4D1D-B92D-05E2B34D991F", 1, "MSketch");
-/// Type GUID and add-in of the base type of every sketch-curve class.
 const SKETCH_CURVE_BASE_TYPE: (&str, &str) = ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", "Geometry");
 
-/// Geometry grammar selected by a sketch curve's stable type identity and
-/// record version. Dynamic class tags are segment-local table ordinals and do
-/// not identify a family without this resolution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SketchCurveClass {
     Line,
@@ -4639,7 +4597,6 @@ fn parse_sketch_surface(
     }))
 }
 
-/// Decode tensor-product surface entities owned by spatial Design sketches.
 pub(crate) fn decode_sketch_surfaces(
     scan: &ContainerScan,
     losses: &mut Vec<LossNote>,
@@ -4698,7 +4655,6 @@ pub(crate) fn decode_sketch_surfaces(
     Ok(out)
 }
 
-/// Bind relation-connected sketch geometry to its unique owning sketch.
 pub(crate) fn bind_sketch_graph(
     entities: &[DesignEntityHeader],
     points: &mut [SketchPoint],
@@ -4917,9 +4873,6 @@ pub(crate) fn bind_sketch_graph(
     Ok(())
 }
 
-/// The primary and secondary identities and the `EntityGenesis` value of a
-/// sketch curve, and the bytes that its property block stores in addition to
-/// the two identities.
 fn decode_sketch_curve_identity(payload: &[u8]) -> Option<(u64, u64, usize, Option<u64>)> {
     let properties = PropertyBlock::read(payload, 20)?;
     Some((
@@ -4932,25 +4885,19 @@ fn decode_sketch_curve_identity(payload: &[u8]) -> Option<(u64, u64, usize, Opti
     ))
 }
 
-/// The offset behind a property block that stores only the two curve identities.
 const CURVE_IDENTITY_PROPERTIES_END: usize = 133;
-/// Bytes of the twelve-value analytic payload of a line or a circular curve.
 const PLANAR_ANALYTIC_PAYLOAD_LEN: usize = 96;
-/// Bytes of the thirteen-value payload of an elliptical curve.
 const ELLIPTICAL_ANALYTIC_PAYLOAD_LEN: usize = 104;
 /// Bytes between the control points and the reference slot of a sketch NURBS:
 /// an f64, two Boolean bytes, and the start and end parameters.
 const NURBS_CURVE_TRAILER_LEN: usize = 26;
 
-/// The point-reference slots that a sketch-curve class stores between its
-/// payload and its base members.
 #[derive(Clone, Copy, Debug)]
 struct CurveSlots {
     at: usize,
     count: usize,
 }
 
-/// The construction value of the sketch-curve base members.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CurveConstruction {
     Stated(bool),
@@ -4958,7 +4905,6 @@ enum CurveConstruction {
     Open,
 }
 
-/// The decoded members of the sketch-curve base type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SketchCurveMembers {
     construction: CurveConstruction,
@@ -4967,11 +4913,8 @@ struct SketchCurveMembers {
     fixed_colour: bool,
 }
 
-/// The display colour of a fixed curve.
 const FIXED_CURVE_COLOUR: [f32; 3] = [0.0, 0.4, 0.0];
 
-/// The version of the segment's sketch-curve base type, which selects the
-/// layout of the base members of every curve in the segment.
 fn sketch_curve_base_version(meta: &crate::metastream::MetaStream) -> Option<u32> {
     let mut rows = meta.types.iter().filter(|row| {
         row.module == SKETCH_CURVE_BASE_TYPE.1
@@ -4984,8 +4927,6 @@ fn sketch_curve_base_version(meta: &crate::metastream::MetaStream) -> Option<u32
     rows.next().is_none().then_some(version)
 }
 
-/// Offsets of the base members before the counted reference list, in the
-/// layout of one version of the sketch-curve base type.
 struct CurveMembersHead {
     len: usize,
     construction: usize,
@@ -5097,9 +5038,6 @@ fn sketch_curve_members(
     })
 }
 
-/// Advance `at` past one same-segment reference, inline-typed or not, to a
-/// nonzero u32 record index, or past one null reference. Returns whether the
-/// reference is not null.
 fn take_curve_reference(payload: &[u8], at: &mut usize) -> Option<bool> {
     match take_reference(payload, at)? {
         Reference::Null => Some(false),
@@ -5288,8 +5226,6 @@ fn decode_circular_arc(
     .ok())
 }
 
-/// Read the thirteen f64 values of an elliptical arc: center, major and minor
-/// axis directions, major and minor radii, and start and end parameters.
 fn decode_elliptical_arc(
     payload: &[u8],
     record_at: usize,
@@ -5352,8 +5288,6 @@ fn scaled_sketch_point(point_centimetres: FinitePoint3) -> Option<FinitePoint3> 
     FinitePoint3::new(Point3::new(point.x * 10.0, point.y * 10.0, point.z * 10.0))
 }
 
-/// The geometry offset reported for a curve whose geometry is unread: the
-/// payload behind a referenced analytic wrapper, or else the inline field.
 fn unread_geometry_offset(
     payload: &[u8],
     geometry_shift: usize,
@@ -5750,7 +5684,6 @@ fn decode_line(
     decode_line_values(payload, 133, record_at)
 }
 
-/// Value count that `decode_line_family` reports for the compact planar line.
 const COMPACT_PLANAR_LINE_VALUES: usize = 9;
 
 fn decode_compact_planar_line(
@@ -5781,12 +5714,8 @@ fn decode_compact_planar_line(
     decode_line_components(&values, Vector3::new(0.0, 0.0, 1.0), record_at)
 }
 
-/// Largest z noise of a planar vector, in units of `f64::EPSILON` times the
-/// vector's own largest planar coordinate (floored at 1 cm).
 const PLANAR_Z_NOISE_ULPS: f64 = 1024.0;
 
-/// Whether `z` is zero for a planar vector `(x, y, z)` stored in centimetres:
-/// exactly zero, or at most `PLANAR_Z_NOISE_ULPS * f64::EPSILON * max(|x|, |y|, 1 cm)`.
 pub(in crate::design) fn planar_z_is_zero(x: f64, y: f64, z: f64) -> bool {
     z == 0.0 || z.abs() <= PLANAR_Z_NOISE_ULPS * f64::EPSILON * x.abs().max(y.abs()).max(1.0)
 }
@@ -5930,22 +5859,13 @@ struct ParsedSketchRelation {
     parsed_end: usize,
 }
 
-/// Type GUID of the shared sketch-relation class, which adds no member of its
-/// own between the property block and `ParentNode`.
 const RELATION_TYPE_GUID: &str = "60403D47-0C49-49B0-BDE8-1679608164A2";
-/// Type GUID of the offset class, whose relations carry mask `0x2000000000`.
 const OFFSET_RELATION_TYPE_GUID: &str = "D3BD153B-EB8A-405E-9D29-69EE0C3D227C";
-/// Type GUID of the spline-group class, whose relations carry mask `0x80000000`.
 const SPLINE_RELATION_TYPE_GUID: &str = "73762C3B-82DC-4632-93B0-B8FE1CC5282F";
-/// Type GUID of the tangency class, whose relations carry mask `0x100`.
 const TANGENT_RELATION_TYPE_GUID: &str = "24DB790E-3DCD-4336-AFA3-6F119EF2239B";
-/// Type GUID of the circular-pattern class, mask `0x10000000`.
 const CIRCULAR_PATTERN_RELATION_TYPE_GUID: &str = "8269E861-0BB7-47E0-9911-5AE3EC475058";
-/// Type GUID of the rectangular-pattern class, mask `0x20000000`.
 const RECTANGULAR_PATTERN_RELATION_TYPE_GUID: &str = "40800FB9-C2BE-494E-A047-7D76E82B9F6C";
-/// Type GUID of the text-frame class, mask `0x10000000000`.
 const TEXT_FRAME_RELATION_TYPE_GUID: &str = "8B369926-123F-4F9D-878E-6D4C076128D3";
-/// Type GUID of the text-path class, mask `0x20000000000`.
 const TEXT_PATH_RELATION_TYPE_GUID: &str = "9D30FCDC-EA07-4141-93E2-918B1A59E962";
 
 /// A sketch-relation record class, named by the type GUID its segment's type
@@ -5979,8 +5899,6 @@ enum SketchRelationClass {
 }
 
 impl SketchRelationClass {
-    /// The relation class `type_guid` names at class version `version`, or
-    /// `None` where the GUID is not a sketch-relation class.
     fn of(type_guid: &str, version: u32) -> Option<Self> {
         let matches = |known: &str| type_guid.eq_ignore_ascii_case(known);
         if matches(RELATION_TYPE_GUID)
@@ -6010,12 +5928,9 @@ impl SketchRelationClass {
     }
 }
 
-/// Largest plausible counted run inside a sketch relation; a larger count is a
-/// misparse rather than a record that owns that many members.
 // resource-cap: MAX_RELATION_RUN = 1
 const MAX_RELATION_RUN: usize = 4096;
 
-/// Serialized width selected by a sketch relation's leading-block member.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SketchRelationMaskWidth {
     U32,
@@ -6036,7 +5951,6 @@ impl SketchRelationMaskWidth {
     }
 }
 
-/// Read the relation's mask width from its leading-block presence member.
 pub(crate) fn relation_mask_width(record: &[u8]) -> Option<SketchRelationMaskWidth> {
     let (_, start) = lp_ascii_filtered_view(record, 15, 0..=256, u8::is_ascii_graphic)?;
     SketchRelationMaskWidth::from_leading_block(*record.get(start)?)
@@ -6128,7 +6042,6 @@ struct ParsedSketchPatternDirection {
     distance_parameter: Option<u32>,
 }
 
-/// What a sketch-relation subclass leaves behind after its own members.
 enum RelationClassMembers {
     Plain,
     Tangent,

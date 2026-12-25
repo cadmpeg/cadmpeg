@@ -75,8 +75,6 @@ mod own_name;
 mod prior_feature;
 mod simple_recipe;
 
-/// The first lane names the faces 100 and 104 of two bodies, and the other
-/// lanes name the feature 7 that made all faces of both.
 #[test]
 fn faces_with_a_discriminator_do_not_dispute_a_feature_side_profile() {
     use crate::history_records::AsmHistoricalPersistentSubentityTag;

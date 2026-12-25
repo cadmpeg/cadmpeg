@@ -61,8 +61,6 @@ fn scalars() -> Scalars {
     }
 }
 
-/// The value equals `expected`, and so does its text, which tells negative
-/// zero from zero and an integer from an integral float.
 fn assert_value<T: Serialize>(value: &T, expected: &Value) {
     let actual = to_json_value(value).unwrap();
     assert_eq!(&actual, expected);

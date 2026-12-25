@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Text B-rep payloads for parser and decode tests.
 
-/// A placed solid cylinder. Its shell is closed, and one internal edge lies
-/// on its side face.
 pub(crate) const CYLINDER: &str = "CASCADE Topology V1, (c) Matra-Datavision
 Locations 2
 1
@@ -48,7 +46,6 @@ Sh 1001000 +5 0 +4 0 +3 0 *
 So 1001000 +2 0 *
 +1 1 *";
 
-/// A text payload whose `Polygon3D` table holds `count` empty polygons.
 pub(crate) fn polygon_payload(count: usize) -> Vec<u8> {
     let mut text = format!(
         "CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D {count}\n"

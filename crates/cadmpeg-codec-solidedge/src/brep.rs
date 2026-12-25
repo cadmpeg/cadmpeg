@@ -42,7 +42,6 @@ use surface_carriers::{
 
 const MM_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
-/// The loss text of a tolerant edge whose carrier does not sample.
 const UNSAMPLED: &str =
     "a tolerant edge's parameter-space curve does not sample to a model-space carrier";
 
@@ -81,8 +80,6 @@ fn resolved_surface(nodes: &Nodes<'_>, stream: u32, mut index: u32) -> SurfaceId
     surface_id(stream, index)
 }
 
-/// Identities already pushed to the model, so a repeated carrier or point is
-/// recognised without scanning the arena.
 #[derive(Default)]
 struct Emitted {
     curves: BTreeMap<CurveId, usize>,
@@ -116,8 +113,6 @@ impl Emitted {
     }
 }
 
-/// Where the nodes of a partition lie: the partition's stream, and the
-/// offset in it of the first byte of the node sequence.
 pub(crate) struct Origin {
     stream: StreamName,
     offset: u64,
@@ -128,7 +123,6 @@ impl Origin {
         Self { stream, offset }
     }
 
-    /// `record` at the span of `node` in the partition's stream.
     fn span(&self, record: GivenUpRecord, node: Option<Node<'_>>) -> GivenUpRecord {
         let Some(range) = node.map(|node| node.range()) else {
             return record;
@@ -145,8 +139,6 @@ impl Origin {
             .spanning(u64_from_index(range.len()))
     }
 
-    /// The give-up of `record`, read from `node` and dropped for `cause`
-    /// with the text `why`.
     fn given_up(
         &self,
         record: impl Into<Identity>,
@@ -165,16 +157,11 @@ fn malformed(message: &str) -> CodecError {
 fn ptr(node: Node<'_>, field: &str) -> Option<u32> {
     node.pointer(field).filter(|index| *index > 1)
 }
-/// The key of the attribute definition that holds the role string of a body.
 const ROLE_DEFINITION: &[u8] = b"MONIKER/BODY_ID_ATTRIB";
-/// The role number of a design body.
 const ROLE_DESIGN: u32 = 86;
-/// The role number of a construction body.
 const ROLE_CONSTRUCTION: u32 = 96;
-/// The role number of a copy of an occurrence body.
 const ROLE_OCCURRENCE_COPY: u32 = 94;
 
-/// The number of a role string, `SE <build> Type<number>`.
 fn role_number(text: &[u8]) -> Option<u32> {
     let text = std::str::from_utf8(text).ok()?;
     let (head, number) = text.rsplit_once("Type")?;
@@ -185,7 +172,6 @@ fn role_number(text: &[u8]) -> Option<u32> {
     number.parse().ok()
 }
 
-/// Role fields grouped by owner, preserving stored order.
 fn role_values<'a>(nodes: &Nodes<'a>) -> BTreeMap<u32, Vec<Node<'a>>> {
     let mut roles = BTreeMap::<u32, Vec<Node<'a>>>::new();
     for attribute in nodes
@@ -218,20 +204,13 @@ fn role_values<'a>(nodes: &Nodes<'a>) -> BTreeMap<u32, Vec<Node<'a>>> {
     roles
 }
 
-/// The stored bodies that the feature projections read.
 #[derive(Default)]
 pub(crate) struct StoredBodies {
-    /// Body role identifiers mapped to their partition-scoped IR identities.
     pub(crate) keys: BTreeMap<u32, BodyId>,
-    /// The primary partitions store one body, in one region, and it is not a
-    /// construction body.
     pub(crate) sole: bool,
-    /// The number of stored bodies without the construction role.
     pub(crate) design: usize,
 }
 
-/// The role number of a body, and whether the kind of its older
-/// `PartsLiteData` entry states it because no role string does.
 fn stated_role(
     roles: &BTreeMap<u32, Vec<Node<'_>>>,
     body: u32,
@@ -247,25 +226,16 @@ fn stated_role(
     Some((number, true))
 }
 
-/// What a projected partition states besides its IR and body resolutions.
 pub(crate) struct Projected {
     pub(crate) ir: CadIr,
     pub(crate) resolutions: BTreeMap<BodyId, Option<f64>>,
-    /// Body role identifiers mapped to their partition-scoped IR identities.
     pub(crate) keys: BTreeMap<u32, BodyId>,
-    /// Persistent Parasolid `FACE.node_id` values mapped to their IR
-    /// [`FaceId`], grouped by the body that owns each face.
     pub(crate) face_node_ids: BTreeMap<BodyId, BTreeMap<u32, FaceId>>,
-    /// Bodies of the partition that carry the design role.
     pub(crate) design_bodies: Vec<BodyId>,
-    /// The numbers of bodies without and with the construction role.
     pub(crate) design: usize,
     pub(crate) construction: usize,
 }
 
-/// Charges `body.construction` for each of the admitted `bodies` of a
-/// construction partition that does not state the construction role.
-/// [`project`] charges the bodies that state it.
 pub(crate) fn construction_partition_losses(
     nodes: &Nodes<'_>,
     stream: u32,
@@ -288,7 +258,6 @@ pub(crate) fn construction_partition_losses(
     }
 }
 
-/// The role number that an attribute of the role definition on `body` states.
 fn body_role(roles: &BTreeMap<u32, Vec<Node<'_>>>, body: u32) -> Option<u32> {
     roles
         .get(&body)?
@@ -337,8 +306,6 @@ fn tolerance(node: Node<'_>, losses: &mut Vec<LossNote>) -> Option<PositiveLengt
     value
 }
 
-/// The stated tolerance, widened to the departure of the edge's carrier from
-/// its faces when that departure exceeds the document tolerance.
 fn widened(
     stated: Option<PositiveLength>,
     departure: Option<f64>,
@@ -351,7 +318,6 @@ fn widened(
     PositiveLength::new(wide).or(stated)
 }
 
-/// A vertex's position in millimetres.
 fn vertex_position(nodes: &Nodes<'_>, vertex: u32) -> Option<Point3> {
     vertex_point(nodes, vertex).map(FinitePoint3::get)
 }
@@ -366,7 +332,6 @@ fn vertex_point(nodes: &Nodes<'_>, vertex: u32) -> Option<FinitePoint3> {
     ))
 }
 
-/// The link at which an ownership chain stops.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ChainDefect {
     /// The link repeats a node of the chain.
@@ -384,8 +349,6 @@ impl ChainDefect {
     }
 }
 
-/// The nodes of an ownership chain, ending at the first link that does not
-/// resolve or that repeats a node. The second value names that defect.
 fn chain(nodes: &Nodes<'_>, start: Option<u32>, link: &str) -> (Vec<u32>, Option<ChainDefect>) {
     let mut result = Vec::new();
     let mut seen = BTreeSet::new();
@@ -412,9 +375,6 @@ fn chain_losses(defect: Option<ChainDefect>, owner: &str, losses: &mut Vec<LossN
     }
 }
 
-/// The notes of loop `loop_index`'s coedges, which the decode drops with
-/// the loop. The fins are those of the loop's ring that name an edge, up to
-/// the first link that does not resolve or that repeats a fin.
 fn drop_fins(nodes: &Nodes<'_>, stream: u32, loop_index: u32, losses: &mut Vec<LossNote>) {
     let mut seen = BTreeSet::new();
     let mut current = nodes
@@ -434,8 +394,6 @@ fn drop_fins(nodes: &Nodes<'_>, stream: u32, loop_index: u32, losses: &mut Vec<L
     }
 }
 
-/// The notes of the loops `loops` of face `face`, which the decode drops
-/// with the face, and of their coedges.
 fn drop_loops(
     nodes: &Nodes<'_>,
     stream: u32,
@@ -449,9 +407,6 @@ fn drop_loops(
     }
 }
 
-/// What an edge states: its endpoint vertices in fin order and its carrier
-/// node. An edge whose endpoints or carrier cannot be placed has no
-/// admissible form, and the loops that use it are not transferred.
 struct EdgeRead {
     /// Start and end vertex nodes before the carrier's sense applies; `None`
     /// is a vertexless ring edge.
@@ -466,9 +421,6 @@ struct EdgeRead {
 
 type EdgeReads = BTreeMap<u32, Result<EdgeRead, Unread>>;
 
-/// Why a loop or an edge does not read: the cause of its give-up, the text
-/// that states it, and whether a reference to a node that the partition
-/// does not hold stops the read.
 #[derive(Clone, Copy)]
 struct Unread {
     cause: Cause,
@@ -477,8 +429,6 @@ struct Unread {
 }
 
 impl Unread {
-    /// The cause of the give-up in a partition whose node framing stopped
-    /// early (`stopped`): a node that does not resolve can lie past the stop.
     const fn cause(self, stopped: bool) -> Cause {
         if stopped && self.unresolved {
             Cause::Undecoded
@@ -488,7 +438,6 @@ impl Unread {
     }
 }
 
-/// A loop or an edge whose nodes break the Parasolid topology rules.
 const fn broken(reason: &'static str) -> Unread {
     Unread {
         cause: Cause::Unreadable,
@@ -497,8 +446,6 @@ const fn broken(reason: &'static str) -> Unread {
     }
 }
 
-/// A loop or an edge with a reference to a node that the partition does not
-/// hold.
 const fn unresolved(reason: &'static str) -> Unread {
     Unread {
         cause: Cause::Unreadable,
@@ -507,9 +454,6 @@ const fn unresolved(reason: &'static str) -> Unread {
     }
 }
 
-/// Why the vertex `vertex` has no position: its vertex node or the point
-/// node it names does not resolve, or its vertex names no point or a point
-/// that is not finite.
 fn position_defect(nodes: &Nodes<'_>, vertex: u32, reason: &'static str) -> Unread {
     match nodes.get(&vertex).map(|vertex| ptr(*vertex, "point")) {
         None => unresolved(reason),
@@ -518,9 +462,6 @@ fn position_defect(nodes: &Nodes<'_>, vertex: u32, reason: &'static str) -> Unre
     }
 }
 
-/// The fin of an edge that lies in a loop ring, with its predecessor. The
-/// edge names one fin of its radial ring; a fin that belongs to no loop has
-/// no predecessor, so the search continues around the ring through `other`.
 fn loop_fin<'a>(nodes: &Nodes<'a>, start: Node<'a>) -> Option<(Node<'a>, Node<'a>)> {
     let mut seen = BTreeSet::new();
     let mut fin = start;
@@ -600,7 +541,6 @@ fn read_edge(nodes: &Nodes<'_>, edge: u32) -> Result<EdgeRead, Unread> {
     })
 }
 
-/// A fin of a loop's ring.
 struct RingFin {
     fin: u32,
     edge: u32,
@@ -612,7 +552,6 @@ enum LoopShape {
     Ring(Vec<RingFin>),
 }
 
-/// Reads the boundary of a loop from its fin ring.
 fn read_loop(
     nodes: &Nodes<'_>,
     edges: &mut EdgeReads,
@@ -664,7 +603,6 @@ fn read_loop(
     }
 }
 
-/// A face whose every loop read.
 struct FaceRead {
     index: u32,
     shell: u32,
@@ -675,7 +613,6 @@ struct FaceRead {
     loops: Vec<(u32, LoopShape)>,
 }
 
-/// Build the unique node-index map for one parsed Parasolid partition.
 pub(crate) fn index_nodes<'a>(records: &'a PrimaryRecords<'a>) -> Result<Nodes<'a>, CodecError> {
     let mut nodes = BTreeMap::new();
     for node in records.nodes() {
@@ -686,7 +623,6 @@ pub(crate) fn index_nodes<'a>(records: &'a PrimaryRecords<'a>) -> Result<Nodes<'
     Ok(nodes)
 }
 
-/// Indexed Parasolid partition nodes and framing termination flag.
 #[derive(Clone, Copy)]
 pub(crate) struct Partition<'a> {
     pub(crate) nodes: &'a Nodes<'a>,
@@ -1834,13 +1770,6 @@ pub(crate) fn project(
     })
 }
 
-/// A `SWEPT_SURF` as the linear sweep of its section curve along its unit
-/// direction, at unit parameter speed. The section curve joins the model when
-/// no edge has introduced it yet. A finite non-null `scale` uses that same
-/// linear sweep reading and charges `surface.swept-scale-assumed`. A
-/// non-finite or unreadable `scale`, a missing, unresolved, or unsupported
-/// section curve, or an unreadable, non-unit, or degenerate sweep vector keeps
-/// an unknown carrier with a specific loss.
 fn swept_surface(
     source: CarrierSource<'_, '_>,
     ir: &mut CadIr,
@@ -2032,8 +1961,6 @@ fn swept_surface(
     Ok(())
 }
 
-/// The carrier sampled for an edge that states its curve in the parameter
-/// space of its support surface.
 struct EdgeSample {
     owner: CurveId,
     sampled: crate::sp_curve::Sampled,
@@ -2041,9 +1968,6 @@ struct EdgeSample {
     blend_parameter_assumed: bool,
 }
 
-/// The sampled carriers of `edges`, by edge. The first edge that names a curve
-/// states its carrier. Each curve that a surface names is in `ir`, so the
-/// carriers that edges add do not change the value of a support.
 fn sample_edges(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -2157,9 +2081,6 @@ fn sample_edges(
     Ok(samples)
 }
 
-/// The vertex that bounds a vertexless ring edge. Parasolid states a closed
-/// edge on a closed carrier without a vertex; the neutral topology bounds it
-/// at the start of the carrier, one vertex serving as both ends.
 fn ring_vertex(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -2199,9 +2120,6 @@ fn ring_vertex(
     Ok(Some(EdgeEnds::new(vertex.clone(), vertex)))
 }
 
-/// The parameter of the point of an open polyline nearest to `target`, over all
-/// of its spans. Absent unless exactly one run of adjacent spans passes within
-/// `allowance` of the target.
 fn polyline_endpoint_parameter(
     geometry: &CurveGeometry,
     target: Point3,
@@ -2248,7 +2166,6 @@ fn polyline_endpoint_parameter(
         .map(|(parameter, _)| parameter)
 }
 
-/// Charges the losses of an intersection carrier read from its supports alone.
 fn charge_intersection_assumptions(
     nodes: &Nodes<'_>,
     source: Node<'_>,
@@ -2274,9 +2191,6 @@ fn charge_intersection_assumptions(
     }
 }
 
-/// Whether a curve sampled through a construction support joins the vertices of
-/// its edge, in either direction. A curve sampled through a solved support is
-/// left to [`trim_edges`].
 fn sampled_reaches_vertices(
     nodes: &Nodes<'_>,
     edge: Node<'_>,
@@ -2314,11 +2228,6 @@ fn sampled_reaches_vertices(
         || (last.distance(start) <= allowances[0] && first.distance(end) <= allowances[1])
 }
 
-/// Places each edge's endpoints on its carrier. The endpoint residual is
-/// admitted up to the largest of the document tolerance, the tolerance the
-/// edge states, the tolerance the vertex states, and the fit tolerance of a
-/// carrier fitted through a native chart, because the chart polyline departs
-/// from the exact intersection by that amount.
 fn trim_edges(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -2481,8 +2390,6 @@ mod tests {
         ))
     }
 
-    /// One edge over `geometry` from the first of `vertices` to the last,
-    /// each a position with its own tolerance.
     fn one_edge_document(
         vertices: &[(Point3, Option<f64>)],
         geometry: CurveGeometry,
@@ -2517,7 +2424,6 @@ mod tests {
         ir
     }
 
-    /// `ir` after `trim_edges`, with the losses it charged.
     #[track_caller]
     fn trimmed(mut ir: CadIr) -> (CadIr, Vec<LossNote>) {
         let arena = DecodeArena::new();

@@ -7,7 +7,6 @@ const TABLE: &str = "nx:test:expression-table#table";
 const TABLE_A: &str = "nx:test:expression-table#table-a";
 const TABLE_B: &str = "nx:test:expression-table#table-b";
 
-/// A millimeter expression of the one test table, identified by its name.
 fn named(name: &str, formula: &str, value: Option<f64>) -> crate::native::om::ParameterFormula {
     parameter_formula(
         &format!("nx:test:expression#{name}"),

@@ -15,7 +15,6 @@ use std::fmt::{Display, Formatter};
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
 use crate::presentation::RenderingStyleExtension;
 
-/// The one state record of `arena`. The refusal calls the state `name`.
 fn single_state_record<T: serde::de::DeserializeOwned>(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,

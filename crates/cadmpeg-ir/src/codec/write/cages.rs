@@ -16,8 +16,6 @@ use crate::ids::{BodyId, RegionId, ShellId};
 use crate::products::RepresentationContent;
 use crate::topology::ShellMember;
 
-/// The shells whose members are subdivision cages only and that no face
-/// names.
 fn cage_shells(geometry: &Topology) -> BTreeSet<&ShellId> {
     let face_shells: BTreeSet<&ShellId> = geometry.faces.iter().map(|face| &face.shell).collect();
     geometry
@@ -111,9 +109,6 @@ pub fn remove_cage_bodies(ir: &mut CadIr) -> Vec<BodyId> {
     bodies
 }
 
-/// Removes each reference to a body of `removed` from a product definition,
-/// its instances' bodies and representations, a design configuration, and a
-/// design scope's current states and unproduced bodies.
 pub(super) fn forget_bodies(ir: &mut CadIr, removed: &BTreeSet<&BodyId>) {
     let kept = |body: &BodyId| !removed.contains(body);
     for definition in &mut ir.model.product_definitions {

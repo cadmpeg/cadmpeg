@@ -49,17 +49,10 @@ const NM_TAG_NONE: u32 = 0;
 const NM_TAG_GROUP: u32 = 1;
 const NM_TAG_FEATURE: u32 = 2;
 const NM_TAG_FEATURE_SUB: u32 = 3;
-/// System `Name Manager object` groups omitted from design parameters:
-/// physical properties (3), weld-bead properties (5), mass/inertia properties
-/// (7), and material thermal/mechanical properties (8).
 const NM_SYSTEM_GROUPS: [u32; 4] = [3, 5, 7, 8];
 const NM_SHEET_METAL_GROUP: u32 = 4;
 
-/// `Double Value Object` flag marking a shadow copy mirroring a grouped system
-/// variable when listed with `tag == 0`.
 const DVO_FLAG_SHADOW: u16 = 0x0100;
-/// `Double Value Object` flag marking a numeric sheet-metal quantity rather
-/// than an internal option code.
 const DVO_FLAG_SHEET_NUMERIC: u16 = 0x0200;
 
 const JDIM_MARKER: [u8; 2] = [0x01, 0x00];
@@ -97,7 +90,6 @@ const MAX_JDIM_STR_UNITS: usize = 128;
 // resource-cap: MAX_EXPR_DEPTH = 1
 const MAX_EXPR_DEPTH: usize = 64;
 
-/// Ownership tag of a `Name Manager object` entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum OwnerTag {
     None,
@@ -106,7 +98,6 @@ enum OwnerTag {
     FeatureSub { refs: Vec<u32> },
 }
 
-/// One row of the `Name Manager object` variable table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NameEntry {
     object_id: u32,
@@ -114,7 +105,6 @@ struct NameEntry {
     owner: OwnerTag,
 }
 
-/// One parsed `Assoc subsystem Standard Relation implementation` formula.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RelationFormula {
     output: u32,
@@ -122,7 +112,6 @@ struct RelationFormula {
     text: String,
 }
 
-/// The value of a variable object, in the canonical unit of its quantity.
 #[derive(Debug, Clone)]
 struct ReadValue {
     kind: Option<ValueKind>,
@@ -130,15 +119,12 @@ struct ReadValue {
     comment: Option<String>,
 }
 
-/// Emitted parameter metadata used by formula translation and feature-slot
-/// linking.
 pub(super) struct BoundParam {
     pub(super) id: ParameterId,
     pub(super) quantity: Option<Quantity>,
     pub(super) value: Option<f64>,
 }
 
-/// A variable entry retained for projection into `ir.design.parameters`.
 struct KeptEntry {
     ordinal: u32,
     entry: NameEntry,
@@ -342,9 +328,6 @@ fn feature_owner(
         .then_some(ParameterOwner::Feature(id))
 }
 
-/// Applies the inclusion filter separating user variables and feature/sketch
-/// dimensions from system-computed properties, shadow copies, enum codes, and
-/// unnamed internal constants.
 fn filter_entries(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
@@ -888,7 +871,6 @@ fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Relatio
     })
 }
 
-/// The unit in which the literal of a stored value is written.
 fn literal_unit(quantity: Quantity, def_units: Option<&UnitSystem>) -> Option<Unit> {
     const MASS: Quantity = Quantity::of(0, 1, 0, 0);
     const VOLUME: Quantity = Quantity::of(3, 0, 0, 0);
@@ -952,8 +934,6 @@ fn build_formula_expression(
     Expression::source(dialect.clone(), &formula.text, placed, [])
 }
 
-/// The parameters that `text` names as `$n`, the n-th input from 1, each with
-/// its byte range.
 fn placed_references(
     text: &str,
     inputs: &[u32],
@@ -1244,15 +1224,6 @@ fn apply_formula_to_dim<T>(
     }
 }
 
-/// Binds each sketch dimension constraint whose member object identifier
-/// matches a named `CLSID_JDim` parameter in the same scope when its literal
-/// quantity and value agree.
-///
-/// For an emitted literal sketch dimension whose member object is not in the
-/// `Name Manager object`, binds a direct `0E$1` reference to a kept parameter
-/// when quantity and value agree within relative tolerance `1e-9`; reports
-/// other formulas and `0M` external links with one grouped
-/// `parameters.expression-unread` loss per kind.
 fn link_sketch_dimensions(
     scope_features: &BTreeSet<FeatureId>,
     dim_links: &BTreeMap<u32, (ParameterId, Quantity, f64)>,

@@ -63,8 +63,6 @@ fn a_fold_transform_property_data_ends_at_the_next_object() {
     });
 }
 
-/// A fold's own bytes from its mark record: back references to the record, the fixed face and
-/// the feature component, two u16 identities, u16 `0` and the u32 `flag`.
 fn fold_own_bytes(flag: u32) -> Vec<u8> {
     let mut bytes = vec![5, 0];
     bytes.extend_from_slice(&2_u16.to_le_bytes());
@@ -109,7 +107,6 @@ fn a_fold_flag_above_one_is_refused() {
     assert!(result.is_err());
 }
 
-/// A declared `moUnitComponent_c` and its 79-byte body.
 fn unit_component() -> Vec<u8> {
     let mut bytes = crate::test_support::carchive::declaration("moUnitComponent_c");
     bytes.extend([2, 0, 0, 0]);

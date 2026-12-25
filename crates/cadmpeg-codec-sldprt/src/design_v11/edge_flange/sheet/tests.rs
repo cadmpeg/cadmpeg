@@ -106,8 +106,6 @@ fn a_thickness_against_the_normal_puts_the_second_layer_below() {
     assert_eq!(found.len(), 1);
 }
 
-/// The cube of the shared example, 10 on a side, with its first two faces
-/// carried by the cylinders `(radius, origin)` about axes along `axis`.
 fn cube_with_cylinders(axis: Vector3, cylinders: [(f64, Point3); 2]) -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     for (face, (radius, origin)) in ir.geometry.faces.clone().iter().zip(cylinders) {

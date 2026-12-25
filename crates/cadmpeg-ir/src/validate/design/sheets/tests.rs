@@ -149,14 +149,12 @@ fn apply(rule: &str, body: Option<u32>) -> FeatureOperation {
     })
 }
 
-/// Appends a feature of `operation` to the design.
 fn add(ir: &mut CadIr, key: &str, operation: FeatureOperation) {
     let mut feature = fixture::unresolved(key, OperationFamily::SheetMetal);
     feature.definition.operation = operation;
     ir.design.features.push(feature);
 }
 
-/// Appends `member` to the fixture's timeline.
 fn append(ir: &mut CadIr, member: Member) {
     let timeline = ir
         .design
@@ -172,8 +170,6 @@ fn append(ir: &mut CadIr, member: Member) {
     timeline.push(member);
 }
 
-/// Gives the feature `key` the definition of `operation` in configuration
-/// "large".
 fn in_large(ir: &mut CadIr, key: &str, operation: FeatureOperation) {
     let feature = fixture::feature(key);
     let mut definition = ir
@@ -200,8 +196,6 @@ fn in_large(ir: &mut CadIr, key: &str, operation: FeatureOperation) {
     );
 }
 
-/// The fixture with the timeline ending in an unordered group of the
-/// features `first` and `second`.
 fn grouped(first: FeatureOperation, second: FeatureOperation) -> CadIr {
     let mut ir = fixture::document();
     add(&mut ir, "first", first);
@@ -243,8 +237,6 @@ fn rules_applied_in_order_or_to_no_listed_body_are_not_paired() {
     assert_eq!(ruled(&ir, GOVERN), 0);
 }
 
-/// Gives the feature `key` the suppression `suppressed` in configuration
-/// "large".
 fn suppressed_in_large(ir: &mut CadIr, key: &str, suppressed: bool) {
     let large = ir
         .design
@@ -261,7 +253,6 @@ fn suppressed_in_large(ir: &mut CadIr, key: &str, suppressed: bool) {
     );
 }
 
-/// The feature `key` of the design.
 fn feature_mut<'d>(ir: &'d mut CadIr, key: &str) -> &'d mut crate::design::feature::Feature {
     let feature = fixture::feature(key);
     ir.design
@@ -369,8 +360,6 @@ fn a_suppression_bound_to_a_parameter_is_not_judged() {
     assert_eq!(ruled(&ir, rule), 0);
 }
 
-/// A `DeleteBodies` that removes the results of the feature "extrude",
-/// narrowed to `resolved` where that is stated.
 fn delete_extrude(retain: Retention, resolved: Option<Vec<EntityRef>>) -> FeatureOperation {
     let pick = Picked {
         target: PickTarget::FeatureResult(fixture::feature("extrude")),

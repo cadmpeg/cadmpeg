@@ -14,7 +14,6 @@ use crate::loss::OnshapeLossCode;
 use crate::reader::features;
 use crate::reader::refusal::Reading;
 
-/// The Boolean that `word`, the `surfaceOperationType` of `source`, states for a sheet result.
 pub(super) fn boolean(source: &Source<'_>, word: Option<&str>) -> Reading<Boolean> {
     match word {
         Some("NEW") => {

@@ -34,7 +34,6 @@ fn real(value: f64) -> Vec<u8> {
     bytes
 }
 
-/// A property-set stream of one section that holds `properties`.
 fn property_set(properties: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let mut entries = Vec::new();
     let mut values = Vec::new();
@@ -60,7 +59,6 @@ fn table(density: f64) -> Vec<u8> {
     variable_table(2, &[(2, density), (3, 0.001)])
 }
 
-/// A named variable record of `PartsLiteData`.
 fn variable(name: &str, unit: u32, value: f64) -> Vec<u8> {
     let units: Vec<u16> = name.encode_utf16().collect();
     let mut bytes = vec![0; 4];
@@ -102,7 +100,6 @@ fn assert_valid(result: &DecodeResult) {
     assert!(errors.is_empty(), "{errors:?}");
 }
 
-/// The one stated density, in kilograms per cubic metre.
 fn assert_density(result: &DecodeResult, expected: f64) {
     let [properties] = result.ir().model.mass_properties.as_slice() else {
         panic!("expected one mass-properties record");

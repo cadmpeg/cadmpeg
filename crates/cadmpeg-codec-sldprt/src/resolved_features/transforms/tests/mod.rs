@@ -42,7 +42,6 @@ fn sketch_node(
     }
 }
 
-/// The dimension `D1` of the sketch feature, read from the scalar `scalar`.
 fn distance_parameter(millimetres: f64) -> Parameter {
     Parameter {
         id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),

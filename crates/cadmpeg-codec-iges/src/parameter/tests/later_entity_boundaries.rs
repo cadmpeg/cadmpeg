@@ -17,7 +17,6 @@ use crate::parameter::TrailingPointerAnalysis;
 use crate::test_support::directory_target;
 use std::collections::BTreeMap;
 
-/// The Type 322 definition at sequence 9, whose one attribute ends in `value_count`.
 fn attribute_definition_record(value_count: TokenValue) -> ParameterRecord {
     token_parameter_record(
         9,
@@ -33,9 +32,6 @@ fn attribute_definition_record(value_count: TokenValue) -> ParameterRecord {
     )
 }
 
-/// Analyzes the Type 422 instance `record` with its definition record under the
-/// 5.x entity table, where the candidate count and the valid candidate count
-/// must both be `count`.
 #[track_caller]
 fn analyzed_instance(
     definition: &ParameterRecord,
@@ -55,7 +51,6 @@ fn analyzed_instance(
     analysis
 }
 
-/// [`assert_sole_groups`] for a Type 422 instance and its definition record.
 #[track_caller]
 fn assert_sole_instance_groups(
     definition: &ParameterRecord,
@@ -88,7 +83,6 @@ fn assert_sole_instance_groups(
     );
 }
 
-/// [`assert_no_groups`] for a Type 422 instance and its definition record.
 #[track_caller]
 fn assert_no_instance_groups(
     definition: &ParameterRecord,

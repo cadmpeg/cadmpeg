@@ -92,9 +92,6 @@ fn split_face_collector_retains_metadata_selected_carrier_header_for_native_admi
     });
 }
 
-/// A reference-bearing compact Thread trailer names an indexed record outside
-/// the scope reference table. Its primary header is retained with the scope
-/// references, so the trailer reference resolves.
 #[test]
 fn compact_thread_trailer_record_is_a_related_record() {
     let construction = DesignThreadConstruction {

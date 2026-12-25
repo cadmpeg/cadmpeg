@@ -18,15 +18,12 @@ use crate::test_support::test_feature_tree::{
     named_part, named_stream, NamedEntity, Property, Stored,
 };
 
-/// A surface before the feature under test.
 const SURFACE: u8 = 20;
-/// A second surface.
 const OTHER: u8 = 21;
 const SIDE: CatiaLossCode = CatiaLossCode::DesignSurfaceSideAssumed;
 const READING: CatiaLossCode = CatiaLossCode::DesignSurfaceReadingAssumed;
 const SENSE: CatiaLossCode = CatiaLossCode::DesignOperandSenseAssumed;
 
-/// A part whose body lists two surfaces and then `user`.
 fn after_surfaces(user: NamedEntity, operands: Vec<NamedEntity>) -> EditableDecodeResult {
     let mut records = vec![
         NamedEntity::new(SURFACE, "GSMFill"),
@@ -47,7 +44,6 @@ fn number(entity_id: u8, name: &'static str, value: f64) -> NamedEntity {
         .stores(Stored::Real(value))
 }
 
-/// The direction 30 with the components (0, 0, 2).
 fn components() -> Vec<NamedEntity> {
     vec![
         NamedEntity::new(30, "GSMDirection")
@@ -65,7 +61,6 @@ fn losses(result: &EditableDecodeResult) -> [bool; 3] {
     [SIDE, READING, SENSE].map(|code| has_loss(result, code, ""))
 }
 
-/// The subject, the relation, and the selection of an input.
 fn related(input: &Value) -> (String, String, (String, Vec<String>)) {
     (
         input["role"]["subject"].as_str().unwrap().to_owned(),
@@ -81,8 +76,6 @@ fn whole(relation: &str, picks: (String, Vec<String>)) -> (String, String, (Stri
     ("whole".to_owned(), relation.to_owned(), picks)
 }
 
-/// A symmetry about a plane is a mirror pattern of its element, one about a
-/// line a half turn, and one about a point a scale by minus one.
 #[test]
 fn a_symmetry_acts_by_the_kind_of_its_reference() {
     let about = |reference, records| {
@@ -120,8 +113,6 @@ fn a_symmetry_acts_by_the_kind_of_its_reference() {
     assert_eq!(losses(&result), [false, true, false]);
 }
 
-/// A scaling about a point has one factor, and one about a plane has its
-/// factor along the normal. A moved point is a point.
 #[test]
 fn a_scaling_acts_by_the_kind_of_its_reference() {
     for (reference, factors) in [(PLANE, "per_axis"), (22, "uniform"), (23, "uniform")] {
@@ -142,7 +133,6 @@ fn a_scaling_acts_by_the_kind_of_its_reference() {
     }
 }
 
-/// A translation of type 0 moves a copy by its distance along its direction.
 #[test]
 fn a_translation_moves_a_copy_along_its_direction() {
     let translate = || {
@@ -183,7 +173,6 @@ fn a_translation_moves_a_copy_along_its_direction() {
     );
 }
 
-/// A transform of the solid of its own body moves that body.
 #[test]
 fn a_transform_of_the_solid_of_its_body_moves_the_body() {
     let result = admit(&named_part(
@@ -207,8 +196,6 @@ fn a_transform_of_the_solid_of_its_body_moves_the_body() {
     assert_eq!(losses(&result), [false, true, true]);
 }
 
-/// A sheet extrude runs from its second length to its first. A direction with
-/// no element is the normal of its profile, and `Orientation` 1 reverses it.
 #[test]
 fn a_sheet_extrude_runs_between_its_lengths() {
     let extrude = || {
@@ -248,8 +235,6 @@ fn a_sheet_extrude_runs_between_its_lengths() {
     assert_eq!(losses(&result), [false, false, false]);
 }
 
-/// A circle has its center, its radius, and its support, or the point that
-/// its radius ends at.
 #[test]
 fn a_circle_states_its_center_and_its_radius() {
     let result = user(
@@ -297,8 +282,6 @@ fn a_circle_states_its_center_and_its_radius() {
     assert!(inputs[1]["reference"].is_object());
 }
 
-/// `Orientation` 1 keeps the side that the normal of the tool points to.
-/// Tools with different numbers state no common side.
 #[test]
 fn a_surface_split_keeps_the_side_of_its_orientation() {
     for (orientation, tools, against) in [
@@ -324,9 +307,6 @@ fn a_surface_split_keeps_the_side_of_its_orientation() {
     }
 }
 
-/// A trim stores the side of each element against the next one and against the
-/// one before. An element whose two neighbors store different numbers states no
-/// side.
 #[test]
 fn a_trim_keeps_the_side_of_each_element() {
     for (previous, next, sides) in [
@@ -355,7 +335,6 @@ fn a_trim_keeps_the_side_of_each_element() {
     }
 }
 
-/// `Orientation` 1 offsets a surface along its normal.
 #[test]
 fn an_offset_surface_lies_along_its_normal() {
     for (orientation, kind) in [(1, "parameter"), (0, "negated")] {
@@ -373,8 +352,6 @@ fn an_offset_surface_lies_along_its_normal() {
     }
 }
 
-/// A loft without a Boolean operation is a sheet. The numbers 2 and 3 add and
-/// remove its solid.
 #[test]
 fn a_loft_passes_through_its_sections() {
     for (number, boolean) in [
@@ -412,7 +389,6 @@ fn a_loft_passes_through_its_sections() {
     }
 }
 
-/// A boundary with a support has a contact with it.
 #[test]
 fn a_fill_meets_the_support_of_its_boundary() {
     let result = after_surfaces(
@@ -433,8 +409,6 @@ fn a_fill_meets_the_support_of_its_boundary() {
     assert_eq!(losses(&result), [false, true, false]);
 }
 
-/// The one element of a join or of a trim is the seed of a rule that adds no
-/// other element.
 #[test]
 fn a_join_or_a_trim_of_one_element_selects_it() {
     let join = |elements: &[u8]| {
@@ -468,7 +442,6 @@ fn a_join_or_a_trim_of_one_element_selects_it() {
     alone(&operation(result.ir(), USER)["mode"]["elements"]);
 }
 
-/// A trimmed element without a stated element is picked by its record.
 #[test]
 fn a_trim_keeps_an_element_that_states_none() {
     let result = after_surfaces(
@@ -483,8 +456,6 @@ fn a_trim_keeps_an_element_that_states_none() {
     assert_eq!(losses(&result), [false, true, false]);
 }
 
-/// An extract of the complement of its selection has no source, and keeps its
-/// element, its mode, and the switch.
 #[test]
 fn an_extract_of_a_complement_keeps_its_fields_as_options() {
     let result = after_surfaces(
@@ -506,7 +477,6 @@ fn an_extract_of_a_complement_keeps_its_fields_as_options() {
     assert_eq!(complement["value"]["value"], 1);
 }
 
-/// Each stored operand is stated where the record lacks another one.
 #[test]
 fn an_operand_is_stated_without_the_other_ones() {
     let alone = |class, field| {
@@ -538,9 +508,6 @@ fn an_operand_is_stated_without_the_other_ones() {
     assert_eq!(sense["value"]["value"], 1);
 }
 
-/// The label of a record names the operand of a surface feature, and the
-/// element of an option. A field that holds no curve keeps the record, and the
-/// sketch that has the curve.
 #[test]
 fn a_surface_feature_names_what_its_records_select() {
     let of_edge = |user: NamedEntity| {
@@ -583,8 +550,6 @@ fn a_surface_feature_names_what_its_records_select() {
     assert!(target["value"]["within"].is_object(), "{target}");
 }
 
-/// A swept line of mode 1 joins two guides, and a swept circle of mode 6 has
-/// its radius about its guide.
 #[test]
 fn a_sweep_builds_its_section_by_its_mode() {
     let result = user(
@@ -621,7 +586,6 @@ fn a_sweep_builds_its_section_by_its_mode() {
     );
 }
 
-/// The profile of a sweep follows its first guide where it has no spine.
 #[test]
 fn a_profile_sweep_follows_its_first_guide() {
     let result = user(
@@ -645,7 +609,6 @@ fn a_profile_sweep_follows_its_first_guide() {
     assert_eq!(losses(&result), [false, true, false]);
 }
 
-/// A projection runs along the normal of its support or along a direction.
 #[test]
 fn a_projection_states_its_direction() {
     let project = |normal| {
@@ -663,8 +626,6 @@ fn a_projection_states_its_direction() {
     assert_eq!(project(0)["kind"], "along");
 }
 
-/// A class with no CADIR operation keeps its elements as options, and a
-/// record that holds geometry is stored geometry.
 #[test]
 fn a_class_with_no_operation_keeps_its_elements() {
     let result = after_surfaces(
@@ -689,7 +650,6 @@ fn a_class_with_no_operation_keeps_its_elements() {
     }
 }
 
-/// A sheet extrude with one length keeps it, and the other end is unread.
 #[test]
 fn a_sheet_extrude_keeps_the_one_length_that_it_stores() {
     for (field, ends) in [
@@ -708,8 +668,6 @@ fn a_sheet_extrude_keeps_the_one_length_that_it_stores() {
     }
 }
 
-/// An extract and a trim select an element one time that two of their records
-/// select.
 #[test]
 fn an_element_that_two_records_select_is_one_element() {
     for (user, record, list) in [
@@ -743,8 +701,6 @@ fn an_element_that_two_records_select_is_one_element() {
     }
 }
 
-/// Transforms of one another are no element, so a symmetry about one has no
-/// motion. The two transforms are features that depend on each other.
 #[test]
 fn a_symmetry_about_a_cycle_of_transforms_has_no_motion() {
     let stream = named_part(
@@ -772,7 +728,6 @@ fn a_symmetry_about_a_cycle_of_transforms_has_no_motion() {
     );
 }
 
-/// A field with a blank name states no option.
 #[test]
 fn a_blank_field_name_states_no_option() {
     let result = after_surfaces(
@@ -784,7 +739,6 @@ fn a_blank_field_name_states_no_option() {
     assert_eq!(names, ["catia:Axis"]);
 }
 
-/// A fillet between two faces has one radius.
 #[test]
 fn a_face_fillet_states_its_faces_and_its_radius() {
     let result = user(
@@ -807,8 +761,6 @@ fn a_face_fillet_states_its_faces_and_its_radius() {
     assert_eq!(losses(&result), [false, true, false]);
 }
 
-/// The nearest piece of an element is a rule over it, and an inverted copy has
-/// the opposite sense. The reference element of the first is an option.
 #[test]
 fn a_near_and_an_inverse_copy_their_element() {
     let result = after_surfaces(
@@ -836,7 +788,6 @@ fn a_near_and_an_inverse_copy_their_element() {
     assert_eq!(inverse["reversed"], true);
 }
 
-/// A fitted curve passes through its points in list order.
 #[test]
 fn a_fitted_curve_passes_through_its_points() {
     let result = user(
@@ -857,9 +808,6 @@ fn a_fitted_curve_passes_through_its_points() {
     assert_eq!(losses(&result), [false, true, false]);
 }
 
-/// Each input of a user feature is the element at the first place that uses
-/// its key. The number of a place is one for the first element of a list, and
-/// zero for a field of one element.
 #[test]
 fn a_user_feature_states_its_inputs_and_its_parameters() {
     let result = after_surfaces(
@@ -901,8 +849,6 @@ fn a_user_feature_states_its_inputs_and_its_parameters() {
     assert_eq!(losses(&result), [false, true, false]);
 }
 
-/// The results that a list feature selects and that no set lists are members
-/// right before it.
 #[test]
 fn a_list_of_results_places_them_before_itself() {
     let records = vec![
@@ -922,8 +868,6 @@ fn a_list_of_results_places_them_before_itself() {
     assert_eq!(order(&[OTHER, USER]), [21, 20, 5]);
 }
 
-/// A user feature states no result, so a selection of it in a set without an
-/// order names no state after it.
 #[test]
 fn a_selection_of_a_user_feature_names_no_state() {
     let result = admit(&named_stream(&[
@@ -942,7 +886,6 @@ fn a_selection_of_a_user_feature_names_no_state() {
     assert_eq!(picks(&extract["source"]).0, "current");
 }
 
-/// An arc of a radius is tangent to a curve and passes through a point.
 #[test]
 fn an_arc_between_two_elements_passes_through_a_point() {
     let result = user(

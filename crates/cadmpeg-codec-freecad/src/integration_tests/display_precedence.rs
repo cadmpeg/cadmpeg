@@ -15,7 +15,6 @@ const GUI_MODEL: &[u8] = include_bytes!(concat!(
     "/../../corpus/freecad_fcstd/fixtures/gui_appearance.FCStd"
 ));
 
-/// An `App::Part` that holds one shape, and a link to that shape.
 const DOCUMENT: &str = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="3"><Object type="App::Part" name="Part"/><Object type="Part::Feature" name="Original"/><Object type="App::Link" name="Link"/></Objects>
 <ObjectData Count="3">
@@ -34,7 +33,6 @@ fn visibility(visible: bool) -> String {
     )
 }
 
-/// The document with the application visibility of the part and of the shape.
 fn document(part: bool, original: bool) -> String {
     DOCUMENT
         .replace("PART", &visibility(part))
@@ -89,7 +87,6 @@ fn occurrence(decoded: &DecodeResult, object: &str) -> OccurrenceId {
         .clone()
 }
 
-/// The first face, or the body, along the occurrences of `path`.
 fn target(decoded: &DecodeResult, face: bool, path: &[&str]) -> InstanceTarget<AppearanceTarget> {
     let geometry = &decoded.ir().geometry;
     InstanceTarget {

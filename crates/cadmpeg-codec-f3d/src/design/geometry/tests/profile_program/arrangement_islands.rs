@@ -3,7 +3,6 @@
 use super::*;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
-/// The member-ring selection of `rings`.
 fn selection(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -12,7 +11,6 @@ fn selection(
     member_selection(sketch, entities, rings).expect("selected rings")
 }
 
-/// The hole count of the face with `curve`.
 fn face_with(
     faces: &[super::super::super::SketchArrangementFace],
     curve: &SketchEntity,
@@ -24,7 +22,6 @@ fn face_with(
     face.holes.as_ref().map(Vec::len)
 }
 
-/// The arrangement faces of every curve of `entities` in `sketch`.
 fn all_faces(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -43,8 +40,6 @@ fn all_faces(
     .expect("the arrangement")
 }
 
-/// A curve of `sketch` outside the arrangement, a periodic NURBS, whose box
-/// centred at `center` reaches `reach` to each side.
 fn outside_curve(
     sketch: &SketchId,
     name: &str,
@@ -89,7 +84,6 @@ fn an_outside_curve_leaves_counted_members_without_a_region() {
     );
 }
 
-/// A curve outside the arrangement centred at `center`, of size 12 by 6.
 fn large_curve(sketch: &SketchId, center: (f64, f64)) -> SketchEntity {
     outside_curve(sketch, "large-curve", center, (6.0, 3.0))
 }
@@ -137,7 +131,6 @@ fn an_outside_curve_beside_the_selected_face_keeps_the_selection() {
         "a reference line has no box"
     );
 }
-/// A curve outside the arrangement centred at `center`, of size 6e-5 by 4e-5.
 fn tiny_curve(sketch: &SketchId, center: (f64, f64)) -> SketchEntity {
     outside_curve(sketch, "tiny-curve", center, (3.0e-5, 2.0e-5))
 }

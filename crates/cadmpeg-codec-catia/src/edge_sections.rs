@@ -44,32 +44,22 @@ use fit::{SectionPoint, Sides};
 use support::{Foot, Support};
 use trace::{Outlines, Trace};
 
-/// The largest distance to a side or a vertex that an edge states as its
-/// tolerance.
 const LARGEST_TOLERANCE_MM: f64 = 0.1;
-/// The longest edge that the display mesh can show as a point.
 const UNDISPLAYED_MM: f64 = 0.2;
-/// The largest distance from a vertex to an assumed curve on surfaces that touch.
 const VERTEX_MM: f64 = 2.0e-3;
-/// The step that rounds a measured distance up to a stated tolerance.
 const TOLERANCE_STEP_MM: f64 = 1.0e-9;
-/// Largest distance, in millimetres, between a parameter curve and its edge.
 const PARAMETER_CURVE_MM: f64 = 1.0e-2;
-/// Display points at which the exact forms need no further section point.
 const EXACT_POINTS: usize = 5;
 // resource-cap: MAX_SURFACE_PAIRS = 2
 const MAX_SURFACE_PAIRS: usize = 28;
-/// Intervals between the points that a lifted parameter curve seeds.
 const LIFT_STEPS: u32 = 16;
 
-/// One use of an edge by a loop.
 struct Use<'ir> {
     coedge: usize,
     face: &'ir FaceId,
     sense: Sense,
 }
 
-/// The surfaces and points of one edge without a curve.
 struct Target<'ir> {
     edge: usize,
     /// The curve that the edge names, when it names one.
@@ -94,8 +84,6 @@ struct Completed {
     assumed: bool,
 }
 
-/// Give each edge without a curve the curve of its section or display points,
-/// and count the edges that keep none.
 pub(crate) fn complete(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -192,7 +180,6 @@ const fn is_solved(geometry: &CurveGeometry) -> bool {
     )
 }
 
-/// Each edge that states no evaluated curve.
 fn missing_edges(ir: &CadIr) -> Vec<usize> {
     let curves = first_by_id(ir.geometry.curves.iter().map(|curve| (&curve.id, curve)));
     ir.geometry
@@ -270,8 +257,6 @@ fn targets<'ir>(ir: &'ir CadIr, missing: &[usize]) -> Vec<Target<'ir>> {
         .collect()
 }
 
-/// The curves that the edges of `missing` take, and whether the walks along
-/// the display edges reached their bound.
 fn curves(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -391,9 +376,6 @@ fn curves(
     Ok((completed, outlines.exhausted(), pairs_capped))
 }
 
-/// The surfaces that are tried as the sides of an edge between `count`
-/// surfaces: all of them up to two, and up to `MAX_SURFACE_PAIRS` pairs of
-/// more.
 fn pairs(count: usize) -> (Vec<Vec<usize>>, bool) {
     match count {
         0 => (Vec::new(), false),
@@ -413,7 +395,6 @@ fn pairs(count: usize) -> (Vec<Vec<usize>>, bool) {
     }
 }
 
-/// Whether `found` lies on each of the further surfaces of its edge.
 fn lies_on(others: &Sides<'_, '_, '_, '_>, found: &Completed) -> Result<bool, CodecError> {
     if others.supports.is_empty() {
         return Ok(true);
@@ -438,9 +419,6 @@ fn lies_on(others: &Sides<'_, '_, '_, '_>, found: &Completed) -> Result<bool, Co
     Ok(true)
 }
 
-/// The curve of an edge between two surfaces, or on one. A stored parameter
-/// curve that runs against the edge comes before a curve that the vertices
-/// alone select.
 fn between(
     ir: &CadIr,
     sides: &Sides<'_, '_, '_, '_>,
@@ -480,7 +458,6 @@ fn between(
     Ok(found)
 }
 
-/// The display points of the edge on the outline that its two faces share.
 fn trace(outlines: &Outlines, target: &Target<'_>) -> Option<Trace> {
     let [first, others @ ..] = target.uses.as_slice() else {
         return None;
@@ -507,7 +484,6 @@ const fn support_context(
     }
 }
 
-/// A parameter curve of an edge on one of its surfaces.
 #[derive(Clone, Copy)]
 struct PcurveCandidate<'a> {
     surface: &'a SurfaceId,
@@ -515,7 +491,6 @@ struct PcurveCandidate<'a> {
     range: [f64; 2],
 }
 
-/// The parameter curves of the construction of an edge.
 fn context_pcurves(context: &IntcurveSupportContext) -> Vec<PcurveCandidate<'_>> {
     let fallback = context.parameter_range().endpoints();
     context
@@ -535,7 +510,6 @@ fn context_pcurves(context: &IntcurveSupportContext) -> Vec<PcurveCandidate<'_>>
         .collect()
 }
 
-/// The parameter curves of the coedges of an edge.
 fn coedge_pcurves<'a>(
     ir: &'a CadIr,
     target: &Target<'a>,
@@ -574,7 +548,6 @@ enum Lift {
     Points(Vec<Point3>),
 }
 
-/// The parameters of an edge on one of its surfaces, by its stored curve there.
 #[derive(Clone, Copy)]
 struct Hint<'a> {
     geometry: &'a PcurveGeometry,
@@ -582,7 +555,6 @@ struct Hint<'a> {
     range: [f64; 2],
 }
 
-/// The stored curve of the edge on each of its surfaces, along the edge.
 fn hints<'a>(
     sides: &Sides<'_, '_, '_, '_>,
     target: &Target<'_>,
@@ -615,7 +587,6 @@ fn hints<'a>(
 }
 
 impl Hint<'_> {
-    /// The foot on `support` at the fraction of the edge.
     fn foot(
         &self,
         ctx: &DecodeContext<'_>,
@@ -632,7 +603,6 @@ impl Hint<'_> {
     }
 }
 
-/// The lift of a stored parameter curve of the edge.
 fn lift(
     sides: &Sides<'_, '_, '_, '_>,
     target: &Target<'_>,
@@ -732,8 +702,6 @@ fn lift(
     Ok(None)
 }
 
-/// The lift of a stored parameter curve on the resolved surfaces of an edge
-/// beside an unresolved one.
 fn lift_on_resolved(
     ctx: &DecodeContext<'_>,
     target: &Target<'_>,
@@ -867,10 +835,6 @@ fn fitted_lift(
     }))
 }
 
-/// The largest distance of `point`, at the fraction of the edge, from its
-/// surfaces. Where the foot of the point before leads to no near point, the
-/// stored curve of the edge on that surface gives the start: a surface that
-/// passes near itself has several near points.
 fn hinted_distance(
     sides: &Sides<'_, '_, '_, '_>,
     hints: &[Option<Hint<'_>>],
@@ -911,15 +875,12 @@ fn hinted_distance(
     Ok(Some(farthest))
 }
 
-/// The tolerance that covers `distance`, when an edge can state it.
 fn tolerance(distance: f64) -> Option<PositiveLength> {
     (distance <= LARGEST_TOLERANCE_MM)
         .then(|| PositiveLength::new(distance + TOLERANCE_STEP_MM))
         .flatten()
 }
 
-/// The exact section that the display points select, or a fit where `fitted`
-/// admits one.
 fn section(
     ir: &CadIr,
     sides: &Sides<'_, '_, '_, '_>,
@@ -1002,10 +963,6 @@ fn exact_curve(ir: &CadIr, target: &Target<'_>, found: exact::Section) -> Option
     })
 }
 
-/// The section between the vertices without a display point: a line, or the arc
-/// nearest to the chord. The vertices do not fix the curve where the surfaces
-/// touch, or where the arc is long enough for the display mesh. Surfaces that
-/// touch admit only an exact form.
 fn undisplayed(
     ir: &CadIr,
     sides: &Sides<'_, '_, '_, '_>,
@@ -1039,8 +996,6 @@ fn undisplayed(
     Ok(Some(Completed { assumed, ..found }))
 }
 
-/// The border of a NURBS side between the vertices, where the vertices give no
-/// other section.
 fn border(
     ir: &CadIr,
     sides: &Sides<'_, '_, '_, '_>,
@@ -1055,7 +1010,6 @@ fn border(
         }))
 }
 
-/// Whether the ends of `found` are at the vertices.
 fn meets(
     ctx: &DecodeContext<'_>,
     found: &Completed,
@@ -1074,7 +1028,6 @@ fn meets(
     Ok(true)
 }
 
-/// The points of an edge that is too short for the display mesh.
 fn short(target: &Target<'_>) -> Option<Trace> {
     (target.ends[0].distance(target.ends[1]) <= UNDISPLAYED_MM).then(|| Trace {
         interior: Vec::new(),
@@ -1082,7 +1035,6 @@ fn short(target: &Target<'_>) -> Option<Trace> {
     })
 }
 
-/// The points that the edge passes, without repetition.
 fn passed(target: &Target<'_>, interior: &[Point3]) -> Vec<Point3> {
     let mut points = vec![target.ends[0]];
     points.extend_from_slice(interior);
@@ -1095,8 +1047,6 @@ fn starts(at: Option<&SectionPoint>) -> Vec<Option<Foot>> {
     at.map_or_else(Vec::new, SectionPoint::starts)
 }
 
-/// A short track with the section points between its points. Where the surfaces
-/// touch, they do not fix such a point, and the track stays.
 fn with_middles(
     sides: &Sides<'_, '_, '_, '_>,
     track: &[SectionPoint],
@@ -1124,7 +1074,6 @@ fn with_middles(
     Ok(known)
 }
 
-/// The polyline of the display points.
 fn polyline(target: &Target<'_>, trace: &Trace) -> Option<Completed> {
     let points = passed(target, &trace.interior);
     let last = cadmpeg_core::convert::f64_from_index(points.len().checked_sub(1)?)?;
@@ -1150,7 +1099,6 @@ fn polyline(target: &Target<'_>, trace: &Trace) -> Option<Completed> {
     })
 }
 
-/// Add a curve for an edge that names none, and answer its position.
 fn mint_curve(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,

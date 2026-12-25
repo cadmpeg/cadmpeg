@@ -15,7 +15,6 @@ use std::collections::BTreeMap;
 
 use crate::dialect::{RecordStreamStart, StreamEvidence, TextEvidence};
 
-/// The stream encoding a byte prefix selects.
 #[derive(Debug)]
 pub(crate) enum StreamKind {
     /// An `ASM BinaryFile4`, `ASM BinaryFile8` or `ACIS BinaryFile` SAB.
@@ -34,9 +33,6 @@ pub(crate) fn classify(prefix: &[u8]) -> Option<StreamKind> {
     None
 }
 
-/// Whether the prefix opens like a text stream: a first line of four ASCII
-/// words, with integers in the save-format, reference-index and flags slots.
-/// The unused record-count word is descriptive metadata.
 fn looks_like_text_stream(prefix: &[u8]) -> bool {
     let prefix = &prefix[sat::text_header_start(prefix)..];
     if !sat::has_text_magic(prefix) {

@@ -7,7 +7,6 @@
 
 use super::{split_schema_identifier, AdmittedSchemaIdentifier};
 
-/// The admitted form of one identifier, as one comparable value.
 #[derive(Debug, PartialEq, Eq)]
 enum Admitted {
     /// The classifier rejects the identifier.

@@ -6,8 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{is, references, Parameter};
 use crate::parse::{Exchange, RawRecord};
 
-/// The number of attributes that each entity adds to those of its supertypes,
-/// and its supertypes.
 #[rustfmt::skip]
 const ENTITIES: &[(&str, usize, &[&str])] = &[
     ("ALL_AROUND_SHAPE_ASPECT", 0, &["CONTINUOUS_SHAPE_ASPECT"]),
@@ -116,7 +114,6 @@ fn entity(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some((row.1, row.2))
 }
 
-/// `name` and its supertypes.
 fn supertypes(name: &'static str, found: &mut BTreeSet<&'static str>) {
     if found.insert(name) {
         for supertype in entity(name).expect("an entity of the table").1 {
@@ -132,7 +129,6 @@ fn string(value: &Parameter) -> String {
     }
 }
 
-/// The product of the definition of which `shape` is the shape.
 pub(super) fn product(exchange: &Exchange, shape: u64) -> String {
     let next = |id: u64, index: usize| {
         let parameters = &exchange.records()[&id].partials.first().parameters;
@@ -143,7 +139,6 @@ pub(super) fn product(exchange: &Exchange, shape: u64) -> String {
     string(&product.partials.first().parameters[1])
 }
 
-/// The parameters of the partial of `record` that states an aspect.
 pub(super) fn aspect(record: &RawRecord) -> Option<&[Parameter]> {
     let partials = &record.partials;
     if let Some(aspect) = partials
@@ -159,14 +154,11 @@ pub(super) fn aspect(record: &RawRecord) -> Option<&[Parameter]> {
     found.contains("SHAPE_ASPECT").then_some(&first.parameters)
 }
 
-/// The shape of which the record `id` is an aspect.
 fn shape(exchange: &Exchange, id: u64) -> Option<u64> {
     let parameters = aspect(exchange.records().get(id)?)?;
     references(&parameters[2]).first().copied()
 }
 
-/// Asserts that each record states the attributes of its entity, and the rules
-/// of the long form that depend on several records.
 pub(super) fn hold(exchange: &Exchange, text: &str) {
     let mut systems = BTreeMap::new();
     for (&id, record) in exchange.records() {
@@ -237,7 +229,6 @@ pub(super) fn hold(exchange: &Exchange, text: &str) {
     }
 }
 
-/// The number of a measure.
 pub(super) fn value(exchange: &Exchange, id: u64) -> f64 {
     let record = &exchange.records()[&id];
     let mut partials = record.partials.iter();
@@ -258,7 +249,6 @@ pub(super) fn value(exchange: &Exchange, id: u64) -> f64 {
     }
 }
 
-/// The items of the parameters of the aspect `id`, by name.
 pub(super) fn parameters(exchange: &Exchange, id: u64) -> Vec<(String, &RawRecord)> {
     let properties = exchange.entities("PROPERTY_DEFINITION");
     let properties = properties

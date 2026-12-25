@@ -15,8 +15,6 @@ use cadmpeg_ir::CadIr;
 use super::PlacementClass;
 use crate::tolerance::COMPARE_OCCURRENCE_LINEAR_DEVIATION;
 
-/// The placement class of a document whose instances are `placed`, `None`
-/// where they do not enumerate.
 pub(super) fn class(ir: &CadIr, placed: Option<&BTreeMap<&str, Vec<Transform>>>) -> PlacementClass {
     if ir.model.occurrences.is_empty() || holds_each_prototype(ir) && placed_once(ir, placed) {
         PlacementClass::Trivial
@@ -25,7 +23,6 @@ pub(super) fn class(ir: &CadIr, placed: Option<&BTreeMap<&str, Vec<Transform>>>)
     }
 }
 
-/// Whether the document holds the definition that each occurrence places.
 fn holds_each_prototype(ir: &CadIr) -> bool {
     let local: BTreeSet<&str> = ir
         .model

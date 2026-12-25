@@ -10,7 +10,6 @@ fn scalars(out: &mut Vec<u8>, values: &[f64]) {
     out.extend(values.iter().flat_map(|value| value.to_le_bytes()));
 }
 
-/// A cylinder about Z at the origin, whose U starts at X.
 fn cylinder(radius: f64) -> Vec<u8> {
     let mut payload = vec![0; 24];
     payload.push(0x2e);
@@ -29,8 +28,6 @@ fn offset_of_previous(distance: f64, [u0, u1]: [f64; 2], [v0, v1]: [f64; 2]) -> 
     b2_frame(0x31, 0x05, &payload)
 }
 
-/// The point that the native parameters `uv` name on the surface of the last
-/// record of `stream`.
 fn point_on_last_record(stream: &[u8], uv: [f64; 2]) -> Point3 {
     let records = crate::wire::records::consolidated_records(stream);
     let journal = AllocationJournal::new(&records);
@@ -156,8 +153,6 @@ fn a_sphere_takes_both_angles_on_its_construction_radius() {
     );
 }
 
-/// The stored angle of a torus or cone record runs from its first transverse
-/// direction to its second, which can be on either side of the axis.
 #[test]
 fn a_left_handed_frame_turns_the_angle_the_other_way() {
     let left_handed = [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0];

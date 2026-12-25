@@ -42,16 +42,12 @@ fn metadata_unresolved(field: &str, error: &CodecError) -> cadmpeg_ir::report::l
     ))
 }
 
-/// A shape's string-table index, or a mapped name's string id, names no
-/// record of the string tables, which the decode reads in full.
 fn dangling_string_reference(what: std::fmt::Arguments<'_>) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::FreecadLossCode::ElementMapStringReferenceDangling.note(format!(
         "{what}; Part HasherIndex remains source-only; independent shape geometry is retained"
     ))
 }
 
-/// A count past one of the caps below: the decoder does not decode a table
-/// or map that large.
 fn past_cap(what: &str, count: usize, cap: usize) -> CodecError {
     CodecError::NotImplemented(format!("FreeCAD {what} {count} exceeds {cap}"))
 }
@@ -77,8 +73,6 @@ struct MapPayload {
     parsed: ParsedMap,
 }
 
-/// The two property ranges with the greatest ends at or before `start`.
-/// A point query can prove both ownership and ambiguity without scanning ranges.
 struct OwnershipPrefix<'a> {
     start: u64,
     furthest: &'a PropertyRecord,
@@ -90,7 +84,6 @@ enum ElementMapCarrier<'a, 'input> {
     Legacy(roxmltree::Node<'a, 'input>),
 }
 
-/// Recover every string table and element map carried by `Document.xml`.
 pub(crate) fn parse(
     ctx: &DecodeContext<'_>,
     xml: &XmlDocument<'_>,
@@ -433,7 +426,6 @@ fn string_table_header_count(bytes: &[u8]) -> Result<usize, CodecError> {
     Ok(count)
 }
 
-/// Connect kernel indexed-map positions to every neutral placed occurrence.
 pub(crate) fn bind_topology<'a>(
     maps: &mut [ElementMapRecord],
     occurrences: impl IntoIterator<Item = &'a TopologyOccurrence>,
@@ -1009,9 +1001,6 @@ fn parse_count(node: roxmltree::Node<'_, '_>, kind: &str) -> Result<usize, Codec
     Ok(count)
 }
 
-/// Reads an element-map boolean attribute, which is `0`, `1`, `false` or `true`.
-///
-/// Any other text is malformed.
 fn require_bool(value: &str) -> Result<bool, CodecError> {
     match value {
         "0" | "false" => Ok(false),

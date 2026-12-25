@@ -7,7 +7,6 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::HashSet;
 
-/// Validate sketch placement frames and their scope links.
 pub(super) fn validate_sketch_placements(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let scopes_by_index = &ctx.scopes_by_index;
@@ -92,7 +91,6 @@ pub(super) fn validate_sketch_placements(ctx: &Ctx<'_, '_>, findings: &mut Vec<F
     }
 }
 
-/// Validate design entity reference runs and suffix uniqueness.
 pub(super) fn validate_entity_headers(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -122,7 +120,6 @@ pub(super) fn validate_entity_headers(ctx: &Ctx<'_, '_>, findings: &mut Vec<Find
     }
 }
 
-/// Validate sketch relation owners and byte frames.
 pub(super) fn validate_sketch_relations(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let sketch_owner_ids = &ctx.sketch_owner_ids;
@@ -150,8 +147,6 @@ pub(super) fn validate_sketch_relations(ctx: &Ctx<'_, '_>, findings: &mut Vec<Fi
     }
 }
 
-/// Validate sketch point and surface persistent identities and the typed
-/// record of every sketch point, curve, and surface.
 pub(super) fn validate_sketch_geometry_identities(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let mut sketch_point_identities = std::collections::HashMap::new();

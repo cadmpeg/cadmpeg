@@ -844,7 +844,6 @@ impl<R: Serialize + PartialEq + Clone> Serialize for Neutral<R> {
 impl<R: PartialEq + Clone> TryFrom<NeutralWire<R>> for Neutral<R> {
     type Error = ExprError;
 
-    /// Reads a wire payload; see [`read`].
     fn try_from(wire: NeutralWire<R>) -> Result<Self, Self::Error> {
         read(&wire).map(Self)
     }

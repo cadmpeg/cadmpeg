@@ -334,8 +334,6 @@ fn feature(id: &str) -> Member {
 
 const GROUP: &str = "fcstd:design:container#document:group";
 
-/// The CADIR write of `ir` read back, and each record id an `arena.omitted`
-/// loss of the write names.
 pub(super) fn cadir_round_trip(ir: &CadIr) -> (CadIr, BTreeSet<String>) {
     use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
     let plan = CadirEncoder.plan(EncodeInput::new(ir, None)).unwrap();
@@ -353,7 +351,6 @@ pub(super) fn cadir_round_trip(ir: &CadIr) -> (CadIr, BTreeSet<String>) {
     (written, omitted)
 }
 
-/// The members of the scope's root `Group`.
 fn group_members(ir: &CadIr) -> BTreeSet<Member> {
     let Some(Container::Unordered {
         kind: UnorderedKind::Group,
@@ -1128,7 +1125,6 @@ fn a_spreadsheet_is_a_feature_naming_its_sheet_record() {
     assert_eq!(written.design.parameters, ir.design.parameters);
 }
 
-/// The `Place` feature of link `Instance`, a member of the root `Group`.
 fn instance_place(ir: &CadIr) -> Place {
     let instance = feature("fcstd:design:feature#Instance");
     assert!(group_members(ir).contains(&instance));
@@ -1274,7 +1270,6 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     );
 }
 
-/// Asserts that a loss of `code` names `object`.
 #[track_caller]
 fn assert_loss_names(
     decoded: &cadmpeg_ir::DecodeResult,

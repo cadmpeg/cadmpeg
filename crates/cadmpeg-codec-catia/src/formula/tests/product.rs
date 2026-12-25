@@ -13,7 +13,6 @@ use crate::test_support::test_product::{
     ProductRecord, DOCUMENT,
 };
 
-/// A formula that reads the entity token `input` and drives the length 5.
 fn relation(input: &[u8]) -> ProductRecord {
     let (mut record, head) = plain(3, "RelationExpFct", "RelationExpFct");
     record.payload = vec![

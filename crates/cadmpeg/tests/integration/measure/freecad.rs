@@ -28,8 +28,6 @@ fn faces_of<'a>(report: &'a Value, needle: &str) -> Vec<&'a Value> {
         .collect()
 }
 
-/// The `Cut` body: a 30 × 20 × 10 box minus a cylinder of radius 4 and
-/// height 16 at (15, 10, 0).
 #[test]
 fn freecad_cut_faces() {
     let path = corpus("core_design_product.FCStd");
@@ -64,8 +62,6 @@ fn freecad_cut_faces() {
     }
 }
 
-/// The `Revolved` body: the annulus between radii 4 and 7, height 8,
-/// revolved 270°.
 #[test]
 fn freecad_revolved_faces() {
     let path = corpus("geometry_topology.FCStd");
@@ -100,13 +96,6 @@ fn freecad_revolved_faces() {
     assert_measured(&body["area"], 48.0 + 181.5 * PI, 100.0);
 }
 
-/// Body volumes from the authoring scripts: `Cut` is the 30 × 20 × 10 box
-/// less the cylinder of radius 4 through it; `Cylinder` has radius 4 and
-/// height 16; `Revolved` is the annulus between radii 4 and 7, height 8,
-/// revolved 270°; `Mirror` is the mirror image of a cylinder of radius 3
-/// and height 10; `Loft` is the ruled loft between two circles of radius 4
-/// at z = 0 and z = 14; `Swept` is the circle of radius 2 swept 20 along a
-/// line.
 #[test]
 fn freecad_volumes() {
     let mut reports = BTreeMap::new();
@@ -134,8 +123,6 @@ fn freecad_volumes() {
     }
 }
 
-/// The `Compound` body: the sphere of radius 4 and the torus `R = 6`,
-/// `r = 2` about `(15, 0, 0)`, each one face covering its whole carrier.
 #[test]
 fn freecad_compound_whole_faces() {
     let path = corpus("geometry_topology.FCStd");
@@ -168,8 +155,6 @@ fn freecad_compound_whole_faces() {
     assert_measured(&body["volume"], sphere_volume + torus_volume, 1.0);
 }
 
-/// A measurement decodes at geometry depth, so the load notes the
-/// document's sub-full scope.
 #[test]
 fn a_geometry_depth_decode_notes_its_sub_full_scope() {
     let path = corpus("core_design_product.FCStd");

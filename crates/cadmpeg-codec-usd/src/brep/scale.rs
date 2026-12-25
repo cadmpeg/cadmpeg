@@ -7,13 +7,11 @@ use std::collections::BTreeMap;
 
 use super::{Brep, Catalog, CurveKind, Reference, SurfaceKind};
 
-/// Whether a curve parameter is a length: the parameter of a line.
 fn curve_is_length(brep: &Brep, curve: Reference) -> bool {
     matches!(curve, (Catalog::Analytic, index)
         if brep.analytic_curves.get(index).map(|curve| curve.kind) == Some(CurveKind::Line))
 }
 
-/// Which of a surface's `(u, v)` are lengths.
 fn chart_lengths(brep: &Brep, surface: Reference) -> [bool; 2] {
     let (Catalog::Analytic, index) = surface else {
         return [false, false];
@@ -33,7 +31,6 @@ fn chart_lengths(brep: &Brep, surface: Reference) -> [bool; 2] {
     }
 }
 
-/// The indices of `params` that are lengths, for a surface type.
 fn surface_length_params(kind: SurfaceKind) -> &'static [usize] {
     match kind {
         SurfaceKind::Plane | SurfaceKind::Extrusion | SurfaceKind::Revolution => &[],
@@ -57,7 +54,6 @@ fn divide_axes(point: &mut [f64; 2], lengths: [bool; 2], divisor: f64) {
 }
 
 impl Brep {
-    /// The records with every length divided by `divisor`.
     pub(crate) fn divided(&self, divisor: f64) -> Self {
         let mut out = self.clone();
         let mut surfaces: BTreeMap<Reference, Reference> = BTreeMap::new();

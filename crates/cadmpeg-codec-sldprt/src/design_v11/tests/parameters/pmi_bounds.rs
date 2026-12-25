@@ -5,12 +5,6 @@ use super::*;
 
 const EPS_EXACT: f64 = 1.0e-12;
 
-/// The v11 parameters and notes of a part in millimetres, whose units table
-/// states the length precision `places`, whose equation manager stores the metres of `manager` (feature, dimension, metres) beside
-/// those dimensions, each confirmed by the line that drives it where
-/// `confirmed`, whose decoder bound the dimensions `pmi` (feature,
-/// dimension) to a PMI record, and the dimensions `contested` to a scalar
-/// whose class token the class sources name differently.
 fn parameters_with_manager(
     keywords: &[u8],
     manager: &[(&str, &str, f64)],
@@ -25,8 +19,6 @@ fn parameters_with_manager(
     parameters_with_records(keywords, manager, &[], confirmed, pmi, contested, places)
 }
 
-/// [`parameters_with_manager`], where the object stream also states the
-/// metres of `exact` (feature, dimension, metres) for dimensions.
 pub(super) fn parameters_with_records(
     keywords: &[u8],
     manager: &[(&str, &str, f64)],
@@ -116,7 +108,6 @@ pub(super) fn parameters_with_records(
     (parameters, notes)
 }
 
-/// The kind and number of the parameter named `name` among `parameters`.
 pub(super) fn kind_and_number(
     parameters: &[cadmpeg_ir::design::parameter::DesignParameter],
     name: &str,

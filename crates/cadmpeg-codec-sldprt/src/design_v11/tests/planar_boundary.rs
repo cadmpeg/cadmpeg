@@ -14,8 +14,6 @@ use crate::records::{
 };
 use crate::test_support::hops::EdgeLane;
 
-/// The two defining component paths of a planar surface, on the entities 4 and
-/// 9.
 fn defining_paths(lane: &mut FeatureInputLane, record: &str) {
     for (ordinal, local_id) in [(0u32, 4u32), (1, 9)] {
         lane.surface_selections.push(FeatureInputSurfaceSelection {
@@ -38,7 +36,6 @@ fn defining_paths(lane: &mut FeatureInputLane, record: &str) {
     }
 }
 
-/// The edge selection of a planar surface, on the edge 4.
 fn stored_edge(lane: &mut FeatureInputLane, record: &str) {
     lane.edge_selections.push(FeatureInputEdgeSelection {
         id: "edge-0".into(),
@@ -56,8 +53,6 @@ fn stored_edge(lane: &mut FeatureInputLane, record: &str) {
     });
 }
 
-/// The boundary of the patch `feature` names, each pick by the last segment of
-/// its native path.
 fn boundary(feature: &Feature) -> Vec<String> {
     let Operation::Patch(patch) = &feature.definition.operation else {
         panic!("expected patch")

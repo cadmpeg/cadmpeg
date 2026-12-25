@@ -23,10 +23,8 @@ use crate::wire::bytes::{
 use crate::wire::records::stated_journal_records;
 use crate::wire::tokens::object_ref;
 
-/// The arc ordinals of a station with a four-byte ordinal.
 const WIDE_ORDINALS: std::ops::Range<u32> = 1..1 << 20;
 
-/// The geometry of one group.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum StoredElement {
     Point(FinitePoint3),
@@ -40,8 +38,6 @@ pub(crate) enum StoredElement {
     },
 }
 
-/// The distinct elements that the results of `reports` tag, by the entity of
-/// the result. A result without exactly one tag has no element.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -73,7 +69,6 @@ pub(crate) fn read(
     Ok(elements)
 }
 
-/// The class of a record on the way from a group to its geometry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Class {
     Group,
@@ -145,7 +140,6 @@ impl Class {
     }
 }
 
-/// How the records of a store name each other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Form {
     /// By allocation address.
@@ -162,11 +156,9 @@ struct Record<'s> {
     payload: &'s [u8],
 }
 
-/// The name that a reference states. A selector states none.
 #[derive(Clone, Copy)]
 struct Link(Option<u32>);
 
-/// Where a curve incidence lies on one of its curves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Station {
     Unstated,
@@ -221,8 +213,6 @@ impl Station {
         Self::with_ordinals(count, lane, wide).or_else(|| Self::with_ordinals(count, lane, compact))
     }
 
-    /// `count` scalars that an arc ordinal follows each. One more byte can
-    /// end the lane.
     fn with_ordinals(
         count: usize,
         lane: &[u8],
@@ -239,7 +229,6 @@ impl Station {
     }
 }
 
-/// The model point at `uv` in the chart of `plane`.
 fn lift(plane: &PlaneSurface, [u, v]: [f64; 2]) -> Option<FinitePoint3> {
     let origin = plane.origin().get();
     let across = *plane.frame().reference().as_raw();
@@ -251,7 +240,6 @@ fn lift(plane: &PlaneSurface, [u, v]: [f64; 2]) -> Option<FinitePoint3> {
     ))
 }
 
-/// The records of one stream by name.
 struct Store<'s> {
     form: Form,
     records: Vec<Record<'s>>,
@@ -277,7 +265,6 @@ impl<'s> Store<'s> {
         }
     }
 
-    /// The records of the journal that `stream` states.
     fn journal(stream: &'s [u8]) -> Option<Self> {
         let frames = stated_journal_records(stream)?;
         let form = if frames
@@ -324,7 +311,6 @@ impl<'s> Store<'s> {
         Self::new(Form::E5, records)
     }
 
-    /// Add to `elements` the element of each entity and tag of `tagged`.
     fn admit(&self, tagged: &[(u32, u32)], elements: &mut BTreeMap<u32, Vec<StoredElement>>) {
         for &(entity, tag) in tagged {
             if let Some(element) = self.element(tag) {
@@ -336,8 +322,6 @@ impl<'s> Store<'s> {
         }
     }
 
-    /// The element of the group that `tag` names. A group with another number
-    /// of members than one has none.
     fn element(&self, tag: u32) -> Option<StoredElement> {
         let group = self.find(Link(Some(tag)), Class::Group)?;
         let member = self.only(group)?;
@@ -365,7 +349,6 @@ impl<'s> Store<'s> {
             .filter(|&index| self.records[index].class == Some(class))
     }
 
-    /// The one member of the record `index`.
     fn only(&self, index: usize) -> Option<usize> {
         match self.references(index)?.0.as_slice() {
             &[member] => self.at(member),
@@ -373,7 +356,6 @@ impl<'s> Store<'s> {
         }
     }
 
-    /// The reference at `at` in the payload of the record `index`.
     fn link(&self, index: usize, at: &mut usize) -> Option<Link> {
         let Record { name, payload, .. } = &self.records[index];
         if self.form != Form::Addressed {
@@ -395,9 +377,6 @@ impl<'s> Store<'s> {
         }))
     }
 
-    /// The references that start the payload of the record `index`, and the
-    /// bytes after them. An addressed record that always has one reference
-    /// stores no count.
     fn references(&self, index: usize) -> Option<(Vec<Link>, &'s [u8])> {
         let Record { class, payload, .. } = self.records[index];
         let addressed = self.form == Form::Addressed;
@@ -437,8 +416,6 @@ impl<'s> Store<'s> {
         }
     }
 
-    /// The plane of a one-face sheet, or the axis system of a sheet with one
-    /// face on each of the three planes before its group.
     fn sheet(&self, group: usize, sheet: usize) -> Option<StoredElement> {
         let faces = self
             .references(sheet)?
@@ -471,7 +448,6 @@ impl<'s> Store<'s> {
         })
     }
 
-    /// The two ends of the record `edge`, in stored order.
     fn ends(&self, edge: usize) -> Option<[FinitePoint3; 2]> {
         let links = if self.form == Form::Addressed {
             let mut at = 0;
@@ -491,8 +467,6 @@ impl<'s> Store<'s> {
         Some([self.vertex(start)?, self.vertex(end)?])
     }
 
-    /// The point of a vertex, from the first of its incidences that has a
-    /// reading.
     fn vertex(&self, link: Link) -> Option<FinitePoint3> {
         let vertex = self.find(link, Class::Vertex)?;
         let first = self.at(*self.references(vertex)?.0.first()?)?;
@@ -538,8 +512,6 @@ impl<'s> Store<'s> {
         }
     }
 
-    /// The point at `station` of a curve. A map has the parameter of its first
-    /// curve.
     fn on_curve(&self, index: usize, station: Station) -> Option<FinitePoint3> {
         let index = if self.records[index].class? == Class::CurveMap {
             self.at(*self.references(index)?.0.first()?)?

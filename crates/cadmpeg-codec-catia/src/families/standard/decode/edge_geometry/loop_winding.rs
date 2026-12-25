@@ -17,7 +17,6 @@ use super::{
 
 const SEGMENT_CROSSING_DENOM_TOLERANCE: f64 = 1.0e-12;
 
-/// How near, in radians, a boundary must come to the winding conditions.
 pub(super) struct WindingTolerance {
     /// Distance of the boundary's turn from a whole number of turns.
     turn: f64,
@@ -27,22 +26,18 @@ pub(super) struct WindingTolerance {
     span: f64,
 }
 
-/// The limits for the boundaries of the topology rows.
 pub(super) const ROW_WINDING: WindingTolerance = WindingTolerance {
     turn: 0.08,
     flip: 0.15,
     span: 1.0e-2,
 };
 
-/// The limits for the boundaries of the assembled document.
 pub(super) const DOCUMENT_WINDING: WindingTolerance = WindingTolerance {
     turn: 0.12,
     flip: 0.18,
     span: 2.0e-2,
 };
 
-/// The chart of a cylinder or cone: the angle about the axis and the height
-/// along it.
 pub(super) struct RevolutionChart {
     origin: Point3,
     axis: Vector3,
@@ -72,7 +67,6 @@ impl RevolutionChart {
         })
     }
 
-    /// The angle and height of `point`. `None` for a point on the axis.
     pub(super) fn uv(&self, point: Point3) -> Option<[f64; 2]> {
         let offset = point.vector_from(self.origin);
         let v = offset.dot(self.axis);
@@ -84,7 +78,6 @@ impl RevolutionChart {
         (u.is_finite() && v.is_finite()).then_some([u, v])
     }
 
-    /// Whether `circle` turns about the axis of the chart.
     pub(super) fn is_coaxial(&self, circle: &CircleCurve) -> bool {
         circle.frame().axis().as_raw().cross(self.axis).norm() <= AXIS_PARALLEL_TOLERANCE
             && circle
@@ -96,8 +89,6 @@ impl RevolutionChart {
                 <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE
     }
 
-    /// The signed angle that the arc `[lo, hi]` of a coaxial circle turns
-    /// when it starts at the end nearest to `start`.
     pub(super) fn coaxial_turn(
         &self,
         circle: &CircleCurve,
@@ -116,34 +107,21 @@ impl RevolutionChart {
     }
 }
 
-/// One edge use of a boundary as a path in the chart.
 pub(super) struct LoopEdge {
-    /// The edge. A turn changes every use of it, so two turned arcs are never
-    /// the same edge.
     pub(super) edge: usize,
-    /// The angle that the path turns.
     pub(super) du: f64,
-    /// The path, from the angle zero.
     pub(super) pts: Vec<[f64; 2]>,
-    /// The path over the other arc, where the edge admits it.
     pub(super) flip: Option<Flip>,
 }
 
-/// The other arc between the end points of an edge.
 pub(super) struct Flip {
-    /// The interval of the other arc. The rows state it in the direction of the
-    /// edge, so its end can be below its start; the document states it
-    /// increasing.
     pub(super) range: [f64; 2],
     pub(super) du: f64,
     pub(super) pts: Vec<[f64; 2]>,
-    /// The distance by which the arc leaves the face boxes, as read and as
-    /// turned. Zero where no box is compared.
     pub(super) box_gap: [f64; 2],
 }
 
 impl LoopEdge {
-    /// A path of sampled points that no other arc replaces.
     pub(super) fn sampled(edge: usize, (du, pts): (f64, Vec<[f64; 2]>)) -> Self {
         Self {
             edge,
@@ -153,14 +131,10 @@ impl LoopEdge {
         }
     }
 
-    /// A straight path that turns by `du` between the heights of its ends.
     pub(super) fn straight(edge: usize, du: f64, start: [f64; 2], end: [f64; 2]) -> Self {
         Self::sampled(edge, (du, vec![[0.0, start[1]], [du, end[1]]]))
     }
 
-    /// The path of an arc about the axis of the chart. `other` is the interval
-    /// and the box distances of the other arc, which turns one turn the other
-    /// way, where the edge admits it.
     pub(super) fn coaxial_arc(
         edge: usize,
         du: f64,
@@ -183,7 +157,6 @@ impl LoopEdge {
         }
     }
 
-    /// The straight path of a line, the short way about the axis.
     pub(super) fn line(edge: usize, start: [f64; 2], end: [f64; 2]) -> Self {
         let du = (end[0] - start[0] + PI).rem_euclid(TAU) - PI;
         Self::straight(edge, du, start, end)
@@ -244,13 +217,6 @@ pub(super) fn sample_curve_uv(
     Ok(Some((acc_u, pts)))
 }
 
-/// The positions in `edges` of the one or two arcs to turn so that the boundary
-/// stops turning about the axis. `None` when it does not turn once or twice.
-///
-/// A choice must give a boundary that neither crosses nor overlaps itself
-/// within one turn. Where no one arc does, one arc is also taken when it alone
-/// brings a boundary that left the face boxes back into them. Two turns are
-/// solved only among at most 12 arcs.
 pub(super) fn arcs_to_turn(edges: &[LoopEdge], limit: &WindingTolerance) -> Option<Vec<usize>> {
     let total_du: f64 = edges.iter().map(|e| e.du).sum();
     let turns = (total_du / TAU).round();

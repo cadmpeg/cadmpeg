@@ -9,9 +9,6 @@ use serde::Serialize;
 use std::cell::Cell;
 use std::thread::LocalKey;
 
-/// Assert that `json` round-trips through `T` in wire order, that `field` set
-/// to `invalid` is refused, and that every source-offset lane refuses
-/// `u64::MAX`.
 pub(crate) fn check_wire<T: serde::de::DeserializeOwned + Serialize + std::fmt::Debug>(
     json: &str,
     field: &str,
@@ -50,15 +47,12 @@ pub(crate) fn check_wire<T: serde::de::DeserializeOwned + Serialize + std::fmt::
     }
 }
 
-/// Assert that native serialization of the record `json` states admits it in
-/// one pass, stores that wire, and refuses it below its retained length.
 #[track_caller]
 pub(crate) fn assert_wire_native_limit<T: serde::de::DeserializeOwned + Serialize>(json: &str) {
     let record: T = serde_json::from_str(json).unwrap();
     assert_native_limit_of_wire(&record, json);
 }
 
-/// The native limit of a `record` whose stored wire is `json`.
 #[track_caller]
 pub(crate) fn assert_native_limit_of_wire<T: Serialize>(record: &T, json: &str) {
     assert_native_limit(
@@ -67,8 +61,6 @@ pub(crate) fn assert_native_limit_of_wire<T: Serialize>(record: &T, json: &str) 
     );
 }
 
-/// The native limit of a record whose serialization must not run the counted
-/// clone or owned-wire conversion.
 #[track_caller]
 pub(crate) fn assert_native_limit_without_copy<T: Serialize>(
     record: &T,
@@ -80,8 +72,6 @@ pub(crate) fn assert_native_limit_without_copy<T: Serialize>(
     copies.with(|count| assert_eq!(count.get(), 0));
 }
 
-/// Assert that a namespace refuses `record` one byte below `stored_len`
-/// retained bytes, and that neither that pass nor an admitted one clones it.
 #[track_caller]
 pub(crate) fn assert_retained_refusal_without_clone<T: Serialize>(
     record: T,
@@ -114,8 +104,6 @@ pub(crate) fn assert_retained_refusal_without_clone<T: Serialize>(
     );
 }
 
-/// Assert that the borrowed serialization of `record` writes what the owned
-/// wire type `W` writes, and return those bytes.
 #[track_caller]
 pub(crate) fn assert_borrowed_matches_owned<T, W>(record: &T) -> Vec<u8>
 where
@@ -128,8 +116,6 @@ where
     borrowed
 }
 
-/// [`assert_borrowed_matches_owned`] and the native limit of `record` against
-/// its own JSON value.
 #[track_caller]
 pub(crate) fn assert_borrowed_record_and_limit<T, W>(record: &T)
 where
@@ -140,7 +126,6 @@ where
     assert_native_limit(record, json::to_value(record).unwrap());
 }
 
-/// `wire` with `member` set to `value`.
 pub(crate) fn with_member(
     wire: &serde_json::Value,
     member: &str,
@@ -151,7 +136,6 @@ pub(crate) fn with_member(
     wire
 }
 
-/// Read `json` as `T` and assert that the record writes those bytes back.
 #[track_caller]
 pub(crate) fn assert_canonical_wire<T>(json: &str) -> T
 where
@@ -162,8 +146,6 @@ where
     record
 }
 
-/// `json` with `value` at `pointer` does not read as `T`, and the error names
-/// `field`.
 #[track_caller]
 pub(crate) fn assert_rejects_edit<T>(
     json: &str,
@@ -205,8 +187,6 @@ pub(crate) fn assert_extent_bounds<T>(
     assert!(error.contains("source_offset"), "{error}");
 }
 
-/// Assert that the borrowed serialization of `json`'s record writes `json`
-/// itself, which the owned wire type `W` also writes.
 #[track_caller]
 pub(crate) fn assert_borrowed_wire<T, W>(json: &str) -> T
 where
@@ -221,7 +201,6 @@ where
     record
 }
 
-/// [`assert_borrowed_wire`] and the native limit of the same record.
 #[track_caller]
 pub(crate) fn assert_borrowed_wire_and_limit<T, W>(json: &str)
 where

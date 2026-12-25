@@ -22,7 +22,6 @@ use crate::loss::XtLossCode;
 use crate::test_support::{assembly_file, depth, owner, place};
 use crate::XtCodec;
 
-/// Writes `ir` to `xt:transmit-binary`.
 fn write(ir: &CadIr) -> Result<(Vec<u8>, ExportReport), EncodeError> {
     let plan = XtCodec.plan(
         EncodeInput::new(ir, None)
@@ -39,7 +38,6 @@ fn read(bytes: &[u8]) -> DecodeResult {
         .expect("the written transmit file decodes")
 }
 
-/// The sorted vertex positions of one model.
 fn vertex_positions(ir: &CadIr) -> Vec<[f64; 3]> {
     let mut positions: Vec<[f64; 3]> = ir
         .geometry
@@ -61,8 +59,6 @@ fn vertex_positions(ir: &CadIr) -> Vec<[f64; 3]> {
     positions
 }
 
-/// The placement rows of every occurrence, by depth and position among the
-/// occurrences of the definition that owns it.
 fn placements(ir: &CadIr) -> Vec<(usize, usize, [[f64; 4]; 3])> {
     occurrence_tree(ir)
         .into_iter()
@@ -70,7 +66,6 @@ fn placements(ir: &CadIr) -> Vec<(usize, usize, [[f64; 4]; 3])> {
         .collect()
 }
 
-/// The placement rows of one occurrence; the identity where it states none.
 fn rows_of(occurrence: &Occurrence) -> [[f64; 4]; 3] {
     occurrence
         .transform
@@ -162,7 +157,6 @@ fn a_decoded_assembly_writes_back_with_the_same_placements() {
         .all(|loss| loss.code != XtLossCode::AssemblyInstanceUnplaced.kind()));
 }
 
-/// The unit cube with one root occurrence of its part at `transform`.
 fn cube_root(transform: Transform) -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let definition = part_definition(
@@ -179,7 +173,6 @@ fn cube_root(transform: Transform) -> CadIr {
     ir
 }
 
-/// The one root occurrence of `ir` and the body count of its definition.
 fn root_part(ir: &CadIr) -> (&Occurrence, usize) {
     let [root] = ir.model.occurrences.as_slice() else {
         panic!("one root occurrence: {:?}", ir.model.occurrences);
@@ -321,7 +314,6 @@ fn an_unranged_line_pcurve_reads_back_on_its_coedge() {
         .all(|loss| loss.code != XtLossCode::TopologyFinPcurveRejected.kind()));
 }
 
-/// A face attribute states the colour that a binding alone states of the face.
 #[test]
 fn a_face_binding_colours_the_written_face() {
     use cadmpeg_ir::appearance::AppearanceTarget;
@@ -442,7 +434,6 @@ fn a_model_with_only_an_unplaced_definition_charges_the_definition() {
     assert!(back.ir().model.occurrences.is_empty());
 }
 
-/// An empty group definition with this name.
 fn empty_part(name: &str) -> ProductDefinition {
     let mut definition = ProductDefinition::new(
         ProductDefinitionId::mint(format!("test:model:product#{name}")).unwrap(),
@@ -452,8 +443,6 @@ fn empty_part(name: &str) -> ProductDefinition {
     definition
 }
 
-/// An occurrence of `prototype`, turned a quarter turn about z and translated
-/// along x.
 fn placed(name: &str, prototype: &ProductDefinitionId, x: f64) -> Occurrence {
     Occurrence::new(
         OccurrenceId::mint(format!("test:model:occurrence#{name}")).unwrap(),
@@ -542,8 +531,6 @@ fn an_edge_interval_a_reduced_cache_drops_is_charged() {
         .any(|loss| loss.code == XtLossCode::WriterEdgeIntervalDropped.kind()));
 }
 
-/// The cube with its first face on an offset, by `distance`, of a bilinear
-/// NURBS plane whose normal is reversed.
 fn offset_of_reversed_nurbs(distance: f64, face_sense: cadmpeg_ir::topology::Sense) -> CadIr {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use cadmpeg_ir::geometry::{
@@ -732,8 +719,6 @@ fn a_placed_part_with_a_body_and_a_child_reads_back_with_the_same_tree() {
     assert_eq!(assumed, 1);
 }
 
-/// The depth, position, placement, and definition body count of every
-/// occurrence, sorted.
 fn occurrence_tree(ir: &CadIr) -> Vec<(usize, usize, [[f64; 4]; 3], usize)> {
     let mut rows: Vec<_> = ir
         .model
@@ -847,7 +832,6 @@ fn a_parameterized_polyline_charges_no_parameter_assumption() {
         .all(|loss| loss.code != XtLossCode::WriterPolylineParameterAssumed.kind()));
 }
 
-/// The pcurve uses of `decoded` and its FIN pcurve rejection notes.
 fn pcurve_uses_and_rejections(decoded: &DecodeResult) -> (usize, usize) {
     let uses = decoded
         .ir()
@@ -901,8 +885,6 @@ fn a_pcurve_beyond_the_reader_resolution_of_its_vertices_is_omitted_and_charged(
     assert_eq!(pcurve_uses_and_rejections(&read(&bytes)), (0, 0));
 }
 
-/// A FIN runs along its pcurve from the start of the FIN to its end, whether or
-/// not the use states its interval.
 #[test]
 fn a_pcurve_use_reads_back_in_the_direction_of_its_coedge() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -952,7 +934,6 @@ fn a_pcurve_use_reads_back_in_the_direction_of_its_coedge() {
     }
 }
 
-/// Whether `report` holds a loss with `code`.
 fn charged(report: &ExportReport, code: XtLossCode) -> bool {
     report.losses.iter().any(|loss| loss.code == code.kind())
 }
@@ -1103,7 +1084,6 @@ fn a_fitted_polar_pcurve_reads_back_on_its_parameter() {
     }
 }
 
-/// The losses of `ir` written to `xt:transmit-binary` that carry `code`.
 fn charged_messages(ir: &CadIr, code: XtLossCode) -> Vec<String> {
     let (_, report) = write(ir).expect("the model writes");
     report

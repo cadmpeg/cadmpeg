@@ -41,8 +41,6 @@ fn group_at(
     }
 }
 
-/// A `TangencyWeight` owner at each given record index and a `Radius` owner
-/// ten records after it, in owner-local order.
 fn set_parameters(sets: &[(u32, f64)]) -> (Vec<DesignParameter>, Vec<DesignParameterOwner>) {
     let mut parameters = Vec::new();
     let mut owners = Vec::new();

@@ -439,7 +439,6 @@ impl From<CodecError> for PatternTransferError {
 }
 
 impl PatternTransferError {
-    /// The cause of the give-up of the record that this error ends.
     const fn cause(&self) -> Cause {
         match self {
             Self::Framing(error) => error.cause(),
@@ -1722,7 +1721,6 @@ fn classify_rdk_material_payload(
     ))
 }
 
-/// The class userdata that holds an RDK material instance.
 fn rdk_material_records(
     userdata: &[UserdataDescriptor],
 ) -> impl DoubleEndedIterator<Item = &ClassUserdata> {
@@ -1827,7 +1825,6 @@ fn class_data_prefix(
     expect_class(class, record, expected)
 }
 
-/// The class data range of `class`, which must be of the `expected` class.
 fn expect_class(
     class: ClassDescriptor,
     record: &Record,
@@ -2026,8 +2023,6 @@ fn class_data_with_userdata(
     Ok((expect_class(class, record, expected)?, userdata))
 }
 
-/// The value of `value`, or `None` with the cause and the text of its
-/// failure in `failure`.
 fn optional_malformed<T>(
     failure: &mut (Cause, String),
     value: Result<T, FramingError>,
@@ -2638,11 +2633,6 @@ fn parse_group(
     })
 }
 
-/// Makes the record identities of one table unique where the archive repeats a
-/// UUID or archive index. Every record that shares its identity gets the
-/// offset and position of its own record as a suffix, because no one of them
-/// owns the shared key; its `source_uuid` and `archive_index` keep that key.
-/// `rows` holds the identity and source offset of each record in table order.
 fn separate_repeated_ids(
     losses: &mut Vec<LossNote>,
     kind: &str,
@@ -2913,7 +2903,6 @@ fn hatch_line_fields(reader: &mut BoundedReader<'_>) -> Result<SourceHatchLine, 
     })
 }
 
-/// The pattern selector defines length units independently of display mode.
 fn hatch_pattern_scale(
     settings: Option<HatchPatternDistanceSettings>,
     binding: UnitBinding,
@@ -4299,8 +4288,6 @@ fn parse_text_style(
     })
 }
 
-/// The give-up text of the presentation record `record` of `kind`, which the
-/// decoder retains because the document has no physical unit `binding`.
 fn unbound_presentation_text(record: &Record, binding: UnitBinding, kind: &str) -> String {
     format!(
         "{}: {kind} record at offset {} was retained as complete source because the document has no physical millimetre binding ({})",
@@ -4310,8 +4297,6 @@ fn unbound_presentation_text(record: &Record, binding: UnitBinding, kind: &str) 
     )
 }
 
-/// The key of a layer's native record: its UUID where no other layer holds
-/// it, else its archive index and source offset.
 pub(crate) fn layer_record_key(layer: &settings::LayerRecord, unique_id: bool) -> String {
     match layer.id.filter(|_| unique_id) {
         Some(id) => format!("{id}"),

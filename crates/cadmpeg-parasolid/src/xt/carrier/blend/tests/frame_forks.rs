@@ -13,7 +13,6 @@ fn surface(name: &str) -> SurfaceId {
     SurfaceId::mint(format!("test:model:entity#synthetic:{name}")).expect("identity grammar")
 }
 
-/// A section frame whose centre lies at `x` on the x axis.
 fn frame(x: f64) -> BlendSectionFrame {
     (
         (
@@ -27,7 +26,6 @@ fn frame(x: f64) -> BlendSectionFrame {
     )
 }
 
-/// A cache that holds `names` at spine parameter 0, in that order.
 fn cache_with(names: &[&str]) -> BlendSurfaceFrameCache {
     let mut cache = BlendSurfaceFrameCache::default();
     for (ordinal, name) in names.iter().enumerate() {
@@ -37,8 +35,6 @@ fn cache_with(names: &[&str]) -> BlendSurfaceFrameCache {
     cache
 }
 
-/// A cache filled to its bound with frames at spine parameter 0 of
-/// `filled-0` to `filled-{bound - 1}`, inserted in that order.
 fn full_cache() -> BlendSurfaceFrameCache {
     let mut cache = BlendSurfaceFrameCache::default();
     for ordinal in 0..MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES {

@@ -10,7 +10,6 @@ fn check<T>(bytes: &[u8], read: impl FnOnce(&crate::carchive::reader::Reader<'_>
     read_with(bytes, None, |reader| read(reader))
 }
 
-/// `zeros` zero bytes, `count` and a declaration of `class`.
 fn head(zeros: usize, count: u32, class: &str) -> Vec<u8> {
     let mut bytes = vec![0; zeros];
     bytes.extend_from_slice(&count.to_le_bytes());

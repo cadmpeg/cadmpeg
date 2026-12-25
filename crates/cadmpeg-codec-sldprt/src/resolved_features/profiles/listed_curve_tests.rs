@@ -28,15 +28,12 @@ use crate::test_support::sketch_records::{
 };
 
 const F64_MINUS_ONE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xf0, 0xbf];
-/// The +17 value of a horizontal relation code.
 const CODE_FOUR: u32 = 4;
 
 fn point(out: &mut Vec<u8>, u: f64, v: f64) -> usize {
     coded_point_record(out, 0, u, v)
 }
 
-/// A 92-byte line record with the given +17 code, selector, endpoint indices,
-/// trailer u32 at +84 and identity at +88.
 fn line(
     out: &mut Vec<u8>,
     code: u32,
@@ -58,7 +55,6 @@ fn line(
     at
 }
 
-/// A payload of a sketch with two point records and one line record.
 fn sketch_with_line(
     code: u32,
     selector: u16,
@@ -103,8 +99,6 @@ fn sketch_with_arc(code: u32, indices: [u16; 2]) -> (Vec<u8>, usize) {
     (payload, offset)
 }
 
-/// The entity `project_marker_backed_sketches` emits for the curve record at
-/// `curve`, its input kind, and the lane's and the projection's losses.
 fn projected_curve(
     payload: Vec<u8>,
     curve: usize,
@@ -112,8 +106,6 @@ fn projected_curve(
     projected_curve_in(payload, curve, None)
 }
 
-/// [`projected_curve`] for a sketch feature bound to `sketch` before the
-/// marker projection runs.
 fn projected_curve_in(
     payload: Vec<u8>,
     curve: usize,
@@ -127,10 +119,6 @@ fn projected_curve_in(
     (kind, entity, losses)
 }
 
-/// What `project_marker_backed_sketches` emits for a sketch whose curve
-/// record at `curve` is a marker, its feature bound to `sketch` before the
-/// projection runs: the marker's input kind and reference, the projected
-/// entities, the held geometry, and the projection losses.
 fn projection(
     payload: Vec<u8>,
     curve: usize,
@@ -473,9 +461,6 @@ fn selector_twelve_role_one_line_is_construction_on_both_paths() {
     }
 }
 
-/// A curve that its `sgSketch` record gives takes its construction mark from
-/// the record's selector, also where the marker layout of the same bytes
-/// reads a selected construction line.
 #[test]
 fn a_record_read_curve_takes_construction_from_its_selector_alone() {
     let (mut payload, curve) = sketch_with_line(2, 4, [0, 1], 0, u32::MAX);
@@ -504,7 +489,6 @@ fn a_record_read_curve_takes_construction_from_its_selector_alone() {
     ));
 }
 
-/// The losses of `losses` with code `sketch.curve-record-unread`.
 fn unread_record_notes(losses: &[LossNote]) -> Vec<&str> {
     charged_kind(losses, &SldprtLossCode::SketchCurveRecordUnread.kind())
 }

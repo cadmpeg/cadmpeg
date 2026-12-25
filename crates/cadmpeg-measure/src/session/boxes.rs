@@ -17,8 +17,6 @@ use crate::report::BodyBox;
 use crate::witness::WitnessInput;
 
 impl<'ir> MeasureSession<'_, 'ir> {
-    /// The boxes of every body, in body arena order, under one pass
-    /// allowance. A session refusal of `ctx` ends the call.
     pub(super) fn boxes(&self, ctx: &DecodeContext<'_>) -> Result<Vec<BodyBox>, ResourceLimit> {
         let geometry = &self.input.ir.geometry;
         let pass = self.pass("measurement box allowance")?;

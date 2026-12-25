@@ -43,7 +43,6 @@ impl<T> Quantity<T> {
         }
     }
 
-    /// An unavailable quantity with the reason's own category.
     pub(crate) fn missing(
         reason: UnavailableReason,
         entity: Option<&str>,
@@ -52,7 +51,6 @@ impl<T> Quantity<T> {
         Self::Unavailable(Unavailable::new(reason, entity, message))
     }
 
-    /// The category this quantity counts under, when it is unavailable.
     pub(crate) fn unavailable_category(&self) -> Option<Category> {
         self.unavailable().map(Unavailable::category)
     }
@@ -495,7 +493,6 @@ pub enum SourceExactness {
     NotRecorded,
 }
 
-/// The two error terms of a value, before admission.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Errors {
     pub(crate) numeric: f64,
@@ -527,8 +524,6 @@ impl Errors {
     }
 }
 
-/// A measured quantity, or `evaluation.non-finite` when the value or an
-/// error term is not finite.
 pub(crate) fn measured<T>(
     value: Option<T>,
     unit: Unit,
@@ -556,14 +551,12 @@ pub(crate) fn measured<T>(
 }
 
 impl Scalar {
-    /// A finite scalar, absent otherwise.
     pub(crate) fn new(value: f64) -> Option<Self> {
         FiniteReal::new(value).map(|value| Self { value })
     }
 }
 
 impl Range {
-    /// A finite range, absent otherwise.
     pub(crate) fn new(min: f64, max: f64) -> Option<Self> {
         Some(Self {
             min: FiniteReal::new(min)?,
@@ -573,7 +566,6 @@ impl Range {
 }
 
 impl Sweep {
-    /// A finite sweep, absent otherwise.
     pub(crate) fn new(value: f64, full: bool, intervals: &[[f64; 2]]) -> Option<Self> {
         let mut finite = Vec::with_capacity(intervals.len());
         for [start, end] in intervals {
@@ -588,15 +580,12 @@ impl Sweep {
 }
 
 impl Point {
-    /// A finite point, absent otherwise.
     pub(crate) fn new(value: Point3) -> Option<Self> {
         FinitePoint3::new(value).map(|value| Self { value })
     }
 }
 
 impl Tensor {
-    /// A finite tensor from its entries `xx yy zz xy yz zx`, absent
-    /// otherwise.
     pub(crate) fn new([xx, yy, zz, xy, yz, zx]: [f64; 6]) -> Option<Self> {
         Some(Self {
             value: TensorEntries {

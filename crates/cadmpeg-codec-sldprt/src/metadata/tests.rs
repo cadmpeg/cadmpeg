@@ -289,7 +289,6 @@ fn decode_extracts_document_envelope() {
     );
 }
 
-/// A reader that appends one part's attributes from a container scan.
 type Append = fn(
     &DecodeContext<'_>,
     &crate::container::ContainerScan<'_>,
@@ -299,8 +298,6 @@ type Append = fn(
     &mut Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 ) -> Result<(), cadmpeg_core::CodecError>;
 
-/// The attributes, annotations and losses that `append` reads from a part
-/// whose blocks are `members`, with each given-up part as a loss.
 pub(super) fn appended(
     members: &[(&str, &[u8])],
     append: Append,
@@ -336,8 +333,6 @@ pub(super) fn appended(
     (attributes, annotations, losses)
 }
 
-/// The attributes, annotations and losses that a decode reads from a part
-/// whose one block is the member `name` holding `payload`.
 fn parsed_attributes(
     name: &str,
     payload: &[u8],
@@ -366,7 +361,6 @@ fn parsed_attributes(
     (attributes, annotations, losses)
 }
 
-/// The metadata attributes a single `SWObjects` block holding `payload` yields.
 fn scanned_metadata(payload: &[u8]) -> Vec<cadmpeg_ir::attributes::SourceAttribute> {
     parsed_attributes("SWObjects", payload).0
 }
@@ -742,8 +736,6 @@ fn embedded_or_truncated_manager_tokens_do_not_establish_an_mfc_root() {
     }
 }
 
-/// The permissive decode of a document whose one block is the member
-/// `name` holding `payload`.
 fn decoded_member(name: &str, payload: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_ir::codec::Codec as _;
     let mut source = crate::test_support::container::outer_header();
@@ -758,7 +750,6 @@ fn decoded_member(name: &str, payload: &[u8]) -> cadmpeg_ir::codec::DecodeResult
         .expect("a permissive decode succeeds")
 }
 
-/// The `record.unreadable` losses that charge a saved-property carrier part.
 fn carrier_charges(
     decoded: &cadmpeg_ir::codec::DecodeResult,
 ) -> Vec<&cadmpeg_ir::report::loss::LossNote> {

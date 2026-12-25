@@ -17,8 +17,6 @@ use super::{project, Joints, Tree};
 use crate::assembly::mates::{MateAlignment, MateComponent, MateRecord};
 use crate::carchive::reader::V;
 
-/// `Shaft-1` at 10 mm along x, unrotated; `Bush-1` rotated +90 degrees about
-/// z (row-vector form) at 20 mm along y.
 const TREE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <swSolidWorks xmlns="http://www.solidworks.com/sw2003/schema" swVersion="17000">
  <swHeader>
@@ -126,12 +124,10 @@ fn mate(class: &str, name: &str, operands: Vec<V>) -> V {
     ])
 }
 
-/// A plane of `Shaft-1` at x = 15 mm in the assembly, facing +x.
 fn shaft_plane() -> V {
     operand("Shaft-1@Top", "plane", &[0.015, 0.0, 0.0, 1.0, 0.0, 0.0])
 }
 
-/// A plane of `Bush-1` at x = 15 mm in the assembly, facing -x.
 fn bush_plane() -> V {
     operand("Bush-1@Top", "plane", &[0.015, 0.0, 0.0, -1.0, 0.0, 0.0])
 }

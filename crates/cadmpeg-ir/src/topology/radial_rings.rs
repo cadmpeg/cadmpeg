@@ -55,8 +55,6 @@ pub fn ring<K: Copy + PartialEq>(
     (ring.len() == count).then_some(ring)
 }
 
-/// Closes the radial rings of `coedges` past the coedges of `removed`, each
-/// given with the next coedge of its ring.
 pub(crate) fn close<'a>(
     coedges: &mut [Coedge],
     removed: impl IntoIterator<Item = (&'a str, &'a CoedgeId)>,

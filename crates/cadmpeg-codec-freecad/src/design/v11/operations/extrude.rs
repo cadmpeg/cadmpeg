@@ -21,7 +21,6 @@ use super::{
     SolidOutput, Span, Stating, SymmetricMeasure, UnitVector3, PROFILE_NORMAL_PARALLEL_TOLERANCE,
 };
 
-/// The design extrude of `read`, and whether a stored operand is not in it.
 pub(super) fn state(
     read: &ReadExtrude,
     stating: &Stating<'_>,
@@ -196,8 +195,6 @@ fn stated_direction(
     }
 }
 
-/// The normal of the profile: of its sketch where the whole profile is one, and
-/// else the one that the profile stores.
 fn profile_normal(read: &ReadExtrude, stating: &Stating<'_>) -> Option<UnitVector3> {
     let placed = match read.profile.whole() {
         ReadProfile::Sketch(id) => {
@@ -216,7 +213,6 @@ fn profile_normal(read: &ReadExtrude, stating: &Stating<'_>) -> Option<UnitVecto
     placed.or_else(|| read.profile_normal.and_then(UnitVector3::normalized))
 }
 
-/// The direction that the first side of the extrusion travels in.
 fn travel_direction(read: &ReadExtrude, stating: &Stating<'_>) -> Option<Vector3> {
     match &read.direction {
         ReadDirection::ProfileNormal => profile_normal(read, stating).map(Vector3::from),
@@ -227,10 +223,6 @@ fn travel_direction(read: &ReadExtrude, stating: &Stating<'_>) -> Option<Vector3
     }
 }
 
-/// The plane end `plane` moved by `offset` along `travel`, the direction of its
-/// side. `FreeCAD` moves the end along that direction, so the plane moves by the
-/// share of the offset along its normal. `offset` drives that distance only where
-/// the plane faces along or against the direction.
 fn offset_plane(
     mut plane: Construction<kinds::Plane>,
     offset: Length,

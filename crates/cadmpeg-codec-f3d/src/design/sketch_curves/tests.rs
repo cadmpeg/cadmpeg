@@ -5,7 +5,6 @@ use crate::test_support::region_selection::{fixture_with_pieces, line, sketch_pl
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-/// Curve records of the Sketch 42 with these primary and secondary numbers.
 fn curves(names: &[(u64, u64)]) -> Vec<SketchCurveIdentity> {
     let geometry = vec![line((0.0, 0.0), (1.0, 0.0)); names.len()];
     let (_, _, mut curves, _) = fixture_with_pieces(geometry, &[], &[]);

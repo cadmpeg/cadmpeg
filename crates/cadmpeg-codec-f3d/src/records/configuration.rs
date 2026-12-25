@@ -163,8 +163,6 @@ impl DesignConfiguration {
         })
     }
 
-    /// This document with `payload` in place of its own: the same entry,
-    /// identity scope and active row.
     pub(crate) fn with_payload(&self, payload: Map<String, Value>) -> Result<Self, CodecError> {
         let mut document = Self::try_new(self.entry_name.clone(), self.kind(), payload)?;
         document.identity_scope = self.identity_scope.clone();
@@ -174,7 +172,6 @@ impl DesignConfiguration {
         Ok(document)
     }
 
-    /// Attach the active row of a table document.
     pub(crate) fn set_active_row(
         &mut self,
         active_row: DesignConfigurationActiveRow,
@@ -208,7 +205,6 @@ impl DesignConfiguration {
         }
     }
 
-    /// Admitted tables in document order; rules hold none.
     pub(crate) fn tables(&self) -> &[table::ConfigurationTable] {
         match &self.content {
             ConfigurationContent::Table(admitted) => &admitted.tables,
@@ -227,7 +223,6 @@ impl DesignConfiguration {
         }
     }
 
-    /// The complete source document.
     pub(crate) fn payload(&self) -> &Map<String, Value> {
         &self.payload
     }
@@ -286,7 +281,6 @@ impl From<DesignConfiguration> for DesignConfigurationWire {
     }
 }
 
-/// Encode `payload`, the document of configuration entry `entry_name`.
 pub(crate) fn encode_configuration_payload(
     entry_name: &str,
     payload: &Map<String, Value>,

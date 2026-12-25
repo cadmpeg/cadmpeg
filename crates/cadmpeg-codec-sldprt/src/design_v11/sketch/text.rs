@@ -16,25 +16,14 @@ use super::relations::native_name;
 use super::Sketches;
 use crate::design_read::sketches::{SketchText as Stored, SketchTextSize};
 
-/// Why a text states no font or no cap height.
 const NO_FORMAT: &str = "the text has no character format of its own and takes the \
                                     document's";
-/// See [`NO_FORMAT`].
 const BLANK_FONT: &str = "the character format names a blank font";
-/// See [`NO_FORMAT`].
 const POINT_SIZED: &str =
     "the character format states a point size, kept as `sldprt:text_point_size`";
-/// See [`NO_FORMAT`].
 const SIZE_UNREAD: &str =
     "the character format's size is neither a positive cap height nor a point size";
 
-/// Restates `stored` as a `Text` entity with its content, font and cap
-/// height, and its position as a construction point that anchors it. A text
-/// with no anchor (on a path, or at a position that does not project) or a
-/// blank text states its native kind, with its content, font and size as
-/// native options. Each curve of its outline is an entity whose role of the
-/// text states its loop and its place in the loop. A text whose outline is not
-/// read is in [`Sketches::texts`].
 pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
     let id = &stored.id;
     let content = NonBlankString::new(stored.content.clone());
@@ -159,7 +148,6 @@ pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
     });
 }
 
-/// States each curve of the outline of `stored`.
 fn outline(stored: &Stored, out: &mut Sketches) {
     let id = &stored.id;
     for (loop_index, curves) in stored.outline.iter().flatten().enumerate() {

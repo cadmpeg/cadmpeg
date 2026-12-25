@@ -7,20 +7,14 @@ use super::super::{elliptic_arc, exact_points, face_box, LoopTrace};
 use super::pole_cap;
 use crate::brep::{AnalyticSurface, Brep, Form, NurbsCurveRecord, SurfaceKind};
 
-/// Latitude of the loop of the caps.
 const LATITUDE: f64 = -0.7;
-/// Agreement of a cap end with the angle it covers, over the slack of a
-/// parameter box.
 const SLACK: f64 = 1e-5;
-/// Tolerance of the traced pcurves.
 const TOLERANCE: f64 = 1e-7;
 
 fn sphere(radius: f64) -> AnalyticSurface {
     about_z(SurfaceKind::Sphere, vec![radius])
 }
 
-/// A loop of one use whose traced pcurve runs from `start` to `end` in `u`
-/// at latitude `v`.
 fn parallel(use_: usize, v: f64, start: f64, end: f64) -> LoopTrace {
     LoopTrace {
         uses: vec![use_],
@@ -165,12 +159,10 @@ fn a_sphere_without_a_positive_radius_does_not_decide_the_cap() {
     assert!(error.contains("pole cap of sphere face 3"), "{error}");
 }
 
-/// The point of the unit sphere at `(u, v)`.
 fn on_sphere(u: f64, v: f64) -> [f64; 3] {
     [v.cos() * u.cos(), v.cos() * u.sin(), v.sin()]
 }
 
-/// The polyline through `points` with knots at equal steps.
 fn polyline<const N: usize>(points: Vec<[f64; N]>) -> NurbsCurveRecord<N> {
     let count = u32::try_from(points.len() - 1).unwrap();
     let knots = std::iter::once(0.0)
@@ -186,8 +178,6 @@ fn polyline<const N: usize>(points: Vec<[f64; N]>) -> NurbsCurveRecord<N> {
     }
 }
 
-/// The whole circle of the unit sphere at latitude `v`, run toward +u or
-/// toward −u, with the line pcurve of its parameter.
 fn rim(v: f64, toward_plus_u: bool) -> Piece {
     let radius = v.cos();
     let (curve, _) = elliptic_arc(
@@ -232,7 +222,6 @@ fn hole(u0: f64, v0: f64, r: f64) -> Piece {
     }
 }
 
-/// One face on the unit sphere whose loops are each one piece.
 fn face(same_sense: bool, loops: Vec<Piece>) -> Brep {
     pieces_face(
         same_sense,
@@ -240,8 +229,6 @@ fn face(same_sense: bool, loops: Vec<Piece>) -> Brep {
     )
 }
 
-/// The cap of the traced loops of `brep` is `expected` and holds the `v`
-/// range of its hole.
 fn assert_traced_cap(brep: &Brep, expected: [f64; 2]) {
     let exact = exact_points(brep, 0, &sphere(1.0), brep, TOLERANCE).expect("traced loops");
     let cap = pole_cap(0, &sphere(1.0), brep.faces[0].same_sense, &exact.loops).unwrap();
@@ -267,7 +254,6 @@ fn a_traced_hole_lies_in_the_lower_cap() {
     assert_traced_cap(&brep, [-FRAC_PI_2, LATITUDE]);
 }
 
-/// The `v` range that [`face_box`] gives the one face of `brep`.
 fn latitude_box(brep: &Brep) -> [f64; 2] {
     face_box(brep, 0, &sphere(1.0), brep, TOLERANCE).unwrap().0[1]
 }
@@ -278,8 +264,6 @@ fn the_box_of_a_traced_cap_reaches_its_pole() {
     assert_cap(Some(latitude_box(&brep)), [LATITUDE, FRAC_PI_2]);
 }
 
-/// A face that lists a loop the B-rep does not hold keeps the range of the
-/// pcurves of the loops it has.
 #[test]
 fn a_face_with_a_missing_loop_keeps_the_range_of_its_pcurves() {
     let mut brep = face(true, vec![rim(LATITUDE, true)]);

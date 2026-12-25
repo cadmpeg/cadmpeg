@@ -27,7 +27,6 @@ fn recipe_side(
     }
 }
 
-/// A reference context that states its shared edge slots alone.
 fn shared_edge_context(
     reference_ordinal: u32,
     shared_edge_slots: Vec<i64>,

@@ -326,9 +326,6 @@ fn verify_delta_marks(records: &DeltasRecords<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// Verify that `marks` forms one rooted ordered tree reachable from its unique
-/// initial mark via `first_following` and `next_sibling`, with matching
-/// `preceding` and `prev_sibling` back-links and no detached nodes or cycles.
 fn check_pmark_tree(marks: &BTreeMap<u32, PmarkState>) -> Result<(), String> {
     let mut root: Option<u32> = None;
     for (&xmt, &mark) in marks {
@@ -378,7 +375,6 @@ fn check_pmark_tree(marks: &BTreeMap<u32, PmarkState>) -> Result<(), String> {
     Ok(())
 }
 
-/// What the bodies of a saved partition or transmit are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Content {
     /// `STREAM<n>`: the body state of the document.
@@ -387,7 +383,6 @@ pub(crate) enum Content {
     Construction,
 }
 
-/// The framing kind of a saved kernel body stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// A `.P_B` partition stream.
@@ -396,7 +391,6 @@ pub(crate) enum Kind {
     Transmit,
 }
 
-/// One classified kernel body stream under `PARASOLID/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stream<'a> {
     pub(crate) content: Content,
@@ -404,7 +398,6 @@ pub(crate) struct Stream<'a> {
     pub(crate) index: &'a str,
 }
 
-/// Classify the saved partition or transmit stream at `path`.
 pub(crate) fn classify(path: &str) -> Option<Stream<'_>> {
     let (storage, name) = path.split_once('/')?;
     if !storage.eq_ignore_ascii_case("PARASOLID") {
@@ -445,7 +438,6 @@ pub(crate) fn classify(path: &str) -> Option<Stream<'_>> {
     None
 }
 
-/// The content of the saved partition or transmit at `path`, or `None` for another stream.
 pub(crate) fn content(path: &str) -> Option<Content> {
     classify(path).map(|stream| stream.content)
 }
@@ -483,7 +475,6 @@ fn has_stream_subindex(stem: &str, marker: &str) -> bool {
         && second.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// Classify a non-primary partition or transmit stream under `PARASOLID/`.
 pub(crate) fn classify_other(path: &str) -> Option<OtherKind> {
     let upper = path.to_ascii_uppercase();
     let rest = upper.strip_prefix("PARASOLID/")?;
@@ -507,7 +498,6 @@ pub(crate) fn classify_other(path: &str) -> Option<OtherKind> {
     })
 }
 
-/// Whether `path` names a partition or transmit stream of another role than [`Content`].
 #[cfg(test)]
 pub(crate) fn is_other(path: &str) -> bool {
     classify_other(path).is_some()

@@ -34,10 +34,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::brep::{Curve, Curve2, Edge, Face, Frame, Surface};
 
-/// A 3-vector.
 pub(super) type V3 = [f64; 3];
 
-/// Relative step of a finite-difference partial on a NURBS form.
 const DIFFERENCE_STEP: f64 = 1.0e-6;
 
 fn sub(a: V3, b: V3) -> V3 {
@@ -69,13 +67,10 @@ fn vector(a: V3) -> Vector3 {
     Vector3::new(a[0], a[1], a[2])
 }
 
-/// The axis of a frame: x × y.
 fn frame_axis(frame: &Frame) -> V3 {
     cross(frame.x_axis, frame.y_axis)
 }
 
-/// The angle in `[0, 2π)` of `offset` in the plane of `reference` and
-/// `transverse`, the coordinates scaled by `[1 / a, 1 / b]`.
 fn angle(offset: V3, reference: V3, transverse: V3, radii: [f64; 2]) -> f64 {
     let turn =
         (dot(offset, transverse) / radii[1]).portable_atan2(dot(offset, reference) / radii[0]);
@@ -86,12 +81,10 @@ fn angle(offset: V3, reference: V3, transverse: V3, radii: [f64; 2]) -> f64 {
     }
 }
 
-/// The point of a homogeneous row.
 fn projected([x, y, z, weight]: [f64; 4]) -> Option<V3> {
     (weight != 0.0).then(|| [x / weight, y / weight, z / weight])
 }
 
-/// The point of a spline or rational spline curve at `t`.
 fn curve_point(curve: &Curve, t: f64) -> Option<V3> {
     match curve {
         Curve::Spline { knots, points } => {
@@ -105,7 +98,6 @@ fn curve_point(curve: &Curve, t: f64) -> Option<V3> {
     }
 }
 
-/// The rows of a net blended along both axes at `(u, v)`.
 fn blended<const D: usize>(
     [u_knots, v_knots]: [&[f64]; 2],
     rows: &[Vec<[f64; D]>],
@@ -119,7 +111,6 @@ fn blended<const D: usize>(
     })
 }
 
-/// The point of a spline or rational spline surface at `(u, v)`.
 fn surface_point(surface: &Surface, u: f64, v: f64) -> Option<V3> {
     match surface {
         Surface::Spline {
@@ -136,8 +127,6 @@ fn surface_point(surface: &Surface, u: f64, v: f64) -> Option<V3> {
     }
 }
 
-/// The point and natural normal of a spline or rational spline surface at
-/// `(u, v)`, by central differences.
 fn surface_normal(surface: &Surface, [u, v]: [f64; 2], steps: [f64; 2]) -> Option<(V3, V3)> {
     let at = |u, v| surface_point(surface, u, v);
     let du = sub(at(u + steps[0], v)?, at(u - steps[0], v)?);
@@ -145,17 +134,12 @@ fn surface_normal(surface: &Surface, [u, v]: [f64; 2], steps: [f64; 2]) -> Optio
     Some((at(u, v)?, cross(du, dv)))
 }
 
-/// The neutral carrier of an edge.
 pub(super) struct CurveCarrier {
-    /// The carrier.
     pub(super) geometry: SolvedCurveGeometry,
-    /// The edge's interval on the carrier, min < max.
     pub(super) interval: [f64; 2],
-    /// Whether the carrier is the leader of a surface intersection.
     pub(super) approximated: bool,
 }
 
-/// Why an edge has no neutral carrier.
 pub(super) type Refusal = &'static str;
 
 fn nurbs_curve(curve: &Curve) -> Result<SolvedCurveGeometry, Refusal> {
@@ -210,8 +194,6 @@ fn nurbs_curve(curve: &Curve) -> Result<SolvedCurveGeometry, Refusal> {
         .map_err(|_| "a spline is not an admitted NURBS curve")
 }
 
-/// The neutral carrier of `edge`, whose start and end vertices are at
-/// `ends`; `closed` when they are one vertex.
 pub(super) fn edge_carrier(
     edge: &Edge,
     ends: [V3; 2],
@@ -325,7 +307,6 @@ pub(super) fn edge_carrier(
     }
 }
 
-/// The plane of a circular or elliptic turn.
 struct Turn {
     /// The axis the angles turn about.
     axis: V3,
@@ -365,7 +346,6 @@ impl Turn {
     }
 }
 
-/// How the pcurves of a face reach its neutral carrier's (u, v).
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Transfer {
     /// `(u', v') = M (u, v) + c`.
@@ -376,15 +356,10 @@ pub(super) enum Transfer {
 
 const IDENTITY: Transfer = Transfer::Map([[1.0, 0.0], [0.0, 1.0]], [0.0, 0.0]);
 
-/// The neutral carrier of a face.
 pub(super) struct SurfaceCarrier {
-    /// The carrier.
     pub(super) geometry: SolvedSurfaceGeometry,
-    /// How the pcurves transfer.
     pub(super) transfer: Transfer,
-    /// Whether the carrier's normal is the face's natural normal.
     pub(super) agrees: bool,
-    /// The procedural definition that the carrier drops.
     pub(super) reduced: Option<crate::loss::SolidcraftLossCode>,
 }
 
@@ -448,7 +423,6 @@ fn nurbs_surface(surface: &Surface) -> Result<SolvedSurfaceGeometry, Refusal> {
         .map_err(|_| "a spline surface is not an admitted NURBS surface")
 }
 
-/// The neutral natural normal of an analytic carrier at `at`, a point on it.
 fn analytic_normal(surface: &Surface, at: V3) -> Option<V3> {
     match surface {
         Surface::Plane { u_axis, v_axis, .. } => unit(cross(*u_axis, *v_axis)),
@@ -485,8 +459,6 @@ fn analytic_normal(surface: &Surface, at: V3) -> Option<V3> {
     }
 }
 
-/// Whether the natural normal of `form` agrees with the analytic carrier's,
-/// voted at the centre and the quarter points of `domain`.
 fn form_agrees(surface: &Surface, form: &Surface, domain: [[f64; 2]; 2]) -> Option<bool> {
     let steps = [
         DIFFERENCE_STEP * (domain[0][1] - domain[0][0]).abs().max(1.0),
@@ -539,7 +511,6 @@ fn plane(origin: V3, u_axis: V3, v_axis: V3) -> Result<SurfaceCarrier, Refusal> 
     })
 }
 
-/// The neutral carrier of `face`.
 pub(super) fn face_carrier(face: &Face) -> Result<SurfaceCarrier, Refusal> {
     let analytic = |geometry| SurfaceCarrier {
         geometry,
@@ -634,7 +605,6 @@ pub(super) fn face_carrier(face: &Face) -> Result<SurfaceCarrier, Refusal> {
     Ok(carrier)
 }
 
-/// The neutral pcurve of `pcurve` through `map` and `offset`.
 pub(super) fn pcurve(
     pcurve: &Curve2,
     map: [[f64; 2]; 2],

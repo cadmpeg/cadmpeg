@@ -35,8 +35,6 @@ fn stated(model: &cadmpeg_ir::document::Model) -> Vec<(&str, Option<&str>, Optio
         .collect()
 }
 
-/// The model that holds a definition of each context in `defined`, with
-/// an occurrence of each context in `placed`.
 fn component_model(defined: &[&str], placed: &[&str]) -> cadmpeg_ir::document::Model {
     let id = |context: &str| crate::record_ids::neutral_component_id(&guid(context));
     let mut model = cadmpeg_ir::document::Model::default();
@@ -55,8 +53,6 @@ fn component_model(defined: &[&str], placed: &[&str]) -> cadmpeg_ir::document::M
     model
 }
 
-/// The part numbers that `model` states after each `(record, part number)`
-/// of `stored` is stated, and the codes of the losses.
 fn state(
     model: &mut cadmpeg_ir::document::Model,
     root: Option<u64>,

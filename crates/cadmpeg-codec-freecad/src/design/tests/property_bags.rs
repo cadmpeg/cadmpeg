@@ -7,8 +7,6 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use std::io::Cursor;
 
-/// The source of one property bag and the pad whose `Length` expression
-/// `path` names its `ShankDiameter`.
 struct Bag<'a> {
     object_type: &'a str,
     proxy_type: &'a str,
@@ -88,8 +86,6 @@ fn document(bag: &Bag<'_>) -> String {
     )
 }
 
-/// The decoded IR of `bag` and whether its report drops a dependency of the
-/// pad's `Length`.
 fn decode(bag: &Bag<'_>) -> (CadIr, bool) {
     let decoded = FcstdCodec
         .decode(
@@ -114,7 +110,6 @@ fn parameter<'a>(
         .find(|parameter| parameter.id.as_str() == id)
 }
 
-/// Whether the pad's `Length` expression refers to the shank parameter.
 fn binds_shank(ir: &CadIr) -> bool {
     let length = parameter(ir, "fcstd:design:parameter#Pad:Length").expect("the pad length");
     json::to_value(&length.definition)

@@ -94,7 +94,6 @@ pub(crate) struct Morph {
     pub(crate) control: Control,
     pub(crate) captive_ids: Vec<Uuid>,
     pub(crate) localizers: Vec<Localizer>,
-    /// `None` where the record version stores no settings.
     pub(crate) settings: Option<MorphSettings>,
 }
 
@@ -233,8 +232,6 @@ fn control_child<T>(
     versioned_child(data, reader, archive, label, label, read)
 }
 
-/// Reads one anonymous child of major version one and advances past it. A
-/// version refusal calls the child `version_name`.
 fn versioned_child<T>(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
@@ -420,7 +417,6 @@ mod tests {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::options::NativeOption;
 
-    /// The document holding one morph object, decoded.
     fn decode_object(payload: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
         let mut scan = scan_with_objects(&[object_record_with_payload(
             ArchiveVersion::V5,
@@ -436,7 +432,6 @@ mod tests {
         segment_curve_payload(3, &[0.0, 0.0, 0.0, end, 0.0, 0.0])
     }
 
-    /// A cage morph of the version `2.minor`, with the captives `captives`.
     fn cage_morph(minor: i32, captives: &[[u8; 16]]) -> Vec<u8> {
         let mut transform = Vec::new();
         for value in [
@@ -546,8 +541,6 @@ mod tests {
         bytes
     }
 
-    /// A morph of the variant `code` between two children, with one localizer
-    /// that stores a curve and a surface.
     fn variant_morph(code: i32, start: &[u8], end: &[u8]) -> Vec<u8> {
         let optional = |payload: &[u8]| {
             versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &[&[1], payload].concat())

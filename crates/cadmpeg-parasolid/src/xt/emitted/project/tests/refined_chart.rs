@@ -35,7 +35,6 @@ const RADIUS: f64 = 10.0;
 /// The chordal error the chart states: above the sag of a chord over a
 /// sixteenth turn of the circle.
 const STATED_FIT_TOLERANCE: f64 = 0.2;
-/// The gap a refined edge end may keep from its vertex.
 const REFINED_END_GAP: f64 = 1.0e-4;
 /// The departure a refined polyline pcurve keeps from the circle: the sag of
 /// a chord over a 256th turn, 10 · (1 − cos(π/256)) ≈ 7.5e-4, with margin.
@@ -45,9 +44,6 @@ fn on_circle(angle: f64) -> Point3 {
     Point3::new(RADIUS * angle.cos(), RADIUS * angle.sin(), 0.0)
 }
 
-/// A floor and a cylinder about the z axis meeting on a circle, charted by a
-/// polyline over a quarter turn at arc-length parameters, with one edge
-/// between two vertices on the circle whose tolerance the chart raised.
 fn charted_quarter_circle() -> ProjectedBrep {
     let surface = |name: &str, geometry: SolvedSurfaceGeometry| Surface {
         id: SurfaceId::mint(key(name)).unwrap(),
@@ -206,9 +202,6 @@ fn an_edge_keeps_the_tolerance_its_record_states_above_the_refined_chart() {
     assert_eq!(brep.edges[0].tolerance, record);
 }
 
-/// The charted quarter circle with a floor face whose loop uses the edge
-/// through the stored chart's polyline in the floor's parameters, stated to
-/// `STATED_FIT_TOLERANCE`.
 fn floor_face_on_quarter_circle() -> ProjectedBrep {
     let mut brep = charted_quarter_circle();
     let quarter = std::f64::consts::FRAC_PI_2;
@@ -274,9 +267,6 @@ fn floor_face_on_quarter_circle() -> ProjectedBrep {
     brep
 }
 
-/// Refinement refines the one chart of `brep` and restates its edge. The face
-/// pcurve becomes a B-spline that keeps to the quarter circle within its stated
-/// tolerance.
 #[track_caller]
 fn assert_pcurve_refined_onto_chart(ctx: &DecodeContext<'_>, brep: &mut ProjectedBrep) {
     let refined = refine_intersection_charts(ctx, None, brep).unwrap();

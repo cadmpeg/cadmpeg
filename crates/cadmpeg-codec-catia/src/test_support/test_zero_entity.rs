@@ -152,7 +152,6 @@ pub(crate) fn zero_entity_ownership_stream(face_count: u8) -> Vec<u8> {
     face_roster.into_iter().chain(shell).chain(body).collect()
 }
 
-/// Two oppositely oriented triangular faces with three source-closed physical edges.
 pub(crate) fn zero_entity_allocation_stream() -> Vec<u8> {
     fn tagged(record: &mut [u8], offset: usize, value: u32) {
         record[offset] = 0x10;

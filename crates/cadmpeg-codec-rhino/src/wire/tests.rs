@@ -4,7 +4,6 @@
 use super::{read_finite, Uuid};
 use crate::chunks::{BoundedReader, FramingError};
 
-/// A non-finite value is refused at its own first byte, not after the read.
 #[test]
 fn read_finite_refuses_a_nonfinite_value_at_its_first_byte() {
     let mut bytes = vec![0xa5, 0xa5, 0xa5];
@@ -58,8 +57,6 @@ fn parses_mixed_endian_uuid_and_nil_uuid() {
     );
 }
 
-/// A non-finite coordinate and an overflowing product are both refused, and
-/// the refusal names which of the two it is.
 #[test]
 fn scaled_coordinate_refuses_nonfinite_inputs_and_overflowing_products() {
     use super::Unscaled;

@@ -16,7 +16,6 @@ fn references(ids: &[u32]) -> Vec<u8> {
     payload
 }
 
-/// Append a face without a loop record in the stream.
 fn append_face(bytes: &mut Vec<u8>, id: u32, flag: u8) {
     let start = bytes.len();
     let mut payload = references(&[100, id + 1]);

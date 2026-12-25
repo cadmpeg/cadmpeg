@@ -2,8 +2,6 @@
 
 use crate::test_support::tokens_fixture::{push_u8_string, t_dbl};
 
-/// Build a synthetic ASM `BinaryFile8` BREP stream: a spec-shaped header
-/// followed by a couple of filler records and a `delta_state` history marker.
 pub(crate) fn synthetic_smbh() -> Vec<u8> {
     let mut b = Vec::new();
     b.extend_from_slice(b"ASM BinaryFile8");
@@ -48,7 +46,6 @@ pub(crate) fn smbh_header_prefix() -> Vec<u8> {
     b
 }
 
-/// Rewrite a `BinaryFile8` stream's save-format version word.
 pub(crate) fn with_save_format(mut smbh: Vec<u8>, version: u32) -> Vec<u8> {
     smbh[15..19].copy_from_slice(&version.to_le_bytes());
     smbh

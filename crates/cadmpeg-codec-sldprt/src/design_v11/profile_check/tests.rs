@@ -46,7 +46,6 @@ fn map(curves: &[(SketchEntityId, PlanarCurve)]) -> HashMap<&SketchEntityId, &Pl
     curves.iter().map(|(id, curve)| (id, curve)).collect()
 }
 
-/// The differences of a sketch of `curves` from the stored `loops`.
 fn check(curves: &[(&str, PlanarCurve)], loops: &[&[&str]]) -> Result<Vec<Difference>, Unchecked> {
     let ids = curves
         .iter()
@@ -60,7 +59,6 @@ fn check(curves: &[(&str, PlanarCurve)], loops: &[&[&str]]) -> Result<Vec<Differ
     compare(&sketch(), &loops, &curves)
 }
 
-/// A 50 by 30 rectangle, `l0` to `l3` counterclockwise from the origin.
 fn rectangle() -> Vec<(&'static str, PlanarCurve)> {
     let corners = [[0.0, 0.0], [50.0, 0.0], [50.0, 30.0], [0.0, 30.0]];
     ["l0", "l1", "l2", "l3"]
@@ -72,7 +70,6 @@ fn rectangle() -> Vec<(&'static str, PlanarCurve)> {
 
 const RECTANGLE: &[&str] = &["l0", "l1", "l2", "l3"];
 
-/// The upper half of a ring about the origin, radii 5 and 10, and its loop.
 fn c_ring() -> Vec<(&'static str, PlanarCurve)> {
     vec![
         ("outer", arc(10.0, 0.0, PI)),
@@ -271,8 +268,6 @@ fn a_second_copy_of_a_stored_curve_is_a_duplicate() {
     );
 }
 
-/// The stored profile holds the circle twice: two stored curves that repeat
-/// each other differ in nothing from the stored profile.
 #[test]
 fn stored_curves_that_repeat_each_other_differ_in_nothing() {
     let mut curves = rectangle();
@@ -284,8 +279,6 @@ fn stored_curves_that_repeat_each_other_differ_in_nothing() {
     );
 }
 
-/// A line along the bottom edge from its middle to past the corner: the
-/// part along the edge repeats it, and the part past the corner dangles.
 #[test]
 fn a_line_along_part_of_a_stored_curve_repeats_that_part() {
     let mut curves = rectangle();
@@ -296,9 +289,6 @@ fn a_line_along_part_of_a_stored_curve_repeats_that_part() {
     );
 }
 
-/// Two circles joined by the two lines that touch both: the stored profile
-/// is the circles, and the lines and the circles also bound the web between
-/// them.
 #[test]
 fn lines_that_end_on_circles_close_a_region_through_them() {
     let curves = vec![
@@ -323,8 +313,6 @@ fn a_line_ending_mid_span_on_two_edges_is_an_internal_edge() {
     );
 }
 
-/// A line across the rectangle and past both sides: the part inside splits
-/// it, and the parts outside dangle.
 #[test]
 fn a_line_crossing_the_profile_is_cut_where_it_crosses() {
     let mut curves = rectangle();
@@ -335,10 +323,6 @@ fn a_line_crossing_the_profile_is_cut_where_it_crosses() {
     );
 }
 
-/// The top edge has state `0`, as do a second copy of the bottom edge and
-/// a rectangle around the profile: the profile closes only through the top
-/// edge, so every curve of state `0` of the sketch is needed. Where the top
-/// edge has state `1`, none is.
 #[test]
 fn state_zero_curves_are_needed_where_live_curves_close_only_through_them() {
     let rectangle = rectangle();
@@ -417,7 +401,6 @@ fn stored_regions_keep_holes_with_their_nearest_outer_boundary() {
     );
 }
 
-/// The whole chains of `curves` by their keys.
 fn chains(curves: &[(&str, PlanarCurve)]) -> Option<Vec<Vec<String>>> {
     let ids = curves
         .iter()
@@ -478,7 +461,6 @@ fn a_profile_that_the_sketch_holds_no_curve_of_is_only_missing() {
     );
 }
 
-/// More curves than an arrangement holds.
 const MANY_CURVES: usize = 2049;
 
 #[test]

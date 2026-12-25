@@ -21,7 +21,6 @@ const OWNER: u32 = 95;
 const FINAL_REFERENCE: u32 = OWNER + 2;
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-/// An admitted to-object frame.
 #[derive(Clone, Copy, Debug)]
 enum Form {
     OneSided,
@@ -122,8 +121,6 @@ impl Fixture {
         }
     }
 
-    /// Body group, profile group, axis group, one target group per side, the
-    /// owner, and the final reference; each group is followed by its member.
     fn table(&self) -> Vec<u32> {
         let mut table = Vec::new();
         if self.form.boolean() {
@@ -140,7 +137,6 @@ impl Fixture {
         table
     }
 
-    /// The side-one target, and the side-two target of a two-sided scope.
     fn targets(&self) -> (u32, Option<u32>) {
         match (self.form.two_sided(), self.swapped_targets) {
             (false, _) => (FIRST_TARGET, None),
@@ -149,8 +145,6 @@ impl Fixture {
         }
     }
 
-    /// The scope frame. The kind is the localized `Révolution`, and zero
-    /// padding brings the token-independent frame to its admitted length.
     fn bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, *b"331", SCOPE);

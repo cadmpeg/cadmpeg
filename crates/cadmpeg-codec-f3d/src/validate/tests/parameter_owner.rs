@@ -21,9 +21,6 @@ fn header(record_index: u32, byte_offset: u64) -> DesignRecordHeader {
     }
 }
 
-/// One sketch-dimension owner, parameter, and companion at consecutive record
-/// indices from `owner_index`, stored with `scope_record_index` and
-/// `local_ordinal`.
 fn add_dimension(
     ir: &mut cadmpeg_ir::document::CadIr,
     owner_index: u32,
@@ -33,8 +30,6 @@ fn add_dimension(
     add_dimension_with(ir, owner_index, scope_record_index, local_ordinal, None);
 }
 
-/// The texts of a text parameter and its owner, and the owner's evaluated
-/// value offset relative to the record base.
 struct TextLink<'a> {
     parameter: &'a str,
     owner: &'a str,

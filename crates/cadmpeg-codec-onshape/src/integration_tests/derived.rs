@@ -565,7 +565,6 @@ fn derived_boolean_dependencies_follow_stored_operand_order() {
     );
 }
 
-/// The fixture with its host studio renamed, folder and manifest included.
 fn renamed_host(id: &str) -> Vec<u8> {
     let bytes = fixture("derived");
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
@@ -900,10 +899,8 @@ fn derived_feature_retains_referenced_part_studio_for_both_spellings() {
     }
 }
 
-/// The loss that [`charging_codec`] states for each STEP export.
 const STEP_LOSS: &str = "the test decoder left a face out";
 
-/// The codec with a STEP decoder that reports one loss for each export.
 fn charging_codec() -> crate::OnshapeCodec {
     use cadmpeg_ir::codec::{Codec, CodecBackend};
     crate::OnshapeCodec::new(|ctx, view| {

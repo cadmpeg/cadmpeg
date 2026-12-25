@@ -2,7 +2,6 @@
 use super::*;
 use crate::math::{Point2, Point3};
 
-/// The number that a search of every point in order gives.
 fn linear_weld<P: Copy + Into<[f64; N]>, const N: usize>(
     points: &mut Vec<P>,
     point: P,

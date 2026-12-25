@@ -1010,11 +1010,6 @@ fn cumulative_l8_domain_fixtures_validate_without_loss() {
     }
 }
 
-/// Fuzzer bytes whose first control byte selects IGES 5.2 with a digest-breaking
-/// source edit. The writer plans the parsed document, writes it, and decodes the
-/// output. Decode degrades the mutated cube to ownerless support geometry, so
-/// re-planning the decoded document with its source fidelity writes the empty
-/// file and charges `export:output.empty`.
 const WRITER_REPLAY_CRASH: &[u8] = include_bytes!("test_support/fuzz_iges_writer_replay_crash.bin");
 
 #[test]

@@ -400,8 +400,6 @@ fn the_first_marker_byte_is_the_full_length_flag() {
     assert!(invalid.decode().is_none());
 }
 
-/// The bytes of `fixture` with the compact construction marker and the extended
-/// compact trailer, which names Hole 94.
 fn hole_owned(fixture: &Fixture) -> Vec<u8> {
     use crate::layout::thread_extended_standard_trailer as standard_trailer;
     use crate::layout::thread_standard_construction_tail as scalar;

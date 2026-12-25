@@ -45,8 +45,6 @@ pub(super) const EPS_ROLLING_BALL_RADIUS: f64 = 1.0e-9;
 pub(super) const ROLLING_BALL_KNOTS: &str =
     "rolling-ball jet knots must be finite and strictly increasing";
 
-/// Refuse a site whose radii are not finite, whose first radius is not
-/// positive, or whose two radii disagree beyond the relative tolerance.
 pub(super) fn admit_rolling_ball_radii(
     site: &RollingBallJetSite<FiniteReal, FiniteVector3, FinitePoint3>,
 ) -> Result<(), &'static str> {
@@ -822,7 +820,6 @@ pub enum BlendRadiusLaw {
     },
 }
 
-/// The refusal of a blend radius law with a non-finite radius.
 pub(super) const NON_FINITE_BLEND_RADIUS: ProceduralGeometryError =
     ProceduralGeometryError::Payload("blend radius law is not finite");
 

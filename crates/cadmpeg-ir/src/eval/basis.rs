@@ -98,8 +98,6 @@ pub(super) fn bspline_span<'ctx, 'arena: 'ctx>(
     Ok(Some(lo))
 }
 
-/// The knot span that holds `t`, without charges, counting in `steps` the
-/// steps of its search.
 #[inline]
 pub(super) fn bspline_span_counting(
     knots: &[f64],
@@ -134,7 +132,6 @@ pub(super) fn bspline_span_counting(
     Some(lo)
 }
 
-/// [`bspline_span`] without charges, checking an optional `hint` span first.
 pub(super) fn bspline_span_hinted(
     knots: &[f64],
     degree: usize,
@@ -204,9 +201,6 @@ pub(super) fn bspline_basis(
     Some(values)
 }
 
-/// Writes the non-zero basis values at `t` for `span` into `values`, which
-/// holds exactly `degree + 1` entries. `None` states a buffer of another
-/// length, or a term that left the finite range.
 pub(super) fn fill_bspline_basis<'ctx, 'arena: 'ctx>(
     admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
     knots: &[f64],
@@ -291,9 +285,6 @@ pub(super) fn fill_bspline_basis<'ctx, 'arena: 'ctx>(
     Ok(Some(()))
 }
 
-/// The recurrence of [`fill_bspline_basis`] without charges where each knot
-/// distance and its sum is finite. `None` states another case, which the
-/// charged recurrence decides.
 fn fill_bspline_basis_ratios(
     knots: &[f64],
     degree: usize,
@@ -319,7 +310,6 @@ fn fill_bspline_basis_ratios(
     Some(())
 }
 
-/// Inspect the finite range of a basis, admitting input-sized visits first.
 pub(super) fn all_finite(scratch: &decode::Scratch<'_, '_>, values: &[f64]) -> Option<bool> {
     let first_non_finite = values.iter().position(|value| !value.is_finite());
     let steps = if values.len() > 2 {
@@ -359,8 +349,6 @@ fn nan_quotient(scratch: &decode::Scratch<'_, '_>, lanes: Option<[FiniteReal; 3]
     Some(quotient.map_or(f64::NAN, FiniteReal::get))
 }
 
-/// The derivative basis of `degree` at `span`, over the level one degree
-/// below it that `lower_level` forms.
 fn differentiated_basis(
     scratch: &decode::Scratch<'_, '_>,
     knots: &[f64],
@@ -432,11 +420,6 @@ pub(super) fn bspline_basis_derivative(
     })
 }
 
-/// One derivative level over `lower`, the level below it, as
-/// [`bspline_basis_derivative`] forms it when every knot difference is
-/// finite, with the steps of its inline window paid in one charge. `None`
-/// states another case, or a slice that cannot pay at once, and charges
-/// nothing.
 fn finite_derivative_level(
     scratch: &decode::Scratch<'_, '_>,
     knots: &[f64],
@@ -484,7 +467,6 @@ fn finite_derivative_level(
     Some(decode::SupportValues::Inline { values, len })
 }
 
-/// The basis has `degree + 1` values, at most the admitted control count.
 pub(super) fn bspline_basis_second_derivative(
     scratch: &decode::Scratch<'_, '_>,
     knots: &[f64],

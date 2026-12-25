@@ -3,8 +3,6 @@
 
 use cadmpeg_ir::math::portable::Portable;
 
-/// The linear display colour that stands for a stated absence of one, where a
-/// primvar needs a value for each element.
 pub(crate) const UNSTATED: [f64; 3] = [0.5; 3];
 
 pub(crate) fn encode(value: f64) -> f64 {

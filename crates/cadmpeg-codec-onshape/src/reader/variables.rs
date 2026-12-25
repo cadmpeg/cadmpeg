@@ -53,7 +53,6 @@ pub(super) fn is_reference(feature: &Value) -> bool {
             .is_some_and(|bt| bt.starts_with("BTMVariableStudioReference"))
 }
 
-/// Each name the features bind, with the number of unsuppressed features that bind it.
 pub(super) fn timeline_defined_names(
     bundle: &Bundle<'_>,
     manifest: &Value,

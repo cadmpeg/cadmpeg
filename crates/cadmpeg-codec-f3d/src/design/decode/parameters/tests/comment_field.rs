@@ -10,7 +10,6 @@ fn text_field(text: &str) -> Vec<u8> {
     field
 }
 
-/// A wide discriminator-6 owned dimension parameter with the given comment.
 fn wide_owned(comment: &str) -> Vec<u8> {
     let mut frame = owned_dimension_record();
     frame[31..35].copy_from_slice(&3u32.to_le_bytes());
@@ -21,7 +20,6 @@ fn wide_owned(comment: &str) -> Vec<u8> {
     frame
 }
 
-/// A wide discriminator-6 document parameter with the given comment.
 fn wide_document(comment: &str) -> Vec<u8> {
     let mut frame = parameter_record(None, "12 mm", "User Parameter", Some("mm"), "uf", 1.2);
     widen_discriminator(&mut frame, 6);
@@ -31,8 +29,6 @@ fn wide_document(comment: &str) -> Vec<u8> {
     frame
 }
 
-/// An eleven-byte discriminator-6 document parameter with the given comment
-/// and the ten-byte expression trailer.
 fn eleven_byte_document(comment: &str) -> Vec<u8> {
     let mut frame = parameter_record(None, "37 mm", "User Parameter", Some("mm"), "w", 3.7);
     frame[22..30].copy_from_slice(&6u64.to_le_bytes());

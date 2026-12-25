@@ -42,8 +42,6 @@ fn copious_note(entry: &DirectoryEntry, reason: fmt::Arguments<'_>) -> LossNote 
     )
 }
 
-/// Pushes the loss of a copious entity that the projection gives up for
-/// `cause`.
 fn push_copious_loss(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -93,8 +91,6 @@ fn presentation_form(form: i64) -> bool {
     matches!(form, 20 | 21 | 31..=38 | 40)
 }
 
-/// Whether a Type 106 entity of `form` carries model geometry: points or a
-/// path.
 pub(crate) fn geometry_form(form: i64) -> bool {
     expected_interpretation(form).is_some() && !presentation_form(form)
 }

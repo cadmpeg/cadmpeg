@@ -49,50 +49,28 @@ use geometry::{
 };
 use text::{apply_colour, decode_alignment, format_named_style, text_rotation};
 
-/// Millimetres per metre.
 const MM_PER_M: f64 = super::shape::MILLIMETRES_PER_METRE;
-/// Option key storing one sheet axis (the Y height in metres).
 const KEY_FIT_WIDTH: &str = "fit width";
-/// Option key storing the other sheet axis (the X width in metres).
 const KEY_FIT_HEIGHT: &str = "fit height";
-/// Option key storing a display name.
 const KEY_NAME: &str = "name";
-/// Option key storing a view hyperlink target (`sheet<S>/view<V>`).
 const KEY_VIEWLINK: &str = "viewlink";
-/// Segment prefix for drawing sheets.
 const PREFIX_SHEET: &str = "sheet";
-/// Segment prefix for views.
 const PREFIX_VIEW: &str = "view";
-/// Segment prefix for border/title-block views.
 const PREFIX_BORDERVIEW: &str = "borderview";
-/// Segment prefix for layer segments.
 const PREFIX_LAYER: &str = "layer";
-/// Segment name holding 2D drawing content.
 const SEG_2DMODEL: &str = "2dmodel";
-/// Segment name holding 3D model references and view orientation.
 const SEG_3DMODEL: &str = "3dmodel";
-/// Segment name holding hole axis markers.
 const SEG_HOLE_MARKERS: &str = "hole markers";
-/// Segment name holding per-view bitmap placeholders.
 const SEG_TEXTURES: &str = "textures";
-/// Segment name under `textures` holding per-view grids.
 const SEG_PERVIEW: &str = "perview";
-/// Segment name holding a display name text slot.
 const SEG_NAME: &str = "name";
-/// Attribute name storing curve style metadata.
 const ATTR_CURVE_STYLE: &str = "edrawings.curve_style";
-/// Attribute name storing stream line-style definitions (`J`).
 const ATTR_LINE_STYLE: &str = "edrawings.line_style";
-/// Attribute name storing text colour on drawing annotations.
 const ATTR_TEXT_COLOUR: &str = "edrawings.text_colour";
-/// Operation name for entity admission while emitting drawings.
 const ADMIT_DRAWINGS: &str = "edrawings_drawings";
-/// Batch size for incremental entity admission during drawing walks.
 const ADMIT_BATCH: usize = 256;
-/// Retained bytes charged per drawing text annotation record overhead.
 const TEXT_OVERHEAD_BYTES: u64 = 128;
 
-/// Parses a segment name matching `<prefix><canonical-nonneg-digits>`.
 fn indexed_name(name: &str, prefix: &str) -> Option<usize> {
     if !super::structure::is_numbered(name, prefix) {
         return None;
@@ -100,8 +78,6 @@ fn indexed_name(name: &str, prefix: &str) -> Option<usize> {
     name.strip_prefix(prefix)?.parse::<usize>().ok()
 }
 
-/// Extracts a display name from a segment's `name=` option or `name/` slot text.
-/// Returns `(name, slot_id, assumed_narrow_encoding)`.
 fn segment_display_name(
     tree: &SegmentTree<'_>,
     seg_id: SegmentId,
@@ -142,12 +118,10 @@ fn segment_display_name(
     (None, None, false)
 }
 
-/// Returns direct children of `id` from `tree`.
 fn seg_children<'t>(tree: &'t SegmentTree<'_>, id: SegmentId) -> &'t [SegmentId] {
     tree.segment(id).map_or(&[], |s| s.children.as_slice())
 }
 
-/// Returns the first direct child of `parent` whose name equals `name`.
 fn seg_child_named(tree: &SegmentTree<'_>, parent: SegmentId, name: &str) -> Option<SegmentId> {
     seg_children(tree, parent)
         .iter()
@@ -155,8 +129,6 @@ fn seg_child_named(tree: &SegmentTree<'_>, parent: SegmentId, name: &str) -> Opt
         .find(|&child| tree.segment(child).is_some_and(|s| s.name == name))
 }
 
-/// Checks whether a segment is a drawing sheet (`fit width`/`fit height` or a
-/// `view<M>`/`borderview<M>` child with `2dmodel`).
 fn is_drawing_sheet(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
     if let Some(segment) = tree.segment(seg_id) {
         let mut has_fit = false;
@@ -181,8 +153,6 @@ fn is_drawing_sheet(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
     })
 }
 
-/// Extracts sheet dimensions from `fit width` / `fit height` (metres -> mm).
-/// `fit height` spans X (width) and `fit width` spans Y (height).
 fn sheet_size(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (Option<SheetSize>, bool) {
     let Some(segment) = tree.segment(seg_id) else {
         return (None, false);
@@ -210,7 +180,6 @@ fn sheet_size(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (Option<SheetSize>, 
     (Some(SheetSize { width, height }), true)
 }
 
-/// Inherited style state while walking a `2dmodel` subtree.
 #[derive(Debug, Default, Clone)]
 struct StyleState {
     transform: Affine2D,
@@ -317,7 +286,6 @@ impl StyleState {
     }
 }
 
-/// Deduplication key for curve style `SourceAttribute`s.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct CurveStyleKey {
     rgb: Option<[u8; 3]>,
@@ -335,7 +303,6 @@ impl CurveStyleKey {
     }
 }
 
-/// Collected drawing text awaiting emission as a `PmiAnnotation`.
 struct CollectedText {
     text: String,
     at_mm: [f64; 2],
@@ -347,21 +314,18 @@ struct CollectedText {
     layer: Option<String>,
 }
 
-/// Collected drawing layer metadata.
 #[derive(Default)]
 struct LayerMeta {
     visible: Option<bool>,
     items: BTreeSet<InstanceTarget<PresentationItem>>,
 }
 
-/// Hyperlink target collected inside a view's `2dmodel` subtree.
 struct Hyperlink {
     target_sheet: usize,
     target_view: usize,
     label: Option<String>,
 }
 
-/// Accumulated outputs of walking one `2dmodel` subtree.
 #[derive(Default)]
 struct Collected2d {
     curves: Vec<(DrawingCurve, CurveStyleKey, Option<String>)>,
@@ -370,7 +334,6 @@ struct Collected2d {
     assets: Vec<AssetId>,
 }
 
-/// Extracted orientation, clip region, and span of a `view<M>/3dmodel` segment.
 struct Model3dInfo {
     direction: Option<NonzeroVector<3>>,
     x_direction: Option<NonzeroVector<3>>,
@@ -378,7 +341,6 @@ struct Model3dInfo {
     span: Option<Span>,
 }
 
-/// Accumulation buffers and loss counters for one drawing emit pass.
 struct Collector<'a, 't, 'c, 'd> {
     ctx: &'c DecodeContext<'a>,
     tree: &'t SegmentTree<'a>,
@@ -537,7 +499,6 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         }
     }
 
-    /// Collects all `J` line-style definitions anywhere in the tree.
     fn collect_line_styles(&mut self, seg_id: SegmentId) {
         let Some(segment) = self.tree.segment(seg_id) else {
             return;
@@ -554,7 +515,6 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         }
     }
 
-    /// Counts per-view texture placeholder segments (`textures/perview/view*`).
     fn count_perview_bitmaps(&mut self, sheet_seg: SegmentId) {
         let Some(textures) = seg_child_named(self.tree, sheet_seg, SEG_TEXTURES) else {
             return;
@@ -576,8 +536,6 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         }
     }
 
-    /// Extracts view orientation `(direction, x_direction)`, clip region, and
-    /// `structure` node spans from a `view<M>/3dmodel` segment.
     fn inspect_3dmodel(&self, seg_3d: SegmentId) -> Result<Model3dInfo, CodecError> {
         let Some(seg) = self.tree.segment(seg_3d) else {
             return Ok(Model3dInfo {
@@ -626,9 +584,6 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         })
     }
 
-    /// Walks a `2dmodel` segment subtree, collecting curves, texts, style keys,
-    /// embedded assets, and hyperlinks. Returns the segment's final style state
-    /// so reopened side objects bound by `q` after `)` inherit it.
     fn walk_2d(
         &mut self,
         seg_id: SegmentId,
@@ -973,8 +928,6 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         Ok(Some(id))
     }
 
-    /// Emits grouped `SourceAttribute` records for curve styles on `target_id`
-    /// and records layer membership via `PresentationItem::Source`.
     fn emit_curve_styles_and_layers(
         &mut self,
         target_id: &DrawingId,
@@ -1028,8 +981,6 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         }
     }
 
-    /// Emits collected texts as `PmiAnnotation`s placed on `on_drawing` in that
-    /// drawing's sheet-scale frame (scaled by `scale` and rotated by `rot`).
     fn emit_texts(
         &mut self,
         on_drawing: &DrawingId,
@@ -1096,7 +1047,6 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
     }
 }
 
-/// Pre-indexed emitted occurrence ids and node spans for fast `view.shows` queries.
 struct ShowsIndex<'i> {
     emitted_occs: BTreeSet<&'i str>,
     sole_product: Option<cadmpeg_ir::ids::ProductDefinitionId>,
@@ -1157,7 +1107,6 @@ impl<'i> ShowsIndex<'i> {
     }
 }
 
-/// Classification of a `view<M>/2dmodel` segment's modelling matrix.
 enum ViewPlacement {
     Absent,
     Uniform {
@@ -1172,8 +1121,6 @@ enum ViewPlacement {
     Invalid,
 }
 
-/// Extracts `View`'s 2D placement from its `2dmodel` segment and counts extra
-/// non-identity root matrices.
 fn view_2d_placement(tree: &SegmentTree<'_>, seg_2d: Option<SegmentId>) -> (ViewPlacement, usize) {
     let Some(seg_id) = seg_2d else {
         return (ViewPlacement::Absent, 0);
@@ -1212,7 +1159,6 @@ fn view_2d_placement(tree: &SegmentTree<'_>, seg_2d: Option<SegmentId>) -> (View
     (placement.unwrap_or(ViewPlacement::Absent), extra)
 }
 
-/// Detects whether adding derivation `from -> to` would form a cycle.
 fn creates_cycle(from: &DrawingId, to: &DrawingId, edges: &BTreeMap<DrawingId, DrawingId>) -> bool {
     let mut cur = to;
     let mut visited = BTreeSet::new();
@@ -1228,7 +1174,6 @@ fn creates_cycle(from: &DrawingId, to: &DrawingId, edges: &BTreeMap<DrawingId, D
     true
 }
 
-/// Derives a `ViewDerivation` kind from a view name or hyperlink label.
 fn derivation_from_label(target: DrawingId, label: &str) -> Option<ViewDerivation> {
     let upper = label.to_ascii_uppercase();
     if upper.contains("DETAIL") {
@@ -1252,10 +1197,6 @@ fn derivation_from_label(target: DrawingId, label: &str) -> Option<ViewDerivatio
     }
 }
 
-/// Emits all drawing sheets, templates, views, clips, curves, texts, layers,
-/// style attributes, and assets found in `tree`, recording handled reopened
-/// objects and text slots in `claimed`. Returns `true` when at least one
-/// drawing sheet was emitted.
 pub(super) fn emit<'a>(
     ctx: &DecodeContext<'a>,
     tree: &SegmentTree<'a>,

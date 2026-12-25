@@ -9,7 +9,6 @@ use super::{finite_f64_le as finite, read_lane};
 
 const MAP_ARITHMETIC_ULPS: f64 = 32.0;
 
-/// Relative distance within which a parameter is a stored sample site.
 const EPS_CORRESPONDENCE_SITE: f64 = 1.0e-9;
 
 /// A support's ordered reference facet and its useful parameter interval.
@@ -93,9 +92,6 @@ pub(crate) enum E5ParameterProgram {
 }
 
 impl E5ParameterProgram {
-    /// The reference parameter of a co-facet parameter, or the co-facet
-    /// parameter of a reference parameter when `to_reference` is false. A
-    /// sampled program answers at its stored sites only.
     fn image(&self, parameter: f64, to_reference: bool) -> Option<f64> {
         match self {
             Self::Identity => Some(parameter),
@@ -122,7 +118,6 @@ impl E5ParameterProgram {
     }
 }
 
-/// The curve support of an edge use of the result body.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum E5EdgeSupport {
     /// A complete boundary or intersection program.
@@ -140,7 +135,6 @@ pub(crate) enum E5EdgeSupport {
 }
 
 impl E5EdgeSupport {
-    /// Facets in source order; the reference facet comes first.
     pub(crate) fn pcurves(&self) -> &[u32] {
         match self {
             Self::Read(support) => support.pcurves(),
@@ -148,7 +142,6 @@ impl E5EdgeSupport {
         }
     }
 
-    /// The other facet of `pcurve`.
     pub(crate) fn other_facet(&self, pcurve: u32) -> Option<u32> {
         match *self.pcurves() {
             [reference, co] if reference != co && pcurve == reference => Some(co),
@@ -157,8 +150,6 @@ impl E5EdgeSupport {
         }
     }
 
-    /// The parameter of `pcurve` that corresponds to `parameter` on its other
-    /// facet.
     pub(crate) fn corresponding_parameter(&self, pcurve: u32, parameter: f64) -> Option<f64> {
         let Self::Read(E5CurveSupport {
             kind:
@@ -174,7 +165,6 @@ impl E5EdgeSupport {
         correspondence.program.image(parameter, pcurve == curves[0])
     }
 
-    /// Greatest distance between corresponding points of the two facets.
     pub(crate) fn map_accuracy(&self) -> Option<NonNegativeLength> {
         match self {
             Self::Read(E5CurveSupport {
@@ -186,8 +176,6 @@ impl E5EdgeSupport {
         }
     }
 
-    /// The map accuracy of a support that stores it a second time, bit for bit,
-    /// as the fit tolerance.
     pub(crate) fn confirmed_accuracy(&self) -> Option<NonNegativeLength> {
         match self {
             Self::Read(_) | Self::Facets { repeated: true, .. } => self.map_accuracy(),
@@ -195,7 +183,6 @@ impl E5EdgeSupport {
         }
     }
 
-    /// Whether this support has a second facet.
     pub(crate) fn is_intersection(&self) -> bool {
         match self {
             Self::Read(support) => support.is_intersection(),
@@ -205,7 +192,6 @@ impl E5EdgeSupport {
 }
 
 impl E5CurveSupport {
-    /// Facets in source order; the reference facet comes first.
     pub(crate) fn pcurves(&self) -> &[u32] {
         match &self.kind {
             E5CurveSupportKind::Boundary { reference_curve } => {
@@ -215,7 +201,6 @@ impl E5CurveSupport {
         }
     }
 
-    /// Whether this support has a second facet.
     pub(crate) fn is_intersection(&self) -> bool {
         matches!(self.kind, E5CurveSupportKind::Intersection { .. })
     }
@@ -386,7 +371,6 @@ fn support_header(payload: &[u8], position: &mut usize) -> Option<(u32, u8)> {
     Some((programs, mode))
 }
 
-/// Fields before the correspondence program.
 struct SupportHead {
     /// Record class. A two-reference class-`0xbf` record uses the
     /// class-`0xc0` productions.
@@ -423,15 +407,8 @@ fn support_head(class: u8, payload: &[u8]) -> Option<SupportHead> {
     })
 }
 
-/// The fit tolerance and the zero word at the end of a correspondence program.
 const PROGRAM_END_BYTES: usize = 12;
 
-/// Read the support of a result-body edge use.
-///
-/// A record with a co-facet, an admitted header, a first mode of `1`, `2`,
-/// `3`, or `5`, and increasing reference limits keeps its facets and the map
-/// accuracy of its first program when its correspondence programs do not match a
-/// production. The fit tolerance and a zero word end each program.
 pub(crate) fn parse_edge_support(class: u8, payload: &[u8]) -> Option<E5EdgeSupport> {
     if let Some(support) = parse(class, payload) {
         return Some(E5EdgeSupport::Read(support));
@@ -462,7 +439,6 @@ pub(crate) fn parse_edge_support(class: u8, payload: &[u8]) -> Option<E5EdgeSupp
     })
 }
 
-/// Admit the complete payload. Unknown or malformed modes remain native-only.
 pub(crate) fn parse(class: u8, payload: &[u8]) -> Option<E5CurveSupport> {
     let SupportHead {
         class,

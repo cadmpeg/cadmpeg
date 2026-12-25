@@ -1,21 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The one value that a set of candidates gives.
 
-/// The item of `items`, when there is exactly one.
 pub(crate) fn sole<T>(items: impl IntoIterator<Item = T>) -> Option<T> {
     let mut items = items.into_iter();
     let first = items.next()?;
     items.next().is_none().then_some(first)
 }
 
-/// The first of `items`, when every later item equals it. Reads no item after
-/// the first that differs.
 pub(crate) fn unanimous<T: PartialEq>(items: impl IntoIterator<Item = T>) -> Option<T> {
     unanimous_by(items, T::eq)
 }
 
-/// The first of `items`, when every later item is the `same` as it. Reads no
-/// item after the first that differs.
 pub(crate) fn unanimous_by<T>(
     items: impl IntoIterator<Item = T>,
     same: impl Fn(&T, &T) -> bool,
@@ -25,8 +20,6 @@ pub(crate) fn unanimous_by<T>(
     items.all(|item| same(&item, &first)).then_some(first)
 }
 
-/// The key of `first` and the key of `second` whose values `fits` accepts,
-/// when each such pair has the same two keys. No key pairs with itself.
 pub(crate) fn only_match<K: Copy + PartialEq, A: Copy, B: Copy>(
     first: &[(K, A)],
     second: &[(K, B)],
@@ -41,8 +34,6 @@ pub(crate) fn only_match<K: Copy + PartialEq, A: Copy, B: Copy>(
     }))
 }
 
-/// The two keys of `items` whose values `fits` accepts, in their order, when
-/// each such pair has the same two keys.
 pub(crate) fn only_pair<K: Copy + PartialEq, V: Copy>(
     items: &[(K, V)],
     fits: impl Fn(V, V) -> bool,
@@ -56,7 +47,6 @@ pub(crate) fn only_pair<K: Copy + PartialEq, V: Copy>(
     }))
 }
 
-/// The first of `pairs`, when every later pair has its two keys.
 fn same_two<K: Copy + PartialEq>(pairs: impl IntoIterator<Item = [K; 2]>) -> Option<[K; 2]> {
     let mut pairs = pairs.into_iter();
     let [a, b] = pairs.next()?;

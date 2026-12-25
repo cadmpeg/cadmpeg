@@ -54,7 +54,6 @@ fn plate() -> ProfileRef {
     ProfileRef::Planar(PlanarProfileRef::Sketch(sketch("plate")))
 }
 
-/// The profile that the extrusion of the picks binds, and its losses.
 fn bind(
     picks: &[(u64, u32)],
     texts: &[SketchText],

@@ -31,7 +31,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 const MM_PER_CM: f64 = 10.0;
 
-/// The edges that an operand group selects.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum GroupEdges {
     /// The records show none.
@@ -52,7 +51,6 @@ pub(crate) enum GroupEdges {
 }
 
 impl GroupEdges {
-    /// The edges `slots` of the state, where there are any and they differ.
     pub(crate) fn state(state_id: i64, slots: impl IntoIterator<Item = i64>) -> Self {
         let slots = slots.into_iter().collect::<Vec<_>>();
         let distinct = slots.iter().collect::<BTreeSet<_>>();
@@ -67,7 +65,6 @@ impl GroupEdges {
         }
     }
 
-    /// The state and the edges of a selection that leaves no operand out.
     pub(crate) fn complete(&self) -> Option<(i64, &[i64])> {
         match self {
             Self::State {
@@ -80,7 +77,6 @@ impl GroupEdges {
         }
     }
 
-    /// The same edges, read under an assumption.
     pub(crate) fn assumed(mut self) -> Self {
         if let Self::State { inferred, .. } = &mut self {
             *inferred = true;
@@ -89,7 +85,6 @@ impl GroupEdges {
     }
 }
 
-/// The edges of the groups of one fillet or chamfer.
 #[derive(Clone)]
 pub(crate) struct Treatment<'a> {
     pub(crate) scope: &'a DesignParameterScope,
@@ -98,7 +93,6 @@ pub(crate) struct Treatment<'a> {
     pub(crate) sets: Vec<TreatmentSet<'a>>,
 }
 
-/// One set of a fillet or a chamfer.
 #[derive(Clone)]
 pub(crate) struct TreatmentSet<'a> {
     pub(crate) group: Option<&'a DesignConstructionOperandGroup>,
@@ -106,7 +100,6 @@ pub(crate) struct TreatmentSet<'a> {
     pub(crate) size: TreatmentSize,
 }
 
-/// The size of a set that a blend or a bevel shows, in millimetres.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum TreatmentSize {
     Radius(f64),
@@ -115,7 +108,6 @@ pub(crate) enum TreatmentSize {
     Other,
 }
 
-/// The records that name the edges of operand groups.
 #[derive(Clone, Copy)]
 pub(crate) struct Sources<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
@@ -129,17 +121,13 @@ pub(crate) struct Sources<'a> {
     pub(crate) boundaries: &'a [AsmFaceBoundary],
 }
 
-/// The edges that the records of each treatment show, and the edges of the
-/// groups of flanges, hems and patches.
 pub(crate) struct Resolved<'a> {
     pub(crate) treatments: Vec<Treatment<'a>>,
     groups: Vec<(&'a DesignConstructionOperandGroup, GroupEdges)>,
 }
 
-/// A scope: its stream and its record index.
 type ScopeKey<'a> = (Option<&'a str>, u32);
 
-/// The records by the scope that each names.
 struct Index<'a> {
     sources: Sources<'a>,
     groups: HashMap<ScopeKey<'a>, Vec<&'a DesignConstructionOperandGroup>>,
@@ -194,7 +182,6 @@ impl<'a> Index<'a> {
     }
 }
 
-/// The records of one scope.
 struct ScopeRecords<'i, 'a> {
     index: &'i Index<'a>,
     scope: &'a DesignParameterScope,
@@ -205,13 +192,11 @@ impl<'a> ScopeRecords<'_, 'a> {
         (native_stream(&self.scope.id), self.scope.record_index)
     }
 
-    /// The groups of the scope, in reference order.
     fn all_groups(&self) -> Vec<&'a DesignConstructionOperandGroup> {
         let groups = self.index.groups.get(&self.key());
         groups.cloned().unwrap_or_default()
     }
 
-    /// The scalar owners of the scope, in local order.
     fn owners(&self) -> &[&'a DesignParameterOwner] {
         let owners = self.index.owners.get(&self.key());
         owners.map_or(&[], Vec::as_slice)
@@ -279,8 +264,6 @@ impl<'a> treatment_sets::Records<'a> for ScopeRecords<'_, 'a> {
     }
 }
 
-/// Read the edges of the groups of each fillet, chamfer, flange, hem and
-/// patch from their records.
 pub(crate) fn resolve<'a>(
     sources: Sources<'a>,
     (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
@@ -470,7 +453,6 @@ fn treatment<'a>(
 }
 
 impl Resolved<'_> {
-    /// The edges of each group by its id.
     pub(crate) fn into_groups(self) -> HashMap<String, GroupEdges> {
         let sets = self
             .treatments
@@ -485,7 +467,6 @@ impl Resolved<'_> {
     }
 }
 
-/// Inputs required to bind resolved edges and member evidence to groups.
 pub(crate) struct BindInputs<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
     pub(crate) histories: &'a [AsmHistory],
@@ -496,7 +477,6 @@ pub(crate) struct BindInputs<'a> {
     pub(crate) equal_radius_blend_groups: &'a HashSet<String>,
 }
 
-/// State the edges that each group selects.
 pub(crate) fn bind(
     groups: &mut [DesignConstructionOperandGroup],
     inputs: &BindInputs<'_>,
@@ -914,7 +894,6 @@ fn member_evidence(
     }
 }
 
-/// The edge that the operand records of each member state alone.
 fn members(
     group: &DesignConstructionOperandGroup,
     operands: &OperandIndex<'_>,
@@ -938,8 +917,6 @@ fn members(
         .collect()
 }
 
-/// The selected edge of each member. The sole member of a `whole` set takes its
-/// sole edge. Other edges that no member states alone belong to the set.
 fn member_slots(members: &[Option<i64>], slots: &[i64], whole: bool) -> Vec<Option<i64>> {
     if let ([None], [slot], true) = (members, slots, whole) {
         return vec![Some(*slot)];
@@ -989,8 +966,6 @@ fn assigned_member_slots(
     Some(assigned.collect())
 }
 
-/// The edges that no member states, when they are as many as the members that
-/// state no edge.
 fn unstated_edges(members: &[Option<i64>], slots: &[i64]) -> Option<BTreeSet<i64>> {
     let stated = members.iter().flatten().copied().collect::<BTreeSet<_>>();
     let selected = slots.iter().copied().collect::<BTreeSet<_>>();
@@ -1009,14 +984,10 @@ fn unstated_edges(members: &[Option<i64>], slots: &[i64]) -> Option<BTreeSet<i64
     (remaining.len() == unresolved).then_some(remaining)
 }
 
-/// Whether a member whose endpoint clauses bind `clause` can take `edge`. A
-/// member whose clauses bind no edge can take any edge.
 fn clause_allows(clause: &[i64], edge: i64) -> bool {
     clause.is_empty() || clause.contains(&edge)
 }
 
-/// The one assignment of the unstated edges that the endpoint clauses of the
-/// member recipes allow. `None` when they allow no assignment or several.
 fn clause_member_slots(
     members: &[Option<i64>],
     clause_edges: &[&[i64]],
@@ -1044,8 +1015,6 @@ fn clause_member_slots(
     Some(assigned)
 }
 
-/// The members with the unstated edges in increasing slot order. Each member
-/// takes the first free edge that its endpoint clauses allow.
 fn blend_member_slots(
     members: &[Option<i64>],
     clause_edges: &[&[i64]],

@@ -24,8 +24,6 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::DesignMoveOperation;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
-/// The step that states `motion`, or `None` where the motion does not name a
-/// direction, an axis, or a matrix the operation can state.
 fn step(motion: &FaceMotion) -> Option<TransformStep> {
     Some(match motion {
         FaceMotion::Translate {
@@ -57,7 +55,6 @@ fn step(motion: &FaceMotion) -> Option<TransformStep> {
     })
 }
 
-/// The stored matrix in canonical millimetres.
 fn matrix(operation: &DesignMoveOperation) -> Option<Transform> {
     neutral_affine(operation.transform.rows())
 }
@@ -135,7 +132,6 @@ pub(super) fn move_faces(
     }))
 }
 
-/// Whether the scope marks the group at `record` as its face group.
 fn marked(stored: &DesignMoveOperation, record: u32) -> bool {
     stored
         .face_group

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{begun_by_least, bounds_area, chains, loops, Chain, Link};
 
-/// Links by position, negative and less one for a reversed curve.
 fn signed(links: &[Link]) -> Vec<i32> {
     links
         .iter()

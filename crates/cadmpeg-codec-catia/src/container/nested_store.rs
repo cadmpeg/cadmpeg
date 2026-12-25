@@ -18,27 +18,15 @@ use super::{
 use crate::layout::catalog_entry0_discriminator as catalog_entry0;
 use crate::layout::inner_header as header;
 
-/// Entry-0 value of the catalog of an embedded document.
 const EMBEDDED_ENTRY0: u32 = 94;
-/// Fill bytes that follow the catalog words of a store header.
 const HEADER_FILL: [u8; 8] = [0xff; 8];
 
-/// The directory of the nested stream store.
-///
-/// A file without a store in a stream of its outer directory can still hold
-/// one header whose catalog lies at the stated offset.
 pub(crate) fn select(data: &[u8], outer: Option<&InnerDir>) -> Option<InnerDir> {
     outer
         .and_then(|outer| catalogued_store(data, outer))
         .or_else(|| first_exact_store(data))
 }
 
-/// The stores in the streams of the outer directory, in directory order.
-/// Descriptors with equal extents give one store.
-///
-/// The streams of a file do not overlap. The headers and catalogs of their
-/// stores are together not longer than the file, and that length limits the
-/// bytes read.
 pub(super) fn stores<'a>(
     data: &'a [u8],
     outer: &'a InnerDir,
@@ -54,7 +42,6 @@ pub(super) fn stores<'a>(
     })
 }
 
-/// The first store that catalogs both B-rep streams, or else the first store.
 fn catalogued_store(data: &[u8], outer: &InnerDir) -> Option<InnerDir> {
     let mut first = None;
     for store in stores(data, outer) {
@@ -121,7 +108,6 @@ fn store_in_stream(
     Some(store)
 }
 
-/// The file ranges that hold the stream bytes of `range`, in stream order.
 fn file_ranges(
     extents: &[(usize, Range<usize>)],
     range: Range<usize>,

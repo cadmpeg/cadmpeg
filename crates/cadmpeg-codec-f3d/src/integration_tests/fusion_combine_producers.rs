@@ -27,7 +27,6 @@ fn selected_record<O: MemberOrder>(selection: &Selection<O>) -> i64 {
     *record
 }
 
-/// Check the target and tool selectors and the scopes that created them.
 fn producers(result: &DecodeResult) -> (crate::native::F3dNative, DesignCombineBodyNode) {
     let ir = result.ir();
     let native = crate::test_support::native_fixture::f3d_native(ir);

@@ -69,9 +69,6 @@ fn entry(out: &mut Vec<u8>, primary_id: u64) {
     out.extend_from_slice(&[0; 8]);
 }
 
-/// Selection record 100, its paired header, the chain record 101 naming
-/// Sketch scope 77, record 102, and identity record 103 with one outer loop
-/// of three curves and one inner loop of one curve.
 fn chain(inner_loop: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     header(&mut bytes, b"264", 100);
@@ -112,8 +109,6 @@ fn chain(inner_loop: bool) -> Vec<u8> {
     bytes
 }
 
-/// The `chain` records with an identity record of the given body: `chain`
-/// builds its identity body at offset `identity_body(&chain(false))`.
 fn chain_with_groups(body: &[u8]) -> Vec<u8> {
     let plain = chain(false);
     let start = identity_body(&plain);
@@ -127,7 +122,6 @@ fn chain_with_groups(body: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Offset of the region groups in `chain`'s identity record.
 fn identity_body(bytes: &[u8]) -> usize {
     bytes
         .windows(7)
@@ -136,7 +130,6 @@ fn identity_body(bytes: &[u8]) -> usize {
         + crate::layout::typed_reference_profile_identity_record::REGION_GROUP_COUNT
 }
 
-/// One region of one exterior loop.
 fn region(out: &mut Vec<u8>, ids: &[u64]) {
     out.extend_from_slice(&1u32.to_le_bytes());
     out.extend_from_slice(&u32::try_from(ids.len()).unwrap().to_le_bytes());
@@ -146,7 +139,6 @@ fn region(out: &mut Vec<u8>, ids: &[u64]) {
     out.push(1);
 }
 
-/// The header of the selection record, at the start of the stream.
 fn selection_header() -> DesignRecordHeader {
     DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:design-record-header#0".into(),
@@ -577,8 +569,6 @@ fn marked_profile_selection_decodes_region_loops_from_the_operand_chain() {
     assert!(!loops[1].outer);
 }
 
-/// The `chain` records with a sketchless chain record 101 that names
-/// selection record 100.
 fn sketchless_chain() -> Vec<u8> {
     let plain = chain(false);
     let chain_at = plain
@@ -663,9 +653,6 @@ fn sketchless_chain_record_must_name_its_own_selection() {
     assert!(sketchless_asset(&bytes).is_none());
 }
 
-/// The `compact_chain` records with owner text `owner` and a compact
-/// sketchless chain record 101 whose reference to selection record 100 has
-/// the compact spelling, or the typed spelling when `typed_reference_back`.
 fn compact_sketchless_chain(owner: &str, typed_reference_back: bool) -> Vec<u8> {
     let plain = compact_chain();
     let owner_at = plain
@@ -769,8 +756,6 @@ fn sketchless_selection_of_the_design_asset_names_no_sketch() {
 
 const STATUS_REFERENCE: &str = "1ABFB679-C79B-4F24-AD6C-215A7DCE1AC4";
 
-/// `chain(false)` with status record 102 counting typed references to
-/// `targets` of type `guid`, followed by lost profile-reference record 120.
 fn chain_with_status(targets: &[u32], guid: &str, marker: &[u8]) -> Vec<u8> {
     let plain = chain(false);
     let status = plain

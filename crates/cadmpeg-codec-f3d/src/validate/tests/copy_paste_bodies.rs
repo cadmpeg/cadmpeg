@@ -38,7 +38,6 @@ fn member(entity_suffix: u32) -> DesignBodyMember {
     .unwrap()
 }
 
-/// A scope that copies the bodies with suffixes 11 and 13 to 12 and 14.
 fn native() -> crate::native::F3dNative {
     let operation: DesignCopyPasteBodiesOperation = json::from_value(cadmpeg_core::json!({
         "body_group_record_index": 501, "body_group_class_tag": "264", "body_group_byte_offset": 100,

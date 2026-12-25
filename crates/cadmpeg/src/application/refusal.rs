@@ -21,8 +21,6 @@ use cadmpeg_ir::report::{
 };
 use serde::Serialize;
 
-/// A conversion workflow either refuses a modeled request or fails
-/// operationally.
 #[derive(Debug)]
 pub(crate) enum ApplicationError {
     /// A modeled conversion policy or capability refusal.
@@ -37,7 +35,6 @@ pub(crate) enum ApplicationError {
 }
 
 impl ApplicationError {
-    /// Returns the typed refusal when this is a modeled verdict.
     #[must_use]
     pub(crate) fn refusal(&self) -> Option<&ConversionRefusal> {
         match self {
@@ -64,7 +61,6 @@ impl ApplicationError {
         }
     }
 
-    /// Preserve resource evidence while assigning the stage that requested it.
     #[must_use]
     pub(crate) fn at_stage(mut self, stage: RefusalStage) -> Self {
         if let Self::Refusal(ref mut refusal)
@@ -79,7 +75,6 @@ impl ApplicationError {
         self
     }
 
-    /// Names the features an edit before a failed write affected.
     #[must_use]
     pub(crate) fn after_edit(mut self, features: &[String]) -> Self {
         if let Self::Refusal(ref mut refusal)
@@ -97,7 +92,6 @@ impl ApplicationError {
         self
     }
 
-    /// Process exit status for this application result.
     #[must_use]
     pub(crate) fn exit_code(&self) -> u8 {
         self.refusal().map_or(2, ConversionRefusal::exit_code)
@@ -186,11 +180,6 @@ impl fmt::Display for ApplicationError {
 impl std::error::Error for ApplicationError {}
 
 impl ApplicationError {
-    /// Classifies a native codec's decode failure at the load site.
-    ///
-    /// I/O stays operational; a dialect the codec cannot admit and a strict
-    /// floor keep their typed evidence; every other codec error is a decode
-    /// refusal carrying the codec's message.
     #[must_use]
     pub(crate) fn from_decode_failure(
         path: &Path,
@@ -214,7 +203,6 @@ impl ApplicationError {
         }
     }
 
-    /// Classifies a codec failure while retaining the operation's input context.
     #[must_use]
     pub(crate) fn from_codec_failure(
         path: &Path,
@@ -244,7 +232,6 @@ impl ApplicationError {
     }
 }
 
-/// Stable refusal code written into command reports and used by tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RefusalCode {
     /// A resource policy or allocator refused an operation.
@@ -282,7 +269,6 @@ pub(crate) enum RefusalCode {
 }
 
 impl RefusalCode {
-    /// Stable workflow metadata shared by every refusal carrying this code.
     const fn disposition(self) -> RefusalDisposition {
         let (stage, exit_code) = match self {
             Self::ResourceLimit | Self::DecodeFailed => (RefusalStage::Decode, 2),
@@ -331,7 +317,6 @@ impl Serialize for RefusalCode {
     }
 }
 
-/// Workflow stage that produced the refusal (`refusal.stage` on the wire).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RefusalStage {
     /// Input resolved but conversion planning rejected the request.
@@ -367,10 +352,6 @@ impl Serialize for RefusalStage {
     }
 }
 
-/// Typed refusal from the conversion workflow.
-///
-/// Presentation messages, codes, typed detail, and retained reports are all
-/// projected once by [`ConversionRefusal::evidence`].
 #[derive(Debug)]
 pub(crate) enum ConversionRefusal {
     /// An operation exhausted a policy budget or failed to allocate.
@@ -506,8 +487,6 @@ pub(crate) struct RefusalReport<'a> {
     detail: Option<RefusalDetail<'a>>,
 }
 
-/// Everything a surface may show or serialize about one refusal, projected
-/// once from the variant.
 #[derive(Debug)]
 pub(crate) struct RefusalEvidence<'a> {
     /// Stable code for the report envelope and tests.
@@ -572,18 +551,13 @@ impl From<&ResourceLimit> for ResourceReport {
     }
 }
 
-/// Reports a refusal retains from the stages that completed before it.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct RefusalReports<'a> {
-    /// Completed decode report.
     pub(crate) decode: Option<&'a DecodeReport>,
-    /// Completed validation report.
     pub(crate) check: Option<&'a ValidationReport>,
-    /// Export report computed by encoder planning before rejection.
     pub(crate) export: Option<&'a ExportReport>,
 }
 
-/// Variant metadata that does not depend on a refusal's carried reports.
 #[derive(Debug, Clone, Copy)]
 struct RefusalDisposition {
     stage: RefusalStage,
@@ -591,8 +565,6 @@ struct RefusalDisposition {
 }
 
 impl ConversionRefusal {
-    /// Constructs a decode refusal without duplicating ownership and wording at
-    /// each surface that can inspect or load a native container.
     #[must_use]
     pub(crate) fn unsupported_dialect(
         dialects: Box<DialectLayers>,
@@ -604,7 +576,6 @@ impl ConversionRefusal {
         }
     }
 
-    /// Projects code, message, typed detail, and retained reports at once.
     #[must_use]
     pub(crate) fn evidence(&self) -> RefusalEvidence<'_> {
         match self {
@@ -818,13 +789,11 @@ impl ConversionRefusal {
         }
     }
 
-    /// Stable code for tests and the report envelope.
     #[must_use]
     pub(crate) fn code(&self) -> RefusalCode {
         self.evidence().code
     }
 
-    /// Typed `refusal` object for a command report.
     #[must_use]
     pub(crate) fn report(&self) -> RefusalReport<'_> {
         let evidence = self.evidence();
@@ -839,10 +808,6 @@ impl ConversionRefusal {
         }
     }
 
-    /// Process exit status for this refusal.
-    ///
-    /// Semantic model refusals exit 1. Resource, codec, and binary-stdout
-    /// failures exit 2.
     #[must_use]
     pub(crate) fn exit_code(&self) -> u8 {
         self.code().disposition().exit_code

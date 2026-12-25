@@ -14,7 +14,6 @@ use super::{
     LoopNesting, LossNote, NativeOption, Revolve, SolidOutput, Span, Stating, SymmetricMeasure,
 };
 
-/// The design revolution of `read`, and whether a stored operand is not in it.
 pub(super) fn state(
     read: &ReadRevolve,
     stating: &Stating<'_>,
@@ -110,7 +109,6 @@ pub(super) fn state(
     (operation, false)
 }
 
-/// Where one side of the revolution ends.
 fn limit(angular: &ReadAngular, stating: &Stating<'_>, name: &str) -> Limit<Angle> {
     match angular {
         ReadAngular::Angle(angle) => {

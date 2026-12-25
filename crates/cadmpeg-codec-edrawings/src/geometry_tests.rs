@@ -50,7 +50,6 @@ fn codes(result: &DecodeResult) -> Vec<LossKind> {
         .collect()
 }
 
-/// The first loss note of `code`.
 fn note_of(result: &DecodeResult, code: EdrawingsLossCode) -> &LossNote {
     result
         .report()
@@ -65,7 +64,6 @@ fn assert_valid(ir: &CadIr) {
     assert!(report.is_ok(), "{report:?}");
 }
 
-/// The bounds of all points, millimetres.
 fn bounds(ir: &CadIr) -> ([f64; 3], [f64; 3]) {
     let mut low = [f64::MAX; 3];
     let mut high = [f64::MIN; 3];
@@ -452,7 +450,6 @@ fn a_pinned_decode_refuses_a_shell_that_does_not_decode() {
     assert_eq!(rejection.loss().message, given_up);
 }
 
-/// The messages of the `record.unreadable` charges of `result`.
 fn charges(result: &DecodeResult) -> Vec<String> {
     cadmpeg_test_support::losses::charged_kind(
         &result.report().losses,
@@ -533,7 +530,6 @@ fn objects_outside_a_body_and_repeated_ids_give_up_their_own_records() {
     assert!(offset(&orphan.message) < offset(&repeated));
 }
 
-/// The `record.undecoded` charges of `result`.
 fn undecoded(result: &DecodeResult) -> Vec<&LossNote> {
     result
         .report()
@@ -670,7 +666,6 @@ fn decode_solidworks(model: &crate::test_support::solidworks::SolidWorksModel) -
     decode(&assembly_package_of(SOLIDWORKS_VERSION, &model.stream()))
 }
 
-/// The occurrence with display name `name`.
 fn occurrence_named<'a>(ir: &'a CadIr, name: &str) -> &'a cadmpeg_ir::products::Occurrence {
     ir.model
         .occurrences
@@ -1041,7 +1036,6 @@ fn a_non_finite_assembly_placement_becomes_the_identity_and_is_charged() {
     );
 }
 
-/// A xorshift generator, so the mutations do not depend on a crate.
 fn next(state: &mut u64) -> u64 {
     *state ^= *state << 13;
     *state ^= *state >> 7;

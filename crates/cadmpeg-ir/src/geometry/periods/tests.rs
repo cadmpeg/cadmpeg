@@ -144,8 +144,6 @@ fn a_use_that_leaves_a_pole_keeps_its_angle() {
     }
 }
 
-/// The seam of a whole sphere runs from one pole to the other and back a turn
-/// away.
 #[test]
 fn a_use_from_pole_to_pole_leaves_a_pole() {
     let mut walk = LoopWalk::on(&sphere());
@@ -166,8 +164,6 @@ fn a_use_along_a_pole_joins_the_uses_beside_it() {
     assert_eq!(walk.step(leaving).shift, [-TAU, 0.0]);
 }
 
-/// The surface lies below the upper pole and above the lower one, and a loop
-/// has the surface on its left in the parameters of a forward face.
 #[test]
 fn a_loop_goes_along_a_pole_with_the_face_beside_it() {
     for (upper, reversed, direction, amount) in [

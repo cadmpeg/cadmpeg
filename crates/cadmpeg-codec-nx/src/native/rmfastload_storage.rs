@@ -274,7 +274,6 @@ pub(super) fn collect(
     Ok(output)
 }
 
-/// Recheck the class count against declarations in the exact owning section.
 pub(crate) fn admit(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,

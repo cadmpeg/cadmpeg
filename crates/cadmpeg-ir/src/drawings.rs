@@ -377,7 +377,6 @@ impl View {
     }
 }
 
-/// The sine of the angle at which the directions of a view give no x axis.
 const EPS_PARALLEL_VIEW_AXES: f64 = 1.0e-9;
 
 /// How a view is derived from another. An arm with no `of` is a view whose

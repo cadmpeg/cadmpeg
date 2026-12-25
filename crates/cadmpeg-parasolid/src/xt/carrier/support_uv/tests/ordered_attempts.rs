@@ -7,9 +7,7 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::ids::SurfaceId;
 use std::ops::ControlFlow;
 
-/// Tasks attempted in each test.
 const TASKS: usize = 200;
-/// Consecutive tasks that share one grid.
 const GROUP: usize = 3;
 
 fn grid(task: usize) -> SurfaceId {
@@ -17,10 +15,6 @@ fn grid(task: usize) -> SurfaceId {
         .expect("identity grammar")
 }
 
-/// Attempt tasks `0..TASKS` on `workers` threads while `budget` pays one
-/// unit for each task. Each task finds whether the grid of its group is
-/// built and builds it when it is not. Returns each task with what it
-/// found, in the order the tasks were taken, and the number of forks taken.
 fn attempt(workers: usize, budget: usize) -> (Vec<(usize, bool)>, usize) {
     crate::test_support::with_decode_context(|ctx| {
         let tasks: Vec<usize> = (0..TASKS).collect();

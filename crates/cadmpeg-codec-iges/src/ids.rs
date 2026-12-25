@@ -15,7 +15,6 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 
-/// Format a directory-derived lookup key in caller-owned stack storage.
 pub(crate) fn directory_lookup_key<'a>(
     prefix: &str,
     sequence: u32,
@@ -39,7 +38,6 @@ pub(crate) fn directory_lookup_key<'a>(
     std::str::from_utf8(result).ok()
 }
 
-/// A decoded number an identity key may be spelled with.
 pub(crate) trait Ordinal: Copy {
     /// The number retained without allocating its decimal spelling.
     fn piece(self) -> Piece;
@@ -78,7 +76,6 @@ impl Ordinal for i64 {
     }
 }
 
-/// A fixed word this crate spells identity keys with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Word {
     Body,
@@ -95,7 +92,6 @@ pub(crate) enum Word {
 }
 
 impl Word {
-    /// The fixed spelling of this word.
     const fn text(self) -> &'static str {
         match self {
             Self::Body => "body",
@@ -186,7 +182,6 @@ pub(crate) struct Stem {
 }
 
 impl Stem {
-    /// The key of one Directory entry: `D{sequence}`.
     pub(crate) fn directory(sequence: impl Ordinal) -> Self {
         let mut stem = Self {
             pieces: StemPieces::new(Piece::Text("D")),
@@ -196,7 +191,6 @@ impl Stem {
         stem
     }
 
-    /// A key that is one fixed word.
     pub(crate) fn word(word: Word) -> Self {
         Self {
             pieces: StemPieces::new(Piece::Text(word.text())),
@@ -204,10 +198,6 @@ impl Stem {
         }
     }
 
-    /// A fixed word qualified by a Directory sequence: `{word}-D{sequence}`.
-    ///
-    /// The key is rooted at the word, not at the sequence, so it has no origin:
-    /// such a record is a derivation of the entry, not its whole neutral form.
     pub(crate) fn word_directory(word: Word, sequence: impl Ordinal) -> Self {
         let mut stem = Self::word(word);
         stem.pieces.push(Piece::Text("-D"));
@@ -215,7 +205,6 @@ impl Stem {
         stem
     }
 
-    /// A key that is one decoded number.
     pub(crate) fn number(value: impl Ordinal) -> Self {
         Self {
             pieces: StemPieces::new(value.piece()),
@@ -223,37 +212,30 @@ impl Stem {
         }
     }
 
-    /// The Directory entry this key is rooted at, if it is rooted at one.
     pub(crate) const fn origin(&self) -> Option<u32> {
         self.origin
     }
 
-    /// This stem's identity key.
     fn key(&self) -> IdentityKey {
         IdentityKey::encode_key_text(&self.to_string())
     }
 
-    /// A child keyed by a Directory sequence: `{self}:D{sequence}`.
     pub(crate) fn child(&self, sequence: impl Ordinal) -> Self {
         self.derive(Piece::Text(":D"), sequence.piece())
     }
 
-    /// A child keyed by an ordinal: `{self}:{index}`.
     pub(crate) fn slot(&self, index: impl Ordinal) -> Self {
         self.derive(Piece::Text(":"), index.piece())
     }
 
-    /// A named part of this key: `{self}:{word}`.
     pub(crate) fn part(&self, word: Word) -> Self {
         self.derive(Piece::Text(":"), Piece::Text(word.text()))
     }
 
-    /// A named derivation of this key: `{self}-{word}`.
     pub(crate) fn tail(&self, word: Word) -> Self {
         self.derive(Piece::Text("-"), Piece::Text(word.text()))
     }
 
-    /// A numbered derivation of this key: `{self}-{index}`.
     pub(crate) fn tail_index(&self, index: impl Ordinal) -> Self {
         self.derive(Piece::Text("-"), index.piece())
     }

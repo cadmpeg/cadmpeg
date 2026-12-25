@@ -23,7 +23,6 @@ fn neutral_header(schema: &str, maximum: Option<u16>) -> Vec<u8> {
     transmit_header_of(DESCRIPTION, schema.as_bytes(), maximum)
 }
 
-/// A POINT node (type 29) with node id 7, null pointers, and `pvec`.
 fn native_point(index: u32) -> Vec<u8> {
     let mut out = 29_u16.to_le_bytes().to_vec();
     out.extend_from_slice(&index.to_le_bytes());

@@ -74,7 +74,6 @@ impl From<ActRegistryFlag> for u32 {
     }
 }
 
-/// Inline `ACTTable` row attached to one change group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ActTableRow {
     record_index_offset: u64,
@@ -95,7 +94,6 @@ impl ActTableRow {
     }
 }
 
-/// Opaque stream residue retained after the final ACT channel group.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ActStreamResidue {
     bytes: Vec<u8>,
@@ -127,7 +125,6 @@ impl ActStreamResidue {
     }
 }
 
-/// Channel-group payload owned by one ACT entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ActChannelGroup {
     record_index_offset: u64,
@@ -299,7 +296,6 @@ impl Serialize for ActEntity {
     }
 }
 
-/// Whether `key` has the ACT entity-key form `<segment id>_<entity id>`.
 pub(crate) fn is_entity_key(key: &str) -> bool {
     let Some((segment, entity)) = key.split_once('_') else {
         return false;
@@ -311,15 +307,12 @@ pub(crate) fn is_entity_key(key: &str) -> bool {
 }
 
 impl ActEntity {
-    /// Returns the admitted native identity.
     pub(crate) fn id(&self) -> &String {
         self.id.text()
     }
-    /// Returns the ACT entity record index.
     pub(crate) fn record_index(&self) -> u32 {
         self.record_index
     }
-    /// Returns the native stream encoded in the identity.
     pub(crate) fn stream(&self) -> &str {
         self.id.stream()
     }
@@ -630,11 +623,9 @@ impl Serialize for ActGuid {
 }
 
 impl ActGuid {
-    /// Returns the admitted native identity.
     pub(crate) fn id(&self) -> &String {
         self.id.text()
     }
-    /// Returns the native stream encoded in the identity.
     pub(crate) fn stream(&self) -> &str {
         self.id.stream()
     }
@@ -757,11 +748,9 @@ impl Serialize for ActTableReference {
 }
 
 impl ActTableReference {
-    /// Returns the admitted native identity.
     pub(crate) fn id(&self) -> &String {
         self.id.text()
     }
-    /// Returns the native stream encoded in the identity.
     pub(crate) fn stream(&self) -> &str {
         self.id.stream()
     }
@@ -886,11 +875,9 @@ impl Serialize for ActRegistryChannel {
 }
 
 impl ActRegistryChannel {
-    /// Returns the admitted native identity.
     pub(crate) fn id(&self) -> &String {
         self.id.text()
     }
-    /// Returns the native stream encoded in the identity.
     pub(crate) fn stream(&self) -> &str {
         self.id.stream()
     }
@@ -1066,19 +1053,15 @@ impl Serialize for ActComponentLink {
 }
 
 impl ActComponentLink {
-    /// Returns the admitted native identity.
     pub(crate) fn id(&self) -> &String {
         self.id.text()
     }
-    /// Returns the ACT component-link source layout.
     pub(crate) fn layout(&self) -> &ActComponentLayout {
         &self.layout
     }
-    /// Returns the native stream encoded in the identity.
     pub(crate) fn stream(&self) -> &str {
         self.id.stream()
     }
-    /// Admits a record whose identity matches its source location.
     pub(crate) fn try_new(
         id: String,
         record_index: u32,
@@ -1097,7 +1080,6 @@ impl ActComponentLink {
             layout,
         })
     }
-    /// Changes component-link strings without changing the identity offset.
     pub(crate) fn try_set_strings(
         &mut self,
         entity_id: String,
@@ -1227,7 +1209,6 @@ impl From<ActComponentLink> for ActComponentLinkWire {
     }
 }
 
-/// Source extent of an ACT component link. Offsets follow its fixed grammar.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ActComponentLayout {
     byte_offset: u64,

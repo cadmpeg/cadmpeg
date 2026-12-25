@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History binding through the BREP blob that holds a feature's outputs.
 
-/// The state pair of the only history from the BREP blob that holds each of
-/// `bodies`, the bodies that a feature's records state as its results.
-/// Components of one design share state numbers, and each component's bodies
-/// live in their own blob.
 pub(super) fn output_blob_history_pair<'a>(
     bodies: &[cadmpeg_ir::ids::BodyId],
     state_id: i64,
@@ -32,7 +28,6 @@ pub(super) fn output_blob_history_pair<'a>(
     matching.next().filter(|_| matching.next().is_none())
 }
 
-/// The BREP blob that holds every one of `bodies`, when there is exactly one.
 fn brep_source(bodies: &[cadmpeg_ir::ids::BodyId]) -> Option<&str> {
     let mut sources = bodies.iter().map(|body| {
         body.as_str()

@@ -18,8 +18,6 @@ use crate::records::feature::path_features::{DesignLoftConstruction, DesignLoftE
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
-/// A loft whose lists name a group for each section and each rail, and whose
-/// marked reference before the scope body names the centerline.
 pub(super) fn loft(
     stored: &DesignLoftConstruction,
     source: &mut Source<'_>,
@@ -161,14 +159,12 @@ const LAST_CONDITION: &str = "the end condition of its last section (DR-331)";
 
 const MERGE_SETTING: &str = "the tangent-edge merge setting (DR-331)";
 
-/// Charge an edge alignment other than the default.
 fn alignment(stored: Option<DesignLoftEndCondition>, source: &mut Source<'_>) {
     if stored.is_some_and(|stored| stored.alignment != 0) {
         source.unstated("the edge alignment of a section (DR-331)");
     }
 }
 
-/// The parameter of `quantity` that the owner record `record` holds.
 fn owned<T>(
     record: Option<u32>,
     quantity: Quantity,
@@ -184,7 +180,6 @@ fn owned<T>(
     parameter
 }
 
-/// The condition of a profile section, whose lost condition is `operand`.
 fn section_condition(
     stored: Option<DesignLoftEndCondition>,
     operand: &'static str,
@@ -231,7 +226,6 @@ fn section_condition(
     }
 }
 
-/// The condition of a point section, whose lost condition is `operand`.
 fn point_condition(
     stored: Option<DesignLoftEndCondition>,
     operand: &'static str,

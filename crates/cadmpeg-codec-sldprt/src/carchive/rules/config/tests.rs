@@ -12,8 +12,6 @@ use crate::test_support::carchive::{inline_declaration, parameter_prefix, real_p
 
 const LENGTH_UNITS: &str = "moLengthUserUnits_c";
 
-/// Runs `rule` over `bytes` with `known` at map counter 20 and returns the
-/// result, the end position and the counter.
 fn run(
     bytes: &[u8],
     ver: u32,

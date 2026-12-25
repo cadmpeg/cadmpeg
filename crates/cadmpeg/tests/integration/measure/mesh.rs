@@ -472,7 +472,6 @@ fn mesh_instances_scope_is_unaffected_by_edge_or_face_selectors() {
     assert_eq!(face_report["measure"]["mesh"]["summary"]["refused"], 1);
 }
 
-/// The box has six plane faces; `--mesh --tsv` prints one row per face.
 #[cfg(feature = "step")]
 #[test]
 fn mesh_tsv_prints_one_row_per_face() {

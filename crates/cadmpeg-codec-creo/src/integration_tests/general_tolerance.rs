@@ -15,7 +15,6 @@ use crate::test_support::general_tolerance::{
 const INCH: &str = "Inch lbm Second (Pro/E Default)";
 const MILLIMETRE: &str = "millimeter Newton Second (mmNs)";
 
-/// A text model of the unit system `units` whose record ends with `rest`.
 fn text_model(units: &str, rest: &str) -> Vec<u8> {
     let record = text_record(TEXT_LINEAR, TEXT_ANGULAR, rest);
     format!(
@@ -26,15 +25,12 @@ fn text_model(units: &str, rest: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// A binary inch model with the section `record`.
 fn binary_inch_model(record: Vec<u8>) -> Vec<u8> {
     let mut basic = record;
     basic.extend_from_slice(b"_principal_sys_units_id\0\x36");
     build_prt("general-tolerance", &[("BasicData", basic)])
 }
 
-/// What the one definition of the decoded model states, and whether the
-/// decode reports a part that it does not.
 fn stated(model: Vec<u8>) -> (Option<GeneralTolerance>, bool) {
     let decoded = decode(model);
     let [definition] = decoded.ir().model.product_definitions.as_slice() else {
@@ -59,7 +55,6 @@ fn by_decimals(entries: impl IntoIterator<Item = (u8, f64)>) -> Vec<(u8, Deviati
         .collect()
 }
 
-/// The rule of the arrays in an inch model: millimetres and radians.
 fn inch_arrays() -> GeneralTolerance {
     let linear = by_decimals([(1, 0.1 * 25.4), (2, 0.01 * 25.4), (3, 0.001 * 25.4)]);
     GeneralTolerance {

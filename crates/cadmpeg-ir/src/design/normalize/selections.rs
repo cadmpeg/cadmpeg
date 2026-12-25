@@ -10,7 +10,6 @@ use crate::design::selection::{
 };
 use std::collections::BTreeMap;
 
-/// Puts a selection's picks into their one spelling.
 pub(super) fn normalize<O: MemberOrder>(picks: &mut Picks<O>) {
     let Picks::Rule {
         terms,
@@ -39,11 +38,6 @@ pub(super) fn normalize<O: MemberOrder>(picks: &mut Picks<O>) {
     }
 }
 
-/// The seeds of an explicit rule with what its cached result states of each:
-/// the cache lists the seeds, so each cached pick adds its witness and its
-/// resolved entities where the seed states none. `None` where the cache
-/// lists other picks, or states a witness or resolved entities that differ
-/// from the seed's, which no list of picks can hold both of.
 fn with_cache<O: MemberOrder>(seeds: &[Picked], cached: &[Picked]) -> Option<Members<Picked, O>> {
     if seeds.len() != cached.len() {
         return None;
@@ -72,15 +66,10 @@ fn with_cache<O: MemberOrder>(seeds: &[Picked], cached: &[Picked]) -> Option<Mem
     Members::new(named).ok()
 }
 
-/// Whether two optional statements of one fact both state it, differently.
 fn differ<T: PartialEq>(seed: Option<&T>, cached: Option<&T>) -> bool {
     matches!((seed, cached), (Some(seed), Some(cached)) if seed != cached)
 }
 
-/// Unites `Explicit` terms of equal propagation into the first of them. An
-/// unordered selection unites every such pair; an ordered one, whose result
-/// lists each term's result in turn, only neighbours, and only where their
-/// seeds share no pick, so its result keeps its order.
 fn merge_explicit_terms<O: MemberOrder>(terms: &mut Vec<RuleTerm<O>>) {
     if terms.len() < 2 {
         return;

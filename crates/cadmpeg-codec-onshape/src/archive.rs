@@ -25,7 +25,6 @@ const JSON_BYTES: u64 = 32 << 20;
 const EXPANDED_BYTES: u64 = 256 << 20;
 const DIRECTORY_BYTES: u64 = 16 << 20;
 
-/// The part an archive entry is when the bundle omits it.
 const ARCHIVE_ENTRY_PART: &str = "archive-entry";
 
 pub(super) struct Bundle<'a> {
@@ -34,7 +33,6 @@ pub(super) struct Bundle<'a> {
     members: BTreeMap<String, View<'a>>,
     json: BTreeMap<String, Value>,
     pub(super) losses: Vec<LossNote>,
-    /// The entries the bundle omits, in the order it omits them.
     pub(super) given_up: Vec<GivenUpPart>,
 }
 fn failure(detail: impl std::fmt::Display) -> Error {
@@ -319,9 +317,6 @@ impl<'a> Bundle<'a> {
     pub(super) fn contains(&self, path: &str) -> bool {
         self.members.contains_key(path)
     }
-    /// Whether the archive holds an entry `path` and the bundle admits no
-    /// member for it: the bundle gave the entry up, and that give-up names
-    /// each fact the member held.
     pub(super) fn omitted(&self, path: &str) -> bool {
         self.snapshot.entry(path).is_some() && !self.members.contains_key(path)
     }
@@ -425,10 +420,6 @@ impl<'a> Bundle<'a> {
         }
         Ok(())
     }
-    /// Gives up member `path` for `cause` as `why` states, as a part over
-    /// its stored bytes. With `kept`, the member stays an asset, and the part
-    /// keeps only the digest when the member is stored uncompressed, because
-    /// the asset holds the same bytes.
     pub(super) fn give_up_member(
         &self,
         ctx: &DecodeContext<'_>,
@@ -453,8 +444,6 @@ impl<'a> Bundle<'a> {
             given_up,
         )
     }
-    /// Gives each captured sketch the geometry that its studio's
-    /// `sketches.json` states for the solved sketch.
     pub(super) fn apply_solved_sketches(&mut self, report: &mut Report) {
         let studios: Vec<(String, String)> = self
             .json
@@ -592,8 +581,6 @@ impl<'a> Bundle<'a> {
         Ok(losses)
     }
 }
-/// The record that names the bundle source `address`, a member path or a
-/// JSON pointer into one, which the document holds as no record.
 pub(crate) fn source_record(address: &str) -> cadmpeg_ir::ids::Identity {
     cadmpeg_ir::ids::Identity::compose(
         &cadmpeg_ir::identity_namespace!("onshape", "bundle", "source"),
@@ -601,16 +588,10 @@ pub(crate) fn source_record(address: &str) -> cadmpeg_ir::ids::Identity {
     )
 }
 
-/// The text of a give-up for the codec loss `note`: its code and message.
 fn coded(note: &LossNote) -> String {
     format!("{}: {}", note.code, note.message)
 }
 
-/// Gives up `entry`, which the bundle omits for `cause` as `why` states, as
-/// a part over its stored bytes, or over its directory record where its
-/// stored bytes have no bounded span. `digest_only` keeps only the digest of
-/// the bytes. The part goes to `given_up`. A second directory record of a
-/// stored span that a part already holds is dropped with that part.
 fn give_up_entry(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
@@ -684,7 +665,6 @@ pub(super) fn manifest(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Value,
     Ok(ctx.parse_json_value(text, "Onshape manifest")?)
 }
 
-/// The member folder of the responses a manifest selects.
 fn studio_prefix(folder: &str, manifest: &Value) -> Option<String> {
     let element = manifest
         .get("root_element")
@@ -697,8 +677,6 @@ fn studio_prefix(folder: &str, manifest: &Value) -> Option<String> {
     .then(|| format!("{folder}partstudios/{element}/"))
 }
 
-/// A captured referenced studio manifest at `references/<document>/<version>/<element>/`,
-/// nested at most seven levels deep.
 fn reference_manifest(name: &str) -> bool {
     let mut remaining = name;
     for _ in 0..crate::reader::MAX_REFERENCE_DEPTH {

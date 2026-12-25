@@ -903,9 +903,6 @@ pub(super) fn decode(
     })
 }
 
-/// Add a tolerance to a dimension, or join a designation and deviations
-/// that two records state for it; `false` where the dimension already holds
-/// a tolerance this one cannot join.
 fn set_dimension_tolerance(definition: &mut PmiDefinition, value: Tolerance) -> bool {
     let PmiDefinition::Dimension(dimension) = definition else {
         return false;
@@ -934,9 +931,6 @@ fn set_dimension_tolerance(definition: &mut PmiDefinition, value: Tolerance) -> 
     true
 }
 
-/// State the deviations of a `PLUS_MINUS_TOLERANCE` on its dimension; `false`
-/// where the dimension already holds a tolerance they cannot join. Two equal
-/// deviations are no tolerance and stay native.
 fn state_deviations(annotation: &mut PmiAnnotation, lower: PmiValue, upper: PmiValue) -> bool {
     match DeviationPair::new(lower.value, upper.value) {
         DeviationPair::Ordered(deviations) | DeviationPair::Reversed(deviations) => {
@@ -974,8 +968,6 @@ fn state_deviations(annotation: &mut PmiAnnotation, lower: PmiValue, upper: PmiV
     }
 }
 
-/// Why the deviations `lower` and `upper` cannot tolerance the dimension
-/// `definition`, where their quantities disagree.
 fn deviation_quantity_mismatch(
     definition: &PmiDefinition,
     lower: &PmiValue,
@@ -993,7 +985,6 @@ fn deviation_quantity_mismatch(
         .then_some("dimension tolerance quantity disagrees with its kind or nominal")
 }
 
-/// The zone a `LIMITS_AND_FITS` zone variance names, where it names one.
 pub(crate) fn named_zone(zone_variance: &str) -> Option<FitZone> {
     let zone = zone_variance.trim();
     if zone.eq_ignore_ascii_case("hole") {
@@ -1043,8 +1034,6 @@ fn step_fit(
     })
 }
 
-/// A dimension admitted from its characteristic values, with the native
-/// values its annotation keeps.
 struct AdmittedDimension {
     dimension: PmiDimension,
     native_options: cadmpeg_ir::design::options::NativeOptions,
@@ -1116,9 +1105,6 @@ fn admit_dimension(
     })
 }
 
-/// States the `theoretical` note or qualifier `text` on a dimension that holds
-/// its other tolerances. A dimension whose source states none is basic. Where
-/// the source states one that the dimension does not hold, the text stays native.
 fn state_theoretical(annotation: &mut PmiAnnotation, text: &str, stated: bool) {
     let PmiDefinition::Dimension(dimension) = &mut annotation.definition else {
         return;
@@ -1183,7 +1169,6 @@ fn mark_characteristic_representations(
     Ok(())
 }
 
-/// The targets of a dimension and the sides they divide into.
 struct DimensionTargets {
     targets: Vec<InstanceTarget<PmiTarget>>,
     first_side: Option<NonZeroU32>,
@@ -1211,8 +1196,6 @@ impl SidesUnstated {
     }
 }
 
-/// The targets of the relating aspect before those of the related aspect. An
-/// attribute that names no aspect leaves the sides unstated.
 fn dimension_targets(
     id: u64,
     record: &RawRecord,
@@ -1278,7 +1261,6 @@ fn dimension_targets(
     }
 }
 
-/// The targets that `toleranced_shape_aspect` names.
 fn tolerance_targets(
     id: u64,
     record: &RawRecord,
@@ -1325,8 +1307,6 @@ fn tolerance_targets(
     Ok(vec![InstanceTarget::new(unresolved(target))])
 }
 
-/// Joins each lower segment of a composite tolerance to its upper segment. The
-/// relating tolerance is the upper segment.
 fn attach_segments(
     exchange: &Exchange,
     ir: &mut CadIr,
@@ -1406,8 +1386,6 @@ fn attach_segments(
     }
 }
 
-/// The references of one compartment, or why they are not all of those that
-/// it states.
 fn datum_references_for_compartment(
     value: &Value,
     precedence: NonZeroU32,
@@ -1649,8 +1627,6 @@ fn hidden_presentation_annotation_ids(
     Ok(hidden)
 }
 
-/// The attribute that `entity` introduces at `index`, after the `inherited`
-/// attributes of a simple instance.
 fn introduced<'a>(
     record: &'a RawRecord,
     entity: &str,
@@ -1890,8 +1866,6 @@ fn dimension_kind(name: &str) -> Option<PmiDimensionKind> {
     }
 }
 
-/// The partial that names the dimension and its kind. A size or a location
-/// partial beside a more specific one is its supertype.
 fn dimension_descriptor(record: &RawRecord) -> Option<(&str, PmiDimensionKind)> {
     let mut descriptor = None;
     for partial in &record.partials {
@@ -2277,7 +2251,6 @@ impl MeasureParameters<'_> {
     }
 }
 
-/// A measure item. `value` is absent where the item does not read.
 struct NamedMeasure {
     name: Option<String>,
     value: Option<PmiValue>,
@@ -2317,8 +2290,6 @@ fn characteristic_measure_values(
     Ok(values)
 }
 
-/// Collects the measure records that `value` reaches through other records.
-/// `visited` holds every record already walked, so each is walked once.
 fn collect_measure_ids(
     value: &Value,
     exchange: &Exchange,

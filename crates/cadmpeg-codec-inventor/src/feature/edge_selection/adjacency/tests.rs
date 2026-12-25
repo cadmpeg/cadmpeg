@@ -36,7 +36,6 @@ fn face(index: usize) -> Record {
     record(index, "face", &[], 9)
 }
 
-/// An edge 1 with coedges 2 and 3, loops 4 and 5, and faces 6 and 7.
 fn ring() -> Vec<Record> {
     vec![
         edge(1, 2),

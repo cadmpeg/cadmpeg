@@ -95,8 +95,6 @@ fn positions(parameters: &[DesignParameter]) -> Vec<(&str, Option<u32>)> {
         .collect()
 }
 
-/// An expression's position is its place in the record order of its table,
-/// whatever its dependency rank, and expressions of two tables have none.
 #[test]
 fn an_expression_is_placed_by_the_record_order_of_its_table() {
     let definition = ProductDefinitionId::mint("nx:document:product-definition#root").unwrap();
@@ -361,7 +359,6 @@ fn a_name_repeated_in_one_table_resolves_no_reference() {
     );
 }
 
-/// A name repeated in one table is the expression of the formula's own unit.
 #[test]
 fn a_name_repeated_in_one_table_resolves_within_the_declared_unit() {
     let read = read(&[

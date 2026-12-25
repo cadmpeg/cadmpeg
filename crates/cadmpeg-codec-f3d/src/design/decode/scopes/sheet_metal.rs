@@ -27,9 +27,6 @@ use crate::records::feature::sheet_metal::DesignFlangeSide;
 use crate::records::feature::sheet_metal::DesignSheetMetalHeightDatum;
 use cadmpeg_core::decode::View;
 
-/// The references of a scope that no role has taken. Its table lists the
-/// records in record-index order, so each role comes from the slot that names
-/// it, and every table entry has one role.
 struct Unclaimed(Vec<u32>);
 
 impl Unclaimed {
@@ -39,19 +36,15 @@ impl Unclaimed {
         Some(index)
     }
 
-    /// The record that the marked reference at `at` in `bytes` names.
     fn marked(&mut self, bytes: &[u8], at: usize) -> Option<u32> {
         self.claim(marked_record_reference(bytes, at)?)
     }
 
-    /// The recipe-backed operand of `group`: the record three after it.
     fn operand(&mut self, group: u32) -> Option<u32> {
         self.claim(group.checked_add(3)?)
     }
 }
 
-/// Material side stored in the two Boolean bytes of a `Face` or `BaseFlange`
-/// scope frame, or `None` when the frame stores no admitted pair.
 pub(super) fn flange_side(
     bytes: &[u8],
     start: usize,
@@ -434,7 +427,6 @@ const LEGACY_CLASS286_SINGLE_EDGE_FLANGE_LAYOUT: LegacyEdgeFlangeLayout = Legacy
     result_trailers: &[0],
 };
 
-/// Read one exact classed `EdgeFlange` form.
 fn legacy_edge_flange_operation_at(
     bytes: &[u8],
     start: usize,
@@ -559,8 +551,6 @@ fn legacy_edge_flange_operation_at(
     })
 }
 
-/// The slots of one edge that the fixed operation sections of the distance form
-/// and the to-object form store at the same places.
 struct SingleEdgeSlots {
     bend_position: DesignBendPosition,
     edge_wrapper: u32,
@@ -574,7 +564,6 @@ struct SingleEdgeSlots {
 }
 
 impl SingleEdgeSlots {
-    /// Read the slots of the section at `common`, where it selects one edge.
     fn read(bytes: &[u8], common: usize, unclaimed: &mut Unclaimed) -> Option<Self> {
         let bend_position = DesignBendPosition::from_code(View::u32_le_at(bytes, common)?);
         if View::u32_le_at(bytes, common.checked_add(edge_flange::EDGE_COUNT)?)? != 1 {
@@ -610,8 +599,6 @@ impl SingleEdgeSlots {
         })
     }
 
-    /// The edge whose groups are `aggregate_group` and `edge_group`. Gives the
-    /// operands of both groups their roles.
     fn edge(
         &self,
         aggregate_group: u32,
@@ -643,8 +630,6 @@ impl SingleEdgeSlots {
     }
 }
 
-/// Read the `EdgeFlange` fixed operation section for one candidate header shift
-/// and refuse the candidate unless every slot agrees.
 fn edge_flange_operation_at(
     bytes: &[u8],
     start: usize,
@@ -702,8 +687,6 @@ fn edge_flange_operation_at(
     slots.operation(DesignEdgeFlangeSelection::try_new(shape, aggregate_group).ok()?)
 }
 
-/// Read the single-edge `EdgeFlange` form whose height is measured from a
-/// selected construction entity.
 fn edge_flange_to_object_operation_at(
     bytes: &[u8],
     start: usize,

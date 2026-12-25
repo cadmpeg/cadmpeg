@@ -27,8 +27,6 @@ fn radial_ring_crossing_keeps_error_order_and_owner() {
     assert_eq!(findings[1].message, "radial ring does not close");
 }
 
-/// A ring of two has opposite senses, where its shell states each use of the
-/// edge.
 #[test]
 fn a_ring_of_two_in_a_partial_shell_has_any_senses() {
     use crate::topology::{FaceLoops, Unstated};
@@ -52,8 +50,6 @@ fn a_ring_of_two_in_a_partial_shell_has_any_senses() {
     assert_eq!(findings(&ir), 0);
 }
 
-/// Faces with one vertex loop on each named vertex, each in the shell its
-/// index names.
 fn vertex_loop_model(faces: &[(&str, usize, &[&str])], shell_count: usize) -> crate::CadIr {
     use crate::ids::{FaceId, LoopId, RegionId, ShellId, SurfaceId, VertexId};
     use crate::topology::{Face, FaceLoops, Loop, LoopBoundary, Sense, Shell};
@@ -221,8 +217,6 @@ fn a_region_mark_names_each_shell_once_and_none_its_shells_name() {
     assert_eq!(repeated(&ir), 1);
 }
 
-/// One body whose shells hold faces with no loops: each face is named, put in
-/// the shell its index names, and lies on a surface of its own of `kind`.
 fn loopless_model(faces: &[(&str, usize, &str)], shell_count: usize) -> crate::CadIr {
     use crate::geometry::analytic::{ConeSurface, CylinderSurface, PlaneSurface, SphereSurface};
     use crate::geometry::{PlacedSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};

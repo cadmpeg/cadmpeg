@@ -97,7 +97,6 @@ fn selected_origins(result: &DecodeResult) -> Vec<f64> {
         .collect()
 }
 
-/// The interval that each coedge states, turned to the direction of the edge.
 fn edge_intervals(result: &DecodeResult) -> Vec<[f64; 2]> {
     result
         .ir()
@@ -329,8 +328,6 @@ Co 1001000 +3 0 +2 0 *
     )));
 }
 
-/// The first curve of the seam pair has no direction. The second still binds
-/// to the use that reads it.
 #[test]
 fn an_unreadable_seam_pcurve_leaves_its_pair_bound() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">

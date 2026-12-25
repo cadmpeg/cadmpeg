@@ -65,9 +65,6 @@ pub(super) fn profile_region_link(
     profile: &DesignSketchProfileOperand,
     selection: &DesignSketchProfileRegionSelection,
 ) -> bool {
-    /// The offset after `loops`, which start with their loop count at
-    /// `cursor`, have members of `member_len` bytes, and each end with an
-    /// exterior byte.
     fn loops_end(
         cursor: u64,
         loops: &[&DesignSketchProfileRegion],

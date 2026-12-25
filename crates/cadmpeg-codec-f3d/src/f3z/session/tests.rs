@@ -378,10 +378,6 @@ fn archive_session_public_archive_trace_counts() {
     println!("public archive: members={}, original-space reexecutions={before}, relocated reexecutions={after}", session.members().len());
 }
 
-/// Members decoded ahead on worker threads compose to the document that a
-/// decode on one thread gives, and composition takes each result at its
-/// traversal position without decoding the member again. A member that no
-/// reference reaches is not decoded.
 #[test]
 fn reachable_members_decoded_on_workers_compose_without_reexecution() {
     let root = f3d_without_brep(

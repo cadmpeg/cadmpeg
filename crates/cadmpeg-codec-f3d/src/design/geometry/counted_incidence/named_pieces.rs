@@ -19,11 +19,9 @@ use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::Point2;
 use std::f64::consts::TAU;
 
-/// The loops around one region.
 pub(in crate::design) struct RegionLoops {
     pub(in crate::design) outer: Vec<SketchProfileBoundaryUse>,
     pub(in crate::design) holes: Vec<Vec<SketchProfileBoundaryUse>>,
-    /// Whether two curves run along one another on a loop.
     pub(in crate::design) coincident: bool,
 }
 
@@ -59,8 +57,6 @@ pub(in crate::design) fn loops_of_rings(
     Ok(separate_loops(&loops, work))
 }
 
-/// The pieces of one or more curves that run along one another between two
-/// nodes, as a piece of the first of them.
 struct Edge<'a> {
     curve: &'a SketchEntity,
     /// The parameters of the piece, low end first.
@@ -124,8 +120,6 @@ impl Edge<'_> {
     }
 }
 
-/// The edges of the pieces that the entries of `ring` name. An edge is
-/// coincident also when a curve along it has no entry there.
 fn ring_edges<'a>(
     ring: &[(SketchEntityUse, [u32; 2])],
     sketch: &Sketch,
@@ -222,8 +216,6 @@ fn ring_edges<'a>(
     Ok(Some(edges))
 }
 
-/// Add `edge`, or merge it with the edge that it runs along. The merged edge
-/// is a piece of a curve that an entry names there, when one does.
 fn add_edge<'a>(edges: &mut Vec<Edge<'a>>, mut edge: Edge<'a>, tolerance: f64) {
     for known in edges.iter_mut() {
         if known.closed != edge.closed || !near(known.middle, edge.middle, tolerance) {
@@ -251,8 +243,6 @@ fn add_edge<'a>(edges: &mut Vec<Edge<'a>>, mut edge: Edge<'a>, tolerance: f64) {
     edges.push(edge);
 }
 
-/// For each piece of `curve`, whether its entry runs against the curve. `None`
-/// when an entry counts other pieces, or when two entries name one piece.
 fn named_directions(
     ring: &[(SketchEntityUse, [u32; 2])],
     curve: &SketchEntity,
@@ -271,8 +261,6 @@ fn named_directions(
     Some(named)
 }
 
-/// Name each piece of a line that makes one edge of the Sketch with a named
-/// piece. The edge runs on through a node where no curve leaves the line.
 fn join_along_line(
     named: &mut [Option<bool>],
     partition: &CurvePieces,
@@ -296,8 +284,6 @@ fn join_along_line(
     }
 }
 
-/// Whether a curve of the Sketch passes through `node` or ends there, and does
-/// not run along `line`.
 fn leaves_line(
     node: Point2,
     line: &PlanarSegment,
@@ -321,7 +307,6 @@ fn leaves_line(
         })
 }
 
-/// Whether two points are one node.
 fn near(left: Point2, right: Point2, tolerance: f64) -> bool {
     point_distance(left, right) <= 2.0 * tolerance
 }
@@ -380,7 +365,6 @@ fn directed_loops(
     Some(loops)
 }
 
-/// Twice the signed area between `segment` and `about`.
 fn doubled_area(segment: &PlanarSegment, about: Point2) -> f64 {
     match segment {
         PlanarSegment::Line { start, end } => {
@@ -401,8 +385,6 @@ fn doubled_area(segment: &PlanarSegment, about: Point2) -> f64 {
     }
 }
 
-/// `loops` as a region, the exterior loop first. `None` when a hole does not
-/// lie inside it, or when a hole meets or holds another one.
 fn separate_loops(loops: &[Vec<Edge<'_>>], work: &ProfileGeometryWork) -> Option<RegionLoops> {
     let count = loops.iter().map(Vec::len).sum::<usize>();
     if !count

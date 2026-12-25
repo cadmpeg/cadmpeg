@@ -44,8 +44,6 @@ fn three_state_fixture() -> (Vec<Stored>, Vec<Result<HistoryRead, String>>) {
     (stored, reads)
 }
 
-/// The outcome of the items of `kinds` over the history of `fixture`, which
-/// charges no loss.
 #[track_caller]
 fn forwarded(
     design: &Design,

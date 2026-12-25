@@ -5,7 +5,6 @@ use crate::carchive::rules::feature::M12345;
 use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
 
-/// A bend element's radius and flag.
 fn element(radius: f64, flag: u32) -> Vec<u8> {
     let mut bytes = radius.to_le_bytes().to_vec();
     bytes.extend(flag.to_le_bytes());
@@ -45,8 +44,6 @@ fn the_next_object_search_stops_at_a_bend_element_declaration() {
     assert_eq!(found, Ok(Some(at)));
 }
 
-/// A line reference's tail: `lead` bytes, the -12345 run, u32 `0`, version `0x4a38`, twelve zero
-/// bytes, i32 `-1`, eight zero bytes, `values` and five zero bytes, then a declaration.
 fn line(lead: &[u8], values: &[f64; 7]) -> (Vec<u8>, usize) {
     let mut bytes = lead.to_vec();
     bytes.extend(M12345);

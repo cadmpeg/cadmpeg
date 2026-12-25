@@ -301,8 +301,6 @@ fn modern_body_appearance_is_not_a_face_assignment() {
     assert!(crate::materials::face_appearance_assignments(&bytes).is_empty());
 }
 
-/// The appearance library id alone states that a body has an appearance of its
-/// own. The physical-material library id leaves open whether it has one.
 #[test]
 fn a_body_record_states_or_assumes_an_appearance_of_the_body() {
     use super::super::occurrences::OwnAppearance::{Assumed, Set, Unclear};
@@ -345,9 +343,6 @@ fn a_body_record_states_or_assumes_an_appearance_of_the_body() {
     }
 }
 
-/// The appearance entry with which a record ends gives the appearance of the
-/// body of the record, also when a browser node that the record names is that
-/// of another body. That body keeps its assumed appearance.
 #[test]
 fn an_appearance_entry_sets_the_appearance_of_the_body_of_its_record() {
     use super::super::occurrences::OwnAppearance::{Assumed, Set, Unclear};
@@ -418,9 +413,6 @@ fn an_appearance_entry_sets_the_appearance_of_the_body_of_its_record() {
     }
 }
 
-/// The preset of an appearance of the physical-material library names its
-/// material. One of another material is not the appearance of the material of
-/// the body.
 #[test]
 fn a_preset_of_another_material_is_not_the_appearance_of_the_material() {
     use crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;

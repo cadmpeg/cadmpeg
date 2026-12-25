@@ -21,8 +21,6 @@ pub(crate) fn legacy_cfb_with_ug_part() -> Vec<u8> {
     legacy_cfb_with_ug_payload(&payload)
 }
 
-/// A legacy CFB image whose 5120-byte `UG_PART/UG_PART` stream starts with
-/// `ug_payload` and is zero-filled after it.
 pub(crate) fn legacy_cfb_with_ug_payload(ug_payload: &[u8]) -> Vec<u8> {
     const SECTOR: usize = 512;
     const END: u32 = 0xffff_fffe;

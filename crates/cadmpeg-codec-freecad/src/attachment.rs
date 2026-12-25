@@ -10,9 +10,6 @@ use crate::native::{
     sole_named_property, AttachmentRecord, LinkTarget, ObjectRecord, PropertyRecord,
 };
 
-/// The names of the property that holds what an object is attached to, the
-/// current one first. `FreeCAD` before 1.0 named it `Support`, and later
-/// releases read that name in its place.
 pub(crate) const SUPPORT_NAMES: [&str; 2] = ["AttachmentSupport", "Support"];
 
 const MAP_MODE_NAMES: &[&str] = &[
@@ -118,10 +115,6 @@ impl std::fmt::Display for MapModeIndex {
 }
 
 impl serde::Serialize for MapModeIndex {
-    /// Writes the [`Display`](std::fmt::Display) spelling as a JSON string.
-    /// `collect_str` hands the serializer the formatting rather than a built
-    /// `String`, so a writer-backed serializer formats the digits straight into
-    /// its output and the value serializer owns one string instead of two.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }
@@ -197,8 +190,6 @@ pub(crate) fn effective_frame(
     }
 }
 
-/// The links of a support. The former name can also hold one link instead of a
-/// list.
 fn support_links(property: &PropertyRecord) -> Result<Vec<Option<LinkTarget>>, CodecError> {
     let [_, former] = SUPPORT_NAMES;
     let (list, item) = match property.type_name.as_str() {
@@ -226,7 +217,6 @@ fn support_links(property: &PropertyRecord) -> Result<Vec<Option<LinkTarget>>, C
     Ok(property.links().to_vec())
 }
 
-/// The name of the attachment mode `property` stores.
 pub(crate) fn map_mode_name(property: &PropertyRecord) -> Option<&'static str> {
     let mode = map_mode_value(property).ok()?;
     MAP_MODE_NAMES.get(usize::from(mode.0)).copied()

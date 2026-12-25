@@ -176,8 +176,6 @@ fn a_nonzero_value_has_a_scaled_form_that_states_it_exactly() {
     assert!(scaled_finite(f64::INFINITY).is_none());
 }
 
-/// An accumulator magnitude: up to four random words ending at word `top`,
-/// with `low_bit` also set when it lies below them.
 fn magnitude(top: usize, words: &[u64], low_bit: usize) -> [u64; EXACT_SUM_WORDS] {
     let mut magnitude = [0_u64; EXACT_SUM_WORDS];
     for (offset, word) in words.iter().enumerate() {
@@ -201,7 +199,6 @@ fn highest_bit(magnitude: &[u64; EXACT_SUM_WORDS]) -> usize {
     word * 64 + 63 - cadmpeg_core::decode::index_from_u32(magnitude[word].leading_zeros())
 }
 
-/// The narrowest window over a nonzero magnitude's nonzero words.
 fn tight_window(magnitude: &[u64; EXACT_SUM_WORDS]) -> Window {
     let low = magnitude
         .iter()
@@ -217,7 +214,6 @@ fn tight_window(magnitude: &[u64; EXACT_SUM_WORDS]) -> Window {
     }
 }
 
-/// `rounded_magnitude` as it read bit by bit, as `(sign, mantissa, exponent)`.
 fn bitwise_rounded_magnitude(
     negative: bool,
     magnitude: &[u64; EXACT_SUM_WORDS],
@@ -256,7 +252,6 @@ fn bitwise_rounded_magnitude(
     )
 }
 
-/// `ExactSignedSum::finite_sum` below the normal range as it read bit by bit.
 fn bitwise_subnormal_sum(magnitude: &[u64; EXACT_SUM_WORDS], highest_bit: usize) -> FiniteReal {
     let words = Words::full(magnitude);
     let mut units = 0_u64;
@@ -314,7 +309,6 @@ proptest! {
     }
 }
 
-/// A term of an exact sum, as the evaluators add them.
 #[derive(Clone, Debug)]
 enum Term {
     Factors2([f64; 2]),
@@ -328,9 +322,6 @@ enum Term {
 }
 
 impl Term {
-    /// The same term with its first factor negated, and with the lowest
-    /// significand bit of that factor flipped when `perturbed`, so that the
-    /// pair cancels exactly or leaves a tail far below both terms.
     fn opposite(&self, perturbed: bool) -> Self {
         let flip = |value: f64| {
             let value = -value;
@@ -371,8 +362,6 @@ impl Term {
         }
     }
 
-    /// Add the term to both accumulators, and answer whether both admitted it
-    /// alike.
     fn add(&self, windowed: &mut ExactSignedSum, scanned: &mut full_scan::FullScanSum) -> bool {
         match self {
             Self::Factors2(factors) => {
@@ -441,8 +430,6 @@ fn any_term() -> impl Strategy<Value = Term> {
     ]
 }
 
-/// A term, and how its opposite follows it: not at all, exactly, or with the
-/// lowest bit of its first factor flipped.
 fn any_paired_term() -> impl Strategy<Value = (Term, Option<bool>)> {
     (
         any_term(),
@@ -481,7 +468,6 @@ fn finished(
     ]
 }
 
-/// Whether every word outside the window is zero on both sides.
 fn window_holds_every_nonzero_word(sum: &ExactSignedSum) -> bool {
     let words = sum.window.words();
     (0..EXACT_SUM_WORDS)
@@ -682,8 +668,6 @@ proptest! {
     }
 }
 
-/// `fast_dot` as one early return per condition, in the order its
-/// documentation states them.
 fn fast_dot_by_cases<const N: usize>(
     coefficients: [f64; N],
     components: [f64; N],
@@ -712,7 +696,6 @@ fn fast_dot_by_cases<const N: usize>(
     FiniteReal::new(sum)
 }
 
-/// The bits of `finite_dot`, and of `fast_dot` over the same products.
 fn finite_dot_bits<const N: usize>(
     coefficients: [f64; N],
     components: [f64; N],
@@ -757,8 +740,6 @@ fn finite_dot_by_cases_bits<const N: usize>(
     (finite, fast.map(|value| value.get().to_bits()))
 }
 
-/// A factor whose bits are `value`'s moved by up to three units in the last
-/// place, so that a product built from it nearly cancels its opposite.
 fn nudged(value: f64, units: i64) -> f64 {
     f64::from_bits(value.to_bits().wrapping_add_signed(units))
 }
@@ -808,8 +789,6 @@ proptest! {
     }
 }
 
-/// A blend as a basis or its derivative states it: a value of one sign
-/// below one, or the difference of two such values, which cancel in a sum.
 fn any_blend() -> impl Strategy<Value = f64> {
     prop_oneof![
         2 => (0_u64..1 << 52, 1000_u64..=1022).prop_map(|(fraction, field)| {
@@ -824,8 +803,6 @@ fn any_blend() -> impl Strategy<Value = f64> {
     ]
 }
 
-/// The sum of `left[i] · right[j] · factor` over every pair, as the replay
-/// of a tensor-product lane forms it.
 fn every_pair(left: &[f64], right: &[f64], factor: f64) -> ScaledParts {
     let mut sum = ExactSignedSum::default();
     for &left in left {

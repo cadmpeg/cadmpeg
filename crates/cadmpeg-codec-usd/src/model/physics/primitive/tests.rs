@@ -6,7 +6,6 @@ use super::placed;
 use crate::schema::physics::PrimitiveShape;
 use crate::schema::xform::IDENTITY;
 
-/// A capsule of height 2 along y, moved by (1, 0, 0) cm, in millimetres.
 #[test]
 fn a_capsule_takes_its_segment_from_its_axis_and_height() {
     let mut matrix = IDENTITY;

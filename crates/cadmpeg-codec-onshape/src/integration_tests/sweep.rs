@@ -538,7 +538,6 @@ fn helix_bundle(law: &str, reverse: bool, hand: &str) -> Vec<u8> {
     })
 }
 
-/// The definition of the helix feature that is the whole path of the sweep `op`.
 fn helix_along(result: &DecodeResult, op: &Value) -> Value {
     assert_eq!(op["kind"], "sweep", "{:?}", result.report().losses);
     assert_eq!(
@@ -772,8 +771,6 @@ fn sweep_path_can_join_edges_from_two_sketches() {
     review::validate(result);
 }
 
-/// A helix on the cylindrical face `barrel`: axis along z through the origin, radius 3 mm,
-/// between z = 2 mm and z = 12 mm.
 fn helix_face_bundle(hand: &str, reverse: bool, revolutions: &str) -> Vec<u8> {
     let point = |x: f64, y: f64, z: f64| json!({"x": x, "y": y, "z": z});
     review::edit(&helix_bundle("TURNS", false, "CW"), |path, value| {
@@ -869,8 +866,6 @@ fn a_helix_on_a_face_refuses_a_start_angle_and_a_type_other_than_turns() {
     }
 }
 
-/// A helix on a cylindrical face with one turn, then a `CURVE_POINT` plane at its end vertex
-/// and a sketch on the plane. The sketch stores its attachment frame `origin`, in millimetres.
 fn helix_plane_bundle(origin: [f64; 3]) -> Vec<u8> {
     let turn = std::f64::consts::TAU * 3.0;
     let length = turn.hypot(10.0);

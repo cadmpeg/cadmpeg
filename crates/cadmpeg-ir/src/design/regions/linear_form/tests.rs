@@ -10,7 +10,6 @@ use crate::scalar::{Angle, PositiveLength};
 use crate::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
 const EPS: f64 = 1.0e-12;
-/// The distance from the v axis.
 const U: LinearForm = LinearForm {
     constant: 0.0,
     slope: [1.0, 0.0],

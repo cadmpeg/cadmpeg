@@ -15,12 +15,6 @@ use crate::records::configuration::{
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::test_support::configuration_table::{bool_cell, object_target, table_document};
 
-/// Components named at records 10 and 30 hold Extrude scope 40, which
-/// stores history state 8 after state 7 and no suppression: feature
-/// projection infers its feature active. The body history binds the feature
-/// a body that no product definition holds, and active row `a` suppresses
-/// it. The owner pass drops that output link. The feature produces a body,
-/// so it keeps its state and the row contradicts it.
 #[test]
 fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressing_row() {
     let mut table = DesignConfiguration::try_new(

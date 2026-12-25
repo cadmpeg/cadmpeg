@@ -27,8 +27,6 @@ fn history_from_nameless_block_keeps_annotation_owner() {
         .any(|provenance| provenance.stream() == "block@8"));
 }
 
-/// The histories, annotations and losses that a decode reads from a part
-/// whose one block is the member `name` holding `payload`.
 pub(in crate::history) fn parsed_histories(
     name: &str,
     payload: &[u8],
@@ -54,14 +52,12 @@ pub(in crate::history) fn parsed_histories(
     (histories, annotations, losses)
 }
 
-/// A part with a triangle body and the keyword history `keywords`.
 fn keyword_part(keywords: &[u8]) -> Vec<u8> {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source
 }
 
-/// [`keyword_part`] with a lane that declares `classes`.
 fn classed_part(keywords: &[u8], classes: &[(&str, &str, u32)]) -> Vec<u8> {
     with_history(sldprt_with_body(&triangle_body()), keywords, classes)
 }

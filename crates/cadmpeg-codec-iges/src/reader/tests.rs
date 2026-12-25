@@ -378,7 +378,6 @@ fn an_invalid_projection_keeps_the_document_and_names_each_finding() {
     );
 }
 
-/// Phase 5 freeze: shared builders against the IGES projection check.
 #[test]
 fn phase5_freeze_shared_admissibility_fixtures() {
     let accepted = cadmpeg_test_support::admissibility::accepted_empty();

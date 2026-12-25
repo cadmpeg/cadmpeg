@@ -19,7 +19,6 @@ use cadmpeg_parasolid::xt::project::unknown_stream_record;
 use std::collections::BTreeMap;
 use std::fmt::Display;
 
-/// Identity scope of the retained stream records in this container.
 fn retained_stream_scope() -> Result<XtIdScope, CodecError> {
     XtIdScope::new("nx", "container")
 }
@@ -60,7 +59,6 @@ pub(super) fn retain_unknown_stream_data(
     Ok(())
 }
 
-/// Builds source metadata from classified layers and the container scan.
 pub(super) fn source_meta(
     scan: &Scan,
     dialects: &DialectLayers,

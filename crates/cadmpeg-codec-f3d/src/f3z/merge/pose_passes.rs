@@ -19,25 +19,17 @@ use crate::records::feature::scope_joint::ScopeJoint;
 use crate::xref::operation_pose::OperationPose;
 use crate::xref::XrefTable;
 
-/// The stored poses of a merged model.
 pub(crate) struct PosePasses<'a> {
     pub(crate) token: NativeToken,
-    /// The references of the root document.
     pub(crate) table: &'a XrefTable,
-    /// The references of each member, with the occurrence that places it.
     pub(crate) member_tables: &'a [(OccurrenceId, XrefTable)],
     pub(crate) operation_poses: &'a BTreeMap<String, OperationPose>,
-    /// The local occurrence carriers whose two-element component path gives no pose.
     pub(crate) superseded: &'a BTreeSet<String>,
     pub(crate) instance_scopes: &'a InstanceScopes,
     pub(crate) joints: &'a mut [ScopeJoint],
 }
 
 impl PosePasses<'_> {
-    /// Places the occurrences by their component paths and operation tables,
-    /// then the members of the rigid groups. An occurrence that a stored pose
-    /// places joins `protected`, and so does the contained occurrence that a
-    /// component path names. Returns the occurrences that a stored pose places.
     pub(crate) fn place(
         self,
         ctx: &DecodeContext<'_>,

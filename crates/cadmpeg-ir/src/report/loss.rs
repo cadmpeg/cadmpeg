@@ -387,7 +387,6 @@ impl fmt::Display for LossTaxonomy {
     }
 }
 
-/// Namespace for shared (non-codec-local) loss codes.
 pub(crate) const SHARED_LOSS_NAMESPACE: &str = "shared";
 
 /// Machine-readable loss code on the decode/export wire.

@@ -3,10 +3,7 @@
 
 use super::*;
 
-/// Stores a null key on each body record of `bytes` that `null` selects by
-/// its position among them.
 fn null_body_keys(bytes: &mut [u8], null: impl Fn(usize) -> bool) {
-    /// A body record's name, attribute reference, and key tag.
     const NAME: &[u8] = b"\x0d\x04body\x0c";
     const KEY: usize = NAME.len() + size_of::<i64>() + 1;
     let records = bytes

@@ -17,7 +17,6 @@ fn active(keys: &'static [&'static str]) -> Pin {
     }
 }
 
-/// The path keys that the pin of `records` names.
 fn read(records: &[PinRecord]) -> Option<Vec<String>> {
     let mut bytes = Vec::new();
     let mut frames = HashMap::new();
@@ -50,8 +49,6 @@ fn a_pin_names_its_occurrence_in_each_form() {
     }
 }
 
-/// Each case changes one byte, counted from the start or from the end of one
-/// record.
 #[test]
 fn a_pin_with_another_frame_names_nothing() {
     let read_with = |record: usize, change: &dyn Fn(&mut Vec<u8>)| {

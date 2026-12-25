@@ -19,18 +19,9 @@ use super::{area, AREA_TOLERANCE, FACETED_AREA_RATIO};
 use crate::{CoedgeTrace, FaceMesh, Options, Tessellator};
 
 const RADIUS: f64 = 6.0;
-/// Latitude of the upper side of a [`patch_at_the_pole`].
 const TOP: f64 = -0.4;
-/// Agreement of two parameters that name one place.
 const PARAMETER_TOLERANCE: f64 = 1e-12;
 
-/// The part of a sphere between its south pole and the latitude `TOP`, and
-/// between the longitudes `west` and `east`. The sphere has a turned frame
-/// away from the origin, where each coordinate is rounded. The loop starts at
-/// side `first` of the pole edge, the east meridian, the upper side and the
-/// west meridian; the two meridians of a whole turn are one edge. The use of
-/// the pole edge states no range. The other sides have a pcurve where
-/// `trimmed` holds.
 fn patch_at_the_pole([west, east]: [f64; 2], first: usize, trimmed: bool) -> (CadIr, FaceId) {
     let center = Point3::new(44.1, -56.3, -34.7);
     let [x, y, axis] = [[3.0, -6.0, 2.0], [2.0, 3.0, 6.0], [-6.0, -2.0, 3.0]]
@@ -114,8 +105,6 @@ fn patch_at_the_pole([west, east]: [f64; 2], first: usize, trimmed: bool) -> (Ca
     (ir, face)
 }
 
-/// The trace of the coedge `test:model:coedge#pole` of `mesh`, between the
-/// traces before and after it.
 fn pole_trace(mesh: &FaceMesh) -> [&CoedgeTrace; 3] {
     let count = mesh.coedges.len();
     let pole: CoedgeId = cadmpeg_test_support::model::id(CoedgeId::mint, "coedge", "pole");
@@ -127,8 +116,6 @@ fn pole_trace(mesh: &FaceMesh) -> [&CoedgeTrace; 3] {
     [at + count - 1, at, at + 1].map(|at| &mesh.coedges[at % count])
 }
 
-/// Checks that the pole edge of `mesh` holds parameter `across` and runs over
-/// `width` of the other one, from the trace before it to the trace after it.
 #[track_caller]
 fn assert_spans_the_pole(mesh: &FaceMesh, across: usize, width: f64) {
     let [before, pole, after] = pole_trace(mesh);
@@ -162,8 +149,6 @@ fn a_pole_edge_runs_along_the_pole_between_the_meridians_that_meet_there() {
     }
 }
 
-/// The planar triangle `A(0,0,0) B(1,0,0) C(0,1,0)` as a bilinear patch whose
-/// row `u = 0` is `A`, bounded by its three sides and an edge at `A`.
 #[test]
 fn a_pole_edge_on_a_collapsed_pole_row_runs_along_that_row() {
     let corners = [
@@ -194,9 +179,6 @@ fn a_pole_edge_on_a_collapsed_pole_row_runs_along_that_row() {
     }
 }
 
-/// A whole sphere whose one loop runs along the north pole, down the seam,
-/// along the south pole and up the seam, starting at side `first`. The pole
-/// edges state their ranges where `stated` holds.
 fn sphere_between_its_poles(first: usize, stated: bool) -> (CadIr, FaceId) {
     let center = Point3::new(0.0, 0.0, 0.0);
     let [x, axis] = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]].map(|[x, y, z]| Vector3::new(x, y, z));

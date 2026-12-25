@@ -14,14 +14,11 @@ use crate::xref::operation_pose::OperationPose;
 
 const OWNER: &str = "f3d:Design/BulkStream.dat:design-component-occurrence#9222";
 
-/// An own path of placement 8506 with `owners`, outermost first, in its
-/// closing chain.
 fn chained(record: u64, owners: &[u64], x_cm: f64) -> XrefOwnedPose {
     let chain = owners.iter().copied().chain([8506]).collect::<Vec<_>>();
     own_pose(record, ROLE, 8506, &chain, translation(x_cm, 4.0, 0.0))
 }
 
-/// The own-path pass of a document that merges no member.
 fn place_without_members(
     ir: &mut cadmpeg_ir::CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -102,8 +99,6 @@ fn two_chains_of_one_placement_each_place_their_own_instance() {
     }
 }
 
-/// Places the two instances in the archive merge, or in a document that merges
-/// no member.
 fn assert_two_chains_place_two_instances(merged: bool) {
     const SECOND: &str = "f3d:Design/BulkStream.dat:design-component-occurrence#9400";
     let reference = with_owned(
@@ -500,8 +495,6 @@ fn validation_checks_the_superseded_mark_against_the_record() {
     assert!(!crate::xref::current_pose_matches(&current(&[8506, 9222])));
 }
 
-/// Occurrence 9300 places component 51 in the root component 50, and
-/// occurrence 9222 places component 52, which holds the placement, in 51.
 #[test]
 fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
     use crate::design::decode::components::{ComponentDefinition, StreamComponents};

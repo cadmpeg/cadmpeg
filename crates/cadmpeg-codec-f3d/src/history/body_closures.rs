@@ -65,8 +65,6 @@ pub(super) fn bodies_intersecting(
         .map(|v| v.into_iter().collect())
 }
 
-/// The bodies whose topological closure contains an entity of each query,
-/// from one walk of the closures.
 pub(super) fn bodies_touching(
     topology: &AsmHistoricalTopology,
     queries: &[&[i64]],
@@ -128,8 +126,6 @@ pub(super) fn bodies_touching(
     Some(touched)
 }
 
-/// The relations and carriers of one topology, keyed for walks of the
-/// topological closures of its bodies.
 pub(super) struct BodyClosures<'t> {
     body_regions: KeyedRows<'t, AsmHistoricalRelation>,
     region_shells: KeyedRows<'t, AsmHistoricalRelation>,
@@ -171,9 +167,6 @@ impl<'t> BodyClosures<'t> {
         }
     }
 
-    /// Visit every entity of the topological closure of each of `bodies`,
-    /// one body after another. `None` when the closure reads a relation or
-    /// carrier the topology lacks.
     pub(super) fn walk(
         &mut self,
         bodies: &crate::history_records::PagedSlots,
@@ -345,14 +338,10 @@ fn apply_optional_carrier_delta(
     }
 }
 
-/// The body closures of the state that a walk along a chain visited last.
 #[derive(Default)]
 pub(super) struct WalkedClosures(Option<(usize, EntityBodyCache)>);
 
 impl WalkedClosures {
-    /// Moves the closures over the transition from the state `previous` to the
-    /// state `index`, or forgets them when they are of another state.
-    /// `topology` is that of `index`.
     pub(super) fn pass(
         &mut self,
         previous: Option<usize>,
@@ -370,7 +359,6 @@ impl WalkedClosures {
             });
     }
 
-    /// The closures of the state `index`, when the walk holds them.
     pub(super) fn held(&self, index: usize) -> Option<&EntityBodyCache> {
         self.0
             .as_ref()
@@ -378,15 +366,12 @@ impl WalkedClosures {
             .map(|(_, closures)| closures)
     }
 
-    /// Holds the closures of the state `index`, whose topology is `topology`.
     pub(super) fn hold(&mut self, index: usize, topology: &AsmHistoricalTopology) {
         if self.held(index).is_none() {
             self.0 = Some((index, EntityBodyCache::from_topology(topology)));
         }
     }
 
-    /// For each of `queries`, the bodies that hold one of its entities in the
-    /// state `index`, whose topology is `topology`.
     pub(super) fn bodies_touching(
         &mut self,
         index: usize,
@@ -400,8 +385,6 @@ impl WalkedClosures {
     }
 }
 
-/// Incremental reverse-parent cache of topological entity-to-body ownership
-/// across contiguous delta transitions.
 pub(super) struct EntityBodyCache {
     bodies: FastSet<i64>,
     body_regions: FastMap<i64, Vec<i64>>,

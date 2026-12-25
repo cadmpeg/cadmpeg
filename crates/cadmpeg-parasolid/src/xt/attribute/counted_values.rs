@@ -131,7 +131,6 @@ impl<T: CountedValue> CountedValues<T> {
     }
 }
 
-/// A nonempty numeric lane whose scalar invariants have been checked without allocation.
 pub(super) struct BorrowedValues<'a, T: CountedValue> {
     bytes: &'a [u8],
     marker: std::marker::PhantomData<T>,

@@ -72,7 +72,6 @@ fn along_axis(
     FinitePoint3::new(origin.get().translated(*frame.axis().as_raw(), distance))
 }
 
-/// The signed radius after an offset, none where it reaches or passes zero.
 fn offset_radius(radius: NonZeroLength, distance: f64) -> Option<NonZeroLength> {
     NonZeroLength::new(radius.get() + distance)
         .filter(|offset| (offset.get() < 0.0) == (radius.get() < 0.0))

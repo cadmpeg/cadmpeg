@@ -128,9 +128,6 @@ fn phased_ellipse(ellipse: &EllipseCurve, angle: f64, sense: bool) -> Option<Sol
         .map(SolvedCurveGeometry::Transformed)
 }
 
-/// A parabola whose parameter 0 lies at `origin` is not in vertex form: it is
-/// `point(origin) + s * tangent(origin) + s^2 * f * x`, the parabola of focal
-/// distance 1 placed by the affine map that shears its axes to those vectors.
 fn phased_parabola(
     parabola: &ParabolaCurve,
     origin: f64,
@@ -208,12 +205,10 @@ fn phased_hyperbola(
     )
 }
 
-/// `a * x + b * y`.
 fn combine(a: f64, x: Vector3, b: f64, y: Vector3) -> Vector3 {
     Vector3::new(a * x.x + b * y.x, a * x.y + b * y.y, a * x.z + b * y.z)
 }
 
-/// `unit` placed by the affine map with these columns.
 fn placed_conic(
     unit: SolvedCurveGeometry,
     first: Vector3,
@@ -231,8 +226,6 @@ fn placed_conic(
         .map(SolvedCurveGeometry::Transformed)
 }
 
-/// The frame whose angle 0 lies at `angle` of `frame`, with the axis
-/// reversed for a false sense so that the angle runs back.
 fn rotated_frame(frame: &OrthonormalFrame3, angle: f64, sense: bool) -> Option<OrthonormalFrame3> {
     let x = frame.reference().as_raw();
     let y = frame.binormal();

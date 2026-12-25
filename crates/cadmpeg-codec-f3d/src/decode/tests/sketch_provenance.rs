@@ -72,7 +72,6 @@ fn point() -> SketchPoint {
     .unwrap()
 }
 
-/// A fixed line along x, identified by `record_index`.
 fn line_curve(
     record_index: u32,
     geometry_offset: u32,
@@ -106,8 +105,6 @@ fn line_curve(
     }
 }
 
-/// The planar sketch of the first placement of `native`, with one point entity
-/// for the record `native_ref`.
 fn one_entity_sketches(native: &F3dNative, entity: &SketchEntityId, native_ref: &str) -> Sketches {
     let planar = crate::record_ids::neutral_sketch_id(&native.design_sketch_placements[0]);
     Sketches {
@@ -130,8 +127,6 @@ fn one_entity_sketches(native: &F3dNative, entity: &SketchEntityId, native_ref: 
     }
 }
 
-/// Assert that the entity of the record `native_ref` and the Fixed relation
-/// that the record states have its provenance.
 #[track_caller]
 fn assert_fixed_relation_provenance(
     native: &F3dNative,
@@ -169,8 +164,6 @@ fn assert_fixed_relation_provenance(
     }
 }
 
-/// The Fixed relation that a fixed point states has the provenance of the
-/// point record.
 #[test]
 fn a_fixed_point_relation_has_the_provenance_of_its_point() {
     let native = F3dNative {
@@ -187,8 +180,6 @@ fn a_fixed_point_relation_has_the_provenance_of_its_point() {
     );
 }
 
-/// The sketches, entities, and constraints that the read states have the
-/// provenance of their records. A document whose read states none has none.
 #[test]
 fn the_sketch_read_decides_the_provenance_of_sketches() {
     let native = F3dNative {
@@ -285,8 +276,6 @@ fn the_sketch_read_decides_the_provenance_of_sketches() {
     assert!(tags(&Sketches::default()).is_empty());
 }
 
-/// The Fixed relation that a fixed line states has the provenance of the
-/// curve record.
 #[test]
 fn a_fixed_line_relation_has_the_provenance_of_its_curve() {
     let native = F3dNative {
@@ -303,8 +292,6 @@ fn a_fixed_line_relation_has_the_provenance_of_its_curve() {
     );
 }
 
-/// Omitting native arenas still preserves the derived exactness marks for
-/// planar sketch lines whose admitted z-noise is read as zero.
 #[test]
 fn derived_only_annotations_keep_planar_z_noise_endpoint_marks() {
     let native = F3dNative {

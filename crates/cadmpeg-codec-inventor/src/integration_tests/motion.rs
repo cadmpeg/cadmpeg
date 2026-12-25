@@ -27,7 +27,6 @@ fn list(values: &[u32]) -> Vec<u8> {
     reference_list_bytes(&packed)
 }
 
-/// The feature record of a motion, which lists the records `properties`.
 fn motion_feature(properties: &[u32]) -> Vec<u8> {
     let mut feature = content_at(0, 18, &[]);
     feature.extend(69u32.to_le_bytes());
@@ -37,7 +36,6 @@ fn motion_feature(properties: &[u32]) -> Vec<u8> {
     feature
 }
 
-/// The label of the motion feature, of the class `class`.
 fn motion_label(name: &str, class: &str) -> Vec<u8> {
     let mut label = vec![0; 14];
     label.extend(0x8000_0001u32.to_le_bytes());
@@ -49,7 +47,6 @@ fn motion_label(name: &str, class: &str) -> Vec<u8> {
     label
 }
 
-/// The transform record at `index` with the matrix `rows`.
 fn transform_record(index: u32, rows: [[f64; 4]; 4]) -> Vec<u8> {
     let mut transform = content_at(index, 18, &[]);
     transform.extend([0; 4]);
@@ -110,7 +107,6 @@ fn face_motion_source() -> Vec<u8> {
     )
 }
 
-/// The model that the motion fixture `source` decodes to.
 fn decode_motion(source: &[u8]) -> CadIr {
     InventorCodec
         .decode(&mut std::io::Cursor::new(source), &DecodeOptions::default())

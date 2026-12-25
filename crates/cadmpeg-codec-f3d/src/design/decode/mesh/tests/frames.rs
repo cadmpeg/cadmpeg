@@ -10,8 +10,6 @@ use cadmpeg_core::serde_erase::json;
 const INSTANCE: &str = "11111111-2222-4333-8444-555555555555";
 const LIBRARY: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
 
-/// The settled body frame with the references of the synthetic body `old`.
-/// With `compact`, both matrices are the identity.
 fn body_frame(old: &[u8], ordinal: u32, listed: bool, compact: bool) -> Vec<u8> {
     let mut body = old[..mesh_body::BODY_WORD].to_vec();
     body.extend_from_slice(&ordinal.to_le_bytes());
@@ -74,7 +72,6 @@ fn parse(graph: &SyntheticMeshGraph) -> DesignMeshFeature {
     feature
 }
 
-/// The received ordinals of the bodies of `feature`, listed bodies first.
 fn ordinals(feature: &DesignMeshFeature) -> Vec<Option<u32>> {
     feature
         .all_bodies()
@@ -169,7 +166,6 @@ fn a_flagged_collection_and_a_version_six_body_state_no_received_ordinal() {
     }
 }
 
-/// `frame` with each byte of `fixed` changed.
 fn changed<'a>(frame: &'a [u8], fixed: &'a [usize]) -> impl Iterator<Item = (usize, Vec<u8>)> + 'a {
     fixed.iter().map(|at| {
         let mut frame = frame.to_vec();
@@ -222,8 +218,6 @@ fn a_received_body_is_read_to_the_end_of_its_frame() {
     assert_eq!(received_body(&[body.as_slice(), &[0]].concat()), None);
 }
 
-/// A component aggregate of a root component that names the collection 100.
-/// `group` adds one property group of one entry.
 fn aggregate(group: bool) -> Vec<u8> {
     let reference = |bytes: &mut Vec<u8>, count: u32| {
         for target in 0..count {

@@ -4,7 +4,6 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-/// Validate a borrowed three-digit class tag before making its fixed-size copy.
 pub(in crate::design::decode) fn class_tag_from_view(
     value: &str,
 ) -> Result<crate::records::references::DesignClassTag, String> {
@@ -14,7 +13,6 @@ pub(in crate::design::decode) fn class_tag_from_view(
     crate::records::references::DesignClassTag::try_from(value.to_owned())
 }
 
-/// Compose a native scope and record suffix.
 pub(in crate::design::decode) fn design_record_id(
     stream: &str,
     suffix: &'static str,
@@ -23,7 +21,6 @@ pub(in crate::design::decode) fn design_record_id(
     format!("{}{suffix}{offset}", crate::ids::native_scope(stream))
 }
 
-/// Validate an exact 36-code-unit relaxed GUID into a fixed ASCII array.
 pub(in crate::design::decode) fn fixed_guid_ascii(
     bytes: &[u8],
     count_at: usize,
@@ -58,7 +55,6 @@ pub(in crate::design::decode) fn unbraced_guid(
     }
 }
 
-/// Read a fixed-width relaxed GUID into its native value after code-unit validation.
 pub(in crate::design::decode) fn fixed_relaxed_guid_text(
     bytes: &[u8],
     count_at: usize,
@@ -90,12 +86,10 @@ pub(in crate::design::decode) fn occurrence_key_text(
     Ok(fixed_relaxed_guid_text(bytes, count_at)?.map(|(guid, end)| (guid.into(), end)))
 }
 
-/// Validate an exact 36-code-unit relaxed GUID in UTF-16LE without copying it.
 pub(in crate::design::decode) fn fixed_guid_end(bytes: &[u8], count_at: usize) -> Option<usize> {
     fixed_guid_ascii(bytes, count_at).map(|(_, end)| end)
 }
 
-/// Validate a counted relaxed GUID without allocating its text.
 pub(in crate::design::decode) fn relaxed_guid_end(bytes: &[u8], count_at: usize) -> Option<usize> {
     let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
     if !(36..=38).contains(&count) {
@@ -112,7 +106,6 @@ pub(in crate::design::decode) fn relaxed_guid_end(bytes: &[u8], count_at: usize)
         .then_some(end)
 }
 
-/// Match an ASCII literal encoded as a counted UTF-16LE field without copying it.
 pub(in crate::design::decode) fn fixed_utf16_ascii_eq(
     bytes: &[u8],
     count_at: usize,

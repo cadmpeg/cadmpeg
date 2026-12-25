@@ -62,10 +62,6 @@ fn referenced<'a>(nodes: &Nodes<'a>, node: Node<'_>, field: &str) -> Option<Node
     nodes.get(&node.pointer(field)?).copied()
 }
 
-/// The curve a trimmed-curve chain restricts: follows `basis_curve` links
-/// through nested trimmed curves and returns the first other node. A node that
-/// is not a trimmed curve is its own basis. A dangling link or a cycle ends at
-/// the last resolved node.
 pub(crate) fn trim_basis<'a>(nodes: &Nodes<'a>, node: Node<'a>) -> Node<'a> {
     let mut current = node;
     let mut seen = std::collections::BTreeSet::new();
@@ -78,8 +74,6 @@ pub(crate) fn trim_basis<'a>(nodes: &Nodes<'a>, node: Node<'a>) -> Node<'a> {
     current
 }
 
-/// Whether a curve runs against its carrier. A trimmed curve runs along its
-/// basis, so each sense `-` of the chain reverses the direction once.
 pub(crate) fn runs_against_carrier(nodes: &Nodes<'_>, node: Node<'_>) -> bool {
     let mut current = node;
     let mut reversed = false;
@@ -117,8 +111,6 @@ pub(crate) fn curve(nodes: &Nodes<'_>, node: Node<'_>) -> Option<CurveGeometry> 
     }
 }
 
-/// The B-spline carried by a `B_CURVE` node: a model-space curve, or a curve
-/// in the parameter space of a support surface.
 pub(crate) fn b_curve(nodes: &Nodes<'_>, node: Node<'_>) -> Option<BCurve> {
     if node.kind() != kind::B_CURVE {
         return None;

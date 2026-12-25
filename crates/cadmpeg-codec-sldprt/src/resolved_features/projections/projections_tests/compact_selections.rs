@@ -245,8 +245,6 @@ fn display_relation_synthesis_preserves_reference_parameter() {
     );
 }
 
-/// A path of four local ids, as an edge vector of `fillet` whose terminal
-/// feature is `extrude`.
 fn blend_edge_vector(
     ordinal: u32,
     path: [u32; 4],
@@ -275,14 +273,12 @@ fn blend_edge_vector(
     }
 }
 
-/// A fillet over an extrusion, and the lane holding `vectors`.
 fn blend_edge_fixture(vectors: Vec<crate::records::FeatureInputEdgeSelection>) -> FeatureInputLane {
     let mut lane = bare_lane("lane");
     lane.edge_selections = vectors;
     lane
 }
 
-/// The design's fillet, with edges that it names or leaves unread.
 fn design_fillet(names: bool) -> cadmpeg_ir::design::feature::Feature {
     let picks = if names {
         cadmpeg_core::json!({"kind": "named", "value": [{"target": {"kind": "native", "value": {}}}]})
@@ -333,8 +329,6 @@ fn a_blend_with_no_edge_outside_its_mark_record_blends_the_record_edges() {
     assert_eq!(operand_paths(&lane), ["1,4,2,3", "4,2,1,0"]);
 }
 
-/// The paths of the record edges of the chamfer of `lane`, whose vectors
-/// have the hops `hops` by vector id, and none where `hops` has no entry.
 fn record_edge_paths(
     lane: &FeatureInputLane,
     hops: &HashMap<&str, Vec<Vec<u32>>>,
@@ -434,8 +428,6 @@ fn a_blend_naming_edges_by_paths_charges_the_unstated_generator() {
     );
 }
 
-/// The face that `feature` generated in `role`, with `generator` where it
-/// has one, and `index` where it has none.
 fn generated_face(
     role: cadmpeg_ir::design::names::GenerationRole,
     generator: Option<&str>,
@@ -457,7 +449,6 @@ fn generated_face(
     }
 }
 
-/// The pick of the edge between `faces`, ending on `ends`.
 fn bounded_pick(
     faces: [cadmpeg_ir::design::names::TopoName; 2],
     ends: Vec<cadmpeg_ir::design::names::TopoName>,
@@ -479,7 +470,6 @@ fn bounded_pick(
     }
 }
 
-/// The design's fillet of the edges `picks`.
 fn fillet_picking(
     picks: Vec<cadmpeg_ir::design::selection::Picked>,
 ) -> cadmpeg_ir::design::feature::Feature {

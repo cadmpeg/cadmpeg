@@ -324,7 +324,6 @@ fn pcurve_endpoints_place_both_vertices() {
     assert_eq!(result.points.len(), 2);
 }
 
-/// Whether two finite fixture points agree.
 fn agree(first: [f64; 3], second: [f64; 3]) -> bool {
     model_points_agree(
         finite_model_point(first).expect("finite fixture point"),

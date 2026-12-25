@@ -166,9 +166,6 @@ fn the_sole_body_record_states_the_target_of_a_listed_cut_between_patterns() {
     }
 }
 
-/// Which of the Boolean features take all bodies in an older document that
-/// stores no body record, and the number of charged losses. Feature `n` of the
-/// result has object `n` in `listed`.
 fn unrecorded(listed: &[Listed]) -> (Vec<bool>, usize) {
     let bytes = extent_document(
         "JMCutoutFunction",

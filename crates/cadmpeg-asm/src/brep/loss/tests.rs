@@ -21,8 +21,6 @@ fn geometry_kind_counts_keep_sorted_report_text() {
     assert_eq!(KindCounts(&counts).to_string(), "plane=2, spline=3");
 }
 
-/// The identity of a retained record names the head of its source record,
-/// under a scope that may name the source stream.
 #[test]
 fn a_retained_record_states_its_kind() {
     for (id, kind, untyped) in [
@@ -54,9 +52,6 @@ fn a_complete_decode_states_no_loss() {
     assert!(brep.losses().is_empty());
 }
 
-/// Each count of residual records that has a meaning of its own is one loss,
-/// the rest are records of kinds that the decode does not read, and the
-/// tolerance of an edge is stated by its retained record.
 #[test]
 fn residual_counts_state_one_loss_each() {
     let mut stats = Stats::default();
@@ -114,7 +109,6 @@ fn faces_without_a_surface_record_are_one_loss() {
     );
 }
 
-/// The text names each edge once, in order, and the largest residual.
 #[test]
 fn curve_losses_name_their_edges() {
     let edge = |id: &str| EdgeId::mint(id.to_owned()).expect("identity");

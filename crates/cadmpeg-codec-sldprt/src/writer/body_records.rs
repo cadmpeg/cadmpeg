@@ -9,13 +9,6 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use cadmpeg_parasolid::xt::encode::{CarrierId, NamedCarriers};
 
-/// The records that each body of a geometry uses ([`BodyIndex`]). A carrier
-/// with no solved cache is written as its construction, so the carriers that
-/// its record names are among them.
-///
-/// A surface that only the construction of a solved carrier names, such as the
-/// support of a blend, is not. The encoder writes the face from the solved
-/// surface, but refuses a partition with a carrier that it has no record for.
 pub(super) struct BodyRecords<'a> {
     geometry: &'a Topology,
     by_body: HashMap<&'a BodyId, ReachedIds<'a>>,
@@ -33,8 +26,6 @@ impl<'a> BodyRecords<'a> {
         Self { geometry, by_body }
     }
 
-    /// The geometry with the records of the `selected` bodies only.
-    /// Subdivision surfaces and constructions stay whole.
     pub(super) fn subset(&self, selected: &[BodyId]) -> Result<Topology, CodecError> {
         let mut ids = ReachedIds::default();
         for body in selected {
@@ -56,7 +47,6 @@ impl<'a> BodyRecords<'a> {
         Ok(subset)
     }
 
-    /// The bodies that use a record that `message` names as a whole token.
     pub(super) fn named_in(&self, message: &str) -> BTreeSet<BodyId> {
         let tokens = message
             .split_whitespace()
@@ -74,8 +64,6 @@ impl<'a> BodyRecords<'a> {
     }
 }
 
-/// The records that `body` uses, with the carriers that the records of its
-/// constructions name and what those use.
 fn written_records<'a>(
     index: &BodyIndex<'a>,
     named: &NamedCarriers<'a>,

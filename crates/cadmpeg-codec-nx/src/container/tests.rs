@@ -560,8 +560,6 @@ fn overlapping_extref_candidates_resolve_in_one_pass() {
         .any(|loss| loss.code == crate::loss::NxLossCode::SourceScanBounded.kind()));
 }
 
-/// The search the one-pass entry count replaced: walk the entries after each
-/// marker, last marker first.
 fn per_marker_extref_string_table(payload: &[u8]) -> Option<(usize, usize, usize)> {
     use cadmpeg_core::decode::{bounded_len, View};
 

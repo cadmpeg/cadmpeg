@@ -25,7 +25,6 @@ fn operations(features: &[Feature]) -> Operations {
         .collect()
 }
 
-/// Join native edge records and return the historical edge groups read.
 fn project(
     ctx: &DecodeContext<'_>,
     features: &mut [Feature],
@@ -659,10 +658,6 @@ fn historical_matching_uses_exact_revisions_with_opaque_generated_names() {
     );
 }
 
-/// A copy of the fixture edge (records 1 to 6) as record numbers 21 to 26,
-/// matched under the same source index and key as the original. `shift`
-/// moves its start and end points and straight carrier along y; `carrier`
-/// replaces the carrier record name.
 fn second_owner(records: &mut Vec<Record>, schema: u32, shift: f64, carrier: &str) {
     let copies = records
         .iter()

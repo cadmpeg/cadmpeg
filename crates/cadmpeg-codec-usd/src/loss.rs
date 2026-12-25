@@ -17,7 +17,6 @@ use cadmpeg_ir::report::Severity;
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("usd");
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one `OpenUSD` transfer loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum UsdLossCode {
     /// The header names no declared text version.
@@ -188,7 +187,6 @@ pub(crate) enum UsdLossCode {
 }
 
 impl UsdLossCode {
-    /// The stable string identifier, severity, and shared category.
     const fn spec(self) -> (&'static str, Severity, LossTaxonomy) {
         use LossTaxonomy as T;
         use Severity::{Info, Warning};
@@ -479,7 +477,6 @@ impl UsdLossCode {
         }
     }
 
-    /// The stable string identifier. This is the gating contract.
     #[cfg(test)]
     pub(crate) const fn code(self) -> &'static str {
         self.spec().0
@@ -499,7 +496,6 @@ impl UsdLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code.
     pub(crate) fn kind(self) -> LossKind {
         let (code, _, taxonomy) = self.spec();
         NamespacedLossKind::new(NAMESPACE, code, taxonomy)
@@ -507,7 +503,6 @@ impl UsdLossCode {
             .into()
     }
 
-    /// Builds a [`LossNote`] for this code with the per-instance message.
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.spec().1)
     }

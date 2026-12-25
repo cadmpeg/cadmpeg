@@ -43,7 +43,6 @@ fn uv_sources(face: &FaceMeasures) -> Vec<Option<UvSource>> {
         .collect()
 }
 
-/// The corners of the unit square at `z = 0`, counterclockwise.
 fn corners(builder: &mut Builder) -> [VertexId; 4] {
     [
         builder.vertex([0.0, 0.0, 0.0]),
@@ -53,7 +52,6 @@ fn corners(builder: &mut Builder) -> [VertexId; 4] {
     ]
 }
 
-/// The unit square face on the plane `z = 0` over `sides`, each forward.
 fn square_face(builder: &mut Builder, sides: Vec<EdgeId>) -> FaceId {
     let surface = builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     builder.face(
@@ -67,7 +65,6 @@ fn square_face(builder: &mut Builder, sides: Vec<EdgeId>) -> FaceId {
     )
 }
 
-/// Line pcurves of the unit square's sides in traversal order.
 const SIDES: [([f64; 2], [f64; 2]); 4] = [
     ([0.0, 0.0], [1.0, 0.0]),
     ([1.0, 0.0], [0.0, 1.0]),
@@ -327,10 +324,6 @@ fn a_seam_cut_cylinder_side_resolves_from_its_pcurves() {
         .all(|source| *source == Some(UvSource::Pcurve)));
 }
 
-/// A cylinder band of radius 2 between the circle `z = 0` and the tilted
-/// ellipse `z = 5 + cos u`, each a closed edge whose only geometry is a
-/// polar-harmonic pcurve, whose `u` jumps by `2π` at `t = π`. The tilt
-/// integrates to zero around the axis, so the area is `2π · 2 · 5`.
 #[test]
 fn a_principal_branch_pcurve_bounds_a_cylinder_band() {
     let (radius, height) = (2.0, 5.0);
@@ -405,9 +398,6 @@ fn a_cone_tip_closes_through_its_pole_edge() {
     assert_measured(pole_edge.length(), 0.0, 1.0);
 }
 
-/// A reversed closed coedge whose use runs its counterclockwise circle
-/// pcurve over the decreasing interval `[2π, 0]` follows the coedge: the
-/// disk bounded clockwise about `+z` is the face of the `−z` oriented normal.
 #[test]
 fn a_closed_coedge_follows_its_pcurve_over_a_decreasing_use_interval() {
     let radius = 2.0;
@@ -435,12 +425,6 @@ fn a_closed_coedge_follows_its_pcurve_over_a_decreasing_use_interval() {
         .all(|source| *source == Some(UvSource::Pcurve)));
 }
 
-/// A reversed closed coedge on the counterclockwise unit-square polyline,
-/// whose polyline pcurve runs in the edge direction with no use interval,
-/// starts at a corner: the image leaves the vertex across the 3D tangent in
-/// its forward reading and along it in its backward reading. The coedge
-/// reads the pcurve backward, and the clockwise square about `+z` bounds the
-/// face of the `−z` oriented normal.
 #[test]
 fn a_closed_coedge_starting_at_a_corner_reads_its_pcurve_backward() {
     let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
@@ -496,10 +480,6 @@ fn a_pcurve_chain_listed_backward_is_a_face_caveat() {
     }
 }
 
-/// An annulus whose two loops are each one closed circle coedge, listed
-/// without roles: the plane at `x = −9.5` with normal `+y`, the outer circle
-/// clockwise in its parameters. A closed piece's first polyline has more than
-/// its two coincident ends, so each loop bounds an area and the loops nest.
 #[test]
 fn closed_circle_loops_nest_from_their_pcurves() {
     let (outer, inner) = (9.5, 3.25);

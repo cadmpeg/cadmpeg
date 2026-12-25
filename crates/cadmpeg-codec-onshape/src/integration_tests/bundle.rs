@@ -34,7 +34,6 @@ pub(super) fn changed(bytes: &[u8], mut edit: impl FnMut(&str, &mut Value)) -> V
     })
 }
 
-/// The design operation kind of each member of the root timeline, in order.
 pub(super) fn design_kinds(model: &Model) -> Vec<String> {
     use cadmpeg_ir::schema::ArenaRecord;
     let root = model
@@ -656,8 +655,6 @@ fn boolean_scopes_must_resolve_to_the_sole_rollback_body() {
     }
 }
 
-/// A plate-fillet bundle whose feature 2 is an extrude with a nonempty scope,
-/// and whose rollback state holds a second body.
 fn two_body_scope(operation: &str, scope: &[&str]) -> Vec<u8> {
     changed(&fixture("plate-fillet"), |path, value| {
         if path.ends_with("features.json") {
@@ -878,7 +875,6 @@ fn hole_standards_and_drill_points_outside_the_mapping_name_their_loss() {
     assert_eq!(hole["value"]["shape"]["bottom"]["kind"], "flat");
 }
 
-/// Replace the parameters of feature `index` in the `hole-forms` fixture.
 fn hole_with(index: usize, drop: &[&str], add: &[Value]) -> Vec<u8> {
     changed(&fixture("hole-forms"), |path, value| {
         if path.ends_with("features.json") {

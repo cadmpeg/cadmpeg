@@ -10,7 +10,6 @@ use crate::layout::{
 };
 use crate::psm::Object;
 
-/// Distance in millimetres within which two curve ends are one point.
 pub(crate) const EPS_ENDPOINT: f64 = 1e-6;
 /// First-table sentinel marking a reference or mirror line paired in table 2.
 pub(super) const REFERENCE_LINE_MEMBER: u32 = 0xFFFF_FFFE;
@@ -32,23 +31,15 @@ pub(super) fn is_sentinel(id: u32) -> bool {
 
 /// The resolved member tables of a profile-2d object (§5.1).
 pub(super) struct MemberTables {
-    /// Current members from table 2 (or table 1 on fallback, or inline members
-    /// of a pattern profile).
     pub(super) members: Vec<u32>,
-    /// First table paired by index with `members` (empty on fallback and for
-    /// pattern profiles).
     pub(super) first: Vec<u32>,
-    /// Detached non-curve entries from the third counted list after table 2.
     pub(super) extra_relations: Vec<u32>,
-    /// Whether table 2 was absent or invalid and table 1 is used as fallback.
     pub(super) fallback: bool,
 }
 
 const _: () = assert!(current::FIRST_MEMBER == current::COUNT + WORD);
 const _: () = assert!(trailing::FIRST_MEMBER == trailing::COUNT + WORD);
 
-/// Parse the second member table after `first_len` entries of table 1,
-/// returning its entries and the object offset immediately after it.
 fn second_table(list: &Object<'_>, first_len: usize) -> Option<(Vec<u32>, usize)> {
     let base = profile_2d::FIRST_MEMBER.checked_add(first_len.checked_mul(WORD)?)?;
     let bytes = list.bytes.get(base..)?;
@@ -87,9 +78,6 @@ fn trailing_relations(list: &Object<'_>, after_second: usize) -> Vec<u32> {
     ids
 }
 
-/// Read the active member list of `list` from table 2 and the trailing list
-/// after it. When table 2 is absent, its marker or class does not match, or its
-/// entries do not fit, fall back to `first` with no source-curve pairing.
 pub(super) fn read_tables(list: &Object<'_>, first: Vec<u32>) -> MemberTables {
     match second_table(list, first.len()) {
         Some((second, after_second)) => {
@@ -110,8 +98,6 @@ pub(super) fn read_tables(list: &Object<'_>, first: Vec<u32>) -> MemberTables {
     }
 }
 
-/// The stored start and end of a curve that has them. `Ok(None)` is a curve
-/// with no end, and an error a curve whose ends are not known.
 pub(crate) fn curve_ends(curve: &PlanarCurve) -> Result<Option<[(f64, f64); 2]>, ()> {
     if matches!(curve, PlanarCurve::Point(_)) || curve.closes() {
         return Ok(None);
@@ -120,9 +106,6 @@ pub(crate) fn curve_ends(curve: &PlanarCurve) -> Result<Option<[(f64, f64); 2]>,
     Ok(Some(ends.map(|end| (end.u, end.v))))
 }
 
-/// Whether the line `curve` runs between two ends of `curves` that meet no
-/// other end. A line of `curves` between the same ends encloses no region with
-/// it.
 pub(super) fn joins_free_ends(curves: &[(u32, PlanarCurve)], curve: &PlanarCurve) -> bool {
     let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) <= EPS_ENDPOINT;
     let Ok(Some([start, end])) = curve_ends(curve) else {

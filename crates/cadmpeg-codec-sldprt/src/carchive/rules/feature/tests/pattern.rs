@@ -56,16 +56,12 @@ fn read_pattern_of_version<T>(
 /// `swVersion` 10000: zero bytes, a u32, u16 `0` and the bytes `01 01`.
 const BELOW_10000_INTERVAL: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1];
 
-/// The bytes of a pattern below `swVersion` 10000 up to its third `suObList`,
-/// which `pattern_head` writes as a null pointer before the bytes this
-/// function drops: the 192-byte fixed block, the fourth list and the zero run.
 fn pattern_head_below_10000() -> Vec<u8> {
     let mut bytes = pattern_head("moLPattern_c");
     bytes.truncate(bytes.len() - (192 + 2 + 11));
     bytes
 }
 
-/// Where a pattern's own fields open in `bytes` from `at`, read at `version`.
 fn field_start(bytes: &[u8], class: &str, version: Option<u32>, at: usize) -> Option<usize> {
     let arena = DecodeArena::new();
     let (ctx, _root) =
@@ -311,9 +307,6 @@ fn a_linear_pattern_takes_no_word_behind_a_separator_that_no_declaration_follows
     });
 }
 
-/// A circular pattern head, then a temporary axis that holds the axis values
-/// `axis`, zero bytes and no name; the pattern's zero run stands where its
-/// u16 `0` would. Also the offset of the axis.
 fn temporary_axis_pattern(axis: [f64; 7]) -> (Vec<u8>, usize) {
     let mut bytes = pattern_head("moCirPattern_c");
     let axis_at = bytes.len();
@@ -413,9 +406,6 @@ fn linear_patterns_read_the_seed_list() {
     });
 }
 
-/// The head of a pattern of the later form: a block five bytes longer (linear
-/// and circular patterns: 233 bytes) that a `suObList` ends, and a flag byte
-/// after the eleven zero bytes.
 fn later_pattern_head(class: &str) -> Vec<u8> {
     let mut bytes = pattern_head(class);
     let tail = if class == "moMirrorPattern_c" { 13 } else { 11 };
@@ -495,8 +485,6 @@ fn body_pattern_block(flag: u8, footer: &str) -> Vec<u8> {
     body_pattern_block_with(&[flag], [u32::MAX, u32::MAX], footer)
 }
 
-/// A body pattern block whose rosters write `words` after their identifier and whose matrix
-/// index helper follows `flags`.
 fn body_pattern_block_with(flags: &[u8], words: [u32; 2], footer: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
     for value in [1_u32, 7, words[0], 0, 0] {

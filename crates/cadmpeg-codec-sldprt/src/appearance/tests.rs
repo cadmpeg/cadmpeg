@@ -26,7 +26,6 @@ use crate::SldprtCodec;
 use cadmpeg_parasolid::test_support::parasolid::entity53_color;
 use cadmpeg_parasolid::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
 
-/// The appearance definitions of a container whose one block, with no name, holds `payload`.
 fn definitions_of_block(payload: &[u8]) -> Vec<super::AppearanceDefinition> {
     let mut source = outer_header();
     source.extend(make_block(0x43, "", payload));
@@ -41,7 +40,6 @@ fn definitions_of_block(payload: &[u8]) -> Vec<super::AppearanceDefinition> {
     super::definitions(&ctx, &scan).unwrap()
 }
 
-/// The base color of the appearance that the first face binding of `result` names.
 fn bound_face_color(result: &DecodeResult) -> cadmpeg_ir::topology::Color {
     use cadmpeg_ir::appearance::AppearanceTarget;
 

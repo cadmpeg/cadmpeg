@@ -116,7 +116,6 @@ fn assume_sense(
     );
 }
 
-/// Whether `axis` points against the one line that `line` selects.
 fn opposes(line: &ConstructionInput, axis: &AxisValue, read: &Read<'_>) -> bool {
     const EPS_AXIS_OPPOSED: f64 = 1e-9;
     let Some(InputReference::Picks(selection)) = &line.reference else {
@@ -188,7 +187,6 @@ fn span(
     Span::between(start, end)
 }
 
-/// Charge the work plane that the sole member of `group` names.
 fn assume_work_plane(group: Option<&DesignConstructionOperandGroup>, source: &mut Source<'_>) {
     let work_plane = group
         .and_then(|group| group.members().first())

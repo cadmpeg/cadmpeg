@@ -92,7 +92,6 @@ fn feature_outputs_keep_the_copies_that_a_paste_into_another_component_inserts()
         .all(|loss| loss.code != F3dLossCode::FeatureOutputBodyUnbound.kind()));
 }
 
-/// The records of a scope decide its outputs: the arena has no feature here.
 #[test]
 fn outputs_follow_the_records_of_a_scope() {
     let (_, scope, _, body) = native_base_feature();

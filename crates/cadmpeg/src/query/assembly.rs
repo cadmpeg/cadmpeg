@@ -45,14 +45,10 @@ const BOM_HEADER: &[&str] = &[
     "active_count",
 ];
 
-/// Separates the occurrences of a path in TSV, as `measure --instances` does.
 const PATH_SEPARATOR: &str = " > ";
 
-/// Relative tolerance of a transform that the source stores in single
-/// precision.
 const SINGLE_PRECISION_TOLERANCE: f64 = 1.0e-5;
 
-/// Arguments for `query assembly`.
 #[derive(Debug, Args)]
 pub(crate) struct AssemblyArgs {
     /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.
@@ -79,7 +75,6 @@ pub(crate) struct AssemblyArgs {
     decode: super::load::QueryDecodeArgs,
 }
 
-/// Runs `query assembly`.
 pub(super) fn run(inputs: &InputCatalog, args: &AssemblyArgs) -> Result<(), ApplicationError> {
     let ir = semantic::load_design(inputs, &args.file, &args.decode, "assembly")?;
     render(&ir, args).map_err(ApplicationError::from)
@@ -159,8 +154,6 @@ struct Walk<'a> {
     rows: Vec<Instance>,
 }
 
-/// The product definitions no occurrence places in any configuration or
-/// arrangement, else the first definition that owns occurrences.
 fn roots(ir: &CadIr) -> Vec<ProductDefinitionId> {
     let mut used: BTreeSet<&ProductDefinitionId> = ir
         .model
@@ -277,9 +270,6 @@ impl Walk<'_> {
     }
 }
 
-/// `Some(true)` where an occurrence is suppressed or a definition it uses
-/// is inactive, `Some(false)` where every occurrence states that it is not
-/// suppressed, else unknown.
 fn suppressed(
     definitions: &BTreeMap<&ProductDefinitionId, &ProductDefinition>,
     owner: Option<&ProductDefinitionId>,
@@ -300,8 +290,6 @@ fn suppressed(
         .then_some(false)
 }
 
-/// `Some(false)` where an occurrence is hidden, `Some(true)` where every
-/// occurrence states that it is visible, else unknown.
 fn visible(levels: &[ResolvedOccurrence]) -> Option<bool> {
     if levels.iter().any(|level| level.visible == Some(false)) {
         return Some(false);
@@ -337,8 +325,6 @@ fn external_doc(storage: &Storage) -> Option<String> {
         })
 }
 
-/// `identity`, `rigid`, `similarity`, or `affine`, within the tolerance of
-/// a single-precision source.
 fn transform_kind(transform: Transform) -> &'static str {
     if transform == Transform::identity() {
         return "identity";
@@ -383,8 +369,6 @@ fn instance_table(instances: Vec<Instance>) -> Table {
     }
 }
 
-/// One row per prototype. `active_count` counts the instances not known to
-/// be suppressed.
 fn bom_table(instances: &[Instance]) -> Result<Table> {
     let mut totals: BTreeMap<&str, (&Instance, usize, usize)> = BTreeMap::new();
     for instance in instances {

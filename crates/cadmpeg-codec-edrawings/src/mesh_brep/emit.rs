@@ -34,7 +34,6 @@ macro_rules! mesh_id {
     };
 }
 
-/// Naming inputs of the emitted body.
 pub(super) struct Naming<'a> {
     pub(super) scope: &'a IdentityKey,
     pub(super) name: Option<&'a str>,
@@ -42,14 +41,11 @@ pub(super) struct Naming<'a> {
     pub(super) closed: bool,
 }
 
-/// Shell structure of the mesh: the component of every triangle and, for a
-/// void component, the component that holds it.
 pub(super) struct Shells<'a> {
     pub(super) component_of: &'a [u32],
     pub(super) void_parent: &'a [Option<usize>],
 }
 
-/// Counts of entities emitted for one body.
 pub(super) struct EmittedCounts {
     pub(super) body: BodyId,
     pub(super) faces: usize,
@@ -59,7 +55,6 @@ pub(super) struct EmittedCounts {
     pub(super) face_groups: Vec<u32>,
 }
 
-/// Arena lengths saved so a partial emit rolls back cleanly on error.
 struct ArenaLengths {
     points: usize,
     vertices: usize,
@@ -118,8 +113,6 @@ fn point(v: V3) -> Point3 {
     Point3::new(v[0], v[1], v[2])
 }
 
-/// Build the entities of one body directly into `geometry`, minting each
-/// entity identifier once and sharing its handle across every reference.
 pub(super) fn emit_into(
     geometry: &mut Topology,
     mesh: &Mesh,

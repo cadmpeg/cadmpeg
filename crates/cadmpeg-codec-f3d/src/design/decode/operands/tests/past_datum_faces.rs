@@ -28,7 +28,6 @@ fn face(id: &str) -> FaceId {
     FaceId::mint(id).expect("identity grammar")
 }
 
-/// The tag group of `family` that names `face` by the token 37 and `references`.
 fn tag(family: &str, face: &str, selector: i64, references: &[i64]) -> PersistentSubentityTag {
     json::from_value(cadmpeg_core::json!({
         "id": format!("f3d:Design/BulkStream.dat:{family}-subentity-tag#1:{selector}"),
@@ -41,8 +40,6 @@ fn tag(family: &str, face: &str, selector: i64, references: &[i64]) -> Persisten
     .expect("a tag group")
 }
 
-/// An operand of scope 7 whose simple face recipe has the reference 75 and
-/// names a face by the token 37 with that reference.
 fn operand() -> DesignFaceOperand {
     let class = |tag: &str| DesignClassTag::try_from(tag.to_owned()).expect("a class tag");
     DesignFaceOperand::try_new(DesignFaceOperandDraft {
@@ -93,8 +90,6 @@ fn operand() -> DesignFaceOperand {
     .expect("a face operand")
 }
 
-/// The current and the past candidates of the operand on a scope of `kind`,
-/// in a model whose current body has a copy of the face that `past` names.
 fn candidates(
     kind: DesignFeatureKind,
     bound: bool,

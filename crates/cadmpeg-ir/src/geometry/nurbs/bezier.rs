@@ -531,8 +531,6 @@ mod tests {
         assert!(split::<2>(&[], 0.5).iter().all(Vec::is_empty));
     }
 
-    /// Knot insertion at the ends of a range and at each inner knot in turn,
-    /// on the whole spline: the reference for the pass that feeds the poles.
     fn spans_one_insertion_at_a_time(
         degree: usize,
         knots: &[f64],
@@ -564,7 +562,6 @@ mod tests {
             .collect()
     }
 
-    /// A net whose values vary with the index, with weights from 1 to 1.6.
     fn varied_controls(count: u32) -> Vec<[f64; 4]> {
         (0..count)
             .map(|index| {

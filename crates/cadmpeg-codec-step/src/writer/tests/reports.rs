@@ -24,8 +24,6 @@ use super::round_trips::cylinder_surface_doc;
 use crate::test_support::exchange::{decode_source, written_step};
 use cadmpeg_test_support::appearance::{bare_appearance, bare_binding, in_one_instance};
 
-/// A one-face document whose single edge has no attributed curve, so the writer
-/// must omit that edge and record a loss.
 pub(super) fn edgeless_doc() -> CadIr {
     use cadmpeg_ir::ids::{
         BodyId, CoedgeId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId,
@@ -131,7 +129,6 @@ pub(super) fn edgeless_doc() -> CadIr {
     ir
 }
 
-/// Fail unless a warning reports that the writer left out the carrier `id`.
 #[track_caller]
 fn assert_carrier_not_written(report: &cadmpeg_ir::report::export::ExportReport, id: &str) {
     assert!(
@@ -145,8 +142,6 @@ fn assert_carrier_not_written(report: &cadmpeg_ir::report::export::ExportReport,
     );
 }
 
-/// Fail unless the writer of `ir` writes no pcurve and warns that pcurve #56
-/// has no STEP form.
 #[track_caller]
 fn assert_pcurve_56_unwritable(ir: &CadIr) {
     let (output, report) = written_step(ir, StepSchema::Ap214);
@@ -728,8 +723,6 @@ fn the_first_of_two_bindings_colours_its_target() {
     assert_eq!(equivalent_output.matches("STYLED_ITEM").count(), 1);
 }
 
-/// The display colour of a body stands before the appearance bound to it, and
-/// keeps the name of that appearance.
 #[test]
 fn a_display_colour_stands_before_a_bound_appearance() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -752,7 +745,6 @@ fn a_display_colour_stands_before_a_bound_appearance() {
     assert!(output.contains("SURFACE_STYLE_TRANSPARENT(0.5)"));
 }
 
-/// A binding on one placed instance of a body does not colour the body.
 #[test]
 fn a_binding_on_one_instance_does_not_colour_the_body() {
     let mut ir = duplicate_target_style_ir(true, false, false);
@@ -770,7 +762,6 @@ fn a_binding_on_one_instance_does_not_colour_the_body() {
     ));
 }
 
-/// A definition colours the bodies it owns where nothing nearer does.
 #[test]
 fn an_appearance_of_a_definition_colours_its_bodies() {
     let mut ir = duplicate_target_style_ir(true, false, false);
@@ -1126,7 +1117,7 @@ fn pmi_dropped_by_schema_without_semantic_pmi_is_charged() {
 
 #[test]
 fn edge_without_curve_is_reported_and_omitted() {
-    let _ = cylinder_surface_doc(); // keep helper exercised
+    let _ = cylinder_surface_doc();
     let ir = edgeless_doc();
     let (_, report) = written_step(&ir, StepSchema::Ap214);
     let curve = Curve {
@@ -1141,7 +1132,7 @@ fn edge_without_curve_is_reported_and_omitted() {
         )),
         source_object: None,
     };
-    let _ = curve; // silence unused import path
+    let _ = curve;
     assert!(report
         .losses
         .iter()
@@ -1442,7 +1433,6 @@ fn elliptical_cone_reduction_is_reported() {
     }));
 }
 
-/// A similarity transform, which the writer carries as a `SURFACE_REPLICA`.
 fn replica_transform() -> Transform {
     Transform::affine([
         [0.0, -2.0, 0.0, 10.0],
@@ -1452,7 +1442,6 @@ fn replica_transform() -> Transform {
     .expect("a scaled rotation is a similarity transform")
 }
 
-/// A document whose single surface places `basis` through a similarity transform.
 fn transformed_surface_ir(basis: SolvedSurfaceGeometry) -> CadIr {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
@@ -1462,7 +1451,6 @@ fn transformed_surface_ir(basis: SolvedSurfaceGeometry) -> CadIr {
     ir
 }
 
-/// Writes a transformed surface and returns the report with STEP text.
 fn transformed_surface_report(
     basis: SolvedSurfaceGeometry,
 ) -> (cadmpeg_ir::report::export::ExportReport, String) {
@@ -1523,8 +1511,6 @@ fn transformed_signed_sphere_basis_is_reported() {
         .any(|loss| loss.code == StepLossCode::AnalyticSurfaceNormalized.kind()));
 }
 
-/// Writes a document whose single surface is a torus of `minor_radius` attached
-/// to a degenerate torus construction, and returns the report with the text.
 fn degenerate_torus_report(
     minor_radius: f64,
 ) -> (cadmpeg_ir::report::export::ExportReport, String) {

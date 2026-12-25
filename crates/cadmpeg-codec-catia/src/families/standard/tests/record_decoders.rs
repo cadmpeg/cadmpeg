@@ -227,7 +227,6 @@ fn standard_f32_frames_canonicalize_to_orthonormal_ir() {
     .is_none());
 }
 
-/// The handles of each boundary of the trim packet of `face`.
 fn boundaries(spine: &Spine, face: usize) -> Vec<Vec<u32>> {
     boundary_cycles(spine.trims[face].packet.triangles()).expect("closed trim boundaries")
 }
@@ -444,7 +443,6 @@ fn fbb_topology_reads_u16_mesh_and_edge_handles() {
     assert_eq!(spine.vertices, 4);
 }
 
-/// One face row, two edge tables with one-byte handles, and four vertices.
 fn u8_fbb_face_and_tables() -> Vec<u8> {
     let mut bytes = vec![0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2];
     for (kind, rows) in [
@@ -472,7 +470,6 @@ fn u8_fbb_face_and_tables() -> Vec<u8> {
     bytes
 }
 
-/// An empty packet has the same length at each handle width.
 #[test]
 fn the_edge_tables_give_the_handle_width_of_the_frame_vectors() {
     let mut bytes = vec![0x01, 0x48, 0xff, 0, 0, 0, 0];

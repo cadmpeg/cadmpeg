@@ -59,7 +59,6 @@ use topology::graphs::{
 use topology::procedural_owners::check_procedural_owners;
 use topology::{check_subdivision_schemes, check_tolerances, check_topology_tolerances};
 
-/// The records by identity. A repeated identity keeps its first record.
 fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> BTreeMap<&'a str, &'a T> {
     let mut index = BTreeMap::new();
     for record in records {
@@ -110,7 +109,6 @@ fn record_related_finding(
     findings.push(finding);
 }
 
-/// The findings a validation run produces.
 #[derive(Clone, Copy)]
 enum Scope<'r> {
     /// Every finding of every rule.
@@ -144,15 +142,12 @@ impl Scope<'_> {
     }
 }
 
-/// The work of one validation pass.
 #[cfg(test)]
 type PassFn<'p> = Box<dyn Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + 'p>;
 
-/// The work of a pass that may run on a worker thread.
 type SharedPassFn<'p> =
     Box<dyn Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + Sync + 'p>;
 
-/// Where a pass may run.
 enum Work<'p> {
     /// On any thread.
     Shared(SharedPassFn<'p>),
@@ -161,9 +156,6 @@ enum Work<'p> {
     Local(PassFn<'p>),
 }
 
-/// One validation pass, the rule families of the findings it reports
-/// outside the design and process layers, the earlier passes' findings
-/// it reads, and whether workers start it before the passes ahead of it.
 struct Pass<'p> {
     families: &'static [&'static str],
     reads: Option<fn(&Finding) -> bool>,
@@ -184,7 +176,6 @@ impl<'p> Pass<'p> {
         }
     }
 
-    /// A pass that charges nothing and cannot fail.
     fn plain(
         families: &'static [&'static str],
         run: impl Fn(&mut Vec<Finding>) + Sync + 'p,
@@ -195,7 +186,6 @@ impl<'p> Pass<'p> {
         })
     }
 
-    /// A pass that runs on the calling thread.
     #[cfg(test)]
     fn local(
         families: &'static [&'static str],
@@ -209,8 +199,6 @@ impl<'p> Pass<'p> {
         }
     }
 
-    /// This pass, reading the findings of earlier passes that `reads`
-    /// selects.
     fn reading(self, reads: fn(&Finding) -> bool) -> Self {
         Self {
             reads: Some(reads),
@@ -218,9 +206,6 @@ impl<'p> Pass<'p> {
         }
     }
 
-    /// This pass, which workers start before the passes ahead of it outside
-    /// a verdict scope: it takes longest, so the run ends soonest when it
-    /// starts first. Its findings keep their place in pass order.
     fn first(self) -> Self {
         Self {
             first: true,
@@ -228,7 +213,6 @@ impl<'p> Pass<'p> {
         }
     }
 
-    /// Whether this pass reads one of `earlier`.
     fn reads_any(&self, earlier: &[Finding]) -> bool {
         self.reads.is_some_and(|reads| earlier.iter().any(reads))
     }
@@ -242,7 +226,6 @@ impl<'p> Pass<'p> {
     }
 }
 
-/// The rule families of [`check_topology_rules`].
 const TOPOLOGY_FAMILIES: &[&str] = &[
     "topology",
     "carriers_parameterization",
@@ -251,15 +234,12 @@ const TOPOLOGY_FAMILIES: &[&str] = &[
     "eval",
 ];
 
-/// Whether `finding` belongs to one of `families` or to the design and
-/// process layers, which no admission route reads.
 fn reported_by(families: &[&str], finding: &Finding) -> bool {
     let rule = finding.rule.as_str();
     let family = rule.split_once('.').map_or(rule, |(family, _)| family);
     matches!(finding.check, Check::Design | Check::Process) || families.contains(&family)
 }
 
-/// A pass run on its own context: its result, findings, and charges.
 type Detached = (
     Result<(), CodecError>,
     Vec<Finding>,
@@ -277,17 +257,6 @@ fn run_detached(
     (result, findings, ctx.take_trace())
 }
 
-/// Run `passes` into `findings` as `scope` selects them, with the findings,
-/// charges and refusals of running them in order on `ctx`.
-///
-/// Passes start on `ctx` in order. Once the first have run for the serial
-/// span of [`Schedule`](cadmpeg_core::parallelism::Schedule), the rest run
-/// at once on worker threads, each on a context resumed from one checkpoint,
-/// and `ctx` accepts their charges in pass order. From the first pass that
-/// failed or whose charges `ctx` refuses, the passes run again on `ctx` in
-/// order, which reproduces the serial refusal. A pass that reads findings
-/// of earlier passes runs again on `ctx` when one of them reported such a
-/// finding.
 fn run_passes(
     ctx: &DecodeContext<'_>,
     scope: Scope<'_>,
@@ -306,23 +275,14 @@ fn run_passes(
     run_passes_on(ctx, scope, passes, findings, schedule)
 }
 
-/// The most worker threads one run of passes starts. One pass bounds a run's
-/// wall time, so more workers would only hold more passes' working memory at
-/// once.
 const WORKERS: usize = 16;
 
-/// The records of a document from which its passes start on worker threads
-/// without a serial span. The first pass of a larger document runs past the
-/// span on its own; the passes of a smaller one together take about as long.
 const EAGER_RECORDS: usize = 4096;
 
-/// The number of records of `ir`'s model arenas.
 fn record_count(ir: &CadIr) -> usize {
     crate::document::arena_lengths(ir).iter().sum()
 }
 
-/// The verdict of the run whose pass a thread runs, and that pass's position
-/// in the run.
 type RunMarker = (std::sync::Arc<std::sync::atomic::AtomicUsize>, usize);
 
 thread_local! {
@@ -330,12 +290,6 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// The marker of this thread for as long as the guard lives; the marker
-/// before it returns on drop.
-///
-/// A worker that waits for a nested parallel call may take work of another
-/// run meanwhile, on the stack of the pass that waits. Work that may start
-/// there and reads the marker starts under a marker of its own run, or none.
 struct Running(Option<RunMarker>);
 
 impl Running {
@@ -350,9 +304,6 @@ impl Drop for Running {
     }
 }
 
-/// Whether the pass running on this thread can no longer change its run's
-/// result: an earlier pass of the run decided its scope, so the run never
-/// reads this pass's findings.
 fn superseded() -> bool {
     RUNNING.with(|running| {
         running
@@ -362,7 +313,6 @@ fn superseded() -> bool {
     })
 }
 
-/// [`run_passes`] on `schedule`.
 fn run_passes_on(
     ctx: &DecodeContext<'_>,
     scope: Scope<'_>,
@@ -506,7 +456,6 @@ fn run_passes_on(
     Ok(())
 }
 
-/// Run `pass` on `ctx` into `findings`; whether its findings decide `scope`.
 fn run_serial(
     ctx: &DecodeContext<'_>,
     scope: Scope<'_>,
@@ -532,16 +481,8 @@ fn check_families(pass: &Pass<'_>, findings: &[Finding]) {
     );
 }
 
-/// The rule families of the passes that read stored states.
 const STATE_READERS: &[&str] = &["geometry_payloads", "referential_integrity", "products"];
 
-/// Builds what the passes that `scope` selects share and what is itself built
-/// in parallel, before any pass runs on a worker.
-///
-/// A worker that waits for a nested parallel call may take another pass
-/// meanwhile. Were the call made inside a [`std::sync::OnceLock`], a pass that
-/// needs the same value would wait for its own thread, and the run would never
-/// end.
 fn warm_shared(
     workers: usize,
     ids: &crate::index::ModelIndex<'_>,
@@ -841,9 +782,6 @@ impl Drop for EvaluationCapGuard {
     }
 }
 
-/// `finding` on a record of a topology that the record `holder` holds, as a
-/// finding of `check` on `holder`: the message names `what` and the record,
-/// which leads the related entities.
 fn nested_finding(mut finding: Finding, check: Check, holder: &str, what: &str) -> Finding {
     finding.message = match &finding.entity {
         Some(entity) => format!("{what}: record {entity}: {}", finding.message),
@@ -858,7 +796,6 @@ fn nested_finding(mut finding: Finding, check: Check, holder: &str, what: &str) 
     finding
 }
 
-/// Validate an application-owned document under the explicit standalone policy.
 fn standalone_validation(
     validate: impl FnOnce(&DecodeContext<'_>) -> Result<ValidationReport, CodecError>,
 ) -> Result<ValidationReport, CodecError> {
@@ -869,14 +806,6 @@ fn standalone_validation(
     Ok(report)
 }
 
-/// `model`'s report, then the findings of the annotation keys of
-/// `annotations` and the identities of `ids` and `additional`, with the
-/// findings, charges and refusals of running them in that order on `ctx`.
-///
-/// The annotation checks of a document of [`EAGER_RECORDS`] or more records
-/// start at once on a worker thread, on a context resumed from a checkpoint
-/// of `ctx`, and `ctx` accepts their charges after `model`'s. Where it
-/// refuses them, or the checks failed, they run again on `ctx`.
 fn validate_with_annotations<'a, 's>(
     ctx: &DecodeContext<'_>,
     ids: &crate::index::ModelIndex<'a>,
@@ -950,7 +879,6 @@ fn validate_annotations<'a, 's>(
     check_annotations(ctx, ids.native_view(), annotations, &all_ids, findings)
 }
 
-/// A model index together with identities staged outside the document, sorted.
 struct IndexWithStaged<'i, 'a, 's> {
     index: &'i crate::index::ModelIndex<'a>,
     staged: Vec<&'s str>,
@@ -1141,10 +1069,6 @@ mod pass_tests {
 
     const PASSES: u64 = 12;
 
-    /// Passes that each charge ten entities and report one finding; pass 3
-    /// reports an Error, pass 5 runs on the calling thread, passes 5 and 8
-    /// report how many findings came before theirs, and workers start passes
-    /// 8 and 10 first.
     fn passes() -> Vec<Pass<'static>> {
         (0..PASSES)
             .map(|at| {
@@ -1202,8 +1126,6 @@ mod pass_tests {
         (result, findings, ctx.usage())
     }
 
-    /// The states that passes share are built before a parallel run that
-    /// reads them, and are left to the first reader in a serial run.
     #[test]
     fn shared_states_are_built_before_parallel_passes() {
         const PHYSICS: &[crate::report::check::RuleName] =
@@ -1235,8 +1157,6 @@ mod pass_tests {
         }
     }
 
-    /// A worker that waits inside a pass may take a whole validation: it
-    /// runs apart from the waiting run, whose marker is back when it ends.
     #[test]
     fn a_validation_inside_a_pass_runs_apart_from_the_outer_run() {
         let ir = crate::validate::design::fixture::document();
@@ -1281,9 +1201,6 @@ mod pass_tests {
         assert_eq!(position(), None);
     }
 
-    /// Validation of a document with several design scopes returns, however
-    /// its passes meet on the pool's workers. The runs are in a child process,
-    /// which sets its own thread count and can be stopped when it hangs.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn validation_of_several_scopes_always_returns() {
@@ -1336,8 +1253,6 @@ mod pass_tests {
         assert!(status.success(), "{status}");
     }
 
-    /// Passes run on worker threads report the findings, charges and
-    /// refusal of the serial run, in its order.
     #[test]
     fn parallel_passes_match_the_serial_run() {
         const RULES: &[crate::report::check::RuleName] = &[crate::rule_name!("test.pass")];

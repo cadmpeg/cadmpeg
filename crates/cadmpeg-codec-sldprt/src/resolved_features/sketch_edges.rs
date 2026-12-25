@@ -14,9 +14,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::{BTreeMap, HashMap};
 
 const EPS_SKETCH_EDGES_PROJECT_EDGE_E9: f64 = 1.0e-9;
-/// Largest distance at which a projected NURBS endpoint snaps to its edge vertex.
 const EPS_SKETCH_EDGES_NURBS_ENDPOINT_SNAP_MM: f64 = 1.0e-2;
-/// Smallest distance within which an edge vertex inverts onto its NURBS carrier.
 const EPS_SKETCH_EDGES_NURBS_VERTEX_INVERSION_MM: f64 = 1.0e-2;
 const EPS_SKETCH_EDGES_CIRCLE_CONTAINS_POINT_E9: f64 = 1.0e-9;
 const EPS_SKETCH_EDGES_ELLIPSE_CONTAINS_POINT_E9: f64 = 1.0e-9;
@@ -39,13 +37,11 @@ impl EdgeProjectionTolerance {
         )
     }
 
-    /// The tolerance value.
     fn get(self) -> f64 {
         self.0
     }
 }
 
-/// The sketch and the source position whose shared endpoints become constraints.
 #[derive(Clone, Copy)]
 pub(super) struct EndpointConstraintSource<'a> {
     pub(super) sketch: &'a SketchId,
@@ -140,22 +136,13 @@ pub(super) fn project_endpoint_constraints(
     Ok(())
 }
 
-/// The sketch plane a projection maps model space onto.
-///
-/// The origin and the two in-plane axes are one frame: a projection reads
-/// all three together or none of them.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct SketchPlaneFrame {
-    /// Plane origin in model space.
     pub(super) origin: Point3,
-    /// In-plane u direction.
     pub(super) u_axis: Vector3,
-    /// In-plane v direction.
     pub(super) v_axis: Vector3,
 }
 
-/// The edge parameter interval on its NURBS carrier, as
-/// `[start vertex parameter, end vertex parameter]`.
 pub(super) fn nurbs_edge_trim_range(
     ctx: &DecodeContext<'_>,
     edge: &cadmpeg_ir::topology::Edge,
@@ -242,7 +229,6 @@ fn invert_nurbs_vertex(
     )
 }
 
-/// The parameter of `point` on a degree-one NURBS curve within `tolerance`.
 fn degree_one_nurbs_parameter(
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     point: Point3,

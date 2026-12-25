@@ -193,7 +193,6 @@ fn agreeing_line_range_and_in_tolerance_range_are_unchanged() {
     });
 }
 
-/// The one loss is for a line endpoint off its carrier, and ends with `ending`.
 #[track_caller]
 fn assert_off_carrier(losses: &[cadmpeg_ir::report::loss::LossNote], ending: &str) {
     let [loss] = losses else {

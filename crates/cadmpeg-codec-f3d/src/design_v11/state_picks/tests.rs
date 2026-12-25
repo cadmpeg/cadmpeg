@@ -227,9 +227,6 @@ fn entity_matches_slot_handles_root_member_and_multi_blob_ids() {
     ));
 }
 
-/// A Combine whose target picks body recipe 101 (slot 1) and whose tools pick
-/// body recipe 102 at `tool_slot`, after pick resolution: the design, the
-/// features that the resolution returns, the marks, and the losses.
 fn combine_resolution(
     tool_slot: Option<i64>,
 ) -> (
@@ -715,8 +712,6 @@ mod tail_bodies {
     pub(super) const HISTORY: &str = "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1";
     pub(super) const CREATOR: u32 = 3;
 
-    /// The history whose states 0 and 1 hold `before` and `created`, and whose
-    /// state 2 holds `created`.
     pub(super) fn history(before: &[i64], created: &[i64]) -> AsmHistory {
         let state = |state_id, previous, bodies: &[i64]| {
             let mut state = crate::test_support::history::linked_state(state_id, previous);
@@ -758,8 +753,6 @@ mod tail_bodies {
         scope
     }
 
-    /// The body-map binding `ordinal` of the body entity `suffix`, which maps
-    /// the body key 9 of the blob `BREP.a.smbh` to no body.
     pub(super) fn pair_wire(ordinal: u64, suffix: u64) -> DesignBodyBindingWire {
         DesignBodyBindingWire {
             component_owner: None,
@@ -795,9 +788,6 @@ mod tail_bodies {
         .unwrap()
     }
 
-    /// The document of the Remove Body `consumer` and the creating scope
-    /// `creator`, whose body operand names the browser nodes `nodes`, each a
-    /// record with its body entity suffix.
     pub(super) fn tail_document(
         consumer: &DesignParameterScope,
         creator: &DesignParameterScope,
@@ -825,7 +815,6 @@ mod tail_bodies {
         document
     }
 
-    /// The solid bodies `ids`.
     pub(super) fn held_topology(ids: &[&str]) -> Topology {
         let mut held = Topology::default();
         for id in ids {
@@ -840,7 +829,6 @@ mod tail_bodies {
         held
     }
 
-    /// The timeline feature of `scope`.
     pub(super) fn scope_feature(
         scope: &DesignParameterScope,
         operation: FeatureOperation,
@@ -852,7 +840,6 @@ mod tail_bodies {
         )
     }
 
-    /// The `DeleteBodies` picks of `feature`.
     #[track_caller]
     pub(super) fn delete_bodies(feature: &Feature) -> &SetSelection {
         let FeatureOperation::DeleteBodies(delete) = &feature.definition.operation else {
@@ -861,8 +848,6 @@ mod tail_bodies {
         &delete.bodies
     }
 
-    /// The marks and losses of [`resolve_with_head_consumed`] on `ir`, where
-    /// no move face is bound.
     pub(super) fn resolve_removal(
         ir: &mut CadIr,
         records: &Records,
@@ -890,14 +875,11 @@ mod tail_bodies {
         (marks, losses)
     }
 
-    /// The bodies of the key `slot`, as a pick resolves them.
     pub(super) fn body_ref(slot: i64) -> Vec<EntityRef> {
         vec![EntityRef::Body(
             BodyId::mint(format!("f3d:brep:entity#{slot}")).unwrap(),
         )]
     }
-    /// What a Remove Body that names the browser nodes `nodes`, each a
-    /// body entity suffix with its creating scope, leaves in its picks.
     struct Case {
         consumer_state: Option<i64>,
         creator_bound: Option<&'static str>,
@@ -999,7 +981,6 @@ mod tail_bodies {
     }
 
     impl Outcome {
-        /// A mark states that a resolved pick has the exactness `exactness`.
         #[track_caller]
         fn assert_resolved_mark(&self, exactness: Exactness) {
             assert!(
@@ -1015,8 +996,6 @@ mod tail_bodies {
         }
     }
 
-    /// The outcome of `case`, which leaves the pick of each browser node
-    /// native with the unbound loss.
     #[track_caller]
     fn unbound(case: Case) -> Outcome {
         let nodes = case.nodes.len();
@@ -1379,11 +1358,6 @@ mod extrude_extents {
         cadmpeg_core::json!({"at": {"kind": "input"}, "picks": {"kind": "named", "value": picks}})
     }
 
-    /// Resolve an Extrude whose start face is operand 101, whose span starts
-    /// at the body of operand 104 and ends at operands 102 and 103. The state
-    /// before it, when `stored`, holds faces 7, 8 and 9 and body 1. The recipe
-    /// of operand 103 has one name with two references. Face 99 carries the
-    /// first one, and the faces `second` carry the second one.
     fn extrude(stored: bool, second: &[i64]) -> (Vec<Picked>, Vec<LossNote>) {
         let base = feature(
             "f3d:model:feature#extrude-1",

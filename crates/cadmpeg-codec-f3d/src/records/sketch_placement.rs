@@ -168,9 +168,7 @@ impl Clone for DesignSketchPlacement {
 pub(crate) struct SketchPlacementMatrix(DesignAffineTransform);
 
 impl SketchPlacementMatrix {
-    /// The identity placement.
     pub(crate) const IDENTITY: Self = Self(DesignAffineTransform::IDENTITY);
-    /// The row-major matrix coefficients.
     pub(crate) fn rows(self) -> [[f64; 4]; 4] {
         self.0.rows()
     }
@@ -180,7 +178,6 @@ impl SketchPlacementMatrix {
             .and_then(Transform::orientation)
             .is_some_and(|sign| sign > 0.0)
     }
-    /// The matrix rows in storage order.
     pub(crate) fn iter(&self) -> std::slice::Iter<'_, [f64; 4]> {
         self.0.iter()
     }
@@ -216,7 +213,6 @@ impl TryFrom<[[f64; 4]; 4]> for SketchPlacementMatrix {
     }
 }
 
-/// The matrix-bearing payload of each source placement layout.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DesignSketchFrameForm {
     ScopeCompact,
@@ -244,7 +240,6 @@ pub(crate) enum DesignSketchFrameForm {
     },
 }
 
-/// A placement layout whose complete byte extent fits in its address space.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignSketchFrame {
     byte_offset: u64,
@@ -346,7 +341,6 @@ impl DesignSketchFrame {
 }
 
 impl DesignSketchPlacement {
-    /// The one placement of the Sketch `entity` in `stream`.
     pub(crate) fn sole_of_sketch<'a>(
         placements: &'a [Self],
         stream: &str,
@@ -357,8 +351,6 @@ impl DesignSketchPlacement {
         }))
     }
 
-    /// The one placement in `stream` of a Sketch whose entity id ends in
-    /// `suffix`.
     pub(crate) fn sole_of_suffix<'a>(
         placements: &'a [Self],
         stream: &str,
@@ -393,7 +385,6 @@ impl DesignSketchPlacement {
                 | DesignSketchFrameForm::MemberExplicit { .. }
         )
     }
-    /// The unit normal of the sketch plane: the third axis of the placement.
     pub(crate) fn normal(&self) -> Option<UnitVector3> {
         let rows = self.transform();
         UnitVector3::normalized(Vector3::new(rows[0][2], rows[1][2], rows[2][2]))

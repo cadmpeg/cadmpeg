@@ -19,7 +19,6 @@ use crate::test_support::extrusion;
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 
-/// An operation whose controls start at byte `controls_at`.
 fn operation(property_block: bool, controls_at: u64) -> DesignRuledSurfaceOperation {
     DesignRuledSurfaceOperation {
         property_flag: u8::from(property_block),
@@ -69,7 +68,6 @@ fn group(record: u32, member: u32, role: DesignOperandRole) -> DesignConstructio
     group
 }
 
-/// An edge operand of `scope` whose recipe has `program`.
 fn edge(scope: &DesignParameterScope, record: u32, program: &[i32]) -> DesignEdgeOperand {
     const STREAM: &str = "f3d:Design/BulkStream.dat";
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({

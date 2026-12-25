@@ -264,9 +264,6 @@ fn byte_accounting_reports_an_unrecognized_suffix() {
     }));
 }
 
-/// A record that holds literals only metadata admission reads stays a
-/// record. The accounting lexer, under metadata admission, reads each record
-/// token by token to its end, so the accounting walk reads past it.
 #[test]
 fn byte_accounting_reads_past_a_record_with_metadata_only_literals() {
     let input = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=COLOUR_RGB('',1.E999,\"5F\",0.);\n#2=UNKNOWN_ITEM(2);\nENDSEC;END-ISO-10303-21;\n";
@@ -1104,8 +1101,6 @@ fn byte_coverage_classifies_whitespace_as_structural() {
 
 mod retention;
 
-/// An opaque entity type is reported once, with the type as its provenance
-/// tag, the offset of its first instance, and its instance count.
 #[test]
 fn an_opaque_entity_type_reports_its_type_offset_and_count() {
     let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=UNKNOWN_ITEM(1);#2=UNKNOWN_ITEM(2);#3=UNKNOWN_ITEM(3);ENDSEC;END-ISO-10303-21;";
@@ -1128,9 +1123,6 @@ fn an_opaque_entity_type_reports_its_type_offset_and_count() {
     assert_eq!(provenance.offset, u64::try_from(first).expect("offset"));
 }
 
-/// A record that drops with an instance that no give-up names, and that the
-/// decode holds as no record, gives up as its own with `record.undecoded`:
-/// the decode cannot tell why the instance holds no record.
 #[test]
 fn a_record_whose_need_holds_no_record_is_undecoded() {
     use crate::ids::kind;
@@ -1160,9 +1152,6 @@ fn a_record_whose_need_holds_no_record_is_undecoded() {
     });
 }
 
-/// A header string whose escapes encode a control character is valid Part 21.
-/// The reader leaves the control out of the attribute and reports it with a
-/// code that has no strict floor.
 #[test]
 fn a_pinned_decode_admits_header_controls_that_escapes_encode() {
     let source = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('a\\X2\\000A\\X0\\b'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";

@@ -27,7 +27,6 @@ pub(in crate::families) const EPS_OWNED_ROLLING_BALL_RADIUS: f64 = 1.0e-5;
 const EPS_OWNED_ROLLING_BALL_ANGLE: f64 = 1.0e-5;
 const COLLAPSED_RAIL_TOLERANCE_MM: f64 = 0.00005;
 const CONSTRUCTION_RAIL_PROJECTION_MM: f64 = 0.000_002;
-/// Largest chord between the rails of a common-form station that states angle zero.
 const COLLAPSED_STATION_CHORD_MM: f64 = 0.01;
 
 /// The parts a refused carrier record is given up as (`catia.md`, Partial
@@ -35,32 +34,20 @@ const COLLAPSED_STATION_CHORD_MM: f64 = 0.01;
 const A5_NURBS_SURFACE_PART: &str = "a5-nurbs-surface";
 const A8_NURBS_SURFACE_PART: &str = "a8-nurbs-surface";
 
-/// A decoded common-form or consolidated freeform NURBS surface.
 #[derive(Debug, Clone)]
 pub(crate) struct FreeformSurface {
-    /// Source offset of the framed record.
     pub(in crate::families) pos: usize,
-    /// Inline persistent object id for an A8 carrier. `None` for an A5
-    /// carrier identified only by [`Self::pos`].
     pub(in crate::families) identity: Option<u32>,
-    /// The decoded NURBS carrier.
     pub(in crate::families) geometry: NurbsSurface,
 }
 
 impl FreeformSurface {
-    /// Return the inline persistent object id when this is an A8 carrier.
     #[must_use]
     pub(in crate::families) fn object_id(&self) -> Option<u32> {
         self.identity
     }
 }
 
-/// Return the start of a length-closed B5 child run owned by an A8 frame.
-///
-/// Common-form surface frames may place their child run after the complete
-/// inline pole representation and its optional surface tail. A marker
-/// shaped byte sequence elsewhere in a surface payload is payload data and is
-/// not a child run.
 pub(in crate::families) fn a8_child_run_start(data: &[u8], frame: &ObjectFrame) -> Option<usize> {
     let payload_start = frame.payload_start();
     if payload_start < frame.end && is_child_run(data, payload_start, frame.end) {
@@ -87,7 +74,6 @@ pub(in crate::families) fn a8_child_run_start(data: &[u8], frame: &ObjectFrame) 
     (child_start < frame.end).then_some(child_start)
 }
 
-/// The rules that the owner of a surface tail adds to the common tail grammar.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TailOwner {
     Consolidated,
@@ -95,7 +81,6 @@ enum TailOwner {
     Object,
 }
 
-/// The first count and the optional second count of one axis.
 type ExtrapolationDescriptor = (u32, Option<u32>);
 
 struct SurfaceTail {
@@ -230,7 +215,6 @@ fn fixed_surface_suffix(length: usize, flags: [u8; 3], suffix: &[u8], owned: boo
     }
 }
 
-/// The descriptors of a surface suffix and its length.
 fn surface_suffix(bytes: &[u8]) -> Option<([ExtrapolationDescriptor; 2], usize)> {
     let mut at = 0;
     let mut descriptors = [(0, None); 2];
@@ -254,8 +238,6 @@ fn owned_surface_suffix(bytes: &[u8]) -> Option<[ExtrapolationDescriptor; 2]> {
     (length == bytes.len()).then_some(descriptors)
 }
 
-/// The length of a surface tail with eight continuation values, from the widths
-/// of its patch identifiers and descriptors.
 fn described_tail_length(tail: &[u8]) -> Option<usize> {
     use crate::layout::surface_terminal_span_tail as layout;
 
@@ -296,33 +278,24 @@ fn a8_surface_suffix_start(data: &[u8], at: usize, end: usize) -> Option<usize> 
 pub(in crate::families) struct A8SurfaceHeader {
     /// Source offset of the framed record.
     pos: usize,
-    /// Inline persistent object id.
     pub(in crate::families) object_id: u32,
-    /// U degree.
     pub(super) u_degree: u32,
-    /// V degree.
     pub(super) v_degree: u32,
-    /// U knots and multiplicities.
     pub(super) u_knots: A8KnotLane,
-    /// V knots and multiplicities.
     pub(super) v_knots: A8KnotLane,
     /// Whether the record selects rational weights.
     rational: bool,
 }
 
 impl A8SurfaceHeader {
-    /// U pole count derived from degree and knot multiplicities.
     fn u_count(&self) -> Option<u32> {
         self.u_knots.pole_count(self.u_degree)
     }
 
-    /// V pole count derived from degree and knot multiplicities.
     fn v_count(&self) -> Option<u32> {
         self.v_knots.pole_count(self.v_degree)
     }
 
-    /// Expanded U and V knot vectors, or the carrier refusal for an axis whose
-    /// pole count does not exceed its degree.
     fn expanded_knots(&self) -> Result<(Vec<f64>, Vec<f64>), NurbsError> {
         let axis = |name: &str, degree: u32, lane: &A8KnotLane| {
             lane.expanded(degree).ok_or_else(|| {
@@ -342,22 +315,15 @@ impl A8SurfaceHeader {
 #[derive(Debug, Clone)]
 /// Degree-5 UV jet stored in an `a8 <flag> 20` object record.
 pub(in crate::families) struct A8Pcurve {
-    /// Inline object identifier.
     pub(in crate::families) object_id: u32,
-    /// Referenced support-surface object identifier.
     pub(in crate::families) support_id: u32,
-    /// Stored UV-jet channel-mode byte.
     #[cfg(test)]
     pub(super) mode: u8,
-    /// Knot-aligned UV jet sites.
     pub(in crate::families) sites: Vec<A8PcurveSite>,
-    /// Native parameter range.
     pub(in crate::families) range: [FiniteReal; 2],
-    /// Index of the knot that starts arc 1.
     pub(in crate::families) origin: usize,
 }
 
-/// One knot and its complete UV jet.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct A8PcurveSite {
     knot: FiniteReal,
@@ -405,30 +371,22 @@ fn a5_pcurves(data: &[u8]) -> Vec<ConsolidatedPcurve> {
 /// One knot-site value in an `a5 03 32` rolling-ball program.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct RollingBallSite {
-    /// First limiting curve point.
     pub(in crate::families) limit1: FinitePoint3,
-    /// Second limiting curve point.
     pub(in crate::families) limit2: FinitePoint3,
-    /// Rolling-ball centre.
     pub(in crate::families) center: FinitePoint3,
-    /// Stored opening angle.
     pub(in crate::families) theta: FiniteReal,
 }
 
 #[cfg(test)]
 impl RollingBallSite {
-    /// Radius from the centre to the first limit.
     fn radius(&self) -> f64 {
         distance(self.center.get(), self.limit1.get())
     }
 }
 
-/// One knot of a degree-5 rolling-ball jet.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct A5FreeformJet {
-    /// Distinct knot.
     pub(in crate::families) knot: FiniteReal,
-    /// Position channels at this knot.
     pub(in crate::families) site: RollingBallSite,
     /// Ten first-derivative channels.
     pub(in crate::families) first_derivatives: [FiniteReal; 10],
@@ -436,14 +394,10 @@ pub(in crate::families) struct A5FreeformJet {
     pub(in crate::families) second_derivatives: [FiniteReal; 10],
 }
 
-/// Consolidated degree-5 rolling-ball jet.
 #[derive(Debug, Clone)]
 pub(in crate::families) struct A5FreeformCurve {
-    /// Record byte offset.
     pub(in crate::families) pos: usize,
-    /// Schema token immediately before the payload.
     pub(in crate::families) header_token: u32,
-    /// Knot-aligned jet samples.
     pub(in crate::families) sites: Vec<A5FreeformJet>,
     pub(in crate::families) chart_v_end: f64,
     pub(in crate::families) extended_v_end: Option<f64>,
@@ -471,7 +425,6 @@ impl A5FreeformCurve {
     }
 }
 
-/// Build a quintic rolling-ball jet from its sites.
 pub(in crate::families) fn rolling_jet(
     sites: &[A5FreeformJet],
 ) -> Option<ProceduralSurfaceDefinition> {
@@ -497,8 +450,6 @@ pub(in crate::families) fn rolling_jet(
     .map(ProceduralSurfaceDefinition::RollingBallJet)
 }
 
-/// Build a rolling-ball jet of one radius, and return the largest distance that
-/// a rail moved onto that radius.
 pub(in crate::families) fn rolling_jet_at_radius(
     mut sites: Vec<A5FreeformJet>,
     radius: f64,
@@ -529,8 +480,6 @@ pub(in crate::families) fn rolling_jet_at_radius(
     Some((rolling_jet(&sites)?, max_shift_mm))
 }
 
-/// Lower either limiting locus of a complete rolling-ball jet to its exact
-/// degree-5 NURBS representation.
 pub(in crate::families) fn rolling_ball_limit_curve(
     jet: &A5FreeformCurve,
     second_limit: bool,
@@ -593,7 +542,6 @@ pub(in crate::families) fn rolling_ball_limit_curve(
     )
 }
 
-/// One position in an `a5/a6/a7 03 39` jet.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct GuideCurveSite {
     /// Parameter knot.
@@ -602,21 +550,15 @@ pub(in crate::families) struct GuideCurveSite {
     pub(in crate::families) first_derivative: FiniteVector<6>,
     /// Six second-derivative channels.
     pub(in crate::families) second_derivative: FiniteVector<6>,
-    /// Guide-curve point.
     pub(in crate::families) point: FiniteVector<3>,
     pub(in crate::families) reference_point: FiniteVector<3>,
 }
 
-/// Width-coded guide-curve and reference-direction jet.
 #[derive(Debug, Clone)]
 pub(in crate::families) struct A5GuideCurve {
-    /// Record byte offset.
     pub(in crate::families) pos: usize,
-    /// Width-coded header token.
     pub(in crate::families) header_token: u32,
-    /// Parametric degree.
     pub(in crate::families) degree: u32,
-    /// Positions whose source triples pass the unit-direction gate.
     pub(in crate::families) sites: Vec<GuideCurveSite>,
 }
 
@@ -627,8 +569,6 @@ impl A5GuideCurve {
         self.sites.iter().map(|site| site.knot.get()).collect()
     }
 
-    /// The knots and the poles of both guide curves. A pole holds the point of
-    /// the first guide and then the point of the second guide.
     pub(in crate::families) fn bspline(&self) -> Option<(Vec<f64>, Vec<FiniteVector<6>>)> {
         let lane = |values: fn(&GuideCurveSite) -> [f64; 6]| {
             self.sites.iter().map(values).collect::<Vec<_>>()
@@ -647,9 +587,7 @@ impl A5GuideCurve {
 /// The V lanes in the 48-byte tail of a class-`39` guide jet.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct GuideLimits {
-    /// The V limits of the ruled surface.
     pub(in crate::families) v: [f64; 2],
-    /// The V values of the first and of the second guide curve.
     pub(in crate::families) guides: [f64; 2],
 }
 
@@ -667,7 +605,6 @@ impl GuideLimits {
     }
 }
 
-/// Decode `a5/a6/a7 03 39` guide-curve and unit-direction jets.
 #[cfg(test)]
 fn a5_guide_curves(data: &[u8]) -> Vec<A5GuideCurve> {
     let records = consolidated_records(data);
@@ -963,14 +900,12 @@ fn parse_a5_guide_curve(data: &[u8], frame: ConsolidatedFrame, unit: bool) -> Op
     })
 }
 
-/// One knot of a common-form degree-5 rolling-ball jet.
 #[derive(Debug, Clone, PartialEq)]
 struct A8FreeformJet {
     /// Distinct knot.
     knot: FiniteReal,
     /// Multiplicity of this distinct knot.
     multiplicity: u32,
-    /// Position channels at this knot.
     pub(super) site: RollingBallSite,
     /// Ten first-derivative channels.
     first_derivatives: [FiniteReal; 10],
@@ -981,9 +916,7 @@ struct A8FreeformJet {
 /// Common-form degree-5 rolling-ball jet stored in an `a8 <flag> 32` object record.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct A8FreeformCurve {
-    /// Record byte offset.
     pub(in crate::families) pos: usize,
-    /// Inline persistent object identifier.
     pub(in crate::families) object_id: u32,
     /// Knot-aligned jet samples.
     sites: Vec<A8FreeformJet>,
@@ -1003,7 +936,6 @@ impl A8FreeformCurve {
         multiplicities
     }
 
-    /// Charge the assumed readings of a jet that states a surface.
     pub(in crate::families) fn charge_assumptions(&self, refusal: &mut crate::nurbs::LaneRefusals) {
         if self.chord_angles > 0 {
             refusal.push_rolling_ball_chord_angles(self.object_id, self.chord_angles);
@@ -1014,8 +946,6 @@ impl A8FreeformCurve {
     }
 }
 
-/// Convert a complete common-form rolling-ball jet to its exact neutral
-/// procedural carrier.
 pub(in crate::families) fn rolling_ball_jet_definition(
     jet: &A8FreeformCurve,
 ) -> Option<ProceduralSurfaceDefinition> {
@@ -1189,8 +1119,6 @@ impl A8JetLanes {
     }
 }
 
-/// Read a station that states angle zero while a short chord separates its
-/// rails. The chord gives the angle.
 fn collapsed_station(mut values: [FiniteReal; 10]) -> Option<RollingBallSite> {
     let point =
         |at: usize| FinitePoint3::from_coordinates(values[at], values[at + 1], values[at + 2]);
@@ -1216,8 +1144,6 @@ pub(in crate::families) fn a5_freeform_curves_from_records(
     a5_rolling_curves(data, records, false, None).collect()
 }
 
-/// Whether a frame of a freeform curve can close at a position of `stream`. A
-/// stream without one has no curve for [`a5_freeform_curves_from_records`].
 pub(in crate::families) fn can_hold_freeform_curves(stream: &[u8]) -> bool {
     crate::wire::records::closed_frames(stream, ConsolidatedFamily::A, 0x32)
         .next()
@@ -1494,13 +1420,11 @@ fn uncompressed_a5_curve_layout(data: &[u8], payload: usize, end: usize) -> Opti
     })
 }
 
-/// Scalar-jet branch parsed from a consolidated rolling-ball tail.
 pub(crate) enum RollingBallTailScalar {
     Absent,
     Explicit { offset: usize, terminal: u32 },
 }
 
-/// Validated fields of a consolidated rolling-ball tail.
 pub(crate) struct RollingBallTail {
     pub(crate) current: [u64; 5],
     pub(crate) maximal_v: [u64; 2],
@@ -1535,11 +1459,6 @@ fn validate_unmapped_rolling_ball_branch(
     Some((doubled_span, [lower_inside == 1, upper_inside == 1]))
 }
 
-/// Validate `maximal_u` against `knot_range`, `current`, and the `a`/`b` flags
-/// of an unmapped rolling-ball branch (or `None` when mapped).
-///
-/// Returns `(valid, flag_inferred)`: a disagreeing `a`/`b` flag keeps the
-/// tail when the numeric limits themselves are consistent.
 fn validate_rolling_ball_maximal_u(
     maximal_u: [f64; 2],
     current: [f64; 5],
@@ -1568,8 +1487,6 @@ fn validate_rolling_ball_maximal_u(
     (valid, flag_inferred)
 }
 
-/// Validate a complete consolidated rolling-ball tail across both curve
-/// decoding and native continuation retention.
 pub(crate) fn parse_rolling_ball_tail(
     data: &[u8],
     count: usize,
@@ -1710,9 +1627,6 @@ pub(crate) fn parse_rolling_ball_tail(
     })
 }
 
-/// Validate the complete consolidated rolling-ball tail before retaining sites.
-/// Scalar jets and the raw control remain in the source record; neither supplies
-/// a source-curve identity or a neutral orientation.
 fn a5_rolling_ball_tail(
     data: &[u8],
     count: usize,
@@ -1934,9 +1848,6 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
     })
 }
 
-/// Decode common-form object-stream NURBS surfaces.  Every variable-length
-/// field is bounded by the record's `payload_len`, so signature collisions do
-/// not become carriers.
 pub(crate) fn a8_surfaces(
     data: &[u8],
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -1944,8 +1855,6 @@ pub(crate) fn a8_surfaces(
     a8_surfaces_located(data, &|offset| offset, refusal)
 }
 
-/// [`a8_surfaces`] over bytes whose offset `offset` is offset
-/// `physical(offset)` of the `CATPart` image.
 fn a8_surfaces_located(
     data: &[u8],
     physical: &dyn Fn(usize) -> usize,
@@ -1965,7 +1874,6 @@ fn a8_surfaces_located(
     Ok(surfaces)
 }
 
-/// Decode A8 carriers within each logical source and retain physical frame offsets.
 pub(in crate::families) fn a8_surfaces_in_sources(
     data: &[u8],
     sources: &[Vec<SourceExtent>],
@@ -2091,9 +1999,6 @@ pub(in crate::families) fn a5_owned_surfaces_from_records(
 const TERMINAL_SPAN_DOMAIN_TOLERANCE: f64 = 1.0e-6;
 const IDENTITY_AFFINE_SCALE_TOLERANCE: f64 = 1.0e-12;
 
-/// Decode one `A_34` NURBS surface record (preferring standard framing and
-/// falling back to owned framing), including records whose payload spans
-/// multiple physical extents in `sources`.
 pub(in crate::families) fn a5_surface_from_record_in_sources(
     data: &[u8],
     sources: &[Vec<crate::wire::records::SourceExtent>],
@@ -2476,7 +2381,6 @@ fn parse_a8_surface_header(data: &[u8], frame: &ObjectFrame) -> Option<ParsedA8S
     })
 }
 
-/// What the refusal of an `a8` surface frame costs the document.
 #[derive(Clone, Copy)]
 enum A8Refusal<'a> {
     /// The frame leaves the document. The function maps an offset in the

@@ -7,20 +7,15 @@ use cadmpeg_core::decode::View;
 
 use crate::framed_string::MARKER as STRING_MARKER;
 
-/// Bit 15 of a class tag word, set over the class's map index.
 pub(crate) const CLASS_TAG_BIT: u16 = 0x8000;
 
-/// The word that opens a long class tag or a long back-reference; a u32
-/// follows it.
 pub(crate) const LONG_TAG_WORD: u16 = 0x7fff;
 
-/// The bit of that u32 that a long class tag sets.
 pub(crate) const LONG_CLASS_TAG_BIT: u32 = 0x8000_0000;
 
 /// A word at or above this value, without bit 15, is data inside a body.
 const DATA_WORD_FLOOR: u16 = 0x1000;
 
-/// What the word at an offset looks like.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Word {
     /// End of the payload.
@@ -37,7 +32,6 @@ pub(crate) enum Word {
     Data,
 }
 
-/// The kind of the word at `at`.
 pub(crate) fn word_at(payload: &[u8], at: usize) -> Word {
     let Some(word) = View::u16_le_at(payload, at) else {
         return Word::End;

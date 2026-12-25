@@ -22,7 +22,6 @@ pub(super) mod relation;
 
 use relation::SectionRelation;
 
-/// The geometry of one section entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum SectionGeometry {
     Point {
@@ -73,7 +72,6 @@ impl std::ops::Deref for LineDirection {
     }
 }
 
-/// An ellipse's semi-axes, with the major at least the minor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct SemiAxes {
     major: PositiveLength,
@@ -171,8 +169,6 @@ impl SectionGeometry {
         })
     }
 
-    /// The curve that the entity states, `None` for one that the decoder does
-    /// not solve.
     pub(super) fn planar(&self) -> Option<PlanarCurve> {
         Some(match self {
             Self::Point { position } => PlanarCurve::Point(*position),
@@ -221,7 +217,6 @@ impl SectionGeometry {
         })
     }
 
-    /// The geometry in millimetres, `None` when a length is not finite there.
     fn scaled(&self, scale: PositiveReal) -> Option<Self> {
         let point = |point: FinitePoint2| {
             FinitePoint2::new(Point2::new(point.u * scale.get(), point.v * scale.get()))
@@ -282,30 +277,24 @@ impl SectionGeometry {
     }
 }
 
-/// One use of a section entity in a profile chain.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SectionUse {
     pub(super) entity: SketchEntityId,
     pub(super) reversed: bool,
 }
 
-/// One entity of a section, in the file's length unit.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SectionEntity {
     pub(super) id: SketchEntityId,
     pub(super) geometry: SectionGeometry,
     pub(super) construction: bool,
-    /// The point records of the curve's start and end, or of a point itself.
     pub(super) endpoint_refs: Vec<String>,
     pub(super) native_ref: Option<String>,
 }
 
-/// One entity of a section beside its millimetre reading.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SectionCurve {
-    /// The entity in the file's length unit.
     pub(super) stored: SectionEntity,
-    /// The entity's geometry in millimetres.
     pub(super) millimetres: SectionGeometry,
 }
 
@@ -329,7 +318,6 @@ impl SectionCurve {
     }
 }
 
-/// The model-space frame of a placed section, in millimetres.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct SectionFrame {
     pub(super) origin: FinitePoint3,
@@ -365,23 +353,17 @@ impl SectionFrame {
     }
 }
 
-/// One section of the file.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Section {
     pub(super) id: SketchId,
-    /// Absent when the decoder does not resolve the section's placement.
     pub(super) frame: Option<SectionFrame>,
     pub(super) curves: Vec<SectionCurve>,
-    /// The chains that bound the section's profiles.
     pub(super) profiles: Vec<Vec<SectionUse>>,
-    /// The relations the section's solver rows state, in the order of their
-    /// tables.
     pub(super) relations: Vec<SectionRelation>,
     pub(super) native_ref: Option<String>,
 }
 
 impl Section {
-    /// The curve a profile use names, when one curve of the section has its id.
     pub(super) fn curve(&self, id: &SketchEntityId) -> Option<&SectionCurve> {
         exactly_one(self.curves.iter().filter(|curve| curve.stored.id == *id))
     }
@@ -413,7 +395,6 @@ pub(super) mod test_support {
         }
     }
 
-    /// An unplaced section of a file in millimetres.
     pub(in crate::decode) fn section(
         id: &SketchId,
         entities: Vec<SectionEntity>,
@@ -432,7 +413,6 @@ pub(super) mod test_support {
         }
     }
 
-    /// The carriers of a file that states one section.
     pub(in crate::decode) fn carriers(section: Section) -> SourceUnitCarriers {
         let mut carriers = SourceUnitCarriers::default();
         carriers.admit_section(section);

@@ -5,8 +5,6 @@ use crate::brep::{
     LoopRecord, NurbsCurveRecord, OrientedEdgeRecord, SurfaceKind,
 };
 
-/// One face on a cylinder of radius 2 about Z, bounded by a line edge with
-/// a NURBS pcurve.
 fn cylinder() -> Brep {
     let frame = Frame {
         position: [0.0, 0.0, 0.0],

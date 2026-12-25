@@ -5,8 +5,6 @@ use crate::carchive::rules::feature::M12345;
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::{declaration, put_f64s, put_u32};
 
-/// The face plane with frame flag `flag` and scale `scale`, then values and a named feature;
-/// returns the bytes and the offset of the named feature.
 fn face_plane(flag: u8, scale: f64) -> (Vec<u8>, usize) {
     let mut bytes = vec![0, 0];
     for word in [1_u32, 0, 0xa8] {

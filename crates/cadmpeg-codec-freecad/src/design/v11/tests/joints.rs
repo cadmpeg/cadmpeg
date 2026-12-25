@@ -81,7 +81,6 @@ fn joint_feature<'ir>(
     (feature, joint)
 }
 
-/// The option `fcstd:<name>` of `options`.
 fn option(
     options: &cadmpeg_ir::design::options::NativeOptions,
     name: &str,
@@ -92,7 +91,6 @@ fn option(
         .map(|(_, option)| option.clone())
 }
 
-/// The construction of frame connector `connector`.
 fn frame(
     connector: &cadmpeg_ir::design::ops::shared::JointConnector,
 ) -> &cadmpeg_ir::design::construction::Construction<cadmpeg_ir::design::construction::kinds::Frame>
@@ -103,8 +101,6 @@ fn frame(
     frame
 }
 
-/// The native names and occurrence paths of the picks of frame connector
-/// `connector`.
 fn frame_picks(
     connector: &cadmpeg_ir::design::ops::shared::JointConnector,
 ) -> Vec<(Option<String>, Vec<String>)> {
@@ -146,8 +142,6 @@ fn frame_picks(
     picks
 }
 
-/// `FreeCAD` exchanges two enabled limits whose minimum is above the maximum
-/// before it solves, so the joint holds the range between them.
 #[test]
 fn enabled_limits_in_reverse_order_bound_the_range_between_them() {
     use cadmpeg_ir::design::dimension::Dimension;
@@ -912,8 +906,6 @@ fn a_driven_joint_value_binds_a_parameter_of_the_joint() {
     );
 }
 
-/// `FreeCAD` 1.0 stores a joint's state as `Activated`; its migration sets
-/// `Suppressed` to the negation.
 #[test]
 fn a_joint_stored_deactivated_is_a_suppressed_joint_feature() {
     use cadmpeg_ir::design::dimension::Dimension;
@@ -939,8 +931,6 @@ fn a_joint_stored_deactivated_is_a_suppressed_joint_feature() {
     }
 }
 
-/// A joint that stores `Activated` other than as one Bool value takes its
-/// suppression from `Suppressed`, with a loss.
 #[test]
 fn a_joint_flag_of_another_type_is_charged() {
     use cadmpeg_ir::design::dimension::Dimension;

@@ -20,7 +20,6 @@ pub(super) fn class_tag(tag: &str) -> DesignClassTag {
     DesignClassTag::try_from(tag.to_owned()).unwrap()
 }
 
-/// The placement of sketch entity [`SKETCH_ENTITY`] under scope `10`.
 pub(super) fn placement() -> DesignSketchPlacement {
     DesignSketchPlacement {
         display_name: None,
@@ -54,7 +53,6 @@ pub(super) fn owner(evaluated_value: f64) -> DesignParameterOwner {
     .unwrap()
 }
 
-/// The companion of [`owner`], before a payload is bound to it.
 pub(super) fn companion() -> DesignParameterCompanion {
     DesignParameterCompanion::unbound(
         format!("{STREAM}:design-parameter-companion#{COMPANION}"),

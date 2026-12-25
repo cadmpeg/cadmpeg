@@ -16,8 +16,6 @@ use crate::FcstdCodec;
 
 const EPS_COORDINATE: f64 = 1.0e-9;
 
-/// An object's placement, written both as its `Placement` property and as the
-/// root location of its stored shape, which carries the same frame.
 pub(super) struct Frame {
     pub(super) position: [f64; 3],
     pub(super) quarter_turn: bool,
@@ -92,9 +90,6 @@ pub(super) fn decode_result(
         .expect("placed shape archive")
 }
 
-/// Every world position of each payload's vertex: the placement of each
-/// instance that shows its body, walking occurrences from the root
-/// definitions, then the body transform, then the stored point.
 pub(super) fn world_vertices(ir: &CadIr) -> HashMap<String, Vec<[f64; 3]>> {
     let definitions = ir
         .model

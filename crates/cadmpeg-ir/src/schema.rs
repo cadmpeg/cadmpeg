@@ -139,7 +139,6 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    /// Position of this kind in the canonical arena registry.
     pub(crate) const fn index(self) -> usize {
         match self {
             Self::Body => 0,

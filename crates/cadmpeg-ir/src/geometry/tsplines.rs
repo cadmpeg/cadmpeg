@@ -376,8 +376,6 @@ impl TSplineSurfaceConstruction {
         self.cache.as_ref().and_then(CacheContract::legacy_cache)
     }
 
-    /// Mutable legacy solved-cache slot, absent when a revision-gated form
-    /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }

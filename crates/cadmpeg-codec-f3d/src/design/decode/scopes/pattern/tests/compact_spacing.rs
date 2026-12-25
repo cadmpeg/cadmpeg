@@ -49,8 +49,6 @@ fn rectangular_pattern_compact_spacing_direction_validates_links_and_sense() {
     );
 }
 
-/// The compact spacing frame with each reference in the 51-byte typed
-/// spelling.
 #[test]
 fn typed_compact_spacing_direction_reads_the_same_fields() {
     let mut bytes = rectangular_pattern_direction_frame(8, [2.0, 0.0, 0.0]);

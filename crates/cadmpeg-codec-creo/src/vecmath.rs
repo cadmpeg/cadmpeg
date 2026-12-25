@@ -6,15 +6,11 @@ use cadmpeg_ir::units::UnitVector3;
 
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 
-/// The four row-major vectors of a twelve-slot `[4][3]` local system: the two
-/// stored directions, the stored axis, and the origin.
 pub(crate) fn local_system_lanes(slots: [f64; 12]) -> [[f64; 3]; 4] {
     let [ax, ay, az, bx, by, bz, cx, cy, cz, ox, oy, oz] = slots;
     [[ax, ay, az], [bx, by, bz], [cx, cy, cz], [ox, oy, oz]]
 }
 
-/// Componentwise agreement within `tolerance`, relative to the largest
-/// magnitude of the two points.
 pub(crate) fn points_agree_within<const N: usize>(
     first: [f64; N],
     second: [f64; N],
@@ -62,7 +58,6 @@ pub(crate) fn normalize(vector: [f64; 3]) -> Option<[f64; 3]> {
     unit_direction(vector).map(|unit| (*unit.as_raw()).into())
 }
 
-/// The admitted direction of a stored vector that [`normalize`] accepts.
 pub(crate) fn unit_direction(vector: [f64; 3]) -> Option<UnitVector3> {
     normalize_with_length(vector).map(|(unit, _)| unit)
 }

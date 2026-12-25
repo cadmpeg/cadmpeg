@@ -77,8 +77,6 @@ fn ids(plan: &AppearancePlan) -> (Vec<String>, Vec<String>, Vec<String>) {
     )
 }
 
-/// Retiring an object appearance leaves the plan, and the live binding count at
-/// every step, as removing its definition and bindings at that step does.
 #[test]
 fn retired_object_appearances_leave_the_plan_as_removal_at_each_step() {
     let bindings = [

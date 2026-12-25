@@ -19,7 +19,6 @@ use super::v11::sketches::StoredSketch;
 
 const NO_SHAPE: &str = "its shape or that of the sheet it folds is not decoded";
 
-/// An unfolded wall that no fold has folded back.
 struct Unfolded<'a> {
     state: &'a FlatState,
     k_factor: f64,
@@ -27,8 +26,6 @@ struct Unfolded<'a> {
     position: usize,
 }
 
-/// States for each fold of `features` whose line is on the bend of an unfolded
-/// wall before it in its Body whether it folds that bend back, or why not.
 pub(super) fn settle(
     stored: &StoredShapes<'_>,
     bodies: &[ReadBody],
@@ -95,7 +92,6 @@ pub(super) fn settle(
     }
 }
 
-/// The ends of the one line of the sketch that `fold` names.
 fn line(sketches: &[StoredSketch], fold: &ReadFold) -> Option<[Point3; 2]> {
     let sketch = sketches.iter().find(|sketch| sketch.id == fold.line)?;
     let frame = sketch.frame.as_ref()?;
@@ -119,7 +115,6 @@ fn line(sketches: &[StoredSketch], fold: &ReadFold) -> Option<[Point3; 2]> {
     Some([in_space(start.get()), in_space(end.get())])
 }
 
-/// Whether `line` runs along the bend of the flat state on a face of the sheet.
 fn is_on_bend(state: &FlatState, line: [Point3; 2]) -> bool {
     let [[first, side], [second, other]] = line.map(|point| state.section_of(point));
     let near = |value: f64, expected: f64| (value - expected).abs() <= EPS_VERTEX_MM;
@@ -131,8 +126,6 @@ fn is_on_bend(state: &FlatState, line: [Point3; 2]) -> bool {
         && first <= state.developed + EPS_VERTEX_MM
 }
 
-/// Compares the shape of `object` with the sheet that `fold` names, folded about
-/// the bend of `wall`.
 fn compare(
     stored: &StoredShapes<'_>,
     object: &str,

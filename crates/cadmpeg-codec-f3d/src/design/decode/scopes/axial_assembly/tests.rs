@@ -55,16 +55,12 @@ fn write_scope_tail(bytes: &mut Vec<u8>, end: usize, kind: &str, ordinal: u32, m
     bytes.extend_from_slice(&tail);
 }
 
-/// A frame whose origin has the X coordinate `x`.
 fn shifted(x: f64) -> impl Iterator<Item = [u8; 8]> {
     let mut matrix = SketchPlacementMatrix::IDENTITY.rows();
     matrix[0][3] = x;
     matrix.into_iter().flatten().map(f64::to_le_bytes)
 }
 
-/// The envelope scope with the X coordinate `envelope_x`, and its origin with
-/// a carrier that has the X coordinate `carrier_x`, or the identity marker for
-/// `None`.
 fn scope_bytes(
     owners: &[DesignParameterOwner],
     envelope_x: f64,

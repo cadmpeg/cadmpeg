@@ -13,7 +13,6 @@ use crate::test_support::design_facts::{bodies_after, feature, operation, picks,
 use crate::F3dCodec;
 
 const TOLERANCE_MM: f64 = 1e-6;
-/// Fusion prints volumes with four decimals.
 const TOLERANCE_MM3: f64 = 1e-3;
 
 struct Expected {

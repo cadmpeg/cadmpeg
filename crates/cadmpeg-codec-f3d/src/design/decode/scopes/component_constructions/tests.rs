@@ -22,9 +22,6 @@ fn tested_component_insert_construction(
     exact_component_insert_construction(bytes, records, scope).unwrap()
 }
 
-/// The payload that follows the header of a grouped component-insert carrier.
-/// `role_form` is the second byte behind the first role and `join` is the
-/// identity between the two metadata GUIDs and the repeated component GUID.
 fn push_identity_carrier(bytes: &mut Vec<u8>, role: &str, role_form: u8, join: u64) {
     let component_guid = "11111111-2222-3333-4444-555555555555";
     let type_guid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
@@ -54,8 +51,6 @@ fn push_identity_carrier(bytes: &mut Vec<u8>, role: &str, role_form: u8, join: u
     bytes.extend_from_slice(&[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 }
 
-/// Append the 57-byte relation record of a component insert. Each of its three
-/// marked members ends in one zero byte fewer than the one before it.
 fn push_insert_relation(
     bytes: &mut Vec<u8>,
     class_tag: [u8; 3],
@@ -73,9 +68,6 @@ fn push_insert_relation(
     assert_eq!(bytes.len(), relation_at + 57);
 }
 
-/// Append a 261-byte identity-form `Component Insert` scope record that names
-/// `relation_record_index`, close it with its paired header, and return its
-/// decoded scope and its offset.
 fn push_identity_insert_scope(
     bytes: &mut Vec<u8>,
     class_tag: &str,
@@ -143,8 +135,6 @@ fn push_identity_insert_scope(
     (scope, scope_at)
 }
 
-/// An identity-form insert of occurrence 17 whose role starts at offset 159
-/// and which stores no matrix.
 #[track_caller]
 fn assert_identity_insert(
     construction: &crate::records::feature::assembly_features::DesignComponentInsertConstruction,

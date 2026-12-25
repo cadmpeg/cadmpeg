@@ -1813,8 +1813,6 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
 #[cfg(test)]
 mod propagation_tests;
 
-/// The solver equations of a section whose variable table is complete and whose
-/// equation table holds its declared rows.
 pub(super) fn complete_section_equations(
     definition: &FeatureDefinition,
 ) -> Option<(

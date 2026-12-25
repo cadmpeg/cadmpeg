@@ -93,7 +93,6 @@ fn base_body_tail_bytes(trailer: bool) -> Vec<u8> {
     tail
 }
 
-/// Walks `bytes` at version 17000 with the node name and mark record classes known.
 fn walk_marked(bytes: &[u8]) -> Walk {
     let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
     walk_with_known(bytes, &known, 17000)
@@ -136,7 +135,6 @@ fn base_body_head_list_values_survive_the_walk() {
     assert_eq!(body.properties["BaseBodyHead_M_1"], "19");
 }
 
-/// A base body whose head is followed by `zeros` zero bytes and the trailer, with no mark record.
 fn unmarked_base_body_stream(zeros: usize) -> Vec<u8> {
     let class = "moBaseBody_c";
     let mut rest = vec![0xff, 0xff, 0x01, 0x00];
@@ -181,7 +179,6 @@ fn imported_name_offset() -> usize {
     stream(0, &[]).len() + crate::layout::mfc_new_class_header::LEN + "moBaseBody_c".len()
 }
 
-/// Recovers the imported base body that `name` heads in `bytes`.
 fn recover_imported(bytes: &[u8], name: &str, version: Option<u32>) -> Option<BaseBody> {
     let arena = DecodeArena::new();
     let (ctx, _root) =

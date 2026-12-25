@@ -9,7 +9,6 @@ use cadmpeg_parasolid::xt::identity::XtIdScope;
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::topology::{body_node_ids, Graph, Node};
 
-/// The per-body scan the indexed membership join replaced.
 fn pairwise_topology_body_node_ids(graph: &Graph) -> BTreeMap<BodyId, BTreeSet<u32>> {
     let scope = XtIdScope::stream("nx", 0).unwrap();
     let body_xmts = graph
@@ -100,9 +99,6 @@ fn pairwise_topology_body_node_ids(graph: &Graph) -> BTreeMap<BodyId, BTreeSet<u
     bodies
 }
 
-/// One partition stream with twelve bodies of one or two shells, two faces per
-/// shell and one fin per face. Bodies 3 and 8 have a fin with no vertex, and
-/// bodies 4 and 9 a fin whose vertex record is absent.
 fn many_body_topology_stream() -> Vec<u8> {
     let mut s = Vec::new();
     s.extend_from_slice(b"PS\x00\x00");

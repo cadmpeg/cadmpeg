@@ -63,7 +63,6 @@ use crate::surface::outline_planes;
 fn plane_envelopes(payload: &[u8]) -> Vec<PlaneEnvelopeRecord> {
     super::with_decode_ctx(payload, |ctx| crate::surface::plane_envelopes(ctx, payload))
 }
-/// The envelopes of one compound-closed plane row that holds `body`.
 fn envelopes_of_plane_row(body: &[u8]) -> Vec<PlaneEnvelopeRecord> {
     let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
     payload.extend_from_slice(body);
@@ -911,12 +910,7 @@ fn positional_plane_frame_decodes_terminal_zero_before_null_tail() {
 
 #[test]
 fn explicit_plane_frame_uses_the_stored_normal_triple() {
-    let slots = [
-        0.6, 0.0, 0.8, // parameter direction
-        0.0, 0.0, 0.0, // zero rank
-        0.8, 0.0, -0.6, // stored plane normal
-        2.0, 3.0, 4.0,
-    ];
+    let slots = [0.6, 0.0, 0.8, 0.0, 0.0, 0.0, 0.8, 0.0, -0.6, 2.0, 3.0, 4.0];
 
     let frame = plane_direct_frame(&slots.map(Some));
     assert_eq!(frame.origin, Some([2.0, 3.0, 4.0]));
@@ -954,12 +948,9 @@ fn outline_separator_precedes_compact_integer_alias_of_compound_close() {
 #[test]
 fn plane_local_system_close_validates_past_an_e0_numeric_byte() {
     let mut payload = vec![
-        0x4e, 0xf0, 0, 0, 0, 0, 0xe0, // finite first support coordinate
-        0x18, // zero second coordinate
-        0x4c, 0xf0, 0, 0, 0, 0, 0, // finite third coordinate
-        0x10, 0x10, 0x10, // zero-rank triple
-        0x10, 0x10, 0x4c, 0xf0, 0, 0, 0, 0, 0, // second support triple
-        0x10, 0x10, 0x18, // origin
+        0x4e, 0xf0, 0, 0, 0, 0, 0xe0, 0x18, 0x4c, 0xf0, 0, 0, 0, 0, 0, 0x10, 0x10,
+        0x10, // zero-rank triple
+        0x10, 0x10, 0x4c, 0xf0, 0, 0, 0, 0, 0, 0x10, 0x10, 0x18,
     ];
     let close = payload.len();
     payload.push(psb::token::COMPOUND_CLOSE);
@@ -1052,9 +1043,8 @@ fn positional_plane_frame_decodes_compact_rotation_before_null_tail() {
 #[test]
 fn positional_plane_frame_classifies_compact_rotation_before_null_tail() {
     let payload = [
-        7, 0x22, 4, 0x01, 0, 0, // plane row
-        0xe4, 0xe4, 0xe4, 0xe4, 0x0f, 0x0f, 0x0f, 0xe4, 0x0f, 0xe4, 0xe3, // envelope
-        0x18, 0xe4, 0x0f, 0xe4, 0x18, 0xe5, 0x0f, 0x18, 0xe6, 0xe1, 0xe3, // local system
+        7, 0x22, 4, 0x01, 0, 0, 0xe4, 0xe4, 0xe4, 0xe4, 0x0f, 0x0f, 0x0f, 0xe4, 0x0f, 0xe4, 0xe3,
+        0x18, 0xe4, 0x0f, 0xe4, 0x18, 0xe5, 0x0f, 0x18, 0xe6, 0xe1, 0xe3,
     ];
 
     let systems = plane_local_systems(&payload);
@@ -1136,12 +1126,7 @@ fn positional_plane_frame_refuses_overflowed_cross_component() {
 
 #[test]
 fn matrix_plane_frame_uses_stored_direction_and_normal_columns() {
-    let slots = [
-        1.0, 0.0, 0.0, // x components of the three columns
-        0.0, 0.0, 0.0, // zero-rank column
-        0.0, 0.0, 1.0, // z components of the three columns
-        2.0, 3.0, 4.0,
-    ];
+    let slots = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0];
 
     let frame = plane_matrix_frame(&slots.map(Some));
     assert_eq!(frame.origin, Some([2.0, 3.0, 4.0]));
@@ -1724,9 +1709,6 @@ fn a_parent_feature_array_that_states_fewer_values_than_it_declares_states_no_tr
     );
 }
 
-/// A scalar body declaring more slots than the positional table is wide and
-/// fewer value bytes than slots states more slots than its bytes can carry, so
-/// the guard in `admitted_scalar_body` refuses it before the decode runs.
 #[test]
 fn a_surface_scalar_body_with_fewer_bytes_than_slots_above_twelve_is_refused() {
     let family = SurfacePrototypeFamily::Plane;

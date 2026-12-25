@@ -22,8 +22,6 @@ use super::sketch_lists::{
 
 type PlaneFrame = (Point3, Vector3, Vector3);
 
-/// Cached immutable scans derived from a single [`FeatureInputLane`] and
-/// document [`FeatureHistory`] slice.
 pub(crate) struct CachedLane<'a> {
     lane: &'a FeatureInputLane,
     histories: &'a [FeatureHistory],
@@ -77,8 +75,6 @@ impl<'a> CachedLane<'a> {
             .get_or_init(|| handle_declarations(&self.lane.native_payload))
     }
 
-    /// The markers whose record is a curve or point record of a sketch
-    /// ([`super::sketch_lists::record_markers`]).
     pub(crate) fn record_markers(&self) -> &HashSet<&'a str> {
         self.record_markers
             .get_or_init(|| entity_markers(self.lane, self.record_lists()))
@@ -136,7 +132,6 @@ impl<'a> CachedLane<'a> {
     }
 }
 
-/// Per-pass cache of lane scans keyed by lane pointer identity within `lanes`.
 pub(crate) struct LaneScanCache<'a> {
     entries: Vec<CachedLane<'a>>,
     by_ptr: HashMap<usize, usize>,
@@ -160,21 +155,15 @@ impl<'a> LaneScanCache<'a> {
     }
 }
 
-/// Optional per-pass lane scan cache and precomputed datum plane frames.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct CachedLaneContext<'cache, 'frames> {
     pub(crate) cache: Option<&'cache LaneScanCache<'cache>>,
     pub(crate) plane_frames:
         Option<&'frames HashMap<usize, HashMap<u32, super::curves::SketchPlaneFrame>>>,
-    /// The archive walk readings of each lane, with its `sgSketch` plane
-    /// pointers.
     pub(crate) exact: Option<&'frames super::profiles::ExactProfiles>,
 }
 
 impl CachedLaneContext<'_, '_> {
-    /// The `sgSketch` plane pointers and the map-index classes that the
-    /// archive walk of `lane` read, and where it stopped. A lane that no walk
-    /// read stops at its start.
     pub(crate) fn walk(&self, lane: &FeatureInputLane) -> super::holes::LaneWalk<'_> {
         let tags = self.exact.and_then(|exact| exact.known_tags(&lane.id));
         let stop = if tags.is_some() {
@@ -189,7 +178,6 @@ impl CachedLaneContext<'_, '_> {
     }
 }
 
-/// Feature input lanes paired with optional cached scans and plane frames.
 #[derive(Clone, Copy)]
 pub(crate) struct CachedLanes<'lanes, 'cache, 'frames> {
     pub(crate) lanes: &'lanes [FeatureInputLane],

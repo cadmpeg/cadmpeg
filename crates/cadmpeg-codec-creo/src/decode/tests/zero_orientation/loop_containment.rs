@@ -5,7 +5,6 @@ use crate::decode::analytic::equations::PlaneEquation;
 use crate::topology::HalfEdgeId;
 use std::collections::BTreeMap;
 
-/// A four-edge ring of face `face_id` over the curves from `first_curve`.
 fn square_loop(face_id: u32, first_curve: u32) -> crate::topology::Loop {
     crate::test_support::closed_loop(
         std::num::NonZeroU32::new(face_id),
@@ -18,7 +17,6 @@ fn square_loop(face_id: u32, first_curve: u32) -> crate::topology::Loop {
     )
 }
 
-/// The vertices of curves 1 to 8, which close two four-edge rings.
 fn square_incidences() -> Vec<crate::topology::HalfEdgeVertexIncidence> {
     (1..=8)
         .map(|vertex| crate::topology::HalfEdgeVertexIncidence {
@@ -36,7 +34,6 @@ fn square_incidences() -> Vec<crate::topology::HalfEdgeVertexIncidence> {
         .collect()
 }
 
-/// A square of half side 2 around a square of half side 1, both at `height`.
 fn nested_square_points(height: f64) -> BTreeMap<u32, [f64; 3]> {
     BTreeMap::from([
         (1, [-2.0, -2.0, height]),

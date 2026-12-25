@@ -15,7 +15,6 @@ fn refused() -> Refusal {
     Refusal::form("this stored query expression is not supported yet")
 }
 
-/// Whether `source` is the plain-text form of a query object.
 pub(super) fn is_script(source: &str) -> bool {
     !source.contains("qCompressed(")
         && (source.contains("makeQuery(")
@@ -104,7 +103,6 @@ struct Parser {
     cached: usize,
 }
 
-/// The query object that `source` states.
 pub(super) fn resolved(source: &str) -> Reading<Value> {
     let mut parser = Parser {
         tokens: tokens(source)?,

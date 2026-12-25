@@ -8,7 +8,6 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::FcstdCodec;
 
-/// The bodies that the USD export names as written with no trim curves.
 fn untrimmed_bodies(bytes: &[u8]) -> String {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())

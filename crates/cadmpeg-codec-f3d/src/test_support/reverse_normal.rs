@@ -12,7 +12,6 @@ use crate::records::references::DesignClassTag;
 pub(crate) const STREAM: &str = "f3d:native/BulkStream.dat";
 const GROUP: u32 = 704;
 
-/// A Reverse Normal scope of `record_index` with an optional link GUID.
 pub(crate) fn linked(record_index: u32, link: Option<&str>) -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#{record_index}"),
@@ -35,7 +34,6 @@ pub(crate) fn linked(record_index: u32, link: Option<&str>) -> DesignParameterSc
     scope
 }
 
-/// A Design timeline of `items` in [`STREAM`].
 pub(crate) fn timeline(items: &[u64]) -> DesignFeatureTimeline {
     timeline_in(STREAM, items)
 }

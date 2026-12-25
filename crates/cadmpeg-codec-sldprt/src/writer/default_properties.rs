@@ -24,8 +24,6 @@ use crate::records::FeatureHistory;
 const UNIT_PREFIX: &str = "sldprt:metadata:source_linear_unit_code#";
 const BLOCK_PREFIX: &str = "sldprt:file:block#";
 
-/// The saved-property attributes that the carriers among some retained
-/// records store, as the full decoder reads them, and those carriers.
 pub(crate) struct StoredProperties {
     attributes: Rc<crate::metadata::SavedPropertyProjection>,
     scan: ContainerScan<'static>,
@@ -94,13 +92,6 @@ impl PropertyReads {
     }
 }
 
-/// Each saved-property attribute the write does not write as the document
-/// states it, and what the output holds for it. No serializer writes a saved
-/// property: `opaque_blocks` emits each carrier block the source fidelity
-/// holds bytes of as stored, so the output holds the properties a decode
-/// reads from those bytes, `stored`. A property the document states on a
-/// configuration is compared with the stored one on the configuration of
-/// `histories` that owns its carrier.
 pub(super) fn unwritten(
     ir: &CadIr,
     stored: &StoredProperties,
@@ -141,8 +132,6 @@ pub(super) fn unwritten(
     ))
 }
 
-/// The saved-property carriers among `records`: each retained block with
-/// bytes whose stream a saved-property owner names, at its source offset.
 fn carrier_scan(
     records: &[crate::SourceRecord<'_>],
     annotations: &Annotations,
@@ -188,10 +177,6 @@ fn carrier_scan(
     }
 }
 
-/// Each saved-property attribute, and each unit mirror of a carrier in
-/// `carriers`, that `stated` and `stored` do not hold alike, by id from
-/// either side: held as stored when `stored` has the id. An id stated twice
-/// on a side counts as changed.
 fn changed<'a>(
     stated: impl IntoIterator<Item = &'a SourceAttribute>,
     stored: impl IntoIterator<Item = &'a SourceAttribute>,
@@ -227,7 +212,6 @@ fn changed<'a>(
         .collect()
 }
 
-/// The source section ordinal a unit-mirror id names.
 fn unit_mirror_owner(id: &str) -> Option<usize> {
     id.strip_prefix(UNIT_PREFIX)?
         .split_once(':')?
@@ -236,7 +220,6 @@ fn unit_mirror_owner(id: &str) -> Option<usize> {
         .ok()
 }
 
-/// The attributes of `attributes` that `owned` selects, by id.
 fn rows<'a>(
     attributes: impl IntoIterator<Item = &'a SourceAttribute>,
     owned: impl Fn(&&'a SourceAttribute) -> bool,

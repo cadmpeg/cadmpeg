@@ -216,9 +216,6 @@ fn api_export_with_placements(linked: bool, terminal: Option<(u8, &str)>) -> Vec
     api_export_with_identity_fields(linked, terminal, None)
 }
 
-/// A manifest reference extension that states an empty reference run, with
-/// no Redirections entry, gives up the extension's bytes in `Manifest.dat`;
-/// no loss names an id that no record carries.
 #[test]
 fn an_unreadable_manifest_reference_extension_is_given_up_in_the_manifest() {
     let bytes = api_export_archive(
@@ -283,8 +280,6 @@ fn api_export_build_placed(
     api_export_archive_placed(references, terminal, blank, keep_redirections, placement)
 }
 
-/// The identity-xref archive whose `Manifest.dat` reference extension states
-/// `references`, without `RedirectionsStream.dat` unless `keep_redirections`.
 fn api_export_archive(
     references: &[(&str, &str, &str)],
     terminal: Option<(u8, &str)>,
@@ -295,8 +290,6 @@ fn api_export_archive(
     api_export_rewrite(bytes, references, terminal, blank, keep_redirections)
 }
 
-/// `api_export_archive` over an archive whose child is `child_path` and whose
-/// occurrence carries `placement`.
 fn api_export_archive_placed(
     references: &[(&str, &str, &str)],
     terminal: Option<(u8, &str)>,
@@ -637,7 +630,6 @@ fn f3z_conflicting_description_identity_keeps_member_geometry_and_identity() {
 const CHILD_LINEAGE: &str = "urn:adsk.wipprod:dm.lineage:ChildKey";
 const CHILD_VERSION: &str = "urn:adsk.wipprod:fs.file:vf.ChildKey?version=7";
 
-/// Translation of the placement that the lineage bundles carry.
 const LINEAGE_PLACEMENT_X: f64 = 7.0;
 
 fn lineage_placement() -> [[f64; 4]; 4] {
@@ -646,10 +638,6 @@ fn lineage_placement() -> [[f64; 4]; 4] {
     rows
 }
 
-/// A reference of an F3Z root, named `reference_path` and without
-/// `RedirectionsStream.dat` unless `keep_redirections`, decoded against a
-/// description that states `objects`. `extra_members` are further archive
-/// members.
 fn decode_lineage_bundle_with(
     reference_path: &str,
     keep_redirections: bool,
@@ -688,13 +676,10 @@ fn decode_lineage_bundle_with(
         .unwrap()
 }
 
-/// A cache-path-named reference of an F3Z root without `RedirectionsStream.dat`,
-/// decoded against a description that states `objects`.
 fn decode_lineage_bundle(objects: &[(&str, &str, &str)]) -> cadmpeg_ir::codec::DecodeResult {
     decode_lineage_bundle_with("cache/original-child.f3d", false, objects, &[])
 }
 
-/// The occurrence transform rows of the only external occurrence.
 fn only_occurrence_rows(decoded: &cadmpeg_ir::codec::DecodeResult) -> [[f64; 4]; 4] {
     let occurrences = &decoded.ir().model.occurrences;
     assert_eq!(occurrences.len(), 1);
@@ -820,14 +805,10 @@ fn f3z_lineage_match_counts_archive_members_only() {
     );
 }
 
-/// `archive` with a `RedirectionsStream.dat` entry whose deflate payload is
-/// invalid.
 fn with_unreadable_redirections(archive: &[u8]) -> Vec<u8> {
     with_unreadable_entry(archive, "RedirectionsStream.dat")
 }
 
-/// `archive` with the entry `name` replaced by an entry whose deflate payload
-/// is invalid. The entry is the first in the archive.
 fn with_unreadable_entry(archive: &[u8], name: &str) -> Vec<u8> {
     use std::io::Read;
     let mut source = zip::ZipArchive::new(Cursor::new(archive.to_vec())).unwrap();
@@ -855,7 +836,6 @@ fn with_unreadable_entry(archive: &[u8], name: &str) -> Vec<u8> {
     bytes
 }
 
-/// A placed root whose child reference names a cache path that no member has.
 fn root_with_a_cached_child_path() -> Vec<u8> {
     api_export_build_placed(
         true,

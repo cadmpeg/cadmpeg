@@ -16,7 +16,6 @@ use cadmpeg_ir::CadIr;
 use super::Synthesis;
 use crate::loss::IgesLossCode;
 
-/// A failed write and the records whose removal the failure asks for.
 #[derive(Debug)]
 pub(super) struct Unwritten {
     pub(super) error: CodecError,
@@ -33,7 +32,6 @@ impl From<CodecError> for Unwritten {
 }
 
 impl Unwritten {
-    /// Names `id` when no inner step named a record.
     pub(super) fn or_naming(mut self, id: &str) -> Self {
         if self.records.is_empty() {
             self.records.insert(id.to_owned());
@@ -42,8 +40,6 @@ impl Unwritten {
     }
 }
 
-/// Runs the step that writes the record `id`. A failure that names no record
-/// names `id`.
 pub(super) fn named<T>(
     id: &str,
     step: impl FnOnce() -> Result<T, Unwritten>,
@@ -51,12 +47,10 @@ pub(super) fn named<T>(
     step().map_err(|unwritten| unwritten.or_naming(id))
 }
 
-/// The failure of the record `id`.
 pub(super) fn naming(id: &str) -> impl FnOnce(CodecError) -> Unwritten + '_ {
     move |error| Unwritten::from(error).or_naming(id)
 }
 
-/// An error that no smaller output avoids.
 pub(super) fn ends_the_write(error: &CodecError) -> bool {
     matches!(
         error,
@@ -64,11 +58,6 @@ pub(super) fn ends_the_write(error: &CodecError) -> bool {
     )
 }
 
-/// Synthesizes `ir`, with each open shell that `version` does not define
-/// written as unjoined trimmed surfaces. Each time the write fails, drops the
-/// faces, else the bodies, that use a record the failure names, else the
-/// curves it names that no face or body uses, and synthesizes again; when the
-/// failure names none, writes the empty file.
 pub(super) fn synthesize_dropping(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -120,9 +109,6 @@ pub(super) fn synthesize_dropping(
     }
 }
 
-/// `ir` without the curves that `unwritten` names, which no face or body
-/// uses, and without the constructions that define them, with a loss for each
-/// curve; `None` where `unwritten` names no curve.
 fn without_free_curves(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Vec<LossNote>)> {
     let named =
         |curve: &&cadmpeg_ir::geometry::Curve| unwritten.records.contains(curve.id.as_str());
@@ -152,8 +138,6 @@ fn without_free_curves(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Vec<
     Some((smaller, notes))
 }
 
-/// The last step: every body goes, with each record that no body uses, and
-/// the file holds what remains outside the geometry.
 fn empty_file(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -181,7 +165,6 @@ fn empty_file(
     Ok(synthesis)
 }
 
-/// The geometry records that no body uses, sorted.
 fn free_records(ir: &CadIr) -> BTreeSet<&str> {
     let uses = Uses::new(ir);
     let geometry = &ir.geometry;
@@ -203,14 +186,12 @@ fn free_records(ir: &CadIr) -> BTreeSet<&str> {
         .collect()
 }
 
-/// The faces or bodies that one failed write needs.
 struct Culprits {
     faces: BTreeSet<String>,
     bodies: BTreeSet<String>,
 }
 
 impl Culprits {
-    /// The faces that use a named record, else the bodies that use one.
     fn named(uses: &Uses<'_>, records: &BTreeSet<String>) -> Self {
         let users = |map: &BTreeMap<&str, BTreeSet<&str>>| {
             records
@@ -248,7 +229,6 @@ impl Culprits {
     }
 }
 
-/// The faces of `ir` that use the record `id`.
 pub(super) fn face_users(ir: &CadIr, id: &str) -> BTreeSet<String> {
     Uses::new(ir)
         .faces
@@ -259,7 +239,6 @@ pub(super) fn face_users(ir: &CadIr, id: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// For each record id, the faces and the bodies that use it ([`BodyIndex`]).
 struct Uses<'ir> {
     faces: BTreeMap<&'ir str, BTreeSet<&'ir str>>,
     bodies: BTreeMap<&'ir str, BTreeSet<&'ir str>>,

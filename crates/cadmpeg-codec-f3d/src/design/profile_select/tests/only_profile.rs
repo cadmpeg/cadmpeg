@@ -20,11 +20,6 @@ use crate::records::topology::extrude_selection::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// A Sketch whose only profile is a full ellipse or circle, beside an arc and
-/// a line that close a region but form no profile. A member that matches the
-/// arc or the line does not select that only profile, whether or not it
-/// resolves to one record. A member has no resolved record when several curves
-/// carry its identity, and when its scope has no sketch-profile frame.
 #[test]
 fn spatial_extrude_member_outside_the_only_profile_selects_nothing() {
     use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};

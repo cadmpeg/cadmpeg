@@ -588,8 +588,6 @@ fn roster_reference(value: u16) -> [u8; 2] {
     ]
 }
 
-/// A `lo_id_tab_ptr` table and six-record `lo_hist` roster, followed by the next
-/// table's header. Returns the bytes and the offset of the final record.
 fn table_separated_roster() -> (Vec<u8>, usize) {
     let mut body = b"\xe0\x00lo_id_tab_ptr\0\xf2\xf8\x06\xf7".to_vec();
     body.extend([ROSTER_CLASS, 0xfb, 0xe3]);

@@ -6,11 +6,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{standard_analytic_curve_angle, ANALYTIC_CURVE_ENDPOINT_TOLERANCE};
 
-/// Largest conic parameter step that one display segment can span.
 const SAMPLE_STEP_LIMIT_RAD: f64 = std::f64::consts::FRAC_PI_2;
 
-/// The conic, oriented from `endpoints[0]` to `endpoints[1]`, and the interval
-/// of the one arc that the stored samples follow.
 pub(in crate::families::standard::decode) fn sampled_conic_branch(
     conic: &CurveGeometry,
     endpoints: [Point3; 2],
@@ -46,8 +43,6 @@ pub(in crate::families::standard::decode) fn sampled_conic_branch(
     selected
 }
 
-/// The increasing interval from the start point to the end point when the
-/// samples advance along it.
 fn followed_interval(
     conic: &CurveGeometry,
     [start, end]: [Point3; 2],

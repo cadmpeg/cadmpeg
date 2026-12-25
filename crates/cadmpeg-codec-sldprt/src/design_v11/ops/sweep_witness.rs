@@ -17,22 +17,11 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::Reader;
 use crate::records;
 
-/// How far the ratio of the distances, the angle in radians and the distance
-/// along the axis in millimetres of two lines can change along the path.
 const EPS_LINE_PAIR: f64 = 1.0e-4;
-/// How far the ratio of the distances of two lines from the axis has to lie
-/// from one, so that the pair tells the laws apart.
 const MIN_LINE_RATIO: f64 = 1.0e-2;
-/// The share of its rise by which the rise of a line can differ from that of
-/// the helix over the same turn.
 const EPS_LEAD_SHARE: f64 = 1.0e-2;
-/// The least turn about the axis, in radians, of a line that runs along the
-/// path.
 const MIN_LINE_TURN: f64 = 0.1;
 
-/// Whether the solid shows that the section of the sweep follows the helix of
-/// `path`: every NURBS face that the sweep made keeps its two border lines
-/// together about the axis, and one of them tells the laws apart.
 pub(super) fn follows_helix(reader: &Reader<'_>, path: &records::Feature) -> bool {
     let context = reader.context;
     let Some(fit) = context.read.objects.helix_fits.get(&path.id) else {
@@ -66,9 +55,6 @@ pub(super) fn follows_helix(reader: &Reader<'_>, path: &records::Feature) -> boo
     told
 }
 
-/// The first and the last pole line of `surface` in the direction that runs
-/// along the helix of `pitch` about `axis`: the one direction whose two lines
-/// rise with their turn as the helix does.
 fn borders(
     surface: &NurbsSurface,
     axis: (Point3, Vector3),
@@ -101,7 +87,6 @@ fn borders(
     }
 }
 
-/// The part of `point` across `axis`, and its height along it.
 fn split(point: &Point3, (origin, axis): (Point3, Vector3)) -> (Vector3, f64) {
     let length = axis.norm();
     let along = Vector3::new(axis.x / length, axis.y / length, axis.z / length);
@@ -115,14 +100,11 @@ fn split(point: &Point3, (origin, axis): (Point3, Vector3)) -> (Vector3, f64) {
     (radial, height)
 }
 
-/// The angle about `axis` from `from` to `to`, two vectors across it.
 fn turn(from: Vector3, to: Vector3, axis: Vector3) -> f64 {
     let sine = axis.dot(from.cross(to)) / axis.norm();
     sine.atan2(from.dot(to))
 }
 
-/// Whether the pole line `line` turns about `axis` and rises along it as a
-/// helix of `pitch` does.
 fn runs_along(line: &[Point3], axis: (Point3, Vector3), pitch: f64) -> bool {
     let [first, .., last] = line else {
         return false;
@@ -150,8 +132,6 @@ enum Pair {
     Apart,
 }
 
-/// How the two `lines` lie to each other about `axis`. `None` where they have
-/// unequal numbers of poles or meet the axis.
 fn pair(lines: &[Vec<Point3>; 2], axis: (Point3, Vector3)) -> Option<Pair> {
     let [first, second] = lines;
     if first.len() != second.len() {
@@ -190,8 +170,6 @@ mod tests {
 
     use super::{borders, pair, Pair};
 
-    /// The line on which a point at `radius` and `lift` from a helix of radius 4 moves, where the
-    /// section turns `turn` times as fast as the path.
     fn line(radius: f64, lift: f64, turn: f64) -> Vec<Point3> {
         (0_u8..40)
             .map(|step| {
@@ -225,8 +203,6 @@ mod tests {
         assert_eq!(lines(line(5.0, 0.3, 1.1)), Some(Pair::Apart));
     }
 
-    /// The degree-1 surface that `across` lines of `poles` poles along the path span, with the
-    /// path along u where `along_u` holds, else along v.
     fn swept(poles: usize, across: usize, along_u: bool) -> NurbsSurface {
         let rows = (0..across)
             .map(|at| {
@@ -257,8 +233,6 @@ mod tests {
             .expect("a surface")
     }
 
-    /// The direction along the path is found by its turn and rise, whichever direction holds more
-    /// poles.
     #[test]
     fn the_border_lines_run_along_the_path() {
         let axis = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));

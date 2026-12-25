@@ -4,7 +4,6 @@ use crate::native::attach::AnnotationBuilder;
 use crate::native::operation::{SketchEntityKind, SketchEntityRecord};
 use cadmpeg_ir::annotations::StreamHandle;
 
-/// The one entity of the sketch graph that `label` retains from `sources`.
 #[track_caller]
 fn single_sketch_entity(
     label: &crate::native::features::FeatureOperationLabel,

@@ -4,7 +4,6 @@
 use super::{holders, profile_position};
 use crate::carchive::SketchProfile;
 
-/// Lane sketches at stream offsets 20, 30 and 40, positions 0, 1 and 2.
 const STREAMS: [(u64, usize); 3] = [(20, 0), (30, 1), (40, 2)];
 
 fn profile(stream: usize, owner_start: usize, owner_end: usize) -> SketchProfile {

@@ -749,10 +749,6 @@ fn a_face_count_past_the_recipe_words_reads_no_tail() {
     assert!(surface_patch_recipe_structure(&program, 4).is_none());
 }
 
-/// The edge operands and the reported assumptions of one terminal group member
-/// whose records have the indices `before_recipe`, with the records
-/// `after_recipe` after its recipe. The record 500 is a Position scope without
-/// ordered references.
 fn terminal_member(before_recipe: &[u32], after_recipe: &[u32]) -> (usize, Vec<String>) {
     use crate::records::identity::{Located, ReferenceRun};
     use crate::records::topology::construction::DesignConstructionOperandRole;

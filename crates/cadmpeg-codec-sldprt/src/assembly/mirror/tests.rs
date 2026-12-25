@@ -9,7 +9,6 @@ use crate::test_support::mirror::{
     configuration, plane_bytes, resolved_features, x_plane, StoredPlane,
 };
 
-/// The copy of a seed reversed along `reversed` through an unstated point.
 fn copied(reversed: MirrorReversal) -> MirrorOrientation {
     MirrorOrientation::SeedAxes {
         reversed,
@@ -21,7 +20,6 @@ fn affine(rows: [[f64; 4]; 3]) -> Transform {
     Transform::affine(rows).expect("an affine transform")
 }
 
-/// A seed at (60, 30, 15) mm with the identity rotation.
 fn seed() -> Transform {
     affine([
         [1.0, 0.0, 0.0, 60.0],
@@ -30,10 +28,6 @@ fn seed() -> Transform {
     ])
 }
 
-/// The copies of [`seed`] across the plane x = 0, each reversed through the
-/// seed-frame point (20, 12.5, 12.5). That point is at (80, 42.5, 27.5) and
-/// its reflection at (-80, 42.5, 27.5); a copy with rotation R has the origin
-/// (-80, 42.5, 27.5) - R (20, 12.5, 12.5).
 fn copies() -> [(MirrorReversal, Transform); 4] {
     let copy = |signs: [f64; 3], origin: [f64; 3]| {
         affine([

@@ -21,18 +21,14 @@ const MATRIX: [[f64; 4]; 4] = [
     [0.0, 0.0, 1.0, 4.0],
     [0.0, 0.0, 0.0, 1.0],
 ];
-/// The pose of [`MATRIX`] below the placements 401 and 404 of
-/// [`placement_below_a_repeated_component`].
 const AT_INSERTION: [[f64; 4]; 4] = [
     [-1.0, 0.0, 0.0, 0.0],
     [0.0, -1.0, 0.0, 6.0],
     [0.0, 0.0, 1.0, 4.0],
     [0.0, 0.0, 0.0, 1.0],
 ];
-/// The record index that [`carrier`] stores.
 const RECORD: u64 = 10;
 
-/// The parts of an object prelude.
 #[derive(Clone)]
 struct Prelude {
     object: Vec<u8>,
@@ -43,7 +39,6 @@ struct Prelude {
     entity: u64,
 }
 
-/// A prelude whose object reference names record 34 of segment 3.
 fn cross_segment() -> Prelude {
     let mut object = vec![1];
     object.extend_from_slice(&34_u64.to_le_bytes());
@@ -90,9 +85,6 @@ impl Prelude {
     }
 }
 
-/// [`carrier`] with `ordinal_prefix` before its ordinal, and the offset of the
-/// prefix. `attributes` stores the empty property block, which `prelude`
-/// follows.
 fn prefixed(
     attributes: bool,
     prelude: Option<&Prelude>,
@@ -223,7 +215,6 @@ fn an_operation_table_states_the_pose_of_a_prefixed_legacy_placement() {
     }
 }
 
-/// The frame of record 11 with an ordinal prefix that has no reading.
 fn unread_prefix() -> Vec<u8> {
     let (mut frame, prefix_at) = prefixed(false, None, 0, None);
     frame[prefix_at] = 2;
@@ -231,8 +222,6 @@ fn unread_prefix() -> Vec<u8> {
     frame
 }
 
-/// The frame of record 11 whose ordinal prefix follows a block with one
-/// property.
 fn unread_property_block() -> Vec<u8> {
     let (mut frame, prefix_at) = prefixed(true, None, 0, None);
     frame[7..15].copy_from_slice(&11_u64.to_le_bytes());
@@ -300,9 +289,6 @@ fn the_closing_role_of_an_unread_placement_needs_its_target_and_its_closing_byte
     }
 }
 
-/// The number of occurrences of each external reference, after the target of
-/// the reference. An occurrence names the id of the native record of its
-/// reference.
 fn occurrences_by_reference(decoded: &DecodeResult) -> Vec<String> {
     let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
     let external = decoded
@@ -326,7 +312,6 @@ fn occurrences_by_reference(decoded: &DecodeResult) -> Vec<String> {
     counts
 }
 
-/// The `Properties.dat` of an assembly document.
 fn framed_properties() -> Vec<u8> {
     let properties = br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     let mut framed = u32::try_from(properties.len())
@@ -337,10 +322,6 @@ fn framed_properties() -> Vec<u8> {
     framed
 }
 
-/// A document whose component `200`, with the owner record 201, has two
-/// instances, the placements 401 and 404, and holds a prefixed placement of
-/// `part.f3d`. Each of `own_poses` adds a component path that places the
-/// instance below one of these two at a pose in the root component.
 fn placement_below_a_repeated_component(own_poses: &[(u64, [[f64; 4]; 4])]) -> Vec<u8> {
     let (mut frame, _) = prefixed(false, None, 0, Some(MATRIX));
     let owner = frame.len() - 10;
@@ -386,8 +367,6 @@ fn placement_below_a_repeated_component(own_poses: &[(u64, [[f64; 4]; 4])]) -> V
     )
 }
 
-/// The owner definition states the placement once, and each placement of the
-/// owner instances it.
 #[test]
 fn each_instance_of_the_owner_holds_the_prefixed_placement_and_names_its_record() {
     let decoded = crate::F3dCodec
@@ -481,8 +460,6 @@ fn charged(decoded: &DecodeResult, code: F3dLossCode) -> bool {
     losses.iter().any(|loss| loss.code == code.kind())
 }
 
-/// A `Component Insert` scope adds an occurrence of its own only while the
-/// carrier of its relation does not read.
 #[test]
 fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
     for (ordinal_prefix, joined) in [(0, true), (1, true), (2, false)] {
@@ -541,7 +518,6 @@ fn decode(document: Vec<u8>) -> DecodeResult {
         .unwrap()
 }
 
-/// The messages of `xref.placement-pose-unstated`.
 fn unstated_poses(decoded: &DecodeResult) -> Vec<String> {
     assert!(!charged(decoded, F3dLossCode::XrefOwnedPoseNative));
     let losses = decoded.report().losses.iter();
@@ -602,8 +578,6 @@ fn a_placement_is_charged_while_one_of_its_instances_keeps_the_insertion_frame()
     }
 }
 
-/// The poses do not move the instances, so only the paths show that they are
-/// placed.
 #[test]
 fn an_own_path_that_repeats_the_insertion_frame_places_its_instance() {
     let decoded = decode(placement_below_a_repeated_component(&[
@@ -634,8 +608,6 @@ fn an_own_path_that_repeats_the_insertion_frame_places_its_instance() {
     );
 }
 
-/// The form of a component path that names the placement [`RECORD`] inside the
-/// inserted design.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ContainedPath {
     /// The path states no inline type.
@@ -646,9 +618,6 @@ enum ContainedPath {
     Nested,
 }
 
-/// The component path `entity` of class `class`: a root component, the
-/// placement [`RECORD`] of the document, then the placement [`RECORD`] of the
-/// design that it inserts.
 fn contained_path(form: ContainedPath, class: u32, entity: u64, pose: [[f64; 4]; 4]) -> Vec<u8> {
     let root = if form == ContainedPath::Nested {
         "ccccdddd-eeee-ffff-0000-111122223333"
@@ -696,8 +665,6 @@ fn contained_path(form: ContainedPath, class: u32, entity: u64, pose: [[f64; 4];
     bytes
 }
 
-/// A path that names the contained placement and places the insertion, or
-/// places nothing, leaves the contained placement at its insertion frame.
 #[test]
 fn a_contained_path_states_the_pose_of_the_placement_that_it_places() {
     use crate::test_support::assembly_fixture::{
@@ -786,7 +753,6 @@ fn a_contained_path_states_the_pose_of_the_placement_that_it_places() {
     }
 }
 
-/// A document that derives from `root.f3d` and places nothing.
 fn deriving_document() -> Vec<u8> {
     const ENTITY: u64 = 20;
     let mut bulk = Vec::new();
@@ -858,8 +824,6 @@ fn a_derive_source_is_charged_by_the_poses_of_its_own_instances() {
     }
 }
 
-/// The unreadable scalar of a work axis is a part that the scope of the axis
-/// contains, not the document.
 #[test]
 fn a_derive_source_with_a_given_up_part_of_a_scope_is_merged_with_its_losses() {
     let source =

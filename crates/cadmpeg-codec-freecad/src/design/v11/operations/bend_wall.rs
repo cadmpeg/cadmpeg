@@ -18,7 +18,6 @@ use super::{
     NativeOptions, Picks, Position, Stating,
 };
 
-/// The flange of `read`, and whether a stored operand is not in it.
 pub(super) fn wall(
     read: &ReadWall,
     stating: &Stating<'_>,
@@ -128,7 +127,6 @@ pub(super) fn wall(
     (operation, false)
 }
 
-/// The unfold of `read`, whose object stores the flat state `flat`.
 pub(super) fn unfold(
     read: &ReadWall,
     flat: &FlatState,
@@ -153,8 +151,6 @@ pub(super) fn unfold(
     }))
 }
 
-/// The face of the plate that stays in place, in the state that the plate
-/// leaves. `None` where the design does not hold the plate.
 fn fixed_face(read: &ReadWall, flat: &FlatState, stating: &Stating<'_>) -> Option<SetSelection> {
     let mut link = read.edges.links.first()?.clone()?;
     let plate = link.target.as_ref()?.feature().clone();

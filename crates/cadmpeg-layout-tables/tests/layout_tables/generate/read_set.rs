@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 use syn::UseTree;
 
-/// Source reads in all builds and in builds without test-only items.
 #[derive(Default)]
 pub(super) struct Reads {
     all: BTreeSet<(String, String)>,
@@ -59,7 +58,6 @@ fn test_attribute(meta: &syn::Meta) -> bool {
     false
 }
 
-/// Remove complete test-only items before deriving production reads.
 fn production_tokens(stream: TokenStream) -> TokenStream {
     let tokens: Vec<_> = stream.into_iter().collect();
     let mut output = TokenStream::new();
@@ -239,7 +237,6 @@ fn is_punct(token: &TokenTree, character: char) -> bool {
     matches!(token, TokenTree::Punct(punct) if punct.as_char() == character)
 }
 
-/// Collect imports in this token scope and remove them from the read stream.
 fn scope(
     tokens: TokenStream,
     inherited: &Imports,
@@ -333,7 +330,6 @@ fn sources(directory: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-/// Imports visible through parent modules, including separate test files.
 fn parent_imports(
     path: &Path,
     root: &Path,
@@ -368,7 +364,6 @@ fn parent_imports(
     Ok(imports)
 }
 
-/// Derive the generated items read by the owning crate's source tree.
 pub(super) fn layout_reads(root: &Path) -> Result<Reads, String> {
     let mut paths = Vec::new();
     sources(root, &mut paths)?;

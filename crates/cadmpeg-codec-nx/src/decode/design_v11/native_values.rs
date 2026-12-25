@@ -16,9 +16,6 @@ use super::operation::Stated;
 use crate::loss::NxLossCode;
 use crate::native::operation::Operation;
 
-/// States each use of `operation` that no operand states as an option of the
-/// design operation, or of the sketch that a sketch operation owns. A use that
-/// has no option form charges a loss.
 pub(super) fn bind(
     operation: &Operation,
     stated: &mut Stated,
@@ -74,8 +71,6 @@ pub(super) fn bind(
     }
 }
 
-/// `nx:` plus the use id. The id already starts with the codec, so the name
-/// passed to [`CodecName`] is the id without that prefix.
 fn key(id: &str) -> Option<CodecName> {
     let name = id.strip_prefix("nx:").unwrap_or(id);
     CodecName::new(&cadmpeg_ir::codec_id!("nx"), name)

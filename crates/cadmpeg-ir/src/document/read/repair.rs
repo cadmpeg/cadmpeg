@@ -16,7 +16,6 @@ pub(super) enum Refusal {
     MissingField(String),
 }
 
-/// The refusal `message` states, where the reader repairs it.
 pub(super) fn refusal(message: &str) -> Option<Refusal> {
     let named = |marker: &str| {
         let at = message.find(marker)?;
@@ -42,7 +41,6 @@ pub(super) fn refusal(message: &str) -> Option<Refusal> {
     named("missing field `").map(|(name, _)| Refusal::MissingField(name))
 }
 
-/// Every name between backticks in `text`, in order.
 fn quoted(text: &str) -> Vec<String> {
     text.split('`')
         .skip(1)
@@ -51,7 +49,6 @@ fn quoted(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The one name of `expected` that equals `name` but for letter case.
 pub(super) fn case_variant<'a>(name: &str, expected: &'a [String]) -> Option<&'a str> {
     let mut matches = expected
         .iter()
@@ -60,8 +57,6 @@ pub(super) fn case_variant<'a>(name: &str, expected: &'a [String]) -> Option<&'a
     matches.next().is_none().then_some(first.as_str())
 }
 
-/// The path, as object keys and array indices, of each object in `value`,
-/// in depth-first order.
 fn objects(value: &Value) -> Vec<Vec<Step>> {
     let mut found = Vec::new();
     let mut stack = vec![(value, Vec::new())];
@@ -108,7 +103,6 @@ fn at<'a>(value: &'a Value, path: &[Step]) -> Option<&'a Value> {
     })
 }
 
-/// What a member repair did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum MemberRepair {
     /// The member is read under the one name its letter case varies.
@@ -122,11 +116,6 @@ pub(super) enum MemberRepair {
     },
 }
 
-/// Repairs the member `name` that a type refused, in the object of `value`
-/// that holds it and the most of the `expected` names: renames it to the one
-/// expected name its letter case varies. Where the object also states that
-/// name, the two are one member stated twice. `None` where its letter case
-/// varies no one name: the type does not know the member.
 pub(super) fn member(value: &mut Value, name: &str, expected: &[String]) -> Option<MemberRepair> {
     let to = case_variant(name, expected)?;
     let holder = objects(value)
@@ -166,8 +155,6 @@ pub(super) fn member(value: &mut Value, name: &str, expected: &[String]) -> Opti
     })
 }
 
-/// Restates the first string or object key of `value` that is `name` as
-/// `to`. Returns whether it found one.
 pub(super) fn variant(value: &mut Value, name: &str, to: &str) -> bool {
     match value {
         Value::String(text) if text == name => {
@@ -192,8 +179,6 @@ pub(super) fn variant(value: &mut Value, name: &str, to: &str) -> bool {
     }
 }
 
-/// The places an omitted collection `name` can be stated: each object of
-/// `value` that lacks it, in depth-first order, at most `limit`.
 pub(super) fn collection_sites(value: &Value, name: &str, limit: usize) -> Vec<Site> {
     objects(value)
         .into_iter()
@@ -207,18 +192,15 @@ pub(super) fn collection_sites(value: &Value, name: &str, limit: usize) -> Vec<S
         .collect()
 }
 
-/// An object of a record's value.
 #[derive(Debug, Clone)]
 pub(super) struct Site(Vec<Step>);
 
-/// States `filler` as the member `name` of the object at `site`.
 pub(super) fn insert(value: &mut Value, site: &Site, name: &str, filler: Value) {
     if let Some(object) = at_mut(value, &site.0).and_then(Value::as_object_mut) {
         object.insert(name.to_owned(), filler);
     }
 }
 
-/// Removes the member `name` of the object at `site`.
 pub(super) fn remove(value: &mut Value, site: &Site, name: &str) {
     if let Some(object) = at_mut(value, &site.0).and_then(Value::as_object_mut) {
         object.remove(name);
@@ -231,10 +213,6 @@ mod tests {
 
     use super::{member, refusal, variant, MemberRepair, Refusal};
 
-    /// The readers of the types the model is made of word a member and a
-    /// variant they do not know as the classification reads them: a plain
-    /// struct, an enum with its payload beside its tag and one with its
-    /// fields beside it, and a string enum.
     #[test]
     fn a_member_or_a_variant_a_type_does_not_know_is_classified_by_its_refusal() {
         use cadmpeg_core::serde_erase::json::from_value;

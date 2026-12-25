@@ -50,7 +50,6 @@ use crate::transform::Transform;
 use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
-/// An identity of kind `kind` with key `key`.
 pub(super) fn id<T>(kind: &str, key: u32) -> T
 where
     T: TryFrom<String>,
@@ -344,8 +343,6 @@ pub(super) fn frame_value() -> FrameValue {
     }
 }
 
-/// A body that a witness backs up: the unit cube's geometry, with a
-/// procedural carrier attached to its first curve.
 pub(super) fn witness_body() -> Topology {
     let mut body = unit_cube().unwrap().geometry;
     let owner = body.curves[0].id.clone();
@@ -877,7 +874,6 @@ pub(super) fn measure() -> Measure {
     }
 }
 
-/// One node of each variant, each with leaves for operands.
 pub(super) fn nodes() -> Vec<Node<ParameterRef>> {
     let leaf = || Box::new(Node::Reference(parameter_ref(1)));
     vec![

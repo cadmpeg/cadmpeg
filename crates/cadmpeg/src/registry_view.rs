@@ -18,12 +18,6 @@ use serde::Serialize;
 
 use crate::commands::reporting::{command_report_json, ReportBody};
 
-/// Prints the formats this build reads and writes.
-///
-/// READ and WRITE are separate columns because Inventor, CATIA, Creo, NX,
-/// and SAT are read-only. EDIT is the encoder's edit support, or `no` for a
-/// format without an encoder. `--json` writes the versioned command report
-/// instead of this table.
 pub(crate) fn print_formats(inputs: &InputCatalog, json: bool) -> anyhow::Result<()> {
     if json {
         println!(
@@ -59,9 +53,6 @@ const fn yes_no(value: bool) -> &'static str {
     }
 }
 
-/// Prints the identity registry crossed with the capability registry.
-///
-/// `--json` writes the versioned command report instead of this table.
 pub(crate) fn print_dialects(
     inputs: &InputCatalog,
     format: Option<&str>,
@@ -272,12 +263,6 @@ fn dialect_section(inputs: &InputCatalog, section: &FormatDialects) -> DialectSe
     }
 }
 
-/// The `dialect:` lines human-readable commands print.
-///
-/// Three sources in one sentence: the matched id, the declared read
-/// disposition, and the write targets this build can synthesize. `None` when
-/// the codec reported no dialects at all, which is the honest output for a
-/// codec that does not classify.
 pub(crate) fn dialect_lines(
     dialects: Option<&cadmpeg_core::dialect::DialectLayers>,
 ) -> Result<Vec<String>, RegistryLoadError> {
@@ -325,7 +310,6 @@ pub(crate) fn dialect_lines(
         .collect())
 }
 
-/// The part of a dialect id after its format prefix.
 fn suffix(id: &str) -> &str {
     id.split_once(':').map_or(id, |(_, rest)| rest)
 }
@@ -334,9 +318,6 @@ fn suffix(id: &str) -> &str {
 mod tests {
     use super::dialect_lines;
 
-    /// The provenance line names the id, the read disposition, and the
-    /// catalog. It is what `cadmpeg inspect` prints, so a change to any of the
-    /// three sources shows up here.
     #[cfg(feature = "rhino")]
     #[test]
     fn the_provenance_line_joins_the_match_the_registry_and_the_catalog() {
@@ -353,7 +334,6 @@ mod tests {
         assert!(line.contains("archive-80"), "{line}");
     }
 
-    /// A codec that classified nothing prints no dialect line.
     #[test]
     fn no_dialects_is_no_line() {
         assert!(dialect_lines(None)

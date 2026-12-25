@@ -128,7 +128,6 @@ fn requests_over_the_cap_are_counted_as_bounded() {
     );
 }
 
-/// The history bodies that `built` gives up, by identity.
 fn given_up(built: &Built) -> Vec<(&str, Unbuilt)> {
     built
         .unbuilt
@@ -227,8 +226,6 @@ fn an_edge_that_joins_one_coedge_is_not_closed() {
     assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
 }
 
-/// Move the second coedge of the first edge to a new free edge, so the first
-/// coedge is alone on its edge, and return the first coedge's index.
 fn alone_on_first_edge(geometry: &mut cadmpeg_ir::document::Topology) -> usize {
     let edge = geometry.edges[0].id.clone();
     let members = geometry
@@ -250,7 +247,6 @@ fn alone_on_first_edge(geometry: &mut cadmpeg_ir::document::Topology) -> usize {
     members[0]
 }
 
-/// Collapse the first edge to one point at its start vertex.
 fn collapse_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
     let start = geometry.edges[0].ends.as_ref().expect("ends").start.clone();
     geometry.edges[0].ends = Some(cadmpeg_ir::topology::EdgeEnds {
@@ -259,7 +255,6 @@ fn collapse_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
     });
 }
 
-/// Put a solved carrier on the first edge.
 fn carrier_on_first_edge(
     geometry: &mut cadmpeg_ir::document::Topology,
     name: &str,

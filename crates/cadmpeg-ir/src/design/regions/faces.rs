@@ -19,8 +19,6 @@ use crate::design::selection::{BoundaryUse, Fragment, PickTarget, Picked, Picks,
 use crate::math::portable::Portable;
 use crate::math::Point2;
 
-/// Most pieces of one sketch that its faces are made from. The face work of
-/// one sketch, done once per document, is at most the square of this number.
 // resource-cap: MAX_SKETCH_PIECES = 4
 const MAX_SKETCH_PIECES: usize = 4096;
 
@@ -80,15 +78,12 @@ pub struct Faces {
     ends: Vec<[usize; 2]>,
 }
 
-/// One edge between two faces. A face is a position in [`Faces::faces`]; the
-/// unbounded face is `None`.
 #[derive(Debug, Clone, Copy)]
 struct Border {
     sides: [Option<usize>; 2],
     joints: [usize; 2],
 }
 
-/// The position of a face among the faces with the unbounded face first.
 fn node(face: Option<usize>) -> usize {
     face.map_or(0, |face| face + 1)
 }
@@ -105,7 +100,6 @@ impl Faces {
         self.pinched_outside
     }
 
-    /// The edges of each node, each with the node on its other side.
     fn around(&self) -> Vec<Vec<(usize, usize)>> {
         let mut around = vec![Vec::new(); self.bounded.len() + 1];
         for (at, edge) in self.edges.iter().enumerate() {
@@ -116,7 +110,6 @@ impl Faces {
         around
     }
 
-    /// The faces that `edges` separate from the unbounded face.
     fn inside(&self, edges: &BTreeSet<usize>) -> Projected<BTreeSet<usize>> {
         let around = self.around();
         let mut inside = vec![None; around.len()];
@@ -140,9 +133,6 @@ impl Faces {
             .collect())
     }
 
-    /// The edges of the closed loops among `curves`. Two loops that share no
-    /// more than one joint are apart; curves that bound faces side by side
-    /// are one.
     fn loops(&self, curves: &BTreeSet<usize>) -> Vec<BTreeSet<usize>> {
         let mut beside = BTreeMap::<usize, Vec<(usize, usize)>>::new();
         for curve in curves {
@@ -192,9 +182,6 @@ impl Faces {
         loops.into_values().collect()
     }
 
-    /// Whether a loop of `curves` lies inside another that it meets, directly
-    /// or through other edges: `parts` holds the joints that the taken edges
-    /// connect.
     fn met_inside(&self, curves: &BTreeSet<usize>, parts: &Sets) -> bool {
         let mut by_part = BTreeMap::<usize, Vec<_>>::new();
         for edges in self.loops(curves) {
@@ -270,9 +257,6 @@ impl Faces {
         false
     }
 
-    /// The regions that the loops of `curves` bound, nested alternately, each
-    /// as its faces, and whether one of them is an island in a hole. A curve
-    /// of no loop bounds nothing.
     fn nested(&self, curves: &BTreeSet<usize>) -> Projected<(Vec<BTreeSet<usize>>, bool)> {
         let mut taken = vec![false; self.edges.len()];
         for edge in curves
@@ -340,7 +324,6 @@ impl Faces {
     }
 }
 
-/// Disjoint sets of positions.
 struct Sets(Vec<usize>);
 
 #[test]
@@ -380,7 +363,6 @@ impl Sets {
         at
     }
 
-    /// Joins two sets under the smaller of their first positions.
     fn join(&mut self, left: usize, right: usize) {
         let first = self.of(left).min(self.of(right));
         for mut at in [left, right] {
@@ -391,7 +373,6 @@ impl Sets {
     }
 }
 
-/// A piece of a curve between two joints.
 struct Edge {
     curve: usize,
     fragment: Option<Fragment>,
@@ -407,9 +388,6 @@ impl Edge {
     }
 }
 
-/// Whether two edges between the same joints run along each other. The
-/// parameters of a spline do not follow its length, so its edge is met where
-/// it passes the middle of the other.
 fn run_along((edge, curve): (&Edge, &Curve), (other, held): (&Edge, &Curve), near: f64) -> bool {
     let (middle, along) = (edge.middle(curve), other.middle(held));
     distance(along, middle) <= near
@@ -420,8 +398,6 @@ fn run_along((edge, curve): (&Edge, &Curve), (other, held): (&Edge, &Curve), nea
         }
 }
 
-/// The edges of an arrangement, each as two halves: half `2 e` runs edge `e`
-/// in its direction, and half `2 e + 1` against it.
 struct Graph<'a> {
     arrangement: &'a Arrangement,
     edges: Vec<Edge>,
@@ -429,7 +405,6 @@ struct Graph<'a> {
     leaving: Vec<Vec<usize>>,
 }
 
-/// What the pieces of the curves of an arrangement are in its graph.
 struct Pieces {
     /// The edge of each piece of each curve.
     edges: Vec<Vec<Option<usize>>>,
@@ -447,12 +422,8 @@ struct Walk {
     bounds: Bounds,
 }
 
-/// How many steps from one end of a piece to the other its farthest point and
-/// its first point at a distance are searched in.
 const HEADING_STEPS: u32 = 16;
 
-/// The parameter between `near`, where the curve is closer to `start` than
-/// `away`, and `far`, where it is not, at which it is as far.
 fn parameter_away(curve: &Curve, start: Point2, away: f64, near: f64, far: f64) -> f64 {
     let (mut near, mut far) = (near, far);
     for _ in 0..54 {
@@ -466,8 +437,6 @@ fn parameter_away(curve: &Curve, start: Point2, away: f64, near: f64, far: f64) 
     0.5 * (near + far)
 }
 
-/// The first parameter from `from` to `to` in equal steps at which the curve
-/// is `away` from `start`.
 fn first_away(curve: &Curve, start: Point2, away: f64, [from, to]: [f64; 2]) -> f64 {
     let mut near = from;
     let mut far = to;
@@ -483,8 +452,6 @@ fn first_away(curve: &Curve, start: Point2, away: f64, [from, to]: [f64; 2]) -> 
 }
 
 impl Curve {
-    /// Parameters on the way from `from` to `to`, one of which is near the
-    /// farthest point from the start.
     fn stations(&self, [from, to]: [f64; 2]) -> Vec<f64> {
         let span = to - from;
         match self {
@@ -499,7 +466,6 @@ impl Curve {
         }
     }
 
-    /// The distance of the farthest point of the piece from its start.
     fn reach(&self, [from, to]: [f64; 2]) -> f64 {
         match self {
             Self::Line { .. } => distance(self.point_at(from), self.point_at(to)),
@@ -516,8 +482,6 @@ impl Curve {
         }
     }
 
-    /// The direction from the point at `from` to the point `away` from it on
-    /// the way to `to`.
     fn heading(&self, [from, to]: [f64; 2], away: f64) -> f64 {
         let start = self.point_at(from);
         let at = match self {
@@ -543,7 +507,6 @@ impl Curve {
         (end.v - start.v).portable_atan2(end.u - start.u)
     }
 
-    /// The signed angle the piece turns through about `at`, which lies off it.
     fn turned(&self, [from, to]: [f64; 2], at: Point2, near: Nearness) -> f64 {
         let angle = |parameter: f64| {
             let point = self.point_at(parameter);
@@ -591,9 +554,6 @@ impl Curve {
 }
 
 impl<'a> Graph<'a> {
-    /// The graph of the pieces of `arrangement`, the edge of each piece of
-    /// each curve, and the joints of the ends of each curve. A curve with a
-    /// crossing that is not found has no piece.
     fn new(arrangement: &'a Arrangement) -> Projected<(Self, Pieces)> {
         let mut found = Vec::new();
         let near = arrangement.near;
@@ -666,7 +626,6 @@ impl<'a> Graph<'a> {
         &self.arrangement.curves[self.edges[half / 2].curve]
     }
 
-    /// The parameters of the start and the end of a half.
     fn range(&self, half: usize) -> [f64; 2] {
         let [from, to] = self.edges[half / 2].range;
         if half.is_multiple_of(2) {
@@ -676,7 +635,6 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// The joint a half starts at.
     fn start(&self, half: usize) -> usize {
         self.edges[half / 2].joints[half % 2]
     }
@@ -710,7 +668,6 @@ impl<'a> Graph<'a> {
             .collect()
     }
 
-    /// The closed walks of the edges of the graph.
     fn walks(&self) -> Vec<Walk> {
         let mut next = vec![[None; 2]; self.edges.len()];
         for halves in &self.leaving {
@@ -748,8 +705,6 @@ impl<'a> Graph<'a> {
         walks
     }
 
-    /// Removes the edges that a walk runs both ways, and returns the walks of
-    /// the rest.
     fn prune(&mut self) -> Vec<Walk> {
         loop {
             let walks = self.walks();
@@ -801,7 +756,6 @@ impl<'a> Graph<'a> {
             .collect()
     }
 
-    /// Whether the walk passes one joint twice.
     fn pinched(&self, walk: &Walk) -> bool {
         let mut passed = BTreeSet::new();
         !walk
@@ -811,8 +765,6 @@ impl<'a> Graph<'a> {
     }
 }
 
-/// The joint of each of `ends`: a chain of points no farther apart than the
-/// ends of consecutive uses in a ring is one joint.
 fn joints(ends: &[Point2], gap: f64) -> Vec<usize> {
     let mut order = (0..ends.len()).collect::<Vec<_>>();
     order.sort_by(|left, right| ends[*left].u.total_cmp(&ends[*right].u));
@@ -931,8 +883,6 @@ impl Arrangement {
         Some(loops)
     }
 
-    /// Whether no curve that is not read, and no crossing that is not found,
-    /// bounds a face: each such curve is open and clear of every other curve.
     fn unread_bounds_nothing(&self) -> bool {
         (0..self.curves.len()).all(|curve| !self.known_cuts(curve).lost)
             && self.unread.iter().enumerate().all(|(at, unread)| {
@@ -1122,8 +1072,6 @@ impl Arrangement {
         }
     }
 
-    /// The regions of [`Self::taken`], and whether the loop nesting made one
-    /// of them an island in a hole.
     fn taken_with_inventory(
         &self,
         profile: &ProfileRef,
@@ -1179,7 +1127,6 @@ impl Arrangement {
         Ok((regions, island))
     }
 
-    /// The faces inside the outer ring of `region` and outside its holes.
     fn enclosed(&self, faces: &Faces, region: &SketchRegion) -> Projected<BTreeSet<usize>> {
         let mut taken = faces.inside(&self.edges(faces, &region.outer)?)?;
         for hole in &region.holes {
@@ -1195,8 +1142,6 @@ impl Arrangement {
         Ok(taken)
     }
 
-    /// The edges that a ring runs an odd number of times: two uses of one
-    /// edge cancel.
     fn edges(&self, faces: &Faces, ring: &[BoundaryUse]) -> Projected<BTreeSet<usize>> {
         let mut found = BTreeSet::new();
         for usage in ring {

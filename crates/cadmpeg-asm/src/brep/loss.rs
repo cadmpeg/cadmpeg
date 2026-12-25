@@ -17,7 +17,6 @@ use cadmpeg_ir::SourceFidelity;
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// Record counts by native kind.
 type Kinds = BTreeMap<String, usize>;
 
 /// Why the decode kept a source record beside the document.
@@ -150,7 +149,6 @@ impl fmt::Display for KindCounts<'_> {
     }
 }
 
-/// The identities of `edges`, sorted and distinct.
 fn edge_ids<'a>(edges: impl Iterator<Item = &'a cadmpeg_ir::ids::EdgeId>) -> Vec<&'a str> {
     let mut ids = edges
         .map(cadmpeg_ir::ids::EdgeId::as_str)

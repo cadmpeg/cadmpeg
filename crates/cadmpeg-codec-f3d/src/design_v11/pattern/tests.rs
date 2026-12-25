@@ -25,7 +25,6 @@ fn scope(
     scope_with(counts, distances, entity_kind, symmetric, |_, _| {})
 }
 
-/// `scope`, with `edit` applied to the direction record of each active axis.
 fn scope_with(
     counts: [u32; 2],
     distances: [f64; 2],
@@ -421,10 +420,6 @@ fn two_directions_keep_their_source_spans_and_resolved_axes() {
     assert_eq!(names(reference(&second.direction.inputs[0])), [33]);
 }
 
-/// The direction pick targets of a pattern whose two direction records have
-/// selection kind `kind` and name `identities`, in a stream whose origin axes
-/// are the identities 40, 41, and 42, with the operands `entities`; whether
-/// the layout is native, and whether a direction record disagrees.
 fn direction_targets(
     identities: [Option<u64>; 2],
     kind: u32,
@@ -608,7 +603,6 @@ fn an_unread_distribution_keeps_the_known_run_under_the_mark() {
     );
 }
 
-/// The distribution block states the distance form for every picked entity.
 #[test]
 fn the_distribution_states_the_distance_form_for_every_entity_kind() {
     for entity_kind in [7, 8, 10] {
@@ -675,7 +669,6 @@ fn a_coincident_run_keeps_its_count_at_distance_zero() {
     );
 }
 
-/// The skipped instances of a pattern that stores the suppressed `keys`.
 fn skipped(counts: [u32; 2], symmetric: bool, keys: Vec<u32>) -> Vec<Vec<i32>> {
     let mut scope = scope(counts, [1.0, 1.0], 8, symmetric);
     let construction = stored(&mut scope);
@@ -737,7 +730,6 @@ fn face_and_body_seed_groups_name_their_operand_records() {
     }
 }
 
-/// Three component instances on the x axis.
 fn component_instances(offsets: [f64; 3]) -> DesignRectangularPatternInstances {
     let x = |offset: f64| {
         cadmpeg_core::json!([

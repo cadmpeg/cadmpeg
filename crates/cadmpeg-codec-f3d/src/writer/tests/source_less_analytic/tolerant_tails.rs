@@ -10,7 +10,6 @@ use crate::test_support::round_trip::{decode_full_smbh, into_source_less};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
-/// A tail of `vertex` with unset leading tolerances.
 fn vertex_tail(vertex: VertexId, evaluated_slot: EvaluatedToleranceSlot) -> TolerantVertexTail {
     TolerantVertexTail {
         source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
@@ -23,9 +22,6 @@ fn vertex_tail(vertex: VertexId, evaluated_slot: EvaluatedToleranceSlot) -> Tole
     }
 }
 
-/// Writes the generated triangle with a vertex tail of `evaluated_slot` and no
-/// neutral tolerance, decodes it, asserts that the vertex of the tail keeps no
-/// tolerance, and returns the decoded tail.
 #[track_caller]
 fn round_trip_without_tolerance(
     evaluated_slot: EvaluatedToleranceSlot,

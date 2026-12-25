@@ -66,7 +66,6 @@ impl From<DesignClassTag> for String {
 }
 
 impl DesignClassTag {
-    /// Numeric value of the three-digit tag.
     pub(crate) fn code(&self) -> u32 {
         self.0
             .bytes()
@@ -75,7 +74,6 @@ impl DesignClassTag {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
-    /// Dynamic type ordinal: the three digits minus the 256 fixed-class base.
     pub(crate) fn dynamic_ordinal(&self) -> Option<usize> {
         self.0.parse::<usize>().ok()?.checked_sub(256)
     }
@@ -317,7 +315,6 @@ impl DesignVisualToken {
         self.0.as_str().eq_ignore_ascii_case(other.0.as_str())
     }
 
-    /// The admitted visual token as an identity key.
     pub(crate) fn identity_key(&self) -> cadmpeg_ir::ids::IdentityKey {
         self.0.clone()
     }

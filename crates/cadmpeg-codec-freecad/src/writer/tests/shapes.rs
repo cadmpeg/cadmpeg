@@ -18,7 +18,6 @@ use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RAD
 
 use crate::FcstdCodec;
 
-/// The topology that `ir` reads back with.
 fn read_back(ir: &CadIr) -> Topology {
     let mut bytes = Vec::new();
     FcstdCodec
@@ -34,7 +33,6 @@ fn read_back(ir: &CadIr) -> Topology {
     topology
 }
 
-/// The cylinder solid with its side bulged onto `surface` through both circles.
 fn barrel(surface: SolvedSurfaceGeometry, sense: Sense) -> CadIr {
     let mut ir = solid_cylinder();
     let side = ir

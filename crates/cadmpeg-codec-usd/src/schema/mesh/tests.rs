@@ -9,8 +9,6 @@ fn mesh_layer(body: &str) -> String {
     format!("#usda 1.0\ndef Mesh \"M\"\n{{\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (2, 0, 0)]\n{body}\n}}\n")
 }
 
-/// Runs `check` on the mesh that `body` states over the points of
-/// [`mesh_layer`].
 fn with_mesh(body: &str, check: impl FnOnce(MeshData)) {
     with_layer(&mesh_layer(body), |stage, issues| {
         check(read(stage, &stage.prims[0], issues).unwrap());

@@ -16,7 +16,6 @@ use geometry_layout::DesignCanvasGeometryLayout;
 
 const DESIGN_CANVAS_LENGTH_TO_MM: f64 = 10.0;
 
-/// Canvas opacity and source-space frame; the fixed payload is emitted from these values.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignCanvasGeometryPayload {
     opacity: f32,
@@ -108,7 +107,6 @@ impl DesignCanvasGeometryPayload {
 const EPS_CANVAS_BOUNDARY_CLOSURE: f64 = 64.0 * f64::EPSILON;
 const EPS_CANVAS_BOUNDARY_ORTHOGONAL: f64 = 64.0 * f64::EPSILON;
 
-/// Ordered opposite image edges in the supporting plane.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DesignCanvasBounds {
     segments: [[Point2; 2]; 2],
@@ -194,7 +192,6 @@ impl DesignCanvasBounds {
     }
 }
 
-/// Canvas geometry flags and their physical layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DesignCanvasPrologue {
     layout: DesignCanvasGeometryLayout,
@@ -278,19 +275,15 @@ impl DesignCanvasPrologue {
 
 const CANVAS_IMAGE_ASSET_PREFIX_BYTES: u64 = 25;
 
-/// Canvas geometry and its same-index closing record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignCanvasGeometry {
     class_tags: [String; 2],
     record_index: u32,
     byte_offset: u64,
     label: String,
-    /// Flags from the fixed geometry prologue.
     pub(crate) prologue: DesignCanvasPrologue,
-    /// Authored image boundaries and their orientation.
     pub(crate) boundary: DesignCanvasBounds,
     pub(crate) second_boundary_flag: bool,
-    /// Opacity and source-space image frame.
     pub(crate) payload: DesignCanvasGeometryPayload,
 }
 impl DesignCanvasGeometry {
@@ -386,13 +379,10 @@ impl DesignCanvasGeometry {
         };
         self.byte_offset + value
     }
-    /// Whether the image shows through the bodies in front of it, which the
-    /// modern layout states.
     pub(crate) fn display_through(&self) -> Option<bool> {
         (self.prologue.layout == DesignCanvasGeometryLayout::Modern)
             .then_some(self.second_boundary_flag)
     }
-    /// Whether a zero flag of unknown meaning is read as without effect.
     pub(crate) fn flag_assumed(&self) -> bool {
         !self.second_boundary_flag
             && !matches!(
@@ -536,7 +526,6 @@ impl DesignCanvasImage {
     pub(crate) fn geometry(&self) -> &DesignCanvasGeometry {
         &self.geometry
     }
-    /// The name of the canvas.
     pub(crate) fn label(&self) -> &str {
         &self.geometry.label
     }

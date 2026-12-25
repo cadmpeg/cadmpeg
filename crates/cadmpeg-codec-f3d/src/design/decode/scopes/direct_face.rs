@@ -123,9 +123,6 @@ fn offset_faces_distance_record(
         .then_some(distance)
 }
 
-/// Whether the distance record of an `OffsetFaces` scope is the last of at
-/// least three ordered references, or the first with the selected-face group
-/// second.
 pub(crate) fn offset_faces_distance_reference_matches(
     scope: &DesignParameterScope,
     distance_record_index: u32,
@@ -206,8 +203,6 @@ pub(super) fn exact_align_operation(
     Some(operation)
 }
 
-/// The transform record that a `Move` scope selects by the marked reference
-/// in its prologue.
 fn marked_move_transform(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -247,7 +242,6 @@ fn marked_move_transform(
     Some(operation)
 }
 
-/// The spelling of the two marked references of a `MoveFace` prologue.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MoveFaceReferenceSpelling {
     /// Eleven-byte marked same-segment references.
@@ -256,8 +250,6 @@ enum MoveFaceReferenceSpelling {
     Typed,
 }
 
-/// The fixed field offsets of each `MoveFace` prologue form, keyed by marker
-/// value and ordered-reference count offset.
 struct MoveFacePrologueForm {
     marker: u8,
     zero_word: Option<usize>,
@@ -312,8 +304,6 @@ const MOVE_FACE_PROLOGUE_FORMS: [MoveFacePrologueForm; 4] = [
     },
 ];
 
-/// The prologue form whose ordered-reference count offset is `count_offset`,
-/// relative to the scope's primary indexed header.
 fn move_face_prologue_form(count_offset: u64) -> Option<&'static MoveFacePrologueForm> {
     MOVE_FACE_PROLOGUE_FORMS
         .iter()
@@ -321,8 +311,6 @@ fn move_face_prologue_form(count_offset: u64) -> Option<&'static MoveFacePrologu
 }
 
 impl MoveFaceReferenceSpelling {
-    /// The record index of the marked reference at `at` in this spelling. A
-    /// typed reference must name `guid`.
     fn record_reference(self, bytes: &[u8], at: usize, guid: &str) -> Option<u32> {
         match self {
             Self::Plain => marked_record_reference(bytes, at),
@@ -689,8 +677,6 @@ pub(super) fn move_transform_prefix_losses(
     )) }).collect()
 }
 
-/// Code word `[0, 1]` of a form-0 `Move` transform selects world translation
-/// directions; the stored matrix already holds the resulting motion.
 fn translation_direction_flag(
     scope: &DesignParameterScope,
     operation: &DesignMoveOperation,
@@ -703,7 +689,6 @@ fn translation_direction_flag(
             .is_some_and(|prefix| prefix.codes == [0, 1])
 }
 
-/// The one admitted rigid-transform frame among `record_indices`.
 fn unique_move_transform<'a>(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -746,7 +731,6 @@ fn rigid_transform_type_matches(
     rigid_transform_type_version(bytes, start, class_types) == Some(RIGID_TRANSFORM_TYPE_VERSION)
 }
 
-/// The type version of a record whose class type is the rigid-transform type.
 fn rigid_transform_type_version(
     bytes: &[u8],
     start: usize,

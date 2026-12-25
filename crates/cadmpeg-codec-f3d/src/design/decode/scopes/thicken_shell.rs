@@ -251,7 +251,6 @@ fn materialize_thicken_references(
     Ok(Some(values))
 }
 
-/// The options that a `Shell` scope version stores before its wall slots.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ShellOptions {
     /// The tangent chain, of scope version 2.
@@ -276,8 +275,6 @@ impl ShellOptions {
     }
 }
 
-/// The offset of the first option of the `Shell` scope at `start`, after the
-/// optional empty property block.
 fn shell_options_at(bytes: &[u8], start: usize) -> Option<usize> {
     let presence_at = zero_run_end(
         bytes,
@@ -337,8 +334,6 @@ fn zero_run_end(bytes: &[u8], at: usize, len: usize) -> Option<usize> {
         .then_some(end)
 }
 
-/// The counted auxiliary references at `count_at` and the end of the zero run
-/// that follows them.
 fn auxiliary_references(bytes: &[u8], count_at: usize, typed: bool) -> Option<(Vec<u32>, usize)> {
     let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
     let first = count_at.checked_add(U32_LEN)?;

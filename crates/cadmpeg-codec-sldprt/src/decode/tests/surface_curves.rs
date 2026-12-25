@@ -11,12 +11,6 @@ use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 use crate::test_support::container::sldprt_with_body;
 use crate::SldprtCodec;
 
-/// The planar triangle whose EDGE 41 runs from VERTEX 50 at the origin to
-/// VERTEX 51 at `x = 1` m. `edge_41` adds EDGE 41, and FIN 31 names
-/// `fin_31_curve` when it is set. The `SP_CURVE` 70 on PLANE 100 names the
-/// B-curve 80 from `from` to `to`, metres, and the `TRIMMED_CURVE` 75 bounds
-/// it from `trim[0]` to `trim[1]`. The `SP_CURVE` sense is `-` when `trim`
-/// decreases.
 fn triangle_on_sp_curve_trimmed(
     edge_41: impl FnOnce(&mut XtNodes),
     fin_31_curve: Option<u8>,
@@ -67,7 +61,6 @@ fn triangle_on_sp_curve_trimmed(
     nodes.stream_body()
 }
 
-/// [`triangle_on_sp_curve_trimmed`] with the trim `[0, 1]`.
 fn triangle_on_sp_curve(
     edge_41: impl FnOnce(&mut XtNodes),
     fin_31_curve: Option<u8>,
@@ -95,7 +88,6 @@ fn decode_edge_41(body: &[u8]) -> (CadIr, cadmpeg_ir::topology::Edge) {
     (ir, edge)
 }
 
-/// Whether `edge` is on a procedural parametric surface curve.
 fn procedural(ir: &CadIr, edge: &cadmpeg_ir::topology::Edge) -> bool {
     ir.geometry.curves.iter().any(|curve| {
         edge.curve() == Some(&curve.id)

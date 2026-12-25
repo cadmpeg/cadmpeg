@@ -9,8 +9,6 @@ use crate::test_support::design_facts::{
     bodies_after, feature, operation, pick_records, resolved_bodies, rows, wire,
 };
 
-/// The body that each New Body Extrude adds to the state before it, in
-/// timeline order.
 fn new_bodies(ir: &Value) -> Vec<String> {
     let [timeline] = rows(&ir["design"]["containers"]) else {
         panic!("one timeline");

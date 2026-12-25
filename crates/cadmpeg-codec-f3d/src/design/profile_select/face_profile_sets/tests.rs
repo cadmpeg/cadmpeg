@@ -40,7 +40,6 @@ const LIMITS: SearchLimits = SearchLimits {
     cap_faces: 256,
 };
 
-/// A cap reading without its passed-over candidates and dispute reason.
 #[derive(Debug, PartialEq)]
 enum Reading {
     Selected(Vec<i64>),
@@ -58,7 +57,6 @@ fn read(search: &CapSearch<'_>) -> Reading {
     }
 }
 
-/// The faces of the deleted-face reading when the transition updates none.
 fn deleted(
     preceding: &AsmHistoricalTopology,
     faces: &[i64],
@@ -107,8 +105,6 @@ fn caps_within(
     })
 }
 
-/// The cap reading when the transition changes `changed` and, with
-/// `new_body`, the Extrude makes a new body.
 fn caps_given(
     preceding: &AsmHistoricalTopology,
     topology: &AsmHistoricalTopology,
@@ -132,7 +128,6 @@ fn caps_given(
     })
 }
 
-/// The cap reading for `resolved` faces when the transition changes `changed`.
 fn caps_resolved(
     preceding: &AsmHistoricalTopology,
     topology: &AsmHistoricalTopology,
@@ -155,7 +150,6 @@ fn caps_resolved(
     })
 }
 
-/// Polygonal planar faces normal to z with straight edges.
 struct Faces {
     topology: AsmHistoricalTopology,
     next: i64,
@@ -174,17 +168,14 @@ impl Faces {
         self.next
     }
 
-    /// Adds `face` over `[u0, u1] x [v0, v1]` at height `z`.
     fn rectangle(self, face: i64, (u0, v0): (f64, f64), (u1, v1): (f64, f64), z: f64) -> Self {
         self.polygon(face, &[(u0, v0), (u1, v0), (u1, v1), (u0, v1)], z)
     }
 
-    /// Adds `face` with one loop through `corners` at height `z`.
     fn polygon(self, face: i64, corners: &[(f64, f64)], z: f64) -> Self {
         self.face_with_loops(face, &[corners], z)
     }
 
-    /// Adds `face` with one loop through each corner list at height `z`.
     fn face_with_loops(mut self, face: i64, loops: &[&[(f64, f64)]], z: f64) -> Self {
         let loop_ids: Vec<i64> = loops.iter().map(|_| self.id()).collect();
         let surface = self.id();
@@ -267,7 +258,6 @@ impl Faces {
     }
 }
 
-/// Faces 1, 2 and 3 side by side on the plane z = 0, and face 4 below them.
 fn preceding() -> AsmHistoricalTopology {
     Faces::new()
         .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
@@ -277,7 +267,6 @@ fn preceding() -> AsmHistoricalTopology {
         .topology
 }
 
-/// One inserted cap, face 10, over `[0, u] x [0, 1]` at z = -2.
 fn capped(u: f64) -> AsmHistoricalTopology {
     Faces::new()
         .rectangle(10, (0.0, 0.0), (u, 1.0), -2.0)
@@ -499,7 +488,6 @@ fn a_dent_off_the_cap_boundary_proves_nothing() {
     );
 }
 
-/// The unit square of face 1 and an unreadable face 2 over `lo` to `hi`.
 fn with_unreadable(lo: (f64, f64), hi: (f64, f64)) -> AsmHistoricalTopology {
     let readable = Faces::new().rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0);
     let last_readable = readable.next;
@@ -764,8 +752,6 @@ fn a_resolved_face_alone_lets_a_selection_be_the_profile() {
     );
 }
 
-/// Faces 1 and 2 over the unit square on the plane z = 0, as two bodies meet
-/// there: the outward normal of face 1 is +z and that of face 2 is -z.
 fn meeting_faces() -> AsmHistoricalTopology {
     let mut topology = Faces::new()
         .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
@@ -1180,7 +1166,6 @@ fn state(
     )
 }
 
-/// Faces 1 and 2 give way to the cap 10 of a 2-deep cut; faces 3 and 4 stay.
 fn cut_history() -> AsmHistory {
     let mut current = capped(2.0);
     current.faces.extend([3, 4]);
@@ -1188,7 +1173,6 @@ fn cut_history() -> AsmHistory {
     history_to(current)
 }
 
-/// Faces 1 and 2 go without a cap; faces 3 and 4 stay.
 fn through_history() -> AsmHistory {
     history_to(AsmHistoricalTopology {
         faces: vec![3, 4].into(),
@@ -1206,7 +1190,6 @@ fn history_to(current: AsmHistoricalTopology) -> AsmHistory {
     )
 }
 
-/// What an extrusion of the group states, without its scope.
 struct Extrude {
     profile: ProfileRef,
     travel: ExtrudeTravel,
@@ -1253,8 +1236,6 @@ fn bind_with(
     )
 }
 
-/// The losses, where `contradicted` takes the groups whose transition states a
-/// face set that they do not take.
 fn bind_noting(
     (scope, groups): (&DesignParameterScope, &[DesignConstructionOperandGroup]),
     history: &AsmHistory,

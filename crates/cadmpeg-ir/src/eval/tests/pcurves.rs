@@ -104,8 +104,6 @@ fn analytic_pcurves_preserve_angular_parameterization() {
     assert!((polar_nurbs.v - 4.0).abs() < 1.0e-12);
 }
 
-/// Asserts that `hyperbolic`, a form that reaches `(cosh t, MAX sinh t)`, has
-/// its point near `t = 0`, where only the tangent overflows.
 #[track_caller]
 fn assert_point_outlives_the_tangent(hyperbolic: &PcurveGeometry) {
     let point = crate::eval::decode::pcurve_uv(
@@ -629,9 +627,6 @@ fn deeply_nested_pcurves_evaluate_on_a_small_stack_and_keep_the_depth_limit() {
         .unwrap();
 }
 
-/// A NURBS pcurve reached through trims, evaluated for its point alone under
-/// an admission without a work slice, states the point, failure and refusal
-/// that its full evaluation states.
 #[test]
 fn a_nurbs_pcurve_point_alone_is_the_full_evaluations_point() {
     use crate::eval::admission::EvaluationAdmission;
@@ -776,8 +771,6 @@ fn a_nurbs_pcurve_point_alone_is_the_full_evaluations_point() {
     }
 }
 
-/// The fused point and tangent are those of the separate evaluations under
-/// every admission and work slice, and they charge one evaluation.
 #[test]
 fn a_fused_point_and_tangent_are_the_separate_evaluations() {
     use crate::eval::admission::EvaluationAdmission;

@@ -63,7 +63,6 @@ impl FeatureSwp104LeadingBranch {
         })
     }
 
-    /// The source offset of each member reference, in serialized order.
     fn member_offsets(&self) -> impl Iterator<Item = u64> + '_ {
         let mut at = self.source_offset + self.members_position();
         self.members.as_slice().iter().map(move |(token, _)| {

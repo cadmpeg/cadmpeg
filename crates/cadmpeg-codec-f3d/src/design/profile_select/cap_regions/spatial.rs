@@ -21,8 +21,6 @@ use super::{
 };
 use crate::history_records::AsmHistory;
 
-/// Whether the far caps of the transition from `state_ids.1` to
-/// `state_ids.0` prove the union of the `selected` profiles of `sketch`.
 pub(in crate::design::profile_select) fn profiles_agree(
     sketch: &SpatialSketch,
     entities: &[SpatialSketchEntity],
@@ -118,7 +116,6 @@ fn profile_cap(
     })
 }
 
-/// One boundary curve as a frame piece traversed in its boundary direction.
 fn boundary_piece(
     frame: &PlaneFrame,
     geometry: &SpatialSketchGeometry,

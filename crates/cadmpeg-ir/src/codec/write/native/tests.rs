@@ -39,8 +39,6 @@ impl EncoderBackend for NativeEncoder {
     }
 }
 
-/// A document with `f3d` arenas `history` (two records, given out of order)
-/// and `unknowns`, and an `nx` arena `records`.
 fn document() -> CadIr {
     let record = |id: &str| {
         crate::NativeRecord::new(
@@ -92,7 +90,6 @@ fn charge(message: &str, count: u64) -> (String, Option<u64>) {
     (message.to_owned(), Some(count))
 }
 
-/// The default reason of [`NativeDispositions::dropped`] in these tests.
 const UNWRITTEN: &str = "which the test writer does not write";
 
 #[test]

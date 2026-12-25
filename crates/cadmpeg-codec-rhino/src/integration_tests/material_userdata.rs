@@ -8,8 +8,6 @@ use crate::test_support::test_dump::{
     nested_crc_chunk, utf16_bytes,
 };
 
-/// A V5 document with one material record of packed class-data `version`
-/// whose physically based userdata has a future payload, and one point.
 fn material_with_future_pbr_userdata(version: u8) -> (Vec<u8>, Vec<u8>) {
     let archive = ArchiveVersion::V5;
     let material_class = crate::wire::Uuid::from_canonical([

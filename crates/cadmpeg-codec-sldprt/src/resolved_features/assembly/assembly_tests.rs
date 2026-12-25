@@ -65,7 +65,6 @@ fn configuration_names_strip_the_resolved_features_suffix() {
     assert_eq!(configuration_name("Contents/Config-3-Other"), None);
 }
 
-/// A walk that read `parameters` and `marks` and ended.
 fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
     Walk {
         status: Status::End,
@@ -186,15 +185,11 @@ fn charged(losses: &[LossNote], code: SldprtLossCode) -> bool {
     losses.iter().any(|note| note.code == code.kind())
 }
 
-/// A `swVersion` of a compound-file part.
 const COMPOUND_VERSION: u32 = 7000;
 
 const ANGLE: Written = Written::Declared("moAngleParameter_c");
 const INTEGER: Written = Written::Declared("moIntegerParameter_c");
 
-/// The lanes and losses of a part whose `Config-0` stream ends at map count
-/// 9 and whose `ResolvedFeatures` stream holds `objects` in the compound-file
-/// form, optionally followed by an object of an unknown class.
 fn compound_lanes(
     objects: &[(Written, bool)],
     stopped: bool,
@@ -232,10 +227,6 @@ fn a_class_tag_of_a_compound_stream_pins_its_opening_count() {
     ));
 }
 
-/// A declared parameter takes three map indices: its class, its object and
-/// its name object. The tag `12` names the second declared class from count
-/// 9 and the first from count 12; only the walk from 9 reads its object, so
-/// 9 is pinned, where `Config-0` ends.
 #[test]
 fn the_candidate_count_whose_walk_reads_furthest_is_pinned() {
     let objects = [
@@ -252,7 +243,6 @@ fn the_candidate_count_whose_walk_reads_furthest_is_pinned() {
     ));
 }
 
-/// Two candidate counts whose walks both read to the end pin none.
 #[test]
 fn two_candidate_counts_that_read_equally_far_pin_none() {
     let objects = [
@@ -267,9 +257,6 @@ fn two_candidate_counts_that_read_equally_far_pin_none() {
     ));
 }
 
-/// A walk from a pinned count that the class-index scan of `Config-0`
-/// reconciles is kept when it stops past the pinning tag, and the count is
-/// charged as unconfirmed.
 #[test]
 fn a_stopped_walk_from_a_reconciled_pinned_count_is_kept() {
     let objects = [
@@ -294,8 +281,6 @@ fn a_stopped_walk_from_a_reconciled_pinned_count_is_kept() {
     ));
 }
 
-/// The tag `14` pins count 14, but `Config-0` ends at 9: the walk is kept
-/// only when it reads to the end of the stream.
 #[test]
 fn a_walk_from_an_unconfirmed_pinned_count_is_kept_only_when_it_ends() {
     let objects = [
@@ -413,7 +398,6 @@ fn a_walk_whose_last_object_moves_past_the_end_of_the_stream_stops() {
     }));
 }
 
-/// A mark record at `at` held by the object whose tag stands at `holder`.
 fn mark(at: usize, holder: Option<usize>) -> MarkOwner {
     MarkOwner {
         at,

@@ -400,8 +400,6 @@ fn stored_body_scope_keeps_opaque_payload_loss_after_history_projection() {
         .any(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind()));
 }
 
-/// A paste object is stated by the `Base Feature` scope that it owns when that
-/// scope names the source of each copy.
 #[test]
 fn a_paste_object_whose_owned_scope_names_its_sources_has_no_scope_loss() {
     use crate::design::feature_project::paste_copy::tests::paste_scope;

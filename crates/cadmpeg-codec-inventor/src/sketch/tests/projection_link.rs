@@ -12,9 +12,6 @@ use crate::sketch::projection::{
 };
 use crate::test_support::test_fixtures::{content, parse};
 
-/// Appends a projection link on the first square side, an edge item, and
-/// optionally the edge naming selector the item lists. Returns the native
-/// record id of the side.
 fn add_projection_link(
     inventory: &mut SketchInventory,
     item_sources: &[u32],

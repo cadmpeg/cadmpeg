@@ -62,7 +62,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The kind's name in a finding.
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Point => "point",

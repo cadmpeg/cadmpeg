@@ -18,11 +18,8 @@ use crate::loss::AlibreLossCode;
 use crate::part21::{Instance, Part21, Value};
 use crate::units::{display_units, DisplayUnits};
 
-/// Millimetres per model unit of the stream.
 pub(crate) const CM_TO_MM: f64 = 10.0;
 
-/// The absolute tolerance, and the relative one for lengths, with which the
-/// weights and points of a circular arc agree.
 const ARC_TOLERANCE: f64 = 1.0e-6;
 const SKETCH_DISTANCE_TOLERANCE_MM: f64 = 1.0e-6;
 
@@ -33,7 +30,6 @@ fn bad(what: &str) -> CodecError {
 pub(crate) type Vec2 = [f64; 2];
 pub(crate) type Vec3 = [f64; 3];
 
-/// A right-handed frame: `y` is `z` crossed with `x`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Frame {
     pub(crate) origin: Vec3,
@@ -42,7 +38,6 @@ pub(crate) struct Frame {
     pub(crate) z: Vec3,
 }
 
-/// The unit of a quantity a parameter holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParameterKind {
     Length,
@@ -53,26 +48,20 @@ pub(crate) enum ParameterKind {
     Integer(i64),
 }
 
-/// The unit code of a `DOUBLEPARAMETER` (attribute 5) that holds a length.
 const LENGTH_CODE: i64 = 0;
 
-/// The unit code of a `DOUBLEPARAMETER` that holds a unitless real.
 const UNITLESS_CODE: i64 = 3;
 
-/// A `DOUBLEPARAMETER`, `ANGLEPARAMETER` or `INTEGERPARAMETER` record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Parameter {
     pub(crate) record: u32,
     pub(crate) name: String,
     pub(crate) guid: Option<String>,
     pub(crate) kind: ParameterKind,
-    /// The authored equation (attribute 1), where the parameter states one.
     pub(crate) equation: Option<String>,
-    /// Millimetres, radians, or the unitless value.
     pub(crate) value: f64,
 }
 
-/// The point of a sketch that a line, circle or arc of the sketch owns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PointRole {
     Start,
@@ -80,7 +69,6 @@ pub(crate) enum PointRole {
     Center,
 }
 
-/// The curve of a sketch primitive, in millimetres.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Curve {
     Point(Vec2),
@@ -111,7 +99,6 @@ pub(crate) struct Primitive {
     pub(crate) number: Option<u32>,
 }
 
-/// A `REFERENCEPOINTUV` record that an owner primitive bounds.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchPoint {
     pub(crate) record: u32,
@@ -125,7 +112,6 @@ pub(crate) enum SketchAxis {
     Y,
 }
 
-/// A decoded sketch constraint.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Constraint {
     Distance {
@@ -144,7 +130,6 @@ pub(crate) enum Constraint {
     },
 }
 
-/// What a sketch lies on.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Support {
     /// The plane datum of the feature at this index.
@@ -177,7 +162,6 @@ pub(crate) enum SpatialCurve {
     Line { start: Vec3, end: Vec3 },
 }
 
-/// How a hole or an extrusion ends.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum End {
     /// A blind depth, the parameter at this index.
@@ -270,11 +254,8 @@ pub(crate) struct DimensionAnnotation {
     pub(crate) parameter: usize,
     pub(crate) plane: Frame,
     pub(crate) points: [Vec2; 3],
-    /// The direction of the dimension axis in the plane.
     pub(crate) direction: Option<Vec2>,
-    /// The value of the parameter, where it is a length.
     pub(crate) length: Option<f64>,
-    /// What the measurement states apart from the parameter.
     pub(crate) deviations: Vec<String>,
 }
 
@@ -285,24 +266,13 @@ pub(crate) struct History {
     pub(crate) dimension_annotations: Vec<DimensionAnnotation>,
     pub(crate) features: Vec<Feature>,
     pub(crate) solid_outputs: std::collections::BTreeSet<u32>,
-    /// The position in `features` of the state that holds each positive index
-    /// of the list, which is the state number the face records of
-    /// `AUTOGRAPH_DATA` give.
     pub(crate) indexed: BTreeMap<u32, usize>,
-    /// The number of features read before the first state that does not
-    /// read, if one does not; the features from that position on may follow
-    /// an operation the history does not hold.
     pub(crate) first_unread: Option<usize>,
-    /// The `subType` of the document profile: 1 for a part, 2 for an
-    /// assembly, and 4 for a sheet-metal part. `None` when the profile states
-    /// no `subType`, or states two that differ.
     pub(crate) document_subtype: Option<i64>,
     pub(crate) losses: Vec<LossNote>,
 }
 
 impl History {
-    /// The kind of product that the document subtype names. A value outside
-    /// 1, 2, and 4 names none.
     pub(crate) fn document_kind(&self) -> Option<ProductDefinitionKind> {
         match self.document_subtype? {
             1 | 4 => Some(ProductDefinitionKind::Part),
@@ -312,7 +282,6 @@ impl History {
     }
 }
 
-/// The `subType` that the profiles of the stream state.
 pub(crate) fn document_subtype(part: &Part21) -> Option<i64> {
     let mut found = part
         .instances
@@ -491,7 +460,6 @@ fn frame(part: &Part21, plane: u32) -> Result<Frame, CodecError> {
     })
 }
 
-/// Reads the parameter `record`. A loss names what the record leaves open.
 pub(crate) fn read_parameter(
     part: &Part21,
     record: u32,
@@ -1239,7 +1207,6 @@ enum Read {
     Unmapped(&'static str),
 }
 
-/// The loss that names the references of the stream to no instance.
 pub(crate) fn missing_references(part: &Part21) -> Option<LossNote> {
     const NAMED: usize = 8;
     let missing = part.missing_references();
@@ -1259,8 +1226,6 @@ pub(crate) fn missing_references(part: &Part21) -> Option<LossNote> {
     )))
 }
 
-/// Reads the feature history, or `None` where the stream names another schema
-/// or holds no part state context.
 pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
     if !part.is_alibre() {
         return Ok(None);
@@ -1371,11 +1336,9 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
     Ok(Some(reader.history))
 }
 
-/// The most examples a loss that aggregates many records names.
 // resource-cap: MAX_LOSS_EXAMPLES = 4
 const MAX_LOSS_EXAMPLES: usize = 8;
 
-/// One message for `entries`: the count, then at most [`MAX_LOSS_EXAMPLES`] of them.
 fn aggregate(what: &str, entries: &[String]) -> String {
     let shown = entries
         .iter()
@@ -1393,7 +1356,6 @@ fn aggregate(what: &str, entries: &[String]) -> String {
 }
 
 impl<'a> Reader<'a> {
-    /// Reads one state of the list into its feature.
     fn state(&mut self, id: u32) -> Result<(&'a Instance, &'a Instance, Feature), CodecError> {
         let state = self.get(id, "DESIGNSTATE", "a state is not a DESIGNSTATE")?;
         let operation = self.get_any(reference(state, 2, "a state has no operation")?)?;
@@ -1401,9 +1363,6 @@ impl<'a> Reader<'a> {
         Ok((state, operation, feature))
     }
 
-    /// Whether the state of `operation` holds a position among the states of
-    /// modeling features and user datums, and not the index 0 of the origin,
-    /// the principal axes and planes, and the planar sketches.
     fn carries_index(&self, operation: &Instance) -> bool {
         if operation.name == "DEFINESKETCHOPERATION" {
             return false;
@@ -1838,7 +1797,6 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// The direction of the axis (attribute 18) of a linear dimension.
     fn dimension_direction(&self, linear: &Instance) -> Option<Vec2> {
         let axis = self.part.of(linear.arg(18)?.as_ref()?, "OWNEDAXISUV")?;
         let placement = self.part.of(axis.arg(0)?.as_ref()?, "AXIS1_PLACEMENT")?;
@@ -2110,8 +2068,6 @@ mod tests {
             .is_err());
     }
 
-    /// The arc of the complex instance #9 over the control points
-    /// `(3,0) (4,0) (4,1)` in centimetres, with the given replacements.
     fn arc_of(
         points: [&str; 3],
         weights: &str,
@@ -2224,8 +2180,6 @@ mod tests {
         reader.history.losses
     }
 
-    /// A history of datum states `(name, index, point target class)`, over a
-    /// `DESIGNPRIMARYPOINT` per state.
     fn read_states(states: &[(&str, i64)], broken: Option<usize>) -> History {
         let ids: Vec<String> = (0..states.len()).map(|n| format!("#{}", 100 + n)).collect();
         let mut lines = vec![

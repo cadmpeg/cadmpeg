@@ -472,8 +472,6 @@ fn a_magnification_is_a_finite_scale_of_at_least_one() {
     assert!(Magnification::try_from(half).is_err());
 }
 
-/// A positive scale keeps a nonnegative value nonnegative, a signed zero
-/// included; only a product that overflows is refused.
 #[test]
 fn scaled_nonnegative_values_are_refused_only_on_overflow() {
     use crate::scalar::{NonNegativeLength, NonNegativeReal, PositiveReal};
@@ -519,8 +517,6 @@ fn a_magnified_nonzero_length_is_refused_only_on_overflow() {
     assert!(large.magnified(factor).is_none());
 }
 
-/// The first of two ordered values is admitted positive and finite, the
-/// second only positive; both can round to one value.
 #[test]
 fn an_ordered_pair_scales_and_refuses_the_first_failing_value() {
     use crate::scalar::{PositiveLength, PositiveReal};

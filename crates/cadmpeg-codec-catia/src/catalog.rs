@@ -10,7 +10,6 @@ use crate::wire::tokens::compact_atom;
 
 const PREFIX: [&str; 4] = ["CATCatalogManager", "catalogManager", "catalogLinks", ""];
 
-/// Opening of a catalog that does not store `CATCatalogManager` at ordinal zero.
 const SHORT_PREFIX: [&str; 3] = ["catalogManager", "catalogLinks", ""];
 
 #[derive(Clone, Copy)]
@@ -19,47 +18,29 @@ enum Opening {
     Short,
 }
 
-/// One exact `7C02` string catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Catalog {
-    /// Byte offset of the `7C02` marker.
     pub(crate) pos: usize,
-    /// Total framed byte length.
     pub(crate) total_len: usize,
-    /// Catalog entries in serialized order.
     pub(crate) entries: Vec<CatalogEntry>,
 }
 
-/// One inclusive-length ASCII catalog entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CatalogEntry {
-    /// Zero-based serialized entry ordinal.
     pub(crate) ordinal: u32,
-    /// Byte offset of the inclusive length field.
     pub(crate) pos: usize,
-    /// Decoded UTF-8 value. Schema expressions can contain line feeds and
-    /// non-ASCII unit symbols.
     pub(crate) value: String,
 }
 
-/// Entry bytes a catalog scan may walk per input byte, across every candidate.
-///
-/// Catalogs in a real image do not overlap, so the scan walks each entry byte
-/// about once. Candidates that overlap an accepted catalog or fail late walk
-/// the same bytes again; a candidate that would pass the allowance is skipped.
 // resource-cap: MAX_CATALOG_WALK_BYTES_PER_INPUT_BYTE = 4
 pub(crate) const MAX_CATALOG_WALK_BYTES_PER_INPUT_BYTE: usize = 4;
 
-/// The catalogs of one image and the candidates the walk allowance skipped.
 #[derive(Debug, Default)]
 pub(crate) struct CatalogScan {
-    /// Exact catalogs in source order.
     pub(crate) catalogs: Vec<Catalog>,
-    /// `7C02` candidates skipped at `MAX_CATALOG_WALK_BYTES_PER_INPUT_BYTE`.
     pub(crate) bounded_candidates: usize,
 }
 
-/// Parse every exact `7C02` catalog in a complete `CATPart` image.
 pub(crate) fn parse(bytes: &[u8]) -> CatalogScan {
     let mut walk_allowance = bytes
         .len()
@@ -89,10 +70,6 @@ enum Candidate {
     Bounded,
 }
 
-/// Parse one `7C02` candidate, charging its walked entry bytes to `allowance`.
-///
-/// The prefix entries are compared as they are read, and entry text is copied
-/// only once the whole frame is exact.
 fn parse_candidate(bytes: &[u8], frame: Range<usize>, allowance: &mut usize) -> Candidate {
     let Some((entry_count, mut at)) = entry_run(bytes, &frame) else {
         return Candidate::Rejected;
@@ -149,8 +126,6 @@ fn parse_candidate(bytes: &[u8], frame: Range<usize>, allowance: &mut usize) -> 
     })
 }
 
-/// The first entries must be one of the two catalog openings. Later entries
-/// are class and field names.
 fn prefix_entry(opening: &mut Option<Opening>, ordinal: usize, raw: &[u8]) -> bool {
     if ordinal == 0 {
         if raw == PREFIX[0].as_bytes() {
@@ -171,7 +146,6 @@ fn prefix_entry(opening: &mut Option<Opening>, ordinal: usize, raw: &[u8]) -> bo
     expected.is_none_or(|prefix| raw == prefix.as_bytes())
 }
 
-/// Entry count of the catalog in `frame` and the offset of its first entry.
 fn entry_run(bytes: &[u8], frame: &Range<usize>) -> Option<(usize, usize)> {
     if frame.len() < 8 {
         return None;
@@ -181,7 +155,6 @@ fn entry_run(bytes: &[u8], frame: &Range<usize>) -> Option<(usize, usize)> {
     (entry_count <= frame.end.checked_sub(at)?).then_some((entry_count, at))
 }
 
-/// Value length and header length of the inclusive-length entry at `at`.
 fn entry_header(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
     match *bytes.get(at)? {
         0 => Some((usize::try_from(View::u32_le_at(bytes, at + 1)?).ok()?, 5)),

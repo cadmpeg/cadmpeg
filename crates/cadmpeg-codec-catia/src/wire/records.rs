@@ -37,12 +37,9 @@ use super::bytes::{
     allocation_reference, compact_int, f64_le, u32_le_24, AllocationReferenceEncoding,
 };
 
-/// One knot of a degree-5 consolidated UV jet.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ConsolidatedPcurveSite {
-    /// Global parameter at this site.
     pub(crate) knot: FiniteReal,
-    /// UV position.
     pub(crate) point: FiniteVector<2>,
     /// UV first derivative.
     pub(crate) first_derivatives: FiniteVector<2>,
@@ -50,7 +47,6 @@ pub(crate) struct ConsolidatedPcurveSite {
     pub(crate) second_derivatives: FiniteVector<2>,
 }
 
-/// At least two UV jet sites in strict knot order. Only immutable access is exposed.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct OrderedPcurveSites(Vec<ConsolidatedPcurveSite>);
 
@@ -86,17 +82,11 @@ impl<'a> IntoIterator for &'a OrderedPcurveSites {
 /// Degree-5 UV jet stored in an A- or B-family class-`0x20` consolidated record.
 #[derive(Debug, Clone)]
 pub(crate) struct ConsolidatedPcurve {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Referenced support-surface identifier.
     pub(crate) support_id: u32,
-    /// Number of leading extrapolation sites encoded by the array marker.
     pub(crate) extrapolation_sites: u32,
-    /// Knot-aligned UV jet samples.
     pub(crate) sites: OrderedPcurveSites,
-    /// Native parameter range.
     pub(crate) range: IncreasingParameterInterval,
-    /// Bytes following the native range inside the framed record.
     pub(crate) tail: Vec<u8>,
 }
 
@@ -479,7 +469,6 @@ impl ConsolidatedFrameFlag {
         }
     }
 
-    /// The flag without its header-suffix bit.
     pub(crate) fn base(self) -> Self {
         match self {
             Self::Flag03 | Self::Flag0B => Self::Flag03,
@@ -488,7 +477,6 @@ impl ConsolidatedFrameFlag {
         }
     }
 
-    /// Bytes between the header token and the payload.
     pub(crate) fn suffix_len(self) -> usize {
         match self {
             Self::Flag03 | Self::Flag13 | Self::Flag83 => 0,
@@ -557,7 +545,6 @@ impl WidthCodedToken {
         let operand = crate::wire::compact_unsigned::CompactUnsigned::read(bytes, &mut at)?;
         (at == bytes.len()).then_some(operand)
     }
-    /// Signed step that the token applies to the running allocation address.
     pub(crate) fn allocation_delta(self) -> Option<i64> {
         let raw = self.value.to_le_bytes();
         let bytes = raw.get(..usize::from(u8::from(self.width)))?;
@@ -590,12 +577,9 @@ impl WidthCodedToken {
 /// Length-closed A/B-family frame shared by edge-definition and descriptor records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConsolidatedRawFrame<Offset = usize> {
-    /// Record byte offset.
     pub(crate) pos: Offset,
     token: WidthCodedToken,
-    /// Independent framing flag.
     pub(crate) flag: ConsolidatedFrameFlag,
-    /// Complete class-specific payload.
     pub(crate) payload: cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>,
 }
 
@@ -629,7 +613,6 @@ impl<Offset> ConsolidatedRawFrame<Offset> {
     pub(crate) fn header_token(&self) -> u32 {
         self.token.value()
     }
-    /// Bytes between the fixed header and the payload.
     pub(crate) fn token_len(&self) -> usize {
         usize::from(u8::from(self.token.width())) + self.flag.suffix_len()
     }
@@ -697,7 +680,6 @@ pub(crate) struct ConsolidatedFrame {
     pub(crate) header_token: u32,
 }
 
-/// Width-coded consolidated record family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConsolidatedFamily {
     /// U32-length A family.
@@ -706,7 +688,6 @@ pub(crate) enum ConsolidatedFamily {
     B,
 }
 
-/// One length-closed record in a consolidated A/B cluster.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConsolidatedRecord {
     /// Zero-based logical record-source ordinal supplied by the container.
@@ -725,7 +706,6 @@ pub(crate) struct ConsolidatedRecord {
     class: u8,
 }
 
-/// Physical placement of a consolidated frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ConsolidatedPlacement {
     /// A frame contained in one physical extent.
@@ -752,7 +732,6 @@ impl ConsolidatedRecord {
     pub(crate) fn token(&self) -> WidthCodedToken {
         self.token
     }
-    /// Bytes between the fixed header and the payload.
     pub(crate) fn token_len(&self) -> usize {
         usize::from(u8::from(self.token.width())) + self.flag.suffix_len()
     }
@@ -823,11 +802,9 @@ impl ConsolidatedRecord {
     pub(crate) fn family(&self) -> ConsolidatedFamily {
         self.family
     }
-    /// The flag without its header-suffix bit.
     pub(crate) fn flag(&self) -> ConsolidatedFrameFlag {
         self.flag.base()
     }
-    /// The complete flag byte.
     pub(crate) fn frame_flag(&self) -> ConsolidatedFrameFlag {
         self.flag
     }
@@ -857,12 +834,6 @@ impl ConsolidatedRecord {
     }
 }
 
-/// Return whether a record slice is one logically contiguous frame run.
-///
-/// A record census may contain independently discovered frames separated by
-/// bytes whose grammar is not known. Those frames remain useful for individual
-/// typed decoding, but they cannot establish an ordered multi-frame owner
-/// relationship. Every semantic window must prove this invariant locally.
 pub(crate) fn records_are_contiguous(records: &[ConsolidatedRecord]) -> bool {
     records.windows(2).all(|pair| {
         pair[0].source_index == pair[1].source_index
@@ -870,19 +841,12 @@ pub(crate) fn records_are_contiguous(records: &[ConsolidatedRecord]) -> bool {
     })
 }
 
-/// Inventory length-closed consolidated A/B records in one bounded source.
-///
-/// This convenience form is for a byte slice that is already one record
-/// source, such as a synthesized stream fixture. Container decode paths use
-/// [`consolidated_records_in_sources`] so directory and unrelated-file bytes
-/// cannot seed the inventory.
 #[must_use]
 #[cfg(test)]
 pub(crate) fn consolidated_records(data: &[u8]) -> Vec<ConsolidatedRecord> {
     consolidated_records_in_image(data).expect("read the consolidated records from the sources")
 }
 
-/// Inventory the records of an image that is one record source.
 pub(crate) fn consolidated_records_in_image(
     data: &[u8],
 ) -> Result<Vec<ConsolidatedRecord>, CodecError> {
@@ -903,29 +867,22 @@ pub(crate) fn consolidated_records_in_image(
 pub(crate) struct SourceExtent(Range<usize>);
 
 impl SourceExtent {
-    /// The complete image.
     #[must_use]
     pub(crate) fn whole(data: &[u8]) -> Self {
         Self(0..data.len())
     }
 
-    /// One declared extent of `data`.
-    ///
-    /// A declared end past the end of the image, or a start past its own end,
-    /// is not an extent of this image and states no record source.
     #[must_use]
     pub(crate) fn within(data: &[u8], start: usize, end: usize) -> Option<Self> {
         (start <= end && end <= data.len()).then_some(Self(start..end))
     }
 
-    /// The proved byte range within the image.
     #[must_use]
     pub(crate) fn range(&self) -> Range<usize> {
         self.0.clone()
     }
 }
 
-/// The image offset of `logical` in the stream that concatenates `source`.
 pub(crate) fn physical_offset(source: &[SourceExtent], logical: usize) -> Option<usize> {
     let mut offset = logical;
     for extent in source {
@@ -938,14 +895,6 @@ pub(crate) fn physical_offset(source: &[SourceExtent], logical: usize) -> Option
     None
 }
 
-/// Inventory length-closed consolidated A/B records in disjoint physical
-/// source extents.
-///
-/// The record grammar is length-closed, but it does not define a marker that
-/// identifies the first record in an arbitrary file image. Callers therefore
-/// supply the physical extents that contain record sources. A record that
-/// crosses an extent boundary is not a complete record in that source and is
-/// withheld. The returned records retain their file-relative byte ranges.
 #[must_use]
 #[cfg(test)]
 pub(crate) fn consolidated_records_in_ranges(
@@ -1044,8 +993,6 @@ where
     Ok(records)
 }
 
-/// Logical start of the allocation journal that the source of `extents`
-/// states.
 pub(crate) fn stated_journal_start(data: &[u8], extents: &[SourceExtent]) -> Option<usize> {
     let ranges = extents
         .iter()
@@ -1057,9 +1004,6 @@ pub(crate) fn stated_journal_start(data: &[u8], extents: &[SourceExtent]) -> Opt
     Some(journal.start)
 }
 
-/// The frames of the journal that `stream` states, in stored order. The tokens
-/// of the frames are either all steps of the allocation address or all object
-/// identities.
 pub(crate) fn stated_journal_records(stream: &[u8]) -> Option<Vec<ConsolidatedRecord>> {
     let source = LogicalSource::new(stream, std::iter::once(0..stream.len()).collect())?;
     [steps_address, holds_identity]
@@ -1068,23 +1012,18 @@ pub(crate) fn stated_journal_records(stream: &[u8]) -> Option<Vec<ConsolidatedRe
         .map(|journal| journal.frames)
 }
 
-/// Whether the token of an allocation journal frame is a valid step.
 fn steps_address(token: WidthCodedToken) -> bool {
     token.allocation_delta().is_some()
 }
 
-/// Whether a token can be the object identity of an object stream frame.
 fn holds_identity(token: WidthCodedToken) -> bool {
     token.width() == ConsolidatedFrameWidth::Four
 }
 
-/// Frames that the search for a stated journal can walk. A frame has more than
-/// one byte, so one complete walk always fits.
 fn journal_budget(source: &LogicalSource<'_>) -> WorkBudget {
     WorkBudget::new(source.length)
 }
 
-/// Scan a source without a stated journal for length-closed frame runs.
 fn scan_source_records(
     source: &LogicalSource<'_>,
     source_index: usize,
@@ -1124,7 +1063,6 @@ fn scan_source_records(
     }
 }
 
-/// Whether a frame that only an allocation run can hold carries a valid step.
 fn run_frame_admitted(record: &ConsolidatedRecord) -> bool {
     match record.width() {
         ConsolidatedFrameWidth::Four => {
@@ -1140,7 +1078,6 @@ fn run_frame_admitted(record: &ConsolidatedRecord) -> bool {
     }
 }
 
-/// One logical byte stream over ordered physical extents.
 struct LogicalSource<'a> {
     data: &'a [u8],
     ranges: Vec<Range<usize>>,
@@ -1165,14 +1102,12 @@ impl<'a> LogicalSource<'a> {
         })
     }
 
-    /// The extent that holds a logical position below the source length.
     fn extent_at(&self, position: usize) -> usize {
         self.starts
             .get(1..)
             .map_or(0, |later| later.partition_point(|&start| start <= position))
     }
 
-    /// Up to `length` bytes from `position`, less at the end of the source.
     fn window(
         &self,
         position: usize,
@@ -1203,7 +1138,6 @@ impl<'a> LogicalSource<'a> {
         Some(std::borrow::Cow::Owned(bytes))
     }
 
-    /// The frame at `position`, which lies in `extent`.
     fn frame(
         &self,
         position: usize,
@@ -1236,10 +1170,8 @@ impl<'a> LogicalSource<'a> {
     }
 }
 
-/// Bytes of the source head that the preface search reads.
 const JOURNAL_PREFACE_WINDOW: usize = 65_536;
 
-/// The allocation journal that a source states.
 struct StatedJournal {
     /// Logical start of the first frame.
     start: usize,
@@ -1297,9 +1229,6 @@ fn stated_journal(
     )
 }
 
-/// The frames that fill `journal` exactly, when `admits` accepts all their
-/// tokens. The object identities of an object stream are not valid allocation
-/// steps.
 fn closed_journal_frames(
     source: &LogicalSource<'_>,
     journal: Range<usize>,
@@ -1327,10 +1256,8 @@ pub(crate) fn consolidated_frame_lead(byte: u8, allocation_run: bool) -> bool {
         || (allocation_run && matches!(byte, 0xa8..=0xaa | 0xb5..=0xb7))
 }
 
-/// Longest fixed header, header token, and header suffix.
 const LONGEST_FRAME_HEADER: usize = a_frame::LEN + 4 + FRAME_SUFFIX_LEN;
 
-/// Parsed header of one length-closed frame.
 struct FrameHeader {
     family: ConsolidatedFamily,
     token: WidthCodedToken,
@@ -1341,8 +1268,6 @@ struct FrameHeader {
 }
 
 impl FrameHeader {
-    /// Read a header at the start of `bytes`. Only an allocation run admits a
-    /// four-byte token or a header suffix.
     fn read(bytes: &[u8], allocation_run: bool) -> Option<Self> {
         let byte = *bytes.first()?;
         let (family, raw_width, token_at, payload_len) = match byte {
@@ -1400,8 +1325,6 @@ impl FrameHeader {
     }
 }
 
-/// Every position of `data` at which a frame of `family` and `class` closes,
-/// inside a frame run or not.
 pub(crate) fn closed_frames(
     data: &[u8],
     family: ConsolidatedFamily,
@@ -1462,7 +1385,6 @@ pub(crate) fn family_frames_from_records(
         .filter_map(consolidated_frame)
 }
 
-/// The frame of a record that has one contiguous payload.
 pub(crate) fn consolidated_frame(record: &ConsolidatedRecord) -> Option<ConsolidatedFrame> {
     Some(ConsolidatedFrame {
         pos: record.byte_offset(),
@@ -2046,8 +1968,6 @@ mod width_token_admission_tests {
         );
     }
 
-    /// A source whose preface holds `decoys` more bytes that read as its end.
-    /// Each decoy states a journal that ends inside the last frame.
     fn journal_source_with_decoys(decoys: usize, frames: usize) -> Vec<u8> {
         const BLOCK: usize = 16;
         let mut preface = Vec::new();

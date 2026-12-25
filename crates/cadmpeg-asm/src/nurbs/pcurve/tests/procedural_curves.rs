@@ -436,8 +436,6 @@ fn a_helix_axis_below_the_unit_threshold_is_stored_and_refused() {
     assert!(helix.into_definition().is_err());
 }
 
-/// A form-2 `par_int_cur` over the block of [`surface_block`], restricted to the
-/// line from `first` to `second` in its parameter plane.
 fn form_two_par_int_cur(int_width: RefWidth, first: [f64; 2], second: [f64; 2]) -> Vec<u8> {
     let mut bytes = vec![0x0f];
     push_ident(&mut bytes, "par_int_cur");

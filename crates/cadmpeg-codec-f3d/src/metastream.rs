@@ -13,40 +13,29 @@ use cadmpeg_core::text::is_guid_hyphenated;
 /// Serializer magic that selects the modern `MetaStream` header group.
 pub(crate) const MODERN_SERIALIZER_MAGIC: u32 = 1234;
 
-/// A short version context without zero prefixes: u64 token, two LP-UTF16
-/// 36-unit GUIDs, and a u32 revision.
 const MIN_VERSION_CONTEXT_LEN: usize = 8 + 2 * (4 + 36 * 2) + 4;
 
-/// One record-index entry locating a header in the sibling `BulkStream`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RecordIndexEntry {
     pub(crate) entity_id: u64,
     pub(crate) bulk_offset: u64,
 }
 
-/// One completely framed `MetaStream` segment.
 #[derive(Clone)]
 pub(crate) struct MetaStream {
     pub(crate) types: Vec<SegmentTypeData>,
-    /// Live sibling records, in strictly increasing `BulkStream` order.
     pub(crate) records: Vec<RecordIndexEntry>,
-    /// Nested class-record headers, in strictly increasing `BulkStream` order.
     pub(crate) secondary_records: Vec<RecordIndexEntry>,
 }
 
-/// One exact sibling-BulkStream extent from the primary record index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PrimaryRecordFrame {
     pub(crate) entity_id: u64,
     pub(crate) start: usize,
-    /// End of the class-member sequence, before a secondary indexed header.
     pub(crate) member_end: usize,
-    /// End of the complete top-level primary record.
     pub(crate) end: usize,
 }
 
-/// The class tag of the indexed header at `at`, where the header ends by `end`
-/// and repeats `entity_id` as its u32 or u64 record index.
 pub(crate) fn indexed_header_tag(
     bytes: &[u8],
     at: usize,
@@ -60,21 +49,17 @@ pub(crate) fn indexed_header_tag(
     .then_some(tag)
 }
 
-/// The type-table row that a three-digit class tag selects.
 fn tagged_row(tag: &str) -> Option<usize> {
     tag.parse::<usize>().ok()?.checked_sub(256)
 }
 
 impl MetaStream {
-    /// The type-table row that `tag` selects, and its ordinal.
     pub(crate) fn tagged_type(&self, tag: &str) -> Option<(usize, &SegmentTypeData)> {
         let row = tagged_row(tag)?;
         Some((row, self.types.get(row)?))
     }
 }
 
-/// Resolve the primary index to nonempty, strictly ordered sibling-BulkStream
-/// extents.
 pub(crate) fn primary_record_frames(
     meta: &MetaStream,
     bulk_len: usize,
@@ -82,8 +67,6 @@ pub(crate) fn primary_record_frames(
     index_frames(meta, bulk_len).map(|(frames, _)| frames)
 }
 
-/// The primary record extents in stream order, and the place of each entity in
-/// them.
 fn index_frames(
     meta: &MetaStream,
     bulk_len: usize,
@@ -160,18 +143,13 @@ fn index_frames(
     Ok((frames, primary_by_entity))
 }
 
-/// One primary record whose header selects a row of the type table.
 #[derive(Clone, Copy)]
 pub(crate) struct TypedRecord<'a> {
     pub(crate) frame: PrimaryRecordFrame,
-    /// The class-member bytes, header included.
     pub(crate) members: &'a [u8],
     pub(crate) design_type: &'a SegmentTypeData,
 }
 
-/// The primary records of one stream pair, found by entity and by type. A
-/// record whose header does not read is absent; the prerequisite pass gives it
-/// up once.
 pub(crate) struct RecordIndex<'a> {
     bytes: &'a [u8],
     types: &'a [SegmentTypeData],
@@ -190,19 +168,14 @@ impl<'a> RecordIndex<'a> {
         })
     }
 
-    /// Every primary record extent, in stream order.
     pub(crate) fn frames(&self) -> &[PrimaryRecordFrame] {
         &self.frames
     }
 
-    /// The record of `entity`, when its header selects the type-table row
-    /// `row`.
     pub(crate) fn record(&self, entity: u64, row: usize) -> Option<TypedRecord<'a>> {
         self.read(self.frames[*self.by_entity.get(&entity)?], row)
     }
 
-    /// The records of the type `type_guid` of `module`, in stream order: the
-    /// header selects a row of that type, and the row registers the entity.
     pub(crate) fn typed(&self, module: &str, type_guid: &str) -> Vec<TypedRecord<'a>> {
         let rows = self
             .types
@@ -301,8 +274,6 @@ fn require<T>(value: Option<T>, field: &'static str, offset: usize) -> Result<T,
     value.ok_or(ParseFailure { field, offset })
 }
 
-/// Take one LP-UTF16 string of `lengths` code units that `accepts` takes,
-/// after a zero u32 where `allow_zero_prefix` permits one.
 fn take_version_string(
     bytes: &[u8],
     at: &mut usize,
@@ -493,7 +464,6 @@ fn parse_error(failure: ParseFailure, stream: &str) -> CodecError {
     ))
 }
 
-/// Read the serializer magic from a `MetaStream` header.
 pub(crate) fn serializer_magic(bytes: &[u8], stream: &str) -> Result<u32, CodecError> {
     parse_segment_header(bytes)
         .map(|(magic, _)| magic)
@@ -658,14 +628,12 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
     ))
 }
 
-/// Parse one complete `MetaStream` segment and reject any unframed remainder.
 pub(crate) fn parse(bytes: &[u8], stream: &str) -> Result<MetaStream, CodecError> {
     parse_inner(bytes)
         .map(|(meta, _)| meta)
         .map_err(|failure| parse_error(failure, stream))
 }
 
-/// Change only the `BulkStream` offset of every indexed record.
 pub(crate) fn relocate_records(
     bytes: &[u8],
     stream: &str,
@@ -690,19 +658,13 @@ pub(crate) fn relocate_records(
     Ok(out)
 }
 
-/// A run of records after a Design `BulkStream`'s last indexed record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct UnindexedRecordRun {
-    /// Offset of the run's first indexed header, where the indexed extent ends.
     pub(crate) start: usize,
-    /// Record index of the run's first header.
     pub(crate) first_record_index: u32,
-    /// Indexed headers in the run.
     pub(crate) headers: usize,
 }
 
-/// The unindexed suffix whose first header has a lower record index than
-/// the header at the greatest offset in either `MetaStream` index.
 pub(crate) fn unindexed_record_run(bulk: &[u8], meta: &MetaStream) -> Option<UnindexedRecordRun> {
     let last_indexed = usize::try_from(
         meta.records
@@ -723,7 +685,6 @@ pub(crate) fn unindexed_record_run(bulk: &[u8], meta: &MetaStream) -> Option<Uni
     })
 }
 
-/// Compact raw indexed-record header stored without allocating a `String` tag.
 #[derive(Clone, Copy)]
 pub(crate) struct RawIndexedRecordHeader {
     pub(crate) offset: usize,
@@ -738,15 +699,12 @@ impl RawIndexedRecordHeader {
     }
 }
 
-/// Byte offsets of every indexed-record header in one `BulkStream`, grouped by
-/// the record index carried at header offset seven.
 pub(crate) struct IndexedRecordOffsets {
     headers: Vec<RawIndexedRecordHeader>,
     by_record_index: std::collections::HashMap<u32, Vec<usize>>,
 }
 
 impl IndexedRecordOffsets {
-    /// Index every exact indexed-record header in `bytes` in one forward pass.
     pub(crate) fn build(bytes: &[u8]) -> Self {
         let mut headers = Vec::new();
         let mut by_record_index = std::collections::HashMap::<u32, Vec<usize>>::new();
@@ -766,25 +724,20 @@ impl IndexedRecordOffsets {
         }
     }
 
-    /// Ascending raw indexed-record headers in stream byte order.
     pub(crate) fn headers(&self) -> &[RawIndexedRecordHeader] {
         &self.headers
     }
 
-    /// Whether any indexed header carries `record_index`.
     pub(crate) fn contains_index(&self, record_index: u32) -> bool {
         self.by_record_index.contains_key(&record_index)
     }
 
-    /// Ascending header offsets carrying `record_index`.
     pub(crate) fn offsets(&self, record_index: u32) -> &[usize] {
         self.by_record_index
             .get(&record_index)
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Record indexes and their ascending header offsets, in ascending record
-    /// index order, so that output built from them does not vary between runs.
     pub(crate) fn records(&self) -> impl Iterator<Item = (u32, &[usize])> {
         let mut records = self
             .by_record_index
@@ -795,7 +748,6 @@ impl IndexedRecordOffsets {
         records.into_iter()
     }
 
-    /// The first header at or after `position` that carries `record_index`.
     pub(crate) fn first_at_or_after(&self, position: usize, record_index: u32) -> Option<usize> {
         let offsets = self.offsets(record_index);
         offsets
@@ -803,7 +755,6 @@ impl IndexedRecordOffsets {
             .copied()
     }
 
-    /// The first indexed header at or after `position`.
     pub(crate) fn next_header(&self, position: usize) -> Option<RawIndexedRecordHeader> {
         let idx = self
             .headers
@@ -811,12 +762,10 @@ impl IndexedRecordOffsets {
         self.headers.get(idx).copied()
     }
 
-    /// The byte offset of the first indexed header at or after `position`.
     pub(crate) fn next_offset(&self, position: usize) -> Option<usize> {
         self.next_header(position).map(|header| header.offset)
     }
 
-    /// The exact raw indexed header starting at `offset`, if present.
     pub(crate) fn header_at(&self, offset: usize) -> Option<RawIndexedRecordHeader> {
         self.headers
             .binary_search_by_key(&offset, |header| header.offset)
@@ -824,8 +773,6 @@ impl IndexedRecordOffsets {
             .map(|idx| self.headers[idx])
     }
 
-    /// Consecutive header offsets carrying `record_index`, each pair delimiting
-    /// one frame of that record.
     pub(crate) fn frames(&self, record_index: u32) -> impl Iterator<Item = (usize, usize)> + '_ {
         self.offsets(record_index)
             .windows(2)
@@ -833,7 +780,6 @@ impl IndexedRecordOffsets {
     }
 }
 
-/// Validated indexed-record identity and byte offset.
 pub(crate) struct IndexedRecordHeader {
     pub(crate) offset: usize,
     pub(crate) record_index: u32,
@@ -873,11 +819,6 @@ pub(crate) fn next_indexed_record_offset(bytes: &[u8], position: usize) -> Optio
         .map(|header| position + header.offset)
 }
 
-/// Header offsets of every indexed record whose class tag is three characters.
-///
-/// A class tag is `256` plus an index into the segment's own type table, so a
-/// tag reaches four characters only in a segment registering more than 744
-/// types. No segment registers that many.
 pub(crate) fn indexed_record_offsets(
     bytes: &[u8],
 ) -> impl Iterator<Item = IndexedRecordHeader> + '_ {
@@ -1159,8 +1100,6 @@ mod tests {
 
     const TYPE: &str = "11111111-2222-3333-4444-555555555555";
 
-    /// The records `first`, whose header holds `tag` and a u64 index, and 9 of
-    /// the first type row. The second row of the type registers `first` too.
     fn two_records(first: u64, tag: &str) -> (Vec<u8>, MetaStream) {
         let mut bytes = Vec::new();
         lp_ascii(&mut bytes, tag);

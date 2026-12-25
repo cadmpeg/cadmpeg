@@ -12,16 +12,10 @@ use crate::test_support::tokens_fixture::{
     t_vec,
 };
 
-/// Assemble the active slice: header prefix + records + `delta_state` boundary.
-/// `RecordTable` indices are the order below, starting at 0 (`asmheader`).
 pub(crate) fn synthetic_geometry_smbh() -> Vec<u8> {
     synthetic_geometry_smbh_with_points([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
 }
 
-/// The geometry of [`synthetic_geometry_smbh`] with the three vertex points
-/// (records 16, 17, 18) at `points`, in cm. The face's plane is the plane of
-/// the points: its root is the first point, its UV reference direction runs
-/// to the second, and its normal follows the loop's order.
 pub(crate) fn synthetic_geometry_smbh_with_points(points: [[f64; 3]; 3]) -> Vec<u8> {
     let [first, second, third] = points;
     let to_second = difference(second, first);
@@ -298,8 +292,6 @@ pub(crate) fn synthetic_geometry_with_insert_history_smbh() -> Vec<u8> {
     bytes
 }
 
-/// [`synthetic_geometry_smbh`] with `records` added from record 19 and the
-/// reference at `slot` pointed at the first of them.
 pub(super) fn synthetic_geometry_with_added_records(
     slot: (usize, usize),
     records: Vec<u8>,
@@ -310,8 +302,6 @@ pub(super) fn synthetic_geometry_with_added_records(
     bytes
 }
 
-/// An `rgb_color` attribute of record `owner`, chained between the records
-/// `previous` and `next`.
 fn push_rgb_color(bytes: &mut Vec<u8>, next: i64, previous: i64, owner: i64, channels: [f64; 4]) {
     t_subident(bytes, "rgb_color");
     t_subident(bytes, "st");
@@ -379,7 +369,6 @@ pub(crate) fn synthetic_geometry_with_face_color_smbh() -> Vec<u8> {
     synthetic_geometry_with_added_records(FACE_ATTRIBUTE, attribute)
 }
 
-/// The generated geometry whose face carries the material GUID `guid`.
 pub(crate) fn synthetic_geometry_with_face_material_smbh(guid: &str) -> Vec<u8> {
     let mut attribute = Vec::new();
     t_subident(&mut attribute, "ATTRIB_CUSTOM");
@@ -463,8 +452,6 @@ fn synthetic_geometry_with_attribute_at(owner_record_index: usize) -> Vec<u8> {
     synthetic_geometry_with_added_records((owner_record_index, 0), attribute)
 }
 
-/// One `sketch_attrib_def` payload form: the form selector the third header
-/// integer carries and the members that follow it.
 pub(crate) enum SketchLinkForm<'a> {
     /// Form `3`: the members as one tagged ASCII field.
     Tagged(&'a str),
@@ -497,8 +484,6 @@ pub(crate) fn synthetic_geometry_with_sketch_link_smbh(form: SketchLinkForm<'_>)
     synthetic_geometry_with_added_records(COEDGE_ATTRIBUTE, attribute)
 }
 
-/// Append one wire with its edge from `z` = `height`, numbered from its
-/// coedge record; the wire record precedes the coedge and belongs to shell 3.
 fn push_wire_edge(records: &mut Vec<u8>, coedge: i64, height: f64) {
     t_ident(records, "wire");
     t_ref(records, -1);
@@ -704,8 +689,6 @@ pub(crate) fn synthetic_geometry_with_degenerate_curve_smbh() -> Vec<u8> {
     bytes
 }
 
-/// Two disjoint one-triangle bodies with the given native body keys. The second
-/// triangle lies one centimetre above the first.
 pub(crate) fn synthetic_two_body_smbh(keys: [i64; 2]) -> Vec<u8> {
     let mut r = Vec::new();
     t_ident(&mut r, "asmheader");
@@ -825,10 +808,6 @@ pub(crate) fn synthetic_two_body_smbh(keys: [i64; 2]) -> Vec<u8> {
     out
 }
 
-/// Two triangular faces sharing one edge: face 4 rests on a plane (analytic),
-/// face 5 on a `spline-surface` (undecoded → unknown-geometry carrier). The
-/// shared edge 16 is used by coedge 10 (face 4, forward) and coedge 13 (face 5,
-/// reversed), which must decode as mutually-referencing partners.
 pub(crate) fn synthetic_mixed_smbh() -> Vec<u8> {
     let mut r = Vec::new();
 
@@ -1004,8 +983,6 @@ fn unit(v: [f64; 3]) -> [f64; 3] {
     v.map(|component| component / length)
 }
 
-/// Point the last record reference of record `index` at record 999, which
-/// `smbh` does not hold.
 pub(crate) fn dangle_last_reference(smbh: &mut [u8], index: usize) {
     let records = solved_records(smbh);
     let framed = &records[index];
@@ -1014,8 +991,6 @@ pub(crate) fn dangle_last_reference(smbh: &mut [u8], index: usize) {
     record[reference + 1..reference + 9].copy_from_slice(&999i64.to_le_bytes());
 }
 
-/// [`synthetic_mixed_smbh`] with record 9 replaced by a `spline` surface record
-/// of `subtype`, whose subtype body `body` writes.
 pub(crate) fn mixed_smbh_with_spline_surface(
     subtype: &str,
     body: impl FnOnce(&mut Vec<u8>),

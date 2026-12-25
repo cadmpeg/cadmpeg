@@ -596,7 +596,6 @@ fn e5_plane_carrier_keeps_the_stored_frame() {
     assert_eq!([uv.u, uv.v], [2.0, 3.0]);
 }
 
-/// A result reads its loops again after each refused face, up to a limit.
 #[test]
 fn a_refused_face_charges_one_more_reading_of_the_loops() {
     use super::super::{place_e5_vertices, E5Carriers, MEMBER_REREADS_FLOOR};

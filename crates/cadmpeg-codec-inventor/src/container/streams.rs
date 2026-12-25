@@ -5,7 +5,6 @@ use cadmpeg_container::compound::CompoundStreamEntry;
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_ir::unknown::part::Part;
 
-/// Names the stream `entry` as a part of `kind`.
 pub(crate) fn stream_part<'e, 'a>(
     entry: &'e CompoundStreamEntry,
     kind: &'static str,

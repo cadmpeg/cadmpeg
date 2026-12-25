@@ -90,7 +90,6 @@ mod tests {
         Record { id, colour, width }
     }
 
-    /// The edit of a patch that writes the colour of a record.
     fn colours<'a>(
         before: &'a [Record],
         after: &'a [Record],

@@ -14,8 +14,6 @@ use crate::validate::design::fixture::{assert_finding, design_findings, document
 
 const NONE_BUILT: &str = "evaluation evaluates the tool body of";
 
-/// The fixture with its second evaluation of the extrude's tool body, the
-/// extrude stating `boolean`.
 fn tool_of_extrude(boolean: Option<Boolean>) -> CadIr {
     let mut ir = document();
     ir.design.evaluations[1].of = Evaluated::Tool(feature("extrude"));

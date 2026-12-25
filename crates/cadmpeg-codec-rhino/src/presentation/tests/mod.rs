@@ -801,8 +801,6 @@ fn windows_bitmap_rejects_a_buffer_size_that_disagrees_with_header() {
     .is_err());
 }
 
-/// The PostScript name only comes from the description when the stamp says
-/// the writer is newer than 2018-02-23. An unstamped archive drops it.
 #[test]
 fn unstamped_legacy_text_style_charges_the_font_name_stamp_loss() {
     let bytes = legacy_text_style_bytes();
@@ -845,7 +843,6 @@ fn unstamped_legacy_text_style_charges_the_font_name_stamp_loss() {
     assert!(stamped_losses.is_empty(), "{stamped_losses:?}");
 }
 
-/// One legacy text style whose description carries a real font name.
 fn legacy_text_style_bytes() -> Vec<u8> {
     let mut bytes = vec![0x12];
     bytes.extend(7_i32.to_le_bytes());

@@ -2,8 +2,6 @@
 use super::parse_cage;
 use cadmpeg_ir::subd::{SubdEdgeTag, SubdVertexTag};
 
-/// Two quads that share edge 0, from vertex 1 to vertex 4. The `ec` records
-/// name the six boundary edges.
 const TWO_QUADS: &str = "degree 3\n\
 cap-type G1CAPS\n\
 star-smoothness 0\n\

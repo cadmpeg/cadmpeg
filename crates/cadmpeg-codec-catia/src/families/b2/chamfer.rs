@@ -89,7 +89,6 @@ fn close(left: [f64; 2], right: [f64; 2]) -> bool {
         .all(|(a, b)| (a - b).abs() <= EPS_CHAMFER_CONTACT_BOUNDS * a.abs().max(b.abs()).max(1.0))
 }
 
-/// The first two contacts, plus only independently closed connector sides.
 pub(crate) fn parameter_positions(
     bytes: &[u8],
     inventory: &[ConsolidatedRecord],

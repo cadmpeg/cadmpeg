@@ -33,8 +33,6 @@ fn fixture(version: u32, rule_reference_tail: &[u8]) -> (Vec<u8>, PrimaryRecordF
     fixture_with(version != 3, version, rule_reference_tail, 4, &[])
 }
 
-/// A settings frame of `version` whose mask word stands before or after its
-/// optional references; `present` pairs a slot with the record it names.
 fn fixture_with(
     mask_first: bool,
     version: u32,
@@ -417,9 +415,6 @@ fn rule_thickness_is_the_first_entry_named_thickness() {
     assert!(rule_thickness(record, 0, &types).is_none());
 }
 
-/// Decode an archive whose Design segment holds `first` (record 50) and an
-/// ordinary frame for record 150; `extra` lists further primary records and
-/// their types.
 fn decode_two_frames(
     version: u32,
     tail: &[u8],
@@ -487,7 +482,6 @@ fn decode_two_frames(
     })
 }
 
-/// The codes of the losses that `settings` are charged with.
 fn charged(settings: &[DesignSheetMetalSettings]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
     super::assumptions(settings)
         .into_iter()

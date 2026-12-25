@@ -327,7 +327,6 @@ fn owned_sheet_reports_actual_rolling_ball_rail_movement() {
     assert!(adjusted.message.contains(&format!("{} mm", radius - 1.0)));
 }
 
-/// Appends the patches into an empty model and returns it with the refusal notes.
 #[track_caller]
 fn appended(patches: Vec<Patch>, roots: &BodyRoots) -> (CadIr, Vec<LossNote>) {
     let mut ir = CadIr::empty();
@@ -354,8 +353,6 @@ fn assert_valid_with_root(ir: &mut CadIr) {
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 
-/// Six planar faces of the axis-aligned box from `low` to `high`, wound outward.
-/// Face, edge and vertex numbers start at `base`.
 fn box_patches(low: Point3, high: Point3, base: usize, body_slot: usize) -> Vec<Patch> {
     let corners = [
         Point3::new(low.x, low.y, low.z),
@@ -480,8 +477,6 @@ fn transfer_fit_patches(patches: Vec<Patch>, faces: usize) -> Vec<LossNote> {
     notes
 }
 
-/// Each pcurve use runs from the vertex where its coedge starts to the vertex
-/// where the coedge ends.
 #[track_caller]
 fn assert_pcurve_uses_follow_their_coedges(ir: &CadIr) {
     let uses = test_geometry::assert_pcurve_uses_follow_their_coedges(&ir.geometry, 1.0e-9);

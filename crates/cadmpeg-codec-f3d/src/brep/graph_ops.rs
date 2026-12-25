@@ -21,8 +21,6 @@ pub(super) mod ordered;
 
 use ordered::{link_mask, retain_masked, row_mask};
 
-/// The ids of a BREP graph, each held once, and the ids each one depends
-/// on. An id that a row of the graph holds is borrowed from it.
 #[derive(Default)]
 struct BrepAdjacency<'a> {
     nodes: HashMap<Cow<'a, str>, usize, cadmpeg_ir::index::FastBuildHasher>,
@@ -37,7 +35,6 @@ impl<'a> BrepAdjacency<'a> {
         node
     }
 
-    /// The node of `id`, which a row of the graph holds.
     fn held(&mut self, id: &'a str) -> usize {
         match self.nodes.get(id) {
             Some(&node) => node,
@@ -45,7 +42,6 @@ impl<'a> BrepAdjacency<'a> {
         }
     }
 
-    /// The node of `id`.
     fn node(&mut self, id: &str) -> usize {
         match self.nodes.get(id) {
             Some(&node) => node,
@@ -53,14 +49,12 @@ impl<'a> BrepAdjacency<'a> {
         }
     }
 
-    /// Records that `source` depends on `target`.
     fn insert(&mut self, source: &'a str, target: &'a str) {
         let source = self.held(source);
         let target = self.held(target);
         self.edges[source].push(target);
     }
 
-    /// Whether each node is one of `seeds` or one they reach.
     fn reach<'s>(&self, seeds: impl IntoIterator<Item = &'s str>) -> Vec<bool> {
         let mut visited = vec![false; self.edges.len()];
         let mut pending = Vec::new();
@@ -84,8 +78,6 @@ impl<'a> BrepAdjacency<'a> {
     }
 }
 
-/// Records that the node `source`, whose id is `owner`, depends on each id
-/// that `row` refers to other than `owner`.
 fn add_dependencies<T: RewriteIdentities>(
     ctx: &DecodeContext<'_>,
     adjacency: &mut BrepAdjacency<'_>,
@@ -103,8 +95,6 @@ fn add_dependencies<T: RewriteIdentities>(
 }
 
 impl Brep {
-    /// Retain the dependencies rooted at the selected native body selectors,
-    /// read as body ordinals when `ordinals`.
     pub(crate) fn retain_body_keys(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -118,9 +108,6 @@ impl Brep {
         self.retain_bodies(ctx, &selected)
     }
 
-    /// [`Self::retain_body_keys`] for the selectors `live`. Returns the tag
-    /// groups that leave with the other bodies of `all`, the selectors of
-    /// every body map of the blob, marked as past.
     pub(crate) fn retain_current_bodies(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -169,10 +156,6 @@ impl Brep {
         Ok(past_tags)
     }
 
-    /// Adds each tag group of `past` with those of its Design references whose
-    /// names no face or edge of the current bodies carries. A name is a token
-    /// with its integer, a discriminator and a Design reference. Each face
-    /// group that loses a reference stays whole in `replaced_subentity_tags`.
     pub(crate) fn add_past_tags(&mut self, mut past: Vec<PersistentSubentityTag>) {
         let held = self
             .persistent_subentity_tags
@@ -206,10 +189,6 @@ impl Brep {
         self.replaced_subentity_tags.extend(replaced);
     }
 
-    /// Remove the sketch-region bodies of a blob that stores no body key, when
-    /// the blob's body map holds one selector per remaining body, and number
-    /// the remaining bodies by their selector position. Returns the number of
-    /// removed bodies.
     pub(crate) fn omit_sketch_region_bodies(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -263,8 +242,6 @@ impl Brep {
         Ok(regions.len())
     }
 
-    /// Bodies with at least one edge, whose every edge stores a sketch-curve
-    /// link, and whose faces store no attribute.
     pub(crate) fn sketch_region_bodies(&self) -> HashSet<BodyId> {
         let mut linked_edges = HashSet::new();
         for link in &self.sketch_curve_links {
@@ -341,8 +318,6 @@ impl Brep {
         Ok(())
     }
 
-    /// Whether an id of the graph is one of the bodies `selected`, a body
-    /// that stores no native key, or an id that they depend on.
     fn reached<'a>(
         &'a self,
         ctx: &DecodeContext<'_>,
@@ -429,8 +404,6 @@ impl Brep {
         Ok(move |id: &str| adjacency.nodes.get(id).is_some_and(|&node| visited[node]))
     }
 
-    /// The id that [`Self::qualify_ids`] gives the body `body` under
-    /// `namespace`.
     pub(crate) fn qualified_body(
         format: IdFormat,
         namespace: &str,
@@ -440,7 +413,6 @@ impl Brep {
             .map_err(CodecError::malformed)
     }
 
-    /// Qualify identity fields while preserving ordinary text and numeric payloads.
     pub(crate) fn qualify_ids(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -456,17 +428,6 @@ impl Brep {
         Ok(())
     }
 
-    /// Gives up each topology record the ASM decode of the BREP entry `entry`
-    /// read and left out, as a part over the record's bytes in the entry's
-    /// stream. The inflated entry bytes are retained in no other record, so
-    /// each part keeps them. A part marks only a shell the graph still
-    /// holds. `namespace` qualifies the ids the parts drop and mark as
-    /// [`Brep::qualify_ids`] qualifies the graph's own.
-    ///
-    /// # Errors
-    ///
-    /// [`CodecError::Malformed`] when a qualified id is no identity, or a
-    /// refusal of the part helper.
     pub(crate) fn give_up_withheld(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -504,8 +465,6 @@ impl Brep {
     }
 }
 
-/// The name of a tag group for one of its Design references: whether it is on
-/// a face, its token with the integer, its discriminator, and the reference.
 fn tag_name(tag: &PersistentSubentityTag, reference: i64) -> (bool, &str, u32, u32, i64) {
     let on_face = matches!(tag.target, AttributeTarget::Face(_));
     (
@@ -517,8 +476,6 @@ fn tag_name(tag: &PersistentSubentityTag, reference: i64) -> (bool, &str, u32, u
     )
 }
 
-/// The tag groups `tags` with the ids that [`Brep::qualify_ids`] gives the
-/// graph of the blob under `namespace`.
 pub(crate) fn qualify_tags(
     ctx: &DecodeContext<'_>,
     tags: Vec<PersistentSubentityTag>,
@@ -534,8 +491,6 @@ pub(crate) fn qualify_tags(
     rewritten
 }
 
-/// What gives each id of the BREP graph of one blob the id it takes in the
-/// graph of that blob's namespace.
 pub(crate) struct Qualifier {
     /// The text that opens an id of the format.
     format: String,
@@ -551,7 +506,6 @@ impl Qualifier {
         }
     }
 
-    /// The id `source` takes.
     pub(crate) fn id(&self, source: &str) -> String {
         let suffix = source.strip_prefix(self.format.as_str()).unwrap_or(source);
         let mut id = String::with_capacity(self.qualified.len() + suffix.len());
@@ -605,8 +559,6 @@ impl RewriteIdentities for Brep {
     }
 }
 
-/// [`Brep::sketch_region_bodies`] of a graph whose sketch-curve links are
-/// those its attributes store.
 pub(crate) fn sketch_region_bodies(asm: &AsmBrep) -> HashSet<BodyId> {
     let linked_edges = asm
         .attributes
@@ -620,8 +572,6 @@ pub(crate) fn sketch_region_bodies(asm: &AsmBrep) -> HashSet<BodyId> {
     region_bodies(asm, &linked_edges)
 }
 
-/// Bodies of `asm` with at least one edge, whose every edge is one of
-/// `linked_edges`, and whose faces store no attribute.
 fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId> {
     let mut attributed_faces = FastSet::default();
     for attribute in &asm.attributes {

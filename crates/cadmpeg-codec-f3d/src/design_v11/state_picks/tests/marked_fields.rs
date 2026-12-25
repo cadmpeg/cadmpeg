@@ -16,7 +16,6 @@ use super::{
 use crate::design_v11::exactness::annotate;
 use crate::design_v11::state_picks::ScopePickRequest;
 
-/// [`resolve_with_head_consumed`] where no history head names a body.
 #[track_caller]
 pub(super) fn resolve(
     ir: &mut CadIr,
@@ -37,7 +36,6 @@ pub(super) fn resolve(
     )
 }
 
-/// [`super::super::resolve`], where each mark names a field of its record.
 #[track_caller]
 pub(super) fn resolve_with_head_consumed(
     ir: &mut CadIr,
@@ -58,9 +56,6 @@ pub(super) fn resolve_with_head_consumed(
     Ok(cleared)
 }
 
-/// Each path that `marks` annotate in a feature or a sketch entity of `ir`
-/// names a field of its serialized form. The paths of derived sketch sources
-/// that start at `sketch_entity` are left out.
 #[track_caller]
 fn assert_marks_name_fields(ir: &CadIr, marks: &[Mark]) {
     let mut annotations = Annotations::default();
@@ -99,12 +94,10 @@ const FACE: u32 = 101;
 const EDGE: u32 = 102;
 const BODY: u32 = 103;
 
-/// A selection in the input state whose one pick is the operand `record`.
 fn picks(record: u32) -> Value {
     json!({"at": {"kind": "input"}, "picks": {"kind": "named", "value": [native(record)]}})
 }
 
-/// A construction whose one input picks the operand `record`.
 fn through(record: u32) -> Value {
     json!({
         "inputs": [{
@@ -116,14 +109,11 @@ fn through(record: u32) -> Value {
     })
 }
 
-/// The variant `kind` of an enum that writes its tag among the fields of
-/// `content`.
 fn tagged(kind: &str, mut content: Value) -> Value {
     content["kind"] = json!(kind);
     content
 }
 
-/// The fields `resolved` of the operand picks in `value`, which is at `path`.
 fn resolved_fields(value: &Value, path: &str, found: &mut BTreeSet<String>) {
     if value.get("target").is_some() && value.get("native").is_some() {
         found.insert(format!("{path}.resolved"));
@@ -144,8 +134,6 @@ fn resolved_fields(value: &Value, path: &str, found: &mut BTreeSet<String>) {
     }
 }
 
-/// Resolve the operation `kind` with the content `value`. Each operand pick of
-/// `value` resolves, and the marks name the fields that state it.
 #[track_caller]
 fn assert_each_pick_is_marked(kind: &str, value: Value) {
     let mut operation = json!({"kind": kind});

@@ -6,11 +6,8 @@ use crate::test_support::typed_reference_scopes::typed_reference;
 const GROUP: u32 = 400;
 const REFERENCE_COUNT: usize = 260;
 
-/// The control fields `[first, prefix, second]` of a side pair.
 type Fields = (u32, u16, u32);
 
-/// An Extrude prologue whose seventh slot names `GROUP`, and the offset of its
-/// first-side extent.
 fn frame(
     typed: bool,
     (direction, option): (u32, u32),
@@ -46,7 +43,6 @@ fn frame(
     (bytes, first_at)
 }
 
-/// Six scope references with `GROUP` at `ordinal`.
 fn members(ordinal: usize) -> Vec<u32> {
     let mut members = (300..306).collect::<Vec<u32>>();
     members[ordinal] = GROUP;
@@ -61,7 +57,6 @@ fn prologue(bytes: &[u8], typed: bool, members: &[u32]) -> Option<DesignExtrudeP
     }
 }
 
-/// The controls of a frame that reads as `extent`.
 fn controls(
     typed: bool,
     travel: (u32, u32),
@@ -208,8 +203,6 @@ fn controls_that_the_prologue_cannot_store_are_refused() {
     assert!(!extrude_side_controls_admitted(changed, two_sided, 6));
 }
 
-/// A one-sided through-all Extrude with its operation at offset 27, four present
-/// slots, its first-side extent at offset 116, and the control word `control`.
 fn legacy(control: u32) -> Vec<u8> {
     let mut bytes = vec![0; 400];
     for (at, value) in [(20, 1_u32), (27, 2), (31, 1), (35, 2), (116, 4)] {

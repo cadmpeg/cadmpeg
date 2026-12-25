@@ -24,8 +24,6 @@ use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeSet;
 
-/// Bind each body operand to a body of the state before its feature, then the
-/// tools of each `Combine`. Each loss comes with the position of its operand.
 pub(crate) fn bind_body_operands(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
@@ -51,17 +49,6 @@ pub(crate) fn bind_body_operands(
     Ok(losses)
 }
 
-/// Take from each `Combine` tool the body slot that the tool cannot select.
-///
-/// The context of a body operand names the component that holds its body. A
-/// tool of another component than the target selects no slot of the history of
-/// the `Combine`; it selects the body of the one history of its component
-/// whose last design link the recipe of the tool stores. No tool selects the
-/// slot of the target. The records can hold several documents of an archive;
-/// a tool selects bodies of its own document.
-///
-/// `losses` holds the losses of the earlier binding, each with the position of
-/// its operand. Those of a tool that loses its slot here are removed.
 pub(crate) fn bind_combine_tools(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
@@ -177,9 +164,6 @@ pub(crate) fn bind_combine_tools(
     }
 }
 
-/// The loss of each tool whose bound body belongs to a component that the
-/// design places several times. The context of the tool names the component,
-/// and the pick states the body without the occurrence.
 pub(crate) fn tool_occurrence_losses(
     operands: &[DesignBodyRecipeOperand],
     naming_spaces: &[DesignComponentNamingSpace],
@@ -217,15 +201,12 @@ pub(crate) fn tool_occurrence_losses(
         .collect()
 }
 
-/// The component that the context of a body operand names.
 struct OperandComponent<'a> {
     record_index: u64,
     blob_names: &'a [String],
 }
 
 impl OperandComponent<'_> {
-    /// The history of the component in the document with the prefix
-    /// `document`, when it has exactly one.
     fn history<'h>(&self, document: &str, histories: &'h [AsmHistory]) -> Option<&'h AsmHistory> {
         let [blob] = self.blob_names else {
             return None;
@@ -263,7 +244,6 @@ fn component<'a>(
         })
 }
 
-/// The Design id and the selector that the body recipe of `operand` stores.
 fn recipe_design_link(
     operand: &DesignBodyRecipeOperand,
     recipes: &[ConstructionRecipe],
@@ -282,9 +262,6 @@ fn recipe_design_link(
     ))
 }
 
-/// The one body of `history` that has each design link as its last link in
-/// some state, or `None` where several bodies have it, and whether a group of
-/// that link states another length than that of its Design id.
 fn last_design_links(history: &AsmHistory) -> FastMap<(String, i64), Option<(i64, bool)>> {
     let mut links = FastMap::<(String, i64), Option<(i64, bool)>>::default();
     for link in history

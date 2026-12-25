@@ -196,9 +196,6 @@ pub(crate) fn bind_scope_histories(
 
 type ScopeCandidates<'a> = (&'a DesignParameterScope, Vec<&'a AsmHistory>);
 
-/// Scopes with one state pair that fits as many histories as there are such
-/// scopes each read a different history: a scope takes the one candidate
-/// that no other scope of the pair holds. Returns whether it bound a scope.
 fn bind_by_state_pair_groups(
     candidates: &[ScopeCandidates<'_>],
     resolved: &mut HashMap<String, String>,
@@ -302,9 +299,6 @@ impl TimelinePositions {
         Self(positions)
     }
 
-    /// Whether `earlier` comes before `later` in the item run of one
-    /// timeline. A scope that no timeline lists precedes nothing and follows
-    /// nothing.
     fn precedes(&self, earlier: &DesignParameterScope, later: &DesignParameterScope) -> bool {
         let position = |scope: &DesignParameterScope| {
             let stream = crate::ids::native_stream(&scope.id)?;
@@ -319,13 +313,6 @@ impl TimelinePositions {
     }
 }
 
-/// A history's states form one chain, so the scope that leaves a state in a
-/// history comes before the scope that continues from it there, in the
-/// feature timeline. When a scope bound to a history continues from a state
-/// that several scopes leave, none of them yet bound to that history, and
-/// exactly one of those scopes precedes it in the timeline and has that
-/// history among its candidates, that scope takes the history. Returns
-/// whether it bound a scope.
 fn bind_producers_of_consumed_states(
     candidates: &[ScopeCandidates<'_>],
     positions: &TimelinePositions,
@@ -373,10 +360,6 @@ fn bind_producers_of_consumed_states(
     bound
 }
 
-/// Whether the body map does not contradict that one of `candidates` is the
-/// history of the saved result bodies of `scope`: of several candidates it
-/// names one for them all, and it names no other blob than that of a sole
-/// candidate for any of them.
 fn confirms_results(
     scope: &crate::records::feature::scope::DesignParameterScope,
     body_bindings: &[&crate::records::bodies::DesignBodyBinding],
@@ -397,7 +380,6 @@ fn confirms_results(
         .all(|binding| binding.blob_name().strip_prefix("BREP.") == source)
 }
 
-/// The one candidate history whose BREP blob holds a body suffix binding.
 fn unique_suffix_history<'h>(
     body_bindings: &[&crate::records::bodies::DesignBodyBinding],
     suffix: u64,
@@ -419,8 +401,6 @@ fn unique_suffix_history<'h>(
     matching.next().is_none().then_some(history.id.as_str())
 }
 
-/// The one candidate history whose BREP blob holds each of the body suffixes
-/// `suffixes`.
 fn suffixes_history<'h>(
     suffixes: impl Iterator<Item = u64>,
     body_bindings: &[&crate::records::bodies::DesignBodyBinding],
@@ -436,8 +416,6 @@ fn suffixes_history<'h>(
         .then_some(history_id)
 }
 
-/// The one candidate history whose BREP blob holds every stored result body
-/// of a Base Feature scope.
 fn stored_result_history<'h>(
     scope: &crate::records::feature::scope::DesignParameterScope,
     body_bindings: &[&crate::records::bodies::DesignBodyBinding],
@@ -451,8 +429,6 @@ fn stored_result_history<'h>(
     )
 }
 
-/// The one candidate history whose BREP blob holds every saved result body of
-/// a derived base scope.
 fn derived_result_history<'h>(
     scope: &crate::records::feature::scope::DesignParameterScope,
     body_bindings: &[&crate::records::bodies::DesignBodyBinding],
@@ -465,8 +441,6 @@ fn derived_result_history<'h>(
     )
 }
 
-/// The one candidate history whose BREP blob holds every body node referenced
-/// by a Combine scope.
 fn combine_body_node_history<'h>(
     scope: &crate::records::feature::scope::DesignParameterScope,
     body_bindings: &[&crate::records::bodies::DesignBodyBinding],

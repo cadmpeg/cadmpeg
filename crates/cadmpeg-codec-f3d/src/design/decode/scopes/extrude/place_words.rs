@@ -14,8 +14,6 @@ const SECOND_REFERENCE: usize = payload::SECOND_SIDE_OFFSET_REFERENCE - payload:
 const PLAIN_REFERENCE_LEN: usize =
     payload::FIRST_SIDE_TARGET_WORD - payload::FIRST_SIDE_OFFSET_REFERENCE;
 
-/// The offset of the extent value of each side of `prologue` that can end at a
-/// target.
 fn target_extents(prologue: DesignExtrudePrologue) -> [Option<u64>; 2] {
     let (DesignExtrudePrologue::ReferenceAware {
         direction_face_extend_values: [direction, _],
@@ -49,8 +47,6 @@ fn target_extents(prologue: DesignExtrudePrologue) -> [Option<u64>; 2] {
     [first, second]
 }
 
-/// The word behind the offset reference that starts `reference` bytes after the
-/// target extent at `extent_at`.
 fn target_word(
     bytes: &[u8],
     extent_at: u64,
@@ -75,7 +71,6 @@ fn target_word(
     View::u32_le_at(bytes, reference_at.checked_add(length)?)
 }
 
-/// The target words of the sides of `prologue` that end at a target.
 pub(crate) fn exact_extrude_target_words(
     bytes: &[u8],
     prologue: DesignExtrudePrologue,
@@ -90,13 +85,10 @@ pub(crate) fn exact_extrude_target_words(
     words.is_stated().then_some(words)
 }
 
-/// Whether the meaning of the target words `1` and `2` is settled for
-/// `prologue`.
 pub(crate) fn settles_target_words(prologue: DesignExtrudePrologue, typed: bool) -> bool {
     !typed && matches!(prologue, DesignExtrudePrologue::ReferenceAware { .. })
 }
 
-/// Whether [`exact_extrude_target_words`] can state `words` for `prologue`.
 pub(crate) fn extrude_target_words_admitted(
     words: DesignExtrudeTargetWords,
     prologue: DesignExtrudePrologue,

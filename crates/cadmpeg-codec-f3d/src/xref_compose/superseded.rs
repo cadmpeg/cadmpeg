@@ -10,13 +10,6 @@ use crate::design::components::LocalComponentSources;
 use crate::ids::native_stream;
 use crate::records::xref::XrefReference;
 
-/// Marks each own pose whose occurrence chain is the present chain of no
-/// instance.
-///
-/// The component that holds the placement decides the mark. A placement whose
-/// owner is not known, or has no unique instantiated component, gets no mark,
-/// and neither does a chain that cannot be followed: one with a record that is
-/// no decoded occurrence, or an occurrence of an unknown component.
 pub(crate) fn mark(
     references: &mut [XrefReference],
     sources: &LocalComponentSources<'_>,

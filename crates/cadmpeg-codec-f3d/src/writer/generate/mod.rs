@@ -51,16 +51,11 @@ use reduce::{DroppedRecords, Failure, Reduction, Stage};
 use smbh::encode_smbh;
 const DESIGN_BULK: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 
-/// What [`write_new`] wrote: the model arenas it carries and the losses it
-/// charged for the content it dropped or degraded.
 pub(super) struct Generated {
     pub(super) coverage: ArenaDispositions,
     pub(super) native: NativeDispositions,
     pub(super) losses: Vec<LossNote>,
-    /// Whether the file holds the current geometry in the geometry-true
-    /// form where the request names the history-true form.
     pub(super) geometry_true: bool,
-    /// What became of each feature, where no native Design record states it.
     pub(super) lowering: Option<LoweringReport>,
 }
 
@@ -167,10 +162,6 @@ pub(super) fn write_new(
     })
 }
 
-/// Whether `stage` writes `target` (one body of the document, or the
-/// document) on its own without native records: with the carrier metadata
-/// only those records carry cleared, as the reduction clears it once they are
-/// dropped.
 fn writes_alone(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -215,7 +206,6 @@ fn encode_brep(
     encode_smbh(target, native, attributes, ctx)
 }
 
-/// The parts of the document one [`attempt`] writes.
 struct AttemptForm<'a> {
     /// Whether the native Design records are written.
     write_design: bool,
@@ -233,7 +223,6 @@ struct AttemptForm<'a> {
     configuration_source: &'a design::configurations::Source,
 }
 
-/// Write `target` once in `form`. A failure names the stage that failed.
 fn attempt(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -673,10 +662,6 @@ fn attempt(
     })
 }
 
-/// What one attempt wrote: the arena coverage, the losses of the design
-/// scope's records, and, where it regenerated the native parameter records
-/// from the neutral parameters, the ids of those the written records
-/// restate, and what became of the features of a written design scope.
 struct Attempted {
     coverage: ArenaDispositions,
     losses: Vec<LossNote>,
@@ -684,8 +669,6 @@ struct Attempted {
     lowering: Option<LoweringReport>,
 }
 
-/// The snapshot stream of a Base Feature design: the B-rep stream of
-/// `target` whose bodies carry no name and the ASM body key `-1`.
 fn snapshot_stream(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
@@ -703,8 +686,6 @@ fn snapshot_stream(
     design::history::snapshot(&encode_brep(ctx, target, &unnamed, &attributes)?)
 }
 
-/// The losses of the appearances of a Base Feature archive, whose Protein
-/// package is the design's own.
 fn appearance_losses(target: &CadIr) -> Vec<LossNote> {
     reduce::named_loss(
         crate::loss::F3dLossCode::WriterAppearanceOmitted,
@@ -720,18 +701,14 @@ fn appearance_losses(target: &CadIr) -> Vec<LossNote> {
     .collect()
 }
 
-/// The folder of the design asset that holds its configuration documents.
 const CONFIGURATION_FOLDER: &str = "DesignConfigurationTable.BlobParts";
-/// The largest value of a ZIP u16 length field.
 const ZIP_U16_FIELD_MAX: usize = 0xFFFF;
-/// The fixed fields of a ZIP local file header, its signature included.
 const ZIP_LOCAL_HEADER_BYTES: usize = 30;
 /// The longest entry name the archive writer accepts: the `zip` crate
 /// writes a local header and its name only when together they are less
 /// than the u16 maximum.
 const ENTRY_NAME_LIMIT: usize = ZIP_U16_FIELD_MAX - 1 - ZIP_LOCAL_HEADER_BYTES;
 
-/// Why a configuration document is written under another entry name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum EntryNameFault {
     /// The name is longer than a ZIP local header holds.
@@ -762,11 +739,6 @@ impl EntryNameFault {
     }
 }
 
-/// The entry name each configuration document is written under, with the
-/// fault of its own name where that differs: its own name where the
-/// container holds it in the design folder as the first of its spelling,
-/// and otherwise a free name in the design's configuration folder that keeps
-/// its base name where it can.
 fn configuration_entry_names(
     configurations: &[crate::records::configuration::DesignConfiguration],
 ) -> Vec<(String, Option<EntryNameFault>)> {
@@ -813,8 +785,6 @@ fn configuration_entry_names(
         .collect()
 }
 
-/// Why `name` cannot be written as an entry of the design asset, apart from
-/// a repeat.
 fn entry_name_fault(name: &str) -> Option<EntryNameFault> {
     if name.len() > ENTRY_NAME_LIMIT {
         Some(EntryNameFault::ContainerWidth)
@@ -829,7 +799,6 @@ fn entry_name_fault(name: &str) -> Option<EntryNameFault> {
     }
 }
 
-/// The members of a written archive.
 enum ArchiveEntries<'a> {
     /// The generic form: the history stream, the configurations, one Design
     /// segment and one Protein package per appearance.
@@ -913,8 +882,6 @@ fn write_archive<W: Write + Seek>(
     Ok(())
 }
 
-/// Mark every geometry arena of `coverage` reported: the design writes no
-/// B-rep stream.
 fn omit_geometry(coverage: &mut ArenaDispositions) {
     for arena in [
         &mut coverage.bodies,
@@ -936,18 +903,6 @@ fn omit_geometry(coverage: &mut ArenaDispositions) {
     }
 }
 
-/// What [`write_new`] does with each model arena.
-/// `subds`, assets and tessellations are `Dropped`: the reduction removes
-/// them and charges a loss naming each. Configurations use the native Design writer or the
-/// timeline's table writer, which reports each value it cannot carry, and
-/// [`Reduction::finish_configurations`] charges them where neither writes.
-/// Where the root definition's design scope is written (`neutral`), its
-/// scopes, containers, features and parameters are `Reported`: the design
-/// module charges a loss for each record it does not write. A copied native
-/// design segment (`write_design`) carries the parameters. It holds no
-/// feature scope and no sketch placement, which a design scope, container,
-/// feature or sketch is read from, so those are `Omitted`: the omission
-/// names each one.
 fn coverage(write_design: bool, neutral: bool, appearances: ArenaDisposition) -> ArenaDispositions {
     use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     let configurations = if write_design { Reported } else { Dropped };

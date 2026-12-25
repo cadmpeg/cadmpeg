@@ -15,7 +15,6 @@ fn dropped(ir: &mut CadIr, starts: impl Fn(Carrier<'_>) -> bool) -> Vec<DroppedC
         .expect("the reference walk stays within its nesting limit")
 }
 
-/// The unit cube, and beside it a surface that sums two curves.
 fn cube_beside_a_sum_surface() -> CadIr {
     let mut ir = crate::examples::unit_cube().expect("the example builds");
     let sum = crate::examples::directed_subd_sum().expect("the example builds");

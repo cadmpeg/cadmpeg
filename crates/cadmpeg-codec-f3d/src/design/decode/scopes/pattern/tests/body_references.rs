@@ -2,9 +2,6 @@
 //! Body references and the Compute option of rectangular-pattern
 //! distribution blocks.
 
-/// `distribution_payload` with `bodies` marked body references, eight zero
-/// bytes and the Compute option `compute` in place of the twelve zero bytes
-/// and u32 `2`.
 fn body_payload(
     v_direction: Option<u32>,
     bodies: &[u32],

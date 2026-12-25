@@ -11,8 +11,6 @@ use crate::test_support::carchive::{
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 
-/// A `moFavoriteHandle_c` with empty strings and flag word `0x380096` (bit 7
-/// set), `tail` zero bytes after its last `CString`, then `next`.
 fn bit7_handle(tail: usize, next: &[u8]) -> (Vec<u8>, usize) {
     const EMPTY: [u8; 4] = [0xff, 0xfe, 0xff, 0];
     let mut bytes = favourite_handle_head(40);
@@ -27,7 +25,6 @@ fn bit7_handle(tail: usize, next: &[u8]) -> (Vec<u8>, usize) {
     (bytes, end)
 }
 
-/// The reader position after `favhandle` reads `bytes` at `version`.
 fn favhandle_end(bytes: &[u8], version: Option<u32>) -> usize {
     read_with(bytes, version, |reader| {
         favhandle(reader).expect("the handle reads");
@@ -60,8 +57,6 @@ fn a_swversion_13000_bit_7_tail_is_14_bytes_before_an_object_at_14() {
     assert_eq!(favhandle_end(&bytes, Some(13000)), end);
 }
 
-/// A `moFavoriteHandle_c` body up to its tail: the head with a 40-byte block, `last` as the last
-/// value when it is `Some`, and a class declaration.
 fn favourite_handle(last: Option<&[u8]>) -> Vec<u8> {
     let mut bytes = favourite_handle_head(40);
     if let Some(last) = last {
@@ -167,7 +162,6 @@ fn a_favourite_handle_in_a_sketch_from_10000_keeps_its_40_byte_block() {
     }
 }
 
-/// The head of a favourite handle with a 40-byte block, an empty `CString` and `flag`.
 fn favourite_handle_with_flag(flag: u32) -> Vec<u8> {
     let mut bytes = favourite_handle_head(40);
     bytes.extend([0xff, 0xfe, 0xff, 0x00]);
@@ -175,7 +169,6 @@ fn favourite_handle_with_flag(flag: u32) -> Vec<u8> {
     bytes
 }
 
-/// The position after the favourite handle `bytes` that `favhandle` reads.
 fn favourite_handle_end(bytes: &[u8]) -> Result<usize, Stop> {
     with_display_reader(bytes, |r| favhandle(r).map(|_| r.p))
 }
@@ -285,8 +278,6 @@ fn favourite_handle_head_before_9000(lead: Option<usize>) -> Vec<u8> {
     bytes
 }
 
-/// [`favourite_handle_head_before_9000`], flag word `0x200`, its 46 bytes and a display object; returns the bytes and
-/// the end of the handle.
 fn plain_favourite_handle_before_9000(lead: Option<usize>) -> (Vec<u8>, usize) {
     let mut bytes = favourite_handle_head_before_9000(lead);
     bytes.extend(0x200_u32.to_le_bytes());
@@ -366,10 +357,8 @@ fn a_favourite_handle_below_9000_writes_8_bytes_after_its_flagged_string() {
     }
 }
 
-/// The declaration of a display class.
 const ANGULAR_DISPLAY: &[u8] = b"\xff\xff\x01\x00\x15\x00moDisplayAngularDim_c";
 
-/// A favourite handle with the zero flag word after `head`, the 42 bytes `tail` and `next`.
 fn zero_flag_handle_after(head: Vec<u8>, tail: [u8; 42], next: &[u8]) -> (Vec<u8>, usize) {
     let mut bytes = head;
     bytes.extend(0_u32.to_le_bytes());
@@ -380,14 +369,12 @@ fn zero_flag_handle_after(head: Vec<u8>, tail: [u8; 42], next: &[u8]) -> (Vec<u8
     (bytes, flag_end)
 }
 
-/// The 42 bytes of the zero-flag tail: 36 zero bytes and six further bytes.
 fn zero_flag_tail() -> [u8; 42] {
     let mut tail = [0; 42];
     tail[36..40].copy_from_slice(&0xcccc_cccd_u32.to_le_bytes());
     tail
 }
 
-/// A favourite handle of a file before 11000 with the zero flag word, the 42-byte tail and `next`.
 fn zero_flag_handle(next: &[u8]) -> (Vec<u8>, usize) {
     zero_flag_handle_after(favourite_handle_head(40), zero_flag_tail(), next)
 }
@@ -495,7 +482,6 @@ fn the_forty_byte_tail_needs_swversion_9000_36_zero_bytes_and_an_object_in_the_s
     }
 }
 
-/// A favourite handle with empty strings and a flag word with bit 7 set, led by `lead` zero bytes.
 fn flagged_handle(lead: usize) -> Vec<u8> {
     let empty = [0xff, 0xfe, 0xff, 0x00];
     let mut bytes = favourite_handle_head(40);
@@ -520,8 +506,6 @@ fn a_flag_word_with_bit_seven_ends_after_its_string_with_and_without_the_zero_le
     }
 }
 
-/// A flag word `1`, u32 `word`, three zero bytes and a pair of view frames: u32 `1`, u16 `0`,
-/// then a flag byte `1`, twelve f64 and f64 `1`, a zero byte and the second frame.
 fn word_frames(word: u32, scale: f64) -> (Vec<u8>, usize) {
     let mut bytes = word.to_le_bytes().to_vec();
     bytes.extend([0; 3]);

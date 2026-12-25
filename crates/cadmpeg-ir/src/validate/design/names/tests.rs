@@ -21,9 +21,6 @@ use crate::CadIr;
 
 const UNORDERED: &str = "which the named state does not depend on";
 
-/// The fixture whose first face is named by the feature `proto` of the
-/// definition `child`, and whose body is `instance` bodies of the occurrence
-/// of `child` where `instance` holds, and the part's own body otherwise.
 fn named_by_prototype(instance: bool) -> CadIr {
     let mut ir = document();
     let body = body(&ir);
@@ -99,9 +96,6 @@ fn a_name_on_an_instance_body_mentions_the_features_of_the_placed_prototype() {
     );
 }
 
-/// The fixture with its extrude in a container `folded` of its own, a flat
-/// pattern in place of its fillet, whose fixed face is pinned to `position`,
-/// and a face of the current geometry that the extrude names.
 fn flat_pattern(position: Position) -> CadIr {
     let mut ir = document();
     let timeline = |key: &str, member: &str| Container::Ordered {

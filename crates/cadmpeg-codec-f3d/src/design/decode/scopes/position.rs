@@ -20,8 +20,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::BTreeSet;
 
 pub(crate) const TYPE_GUID: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
-/// The operation base type of the scope classes. Its version selects the end of
-/// the Position suffix.
 const OPERATION_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
 pub(crate) const KIND: &str = "Position";
 pub(super) const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
@@ -43,8 +41,6 @@ pub(super) fn registered(
         .flatten()
 }
 
-/// The version of the operation base type, when the segment has one type row for
-/// it.
 pub(super) fn operation_base_version(
     rows: &std::collections::HashMap<u32, &crate::records::entity_header::SegmentType>,
 ) -> Option<u32> {
@@ -69,8 +65,6 @@ pub(super) fn admits_locator_version(position: DesignPositionVersion, locator: u
 /// operation base type.
 const LONG_SUFFIX_ZEROS: usize = suffix::ZERO_TAIL_VALUE.len();
 
-/// Whether the target reference of `row` stores the text of a type GUID after
-/// its record index.
 fn stores_inline_guid(bytes: &[u8], row: &DesignCapturedPosition) -> bool {
     usize::try_from(row.target.offset)
         .ok()
@@ -166,8 +160,6 @@ pub(super) fn assumptions(
     })
 }
 
-/// The loss for those of `records`, the Position records of one stream, that no
-/// scope of the stream reads.
 pub(super) fn records_without_scope(
     records: impl Iterator<Item = u32>,
     scopes: &[DesignParameterScope],
@@ -251,8 +243,6 @@ pub(in crate::design) fn decode(
     }
 }
 
-/// `positions` with the operand path of each row target; `None` when the record
-/// does not fill its scope.
 fn with_paths(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -287,7 +277,6 @@ fn with_paths(
     Ok(positions.valid_for_scope(scope).then_some(positions))
 }
 
-/// The `count` rows that fill `view`.
 fn read_rows(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -320,14 +309,12 @@ fn read_rows(
     Ok(view.is_empty().then_some(rows))
 }
 
-/// The offset of the null GUID text whose Position suffix ends at `end`.
 fn suffix_identity_at(bytes: &[u8], end: usize, operation_base: Option<u32>) -> Option<usize> {
     suffix_zero_counts(operation_base)
         .iter()
         .find_map(|zeros| identity_before_zeros(bytes, end, *zeros))
 }
 
-/// The offset of the null GUID text that `zeros` zero bytes before `end` follow.
 fn identity_before_zeros(bytes: &[u8], end: usize, zeros: usize) -> Option<usize> {
     let at = end.checked_sub(suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH + zeros)?;
     let mut tail = View::over_retained(bytes).child(at, end)?;
@@ -342,8 +329,6 @@ fn identity_before_zeros(bytes: &[u8], end: usize, zeros: usize) -> Option<usize
     (tail.take(zeros)?.iter().all(|byte| *byte == 0) && tail.is_empty()).then_some(at)
 }
 
-/// Whether an empty reference table counted at `count_at` follows a Position
-/// suffix.
 pub(super) fn empty_reference_table_at(
     bytes: &[u8],
     count_at: usize,
@@ -353,8 +338,6 @@ pub(super) fn empty_reference_table_at(
         && suffix_identity_at(bytes, count_at, operation_base).is_some()
 }
 
-/// The end of the rows of a scope whose reference count is at the end of
-/// `bytes`.
 fn rows_end(
     bytes: &[u8],
     version: DesignPositionVersion,
@@ -370,7 +353,6 @@ fn rows_end(
     }
 }
 
-/// The prefix, the view that starts at the first row, and the row count.
 fn read_prefix<'a>(
     ctx: &DecodeContext<'_>,
     bytes: &'a [u8],
@@ -435,9 +417,7 @@ fn single_row<'a>(
     Some((view, count))
 }
 
-/// Two null references, the selector, and the freedom count.
 const JOINT_MIN_LEN: usize = 2 + 4 + 4;
-/// A freedom with a null reference.
 const FREEDOM_MIN_LEN: usize = FREEDOM_FIXED_LEN + 1;
 
 fn read_joint(
@@ -466,7 +446,6 @@ fn read_joint(
     })
 }
 
-/// Charge one record of a joint list and the text of its `encoded` bytes.
 fn keep<T>(ctx: &DecodeContext<'_>, encoded: usize) -> Option<()> {
     ctx.retain_bytes(
         u64_from_index(std::mem::size_of::<T>() + 2 * encoded),

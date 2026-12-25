@@ -25,7 +25,6 @@ pub(in crate::topology) fn id<T: From<Identity>>(kind: &str, key: &str) -> T {
         .into()
 }
 
-/// The unit cube under identities of its own.
 pub(in crate::topology) fn twin() -> Topology {
     let text = unit_cube()
         .expect("the example builds")
@@ -35,7 +34,6 @@ pub(in crate::topology) fn twin() -> Topology {
     CadIr::from_json(&text).expect("the text reads").geometry
 }
 
-/// Adds the curve `key`, a copy of the first curve.
 pub(in crate::topology) fn add_curve(geometry: &mut Topology, key: &str) -> CurveId {
     let mut curve = geometry.curves[0].clone();
     curve.id = id("curve", key);
@@ -43,7 +41,6 @@ pub(in crate::topology) fn add_curve(geometry: &mut Topology, key: &str) -> Curv
     id("curve", key)
 }
 
-/// The placed curve that `pieces` make one after the other.
 pub(in crate::topology) fn placed_composite(pieces: &[CurveId]) -> CurveGeometry {
     let segments = pieces
         .iter()
@@ -73,9 +70,6 @@ fn add_vertex(geometry: &mut Topology, key: &str) -> VertexId {
     id("vertex", key)
 }
 
-/// The unit cube with one more use of each kind: a composite curve on an edge,
-/// a curve on a coedge, a loop of one vertex whose parameter curve states a
-/// support, a wire edge and a free vertex.
 fn cube_with_every_use() -> Topology {
     let mut geometry = unit_cube().expect("the example builds").geometry;
     let line = add_curve(&mut geometry, "piece-a");

@@ -3,7 +3,6 @@
 use super::*;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 
-/// The plane at height `z` with normal +Z and U along +X.
 fn plane_at(z: f64) -> SolvedSurfaceGeometry {
     SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(

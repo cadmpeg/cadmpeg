@@ -98,8 +98,6 @@ fn native_record_text_refuses_the_retained_limit() {
     assert_eq!(json::to_vec(&records[0]).unwrap(), json);
 }
 
-/// A refused record is a finding with its cause. A read that the resource
-/// policy refuses says nothing about the record.
 #[test]
 fn a_conversion_error_is_a_finding_and_a_nested_resource_limit_is_none() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -134,7 +132,6 @@ fn a_conversion_error_is_a_finding_and_a_nested_resource_limit_is_none() {
     ));
 }
 
-/// Two equal identities and one identity that sorts before them.
 fn sort_fixture() -> Vec<serde_json::Value> {
     vec![
         cadmpeg_core::json!({"id":"test:native:record#same","ordinal":1}),
@@ -434,9 +431,6 @@ fn deeply_nested_native_values_survive_every_stored_record_reader() {
     );
 }
 
-/// The bound belongs to the value, so it is stated where a caller-owned map
-/// enters the record. Every reader of a constructed record — `Serialize`,
-/// `fields`, `field`, `to_typed` and `Drop` — then descends a bounded value.
 #[test]
 fn a_field_nested_past_the_native_bound_never_enters_a_record() {
     use crate::native::{NativeConvertError, MAX_NATIVE_NESTING_DEPTH};
@@ -571,8 +565,6 @@ fn native_identity_admission_is_shared_by_all_construction_paths() {
     assert_eq!(record.id(), id);
 }
 
-/// The infallible constructor takes fields that state their own shape, so its
-/// records read back through the fallible one without measurement.
 #[test]
 fn flat_fields_build_a_record_no_reader_has_to_measure() {
     use crate::native::NativeField;
@@ -708,11 +700,6 @@ fn native_records_use_own_ids_for_counts_diff_and_validation() {
         .any(|finding| finding.message == "entity id is not globally unique"));
 }
 
-/// The streaming canonical serializer must render the byte-exact text of the
-/// `serde_json::to_value` route it replaced for a record of finite numbers:
-/// recursively sorted object keys, `f32` widened to `f64`, and externally
-/// tagged enum forms. A non-finite number, which that route wrote as `null`,
-/// is refused by its path.
 #[test]
 fn from_typed_matches_value_tree_canonical_text() {
     #[derive(Serialize)]
@@ -784,7 +771,6 @@ fn from_typed_matches_value_tree_canonical_text() {
     assert_eq!(json::to_string(&native).unwrap(), expected);
 }
 
-/// The refusal message a typed record holding a non-finite number converts to.
 fn non_finite_refusal<T: Serialize>(record: &T) -> String {
     let error = crate::native::NativeNamespace::default()
         .set_arena(

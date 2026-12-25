@@ -29,7 +29,6 @@ use crate::design::sketches::{
     SketchPatternDirection as Direction, SketchPatternDistance, SketchRectangularPattern,
 };
 
-/// The decoded name of `kind`, and what it states.
 pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
     use StatedRelation as Stated;
     fn entities(ids: &[SketchEntityId]) -> Vec<Place<'_, SketchEntityId>> {
@@ -240,7 +239,6 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
     }
 }
 
-/// The parameter of the dimension `kind`.
 pub(super) fn parameter(kind: &Kind) -> Option<&ParameterId> {
     match kind {
         Kind::Distance { parameter, .. }
@@ -286,7 +284,6 @@ pub(super) fn parameter(kind: &Kind) -> Option<&ParameterId> {
     }
 }
 
-/// The polygon or the offset with `value` that states `kind`.
 pub(super) fn compound(
     kind: &Kind,
     value: Option<&ScalarDimension>,
@@ -316,15 +313,8 @@ pub(super) fn compound(
     }
 }
 
-/// How the design binds the parameter of a pattern that has `value`: the
-/// parameter where its record stores `value`, negated where its record
-/// stores the opposite value, and none where the scope has no design
-/// parameter of its id and kind.
 pub(super) type Bind<'b> = dyn Fn(&ParameterId, ValueKind, f64) -> Option<bool> + 'b;
 
-/// The pattern that states `kind`, and whether it binds no design parameter
-/// for a parameter that the source names; a pattern states the value it
-/// evaluates where it binds none.
 pub(super) fn pattern(
     kind: &Kind,
     points: &Points<'_>,
@@ -345,11 +335,9 @@ pub(super) fn pattern(
     Some((SketchRelation::Pattern(Box::new(pattern)), unbound))
 }
 
-/// The bound parameter of a value, and whether it is negated.
 type Dimensioned<'d> =
     dyn FnMut(Option<&ParameterId>, ValueKind, f64) -> Option<(ParameterId, bool)> + 'd;
 
-/// `value` as a dimension of `T`: its bound parameter, else the value.
 fn quantity<T>(
     dimension: &mut Dimensioned<'_>,
     parameter: Option<&ParameterId>,
@@ -364,7 +352,6 @@ fn quantity<T>(
     })
 }
 
-/// The count of a run of `count` instances, the seed included.
 fn count(
     dimension: &mut Dimensioned<'_>,
     parameter: Option<&ParameterId>,
@@ -446,9 +433,6 @@ fn circular(
     })
 }
 
-/// A rectangular pattern translates its seed along two directions; the
-/// instance at `rows[i][j]` is `i` steps along the first and `j` along the
-/// second. A direction whose spacing is negative runs the other way.
 fn rectangular(
     pattern: &SketchRectangularPattern,
     dimension: &mut Dimensioned<'_>,
@@ -525,9 +509,6 @@ fn axis(
     })
 }
 
-/// The polygon on `members`: its center is the one member without which the
-/// other members, in member order, close a ring in which the line that joins
-/// each two consecutive vertices is one edge.
 fn polygon(members: &[SketchEntityId], points: &Points<'_>) -> Option<SketchRelation<Planar>> {
     let ring = |center: usize| {
         let vertices = members
@@ -557,10 +538,6 @@ fn polygon(members: &[SketchEntityId], points: &Points<'_>) -> Option<SketchRela
     }))
 }
 
-/// The offset of `pairs` at `distance`, which is against the offset where
-/// `negated`. The neutral distance is signed along the left normal of the
-/// unreversed source, so the pairs of the other source direction are a
-/// further offset at the opposite distance.
 fn offset(
     pairs: &[SketchOffsetPair],
     distance: Dimension<Length>,
@@ -590,7 +567,6 @@ fn offset(
     ))
 }
 
-/// The operands that the record of the native relation `kind` stores.
 pub(super) fn stored(kind: &Kind, points: &Points<'_>, at: &Anchor) -> Vec<Operand<Planar>> {
     match kind {
         Kind::Native { operands, .. } => {
@@ -600,13 +576,10 @@ pub(super) fn stored(kind: &Kind, points: &Points<'_>, at: &Anchor) -> Vec<Opera
     }
 }
 
-/// `name` in the namespace of the codec.
 pub(super) fn qualified(name: &str) -> NonBlankString {
     cadmpeg_core::nonblank_literal!("f3d:").with_suffix(name.strip_prefix("f3d:").unwrap_or(name))
 }
 
-/// `stored` as operands: the entity that `entity` gives for its record, else
-/// a pick that names the record.
 pub(super) fn native_operands<S: SketchSpace>(
     stored: &[SketchNativeOperand],
     at: &Anchor,
@@ -623,8 +596,6 @@ pub(super) fn native_operands<S: SketchSpace>(
         .collect()
 }
 
-/// What the record of `kind` stores beside the relation: the properties of a
-/// native relation, its state, and what it stores of its operands.
 pub(super) fn native_options(kind: &Kind) -> NativeOptions {
     let mut options = NativeOptions::new();
     if let Kind::Native {
@@ -642,8 +613,6 @@ pub(super) fn native_options(kind: &Kind) -> NativeOptions {
     options
 }
 
-/// Insert into `options` the state of a native relation and what its record
-/// stores of `operands` beside the records that they name.
 pub(super) fn stored_options(
     state: Option<u64>,
     operands: &[SketchNativeOperand],

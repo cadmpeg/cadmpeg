@@ -38,7 +38,6 @@ use crate::families::standard::records::{
     StandardSurfaceRecord,
 };
 
-/// Membership and circle-fit residual in millimetres.
 pub(super) const CARRIER_TOL: f64 = 2.0e-3;
 const ANGLE_SLACK: f64 = 1.0e-9;
 const NEWELL_PARALLEL: f64 = 1.0e-6;
@@ -82,7 +81,6 @@ pub(super) enum CurveForm {
 }
 
 pub(super) struct ClosedSolid {
-    /// Start of the face rows whose display triangles bound this solid.
     pub(super) mesh_face_start: Option<usize>,
     pub(super) vertices: Vec<[f64; 3]>,
     pub(super) ends: Vec<(usize, usize)>,
@@ -110,7 +108,6 @@ pub(super) fn decode(
     emit(std::slice::from_ref(&solid))
 }
 
-/// The point-run tables and the vertex table that follow `run`.
 pub(super) fn parse_tables(main: &[u8], run: &FbbFaceRun) -> Option<Tables> {
     let face_count = run.face_count();
     if face_count == 0 {
@@ -222,7 +219,6 @@ fn assemble(main: &[u8], surfaces: &[u8]) -> Option<ClosedSolid> {
     })
 }
 
-/// Center and half extents of the box of one face.
 pub(super) fn aabb_of(bounds: &StandardFaceBounds) -> ([f64; 3], [f64; 3]) {
     (
         bounds.aabb_center.map(FiniteReal::get),
@@ -371,7 +367,6 @@ fn curve_form(row: &[[f64; 3]]) -> Option<CurveForm> {
     fit_circle_curve(row)
 }
 
-/// The line through both ends of `row`.
 pub(super) fn line_form(row: &[[f64; 3]]) -> Option<CurveForm> {
     let start = *row.first()?;
     let direction = sub(*row.last()?, start);
@@ -739,7 +734,6 @@ fn orient_loop(ring: &mut [CoedgeUse], samples: &[[f64; 3]], face: &FaceCarrier)
     }
 }
 
-/// The unit normal of an analytic carrier at `point`.
 pub(super) fn normal_of(point: [f64; 3], geometry: &SurfaceGeometry) -> Option<[f64; 3]> {
     match geometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) => {
@@ -816,7 +810,6 @@ pub(super) fn normal_of(point: [f64; 3], geometry: &SurfaceGeometry) -> Option<[
     }
 }
 
-/// The number of points, edges, and faces of the solids before one solid.
 #[derive(Default)]
 struct Emitted {
     vertices: usize,
@@ -824,7 +817,6 @@ struct Emitted {
     faces: usize,
 }
 
-/// One body per solid. Entity ordinals run through all solids.
 pub(super) fn emit(solids: &[ClosedSolid]) -> Result<Option<(CadIr, FaceFamilies)>, CodecError> {
     let mut ir = CadIr::empty();
     let mut face_families = FaceFamilies::default();
@@ -909,7 +901,6 @@ fn emit_boundary(
     Ok(Some(()))
 }
 
-/// The neutral curve of one edge, and the parameters of its ends.
 fn curve_geometry(curve: &CurveForm) -> Option<(SolvedCurveGeometry, [f64; 2])> {
     match curve {
         CurveForm::Line {
@@ -1059,7 +1050,6 @@ fn classify_loops(
     FaceLoops::classified(outer, inner)
 }
 
-/// Whether `point` lies on `geometry` within [`CARRIER_TOL`].
 pub(crate) fn on_surface(point: [f64; 3], geometry: &SurfaceGeometry) -> bool {
     geometry
         .solved()

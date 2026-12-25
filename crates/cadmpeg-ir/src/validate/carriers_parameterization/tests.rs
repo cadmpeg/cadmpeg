@@ -239,7 +239,6 @@ fn offset_over_the_nurbs_leaf() -> PcurveGeometry {
     )
 }
 
-/// A unit cube whose bottom coedge uses one nested pcurve over `range`.
 fn cube_with_one_coedge_pcurve(
     geometry: PcurveGeometry,
     range: [f64; 2],
@@ -304,9 +303,6 @@ fn a_coedge_range_outside_an_offset_pcurve_basis_domain_is_out_of_domain() {
     )));
 }
 
-/// A NURBS pcurve whose knot vector states no evaluable interval: the
-/// degree-th knot and the pole-count-th knot are equal, so
-/// `nurbs_pcurve_parameter_domain` answers `None`.
 fn undomained_nurbs_pcurve_leaf() -> PcurveGeometry {
     PcurveGeometry::Nurbs {
         nurbs: crate::geometry::pcurve::PcurveNurbs::from_lanes(
@@ -518,8 +514,6 @@ fn carrier_reachability_preserves_orphan_arena_order() {
     }
 }
 
-/// The `ParameterDomain` messages on the first edge after it states `range`
-/// on a subset of local span 1 whose carrier holds `cache`.
 fn subset_edge_domain_findings(range: [f64; 2], cache: Option<SolvedCurveGeometry>) -> Vec<String> {
     use crate::geometry::analytic::LineCurve;
     use crate::geometry::curve_payloads::SubsetCurveConstruction;
@@ -764,8 +758,6 @@ fn use_curve_on_a_procedural_carrier_with_no_cache_has_no_domain_finding() {
         .any(|finding| finding.message.contains("coedge use-curve")));
 }
 
-/// The `ParameterDomain` messages on the first edge and the first coedge
-/// after both state `range` on `geometry`.
 fn range_domain_findings(geometry: CurveGeometry, range: [f64; 2]) -> Vec<String> {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let curve_id = ir.geometry.edges[0].curve().cloned().unwrap();

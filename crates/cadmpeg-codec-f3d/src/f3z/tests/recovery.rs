@@ -428,8 +428,6 @@ fn failed_member_placed_by_two_parents_is_given_up_once() {
     assert_eq!(unreadable, 1);
 }
 
-/// The losses of an archive that say that a document places designs outside
-/// it. `members` gives each member after the root, with the member it places.
 fn external_components(root: &[&str], members: &[(&str, Option<&str>)]) -> Vec<String> {
     let references = root
         .iter()

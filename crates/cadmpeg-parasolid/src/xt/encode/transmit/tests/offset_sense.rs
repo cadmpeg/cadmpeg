@@ -14,12 +14,8 @@ use crate::test_support::derived::derived_model;
 use crate::xt::encode::write_transmit_stream;
 use crate::xt::node_kind::NodeKind;
 
-/// The signed model offset distance of the fixtures, in millimetres.
 const DISTANCE: f64 = 2.0;
 
-/// The cube with one bilinear NURBS plane, whose normal is reversed when
-/// `normal_reversed`, and an offset of that plane by [`DISTANCE`]. The first
-/// face lies on the offset with `face_sense`.
 fn offset_of_nurbs(normal_reversed: bool, face_sense: Sense) -> cadmpeg_ir::document::CadIr {
     let mut ir = example_cube();
     let rows = (0..2)
@@ -48,7 +44,6 @@ fn offset_of_nurbs(normal_reversed: bool, face_sense: Sense) -> cadmpeg_ir::docu
     ir
 }
 
-/// The header sense of the one written record of `kind`.
 fn header_sense(stream: &[u8], kind: u16) -> u8 {
     let records = framed(stream);
     let mut senses = records

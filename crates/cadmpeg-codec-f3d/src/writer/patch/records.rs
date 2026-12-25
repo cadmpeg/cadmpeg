@@ -326,8 +326,6 @@ pub(super) fn patch_design_body_keys(
     Ok(())
 }
 
-/// Applies `patch` to the record of each edit. `family` names the edit in the
-/// refusal for a missing record.
 fn patch_asm_records<T>(
     bytes: &mut [u8],
     edits: &BTreeMap<usize, T>,

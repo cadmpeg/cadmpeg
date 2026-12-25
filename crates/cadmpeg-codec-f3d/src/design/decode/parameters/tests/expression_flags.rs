@@ -2,8 +2,6 @@
 
 use super::*;
 
-/// A wide discriminator-6 owned dimension parameter with the given wide
-/// expression trailer.
 fn wide_owned(trailer: [u8; 11]) -> Vec<u8> {
     let mut frame = owned_dimension_record();
     widen_discriminator(&mut frame, 6);
@@ -12,8 +10,6 @@ fn wide_owned(trailer: [u8; 11]) -> Vec<u8> {
     frame
 }
 
-/// A wide discriminator-6 document parameter with the given wide expression
-/// trailer.
 fn wide_document(trailer: [u8; 11]) -> Vec<u8> {
     let mut frame = parameter_record(None, "12 mm", "User Parameter", Some("mm"), "uf", 1.2);
     widen_discriminator(&mut frame, 6);
@@ -95,8 +91,6 @@ fn a_wide_parameter_without_the_document_flag_can_have_the_null_owner() {
     }
 }
 
-/// A wide owned dimension parameter with family discriminator `discriminator`
-/// and the given expression trailer bytes.
 fn wide_owned_with(discriminator: u64, trailer: &[u8]) -> Vec<u8> {
     let mut frame = owned_dimension_record();
     widen_discriminator(&mut frame, discriminator);
@@ -105,9 +99,6 @@ fn wide_owned_with(discriminator: u64, trailer: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// A wide frame with discriminator 2 stores the eleven-byte wide trailer, and
-/// its nine-byte reading keeps its meaning. Discriminators 1 and 3 store no
-/// wide trailer.
 #[test]
 fn wide_frame_with_discriminator_2_reads_the_wide_trailer() {
     let read = |discriminator: u64, trailer: &[u8]| {
@@ -250,7 +241,6 @@ fn compact_owned_opaque_flag_frame_with_source_ordinal_three_keeps_its_owner() {
     assert!(parameter.comment().is_none());
 }
 
-/// A wide discriminator-6 text parameter with the given trailer and text value.
 fn wide_text(owner: Option<u32>, trailer: [u8; 11], text: &str) -> Vec<u8> {
     let kind = if owner.is_some() {
         "Text1-Text"
@@ -307,8 +297,6 @@ fn text_flag_admits_the_text_value_after_the_source_kind() {
     .is_none());
 }
 
-/// An eleven-byte discriminated parameter whose expression `1` is followed by
-/// `trailer`.
 fn discriminated(owner: Option<u32>, kind: &str, trailer: &[u8]) -> Vec<u8> {
     let mut frame = parameter_record(owner, "1", kind, None, "d4", 1.0);
     let expression_end = if owner.is_some() { 46 } else { 36 } + 4 + 2;
@@ -473,7 +461,6 @@ fn document_flag_selects_a_document_parameter_whatever_its_source_kind() {
     }
 }
 
-/// Each trailer form that has the fourth flag byte, with that byte set.
 fn fourth_flag_frames(owner: Option<u32>, kind: &str) -> Vec<Vec<u8>> {
     let mut wide = parameter_record(owner, "1", kind, None, "d4", 1.0);
     widen_discriminator(&mut wide, 6);
@@ -495,8 +482,6 @@ fn fourth_flag_frames(owner: Option<u32>, kind: &str) -> Vec<Vec<u8>> {
     frames
 }
 
-/// The fourth flag states that no record holds the parameter. It has that
-/// meaning only where the owner is null or the type table has no such record.
 #[test]
 fn the_fourth_flag_states_a_parameter_that_no_record_holds() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";

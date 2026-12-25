@@ -32,7 +32,6 @@ fn usage(name: &str, range: [f64; 2]) -> SketchProfileBoundaryUse {
 
 const NO_HOLES: &[Vec<SketchProfileBoundaryUse>] = &[];
 
-/// A square of side 10 whose line `cut` ends `gap` short of the bottom.
 fn square(gap: f64) -> Vec<SketchEntity> {
     vec![
         line("bottom", (0.0, 0.0), (10.0, 0.0)),

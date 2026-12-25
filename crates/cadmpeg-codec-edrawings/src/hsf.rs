@@ -34,14 +34,10 @@ use crate::loss::EdrawingsLossCode;
 use structure::Structure;
 use tree::{ClaimedSide, Object, SegmentTree, Span};
 
-/// Part kind of an object record of the store.
 const OBJECT_PART: &str = "model-object";
-/// Part kind of a tree node segment.
 const NODE_PART: &str = "tree-node";
-/// Part kind of the unread tail after a mid-stream stop.
 const TAIL_PART: &str = "model-stream-tail";
 
-/// Gives up the record or segment at `span` of the model stream.
 fn give_up_span(
     ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
@@ -65,7 +61,6 @@ fn give_up_span(
     ctx.give_up_part(part, cause, error)
 }
 
-/// Inputs for decoding one inflated model stream.
 #[derive(Clone, Copy)]
 pub(crate) struct ModelInput<'a> {
     pub(crate) body: View<'a>,
@@ -74,11 +69,6 @@ pub(crate) struct ModelInput<'a> {
     pub(crate) grammar: Grammar,
 }
 
-/// Decodes the inflated model stream in `input` into `ir`. Returns whether any
-/// geometry was transferred, or the cause and the record rule that stopped
-/// the walk, for the caller to give the model member up. Entities are
-/// charged through `ctx`, and the records that are not transferred go to
-/// `given_up`.
 pub(crate) fn decode_body(
     ctx: &DecodeContext<'_>,
     input: ModelInput<'_>,

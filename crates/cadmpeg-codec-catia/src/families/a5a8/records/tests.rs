@@ -291,8 +291,6 @@ fn a8_logical_source_reconstruction_retains_physical_offsets() {
     .is_empty());
 }
 
-/// A frame the pool path refuses leaves the document; the decode gives up
-/// the frame's bytes at the frame's offset in the `CATPart` image.
 #[test]
 fn a8_pool_refusal_gives_up_the_frame_at_its_image_offset() {
     use crate::wire::records::SourceExtent;

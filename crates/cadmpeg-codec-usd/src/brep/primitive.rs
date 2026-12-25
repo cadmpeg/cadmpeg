@@ -20,7 +20,6 @@ use super::{
 const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Z: [f64; 3] = [0.0, 0.0, 1.0];
 
-/// The axis of a primitive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Axis {
     X,
@@ -29,7 +28,6 @@ pub(crate) enum Axis {
 }
 
 impl Axis {
-    /// The rotation that takes the local `z` axis to this axis.
     fn rotate(self, [x, y, z]: [f64; 3]) -> [f64; 3] {
         match self {
             Self::X => [z, x, y],
@@ -39,7 +37,6 @@ impl Axis {
     }
 }
 
-/// One segment of a revolved profile.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Segment {
     Line,
@@ -74,7 +71,6 @@ fn frame(position: [f64; 3], axis: [f64; 3], ref_direction: [f64; 3]) -> Frame {
     }
 }
 
-/// Records under construction.
 struct Records {
     brep: Brep,
     next_face: i64,
@@ -186,9 +182,6 @@ impl Records {
     }
 }
 
-/// The solid that a profile in `(ρ, z)` sweeps about the `axis`. The profile
-/// starts and ends on the axis, and `segments` has one entry per pair of
-/// adjacent points.
 pub(crate) fn revolved(points: &[[f64; 2]], segments: &[Segment], axis: Axis) -> Brep {
     let mut records = Records::new();
     let mut vertices: BTreeMap<usize, usize> = BTreeMap::new();
@@ -311,7 +304,6 @@ pub(crate) fn revolved(points: &[[f64; 2]], segments: &[Segment], axis: Axis) ->
     records.finish(true, axis)
 }
 
-/// A complete sphere: one face with no boundary.
 pub(crate) fn sphere(radius: f64) -> Brep {
     let mut records = Records::new();
     records.face(
@@ -366,7 +358,6 @@ fn polyhedron(points: &[[f64; 3]], faces: &[(Vec<usize>, [f64; 3])], closed: boo
     records.finish(closed, Axis::Z)
 }
 
-/// An axis-aligned cube of edge `size` centered on the origin.
 pub(crate) fn cube(size: f64) -> Brep {
     let half = size / 2.0;
     let corner =
@@ -383,9 +374,6 @@ pub(crate) fn cube(size: f64) -> Brep {
     polyhedron(&points, &faces, true)
 }
 
-/// A rectangle of `width` and `length` centered on the origin, normal to
-/// `axis`: the width runs along `x`, or `z` when the axis is `x`, and the
-/// length along `y`, or `z` when the axis is `y`.
 pub(crate) fn plane(width: f64, length: f64, axis: Axis) -> Brep {
     let (normal, along_width) = match axis {
         Axis::X => (X, Z),

@@ -8,8 +8,6 @@ use crate::test_support::test_dump::{
     set_identity, transform, INSTANCE_REFERENCE_CLASS, MESH_CLASS, POINT_CLASS,
 };
 
-/// One member of one definition, at source order 0, and two references to
-/// that definition.
 fn member_and_two_references(member: Vec<u8>) -> crate::container::Scan<'static> {
     let archive = ArchiveVersion::V5;
     let member_id = [0x5a; 16];

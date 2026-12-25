@@ -60,9 +60,6 @@ fn a_region_pick_is_written_where_it_is_the_region_of_the_sketch() {
     );
 }
 
-/// A diagonal across the square closes no ring once it is construction, and
-/// the square is written as the extrude; the same diagonal as profile
-/// geometry keeps the Base Feature.
 #[test]
 fn a_whole_sketch_pick_walks_no_construction_curve() {
     let with_diagonal = |construction| {

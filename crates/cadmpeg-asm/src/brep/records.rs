@@ -901,8 +901,6 @@ mod tests {
         let error = WireMembers::deserialize(mixed).expect_err("mixed wire members");
         assert!(error.to_string().contains("edges and free_vertex"));
     }
-    /// `free_vertex` is written by omission, so absence is the one spelling of
-    /// an edge-ring wire and a stated `null` is refused by name.
     #[test]
     fn a_stated_null_free_vertex_is_refused() {
         let error = serde_json::from_str::<WireMembers>("{\"free_vertex\":null}")
@@ -918,8 +916,6 @@ mod tests {
         );
     }
 
-    /// `target` carries no `skip_serializing_if`, so its writer states `null`
-    /// for the native null reference and the reader admits that spelling.
     #[test]
     fn a_stated_null_tolerant_coedge_target_is_the_native_null_reference() {
         assert_eq!(

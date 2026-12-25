@@ -6,7 +6,6 @@ fn curve(name: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap()
 }
 
-/// A loop of three curves, a loop that shares one of them, and a loop apart.
 fn loops() -> Vec<Vec<SketchEntityUse>> {
     let loops = [["a", "b", "shared"], ["shared", "c", "d"], ["e", "f", "g"]];
     let uses = |names: [&str; 3]| {

@@ -14,8 +14,6 @@ use crate::math::{Point3, Vector3};
 use crate::scalar::NonZeroReal;
 use crate::units::{FinitePoint3, UnitVector3};
 
-/// The squared distance from the axis, in square millimetres, within which a
-/// profile pole lies on the axis of a revolution.
 const AXIS_POLE_DISTANCE_SQUARED: f64 = 1.0e-24;
 
 impl NurbsSurface {

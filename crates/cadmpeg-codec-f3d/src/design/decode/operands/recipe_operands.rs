@@ -47,7 +47,6 @@ pub(crate) enum RecipeOperandTerminator {
     },
 }
 
-/// Parse one exact persistent vertex-recipe envelope.
 pub(crate) fn parse_vertex_recipe(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -89,7 +88,6 @@ pub(crate) fn parse_vertex_recipe(
     .ok()
 }
 
-/// Parse the indexed-record envelope shared by topology recipe operands.
 pub(crate) fn parse_recipe_operand(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

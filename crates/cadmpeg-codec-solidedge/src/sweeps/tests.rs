@@ -15,14 +15,12 @@ use crate::test_support::square;
 use crate::test_support::sweep::{sweep_document, sweep_section_set, sweep_trace_set};
 use crate::test_support::{Member2d, ProfileFrame};
 
-/// The path profile: the XY plane with normal +Z.
 const PATH_FRAME: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
 
-/// The section profile: the YZ plane with normal +X, at the path start.
 const SECTION_FRAME: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [1.0, 0.0, 0.0],
@@ -42,12 +40,10 @@ fn operation(result: &DecodeResult) -> &FeatureOperation {
     &result.ir().design.features[0].definition.operation
 }
 
-/// A straight path of 50 mm along x.
 fn path() -> Vec<Member2d> {
     vec![Member2d::Line([0.0, 0.0, 0.050, 0.0])]
 }
 
-/// A guide of 50 mm along x, offset by 5 mm.
 fn guide() -> Vec<Member2d> {
     vec![Member2d::Line([0.0, 0.005, 0.050, 0.005])]
 }
@@ -174,7 +170,6 @@ fn scale_law_follows_both_variable_profile_lists() {
     }
 }
 
-/// The incompleteness mark of each feature.
 fn marks(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<Option<cadmpeg_ir::topology::Unstated>> {
     let features = &result.ir().design.features;
     features.iter().map(|feature| feature.unstated).collect()

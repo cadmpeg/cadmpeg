@@ -65,7 +65,6 @@ use std::collections::{BTreeMap, BTreeSet};
 const EPS_PCURVES_EXACT_ANALYTIC_ISOCURVE_PCURVE_E10: f64 = 1.0e-10;
 const EPS_PCURVES_BLEND_BOUNDARY_SPINE_GEOMETRY_MATCHES_E8: f64 = 1.0e-8;
 
-/// Certified endpoint witnesses of pcurves, keyed by curve and surface.
 pub(crate) type EndpointWitnesses =
     BTreeMap<(CurveId, SurfaceId), Vec<(PcurveGeometry, [f64; 2], [Point3; 2])>>;
 
@@ -84,7 +83,6 @@ pub fn endpoint_witness_for_candidate(
         })
 }
 
-/// Return the parameter range of one pcurve carrier.
 pub(crate) fn pcurve_parameter_range(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
@@ -92,7 +90,6 @@ pub(crate) fn pcurve_parameter_range(geometry: &PcurveGeometry) -> Option<[f64; 
     ordered_parameter_range([*nurbs.knots().first()?, *nurbs.knots().last()?])
 }
 
-/// Return a finite ascending parameter range, when it is nonempty.
 pub(crate) fn ordered_parameter_range(mut range: [f64; 2]) -> Option<[f64; 2]> {
     if !range.iter().all(|value| value.is_finite()) || range[0] == range[1] {
         return None;
@@ -131,26 +128,18 @@ pub(super) fn edge_indices_by_curve(ir: &CadIr) -> Lookup<&CurveId, Vec<usize>> 
     indices
 }
 
-/// The start ordinals of the entities one incidence index scans.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct IntersectionEntityStarts {
-    /// Start ordinal of the model loops.
     pub(crate) loops: usize,
-    /// Start ordinal of the model faces.
     pub(crate) faces: usize,
-    /// Start ordinal of the model edges.
     pub(crate) edges: usize,
-    /// Start ordinal of the model coedges.
     pub(crate) coedges: usize,
-    /// Start ordinal of the model pcurves.
     pub(crate) pcurves: usize,
-    /// Start ordinal of the model procedural curves.
     pub(crate) procedural_curves: usize,
 }
 
 type Lookup<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
-/// The stream-scoped index of intersection support and pcurve incidence.
 #[derive(Default)]
 pub(crate) struct IntersectionIncidenceIndex {
     curves: Vec<CurveId>,
@@ -434,7 +423,6 @@ impl IntersectionIncidenceIndex {
         }
     }
 
-    /// Index one stream entities and complete their intersection supports and pcurves.
     pub(crate) fn complete_from_stream(
         &mut self,
         ir: &mut CadIr,
@@ -445,9 +433,6 @@ impl IntersectionIncidenceIndex {
         self.complete_pcurves(ir, &affected_curves);
     }
 
-    /// Complete incidence relations after every Parasolid stream has contributed
-    /// its model entities. Stream-local completion cannot revisit a coedge whose
-    /// edge, loop, or face arrived in a later stream.
     pub(crate) fn complete_from_model(&mut self, ir: &mut CadIr) {
         *self = Self::default();
         let affected_curves = self.index_stream(ir, IntersectionEntityStarts::default());
@@ -455,12 +440,10 @@ impl IntersectionIncidenceIndex {
         self.complete_pcurves(ir, &affected_curves);
     }
 
-    /// Index pcurves emitted after the recorded start ordinal.
     pub(crate) fn complete_new_pcurves_from_stream(&mut self, ir: &CadIr, start: usize) {
         self.index_new_pcurves(ir, start);
     }
 
-    /// Re-index pcurves after a prune.
     pub(crate) fn reindex_pcurves_after_prune(&mut self, ir: &CadIr) {
         self.pcurve_arena_indices.fill(None);
         self.index_new_pcurves(ir, 0);
@@ -477,7 +460,6 @@ pub fn complete_intersection_supports_from_edge_incidence(ir: &mut CadIr) {
     });
 }
 
-/// Session-backed test entry point for tolerant intersection pcurve completion.
 #[cfg(test)]
 pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -515,7 +497,6 @@ fn complete_tolerant_intersection_pcurves_from_serialized_branches_with_budget(
     .unwrap_or_else(|error| panic!("valid exactness fields: {error:?}"));
 }
 
-/// Complete tolerant intersection pcurves from serialized branches of one stream.
 pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -865,7 +846,6 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
     Ok(())
 }
 
-/// Session-backed test entry point for tolerant intersection pcurve orientation.
 #[cfg(test)]
 pub(crate) fn orient_tolerant_intersection_pcurve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -1030,7 +1010,6 @@ fn orient_tolerant_intersection_pcurve_with_index_and_budget(
     }
 }
 
-/// The pcurve traversed the other way over a range that is not empty.
 fn reversed_over_range(pcurve: &PcurveGeometry, [start, end]: [f64; 2]) -> Option<PcurveGeometry> {
     if start >= end {
         return None;
@@ -1055,10 +1034,6 @@ pub fn complete_intersection_pcurves_from_opposite_charts(
     )
 }
 
-/// One completed opposite-chart transfer: the procedural curve's index, the
-/// intersection side the transfer completes, the transferred pcurve, its fit
-/// tolerance, whether the owning curve is cache backed, and whether the
-/// transfer replaces a chart-completed pcurve that misses the edge vertices.
 type OppositeChartReplacement = (
     usize,
     usize,
@@ -1068,12 +1043,8 @@ type OppositeChartReplacement = (
     bool,
 );
 
-/// The vertex positions of one edge, their allowance, and the fit tolerance
-/// the edge contract admits.
 type LaneEdgeContract = ([Point3; 2], f64, Option<f64>);
 
-/// The vertex contract of the one edge a lane's owner curve carries and the
-/// fit tolerance that contract admits.
 fn lane_edge_contract(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     ir: &CadIr,
@@ -1096,7 +1067,6 @@ fn lane_edge_contract(
     Ok(Some((endpoints, allowance, fit_tolerance)))
 }
 
-/// Whether `pcurve` on `surface` reaches the vertices of `contract`.
 fn pcurve_reaches_lane_edge(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -1117,19 +1087,12 @@ fn pcurve_reaches_lane_edge(
     }))
 }
 
-/// One complete lane whose chart-completed pcurve may miss its edge
-/// vertices: its support context, its edge contract, and the sides chart
-/// completion derived.
 struct RepairProbe<'a> {
     context: &'a cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
     contract: LaneEdgeContract,
     completed: [bool; 2],
 }
 
-/// The [`edge_vertex_repair_side`] of each of `probes`, in order, with
-/// [`attempt_in_order`]. A fork attempt is taken only where `geometry_budget`
-/// holds its work and answers the blend-frame certificates it read as it
-/// would after the probes before it.
 fn edge_vertex_repair_sides(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     probes: &[RepairProbe<'_>],
@@ -1209,8 +1172,6 @@ fn edge_vertex_repair_sides(
     Ok(sides)
 }
 
-/// The side of a complete lane whose chart-completed pcurve misses the edge
-/// vertices while the opposite pcurve reaches them.
 fn edge_vertex_repair_side(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     probe: &RepairProbe<'_>,
@@ -1262,8 +1223,6 @@ pub fn complete_intersection_pcurves_from_opposite_charts_with_budget(
     )
 }
 
-/// Complete intersection pcurves from opposite charts using at most `workers`
-/// threads.
 pub(crate) fn complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers(
     ir: &mut CadIr,
     scope: (usize, &CompletionLedger),
@@ -1441,8 +1400,6 @@ pub(crate) fn complete_intersection_pcurves_from_opposite_charts_with_budget_and
     Ok(())
 }
 
-/// The model inputs every opposite-chart transfer candidate of one stream
-/// reads.
 struct TransferPhase<'p, 'a> {
     ir: &'a CadIr,
     index: &'p cadmpeg_ir::index::ModelIndex<'a>,
@@ -1450,9 +1407,6 @@ struct TransferPhase<'p, 'a> {
     edges_by_curve: Option<&'p Lookup<&'p CurveId, Vec<usize>>>,
 }
 
-/// One opposite-chart transfer candidate: the chart side it completes,
-/// whether it replaces a completed chart, the owner curve, and the
-/// effective cache fit tolerance of its procedural curve.
 struct TransferTask<'a> {
     procedural_id: &'a ProceduralCurveId,
     procedural_index: usize,
@@ -1462,15 +1416,12 @@ struct TransferTask<'a> {
     effective: Option<f64>,
 }
 
-/// Where the transfer candidates of one stream leave their outcomes.
 struct TransferSinks<'s, 'a> {
     ledger: &'s CompletionLedger,
     blend_contacts: BTreeMap<(&'a SurfaceId, &'a SurfaceId), Option<BlendTransferContact<'a>>>,
     replacements: &'s mut Vec<OppositeChartReplacement>,
 }
 
-/// The outcome of one transfer candidate on a fork, with the work it
-/// consumed and the blend-frame certificates and blend grids it read.
 struct SpeculativeTransfer {
     replacement: Option<OppositeChartReplacement>,
     geometry_work: usize,
@@ -1482,10 +1433,6 @@ struct SpeculativeTransfer {
     built_grids: BlendGrids,
 }
 
-/// Attempt the transfer `tasks` in order with [`attempt_in_order_conflict_aware`].
-/// A fork attempt is taken only where the phase admits its slice, holds its
-/// transfer work, and answers the blend-frame certificates and blend grids
-/// it read as it would after the attempts before it.
 fn complete_transfer_tasks<'a>(
     phase: &TransferPhase<'_, 'a>,
     tasks: &[TransferTask<'a>],
@@ -1609,7 +1556,6 @@ fn complete_transfer_tasks<'a>(
     )
 }
 
-/// Attempt one transfer candidate in the phase.
 fn complete_transfer_task<'a>(
     phase: &TransferPhase<'_, 'a>,
     task: &TransferTask<'a>,
@@ -1655,8 +1601,6 @@ fn complete_transfer_task<'a>(
     Ok(())
 }
 
-/// Record the outcome of one transfer candidate whose work the phase
-/// `consumed` or refused.
 fn commit_transfer(
     task: &TransferTask<'_>,
     replacement: Option<OppositeChartReplacement>,
@@ -1681,7 +1625,6 @@ fn commit_transfer(
         .note_attempt(task.procedural_id, task.target, stop);
 }
 
-/// Transfer the source chart of one candidate onto its target surface.
 fn transfer_opposite_chart<'a>(
     phase: &TransferPhase<'_, 'a>,
     task: &TransferTask<'a>,
@@ -1785,25 +1728,6 @@ fn transfer_opposite_chart<'a>(
     )))
 }
 
-/// Raise the cache fit tolerance of each completed intersection lane whose
-/// pcurve ends miss the curve ends by more than the serialized tolerance to
-/// the lane's effective tolerance.
-///
-/// A cache whose completed pcurves reach the curve ends keeps its serialized
-/// tolerance, so a transmit round trip states the same chart tolerance.
-///
-/// Each lane checks its ends within a slice of
-/// [`MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK`]. A lane whose check stops at
-/// its slice takes its effective tolerance. Returns the number of those
-/// lanes.
-/// Check completed intersection lanes concurrently under `workers`, then
-/// require elevated cache fit tolerances on lanes whose pcurves do not yet
-/// reach their owner's ends within the serialized cache tolerance.
-///
-/// # Errors
-///
-/// Returns [`cadmpeg_core::CodecError`] when a bounded evaluation refuses to
-/// continue or a parameterized cache cannot carry a fit tolerance.
 pub(crate) fn raise_cache_tolerances_for_completed_lanes_with_workers(
     ir: &mut CadIr,
     ledger: &CompletionLedger,
@@ -1819,8 +1743,6 @@ pub(crate) fn raise_cache_tolerances_for_completed_lanes_with_workers(
     )
 }
 
-/// Geometry work one completed intersection lane spends to check that its
-/// pcurve ends reach the curve ends within the serialized cache tolerance.
 // resource-cap: MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK = 4
 pub(crate) const MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK: usize = 1 << 22;
 
@@ -2080,8 +2002,6 @@ fn reverse_blend_boundary_transfer_available(
     Ok(false)
 }
 
-/// Each attempt reads the grids and blend certificates at the start of its batch.
-/// Accept its charges only if the preceding attempts left those reads valid.
 fn boundary_attempts<'t, T: Sync, R: Send, S>(
     (tasks, workers): (&'t [T], usize),
     (geometry, transfers): (&GeometryWorkBudget<'_>, &WorkBudget),
@@ -2217,7 +2137,6 @@ type FinCheck<'a, T> = (
     Option<[f64; 2]>,
 );
 
-/// Check the endpoints in FIN order using at most `workers` threads.
 pub(crate) fn check_fin_endpoints_with_workers<T: Sync>(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     tasks: &[FinCheck<'_, T>],
@@ -2410,7 +2329,6 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
     )
 }
 
-/// Complete exact boundary intersection pcurves using at most `workers` threads.
 pub(crate) fn complete_exact_boundary_intersection_pcurves_with_budget_and_workers(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
@@ -3108,9 +3026,6 @@ fn exact_boundary_curve_breaks(
     Some(breaks)
 }
 
-/// The line in the chart of a surface of revolution that a circle or an ellipse
-/// follows over `range`, where the whole conic stays within `tolerance` of the
-/// surface points of the line. The parameters are principal at `range[0]`.
 fn exact_analytic_isocurve_pcurve(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     curve: &CurveId,
@@ -3553,12 +3468,8 @@ fn boundary_curve_speed_bound_with_index(
     }
 }
 
-/// Minimum transfer samples admitted while completing one model's opposite
-/// charts.
 const MIN_COMPLETION_TRANSFER_SAMPLES: usize = 1_024;
 
-/// Transfer samples reserved for each admitted chart candidate before the
-/// model-wide ceiling applies.
 const COMPLETION_TRANSFER_SAMPLES_PER_CHART: usize = 8;
 
 /// Hard transfer-sample ceiling for one model's opposite-chart completion.
@@ -3569,7 +3480,6 @@ const COMPLETION_TRANSFER_SAMPLES_PER_CHART: usize = 8;
 // resource-cap: MAX_COMPLETION_TRANSFER_SAMPLES = 4
 pub const MAX_COMPLETION_TRANSFER_SAMPLES: usize = 65_536;
 
-/// Return the chart-scaled opposite-chart transfer budget limit.
 pub(crate) fn completion_transfer_budget_limit(chart_count: usize) -> usize {
     chart_count
         .checked_mul(COMPLETION_TRANSFER_SAMPLES_PER_CHART)
@@ -3641,7 +3551,6 @@ fn blend_transfer_contact<'a>(
     }))
 }
 
-/// One model-wide work budget for opposite-chart pcurve transfer.
 pub(crate) type TransferBudget<'a> = WorkBudget;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -3649,14 +3558,10 @@ fn new_transfer_budget() -> TransferBudget<'static> {
     WorkBudget::new(MAX_COMPLETION_TRANSFER_SAMPLES)
 }
 
-/// Return whether the transfer budget has stopped.
 pub(crate) fn transfer_budget_exhausted(budget: &TransferBudget<'_>) -> bool {
     budget.exhausted() || budget.remaining() == 0
 }
 
-/// Certified geometry work of one opposite-chart transfer candidate. A failed
-/// candidate cannot consume the model slice and starve later candidates, and
-/// unused work remains with the parent budget.
 // resource-cap: MAX_TRANSFER_LANE_GEOMETRY_WORK = 4
 pub(crate) const MAX_TRANSFER_LANE_GEOMETRY_WORK: usize = 262_144;
 
@@ -4129,7 +4034,6 @@ fn blend_transfer_point_with_index(
     )
 }
 
-/// Session-backed test entry point for blend-boundary spine inversion.
 #[cfg(test)]
 pub(crate) fn blend_boundary_parameter_from_support_spine(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -4217,7 +4121,6 @@ pub(super) fn blend_boundary_parameter_from_support_spine_with_index_and_budget(
     })
 }
 
-/// Session-backed test entry point for the section-circle boundary reading.
 #[cfg(test)]
 pub(crate) fn blend_boundary_parameter_on_section_circle(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -4240,10 +4143,6 @@ pub(crate) fn blend_boundary_parameter_on_section_circle(
     )
 }
 
-/// The section boundary of `support` at the blend-spine parameter nearest
-/// `point`, when `point` lies on the section circle of that parameter: at the
-/// blend radius from the spine point and normal to the spine tangent within
-/// `tolerance`. The contact on `support` does not take part.
 pub(super) fn blend_boundary_parameter_on_section_circle_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     blend: &SurfaceId,
@@ -4276,8 +4175,6 @@ pub(super) fn blend_boundary_parameter_on_section_circle_with_index_and_budget(
     .then_some(parameters))
 }
 
-/// The blend parameters of the section boundary on one support at the
-/// spine parameter nearest a point.
 struct SupportSpineBoundary {
     parameters: Point2,
     /// The support has a spine contact pcurve.
@@ -4790,7 +4687,6 @@ fn point_outside_nurbs_control_bounds(
     distance.is_finite() && distance > tolerance
 }
 
-/// Complete tolerant edge intersections into procedural curves and annotations.
 pub(crate) fn attach_tolerant_edge_intersections_with_budget(
     ir: &mut CadIr,
     graph: &Graph,
@@ -5284,8 +5180,6 @@ pub(super) fn pcurve_matches_edge_endpoint_contract(
         .is_some()
 }
 
-/// The result of evaluating a pcurve's ends through its support surface
-/// against the ends of an edge.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PcurveEndpointCheck {
     /// Both ends reach the edge vertices within the endpoint allowance.
@@ -5296,16 +5190,6 @@ pub(crate) enum PcurveEndpointCheck {
     Unevaluated,
 }
 
-/// Evaluate a pcurve's ends through its support surface and compare them with
-/// the ends of an edge. The ends match within the edge, vertex, and pcurve fit
-/// tolerances, and at least within the modeller linear precision. On a blend
-/// support the allowance adds the effective tolerance of the blend spine,
-/// which bounds the evaluated blend surface.
-///
-/// # Errors
-///
-/// Returns [`cadmpeg_core::decode::ResourceLimit`] when a bounded evaluation
-/// refuses to continue.
 pub(crate) fn pcurve_endpoint_check_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     edge_id: &EdgeId,
@@ -5346,15 +5230,6 @@ pub(crate) fn pcurve_endpoint_check_with_index_and_budget(
     )
 }
 
-/// Whether the ends of a pcurve on the blend `surface_id` reach the edge
-/// vertices within the endpoint allowance of
-/// [`pcurve_endpoint_check_with_index_and_budget`], and miss them within the
-/// allowance without the effective tolerance of the blend spine.
-///
-/// # Errors
-///
-/// Returns [`cadmpeg_core::decode::ResourceLimit`] when a bounded evaluation
-/// refuses to continue.
 pub(crate) fn pcurve_ends_need_blend_spine_tolerance(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     edge_id: &EdgeId,
@@ -5394,50 +5269,23 @@ pub(crate) fn pcurve_ends_need_blend_spine_tolerance(
     )?)
 }
 
-/// One FIN pcurve whose ends topology projection did not admit: the support
-/// surface did not evaluate at them, or the ends missed the edge vertices over
-/// a blend whose check reads an intersection lane that requires completion.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DeferredFinPcurve {
-    /// Coedge of the FIN.
     pub(crate) coedge: CoedgeId,
-    /// Edge of the FIN.
     pub(crate) edge: EdgeId,
-    /// Surface of the FIN's face, which is also the `SP_CURVE` surface.
     pub(crate) support: SurfaceId,
-    /// Parameter-space curve of the `SP_CURVE`.
     pub(crate) pcurve: PcurveId,
-    /// Interval that the endpoint check evaluates.
     pub(crate) witness_range: Option<[f64; 2]>,
-    /// Interval of the coedge use.
     pub(crate) use_range: Option<[f64; 2]>,
-    /// Whether the ends missed the edge vertices before lane completion.
     pub(crate) missed_before_completion: bool,
 }
 
-/// The use counts of one deferred FIN pcurve pass.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct DeferredFinAttachment {
-    /// Uses that attach by the FIN reference alone.
     pub(crate) assumed: usize,
-    /// Uses whose ends evaluate and miss the edge vertices.
     pub(crate) rejected: usize,
 }
 
-/// Attach the deferred FIN pcurves after the support surfaces of the stream
-/// are complete.
-///
-/// A pcurve whose ends reach the edge vertices attaches. A pcurve whose ends
-/// evaluate and miss the vertices stays unattached. A pcurve whose support
-/// still does not evaluate attaches by the FIN reference alone. A coedge that
-/// holds a pcurve use keeps it. Each check takes a slice of
-/// [`MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK`] under the blend-frame cache of
-/// `geometry_budget`.
-///
-/// # Errors
-///
-/// Returns [`cadmpeg_core::CodecError`] when a bounded evaluation refuses to
-/// continue or a use range is not ordered.
 #[cfg(test)]
 pub(crate) fn attach_deferred_fin_pcurves_with_budget(
     ir: &mut CadIr,
@@ -5453,7 +5301,6 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget(
     )
 }
 
-/// Attach deferred FIN pcurves using at most `workers` threads.
 pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
     ir: &mut CadIr,
     deferred: &[DeferredFinPcurve],

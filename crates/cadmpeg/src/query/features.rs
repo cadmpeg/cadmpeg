@@ -37,7 +37,6 @@ const HEADER: &[&str] = &[
     "status",
 ];
 
-/// Arguments for `query features`.
 #[derive(Debug, Args)]
 pub(crate) struct FeaturesArgs {
     /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.
@@ -57,7 +56,6 @@ pub(crate) struct FeaturesArgs {
     decode: super::load::QueryDecodeArgs,
 }
 
-/// Runs `query features`.
 pub(super) fn run(inputs: &InputCatalog, args: &FeaturesArgs) -> Result<(), ApplicationError> {
     let ir = semantic::load_design(inputs, &args.file, &args.decode, "features")?;
     render(&ir, args).map_err(ApplicationError::from)
@@ -173,7 +171,6 @@ fn worse(held: Option<EvaluationStatus>, next: EvaluationStatus) -> EvaluationSt
     }
 }
 
-/// The status name `features` and `history` print.
 pub(super) const fn status_text(status: EvaluationStatus) -> &'static str {
     match status {
         EvaluationStatus::Current => "current",

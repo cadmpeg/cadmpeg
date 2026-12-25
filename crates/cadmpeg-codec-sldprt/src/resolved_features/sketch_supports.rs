@@ -13,9 +13,6 @@ use super::compact_reference_planes::CompactReferencePlaneIndex;
 use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame};
 use super::holes::{principal_profile_frame, profile_interval, profile_objects};
 
-/// The native record of the reference plane each sketch feature's profile
-/// names, by the sketch's native record. A sketch whose lanes name two
-/// planes, or a plane no history record is, has none.
 pub(crate) fn sketch_supports<'a>(
     nodes: &[Node],
     histories: &'a [FeatureHistory],
@@ -77,8 +74,6 @@ pub(crate) fn sketch_supports<'a>(
         .collect()
 }
 
-/// The history feature of the lane's principal plane `plane`, where one
-/// feature is that plane.
 fn principal_plane_feature<'a>(
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     by_object: &HashMap<u32, Option<&'a str>>,
@@ -99,8 +94,6 @@ mod tests {
     use crate::resolved_features::curves::SketchPlaneFrame;
     use std::collections::HashMap;
 
-    /// A profile that its own principal record places is supported by the
-    /// lane's datum of that plane, whatever object number the datum has.
     #[test]
     fn a_principal_binding_names_the_lane_datum_of_its_plane() {
         let frames = HashMap::from([

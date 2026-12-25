@@ -10,7 +10,6 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
 
-/// A face at `slot` on a plane through `origin` with `normal`.
 fn plane(slot: i64, origin: [f64; 3], normal: [f64; 3]) -> (i64, SolvedSurfaceGeometry) {
     let x_axis = if normal[0] == 0.0 {
         Vector3::new(1.0, 0.0, 0.0)
@@ -23,7 +22,6 @@ fn plane(slot: i64, origin: [f64; 3], normal: [f64; 3]) -> (i64, SolvedSurfaceGe
     (slot, SolvedSurfaceGeometry::Plane(surface))
 }
 
-/// A face at `slot` on a cylinder about the z direction through `origin`.
 fn cylinder(slot: i64, origin: [f64; 3]) -> (i64, SolvedSurfaceGeometry) {
     let surface = CylinderSurface::try_new(
         Point3::new(origin[0], origin[1], origin[2]),
@@ -57,10 +55,6 @@ fn input(relation: &str, records: &[u32], value: serde_json::Value) -> serde_jso
     input
 }
 
-/// The slots that the picks of one datum input resolve to, and whether the
-/// datum charges an assumption or keeps a pick native. The input state holds
-/// `faces`; operand 101 references the slots `recipes[0]` and operand 102 the
-/// slots `recipes[1]`.
 fn settle(
     element: &str,
     resolved: &serde_json::Value,

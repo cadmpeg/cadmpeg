@@ -8,15 +8,10 @@ use cadmpeg_ir::Exactness;
 use cadmpeg_test_support::EditableDecodeResult;
 use std::io::Cursor;
 
-/// A part whose section `name` holds a compressed payload with an undefined
-/// LZW code, followed by a readable compressed section. Returns the bytes,
-/// the damaged section's offset, and its bytes.
 fn damaged_compressed_part(name: &str) -> (Vec<u8>, usize, Vec<u8>) {
     compressed_part(name, 5)
 }
 
-/// [`damaged_compressed_part`] with the first section's TOC row declaring
-/// `expanded` expanded bytes.
 fn compressed_part(name: &str, expanded: usize) -> (Vec<u8>, usize, Vec<u8>) {
     let mut bytes = b"#UGC:2 P test\n#-END_OF_UGC_HEADER\n".to_vec();
     let header_base = bytes.len();
@@ -137,9 +132,6 @@ fn a_pinned_decode_refuses_an_unexpanded_compressed_section() {
     );
 }
 
-/// A section that declares an expansion past the section ceiling is a valid
-/// section the decoder does not expand: one `record.undecoded` gives it up,
-/// and a pinned decode admits it.
 #[test]
 fn a_section_past_the_expansion_ceiling_is_given_up_as_undecoded() {
     let (bytes, section_offset, _) = compressed_part("VisibGeom", 256 * 1024 * 1024 + 1);

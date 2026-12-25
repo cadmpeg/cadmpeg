@@ -31,15 +31,12 @@ use std::rc::Rc;
 use super::history_states::{Closed, Cut, Walked};
 use crate::kernel::ActiveCarrier;
 
-/// Cap of records materialized for all views of a part.
 // resource-cap: MAX_STATE_VIEW_WORK = 4
 pub(crate) const MAX_STATE_VIEW_WORK: usize = 1 << 21;
 
-/// Cap of cached state outcomes per part.
 // resource-cap: MAX_STATE_VIEW_MODELS = 4
 pub(crate) const MAX_STATE_VIEW_MODELS: usize = 4;
 
-/// The model of one history state.
 pub(crate) enum StateModel {
     /// The state decoded.
     Model(Box<InspectionGeometry>),
@@ -52,7 +49,6 @@ pub(crate) enum StateModel {
     Bounded(StateLimit),
 }
 
-/// The limit that gave up a state view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StateLimit {
     Work,
@@ -73,7 +69,6 @@ impl fmt::Display for StateLimit {
     }
 }
 
-/// Source of the models of history states.
 pub(crate) trait ResultStates {
     /// The model of the oldest state whose live naming tags list
     /// `source_index`. Requests that map to one state share one decode.
@@ -104,7 +99,6 @@ pub(crate) trait ResultStates {
     }
 }
 
-/// The views of the states of one closed chain.
 pub(crate) struct StateViews<'c, 'a> {
     carrier: &'c ActiveCarrier<'a>,
     closed: &'c Closed<'a>,
@@ -113,7 +107,6 @@ pub(crate) struct StateViews<'c, 'a> {
 }
 
 impl<'c, 'a> StateViews<'c, 'a> {
-    /// Views over a closed chain with a work cap of `limit` records.
     pub(crate) fn new(
         carrier: &'c ActiveCarrier<'a>,
         closed: &'c Closed<'a>,
@@ -127,9 +120,6 @@ impl<'c, 'a> StateViews<'c, 'a> {
         }
     }
 
-    /// Decode the state of `ordinal`. The walk that finds its record map
-    /// charges the changes of each state it passes and stops at the state,
-    /// which charges its records.
     fn decode(
         &self,
         ctx: &DecodeContext<'_>,
@@ -250,7 +240,6 @@ fn admit_view(ctx: &DecodeContext<'_>, evidence: &InspectionGeometry) -> Result<
     )
 }
 
-/// The outcome of the decode of one history state.
 pub(crate) enum Decoded<T> {
     Scratch(T),
     /// The state does not materialize, decode or transfer.
@@ -259,7 +248,6 @@ pub(crate) enum Decoded<T> {
     Bounded(ResourceLimit),
 }
 
-/// Read the state at `ordinal` and let the caller extract its evidence.
 fn decode_scratch<T>(
     ctx: &DecodeContext<'_>,
     header: &BinaryHeader,
@@ -282,9 +270,6 @@ fn decode_scratch<T>(
     })
 }
 
-/// Subtype definitions of the carrier, in byte order: the active records,
-/// then the archived revisions. A `{ref N}` in a history state names
-/// definition `N` of this table, including a definition the state does not list.
 pub(crate) fn stream_subtype_table(
     archive: &HashMap<i64, Record>,
     save_format_version: Option<u32>,
@@ -294,7 +279,6 @@ pub(crate) fn stream_subtype_table(
     SubtypeTable::from_record_refs(&records).with_save_format_version(save_format_version)
 }
 
-/// Materialize a state's record table for a bounded scratch read.
 pub(super) fn with_state_table<T>(
     ctx: &DecodeContext<'_>,
     archive: &HashMap<i64, Record>,
@@ -318,7 +302,6 @@ pub(super) fn with_state_table<T>(
 }
 
 impl StateViews<'_, '_> {
-    /// The model of the state at `ordinal`, shared between requests.
     fn model_at(
         &self,
         ctx: &DecodeContext<'_>,
@@ -338,7 +321,6 @@ impl StateViews<'_, '_> {
         Ok(model)
     }
 
-    /// The model of the state at `ordinal`, and no model without one.
     fn at(
         &self,
         ctx: &DecodeContext<'_>,
@@ -390,8 +372,6 @@ impl ResultStates for StateViews<'_, '_> {
     }
 }
 
-/// Keep `model` for `ordinal` in `cache`, which holds at most `limit` models.
-/// A full cache drops its models first.
 fn keep(
     cache: &mut HashMap<u32, Rc<StateModel>>,
     limit: usize,

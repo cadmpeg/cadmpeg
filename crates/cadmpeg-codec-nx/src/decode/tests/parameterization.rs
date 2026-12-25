@@ -52,7 +52,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::ids::ProceduralCurveId;
 
-/// Decode the ext11 intersection curve over its two plane supports.
 fn decode_two_support_ext11_intersection() -> EditableDecodeResult {
     let stream = two_support_ext11_charted_intersection_curve_stream(false);
     let partition =
@@ -61,7 +60,6 @@ fn decode_two_support_ext11_intersection() -> EditableDecodeResult {
     EditableDecodeResult::from(result)
 }
 
-/// Rebuild the support context of an intersection after `change` edits its sides.
 fn edit_support_sides(
     definition: &mut ProceduralCurveDefinition,
     change: impl FnOnce(&mut [IntcurveSupportSide; 2]),
@@ -84,7 +82,6 @@ fn edit_support_sides(
     .unwrap();
 }
 
-/// Ask for the support lanes of the first curve over its two-point chart.
 fn two_point_chart_request(
     result: &EditableDecodeResult,
     support_uv: SerializedSupportUv,

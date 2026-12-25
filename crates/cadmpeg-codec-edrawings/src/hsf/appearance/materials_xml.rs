@@ -13,85 +13,50 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::roxmltree::Node;
 use cadmpeg_core::CodecError;
 
-/// Parsed `materials.xml` table.
 #[derive(Debug, Default)]
 pub(super) struct MaterialsXml {
-    /// Entities keyed by exact `name` attribute.
     pub(super) entities: BTreeMap<String, XmlMaterial>,
-    /// Duplicate `<Entity>` entries whose contents differed from the first.
     pub(super) duplicate_entities: usize,
 }
 
-/// One `<Entity>` material entry.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct XmlMaterial {
-    /// `MaterialProps` `Ambient` factor.
     pub(super) ambient: Option<f64>,
-    /// `MaterialProps` `Diffuse` factor.
     pub(super) diffuse: Option<f64>,
-    /// `MaterialProps` `Emission` factor.
     pub(super) emission: Option<f64>,
-    /// `MaterialProps` `Shininess` factor.
     pub(super) shininess: Option<f64>,
-    /// `MaterialProps` `Specular` factor.
     pub(super) specular: Option<f64>,
-    /// `MaterialProps` `Transparency` (`0` opaque, `1` transparent).
     pub(super) transparency: Option<f64>,
-    /// `RVAppearanceProps` `MaterialName`.
     pub(super) material_name: Option<String>,
-    /// `RVAppearanceProps` `Reflectivity`.
     pub(super) reflectivity: Option<f64>,
-    /// `RVAppearanceProps` `ColorMix`.
     pub(super) color_mix: Option<f64>,
-    /// `RVAppearanceProps` `FaceWidth`.
     pub(super) face_width: Option<f64>,
-    /// Basename of `RVAppearanceProps` `BumpTextureFilename` when non-empty.
     pub(super) bump_texture_name: Option<String>,
-    /// `RVAppearanceProps` `BumpStrength` (metres in the source).
     pub(super) bump_strength: Option<f64>,
-    /// `RVAppearanceProps` `DisplacementDistance` (metres in the source).
     pub(super) displacement_distance: Option<f64>,
-    /// `RVAppearanceProps` `CustomBumpIsNormalMap`.
     pub(super) bump_is_normal_map: Option<bool>,
-    /// `RVAppearanceProps` `CustomBumpIsStencilMap`.
     pub(super) bump_is_stencil_map: Option<bool>,
-    /// `MaterialColor1` normalized to `0..=1` (from stored `0..=255`).
     pub(super) color1: Option<[f64; 3]>,
-    /// `MaterialColor2` normalized to `0..=1` (from stored `0..=255`).
     pub(super) color2: Option<[f64; 3]>,
-    /// Whether non-default planar projection basis (`UDir`/`VDir`/`Center`) is set.
     pub(super) has_custom_projection: bool,
-    /// Optional `<TextureProps>` block.
     pub(super) texture: Option<XmlTexture>,
 }
 
-/// One `<TextureProps>` entry.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct XmlTexture {
-    /// Basename of `TextureFilename` when non-empty.
     pub(super) file_name: Option<String>,
-    /// Rotation angle in degrees.
     pub(super) angle_deg: Option<f64>,
-    /// `TextureRenderMode`.
     pub(super) render_mode: Option<u32>,
-    /// `TextureMirrored`, when present.
     pub(super) mirrored: Option<bool>,
-    /// `TextureScale` `(u, v)`.
     pub(super) scale: Option<[f64; 2]>,
-    /// `TextureTrans` `(x, y)`.
     pub(super) trans: Option<[f64; 2]>,
 }
 
 impl XmlMaterial {
-    /// Resolved RGB colour normalized to `0..=1`: `MaterialColor2` wins over
-    /// `MaterialColor1` because `MaterialColor2` matches the displayed stream
-    /// colour across all colour forms.
     pub(super) fn colour(&self) -> Option<[f64; 3]> {
         self.color2.or(self.color1)
     }
 
-    /// True when the texture metadata uses controls that neutral `TextureMap2d`
-    /// or `BumpMap` cannot represent completely.
     pub(super) fn has_unmapped_texture_controls(&self) -> bool {
         self.has_custom_projection
             || self.bump_is_stencil_map == Some(true)
@@ -104,9 +69,6 @@ impl XmlMaterial {
     }
 }
 
-/// Parses `materials.xml`. Resource-limit errors propagate as `Err`; malformed
-/// XML returns an empty table with a warning string so valid geometry is still
-/// decoded.
 pub(super) fn parse(
     ctx: &DecodeContext<'_>,
     view: View<'_>,
@@ -167,29 +129,23 @@ pub(super) fn parse(
 }
 
 impl MaterialsXml {
-    /// Looks up a body entity (`shared/bodyN`) from any absolute or relative
-    /// library path.
     pub(super) fn body(&self, library_path: &str) -> Option<&XmlMaterial> {
         let key = shared_body_key(library_path)?;
         self.entities.get(key)
     }
 
-    /// Looks up a sub-segment entity (`shared/bodyN/bodyNsubM`).
     pub(super) fn sub(&self, library_path: &str, sub_name: &str) -> Option<&XmlMaterial> {
         let body = shared_body_key(library_path)?;
         let leaf = sub_name.rsplit('/').next().unwrap_or(sub_name);
         self.entities.get(&format!("{body}/{leaf}"))
     }
 
-    /// Looks up a tree node entity by its full stream path (without a leading
-    /// slash).
     pub(super) fn node(&self, full_path: &str) -> Option<&XmlMaterial> {
         let trimmed = full_path.trim_start_matches('/');
         self.entities.get(trimmed)
     }
 }
 
-/// Extracts `shared/body...` from an absolute or relative library segment path.
 pub(super) fn shared_body_key(path: &str) -> Option<&str> {
     if path.starts_with("shared/body") {
         return Some(path);
@@ -273,7 +229,6 @@ fn parse_material(node: Node<'_, '_>) -> XmlMaterial {
     out
 }
 
-/// Drops directory prefixes so author filesystem paths never leave the reader.
 fn basename_nonempty(raw: Option<&str>) -> Option<String> {
     let text = raw?.trim();
     if text.is_empty() {
@@ -311,7 +266,6 @@ fn attr_xyz(node: Node<'_, '_>) -> Option<[f64; 3]> {
     ])
 }
 
-/// Reads `red`, `green`, `blue` on the `0..=255` scale into `0..=1`.
 fn attr_rgb_255(node: Node<'_, '_>) -> Option<[f64; 3]> {
     let channel = |name: &str| {
         let value = attr_f64(node, name)?;

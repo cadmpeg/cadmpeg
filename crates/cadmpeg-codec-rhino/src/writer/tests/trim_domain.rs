@@ -14,7 +14,6 @@ use cadmpeg_ir::{
 use cadmpeg_test_support::model::unit_square_surface;
 const EPS_FIT: f64 = 1e-6;
 
-/// A face on `surface`.
 pub(super) fn nurbs_face(surface: &NurbsSurface) -> WritableFaceSurface<'_> {
     WritableFaceSurface::Nurbs {
         surface,
@@ -125,7 +124,6 @@ fn numerical_audit_trim_domain_check_ignores_surface_knot_units() {
     }
 }
 
-/// The finding of a trim over the unit NURBS square whose pcurve is `geometry`.
 fn trim_error(geometry: PcurveGeometry) -> String {
     let curve = NurbsCurve::from_lanes(
         1,
@@ -138,14 +136,10 @@ fn trim_error(geometry: PcurveGeometry) -> String {
     trim_refusal(geometry, &curve, [0., 1.])
 }
 
-/// The finding of a trim over the unit NURBS square whose pcurve is
-/// `geometry` and whose edge runs along `curve` over `domain`.
 fn trim_refusal(geometry: PcurveGeometry, curve: &NurbsCurve, domain: [f64; 2]) -> String {
     trim_refusal_on(&unit_square_surface(), geometry, curve, domain)
 }
 
-/// The finding of a trim over `surface` whose pcurve is `geometry` and whose
-/// edge runs along `curve` over `domain`.
 fn trim_refusal_on(
     surface: &NurbsSurface,
     geometry: PcurveGeometry,
@@ -156,9 +150,6 @@ fn trim_refusal_on(
         .expect("the pcurve has no point in the surface domain")
 }
 
-/// The finding of a trim over `surface` whose pcurve is `geometry` over
-/// `pcurve_domain` and whose edge runs along `curve` over `edge_domain`, from
-/// `(0.5, edge_domain[0], 0)` to `(0.5, edge_domain[1], 0)`.
 fn trim_finding_on(
     surface: &NurbsSurface,
     geometry: PcurveGeometry,
@@ -331,8 +322,6 @@ fn a_trim_surface_whose_point_overflows_misses_the_edge_by_the_distance_it_reach
     );
 }
 
-/// The quadratic edge from `(0.5, 0)` to `(0.5, 1)` with `y = t (1 + 4 t) / 5`,
-/// whose samples fall between the samples of a pcurve linear in `v`.
 fn reparameterized_edge() -> NurbsCurve {
     NurbsCurve::from_lanes(
         2,
@@ -348,7 +337,6 @@ fn reparameterized_edge() -> NurbsCurve {
     .unwrap()
 }
 
-/// The pcurve `u = 0.5 + offset`, `v = t` over `domain`.
 fn vertical_pcurve(offset: f64, domain: [f64; 2]) -> PcurveGeometry {
     PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::from_lanes(

@@ -40,10 +40,6 @@ use super::super::records::{
 };
 use super::super::surfaces::brep::BrepTransferDiagnostics;
 
-/// Emit the `MdlRefInfo` reference-geometry arenas.
-///
-/// Reference lines, circles, conics, and ellipse carriers, each annotated
-/// against the `MdlRefInfo` stream at the record offset.
 pub(super) fn emit_reference_arenas(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -136,11 +132,6 @@ fn first_surface_rows<'a>(
         .collect()
 }
 
-/// Emit the surface, curve, topology, plane, and feature arenas.
-///
-/// Each arena is built from the scan and stored under its native key in the
-/// order the source streams are read; that order fixes the annotation stream
-/// numbering, so the emissions must not be reordered.
 pub(super) fn emit_geometry_arenas(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,

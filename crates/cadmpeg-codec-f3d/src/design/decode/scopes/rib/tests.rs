@@ -430,7 +430,6 @@ fn every_fixed_head_and_tail_byte_is_checked() {
     }
 }
 
-/// The stored values of `operation`, without their offsets.
 fn values(operation: &DesignRibOperation) -> String {
     let json = cadmpeg_core::serde_erase::json::to_value(operation).unwrap();
     let mut out = Vec::new();

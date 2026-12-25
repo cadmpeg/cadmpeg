@@ -11,7 +11,6 @@ const GUI_MODEL: &[u8] = include_bytes!(concat!(
     "/../../corpus/freecad_fcstd/fixtures/gui_appearance.FCStd"
 ));
 
-/// Replaces text of the GUI document; each text must be there.
 fn with_gui(source: &[u8], edits: &[(&str, &str)]) -> Vec<u8> {
     rewrite_entry(source, "GuiDocument.xml", |bytes| {
         let mut gui = std::str::from_utf8(bytes).unwrap().to_owned();
@@ -29,7 +28,6 @@ fn decode(source: Vec<u8>) -> DecodeResult {
         .unwrap()
 }
 
-/// The one appearance of all edges.
 fn edge_appearance(decoded: &DecodeResult) -> &Appearance {
     let model = &decoded.ir().model;
     let mut used = model
@@ -73,8 +71,6 @@ fn a_line_material_gives_the_color_where_no_line_color_is_stored() {
     assert_valid_document(decoded.ir());
 }
 
-/// The opacity comes from `transparency`; the low byte of the packed color
-/// does not state it, also where the transparency is refused.
 #[test]
 fn the_transparency_of_a_line_material_gives_its_opacity() {
     let stored = r#"diffuseColor="437918463" specularColor="255" emissiveColor="255" shininess="1.0000000000000000" transparency="0.0000000000000000""#;

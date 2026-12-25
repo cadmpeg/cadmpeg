@@ -47,9 +47,6 @@ fn circle(z: f64, radius: f64) -> SolvedCurveGeometry {
     )
 }
 
-/// A ruled face between two circles: both rims, and the line seam that both
-/// sides of the face share. `top_v` is the `v` of the top-rim trim pcurve;
-/// any value but one puts that trim off its edge.
 fn ruled(top_v: f64) -> CadIr {
     let mut ir = super::reports::edgeless_doc();
     ir.geometry.bodies[0].kind = BodyKind::Sheet;
@@ -289,9 +286,6 @@ fn surface_with_a_trim_off_its_edge_keeps_the_omission_report() {
     }));
 }
 
-/// A cube whose first edge lies on the intersection of a unit cylinder about the Z axis and the
-/// bicubic spline surface `z = 0.3 x y`. The curve's coarse degree-one chart samples the
-/// intersection. The linear tolerance is `1e-5`.
 fn cylinder_on_spline_edge() -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     attach_cylinder_on_spline_edge(&mut ir, "fit");
@@ -386,8 +380,6 @@ fn an_encode_refuses_under_the_callers_depth_limit() {
     assert_eq!(limit.limit, 1);
 }
 
-/// The support surfaces of a written intersection curve construct it only;
-/// the solved curve stands in their place.
 #[test]
 fn intersection_support_surfaces_are_construction_only_carriers() {
     let ir = cylinder_on_spline_edge();

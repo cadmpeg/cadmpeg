@@ -11,7 +11,6 @@ use crate::parse::{Exchange, HeaderRecord, RawRecord, Value};
 
 use super::RecordExt;
 
-/// One header attribute: its record, its parameter position, and its key.
 struct Field {
     record: &'static str,
     position: usize,
@@ -71,12 +70,6 @@ const FIELDS: [Field; 10] = [
     },
 ];
 
-/// Insert the first `FILE_DESCRIPTION`, `FILE_NAME`, and `FILE_SCHEMA` strings.
-///
-/// A string parameter goes under the field key. A list member goes under the
-/// field key, a dot, and its zero-based list position. Control characters
-/// removed from a decoded string are reported with
-/// [`StepLossCode::HeaderControlsOmitted`].
 pub(super) fn add_source_attributes(
     exchange: &Exchange,
     attributes: &mut BTreeMap<NonBlankString, String>,
@@ -120,9 +113,6 @@ fn first_record<'a>(header: &'a [HeaderRecord], name: &str) -> Option<&'a Header
     header.iter().find(|record| record.name == name)
 }
 
-/// Decode protocol declarations without using them to select the file schema.
-///
-/// A blank string stays a field of its declaration, with an empty value.
 pub(super) fn add_protocol_attributes(
     exchange: &Exchange,
     attributes: &mut BTreeMap<NonBlankString, String>,

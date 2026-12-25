@@ -2,9 +2,6 @@
 //!
 //! A link is an edge of a face loop, given by its two end nodes.
 
-/// Whether each of `links`, directed from its first node to its second, starts
-/// where the link before it ends. The last link precedes the first. No link
-/// closes no walk.
 pub(crate) fn closes<T: Copy + PartialEq>(links: &[[T; 2]]) -> bool {
     let Some(&[_, mut at]) = links.last() else {
         return false;
@@ -14,12 +11,6 @@ pub(crate) fn closes<T: Copy + PartialEq>(links: &[[T; 2]]) -> bool {
         .all(|&[start, end]| std::mem::replace(&mut at, end) == start)
 }
 
-/// Whether the closed walk over `links` runs each link from its first node to
-/// its second.
-///
-/// Two links between the same two nodes close a walk in both directions. The
-/// walk then runs the first link forward. `None` when no walk closes, or when
-/// the nodes do not give the direction of a link.
 pub(crate) fn link_directions<T: Copy + PartialEq>(links: &[[T; 2]]) -> Option<Vec<bool>> {
     let walk = |first_forward: bool| {
         let (&[first, second], rest) = links.split_first()?;

@@ -23,7 +23,6 @@ pub(crate) enum DesignRelationKind {
 }
 
 impl DesignRelationKind {
-    /// The kind of a joint record with the kind code `code`.
     pub(crate) fn of_joint_code(code: u32) -> Option<Self> {
         Some(match code {
             0 => Self::Rigid,
@@ -38,7 +37,6 @@ impl DesignRelationKind {
         })
     }
 
-    /// The word of the default name in an English application session.
     pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Rigid => "Rigid",
@@ -70,7 +68,6 @@ pub(crate) enum DesignItemName {
 }
 
 impl DesignItemName {
-    /// Whether a scope of the family `kind` can have this name.
     pub(crate) fn fits(&self, kind: &DesignFeatureKind) -> bool {
         match self {
             Self::Stored(name) => {

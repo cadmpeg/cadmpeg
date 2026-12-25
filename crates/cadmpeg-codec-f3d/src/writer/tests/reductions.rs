@@ -454,8 +454,6 @@ fn a_body_without_a_retained_key_takes_a_key_no_other_body_holds() {
     );
 }
 
-/// The unit cube with the surface of each face not named in `kept` replaced
-/// by an undecoded carrier, which F3D has no form for.
 fn cube_with_unknown_surfaces(kept: &[&str]) -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
     let replaced = ir
@@ -485,8 +483,6 @@ fn cube_with_unknown_surfaces(kept: &[&str]) -> CadIr {
     ir
 }
 
-/// Face `face` of the unit cube on a rolling-ball blend with no solved cache,
-/// whose construction F3D cannot write without one.
 fn cube_with_cacheless_blend(face: usize) -> CadIr {
     use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;

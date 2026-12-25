@@ -52,8 +52,6 @@ fn solid_record() -> Vec<u8> {
     )
 }
 
-/// A definition of the solid record, a record that states a native feature,
-/// and one insert of both.
 fn block(records: &[Vec<u8>]) -> Scan<'static> {
     let mut scan = scan_with_objects(records);
     set_identity(&mut scan, 0, SOLID, "solid", None, true);
@@ -235,7 +233,6 @@ fn a_rejected_insert_states_no_feature() {
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
-/// The charges for inserts that state only some values of their object.
 fn unplaced_losses(result: &cadmpeg_ir::codec::DecodeResult) -> usize {
     let code = crate::loss::RhinoLossCode::ReferenceNativeValuesNotStated.kind();
     result

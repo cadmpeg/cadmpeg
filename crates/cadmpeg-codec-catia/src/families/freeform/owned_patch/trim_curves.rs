@@ -67,7 +67,6 @@ pub(super) fn owned_circle(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
     marked.then(|| circle_trailer(view, center)).flatten()
 }
 
-/// The radius, angular range and closing fields that end a circle trim.
 fn circle_trailer(mut view: View<'_>, center: [f64; 2]) -> Option<(PcurveGeometry, [f64; 2])> {
     let radius = PositiveReal::new(view.f64_le()?)?.get();
     let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;

@@ -427,23 +427,17 @@ fn referenced_node(
     selected
 }
 
-/// A construction curve: its control vertices and, when the stream states a
-/// valid knot vector, the spline they define.
 pub(crate) struct ConstructionCurve {
     pub(crate) vertices: Vec<Point3>,
     pub(crate) spline: Option<Spline>,
 }
 
-/// The degree and the full knot vector of a construction curve; each distinct
-/// knot value appears as often as its multiplicity states.
 pub(crate) struct Spline {
     degree: usize,
     knots: Vec<f64>,
 }
 
 impl ConstructionCurve {
-    /// Points on the stated curve: the end points and `per_span` points in each
-    /// non-empty knot span. `None` when the stream states no valid knot vector.
     pub(crate) fn sample(
         &self,
         ctx: &DecodeContext<'_>,
@@ -486,7 +480,6 @@ impl ConstructionCurve {
         Ok(Some(points))
     }
 
-    /// De Boor evaluation at `t` inside the knot span starting at index `span`.
     fn point_in_span(&self, span: usize, t: f64) -> Option<Point3> {
         let spline = self.spline.as_ref()?;
         let (degree, knots) = (spline.degree, &spline.knots);
@@ -508,10 +501,6 @@ impl ConstructionCurve {
     }
 }
 
-/// The full knot vector that the stream states for `nurbs`, or `None` when a
-/// reference is missing, a count disagrees, a multiplicity exceeds the order,
-/// the multiplicities do not sum to the vertex count plus the order, or the
-/// knots decrease.
 fn spline_of(
     bytes: &[u8],
     start: usize,

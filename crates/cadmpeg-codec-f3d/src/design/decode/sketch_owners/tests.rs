@@ -112,8 +112,6 @@ fn version_three_run_references_carry_the_sketch_container_type() {
     assert!(parse_targets(3, [5, 0], [Some(container), Some(container)]).is_err());
 }
 
-/// A collection of the root that the document stands for, or of no component,
-/// lists its sketch under the document.
 #[test]
 fn a_collection_of_an_implicit_root_belongs_to_the_document() {
     let sketch = SketchId::mint("test:model:sketch#root").unwrap();

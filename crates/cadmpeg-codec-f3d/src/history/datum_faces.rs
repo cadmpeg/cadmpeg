@@ -23,7 +23,6 @@ use std::collections::HashMap;
 #[cfg(test)]
 mod tests;
 
-/// The history and state index of the one history state with `state_id`.
 pub(super) fn locate_state(histories: &[AsmHistory], state_id: i64) -> Option<(usize, usize)> {
     let (history, state) = unique_history_state(histories, state_id)?;
     let history_index = histories
@@ -36,8 +35,6 @@ pub(super) fn locate_state(histories: &[AsmHistory], state_id: i64) -> Option<(u
     Some((history_index, state_index))
 }
 
-/// The history-state identity that each scope of one of `kinds` reads: that of
-/// the nearest scope before it in authored timeline order that stores one.
 pub(super) fn authored_input_states(
     scopes: &[DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
@@ -79,18 +76,8 @@ pub(super) fn authored_input_states(
     input_states
 }
 
-/// The candidate and unreferenced candidate faces of one recipe in one state.
 type RecipeCandidates = (Vec<FaceId>, Vec<FaceId>);
 
-/// Replace the candidate faces of each simple face recipe of a work plane or
-/// work axis with the faces that carry its persistent reference in the input
-/// state of the scope.
-///
-/// A later operation can move the reference to another face slot, so the faces
-/// of the final B-rep need not be in the input state. An operand keeps those
-/// faces where the input state is not known, is of another B-rep, or does not
-/// name exactly one referenced face. A referenced face is one that a reference
-/// of the recipe's own record matches.
 pub(crate) fn bind_datum_face_history(
     operands: &mut [DesignFaceOperand],
     scopes: &[DesignParameterScope],

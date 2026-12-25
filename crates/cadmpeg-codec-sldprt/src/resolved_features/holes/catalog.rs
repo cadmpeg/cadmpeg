@@ -9,7 +9,6 @@ use cadmpeg_ir::design::ops::dressup::StandardSize;
 
 use crate::layout::{hole_wizard_data_header as header, hole_wizard_second_data_form as second};
 
-/// The end condition that the data header states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EndCondition {
     Blind,
@@ -17,7 +16,6 @@ pub(crate) enum EndCondition {
     UpToNext,
 }
 
-/// Whether the hole type stops the hole in the part or takes it through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TypeEnd {
     /// Any end other than Through All and Up To Next.
@@ -35,7 +33,6 @@ impl TypeEnd {
         }
     }
 
-    /// The type end that the end condition `end` agrees with.
     fn of_end(end: EndCondition) -> Self {
         match end {
             EndCondition::Blind => Self::Stops,
@@ -44,7 +41,6 @@ impl TypeEnd {
     }
 }
 
-/// The hole family that the second control word states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Family {
     Drilled,
@@ -58,13 +54,11 @@ pub(crate) enum Family {
 }
 
 impl Family {
-    /// Whether the hole is a slot.
     pub(crate) fn is_slot(self) -> bool {
         matches!(self, Self::CounterboreSlot | Self::Slot)
     }
 }
 
-/// One field of the data records of a hole.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Field<T> {
     /// No record states the field.
@@ -89,7 +83,6 @@ impl<T: PartialEq> Field<T> {
         }
     }
 
-    /// The value that the records agree on.
     pub(crate) fn value(self) -> Option<T> {
         match self {
             Self::Stated(value) => Some(value),
@@ -98,7 +91,6 @@ impl<T: PartialEq> Field<T> {
     }
 }
 
-/// What the data records of a hole state, field by field.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct HoleData {
     pub(crate) end: Field<EndCondition>,
@@ -108,7 +100,6 @@ pub(crate) struct HoleData {
 }
 
 impl HoleData {
-    /// What no record states.
     pub(crate) const UNSTATED: Self = Self {
         end: Field::Unstated,
         type_end: Field::Unstated,
@@ -116,8 +107,6 @@ impl HoleData {
         designation: Field::Unstated,
     };
 
-    /// The fields of `self`, with an end condition that the hole type
-    /// contradicts as conflicting.
     pub(crate) fn checked(mut self) -> Self {
         if let (Field::Stated(end), Field::Stated(type_end)) = (&self.end, &self.type_end) {
             if TypeEnd::of_end(*end) != *type_end {
@@ -127,7 +116,6 @@ impl HoleData {
         self
     }
 
-    /// The fields of `self` and `other`, each merged on its own.
     pub(crate) fn merge(self, other: Self) -> Self {
         Self {
             end: self.end.merge(other.end),
@@ -157,7 +145,6 @@ fn text(bytes: &mut &[u8]) -> Option<String> {
     Some(value)
 }
 
-/// The end condition that the data header `bytes` states.
 fn end_condition(bytes: &[u8]) -> Option<EndCondition> {
     if View::u16_le_at(bytes, header::ZERO)? != header::ZERO_VALUE {
         return None;
@@ -170,8 +157,6 @@ fn end_condition(bytes: &[u8]) -> Option<EndCondition> {
     }
 }
 
-/// Whether the 56 bytes `bytes` are the second data form, which states no
-/// end condition.
 fn second_form(bytes: &[u8]) -> bool {
     let f64_is = |at: usize, value: f64| {
         View::f64_le_at(bytes, at).map(f64::to_bits) == Some(value.to_bits())
@@ -185,10 +170,8 @@ fn second_form(bytes: &[u8]) -> bool {
         && View::u32_le_at(bytes, second::ONE) == Some(second::ONE_VALUE)
 }
 
-/// The values of the third control word of a data record.
 const THIRD_WORDS: [u32; 2] = [0, 3];
 
-/// The record whose first parameter name starts at `offset` of `bytes`.
 fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
     let data_header = bytes.get(offset.checked_sub(header::LEN)?..offset)?;
     if View::u32_le_at(data_header, header::ONE)? != header::ONE_VALUE {
@@ -232,7 +215,6 @@ fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
     })
 }
 
-/// The data records in `bytes`, merged field by field.
 pub(crate) fn read(bytes: &[u8]) -> HoleData {
     bytes
         .windows(3)

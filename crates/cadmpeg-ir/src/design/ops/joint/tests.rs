@@ -121,7 +121,6 @@ fn the_sense_a_solver_keeps_follows_from_the_placed_frames() {
     }
 }
 
-/// A joint that leaves `motion`, on two components at their own frames.
 fn moving(motion: JointMotion, alignment: Option<Alignment>, angle: Option<Angle>) -> Joint {
     let on = |id: &str| {
         JointConnector::on_component(Some(path(&[id])), Anchor::Current, Transform::identity())
@@ -146,8 +145,6 @@ fn moving(motion: JointMotion, alignment: Option<Alignment>, angle: Option<Angle
     }
 }
 
-/// The placement of the second component that keeps the axes with a positive
-/// sign and reverses the others.
 fn turned(signs: [f64; 3]) -> impl Fn(&OccurrenceId) -> Option<Transform> {
     let [x, y, z] = signs;
     move |id| {
@@ -218,7 +215,6 @@ fn a_joint_that_turns_about_no_axis_keeps_the_half_turn_of_its_placement() {
     }
 }
 
-/// The freedoms of `motion` as translations then rotations, each in x y z.
 fn left(motion: &JointMotion) -> [Option<bool>; 6] {
     DriveAxis::ALL.map(|freedom| motion.leaves(freedom))
 }

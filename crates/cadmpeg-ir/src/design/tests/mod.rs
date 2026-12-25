@@ -18,10 +18,6 @@ use serde::Serialize;
 use super::feature::{FeatureOperation, OperationFamily};
 use crate::test_support::round_trip::{read_desktop, round_trip_bytes, to_value};
 
-/// Wraps each of `operations` in its `FeatureOperation` arm and requires the
-/// arm to write `{"kind": family, "value": operation}`, to read back as the
-/// same value and the same bytes, and to refuse its kind without a value.
-/// Returns a line for each failure.
 pub(in crate::design) fn arm_failures<T: Serialize>(
     family: OperationFamily,
     operations: Vec<T>,

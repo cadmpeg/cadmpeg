@@ -18,8 +18,6 @@ fn flat(origin: [f64; 3], normal: UnitVector3, vertices: &[[f64; 3]]) -> Flat {
     }
 }
 
-/// A profile that runs 50 mm along x and then turns toward +y, seen against
-/// its normal z. Its sheet is 2 mm thick, 40 mm long, and has bend radius 1.
 fn wall() -> Wall {
     Wall {
         start: Point3::new(0.0, 0.0, 0.0),
@@ -32,8 +30,6 @@ fn wall() -> Wall {
     }
 }
 
-/// The sheet of a wall whose faces along x lie at `sides`, from `extent[0]` to
-/// `extent[1]`, with a bend cylinder of radius 1 about y = `axis`.
 fn wall_sheet(sides: [f64; 2], extent: [f64; 2], axis: f64) -> Sheet {
     let away = UnitVector3::Y_AXIS;
     Sheet {
@@ -115,8 +111,6 @@ fn a_wall_that_its_body_contradicts_is_not_shown() {
 const BEND_LINE_Y: f64 = 57.0;
 const NEUTRAL_FACTOR: f64 = 0.44;
 
-/// A fold by `angle` about a line along x at y = 57 on the top z = 2 of a 2 mm
-/// sheet, with inner radius 1.
 fn fold(angle: f64) -> Fold {
     Fold {
         start: Point3::new(0.0, BEND_LINE_Y, 2.0),
@@ -128,8 +122,6 @@ fn fold(angle: f64) -> Fold {
     }
 }
 
-/// The sheet that `fold(angle)` leaves: flat below y = 57 less `setback`, then
-/// bent toward `face`.
 fn fold_sheet(angle: f64, face: BendLineFace, setback: f64) -> Sheet {
     let y = BEND_LINE_Y - setback;
     let (sin, cos) = angle.sin_cos();

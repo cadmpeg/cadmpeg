@@ -8,11 +8,8 @@ use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 use crate::package::{MemberRole, Package};
 
-/// Entry attribute naming the member's leading signature.
 const ATTRIBUTE_SIGNATURE: &str = "signature";
-/// Entry attribute naming why a member could not be opened.
 const ATTRIBUTE_OPEN_ERROR: &str = "open_error";
-/// Signature attribute value of a member with no known signature.
 const UNRECOGNIZED_SIGNATURE: &str = "unrecognized";
 
 pub(crate) fn inspect<'a>(

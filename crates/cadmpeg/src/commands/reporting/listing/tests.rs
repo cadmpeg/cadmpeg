@@ -24,7 +24,6 @@ fn render<'a>(entries: impl IntoIterator<Item = Entry<'a>>) -> (String, bool) {
     (String::from_utf8(out).unwrap(), shortened)
 }
 
-/// The number a line states before `suffix`, as in `"  label: 7 more note(s)"`.
 fn stated(line: &str, suffix: &str) -> usize {
     let head = line.strip_suffix(suffix).unwrap();
     head.rsplit(' ').next().unwrap().parse().unwrap()

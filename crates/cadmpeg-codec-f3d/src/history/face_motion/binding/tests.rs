@@ -51,7 +51,6 @@ fn cylinder_at(surface: i64, origin: Point3, axis: Vector3, radius: f64) -> AsmH
     }
 }
 
-/// Faces 10 and 20 on planes at z = 0 and z = 5, and face 30 on a cylinder.
 fn input() -> AsmHistoricalTopology {
     AsmHistoricalTopology {
         faces: vec![10, 20, 30].into(),
@@ -62,7 +61,6 @@ fn input() -> AsmHistoricalTopology {
     }
 }
 
-/// The input with new carriers, where face 10 moves to z = 2.
 fn top_moves_up() -> AsmHistoricalTopology {
     let mut output = input();
     output.face_surfaces = vec![binding(10, 110), binding(20, 210), binding(30, 310)].into();
@@ -517,8 +515,6 @@ fn the_transitions_and_the_member_recipes_agree_or_state_no_selection() {
     assert_eq!(agreed_selection(None, None), None);
 }
 
-/// Faces 40 and 41 on one cylinder and face 42 on a second cylinder of the
-/// same axis and radius; the output offsets every one of them.
 fn split_cylinder() -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     let input = AsmHistoricalTopology {
         faces: vec![40, 41, 42].into(),
@@ -658,7 +654,6 @@ fn cone_rows(surface: i64, apex_z: f64, half_angle: f64) -> AsmHistoricalCone {
     }
 }
 
-/// Faces 10 and 50: a plane at z = 0 and a cone with its apex at z = -1.
 fn cone_input() -> AsmHistoricalTopology {
     AsmHistoricalTopology {
         faces: vec![10, 50].into(),
@@ -747,9 +742,6 @@ fn changes(updated: &[i64], deleted: &[i64], inserted: &[i64]) -> FaceChanges {
     }
 }
 
-/// A hole wall, a chamfer cone and a top plane that the save rebuilds with
-/// new identities: the wall moves by `lift`, the cone and the plane stay
-/// unless `cone_apex` moves the cone.
 fn rebuilt(lift: f64, keep_cone: bool) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     let before = AsmHistoricalTopology {
         faces: vec![10, 30, 50].into(),

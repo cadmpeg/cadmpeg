@@ -85,7 +85,6 @@ impl<'a> Sources<'a> {
         }
     }
 
-    /// Project the edges of the objects `owners` names into `view`.
     pub(super) fn project(
         &self,
         direction: &NonzeroVector<3>,
@@ -197,8 +196,6 @@ impl<'a> Sources<'a> {
     }
 }
 
-/// The distance within which `FreeCAD` takes two points for one
-/// (`Precision::Confusion`).
 const POINT_TOLERANCE: f64 = 1.0e-7;
 
 fn near(first: [f64; 2], second: [f64; 2]) -> bool {

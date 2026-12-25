@@ -51,8 +51,6 @@ impl FootAxis {
         }
     }
 
-    /// The step from `parameter` to the end of the interval that `step` passes,
-    /// absent where it passes none.
     #[inline]
     fn cut(self, parameter: FiniteReal, step: FiniteReal) -> Option<FiniteReal> {
         let Self::Within(domain) = self else {
@@ -193,11 +191,6 @@ pub fn surface_foot<E>(
     )
 }
 
-/// The step to the foot on the tangent plane, within the ends of the axes.
-///
-/// A step that passes an end goes to the foot on the line at that end, which a
-/// skew surface has at another place than the cut step. A step that passes an end
-/// of both axes goes to the nearer of the two feet.
 #[inline]
 fn surface_step(
     axes: [FootAxis; 2],
@@ -400,7 +393,6 @@ fn foot<const N: usize, E>(
     Ok(Some(here))
 }
 
-/// The length of the way that `step` moves the point, to first order.
 #[inline]
 fn length_of<const N: usize>(partials: &[FiniteVector3; N], step: &[FiniteReal; N]) -> f64 {
     let mut way = Vector3::new(0.0, 0.0, 0.0);
@@ -425,8 +417,6 @@ fn largest_component(x: f64, y: f64, z: f64) -> f64 {
     x.abs().max(y.abs()).max(z.abs())
 }
 
-/// The place that `scale` of `step` reaches from `here`, absent where that
-/// is `here` itself or a place without a value.
 #[inline]
 fn trial<const N: usize, E>(
     axes: &[FootAxis; N],
@@ -445,8 +435,6 @@ fn trial<const N: usize, E>(
     Ok(jet(parameters)?.map(|jet| Foot::new(target, parameters, jet)))
 }
 
-/// The place strictly nearer `target` than `here` that the first of `trials`
-/// scales of `step` reaches.
 #[inline]
 fn nearer<const N: usize, E>(
     axes: &[FootAxis; N],
@@ -467,7 +455,6 @@ fn nearer<const N: usize, E>(
     Ok(None)
 }
 
-/// `parameters` less `scale` of `step`, within `axes`.
 #[inline]
 fn stepped<const N: usize>(
     axes: &[FootAxis; N],

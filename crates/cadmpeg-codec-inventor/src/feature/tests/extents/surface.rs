@@ -3,7 +3,6 @@
 
 use super::*;
 
-/// A through-all surface extrusion without an earlier solid input.
 const SURFACE_CASE: ExtentCase = ExtentCase {
     output: Output::Surface,
     operation: 5,
@@ -15,7 +14,6 @@ const SURFACE_CASE: ExtentCase = ExtentCase {
     closed_spline: false,
 };
 
-/// The operation that the surface fixture `case` projects.
 fn surface_case(
     case: ExtentCase,
     slots: &[(usize, u32)],
@@ -41,8 +39,6 @@ fn surface_extrusion(
     )
 }
 
-/// A surface extrusion whose slot-14 wrapper is the result wrapper of an
-/// earlier new-body solid extrusion.
 fn surface_extrusion_over_solid(
     extent: u16,
     slots: &[(usize, u32)],
@@ -77,7 +73,6 @@ fn surface_body(ordinal: u32) -> PmDcFeatureProperty {
     )
 }
 
-/// Ordinal of the true Boolean that replaces slot 3.
 const TRUE_SLOT_3: u32 = 23;
 
 #[test]
@@ -151,8 +146,6 @@ fn through_all_surface_extrusion_is_a_new_sheet_with_a_selected_profile() {
     assert!(matches!(profile, ProfileRead::Selection { .. }));
 }
 
-/// The one side of `feature` ends on the plane of the face that property 21
-/// stores.
 #[track_caller]
 fn assert_ends_at_stored_face(feature: &Operation) {
     let Extent::One(side) = extrude_definition(feature).0 else {
@@ -182,8 +175,6 @@ fn to_face_surface_extrusion_ends_at_the_stored_face_plane() {
     assert_ends_at_stored_face(&feature);
 }
 
-/// A surface extrusion fixture whose feature record stores `slot_count`
-/// property slots.
 fn surface_extrusion_slots(
     extent: u16,
     slots: &[(usize, u32)],
@@ -279,13 +270,10 @@ fn to_plane_surface_extrusion_takes_its_travel_from_the_plane() {
     );
 }
 
-/// A plane face perpendicular to the +z travel direction at `z` centimetres.
 fn plane_face_at(ordinal: u32, z: f64) -> PmDcFeatureProperty {
     plane_surface_with(ordinal, None, z)
 }
 
-/// A plane face tilted about the x axis, with unit normal (0, -0.8, 0.6),
-/// through (0, 0, `z`) centimetres.
 fn tilted_plane_face(ordinal: u32, z: f64, v_axis: [f64; 3]) -> PmDcFeatureProperty {
     let mut surface = plane_face_at(ordinal, z);
     surface.edit(|payload| {
@@ -417,7 +405,6 @@ fn from_to_surface_extrusion_refuses_operands_it_does_not_define() {
     .is_none());
 }
 
-/// A plane face through `origin` centimetres with the given axes.
 fn framed_plane_face(
     ordinal: u32,
     origin: [f64; 3],
@@ -441,7 +428,6 @@ fn framed_plane_face(
     surface
 }
 
-/// The four from-to properties with the given end flag and faces.
 fn from_to_properties(
     end_flag: u8,
     start: PmDcFeatureProperty,
@@ -469,7 +455,6 @@ fn true_boolean(ordinal: u32) -> PmDcFeatureProperty {
     )
 }
 
-/// A curve of the profile sketch fixture, in millimetres of the sketch plane.
 #[derive(Clone, Copy)]
 enum Shape {
     Line([f64; 2], [f64; 2]),
@@ -482,8 +467,6 @@ enum Shape {
     Ellipse([f64; 2], f64, f64),
 }
 
-/// A sketch entity of the fixture: a shape, whether it is a construction
-/// entity and whether it belongs to another sketch than the profile sketch.
 #[derive(Clone, Copy)]
 struct Member {
     shape: Shape,
@@ -501,9 +484,6 @@ impl Member {
     }
 }
 
-/// A from-to surface extrusion between two faces whose profile sketch is
-/// placed by `matrix` (centimetres) and holds the given entities. Entities
-/// that are not projected neutrally make `incomplete` true.
 fn from_to_over_sketch(
     start: PmDcFeatureProperty,
     end: PmDcFeatureProperty,
@@ -594,8 +574,6 @@ fn from_to_over_sketch(
     )
 }
 
-/// A from-to surface extrusion over the sketch frame of the identity matrix
-/// whose profile sketch holds the given non-construction lines.
 fn from_to_over_profile(
     start: PmDcFeatureProperty,
     end: PmDcFeatureProperty,
@@ -626,12 +604,6 @@ fn from_to_surface_extrusion_orders_tilted_faces_at_the_profile() {
     assert!(from_to_over_profile(a(), b_end(), &[]).is_none());
 }
 
-/// The tilted faces of the profile-order tests: face A has normal
-/// (0, -0.8, 0.6) through z = 10 mm and face B has normal (0, -0.6, 0.8)
-/// through z = 40 mm, in either role. With travel +z the line through a
-/// profile point (0, y, 0) meets A at z = 10 + 4y/3 and B at z = 40 + 3y/4, so
-/// the gap from the first face to the second is 30 - 7y/12 millimetres, which
-/// is positive for y < 51.4.
 fn tilted_a(ordinal: u32) -> PmDcFeatureProperty {
     tilted_plane_face(ordinal, 1.0, [0.0, 0.6, 0.8])
 }
@@ -1062,8 +1034,6 @@ fn symmetric_distance_surface_extrusion_preserves_extent_and_sheet_output() {
     assert!(matches!(extent.as_ref(), Extent::Symmetric(_)));
 }
 
-/// Projects a surface extrusion whose profile selection names a kernel wire of
-/// straight `edges` in the plane of a sketch that holds the `lines`.
 fn surface_extrusion_over_wire(
     lines: &[[(f64, f64); 2]],
     edges: &[[(f64, f64); 2]],

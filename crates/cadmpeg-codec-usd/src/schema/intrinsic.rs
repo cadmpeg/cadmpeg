@@ -7,7 +7,6 @@ use crate::brep::Brep;
 use crate::schema::{token, vector, Issues};
 use crate::stage::Prim;
 
-/// A dimension of `prim`, or its unauthored value.
 fn dimension(prim: &Prim<'_>, name: &str, fallback: f64, issues: &mut Issues) -> f64 {
     vector(prim, name, 1, issues)
         .and_then(|values| values.first().copied())
@@ -27,9 +26,6 @@ fn positive(values: &[f64]) -> bool {
     values.iter().all(|value| value.is_finite() && *value > 0.0)
 }
 
-/// The profile of a solid of revolution between heights `-height / 2` and
-/// `height / 2`, with radius `bottom` and `top` at its ends. A zero radius
-/// is an apex.
 fn frustum(bottom: f64, top: f64, height: f64, axis: Axis) -> Brep {
     let (low, high) = (-height / 2.0, height / 2.0);
     let mut points = vec![[0.0, low]];
@@ -44,7 +40,6 @@ fn frustum(bottom: f64, top: f64, height: f64, axis: Axis) -> Brep {
     primitive::revolved(&points, &segments, axis)
 }
 
-/// The records of intrinsic primitive `prim`, or why it has none.
 pub(crate) fn records(prim: &Prim<'_>, issues: &mut Issues) -> Result<Brep, String> {
     let type_name = prim.type_name().unwrap_or_default();
     let axis = axis(prim, issues).ok_or("the axis is not X, Y, or Z")?;

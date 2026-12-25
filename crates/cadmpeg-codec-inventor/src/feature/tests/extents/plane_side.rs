@@ -10,7 +10,6 @@ fn assert_normal_sense(operation: &Operation, expected: Option<bool>) {
     assert_eq!(*profile_normal, expected);
 }
 
-/// Slot 3, a true reverse Boolean.
 fn reverse_boolean() -> Vec<PmDcFeatureProperty> {
     vec![test_property(
         4,
@@ -22,7 +21,6 @@ fn reverse_boolean() -> Vec<PmDcFeatureProperty> {
     )]
 }
 
-/// A to-plane solid extrusion whose terminating plane states no side.
 const ASSUMED_SIDE: ExtentCase = ExtentCase {
     output: Output::Solid,
     operation: 3,

@@ -55,8 +55,6 @@ fn each_side_has_its_own_place_and_the_second_is_assumed() {
     }
 }
 
-/// The plane of the second side at z 12 is farther than the face of the first
-/// side at z 5 and ends the span. Each target keeps the word of its own side.
 #[test]
 fn a_farther_second_target_leaves_the_first_side_its_word() {
     let form = to(DesignExtrudeExtent::TwoSidedToFaces);

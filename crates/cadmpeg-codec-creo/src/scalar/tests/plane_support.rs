@@ -35,24 +35,14 @@ fn plane_support_layout_keeps_an_invalid_generic_frame_unresolved() {
     );
     assert_eq!(
         plane_support_layout(
-            &[
-                1.0, 0.0, 0.0, // first matrix row
-                0.0, 0.0, 1.0, // second matrix row
-                0.0, 0.0, 0.0, // third matrix row
-                0.0, 0.0, 0.0,
-            ],
+            &[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,],
             true,
         ),
         PlaneSupportFrameLayout::MatrixColumns
     );
     assert_eq!(
         plane_support_layout(
-            &[
-                0.6, 0.0, 0.8, // direct parameter direction
-                0.0, 0.0, 0.0, // direct zero rank
-                0.8, 0.0, -0.6, // direct plane normal
-                0.0, 0.0, 0.0,
-            ],
+            &[0.6, 0.0, 0.8, 0.0, 0.0, 0.0, 0.8, 0.0, -0.6, 0.0, 0.0, 0.0,],
             true,
         ),
         PlaneSupportFrameLayout::DirectNormalTriples
@@ -231,8 +221,7 @@ fn plane_support_directions_use_component_coordinate_lanes() {
         0x18, // first direction y = 0
         0x4c, 0xf0, 0, 0, 0, 0, 0, // first direction z = 1
         0x10, 0x10, 0x10, // zero rank marker
-        0x10, 0x10, 0x4c, 0xf0, 0, 0, 0, 0, 0, // second direction
-        0x10, 0x10, 0x18, // origin
+        0x10, 0x10, 0x4c, 0xf0, 0, 0, 0, 0, 0, 0x10, 0x10, 0x18,
     ];
 
     assert_eq!(

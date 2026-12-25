@@ -464,7 +464,6 @@ fn feature_timeline_items_follow_the_counted_vector() {
     );
 }
 
-/// A timeline record whose item run is `items`, where `None` is a null item.
 fn timeline_with_items(items: &[Option<u64>]) -> Vec<u8> {
     let mut bulk = Vec::new();
     lp_ascii(&mut bulk, "256");
@@ -906,7 +905,6 @@ fn component_naming_space_binds_component_entity_to_context_uuid() {
 fn component_naming_space_binds_through_a_linked_entity() {
     const CONTEXT_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 
-    /// The link entity 5 is registered to `link_type_guid`, or to no type.
     fn archive(link_type_guid: Option<&str>) -> Vec<u8> {
         let component = (
             "11111111-2222-3333-4444-555555555555",

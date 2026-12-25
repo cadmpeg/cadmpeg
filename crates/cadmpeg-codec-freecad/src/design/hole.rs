@@ -13,7 +13,6 @@ use super::{
     scalar_named, unsigned_selector, DesignReferenceGraph, PropertyRecord,
 };
 
-/// The profile geometry that states hole centers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ReadCenters {
     pub(super) points: bool,
@@ -21,7 +20,6 @@ pub(super) struct ReadCenters {
     pub(super) arcs: bool,
 }
 
-/// The widened entry of a hole.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ReadCut {
     Plain,
@@ -41,7 +39,6 @@ pub(super) enum ReadCut {
 }
 
 impl ReadCut {
-    /// Whether the cut is wider than a bore of `bore`.
     fn exceeds(self, bore: PositiveLength) -> bool {
         match self {
             Self::Plain => true,
@@ -52,14 +49,12 @@ impl ReadCut {
     }
 }
 
-/// How the hole ends.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ReadBottom {
     Flat,
     Angled { angle: InteriorAngle, to_tip: bool },
 }
 
-/// How deep the thread runs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ReadThreadDepth {
     HoleDepth,
@@ -67,7 +62,6 @@ pub(super) enum ReadThreadDepth {
     Standard,
 }
 
-/// What the thread profile states of the bore.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadFit {
     Threaded {
@@ -80,7 +74,6 @@ pub(super) enum ReadFit {
     },
 }
 
-/// The thread properties, where `ThreadType` names a standard.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadThread {
     pub(super) standard: NonBlankString,
@@ -93,27 +86,21 @@ pub(super) struct ReadThread {
     pub(super) clearance: Option<Length>,
 }
 
-/// One hole.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadHole {
     pub(super) profile: ReadProfile,
     pub(super) centers: ReadCenters,
     pub(super) diameter: PositiveLength,
     pub(super) cut: ReadCut,
-    /// `None` runs through all.
     pub(super) depth: Option<PositiveLength>,
     pub(super) bottom: ReadBottom,
     pub(super) taper: Option<InteriorAngle>,
     pub(super) thread: Option<ReadThread>,
-    /// The direction the hole drills: against the normal of its profile, and
-    /// along it where reversed.
     pub(super) direction: Option<UnitVector3>,
     pub(super) reversed: bool,
     pub(super) allow_multi: ReadMultiFace,
 }
 
-/// The hole the properties of object `owner` state. `None` where a property
-/// holds no value a hole can use, or where the cut is not wider than the bore.
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     owner: &str,
@@ -269,8 +256,6 @@ fn positive(
         .map(PositiveLength::from_assigned_positive_real))
 }
 
-/// The angle property `name`, stored in degrees, where it lies between 0 and
-/// 180 degrees.
 fn angle(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],

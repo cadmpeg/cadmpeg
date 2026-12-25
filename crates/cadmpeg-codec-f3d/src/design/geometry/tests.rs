@@ -65,7 +65,6 @@ fn positive_radius(value: f64) -> PositiveLength {
     PositiveLength::try_from(value).unwrap()
 }
 
-/// The linear NURBS from `(0, 0)` to `(1, 0)` over `[low, high]`.
 fn unit_segment_nurbs(low: f64, high: f64) -> PcurveNurbs {
     PcurveNurbs::from_lanes(
         1,
@@ -77,7 +76,6 @@ fn unit_segment_nurbs(low: f64, high: f64) -> PcurveNurbs {
     .unwrap()
 }
 
-/// The profile polyline of the whole of [`unit_segment_nurbs`].
 fn unit_segment_polyline(name: &str, low: f64, high: f64) -> Vec<Point2> {
     let entity = SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{name}-curve")).unwrap(),
@@ -1475,7 +1473,6 @@ fn sketch_arrangement_faces_within_local_work_reports_no_loss() {
     assert!(work.losses().is_empty());
 }
 
-/// `count` edges of one entity that close into a ring.
 fn ring_edges(count: usize) -> Vec<super::SketchArrangementEdge> {
     let entity = SketchEntityId::mint("synthetic:test:id#ring").unwrap();
     let boundary = forward_boundary_use(entity, [0.0, 1.0]);
@@ -1633,7 +1630,6 @@ fn coincident_circle_boundary_checks_center_radius_and_arc_length() {
     }
 }
 
-/// A call reports its own assumption, and the open selection keeps both.
 #[test]
 fn a_call_reports_the_assumption_that_it_makes() {
     let work = ProfileGeometryWork::new();

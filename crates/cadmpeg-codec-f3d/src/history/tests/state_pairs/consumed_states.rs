@@ -58,7 +58,6 @@ fn scope(record: u32, previous: i64, state: i64) -> DesignParameterScope {
     scope
 }
 
-/// The feature timeline of the stream, listing `records` in authored order.
 fn timeline(records: &[u32]) -> DesignFeatureTimeline {
     DesignFeatureTimeline::try_new(
         crate::ids::native_design_feature_timeline_id_in_stream(STREAM, 5),

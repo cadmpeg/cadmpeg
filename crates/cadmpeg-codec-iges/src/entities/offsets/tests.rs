@@ -31,7 +31,6 @@ const EPS_OFFSET_ENDPOINT_MATCH: f64 = 1.0e-9;
 const EPS_SOURCE_PARAMETER_DOMAIN: f64 = 1.0e-12;
 const EPS_PLACED_OFFSET: f64 = 1.0e-12;
 
-/// The position of the point `id` of `result`.
 #[track_caller]
 fn point_position(result: &cadmpeg_ir::codec::DecodeResult, id: &str) -> Point3 {
     result
@@ -45,9 +44,6 @@ fn point_position(result: &cadmpeg_ir::codec::DecodeResult, id: &str) -> Point3 
         .get()
 }
 
-/// Asserts that the curve `id` is the exact degree-one offset from (0, 1, 0)
-/// to (10, 3, 0) over [0, 10], and returns the range that its construction
-/// retains.
 #[track_caller]
 fn exact_offset_range<'a>(
     result: &'a cadmpeg_ir::codec::DecodeResult,
@@ -71,8 +67,6 @@ fn exact_offset_range<'a>(
     definition.range().as_ref()
 }
 
-/// Asserts the control points of the offset carrier of the line that `bytes`
-/// offsets.
 #[track_caller]
 fn assert_offset_line_controls(bytes: Vec<u8>, controls: &[Point3]) {
     let result = decode(bytes);
@@ -562,7 +556,6 @@ fn decode_solves_a_polynomial_coordinate_function_offset() {
     assert_valid_model(result.ir());
 }
 
-/// The ids in the `dropped=[..]` list of a `record.unreadable` message.
 fn dropped_ids(message: &str) -> Vec<&str> {
     message
         .split("dropped=[")

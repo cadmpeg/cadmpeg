@@ -817,7 +817,6 @@ fn source_curve_keys_retain_distinct_qualifiers_in_every_payload_form() {
     }
 }
 
-/// Topology of one body in a sketch-region fixture.
 #[derive(Clone, Copy)]
 struct RegionBody {
     edges: u32,

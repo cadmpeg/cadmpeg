@@ -21,8 +21,6 @@ fn region(edges: Vec<SketchProfileBoundaryUse>) -> SketchProfileRegion {
     SketchProfileRegion::trimmed(edges, Vec::new()).unwrap()
 }
 
-/// A circle that a line divides at angles `PI` and `2 PI`: the whole disc,
-/// then the half above the line and the half below it.
 fn divided_disc() -> Vec<SketchProfileRegion> {
     vec![
         region(vec![
@@ -49,8 +47,6 @@ fn first_region_that_is_the_union_of_its_further_regions_adds_no_region() {
     assert_eq!(regions, halves);
 }
 
-/// The first region can state in one piece an edge that the further regions
-/// divide.
 #[test]
 fn a_first_region_with_an_undivided_edge_is_the_union_of_its_further_regions() {
     let mut regions = divided_disc();
@@ -119,7 +115,6 @@ fn a_first_region_that_added_no_region_or_several_is_kept() {
     assert_eq!(regions, unchanged);
 }
 
-/// The linear tolerance of these regions, in centimetres.
 const EPS_SAME_POINT: f64 = 1.0e-7;
 
 fn line(id: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
@@ -130,8 +125,6 @@ fn line(id: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
     )
 }
 
-/// A 4 by 4 square, the line `mid` across it at height 2, and the line
-/// `over` that runs along the top side past both ends.
 fn square_lines() -> Vec<SketchEntity> {
     vec![
         line("bottom", (0.0, 0.0), (4.0, 0.0)),
@@ -143,7 +136,6 @@ fn square_lines() -> Vec<SketchEntity> {
     ]
 }
 
-/// The two halves of the square that `mid` divides.
 fn square_halves() -> Vec<SketchProfileRegion> {
     vec![
         region(vec![
@@ -161,8 +153,6 @@ fn square_halves() -> Vec<SketchProfileRegion> {
     ]
 }
 
-/// The first region's entries: the curve, the piece ordinal, and the piece
-/// count.
 fn entries(entries: &[(&str, [u32; 2])]) -> Vec<(SketchEntityId, [u32; 2])> {
     entries
         .iter()

@@ -106,7 +106,6 @@ fn prism_topology() -> AsmHistoricalTopology {
     prism_over(1.0)
 }
 
-/// A prism of height 2 over the rectangle from the origin to `(width, 1)`.
 pub(in crate::design::profile_select) fn prism_over(width: f64) -> AsmHistoricalTopology {
     use crate::history_records::{
         AsmHistoricalCurveAxis, AsmHistoricalEdge, AsmHistoricalOptionalCarrierBinding,
@@ -198,8 +197,6 @@ pub(in crate::design::profile_select) fn prism_over(width: f64) -> AsmHistorical
     topology
 }
 
-/// `added_candidate` over the unit square sketch on z = 0 against `topology`
-/// as the state after a transition from an empty state.
 fn added_run(
     topology: AsmHistoricalTopology,
     start: TravelStart,
@@ -366,7 +363,6 @@ fn an_offset_slab_whose_caps_do_not_match_is_not_proven() {
     .is_none());
 }
 
-/// `prism_over(1.0)` moved by `offset`.
 fn prism_moved(offset: Vector3) -> AsmHistoricalTopology {
     let mut topology = prism_topology();
     for row in &mut topology.point_positions {
@@ -495,8 +491,6 @@ fn disk_cap(radius: f64) -> super::Cap {
     super::Cap::new(vec![ring], Vec::new(), Vec::new(), 0.0, Vec::new())
 }
 
-/// Floor regions of two concentric circles of radius 3 and 1.75, with an
-/// inserted face on `offset` that covers the ring between the circles.
 fn floor_selection(offset: f64, far: Option<f64>, before: usize) -> Vec<usize> {
     let (sketch, entities) = concentric_circles();
     let ring_floor = {
@@ -544,9 +538,6 @@ fn a_floor_needs_the_signed_length_and_an_empty_before_side() {
     assert!(floor_selection(-20.0, Some(-20.0), 1).is_empty());
 }
 
-/// A lateral cylinder of radius `radius` along the Z axis and a cylinder of
-/// radius 2 along the Y axis through height -3 that cut each other along
-/// edge 7.
 fn crossing_cylinders(radius: f64) -> AsmHistoricalTopology {
     AsmHistoricalTopology {
         surface_cylinders: vec![
@@ -632,7 +623,6 @@ fn a_lateral_edge_cut_by_a_transverse_cylinder_is_bounded_on_its_branch() {
 
 type Line = (&'static str, (f64, f64), (f64, f64));
 
-/// The straight sketch curves of an axis-aligned rectangle from `x0` to `x1`.
 fn rectangle(name: &'static str, x0: f64, x1: f64) -> [Line; 4] {
     let names: [&'static str; 4] = match name {
         "island" => ["island-bottom", "island-right", "island-top", "island-left"],
@@ -651,7 +641,6 @@ fn rectangle(name: &'static str, x0: f64, x1: f64) -> [Line; 4] {
     ]
 }
 
-/// A body face at `height` over the unit-high strip from `x0` to `x1`.
 fn strip(face: i64, height: f64, x0: f64, x1: f64) -> PlaneFace {
     (
         face,
@@ -660,9 +649,6 @@ fn strip(face: i64, height: f64, x0: f64, x1: f64) -> PlaneFace {
     )
 }
 
-/// Run `intersect_candidate` on a sketch of `lines` and a transition from the
-/// body faces `before` to the body faces `after`. The result and the
-/// assumption flags the call left on the shared work.
 fn run_intersect(
     lines: &[Line],
     before: &[PlaneFace],
@@ -677,8 +663,6 @@ fn run_intersect(
     run_intersect_with_gaps(lines, before, after, operation, named, sweep, &[])
 }
 
-/// `run_intersect` with the loops of the faces `gaps` removed, so that those
-/// faces have no proven cap.
 fn run_intersect_with_gaps(
     lines: &[Line],
     before: &[PlaneFace],
@@ -807,7 +791,6 @@ fn blind(length: f64) -> TravelEnd {
     distance(length)
 }
 
-/// The sweep of two units below the sketch plane.
 fn two_down() -> (TravelStart, bool, TravelSides) {
     (
         TravelStart::ProfilePlane,
@@ -816,7 +799,6 @@ fn two_down() -> (TravelStart, bool, TravelSides) {
     )
 }
 
-/// The curve identities of the boundary of the one selected region.
 fn selected_curves(selection: Option<PlanarProfileRef>) -> Vec<String> {
     let Some(PlanarProfileRef::SketchRegions { regions, .. }) = selection else {
         panic!("sketch regions");
@@ -834,8 +816,6 @@ fn selected_curves(selection: Option<PlanarProfileRef>) -> Vec<String> {
     curves
 }
 
-/// Two unit squares side by side whose shared edge is a middle curve. A
-/// body over both squares loses the second square at the Intersect.
 #[test]
 fn an_intersect_keeps_the_regions_its_transition_did_not_remove() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
@@ -861,10 +841,6 @@ fn an_intersect_keeps_the_regions_its_transition_did_not_remove() {
     assert!(run(DesignExtrudeOperation::Intersect, &[]).is_none());
 }
 
-/// Three squares B, A and C side by side. The body lies over B and A only, and
-/// the Intersect names the boundary of A, including the edge it shares with
-/// the empty square C. C holds no material on either side of the transition,
-/// so it is not kept.
 #[test]
 fn an_intersect_does_not_keep_a_region_over_no_material() {
     let mut lines = rectangle("outer", 0.0, 3.0).to_vec();
@@ -888,8 +864,6 @@ fn an_intersect_does_not_keep_a_region_over_no_material() {
     assert!(!curves.iter().any(|curve| curve.ends_with("#right")));
 }
 
-/// A plane that the Intersect loses because it lies beyond the extent of the
-/// tool changes every region over it. It is no evidence about the profile.
 #[test]
 fn an_intersect_ignores_the_planes_its_extent_does_not_reach() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
@@ -945,8 +919,6 @@ fn an_intersect_ignores_the_planes_its_extent_does_not_reach() {
     .is_none());
 }
 
-/// A kept region that encloses an island leaves the selection native, and the
-/// same layout without the island selects the region.
 #[test]
 fn an_intersect_refuses_a_kept_region_that_encloses_an_island() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
@@ -977,9 +949,6 @@ fn an_intersect_refuses_a_kept_region_that_encloses_an_island() {
     assert_eq!(selected_curves(selected).len(), 4);
 }
 
-/// A face that the transition leaves unchanged holds material before and
-/// after it. The squares side by side have separate body faces, and only the
-/// faces over the first square are deleted.
 #[test]
 fn an_intersect_reads_the_material_of_the_faces_it_left_unchanged() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
@@ -1004,8 +973,6 @@ fn an_intersect_reads_the_material_of_the_faces_it_left_unchanged() {
     assert!(!curves.iter().any(|curve| curve.ends_with("#left")));
 }
 
-/// A plane that no face of the transition changed shows material that the
-/// transition retained, when it lies within the extent of the Intersect.
 #[test]
 fn an_intersect_reads_the_retained_material_of_an_unchanged_plane() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
@@ -1026,9 +993,6 @@ fn an_intersect_reads_the_retained_material_of_an_unchanged_plane() {
     assert!(!curves.iter().any(|curve| curve.ends_with("#left")));
 }
 
-/// The face over the first square is deleted at `height`. Within the extent
-/// of a one-unit tool it removes the square, and beyond it the deletion is no
-/// evidence about the profile.
 #[test]
 fn a_deletion_beyond_the_extent_removes_no_region() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
@@ -1066,8 +1030,6 @@ fn three_squares() -> Vec<Line> {
     lines
 }
 
-/// A region that a plane holds on both sides is retained material. A profile
-/// that does not enclose it leaves the selection native.
 #[test]
 fn an_intersect_refuses_a_held_region_outside_its_profile() {
     let lines = three_squares();
@@ -1099,7 +1061,6 @@ fn an_intersect_refuses_a_held_region_outside_its_profile() {
     assert!(selected.is_some());
 }
 
-/// A region that one plane loses and another holds has conflicting evidence.
 #[test]
 fn an_intersect_refuses_a_region_both_lost_and_held() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
@@ -1121,9 +1082,6 @@ fn an_intersect_refuses_a_region_both_lost_and_held() {
     assert!(selected.is_none());
 }
 
-/// A changed face with no proven cap on a plane within the extent leaves the
-/// selection native, and one beyond the extent does not. An unchanged face
-/// with no proven cap on a plane within the extent does the same.
 #[test]
 fn a_face_without_a_proven_cap_blocks_only_the_planes_in_range() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
@@ -1159,10 +1117,6 @@ fn a_face_without_a_proven_cap_blocks_only_the_planes_in_range() {
     assert!(run(&before, &after, &[]).is_some());
 }
 
-/// Four squares B, A, C and D side by side with the body over B and A only.
-/// The profile names the boundary of A. D drops out because its right side is
-/// an unnamed boundary piece, and C then drops out because its piece shared
-/// with D is no longer inside.
 #[test]
 fn the_faces_of_an_intersect_profile_shrink_until_their_unnamed_pieces_are_inside() {
     let mut lines = rectangle("outer", 0.0, 4.0).to_vec();
@@ -1238,9 +1192,6 @@ fn the_extent_interval_follows_the_start_direction_and_sides() {
     );
 }
 
-/// The profile names the boundary of the square A and the empty square C
-/// together. The material of the body decides only what the Intersect removes:
-/// the faces left over are what the named curves enclose.
 #[test]
 fn an_intersect_keeps_a_region_over_no_material_when_its_profile_names_it() {
     let mut lines = rectangle("outer", 0.0, 3.0).to_vec();
@@ -1271,8 +1222,6 @@ fn an_intersect_keeps_a_region_over_no_material_when_its_profile_names_it() {
     assert!(selected.is_none());
 }
 
-/// Material that a plane gains over a removed face after the transition
-/// contradicts the removal.
 #[test]
 fn an_intersect_refuses_material_gained_over_a_removed_region() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();

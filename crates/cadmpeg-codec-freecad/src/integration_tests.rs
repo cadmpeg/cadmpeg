@@ -374,12 +374,6 @@ fn public_cc0_fixtures_decode_deterministically_without_blocking_loss() {
     }
 }
 
-/// Every reported dialect path, end to end through the public codec surface.
-///
-/// The unit tests in `dialect/tests.rs` pin `classify` against the registry.
-/// This one pins what a caller sees: the match on the container summary, the
-/// match and the loss on the decode report, and the `SourceMeta` mirror, for a
-/// declared schema and for one outside the declared rows.
 #[test]
 fn dialect_pipeline_reports_identity_admission_and_the_unverified_loss() {
     let unverified = crate::loss::FreecadLossCode::SourceDialectUnverified

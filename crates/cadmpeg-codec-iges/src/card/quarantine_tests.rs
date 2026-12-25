@@ -11,7 +11,6 @@ use crate::test_support::test_cards::{CARD_COLUMNS, CARD_DATA_COLUMNS, CARD_LINE
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use crate::IgesCodec;
 
-/// Authored coordinates of the single Type 116 point in every fixture here.
 const COORDINATES: [f64; 3] = [11.5, -3.25, 7.0];
 
 fn framing_losses(report: &DecodeReport) -> usize {
@@ -44,7 +43,6 @@ fn decoded_position(result: &cadmpeg_ir::codec::DecodeResult) -> [f64; 3] {
     ]
 }
 
-/// Drop every line terminator, leaving one uninterrupted 80-column stride.
 fn stride(bytes: &[u8]) -> Vec<u8> {
     bytes
         .iter()
@@ -53,7 +51,6 @@ fn stride(bytes: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// Join the card carrying `section` at `index` onto the following card.
 fn fuse(bytes: &[u8], section: u8, index: usize) -> Vec<u8> {
     let card = bytes
         .chunks_exact(CARD_LINE_BYTES)
@@ -68,7 +65,6 @@ fn fuse(bytes: &[u8], section: u8, index: usize) -> Vec<u8> {
     fused
 }
 
-/// Replace every declared sequence in `section` with an unrelated value.
 fn misnumber(bytes: &[u8], section: u8) -> Vec<u8> {
     let mut misnumbered = bytes.to_vec();
     for line in misnumbered

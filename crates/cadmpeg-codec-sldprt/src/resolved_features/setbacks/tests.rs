@@ -3,8 +3,6 @@
 use super::{measured_lengths, of_feature, MeasuredLength, HEADER, STRING};
 use crate::layout::extrusion_depth_dimension_travel as travel;
 
-/// A length parameter object `name` of `value` metres and identifier `object`, measured from
-/// `start` to `end`.
 fn parameter(name: &str, value: f64, object: u32, start: [f64; 3], end: [f64; 3]) -> Vec<u8> {
     let mut bytes = STRING.to_vec();
     bytes.push(u8::try_from(name.len()).unwrap());

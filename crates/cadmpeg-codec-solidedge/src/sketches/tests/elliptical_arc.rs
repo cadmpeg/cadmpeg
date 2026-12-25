@@ -25,7 +25,6 @@ fn with_arc(values: [f64; 7], direction: u8) -> DecodeResult {
     ))
 }
 
-/// The major axis, the radii and the ends of the range of the one curve.
 fn ellipse(result: &DecodeResult) -> ([f64; 2], [f64; 2], [f64; 2]) {
     let [PlanarCurve::Ellipse {
         center,

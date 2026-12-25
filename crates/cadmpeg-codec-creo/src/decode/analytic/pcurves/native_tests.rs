@@ -401,7 +401,6 @@ fn plane() -> SurfaceGeometry {
     ))
 }
 
-/// The pcurve of `curve` on `surface`, which the construction `tag` makes.
 #[track_caller]
 fn tagged_pcurve(surface: &SurfaceGeometry, curve: &CurveGeometry, tag: &str) -> PcurveGeometry {
     let (pcurve, construction) = revolved_curve_pcurve(surface, curve, 0.0).expect(tag);

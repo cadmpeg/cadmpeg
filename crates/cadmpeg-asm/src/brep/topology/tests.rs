@@ -347,7 +347,6 @@ fn wire_record(index: usize, next: i64, first_coedge: i64, owner: i64) -> Record
     record
 }
 
-/// A ring of coedges from `first`, the `i`th naming edge `edges[i]`.
 fn coedge_ring(first: usize, owner: usize, edges: &[usize]) -> Vec<Record> {
     (0..edges.len())
         .map(|offset| {
@@ -613,9 +612,6 @@ fn is_nurbs(geometry: &SurfaceGeometry) -> bool {
     )
 }
 
-/// A face whose spline is only `{ref N}` takes definition `N` of the carrier
-/// stream. The same index in a slot-reordered live table, or in a live table
-/// that dropped the definition's record, names a different scope.
 #[test]
 fn a_subset_resolves_a_subtype_ref_against_the_stream_table() {
     let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
@@ -1004,7 +1000,6 @@ fn referenced_solved_surface_keeps_a_typed_face_carrier() {
     }
 }
 
-/// The pcurve of record `pcurve` that a walk of `faces` decodes.
 fn walked_pcurve(
     records: &[Record],
     faces: &[i64],

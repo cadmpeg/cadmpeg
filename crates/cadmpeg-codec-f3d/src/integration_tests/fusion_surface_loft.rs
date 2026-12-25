@@ -47,7 +47,6 @@ fn a_new_body_loft_with_a_sheet_output_is_a_surface_loft() {
     ));
 }
 
-/// The solid flag stores neither `0` nor `1`, so that it states no form.
 #[test]
 fn a_loft_without_a_stored_form_states_the_kind_of_the_body_that_it_inserts() {
     use crate::records::feature::scope::DesignScopePayload;

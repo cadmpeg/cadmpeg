@@ -2,41 +2,26 @@ use crate::carchive::rules::feature::feature;
 use crate::test_support::carchive::read_object;
 use crate::test_support::carchive::{inline_declaration, named_feature_object, AFTER_NAMED_OBJECT};
 
-/// The object identifier of the outer feature.
 const OUTER: u32 = 41;
-/// The object identifier of `named_feature_object`, the inner feature.
 const INNER: u32 = 77;
-/// The bytes from the start of a named feature object without a header string
-/// to its block.
 const BLOCK_AT: usize = 24;
 /// The bytes from the start of a feature-object block, or from the end of its
 /// inputs, to its suppression flag (`sldprt.md` §2.3).
 const FLAG_AT_BLOCK: usize = 12;
 const FLAG_AT_INPUTS_END: usize = 4;
-/// A class whose block writes the twelve bytes after its inputs in every version.
 const FOLDER: &str = "moMeasurementFolder_c";
 const HOLE: &str = "moHoleWzd_c";
-/// A version before, and the first version of, the twelve bytes after the
-/// inputs of a Hole Wizard block.
 const BEFORE_HOLE_INPUT_WORD: u32 = 9000;
 const HOLE_INPUT_WORD: u32 = 12000;
 
-/// The bytes by which the block tail of a file of `swVersion` 12000 that the
-/// walk reads is longer than the tail of [`outer_feature`].
 const LATER_TAIL_EXTRA: usize = 8;
 
-/// `bytes` of [`outer_feature`] with the longer block tail of a file of
-/// `swVersion` 12000.
 fn with_later_tail(mut bytes: Vec<u8>) -> Vec<u8> {
     let at = bytes.len() - AFTER_NAMED_OBJECT.len();
     bytes.splice(at..at, [0; LATER_TAIL_EXTRA]);
     bytes
 }
 
-/// A feature without a header string whose block holds one feature written
-/// in place, then `between` (the bytes up to the fixed bytes), the 35 fixed
-/// bytes and a 60-byte tail. Returns the bytes, the offset of the inner flag
-/// field and the end of the outer feature's inputs.
 fn outer_feature(between: &[u8]) -> (Vec<u8>, usize, usize) {
     let mut bytes = vec![0x01, 0x80, 0xff, 0xfe, 0xff, 0x01, b'B', 0x00];
     bytes.extend([0; 6]);
@@ -63,8 +48,6 @@ fn outer_feature(between: &[u8]) -> (Vec<u8>, usize, usize) {
     (bytes, inner_flag, inputs_end)
 }
 
-/// The flag fields that the walk of the outer feature, of `class` in a file
-/// of `version`, records.
 fn walked_fields(bytes: &[u8], class: &str, version: u32) -> Vec<(u32, usize)> {
     let mut fields = None;
     let (result, end) = read_object(bytes, Some(version), |reader| {

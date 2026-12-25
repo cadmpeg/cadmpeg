@@ -158,8 +158,6 @@ fn read_gui_counted<'a, T>(
     Some(values)
 }
 
-/// Refuses a `kind` side entry whose counted `stride`-byte records do not fill
-/// it, or hold a `quantity` that `finite` reads as not finite.
 fn validate_finite_list<'a>(
     mut view: View<'a>,
     entry_name: &str,
@@ -187,7 +185,6 @@ fn validate_finite_list<'a>(
     Ok(())
 }
 
-/// Whether the next `N` scalars are all finite.
 fn finite_scalars<const N: usize>(view: &mut View<'_>) -> Option<bool> {
     let mut finite = true;
     for _ in 0..N {

@@ -3,7 +3,6 @@
 
 use std::fmt::Write as _;
 
-/// How a box writes the use of each of its faces in the base shell.
 #[derive(Clone, Copy)]
 pub(crate) enum BoxFaceUse {
     /// `ADVANCED_FACE` with `same_sense` and bound orientation true: the
@@ -17,17 +16,12 @@ pub(crate) enum BoxFaceUse {
     InwardOrientedFace,
 }
 
-/// The records of one box closed shell.
 pub(crate) struct BoxShell {
-    /// The Part 21 records, one per line.
     pub(crate) records: String,
-    /// The `CLOSED_SHELL` instance number.
     pub(crate) shell: u64,
-    /// The first instance number after the box records.
     pub(crate) next: u64,
 }
 
-/// Instance numbers allocated in record order.
 struct Records {
     text: String,
     next: u64,
@@ -50,8 +44,6 @@ fn triple(value: [f64; 3]) -> String {
     format!("({},{},{})", real(value[0]), real(value[1]), real(value[2]))
 }
 
-/// The corner whose coordinate along each axis is `max` when that axis's
-/// bit of `index` is set and `min` otherwise.
 fn corner(index: usize, min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
     let mut point = min;
     for (axis, coordinate) in point.iter_mut().enumerate() {
@@ -166,8 +158,6 @@ pub(crate) fn box_shell(
     }
 }
 
-/// The unit, context, and representation records that place `item` in a
-/// millimetre model, numbered from `first`.
 pub(crate) fn solid_representation(first: u64, item: u64) -> String {
     let unit = first;
     let angle = first + 1;

@@ -209,26 +209,16 @@ impl<'a> ExtrudeProfileResolution<'a> {
     }
 }
 
-/// Native records required to resolve curve selections in sketches.
 pub(crate) struct SketchCurveSelectionResolution<'a> {
-    /// Counted construction-operand groups.
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
-    /// Nested entity-selection operands.
     pub(crate) operands: &'a [DesignEntitySelectionOperand],
-    /// Profile selections listing Sketch curve loops.
     pub(crate) profile_curves:
         &'a [crate::records::topology::entity_selection::DesignProfileCurveSelection],
-    /// Projected Sketch placement carriers.
     pub(crate) placements: &'a [DesignSketchPlacement],
-    /// Persistent Sketch curve identities.
     pub(crate) curve_identities: &'a [SketchCurveIdentity],
-    /// Neutral planar Sketches.
     pub(crate) sketches: &'a [crate::design::sketches::Sketch],
-    /// Neutral planar Sketch entities.
     pub(crate) sketch_entities: &'a [crate::design::sketches::SketchEntity],
-    /// Neutral model-space Sketches for non-planar sketch carriers.
     pub(crate) spatial_sketches: &'a [crate::design::sketches::SpatialSketch],
-    /// Neutral model-space entities for non-planar sketch carriers.
     pub(crate) spatial_sketch_entities: &'a [crate::design::sketches::SpatialSketchEntity],
 }
 
@@ -259,8 +249,6 @@ impl<'a> SketchCurveSelectionResolution<'a> {
     }
 }
 
-/// Resolve the profile of each extrusion to the part of its sketch that it
-/// selects.
 pub(crate) fn bind_extrude_profile_selections(
     extrusions: &mut [Extrusion<'_>],
     inputs: &ExtrudeBindInputs<'_>,
@@ -526,8 +514,6 @@ fn own_ring_profile(
     Ok(own)
 }
 
-/// Why the Extrude profile `profile` names no region of its Sketch and stays
-/// a native pick within it.
 fn native_profile_reason(
     profile: &crate::design::profiles::ProfileRef,
     scope: &DesignParameterScope,
@@ -569,9 +555,6 @@ fn native_profile_reason(
     }
 }
 
-/// Why the profile group of `scope` that `profile` names, with a member that
-/// selects Sketch curves, names no region. `None` for a profile of another
-/// kind.
 fn curve_group_reason(
     profile: &crate::design::profiles::ProfileRef,
     scope: &DesignParameterScope,
@@ -626,8 +609,6 @@ fn curve_group_reason(
     })
 }
 
-/// Why the curve selections of `group` do not join the curves of one planar
-/// Sketch.
 fn unjoined_group_reason(
     group: &DesignConstructionOperandGroup,
     stream: &str,
@@ -677,7 +658,6 @@ fn unjoined_group_reason(
     }
 }
 
-/// Why the region selection of `profile` names no region of `sketch`.
 fn unresolved_region_reason(
     stream: &str,
     profile: &DesignSketchProfileOperand,
@@ -699,7 +679,6 @@ fn unresolved_region_reason(
     }
 }
 
-/// The spatial Sketch whose placement `sketch` names as that of a planar one.
 fn spatial_sketch_of<'a>(
     sketch: &cadmpeg_ir::design::ids::SketchId,
     spatial_sketches: &'a [crate::design::sketches::SpatialSketch],
@@ -715,8 +694,6 @@ fn spatial_sketch_of<'a>(
     })
 }
 
-/// Whether each of `profiles`, profiles of `sketch`, is parallel to the plane
-/// of the `placement` of the Sketch.
 fn parallel_to_sketch_plane(
     sketch: &crate::design::sketches::SpatialSketch,
     profiles: &[u32],
@@ -736,8 +713,6 @@ fn parallel_to_sketch_plane(
     })
 }
 
-/// The distance of the profile `index` of `sketch`, which is parallel to the
-/// plane of the `placement` of the Sketch, from that plane.
 fn height_over_sketch_plane(
     sketch: &crate::design::sketches::SpatialSketch,
     index: u32,
@@ -756,9 +731,6 @@ fn height_over_sketch_plane(
     )
 }
 
-/// Why the Extrude profile `profile` states no curves of its spatial Sketch.
-/// `turned` marks a selection whose profile is not parallel to the Sketch
-/// plane.
 fn spatial_profile_reason(
     profile: &crate::design::profiles::ProfileRef,
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
@@ -2031,9 +2003,6 @@ fn sorted(
     entities
 }
 
-/// Whether `selection` names every Sketch profile as its own filled region,
-/// which is what the whole Sketch means. A trimmed region counts as a profile
-/// when it has no hole and bounds the same curves.
 fn selects_whole_sketch(
     selection: &crate::design::profiles::PlanarProfileRef,
     sketch: &crate::design::sketches::Sketch,
@@ -2158,7 +2127,6 @@ pub(crate) fn unprofiled_region_losses(
     Ok(unprofiled)
 }
 
-/// Give explicit Extrude region selections precedence over geometric diagnostics.
 pub(crate) fn unprofiled_curve_losses(
     unprofiled: Vec<(
         cadmpeg_ir::design::ids::SketchEntityId,
@@ -2203,8 +2171,6 @@ pub(crate) fn unprofiled_curve_losses(
         .collect()
 }
 
-/// A typed profile group with the members whose status record references a
-/// lost profile-reference record removed.
 struct LiveProfileMembers {
     /// The group with the remaining members in stored order.
     group: DesignConstructionOperandGroup,
@@ -2215,8 +2181,6 @@ struct LiveProfileMembers {
     lost_members: Vec<u32>,
 }
 
-/// The live members of `group`. `None` when no member's status record
-/// references a lost profile-reference record.
 fn live_profile_members(
     group: &DesignConstructionOperandGroup,
     profile_curves: &[crate::records::topology::entity_selection::DesignProfileCurveSelection],
@@ -2327,9 +2291,6 @@ fn resolve_entity_selection_profile(
     }
 }
 
-/// Whether a member of the profile group `group` is a selection of Sketch
-/// curves. The tracking identities of the Extrude name no face for such a
-/// group.
 fn selects_sketch_curves(
     group: &DesignConstructionOperandGroup,
     profile_curves: &[crate::records::topology::entity_selection::DesignProfileCurveSelection],
@@ -2585,8 +2546,6 @@ fn historical_profile_face_candidates(
     Ok(faces)
 }
 
-/// Merge the region selections of one same-sketch extrude profile group.
-/// `Ok(None)` means the group stays a native profile.
 fn compose_same_sketch_profile_group(
     scope: &DesignParameterScope,
     sketch: &crate::design::sketches::Sketch,
@@ -2641,7 +2600,6 @@ pub(in crate::design) enum ResolvedProfileSelection {
     Regions(Vec<crate::design::profiles::SketchProfileRegion>),
 }
 
-/// Whether `merged` selects the regions `explicit` of `sketch`, in any order.
 fn selects_explicit_regions(
     merged: &crate::design::profiles::ProfileRef,
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2697,14 +2655,11 @@ fn merge_resolved_profile_selections(
     joined.ok().map(ProfileRef::Planar)
 }
 
-/// The history states an Extrude's profile selection reads, and whether the
-/// Extrude cuts.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ExtrudeTransition {
     pub(super) history_state_id: Option<i64>,
     pub(super) previous_history_state_id: Option<i64>,
     pub(super) cut: bool,
-    /// The distance from the plane of the profile that no side passes.
     pub(super) reach: Option<f64>,
 }
 
@@ -3840,7 +3795,6 @@ fn linked_transition_state(
     None
 }
 
-/// Whether a topology delta inserts and deletes no entity of any family.
 fn topology_delta_keeps_entities(
     delta: &crate::history_records::AsmHistoricalTopologyDelta,
 ) -> bool {
@@ -3862,7 +3816,6 @@ fn topology_delta_keeps_entities(
     .all(|family| family.inserted.is_empty() && family.deleted.is_empty())
 }
 
-/// Whether every point lies at one offset along the Sketch normal.
 fn points_share_sketch_offset(
     sketch: &crate::design::sketches::Sketch,
     points: &[Point3],
@@ -3963,7 +3916,6 @@ pub(super) struct ConcentricCircle<'a> {
     pub(super) use_: &'a crate::design::sketches::SketchEntityUse,
 }
 
-/// Sketch circles and the body cylinder a cap can fill with one region per circle.
 #[derive(Clone, Copy)]
 struct BodyCircleRings<'a> {
     sketch: &'a crate::design::sketches::Sketch,
@@ -3977,7 +3929,6 @@ struct BodyCircleRings<'a> {
     angular_tolerance: f64,
 }
 
-/// The sketch profiles that are one full circle.
 fn sketch_circle_profiles<'a>(
     sketch: &'a crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -4230,9 +4181,6 @@ fn rings_from_sketch_circle_in_to_body(
     concentric_ring_regions(&circles, &indices, Some(inner_circle))
 }
 
-/// Emit disjoint atomic ring regions for concentric sketch circles ordered by
-/// increasing radius. Each circle is the outer boundary of the annulus between
-/// it and the next smaller selected circle, or `innermost_hole` for the first.
 pub(super) fn concentric_ring_regions(
     circles: &[ConcentricCircle<'_>],
     indices: &[u32],
@@ -4341,8 +4289,6 @@ fn inserted_cylindrical_profile_selection(
         .then(|| ResolvedProfileSelection::Loops(vec![profile]))
 }
 
-/// The ordered, deduplicated spatial profile indices of every selection
-/// group, or `None` when a group does not resolve.
 fn spatial_group_profiles(
     groups: &[&DesignExtrudeSelectionGroup],
     members: &[DesignExtrudeSelectionMember],
@@ -5347,8 +5293,6 @@ pub(in crate::design) fn selection_containing_points(
     Ok(Some(ResolvedProfileSelection::Regions(regions)))
 }
 
-/// Solved sketch records used to bind Loft and Revolve profile operands and
-/// Loft guide selections.
 pub(crate) struct SketchProfileResolution<'a> {
     pub(crate) profile_curves:
         &'a [crate::records::topology::entity_selection::DesignProfileCurveSelection],
@@ -5925,8 +5869,6 @@ fn resolve_profile_curve_arrangement_regions_with_unions(
     Ok(profile)
 }
 
-/// The directed curve uses of the stored loops of one region. `None` when an
-/// entry's first operand is not a traversal flag of 0 or 1.
 fn stored_loop_rings(
     loops: &[crate::records::topology::entity_selection::DesignProfileCurveLoop],
     curves: &[cadmpeg_ir::design::ids::SketchEntityId],
@@ -5934,8 +5876,6 @@ fn stored_loop_rings(
     stored_rings(loops, curves, |use_, _| use_)
 }
 
-/// The rings that `loops` states over `curves`, one curve for each entry in
-/// order. `member` receives the use and the entry's piece ordinal and count.
 fn stored_rings<T>(
     loops: &[crate::records::topology::entity_selection::DesignProfileCurveLoop],
     curves: &[cadmpeg_ir::design::ids::SketchEntityId],
@@ -6093,8 +6033,6 @@ fn profile_curve_selection_candidates(
     Some((sketch, curves))
 }
 
-/// The Sketch of a profile selection and the curves that each entry names, also
-/// where a named curve has no neutral entity.
 fn profile_curve_selection_names(
     group: &DesignConstructionOperandGroup,
     stream: &str,
@@ -6199,7 +6137,6 @@ fn profile_curve_selection_names(
     Some((sketch, curves))
 }
 
-/// The one curve of each selected entry, when every entry names one curve.
 fn profile_curve_selection_curves(
     group: &DesignConstructionOperandGroup,
     stream: &str,
@@ -6436,7 +6373,6 @@ fn sketch_profile_member_entity_indexed<'a>(
     Some(entity.id())
 }
 
-/// The only entity of `sketch` with `id`.
 fn sole_sketch_entity<'a>(
     sketch: &crate::design::sketches::Sketch,
     id: &cadmpeg_ir::design::ids::SketchEntityId,
@@ -6490,8 +6426,6 @@ pub(super) fn sketch_profile_member_split_carrier(
     })
 }
 
-/// The regions of the counted selection whose loops are sketch profile loops:
-/// those that make up its selected regions, or the `whole` selected regions.
 pub(crate) fn resolved_sketch_profile_regions(
     stream: &str,
     profile: &DesignSketchProfileOperand,
@@ -6568,8 +6502,6 @@ fn resolved_sketch_profile_regions_indexed(
     (!regions.is_empty()).then_some(regions)
 }
 
-/// The one profile loop that holds the first member, when it holds every
-/// member.
 fn loop_holding(
     members: &[&cadmpeg_ir::design::ids::SketchEntityId],
     sketch: &crate::design::sketches::Sketch,
@@ -6816,8 +6748,6 @@ fn native_revolve_profile(
     PlanarProfileRef::sketch_selection(sketch, vec![group.id.clone()]).unwrap_or_else(|_| native())
 }
 
-/// What the Revolve keeps as its profile, where `profile`, which `operand`
-/// selects, names no region of its Sketch, and why.
 fn unresolved_revolve_reason(
     scope: &DesignParameterScope,
     profile: &crate::design::profiles::PlanarProfileRef,
@@ -6862,19 +6792,12 @@ fn unresolved_revolve_reason(
         })
 }
 
-/// What binding the sketch selections of profile operands yields.
 pub(crate) struct BoundSketchSelections {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// The planar profile of each resolved sketch-profile operand, by stream
-    /// and operand record index.
     pub(crate) profiles: HashMap<(String, u32), crate::design::profiles::PlanarProfileRef>,
-    /// The profile resolved for each Loft section group, by stream, scope
-    /// record index, and group record index.
     pub(crate) loft_sections: HashMap<(String, u32, u32), crate::design::profiles::ProfileRef>,
 }
 
-/// Bind stored profile selections through Sketch curve identities and retain
-/// unresolved region selections as native profile groups.
 pub(crate) fn bind_loft_and_revolve_sketch_selections(
     ctx: &DecodeContext<'_>,
     profile_work: &ProfileGeometryWork,
@@ -7524,7 +7447,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
     })
 }
 
-/// All `DesignProfileCurveSelection` records for `group`, in member order.
 fn loft_curve_selections<'a>(
     group: &DesignConstructionOperandGroup,
     stream: &str,
@@ -7557,8 +7479,6 @@ fn loft_curve_selections<'a>(
     Some(selections)
 }
 
-/// Resolve a Loft spatial-sketch section to a single unambiguous profile loop or
-/// ordered boundary curve list, or return a concrete reason why it stays native.
 fn loft_spatial_section(
     stream: &str,
     group: &DesignConstructionOperandGroup,
@@ -7694,8 +7614,6 @@ fn loft_spatial_section(
     ProfileRef::spatial_sketch_entities(id, entities).map_err(str::to_owned)
 }
 
-/// Resolve an open chain of complete planar sketch curve selections for a
-/// Loft surface section when region resolution found no closed loop.
 fn loft_open_sketch_curve_entities(
     group: &DesignConstructionOperandGroup,
     stream: &str,
@@ -7760,7 +7678,6 @@ fn loft_open_sketch_curve_entities(
         .flatten())
 }
 
-/// The feature whose Loft section `group` is, with the record of the group.
 fn section_owner(
     scopes: &[DesignParameterScope],
     stream: &str,
@@ -7792,17 +7709,12 @@ fn unresolved_spatial_section(
     ))
 }
 
-/// The loss of a Loft section that stays a native pick within its Sketch for
-/// `reason`; `owner` is the [`section_owner`] of its group.
 fn unresolved_section(owner: &str, reason: &str) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
         "{owner} as a native pick within its Sketch: {reason}."
     ))
 }
 
-/// The regions that the planar region selection of `profile` names in
-/// `sketch`: by its stored loop flags, else by its counted member rings over
-/// the Sketch curve arrangement.
 fn planar_selection_regions(
     stream: &str,
     profile: &DesignSketchProfileOperand,
@@ -7835,9 +7747,6 @@ fn planar_selection_regions(
     )
 }
 
-/// Resolve the region selection of one planar sketch-profile operand and insert
-/// it into `bound`, recording a loss note under `owner_description` when the
-/// region selection matches no unique sketch region.
 fn bind_planar_selection_operand(
     stream: &str,
     owner_description: &str,
@@ -7884,8 +7793,6 @@ fn bind_planar_selection_operand(
     Ok(())
 }
 
-/// Resolve the region selection of each sketch-profile operand that the
-/// source pairs of a sheet-metal Face carrier hold. The map holds the
 fn bind_planar_selection_operands<'a>(
     ctx: &DecodeContext<'_>,
     profile_work: &ProfileGeometryWork,
@@ -7956,8 +7863,6 @@ fn bind_planar_selection_operands<'a>(
     Ok(bound)
 }
 
-/// regions of each resolved operand by stream and record index; a loss names
-/// each operand that stays a native pick and why.
 pub(crate) fn bind_face_source_profiles(
     ctx: &DecodeContext<'_>,
     profile_work: &ProfileGeometryWork,
@@ -7986,8 +7891,6 @@ pub(crate) fn bind_face_source_profiles(
     Ok(bound)
 }
 
-/// Bind the planar sketch-profile selections owned by each matching scope (or its
-/// `PROFILE` construction group).
 fn bind_scope_sketch_profiles(
     ctx: &DecodeContext<'_>,
     profile_work: &ProfileGeometryWork,
@@ -8022,8 +7925,6 @@ fn bind_scope_sketch_profiles(
     bind_planar_selection_operands(ctx, profile_work, &items, resolution)
 }
 
-/// Bind the planar sketch-profile selections owned by each sheet-metal
-/// `BaseFlange` or `ContourFlange` scope (or its `PROFILE` construction group).
 pub(crate) fn bind_sheet_metal_sketch_profiles(
     ctx: &DecodeContext<'_>,
     profile_work: &ProfileGeometryWork,
@@ -8049,8 +7950,6 @@ pub(crate) fn bind_sheet_metal_sketch_profiles(
     )
 }
 
-/// Bind the planar sketch-profile selections owned by each `Sweep` scope (or
-/// its `PROFILE` construction group).
 pub(crate) fn bind_sweep_sketch_profiles(
     ctx: &DecodeContext<'_>,
     profile_work: &ProfileGeometryWork,

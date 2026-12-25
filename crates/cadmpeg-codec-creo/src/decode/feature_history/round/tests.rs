@@ -7,7 +7,6 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::scalar::PositiveLength;
 // SPDX-License-Identifier: Apache-2.0
 
-/// Adds a surface of feature 5 whose parameter body closes without a resolved carrier.
 fn push_unresolved_surface(
     scan: &mut crate::container::ContainerScan<'_>,
     id: u32,
@@ -931,7 +930,6 @@ fn torus_radius_samples_read_the_torus_radius() {
     );
 }
 
-/// The constant radius of feature 913 when its one legacy round states `radius`.
 fn legacy_constant_radius(radius: crate::feature::dimensions::RoundDimensionRadius) -> Option<f64> {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features

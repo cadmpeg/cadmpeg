@@ -438,7 +438,6 @@ fn one_query_that_unions_a_holed_region_and_its_island_selects_both() {
     review::validate(result);
 }
 
-/// Makes every sketch point of the response a non-construction entity; gives their count.
 fn solid_points(value: &mut Value) -> usize {
     match value {
         Value::Object(object) => {

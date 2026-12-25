@@ -76,8 +76,6 @@ fn eval_record(key: u32, scope_key: u32, base: StateBase, delta: StateDelta) -> 
     }
 }
 
-/// The state of an evaluation whose chain states every content, with each
-/// delta applied to a whole copy of the state before it.
 fn composed(ir: &CadIr, id: &EvaluationId) -> State {
     fn overlaid<K: Ord + Clone, V: Clone>(
         map: BTreeMap<K, V>,

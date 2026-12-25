@@ -40,7 +40,6 @@ fn three_point_recipe_vertices_must_define_the_solved_plane() {
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-/// An Extrude scope at record 100 that history state 4 precedes.
 fn extrude_scope() -> crate::records::feature::scope::DesignParameterScope {
     let mut extrude = crate::records::feature::scope::DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#100"),
@@ -55,7 +54,6 @@ fn extrude_scope() -> crate::records::feature::scope::DesignParameterScope {
     extrude
 }
 
-/// A vertex recipe at `record_index` whose references name faces 10, 11 and 12.
 fn vertex_recipe(
     record_index: u32,
     recipe_id_tail: impl std::fmt::Display,

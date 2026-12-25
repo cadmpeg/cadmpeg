@@ -22,10 +22,8 @@ use crate::records::feature::occurrence_transfer::{
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
-/// The type versions whose layouts [`owners`] reads.
 const CONTEXT_VERSION: u32 = 2;
 const COLLECTION_VERSION: u32 = 0;
-/// The bytes of an untyped local reference.
 const PLAIN_REFERENCE_LEN: usize = 11;
 
 /// The target of the local reference after the eight zero bytes of the paired
@@ -44,9 +42,6 @@ pub(super) fn paired_owner(bytes: &[u8], paired: usize, index: u32) -> Option<u6
     Some(value)
 }
 
-/// The owner collection and the component that the frame of `context` names:
-/// its two last references and its paired record, with the collection directly
-/// after them. The frame can hold other records.
 pub(super) fn context_owner(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -89,8 +84,6 @@ pub(super) fn context_owner(
     })
 }
 
-/// The component of each owner collection of a stream. One context at most
-/// stands directly before a collection.
 fn owners(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -117,8 +110,6 @@ fn owners(
     owners
 }
 
-/// Whether Fusion lists the features of the kind of `scope` under the component
-/// of their owner collection.
 pub(crate) fn owner_is_settled(scope: &DesignParameterScope) -> bool {
     matches!(
         scope.kind_name(),
@@ -157,7 +148,6 @@ pub(crate) fn owner_is_settled(scope: &DesignParameterScope) -> bool {
     )
 }
 
-/// Whether `scope` is a joint or a rigid group.
 pub(crate) fn is_joint(scope: &DesignParameterScope) -> bool {
     matches!(
         scope.kind(),
@@ -165,9 +155,6 @@ pub(crate) fn is_joint(scope: &DesignParameterScope) -> bool {
     )
 }
 
-/// The record index of the component that owns each of `scopes`, by scope id;
-/// `None` where the paired record of the scope names no owner collection of one
-/// component.
 pub(crate) fn scope_components(
     scan: &ContainerScan<'_>,
     scopes: &[DesignParameterScope],

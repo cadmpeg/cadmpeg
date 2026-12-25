@@ -152,8 +152,6 @@ pub(crate) struct RseRecordFrame<'a> {
     pub(crate) ordinal: u32,
     pub(crate) selector: u32,
     type_index: u32,
-    /// Whether the selector has no paged index in the type table and its low
-    /// byte was read as the type index.
     pub(crate) selector_assumed: bool,
     pub(crate) type_id: [u8; 16],
     pub(crate) payload_offset: u64,
@@ -165,12 +163,10 @@ pub(crate) struct RseRecordFrame<'a> {
 }
 
 impl<'a> RseRecordFrame<'a> {
-    /// The payload bytes as the bulk stream stores them.
     pub(crate) fn stored(&self) -> View<'a> {
         self.stored_payload.unwrap_or(self.payload)
     }
 
-    /// Replaces the grammar payload with `derived` and keeps the stored bytes.
     pub(crate) fn derive_payload(&mut self, derived: View<'a>) {
         self.stored_payload = Some(self.stored());
         self.payload = derived;
@@ -194,17 +190,12 @@ impl<'a> RseRecordFrame<'a> {
 
 #[derive(Debug)]
 pub(crate) struct RseRecordTable<'a> {
-    /// The records that the record grammars read.
     pub(crate) records: Vec<RseRecordFrame<'a>>,
-    /// The `PmDc` and `PmBRep` records of a segment major version with
-    /// class-offset words that have no class-offset layout. They keep their
-    /// stored bytes and their identity, and no record grammar reads them.
     pub(crate) unread: Vec<RseRecordFrame<'a>>,
     pub(crate) stream_trailer: View<'a>,
 }
 
 impl<'a> RseRecordTable<'a> {
-    /// Every framed record, read or unread, in ordinal order.
     pub(crate) fn all_records(&self) -> Vec<&RseRecordFrame<'a>> {
         let mut all = self.records.iter().chain(&self.unread).collect::<Vec<_>>();
         all.sort_by_key(|record| record.ordinal);
@@ -215,7 +206,6 @@ impl<'a> RseRecordTable<'a> {
 // resource-cap: MAX_METADATA_SECTION_ENTRIES = 2
 pub(crate) const MAX_METADATA_SECTION_ENTRIES: u32 = 1_000_000;
 
-/// Section index and row width for the fixed-width reference join.
 pub(crate) const REFERENCE_SECTIONS: [(usize, usize); 3] = [
     (6, crate::layout::meta_segment_pair::LEN),
     (7, crate::layout::meta_external_revision::LEN),
@@ -500,7 +490,6 @@ pub(crate) fn bulk_part<'a>(
     }
 }
 
-/// How a record selector selects its section 4 type descriptor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SelectorReading {
     /// Bits 8 to 15 are a page from 1, bits 16 to 31 are zero, and the
@@ -518,8 +507,6 @@ impl SelectorReading {
     }
 }
 
-/// The paged type index of `selector`: `(page - 1) * 256` plus the low byte,
-/// where bits 8 to 15 are a page from 1 and bits 16 to 31 are zero.
 pub(crate) fn paged_index(selector: u32) -> Option<u32> {
     let page = selector >> 8;
     (1..=0xff)
@@ -527,8 +514,6 @@ pub(crate) fn paged_index(selector: u32) -> Option<u32> {
         .then(|| (page - 1) * 256 + (selector & 0xff))
 }
 
-/// The reading of record selector `selector` in a type table of `type_count`
-/// descriptors.
 pub(crate) fn selector_reading(selector: u32, type_count: usize) -> SelectorReading {
     match paged_index(selector) {
         Some(index) if usize::try_from(index).is_ok_and(|index| index < type_count) => {
@@ -652,8 +637,6 @@ fn reverse_section<'a>(
     })
 }
 
-/// Reads one counted metadata section from the live forward cursor, leaving it
-/// on the byte after the section's footer span.
 fn counted_section<'a>(
     view: &mut View<'a>,
     item_size: usize,
@@ -712,7 +695,6 @@ pub(crate) fn section_five_type_indexes(
     Some(indexes)
 }
 
-/// Loss note for metadata sections whose payloads stay exact bytes.
 pub(crate) fn untyped_auxiliary_note(numbers: &[MetaSectionNumber]) -> String {
     let labels: Vec<String> = numbers.iter().map(ToString::to_string).collect();
     let list = match labels.as_slice() {
@@ -732,8 +714,6 @@ pub(crate) fn untyped_auxiliary_note(numbers: &[MetaSectionNumber]) -> String {
     format!("Retained metadata {noun} {list} as exact bytes with unresolved item semantics.")
 }
 
-/// Content checks for bounded reverse sections whose facts the `RSe` inventory
-/// retains in its native section directory.
 pub(crate) fn validate_auxiliary_section(section: &MetaSection<'_>) -> Result<(), CodecError> {
     if matches!(
         section.number,
@@ -825,20 +805,6 @@ fn parse_extended_record_trailer(cursor: &mut Cursor<'_>) -> Result<(), CodecErr
     Ok(())
 }
 
-/// Carves the window `start..end`, stated as offsets of `parent`'s own window.
-///
-/// Every caller states both bounds as positions the parent's cursor reached, or
-/// as multiples of one entry size inside a payload of that many entries, so the
-/// bounds are ordered and inside the window and the refusal has no reaching
-/// input. It stands because each remaining caller carves a span whose length is
-/// not the count of a take at the cursor: the type descriptor indexes a
-/// retained payload, the record trailer spans from a saved position to the one
-/// a variable-length parse reached, the stream trailer spans to the window's
-/// end, and the metadata section payload takes both bounds from the backward
-/// section chain. A caller that does hold that count takes the window itself
-/// with `reader::take_child`, where the take is the whole proof. The two sums
-/// are total because `parent.start()` plus the window's length is
-/// `parent.end()`, and neither bound passes that length.
 fn child<'a>(
     parent: View<'a>,
     start: usize,
@@ -862,7 +828,6 @@ pub(crate) fn synthetic_meta_table_body() -> Vec<u8> {
     synthetic_meta_table_body_with_types(1)
 }
 
-/// The synthetic metadata body with `type_count` identical type descriptors.
 #[cfg(test)]
 pub(crate) fn synthetic_meta_table_body_with_types(type_count: u32) -> Vec<u8> {
     let mut body = Vec::new();
@@ -919,13 +884,10 @@ impl<'a> Cursor<'a> {
         Self { source }
     }
 
-    /// The offset already read, relative to the start of the window.
     fn position(&self) -> usize {
         self.source.read_len()
     }
 
-    /// Reads the extended record trailer presence flag, which states only
-    /// whether a trailer follows.
     fn record_trailer_presence(&mut self) -> Result<bool, CodecError> {
         let value = crate::reader::u8(&mut self.source, "record trailer presence")?;
         match value {

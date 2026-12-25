@@ -12,7 +12,6 @@ use cadmpeg_core::CodecError;
 
 pub(crate) mod recovery;
 
-/// The required root member name from Part 21 Annex A.4.
 pub(crate) const ROOT_NAME: &str = "ISO-10303.p21";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,17 +24,14 @@ enum ReferenceTarget<'a> {
     External,
 }
 
-/// Returns whether the input begins with a ZIP local-file header.
 pub(crate) fn has_zip_magic(bytes: &[u8]) -> bool {
     bytes.starts_with(b"PK\x03\x04")
 }
 
-/// Whether `name` is the root member that every STEP ZIP container holds.
 pub(crate) fn is_root_name(name: &str) -> bool {
     name == ROOT_NAME
 }
 
-/// Returns whether a detection prefix names the required STEP root member.
 pub(crate) fn has_root_marker(
     ctx: &DecodeContext<'_>,
     prefix: View<'_>,
@@ -50,14 +46,12 @@ pub(crate) fn has_root_marker(
     }
 }
 
-/// One STEP ZIP container whose required root member is proven present.
 pub(crate) struct OpenedRoot<'a> {
     pub(crate) archive: ArchiveSnapshot<'a>,
     pub(crate) view: View<'a>,
     pub(crate) data_start: u64,
 }
 
-/// Opens and validates the required root member of one STEP ZIP container.
 pub(crate) fn open_root<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
@@ -85,7 +79,6 @@ pub(crate) fn open_root<'a>(
     })
 }
 
-/// Resolves one archive URI against the directory of its referencing member.
 fn resolve_uri<'a>(base_member: &'a str, uri: &'a str) -> Result<ReferenceTarget<'a>, CodecError> {
     if has_uri_scheme(uri) || uri.starts_with("//") {
         return Ok(ReferenceTarget::External);
@@ -150,7 +143,6 @@ fn resolve_uri<'a>(base_member: &'a str, uri: &'a str) -> Result<ReferenceTarget
     })
 }
 
-/// Resolves all root-file resource bindings and checks internal members.
 pub(crate) fn root_reference_notes(
     archive: &ArchiveSnapshot<'_>,
     exchange: &crate::parse::Exchange,
@@ -213,7 +205,6 @@ fn reference_note(
     note
 }
 
-/// Anchor names mapped to their values; anchor names are unique per exchange.
 fn anchor_targets(exchange: &crate::parse::Exchange) -> HashMap<&str, &crate::parse::Value> {
     exchange
         .anchors()
@@ -247,7 +238,6 @@ fn has_uri_scheme(uri: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
 }
 
-/// Classifies a physical ZIP member for the STEP container report.
 pub(crate) fn classify_entry(name: &str) -> ContainerRole {
     match name {
         ROOT_NAME => ContainerRole::RootExchange,

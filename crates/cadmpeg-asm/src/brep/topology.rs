@@ -41,8 +41,6 @@ use super::geometry::{
 };
 use super::{count_kind, AsmBrep, Carriers, DecodePurpose, WireShellTopology};
 
-/// Pass 1: classify carriers and decode analytic geometry over pre-scanned
-/// carrier buckets, marking inward-normal surfaces directly in `reach`.
 pub(super) fn decode_analytic_carriers_dense(
     records: &[impl AsRef<Record>],
     view: &RecordTableView,
@@ -98,15 +96,12 @@ pub(super) struct TopologyContext<'a, 'ctx, 'record> {
     #[cfg(not(test))]
     pub(super) _marker: std::marker::PhantomData<&'record Record>,
     pub(super) token_table: &'a nurbs::toks::SubtypeTable,
-    /// The decoded carriers of the stream that the decode shares.
     pub(super) shared: Option<&'a super::carriers::StreamCarriers<'a>>,
     pub(super) predecoded: Option<&'a super::predecode::PreDecodedCarriers>,
     pub(super) purpose: DecodePurpose,
     pub(super) format: IdFormat,
 }
 
-/// Pass 2 (faces): keep every face whose surface reference resolves, decoding
-/// or classifying its carrier and recording surface reachability.
 pub(super) fn keep_faces_and_carriers_dense(
     inputs: TopologyContext<'_, '_, '_>,
     out: &mut AsmBrep,
@@ -339,8 +334,6 @@ pub(super) fn keep_faces_and_carriers_dense(
     Ok(())
 }
 
-/// Coedge surface/pcurve references gathered while walking loops so cacheless
-/// procedural `intcurve` recovery can see all adjacent faces.
 #[derive(Clone, Copy)]
 struct CoedgeUseRef {
     surface: Option<i64>,
@@ -766,8 +759,6 @@ fn walk_single_face(
     Ok(())
 }
 
-/// Pass 2 (topology): walk each kept face's loops and coedge rings, pulling in
-/// the supporting edge/vertex/point graph and decoding curve and pcurve carriers.
 pub(super) fn walk_reachable_topology_dense(
     inputs: TopologyContext<'_, '_, '_>,
     out: &mut AsmBrep,
@@ -919,8 +910,6 @@ pub(super) fn walk_reachable_topology_dense(
     Ok(())
 }
 
-/// Pass 2 (wires): collect shell wire edges and free vertices, decoding wire
-/// curve carriers and emitting wire topologies.
 pub(super) fn collect_wire_topology_dense(
     inputs: TopologyContext<'_, '_, '_>,
     out: &mut AsmBrep,
@@ -1287,7 +1276,6 @@ fn keep_wire_edge_dense(
     Ok(())
 }
 
-/// Partition the edge uses of kept curves by sense directly inside `reach`.
 pub(super) fn classify_edge_curve_senses_dense(
     records: &[impl AsRef<Record>],
     view: &RecordTableView,
@@ -1351,8 +1339,6 @@ pub(super) fn ring_coedges_dense(
     out
 }
 
-/// Walk the sibling chain that slot 3 links from `first`, over records of
-/// `kind` that `owned` accepts, and pass each one to `member`.
 fn sibling_chain_dense(
     first: Option<i64>,
     kind: RecordKind,
@@ -1435,7 +1421,6 @@ fn face_chain_dense(
     );
 }
 
-/// The shell that the owner chain of each subshell reaches.
 pub(super) fn subshell_ancestor_shells_dense(
     records: &[impl AsRef<Record>],
     view: &RecordTableView,
@@ -1518,7 +1503,6 @@ pub(super) fn shell_faces_dense(
     out
 }
 
-/// Whether `owner` is `shell` or a subshell whose ancestor is `shell`.
 fn resolves_to_shell(owner: i64, shell: i64, subshell_shells: &FastMap<i64, i64>) -> bool {
     owner == shell || subshell_shells.get(&owner) == Some(&shell)
 }

@@ -63,7 +63,6 @@ const EPS_LINEAR_BEZIER_RULED: f64 = 1.0e-5;
 
 use super::{offset_indicator_parameters, revolution_turn, tabulated_directrix_type_allowed};
 
-/// Asserts the version that governed the decode of `result`.
 #[track_caller]
 fn assert_effective_version(result: &DecodeResult, version: &str) {
     assert_eq!(
@@ -72,8 +71,6 @@ fn assert_effective_version(result: &DecodeResult, version: &str) {
     );
 }
 
-/// The surface `id` of `result` and the definition of the construction that
-/// backs it.
 #[track_caller]
 fn constructed_surface<'a>(
     result: &'a DecodeResult,
@@ -96,7 +93,6 @@ fn constructed_surface<'a>(
     (surface, procedural.definition())
 }
 
-/// The geometry of the curve `id` of `result`.
 #[track_caller]
 fn curve_geometry<'a>(result: &'a DecodeResult, id: &CurveId) -> &'a CurveGeometry {
     &result
@@ -109,7 +105,6 @@ fn curve_geometry<'a>(result: &'a DecodeResult, id: &CurveId) -> &'a CurveGeomet
         .geometry
 }
 
-/// The point of `geometry` at `parameter`.
 #[track_caller]
 fn point_on_curve(geometry: &CurveGeometry, parameter: f64) -> FinitePoint3 {
     cadmpeg_ir::eval::decode::curve_point(
@@ -120,7 +115,6 @@ fn point_on_curve(geometry: &CurveGeometry, parameter: f64) -> FinitePoint3 {
     .expect("directrix evaluates")
 }
 
-/// The point of the surface `id` of `result` at `(u, v)`.
 #[track_caller]
 fn point_on_surface(result: &DecodeResult, id: &SurfaceId, u: f64, v: f64) -> FinitePoint3 {
     let index = cadmpeg_ir::index::ModelIndex::build(result.ir());
@@ -151,8 +145,6 @@ fn type128_surface_with_closure(
     )
 }
 
-/// Asserts that `surface` at `(u, v)` lies the fraction `v` of the way from the
-/// first rail at `u` to the second rail at `u * second_rate`.
 #[track_caller]
 fn assert_ruled_between<const N: usize>(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -567,8 +559,6 @@ fn ruled_span_split_of_a_high_degree_polygon_matches_the_level_split() {
     assert_eq!(right.controls, expected_right);
 }
 
-/// A clamped polynomial rail along `y` of `degree` with the spans that end
-/// at each of `boundaries`.
 fn ruled_rail(degree: u32, boundaries: &[f64], y: f64) -> NurbsCurve {
     let degree_index = cadmpeg_core::decode::index_from_u32(degree);
     let last = *boundaries.last().unwrap();

@@ -349,8 +349,6 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
     assert!(resolve(&selections).is_none());
 }
 
-/// A profile group with members 10 and 11 and a placed Sketch whose circle
-/// curves 11 and 12 carry profiles 0 and 1.
 fn two_circle_profile_fixture() -> (
     DesignConstructionOperandGroup,
     [DesignSketchPlacement; 1],
@@ -391,8 +389,6 @@ fn two_circle_profile_fixture() -> (
     (group, placements, sketch_id, curves, entities, sketches)
 }
 
-/// A curve without a neutral entity leaves the profile unresolved, and the
-/// selection still names its Sketch and its other curve.
 #[test]
 fn a_selection_with_a_curve_without_an_entity_names_its_other_curves() {
     let (group, placements, sketch_id, curves, entities, sketches) = two_circle_profile_fixture();

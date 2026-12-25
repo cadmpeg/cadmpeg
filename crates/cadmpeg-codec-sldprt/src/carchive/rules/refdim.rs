@@ -3,23 +3,17 @@
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::{f64s, isclass, objat};
 
-/// The zero bytes before a labelled reference dimension's first flag byte.
 const REF_DIM_LABEL_LEAD: usize = 20;
 
-/// How far a labelled reference dimension's values run before the next object.
 const REF_DIM_LABEL_REACH: usize = 512;
 
-/// The offset in a reference dimension's body of the flag byte before its
-/// frame values.
 const REF_DIM_FRAME_FLAG: usize = 16;
 
-/// The bytes of a reference dimension's tail after its direction.
 const REF_DIM_TAIL: usize = 11;
 
 /// The bytes of a reference dimension's direction: three f64.
 const REF_DIM_DIRECTION: usize = 24;
 
-/// How far the squared length of a stored unit direction can lie from `1`.
 const UNIT_TOLERANCE: f64 = 1e-9;
 
 /// Whether three f64 at `at` form a unit vector.

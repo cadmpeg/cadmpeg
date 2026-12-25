@@ -28,8 +28,6 @@ fn typed_scope_tail_requires_its_typed_references() {
     assert!(parse(&bytes).is_none());
 }
 
-/// `frame` with a typed reference in the null reference slot that ends its
-/// tail.
 fn with_closing_reference(mut frame: Vec<u8>) -> Vec<u8> {
     let mut closing = Vec::new();
     typed_reference(&mut closing, 225);
@@ -62,9 +60,6 @@ fn a_typed_base_feature_tail_can_end_with_a_reference_to_its_paste_object() {
     assert!(parse(&with_closing_reference(typed_scope_frame(5, "Sketch"))).is_none());
 }
 
-/// A typed-reference Extrude prologue: operation fields at offset 22, the
-/// unit profile normal at offset 40, extent slots holding typed references,
-/// and the one-sided distance extent pair.
 #[test]
 fn typed_extrude_prologue_reads_operation_at_22_and_wide_extent_slots() {
     use crate::records::feature::extrude::{
@@ -217,9 +212,6 @@ fn typed_extrude_prologue_reads_operation_at_22_and_wide_extent_slots() {
     );
 }
 
-/// A typed-reference zero-body Base Feature: the class-409 zero-body prefix
-/// with a typed shared-metadata reference at offset 32, the null GUID, the
-/// one-entry typed reference table, and the 196-byte typed tail.
 fn typed_zero_body_base_feature_frame() -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());
@@ -284,16 +276,10 @@ fn typed_zero_body_base_feature_reads_its_typed_metadata_reference() {
     );
 }
 
-/// A symmetric typed-reference distance prologue whose tail holds
-/// `measurement`, with or without a side-two taper reference, with the target
-/// option `option`.
 fn symmetric_typed_prologue(taper: bool, option: u32, measurement: u32) -> (Vec<u8>, usize) {
     typed_distance_prologue(22, [3, 2, 0], option, taper, measurement)
 }
 
-/// A typed-reference distance prologue with its operation at offset
-/// `operation`, 22 or 26, and with `target_option` and a tail that ends with
-/// `last`.
 fn typed_distance_prologue(
     operation: usize,
     [direction, face_extend, second_side]: [u32; 3],

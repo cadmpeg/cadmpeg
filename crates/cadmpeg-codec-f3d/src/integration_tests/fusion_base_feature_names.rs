@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A CC0 Fusion API save of a Base Feature with two renamed bodies.
 
-/// Fusion writes the scene nodes of the bodies after both browser nodes, so
-/// their record indices follow no body and no browser node.
 #[test]
 fn the_bodies_of_a_base_feature_state_their_stored_names_and_materials() {
     let result = super::corpus_decode(include_bytes!(

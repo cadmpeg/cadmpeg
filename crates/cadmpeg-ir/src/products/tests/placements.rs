@@ -12,8 +12,6 @@ fn occurrence_id(key: &str) -> OccurrenceId {
     OccurrenceId::try_from(format!("test:model:occurrence#{key}").as_str()).unwrap()
 }
 
-/// The root and the definitions `a` and `b`, with the occurrences `rows`
-/// states as owner, key and prototype.
 fn structure(rows: &[(&str, &str, &str)]) -> (Vec<ProductDefinition>, Vec<Occurrence>) {
     let mut definitions = vec![
         ProductDefinition::root(definition_id("root"), ExternalDocument::default()),

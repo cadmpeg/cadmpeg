@@ -42,8 +42,6 @@ fn type_112_parameters(
     format!("{};", values.join(","))
 }
 
-/// Decodes two Type 112 segments on [0, 1] and [1, 2] and asserts that the
-/// decoder recovers the continuity claim exactly when the claim does not hold.
 #[track_caller]
 fn assert_continuity_claim(
     continuity: i64,

@@ -558,10 +558,6 @@ fn sha256_text(bytes: &[u8]) -> String {
     format!("{}", cadmpeg_ir::hash::LowerHex(&digest))
 }
 
-/// Installs complete typed document-level metadata and named setting records.
-///
-/// The returned records are complete settings records whose payload was not
-/// admitted by a registered owner.
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,

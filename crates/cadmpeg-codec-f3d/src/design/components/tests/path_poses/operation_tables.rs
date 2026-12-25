@@ -23,7 +23,6 @@ fn tabled() -> [[f64; 4]; 4] {
     pose(EYE, [2.0, 3.0, 4.0])
 }
 
-/// A three-element path of the leaf that closes with `chain`.
 fn leaf_path(record: u64, chain: &[u64], rows: [[f64; 4]; 4]) -> DesignComponentPath {
     closing_frame(
         path(
@@ -76,8 +75,6 @@ impl Decided {
     }
 }
 
-/// Place the occurrences from `paths` and from one operation table for each of
-/// `tables`, a path with its final pose.
 fn decide(
     carriers: &[DesignComponentOccurrence],
     components: &BTreeMap<String, StreamComponents>,
@@ -87,7 +84,6 @@ fn decide(
     decide_beside_unread(carriers, components, paths, tables, &[])
 }
 
-/// [`decide`] beside one operation table without a pose for each path of `unread`.
 fn decide_beside_unread(
     carriers: &[DesignComponentOccurrence],
     components: &BTreeMap<String, StreamComponents>,
@@ -441,7 +437,6 @@ fn a_superseded_table_of_a_component_placed_twice_moves_no_instance() {
     assert_eq!(notes.len(), 1);
 }
 
-/// Give the module the two-element record 900 with the pose `rows`.
 fn module_record(
     carriers: &mut [DesignComponentOccurrence],
     rows: [[f64; 4]; 4],
@@ -470,7 +465,6 @@ fn a_two_element_record_decides_against_the_operation_table() {
     assert_eq!(decided.applied, 0);
 }
 
-/// The module moved from its captured pose, that of `tabled`, to its record.
 fn moved_module() -> [[f64; 4]; 4] {
     pose(EYE, [5.0, 6.0, 7.0])
 }
@@ -532,7 +526,6 @@ fn a_record_that_agrees_with_the_table_holds_against_a_later_move_of_the_contain
     assert!(carried(&decided));
 }
 
-/// Give the sub-module the two-element record 900 with the pose of `moved_module`.
 fn sub_module_record(carriers: &mut [DesignComponentOccurrence]) -> DesignComponentPath {
     let elements = [
         (SUB_COMPONENT, Kind::Component),
@@ -604,7 +597,6 @@ fn a_nested_two_element_record_below_a_moved_container_is_reported() {
     assert_eq!(away, 1);
 }
 
-/// The three-element record 902 of the sub-module in the module.
 fn longer_sub_module_record(rows: [[f64; 4]; 4]) -> DesignComponentPath {
     let elements = [
         (MODULE, Kind::Occurrence),
@@ -614,7 +606,6 @@ fn longer_sub_module_record(rows: [[f64; 4]; 4]) -> DesignComponentPath {
     closing_frame(path(902, &elements, rows), &LEAF_CHAIN[..2]).0
 }
 
-/// The notes on an occurrence inside a container that stands at its record.
 fn container_notes(decided: &Decided) -> usize {
     decided
         .notes(F3dLossCode::OperationPoseFrameAssumed)

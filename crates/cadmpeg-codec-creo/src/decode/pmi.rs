@@ -414,16 +414,10 @@ pub(super) fn transfer(
     Ok(targets::dimension_targets_by_slot(&dimension_targets))
 }
 
-/// The id a PMI record of `key` takes in the document.
 fn pmi_record(key: impl std::fmt::Display) -> String {
     format!("creo:annotation:pmi#{key}")
 }
 
-/// Gives up `part`, an extent of the `neutral` section, as a part of `kind`.
-/// The passthrough record of the section retains its bytes, so the part
-/// keeps only their length and digest and its stub links to that record.
-/// Each such part breaks the attribute-table grammar or names no owner, so
-/// it is unreadable.
 fn give_up_neutral(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -537,8 +531,6 @@ fn datum_field(name: &[u8]) -> Option<(usize, usize)> {
     }
 }
 
-/// The datum system of one tolerance segment, or that its tolerance names a
-/// datum that is not read.
 type SegmentDatums = (Option<PmiId>, Option<Unstated>);
 
 fn datum_system(

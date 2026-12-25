@@ -3,9 +3,6 @@
 use super::super::{project, Records, Sketches};
 use super::*;
 
-/// The relations and losses of [`model`] with the point entities `keys` and
-/// the relations `relations`, where `width` is a design parameter of the
-/// scope whose value is `width` millimetres.
 fn patterned(
     keys: &[&str],
     relations: Vec<(&str, SketchConstraintDefinition)>,

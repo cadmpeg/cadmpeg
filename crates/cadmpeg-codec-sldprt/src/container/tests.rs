@@ -475,8 +475,6 @@ fn explicit_source_index_conflict_with_manifest_partition_is_unresolved() {
     assert!(container::select_active_parasolid_site(&scan).is_none());
 }
 
-/// Asserts that no manifest in `source` names an active configuration and no Parasolid site is
-/// selected.
 #[track_caller]
 fn assert_no_manifest_activity(source: &[u8]) {
     let scan = crate::test_support::container::scan(source);
@@ -1113,9 +1111,6 @@ fn stock_body_partition_does_not_compete_for_active_geometry() {
     assert_eq!(site.name(), "Contents/Config-0-Partition");
 }
 
-/// The writer's envelope read parses in the encode session, so the
-/// session's expanded-bytes ceiling refuses it; a session that admits the
-/// tree reads the envelope.
 #[test]
 fn the_retained_envelope_parses_under_the_session_ceilings() {
     let envelope = br#"<?xml version="1.0"?><swSolidWorks swVersion="34000"/>"#.as_slice();

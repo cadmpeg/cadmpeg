@@ -12,21 +12,15 @@ use crate::records::references::DesignClassTag;
 use crate::records::sketch_relations::SketchRelation;
 use crate::test_support::lp_utf16;
 
-/// The payload offset of a companion whose timestamp is at offset 0.
 const PAYLOAD: usize = 16;
 const RADIAL_OWNER: u32 = 40;
 const RADIAL_COMPANION: u32 = 42;
 const NEXT_COMPANION: u32 = 72;
-/// The geometry record indices of each group.
 const GROUPS: [[u32; 2]; 3] = [[192, 194], [192, 196], [194, 196]];
-/// The byte length of a group with two loci.
 const GROUP_LENGTH: usize = 101;
-/// The owner role of a collinear line pair.
 const COLLINEAR: u32 = 2;
-/// The type of the generic sketch relation.
 const RELATION_TYPE_GUID: &str = "60403D47-0C49-49B0-BDE8-1679608164A2";
 
-/// A linear dimension parameter with the null owner in the compact form.
 fn compact(trailer: [u8; 5]) -> Vec<u8> {
     let mut out = Vec::new();
     crate::test_support::indexed_header(&mut out, *b"256", 5);
@@ -43,8 +37,6 @@ fn compact(trailer: [u8; 5]) -> Vec<u8> {
     out
 }
 
-/// The same parameter in a discriminated form with `trailer`, whose prefix
-/// has `shift` further bytes.
 fn discriminated(shift: usize, trailer: &[u8]) -> Vec<u8> {
     const EXPRESSION: &str = "6.35 mm";
     let mut out = parameter_record(
@@ -67,7 +59,6 @@ fn reference(bytes: &mut Vec<u8>, record: u32) {
     bytes.extend_from_slice(&[0; 6]);
 }
 
-/// A state-zero group of two loci.
 fn group(bytes: &mut Vec<u8>, record_index: u32, loci: [u32; 2]) {
     let start = bytes.len();
     crate::test_support::indexed_header(bytes, *b"267", record_index);
@@ -109,7 +100,6 @@ fn companion(
     )
 }
 
-/// The generic sketch relation that the group at `start` states.
 fn relation(bytes: &[u8], start: usize, record_index: u32) -> SketchRelation {
     let byte_offset = u64::try_from(start).unwrap();
     let mut relations = Vec::new();
@@ -133,7 +123,6 @@ fn relation(bytes: &[u8], start: usize, record_index: u32) -> SketchRelation {
     relations.pop().expect("the generic relation of the group")
 }
 
-/// What the decoder reads from the records after `between`.
 #[derive(Debug, PartialEq, Eq)]
 struct Reading {
     /// The companion of each locus group.
@@ -148,8 +137,6 @@ struct Reading {
     assumed_payloads: usize,
 }
 
-/// Decodes the companion of a radial dimension, the parameter `between`, the
-/// groups, and the annotation frame and the owner of the next dimension.
 fn read(between: &[u8]) -> Reading {
     let mut bytes = vec![0; PAYLOAD];
     bytes.extend_from_slice(between);

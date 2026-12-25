@@ -12,8 +12,6 @@ use crate::presentation::{
 use crate::record_identity::Located;
 use crate::rse::RecordReferenceTargets;
 
-/// Asserts that the native projection of `inventory` refuses its first entity
-/// as `operation`, then admits it under the service policy.
 #[track_caller]
 fn assert_first_entity_refused(inventory: &mut PresentationInventory<'_>, operation: &str) {
     let arena = DecodeArena::new();

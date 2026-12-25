@@ -15,8 +15,6 @@ use super::{
     FeatureOperation, InputReference, LossNote, NativeOption, SolidOutput, Stating,
 };
 
-/// The design sweep of `read`, and whether a stored operand is not in it. A
-/// value `Mode` does not drive follows from the stated ones.
 pub(super) fn state(
     read: &ReadHelicalSweep,
     stating: &Stating<'_>,

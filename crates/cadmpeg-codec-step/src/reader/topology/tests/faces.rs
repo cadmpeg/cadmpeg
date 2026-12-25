@@ -19,7 +19,6 @@ use crate::test_support::exchange::{decode_source, written_step};
 use crate::test_support::{assert_valid, reports_loss};
 use crate::StepSchema;
 
-/// The surface `id`.
 #[track_caller]
 fn surface_of<'a>(ir: &'a cadmpeg_ir::CadIr, id: &str) -> &'a cadmpeg_ir::geometry::Surface {
     ir.geometry
@@ -29,7 +28,6 @@ fn surface_of<'a>(ir: &'a cadmpeg_ir::CadIr, id: &str) -> &'a cadmpeg_ir::geomet
         .unwrap_or_else(|| panic!("no surface {id}"))
 }
 
-/// The plane of the surface `id`.
 #[track_caller]
 fn plane_of<'a>(
     ir: &'a cadmpeg_ir::CadIr,
@@ -755,7 +753,6 @@ fn unsupported_mandatory_carriers_preserve_topology_as_unknown() {
     assert_valid(decoded.ir());
 }
 
-/// The carrier records of `source`, each of which the document must store.
 fn stored_carrier_records(source: String) -> Vec<(String, String)> {
     let decoded = decode_source(source);
     let ir = decoded.ir();

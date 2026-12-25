@@ -10,7 +10,6 @@ use crate::records::feature::patterns::{PATH_PATTERN_SETTINGS_TYPE, PATH_PATTERN
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::check::{Check, Finding};
 
-/// Bytes of a marked record reference.
 const MARKED_REFERENCE_LEN: usize = 11;
 
 pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {

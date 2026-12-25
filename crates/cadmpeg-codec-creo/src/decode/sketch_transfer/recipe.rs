@@ -53,8 +53,6 @@ pub(in super::super) fn admitted_feature_recipe(
     }
 }
 
-/// The section-sweep recipe that every `AllFeatur` row of the feature states
-/// through its feature form.
 fn row_form_recipe(
     scan: &ContainerScan,
     feature_id: u32,
@@ -275,10 +273,6 @@ pub(in super::super) fn feature_schema_class(
     })
 }
 
-/// The feature schema classes of a scan, indexed once.
-///
-/// [`FeatureSchemaClasses::get`] returns what `feature_schema_class` returns,
-/// without scanning the operations and feature rows per lookup.
 pub(in super::super) struct FeatureSchemaClasses<'a> {
     operations: UniqueById<'a, crate::feature::operations::FeatureOperation>,
     /// `None` marks a feature whose rows state two different classes.

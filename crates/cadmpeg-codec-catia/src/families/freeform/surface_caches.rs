@@ -34,21 +34,12 @@ use crate::edge_sections::support::Support;
 use crate::families::a5a8::records::EPS_OWNED_ROLLING_BALL_RADIUS;
 use crate::loss::{identity_statement, CatiaLossCode};
 
-/// Intervals between the points of an edge that bound the used domain.
 const EDGE_STEPS: u32 = 8;
-/// Part of the used domain by which a cache passes it on each side.
 const DOMAIN_MARGIN: f64 = 0.125;
-/// Largest distance, in millimetres, between an exact form and its construction.
 const EXACT_MM: f64 = 1.0e-6;
-/// Largest distance, in millimetres, between a fit and its construction.
 const LARGEST_FIT_MM: f64 = 2.0e-3;
-/// Fractions of each knot span at which a cache is measured: the largest error
-/// of a cubic that interpolates the span at its thirds. A fit does not test
-/// these points.
 const MEASURES: [f64; 2] = [0.127, 0.873];
 
-/// Give each construction that a face uses and that states no solved surface
-/// its cache, and charge the faces that keep none.
 pub(crate) fn complete(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -174,7 +165,6 @@ const fn has_cache_form(definition: &ProceduralSurfaceDefinition) -> bool {
     )
 }
 
-/// The construction of `surface`, when a cache can represent it.
 fn construction<'ir>(
     constructions: &std::collections::HashMap<
         &cadmpeg_ir::ids::ProceduralSurfaceId,
@@ -188,8 +178,6 @@ fn construction<'ir>(
         .filter(|construction| has_cache_form(construction.definition()))
 }
 
-/// The constructions without a solved surface that faces use, each with its
-/// faces.
 fn open_surfaces(ir: &CadIr) -> BTreeMap<SurfaceId, BTreeSet<FaceId>> {
     let geometry = &ir.geometry;
     if !geometry.surfaces.iter().any(is_open) {
@@ -218,8 +206,6 @@ fn open_surfaces(ir: &CadIr) -> BTreeMap<SurfaceId, BTreeSet<FaceId>> {
     used
 }
 
-/// The boundary points of the faces on each surface of `open`. The support of
-/// an offset takes the points of the faces on the offset.
 fn boundary_points(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -360,8 +346,6 @@ fn boundary_points(
     Ok(points)
 }
 
-/// The caches of non-offset constructions (`offsets == None`), or of the ready
-/// offset indices in `offsets`, whose faces have boundary `points`.
 fn caches(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -461,8 +445,6 @@ fn caches(
     Ok(found)
 }
 
-/// Sweep distances that hold `points` over every point of the directrix. The
-/// poles of a curve of positive weights hold the curve.
 fn sweep_window(
     directrix: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     direction: UnitVector3,
@@ -486,7 +468,6 @@ fn sweep_window(
     widened([low - end, high - start])
 }
 
-/// The parameters of the feet of `points`, inside the domain of `support`.
 fn foot_window(
     ctx: &DecodeContext<'_>,
     evaluated: &Support<'_, '_>,
@@ -523,8 +504,6 @@ fn widened([low, high]: [f64; 2]) -> Option<[f64; 2]> {
     (margin.is_finite() && margin > 0.0).then_some([low - margin, high + margin])
 }
 
-/// Whether the station radii of a rolling-ball jet differ beyond the section
-/// radius tolerance.
 fn is_variable_radius(definition: &ProceduralSurfaceDefinition) -> bool {
     let ProceduralSurfaceDefinition::RollingBallJet(jet) = definition else {
         return false;
@@ -539,10 +518,6 @@ fn is_variable_radius(definition: &ProceduralSurfaceDefinition) -> bool {
     })
 }
 
-/// The largest distance between equal parameters of a cache and its
-/// construction. A station outside an extrusion or offset construction measures
-/// nothing. Returns `None` if a rolling-ball jet station or a cache station
-/// fails to evaluate, or if no station measures.
 fn largest_distance(
     ctx: &DecodeContext<'_>,
     definition: &ProceduralSurfaceDefinition,

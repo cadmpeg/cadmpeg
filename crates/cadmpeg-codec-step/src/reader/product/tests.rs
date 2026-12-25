@@ -19,7 +19,6 @@ use crate::test_support::has_loss;
 use crate::test_support::{assert_valid, reports_loss};
 use crate::StepSchema;
 
-/// Whether the root definition lists `occurrence` among its occurrences.
 fn owned_by_root(ir: &CadIr, occurrence: &Occurrence) -> bool {
     products::owner(&ir.model.product_definitions, &occurrence.id)
         .is_some_and(ProductDefinition::is_root)
@@ -337,9 +336,6 @@ fn unresolved_occurrence_transform_is_reported_as_error() {
     }));
 }
 
-/// Decodes `input` and checks that the placement of usage `#usage` stays
-/// opaque: no occurrence is admitted, one warning names the usage and each of
-/// `named`, and `opaque` are the records kept with their source bytes.
 #[track_caller]
 fn assert_placement_left_opaque(
     input: &[u8],

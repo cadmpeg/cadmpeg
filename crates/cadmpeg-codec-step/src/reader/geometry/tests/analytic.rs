@@ -121,7 +121,6 @@ fn complex_swept_surfaces_decode_named_partials() {
         .any(|surface| { surface.id.as_str() == "step:construction:swept_surface#25" }));
 }
 
-/// Fail unless surface #28 holds `expected` at the parameters `[u, v]`.
 #[track_caller]
 fn assert_surface_28_point(ir: &cadmpeg_ir::CadIr, [u, v]: [f64; 2], expected: Point3) {
     let surface_id = SurfaceId::mint("step:data:surface#28").expect("identity grammar");

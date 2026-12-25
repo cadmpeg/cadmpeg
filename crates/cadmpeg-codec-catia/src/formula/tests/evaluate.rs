@@ -13,8 +13,6 @@ use crate::test_support::test_formula::standard_catpart_with_typed_formula_input
 use crate::test_support::test_parameters::{inputs, name, stored, Value};
 use crate::CatiaCodec;
 
-/// The formula does not transfer: after `inputs` inputs, its output has its
-/// stored value and no formula.
 fn assert_formula_withheld(decoded: &DecodeResult, inputs: usize) {
     let (output, rest) = decoded
         .ir()

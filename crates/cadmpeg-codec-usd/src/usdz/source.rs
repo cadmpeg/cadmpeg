@@ -10,12 +10,10 @@ use crate::detect::Header;
 use crate::loss::UsdLossCode;
 use crate::text::syntax::Layer;
 
-/// A classified layer.
 pub(crate) struct Source<'a> {
     pub(crate) header: Header,
     pub(crate) layers: DialectLayers,
     pub(crate) losses: Vec<LossNote>,
-    /// The layer bytes.
     pub(crate) layer: View<'a>,
     pub(crate) package: Option<super::Package<'a>>,
 }
@@ -25,7 +23,6 @@ fn layer_header(bytes: &[u8]) -> Result<Header, CodecError> {
         .ok_or_else(|| CodecError::WrongFormat("no OpenUSD layer header".to_owned()))
 }
 
-/// Classifies `root` as a layer or a package.
 pub(crate) fn source<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
@@ -55,8 +52,6 @@ pub(crate) fn source<'a>(
     })
 }
 
-/// Parses the layer of `source`, charging the values a USDC layer holds that
-/// were not read.
 pub(crate) fn parse<'a>(
     ctx: &DecodeContext<'a>,
     source: &mut Source<'a>,

@@ -99,7 +99,6 @@ struct Entry<'a> {
     body: Option<&'a ContainerId>,
 }
 
-/// The features of the scope in the order in which a rebuild runs them.
 fn history<'a>(
     ir: &'a CadIr,
     scope: &'a DesignScope,

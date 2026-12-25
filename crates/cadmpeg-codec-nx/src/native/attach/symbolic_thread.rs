@@ -55,7 +55,6 @@ fn positive_decimal(value: &str) -> Option<f64> {
     (value.is_finite() && value > 0.0).then_some(value)
 }
 
-/// The nominal size a thread designation states.
 struct Nominal {
     diameter: PositiveLength,
     pitch: PositiveLength,
@@ -259,7 +258,6 @@ fn cylinder_groups(
     Ok(groups)
 }
 
-/// The symbolic thread of each operation that one thread record names.
 pub(super) fn threads<'a>(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -311,8 +309,6 @@ fn standard(profile: Option<&str>, designation: &str) -> Option<StandardSize> {
     })
 }
 
-/// The faces of the one cylinder at the construction point that fits inside
-/// the thread.
 fn cylinder_face(
     groups: &[PhysicalCylinder],
     point: [f64; 3],

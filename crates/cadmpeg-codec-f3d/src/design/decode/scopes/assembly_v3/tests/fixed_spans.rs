@@ -82,7 +82,6 @@ impl Fixture {
         scope
     }
 
-    /// Name joint record 28 in place of the record before the scope.
     fn name_earlier_joint(&mut self) {
         let grammar = parse(&self.bytes, &self.scope, &self.types).unwrap();
         let at = grammar.locator_offsets[1] + grammar.stride;
@@ -98,13 +97,11 @@ impl Fixture {
         self.scope.paired_class_tag = paired.to_owned().try_into().unwrap();
     }
 
-    /// Store the state bytes of the feature.
     fn set_state(&mut self, state: [u8; 3]) {
         let at = usize::try_from(self.scope.feature_ordinal_offset()).unwrap() + 16;
         self.bytes[at..at + 3].copy_from_slice(&state);
     }
 
-    /// Store the no-result and rolled-back flags.
     pub(super) fn set_flags(&mut self, flags: [u8; 2]) {
         let end = usize::try_from(self.scope.paired_byte_offset()).unwrap();
         self.bytes[end - 15..end - 13].copy_from_slice(&flags);
@@ -118,10 +115,6 @@ fn is_qualified(alignment: &DesignAssemblyAlignment) -> bool {
     )
 }
 
-/// A scope of `references` table entries, of which the last ones name its
-/// `owners` parameter owners in local order. The alignment owners start at
-/// local ordinal `first_owner`, and `run` names the additional owners of a tail
-/// with an added reference. `identity` leaves out the first matrix.
 fn table_scope(
     name: &str,
     [expanded, identity]: [bool; 2],
@@ -166,7 +159,6 @@ fn table_scope(
     }
 }
 
-/// The tail with an added reference and no additional owners.
 const NO_RUN: Option<&[u32]> = Some(&[]);
 
 #[test]
@@ -303,7 +295,6 @@ fn a_suppressed_fixed_span_scope_states_its_paths_without_a_loss() {
     assert!(fixture.valid(&decoded));
 }
 
-/// Scope versions 2 and 4 keep the reading of the fixed layout.
 #[test]
 fn another_scope_version_keeps_the_fixed_layout() {
     for version in [2, 4] {
@@ -317,8 +308,6 @@ fn another_scope_version_keeps_the_fixed_layout() {
     }
 }
 
-/// A 627-byte scope of a variable-reference class pair, whose owners have
-/// class 289 and 103-byte frames.
 fn variable_reference_scope(class: &str, paired: &str) -> Fixture {
     let mut fixture = fixed_span(true, false, true);
     fixture.set_classes(class, paired);
@@ -330,7 +319,6 @@ fn variable_reference_scope(class: &str, paired: &str) -> Fixture {
     fixture
 }
 
-/// `owner` at `local_ordinal`, with class 289 and a 103-byte frame.
 fn short_owner(owner: &DesignParameterOwner, local_ordinal: u32) -> DesignParameterOwner {
     DesignParameterOwner::try_from(DesignParameterOwnerWire {
         id: owner.id().to_owned(),
@@ -350,8 +338,6 @@ fn short_owner(owner: &DesignParameterOwner, local_ordinal: u32) -> DesignParame
     .unwrap()
 }
 
-/// Append a record of `len` bytes with paired class `264`, the marked
-/// references `marks` and the GUIDs at `guids`.
 fn append_record(
     bytes: &mut Vec<u8>,
     class: [u8; 3],
@@ -374,7 +360,6 @@ fn append_record(
     start
 }
 
-/// Append a class-307 `JointOrigin` scope.
 fn append_joint_origin(fixture: &mut Fixture, index: u32) {
     use crate::layout::assembly_class_307_264_joint_origin_scope as origin;
     let mut marks = vec![
@@ -407,7 +392,6 @@ fn append_joint_origin(fixture: &mut Fixture, index: u32) {
     );
 }
 
-/// The scope keeps the values of its fixed layout, and the loss names it.
 fn keeps_the_fixed_layout(fixture: &Fixture, qualified: bool, case: &str) {
     let (decoded, losses) = fixture.decode();
     let decoded = decoded.unwrap();

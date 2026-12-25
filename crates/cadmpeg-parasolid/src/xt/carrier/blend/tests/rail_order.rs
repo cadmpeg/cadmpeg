@@ -25,7 +25,6 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::FinitePoint3;
 
-/// The blend radius.
 const RADIUS: f64 = 2.0;
 
 macro_rules! id {
@@ -34,10 +33,6 @@ macro_rules! id {
     };
 }
 
-/// A blend of radius 2 between the planes x = 0 (first support) and y = 0
-/// (second support) on the centre line x = y = 2 running along
-/// `spine_direction`, with one face whose edge joins the two contacts at
-/// z = 1. The first support's offset side is reversed.
 fn blend_between_planes(spine_direction: Vector3) -> CadIr {
     let mut ir = CadIr::empty();
     let plane = |name: &str, normal: Vector3| Surface {
@@ -225,9 +220,6 @@ fn every_lane_of_a_blend_takes_its_settled_rail_order() {
     });
 }
 
-/// A blend of radius 2 on the centre line x = y = 2 along +z between the
-/// plane x = 0 (first support) and the support pair of the planes y = 0 and
-/// x = 2, whose common edge is the line x = 2, y = 0.
 fn blend_on_a_support_pair() -> CadIr {
     let mut ir = CadIr::empty();
     let plane = |name: &str, origin: Point3, normal: Vector3| Surface {
@@ -387,7 +379,6 @@ fn a_ball_off_its_support_pair_edge_by_its_spine_fit_has_no_section() {
     });
 }
 
-/// The degree-one pcurve from `(0, s)` to `(1, s)`.
 fn rail_pcurve(s: f64) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
     use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
     let points = [[0.0, s], [1.0, s]]
@@ -406,10 +397,6 @@ fn rail_pcurve(s: f64) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
     }
 }
 
-/// [`blend_between_planes`] with a spine along +z, and a lane on the blend
-/// of an intersection construction, at the rail `s` of the blend's first
-/// support in the serialized order. The face's coedge uses a pcurve that
-/// copies the lane.
 fn blend_with_a_completed_lane(s: f64) -> CadIr {
     let mut ir = blend_between_planes(Vector3::new(0.0, 0.0, 1.0));
     let rail = id!(CurveId, "first-rail");
@@ -478,8 +465,6 @@ fn lane(ir: &CadIr) -> Option<&cadmpeg_ir::geometry::pcurve::PcurveGeometry> {
         })
 }
 
-/// The reorder of the blends of `ir` after a completion that found `stated`
-/// lanes, assumed the order of `assumed` and read the order of `read`.
 #[track_caller]
 fn reorder_completed(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -493,7 +478,6 @@ fn reorder_completed(
     super::super::state_blend_supports_in_rail_order(ctx, ir, &completed).unwrap()
 }
 
-/// Both lanes of the completed blend are on the rail at `s`.
 #[track_caller]
 fn assert_lanes_on_rail(ir: &CadIr, s: f64) {
     assert_eq!(lane(ir), Some(&rail_pcurve(s)));

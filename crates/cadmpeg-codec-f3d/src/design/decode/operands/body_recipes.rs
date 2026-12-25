@@ -36,7 +36,6 @@ pub(crate) fn body_recipe_serialization_form_losses(
     })).collect()
 }
 
-/// Decode whole-body construction operands that contain one persistent body recipe.
 pub(crate) fn decode_body_recipe_operands(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -450,9 +449,6 @@ pub(super) fn body_recipe_operand_end_with_index(
     ))
 }
 
-/// Offset of the family name that follows the entry table of the body-recipe
-/// record whose indexed header ends at `prologue_end`. A record with further
-/// items has no name there.
 fn family_name_after_entries(bytes: &[u8], prologue_end: usize) -> Option<usize> {
     let record = prologue_end.checked_sub(indexed_header::LEN)?;
     let entry_count = View::u32_le_at(bytes, record.checked_add(recipe_record::ENTRY_COUNT)?)?;
@@ -632,7 +628,6 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
     .ok()
 }
 
-/// Join body-recipe Design references to solved persistent face tags.
 pub(crate) fn bind_body_recipe_operand_candidates(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],

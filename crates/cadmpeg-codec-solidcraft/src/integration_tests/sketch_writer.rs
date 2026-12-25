@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// The bytes of the `solidcraft:json-v87` document that the encoder writes for `ir`.
 fn generated_bytes(ir: &CadIr) -> Vec<u8> {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let plan = crate::test_support::encoder()
@@ -15,7 +14,6 @@ fn generated_bytes(ir: &CadIr) -> Vec<u8> {
     bytes
 }
 
-/// The `solidcraft:json-v87` document that the encoder writes for `ir`.
 fn generate(ir: &CadIr) -> serde_json::Value {
     cadmpeg_core::serde_erase::json::from_slice(&generated_bytes(ir)).unwrap()
 }
@@ -391,7 +389,6 @@ fn generated_two_sided_extrude_keeps_both_distances_and_offset() {
     assert_eq!(generated["features"][1]["extent"]["start_offset"], "3 mm");
 }
 
-/// A plate of one blind extrusion of a triangle.
 fn plate() -> CadIr {
     let source = json!({
         "format": "solidcraft/87", "name": "Plate", "units": "mm", "params": [],
@@ -417,8 +414,6 @@ fn plate_extrude(ir: &mut CadIr) -> &mut cadmpeg_ir::design::ops::swept::Extrude
     extrude
 }
 
-/// The side of the amount and its sign give one direction and a positive
-/// distance.
 #[test]
 fn a_blind_extrude_is_a_positive_distance_on_its_side() {
     use cadmpeg_ir::design::dimension::Dimension;
@@ -1047,7 +1042,6 @@ pub(super) fn revolve_ir() -> CadIr {
         "constraints":[]}))
 }
 
-/// The half turn of `sketch` on the XY plane about the model y axis.
 fn revolve_of(sketch: &serde_json::Value) -> CadIr {
     use cadmpeg_ir::design::construction::{Construction, ConstructionInput, InputReference};
     use cadmpeg_ir::design::dimension::Dimension;

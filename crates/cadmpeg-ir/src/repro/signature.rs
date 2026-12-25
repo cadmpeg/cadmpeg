@@ -38,7 +38,6 @@ pub struct NumberBand {
 }
 
 impl NumberBand {
-    /// The band around a value, clamped to the float range.
     fn around(value: FiniteReal) -> Self {
         let center = value.get();
         let radius = center.abs() * NUMBER_BAND_FRACTION;

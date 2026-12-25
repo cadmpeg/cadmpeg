@@ -108,7 +108,6 @@ impl Trim {
     }
 }
 
-/// Cached rolling-ball support walks for one [`Source`].
 #[derive(Default)]
 pub(super) struct RollingSupports {
     /// `(base_radius, offset_sum)` from a support record to its terminal
@@ -1891,7 +1890,6 @@ impl RingTail {
     }
 }
 
-/// Bytes from the model-box marker of a ring tail to its end.
 const MODEL_BOX_LEN: usize = 25;
 
 fn ring_tail(bytes: &[u8], count: usize, inner: bool) -> Option<RingTail> {
@@ -2193,8 +2191,6 @@ impl DecodedFace<'_> {
             .flat_map(|ring| &ring.trims)
     }
 
-    /// The fit of a face that has no fit without `vertices`, or none when the
-    /// sites of its own vertices are those of the last failed fit.
     pub(super) fn retry(
         &mut self,
         ir: &CadIr,
@@ -2439,9 +2435,6 @@ impl LineTrim {
         }
     }
 
-    /// The bounds of a cylinder give each elided field. The bounds of a plane
-    /// do so for a record that elides both limits. Any other elided field is
-    /// zero.
     fn constant(axis: usize, fields: [Option<f64>; 3], carrier: &Carrier<'_>) -> Option<Self> {
         let bounds = match carrier {
             _ if fields.iter().all(Option::is_some) => None,
@@ -2478,7 +2471,6 @@ impl LineTrim {
         })
     }
 
-    /// The direction sign is the one that keeps the line in `bounds`.
     fn axial(origin: [f64; 2], axis: usize, range: [f64; 2], [min, max]: [f64; 2]) -> Self {
         let [first, last] = range;
         let overlap = |a: f64, b: f64| (origin[axis] + b).min(max) - (origin[axis] + a).max(min);
@@ -2521,7 +2513,6 @@ fn uncompressed_edge_node(bytes: &[u8]) -> Option<[AllocationReference; 4]> {
     .then_some(refs)
 }
 
-/// The outer loop of a face, against which its holes are tested.
 struct Outline {
     vertices: BTreeSet<usize>,
     /// The sampled loop, absent when a side has no point at a station.
@@ -2988,7 +2979,6 @@ enum TransverseRecovery {
     Extend,
 }
 
-/// What the fits of one ring on one carrier share.
 struct RingFit<'a> {
     vertices: Option<&'a BTreeMap<usize, Point3>>,
     shared_surface: Option<&'a SolvedSurfaceGeometry>,
@@ -3714,7 +3704,6 @@ mod tests {
     mod rolling_spans;
     mod roster_priority;
 
-    /// The trim of an endpoint-station fixture's mapped spline edge on its plane.
     fn mapped_spline_trim(bytes: &[u8]) -> super::Trim {
         use super::*;
         use crate::wire::bytes::AllocationReferenceEncoding;

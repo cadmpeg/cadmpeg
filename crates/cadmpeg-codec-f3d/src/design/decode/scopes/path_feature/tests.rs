@@ -688,8 +688,6 @@ fn four_flag_loft_forms_have_no_settings_loss() {
     assert_eq!(settings_loss_message(&loft_prefix(29, true, false)), None);
 }
 
-/// A six-lane Sweep scope at offset 200 with its six fixed scalar records, and
-/// the scalar value offsets.
 fn six_lane_sweep_bytes(prologue: &[(usize, u8)]) -> (Vec<u8>, Vec<u64>) {
     let sweep_start = 200usize;
     let mut bytes = vec![0; sweep_start];
@@ -829,8 +827,6 @@ fn typed_revolve_owner(
     .unwrap()
 }
 
-/// The typed-reference prologue: the unmarked u32-one fields with the
-/// angle-owner reference at offset 34 in the 51-byte typed spelling.
 fn typed_revolve_bytes(operation: u32, extent_kind: u32, typed: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"334", 30);
@@ -1008,9 +1004,6 @@ fn to_object_revolve_retains_non_final_inline_scope_reference() {
     assert!(super::to_object_revolve_construction(&bytes, &scope, &owners, 0).is_none());
 }
 
-/// The bytes that a guide-rail Sweep sets from its operation at `operation`:
-/// the solid flag prefix, the two scaling bytes, the rail reference and the
-/// orientation.
 fn rail_sweep(operation: usize, scaling: [u8; 2], orientation: u8) -> Vec<(usize, u8)> {
     let prologue = if operation == 25 { (20, 1) } else { (21, 1) };
     let mut bytes = vec![

@@ -20,7 +20,6 @@ use super::decode;
 use crate::test_support::test_cfb::legacy_cfb_with_ug_part;
 use crate::NxCodec;
 
-/// The one match naming the reporting format.
 fn primary(dialects: Option<&DialectLayers>) -> &DialectMatch {
     let layers = dialects.expect("NX reports dialect layers");
     assert_eq!(

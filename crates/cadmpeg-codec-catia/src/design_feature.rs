@@ -27,13 +27,8 @@ pub(crate) struct DesignFeatureTransfer {
     pub(crate) principal_plane_records: HashSet<String>,
     pub(crate) reference_plane_records: HashSet<String>,
     pub(crate) sketch_owner_records: HashSet<String>,
-    /// The admitted features, in source order. A sketch feature holds its
-    /// sketch.
     pub(crate) operations: Vec<OperationRecord>,
-    /// Constraint ranges admitted for those sketches.
     pub(crate) constraints: Vec<ConstraintRecord>,
-    /// Compact principal-plane or sketch entity records skipped because no
-    /// paired object record or neutral identity resolved.
     pub(crate) unpaired_compact_count: usize,
 }
 
@@ -62,7 +57,6 @@ impl DesignFeatureTransfer {
             })
     }
 
-    /// The admitted features by the design object they come from.
     pub(crate) fn by_design_object(&self) -> HashMap<&str, &OperationRecord> {
         self.operations
             .iter()
@@ -70,12 +64,6 @@ impl DesignFeatureTransfer {
             .collect()
     }
 
-    /// The earlier transferred features each exact payload reference selects. A
-    /// target selects the first transferred feature on its exact chain of
-    /// owner design objects: structural groups may sit between two features.
-    /// A missing link or a cycle rejects the chain.
-    /// Storage selectors, unresolved targets, self-links, and forward targets
-    /// do not establish history edges.
     fn parents(&self, native: &CatiaNative) -> HashMap<FeatureId, Vec<FeatureId>> {
         let design_objects = design_objects_by_id(native);
         let by_object = self.by_design_object();
@@ -138,7 +126,6 @@ fn design_objects_by_id(native: &CatiaNative) -> HashMap<&str, &CatiaDesignObjec
         .collect()
 }
 
-/// Transfer exact owner-bound reference history nodes.
 pub(crate) fn transfer_design_features(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     native: &CatiaNative,
@@ -189,7 +176,6 @@ pub(crate) fn transfer_design_features(
     Ok(transfer)
 }
 
-/// The record of the feature `object` is.
 fn record(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     object: &CatiaDesignObject,
@@ -225,7 +211,6 @@ fn transfer_reference_plane(
     Ok(())
 }
 
-/// The record that declares `object` as a plane of an admitted class.
 fn reference_plane_record<'a>(
     object: &CatiaDesignObject,
     records: &HashMap<&str, &'a CatiaObjectRecord>,
@@ -245,8 +230,6 @@ fn is_admitted_native_reference_plane_class(name: &str) -> bool {
     matches!(name, "GSMPlaneAngle" | "GSMPlaneOffset")
 }
 
-/// The principal plane that a compact definition states: `GSMPlane` and then
-/// the plane name, or the plane name as the class.
 pub(crate) fn principal_plane(class: &str, second: Option<&str>) -> Option<PrincipalPlane> {
     if class == design_v11::classes::PLANE {
         return PrincipalPlane::from_class(second?);
@@ -254,7 +237,6 @@ pub(crate) fn principal_plane(class: &str, second: Option<&str>) -> Option<Princ
     PrincipalPlane::from_class(class)
 }
 
-/// A neutral identity, or `None` where the native identity has no such form.
 fn history_id(native_id: &str, kind: &IdentityComponent) -> Result<Option<Identity>, CodecError> {
     match neutral_history_id(native_id, kind) {
         Ok(id) => Ok(Some(id)),
@@ -263,8 +245,6 @@ fn history_id(native_id: &str, kind: &IdentityComponent) -> Result<Option<Identi
     }
 }
 
-/// Whether an entity is a sketch: its definition selects `PRTSketch` and then
-/// `Sketch`, or it has the class `Sketch` and selects a sketch support.
 fn is_sketch(
     named: &NamedRecords<'_>,
     entity: &CatiaEntityRecord,
@@ -280,11 +260,6 @@ fn is_sketch(
                 .is_some_and(|support| SKETCH_SUPPORTS.contains(&support.class())))
 }
 
-/// Admit the entities whose definition states a principal plane, or that are
-/// sketches. The feature identity is the design-object
-/// identity of the entity, the same identity a listed tree member uses. The
-/// native record is the paired object record. A feature already admitted under
-/// that identity is left as it is.
 fn admit_compact_features(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     native: &CatiaNative,

@@ -140,8 +140,6 @@ fn feature(scope: &DesignParameterScope, slot: i64) -> FeatureRow {
     }
 }
 
-/// What `collect` finds in `history` for the feature of `scope` that outputs the
-/// body of `slot`, with no scope binding and no primary BREP.
 fn tails_of(scope: DesignParameterScope, slot: i64, history: AsmHistory) -> BodyHistoryTails {
     collect(
         &[feature(&scope, slot)],
@@ -161,7 +159,6 @@ fn definition() -> ProductDefinition {
     .unwrap()
 }
 
-/// One body history tail, and the body it retains, as `collect` finds it.
 pub(crate) fn one_tail() -> (BodyHistoryTails, BodyId) {
     let scope = scope(59);
     let found = tails_of(scope, 1, history());
@@ -169,9 +166,6 @@ pub(crate) fn one_tail() -> (BodyHistoryTails, BodyId) {
     (found, body(1))
 }
 
-/// A feature whose histories link its state to different previous states
-/// still states that state, so a body whose history ends at it retains no
-/// change after it.
 #[test]
 fn a_feature_at_the_head_state_retains_no_change_when_its_previous_state_is_unlinked() {
     let mut scope = scope(64);
@@ -316,8 +310,6 @@ fn a_feature_that_reaches_the_head_has_no_tail() {
     assert!(tails_of(scope, 1, history()).tails.is_empty());
 }
 
-/// A history of one body whose states 59, 61 and 64 follow in that order;
-/// state 61 adds a face to the body when `middle_changes` is set.
 fn three_state_history(middle_changes: bool) -> AsmHistory {
     let history_id = "f3d:BREP.panel.smbh:asm-history#0".to_owned();
     let states = [
@@ -737,9 +729,6 @@ fn the_shared_ceiling_bounds_remaining_body_proofs() {
     );
 }
 
-/// Three states, and the slot revisions after each, oldest first. The middle
-/// state updates slot 2. The newest updates slot 1, deletes slot 2 and inserts
-/// slot 11.
 fn revision_history() -> (AsmHistory, [Vec<(i64, i64)>; 3]) {
     use crate::history_records::AsmEntityVersion;
 
@@ -778,7 +767,6 @@ fn revision_rows(found: StateRevisions<'_>) -> Vec<(i64, i64)> {
         .collect()
 }
 
-/// Every sequence of two comparisons of a state with the next one.
 #[test]
 fn state_revisions_do_not_depend_on_the_earlier_comparisons() {
     let (history, revisions) = revision_history();
@@ -1167,9 +1155,6 @@ fn compact_tail_comparisons_match_record_content_for_short_and_long_runs() {
     }
 }
 
-/// A two-state [`history`] with its records, where the later state gives each
-/// slot a new record. The record of face 10 of body 1 differs in geometry
-/// where `changed_geometry`.
 fn recorded_history(changed_geometry: bool) -> AsmHistory {
     use crate::history_records::{AsmEntityVersion, CachedRecordArchive};
     use cadmpeg_asm::sab::{Record, Token};

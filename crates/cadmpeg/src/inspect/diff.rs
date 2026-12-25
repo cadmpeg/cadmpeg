@@ -9,7 +9,6 @@
 
 use std::num::NonZeroU64;
 
-/// A maximal span of differing bytes, after gap coalescing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DiffRun {
     start: u64,
@@ -17,7 +16,6 @@ pub(super) struct DiffRun {
 }
 
 impl DiffRun {
-    /// Returns a run covering the single byte at `start`.
     const fn single(start: u64) -> Self {
         Self {
             start,
@@ -25,23 +23,18 @@ impl DiffRun {
         }
     }
 
-    /// Returns the offset of the first differing byte in the run.
     pub(super) const fn start(self) -> u64 {
         self.start
     }
 
-    /// Returns the number of bytes the run covers, including coalesced equal bytes.
     pub(super) const fn len(self) -> NonZeroU64 {
         self.len
     }
 
-    /// Returns the exclusive end offset of the run.
     pub(super) const fn end(self) -> u64 {
         self.start + self.len.get()
     }
 
-    /// Grows the run so that it covers the byte at `offset`, and does nothing
-    /// for an offset the run already covers.
     fn extend_to(&mut self, offset: u64) {
         let Some(covered) = offset
             .checked_sub(self.start)
@@ -54,7 +47,6 @@ impl DiffRun {
     }
 }
 
-/// A positional comparison of two byte strings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::inspect) struct DiffSummary {
     /// Length of the first input.
@@ -69,47 +61,35 @@ pub(in crate::inspect) struct DiffSummary {
 }
 
 impl DiffSummary {
-    /// Returns the first differing offset.
     pub(super) fn first(&self) -> Option<u64> {
         self.runs.first().map(|run| run.start)
     }
 
-    /// Returns `len_a` for the compared inputs.
     pub(super) const fn len_a(&self) -> u64 {
         self.len_a
     }
 
-    /// Returns `len_b` for the compared inputs.
     pub(super) const fn len_b(&self) -> u64 {
         self.len_b
     }
 
-    /// Returns `compared` for the compared inputs.
     pub(super) fn compared(&self) -> u64 {
         self.len_a.min(self.len_b)
     }
 
-    /// Returns `differing` for the compared inputs.
     pub(super) const fn differing(&self) -> u64 {
         self.differing
     }
 
-    /// Returns the coalesced differing spans.
     pub(super) fn runs(&self) -> &[DiffRun] {
         &self.runs
     }
 
-    /// Returns true when the inputs are byte identical.
     pub(super) const fn identical(&self) -> bool {
         self.len_a == self.len_b && self.differing == 0
     }
 }
 
-/// Compares `a` and `b` positionally over their common prefix.
-///
-/// Two differing spans separated by `gap` or fewer equal bytes are reported as
-/// one run, so a changed multi-field record reads as a single region instead of
-/// one run per byte.
 pub(super) fn compare(a: &[u8], b: &[u8], gap: u64, limit: super::CountLimit) -> DiffSummary {
     let compared = a.len().min(b.len());
     let mut runs: Vec<DiffRun> = Vec::new();

@@ -19,12 +19,8 @@ use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
 use crate::units::{NonzeroPoint2, OrthonormalFrame3};
 
-/// The sine of a tilt that the admission of a frame does not resolve.
 const EPS_FRAME_TILT: f64 = 1.0e-9;
-/// The part of a turn within which a point of a meridian is a pole.
 const EPS_POLE: f64 = 1.0e-12;
-/// The part of the change of a cone radius over one unit of a line within
-/// which a point of the line is the apex.
 const EPS_APEX: f64 = 1.0e-6;
 
 /// A pcurve and the distance of its curve from the surface.
@@ -60,7 +56,6 @@ impl Departure {
     }
 }
 
-/// A conic as `center + a·cos t·x + b·sin t·y`.
 struct Conic {
     center: Point3,
     axis: Vector3,
@@ -103,7 +98,6 @@ fn principal_start(start: f64, turn: f64, at: f64) -> f64 {
     start - turns * TAU
 }
 
-/// `direction` scaled to the length one.
 fn unit(direction: Point2) -> Point2 {
     let length = (direction.u * direction.u + direction.v * direction.v).sqrt();
     Point2::new(direction.u / length, direction.v / length)
@@ -195,9 +189,6 @@ impl PlaneSurface {
         Ok(pcurve.ok().map(|pcurve| CurveImage { pcurve, departure }))
     }
 
-    /// The center and the axes of a conic in the plane, and the departure of
-    /// the conic. The second axis is perpendicular to the first, on the side
-    /// that the direction of the conic states.
     fn conic_frame(&self, center: Point3, frame: &OrthonormalFrame3) -> ([Point2; 3], Departure) {
         let normal = *self.frame().axis().as_raw();
         let axis = *frame.axis().as_raw();
@@ -322,7 +313,6 @@ impl RevolvedForm {
         .map(Some)
     }
 
-    /// The image of a conic about the axis.
     fn parallel(&self, conic: &Conic, at: f64) -> Option<CurveImage> {
         let relative = conic.center.vector_from(self.origin);
         let height = relative.dot(self.z);
@@ -371,7 +361,6 @@ impl RevolvedForm {
         })
     }
 
-    /// The image of a circle in a plane through the axis.
     fn meridian(&self, circle: &Conic, at: f64) -> Option<CurveImage> {
         let RevolvedProfile::Circular { offset, radius } = self.profile else {
             return None;
@@ -415,7 +404,6 @@ impl RevolvedForm {
         })
     }
 
-    /// The image of a generator of a cylinder or a cone.
     fn generator(&self, line: &LineCurve, at: f64) -> Option<CurveImage> {
         let RevolvedProfile::Ruled { slope, ratio, .. } = self.profile else {
             return None;
@@ -447,7 +435,6 @@ impl RevolvedForm {
         })
     }
 
-    /// The image of an ellipse that a plane cuts from a circular cylinder.
     fn section(&self, ellipse: &Conic, radius: f64) -> Option<CurveImage> {
         let relative = ellipse.center.vector_from(self.origin);
         let first = ellipse.x.scale(ellipse.semiaxes[0]);

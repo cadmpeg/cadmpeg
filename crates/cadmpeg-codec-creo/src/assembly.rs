@@ -8,34 +8,23 @@
 
 use cadmpeg_core::decode::View;
 
-/// Named field that opens the component table.
 const MEMBERS_FIELD: &[u8] = b"\xe0\x00members\0";
 
-/// `NeuAsmSld.members` rows in source order.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MemberTable {
-    /// Byte offset of the `members` field header.
     pub(crate) offset: usize,
-    /// Row count declared by the array header.
     pub(crate) declared: u32,
-    /// Rows the grammar admitted, in source order.
     pub(crate) members: Vec<Member>,
-    /// The first row the grammar did not admit, or a row count that differs
-    /// from `declared`.
     pub(crate) stop: Option<MemberTableStop>,
 }
 
-/// Where and why a component table ended before its declared rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MemberTableStop {
     pub(crate) offset: usize,
     pub(crate) reason: &'static str,
-    /// Why the row that starts at `offset` does not read, or `None` where
-    /// the table closes with a row count other than the declared one.
     pub(crate) row: Option<RowFault>,
 }
 
-/// Why a component row does not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RowFault {
     /// The bytes break the row grammar: a fixed token differs, a field runs
@@ -50,26 +39,17 @@ pub(crate) enum RowFault {
 use crate::psb::complete_compact;
 use RowFault::{Broken, Unread};
 
-/// One component placed by the assembly.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Member {
-    /// Byte offset of the row's first byte.
     pub(crate) offset: usize,
-    /// Component identifier within the assembly.
     pub(crate) id: u32,
     pub(crate) kind: MemberKind,
-    /// Child model name.
     pub(crate) name: String,
     pub(crate) family_name: String,
-    /// `e1`, `e2`, `e3`, then `origin`: the child x, y, and z axes and its
-    /// origin in assembly coordinates.
     pub(crate) frame: [f64; 12],
-    /// `ConfigName` attribute naming a family-table configuration of the
-    /// referenced model, when the assembly states one for this member.
     pub(crate) config_name: Option<String>,
 }
 
-/// The `type` field of a component row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MemberKind {
     Assembly,
@@ -86,7 +66,6 @@ impl MemberKind {
         }
     }
 
-    /// Model file extension of the child.
     pub(crate) fn extension(self) -> Option<&'static str> {
         match self {
             Self::Assembly => Some("asm"),
@@ -97,7 +76,6 @@ impl MemberKind {
 }
 
 impl MemberTable {
-    /// The same table with every offset moved by `base`.
     pub(crate) fn at(mut self, base: usize) -> Option<Self> {
         self.offset = self.offset.checked_add(base)?;
         for member in &mut self.members {
@@ -110,13 +88,8 @@ impl MemberTable {
     }
 }
 
-/// Attribute owner type stored by component-owned `ConfigName` rows in saved
-/// assemblies; its general meaning is open item AS-06.
 const COMPONENT_ATTRIBUTE_REF_TYPE: u32 = 0x027b;
 
-/// Family-table configuration names from the `attributes` object array of a
-/// `NeuAsmSld` section, keyed by the member identifier in `ref_id` when
-/// `ref_type` names a component.
 fn config_names(payload: &[u8]) -> std::collections::BTreeMap<u32, String> {
     use cadmpeg_core::bytes::find_from;
     const MARKER: &[u8] = b"\xe3ConfigName\0\xe2\x33";
@@ -152,10 +125,6 @@ fn config_names(payload: &[u8]) -> std::collections::BTreeMap<u32, String> {
     names
 }
 
-/// Read the unique `members` table in `payload`.
-///
-/// `None` means `payload` holds no `members` field, more than one, or an
-/// array header that does not frame one.
 pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
     let start = crate::psb::exactly_one_match(payload, MEMBERS_FIELD)?;
     let mut view = View::over_retained(payload);
@@ -237,12 +206,9 @@ pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
     Some(table)
 }
 
-/// Terminator after a row that another row follows.
 const ROW_CONTINUES: u8 = 0xe3;
-/// Terminator after the final row.
 const TABLE_ENDS: u8 = 0xf4;
 
-/// The offset of each `members` field in `payload`.
 pub(crate) fn member_fields(payload: &[u8]) -> impl Iterator<Item = usize> + '_ {
     let mut next = cadmpeg_core::bytes::find(payload, MEMBERS_FIELD);
     std::iter::from_fn(move || {
@@ -256,7 +222,6 @@ fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
     (view.take(bytes.len())? == bytes).then_some(())
 }
 
-/// [`expect`] inside a row, where a differing token breaks the grammar.
 fn token(view: &mut View<'_>, bytes: &[u8]) -> Result<(), RowFault> {
     expect(view, bytes).ok_or(Broken)
 }
@@ -292,8 +257,6 @@ fn named(view: &mut View<'_>, kind: u8, field: &[u8]) -> Result<(), RowFault> {
     token(view, &[0])
 }
 
-/// Consume the `e0 <kind> <field>\0` header of a named field when the row
-/// stores it; `false` where the bytes are another field or the next record.
 fn optional_named(view: &mut View<'_>, kind: u8, field: &[u8]) -> Result<bool, RowFault> {
     let unread = view.unread();
     let len = 3 + field.len();
@@ -308,8 +271,6 @@ fn optional_named(view: &mut View<'_>, kind: u8, field: &[u8]) -> Result<bool, R
     Ok(matches)
 }
 
-/// Consume the first row's trailing `f1 f7 <element>` when present. Saved
-/// assemblies in the wild omit it and end the row after the origin frame.
 fn element_repeat(view: &mut View<'_>, element: u32) -> Result<(), RowFault> {
     if view.unread().starts_with(&[0xf1, 0xf7]) {
         view.skip(2).ok_or(Broken)?;
@@ -320,7 +281,6 @@ fn element_repeat(view: &mut View<'_>, element: u32) -> Result<(), RowFault> {
     Ok(())
 }
 
-/// The null `tha_ref`; any other value has no reading here.
 fn null_reference(view: &mut View<'_>) -> Result<(), RowFault> {
     match view.u8() {
         Some(NULL_REFERENCE) => Ok(()),
@@ -393,7 +353,6 @@ fn positional_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), Row
     ))
 }
 
-/// The null `tha_ref` value.
 const NULL_REFERENCE: u8 = 0xe1;
 
 /// Fill `slots` from consecutive member-frame scalar tokens.
@@ -424,8 +383,6 @@ fn frame_slots(view: &mut View<'_>, slots: &mut [f64]) -> Result<(), RowFault> {
     Ok(())
 }
 
-/// Whether the slot table states the token that `head` opens and `rest`
-/// continues. A token cut short by the end of `rest` counts as stated.
 fn stated_slot(head: u8, rest: &[u8]) -> bool {
     match head {
         0x00..=0x02 => rest
@@ -438,7 +395,6 @@ fn stated_slot(head: u8, rest: &[u8]) -> bool {
     }
 }
 
-/// The largest double below one.
 const ONE_BELOW: u64 = 0x3fef_ffff_ffff_ffff;
 
 /// IEEE bits of a constant selector in the member-frame lane.
@@ -452,7 +408,6 @@ fn constant_bits(selector: u8) -> Option<u64> {
     }
 }
 
-/// Decode one member-frame scalar whose first byte `head` was already read.
 pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
     let mut raw = [0_u8; 8];
     match head {

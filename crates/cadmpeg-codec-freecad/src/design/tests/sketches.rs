@@ -91,11 +91,6 @@ fn circular_arc_normal_selects_counterclockwise_frame_and_bounds() {
     }
 }
 
-/// The X and Y axes of a `FreeCAD` sketch conic with normal `(0, 0, normal_z)`
-/// and `AngleXU` `angle_xu`, in sketch coordinates. `gp_Ax2` takes
-/// `(normal_z, 0, 0)` as the reference X axis of that normal; the conic's X
-/// axis is the reference turned by `angle_xu` about the normal, and its Y
-/// axis is the normal crossed with its X axis.
 fn conic_frame(normal_z: f64, angle_xu: f64) -> [[f64; 2]; 2] {
     let normal_cross = |vector: [f64; 2]| [-normal_z * vector[1], normal_z * vector[0]];
     let reference = [normal_z, 0.0];

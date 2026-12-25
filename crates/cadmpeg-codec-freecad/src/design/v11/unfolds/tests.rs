@@ -10,7 +10,6 @@ fn names() -> HashMap<String, String> {
     HashMap::from([(WALL.to_owned(), UNFOLD.to_owned())])
 }
 
-/// The JSON `text`, in which `WALL` and `UNFOLD` stand for the two names.
 fn value(text: &str) -> Value {
     let text = text.replace("WALL", WALL).replace("UNFOLD", UNFOLD);
     serde_json::from_str(&text).expect("JSON")

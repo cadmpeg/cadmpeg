@@ -43,7 +43,6 @@ fn feature(name: &str, base: Option<&str>) -> String {
     feature_with(name, base, "")
 }
 
-/// [`feature`] with the property element `extra` as well.
 fn feature_with(name: &str, base: Option<&str>, extra: &str) -> String {
     let base = base.map_or_else(String::new, |base| {
         format!(r#"<Property name="BaseFeature" type="App::PropertyLink"><Link value="{base}"/></Property>"#)
@@ -58,7 +57,6 @@ fn decode(objects: &[(&str, &str)], data: &[String]) -> cadmpeg_ir::DecodeResult
     decode_with_shape(objects, data, BREP)
 }
 
-/// Decodes a document in which each object stores the shape `shape`.
 fn decode_with_shape(
     objects: &[(&str, &str)],
     data: &[String],

@@ -22,7 +22,6 @@ fn unprojected(result: &DecodeResult) -> Vec<&str> {
     )
 }
 
-/// The BODY nodes that the decode refuses, as the stream of each charge.
 fn refused_bodies(result: &DecodeResult) -> Vec<&str> {
     let code = NxLossCode::PrimaryNodeUnresolved.kind().to_string();
     result

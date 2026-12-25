@@ -55,7 +55,6 @@ fn polycurve_tests_continuity_on_file_unit_coordinates() {
     );
 }
 
-/// The limit is met below the polycurve, where its pieces are evaluated.
 #[test]
 fn a_resource_limit_below_a_polycurve_stays_a_resource_limit() {
     use super::{decoded_nurbs, line_nurbs, test_association, CandidateError};
@@ -90,7 +89,6 @@ fn a_resource_limit_below_a_polycurve_stays_a_resource_limit() {
     ));
 }
 
-/// A line child over the domain 0 to 1.
 fn line(origin: [f64; 3], direction: [f64; 3]) -> ([u8; 16], Vec<u8>) {
     use crate::test_support::test_archive as support;
     (
@@ -99,7 +97,6 @@ fn line(origin: [f64; 3], direction: [f64; 3]) -> ([u8; 16], Vec<u8>) {
     )
 }
 
-/// The segment transitions of the composite curve that `bytes` decodes to.
 fn composite_transitions(bytes: Vec<u8>) -> Vec<cadmpeg_ir::geometry::CompositeCurveTransition> {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
 

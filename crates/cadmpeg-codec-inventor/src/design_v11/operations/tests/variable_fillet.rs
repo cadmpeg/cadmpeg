@@ -2,8 +2,6 @@
 
 use super::*;
 
-/// A variable fillet with a station at each of `stations` millimetres along z,
-/// on a joined edge from 0 to 20 when `joined`.
 fn variable_fillet(stations: &[f64], joined: bool) -> operation::Operation {
     use crate::feature::edge_selection::geometry::EdgeGeometry;
     let edge_read = if joined {

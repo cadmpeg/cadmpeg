@@ -71,7 +71,6 @@ fn first_resolved(operation: &FeatureOperation) -> Option<&[EntityRef]> {
     }
 }
 
-/// A Body whose dress-up `Fillet` of type `kind` selects one edge of its Pad.
 fn dressed_pad(kind: &str, parameter: &str) -> String {
     format!(
         r#"<Document SchemaVersion="4" FileVersion="1">
@@ -330,7 +329,6 @@ const STATELESS_MEMBER_DOCUMENT: &str = r#"<Document SchemaVersion="4" ProgramVe
  </Properties></Object>
 </ObjectData></Document>"#;
 
-/// The Fillet of `STATELESS_MEMBER_DOCUMENT`, where each stored shape is `brep`.
 fn witnessed_edge(brep: &[u8]) -> cadmpeg_ir::design::selection::Witness {
     let result = decode_entries(&[
         ("Document.xml", STATELESS_MEMBER_DOCUMENT.as_bytes()),
@@ -597,7 +595,6 @@ fn same_body_draft_neutral_datum_is_stated_and_resolved() {
     ));
 }
 
-/// A Body whose `AttachedSketch` lies on a face of its Pad.
 const ATTACHED_SKETCH_DOCUMENT: &str = r#"<Document SchemaVersion="4" ProgramVersion="1.1" FileVersion="1">
 <Objects Count="4">
  <Object type="PartDesign::Body" name="Body" id="1"/>
@@ -627,7 +624,6 @@ const ATTACHED_SKETCH_DOCUMENT: &str = r#"<Document SchemaVersion="4" ProgramVer
  </Properties></Object>
 </ObjectData></Document>"#;
 
-/// The face that the attachment of `AttachedSketch` resolves to.
 fn attachment_face(ir: &cadmpeg_ir::CadIr) -> &cadmpeg_ir::ids::FaceId {
     use cadmpeg_ir::design::construction::InputReference;
     use cadmpeg_ir::design::ops::sketch::SketchPlane;
@@ -665,8 +661,6 @@ fn sketch_attached_to_body_member_face_resolves_in_entering_state() {
     attachment_face(result.ir());
 }
 
-/// The extrusion of a line has no solved cache. Its face in the shape of the
-/// Tip is still the face of the current state.
 #[test]
 fn a_tip_pick_on_an_extruded_face_resolves_in_the_current_state() {
     let document = ATTACHED_SKETCH_DOCUMENT.replace(

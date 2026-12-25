@@ -24,9 +24,6 @@ use crate::test_support::{cached_full_decode, link_list_property};
 const ARRAY: (&str, &str) = ("draftobjects.array", "Array");
 const POINT_ARRAY: (&str, &str) = ("draftobjects.pointarray", "PointArray");
 
-/// Two copies, at (0, 5, 0) and at (0, 10, 0) after a quarter turn, of a
-/// vertex whose object is at (1, 0, 0). Each copy first removes that
-/// placement.
 const LOCATED_COPIES: &str = "CASCADE Topology V1, (c) Matra-Datavision
 Locations 6
 1
@@ -83,7 +80,6 @@ fn vector(name: &str, [x, y, z]: [f64; 3]) -> String {
     )
 }
 
-/// The properties of an array of `count` copies of `base`, at `placement`.
 fn array(
     (module, class): (&str, &str),
     base: &str,
@@ -108,7 +104,6 @@ fn placement_list(object: &str) -> String {
     )
 }
 
-/// The side entry of a `PlacementList` of translations.
 fn translations(positions: &[[f64; 3]]) -> Vec<u8> {
     let stored = positions
         .iter()
@@ -121,7 +116,6 @@ fn object_id(name: &str) -> String {
     format!("fcstd:native:object#{name}")
 }
 
-/// The occurrences that the definition of object `name` places.
 fn copies<'a>(ir: &'a CadIr, name: &str) -> Vec<&'a Occurrence> {
     let object = object_id(name);
     let definition = ir
@@ -276,7 +270,6 @@ fn an_array_of_an_array_places_the_inner_array() {
     assert_valid_document(result.ir());
 }
 
-/// A point array of two copies of a base at `base`, with the shape `stored`.
 fn point_array(base: [f64; 3], stored: &str) -> cadmpeg_ir::DecodeResult {
     let base = at(base);
     let mut properties = array(POINT_ARRAY, "Base", 2, &at([0.0, 0.0, 0.0]));
@@ -570,7 +563,6 @@ fn expressions(bindings: &[(&str, &str)]) -> String {
     )
 }
 
-/// The side entry of a `PlacementList` of positions and quaternions.
 fn placements(stored: &[[f64; 7]]) -> Vec<u8> {
     let mut bytes = u32::try_from(stored.len())
         .expect("placement count")
@@ -582,7 +574,6 @@ fn placements(stored: &[[f64; 7]]) -> Vec<u8> {
     bytes
 }
 
-/// A document with an array of `count` copies, stored at `list`, of a vertex.
 fn patterned(count: usize, numbers: Vec<String>, list: Vec<u8>) -> cadmpeg_ir::DecodeResult {
     let origin = at([0.0, 0.0, 0.0]);
     let mut properties = array(ARRAY, "Base", count, &at([0.0, 0.0, 7.0]));
@@ -621,7 +612,6 @@ fn losses_of(result: &cadmpeg_ir::DecodeResult, code: FreecadLossCode) -> Vec<St
         .collect()
 }
 
-/// The seed is the first copy, and the instances are the others at `indices`.
 fn assert_instances(ir: &CadIr, indices: &[&[i32]]) {
     let placed = copies(ir, "Array");
     let pattern = pattern(ir);
@@ -796,7 +786,6 @@ fn polar_numbers(count: u32, degrees: f64) -> Vec<String> {
     ]
 }
 
-/// Copies turned about z through (0, 10, 0) by 0, 90, and 180 degrees.
 fn quarter_turns() -> Vec<u8> {
     let half = std::f64::consts::FRAC_1_SQRT_2;
     placements(&[
@@ -839,8 +828,6 @@ fn a_polar_array_is_a_component_pattern_about_its_axis() {
     assert_valid_document(ir);
 }
 
-/// The arrays of the fixture: `Array` (4 copies at 360), `Array001` (3 linked
-/// copies at 360), `Array002` (4 at -360), and `Array003` (4 at 180).
 #[test]
 fn stored_polar_arrays_divide_their_angle_as_their_copies_stand() {
     let result = cached_full_decode(include_bytes!(

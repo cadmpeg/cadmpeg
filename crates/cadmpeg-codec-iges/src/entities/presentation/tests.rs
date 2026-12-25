@@ -285,7 +285,6 @@ fn v4_property_display_fields_are_ignored_by_presentation_projection() {
     assert_no_color_or_line_weight_loss(&result);
 }
 
-/// Asserts that no display loss names the Directory color or line weight.
 #[track_caller]
 fn assert_no_color_or_line_weight_loss(result: &cadmpeg_ir::codec::DecodeResult) {
     assert!(!result.report().losses.iter().any(|loss| {
@@ -809,7 +808,6 @@ fn decode_reports_conflicting_body_name_properties() {
     );
 }
 
-/// IGES 4.0 admits every ASCII character in a string.
 #[test]
 fn a_v4_body_name_keeps_its_control_character() {
     let square = "106,1,5,0,0,0,1,0,1,1,0,1,0,0;";
@@ -957,8 +955,6 @@ fn free_carriers_state_color_blank_status_label_and_level() {
     );
 }
 
-/// The description of each layer and the messages of the
-/// `presentation.level-function-not-projected` losses of `bytes`.
 fn level_functions(bytes: Vec<u8>) -> (Vec<(String, Option<String>)>, Vec<String>) {
     let result = decode(bytes);
     let layers = result
@@ -1016,8 +1012,6 @@ fn a_level_function_of_a_level_without_geometry_is_charged() {
     );
 }
 
-/// The message of the level-function loss of property D`sequence` whose
-/// description differs on level 5 from that of D`other`.
 fn differs(sequence: u32, other: u32) -> String {
     format!(
         "level function D{sequence}: on level 5 its description differs from that of \
@@ -1110,7 +1104,6 @@ fn a_level_function_on_several_levels_without_geometry_is_charged_once() {
     );
 }
 
-/// A Type 406 Form 3 Directory entry at D3 with the level `level`.
 fn level_function_entry(level: Option<i64>) -> crate::directory::DirectoryEntry {
     crate::directory::DirectoryEntry {
         level,
@@ -1120,7 +1113,6 @@ fn level_function_entry(level: Option<i64>) -> crate::directory::DirectoryEntry 
     }
 }
 
-/// A Type 406 Form 3 record at D3 whose `FD` is `description`.
 fn level_function_record(description: &[u8]) -> crate::parameter::ParameterRecord {
     use crate::parameter::{Token, TokenValue};
     let token = |value| Token { value, span: 0..0 };
@@ -1139,8 +1131,6 @@ fn level_function_record(description: &[u8]) -> crate::parameter::ParameterRecor
     )
 }
 
-/// The descriptions and loss messages that `level_functions` states for the
-/// Form 3 property of `entry` and `record` against a layer on level 5.
 fn described(
     entry: &crate::directory::DirectoryEntry,
     record: &crate::parameter::ParameterRecord,
@@ -1286,8 +1276,6 @@ fn a_level_function_with_an_omitted_code_describes_its_layer() {
     assert!(unread.is_empty(), "{unread:?}");
 }
 
-/// The face name and the messages of the face-name losses of the explicit
-/// vertex-loop shell whose face has the Name properties `names`.
 fn face_name(names: &[&str]) -> (Option<String>, Vec<String>) {
     let result = decode(explicit_vertex_loop_file_with_face_properties(names));
     let [face] = result.ir().geometry.faces.as_slice() else {

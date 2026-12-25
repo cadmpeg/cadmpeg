@@ -421,8 +421,6 @@ fn datum_csys_column_row_uses_preserve_both_lane_offsets() {
     assert_eq!(uses[1].row_source_offset, 112);
 }
 
-/// The pairwise rule the block-keyed join replaced: each block rescans every
-/// row slot, and each matching row rescans every table.
 fn pairwise_column_slots<'a>(
     data_block: &str,
     index_rows: &'a [crate::native::om::column_row::DataBlockIndexRow],

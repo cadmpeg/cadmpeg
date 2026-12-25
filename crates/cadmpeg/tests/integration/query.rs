@@ -735,9 +735,6 @@ fn query_projects_a_real_check_report_end_to_end() {
         );
 }
 
-/// The unit cube with one face flipped: its sense disagrees with its loop
-/// winding, so the volume and centroid are unavailable with
-/// `volume.orientation-conflict` (category `input`).
 #[test]
 fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
     let dir = tempdir().unwrap();
@@ -838,8 +835,6 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
         ));
 }
 
-/// A measure report that leaves out its document's `work` reads it as
-/// absent; one that states `work: null` is refused with the key named.
 #[test]
 fn a_measure_report_states_its_work_or_leaves_it_out() {
     let dir = tempdir().unwrap();
@@ -1591,13 +1586,11 @@ fn a_written_report_carries_the_generator_and_summary_prints_it() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains("generator"));
 }
 
-/// Runs one query view and returns its `--json` stdout.
 #[cfg(feature = "sldprt")]
 fn view_json(args: &[&str]) -> Vec<u8> {
     success_stdout(cadmpeg().args(args))
 }
 
-/// First non-empty `model.<arena>` in the document, from `query counts`.
 #[cfg(feature = "sldprt")]
 fn first_model_arena(doc: &std::path::Path) -> String {
     let stdout = view_json(&["query", "counts", "--json", doc.to_str().unwrap()]);

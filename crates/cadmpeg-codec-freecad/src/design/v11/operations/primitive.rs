@@ -14,7 +14,6 @@ use super::{
     NativeOption, SolidOutput, Stating,
 };
 
-/// The design primitive of `read`, and whether a stored operand is not in it.
 pub(super) fn solid(
     read: &ReadPrimitive,
     stating: &Stating<'_>,
@@ -150,7 +149,6 @@ pub(super) fn solid(
     (operation, read.skew.is_some())
 }
 
-/// The design rectangle of `read`, and whether a stored operand is not in it.
 pub(super) fn plane(
     read: &ReadPlane,
     stating: &Stating<'_>,

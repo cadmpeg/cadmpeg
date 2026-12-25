@@ -23,7 +23,6 @@ fn doubles(values: &[f64]) -> Vec<u8> {
     values.iter().copied().flat_map(f64::to_le_bytes).collect()
 }
 
-/// A dimension of distance scale 2 in the model's plane y = 5.
 fn projected(class: Uuid, kind: i32, family: &[u8], user_text: &str) -> Projected {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let plane = plane_bytes(

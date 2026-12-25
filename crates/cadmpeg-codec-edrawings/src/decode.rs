@@ -20,17 +20,11 @@ use crate::loss::EdrawingsLossCode;
 use crate::package::Package;
 use crate::stream;
 
-/// Source attribute counting the archive members.
 const ATTRIBUTE_MEMBERS: &str = "member_count";
-/// Source attribute naming the model stream version.
 const ATTRIBUTE_HSF_VERSION: &str = "hsf_version";
-/// Source attribute naming the writer release from the application header block.
 const ATTRIBUTE_HSF_WRITER: &str = "hsf_writer";
-/// Source attribute naming the writer build from the application header block.
 const ATTRIBUTE_HSF_BUILD: &str = "hsf_build";
-/// Source attribute naming the integer revision from the application header block.
 const ATTRIBUTE_HSF_REVISION: &str = "hsf_revision";
-/// Source attribute counting the bytes of the inflated model stream.
 const ATTRIBUTE_BODY_BYTES: &str = "model_stream_bytes";
 
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
@@ -188,7 +182,6 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     })
 }
 
-/// Gives up the `eModel` archive entry, keeping its stored bytes.
 fn give_up_model(
     ctx: &DecodeContext<'_>,
     package: &Package<'_>,

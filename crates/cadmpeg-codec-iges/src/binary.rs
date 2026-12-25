@@ -970,8 +970,6 @@ fn normalize_directory_and_parameters(
     Ok(())
 }
 
-/// Normalize one Binary IGES source into the Fixed ASCII image consumed by the
-/// typed reader.
 pub(crate) fn normalize(source: &[u8]) -> Result<Vec<u8>, CodecError> {
     let sections = parse_sections(source)?;
     let start_text = normalize_start(sections.start, sections.lengths)?;

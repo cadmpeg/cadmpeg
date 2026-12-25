@@ -50,7 +50,6 @@ fn saved_spline_entities(
         .expect("saved spline entities admitted")
 }
 
-/// An order table and a segment table with one row each, both for `segment`.
 fn one_row_tables(
     internal_id: u32,
     segment: FeatureSegment,
@@ -65,7 +64,6 @@ fn one_row_tables(
     (order, segments)
 }
 
-/// Segment 42 about center 3.
 fn segment_42(kind: FeatureSegmentKind, vertical_horizontal: Option<u32>) -> FeatureSegment {
     FeatureSegment {
         center_id: Some(3),
@@ -90,7 +88,6 @@ fn positional_entities(
     )
 }
 
-/// The one saved entity of `payload`, which is a spline.
 #[track_caller]
 fn only_saved_spline(payload: &[u8]) -> FeatureSavedSpline {
     let mut entities =

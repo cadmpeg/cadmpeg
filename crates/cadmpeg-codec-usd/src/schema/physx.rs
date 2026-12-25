@@ -16,7 +16,6 @@ use std::collections::BTreeSet;
 use crate::schema::{attribute, Issues};
 use crate::stage::Prim;
 
-/// The kind of prim that a schema applies to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Holder {
     Scene,
@@ -27,7 +26,6 @@ pub(crate) enum Holder {
     Joint,
 }
 
-/// The value kind of an attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Value {
     Bool,
@@ -39,8 +37,6 @@ pub(crate) enum Value {
     Targets,
 }
 
-/// The exponents of length, mass, angle, and time of a unit, and whether
-/// its angle unit is the degree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Dim {
     pub(crate) length: i8,
@@ -63,7 +59,6 @@ impl Dim {
 
     const NONE: Self = Self::new(0, 0, 0, 0, false);
 
-    /// The unit of a quotient of two units.
     const fn over(self, other: Self) -> Self {
         Self::new(
             self.length - other.length,
@@ -74,13 +69,11 @@ impl Dim {
         )
     }
 
-    /// The exponents as an IR quantity.
     pub(crate) fn dimension(self) -> cadmpeg_ir::design::units::Quantity {
         cadmpeg_ir::design::units::Quantity::of(self.length, self.mass, self.angle, self.time)
     }
 }
 
-/// The unit of an attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unit {
     /// Not a real value.
@@ -108,7 +101,6 @@ pub(crate) enum Unit {
 }
 
 impl Unit {
-    /// The units this unit can resolve to.
     pub(crate) fn candidates(self) -> Vec<Dim> {
         match self {
             Self::None => Vec::new(),
@@ -127,11 +119,9 @@ impl Unit {
 const DISTANCE: Dim = Dim::new(1, 0, 0, 0, false);
 const DEGREES: Dim = Dim::new(0, 0, 1, 0, true);
 
-/// One carried attribute.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Attribute {
     pub(crate) schema: &'static str,
-    /// The name, with `{}` for the instance name of a multiple-apply schema.
     pub(crate) name: &'static str,
     pub(crate) usd_type: &'static str,
     pub(crate) uniform: bool,
@@ -140,7 +130,6 @@ pub(crate) struct Attribute {
 }
 
 impl Attribute {
-    /// The name for instance `instance`.
     pub(crate) fn instance_name(&self, instance: Option<&str>) -> String {
         match instance {
             Some(instance) => self.name.replace("{}", instance),
@@ -149,14 +138,12 @@ impl Attribute {
     }
 }
 
-/// The schemas and attributes of one solver.
 struct Solver {
     name: &'static str,
     holders: &'static [(&'static str, Holder)],
     attributes: &'static [Attribute],
 }
 
-/// The solvers whose schemas the codec carries.
 const SOLVERS: &[Solver] = &[
     Solver {
         name: "physx",
@@ -175,15 +162,12 @@ const SOLVERS: &[Solver] = &[
     },
 ];
 
-/// Carried schemas and the API schema that each applies as a built-in.
 const BUILT_IN: &[(&str, &str)] = &[
     ("MjcEqualityJointAPI", "NewtonMimicAPI"),
     ("MjcJointAPI", "NewtonJointAPI"),
     ("NewtonArticulationRootAPI", "PhysicsArticulationRootAPI"),
 ];
 
-/// The API schemas applied to `prim`: the authored ones and the built-in
-/// schemas of the carried ones.
 pub(crate) fn applied<'l>(prim: &Prim<'l>) -> BTreeSet<&'l str> {
     let mut schemas = prim.api_schemas();
     let built_in: Vec<&'static str> = BUILT_IN
@@ -195,8 +179,6 @@ pub(crate) fn applied<'l>(prim: &Prim<'l>) -> BTreeSet<&'l str> {
     schemas
 }
 
-/// The solver and the holder of carried schema `schema`, without its
-/// instance name.
 fn carried(schema: &str) -> Option<(&'static str, Holder)> {
     SOLVERS.iter().find_map(|solver| {
         solver
@@ -207,18 +189,14 @@ fn carried(schema: &str) -> Option<(&'static str, Holder)> {
     })
 }
 
-/// The holder of carried schema `schema`, without its instance name.
 pub(crate) fn holder(schema: &str) -> Option<Holder> {
     carried(schema).map(|(_, holder)| holder)
 }
 
-/// The solver of carried schema `schema`, without its instance name, such
-/// as `physx`.
 pub(crate) fn solver(schema: &str) -> Option<&'static str> {
     carried(schema).map(|(solver, _)| solver)
 }
 
-/// The attributes of carried schema `schema`.
 pub(crate) fn attributes(schema: &str) -> impl Iterator<Item = &'static Attribute> + '_ {
     SOLVERS
         .iter()
@@ -226,12 +204,10 @@ pub(crate) fn attributes(schema: &str) -> impl Iterator<Item = &'static Attribut
         .filter(move |attribute| attribute.schema == schema)
 }
 
-/// The attribute of schema `schema` whose name for `instance` is `name`.
 pub(crate) fn find(schema: &str, instance: Option<&str>, name: &str) -> Option<&'static Attribute> {
     attributes(schema).find(|attribute| attribute.instance_name(instance) == name)
 }
 
-/// A schema name split into its base name and its instance name.
 pub(crate) fn split(schema: &str) -> (&str, Option<&str>) {
     match schema.split_once(':') {
         Some((base, instance)) => (base, Some(instance)),
@@ -239,8 +215,6 @@ pub(crate) fn split(schema: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// The property-name prefix of carried schema `base` with instance name
-/// `instance`, such as `physxLimit:angular:`.
 pub(crate) fn namespace(base: &str, instance: Option<&str>) -> Option<String> {
     let namespace = attributes(base)
         .next()
@@ -251,8 +225,6 @@ pub(crate) fn namespace(base: &str, instance: Option<&str>) -> Option<String> {
     })
 }
 
-/// The authored properties of `prim` in the namespace of applied schema
-/// `schema` that no carried schema applied to `prim` carries.
 pub(crate) fn uncarried(prim: &Prim<'_>, schema: &str) -> Vec<String> {
     let (base, instance) = split(schema);
     let Some(prefix) = namespace(base, instance) else {
@@ -272,14 +244,12 @@ pub(crate) fn uncarried(prim: &Prim<'_>, schema: &str) -> Vec<String> {
         .collect()
 }
 
-/// A joint degree of freedom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Freedom {
     Linear,
     Angular,
 }
 
-/// The degree of freedom an axis token names, such as `rotX` or `linear`.
 pub(crate) fn axis_freedom(axis: &str) -> Option<Freedom> {
     if axis.starts_with("rot") || axis == "angular" {
         Some(Freedom::Angular)
@@ -290,7 +260,6 @@ pub(crate) fn axis_freedom(axis: &str) -> Option<Freedom> {
     }
 }
 
-/// A value read from a layer, in scene units.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Read {
     Bool(bool),
@@ -302,9 +271,6 @@ pub(crate) enum Read {
     Targets(Vec<String>),
 }
 
-/// The carried attributes of applied schema `schema` on `prim`, with their
-/// names. `freedom` is the degree of freedom of a joint that the schema
-/// applies to.
 pub(crate) fn read(
     prim: &Prim<'_>,
     schema: &str,
@@ -366,7 +332,6 @@ pub(crate) fn read(
     out
 }
 
-/// The unit of an attribute on `prim`, or `None` when it does not resolve.
 fn resolve(
     unit: Unit,
     prim: &Prim<'_>,

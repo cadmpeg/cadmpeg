@@ -26,8 +26,6 @@ fn marker(id: usize, u_mm: f64, v_mm: f64) -> SketchInputEntity {
     marker
 }
 
-/// Every pair of distinct u and v coordinates, every pair of dimensions, and
-/// a scan of every marker per corner.
 fn exhaustive<'a>(
     markers: &[&'a SketchInputEntity],
     dimensions_mm: &[f64],
@@ -91,7 +89,6 @@ fn exhaustive<'a>(
     selected
 }
 
-/// A deterministic generator (64-bit linear congruential) for the cases.
 struct Cases(u64);
 
 impl Cases {
@@ -147,9 +144,6 @@ fn the_row_search_selects_what_the_exhaustive_search_selects() {
     assert!(selections > 100, "{selections} cases select a rectangle");
 }
 
-/// Four hundred markers with distinct u and v coordinates hold no rectangle.
-/// The exhaustive search visits every pair of u and every pair of v
-/// coordinates (about 6e9 products of four dimension comparisons each).
 #[test]
 fn markers_on_a_diagonal_hold_no_rectangle_without_a_quartic_search() {
     let markers = (0..400)

@@ -9,7 +9,6 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
 use crate::curve::{CurveExpressionAssignment, CurveExpressionQuantity};
 use crate::feature::definitions::FeatureDimension;
 
-/// The value of a parameter.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ParameterReading {
     Length(Length),
@@ -20,7 +19,6 @@ pub(super) enum ParameterReading {
     Quantity(CurveExpressionQuantity),
 }
 
-/// The record that states a parameter.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ParameterSource {
     /// A row of a section's dimension table.
@@ -37,7 +35,6 @@ pub(super) enum ParameterSource {
     },
 }
 
-/// One parameter of the file.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Parameter {
     pub(super) id: ParameterId,
@@ -45,13 +42,11 @@ pub(super) struct Parameter {
     pub(super) name: String,
     pub(super) reading: Option<ParameterReading>,
     pub(super) source: ParameterSource,
-    /// The parameters the record reads, without those that close a cycle.
     pub(super) dependencies: Vec<ParameterId>,
     pub(super) native_ref: String,
 }
 
 impl Parameter {
-    /// The parameter with its length in millimetres.
     pub(super) fn read(
         mut stored: Self,
         length_scale_mm: Option<PositiveReal>,
@@ -95,7 +90,6 @@ pub(super) mod test_support {
         }
     }
 
-    /// A linear section dimension.
     pub(in crate::decode) fn dimension(key: u32, value: DimensionValue) -> Parameter {
         parameter(
             key,
@@ -122,7 +116,6 @@ pub(super) mod test_support {
         )
     }
 
-    /// A relation assignment with no dependencies.
     pub(in crate::decode) fn assignment(
         key: u32,
         name: &str,

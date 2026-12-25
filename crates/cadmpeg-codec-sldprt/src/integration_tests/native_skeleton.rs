@@ -106,7 +106,6 @@ fn write_with_losses(ir: &cadmpeg_ir::CadIr) -> (Vec<u8>, Vec<cadmpeg_ir::report
     (bytes, report.losses)
 }
 
-/// The payload of the section `name` of a written part.
 #[track_caller]
 fn written_payload<'a>(scan: &'a crate::container::ContainerScan<'_>, name: &str) -> &'a [u8] {
     scan.sections()
@@ -117,8 +116,6 @@ fn written_payload<'a>(scan: &'a crate::container::ContainerScan<'_>, name: &str
         )
 }
 
-/// The decoder's exact walk of `resolved` in file version `version` under the
-/// class map of `config`, which reaches the end of `resolved`.
 #[track_caller]
 fn walk_to_the_end(config: &[u8], resolved: &[u8], version: Option<u32>) -> crate::carchive::Walk {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -133,8 +130,6 @@ fn walk_to_the_end(config: &[u8], resolved: &[u8], version: Option<u32>) -> crat
     walk
 }
 
-/// The decoder's exact walk of the written part's `Config-0` and
-/// `ResolvedFeatures`, and the `ResolvedFeatures` payload.
 fn walk(bytes: &[u8]) -> (crate::carchive::Walk, Vec<u8>) {
     let scan = crate::test_support::container::scan(bytes);
     let config = written_payload(&scan, "Contents/Config-0");
@@ -157,7 +152,6 @@ fn loss<'a>(
         .unwrap_or_else(|| panic!("{code} in {losses:#?}"))
 }
 
-/// The model-space points of a decoded sketch entity's loci.
 fn model_points(ir: &cadmpeg_ir::CadIr, name: &str) -> Vec<[f64; 3]> {
     use cadmpeg_ir::design::ops::sketch::SketchPlane;
     let owner = ir
@@ -286,10 +280,6 @@ fn generated_sketches_are_native_profile_features_that_decode_back() {
     );
 }
 
-/// The tree of a generated part holds the sketches and the one extrusion of a
-/// body as features. Where the body is the result of two extrusions, the tree
-/// holds the body alone, and both stand behind one boundary that severs them
-/// from their sketches.
 #[test]
 fn a_generated_part_reports_what_became_of_each_feature() {
     let lowering = |ir: &cadmpeg_ir::CadIr| {
@@ -347,7 +337,6 @@ fn a_generated_part_reports_what_became_of_each_feature() {
     assert_eq!(severed, BTreeSet::from([&rectangle, &arcs]));
 }
 
-/// The unit cube with a sketch `Disc` of one 5 mm circle about `center`.
 fn cube_with_one_circle(center: [f64; 2]) -> cadmpeg_ir::CadIr {
     let mut ir = design::cube();
     design::push_sketch(
@@ -359,7 +348,6 @@ fn cube_with_one_circle(center: [f64; 2]) -> cadmpeg_ir::CadIr {
     ir
 }
 
-/// The end of the first Unicode `CString` holding `text` at or after `from`.
 fn cstring_end(bytes: &[u8], text: &str, from: usize) -> usize {
     let mut encoded = vec![0xff, 0xfe, 0xff, u8::try_from(text.len()).expect("short")];
     encoded.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
@@ -488,9 +476,6 @@ fn a_circle_about_the_origin_is_written_as_native_one_circle_sketches_hold_it() 
     );
 }
 
-/// A circle away from the origin is written without the origin point's
-/// projection and without the coincidence, so no note names an added
-/// relation.
 #[test]
 fn a_circle_away_from_the_origin_adds_no_relation() {
     let ir = cube_with_one_circle([20.0, 0.0]);
@@ -761,8 +746,6 @@ fn a_blind_extrusion_is_a_native_feature_in_place_of_the_stored_body() {
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
 }
 
-/// A part the tree cannot write the extrusion of keeps its sketches, the
-/// skeleton and the stored body.
 #[test]
 fn a_part_whose_extrusion_has_no_native_form_holds_its_stored_body() {
     let mut ir = cube_with_extrusion();
@@ -788,8 +771,6 @@ fn a_part_whose_extrusion_has_no_native_form_holds_its_stored_body() {
     assert_eq!(sketches, 2, "both sketches stay native");
 }
 
-/// An extrusion along the normal of a sketch whose normal opposes its
-/// plane's runs against the plane's normal.
 #[test]
 fn an_extrusion_against_its_plane_normal_writes_the_reversed_direction_flag() {
     let mut ir = design::cube();

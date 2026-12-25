@@ -68,10 +68,8 @@ use constraints::DimensionParameter;
 use expr::{Kind, Scope};
 use sketch::{Frame, V3};
 
-/// What decoding the history gave.
 #[derive(Debug, Default)]
 pub(crate) struct Outcome {
-    /// The losses of the history.
     pub(crate) losses: Vec<LossNote>,
 }
 
@@ -79,7 +77,6 @@ fn malformed(error: impl std::fmt::Display) -> CodecError {
     CodecError::malformed(format_args!("solidcraft history record: {error}"))
 }
 
-/// Counts of the history's untransferred content.
 #[derive(Default)]
 struct Tally {
     native: BTreeMap<String, usize>,
@@ -92,7 +89,6 @@ struct Tally {
     omitted: Vec<Omitted>,
 }
 
-/// The fields of one native record that no option states.
 #[derive(Debug)]
 struct Omitted {
     /// The record, as the loss names it.
@@ -100,7 +96,6 @@ struct Omitted {
     fields: Vec<String>,
 }
 
-/// A sketch the later features can use: its frame, points, and record.
 struct SketchUse {
     frame: Frame,
     points: Vec<Option<sketch::SketchPoint>>,
@@ -109,7 +104,6 @@ struct SketchUse {
     entities: BTreeSet<String>,
 }
 
-/// The state of one walk over the feature records.
 struct Walk<'w, 'c> {
     ctx: &'w DecodeContext<'c>,
     scope: Scope,
@@ -137,9 +131,6 @@ struct Walk<'w, 'c> {
     replays: BTreeMap<u64, crate::seed_replay::SeedReplay>,
 }
 
-/// Decodes the feature history of `document` into `ir`. `outputs` maps a
-/// feature id to the bodies of the final state that it made, and
-/// `components` a component id to the bodies it owns.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     document: &Map<String, Value>,
@@ -266,13 +257,10 @@ impl Tally {
     }
 }
 
-/// A revolve profile within this distance of its axis, in millimetres, is on it.
 pub(crate) const PROFILE_ON_AXIS_MM: f64 = 1.0e-9;
 
-/// How far past a full turn a revolve angle may round and still be one.
 const FULL_TURN_ROUNDING: f64 = 1.0e-12;
 
-/// The operation kinds this decoder gives neutral semantics.
 const TYPED: &[&str] = &[
     "sketch",
     "extrude",
@@ -593,7 +581,6 @@ impl Walk<'_, '_> {
     }
 }
 
-/// The roles the points of a curve record have on it.
 fn curve_roles(curve: &Value) -> Vec<(u64, DefiningRole)> {
     let index = |field: &str| curve.get(field).and_then(Value::as_u64);
     let ends = |start: Option<u64>, end: Option<u64>| {
@@ -646,7 +633,6 @@ fn entity_record(
     }
 }
 
-/// The canonical unit of a quantity, or the unit the record declares.
 fn unit_of(kind: Kind, declared: Option<&str>) -> Option<Unit> {
     let default = match kind {
         Kind::Length => UnitSymbol::Mm,
@@ -665,7 +651,6 @@ fn value_kind(kind: Kind) -> ValueKind {
     })
 }
 
-/// The source text `text`, which reads the parameters `references`.
 fn source_expression(text: &str, references: &BTreeSet<String>) -> Expression {
     let reference = |name: &str| ParameterRef {
         target: RefTarget::Parameter(make::parameter_id(name)),
@@ -691,8 +676,6 @@ fn source_expression(text: &str, references: &BTreeSet<String>) -> Expression {
 }
 
 impl Walk<'_, '_> {
-    /// Records `feature_id` as the owner of each model parameter that a
-    /// field of its record names as its whole expression.
     fn claim(&mut self, value: &Value, feature_id: u64) {
         match value {
             Value::String(text) => {
@@ -714,9 +697,6 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// Adds the design parameters: the document's `params` records, then
-    /// the parameters of dimensions without one. A model parameter that a
-    /// feature names is owned by that feature.
     fn parameters(
         &mut self,
         params: &[Value],
@@ -868,9 +848,6 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    /// States the design scope of the root definition: its timeline of
-    /// features, its group of joints, the bodies each feature made, and the
-    /// parameters.
     fn design(
         &mut self,
         params: &[Value],
@@ -1004,7 +981,6 @@ impl Walk<'_, '_> {
     }
 }
 
-/// The length link of `expr` when it is the parameter whose value is `stored`.
 fn linked_length(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<Length>> {
     bind::length_link(scope, expr, stored).or_else(|| make::length(stored))
 }
@@ -1147,10 +1123,6 @@ fn extrude(
     })))
 }
 
-/// The start of an extrude: its profile plane, or that plane at its start
-/// offset. A From Object start, or an offset that does not resolve, has no
-/// neutral start. A reversed extrude stores the evaluated offset: the writer
-/// negates a bound name, and that would apply the sign twice.
 fn start(record: &Value, scope: &Scope, reversed: bool) -> Option<ExtrudeOrigin> {
     let extent = record.get("extent")?;
     if extent.get("from").is_some_and(|from| !from.is_null()) {
@@ -1170,7 +1142,6 @@ fn start(record: &Value, scope: &Scope, reversed: bool) -> Option<ExtrudeOrigin>
     })
 }
 
-/// The model-space axis of a revolve.
 fn revolve_axis(
     axis: &Value,
     frame: &Frame,
@@ -1279,17 +1250,10 @@ fn revolve(
     })))
 }
 
-/// Whether a positive turn about an axis moves the centre of a profile against
-/// the normal of its sketch, where `ranges` holds the least and the greatest
-/// value of [`LinearForm::toward_normal`] on each curve that bounds the
-/// profile. The sum of these values has the sign of the side of the centre. A
-/// centre on the axis turns toward the normal.
 pub(crate) fn turns_from_normal(ranges: &[[f64; 2]]) -> bool {
     ranges.iter().flatten().sum::<f64>() < -PROFILE_ON_AXIS_MM
 }
 
-/// The least and the greatest value that `form` has on each curve that bounds
-/// the profiles of a revolve. `None` where no curve has them.
 fn profile_ranges(
     record: &Value,
     sketch: &Value,
@@ -1332,7 +1296,6 @@ fn profile_ranges(
     (!ranges.is_empty()).then_some(ranges)
 }
 
-/// A placement whose z axis is `axis` and whose origin is `origin`.
 fn placement(origin: V3, axis: V3) -> Option<FrameValue> {
     let z = make::unit3(axis)?;
     FrameValue::from_axes(

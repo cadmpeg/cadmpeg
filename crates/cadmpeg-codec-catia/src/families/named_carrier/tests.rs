@@ -19,7 +19,6 @@ fn b5_point(name: u32, x: f64) -> Vec<u8> {
     bytes
 }
 
-/// A consolidated record that moves the allocation address by one.
 fn b2(class: u8, payload: &[u8]) -> Vec<u8> {
     let length = u8::try_from(payload.len()).expect("fixture length");
     let mut bytes = vec![0xb2, 0x13, class, length, 0x05];

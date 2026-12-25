@@ -17,8 +17,6 @@ fn container(native: &CatiaNative, entity_id: u32) -> &CatiaFeatureContainer {
         .expect("container is read")
 }
 
-/// The stored `_FtrList`: the segment's list, an empty list when a complete
-/// walk has no such segment, or `None` when it is unread.
 fn members(container: &CatiaFeatureContainer) -> Option<&[CatiaFeatureMember]> {
     let mut lists = container
         .segments
@@ -162,8 +160,6 @@ fn compact_definition_admits_each_lead_and_each_field_form() {
     );
 }
 
-/// A prefix that is not the compact form names its class by the first token.
-/// The bytes after that token are not a second field.
 #[test]
 fn a_leading_class_token_names_a_record_the_compact_prefix_does_not() {
     let records = vec![
@@ -420,7 +416,6 @@ fn a_wide_field_after_a_list_ends_the_list() {
     );
 }
 
-/// A payload that starts with a wide field is segmented from its first byte.
 #[test]
 fn a_payload_that_starts_with_a_wide_field_is_segmented() {
     let mut records = part();
@@ -554,7 +549,6 @@ fn a_descriptor_before_the_feature_list_keeps_the_members() {
     );
 }
 
-/// A member that selects a field of an entity selects no record.
 #[test]
 fn a_list_member_can_select_a_field_of_its_entity() {
     let mut records = part();
@@ -595,8 +589,6 @@ const EXPRESSION: u8 = 0x44;
 const PARAMIN: u8 = 0x45;
 const PARAMOUT: u8 = 0x46;
 
-/// The input and output identities of a relation whose payload lists `input`
-/// and entity 5 as inputs and drives `output`.
 fn relation(input: &[u8], output: &[u8]) -> Option<(Vec<u32>, u32)> {
     let mut catalog = CATALOG.to_vec();
     catalog.extend(["RelationExpFct", "expression", "paramin", "paramout"]);

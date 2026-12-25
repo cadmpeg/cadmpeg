@@ -16,8 +16,6 @@ use crate::scalar::{Angle, Length};
 
 use super::super::records::{DesignRecords, MemberKey};
 
-/// A profile holds at least one pick or is `Unread`, and its picks target
-/// what a profile can be made of.
 pub(super) fn check_profile(
     site: Site<'_, '_>,
     field: &str,
@@ -59,8 +57,6 @@ pub(super) fn check_profile(
     }
 }
 
-/// A path holds at least one pick or is `Unread`, and its picks target
-/// curves.
 pub(super) fn check_path(
     site: Site<'_, '_>,
     field: &str,
@@ -99,7 +95,6 @@ pub(super) fn check_path(
     }
 }
 
-/// Where a `Boolean` occurs.
 #[derive(Clone, Copy)]
 pub(super) enum BooleanAt<'a> {
     /// In a `SolidOutput`, with its body form.
@@ -110,7 +105,6 @@ pub(super) enum BooleanAt<'a> {
     Own,
 }
 
-/// The operation whose `SolidOutput` holds a `ThinWall`.
 #[derive(Clone, Copy)]
 pub(super) enum WallOwner<'a> {
     /// An extrude, with its span.
@@ -175,9 +169,6 @@ pub(super) fn check_sheet_output(
     }
 }
 
-/// `Assemble` and `Compound` occur only in `Combine`; `Sew` only in a sheet
-/// output; `Selected` targets pick bodies; a member of a
-/// `Body` container names no targets.
 pub(super) fn check_boolean(
     index: &DesignRecords<'_>,
     site: Site<'_, '_>,
@@ -268,8 +259,6 @@ pub(super) fn check_targets(
     }
 }
 
-/// Whether the feature is a member of a `Body` container. `None` where no
-/// container lists it, or its container does not state its kind.
 fn in_body_container(index: &DesignRecords<'_>, feature: &str) -> Option<bool> {
     let parent = index.parents.get(&MemberKey::Feature(feature))?;
     match index.containers.get(parent)? {
@@ -291,7 +280,6 @@ const fn op_name(op: &BooleanOp) -> &'static str {
     }
 }
 
-/// A length span: its limits, and a nonzero symmetric amount.
 pub(super) fn check_length_span(
     site: Site<'_, '_>,
     field: &str,
@@ -441,9 +429,6 @@ fn check_between<Q>(
     }
 }
 
-/// `ToGeometry` targets faces, surfaces, or bodies;
-/// `LimitOffset::Angle` occurs only in an angular limit and `Translated`
-/// only in a length limit.
 pub(super) fn check_limit<Q>(
     site: Site<'_, '_>,
     field: &str,
@@ -493,7 +478,6 @@ pub(super) fn check_limit<Q>(
     }
 }
 
-/// Two `Offsets` sum to a positive wall.
 pub(super) fn check_thickness(
     site: Site<'_, '_>,
     thickness: &Thickness,

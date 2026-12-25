@@ -16,20 +16,15 @@ use cadmpeg_ir::Exactness;
 
 use crate::container::Section;
 
-/// The property set that holds the saved properties of its owner.
 pub(super) const USER_DEFINED_FMTID: &str = "D5CDD505-2E9C-101B-9397-08002B2CF9AE";
 
-/// The last identifier that names no user property: 0 is the dictionary and
-/// 1 the codepage.
 const LAST_RESERVED_PID: u32 = 1;
 
-/// The root element of an owner's XML form.
 pub(super) struct Root {
     pub(super) name: &'static str,
     pub(super) namespace: &'static str,
 }
 
-/// What a property record stores.
 #[derive(Clone)]
 pub(super) enum Stored {
     Scalar {
@@ -64,14 +59,12 @@ struct Alias {
     pid: u32,
 }
 
-/// The records of one property set, in stored order.
 #[derive(Default)]
 pub(super) struct Table {
     values: Vec<SavedValue>,
     aliases: Vec<Alias>,
 }
 
-/// The property that a name selects.
 pub(super) struct Property<'a> {
     pub(super) name: &'a str,
     pub(super) pid: u32,
@@ -80,7 +73,6 @@ pub(super) struct Property<'a> {
     pub(super) formula: bool,
 }
 
-/// What one name of a property set selects.
 pub(super) enum Selection<'a> {
     Property(Property<'a>),
     /// The name states this identifier, whose value is absent or not read.
@@ -91,7 +83,6 @@ pub(super) enum Selection<'a> {
     SeveralValues(u32),
 }
 
-/// The property set of `owner`. `root` is the root element of its XML form.
 pub(super) fn table(
     ctx: &DecodeContext<'_>,
     owner: Section<'_>,
@@ -104,7 +95,6 @@ pub(super) fn table(
 }
 
 impl Table {
-    /// Each name of the set, in name order, and what it selects.
     pub(super) fn selections(&mut self) -> impl Iterator<Item = (&str, Selection<'_>)> {
         self.values.sort_by_key(|value| value.pid);
         self.aliases
@@ -119,8 +109,6 @@ impl Table {
     }
 }
 
-/// What `name` selects from `values`, in identifier order. `aliases` holds
-/// the entries of the name, of which the first states `pid`.
 fn selection<'a>(
     values: &'a [SavedValue],
     name: &'a str,
@@ -152,16 +140,13 @@ fn selection<'a>(
     }
 }
 
-/// What the attribute of a property states.
 pub(super) struct Statement {
     pub(super) namespace: IdentityNamespace,
-    /// The annotation tag, before the stored type.
     pub(super) family: &'static str,
     pub(super) name: String,
     pub(super) values: Vec<AttributeValue>,
 }
 
-/// The document attribute that states `property` of the carrier `owner`.
 pub(super) fn attribute(
     ctx: &DecodeContext<'_>,
     owner: Section<'_>,

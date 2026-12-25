@@ -5,9 +5,6 @@ use crate::layout::compressed_buffer_prologue as compressed;
 use crate::test_support::test_dump;
 use crate::MAGIC;
 
-/// Every archive this module builds carries an archive word of 50 or above, so
-/// its chunks use the eight-byte value grammar. The header word varies per
-/// fixture; the chunk shape does not.
 const CHUNKS: ArchiveVersion = ArchiveVersion::V5;
 
 pub(crate) const LINE_CLASS: [u8; 16] = [
@@ -71,11 +68,7 @@ pub(crate) fn point_cloud_payload(points: &[[f64; 3]]) -> Vec<u8> {
     );
     payload.extend(
         [
-            0.0_f64, 0.0, 0.0, // origin
-            1.0, 0.0, 0.0, // x
-            0.0, 1.0, 0.0, // y
-            0.0, 0.0, 1.0, // z
-            0.0, 0.0, 1.0, 0.0, // equation
+            0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0,
         ]
         .into_iter()
         .flat_map(f64::to_le_bytes),
@@ -89,15 +82,8 @@ pub(crate) fn arc_payload(angle: [f64; 2], domain: [f64; 2]) -> Vec<u8> {
     let mut payload = vec![0x10];
     payload.extend(
         [
-            0.0_f64, 0.0, 0.0, // origin
-            1.0, 0.0, 0.0, // x
-            0.0, 1.0, 0.0, // y
-            0.0, 0.0, 1.0, // z
-            0.0, 0.0, 1.0, 0.0, // equation
-            2.0, // radius
-            2.0, 0.0, 0.0, // angle zero
-            0.0, 2.0, 0.0, // half pi
-            -2.0, 0.0, 0.0, // pi
+            0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0,
+            2.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0, -2.0, 0.0, 0.0,
         ]
         .into_iter()
         .flat_map(f64::to_le_bytes),
@@ -158,8 +144,6 @@ pub(crate) fn polycurve_payload(parameters: &[f64], children: &[([u8; 16], Vec<u
     payload
 }
 
-/// A stored buffer: its byte count, then, for a nonempty buffer, its checksum,
-/// the uncompressed method and the bytes.
 pub(crate) fn stored_buffer(bytes: &[u8]) -> Vec<u8> {
     let mut result = (u32::try_from(bytes.len()).expect("fixture value fits u32"))
         .to_le_bytes()
@@ -308,13 +292,8 @@ fn plane_surface_payload() -> Vec<u8> {
     let mut payload = vec![0x10];
     payload.extend(
         [
-            0.0_f64, 0.0, 0.0, // origin
-            1.0, 0.0, 0.0, // x
-            0.0, 1.0, 0.0, // y
-            0.0, 0.0, 1.0, // z
-            0.0, 0.0, 1.0, 0.0, // equation
-            0.0, 1.0, // u
-            0.0, 1.0, // v
+            0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0,
+            0.0, 1.0, 0.0, 1.0,
         ]
         .into_iter()
         .flat_map(f64::to_le_bytes),
@@ -361,9 +340,6 @@ pub(crate) fn singular_seam_brep_payload(malformed_ring: bool) -> Vec<u8> {
     brep_payload_with_topology(true, malformed_ring, 0)
 }
 
-/// The open triangle B-rep carrying `is_solid`, whose three edges have one trim
-/// each, so the closed-shell gauge reads it as a sheet and the stored flag does
-/// not.
 pub(crate) fn solid_flagged_brep_payload(is_solid: i32) -> Vec<u8> {
     brep_payload_with_topology(false, false, is_solid)
 }

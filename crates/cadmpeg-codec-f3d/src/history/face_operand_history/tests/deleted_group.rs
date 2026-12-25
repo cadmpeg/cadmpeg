@@ -19,8 +19,6 @@ use crate::test_support::history::{
 };
 use std::collections::HashMap;
 
-/// The faces of the one member of a `DeleteFace` that deletes face `deleted`,
-/// and the loss codes.
 fn bind(
     operand: DesignFaceOperand,
     deleted: i64,
@@ -28,7 +26,6 @@ fn bind(
     bind_tagged(operand, deleted, &[])
 }
 
-/// [`bind`] where the preceding state also holds `tags`.
 fn bind_tagged(
     operand: DesignFaceOperand,
     deleted: i64,
@@ -44,7 +41,6 @@ fn bind_tagged(
     bind_between(operand, previous, result)
 }
 
-/// [`bind`] for an operation that turns `previous` into `result`.
 fn bind_between(
     operand: DesignFaceOperand,
     previous: AsmHistoricalTopology,
@@ -58,8 +54,6 @@ fn bind_between(
     )
 }
 
-/// [`bind_between`] for an operation of `kind` that also gives each entity of
-/// `updated` another record.
 fn bind_operation(
     kind: DesignFeatureKind,
     operand: DesignFaceOperand,
@@ -149,8 +143,6 @@ fn a_member_whose_own_name_is_kept_takes_no_deleted_face() {
     assert_eq!(bind(operand(), 101), (vec![], vec![]));
 }
 
-/// A recipe that no node binds to a face, and whose own-face name each face of
-/// `faces` carries in part.
 fn named_in_part(faces: &[i64]) -> (DesignFaceOperand, Vec<AsmHistoricalPersistentSubentityTag>) {
     let mut operand = face_operand_21(1, &[0, -1, 3]);
     change_boundary(&mut operand, 103);
@@ -200,10 +192,6 @@ fn a_member_whose_grouped_references_name_a_kept_face_takes_no_deleted_face() {
     assert_eq!(bind(operand, 100), (vec![], vec![]));
 }
 
-/// Two equal bodies of faces 100 to 103 and 104 to 107. A face of the first
-/// body carries the names of Design references `n` and 9, and its copy in the
-/// second body carries the name of `n`. The recipe names face 100 in full, and
-/// its nodes bind a unique complete boundary on the copy, face 104, alone.
 fn copied_body() -> (DesignFaceOperand, AsmHistoricalTopology) {
     let mut topology = two_tetrahedra_topology();
     let names = (0..4).map(|face| face_name_tag(100 + face, "copied", &[face, 9]));

@@ -86,7 +86,6 @@ pub(super) fn prepare(curve: &NurbsCurve) -> Option<Nets<'_>> {
 }
 
 impl Nets<'_> {
-    /// Bounds of the speed and the acceleration over `range`.
     pub(super) fn on_span(&self, range: [f64; 2]) -> Option<[f64; 2]> {
         // Order r control i has support [U[i+r], U[i+degree+1]].
         let first = self

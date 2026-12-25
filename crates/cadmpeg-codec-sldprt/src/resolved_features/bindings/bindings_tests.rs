@@ -659,8 +659,6 @@ fn feature_input_lane(
     }
 }
 
-/// A configuration lane with a dimension handle at `handle` and a detached point
-/// at each named offset.
 fn handle_lane(length: usize, handle: u64, points: &[(&str, u64)]) -> FeatureInputLane {
     feature_input_lane(
         CONFIG_LANE,
@@ -680,7 +678,6 @@ fn handle_lane(length: usize, handle: u64, points: &[(&str, u64)]) -> FeatureInp
     )
 }
 
-/// The owner of each entity of `lane` after its detached runs bind.
 fn detached_owners(
     history: &FeatureHistory,
     represented: &HashSet<String>,

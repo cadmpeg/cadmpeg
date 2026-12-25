@@ -25,7 +25,6 @@ fn feature_object_ranges_preserve_named_object_bounds() {
     );
 }
 
-/// Two features that one object name states both hold its bytes.
 #[test]
 fn features_at_one_offset_hold_one_object() {
     let mut history = native_history();
@@ -319,9 +318,6 @@ fn enclosing_custom_component_retains_its_profile_frame() {
     );
 }
 
-/// The support frame records whether its Top frame comes from a plane
-/// reference that names the principal Top plane: a stored plane frame equal to
-/// the Top frame is not that route.
 #[test]
 fn support_frame_records_a_principal_top_reference() {
     use crate::classification::PrincipalPlane;
@@ -368,9 +364,6 @@ fn support_frame_records_a_principal_top_reference() {
     }
 }
 
-/// A profile whose own object holds no plane record takes the reference of
-/// the preceding object or the lane default, and that binding is assumed; a
-/// record inside the profile is stored.
 #[test]
 fn support_frame_from_the_preceding_object_or_the_lane_is_assumed() {
     use crate::classification::PrincipalPlane;
@@ -411,10 +404,6 @@ fn support_frame_from_the_preceding_object_or_the_lane_is_assumed() {
     );
 }
 
-/// A profile whose own object holds a declared Front record and a
-/// principal-plane component record takes the principal plane, whether the
-/// part numbers the principal planes from 2 or from 3, and its own declared
-/// record binds it where it lies after the lane's class name.
 #[test]
 fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
     use crate::classification::PrincipalPlane;
@@ -645,7 +634,6 @@ fn face_plane_body() -> Vec<u8> {
     body
 }
 
-/// The frame that `face_plane_body` stores.
 fn face_plane_frame() -> (
     cadmpeg_ir::math::Point3,
     cadmpeg_ir::math::Vector3,
@@ -659,11 +647,6 @@ fn face_plane_frame() -> (
     )
 }
 
-/// A face-plane data object written as a class token places a profile whose
-/// own object holds no plane record. The frame is stored where the walk's
-/// class map names the token's class, and assumed where the walk stopped
-/// before the class declaration; a walk that names another class, or no walk,
-/// leaves the inherited plane.
 #[test]
 fn profile_face_frame_from_a_class_token() {
     use crate::carchive::WalkStop;

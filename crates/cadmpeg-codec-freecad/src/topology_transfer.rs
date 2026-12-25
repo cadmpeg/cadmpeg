@@ -57,8 +57,6 @@ use cadmpeg_ir::report::loss::LossNote;
 const EMPTY_SHELL: &str = "FreeCAD shell has no faces and no wire edges";
 
 const EPS_TOPOLOGY_TRANSFER_GEOMETRY: f64 = 1.0e-9;
-/// The largest deviation of a location from a similarity. An error `e` in the
-/// length of an axis is a deviation of `2e`.
 const EPS_LOCATION_SIMILARITY: f64 = 2.0e-10;
 const EPS_TOPOLOGY_TRANSFER_EXACT_GEOMETRY: f64 = 1.0e-12;
 const EPS_TOPOLOGY_TRANSFER_KNOT_ENDPOINT: f64 = 1.0e-12;
@@ -69,11 +67,6 @@ struct IndexedPolygon {
 }
 
 impl IndexedPolygon {
-    /// Pair the polygon's two native lanes into sample rows.
-    ///
-    /// `FreeCAD` states nodes and parameters as two properties, so the codec
-    /// pairs them here and refuses a polygon whose lanes disagree. The IR
-    /// carries the rows only.
     fn try_new(
         nodes: Vec<FinitePoint3>,
         parameters: Option<Vec<FiniteReal>>,
@@ -108,12 +101,8 @@ impl IndexedPolygon {
         })
     }
 }
-/// A pcurve and the interval of the edge on it, in the direction of the edge.
 type FacePcurve = (PcurveId, Option<[FiniteReal; 2]>);
 
-/// One parameter curve of an edge representation: the 1-based index of the
-/// edge `TShape`, the representation index, and whether it is the second curve
-/// of a pair.
 type PcurveRepresentation = (usize, usize, bool);
 
 pub(crate) struct TopologyOccurrence {
@@ -123,7 +112,6 @@ pub(crate) struct TopologyOccurrence {
     pub(crate) topology_id: String,
 }
 
-/// Transfer text or binary shape-set topology with placements applied once.
 pub(crate) fn transfer(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -185,8 +173,6 @@ fn retain_suffix<T>(items: &mut Vec<T>, start: usize, mut keep: impl FnMut(&T) -
     }
     items.truncate(dest);
 }
-/// The lengths of the topology arenas whose ids a repeated shape listing can
-/// restate, before one payload is transferred.
 struct RepeatableStarts {
     regions: usize,
     shells: usize,
@@ -342,7 +328,6 @@ impl SourceOccurrenceKey {
     }
 }
 
-/// An edge occurrence and its start and end vertex occurrences.
 #[derive(Clone)]
 struct PlacedEdge {
     id: EdgeId,
@@ -351,7 +336,6 @@ struct PlacedEdge {
 }
 
 impl PlacedEdge {
-    /// The vertices a use of this edge runs from and to.
     fn oriented_ends(&self, sense: Sense) -> (&VertexId, &VertexId) {
         match sense {
             Sense::Forward => (&self.start, &self.end),
@@ -360,7 +344,6 @@ impl PlacedEdge {
     }
 }
 
-/// Positions of curve, surface, and procedural curve arena entries by identity.
 #[derive(Default)]
 struct ArenaPositions {
     curves: Positions<CurveId>,
@@ -397,7 +380,6 @@ impl ArenaPositions {
     }
 }
 
-/// The first position of each identity in an append-only arena.
 struct Positions<I> {
     indexed: usize,
     first: HashMap<I, usize>,
@@ -963,8 +945,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         Ok(vec![shell_id])
     }
 
-    /// The positions of `face_uses` in the groups that share placed edges or
-    /// vertices. No face is one empty group.
     fn face_components(
         &self,
         face_uses: &[&TextShapeUse],
@@ -1300,13 +1280,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         Ok(Some(face_id))
     }
 
-    /// The key of a face listed at `occurrence` under `shell` with sense
-    /// `reversed`, and whether it is the occurrence's first use. A face shape
-    /// listed again at one location identity under another shell, or with
-    /// the other sense, is another face, as the two sides of a face that two
-    /// solids share: its key appends `~use<n>`, `n` numbering the distinct
-    /// uses in listing order from 2. A listing that repeats an earlier use
-    /// restates that use's face. Only the first use binds the element name.
     fn face_use_key(
         &mut self,
         occurrence: &str,
@@ -1781,7 +1754,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         Ok(id)
     }
 
-    /// Charge the loss for a face that encloses no (u, v) area.
     fn note_zero_area_face(
         &mut self,
         face_use: &TextShapeUse,
@@ -1807,8 +1779,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         Ok(())
     }
 
-    /// Whether each boundary wire of a face uses one edge forward and reversed,
-    /// and both uses read the same parameter-space curve on the face surface.
     fn encloses_no_area(
         &self,
         face: &TextTShape,
@@ -1923,12 +1893,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         )))
     }
 
-    /// The kind of the topology under `index`: a solid whose shells are all
-    /// closed is `Solid`, a solid with an open shell is `Sheet`, and a solid
-    /// with no shell or a non-shell child is `General`. A compound or compsolid
-    /// has the kind its member shapes share, or `General` when they differ.
-    /// `None` for a container with no members. Each distinct shape is visited
-    /// once.
     fn body_kind(&self, index: usize) -> Result<Option<BodyKind>, CodecError> {
         let mut shared = None;
         let mut pending = vec![(index, Located::identity())];
@@ -2038,9 +2002,6 @@ fn face_support_surface(mut surface: &TextSurface) -> &TextSurface {
     surface
 }
 
-/// The interval that an edge states on one of its pcurves, when it is not
-/// empty. A degenerated edge has no 3D curve, and its interval states which
-/// part of the collapsed side of the face it covers.
 fn bounded_pcurve_range(range: Option<[FiniteReal; 2]>) -> Option<[FiniteReal; 2]> {
     range.filter(|range| range[0] < range[1])
 }
@@ -2186,9 +2147,6 @@ impl From<PcurveGeometryError> for CodecError {
     }
 }
 
-/// Read a 2D curve record into neutral geometry. `Ok(None)` states a record
-/// the neutral model cannot carry; `Err` states a B-spline record whose lanes
-/// the carrier refuses.
 pub(crate) fn pcurve_geometry(
     ctx: &DecodeContext<'_>,
     curve: &TextCurve2d,
@@ -2333,7 +2291,6 @@ pub(crate) fn pcurve_geometry(
     })
 }
 
-/// The uniform scale of a B-rep location. A mirrored location has one.
 fn uniform_scale(transform: Transform) -> Result<cadmpeg_ir::scalar::PositiveReal, CodecError> {
     transform
         .similarity(EPS_LOCATION_SIMILARITY)
@@ -2343,7 +2300,6 @@ fn uniform_scale(transform: Transform) -> Result<cadmpeg_ir::scalar::PositiveRea
         })
 }
 
-/// `geometry` placed by `transform`. `None` when it has no solved geometry.
 fn transform_curve(
     geometry: &CurveGeometry,
     transform: Transform,
@@ -2376,8 +2332,6 @@ fn transform_surface(
     )))
 }
 
-/// Places every polyline sample, refusing a sample the transform sends out of
-/// the finite range.
 fn place_polyline_samples(
     samples: &mut PolylineSamples<FiniteReal, FinitePoint3>,
     transform: Transform,

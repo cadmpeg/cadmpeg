@@ -18,9 +18,6 @@ use cadmpeg_ir::report::Severity;
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("edrawings");
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one eDrawings transfer loss.
-///
-/// The string form (via [`EdrawingsLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum EdrawingsLossCode {
     /// The model stream declares no known stream version.
@@ -139,7 +136,6 @@ pub(crate) enum EdrawingsLossCode {
 }
 
 impl EdrawingsLossCode {
-    /// The stable `family.detail` string of this code.
     #[must_use]
     pub(crate) const fn code(self) -> &'static str {
         match self {
@@ -190,7 +186,6 @@ impl EdrawingsLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -302,7 +297,6 @@ impl EdrawingsLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(NAMESPACE, self.code(), self.shared_taxonomy())
@@ -310,10 +304,6 @@ impl EdrawingsLossCode {
             .into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `edrawings/<local>`. Severity comes from the
-    /// local code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -324,7 +314,6 @@ impl EdrawingsLossCode {
 mod tests {
     use super::EdrawingsLossCode;
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = EdrawingsLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -379,7 +368,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
@@ -403,7 +391,6 @@ mod tests {
         );
     }
 
-    /// The note builder fixes severity from the codec-specific code.
     #[test]
     fn note_takes_severity_from_the_code() {
         for code in EdrawingsLossCode::ALL {

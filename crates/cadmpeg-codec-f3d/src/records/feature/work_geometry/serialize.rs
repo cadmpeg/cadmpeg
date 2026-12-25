@@ -297,8 +297,6 @@ mod tests {
         );
     }
 
-    /// The native writer refuses the record of `value` under a short retained
-    /// limit before it clones work geometry.
     #[track_caller]
     fn assert_refused_before_clone<T: Serialize, Owned: Serialize>(
         id: &'static str,

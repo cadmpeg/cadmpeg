@@ -41,21 +41,15 @@ const MAX_CANAL_CENTRE_STEPS: usize = 32;
 // resource-cap: MAX_CANAL_FOOT_STEPS = 4
 const MAX_CANAL_FOOT_STEPS: usize = 32;
 
-/// Grid intervals along the spine of the starts of a canal inversion.
 const CANAL_INVERSION_SPINE_GRID: u32 = 16;
 
-/// Grid starts, ordered by distance, that a canal inversion refines.
 // resource-cap: MAX_CANAL_INVERSION_STARTS = 4
 const MAX_CANAL_INVERSION_STARTS: usize = 4;
 
-/// Grid intervals of the search for the start of a foot point on a curve.
 const CANAL_CURVE_FOOT_GRID: u32 = 32;
 
-/// Grid intervals per axis of the search for the start of a foot point on
-/// a NURBS support.
 const CANAL_SURFACE_FOOT_GRID: u32 = 8;
 
-/// The chart of a blend support.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum SupportChart<'ir> {
     Plane(PlaneChart),
@@ -68,7 +62,6 @@ pub(crate) enum SupportChart<'ir> {
 }
 
 impl<'ir> SupportChart<'ir> {
-    /// The support chart of `chart`; `None` for a canal.
     pub(crate) fn of(chart: &Chart<'ir>) -> Option<Self> {
         Some(match *chart {
             Chart::Plane(chart) => Self::Plane(chart),
@@ -95,36 +88,24 @@ impl<'ir> SupportChart<'ir> {
     }
 }
 
-/// One support of a canal: a surface with its orientation, or the edge
-/// curve that a zero-radius blend reduces to.
 #[derive(Debug, Clone)]
 pub(crate) enum CanalSupport<'ir> {
     Surface(Box<SupportChart<'ir>>),
     Edge(&'ir Curve),
 }
 
-/// A constant-radius circular rolling-ball blend.
 #[derive(Debug, Clone)]
 pub(crate) struct CanalChart<'ir> {
-    /// The address of the blend the canal is the chart of, which with the
-    /// placement determines the canal.
     pub(crate) blend: usize,
     pub(crate) spine: &'ir Curve,
     pub(crate) supports: [CanalSupport<'ir>; 2],
-    /// The ball radius in model millimetres.
     pub(crate) radius: f64,
-    /// The body placement of the spine and edge curves.
     pub(crate) placement: Placement,
-    /// Whether the carrier's normal, the radial direction `(B − C)/r`, is
-    /// opposite `B_t × B_s`.
     pub(crate) normal_reversed: bool,
 }
 
-/// The parameters of a support's foot grid, each with the support point
-/// there where it has one.
 pub(crate) type FootGrid = Arc<[([f64; 2], Option<Point3>)]>;
 
-/// The nearest point of a support to a ball centre.
 #[derive(Debug, Clone, Copy)]
 struct Foot {
     point: Point3,
@@ -134,7 +115,6 @@ struct Foot {
     second: Option<SecondPartials>,
 }
 
-/// Spine evaluation and support second-partial caches carried from `frame` to `exact_rates`.
 #[derive(Clone, Copy)]
 struct FrameCache {
     anchor: Point3,
@@ -142,7 +122,6 @@ struct FrameCache {
     foot_second: [Option<SecondPartials>; 2],
 }
 
-/// The section circle at one spine parameter.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Frame {
     centre: Point3,
@@ -156,8 +135,6 @@ pub(crate) struct Frame {
 
 pub(crate) type CanalFrame = Frame;
 
-/// The `t`-derivatives of a section's centre, start direction, axis and
-/// angle.
 #[derive(Debug, Clone, Copy)]
 struct Rates {
     centre: Vector3,
@@ -174,8 +151,6 @@ impl Rates {
             && self.beta.is_finite()
     }
 
-    /// The second-order difference of the sections at `t`, `t + step` and
-    /// `t + 2·step`, or of the sections at `t ± step` when `central`.
     fn of(frames: [&Frame; 3], step: f64, central: bool) -> Self {
         let [here, near, far] = frames;
         let vector = |get: fn(&Frame) -> Vector3| {
@@ -200,7 +175,6 @@ impl Rates {
     }
 }
 
-/// A canal at one spine parameter: its section and the section's rates.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CanalColumn {
     centre: Frame,
@@ -214,7 +188,6 @@ impl CanalColumn {
         self.centre
     }
 
-    /// The point and first partials at section parameter `s`.
     pub(crate) fn partials(&self, canal: &CanalChart<'_>, s: f64) -> Partials {
         let frame = &self.centre;
         let rates = &self.rates;
@@ -276,8 +249,6 @@ impl CanalColumn {
     }
 }
 
-/// A canal at one spine parameter before its rates are read: the column
-/// an item slice kept, or the section.
 enum Section {
     Column(CanalColumn),
     Centre(Frame, Box<FrameCache>),
@@ -298,7 +269,6 @@ impl Frame {
         self.turned(sine, cosine)
     }
 
-    /// The unit direction at the angle whose sine and cosine are given.
     fn turned(&self, sine: f64, cosine: f64) -> Vector3 {
         combine(&[(cosine, self.start), (sine, self.across)])
     }
@@ -312,24 +282,20 @@ fn no_value(message: &str) -> MeasureFailure {
     )
 }
 
-/// The bits of `values`, equal only where a computation from them repeats.
 fn bits<const N: usize>(values: [f64; N]) -> [u64; N] {
     values.map(f64::to_bits)
 }
 
-/// The components of `vector`.
 fn components(vector: Vector3) -> [f64; 3] {
     [vector.x, vector.y, vector.z]
 }
 
-/// The unit vector along coordinate axis `index`.
 fn axis_unit(index: usize) -> Vector3 {
     let mut unit = [0.0; 3];
     unit[index] = 1.0;
     Vector3::new(unit[0], unit[1], unit[2])
 }
 
-/// The rows of `Σ factor·a·bᵀ`.
 fn outer(terms: &[(f64, Vector3, Vector3)]) -> [Vector3; 3] {
     std::array::from_fn(|row| {
         terms
@@ -340,7 +306,6 @@ fn outer(terms: &[(f64, Vector3, Vector3)]) -> [Vector3; 3] {
     })
 }
 
-/// The map with rows `rows` applied to `vector`.
 fn apply(rows: &[Vector3; 3], vector: Vector3) -> Vector3 {
     Vector3::new(
         rows[0].dot(vector),
@@ -349,14 +314,8 @@ fn apply(rows: &[Vector3; 3], vector: Vector3) -> Vector3 {
     )
 }
 
-/// The rows of a 3×3 matrix.
 type Rows = [Vector3; 3];
 
-/// The gradient in the ball centre `C` of `(C − A)·T`, for the section axis
-/// `T = N·scale` with the cross product `N = g0 × g1` of `contacts` and
-/// `|T| = 1`, at `offset = C − A`. The term in `dT/dC` reads the distance
-/// Hessians `hessians`; it is of the order of the offset across `T` over `|N|`,
-/// which does not vanish where the contact directions turn parallel.
 fn plane_row(
     offset: Vector3,
     axis: Vector3,
@@ -373,7 +332,6 @@ fn plane_row(
     ])
 }
 
-/// `result` with a failure that only states no value taken as no value.
 fn unless_skipped<T>(result: Measure<Option<T>>) -> Measure<Option<T>> {
     match result {
         Err(failure) if skipped(&failure) => Ok(None),
@@ -454,12 +412,10 @@ impl<'ir> CanalChart<'ir> {
         CurveChart::new(self.spine, self.placement)
     }
 
-    /// The spine's parameter period, including clamped closed non-periodic splines.
     pub(crate) fn period(&self) -> Option<f64> {
         self.spine().ok().and_then(|spine| spine.closed_period())
     }
 
-    /// `t` wrapped into the spine domain when the spine is a closed non-periodic spline.
     fn spine_parameter(spine: &CurveChart<'_>, t: f64) -> f64 {
         if spine.period().is_some() {
             return t;
@@ -470,7 +426,6 @@ impl<'ir> CanalChart<'ir> {
         }
     }
 
-    /// The width of the spine's domain or period, one unit without either.
     fn span(spine: &CurveChart<'_>) -> f64 {
         spine
             .closed_period()
@@ -479,8 +434,6 @@ impl<'ir> CanalChart<'ir> {
             .unwrap_or(1.0)
     }
 
-    /// The resolution of the spine and section parameters an inversion
-    /// returns.
     fn resolution(spine: &CurveChart<'_>) -> [f64; 2] {
         [
             INVERSION_PARAMETER_RESOLUTION * Self::span(spine),
@@ -488,24 +441,10 @@ impl<'ir> CanalChart<'ir> {
         ]
     }
 
-    /// [`Self::resolution`] of this canal's spine.
     pub(crate) fn parameter_resolution(&self) -> Measure<[f64; 2]> {
         Ok(Self::resolution(&self.spine()?))
     }
 
-    /// The uncertainty of the parameters `(t, s)` of the surface point with
-    /// partials `partials`; infinite for a parameter the point does not
-    /// determine, and for either once it exceeds the parameter's span.
-    ///
-    /// The ball centre solves its distances to the resolution `ε` of a centre
-    /// within `r` of the point, which fixes it in the section plane only to
-    /// `δ = 2ε / |sin β|` for the contact angle `β`, `|B_s| = r·|β|`. A centre
-    /// moved by `δ` turns the directions to the point and to both feet by up
-    /// to `δ/r` each, so `s` moves by up to `2(1 + |s|)·δ / |B_s|`. It turns
-    /// the section axis by up to `2δ / (r·|sin β|)` about the spine point `A`,
-    /// which moves the section plane at the point by that times `|P − A|`
-    /// along the axis, where the section advances at `|B_t × B_s| / |B_s|`
-    /// per unit `t`.
     pub(crate) fn parameter_uncertainty(
         &self,
         eval: &Eval<'_, '_>,
@@ -528,7 +467,6 @@ impl<'ir> CanalChart<'ir> {
         Ok([bound(spine, Self::span(&spine_chart)), bound(section, 1.0)])
     }
 
-    /// Whether the foot point on support `index` reads its seed.
     fn seeded(&self, index: usize) -> bool {
         match &self.supports[index] {
             CanalSupport::Edge(_) => true,
@@ -541,7 +479,6 @@ impl<'ir> CanalChart<'ir> {
         }
     }
 
-    /// The nearest point of support `index` to `x`.
     fn foot(
         &self,
         eval: &Eval<'_, '_>,
@@ -596,8 +533,6 @@ impl<'ir> CanalChart<'ir> {
         }
     }
 
-    /// The nearest point of the parameter grid of support `index` to
-    /// `point`. The item slice keeps the grid once evaluated.
     fn grid_start(
         &self,
         eval: &Eval<'_, '_>,
@@ -619,7 +554,6 @@ impl<'ir> CanalChart<'ir> {
         nearest_on_grid(&grid, point)
     }
 
-    /// The support chart of support `index`.
     #[cfg(test)]
     fn support_chart(&self, index: usize) -> Chart<'ir> {
         let CanalSupport::Surface(chart) = &self.supports[index] else {
@@ -628,7 +562,6 @@ impl<'ir> CanalChart<'ir> {
         (**chart).chart()
     }
 
-    /// [`Self::grid_start`] on support `index`.
     #[cfg(test)]
     pub(crate) fn kept_grid_start(
         &self,
@@ -639,8 +572,6 @@ impl<'ir> CanalChart<'ir> {
         self.grid_start(eval, index, &self.support_chart(index), point)
     }
 
-    /// [`Self::grid_start`] on support `index` with the grid evaluated
-    /// afresh, never reused.
     #[cfg(test)]
     pub(crate) fn evaluated_grid_start(
         &self,
@@ -651,7 +582,6 @@ impl<'ir> CanalChart<'ir> {
         nearest_on_grid(&foot_grid(eval, &self.support_chart(index))?, point)
     }
 
-    /// The sections of the spine grid an inversion falls back to.
     #[cfg(test)]
     pub(crate) fn spine_grid_frames(&self, eval: &Eval<'_, '_>) -> Measure<()> {
         let [low, high] = self.spine()?.domain().expect("a bounded spine");
@@ -737,19 +667,16 @@ impl<'ir> CanalChart<'ir> {
         })
     }
 
-    /// The distance to which a ball centre near `point` is solved.
     fn point_resolution(&self, point: Point3) -> f64 {
         let magnitude = point.x.abs().max(point.y.abs()).max(point.z.abs());
         CANAL_CENTRE_RELATIVE_RESOLUTION * (self.radius + magnitude)
     }
 
-    /// The section circle at `t`, with the support feet seeded by `seeds`.
     fn frame(&self, eval: &Eval<'_, '_>, t: f64, seeds: [Option<[f64; 2]>; 2]) -> Measure<Frame> {
         self.frame_with_cache(eval, t, seeds)
             .map(|(frame, _)| frame)
     }
 
-    /// [`Self::frame`], also returning the spine evaluation and polished foot second partials.
     fn frame_with_cache(
         &self,
         eval: &Eval<'_, '_>,
@@ -870,8 +797,6 @@ impl<'ir> CanalChart<'ir> {
         ))
     }
 
-    /// The chart with its normal orientation taken from the section at the
-    /// middle of the spine's domain.
     pub(crate) fn settled(self, eval: &Eval<'_, '_>) -> Measure<Self> {
         let spine = self.spine()?;
         let t = match (spine.period(), spine.domain()) {
@@ -882,11 +807,6 @@ impl<'ir> CanalChart<'ir> {
         self.settled_at(eval, t)
     }
 
-    /// The chart with its normal orientation taken from the section at spine
-    /// parameter `t`: `B_t × B_s` points along `−sign(α)` times the radial
-    /// direction, which is the carrier normal. `α` changes sign where the
-    /// contact directions turn parallel, so a face takes the section inside
-    /// its own spine interval.
     pub(crate) fn settled_at(mut self, eval: &Eval<'_, '_>, t: f64) -> Measure<Self> {
         let frame = self.frame(eval, t, [None, None])?;
         self.normal_reversed = frame.beta > 0.0;
@@ -897,9 +817,6 @@ impl<'ir> CanalChart<'ir> {
         offset(frame.centre, frame.direction(s).scale(self.radius))
     }
 
-    /// The point and first partials at `(t, s)`, the foot point of `point`,
-    /// and the rate at which the foot point follows `point` moving at
-    /// `velocity`.
     pub(crate) fn foot_partials(
         &self,
         eval: &Eval<'_, '_>,
@@ -915,13 +832,10 @@ impl<'ir> CanalChart<'ir> {
         ))
     }
 
-    /// The point and first partials at `(t, s)`.
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, t: f64, s: f64) -> Measure<Partials> {
         Ok(self.column(eval, t)?.partials(self, s))
     }
 
-    /// The point and first partials at `(t, s)`, unless `rejected` rejects
-    /// the point there; the section's rates are then not computed.
     pub(crate) fn partials_unless(
         &self,
         eval: &Eval<'_, '_>,
@@ -936,14 +850,11 @@ impl<'ir> CanalChart<'ir> {
         Ok(Some(self.completed(eval, t, section)?.partials(self, s)))
     }
 
-    /// The section at spine parameter `t` and its rates, which the partials
-    /// there read ([`Self::column_of`]).
     pub(crate) fn column(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<CanalColumn> {
         let section = self.section(eval, t)?;
         self.completed(eval, t, section)
     }
 
-    /// The column at `t` the item slice kept, else the section at `t`.
     fn section(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Section> {
         if let Some(column) = eval
             .work
@@ -955,7 +866,6 @@ impl<'ir> CanalChart<'ir> {
         Ok(Section::Centre(frame, Box::new(cache)))
     }
 
-    /// The column of `section`, the section at `t`, kept by the item slice.
     fn completed(&self, eval: &Eval<'_, '_>, t: f64, section: Section) -> Measure<CanalColumn> {
         let (frame, cache) = match section {
             Section::Column(column) => return Ok(column),
@@ -969,7 +879,6 @@ impl<'ir> CanalChart<'ir> {
         Ok(column)
     }
 
-    /// The section frame at `t` from the item slice's cache, or computed and saved.
     pub(crate) fn cached_frame(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Frame> {
         let canal = (self.blend, self.placement);
         if let Some(frame) = eval.work.known_canal_frame(canal, t) {
@@ -982,16 +891,12 @@ impl<'ir> CanalChart<'ir> {
         Ok(frame)
     }
 
-    /// [`Self::column`] computed afresh, never reused.
     #[cfg(test)]
     pub(crate) fn computed_column(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<CanalColumn> {
         let (centre, cache) = self.frame_with_cache(eval, t, [None, None])?;
         self.column_of(eval, t, centre, &cache)
     }
 
-    /// The column at `t` whose section is `centre`: its rates differentiated
-    /// exactly where both supports have second partials at their feet, else
-    /// differenced.
     fn column_of(
         &self,
         eval: &Eval<'_, '_>,
@@ -1014,8 +919,6 @@ impl<'ir> CanalChart<'ir> {
         })
     }
 
-    /// The rates of the section `centre` at `t` as a second-order difference
-    /// over sections that do not cross a spine knot or a domain end.
     fn difference_rates(&self, eval: &Eval<'_, '_>, t: f64, centre: &Frame) -> Measure<Rates> {
         let spine = self.spine()?;
         let h = CANAL_DIFFERENCE_RELATIVE_STEP * Self::span(&spine);
@@ -1111,11 +1014,6 @@ impl<'ir> CanalChart<'ir> {
         Ok(rates.is_finite().then_some(rates))
     }
 
-    /// The unit normals `g_i = (C − P_i)/d_i` of the distances to the
-    /// supports at the ball centre `centre`, from the foot points with
-    /// parameters `seeds`, and the Hessians `(I − dP_i/dC − g_i g_iᵀ)/d_i`
-    /// of the distances; `None` where a support has no exact second partials
-    /// there.
     fn distance_hessians(
         &self,
         eval: &Eval<'_, '_>,
@@ -1152,9 +1050,6 @@ impl<'ir> CanalChart<'ir> {
         Ok(Some((normals, hessians)))
     }
 
-    /// The foot point of support `index` with parameters `seed`, and the
-    /// rows of `dP/dC`, the rate at which the foot point follows the ball
-    /// centre `centre`; `None` without exact second partials there.
     fn follow(
         &self,
         eval: &Eval<'_, '_>,
@@ -1213,9 +1108,6 @@ impl<'ir> CanalChart<'ir> {
         }
     }
 
-    /// The parameters of a model point within `tolerance`: refined from
-    /// `seed`, else from the nearest spine parameter and the section angle
-    /// of the point.
     pub(crate) fn invert(
         &self,
         eval: &Eval<'_, '_>,
@@ -1371,7 +1263,6 @@ fn update_nearest<T>(best: &mut (NearestDist, T), at: Point3, point: Point3, val
     }
 }
 
-/// The parameters of the point of `grid` nearest `point`.
 fn nearest_on_grid(grid: &FootGrid, point: Point3) -> Measure<[f64; 2]> {
     let mut best = (NearestDist::None, None);
     for &(uv, at) in grid.iter() {
@@ -1383,8 +1274,6 @@ fn nearest_on_grid(grid: &FootGrid, point: Point3) -> Measure<[f64; 2]> {
         .ok_or_else(|| no_value("a blend support has no value on its parameter grid"))
 }
 
-/// The parameters of a grid over the domain of a NURBS or procedural
-/// support, each with the support point there where it has one.
 fn foot_grid(eval: &Eval<'_, '_>, chart: &Chart<'_>) -> Measure<FootGrid> {
     let (box_, counts) = match chart {
         Chart::Nurbs(nurbs) => (

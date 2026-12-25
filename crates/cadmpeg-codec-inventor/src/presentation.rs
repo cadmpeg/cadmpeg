@@ -109,9 +109,6 @@ pub(crate) struct PmAppRenderingStyle<'a> {
     pub(crate) comment: String,
     pub(crate) long_name: String,
     pub(crate) extension: Option<RenderingStyleExtension>,
-    /// The style's own color vectors, read from the start of the suffix when
-    /// the extension is present. The four vectors are the ambient, diffuse,
-    /// specular, and emissive channels, in that order.
     pub(crate) colors: Option<[[cadmpeg_ir::scalar::FiniteBinary32; 4]; 4]>,
     pub(crate) suffix: View<'a>,
 }
@@ -152,7 +149,6 @@ pub(crate) struct PresentationProjection {
     pub(crate) appearances: Vec<Appearance>,
     pub(crate) bindings: Vec<AppearanceBinding>,
     pub(crate) unresolved_defaults: usize,
-    /// Appearances projected from `PmGraphics` primary-color styles.
     pub(crate) face_color_appearances: usize,
     pub(crate) additional_style_bindings: usize,
     pub(crate) unresolved_face_overrides: BTreeMap<UnresolvedCause, NonZeroUsize>,
@@ -170,7 +166,6 @@ pub(crate) fn project_bindings(
     Ok(projection)
 }
 
-/// The id of the native record of the document-default style at `identity`.
 pub(crate) fn default_style_id(identity: &RecordIdentity) -> String {
     format!(
         "inventor:presentation:default-style#{}-{}",
@@ -178,7 +173,6 @@ pub(crate) fn default_style_id(identity: &RecordIdentity) -> String {
     )
 }
 
-/// The id of the native record of the graphics face at `identity`.
 pub(crate) fn graphics_face_id(identity: &RecordIdentity) -> String {
     format!(
         "inventor:presentation:graphics-face#{}-{}",
@@ -784,8 +778,6 @@ fn parse_graphics_face(source: View<'_>, version: u8) -> Result<PmGraphicsFace, 
     })
 }
 
-/// Field names of the seven related references a default style states, in
-/// wire order.
 const RELATED_REFERENCE_FIELDS: [&str; 7] = [
     "default-style related reference 0",
     "default-style related reference 1",
@@ -941,12 +933,8 @@ fn suffix_colors(suffix: View<'_>) -> Option<[[cadmpeg_ir::scalar::FiniteBinary3
     Some(colors)
 }
 
-/// The first segment major version whose graphics face stores two trailing
-/// values after the key.
 const FACE_TWO_VALUES_MIN_MAJOR: u8 = 13;
 
-/// The segment major versions whose default style stores a record reference
-/// between the state and the terminal reference.
 const STATE_REFERENCE_MIN_MAJOR: u8 = 12;
 const STATE_REFERENCE_MAX_MAJOR: u8 = 15;
 
@@ -1103,10 +1091,6 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// The first eight digest bytes of `bytes`, as sixteen lowercase hex digits.
-///
-/// A hexadecimal digit is identity-key text, so the key is built from the
-/// digest bytes rather than sliced back out of a rendered string.
 fn short_digest_key(bytes: &[u8]) -> cadmpeg_ir::ids::IdentityKey {
     let digest = cadmpeg_ir::hash::sha256(bytes);
     cadmpeg_ir::ids::IdentityKey::hex_byte(digest[0]).with_hex_bytes(&digest[1..8])
@@ -1724,7 +1708,6 @@ mod tests {
         bytes
     }
 
-    /// A current graphics-face record with qualified references and `bounds`.
     fn graphics_face_fixture(bounds: [f64; 6]) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend(4_u32.to_le_bytes());
@@ -1863,8 +1846,6 @@ mod tests {
         face_override_inventory_with(key, if has_style { 5 } else { 0 }, 7)
     }
 
-    /// A face at ordinal 2, a style collection at 4, and a primary-color
-    /// style at 6, with the face `styles` index and the collection `style_index`.
     fn face_override_inventory_with(
         key: u32,
         styles: u32,
@@ -1936,8 +1917,6 @@ mod tests {
         }
     }
 
-    /// The bindings of `inventory` for the face `inventor:test:face#1`, which
-    /// has the native key 42.
     fn project_face(inventory: &super::PresentationInventory<'_>) -> super::PresentationProjection {
         let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
         let face_keys = std::collections::HashMap::from([(face_id, 42)]);
@@ -2149,8 +2128,6 @@ mod tests {
         }
     }
 
-    /// A graphics-face record of a segment major version at or below 14, with
-    /// the four-byte legacy blocks and the `trailing` values after the key.
     fn legacy_graphics_face_fixture(trailing: &[u32]) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend(4_u32.to_le_bytes());
@@ -2211,8 +2188,6 @@ mod tests {
         assert!(parse_graphics_face(root, 10).is_err());
     }
 
-    /// A default-style record of a segment major version at or below 14, with
-    /// or without the record reference after the state.
     fn legacy_default_style_fixture(state_reference: bool) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend(0_u32.to_le_bytes());
@@ -2338,7 +2313,6 @@ mod tests {
         bytes
     }
 
-    /// A suffix holding the four color vectors and a shininess value.
     fn color_suffix(diffuse: [f32; 4]) -> Vec<u8> {
         let mut bytes = Vec::new();
         for color in [[0.1_f32; 4], diffuse, [0.7_f32; 4], [0.0, 0.0, 0.0, 1.0]] {

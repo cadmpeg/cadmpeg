@@ -404,8 +404,6 @@ fn historical_mirror_plane_requires_one_exact_plane_in_the_selected_state() {
     assert!(historical_mirror_plane(&candidate, 1, &[history]).is_none());
 }
 
-/// Bind a Mirror plane selection against a history whose preceding state has
-/// one planar face with identity `face` through `(1, 2, 3)` normal to `+z`.
 fn bound_mirror_plane(
     primary_identity: u64,
     persistent_identity: Option<u64>,
@@ -434,8 +432,6 @@ fn bound_mirror_plane_with(
     )
 }
 
-/// `bound_mirror_plane_with` for a scope that stores its preceding state
-/// when `stored_previous` is set, and otherwise leaves it to the history.
 fn bound_mirror_plane_in(
     primary_identity: u64,
     persistent_identity: Option<u64>,

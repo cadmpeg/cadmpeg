@@ -6,7 +6,6 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// The point of `patch` at `(u, v)`.
 fn patch_point(patch: &SolvedSurfaceGeometry, u: f64, v: f64) -> Point3 {
     let SolvedSurfaceGeometry::Nurbs(surface) = patch else {
         panic!("a sweep patch is a NURBS surface");

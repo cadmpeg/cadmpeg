@@ -37,8 +37,6 @@ fn point(geometry: &SolvedCurveGeometry, parameter: f64) -> Point3 {
     .expect("finite point")
 }
 
-/// The cache at `s` is the source at `start + s` for a true sense and at
-/// `end - s` for a false sense, over the whole local domain.
 fn assert_local(source: &SolvedCurveGeometry, range: [f64; 2]) {
     let [start, end] = range;
     for sense in [true, false] {

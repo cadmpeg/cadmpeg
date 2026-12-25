@@ -13,7 +13,6 @@ use std::num::NonZeroUsize;
 mod face_slots;
 use face_slots::FaceSlots;
 
-/// Decoded polygon in topological-vertex visit order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Polygon {
     pub(crate) corners: Vec<(u32, Option<u32>)>,
@@ -35,17 +34,10 @@ struct Face {
     attributes: Vec<u32>,
 }
 
-/// One of the eight face-attribute-mask contexts a dual face consumes its mask
-/// from. A face of degree `d` takes context `min(7, max(0, d - 2))`: degrees one
-/// and two occur at non-manifold display seams and share context zero, degrees
-/// three through nine take contexts one through seven in turn, and every higher
-/// degree shares context seven.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct AttributeMaskContext(u8);
 
 impl AttributeMaskContext {
-    /// The context whose mask spans three lanes: a low 30-bit lane, the next
-    /// 30 bits, and the upper four bits.
     const COMBINED: Self = Self(7);
 
     fn of(degree: NonZeroUsize) -> Option<Self> {
@@ -61,7 +53,6 @@ impl AttributeMaskContext {
     }
 }
 
-/// Attribute-mask symbol lanes consumed while faces are created.
 pub(crate) struct AttributeMaskLanes<'a> {
     pub(crate) small: [&'a [i32]; 8],
     pub(crate) context_7_next_30: &'a [i32],
@@ -69,7 +60,6 @@ pub(crate) struct AttributeMaskLanes<'a> {
     pub(crate) large_words: &'a [i32],
 }
 
-/// Split-face symbol lanes consumed while reconstructing connectivity.
 #[derive(Clone, Copy)]
 pub(crate) struct SplitLanes<'a> {
     pub(crate) faces: &'a [i32],
@@ -639,7 +629,6 @@ impl Decoder<'_> {
     }
 }
 
-/// Reconstruct polygon connectivity from the JT topological dual-mesh lanes.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     degrees: [&[i32]; 8],

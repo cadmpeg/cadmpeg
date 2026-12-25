@@ -1492,8 +1492,6 @@ fn compact_owner_does_not_type_unresolved_edge_references_as_vertices() {
     );
 }
 
-/// Two edge nodes whose endpoints are `records`, in that order, name the same
-/// two vertex identities.
 #[track_caller]
 fn assert_edge_pair_shares_vertex_identities(
     native: &crate::native::CatiaNative,

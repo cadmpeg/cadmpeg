@@ -11,7 +11,6 @@ use crate::document::Topology;
 use crate::ids::BodyId;
 use crate::schema::ArenaRecord;
 
-/// The string values of the `serde_json::Value` of `value`, sorted.
 fn json_strings(value: &impl Serialize) -> Vec<String> {
     let json = crate::hash::finite_json::to_json_value(value).unwrap();
     let mut found = Vec::new();
@@ -155,12 +154,10 @@ fn string_values_of_each_record_are_the_strings_of_its_json_value() {
     assert!(records > 0);
 }
 
-/// The id that the copy in [`two_cubes`] gives to the record `id`.
 fn copied(id: &str) -> String {
     format!("{id}-copy")
 }
 
-/// The unit cube beside a copy of it, and the ids of the cube.
 fn two_cubes() -> (Topology, BTreeSet<String>) {
     let mut topology = crate::examples::unit_cube().unwrap().geometry;
     let own = ids(&topology);
@@ -240,9 +237,6 @@ fn a_body_reaches_what_its_records_name_but_not_the_parents_of_a_named_record() 
     assert_eq!(reached(&topology, &[cube, copy]).unwrap(), ids(&topology));
 }
 
-/// The ids `bodies` reach where a record names each string value of its
-/// JSON rendering that is another record's id, other than a reference to
-/// its parent.
 fn string_reach(topology: &Topology, bodies: &[BodyId]) -> BTreeSet<String> {
     use cadmpeg_core::serde_erase::ErasedSerialize;
     use std::collections::{HashMap, HashSet};
@@ -300,8 +294,6 @@ fn string_reach(topology: &Topology, bodies: &[BodyId]) -> BTreeSet<String> {
     held
 }
 
-/// `topology` with every id that `rename` maps rewritten, through the JSON
-/// rendering.
 fn renamed(topology: &Topology, rename: impl Fn(&str) -> Option<String>) -> Topology {
     let mut text = serde_json::to_string(topology).unwrap();
     for id in ids(topology) {

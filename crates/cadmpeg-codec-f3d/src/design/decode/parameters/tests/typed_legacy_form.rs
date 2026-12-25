@@ -6,8 +6,6 @@ use super::*;
 
 const PARAMETER_OWNER_TYPE: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
 
-/// The typed parameter forms, which differ in the zero run after the indexed
-/// header.
 #[derive(Clone, Copy)]
 enum Form {
     Compact,
@@ -15,8 +13,6 @@ enum Form {
 }
 
 impl Form {
-    /// Offset of the owner reference, where the payload after the zero run
-    /// and the source ordinal begins.
     fn owner_at(self) -> usize {
         let zero_run = match self {
             Form::Compact => 15,
@@ -48,10 +44,6 @@ const RADIUS: Fields<'static> = Fields {
     value: 0.2,
 };
 
-/// An owned typed parameter frame: the indexed header, the zero run of
-/// `form`, the source ordinal, the typed owner reference with its zero flag
-/// bytes, the expression and five zero bytes, the source kind, the unit, the
-/// name, the evaluated scalar, and the 52-byte typed parameter tail.
 fn typed_frame(form: Form, fields: &Fields<'_>) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&3u32.to_le_bytes());
@@ -182,7 +174,6 @@ fn the_scalar_offset_parity_separates_the_two_typed_forms() {
     }
 }
 
-/// A named change to a frame.
 type Mutation = (&'static str, Box<dyn Fn(&mut Vec<u8>)>);
 
 #[test]

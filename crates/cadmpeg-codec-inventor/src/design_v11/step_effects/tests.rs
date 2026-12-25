@@ -23,9 +23,6 @@ fn feature_id(key: &str) -> FeatureId {
     FeatureId::mint(format!("inventor:design:feature#{key}")).expect("feature id")
 }
 
-/// A feature that stays native states its step's class as the option
-/// `inventor:step_effect` exactly when the reader classified the step; a
-/// feature whose step is not classified carries no option.
 #[test]
 fn native_features_state_the_class_of_a_classified_step() {
     let keys = [

@@ -110,7 +110,6 @@ fn read_sum(
     with_test_context(|ctx| super::read_sum(ctx, data, reader, scale, archive, depth))
 }
 
-/// Appends the knot count and each knot.
 fn push_knots(bytes: &mut Vec<u8>, knots: &[f64]) {
     push_i32(bytes, i32::try_from(knots.len()).expect("test count"));
     for knot in knots {
@@ -476,8 +475,6 @@ fn curve_versions_cross_archive_bands_and_consume_tag_gate() {
     }
 }
 
-/// The pole reader refuses a non-finite pole at the pole's first byte, so the
-/// refusal names the coordinate triple it read and not the byte after it.
 #[test]
 fn a_nonfinite_pole_is_refused_at_the_pole_first_byte() {
     let mut bytes = vec![0xa5, 0xa5, 0xa5];
@@ -500,9 +497,6 @@ fn a_nonfinite_pole_is_refused_at_the_pole_first_byte() {
     ));
 }
 
-/// `read_knots` refuses a non-finite knot and a decreasing knot under one text,
-/// and both name the first byte of the knot that failed rather than the byte
-/// after it.
 #[test]
 fn an_invalid_knot_is_refused_at_the_knot_first_byte() {
     for values in [[0.0_f64, 1.0, f64::NAN], [0.0_f64, 1.0, 0.5]] {
@@ -547,8 +541,6 @@ fn checked_source_knots_reconstruct_without_scalar_readmission() {
     assert_eq!(reconstructed.as_slice(), expected.as_slice());
 }
 
-/// `read_poles` refuses a pole whose scaled coordinate overflows at the pole's
-/// first byte rather than at the byte after it.
 #[test]
 fn an_unscalable_pole_is_refused_at_the_pole_first_byte() {
     let mut bytes = vec![0xa5, 0xa5, 0xa5];

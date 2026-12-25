@@ -198,7 +198,6 @@ fn an_unstored_input_has_no_cached_resolution() {
 const DESIGN: &str = "f3d:Design/BulkStream.dat";
 const PASTE: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#10";
 
-/// What the source suffixes 7 and 8 of a paste in the stream `stream` name.
 fn copied_from(
     stream: &str,
     bindings: Vec<DesignBodyBinding>,

@@ -20,7 +20,6 @@ fn rejects_paired_frame(findings: &[cadmpeg_ir::report::check::Finding]) -> bool
     })
 }
 
-/// A `ComponentInsert` scope at record 169 with a construction and a matrix.
 fn constructed_insert_scope(
     frame_length: u64,
     reference_count_at: u64,
@@ -67,7 +66,6 @@ fn constructed_insert_scope(
     scope
 }
 
-/// A unit cube that holds `scope` and the two record headers it names.
 fn constructed_insert_ir(scope: DesignParameterScope) -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     {

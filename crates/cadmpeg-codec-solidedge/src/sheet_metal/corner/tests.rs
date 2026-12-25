@@ -8,7 +8,6 @@ use cadmpeg_ir::design::options::NativeOption;
 
 use crate::test_support::{kind_document, Operand, Slot};
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 fn decode(slots: &[(usize, Slot)]) -> DecodeResult {

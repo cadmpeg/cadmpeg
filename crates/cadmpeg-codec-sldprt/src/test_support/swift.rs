@@ -52,8 +52,6 @@ pub(crate) fn empty_hole_pattern_nominal_fixture() -> Vec<u8> {
     )
 }
 
-/// A part with one triangle body whose Keywords history is `keywords` and whose
-/// `SWIFT/Schema` stream holds a diameter annotation.
 fn swift_part(keywords: &[u8]) -> Vec<u8> {
     let body = triangle_sheet(&[owned_triangle(0, 700, 0.0)]).stream_body();
     let mut source = sldprt_with_body(&body);
@@ -70,17 +68,12 @@ fn push_hole_pattern_swift(source: &mut Vec<u8>) {
     ));
 }
 
-/// A Keywords history that holds one note.
 pub(crate) const NOTE_KEYWORDS: &[u8] = br#"<Keywords Name="Part"><Configuration Name="Default" SourceIndex="0"/><Note Name="Note1" Type="Note">REMOVE ALL BURRS</Note></Keywords>"#;
 
-/// A part whose Keywords history holds a note and whose `SWIFT/Schema` stream
-/// holds the diameter annotation of [`empty_hole_pattern_nominal_fixture`].
 pub(crate) fn note_and_swift_fixture() -> Vec<u8> {
     swift_part(NOTE_KEYWORDS)
 }
 
-/// A part with no body whose `SWIFT/Schema` stream holds the diameter
-/// annotation of [`empty_hole_pattern_nominal_fixture`].
 pub(crate) fn faceless_swift_fixture() -> Vec<u8> {
     let mut source = outer_header();
     push_hole_pattern_swift(&mut source);

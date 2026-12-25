@@ -20,8 +20,6 @@ pub(super) fn push_header(bytes: &mut Vec<u8>, class_tag: &[u8; 3], record_index
     bytes.extend_from_slice(&record_index.to_le_bytes());
 }
 
-/// A wide locator `index` with its typed path `index + 1` and wrapper
-/// `index + 2`, owned by scope `scope_record_index`.
 pub(super) fn push_wide_operand_path(
     bytes: &mut Vec<u8>,
     index: u32,
@@ -61,8 +59,6 @@ pub(super) fn push_wide_operand_path(
     push_marked(bytes, index + 1);
 }
 
-/// An 850-byte compact wide scope (record 10) with its owners first, its two
-/// operand frames and two wide operand paths after its paired header.
 fn compact_wide_scope_fixture(
     owners_first: bool,
 ) -> (Vec<u8>, DesignParameterScope, [DesignParameterOwner; 6]) {

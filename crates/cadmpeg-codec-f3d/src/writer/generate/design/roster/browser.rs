@@ -393,26 +393,15 @@ const ROWS: [(TypeRow, &[u32]); 41] = [
     ),
 ];
 
-/// The browser root.
 const ROOT: u32 = 0;
-/// The component node.
 const COMPONENT_NODE: u32 = 1;
-/// The document-settings folder.
 const SETTINGS_FOLDER: u32 = 2;
-/// The relationships entry, the parent of entries 11 to 14.
 const RELATIONSHIPS: u32 = 10;
-/// The document-structure entry.
 const DOCUMENT_STRUCTURE: u32 = 29;
-/// The Browser records.
 const RECORDS: u32 = 31;
-/// The key of the browser root and its closing name.
 const ROOT_KEY: &str = "PersistBrowserRootId";
-/// The kind name of the document-structure entry.
 const DOCUMENT_STRUCTURE_KIND: &str = "Na::DocumentStructureTypeBrowserEntry";
 
-/// A browser entry: the Browser record, the Design record it shows, its
-/// position among the entries of that Design record, its parent, and its
-/// kind name.
 struct Entry {
     record: u32,
     shown: u32,
@@ -477,7 +466,6 @@ const ENTRIES: [Entry; 28] = [
     entry(30, 2, SETTINGS_FOLDER),
 ];
 
-/// The Browser segment's type table and records.
 pub(super) struct Browser {
     table: TypeTable,
     records: DesignRecords,

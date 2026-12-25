@@ -27,8 +27,6 @@ use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_protein_with_generated_sketch_dimension,
 };
 
-/// A writer of a format that stores one definition per file. It keeps the
-/// document of each output it plans.
 #[derive(Default)]
 struct PlannedDocuments {
     documents: Mutex<Vec<CadIr>>,
@@ -73,7 +71,6 @@ impl EncoderBackend for PlannedDocuments {
     }
 }
 
-/// The ids of the design records and bodies of `ir`.
 fn record_ids(ir: &CadIr) -> BTreeSet<String> {
     let design = &ir.design;
     design

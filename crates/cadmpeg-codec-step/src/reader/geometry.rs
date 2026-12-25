@@ -57,11 +57,7 @@ const EPS_GEOMETRY_READ_COARSE_GEOMETRY: f64 = 1.0e-6;
 const EPS_GEOMETRY_READ_GEOMETRY: f64 = 1.0e-9;
 const EPS_GEOMETRY_READ_EXACT_GEOMETRY: f64 = 1.0e-12;
 
-/// The evaluation work that the splines of all offset curves of a file may use, where the
-/// share of its records is less.
 const OFFSET_FIT_WORK: usize = 1 << 26;
-/// The share of one record in the work of [`OFFSET_FIT_WORK`]. A control point is a record, and
-/// adds one span to a spline and to each offset of it.
 const OFFSET_FIT_WORK_PER_RECORD: usize = 1 << 10;
 
 macro_rules! geometry_or_none {
@@ -73,7 +69,6 @@ macro_rules! geometry_or_none {
     };
 }
 
-/// A free carrier of the current geometry, by its position in its arena.
 #[derive(Clone, Copy)]
 enum FreeCarrier {
     Curve(usize),
@@ -81,8 +76,6 @@ enum FreeCarrier {
     Surface(usize),
 }
 
-/// Associates `carrier` with the STEP record `id` where it has no association
-/// yet, and states the record's name as the carrier's `name` attribute.
 fn attach_geometry_source(ir: &mut CadIr, carrier: FreeCarrier, id: u64, name: Option<&str>) {
     let (source, named) = match carrier {
         FreeCarrier::Curve(index) => {
@@ -116,15 +109,12 @@ fn attach_geometry_source(ir: &mut CadIr, carrier: FreeCarrier, id: u64, name: O
     }
 }
 
-/// A carrier that a source attribute can name.
 enum NamedCarrier {
     Curve(CurveId),
     Point(PointId),
     Surface(SurfaceId),
 }
 
-/// States a representation item's `name` as a `name` attribute of the
-/// carrier read from it.
 fn push_name_attribute(ir: &mut CadIr, carrier: NamedCarrier, name: String) {
     let (key, target) = match carrier {
         NamedCarrier::Curve(id) => (
@@ -157,20 +147,11 @@ pub(super) struct GeometryData {
     pub(super) units: UnitScales,
     pub(super) length_unit_record: crate::native::StepLengthUnitRecord,
     pub(super) uncertainties: ContextUncertainties,
-    /// The tessellated curve sets whose curves stay in the coordinates of the
-    /// set, because its containers give it no one placement.
     pub(super) unplaced_curve_sets: BTreeSet<u64>,
 }
 
-/// The linear uncertainties the representation contexts state, in
-/// millimetres.
 pub(super) struct ContextUncertainties {
-    /// The length candidates of each `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT`,
-    /// sorted ascending, keyed by the context record.
     pub(super) by_context: BTreeMap<u64, Vec<PositiveLength>>,
-    /// The distinct candidates of all contexts, sorted ascending, and the
-    /// count of unresolved measures, when more than one candidate is
-    /// distinct.
     pub(super) disagreement: Option<(Vec<PositiveLength>, usize)>,
 }
 
@@ -202,7 +183,6 @@ pub(super) fn placement_transform(
     Transform::affine(rows)
 }
 
-/// Infer the carrier interval trimmed by each edge's endpoint vertices.
 pub(super) fn infer_edge_parameter_ranges(
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
@@ -364,9 +344,6 @@ fn conic_irreducible_offset(
     offset.is_finite().then_some(offset)
 }
 
-/// The interval on `curve` that runs along its parameter from the first to the
-/// second of `ends`, each a point met within the distance next to it. `closed`
-/// where both ends are one vertex.
 pub(super) fn directed_curve_range(
     ctx: &DecodeContext<'_>,
     index: &cadmpeg_ir::index::ModelIndex<'_>,
@@ -384,9 +361,6 @@ pub(super) fn directed_curve_range(
     ))
 }
 
-/// The range of an edge between the `parameters` of its start and its end on a
-/// curve that repeats with `period`. A `closed` edge spans one period, and an
-/// open edge whose ends have one parameter has no range.
 fn edge_parameter_range(
     period: Option<IncreasingParameterInterval>,
     parameters: [f64; 2],
@@ -426,9 +400,7 @@ impl UnitScales {
     }
 }
 
-/// The conics whose parameter is an angle.
 const ANGLE_CURVES: [&str; 2] = ["CIRCLE", "ELLIPSE"];
-/// The curves whose parameter has no unit.
 const UNITLESS_CURVES: [&str; 7] = [
     "PARABOLA",
     "HYPERBOLA",
@@ -438,9 +410,7 @@ const UNITLESS_CURVES: [&str; 7] = [
     "QUASI_UNIFORM_CURVE",
     "BEZIER_CURVE",
 ];
-/// The curves that take the parameter of the curve that they name.
 const DERIVED_CURVES: [&str; 3] = ["CURVE_REPLICA", "TRIMMED_CURVE", "OFFSET_CURVE_3D"];
-/// The curves that take the parameter of their basis curve.
 const SURFACE_CURVES: [&str; 3] = ["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"];
 
 fn resolve_source_curve_parameter_scales(
@@ -2744,9 +2714,6 @@ fn decode_tessellated_curve_sets(
     Ok(unplaced)
 }
 
-/// What holds each tessellated item, the sets and the occurrences that draw it
-/// directly, and the placements that a `REPOSITIONED_TESSELLATED_ITEM` gives to
-/// what it contains.
 struct TessellatedContainers<'a> {
     exchange: &'a Exchange,
     placements: &'a BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
@@ -2784,8 +2751,6 @@ impl<'a> TessellatedContainers<'a> {
         }
     }
 
-    /// At most two distinct placements of `id`, `None` for one that does not
-    /// resolve.
     fn placements(
         &mut self,
         id: u64,
@@ -2903,11 +2868,6 @@ pub(super) fn associate_free_geometric_set_members(
     }
 }
 
-/// Associate carriers that are listed directly by a STEP representation but
-/// are not owned by committed topology. A representation item is an explicit
-/// source owner for free geometry; without this association the generic IR
-/// reachability check would misclassify a valid standalone carrier as an
-/// orphan.
 pub(super) fn associate_free_representation_members(
     exchange: &Exchange,
     ir: &mut CadIr,
@@ -2929,10 +2889,6 @@ pub(super) fn associate_free_representation_members(
     }
 }
 
-/// Associate geometry that is owned by presentation records rather than by a
-/// shape representation. A style is a source owner even when its style
-/// assignment has no surface colour, and an annotation plane owns each
-/// referenced surface used to construct that plane.
 pub(super) fn associate_free_presentation_carriers(
     exchange: &Exchange,
     ir: &mut CadIr,
@@ -2984,7 +2940,6 @@ fn associate_presentation_carrier(
     attach_unowned_carrier(ir, index, owned, (target, source_id), name.as_deref());
 }
 
-/// The non-empty name of the carrier record `target`.
 fn carrier_name(
     exchange: &Exchange,
     target: u64,
@@ -3008,8 +2963,6 @@ fn carrier_name(
         .filter(|name| !name.is_empty())
 }
 
-/// Makes `source_id` the source of each carrier of `target` that no topology
-/// owns.
 fn attach_unowned_carrier(
     ir: &mut CadIr,
     index: &CarrierIndex,
@@ -3075,7 +3028,6 @@ fn transformation_parameter<'a>(
     (index < attribute_count).then(|| &parameters[offset + index])
 }
 
-/// One leaf curve carrier entity dispatched by the STEP reader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LeafCurveEntity {
     Line,
@@ -3136,7 +3088,6 @@ impl LeafCurveEntity {
     }
 }
 
-/// One leaf surface carrier entity dispatched by the STEP reader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LeafSurfaceEntity {
     Plane,
@@ -3197,8 +3148,6 @@ impl LeafSurfaceEntity {
     }
 }
 
-/// The entity name of `record` where it is a direction, vector, placement,
-/// curve, or surface that the geometry stage reads.
 pub(super) fn non_point_geometry(record: &RawRecord) -> Option<&'static str> {
     entity_type(
         record,
@@ -3436,10 +3385,6 @@ pub(super) fn associate_replica_bases(exchange: &Exchange, ir: &mut CadIr, index
     }
 }
 
-/// Associate surfaces referenced only as PCURVE supports with their STEP
-/// PCURVE records. The canonical pcurve stores its parameter-space geometry
-/// inline, so this source association preserves reachability of the separate
-/// support carrier.
 pub(super) fn associate_pcurve_supports(exchange: &Exchange, ir: &mut CadIr, index: &CarrierIndex) {
     let mut owned_pcurves = BTreeSet::new();
     for pcurve in ir
@@ -3495,15 +3440,6 @@ pub(super) fn associate_pcurve_supports(exchange: &Exchange, ir: &mut CadIr, ind
     }
 }
 
-/// Associate surfaces listed by retained `SURFACE_CURVE` records.
-///
-/// The associated-geometry list normally contains PCURVE records, but some
-/// producers write the surface carriers directly. The IR stores the 3D basis
-/// curve rather than the STEP wrapper, so this pass projects the wrapper's
-/// surface dependencies onto the retained IR surfaces. Only wrappers that
-/// participate in topology or an explicit free-geometry/presentation owner
-/// are considered; an unrelated record with the same basis curve is not an
-/// ownership proof.
 pub(super) fn associate_surface_curve_supports(
     exchange: &Exchange,
     ir: &mut CadIr,
@@ -3749,7 +3685,6 @@ fn resolve_unit_scales(
     })
 }
 
-/// A missing key has no candidate; `None` marks a final scale conflict.
 fn add_unit_candidate(
     candidates: &mut BTreeMap<u64, Option<PositiveReal>>,
     id: u64,
@@ -3839,7 +3774,6 @@ pub(super) fn representation_context(record: &RawRecord) -> Option<u64> {
         .find_map(Value::reference)
 }
 
-/// Millimetres per length unit and radians per plane-angle unit of a context.
 pub(super) fn context_unit_scales(
     id: u64,
     exchange: &Exchange,
@@ -4021,7 +3955,6 @@ fn plane_angle_scale(
     Ok(unique_scale(&scales))
 }
 
-/// The radian measure of one degree.
 const DEGREE_RADIANS: f64 = std::f64::consts::PI / 180.0;
 
 /// A stated degree factor within this fraction of `π/180` agrees with it.
@@ -4030,7 +3963,6 @@ const DEGREE_RADIANS: f64 = std::f64::consts::PI / 180.0;
 /// `1/57.3` approximation (about 7.4e-5).
 const DEGREE_FACTOR_RELATIVE_TOLERANCE: f64 = 1.0e-9;
 
-/// Whether `record` is a plane-angle `CONVERSION_BASED_UNIT` named `degree`.
 fn is_degree_unit(record: &RawRecord, exchange: &Exchange) -> bool {
     if record.partial("PLANE_ANGLE_UNIT").is_none() {
         return false;
@@ -4046,8 +3978,6 @@ fn is_degree_unit(record: &RawRecord, exchange: &Exchange) -> bool {
         .is_ok_and(|name| name.trim().eq_ignore_ascii_case("degree"))
 }
 
-/// The radian factor a `CONVERSION_BASED_UNIT` states: its conversion
-/// factor's value times the resolved scale of the factor's unit.
 fn stated_conversion_radians(
     record: &RawRecord,
     exchange: &Exchange,
@@ -4072,9 +4002,6 @@ fn stated_conversion_radians(
     Ok(unit_scale_radians(base_id, exchange, active, ctx)?.map(|base| value * base.get()))
 }
 
-/// One loss for each plane-angle unit named `degree` whose stated radian
-/// factor differs from `π/180` by more than
-/// [`DEGREE_FACTOR_RELATIVE_TOLERANCE`]; the reader takes `π/180`.
 fn degree_factor_corrections(
     exchange: &Exchange,
     losses: &mut Vec<LossNote>,
@@ -4175,15 +4102,6 @@ pub(super) fn si_prefix(prefix: &str) -> Option<f64> {
     })
 }
 
-/// Resolve one `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT` to the linear uncertainty
-/// candidates it contributes, in millimetres, and the number of its measures
-/// that did not resolve.
-///
-/// STEP scopes an uncertainty to its representation context, so each context
-/// contributes for itself. One `distance_accuracy_value` name makes that value
-/// the only contribution of the context. Every other context contributes each
-/// of its resolvable length measures. `linear_uncertainty` merges the equal
-/// contributions of all contexts and decides what a disagreement means.
 fn context_length_uncertainties(
     context: &RawRecord,
     exchange: &Exchange,
@@ -4242,7 +4160,6 @@ fn context_length_uncertainties(
     Ok((measures, unresolved))
 }
 
-/// The document projection of the per-context linear uncertainty candidates.
 enum LinearUncertainty {
     /// One distinct candidate, in millimetres.
     Value(PositiveLength),
@@ -4258,7 +4175,6 @@ enum LinearUncertainty {
     },
 }
 
-/// The document projection and the sorted candidates of each context.
 fn linear_uncertainty(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
@@ -4316,8 +4232,6 @@ fn trim_parameter(
     select_trim_parameter(parameter, cartesian, context)
 }
 
-/// The parameter value and the point reference that one trim of a
-/// `TRIMMED_CURVE` states, alone or in a list.
 pub(super) fn trim_selectors(value: &Value) -> (Option<&Value>, Option<&Value>) {
     match value {
         Value::List(values) => (
@@ -4344,10 +4258,6 @@ fn trimmed_curve_parameter_range(
     directed_parameter_range(period, start, end, sense).0
 }
 
-/// Orders a directed STEP trim. A closed basis may cross its parameter seam, so
-/// the endpoint that follows the declared traversal moves onto the next branch
-/// of the periodic `domain` first. The flag is true when the trim follows
-/// increasing parameters.
 fn directed_parameter_range(
     domain: Option<[f64; 2]>,
     mut start: f64,
@@ -4880,8 +4790,6 @@ fn apll_point_coordinates(
     FinitePoint3::new(point)
 }
 
-/// The cause of giving up a point whose coordinates `value` the reader does
-/// not decode: a list of one to three numbers conforms to the point's form.
 fn coordinates_cause(value: Option<&Value>) -> Cause {
     match value.and_then(Value::list) {
         Some(values)
@@ -4902,7 +4810,6 @@ fn named_coordinates2(record: &RawRecord, name: &str, index: usize) -> Option<Po
     Some(Point2::new(values[0].number()?, values[1].number()?))
 }
 
-/// A list of exactly `N` numbers.
 fn fixed_numbers<const N: usize>(value: Option<&Value>) -> Option<[f64; N]> {
     let values = value?.list()?;
     if values.len() != N {
@@ -5596,8 +5503,6 @@ fn procedural_surface_parameter_scales(
     }
 }
 
-/// The geometry a surface on `support` states before its construction is
-/// attached: that of its support, where the support states one.
 fn copied_surface(support: Option<&SolvedSurfaceGeometry>) -> SolvedSurfaceGeometry {
     support
         .cloned()
@@ -5812,8 +5717,6 @@ fn directrix_geometry_parameter_scale(
     }
 }
 
-/// The control points of a `POLYLINE` record and the knots of its degree-one
-/// spline.
 fn polyline_lanes<P>(
     record: &RawRecord,
     point: impl Fn(u64) -> Option<P>,
@@ -6257,15 +6160,12 @@ fn base_axis_2d(
     }
 }
 
-/// The text that follows an invalid-geometry message: the reason the carrier
-/// constructor gave, where it gave one.
 fn rejection(reason: Option<String>) -> String {
     reason
         .map(|reason| format!(": {reason}"))
         .unwrap_or_default()
 }
 
-/// The instances that the parameters of `record` reference directly.
 fn direct_references(record: &RawRecord) -> Vec<u64> {
     record
         .partials
@@ -6289,8 +6189,6 @@ fn optional_direction(
 #[cfg(test)]
 pub(crate) mod tests;
 
-/// Whether a `TOROIDAL_SURFACE` record states a negative major radius, which
-/// names the torus of its magnitude with the opposite normal.
 pub(super) fn reversed_torus_record(record: &RawRecord) -> bool {
     record.partial("DEGENERATE_TOROIDAL_SURFACE").is_none()
         && named_parameter(record, "TOROIDAL_SURFACE", 2)

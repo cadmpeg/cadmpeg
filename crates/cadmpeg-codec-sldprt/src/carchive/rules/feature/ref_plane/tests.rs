@@ -4,8 +4,6 @@ use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Values that hold the bytes `00 81` (the class tag of map index `0x100`), then a declared
-/// reference plane and its name object when `named`.
 fn values_then_plane(named: bool) -> (Vec<u8>, usize) {
     let mut bytes = vec![0x3f, 0x00, 0x81, 0x9e, 0xe4, 0x1a, 0xd6, 0x27];
     bytes.extend([0; 8]);
@@ -32,7 +30,6 @@ fn a_named_object_after_values_passes_a_class_tag_in_the_values() {
     assert_eq!(next_named(&values_then_plane(false).0), None);
 }
 
-/// An angle (f64), a byte `flag` and a declared object.
 fn angle_then_object(angle: f64, flag: u8) -> Vec<u8> {
     let mut bytes = angle.to_le_bytes().to_vec();
     bytes.push(flag);
@@ -72,8 +69,6 @@ fn a_plane_by_references_can_end_with_a_zero_word_and_an_object_pointer() {
     assert!(!ends(1, &object));
 }
 
-/// A declared plane data object of `class` up to its references: a point and normal, no frame, the
-/// box and the words of a file from 12000.
 fn plane_data(class: &str) -> Vec<u8> {
     let mut bytes = declaration(class);
     bytes.extend([0; 6 * 8]);
@@ -84,7 +79,6 @@ fn plane_data(class: &str) -> Vec<u8> {
     bytes
 }
 
-/// Reads the object at the start of `bytes` with `known` classes; returns where it ended.
 fn plane_end(bytes: &[u8], known: &[(u32, &str)]) -> Result<usize, crate::carchive::reader::Stop> {
     let known = known
         .iter()
@@ -95,7 +89,6 @@ fn plane_end(bytes: &[u8], known: &[(u32, &str)]) -> Result<usize, crate::carchi
     })
 }
 
-/// A declared `moAbsolutePoint_c`: three f64.
 fn point_reference() -> Vec<u8> {
     let mut bytes = declaration("moAbsolutePoint_c");
     bytes.extend([0; 24]);

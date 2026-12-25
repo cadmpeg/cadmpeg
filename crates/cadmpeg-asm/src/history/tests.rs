@@ -491,8 +491,6 @@ fn record_bytes(name: &str) -> Vec<u8> {
     out
 }
 
-/// A `BinaryFile8` stream with an empty history partition flag, and the
-/// `(offset, length)` of each record after the header.
 fn stream(names: &[&str]) -> (Vec<u8>, Vec<(usize, usize)>) {
     let mut bytes = b"ASM BinaryFile8".to_vec();
     bytes.resize(crate::layout::asmheader_binaryfile8::LEN, 0);
@@ -521,7 +519,6 @@ fn archive(
     })?
 }
 
-/// Two active records, then archived records with revisions 2 and 3.
 fn archived_fixture() -> (Vec<u8>, Vec<(usize, usize)>) {
     stream(&["face", "edge", "loop", "coedge"])
 }
@@ -714,7 +711,6 @@ fn archive_refuses_a_repeated_revision_id() {
     assert!(archive(&states, &bytes).unwrap().is_none());
 }
 
-/// A `delta_state` record with the given header integers and one board.
 fn delta_state(width: RefWidth, header: [i64; 8], changes: &[(i64, i64)]) -> Vec<u8> {
     let mut out = vec![0x0d, 0x0b];
     out.extend_from_slice(b"delta_state");

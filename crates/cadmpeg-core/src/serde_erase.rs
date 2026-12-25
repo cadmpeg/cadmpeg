@@ -275,7 +275,6 @@ pub trait ErasedSerializeStructVariant {
     fn erased_end(self: Box<Self>) -> Result<(), SerError>;
 }
 
-/// Keeps a concrete error in `slot` and returns the erased error that stands for it.
 fn keep_error<T, E, W>(
     slot: &mut Option<E>,
     result: Result<T, E>,
@@ -748,7 +747,6 @@ impl Serialize for WrapSerialize<'_> {
     }
 }
 
-/// Where a concrete serializer leaves its value or its error.
 struct Outcome<'a, OkT, ErrT> {
     ok: &'a mut Option<OkT>,
     error: &'a mut Option<ErrT>,
@@ -772,7 +770,6 @@ impl<OkT, ErrT: fmt::Display> Outcome<'_, OkT, ErrT> {
     }
 }
 
-/// The compound state of a serialization that `S` started.
 type CompoundOf<'a, C, S> =
     ConcreteCompound<'a, C, <S as Serializer>::Ok, <S as Serializer>::Error>;
 
@@ -1954,7 +1951,6 @@ impl<'de> Deserializer<'de> for DeAdapter<'_, 'de> {
     }
 }
 
-/// Runs `call` over a concrete error slot and returns its refusal in the concrete error type.
 fn with_error_slot<E: de::Error>(
     call: impl FnOnce(&mut Option<E>) -> Result<(), DeError>,
 ) -> Result<(), E> {

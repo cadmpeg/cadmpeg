@@ -7,8 +7,6 @@ use crate::test_support::*;
 use cadmpeg_core::json;
 use serde_json::Value;
 
-/// A synthetic box body in metres: twelve straight edges and six planar faces whose
-/// `orientation` says whether the outward side follows the stored surface normal.
 fn box_body(low: [f64; 3], high: [f64; 3], tag: &str) -> (Vec<Value>, Vec<Value>) {
     let corner = |i: usize| -> [f64; 3] {
         std::array::from_fn(|axis| {
@@ -166,7 +164,6 @@ fn up_to_next_takes_a_slanted_planar_end_over_the_complete_profile() {
     );
 }
 
-/// The `UP_TO_NEXT` bundle with a second body in the rollback state.
 fn up_to_next_with_body(kind: &str, consumed: bool, low: [f64; 3], high: [f64; 3]) -> Vec<u8> {
     changed(&up_to_next("REMOVE", None), |path, value| {
         if path.ends_with("bodydetails/2.json") {
@@ -343,7 +340,6 @@ fn up_to_next_refuses_a_narrow_recess_and_an_uncovered_profile_interior() {
     }
 }
 
-/// The `UP_TO_NEXT` bundle whose profile sketch is one full circle in the box's footprint plane.
 fn up_to_next_circle(center: [f64; 2], radius: f64) -> Vec<u8> {
     changed(&up_to_next("REMOVE", None), |path, value| {
         if path.ends_with("features.json") {

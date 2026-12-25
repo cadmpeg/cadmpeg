@@ -87,7 +87,6 @@ fn decode_accounts_for_unresolved_legacy_entity_runs() {
     }));
 }
 
-/// The decode of a file whose only stream before the geometry is `run`.
 fn decode(run: &Run) -> DecodeResult {
     let mut bytes = zero_entity_catpart();
     bytes.extend(run.closed());
@@ -229,7 +228,6 @@ fn a_string_outside_the_table_does_not_transfer() {
     assert!(has_loss(&decoded, "history.legacy-names-unresolved"));
 }
 
-/// One value record per type, each with a stored name.
 fn named_values() -> Run {
     let mut run = Run::new(&[]);
     run.identity(1).value_head("LENGTH", 10);

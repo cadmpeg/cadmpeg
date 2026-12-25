@@ -86,7 +86,6 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     EditableDecodeResult::from(decode_prt(bytes))
 }
 
-/// Decode a part whose feature history holds one operation with `record`.
 #[track_caller]
 fn decode_single_operation(label: &str, record: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     let part = crate::test_support::test_om::composed_feature_history_payload(
@@ -271,8 +270,6 @@ fn legacy_cfb_catalogues_each_reachable_stream_in_a_disjoint_logical_span() {
     assert!(!result.source_fidelity().retained_records().is_empty());
 }
 
-/// The messages of the compound deviations of `bytes` at decode, after checking
-/// that inspection states the same ones.
 fn legacy_deviations(bytes: &[u8]) -> Vec<String> {
     let noncanonical = crate::loss::NxLossCode::ContainerNoncanonical.kind();
     let messages = |losses: &[cadmpeg_ir::report::loss::LossNote]| -> Vec<String> {

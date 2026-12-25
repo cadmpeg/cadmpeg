@@ -11,13 +11,9 @@ use crate::feature::sheet_metal::{operands, SheetMetalProperty};
 use crate::feature::{PmDcFeature, PmDcFeatureProperty};
 use crate::pmdc::PmDcReference;
 
-/// Slots of the relief and transition records of a bend.
 const RELIEF_SLOT: usize = 4;
 const TRANSITION_SLOT: usize = 7;
 
-/// Binds each relief and transition length that `operation` states to the
-/// parameter that the relief or transition record of `record` names. A length
-/// whose reference names no parameter keeps its value.
 pub(super) fn bind<'a>(
     operation: &mut FeatureOperation,
     record: &PmDcFeature,

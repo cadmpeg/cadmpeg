@@ -19,7 +19,6 @@ use super::item::{did_you_mean, ArenaTarget, ParsedArena};
 use super::{cell, print_json};
 use crate::application::refusal::ApplicationError;
 
-/// Target selection for `query schema`.
 #[derive(Debug, Args)]
 pub(crate) struct SchemaArgs {
     /// Schema source; omit to list the neutral arenas.
@@ -33,7 +32,6 @@ pub(crate) struct SchemaArgs {
     raw: bool,
 }
 
-/// Source of a schema projection.
 #[derive(Debug, Subcommand)]
 enum SchemaTarget {
     /// Describe compiled IR types.
@@ -90,7 +88,6 @@ fn write_raw_schema(schema: &str) -> Result<()> {
     Ok(())
 }
 
-/// Runs `query schema`.
 pub(super) fn run(inputs: &InputCatalog, args: &SchemaArgs) -> Result<(), ApplicationError> {
     if args.raw && args.json {
         return Err(ApplicationError::from(anyhow::anyhow!(
@@ -176,8 +173,6 @@ fn compile_run(spec: Option<&str>, json: bool) -> Result<()> {
     }
 }
 
-/// A home's arena schemas and the arenas its schema requires. A home with no
-/// arenas has an object schema without `properties`.
 type HomeArenas<'a> = (&'a Map<String, Value>, std::collections::BTreeSet<&'a str>);
 
 fn arena_properties(schema: &Map<String, Value>) -> HomeArenas<'_> {
@@ -287,7 +282,6 @@ fn sidecar(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Prints one struct schema as a `field  type  required  description` table.
 fn print_type_table(element: &Value, defs: &Map<String, Value>) {
     let Some(properties) = element.get("properties").and_then(Value::as_object) else {
         println!("type\t{}", cell(&type_label(element, defs)));
@@ -338,8 +332,6 @@ fn element_label(node: &Value, defs: &Map<String, Value>) -> String {
     }
 }
 
-/// Compact one-line type label for a schema node. Follows a `$ref` one level
-/// to describe enums (tag key + every variant), never deeper.
 fn type_label(node: &Value, defs: &Map<String, Value>) -> String {
     if let Some(name) = ref_name(node) {
         let suffix = defs
@@ -393,9 +385,6 @@ fn type_label(node: &Value, defs: &Map<String, Value>) -> String {
     }
 }
 
-/// For a `oneOf` union: `(tagged by <key>, N variants: a, b, …)` when every
-/// variant carries the same const-valued property, else the variant shapes.
-/// For a plain string enum: `(enum: a, b, …)`.
 fn enum_suffix(def: &Value, defs: &Map<String, Value>) -> Option<String> {
     if let Some(values) = def.get("enum").and_then(Value::as_array) {
         let names: Vec<&str> = values.iter().filter_map(Value::as_str).collect();
@@ -431,8 +420,6 @@ fn enum_suffix(def: &Value, defs: &Map<String, Value>) -> Option<String> {
     ))
 }
 
-/// The property key that has a string `const` in every variant, with the
-/// const values in variant order.
 fn common_tag(variants: &[Value], defs: &Map<String, Value>) -> Option<(String, Vec<String>)> {
     let first = variants
         .first()?
@@ -472,7 +459,6 @@ fn common_tag(variants: &[Value], defs: &Map<String, Value>) -> Option<(String, 
     None
 }
 
-/// Transitive `$defs` referenced from `element`, for `--json` output.
 fn defs_closure(element: &Value, defs: &Map<String, Value>) -> Value {
     let mut wanted = std::collections::BTreeSet::new();
     let mut queue = vec![element];

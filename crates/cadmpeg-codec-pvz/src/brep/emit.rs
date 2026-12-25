@@ -42,38 +42,21 @@ use super::resolve::{domain_point, PcurveSlot, ENDPOINT_TOLERANCE};
 use super::topology::{self, Topology};
 use crate::loss::PvzLossCode;
 
-/// Factor between a measured endpoint residual and the face tolerance that
-/// admits it.
 const RESIDUAL_MARGIN: f64 = 1.5;
-/// Factor between the spread of the ends joined into a vertex and the
-/// vertex tolerance.
 const SPREAD_MARGIN: f64 = 1.5;
-/// Chord midpoints of one polyline pcurve that its fit tolerance is
-/// measured at.
 const CHORD_SAMPLES: usize = 64;
-/// Loop samples of a face that vote on the side of its embedded B-spline.
 const SIDE_SAMPLES: usize = 16;
-/// Smallest `|n·n'|` of two unit normals that votes on the side.
 const SIDE_AGREEMENT: f64 = 0.5;
-/// Pcurve-domain distance between the ends of a pcurve above which a coedge
-/// on a collapsed edge spans a chart singularity.
 const DOMAIN_EXTENT_TOLERANCE: f64 = 1.0e-9;
 
-/// Destination of the neutral records of one exact stream.
 pub(crate) struct Sink<'s> {
-    /// Neutral topology the records are appended to.
     pub(crate) geometry: &'s mut cadmpeg_ir::document::Topology,
-    /// Exactness and provenance of the records.
     pub(crate) annotations: &'s mut AnnotationBuilder,
-    /// Losses of the stream.
     pub(crate) losses: &'s mut Vec<LossNote>,
-    /// Source stream that provenance offsets refer to.
     pub(crate) stream: &'s StreamHandle,
-    /// Name of the geometry member that holds the stream.
     pub(crate) member: &'s str,
 }
 
-/// Identities of the records of one exact stream, keyed under `scope`.
 struct Ids<'k> {
     scope: &'k IdentityKey,
 }
@@ -109,7 +92,6 @@ impl Ids<'_> {
         )
     }
 
-    /// The body of the open shells of a stream that also has closed shells.
     fn sheet_body(&self) -> BodyId {
         BodyId::compose(
             &cadmpeg_ir::identity_namespace!("pvz", "model", "body"),
@@ -122,7 +104,6 @@ impl Ids<'_> {
     }
 }
 
-/// Arena lengths before the stream's records were appended.
 #[derive(Debug, Clone, Copy)]
 struct Arenas {
     loops: usize,
@@ -130,7 +111,6 @@ struct Arenas {
     faces: usize,
 }
 
-/// How the coedges of one face carry pcurves into its neutral surface.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum PcurveTransfer {
     /// The pcurves of the face slot, through this map.
@@ -139,7 +119,6 @@ enum PcurveTransfer {
     Omitted,
 }
 
-/// The neutral carrier of one face.
 struct FaceCarrier {
     geometry: SolvedSurfaceGeometry,
     transfer: PcurveTransfer,
@@ -147,7 +126,6 @@ struct FaceCarrier {
     side: f64,
 }
 
-/// Counts that become one loss note per code.
 #[derive(Default)]
 struct LossTally {
     counts: BTreeMap<PvzLossCode, usize>,
@@ -178,9 +156,6 @@ fn annotation_error(error: impl std::fmt::Display) -> CodecError {
     CodecError::malformed(format_args!("pvz exact annotation: {error}"))
 }
 
-/// Writes the neutral B-rep of `exact` and returns its bodies: a solid body
-/// of the closed shells and a sheet body of the open shells, the solid
-/// first. A stream without a face that has a loop has no body.
 pub(crate) fn emit(
     ctx: &DecodeContext<'_>,
     exact: &ExactModel,
@@ -190,7 +165,6 @@ pub(crate) fn emit(
     emit_with_work(ctx, exact, scope, sink, topology::work_limit(exact))
 }
 
-/// [`emit`] with the derived-search work limit `work`.
 fn emit_with_work(
     ctx: &DecodeContext<'_>,
     exact: &ExactModel,
@@ -278,8 +252,6 @@ impl Writer<'_, '_, '_, '_> {
         self.write_shells(first)
     }
 
-    /// The neutral carrier of every face with a loop, written to the surface
-    /// arena. A face without a loop bounds no region and has none.
     fn write_surfaces(&mut self) -> Result<Vec<Option<FaceCarrier>>, CodecError> {
         let mut carriers = Vec::new();
         for (index, face) in self.exact.faces.iter().enumerate() {
@@ -320,7 +292,6 @@ impl Writer<'_, '_, '_, '_> {
         Ok(carriers)
     }
 
-    /// Chooses the neutral carrier of a face and how its pcurves transfer.
     fn face_carrier(&mut self, index: usize) -> Result<Option<FaceCarrier>, CodecError> {
         let face = &self.exact.faces[index];
         let slot = self.topology.faces[index].slot;
@@ -421,7 +392,6 @@ impl Writer<'_, '_, '_, '_> {
         })
     }
 
-    /// The embedded B-spline as the face carrier, with the secondary pcurves.
     fn embedded_fallback(
         &mut self,
         index: usize,
@@ -462,11 +432,6 @@ impl Writer<'_, '_, '_, '_> {
         }
     }
 
-    /// Sign of the embedded B-spline normal against the neutral analytic
-    /// normal: the majority over up to [`SIDE_SAMPLES`] loop samples of the
-    /// face where both normals exist and agree or disagree by at least
-    /// [`SIDE_AGREEMENT`]. A sample where a normal vanishes, such as a cone
-    /// apex, does not vote.
     fn secondary_side(&self, index: usize, chart: &SurfaceChart) -> Result<f64, CodecError> {
         let face = &self.exact.faces[index];
         let points: Vec<Vec2> = self.topology.faces[index]
@@ -520,10 +485,6 @@ impl Writer<'_, '_, '_, '_> {
         Ok(if votes < 0 { -1.0 } else { 1.0 })
     }
 
-    /// Coedges on a collapsed singular edge whose ends are one vertex, away
-    /// from a chart singularity: their face carrier takes no pcurve for them,
-    /// or their pcurve has no extent in the domain. A loop keeps at least one
-    /// coedge.
     fn degenerate_coedges(&self, carriers: &[Option<FaceCarrier>]) -> BTreeSet<(usize, usize)> {
         let mut dropped = BTreeSet::new();
         for (face, carrier) in self.topology.faces.iter().zip(carriers) {
@@ -565,8 +526,6 @@ impl Writer<'_, '_, '_, '_> {
         dropped
     }
 
-    /// Edges written for the coedges, in index order: each referenced edge
-    /// record, or the coincident partner it is written as.
     fn used_edges(&self) -> BTreeSet<usize> {
         self.exact
             .loops
@@ -621,7 +580,6 @@ impl Writer<'_, '_, '_, '_> {
         Ok(charts)
     }
 
-    /// Writes edges and returns the vertices they bound.
     fn write_edges(
         &mut self,
         used: &BTreeSet<usize>,
@@ -732,7 +690,6 @@ impl Writer<'_, '_, '_, '_> {
         Ok(())
     }
 
-    /// Writes loops, coedges, pcurves, and faces.
     fn write_faces(&mut self, carriers: &[Option<FaceCarrier>]) -> Result<(), CodecError> {
         let first_coedge = self.sink.geometry.coedges.len();
         let mut open_loops = 0;
@@ -996,9 +953,6 @@ impl Writer<'_, '_, '_, '_> {
         })
     }
 
-    /// Groups the neutral faces into shells by shared edges and writes shells,
-    /// regions, and the body. A shell is closed where it uses an edge and each
-    /// edge it uses, other than a singular one, has two uses.
     fn write_shells(&mut self, first: Arenas) -> Result<Vec<BodyId>, CodecError> {
         let geometry = &self.sink.geometry;
         let faces = &geometry.faces[first.faces..];

@@ -46,7 +46,6 @@ fn decode(spool: Option<&dyn Spool>) -> DecodeResult {
     result
 }
 
-/// The payload of a CADIR plan that holds it.
 fn held_payload(result: &DecodeResult) -> Vec<u8> {
     let plan = CadirEncoder
         .plan(EncodeInput::new(

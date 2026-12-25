@@ -6,7 +6,6 @@ use super::{
     TextSurface,
 };
 
-/// `wrappers` offset surface records over one plane leaf, as text tokens.
 fn text_offset_surface_tokens(wrappers: usize) -> Vec<String> {
     let mut tokens = Vec::new();
     for _ in 0..wrappers {
@@ -22,7 +21,6 @@ fn text_offset_surface_tokens(wrappers: usize) -> Vec<String> {
     tokens
 }
 
-/// `wrappers` offset surface records over one plane leaf, as binary bytes.
 fn binary_offset_surface_bytes(wrappers: usize) -> Vec<u8> {
     let mut bytes = Vec::new();
     for _ in 0..wrappers {
@@ -34,7 +32,6 @@ fn binary_offset_surface_bytes(wrappers: usize) -> Vec<u8> {
     bytes
 }
 
-/// `wrappers` offset parameter-curve records over one line leaf.
 fn binary_offset_curve2d_bytes(wrappers: usize) -> Vec<u8> {
     let mut bytes = Vec::new();
     for _ in 0..wrappers {
@@ -60,8 +57,6 @@ fn binary_offset_curve2d_wrappers(curve: &TextCurve2d) -> usize {
     }
 }
 
-/// One extrusion surface over `wrappers` trimmed curve records and a line
-/// leaf: `wrappers + 2` records that cross the surface/curve boundary.
 fn text_extrusion_tokens(wrappers: usize) -> Vec<String> {
     let mut tokens = vec![
         "6".to_owned(),
@@ -80,7 +75,6 @@ fn text_extrusion_tokens(wrappers: usize) -> Vec<String> {
     tokens
 }
 
-/// The binary form of `text_extrusion_tokens`.
 fn binary_extrusion_bytes(wrappers: usize) -> Vec<u8> {
     let mut bytes = vec![6];
     bytes.extend_from_slice(&[0; 16]);
@@ -203,8 +197,6 @@ fn the_binary_parameter_curve_parser_admits_the_budget_and_refuses_one_record_pa
     );
 }
 
-/// `wrappers` offset surface records over one plane leaf, built through the
-/// carrier.
 fn nested_offset_surface(wrappers: usize) -> Result<TextSurface, String> {
     let mut surface = TextSurface::Plane {
         origin: FinitePoint3::ZERO,
@@ -221,7 +213,6 @@ fn nested_offset_surface(wrappers: usize) -> Result<TextSurface, String> {
     Ok(surface)
 }
 
-/// `wrappers` trimmed 3D curve records over one line leaf.
 fn nested_trimmed_curve(wrappers: usize) -> Result<TextCurve, String> {
     let mut curve = TextCurve::Line {
         origin: FinitePoint3::ZERO,

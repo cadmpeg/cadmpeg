@@ -35,8 +35,6 @@ struct BoxFaceConfig {
     pcurve_only: bool,
 }
 
-/// Appends one planar Type 128 face whose 4 corners are `[p00, p10, p11, p01]`,
-/// trimmed by Type 144 -> Type 142 -> Type 102 (4 Type 110 lines) in 3D and 2D `[0,1]^2`.
 fn push_planar_128_trimmed_face(
     entities: &mut Vec<OwnedTestEntity>,
     corners: [[f64; 3]; 4], // p00, p10, p11, p01
@@ -372,8 +370,6 @@ fn single_box_type_144_with_102_126_curves_and_pcurve_only_face_sews_into_one_so
     );
 }
 
-/// A half disk and a half cone over it share an arc of 180 degrees. The arc has
-/// its joint where it runs farthest along Y, and no scan sample is there.
 #[test]
 fn faces_that_share_an_arc_are_sewn_at_its_farthest_point() {
     let child = |entity_type, label, parameters: &str| {
@@ -410,8 +406,6 @@ fn faces_that_share_an_arc_are_sewn_at_its_farthest_point() {
     assert_eq!(shared, 4, "each half of the arc has two uses");
 }
 
-/// A rational spline over a quarter circle reaches its points at other parameters
-/// than a circular arc.
 #[test]
 fn faces_that_state_one_arc_in_two_forms_are_sewn() {
     check_arc_as_spline(
@@ -420,9 +414,6 @@ fn faces_that_state_one_arc_in_two_forms_are_sewn() {
     );
 }
 
-/// The first piece of a joined spline takes most of the parameters for a very
-/// short way back to the start of the arc, and the second piece runs over the
-/// arc. A search along the first piece leads away from the arc.
 #[test]
 fn an_arc_is_sewn_to_a_spline_whose_pieces_run_at_different_speeds() {
     let joint = 0.888;
@@ -446,8 +437,6 @@ fn an_arc_is_sewn_to_a_spline_whose_pieces_run_at_different_speeds() {
     ));
 }
 
-/// Decodes a quarter disk and a quarter cone over it, which share an arc of 90
-/// degrees. The disk states it as a circular arc and the cone as `spline`.
 fn check_arc_as_spline(spline: &str) {
     let child = |entity_type, label, parameters: &str| {
         entity(entity_type, 0, label, "00010000", parameters.into())
@@ -478,10 +467,6 @@ fn check_arc_as_spline(spline: &str) {
     assert_eq!(geometry.bodies.len(), 1);
 }
 
-/// A disk fills the round hole of a square. Both faces state the rim only in
-/// parameter space, as one full circle in the same direction. The second pair of
-/// rims has the first quarter and the last quarter over more than half of the
-/// parameters.
 #[test]
 fn a_full_circle_is_shared_in_the_direction_it_runs() {
     let arc = "100,0,0.5,0.5,0.75,0.5,0.75,0.5;".to_owned();
@@ -500,7 +485,6 @@ fn a_full_circle_is_shared_in_the_direction_it_runs() {
     }
 }
 
-/// Decodes the disk and the square plate with their rims in parameter space.
 fn check_disk_in_hole(of_disk: &str, of_hole: &str) {
     let child = |entity_type, label, status, parameters: &str| {
         entity(entity_type, 0, label, status, parameters.into())
@@ -534,9 +518,6 @@ fn check_disk_in_hole(of_disk: &str, of_hole: &str) {
     assert_one_shared_rim(&decode(owned_test_file(&entities)));
 }
 
-/// A disk fills the round hole of a sheet that states no outer boundary, on a
-/// hyperbolic cylinder that has no solved form. The two rims have different
-/// speeds, so their match needs the derivatives of the surface of each face.
 #[test]
 fn a_hole_in_a_sheet_without_an_outer_boundary_is_filled() {
     let child = |entity_type, form, label, status, parameters: &str| {
@@ -575,7 +556,6 @@ fn a_hole_in_a_sheet_without_an_outer_boundary_is_filled() {
     assert_one_shared_rim(&decode(owned_test_file(&entities)));
 }
 
-/// Asserts that the two faces of the one body of `result` share one edge.
 fn assert_one_shared_rim(result: &cadmpeg_ir::codec::DecodeResult) {
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.bodies.len(), 1, "{:#?}", result.report().losses);
@@ -591,9 +571,6 @@ fn assert_one_shared_rim(result: &cadmpeg_ir::codec::DecodeResult) {
     assert_eq!(geometry.faces[0].sense, geometry.faces[1].sense);
 }
 
-/// Appends a spline surface with the `poles` of a grid of three or two in each
-/// direction over the unit square, and the face on it that the lines between
-/// `corners` bound. The face has no parameter curves.
 fn push_face_in_model_space(
     entities: &mut Vec<OwnedTestEntity>,
     label: &'static str,
@@ -628,8 +605,6 @@ fn push_face_in_model_space(
     ));
 }
 
-/// The square from `low` to `high` at the height `z`, and the poles of a patch over
-/// it whose middle pole is `middle`.
 fn patch_over_square(
     low: f64,
     high: f64,
@@ -644,8 +619,6 @@ fn patch_over_square(
     (poles, [south[0], south[2], north[2], north[0]])
 }
 
-/// A dome over a flat square, both without parameter curves. The two faces share
-/// their whole boundary, so only the way the dome bulges tells the inside.
 #[test]
 fn two_faces_on_one_boundary_enclose_the_space_between_them() {
     let (roof, square) = patch_over_square(0.0, 1.0, 0.0, [0.5, 0.5, 2.0]);
@@ -665,7 +638,6 @@ fn two_faces_on_one_boundary_enclose_the_space_between_them() {
     assert!((volumes[0] - 2.0 / 9.0).abs() < 1.0e-3, "{volumes:?}");
 }
 
-/// The senses of the faces in the order of the file, all in one solid.
 fn senses_of_one_solid(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<Sense> {
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.bodies.len(), 1, "{:#?}", result.report().losses);
@@ -679,9 +651,6 @@ fn senses_of_one_solid(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<Sense> {
     faces.into_iter().map(|face| face.sense).collect()
 }
 
-/// A square bowl without parameter curves whose rim slopes down to its inner
-/// side. The mean of the boundary of each side of the bowl lies far above the
-/// side, and with these means the bowl would be inside out.
 #[test]
 fn a_bowl_with_a_rim_that_slopes_inward_has_its_outside_out() {
     let (outside, outer) = patch_over_square(0.0, 20.0, 0.0, [10.0, 10.0, -40.0]);
@@ -706,8 +675,6 @@ fn a_bowl_with_a_rim_that_slopes_inward_has_its_outside_out() {
     assert!((volumes[0] - expected).abs() < 0.5, "{volumes:?}");
 }
 
-/// The file holds one curved face twice. The two faces share their whole boundary
-/// and enclose nothing.
 #[test]
 fn one_curved_face_twice_is_no_solid() {
     for middle in [[0.5, 0.52, 2.0], [0.47, 0.55, 2.0], [0.2, 0.3, 2.0]] {
@@ -725,9 +692,6 @@ fn one_curved_face_twice_is_no_solid() {
     }
 }
 
-/// Three faces lie along one edge of a fourth. The parameter curve of that edge
-/// leaves the edge at the second vertex between them, so the edge can only be
-/// split at the first one.
 #[test]
 fn a_vertex_off_the_parameter_curve_leaves_the_other_splits_in_place() {
     let config = BoxFaceConfig {
@@ -766,9 +730,6 @@ fn a_vertex_off_the_parameter_curve_leaves_the_other_splits_in_place() {
     );
 }
 
-/// One spline is the bottom and the right side of a square, with a corner between
-/// them. Another square lies at each of the two sides, and no scan step meets the
-/// corner.
 #[test]
 fn a_spline_with_a_corner_is_split_there() {
     let config = BoxFaceConfig {

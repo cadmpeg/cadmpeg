@@ -13,7 +13,6 @@ use crate::test_support::test_legacy_run::{class_link, Run};
 use crate::test_support::with_service_context;
 use crate::wire::tokens::entity_identity;
 
-/// The records of the graph that restates `run`.
 fn with_records<T>(run: &Run, read: impl FnOnce(&NamedRecords<'_>, &[NamedRecord<'_>]) -> T) -> T {
     let streams = RunStreams::of(&run.bytes);
     let runs = streams.runs();
@@ -158,7 +157,6 @@ fn a_value_record_keeps_its_type_its_name_and_its_value() {
     });
 }
 
-/// The types of the two stores differ by one constant.
 #[test]
 fn the_type_of_a_value_is_an_identity_token() {
     for (legacy, kind) in [
@@ -172,15 +170,12 @@ fn the_type_of_a_value_is_an_identity_token() {
     }
 }
 
-/// One node of a location: its key and its object record.
 struct Stored<'k> {
     key: &'k [u8],
     entity: Option<u32>,
     children: &'k [u32],
 }
 
-/// A run whose entity 2 selects the location that the node 3 opens. The nodes
-/// have the entities from 3 on.
 fn located(nodes: &[Stored<'_>]) -> Run {
     let mut run = Run::new(&[]);
     run.identity(1).head("BrpRsur", 7);
@@ -311,8 +306,6 @@ fn a_location_that_repeats_or_nests_too_deep_has_no_label() {
     }
 }
 
-/// A location without a label takes the nodes that it opens from the room of
-/// the run, and a list that is longer than a location opens none of its nodes.
 #[test]
 fn a_location_without_a_label_takes_room() {
     let opened = |children: &[u32]| {

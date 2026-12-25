@@ -59,7 +59,6 @@ pub(super) fn check_fillet(site: Site<'_, '_>, fillet: &Fillet, findings: &mut V
     }
 }
 
-/// The radius a set's section states.
 fn set_radius(set: &FilletSet) -> Option<&Dimension<PositiveLength>> {
     let (FilletSet::Edges { section, .. } | FilletSet::Faces { section, .. }) = set else {
         return None;
@@ -254,7 +253,6 @@ fn check_stations<Q>(site: Site<'_, '_>, stations: &Stations<Q>, findings: &mut 
     }
 }
 
-/// The controls shared by fillet and chamfer: corners, transitions.
 fn check_controls(
     site: Site<'_, '_>,
     controls: &BlendControls,
@@ -305,7 +303,6 @@ fn check_controls(
     }
 }
 
-/// A transition's members by its kind, and its kind's own counts.
 fn check_transition(
     site: Site<'_, '_>,
     at: usize,
@@ -855,9 +852,6 @@ fn resolve_pick_points(
     }
 }
 
-/// Whether a pick targets a datum, or a part of one, that its feature's
-/// stated element makes no point. A datum feature whose operation is not
-/// stated is not refused.
 fn picks_no_datum_point(index: &DesignRecords<'_>, target: &PickTarget) -> bool {
     let PickTarget::Datum { feature, part } = target else {
         return false;

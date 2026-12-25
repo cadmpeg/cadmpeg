@@ -7,8 +7,6 @@ use crate::test_support::carchive::{read_with, read_with_classes};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// A feature object of `version` as its class writes it, with `own` bytes after its block. The
-/// block tail holds as many trailing words as the save version writes.
 fn feature_with_own(version: u32, own: &[u8]) -> Vec<u8> {
     let mut bytes = feature_bytes(version);
     if version >= 11000 {
@@ -18,8 +16,6 @@ fn feature_with_own(version: u32, own: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Reads the feature object of `class` in `bytes` and returns the offset the read ended at and
-/// the layout assumptions it charged.
 fn read_block_tail(
     bytes: &[u8],
     version: Option<u32>,
@@ -32,9 +28,6 @@ fn read_block_tail(
     })
 }
 
-/// Reads a `class` feature object of `version` that writes `own` after its block,
-/// and asserts that the read succeeds, ends `consumed` bytes past the block and
-/// charges `charges` layout assumptions.
 #[track_caller]
 fn assert_block_tail(version: u32, class: &str, own: &[u8], consumed: usize, charges: usize) {
     let bytes = feature_with_own(version, own);
@@ -45,8 +38,6 @@ fn assert_block_tail(version: u32, class: &str, own: &[u8], consumed: usize, cha
     assert_eq!(assumptions, charges, "{version}");
 }
 
-/// The layout assumptions charged by a read, which succeeds, of a `class` feature
-/// object of `version` that writes `own` after its block.
 #[track_caller]
 fn block_tail_charges(version: u32, class: &str, own: &[u8]) -> usize {
     let bytes = feature_with_own(version, own);
@@ -88,8 +79,6 @@ fn a_reference_plane_block_tail_without_its_second_one_word_charges_the_layout()
     }
 }
 
-/// A reference plane's own bytes: 34 zero bytes, u32 `1`, sixteen zero bytes, `second`, and six
-/// zero bytes.
 fn reference_plane_own_bytes(second: u32) -> Vec<u8> {
     let mut own = vec![0_u8; 34];
     own.extend(1_u32.to_le_bytes());
@@ -494,8 +483,6 @@ fn a_cosmetic_thread_block_tail_before_11000_with_another_object_charges_the_lay
     }
 }
 
-/// The byte before a block tail's `ff ff 00 00` can be `1` in place of `0`;
-/// another value is no tail.
 #[test]
 fn a_block_tail_string_can_be_followed_by_byte_one() {
     use super::super::tailat;
@@ -512,7 +499,6 @@ fn a_block_tail_string_can_be_followed_by_byte_one() {
     }
 }
 
-/// A named feature object up to its block's child count (`0`), as `named_feature_object` writes it.
 fn feature_through_child_count() -> Vec<u8> {
     let mut bytes = crate::test_support::carchive::named_feature_object(true, true);
     bytes.truncate(36);

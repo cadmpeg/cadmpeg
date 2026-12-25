@@ -10,8 +10,6 @@ use cadmpeg_core::{
 
 const DELTA_NAME: &[u8] = b"\x0d\x0bdelta_state";
 
-/// The record names that bound the construction-history archive of one
-/// kernel branch.
 struct Branch {
     /// The history preamble record that ends the solved records.
     preamble: &'static str,
@@ -38,10 +36,6 @@ const ACIS: Branch = Branch {
     end: "End-of-ACIS-data",
 };
 
-/// Whether the archive begins with a snapshot record wrapped by the
-/// history-section name chain of its branch: the stored bytes carry the chain
-/// and the first record carries the embedded name chain that follows it. The
-/// embedded record can be any entity, including an attribute.
 fn wrapped_snapshot(
     bytes: &[u8],
     start: usize,
@@ -54,8 +48,6 @@ fn wrapped_snapshot(
         && first.is_some_and(embedded_name)
 }
 
-/// Whether the leading identifier tokens of a record spell its name: zero or
-/// more subtype identifiers and one terminal identifier, joined by `-`.
 fn embedded_name(record: &sab::Record) -> bool {
     let mut parts = Vec::new();
     for token in record.tokens.iter() {
@@ -316,9 +308,6 @@ mod tests {
         assert!(!wrapped_snapshot(&bytes, 0, Some(&unnamed), ASM.wrapper));
     }
 
-    /// A synthetic record window: one solved record, the history preamble of
-    /// `preamble`, an empty state, an edge snapshot wrapped by the section
-    /// chain of `section`, and the end record of `section`.
     fn window(preamble: &Branch, section: &Branch) -> Vec<u8> {
         let kernel = |branch: &Branch| {
             if branch.end == ACIS.end {

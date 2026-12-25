@@ -25,12 +25,6 @@ use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
 use cadmpeg_asm::nurbs::support_chart::{plane_record_chart, NativeChart};
 use cadmpeg_asm::sab;
 
-/// The per-entity BREP edit maps that the geometry patchers apply as a unit.
-///
-/// Every field is keyed by BREP entity id (or record index) and carries the
-/// edited value for one geometry aspect. The maps travel together from
-/// validation through `patch_geometry` into `patch_framed_geometry`, so they
-/// are bundled rather than threaded positionally.
 #[derive(Clone, Copy)]
 pub(super) struct GeometryEdits<'a> {
     pub(in crate::writer) positions: &'a BTreeMap<String, Point3>,
@@ -61,7 +55,6 @@ pub(super) struct GeometryEdits<'a> {
     pub(in crate::writer) tolerant_vertices: &'a BTreeMap<usize, (f64, [f64; 2])>,
 }
 
-/// `error` with the edited carrier that it refuses.
 fn of_carrier(id: &str, error: CodecError) -> CodecError {
     match error {
         CodecError::NotImplemented(why) => {
@@ -88,9 +81,6 @@ fn asm_nurbs_curve_edit(edit: &NurbsCurveEdit) -> AsmNurbsCurveEdit<'_> {
     }
 }
 
-/// An edited pcurve that the writer converted with a unit plane chart, moved
-/// into the chart of the retained plane record it lies on: that plane's
-/// reference-vector length and v-sense.
 fn retained_plane_pcurve(
     native: &PcurveNurbs,
     chart: NativeChart,
@@ -113,7 +103,6 @@ fn retained_plane_pcurve(
     .map_err(|error| CodecError::NotImplemented(error.to_string()))
 }
 
-/// A pcurve edit whose poles are already in the chart of its retained support.
 fn asm_pcurve_edit<'a>(
     edit: &'a PcurveEdit,
     native_geometry: &'a PcurveNurbs,

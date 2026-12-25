@@ -9,7 +9,6 @@ const EXTENDED: &[u8] =
 const AMBIGUOUS: &[u8] =
     include_bytes!("../../../../../../tests/fixtures/endpoint_stations/ambiguous-first-tag.bin");
 
-/// A spline domain whose first arc site is the second knot.
 fn spline_domain(range: [f64; 2], knots: &[f64]) -> Domain<'_> {
     Domain {
         range,
@@ -18,7 +17,6 @@ fn spline_domain(range: [f64; 2], knots: &[f64]) -> Domain<'_> {
     }
 }
 
-/// `AMBIGUOUS` with the byte `back` before the end of its incidence payload replaced.
 fn ambiguous_with_byte(back: usize, byte: u8) -> Vec<u8> {
     let mut bytes = AMBIGUOUS.to_vec();
     let records = consolidated_records(&bytes);
@@ -27,7 +25,6 @@ fn ambiguous_with_byte(back: usize, byte: u8) -> Vec<u8> {
     bytes
 }
 
-/// Reads a station that reports one inferred reading, and returns that report.
 #[track_caller]
 fn inferred_station(
     bytes: &[u8],

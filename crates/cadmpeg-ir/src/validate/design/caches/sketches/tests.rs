@@ -20,7 +20,6 @@ use crate::transform::Transform2;
 use crate::units::UnitVector2;
 use crate::validate::design::fixture::{design_findings, document, id, parameter};
 
-/// The tolerances in force in these tests, exact in binary64.
 const LINEAR: f64 = 1.0 / 1024.0;
 const ANGULAR: f64 = 1.0 / 1024.0;
 
@@ -45,8 +44,6 @@ fn on(key: &str) -> Operand<Planar> {
     Operand::Entity(id("sketch-entity", key))
 }
 
-/// The fixture with a sketch of the extrude holding `entities` and one
-/// constraint `relation`.
 fn sketched(
     entities: Vec<SketchEntity<Planar>>,
     relation: Option<SketchRelation<Planar>>,

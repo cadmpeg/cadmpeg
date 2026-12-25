@@ -8,11 +8,8 @@ use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use crate::wire::bytes::{compact_int, f64_le, finite_f64_lane, read_f64_array};
 
-/// Largest difference of the norm of a stored direction from one.
 const UNIT_DIRECTION_TOLERANCE: f64 = 1.0e-9;
 
-/// A curve in the chart of a surface, and its parameter range. The parameter
-/// is the arc length.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct ChartCurve {
     pub(in crate::families) shape: ChartShape,
@@ -63,7 +60,6 @@ impl ChartCurve {
         Self::directed_line(LineRecord::wide(control, &scalars[..count])?)
     }
 
-    /// The line of a record that states its direction and a coordinate.
     fn directed_line(record: LineRecord) -> Option<Self> {
         match record {
             LineRecord::Directed { direction, .. } => {
@@ -119,8 +115,6 @@ impl ChartCurve {
         })
     }
 
-    /// The part of the curve over `range`, and its increasing range. A
-    /// decreasing range reverses a line.
     pub(in crate::families) fn increasing(self, range: [f64; 2]) -> (Self, [f64; 2]) {
         match self.shape {
             ChartShape::Line { origin, direction } if range[0] > range[1] => {
@@ -161,8 +155,6 @@ pub(in crate::families) enum LineRecord {
 }
 
 impl LineRecord {
-    /// The record of the payload `tail` after the support reference. A
-    /// two-byte control stores every scalar.
     pub(in crate::families) fn read(tail: &[u8]) -> Option<Self> {
         let (control, lane) = tail.split_at(tail.len() % 8);
         let (scalars, count) = line_scalars(lane)?;
@@ -174,7 +166,6 @@ impl LineRecord {
         }
     }
 
-    /// The record of a one-byte `control`, which can elide scalars.
     pub(in crate::families) fn compact(control: u8, scalars: &[f64]) -> Option<Self> {
         const FIXED: u8 = 0x10;
         const FIRST: u8 = 0x04;
@@ -222,7 +213,6 @@ impl LineRecord {
         (first < last).then_some(record)
     }
 
-    /// The record of a `control` that elides no scalar.
     pub(in crate::families) fn wide(control: u32, scalars: &[f64]) -> Option<Self> {
         match (control, scalars) {
             (0, &[u, v, along_u, along_v, first, last]) => Some(Self::Directed {
@@ -238,8 +228,6 @@ impl LineRecord {
         }
     }
 
-    /// The line with zero for each elided field, and in the direction of the
-    /// axis when the record does not state the sign.
     pub(in crate::families) fn line(&self) -> ChartLine {
         let on_axis = |axis: usize, value| {
             let mut point = [0.0; 2];
@@ -270,25 +258,21 @@ impl LineRecord {
         }
     }
 
-    /// The points of [`Self::line`] at both limits.
     pub(in crate::families) fn ends(&self) -> [[f64; 2]; 2] {
         let curve = ChartCurve::from(self.line());
         curve.range.map(|t| curve.point(t))
     }
 }
 
-/// The line `origin + t · direction` for `t` in `parameter_range`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ChartLine {
     pub(crate) parameter_range: [f64; 2],
     pub(crate) origin: [f64; 2],
     pub(crate) direction: [f64; 2],
-    /// Whether the line can run against `direction`.
     pub(crate) sign_ambiguous: bool,
 }
 
 impl ChartLine {
-    /// The line, and the line against `direction` if the sign is ambiguous.
     pub(in crate::families) fn readings(self) -> impl Iterator<Item = ChartCurve> {
         let along = ChartCurve::from(self);
         let against = ChartCurve::from(Self {
@@ -321,7 +305,6 @@ fn line_scalars(lane: &[u8]) -> Option<([f64; 6], usize)> {
     (lane.len() == 8 * count).then_some((scalars, count))
 }
 
-/// The scalars that fill `lane`.
 pub(in crate::families) fn lane_values(lane: &[u8]) -> Option<Vec<f64>> {
     Some(
         finite_f64_lane(lane)?

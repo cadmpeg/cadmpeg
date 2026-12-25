@@ -14,11 +14,8 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use std::collections::BTreeMap;
 
-/// Smallest radial slope of a cone row, and the largest departure of its
-/// cross-section ratio from one.
 const EPS_CONE_SLOPE: f64 = 1.0e-9;
 
-/// The rows of one state by key, with `None` at a key that several rows have.
 pub(super) fn unique_rows<K: Eq + std::hash::Hash, V>(
     rows: impl IntoIterator<Item = (K, V)>,
 ) -> FastMap<K, Option<V>> {
@@ -37,8 +34,6 @@ fn sized_unique_rows<K: Eq + std::hash::Hash, V>(
     table
 }
 
-/// The owner of each member of `relations`, `None` for a member that the rows
-/// name several times.
 pub(super) fn sole_owners(
     relations: &crate::history_records::SharedVec<AsmHistoricalRelation>,
 ) -> FastMap<i64, Option<i64>> {
@@ -51,9 +46,7 @@ pub(super) fn sole_owners(
     sized_unique_rows(relations.len(), members)
 }
 
-/// The distinct row ranks one shell reaches, in first-visit order.
 pub(super) struct ShellRanks {
-    /// The shell visit that last reached each rank.
     pub(super) visits: Vec<usize>,
     pub(super) shell: usize,
     pub(super) ranks: Vec<usize>,
@@ -595,7 +588,6 @@ pub(crate) fn historical_topology_with_tags(
     Ok(Some(topology))
 }
 
-/// The persistent design links attached to the bodies of `brep`.
 pub(super) fn body_design_links(
     brep: &cadmpeg_asm::brep::AsmBrep,
 ) -> Result<Vec<crate::brep::BodyLinkGroup>, cadmpeg_core::CodecError> {
@@ -606,7 +598,6 @@ pub(super) fn body_design_links(
     Ok(links)
 }
 
-/// The highest-ordinal persistent design link of each body, in body order.
 pub(super) fn last_body_design_links(
     groups: &[crate::brep::BodyLinkGroup],
 ) -> Vec<crate::history_records::AsmHistoricalBodyDesignLink> {

@@ -13,8 +13,6 @@ use super::text;
 
 const TOLERANCE: f64 = 1e-12;
 
-/// The operands of the test formulas: 12.5 mm, 0.5, the integer 3, 60 degrees,
-/// true, and a text.
 const NAMES: [&str; 6] = ["len", "num", "cnt", "ang", "flag", "txt"];
 
 struct Operands;

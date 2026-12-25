@@ -29,7 +29,6 @@ fn weighted_test_surface(weights: [f64; 9]) -> NurbsSurface {
     .expect("valid weighted test NURBS surface")
 }
 
-/// Whether the inversion `surface_measure` runs fits `point`, without the box.
 fn inversion_fits(ctx: &DecodeContext<'_>, surface: &NurbsSurface, point: Point3) -> bool {
     let Some(parameters) = evaluate::nurbs_surface_parameter_near_point(ctx, surface, point, None)
         .expect("inversion within the test budget")

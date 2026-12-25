@@ -34,8 +34,6 @@ fn shift_curve(curve: &mut Curve, shift: f64) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// Move each subset's spline cache and every interval on the subset onto its
-/// local parameter.
 pub(super) fn localize_subsets(
     curves: &mut [Curve],
     edges: &mut [Edge],

@@ -20,7 +20,6 @@ use crate::binary_support::{
 #[cfg(feature = "fcstd")]
 use crate::support::minimal_fcstd;
 
-/// Writes `bytes` to `name` inside `dir` and returns the path.
 fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     let path = dir.join(name);
     fs::write(&path, bytes).unwrap();
@@ -647,7 +646,6 @@ fn inspect_help_lists_every_byte_subcommand() {
         .stdout(expected);
 }
 
-/// Builds a ZIP with a bracketed Fusion-style name and a deflated member.
 fn extract_fixture(dir: &Path) -> PathBuf {
     let path = dir.join("model.f3d");
     let file = fs::File::create(&path).unwrap();

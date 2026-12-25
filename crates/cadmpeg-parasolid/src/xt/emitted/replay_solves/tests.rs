@@ -116,8 +116,6 @@ fn a_reused_fit_replays_admission_and_reruns_at_the_original_refusal() {
     assert_eq!(calls.get(), 2);
 }
 
-/// One section fit keyed by `word` alone, whose result takes `bytes` of heap.
-/// `calls` counts the runs that no cached result answered.
 fn fit_word(
     ctx: &DecodeContext<'_>,
     replay: &ReplaySolves,

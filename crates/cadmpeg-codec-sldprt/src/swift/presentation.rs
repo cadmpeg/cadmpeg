@@ -36,8 +36,6 @@ const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 const WIDE_STRING_COUNT: u8 = 0xff;
 const FRAME_TEMPLATE_TOKEN: &str = "<Gtol>";
 const MODIFIER_PREFIX: &str = "<MOD-";
-/// The most strings after the tolerance literal of a row with one datum in
-/// each compartment: three strings, then three datums with a modifier each.
 const SINGLE_DATUM_STRINGS: usize = 9;
 const EPS_TIER_RATIO_E9: f64 = 1.0e-9;
 const EPS_INTERNAL_FLATNESS_UNIT_RELATIVE: f64 = 1.0e-9;
@@ -45,7 +43,6 @@ const EPS_INTERNAL_FLATNESS_UNIT_RELATIVE: f64 = 1.0e-9;
 mod faces;
 use faces::{DocumentLayout, FaceIdentity, IdentityReference};
 
-/// The geometric-tolerance displays of one presentation archive.
 #[derive(Debug, Default)]
 pub(super) struct Archive {
     names: HashMap<u32, Option<String>>,
@@ -55,8 +52,6 @@ pub(super) struct Archive {
 }
 
 impl Archive {
-    /// An archive that declares geometric-tolerance displays whose list the
-    /// head, count, or item openings do not frame.
     fn unframed() -> Self {
         Self {
             unframed: true,
@@ -64,9 +59,6 @@ impl Archive {
         }
     }
 
-    /// Whether the archive declares displays that its framing discards: a
-    /// list the head, count, or item openings do not frame, or a last display
-    /// that no following non-empty list bounds.
     pub(super) fn is_unframed(&self) -> bool {
         self.unframed || !self.unbounded.is_empty()
     }
@@ -84,7 +76,6 @@ struct GtolDisplay {
     note: Option<String>,
 }
 
-/// The faces a display without a feature path attaches to.
 #[derive(Debug, PartialEq)]
 enum FaceAttachment {
     Absent,
@@ -92,9 +83,6 @@ enum FaceAttachment {
     Faces(Vec<FaceIdentity>),
 }
 
-/// One feature-control-frame row: its characteristic token, tolerance
-/// literal, the number of strings after it, and the labels among them with
-/// whether a modifier follows each.
 #[derive(Debug, PartialEq)]
 struct Row {
     characteristic: String,
@@ -126,7 +114,6 @@ struct Path {
     features: Vec<u32>,
 }
 
-/// Parse the presentation archive that precedes the GDT-analysis part object.
 pub(super) fn parse(archive: &[u8]) -> Archive {
     let Some(gtol) = declaration(archive, GTOL_CLASS, 0) else {
         return Archive::default();
@@ -207,8 +194,6 @@ fn gtol_display(
     }
 }
 
-/// The faces a display's references select, and how their first hops read
-/// documents written in place.
 fn face_attachment<'a>(
     references: impl Iterator<Item = &'a IdentityReference>,
 ) -> (FaceAttachment, DocumentLayout) {
@@ -230,8 +215,6 @@ fn face_attachment<'a>(
     }
 }
 
-/// The frame rows before the four-string block: each characteristic token,
-/// the tolerance literal after it, and the labels up to the next row.
 fn frame_rows(texts: &[&Text]) -> Vec<Row> {
     let Some(block) = frame_block(texts) else {
         return Vec::new();
@@ -266,7 +249,6 @@ fn frame_rows(texts: &[&Text]) -> Vec<Row> {
     rows
 }
 
-/// The characteristic token of one frame row, such as `POSI` or `IGTOL-FLAT`.
 fn characteristic(text: &str) -> Option<&str> {
     let token = text.strip_prefix('<')?.strip_suffix('>')?;
     let symbol = token
@@ -281,8 +263,6 @@ fn characteristic(text: &str) -> Option<&str> {
     )
 }
 
-/// The index of the first string of the unique four-string block whose
-/// third string is the frame template.
 fn frame_block(texts: &[&Text]) -> Option<usize> {
     let mut blocks = texts
         .windows(4)
@@ -302,7 +282,6 @@ fn frame_block(texts: &[&Text]) -> Option<usize> {
     blocks.next().is_none().then_some(block)
 }
 
-/// The note of the four-string block: its fourth string.
 fn frame_note(texts: &[&Text]) -> Option<String> {
     let note = texts.get(frame_block(texts)?.checked_add(3)?)?;
     Some(note.value.clone()).filter(|note| !note.trim().is_empty())
@@ -323,14 +302,12 @@ fn display_path<'a>(paths: impl Iterator<Item = &'a Path>) -> FeaturePath {
     }
 }
 
-/// The first declaration of `class` at or after `from`.
 fn declaration<'a>(archive: &'a [u8], class: &str, from: usize) -> Option<Declaration<'a>> {
     declarations(archive)
         .skip_while(|declaration| declaration.offset < from)
         .find(|declaration| declaration.name == class)
 }
 
-/// Whether the class declarations before `end` are exactly the archive head.
 fn head_declares_only(archive: &[u8], end: usize) -> bool {
     declarations(archive)
         .take_while(|declaration| declaration.offset < end)
@@ -339,7 +316,6 @@ fn head_declares_only(archive: &[u8], end: usize) -> bool {
         .eq(HEAD_CLASSES)
 }
 
-/// Offsets of the tagged `moDisplayGtol_c` objects after its declaration.
 fn gtol_tags(archive: &[u8], declaration: usize) -> Vec<usize> {
     (declaration..archive.len())
         .filter(|&offset| {
@@ -356,7 +332,6 @@ fn gtol_tags(archive: &[u8], declaration: usize) -> Vec<usize> {
         .collect()
 }
 
-/// Named objects in stream order and the name of each presentation object ID.
 fn named_objects(archive: &[u8]) -> (Vec<NamedObject>, HashMap<u32, Option<String>>) {
     let mut objects = Vec::new();
     let mut names: HashMap<u32, Option<String>> = HashMap::new();
@@ -388,8 +363,6 @@ fn named_objects(archive: &[u8]) -> (Vec<NamedObject>, HashMap<u32, Option<Strin
     (objects, names)
 }
 
-/// Feature paths: a u16 count and that many `moSwiftFR_c` objects, each a
-/// presentation object ID and a timestamp.
 fn feature_paths(archive: &[u8], names: &HashMap<u32, Option<String>>) -> Vec<Path> {
     let Some(declaration) = declaration(archive, FEATURE_REFERENCE_CLASS, 0) else {
         return Vec::new();
@@ -531,10 +504,6 @@ fn framed_text(archive: &[u8], offset: usize) -> Option<Text> {
     Some(Text { offset, end, value })
 }
 
-/// Presentation annotations for the archive's geometric-tolerance displays
-/// and the number of displays without an established semantic association.
-/// A depicted tolerance without datum references receives the datum system
-/// its frame row displays.
 pub(super) fn annotations(
     archive: &Archive,
     root: &Entity,
@@ -698,7 +667,6 @@ fn apply_datum_systems(
     Ok(())
 }
 
-/// One projected geometric tolerance.
 struct Tolerance<'a> {
     id: &'a PmiId,
     composite_of: Option<&'a PmiId>,
@@ -838,10 +806,6 @@ impl<'a> SemanticIndex<'a> {
         })
     }
 
-    /// The semantic feature that a presentation object names: the one whose
-    /// `UserAttribute` equals the object identifier, when its `ObjectName`
-    /// and the object's name agree, or else the one whose `ObjectName` equals
-    /// the object's name.
     fn feature(&self, archive: &Archive, object: u32) -> Option<&'a str> {
         let presented = archive.names.get(&object).and_then(Option::as_deref);
         let attributed = i32::try_from(object)
@@ -940,8 +904,6 @@ impl<'a> SemanticIndex<'a> {
         )
     }
 
-    /// The tolerances of every semantic annotation that directly references a
-    /// feature on the path; `None` when one of them is not projected.
     fn depicted_by_features(&self, archive: &Archive, path: &[u32]) -> Option<Vec<&Tolerance<'a>>> {
         let features = path
             .iter()
@@ -964,9 +926,6 @@ impl<'a> SemanticIndex<'a> {
         Some(depicted)
     }
 
-    /// The tolerances of the displayed characteristics that target a face the
-    /// display's face references select; `None` when a reference selects no
-    /// face.
     fn depicted_by_faces(
         &self,
         identities: &[FaceIdentity],
@@ -1044,10 +1003,6 @@ impl<'a> SemanticIndex<'a> {
         systems
     }
 
-    /// The datums that a row names, or `None` when one of them does not read.
-    /// Each compartment of a tolerance whose stored references do not all read
-    /// must name a datum. A row does not state the datum of a modifier or the
-    /// members of a common datum, so only stored references can state them.
     fn row_datums(&self, row: &Row, tolerance: &Tolerance<'a>) -> Option<Vec<&'a PmiId>> {
         let mut datums = Vec::new();
         for (label, modified) in &row.labels {
@@ -1074,7 +1029,6 @@ impl<'a> SemanticIndex<'a> {
     }
 }
 
-/// What the text of one compartment after the tolerance literal states.
 #[derive(PartialEq)]
 enum Compartment<'a> {
     Datum(&'a PmiId),

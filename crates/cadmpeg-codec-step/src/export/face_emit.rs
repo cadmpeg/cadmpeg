@@ -47,16 +47,11 @@ use crate::loss::StepLossCode;
 use crate::options::StepSchema;
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 
-/// The least clearance gain that moves an elliptical cone net's section start.
 const START_CLEARANCE_GAIN: f64 = 1.0e-12;
-/// Fraction of a closed edge at which a point of a pcurve use is compared with
-/// the edge curve to tell the direction of the use.
 const CLOSED_EDGE_PROBE: f64 = 1.0 / 64.0;
 
-/// The height within which a face's end states the apex of an elliptical cone.
 const APEX_HEIGHT_ROUNDING: f64 = 1.0e-9;
 
-/// Arena lookup map pairing each record reference with its dense arena index.
 pub(super) struct ArenaMap<'a, T>(FastMap<&'a str, (usize, &'a T)>);
 
 impl<'a, T> ArenaMap<'a, T> {
@@ -74,7 +69,6 @@ impl<'a, T> ArenaMap<'a, T> {
         map
     }
 
-    /// Replaces the record of each id in `overrides` that the map holds.
     pub(super) fn replace(&mut self, overrides: &'a [T], id: impl Fn(&'a T) -> &'a str) {
         for item in overrides {
             if let Some(entry) = self.0.get_mut(id(item)) {
@@ -130,7 +124,6 @@ impl<'a, T> ArenaMap<'a, T> {
     }
 }
 
-/// Immutable topology, geometry, and pre-pass tables shared across workers.
 pub(crate) struct ModelTables<'a> {
     pub(super) ir: &'a CadIr,
     pub(super) schema: StepSchema,
@@ -159,21 +152,15 @@ pub(crate) struct ModelTables<'a> {
     pub(super) pcurve_period_shifts: FastMap<&'a str, [f64; 2]>,
     pub(super) implicit_outer_bounds: FastMap<&'a str, OuterBound>,
     pub(super) seam_rings: FastMap<&'a str, SeamRing<'a>>,
-    /// The spheres written in the frame of the circle that bounds their face.
     pub(super) turned_spheres: FastMap<&'a str, SphereSurface>,
     pub(super) collapsed_curveless_coedges: BTreeSet<&'a str>,
     pub(super) zero_area_faces: BTreeSet<&'a str>,
     pub(super) omitted_prototype_bodies: FastSet<BodyId>,
     pub(super) precomputed_directed_ranges: FastMap<(&'a str, usize), Option<[f64; 2]>>,
-    /// The faces on each surface in arena order, built at the first
-    /// elliptical cone.
     pub(super) surface_faces: OnceLock<FastMap<&'a str, Vec<&'a Face>>>,
 }
 
 impl<'a> ModelTables<'a> {
-    /// The chart of the record that states `surface`, and whether the surface
-    /// declares its normal against the cross product of its partials. A surface
-    /// over another one declares the normal of that one.
     pub(super) fn declared_side(&self, surface: &str) -> (Option<UnsignedChart>, bool) {
         let (mut surface, mut of_part) = (surface, false);
         for _ in 0..=self.procedural_surfaces.len() {
@@ -222,27 +209,12 @@ impl<'a> ModelTables<'a> {
         (None, false)
     }
 
-    /// Whether the record of the surface of `face`, as a member of a
-    /// `GEOMETRIC_SET`, has the normal of the face. The member states no sense.
     pub(super) fn set_member_has_normal_of(&self, face: &Face) -> bool {
         let (chart, reversed) = self.declared_side(face.surface.as_str());
         let mirrored = chart.is_some_and(UnsignedChart::reverses_normal);
         (face.sense == Sense::Forward) == (reversed == mirrored)
     }
 
-    /// The heights and section start of the net that writes the elliptical
-    /// cone `cone` exactly, over the faces that use it.
-    ///
-    /// The band covers the height of every vertex and of three interior
-    /// points of each edge that evaluates, each end widened by a quarter of
-    /// the band and by a thousandth of the section radius, and stopped
-    /// halfway to the apex, or at the apex itself when the face reaches it,
-    /// so that an edge that leaves its sampled points stays inside the net
-    /// without crossing the apex its normal has no sense at. The section
-    /// start is the one of 32 evenly spaced angles, none on an
-    /// ellipse axis, that lies furthest from every vertex angle modulo a
-    /// quarter turn. An evaluation that a resource limit refuses propagates
-    /// the limit.
     pub(super) fn elliptical_cone_extent(
         &self,
         admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
@@ -364,7 +336,6 @@ impl<'a> ModelTables<'a> {
         Ok(Some(geometry::ConeNetExtent { heights, start }))
     }
 
-    /// Faces with no implicit outer bound whose loops enclose no area.
     pub(super) fn find_zero_area_faces(&self) -> BTreeSet<&'a str> {
         self.ir
             .geometry
@@ -378,15 +349,10 @@ impl<'a> ModelTables<'a> {
             .collect()
     }
 
-    /// Whether the writer omits `face` because it encloses no area.
     pub(super) fn is_zero_area_face(&self, face: &str) -> bool {
         self.zero_area_faces.contains(face)
     }
 
-    /// Whether every stated face of `shell` is a zero-area face, so the
-    /// shell has nothing to write and is left out with them.
-    /// How many of `void_ids` the writer writes: a void shell of only
-    /// zero-area faces is left out with them.
     pub(super) fn written_void_count(&self, void_ids: &[ShellId]) -> usize {
         void_ids
             .iter()
@@ -506,8 +472,6 @@ impl<'a> ModelTables<'a> {
         })
     }
 
-    /// The points of the edge curve [`CLOSED_EDGE_PROBE`] of the edge interval
-    /// from its start and from its end.
     fn edge_probes(
         &self,
         context: &DecodeContext<'_>,
@@ -1049,8 +1013,6 @@ impl<'a> ModelTables<'a> {
     }
 }
 
-/// Mutable target state abstracted over global serial emission and thread-local
-/// parallel emission.
 pub(super) trait EmitStore<'a> {
     type Emitter: StepEmit;
 
@@ -1151,8 +1113,6 @@ struct LoopSegment<'b> {
     end_vertex: &'b str,
 }
 
-/// The results of `run` for `items` in item order, on up to `workers` threads
-/// that share the support projections of `support_feet`.
 pub(super) fn map_sharing_feet<I: Sync, R: Send>(
     context: &DecodeContext<'_>,
     workers: usize,
@@ -1165,15 +1125,12 @@ pub(super) fn map_sharing_feet<I: Sync, R: Send>(
     })
 }
 
-/// The shell records of a region, each with whether it is a `CLOSED_SHELL`.
 #[derive(Default)]
 pub(super) struct WrittenShells {
     pub(super) outer: Option<(Ref, bool)>,
     pub(super) voids: Vec<(Ref, bool)>,
 }
 
-/// Emit the outer shell and the voids of a region. The result is incomplete
-/// when the store needs the serial writer.
 pub(super) fn emit_region_shells<'a, S: EmitStore<'a>>(
     s: &mut S,
     region: &str,
@@ -1219,7 +1176,6 @@ pub(super) fn emit_region_shells<'a, S: EmitStore<'a>>(
     written
 }
 
-/// Whether `curve` is one point.
 fn is_point(curve: &Curve) -> bool {
     curve
         .geometry
@@ -1227,8 +1183,6 @@ fn is_point(curve: &Curve) -> bool {
         .is_some_and(|solved| solved.single_point().is_some())
 }
 
-/// Emit one shell over its face uses. Returns the record and whether it is a
-/// `CLOSED_SHELL`.
 fn emit_shell_with<'a, S: EmitStore<'a>>(
     s: &mut S,
     shell_id: &str,
@@ -1291,7 +1245,6 @@ fn emit_shell_with<'a, S: EmitStore<'a>>(
     ))
 }
 
-/// Emit one face use, or its reverse when `reversed` is set.
 pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     s: &mut S,
     face_id: &'a str,
@@ -1468,8 +1421,6 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     Some(advanced_face)
 }
 
-/// Whether every loop of `face` is one edge used forward and reversed whose
-/// two coedges carry equal parameter-space curves.
 fn encloses_no_area(tables: &ModelTables<'_>, face: &Face) -> bool {
     let Some(loops) = face.loops.boundary() else {
         return false;

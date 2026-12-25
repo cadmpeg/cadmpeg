@@ -15,8 +15,6 @@ use crate::design_read::DesignRead;
 
 const EPS_SKETCH_WRITE_GEOMETRY: f64 = 1.0e-9;
 
-/// Writes the entities of the planar sketch `id` of `read` to the records of
-/// `native` that hold them.
 pub(crate) fn patch_line_profile(
     read: &DesignRead,
     id: &SketchId,
@@ -196,16 +194,12 @@ pub(crate) fn patch_line_profile(
     Ok(())
 }
 
-/// The edits of one stream: its points in metres, then its curves in
-/// sketch order.
 #[derive(Default)]
 struct StreamPatches {
     points: Vec<(u32, [f64; 3])>,
     curves: Vec<CurvePatch>,
 }
 
-/// The carrier of a sketch curve, without the ends of the part that the sketch
-/// uses.
 enum PatchCurve {
     Circle {
         center: FinitePoint2,
@@ -282,7 +276,6 @@ fn lift_point(point: Point2, origin: Point3, u_axis: Vector3, v_axis: Vector3) -
     )
 }
 
-/// The XT metre coordinates of the millimetre point `point`.
 fn point_metres(point: Point3) -> [f64; 3] {
     [point.x, point.y, point.z].map(|value| metres(value, 0.001))
 }

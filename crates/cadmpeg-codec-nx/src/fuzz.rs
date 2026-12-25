@@ -179,9 +179,6 @@ mod tests {
         super::parasolid(&bytes);
     }
 
-    /// Bytes that state no text are an input the wrapper carries to every
-    /// parser below it. Only the token lookup that reads text is skipped, and
-    /// nothing stands in for the text the input does not state.
     #[test]
     fn om_accepts_bytes_that_state_no_text() {
         let bytes: Vec<u8> = vec![0xff, 0xfe, 0x80, 0x41, 0x00, 0xc3, 0x28];

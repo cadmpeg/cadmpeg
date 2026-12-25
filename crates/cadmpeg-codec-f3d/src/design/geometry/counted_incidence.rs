@@ -17,22 +17,15 @@ use cadmpeg_ir::math::planar::segment::PlanarSegment;
 
 use std::f64::consts::TAU;
 
-/// Members of a ring, each with the piece numbers that it counts.
 type CountedMembers = Vec<(SketchEntityUse, [u32; 2])>;
 
 /// Angular tolerance in radians for treating an arc span as a full circle.
 const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
 
-/// Minimum curve parameter span below which an interval is treated as
-/// degenerate in coincident-overlap matching.
 const MIN_PARAMETER_SPAN_TOLERANCE: f64 = 1.0e-9;
 
-/// Minimum fractional overlap relative to a piece's parameter span so
-/// endpoint-only contacts are not treated as coincident overlaps.
 const MIN_OVERLAP_FRACTION_TOLERANCE: f64 = 1.0e-6;
 
-/// Normalized `[0, 1]` coverage gap tolerance when checking that fragments and
-/// counted members mutually cover each other.
 pub(super) const COVERAGE_GAP_TOLERANCE: f64 = 1.0e-4;
 
 /// Whether each member `(use, [k, n])` names a distinct fragment of `ring`
@@ -403,7 +396,6 @@ fn same_curve_param(
     Ok(false)
 }
 
-/// Collect the points where `right` crosses or touches `left`.
 fn collect_crossing_cuts(
     left: &PlanarSegment,
     right: &PlanarSegment,
@@ -414,7 +406,6 @@ fn collect_crossing_cuts(
     ArrangementCurveKind::Analytic(*left).meet(&right, tolerance, cuts);
 }
 
-/// The whole line, arc, or circle of `entity`. `None` for any other curve.
 fn full_segment(entity: &SketchEntity) -> Option<PlanarSegment> {
     if matches!(
         entity.geometry,

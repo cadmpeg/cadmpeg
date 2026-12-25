@@ -21,7 +21,6 @@ use super::args::Level;
 use crate::digits::{number, significant};
 use crate::query::cell;
 
-/// The serialized name of a unit-like enum value.
 pub(super) fn name<T: Serialize>(value: &T) -> String {
     match json::to_value(value) {
         Ok(serde_json::Value::String(text)) => text,
@@ -108,7 +107,6 @@ fn sweep_cells(quantity: Option<&Quantity<Sweep>>) -> [String; 2] {
     }
 }
 
-/// The TSV `orientation` cell of a face.
 fn face_orientation_cell(face: &FaceMeasures) -> &'static str {
     let orientation = face.orientation();
     match (*orientation.consistent(), *orientation.loop_normal()) {
@@ -122,7 +120,6 @@ fn face_orientation_cell(face: &FaceMeasures) -> &'static str {
     }
 }
 
-/// The TSV `orientation` cell of a body.
 fn body_orientation_cell(orientation: &BodyOrientation) -> &'static str {
     match *orientation.consistent() {
         Some(true) => "consistent",
@@ -262,7 +259,6 @@ const SURFACE_HEADER: [&str; 14] = [
     "unavailable",
 ];
 
-/// The `space` and `occurrence` cells of a row.
 fn space_cells(placement: &RowPlacement) -> [String; 2] {
     match placement {
         RowPlacement::Model {} => ["model".to_owned(), String::new()],
@@ -284,8 +280,6 @@ fn chain_text(out: &mut impl Write, placement: &RowPlacement) -> io::Result<()> 
     Ok(())
 }
 
-/// The `radius_mm`, `diameter_mm`, `half_angle_rad`, `major_radius_mm` and
-/// `minor_radius_mm` cells of a carrier.
 fn carrier_cells(parameters: &CarrierParameters) -> [String; 5] {
     let (radius, diameter, half_angle, major, minor) = match parameters {
         CarrierParameters::Cylinder {
@@ -425,7 +419,6 @@ fn surface_row(surface: &SurfaceMeasures) -> Vec<String> {
     row
 }
 
-/// The TSV table of one row level.
 pub(super) fn tsv(report: &MeasureReport, level: Level) -> String {
     let (header, rows): (&[&str], Vec<Vec<String>>) = match level {
         Level::Bodies => (&BODY_HEADER, report.bodies().iter().map(body_row).collect()),
@@ -461,7 +454,6 @@ fn errors<T>(measured: &Measured<T>) -> String {
     format!("{numeric}{model}")
 }
 
-/// `render` of a measured value, else the reason the quantity has none.
 fn quantity_text<T>(quantity: &Quantity<T>, render: impl FnOnce(&Measured<T>) -> String) -> String {
     match quantity {
         Quantity::Measured(measured) => render(measured),
@@ -492,7 +484,6 @@ fn scalar_text(quantity: &Quantity<Scalar>, unit: &str) -> String {
     })
 }
 
-/// A point with its unit, or a direction when `unit` is empty.
 fn point_text(quantity: &Quantity<Point>, unit: &str) -> String {
     quantity_text(quantity, |measured| {
         let point = measured.value().value.get();
@@ -512,7 +503,6 @@ fn point_text(quantity: &Quantity<Point>, unit: &str) -> String {
     })
 }
 
-/// A point value's coordinates with its unit.
 fn point_value(value: &Point, unit: &str) -> String {
     let point = value.value.get();
     format!(
@@ -523,7 +513,6 @@ fn point_value(value: &Point, unit: &str) -> String {
     )
 }
 
-/// A symmetric tensor as `xx yy zz xy yz zx` with its unit.
 fn tensor_text(quantity: &Quantity<Tensor>, unit: &str) -> String {
     quantity_text(quantity, |measured| {
         let entries: Vec<String> = measured
@@ -574,7 +563,6 @@ fn box_text(quantity: &Quantity<BoxValue>) -> String {
     })
 }
 
-/// The corners of a box value.
 fn box_corners(value: &BoxValue) -> String {
     let (min, max) = (value.min.get(), value.max.get());
     format!(
@@ -588,14 +576,12 @@ fn box_corners(value: &BoxValue) -> String {
     )
 }
 
-/// `, reading R` for a value measured under a named reading.
 fn reading_text<T>(measured: &Measured<T>) -> String {
     measured.reading().map_or_else(String::new, |reading| {
         format!(", reading {}", name(&reading))
     })
 }
 
-/// One line per candidate reading of a value.
 fn candidates_text<T>(
     out: &mut impl Write,
     quantity: &Quantity<T>,
@@ -1052,7 +1038,6 @@ fn body_text(out: &mut impl Write, body: &BodyMeasures) -> io::Result<()> {
     Ok(())
 }
 
-/// Three rows of a 3 × 4 affine map.
 fn transform_text(rows: &[[f64; 4]; 3]) -> String {
     let rows: Vec<String> = rows
         .iter()
@@ -1107,7 +1092,6 @@ fn occurrence_text(out: &mut impl Write, occurrence: &OccurrenceMeasures) -> io:
     Ok(())
 }
 
-/// Human-readable blocks: one per row, then the document block.
 pub(super) fn text(out: &mut impl Write, report: &MeasureReport) -> io::Result<()> {
     if let Some(occurrence) = report.occurrence() {
         occurrence_text(out, occurrence)?;

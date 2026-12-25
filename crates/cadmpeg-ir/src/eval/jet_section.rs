@@ -54,7 +54,6 @@ impl RollingBallJetSection {
         }
     }
 
-    /// Evaluate the section at arc fraction `s`, which may leave `0..=1`.
     pub(super) fn transverse_point(
         &self,
         s: f64,

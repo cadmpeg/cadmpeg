@@ -11,10 +11,8 @@ use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
 
 pub(crate) const COMPONENT: u32 = 40;
 pub(crate) const OTHER_COMPONENT: u32 = 41;
-/// The naming space of `COMPONENT`.
 pub(crate) const COMPONENT_CONTEXT: &str = "00000000-0000-4000-8000-000000000040";
 const OTHER_COMPONENT_CONTEXT: &str = "00000000-0000-4000-8000-000000000041";
-/// A component root entity is its component definition record plus this.
 const ROOT_OF_COMPONENT: u64 = 1000;
 pub(crate) const ROSTER: u32 = 60;
 pub(crate) const OTHER_ROSTER: u32 = 61;
@@ -36,7 +34,6 @@ pub(crate) enum Form {
     InlineTyped,
 }
 
-/// A Body container that lists one body and names one owner.
 #[derive(Clone, Copy)]
 pub(crate) struct Container {
     pub(crate) record: u32,
@@ -61,21 +58,16 @@ pub(crate) const fn second_container(record: u32, body: u32, owner: u32) -> Cont
     }
 }
 
-/// One Body container that names an owner record, and the records that join
-/// that owner to a component definition.
 #[derive(Clone)]
 pub(crate) struct RosterDesign {
     pub(crate) containers: Vec<Container>,
-    /// The Body container that the listed body's own record names.
     pub(crate) back_reference: Option<u32>,
     pub(crate) owner_module: &'static str,
     pub(crate) owner_base: &'static str,
     pub(crate) roster_module: &'static str,
     pub(crate) roster_base: &'static str,
     pub(crate) unread_roster: bool,
-    /// Whether each component definition stores its naming space.
     pub(crate) naming_spaces: bool,
-    /// The body selectors of the listed and the unlisted body.
     pub(crate) selectors: [u64; 2],
     pub(crate) owner_container: u32,
     pub(crate) owner_roster: u32,

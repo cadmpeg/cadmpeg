@@ -42,8 +42,6 @@ fn charged(rows: &[serde_json::Value], redundant: &[(usize, u32)]) -> Vec<LossNo
     })
 }
 
-/// Each Deltas mark is one stored state, charged by its metadata record in
-/// stream order; a map record is no state.
 #[test]
 fn each_deltas_mark_is_a_stored_state_charged_by_name() {
     let map = json!({"id":"nx:s0:deltas-metadata#100", "stream_ordinal":0, "inflated_offset":100,
@@ -67,15 +65,11 @@ fn each_deltas_mark_is_a_stored_state_charged_by_name() {
     );
 }
 
-/// A part with no Deltas mark charges no stored state.
 #[test]
 fn a_part_with_no_mark_charges_nothing() {
     assert!(charged(&[], &[]).is_empty());
 }
 
-/// A mark whose state is the current partition or holds no topology is not
-/// charged. A redundant mark of one Deltas stream leaves the mark with the
-/// same node index in another stream charged.
 #[test]
 fn a_redundant_mark_is_not_charged() {
     let marks = [

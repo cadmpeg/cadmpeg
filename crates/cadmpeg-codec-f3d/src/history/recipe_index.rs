@@ -10,7 +10,6 @@ pub(super) struct ReferenceLaneFaces {
     pub(super) disjoint_names: bool,
 }
 
-/// How the Design references of one persistent name combine into its faces.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum NameReferences {
     /// Every face that one of the name's references joins.
@@ -20,8 +19,6 @@ pub(super) enum NameReferences {
     Common,
 }
 
-/// The faces of one lane with the Design references of each name joined by
-/// [`NameReferences::Union`].
 pub(super) fn reference_lane_faces(
     lane: &[crate::records::dimensions::DesignRecipeReference],
 ) -> ReferenceLaneFaces {
@@ -60,8 +57,6 @@ pub(super) fn reference_lane_faces_by(
     }
 }
 
-/// The faces of one persistent name from the candidate faces of each of its
-/// Design references.
 fn name_faces(
     references: &[&[cadmpeg_ir::ids::FaceId]],
     combine: NameReferences,
@@ -87,13 +82,9 @@ fn name_faces(
     }
 }
 
-/// The token integer of a persistent name and its discriminator.
 type NameWords = (u32, u32);
 type TokenReferences<'a> = FastMap<&'a str, FastMap<NameWords, FastMap<i64, Vec<usize>>>>;
 
-/// The faces that a join by a Design reference alone takes. It compares no
-/// discriminator, so the groups of an attribute that holds a nonzero one count
-/// apart.
 #[derive(Clone, Copy)]
 pub(super) enum ReferenceJoin<'r> {
     /// The faces of every group.
@@ -105,9 +96,6 @@ pub(super) enum ReferenceJoin<'r> {
     Named(&'r [crate::records::dimensions::DesignRecipeReference]),
 }
 
-/// The positions in `tags` of the groups of each attribute that holds a
-/// nonzero discriminator. The groups of one attribute follow each other, and
-/// the first has the ordinal zero.
 fn discriminated_groups(
     tags: &crate::history_records::SharedVec<
         crate::history_records::AsmHistoricalPersistentSubentityTag,
@@ -135,7 +123,6 @@ fn discriminated_groups(
 pub(super) struct RecipeTopologyIndex<'a> {
     pub(super) topology: &'a AsmHistoricalTopology,
     tokens: TokenReferences<'a>,
-    /// The groups of the attributes that hold a nonzero discriminator.
     pub(super) discriminated: FastSet<usize>,
     faces: Option<FastMap<i64, Vec<usize>>>,
 }

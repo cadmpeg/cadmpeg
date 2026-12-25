@@ -29,7 +29,6 @@ const EPS_TANGENT_BOUND: f64 = 1.0e-9;
 const EPS_ANGLE_E12: f64 = 1.0e-12;
 const EPS_ANGLE_E9: f64 = 1.0e-9;
 
-/// A sketch entity holding `definition`, with its native and endpoint records.
 fn sketch_entity(
     sketch: &SketchId,
     id: &str,
@@ -52,7 +51,6 @@ fn point_at(u: f64, v: f64) -> SketchGeometryDefinition {
     }
 }
 
-/// A marker geometry that no native record has solved.
 fn unsolved_marker_geometry() -> SketchGeometryDefinition {
     SketchGeometryDefinition::Native {
         native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-geometry:2")

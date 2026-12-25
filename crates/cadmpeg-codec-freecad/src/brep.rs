@@ -44,21 +44,14 @@ enum ShapePayloadForm {
     Binary,
 }
 
-/// One exact-shape property bound to its side entry.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ShapePayloadRecord {
-    /// Stable payload identity.
     pub(crate) id: String,
-    /// Owning property identity.
     pub(crate) property: String,
-    /// Side-entry identity.
     pub(crate) entry: String,
-    /// Carrier payload.
     pub(crate) payload: ShapePayload,
 }
 
-/// What remains of a payload once its tables have transferred. A null
-/// shape has no root count, distinct from a table with no roots.
 #[derive(Clone, Debug)]
 pub(crate) struct ShapePayloadMeta {
     pub(crate) id: String,
@@ -78,7 +71,6 @@ impl ShapePayloadRecord {
     }
 }
 
-/// Supported text topology grammar versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextTopologyVersion {
     /// Version 1.
@@ -90,7 +82,6 @@ pub(crate) enum TextTopologyVersion {
 }
 
 impl TextTopologyVersion {
-    /// Returns the wire version number.
     const fn number(self) -> u8 {
         match self {
             Self::V1 => 1,
@@ -112,7 +103,6 @@ impl TryFrom<u8> for TextTopologyVersion {
     }
 }
 
-/// Supported binary topology grammar versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BinaryTopologyVersion {
     /// Version 1.
@@ -126,7 +116,6 @@ pub(crate) enum BinaryTopologyVersion {
 }
 
 impl BinaryTopologyVersion {
-    /// Returns the wire version number.
     const fn number(self) -> u8 {
         match self {
             Self::V1 => 1,
@@ -150,7 +139,6 @@ impl TryFrom<u8> for BinaryTopologyVersion {
     }
 }
 
-/// Parsed exact-shape carrier.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ShapePayload {
     /// Explicit zero-byte null shape.
@@ -172,7 +160,6 @@ pub(crate) enum ShapePayload {
 }
 
 impl ShapePayload {
-    /// Carrier form retained on the CADIR wire.
     const fn form(&self) -> ShapePayloadForm {
         match self {
             Self::Empty => ShapePayloadForm::Empty,
@@ -181,7 +168,6 @@ impl ShapePayload {
         }
     }
 
-    /// Returns the grammar version for a nonempty carrier.
     pub(crate) const fn topology_version(&self) -> Option<u8> {
         match self {
             Self::Empty => None,
@@ -190,7 +176,6 @@ impl ShapePayload {
         }
     }
 
-    /// Shared table contents when the carrier is text or binary.
     pub(crate) const fn shape_set(&self) -> Option<&ShapeSet> {
         match self {
             Self::Empty => None,
@@ -199,7 +184,6 @@ impl ShapePayload {
     }
 }
 
-/// Versioned prefix tables shared by text and binary shape sets.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ShapeSet {
     /// Ordered location table with resolved transforms.
@@ -222,7 +206,6 @@ pub(crate) struct ShapeSet {
     roots: Vec<TextShapeUse>,
 }
 
-/// Immutable tables from one validated shape set.
 #[derive(Clone, Copy)]
 pub(crate) struct Tables<'a> {
     pub(crate) locations: &'a [TextLocation],
@@ -258,12 +241,6 @@ impl<'a> Tables<'a> {
 }
 
 impl ShapeSet {
-    /// Validate all cross-table references before a shape set enters CADIR.
-    ///
-    /// The binary and text readers perform these checks while parsing source
-    /// bytes. CADIR can also deserialize a retained shape payload directly,
-    /// so the same table bounds and subshape-first relation must be checked at
-    /// that admission boundary.
     fn validate(&self) -> Result<(), String> {
         for (position, location) in self.locations.iter().enumerate() {
             for factor in &location.factors {
@@ -651,7 +628,6 @@ pub(crate) enum TextPointRepresentation {
 }
 
 impl TextPointRepresentation {
-    /// Representation family code 1 through 3 retained on the CADIR wire.
     const fn kind(&self) -> u8 {
         match self {
             Self::Curve3d { .. } => 1,
@@ -831,7 +807,6 @@ pub(crate) enum TextEdgeRepresentation {
 }
 
 impl TextEdgeRepresentation {
-    /// Representation code 1 through 7 retained on the CADIR wire.
     const fn kind(&self) -> u8 {
         match self {
             Self::Curve3d { .. } => 1,
@@ -844,7 +819,6 @@ impl TextEdgeRepresentation {
         }
     }
 
-    /// Primary location index, or zero for identity.
     pub(crate) const fn location(&self) -> usize {
         match *self {
             Self::Curve3d { location, .. }
@@ -860,7 +834,6 @@ impl TextEdgeRepresentation {
         }
     }
 
-    /// Parameter range when the representation carries one.
     pub(crate) const fn parameter_range(&self) -> Option<[FiniteReal; 2]> {
         match *self {
             Self::Curve3d {
@@ -1143,7 +1116,6 @@ impl TryFrom<TextEdgeRepresentationWire> for TextEdgeRepresentation {
     }
 }
 
-/// Geometry and flags specific to a topology record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextTShapeGeometry {
     Vertex {
@@ -1173,7 +1145,6 @@ pub(crate) enum TextTShapeGeometry {
 }
 
 impl TextTShapeGeometry {
-    /// Shape family retained as `kind` on the CADIR wire.
     const fn kind(&self) -> TextShapeKind {
         match self {
             Self::Vertex { .. } => TextShapeKind::Vertex,
@@ -1211,7 +1182,6 @@ impl From<LocationRef> for usize {
 }
 
 impl LocationRef {
-    /// Returns the location wire index.
     fn index(self) -> usize {
         match self {
             Self::Identity => 0,
@@ -1219,7 +1189,6 @@ impl LocationRef {
         }
     }
 
-    /// Resolves a placement against the location table.
     pub(crate) fn resolve(self, table: &[TextLocation]) -> Result<Transform, CodecError> {
         match self {
             Self::Identity => Ok(Transform::identity()),
@@ -1228,7 +1197,6 @@ impl LocationRef {
     }
 }
 
-/// A nonzero one-based reference to an owned table.
 #[derive(Debug)]
 pub(crate) struct TableRef<T> {
     index: std::num::NonZeroUsize,
@@ -1252,12 +1220,10 @@ impl<T> Clone for TableRef<T> {
 }
 
 impl<T> TableRef<T> {
-    /// Admits a nonzero table index.
     fn new(index: usize) -> Result<Self, String> {
         Self::optional(index).ok_or_else(|| "table reference must be nonzero".to_owned())
     }
 
-    /// Admits an optional one-based table index.
     fn optional(index: usize) -> Option<Self> {
         std::num::NonZeroUsize::new(index).map(|index| Self {
             index,
@@ -1265,12 +1231,10 @@ impl<T> TableRef<T> {
         })
     }
 
-    /// Returns the one-based wire index.
     pub(crate) fn index(self) -> usize {
         self.index.get()
     }
 
-    /// Resolves the reference against its table.
     pub(crate) fn resolve(self, table: &[T]) -> Result<&T, CodecError> {
         table.get(self.index.get() - 1).ok_or_else(|| {
             CodecError::malformed(format_args!(
@@ -1281,19 +1245,14 @@ impl<T> TableRef<T> {
     }
 }
 
-/// One subshape-first topology record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextTShape {
-    /// Family-specific geometry, including geometry-less families.
     pub(crate) geometry: TextTShapeGeometry,
-    /// Free, modified, checked, orientable, closed, infinite, convex flags.
     pub(crate) flags: [bool; 7],
-    /// Ordered child uses.
     pub(crate) children: Vec<TextShapeUse>,
 }
 
 impl TextTShape {
-    /// Shape family retained as `kind` on the CADIR wire.
     pub(crate) const fn kind(&self) -> TextShapeKind {
         self.geometry.kind()
     }
@@ -1442,7 +1401,6 @@ impl Serialize for TextTShapes {
 }
 
 impl TextTShapes {
-    /// Resolve a one-based topology identity without unchecked subtraction.
     pub(crate) fn resolve(&self, index: usize) -> Result<&TextTShape, CodecError> {
         index
             .checked_sub(1)
@@ -1600,27 +1558,6 @@ pub(crate) struct NurbsCurve2d {
     pub(crate) periodic: bool,
 }
 
-/// Admitted count of inline geometry records over one leaf record.
-///
-/// A geometry record states its basis or directrix inline, so one input token
-/// or byte adds a record and an input of ordinary size can nest deeper than the
-/// stack holds. `NestedCurve2d`, `NestedCurve` and `NestedSurface` own this
-/// count: every recursive field of `TextCurve2d`, `TextCurve` and `TextSurface`
-/// is one of them, and each refuses a record whose own count is already the
-/// bound. No deeper tree exists to parse, deserialize or walk, so
-/// `census_surface`, `append_text_surface`, `append_text_curve`,
-/// `surface_parameter_affine` and `pcurve_geometry` hold no budget of their
-/// own. An extrusion or revolution directrix spends the same count as its
-/// surface, so the count is the records in one table entry, not per type.
-///
-/// The six parsers restate the number because their recursion descends before
-/// any record is constructed: the parser guard bounds the parse stack, these
-/// carriers bound the value. One table entry therefore costs at most
-/// `MAX_GEOMETRY_NESTING_DEPTH + 1` parse frames on either route.
-///
-/// The native trees are not neutral carriers. `MAX_GEOMETRY_NESTING` bounds the
-/// neutral chain separately, in the carrier constructors `topology_transfer`
-/// calls.
 // resource-cap: MAX_GEOMETRY_NESTING_DEPTH = 2
 const MAX_GEOMETRY_NESTING_DEPTH: usize = 64;
 
@@ -1677,7 +1614,6 @@ pub(crate) enum TextCurve2d {
     },
 }
 
-/// The depth of one more inline record over a basis of depth `inner`.
 fn nested_depth(inner: usize, kind: &str) -> Result<usize, String> {
     let depth = inner + 1;
     if depth > MAX_GEOMETRY_NESTING_DEPTH {
@@ -1688,7 +1624,6 @@ fn nested_depth(inner: usize, kind: &str) -> Result<usize, String> {
     Ok(depth)
 }
 
-/// `range`, the parameter range that `label` stores in increasing order.
 fn increasing_range(label: &str, range: [FiniteReal; 2]) -> Result<[FiniteReal; 2], CodecError> {
     if range[0] > range[1] {
         return Err(CodecError::malformed(format_args!(
@@ -1698,7 +1633,6 @@ fn increasing_range(label: &str, range: [FiniteReal; 2]) -> Result<[FiniteReal; 
     Ok(range)
 }
 
-/// `direction`, which `label` stores as a vector that is not zero.
 fn nonzero_direction(label: &str, direction: FiniteVector3) -> Result<FiniteVector3, CodecError> {
     if direction.get().norm() == 0.0 {
         return Err(CodecError::malformed(format_args!("{label} is zero")));
@@ -1730,7 +1664,6 @@ impl TextCurve2d {
         })
     }
 
-    /// Inline records this curve carries over its leaf record.
     const fn nesting_depth(&self) -> usize {
         match self {
             Self::Line { .. }
@@ -1753,7 +1686,6 @@ pub(crate) struct NestedCurve2d {
 }
 
 impl NestedCurve2d {
-    /// Admits `curve` as the basis of one more inline record.
     pub(crate) fn try_new(curve: TextCurve2d) -> Result<Self, String> {
         let depth = nested_depth(curve.nesting_depth(), "parameter-curve")?;
         Ok(Self {
@@ -1762,7 +1694,6 @@ impl NestedCurve2d {
         })
     }
 
-    /// The carried record.
     pub(crate) fn curve(&self) -> &TextCurve2d {
         &self.curve
     }
@@ -1874,7 +1805,6 @@ impl TextCurve {
         })
     }
 
-    /// Inline records this curve carries over its leaf record.
     const fn nesting_depth(&self) -> usize {
         match self {
             Self::Line { .. }
@@ -1897,7 +1827,6 @@ pub(crate) struct NestedCurve {
 }
 
 impl NestedCurve {
-    /// Admits `curve` as the basis or directrix of one more inline record.
     pub(crate) fn try_new(curve: TextCurve) -> Result<Self, String> {
         let depth = nested_depth(curve.nesting_depth(), "3D curve")?;
         Ok(Self {
@@ -1906,7 +1835,6 @@ impl NestedCurve {
         })
     }
 
-    /// The carried record.
     pub(crate) fn curve(&self) -> &TextCurve {
         &self.curve
     }
@@ -2051,7 +1979,6 @@ impl TextSurface {
         }
     }
 
-    /// Inline records this surface carries over its leaf record.
     const fn nesting_depth(&self) -> usize {
         match self {
             Self::Plane { .. }
@@ -2077,7 +2004,6 @@ pub(crate) struct NestedSurface {
 }
 
 impl NestedSurface {
-    /// Admits `surface` as the basis of one more inline record.
     pub(crate) fn try_new(surface: TextSurface) -> Result<Self, String> {
         let depth = nested_depth(surface.nesting_depth(), "surface")?;
         Ok(Self {
@@ -2086,7 +2012,6 @@ impl NestedSurface {
         })
     }
 
-    /// The carried record.
     pub(crate) fn surface(&self) -> &TextSurface {
         &self.surface
     }
@@ -2168,7 +2093,6 @@ pub(crate) fn surface_parameter_affine(surface: &TextSurface) -> SurfaceParamete
     }
 }
 
-/// Parse one stored shape without adding model geometry.
 pub(crate) fn parse_shape_payload(name: &str, data: &[u8]) -> Result<ShapePayload, CodecError> {
     if data.is_empty() {
         Ok(ShapePayload::Empty)
@@ -2205,10 +2129,6 @@ pub(crate) fn parse_payloads(
 
 pub(crate) mod pipeline;
 
-/// The carrier census of every exact-shape payload, each payload parsed and
-/// dropped on a fork of `ctx` ([`DecodeContext::map_ordered`]). An `Ok` holds
-/// the census of the parsed payloads, an `Err` in it the refusal of the
-/// census; the outer `Err` is a refusal while parsing a payload.
 pub(crate) fn parsed_carrier_census(
     ctx: &DecodeContext<'_>,
     properties: &[PropertyRecord],
@@ -2241,7 +2161,6 @@ pub(crate) fn parsed_carrier_census(
     Ok(Ok(census))
 }
 
-/// One selected exact-shape property and the entry that holds its payload.
 struct PayloadJob<'p, 'e> {
     property: &'p PropertyRecord,
     name: String,
@@ -2267,7 +2186,6 @@ impl PayloadJob<'_, '_> {
     }
 }
 
-/// The exact-shape properties in property order.
 struct PayloadJobs<'p, 'e> {
     /// The selected properties with their entries.
     jobs: Vec<PayloadJob<'p, 'e>>,
@@ -2329,8 +2247,6 @@ impl<'p, 'e> PayloadJobs<'p, 'e> {
     }
 }
 
-/// The payload of shape property `property`, and `None` where it names no
-/// stored entry.
 fn stored_payload(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -2421,8 +2337,6 @@ pub(crate) struct CarrierCensusRecord {
     pub(crate) triangulations: u64,
 }
 
-/// The family census of one parsed exact-shape payload; an empty payload has
-/// none.
 fn census_of(
     ctx: &DecodeContext<'_>,
     payload: &ShapePayloadRecord,
@@ -3541,7 +3455,6 @@ fn checked_grid_count(u_count: usize, v_count: usize, label: &str) -> Result<usi
         .ok_or_else(|| CodecError::malformed(format_args!("{label} pole count overflows")))
 }
 
-/// `count` poles, each followed by its weight when the record is rational.
 fn weighted_poles<C, P>(
     cursor: &mut C,
     count: usize,
@@ -3838,10 +3751,6 @@ impl<'a> BinaryCursor<'a> {
         CodecError::malformed(format_args!("truncated {label}"))
     }
 
-    /// Clamps a declared element count to what the unread bytes can hold.
-    ///
-    /// `element_size` is the minimum encoded bytes of one element; a count that
-    /// could not physically fit in the remaining input is rejected.
     fn bounded(&self, count: usize, element_size: usize, label: &str) -> Result<usize, CodecError> {
         bounded_len(
             cadmpeg_core::decode::u64_from_index(count),
@@ -3913,7 +3822,6 @@ impl<'a> BinaryCursor<'a> {
         usize::try_from(value).map_err(|_| CodecError::malformed(format_args!("invalid {label}")))
     }
 
-    /// A declared count of elements of at least `element_size` bytes each.
     fn count(&mut self, label: &str, element_size: usize) -> Result<usize, CodecError> {
         let count = self.non_negative(label)?;
         bounded_len(
@@ -3967,8 +3875,6 @@ impl<'a> BinaryCursor<'a> {
         ))
     }
 
-    /// The knot vector of `count` distinct knots with their multiplicities,
-    /// which number at most `maximum` together.
     fn expanded_knots(
         &mut self,
         count: usize,
@@ -4204,7 +4110,6 @@ fn transform_power(transform: Transform, power: i64) -> Result<Transform, CodecE
     Ok(result)
 }
 
-/// Converts location arithmetic failure to the shape decoder error.
 pub(crate) fn location_transform_error(error: cadmpeg_ir::transform::TransformError) -> CodecError {
     CodecError::malformed(format_args!("invalid location transform: {error}"))
 }
@@ -4994,8 +4899,6 @@ fn parse_bezier_surface(cursor: &mut TextLexer<'_>) -> Result<NurbsSurface, Code
     .map_err(|error| CodecError::Malformed(error.to_string()))
 }
 
-/// The knot vector of `knot_count` distinct knots with their multiplicities,
-/// each at most the degree plus one and together at most `maximum`.
 fn parse_knots(
     cursor: &mut TextLexer<'_>,
     knot_count: usize,
@@ -5019,9 +4922,6 @@ fn parse_knots(
     Ok(knots)
 }
 
-/// The knot vector length of a nonperiodic B-spline with `poles` poles of
-/// degree `degree`. A periodic B-spline stores fewer knots, so this bounds
-/// every B-spline's knot multiplicities.
 fn knot_vector_length(poles: usize, degree: impl TryInto<usize>) -> Result<usize, CodecError> {
     degree
         .try_into()
@@ -5030,8 +4930,6 @@ fn knot_vector_length(poles: usize, degree: impl TryInto<usize>) -> Result<usize
         .ok_or_else(|| CodecError::Malformed("B-spline knot vector length overflows".into()))
 }
 
-/// The most knots a parameter curve keeps: a surplus vector up to this many
-/// is read as stored, and the transfer refuses the pcurve.
 fn parameter_curve_knot_bound(
     poles: usize,
     degree: impl TryInto<usize>,
@@ -5397,7 +5295,6 @@ fn grid_rows<T>(values: Vec<T>, width: usize) -> Result<Vec<Vec<T>>, CodecError>
     Ok(rows)
 }
 
-/// A suffix of the UTF-8 input. ASCII whitespace always falls on character boundaries.
 #[derive(Clone, Copy)]
 struct TextLexer<'a> {
     rest: &'a str,
@@ -5537,7 +5434,6 @@ impl<'a> TextLexer<'a> {
         })
     }
 
-    /// A declared count of elements of at least `element_size` tokens each.
     fn declared(&mut self, label: &str, element_size: usize) -> Result<usize, CodecError> {
         let count = self.count(label, usize::MAX)?;
         self.fits(count, element_size)

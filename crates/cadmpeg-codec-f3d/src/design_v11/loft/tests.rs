@@ -24,8 +24,6 @@ const POINT: DesignOperandRole = DesignOperandRole::ROLE_0X21;
 const RAIL: DesignOperandRole = DesignOperandRole::ROLE_0X7;
 const BODIES: DesignOperandRole = DesignOperandRole::BODIES_B;
 
-/// A join whose sections and rails are the groups after `records` and at
-/// `rails`.
 fn lofted(
     records: &[u32],
     rails: &[u32],
@@ -58,7 +56,6 @@ fn guided(
 /// Offset of the result operation of a standard prefix in a scope at offset 0.
 const STANDARD_OPERATION: u64 = 29;
 
-/// A stored end condition without parameters.
 fn ended(value: u32) -> DesignLoftEndCondition {
     DesignLoftEndCondition {
         alignment: 0,
@@ -204,8 +201,6 @@ fn a_sole_rail_list_entry_is_a_rail_and_role_0x7_is_charged() {
     }
 }
 
-/// The Loft of two profiles whose first section has the parameters
-/// `Start Weight` and `Start TakeOff Angle` and whose last section is free.
 #[test]
 fn a_direction_condition_states_the_angle_and_the_weight_of_its_own_section() {
     let mut document = guided_document(
@@ -457,7 +452,6 @@ fn an_operand_of_a_loft_that_is_not_read_is_named() {
     assert_eq!(sections(&stated), [[101], [121]]);
 }
 
-/// The first feature of a design joins its bodies with an empty state.
 #[test]
 fn a_join_with_an_empty_state_makes_a_new_body_and_misses_no_target() {
     let conditions = [Some(ended(0)), Some(ended(0))];

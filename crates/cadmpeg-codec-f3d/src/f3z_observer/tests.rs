@@ -25,7 +25,6 @@ impl F3zMemberObserver for Events {
     }
 }
 
-/// A root placing two parents, each of which places one failing member.
 fn archive_with_shared_failing_member() -> Vec<u8> {
     let component = f3d_with_text_brep_stream(
         &["FusionAssetName[Active]/Breps.BlobParts/BREP0.sat"],

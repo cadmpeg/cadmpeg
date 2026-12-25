@@ -34,7 +34,6 @@ use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
 use crate::CreoCodec;
 
-/// The transferred curve with source identity `curve_id`.
 #[track_caller]
 fn visibgeom_curve(geometry: &Topology, curve_id: u32) -> &Curve {
     let id = format!("creo:visibgeom:curve#{curve_id}");
@@ -42,7 +41,6 @@ fn visibgeom_curve(geometry: &Topology, curve_id: u32) -> &Curve {
     curve.unwrap_or_else(|| panic!("no curve {id}"))
 }
 
-/// The pcurve of `curve_id` on face `face_id`, after the face itself transfers.
 #[track_caller]
 fn visibgeom_face_pcurve(geometry: &Topology, curve_id: u32, face_id: u32) -> &Pcurve {
     let face = format!("creo:visibgeom:face#{face_id}");
@@ -72,7 +70,6 @@ fn assert_valid(result: &EditableDecodeResult) {
     assert!(result.ir().native.namespace_any("creo").is_some());
 }
 
-/// One decode of the part serves every check of its B-rep.
 #[test]
 fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -98,8 +95,6 @@ fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     nist_ctc_01_definition_states_its_general_tolerance(result.ir());
 }
 
-/// The binary record: 0.1 for one decimal place to 1e-6 for six, and half a
-/// degree from one decimal place on.
 fn nist_ctc_01_definition_states_its_general_tolerance(ir: &cadmpeg_ir::CadIr) {
     use cadmpeg_ir::products::{AngularGeneral, LinearGeneral};
 

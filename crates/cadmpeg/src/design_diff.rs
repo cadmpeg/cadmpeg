@@ -31,11 +31,8 @@ use crate::design_projection::{
     expression_text, family_label, project, unit_quantity, value_json, value_text, DesignIndex,
 };
 
-/// Relative tolerance for two finite parameter caches.
 const PARAMETER_VALUE_RELATIVE_TOLERANCE: f64 = 1.0e-6;
-/// Absolute tolerance for two finite parameter caches, in the canonical unit.
 const PARAMETER_VALUE_ABSOLUTE_TOLERANCE: f64 = 1.0e-9;
-/// Printed on an `agree` verdict. Text output prefixes `note: `.
 const EQUIVALENCE_NOTE: &str =
     "semantic projection match only; verify behavioral equivalence with parameter edits and rebuilds";
 
@@ -53,7 +50,6 @@ pub(crate) enum DesignVerdict {
 }
 
 impl DesignVerdict {
-    /// The same verdict in the geometry comparison vocabulary.
     pub(crate) const fn as_measure(self) -> Verdict {
         match self {
             Self::Agree => Verdict::Agree,
@@ -63,7 +59,6 @@ impl DesignVerdict {
     }
 }
 
-/// The name of a verdict in text output.
 pub(crate) const fn verdict_name(verdict: Verdict) -> &'static str {
     match verdict {
         Verdict::Agree => "agree",
@@ -72,7 +67,6 @@ pub(crate) const fn verdict_name(verdict: Verdict) -> &'static str {
     }
 }
 
-/// Why a design comparison cannot decide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum InconclusiveReason {
     /// Neither document has parameters or timeline features.
@@ -91,7 +85,6 @@ pub(crate) enum InconclusiveReason {
 }
 
 impl InconclusiveReason {
-    /// The reason code, in the `family.detail` vocabulary of `compare.*`.
     pub(crate) const fn code(self) -> &'static str {
         match self {
             Self::NoDesignHistory => "design.no-history",
@@ -127,12 +120,10 @@ impl Serialize for InconclusiveReason {
     }
 }
 
-/// Resolved design comparison of two documents.
 pub(crate) struct DesignDiff {
     report: DesignReport,
 }
 
-/// JSON `design` member of a `diff` report.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignReport {
     verdict: DesignVerdict,
@@ -228,7 +219,6 @@ impl MatchedFeature {
         self.a_family == self.b_family
     }
 
-    /// An unknown suppression agrees with any.
     fn suppression_agrees(&self) -> bool {
         match (self.a_suppressed, self.b_suppressed) {
             (Some(left), Some(right)) => left == right,
@@ -258,7 +248,6 @@ struct FeatureSide {
     suppressed: Option<bool>,
 }
 
-/// Combined verdict. `disagree` wins over `inconclusive`.
 pub(crate) fn combine_verdicts(geometry: Verdict, design: DesignVerdict) -> Verdict {
     match (geometry, design.as_measure()) {
         (Verdict::Disagree, _) | (_, Verdict::Disagree) => Verdict::Disagree,
@@ -268,26 +257,20 @@ pub(crate) fn combine_verdicts(geometry: Verdict, design: DesignVerdict) -> Verd
 }
 
 impl DesignDiff {
-    /// Compare the resolved design projections of `left` and `right`.
     pub(crate) fn compare(left: &CadIr, right: &CadIr) -> Result<Self, ApplicationError> {
         build(left, right)
             .map(|report| Self { report })
             .map_err(ApplicationError::from)
     }
 
-    /// The design verdict.
     pub(crate) const fn verdict(&self) -> DesignVerdict {
         self.report.verdict
     }
 
-    /// The JSON body.
     pub(crate) const fn report(&self) -> &DesignReport {
         &self.report
     }
 
-    /// Write the human-readable comparison to standard output. The last
-    /// line starts with `label`: `verdict`, or `design verdict` beside a
-    /// geometry comparison.
     pub(crate) fn print(&self, paths: [&Path; 2], label: &str) -> io::Result<()> {
         self.write_report(&mut io::stdout().lock(), paths, label)
     }
@@ -691,8 +674,6 @@ fn dump_inventory(
     }
 }
 
-/// Scope pairs by position when each side has at most one scope, else by
-/// unique labels. `None` where the scopes do not pair.
 fn pair_scopes(left: &[ResolvedScope], right: &[ResolvedScope]) -> Option<Vec<(usize, usize)>> {
     if left.len() != right.len() {
         return None;
@@ -719,8 +700,6 @@ fn pair_scopes(left: &[ResolvedScope], right: &[ResolvedScope]) -> Option<Vec<(u
     right_labels.is_empty().then_some(pairs)
 }
 
-/// The partners of two record lists: by name, then by id among records the
-/// names leave unpaired.
 struct Pairing {
     pairs: Vec<(usize, usize)>,
     only_a: Vec<usize>,
@@ -776,7 +755,6 @@ fn pair<T: Keyed>(left: &[T], right: &[T]) -> Pairing {
     }
 }
 
-/// The records of `only` that have no name to match by.
 fn unnamed<T: Keyed>(items: &[T], only: &[usize], scope: Option<&str>) -> Vec<String> {
     only.iter()
         .filter(|index| items[**index].key().is_none())
@@ -963,8 +941,6 @@ fn compare_features(
     accum.only_features_b.extend(only_b);
 }
 
-/// The left indexes of pairs whose right partner comes before the partner
-/// of an earlier left record.
 fn moved(pairs: &[(usize, usize)]) -> Vec<usize> {
     let mut latest = None;
     let mut moved = Vec::new();

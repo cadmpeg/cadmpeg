@@ -6,8 +6,6 @@ use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis}
 
 const HEIGHT: f64 = 3.0;
 
-/// The face over the square `[0, 2]²` that a biquadratic patch lifts to the
-/// centre pole height `centre`, seen from `+z` or from below.
 fn cap(face: usize, centre: f64, from_above: bool) -> Patch {
     let axis = || NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false);
     let row = |x: f64, middle: f64| {

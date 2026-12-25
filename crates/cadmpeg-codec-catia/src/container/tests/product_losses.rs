@@ -11,8 +11,6 @@ use crate::loss::CatiaLossCode;
 use crate::test_support::test_product;
 use crate::CatiaCodec;
 
-/// The marker of a record family in a product is an accidental byte sequence
-/// or the carrier of a connector.
 #[test]
 fn a_product_states_no_loss_for_a_body_and_a_part_design() {
     for marker in [

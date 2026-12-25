@@ -13,7 +13,6 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The class index of `moContextChainComponent_c` in the test's class map.
 const CONTEXT: u32 = 0x72;
 
 fn with_context_class(bytes: &[u8], check: impl FnOnce(&mut Reader<'_>)) {

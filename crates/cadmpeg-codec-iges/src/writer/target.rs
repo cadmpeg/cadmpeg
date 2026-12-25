@@ -14,7 +14,6 @@ use cadmpeg_ir::CadIr;
 use super::dispositions::appearances::AppearanceDrops;
 use crate::loss::IgesLossCode;
 
-/// The name of the format in the reasons of a report.
 const LABEL: &str = "IGES";
 
 /// Write the resolved version. A source of an off-catalog version is replayed
@@ -94,10 +93,6 @@ fn synthesized_body(
     ))
 }
 
-/// The file synthesized from `document` with the losses of the body names,
-/// the colours, the opacities, the appearances, and the appearance bindings
-/// it does not state, and what it does with each native record of
-/// `document`.
 pub(super) fn synthesis_and_dispositions(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

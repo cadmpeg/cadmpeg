@@ -3,9 +3,6 @@
 
 use super::*;
 
-/// A direction reference that names a face states the direction along the
-/// normal of that face. The stored segment on that normal is no line of the
-/// part. A face of a feature that the document does not hold gives no pick.
 #[test]
 fn a_linear_direction_follows_the_normal_of_the_face_that_its_reference_names() {
     for (source, known) in [(8, true), (999, false)] {

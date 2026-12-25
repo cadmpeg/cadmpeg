@@ -96,9 +96,6 @@ fn feature(id: &str, family: OperationFamily) -> Feature {
     )
 }
 
-/// The unit cube with a timeline of an unresolved sketch and extrude, and
-/// four parameters: `Width = 60 mm`, `Half = Width / 2`, `Wall` in another
-/// dialect, and the extrude's `D1 = 2 mm`.
 fn scoped_cube() -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let timeline = ContainerId::mint("test:design:container#timeline").expect("identity grammar");
@@ -181,7 +178,6 @@ fn write_bytes(ir: &CadIr) -> (ExportReport, CadIr, Vec<u8>) {
     write_bytes_as(ir, MissingStateForm::GeometryTrue)
 }
 
-/// [`write_bytes`] in the form `missing_states`.
 fn write_bytes_as(ir: &CadIr, missing_states: MissingStateForm) -> (ExportReport, CadIr, Vec<u8>) {
     let mut bytes = Vec::new();
     let report = F3dCodec
@@ -193,11 +189,8 @@ fn write_bytes_as(ir: &CadIr, missing_states: MissingStateForm) -> (ExportReport
     (report, decoded.into_parts().0, bytes)
 }
 
-/// The item tail of a decoded scope: its family, state bytes, `s0`, `s1`,
-/// and current and preceding history-state identities.
 type Tail = (String, [u8; 3], bool, bool, Option<i64>, Option<i64>);
 
-/// The item tails of the decoded scopes that store one, in record order.
 fn tails(decoded: &CadIr) -> Vec<Tail> {
     let mut scopes = f3d_native(decoded).design_parameter_scopes;
     scopes.sort_by_key(|scope| scope.record_index);
@@ -217,8 +210,6 @@ fn tails(decoded: &CadIr) -> Vec<Tail> {
         .collect()
 }
 
-/// Makes the records of each of `ids` fail to write in every attempt on
-/// this thread while the returned guard lives.
 #[must_use]
 fn fail_records<'a>(ids: impl IntoIterator<Item = &'a str>) -> FailingRecords {
     super::FAIL_RECORDS.with(|fail| {
@@ -227,7 +218,6 @@ fn fail_records<'a>(ids: impl IntoIterator<Item = &'a str>) -> FailingRecords {
     FailingRecords
 }
 
-/// Clears the identities [`fail_records`] made fail when it drops.
 struct FailingRecords;
 
 impl Drop for FailingRecords {
@@ -240,7 +230,6 @@ fn loss<'a>(report: &'a ExportReport, code: &str) -> Vec<&'a str> {
     charged(&report.losses, code)
 }
 
-/// The one residual note of `report` that holds `fragment`.
 #[track_caller]
 fn residual_note<'a>(report: &'a ExportReport, fragment: &str, expected: &str) -> &'a str {
     let notes = loss(report, "export/record.residual-unavailable")
@@ -253,8 +242,6 @@ fn residual_note<'a>(report: &'a ExportReport, fragment: &str, expected: &str) -
     note
 }
 
-/// The decoded parameter named `name`: its expression and its length in
-/// millimetres.
 fn decoded(ir: &CadIr, name: &str) -> Option<(String, f64)> {
     let native = f3d_native(ir);
     let parameter = native
@@ -422,8 +409,6 @@ fn every_feature_not_written_is_charged_evaluation_missing() {
     .is_empty());
 }
 
-/// A rigid group of the timeline is charged by name with the reason the
-/// writer leaves it out.
 #[test]
 fn a_rigid_group_is_charged_evaluation_missing_as_no_joint_written() {
     const GROUP: &str = "test:design:feature#group";
@@ -489,8 +474,6 @@ fn an_illegal_name_is_renamed() {
         .contains("`wall thickness` -> `wall_thickness`"));
 }
 
-/// The parameters of one owner take their names in the order of their
-/// stated positions.
 #[test]
 fn parameters_are_named_in_the_order_of_their_positions() {
     let mut ir = scoped_cube();
@@ -971,8 +954,6 @@ fn edited_design_parameters_replace_the_native_records() {
     );
 }
 
-/// The Design stream of a written archive, and the frame of the one record
-/// of each type as its primary index bounds it.
 struct DesignStream {
     bulk: Vec<u8>,
     meta: crate::metastream::MetaStream,
@@ -1011,7 +992,6 @@ impl DesignStream {
         Self { bulk, meta }
     }
 
-    /// The record index and frame of the one record of type `guid`.
     fn frame(&self, guid: &str) -> (u64, &[u8]) {
         let records = self
             .meta
@@ -1341,8 +1321,6 @@ fn the_timeline_is_written_without_its_folders_and_rollback() {
     );
 }
 
-/// Add a design scope of a placed part to `ir`: its timeline holds a Hole
-/// feature, and it owns the parameter `Depth`.
 fn place_part_scope(ir: &mut CadIr) -> (ProductDefinitionId, ContainerId) {
     let part = ProductDefinitionId::mint("test:design:product#part").expect("identity grammar");
     let history =
@@ -1666,9 +1644,6 @@ fn a_hidden_body_of_a_base_feature_design_is_charged_as_written_visible() {
 }
 
 mod configurations;
-/// A Base Feature design written beside native B-rep records checks a body
-/// visibility against the key its body has before the history stream keys
-/// the bodies from `0`.
 #[test]
 fn a_base_feature_design_checks_a_body_visibility_before_it_rekeys_the_bodies() {
     let mut ir = scoped_cube();

@@ -569,8 +569,6 @@ fn a_typed_prologue_reference_can_follow_an_absent_property_block() {
     assert!(super::super::exact_typed_extrude_prologue(&bytes, 0, 200, &[25]).is_none());
 }
 
-/// An eleven-byte-reference scope with a solid one-sided Cut at `operation`,
-/// seven absent slots, and the first-side extent `extent`.
 fn one_sided(operation: usize, extent: u32) -> Vec<u8> {
     let mut bytes = vec![0; 304];
     for (at, value) in [

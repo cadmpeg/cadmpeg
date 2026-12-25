@@ -13,7 +13,6 @@ use crate::history_records::{
 };
 use std::collections::hash_map::Entry;
 
-/// One bit per topology family.
 type Families = u64;
 
 /// Dense slot-to-index map with direct array indexing for `0..direct_cap` and
@@ -101,7 +100,6 @@ impl SlotTable {
     }
 }
 
-/// Dense-indexed per-family row store backed by a compact pool with free slots.
 struct FamilyMap<T> {
     index: Vec<u32>,
     pool: Vec<Rows<T>>,
@@ -140,8 +138,6 @@ impl<T> FamilyMap<T> {
         self.upsert(idx, value, Rows::One, Rows::push);
     }
 
-    /// Gives `idx` a pool slot that holds `fresh(source)`, or applies `update`
-    /// to the rows that `idx` already has.
     #[inline]
     fn upsert<S>(
         &mut self,
@@ -249,8 +245,6 @@ fn strictly_sorted_slice(keys: &[i64]) -> bool {
     keys.windows(2).all(|pair| pair[0] < pair[1])
 }
 
-/// Overwrite the rows of each edited key in place. A key's first run replaces
-/// its old rows and later runs append, so an unsorted part keeps every row.
 fn write_family<T: Clone>(
     current: &mut FamilyMap<T>,
     slots: &mut SlotTable,
@@ -281,8 +275,6 @@ fn write_family<T: Clone>(
 macro_rules! indexed_topology {
     (entities { $($entity:ident = $ebit:literal: $ety:ty => $ekey:expr),* $(,)? }
      containers { $($container:ident = $cbit:literal: $cty:ty => $ckey:expr),* $(,)? }) => {
-        /// Rows of each family grouped by dense slot index. `slots.families` holds
-        /// the families with rows at each slot, so a keyed edit visits only those.
         #[derive(Default)]
         pub(super) struct IndexedTopology {
             slots: SlotTable,
@@ -518,9 +510,6 @@ macro_rules! indexed_topology {
                 }
             }
 
-            /// Updates `self` from `part` over `keys` while emitting only the
-            /// changed keys (plus any `changed` / `restamped` keys) into `prior`
-            /// and `older` in sorted key order.
             pub(super) fn replace_diff(
                 &mut self,
                 part: AsmHistoricalTopology,

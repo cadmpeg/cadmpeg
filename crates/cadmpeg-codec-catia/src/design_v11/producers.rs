@@ -14,22 +14,15 @@ use crate::native::named_records::NamedRecords;
 use crate::native::CatiaNative;
 use crate::surfacic_mesh::e5_face_record_id;
 
-/// The most tags that the reader reads for each member that a result lists and
-/// for each tag that a member has. A member can have any number of tags, and
-/// any number of results can list it.
 // resource-cap: MAX_TAG_READS_PER_LISTED_ITEM = 4
 const MAX_TAG_READS_PER_LISTED_ITEM: usize = 16;
 
-/// The record of a result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Producer {
     pub(crate) entity: u32,
-    /// The entity that owns the record: the feature of a result with a record
-    /// of its own.
     pub(crate) owner: Option<u32>,
 }
 
-/// The producer of each body of `geometry`, in body order.
 pub(crate) fn read(
     reports: &[NamingReport],
     named: &NamedRecords<'_>,
@@ -53,8 +46,6 @@ pub(crate) fn read(
         .collect()
 }
 
-/// The entity of the last result that lists every tag of each body. A body
-/// without tags has none.
 fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> Vec<Option<u32>> {
     let holders = bodies
         .iter()
@@ -117,8 +108,6 @@ fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> Vec<Option<u32>
     found
 }
 
-/// The face tags of each body, in body order. A body with a face without a tag
-/// or with a tag of another body has none.
 fn body_tags(geometry: &Topology) -> Vec<HashSet<u32>> {
     let bodies = geometry
         .bodies
@@ -159,7 +148,6 @@ fn body_tags(geometry: &Topology) -> Vec<HashSet<u32>> {
     tags
 }
 
-/// Each face with its kernel tag.
 pub(super) fn face_tags(geometry: &Topology) -> impl Iterator<Item = (&Face, Option<u32>)> {
     let surfaces = geometry
         .surfaces
@@ -172,8 +160,6 @@ pub(super) fn face_tags(geometry: &Topology) -> impl Iterator<Item = (&Face, Opt
         .map(move |face| (face, face_tag(face, surfaces.get(&face.surface).copied())))
 }
 
-/// The kernel tag of a face: the tag of its carrier or its own, or the identity
-/// of its record in an object stream.
 fn face_tag(face: &Face, surface: Option<&Surface>) -> Option<u32> {
     if let Some(record) = e5_face_record_id(face) {
         return Some(record);

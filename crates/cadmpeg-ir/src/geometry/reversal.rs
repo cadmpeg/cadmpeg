@@ -213,15 +213,12 @@ fn scaled(axis: Point2, radius: f64) -> Point2 {
     Point2::new(axis.u * radius, axis.v * radius)
 }
 
-/// The angle `c` of the reflection `c - t` of an angular parameter.
 struct Turn {
     cos: f64,
     sin: f64,
 }
 
 impl Turn {
-    /// `None` for the reflection about zero, which changes only the sign of
-    /// the sine terms.
     fn new(reflection: FiniteReal) -> Option<Self> {
         let (sin, cos) = reflection.get().portable_sin_cos();
         (reflection.get() != 0.0).then_some(Self { cos, sin })

@@ -684,8 +684,6 @@ fn a_state_0x2000_reference_without_a_joined_occurrence_has_no_checked_count() -
     Ok(())
 }
 
-/// The native-link findings of a circular pattern whose last tail word is
-/// `word`, in a segment that has no record at ordinal 7.
 fn circular_pattern_link_findings(word: PmDcReference) -> TestResult<usize> {
     let mut property_slots = vec![PmDcReference::from_packed(0); 6];
     property_slots.push(word);

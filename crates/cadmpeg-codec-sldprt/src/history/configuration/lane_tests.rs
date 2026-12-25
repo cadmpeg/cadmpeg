@@ -106,7 +106,6 @@ fn configuration_lane_loss_uses_stored_ids_not_partition_indices() {
     );
 }
 
-/// A model that holds one plane surface and no body.
 fn model_with_one_surface() -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
@@ -632,9 +631,6 @@ fn integer_parameter_refuses_real_override_outside_i64_or_fractional() {
     }
 }
 
-/// A plane offset from a plane offset from the Top plane inherits the
-/// reference whose frame its lane stores, and one whose base references
-/// return to it inherits none.
 #[test]
 fn an_offset_plane_inherits_a_reference_through_other_offset_planes() {
     use super::SharedPlanes;

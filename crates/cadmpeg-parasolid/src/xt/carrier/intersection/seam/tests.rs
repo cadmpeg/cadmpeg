@@ -8,8 +8,6 @@ use cadmpeg_ir::math::Point3;
 
 const EPS_VALUE: f64 = 1.0e-12;
 
-/// A square walked once from the middle of its bottom side, with parameters
-/// 0 to 8, and a lane whose `u` rises by 10 around it.
 fn square_chart() -> IntersectionCurve {
     let points = [
         [1.0, 0.0],

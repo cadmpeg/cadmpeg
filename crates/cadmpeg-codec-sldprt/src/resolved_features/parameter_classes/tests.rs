@@ -10,24 +10,17 @@ use crate::records::{ArchiveParameterClass, FeatureInputLane};
 use crate::test_support::carchive::{config_object_stream, config_object_stream_declaring};
 use crate::test_support::container::{make_block, outer_header, scan};
 
-/// The map count the synthetic `Config-0` stream of
-/// [`config_object_stream_declaring`] ends at; it declares its class at 7.
 const CONFIGURATION_MAP_COUNT: u32 = 9;
 
-/// The class index the name records of these streams take.
 const NAME_CLASS: u16 = 0x72;
 
-/// A `ResolvedFeatures` stream assembled from named parts.
 struct Stream(Vec<u8>);
 
 impl Stream {
-    /// A compound-file stream, which opens with a u16 and states no map
-    /// count; `counted` opens with the map count `count` instead.
     fn compound() -> Self {
         Self(vec![0x20, 0x00])
     }
 
-    /// A stream that opens with its first class declaration.
     fn declared() -> Self {
         Self(Vec::new())
     }
@@ -68,8 +61,6 @@ impl Stream {
         self
     }
 
-    /// The name record and the primary-layout scalar of `role` (`0`
-    /// driving, `1` display) holding the cell `value`.
     fn scalar(&mut self, name: &str, value: &[u8], role: u8, object: u32) -> &mut Self {
         self.name_record(name);
         self.0.extend_from_slice(SCALAR_HEADER);
@@ -82,9 +73,6 @@ impl Stream {
         self
     }
 
-    /// The name record and a count scalar behind `header`: the i32 `count`,
-    /// then its trailer of three zero bytes and the scalar's object
-    /// identifier.
     fn count(&mut self, name: &str, header: &[u8], count: i32, object: u32) -> &mut Self {
         self.name_record(name);
         self.0.extend_from_slice(header);
@@ -95,9 +83,6 @@ impl Stream {
         self
     }
 
-    /// The name record and a value-only scalar whose f64 `value` follows
-    /// four zero bytes after its header, then its trailer of three zero
-    /// bytes and the scalar's object identifier.
     fn padded(&mut self, name: &str, value: f64, object: u32) -> &mut Self {
         self.name_record(name);
         self.0.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
@@ -109,11 +94,6 @@ impl Stream {
         self
     }
 
-    /// A pattern-count dimension that declares its relation and parameter
-    /// classes in place, named `N9` and holding 3. Its declaration precedes
-    /// a name record, from which the name reader learns the name class; at
-    /// the end of a stream it precedes every token's first use, so it gives
-    /// no token a class.
     fn closing_count(&mut self) -> &mut Self {
         self.declare("sgCircularPattCntDim")
             .zero_word()
@@ -121,7 +101,6 @@ impl Stream {
             .scalar("N9", &3i32.to_le_bytes(), 0, 20)
     }
 
-    /// The lane the decoder's own readers make of the stream.
     fn lane(&self) -> FeatureInputLane {
         let payload = self.0.as_slice();
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -150,9 +129,6 @@ impl Stream {
     }
 }
 
-/// The lane the decoder reads from a part whose `Config-0` stream is
-/// `config` and whose `Config-0-ResolvedFeatures` stream is `stream`, and the
-/// `Config-N` class map the decoder gives that lane.
 fn continued_lane(config: &[u8], stream: &Stream) -> (FeatureInputLane, Option<ConfigurationMap>) {
     let mut file = outer_header();
     file.extend_from_slice(&make_block(0x20, "Contents/Config-0", config));
@@ -181,8 +157,6 @@ fn metres(value: f64) -> [u8; 8] {
     value.to_le_bytes()
 }
 
-/// What each scalar states of its parameter, by scalar name in stream
-/// order, where the lane continues `configuration`.
 fn statements_in(
     lane: &FeatureInputLane,
     configuration: Option<&ConfigurationMap>,
@@ -204,9 +178,6 @@ fn statements_in(
         .collect()
 }
 
-/// The parameter each scalar states, in a class read or assumed, by scalar
-/// name in stream order, where the lane continues `configuration`; a
-/// contested scalar states none.
 fn stated_in(
     lane: &FeatureInputLane,
     configuration: Option<&ConfigurationMap>,
@@ -217,8 +188,6 @@ fn stated_in(
         .collect()
 }
 
-/// The names of the scalars whose class token the sources name differently,
-/// in stream order.
 fn contested_in(lane: &FeatureInputLane, configuration: Option<&ConfigurationMap>) -> Vec<String> {
     statements_in(lane, configuration)
         .into_iter()
@@ -227,8 +196,6 @@ fn contested_in(lane: &FeatureInputLane, configuration: Option<&ConfigurationMap
         .collect()
 }
 
-/// The parameter each scalar of a lane that continues no `Config-N` map
-/// states, by scalar name in stream order.
 fn stated_by_name(lane: &FeatureInputLane) -> Vec<(String, Option<StatedParameter>)> {
     stated_in(lane, None)
 }
@@ -420,7 +387,6 @@ fn a_direct_nonzero_count_cell_states_its_count_without_a_class_map() {
     assert_eq!(stated_by_name(&lane)[1], ("D4".into(), None));
 }
 
-/// The class that the walk gives the object of a scalar settles a zero cell.
 #[test]
 fn a_zero_count_needs_the_class_that_the_walk_gives_its_object() {
     let mut stream = Stream::compound();

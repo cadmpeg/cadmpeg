@@ -16,8 +16,6 @@ fn motion_link_reads_and_retains_two_ordered_rotations() {
     }
 }
 
-/// The relation of `length` bytes whose fields from the repeated joint
-/// references on stand `shift` bytes before their offsets in the table.
 fn two_ordered_rotations(length: usize, shift: usize, joint_version: u32) {
     const FIRST: u32 = 20;
     const SECOND: u32 = 23;

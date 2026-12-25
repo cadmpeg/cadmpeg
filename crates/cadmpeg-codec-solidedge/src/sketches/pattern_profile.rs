@@ -13,10 +13,8 @@ use super::{
 use crate::layout::pattern_profile;
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// Bytes between the repeated member count and the first curve entry.
 const ENTRY_PREFIX: usize = 2;
 
-/// The bytes of the curve entry with tag `tag`, tag included.
 fn entry_size(tag: u8) -> Option<usize> {
     match tag {
         b'g' => Some(49),
@@ -26,9 +24,6 @@ fn entry_size(tag: u8) -> Option<usize> {
     }
 }
 
-/// The inline member identifiers of pattern profile `object`. `None` for an
-/// object of another class and for a pattern profile without the repeated
-/// member count of the inline form.
 pub(super) fn members(types: &TypeTable, object: &Object<'_>) -> Option<Vec<u32>> {
     if types.class_name(object.form, object.flags) != Some(PATTERN_PROFILE_CLASS) {
         return None;
@@ -51,8 +46,6 @@ pub(super) fn members(types: &TypeTable, object: &Object<'_>) -> Option<Vec<u32>
         .collect()
 }
 
-/// The frame of pattern profile `object` with `members` inline members. It
-/// follows one curve entry for each member.
 pub(super) fn frame(object: &Object<'_>, members: usize) -> Result<FrameValue, String> {
     let unread = || "its frame does not read".to_owned();
     let mut at = members
@@ -72,7 +65,6 @@ pub(super) fn frame(object: &Object<'_>, members: usize) -> Result<FrameValue, S
     frame_at(object.bytes, at).ok_or_else(unread)
 }
 
-/// Whether `id` names a profile, or a pattern profile with inline members.
 pub(super) fn names_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> bool {
     cluster.object(id).is_some_and(|target| {
         types.class_name(target.form, target.flags) == Some(PROFILE_CLASS)

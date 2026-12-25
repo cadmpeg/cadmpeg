@@ -14,7 +14,6 @@ const NULL_POINTER_ASSUMPTION: &str =
 /// The first identifier of a sketch tail's contour groups (§2.3).
 const GROUP_ID: u32 = 100_000;
 
-/// The bytes of an `sgSlot_c`'s 72-byte record block and its six null handles.
 const SLOT_BODY: usize = 72 + 12;
 
 /// An inline `sgSlot_c` object of key `0`: a zero u32, the identifier (its key
@@ -55,14 +54,10 @@ fn tail_after_map(word: u32) -> Vec<u8> {
     bytes
 }
 
-/// The u16 word of a pointer to the second region list that refers to the
-/// object of index `1`.
 fn region_pointer() -> Vec<u8> {
     1_u16.to_le_bytes().to_vec()
 }
 
-/// Reads the tail of `bytes` and returns the outcome, the position the read
-/// stops at and the assumptions it charged.
 fn read_tail(bytes: &[u8]) -> (Result<(), Stop>, usize, Vec<String>) {
     read_with(bytes, None, |reader| {
         let outcome = region_tail(reader).map(|_| ());
@@ -130,8 +125,6 @@ fn a_sketch_tail_body_above_the_expansion_allowance_is_not_read_again() {
     assert!(assumptions.is_empty(), "{assumptions:?}");
 }
 
-/// The end that a sketch tail at the start of `bytes` takes as one that a relation's dimension
-/// holds, with `owner` open.
 fn relation_sketch_end(bytes: &[u8], owner: &str) -> Option<usize> {
     read_with(bytes, None, |reader| {
         reader.open.push((owner.into(), 0));
@@ -139,8 +132,6 @@ fn relation_sketch_end(bytes: &[u8], owner: &str) -> Option<usize> {
     })
 }
 
-/// `zeros` zero bytes, then a relation dimension's words with first word `first`: eight zero
-/// bytes, four u32 and three i32 `-12345`.
 fn relation_words(zeros: usize, first: u32) -> Vec<u8> {
     let mut bytes = vec![0; zeros];
     put_u32(&mut bytes, first);

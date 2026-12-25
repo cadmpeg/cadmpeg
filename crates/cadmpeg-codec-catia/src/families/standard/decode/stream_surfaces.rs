@@ -38,9 +38,6 @@ use crate::nurbs::LaneRefusals;
 
 type AdmittedStation = RollingBallJetStation<FiniteReal, FiniteVector3, FinitePoint3>;
 
-/// Add the evidence of the surfaces that `bindings` name in the frames of
-/// `stream`, and answer the geometry graph of those frames. A binding holds the
-/// tag of a face and the object id of its surface.
 pub(super) fn add_bound_surfaces(
     ctx: &DecodeContext<'_>,
     (store, copied): (&mut StandardEvidenceStore, &mut HashSet<u32>),
@@ -109,8 +106,6 @@ pub(super) fn add_bound_surfaces(
     Ok(graph)
 }
 
-/// Add the surfaces that `tags` name and that no one population resolves, from
-/// the records of every object run of `stream`.
 pub(super) fn add_cross_run_surfaces(
     ctx: &DecodeContext<'_>,
     (store, copied): (&mut StandardEvidenceStore, &mut HashSet<u32>),
@@ -141,8 +136,6 @@ pub(super) fn add_cross_run_surfaces(
     Ok(())
 }
 
-/// The evidence of one surface object: its construction in the graph, or the
-/// carrier of the graph or of the resolved record.
 fn object_surface_evidence(
     ctx: &DecodeContext<'_>,
     graph: Option<&B5Graph>,
@@ -180,10 +173,6 @@ fn object_surface_evidence(
     }))
 }
 
-/// Map the evidence of a base surface to its copy, the surface object
-/// `surface_id`. The copy of an offset is the offset of the copied support by
-/// the scaled distance. Only a base with a solved carrier, a rolling-ball jet,
-/// an extrusion, or an offset of a NURBS surface or an extrusion has a copy.
 fn copied_evidence(
     ctx: &DecodeContext<'_>,
     base: StandardSurfaceEvidence,
@@ -261,9 +250,6 @@ fn copied_evidence(
     Ok(procedure.map(StandardSurfaceEvidence::Procedure))
 }
 
-/// Map an extrusion over a surface curve to its copy, the surface object
-/// `surface_id`. The directrix keeps its parameter, and the sweep distances
-/// scale. The parameter of a line is a length, so a scaled line has no copy.
 fn copied_extrusion(
     ctx: &DecodeContext<'_>,
     extrusion: ResolvedExtrusionSurface,

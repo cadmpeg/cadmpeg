@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
-/// The square frame with a strip that shares its lower left corner. The strip runs along part of
-/// the frame bottom and left lines and crosses the right frame line, so four lines end at the
-/// corner and lines overlap.
 fn tied_strip(value: &mut Value, regions: usize, keep_hole: bool, edit: impl Fn(&mut Vec<Value>)) {
     let entities = value["features"][0]["entities"].as_array_mut().unwrap();
     if !keep_hole {

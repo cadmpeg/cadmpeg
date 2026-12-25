@@ -39,8 +39,6 @@ impl Helix {
         .expect("admitted helix")
     }
 
-    /// `C(t) = center + s·(major·cos t + minor·sin t) + pitch·q`, with
-    /// `q = t / 2π` and `s = 1 + apex_factor·q`.
     fn point(&self, parameter: f64) -> Point3 {
         let turns = parameter / std::f64::consts::TAU;
         let scale = 1.0 + self.apex_factor * turns;
@@ -153,8 +151,6 @@ fn a_tighter_tolerance_takes_more_segments() {
     assert!(fine.control_points().len() > coarse.control_points().len());
 }
 
-/// The stated error bounds the deviation, and a frame that is not circular or a
-/// radius that grows along the path does not loosen it to a useless value.
 #[test]
 fn the_stated_error_bounds_the_deviation_closely() {
     let mut oblique = thread();
@@ -168,7 +164,6 @@ fn the_stated_error_bounds_the_deviation_closely() {
     }
 }
 
-/// A chord approximation of the same thread needs more than 4096 chords.
 #[test]
 fn a_thread_of_many_turns_takes_few_segments_per_turn() {
     let mut helix = thread();
@@ -194,7 +189,6 @@ fn a_tolerance_that_needs_too_many_segments_is_refused() {
 
 const SURFACE_SAMPLES: u32 = 97;
 
-/// A thread flank: a line swept along a two-turn path.
 fn flank() -> HelixSurfaceConstruction {
     HelixSurfaceConstruction::try_new(
         [0.0, 0.05],
@@ -207,7 +201,6 @@ fn flank() -> HelixSurfaceConstruction {
     .expect("admitted flank")
 }
 
-/// A spring wire: a circle of radius 0.5 swept along a two-turn path.
 fn wire() -> HelixSurfaceConstruction {
     HelixSurfaceConstruction::try_new(
         [-std::f64::consts::PI, std::f64::consts::PI],

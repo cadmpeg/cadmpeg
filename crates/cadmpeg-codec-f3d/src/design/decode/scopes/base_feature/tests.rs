@@ -154,9 +154,6 @@ fn base_feature_fixed_body_runs_refuse_nonlocal_reference_flags() {
 const PASTE_OBJECT: &str = "BA3059E4-4B23-4D02-9D18-E7BB95C991F3";
 const BODY_TO_COMPONENT_OBJECT: &str = "56225BC7-69B7-446A-9AEA-6AA25BC7806E";
 
-/// A timeline object for record 50 that places `bodies.len()` bodies, followed
-/// by the owned Base Feature scope for record 51. The object's first counted
-/// reference sits where a one-body object stores its scope reference.
 fn owned_frames(bodies: &[(u32, u32)], scope_count: u32) -> (Vec<u8>, DesignParameterScope) {
     owned_frames_with_prefix(bodies, scope_count, &[0; 10])
 }
@@ -177,16 +174,12 @@ fn owned_frames_with_prefix(
     )
 }
 
-/// The paired header that closes the envelope of timeline object 50.
 fn owner_paired_header() -> Vec<u8> {
     let mut header = Vec::new();
     crate::test_support::indexed_header(&mut header, *b"259", 50);
     header
 }
 
-/// `owned_frames_with_prefix`, with `after_reference` after the object's
-/// reference to the scope and `trailer` after the scope's body runs; the
-/// scope's reference table follows the trailer.
 fn owned_frames_with(
     bodies: &[(u32, u32)],
     scope_count: u32,
@@ -468,8 +461,6 @@ fn removal_key(zeros: usize, key: &str) -> Vec<u8> {
     bytes
 }
 
-/// Byte `1`, four zero bytes, u32 `count`, then each GUID pair, source
-/// first.
 fn source_pairs(count: u32, pairs: &[(&str, &str)]) -> Vec<u8> {
     let mut bytes = vec![1, 0, 0, 0, 0];
     bytes.extend_from_slice(&count.to_le_bytes());
@@ -484,8 +475,6 @@ fn two_source_pairs() -> Vec<u8> {
     source_pairs(2, &[(SOURCE_A, PARAMETER_A), (SOURCE_B, PARAMETER_B)])
 }
 
-/// Sources 41 and 42; the copies' parameter-body presentations 71 and 72
-/// store the scene-node GUIDs `PARAMETER_A` and `PARAMETER_B`.
 fn source_nodes() -> PasteNodes {
     PasteNodes {
         sources: HashMap::from([
@@ -497,8 +486,6 @@ fn source_nodes() -> PasteNodes {
     }
 }
 
-/// The owned construction of `scope` among `owners`, and the loss codes its
-/// reading adds.
 fn owned_with_losses(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -523,9 +510,6 @@ fn owned_with_losses(
     )
 }
 
-/// The owned construction of a two-body timeline object of type `owner_type`
-/// when `owner_tail` follows its reference to the owned scope, and the loss
-/// codes its reading adds.
 fn owned_construction(
     owner_type: &str,
     owner_tail: &[u8],
@@ -539,16 +523,12 @@ fn owned_construction(
     owned_with_losses(&bytes, &scope, &owners[&51], nodes)
 }
 
-/// The copy sources a two-body paste object names when `after_reference` and
-/// then the object's paired header close its envelope.
 fn copy_sources(after_reference: &[u8], trailer: &[u8], nodes: &PasteNodes) -> Vec<u64> {
     let mut owner_tail = after_reference.to_vec();
     owner_tail.extend(owner_paired_header());
     owner_tail_copy_sources(PASTE_OBJECT, &owner_tail, trailer, nodes)
 }
 
-/// The copy sources a two-body timeline object of type `owner_type` names
-/// when `owner_tail` follows its reference to the owned scope.
 fn owner_tail_copy_sources(
     owner_type: &str,
     owner_tail: &[u8],
@@ -789,8 +769,6 @@ fn a_paste_owned_scope_keeps_its_bodies_when_its_guid_pairs_do_not_read() {
     }
 }
 
-/// A zero-body Base Feature frame whose shared-metadata marker is at
-/// `metadata_marker`, under the stream-local class pair `class_tags`.
 fn zero_body_frame(
     frame_length: usize,
     metadata_marker: usize,
@@ -804,7 +782,6 @@ fn zero_body_frame(
     )
 }
 
-/// As `zero_body_frame`, with the kind payload at `kind_offset`.
 fn zero_body_frame_with_kind(
     frame_length: usize,
     kind_offset: usize,
@@ -861,8 +838,6 @@ fn zero_body_frame_is_read_under_any_class_pair() {
     }
 }
 
-/// A 257-byte zero-body frame: kind at offset 157, 76-byte scope tail, and the
-/// previous history-state identity at offset 211.
 fn short_tail_zero_body_frame(class_tags: (&str, &str)) -> (Vec<u8>, DesignParameterScope) {
     short_tail_zero_body_frame_with_kind(157, class_tags)
 }
@@ -981,8 +956,6 @@ fn wide_zero_body_frame_reads_its_metadata_at_offset_37() {
     assert_eq!(zero_body_metadata(&unmarked, &scope), None);
 }
 
-/// A zero-body frame of 316 bytes with a `TagBodyBasedOnFaces` property block
-/// and the null history state.
 fn property_zero_body_frame() -> (Vec<u8>, DesignParameterScope) {
     let (mut bytes, scope) = zero_body_frame_with_kind(316, 214, 85, ("427", "261"));
     let key = b"TagBodyBasedOnFaces";
@@ -1053,7 +1026,6 @@ fn a_zero_body_frame_with_a_property_block_states_an_empty_result_set() {
     );
 }
 
-/// Whether the frame decodes, and the flag offset its construction keeps.
 fn null_reference_flag(bytes: &[u8], scope: &DesignParameterScope) -> (bool, Option<u64>) {
     exact_base_feature_construction(bytes, scope)
         .unwrap()
@@ -1062,10 +1034,6 @@ fn null_reference_flag(bytes: &[u8], scope: &DesignParameterScope) -> (bool, Opt
         })
 }
 
-/// Ordinary form with one body per entry of `entities`: the entity and
-/// passive-reference runs, the marked null reference with `flag`, the
-/// repeated run of `repeated`, the metadata record with a six-byte field, and
-/// the result run; the kind starts at `169 + 52N`.
 fn ordinary_frame(
     entities: &[u32],
     passives: &[u32],
@@ -1085,10 +1053,6 @@ fn ordinary_frame(
     (bytes, scope)
 }
 
-/// The bytes and the kind offset of a result-body frame whose count follows a
-/// marked null reference: one 15-byte run of `entities` and `passives`, the
-/// `flag` and body count, the `repeated` references, the metadata record and
-/// one result per body from `first_result`.
 fn marked_null_frame(
     entities: &[u32],
     passives: &[u32],
@@ -1135,7 +1099,6 @@ fn marked_null_frame(
     (bytes, kind_offset)
 }
 
-/// The repeat source of a decoded ordinary frame.
 fn repeats_body_suffixes(bytes: &[u8], scope: &DesignParameterScope) -> Option<bool> {
     exact_base_feature_construction(bytes, scope)
         .unwrap()
@@ -1238,7 +1201,6 @@ fn an_ordinary_frame_reads_the_flag_of_its_marked_null_reference() {
     }
 }
 
-/// The result-run flag of a decoded ordinary frame; `None` when it is refused.
 fn result_run_flag(bytes: &[u8], scope: &DesignParameterScope) -> Option<bool> {
     super::exact_base_feature_construction_flagged(bytes, scope)
         .unwrap()
@@ -1287,10 +1249,6 @@ fn a_flagged_ordinary_frame_of_65536_bodies_keeps_the_ordinary_reading() {
     assert!(construction.null_reference_flag_offset().is_some());
 }
 
-/// Suffix result-body form with one body per entry of `entities`: the
-/// entity run, the marked null reference with `flag`, the repeated run of
-/// `repeated`, the metadata record with a six-byte field, and the result run;
-/// the kind starts at `169 + 37N`.
 fn suffix_frame(entities: &[u32], repeated: &[u32], flag: u8) -> (Vec<u8>, DesignParameterScope) {
     let (bytes, kind_offset) = marked_null_frame(entities, &[], repeated, flag, (215, 229));
     let frame_length = bytes.len();
@@ -1610,8 +1568,6 @@ fn the_one_pair_of_a_one_body_paste_belongs_to_its_body() {
     }
 }
 
-/// `source_nodes`, with the body groups 71 and 72 that `owned_frames_with`
-/// counts in the object, which select bodies 43 and 44.
 fn grouped_nodes() -> PasteNodes {
     let source = |entity_suffix| DesignPasteSource {
         entity_suffix,
@@ -1706,8 +1662,6 @@ fn only_the_object_of_a_paste_that_keeps_its_sources_is_a_copy_paste() {
     }
 }
 
-/// The placement of the bodies stands between the owned-scope reference and
-/// the removal key of an object that moves them.
 #[test]
 fn an_object_that_moves_its_bodies_names_its_timeline_item() {
     for (owner, kind) in [

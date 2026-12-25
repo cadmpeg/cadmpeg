@@ -25,22 +25,18 @@ use crate::test_support::{
     extent_document, face_record, topology_proxy, EndLimits, Member2d, ProfileFrame, Slot, Slots,
 };
 
-/// Agreement of a computed millimetre or radian value with the hand-computed
-/// one.
 const EPS_VALUE: f64 = 1e-9;
 
 const EXTRUDE: &str = "JMProtrusionFunction";
 const CUTOUT: &str = "JMCutoutFunction";
 const REVOLVE: &str = "JMRevolvedProtrusionFunction";
 
-/// A profile on the XY plane with normal +Z.
 const XY: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
 
-/// A profile on the XZ plane with normal -Y; its local y axis is +Z.
 const XZ: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, -1.0, 0.0],
@@ -56,7 +52,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .collect()
 }
 
-/// A vertical segment 10 mm right of the local origin, 20 mm tall.
 fn bar() -> Vec<Member2d> {
     vec![Member2d::Line([0.01, 0.0, 0.01, 0.02])]
 }
@@ -601,8 +596,6 @@ fn consecutive_profiles_share_the_shifted_extent() {
     }
 }
 
-/// The extrusion keeps `profiles` profiles and its depth of 7 mm, and states
-/// that members are missing.
 #[track_caller]
 fn assert_incomplete_extrusion(result: &DecodeResult, profiles: usize) {
     let extrude = extrude_of(result);
@@ -936,7 +929,6 @@ fn tilted_limits_faces_and_shifted_profiles() {
     }
 }
 
-/// The x components of the start and end plane normals.
 fn limit_normals(result: &DecodeResult) -> [f64; 2] {
     let Some(Span::Between { start, end }) = &extrude_of(result).span else {
         panic!("expected limits")
@@ -1082,7 +1074,6 @@ fn end_operand(face: &[u8], side: f64) -> DecodeResult {
     ))
 }
 
-/// The pick of the end operand, which is the start limit with side `1`.
 fn end_operand_pick(result: &DecodeResult, side: f64) -> &Picked {
     let Some(Span::Between { start, end }) = &extrude_of(result).span else {
         panic!("expected limits")

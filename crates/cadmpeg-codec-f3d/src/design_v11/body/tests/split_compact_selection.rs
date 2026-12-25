@@ -163,7 +163,6 @@ fn split_payload(scope: &mut DesignParameterScope) -> &mut DesignSplitScope {
     split
 }
 
-/// `document`, whose first scope follows a state with the edge 31.
 fn after_edge(mut document: Document, interior: FinitePoint3) -> Document {
     let scope = &mut document.records.design_parameter_scopes[0];
     let extension = split_payload(scope).extend_tool.take();
@@ -210,8 +209,6 @@ fn a_number_of_a_curve_and_an_edge_is_read_as_the_curve_under_a_loss() {
     }
 }
 
-/// The type rows that register the identity record of the first selection of
-/// `document` as a tracked entity identity of each of `versions`.
 fn identity_types(document: &Document, versions: &[u32]) -> Vec<SegmentType> {
     let identity = document.records.design_entity_selection_operands[0].identity_record_index();
     versions
@@ -320,7 +317,6 @@ fn compact_three_record_split_rejects_forward_or_ambiguous_sketch_curve() {
     }
 }
 
-/// A Split of a body by the YZ origin plane.
 fn origin_plane_doc() -> Document {
     let mut doc = Document::new([split_scope(false)])
         .groups([

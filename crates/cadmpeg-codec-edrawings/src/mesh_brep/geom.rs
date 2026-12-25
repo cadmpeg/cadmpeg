@@ -8,18 +8,15 @@ use cadmpeg_core::convert::truncate_f64_to_i64;
 
 use super::MeshBrepError;
 
-/// A point or vector in millimetres.
 pub(super) type V3 = [f64; 3];
 
 /// Sentinel for "no index" in dense `u32` index tables.
 pub(super) const NONE: u32 = u32::MAX;
 
-/// One cell of a spatial hash grid.
 pub(super) type Cell = [i64; 3];
 
 const FAST_HASH_K: u64 = 0x517c_c1b7_2722_0a95;
 
-/// Deterministic non-cryptographic hasher for integer grid keys.
 #[derive(Default)]
 pub(super) struct FastBuildHasher;
 
@@ -82,12 +79,10 @@ impl Hasher for FastHasher {
     }
 }
 
-/// Convert a `u32` index to `usize`.
 pub(super) fn to_usize(value: u32) -> Result<usize, MeshBrepError> {
     usize::try_from(value).map_err(|_| MeshBrepError::Internal("index conversion"))
 }
 
-/// Convert a `usize` index to `u32`, excluding [`NONE`].
 pub(super) fn to_u32(value: usize) -> Result<u32, MeshBrepError> {
     let out = u32::try_from(value).map_err(|_| MeshBrepError::Internal("index overflow"))?;
     if out == NONE {
@@ -96,7 +91,6 @@ pub(super) fn to_u32(value: usize) -> Result<u32, MeshBrepError> {
     Ok(out)
 }
 
-/// Flat cell-to-items spatial grid without per-cell heap allocations.
 pub(super) struct SpatialGrid {
     heads: HashMap<Cell, u32, FastBuildHasher>,
     items: Vec<u32>,
@@ -145,7 +139,6 @@ impl Iterator for CellIter<'_> {
     }
 }
 
-/// The cell of `p` in the grid of edge `1 / inverse`.
 pub(super) fn cell_of(p: V3, inverse: f64) -> Result<Cell, MeshBrepError> {
     let mut cell = [0_i64; 3];
     for (slot, coordinate) in cell.iter_mut().zip(p) {
@@ -167,7 +160,6 @@ pub(super) fn norm(a: V3) -> f64 {
     dot(a, a).sqrt()
 }
 
-/// Distance from `p` to the closed segment `a..b` (a point when `a == b`).
 pub(super) fn point_segment_distance(p: V3, a: V3, b: V3) -> f64 {
     let ab = sub(b, a);
     let ap = sub(p, a);
@@ -181,8 +173,6 @@ pub(super) fn point_segment_distance(p: V3, a: V3, b: V3) -> f64 {
     norm(sub(p, foot))
 }
 
-/// Bounds-checked element access that reports a broken internal invariant
-/// instead of panicking.
 pub(super) trait Slot<T> {
     fn slot(&self, index: usize) -> Result<&T, MeshBrepError>;
     fn slot_mut(&mut self, index: usize) -> Result<&mut T, MeshBrepError>;
@@ -200,7 +190,6 @@ impl<T> Slot<T> for [T] {
     }
 }
 
-/// Vertex corner `0..3` of a triangle.
 pub(super) fn corner(tri: &[u32; 3], k: usize) -> Result<u32, MeshBrepError> {
     tri.get(k)
         .copied()

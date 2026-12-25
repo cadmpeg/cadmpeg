@@ -15,7 +15,6 @@ use crate::geometry::revolved::RevolvedForm;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point2, Point3, Vector3};
 
-/// A direction of the oblique frame that the surfaces of these tests share.
 fn direction([x, y, z]: [f64; 3]) -> Vector3 {
     Vector3::new(
         (2.0 * x - 2.0 * y + z) / 3.0,
@@ -111,8 +110,6 @@ fn line(origin: [f64; 3], through: [f64; 3]) -> SolvedCurveGeometry {
     SolvedCurveGeometry::Line(LineCurve::try_new(start, along).expect("line"))
 }
 
-/// The greatest distance between the curve and the surface points of its
-/// image over a turn.
 fn distance(
     surface: &SolvedSurfaceGeometry,
     curve: &SolvedCurveGeometry,

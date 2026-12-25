@@ -27,8 +27,6 @@ fn timestamp_entry(out: &mut Vec<u8>, index: u32) {
     out.extend_from_slice(&TIMESTAMP.to_le_bytes());
 }
 
-/// A Sketch scope frame, its paired header, its record-timestamp table, and
-/// the stored member record. Returns the bytes and the scope frame.
 fn sketch_stream(table_owner: u32) -> (Vec<u8>, std::ops::Range<usize>) {
     let mut bytes = Vec::new();
     header(&mut bytes, *b"397", SCOPE);
@@ -51,7 +49,6 @@ fn sketch_stream(table_owner: u32) -> (Vec<u8>, std::ops::Range<usize>) {
     (bytes, 0..paired)
 }
 
-/// Offset of the table's indexed header in `sketch_stream`.
 fn table_offset(frame: &std::ops::Range<usize>) -> usize {
     frame.end + 19
 }

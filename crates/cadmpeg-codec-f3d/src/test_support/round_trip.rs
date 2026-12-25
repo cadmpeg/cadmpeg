@@ -16,7 +16,6 @@ use cadmpeg_test_support::EditableDecodeResult;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 
-/// Decode `bytes` under the default options.
 #[track_caller]
 pub(crate) fn decode(bytes: Vec<u8>, context: &str) -> DecodeResult {
     F3dCodec
@@ -24,14 +23,11 @@ pub(crate) fn decode(bytes: Vec<u8>, context: &str) -> DecodeResult {
         .expect(context)
 }
 
-/// Decode the generated document that holds `smbh`.
 #[track_caller]
 pub(crate) fn decode_smbh(smbh: &[u8], context: &str) -> DecodeResult {
     decode(f3d_with_smbh(smbh), context)
 }
 
-/// The decoded model without its source image and its unknown records, so that
-/// a write generates each record.
 #[track_caller]
 pub(crate) fn into_source_less(decoded: impl Into<EditableDecodeResult>) -> CadIr {
     let (mut ir, _, _) = decoded.into().into_parts();
@@ -45,13 +41,11 @@ pub(crate) fn into_source_less(decoded: impl Into<EditableDecodeResult>) -> CadI
     ir
 }
 
-/// Write `ir` with no source document.
 #[track_caller]
 pub(crate) fn write(ir: &CadIr, context: &str) -> Vec<u8> {
     write_reported(ir, context).1
 }
 
-/// [`write`], with the report of the write.
 #[track_caller]
 pub(crate) fn write_reported(ir: &CadIr, context: &str) -> (ExportReport, Vec<u8>) {
     let mut encoded = Vec::new();
@@ -62,7 +56,6 @@ pub(crate) fn write_reported(ir: &CadIr, context: &str) -> (ExportReport, Vec<u8
     (report, encoded)
 }
 
-/// Write `ir` with no source document and decode the written document.
 #[track_caller]
 pub(crate) fn write_and_decode(
     ir: &CadIr,
@@ -72,7 +65,6 @@ pub(crate) fn write_and_decode(
     decode(write(ir, write_context), decode_context)
 }
 
-/// Write `ir` over its retained source and decode the written document.
 #[track_caller]
 pub(crate) fn rewrite_and_decode(
     ir: &CadIr,
@@ -86,8 +78,6 @@ pub(crate) fn rewrite_and_decode(
     decode(regenerated, decode_context)
 }
 
-/// Write `ir` over its retained source and decode the written document with its
-/// source-backed native arenas.
 #[track_caller]
 pub(crate) fn rewrite_and_decode_full(
     ir: &CadIr,
@@ -100,15 +90,11 @@ pub(crate) fn rewrite_and_decode_full(
     crate::test_support::native_fixture::decode_full(&regenerated)
 }
 
-/// Decode the generated document that holds `smbh`, with its source-backed
-/// native arenas.
 #[track_caller]
 pub(crate) fn decode_full_smbh(smbh: &[u8]) -> DecodeResult {
     crate::test_support::native_fixture::decode_full(&f3d_with_smbh(smbh))
 }
 
-/// Replace the geometry of the curve `id` with the line through `[x, y, z]`
-/// along `[dx, dy, dz]`.
 #[track_caller]
 pub(crate) fn set_line(
     ir: &mut CadIr,
@@ -131,8 +117,6 @@ pub(crate) fn set_line(
     ));
 }
 
-/// Assert that the curve `id` is the degree-one NURBS curve over
-/// `[start, end]`.
 #[track_caller]
 pub(crate) fn assert_linear_curve(ir: &CadIr, id: &CurveId, [start, end]: [f64; 2]) {
     assert!(

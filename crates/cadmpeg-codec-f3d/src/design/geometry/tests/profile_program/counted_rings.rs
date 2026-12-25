@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// Each member of `rings` as a use of its entity with its `[k, n]` piece words.
 fn counted_ring_uses(
     rings: &[Vec<(&SketchEntity, bool, [u32; 2])>],
 ) -> Vec<Vec<(SketchEntityUse, [u32; 2])>> {
@@ -24,8 +23,6 @@ fn counted_ring_uses(
         .collect()
 }
 
-/// The selection of counted `rings`, each member with its direction and
-/// `[k, n]` piece words.
 fn counted_selection(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -34,9 +31,6 @@ fn counted_selection(
     counted_selection_after(sketch, entities, rings, &std::collections::HashSet::new())
 }
 
-/// A 6 by 2 strip split by a divider at `x = 2`, with a leg below the strip
-/// whose sides meet the strip's bottom line at `x = 4` and `x = 5`.
-/// Entities: bottom, right, top, left, divider, leg sides and leg bottom.
 fn strip_with_leg() -> (Sketch, Vec<SketchEntity>) {
     let id = SketchId::mint("synthetic:test:id#counted-strip").unwrap();
     let entities = vec![
@@ -52,8 +46,6 @@ fn strip_with_leg() -> (Sketch, Vec<SketchEntity>) {
     (sketch_with_loops(id, &[]), entities)
 }
 
-/// The right strip face: its bottom line is piece 2 of 2 and its top line
-/// piece 1 of 2, cut by the divider.
 fn right_strip_ring(
     entities: &[SketchEntity],
     bottom: [u32; 2],
@@ -181,8 +173,6 @@ fn counted_ring_counts_a_line_beyond_the_corner_as_a_piece() {
     assert!(counted_selection(&sketch, &entities, &[ring([1, 1])]).is_none());
 }
 
-/// The selection of counted `rings` in the arrangement of the curves that
-/// the rings name.
 fn counted_named_selection(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -207,8 +197,6 @@ fn counted_named_selection(
     .unwrap()
 }
 
-/// A 4 by 2 rectangle that a chord at `x = 2` crosses. Entities: bottom,
-/// right, top, left and chord.
 fn rectangle_with_chord() -> (Sketch, Vec<SketchEntity>) {
     let id = SketchId::mint("synthetic:test:id#counted-chord").unwrap();
     let entities = vec![
@@ -221,7 +209,6 @@ fn rectangle_with_chord() -> (Sketch, Vec<SketchEntity>) {
     (sketch_with_loops(id, &[]), entities)
 }
 
-/// The rectangle ring, each side one whole piece except for `bottom`.
 fn rectangle_ring(
     entities: &[SketchEntity],
     bottom: [u32; 2],

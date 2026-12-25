@@ -9,8 +9,6 @@ const I64_MIN_F64: f64 = -9_223_372_036_854_775_808.0;
 /// `i64::MAX + 1` as an `f64`; the value is exactly 2^63.
 const I64_END_F64: f64 = 9_223_372_036_854_775_808.0;
 
-/// Outside i64 grid range, adjacent finite coordinates are farther apart than
-/// one grid cell. Preserve their bits instead of saturating distinct cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum GridCoordinate {
     BelowRange(u64),
@@ -36,8 +34,6 @@ impl GridCoordinate {
             }
         }
     }
-    /// The coordinate this identity stands for, or `None` when its grid cell
-    /// has no exact floating-point value.
     pub(super) fn coordinate(self, quantum: f64) -> Option<f64> {
         match self {
             Self::BelowRange(bits) => Some(f64::from_bits(!bits)),

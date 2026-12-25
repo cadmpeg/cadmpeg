@@ -43,7 +43,6 @@ fn zip_error(error: &zip::result::ZipError) -> CodecError {
     CodecError::malformed(format_args!("SolidCraft container: {error}"))
 }
 
-/// The identity of the retained source image record.
 pub(crate) fn source_image_id() -> UnknownId {
     UnknownId::compose(
         &cadmpeg_ir::identity_namespace!("solidcraft", "native", "source-image"),
@@ -51,7 +50,6 @@ pub(crate) fn source_image_id() -> UnknownId {
     )
 }
 
-/// The name of the format in the reasons of a report.
 const LABEL: &str = "SolidCraft";
 
 fn single_unit(unit: &Unit) -> Option<UnitSymbol> {
@@ -59,7 +57,6 @@ fn single_unit(unit: &Unit) -> Option<UnitSymbol> {
         .filter(|symbol| matches!(symbol, Mm | Cm | M | In | Ft | Rad | Deg))
 }
 
-/// The unit a document parameter declares.
 fn parameter_unit(parameter: &DesignParameter) -> Option<UnitSymbol> {
     parameter
         .unit
@@ -72,8 +69,6 @@ fn parameter_unit(parameter: &DesignParameter) -> Option<UnitSymbol> {
         })
 }
 
-/// The expression text of a parameter: its source text with each reference as
-/// the name that `ir` gives the referenced parameter, or its one literal.
 fn expression_text(ir: &CadIr, parameter: &DesignParameter) -> Result<String, CodecError> {
     let refuse = |what: &str| {
         CodecError::NotImplemented(format!(
@@ -152,9 +147,6 @@ pub(crate) fn plan(
     Ok(body)
 }
 
-/// The file that keeps the retained document's features, each editable under
-/// its own name: the source `image` itself, or its `patch`, which names each
-/// edit it does not hold.
 fn retained_body(
     ir: &CadIr,
     image: &[u8],

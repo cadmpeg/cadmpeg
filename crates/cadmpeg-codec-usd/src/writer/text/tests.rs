@@ -80,10 +80,6 @@ fn long_arrays_wrap() {
     );
 }
 
-/// A named prim one of whose points is past the binary32 range is left out
-/// with its child prims and its path recorded; its siblings stay. An
-/// attribute whose value is past the binary32 range is left out and its
-/// prim stays.
 #[test]
 fn a_prim_with_a_point_past_the_binary32_range_is_left_out() {
     let prim = |emitter: &mut Emitter, name: &str, line: &str| {
@@ -120,8 +116,6 @@ fn a_prim_with_a_point_past_the_binary32_range_is_left_out() {
     assert_eq!(finished.values, ["/A/C.k", "d"]);
 }
 
-/// A point that binary32 rounds is counted in its prim, and the count goes
-/// with the prim when the prim is left out.
 #[test]
 fn rounded_points_are_counted_with_their_prim() {
     let mut emitter = Emitter::default();
@@ -138,8 +132,6 @@ fn rounded_points_are_counted_with_their_prim() {
     assert_eq!(finished.prims, ["/Gone"]);
 }
 
-/// A link to a prim left out loses that target; a joint that names one is
-/// left out, and so are the links that name the joint.
 #[test]
 fn links_to_a_prim_left_out_are_cut() {
     let text = "def Xform \"Rig\"\n{\n    def Mesh \"Base\"\n    {\n    }\n    \
@@ -168,10 +160,6 @@ fn links_to_a_prim_left_out_are_cut() {
     );
 }
 
-/// A prim whose references or inherits reach a prim left out needs it: it
-/// is left out with its child prims, and so is a prim that composes it. A
-/// binding to it loses its target, and a prim that composes a kept prim
-/// stays.
 #[test]
 fn a_prim_composing_a_prim_left_out_is_left_out() {
     let text = "def Scope \"Prototypes\"\n{\n    def Mesh \"Kept\"\n    {\n    }\n}\n\
@@ -191,7 +179,6 @@ fn a_prim_composing_a_prim_left_out_is_left_out() {
     assert_eq!(cut.links, ["/Binder.material:binding </Occurrence/Child>"]);
 }
 
-/// A cut prim is named once, at its outermost cut ancestor, in text order.
 #[test]
 fn needing_prims_are_named_at_their_outermost_cut_prim() {
     let text = "def Xform \"A\" (\n    inherits = </B>\n)\n{\n}\n\
@@ -208,7 +195,6 @@ fn needing_prims_are_named_at_their_outermost_cut_prim() {
     );
 }
 
-/// With no prim left out, every link, joint and composition arc stays.
 #[test]
 fn with_no_prim_left_out_the_text_stays() {
     let text = "def Xform \"Rig\"\n{\n    def PhysicsRevoluteJoint \"Hinge\"\n    {\n        \
@@ -249,7 +235,6 @@ fn a_point_past_range_in_a_later_chunk_removes_its_prim() {
     assert_eq!(finished.prims, ["/Mesh"]);
 }
 
-/// Writes one prim whose attributes hold `reals` under each format.
 fn formats(emitter: &mut Emitter, reals: &[f64]) {
     let triples: Vec<[f64; 3]> = reals
         .chunks_exact(3)
@@ -278,7 +263,6 @@ fn formats(emitter: &mut Emitter, reals: &[f64]) {
     emitter.close();
 }
 
-/// The name and typed value of each attribute of the one prim of `layer`.
 fn typed_attributes(
     layer: &crate::text::syntax::Layer,
 ) -> Vec<(String, crate::text::value::Typed)> {

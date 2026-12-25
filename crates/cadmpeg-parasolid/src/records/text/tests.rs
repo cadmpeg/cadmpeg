@@ -11,11 +11,8 @@ use crate::test_support::transmit::{
 use crate::xt::stream::{read as read_header, TransmitForm};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
-/// The header tokens of a base-13006 partition stream with maximum type 250.
 const EMBEDDED_HEADER: &str = "T27 : TRANSMIT FILE (partition)17 SCH_999_999_13006250 0 ";
 
-/// The binary encoding of one field element that `text` states, and the
-/// assumed readings it counted.
 fn value(
     text: &str,
     data_type: DataType,
@@ -44,8 +41,6 @@ fn reals(values: &[f64]) -> Vec<u8> {
         .collect()
 }
 
-/// The binary stream that the text stream `text` states, where it stopped,
-/// and the assumed readings it counted.
 fn read_stream(text: &[u8]) -> (Vec<u8>, Option<TransmitStop>, TextAssumptions) {
     let arena = DecodeArena::new();
     let (ctx, root) =

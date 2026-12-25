@@ -17,7 +17,6 @@ use cadmpeg_test_support::EditableDecodeResult;
 use crate::test_support::{blob_name, box_document, container, import_container, STEP_TEXT};
 use crate::SolidcraftCodec;
 
-/// The wire form of a literal dimension.
 fn literal(value: impl serde::Serialize) -> serde_json::Value {
     json!({"kind": "literal", "value": value})
 }
@@ -191,7 +190,6 @@ fn the_final_cached_state_decodes_into_one_closed_body() {
         .any(|code| code.ends_with("cache.model-undecoded")));
 }
 
-/// The loss codes of the cached design with `byte` appended to `member`.
 fn loss_codes_after_append(member: &str, byte: u8) -> Vec<String> {
     let mut content = crate::test_support::members(crate::test_support::CACHED_DESIGN)
         .into_iter()
@@ -234,7 +232,6 @@ fn features(bytes: &[u8]) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// The features of the timeline, in its order.
 fn timeline(ir: &CadIr) -> Vec<&Feature> {
     ir.design
         .containers

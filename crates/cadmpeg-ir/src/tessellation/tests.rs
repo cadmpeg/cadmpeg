@@ -769,8 +769,6 @@ fn a_tessellation_holds_its_admitted_mesh_and_takes_an_admitted_replacement() {
         .is_err());
 }
 
-/// A positive scale keeps a zero deflection at zero and an absent one absent;
-/// only a deflection that overflows is refused, and it keeps its prior value.
 #[test]
 fn a_scaled_deflection_is_refused_only_when_it_overflows() {
     use crate::scalar::PositiveReal;

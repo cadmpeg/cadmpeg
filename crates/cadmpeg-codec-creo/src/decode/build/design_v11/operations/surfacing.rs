@@ -29,7 +29,6 @@ pub(super) fn fill(
     })))
 }
 
-/// Project the flat-wall profile and thickness; retain its signed source value.
 pub(super) fn wall(
     profile: &Profile,
     thickness: Option<cadmpeg_ir::scalar::NonZeroLength>,
@@ -65,7 +64,6 @@ pub(super) fn wall(
     })
 }
 
-/// Project the flange sweep with unread attachment and dimensional roles.
 pub(super) fn flange(
     angle: Option<cadmpeg_ir::scalar::Angle>,
     native_options: NativeOptions,

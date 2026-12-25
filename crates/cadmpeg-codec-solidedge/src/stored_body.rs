@@ -18,12 +18,9 @@ use crate::features::{feature_id, feature_indices, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
-/// The function of a feature that holds synchronous edits without history.
 pub(crate) const DIRECT_EDIT_FUNCTION: &str = "SEDirectEditFeatureAssocFunc";
-/// The function of a base body feature on a part or construction object.
 pub(crate) const BODY_FEATURE_FUNCTION: &str = "JMBodyFeatureAssocFunc";
 
-/// Whether `kind` is projected by this module.
 pub(crate) fn is_handled(kind: &Kind) -> bool {
     matches!(
         kind,
@@ -35,8 +32,6 @@ pub(crate) fn is_handled(kind: &Kind) -> bool {
     )
 }
 
-/// Replace listed direct-edit and body features with [`FeatureOperation::Stored`]
-/// using [`StoredOrigin::Base`], linked to decoded bodies via owner creator keys.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,

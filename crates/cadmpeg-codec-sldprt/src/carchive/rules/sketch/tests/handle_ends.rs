@@ -6,7 +6,6 @@ use crate::carchive::rules::feature::M12345;
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::{put_empty_cstring, put_f64s, put_u32};
 
-/// Runs `check` on a reader over `bytes` of a file of `version`.
 fn with_version<T>(bytes: &[u8], version: u32, check: impl FnOnce(&mut Reader<'_>) -> T) -> T {
     read_with(bytes, Some(version), check)
 }
@@ -26,7 +25,6 @@ fn handle_block() -> Vec<u8> {
     bytes
 }
 
-/// A declared `moPointBackedUpData_c` at the origin.
 fn backed_point() -> Vec<u8> {
     let mut bytes = declaration("moPointBackedUpData_c");
     put_f64s(&mut bytes, &[0.0; 3]);
@@ -153,8 +151,6 @@ fn a_component_chain_in_an_in_context_plane_takes_its_map_indices() {
     assert_eq!(chain, bare + 2);
 }
 
-/// A converted face's reference in a sketch external entity: the face, `lead` zero bytes, `run`,
-/// the parameter box, three u32, seven zero bytes and a name.
 fn extent_face(run: &[u8]) -> Vec<u8> {
     let mut bytes = declaration("moCompFace_c");
     bytes.extend([0; 24]);
@@ -168,7 +164,6 @@ fn extent_face(run: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The handle block of a face's box: `values` i32 `-12345`, u32 `0`, the version and zero bytes.
 fn face_run(values: usize) -> Vec<u8> {
     let mut bytes = M12345[..4 * values].to_vec();
     bytes.extend([0; 4]);
@@ -292,9 +287,6 @@ fn an_edge_circle_can_follow_its_parameter_range_after_the_handle_block() {
     });
 }
 
-/// A parabola record: a line record up to its curve type, curve type `1`, the rest of the first
-/// point index, the second index, two i32 `-2`, two f64, `close` and the u16, u32 and u32 that
-/// end a curve record.
 fn parabola(close: &[u8]) -> Vec<u8> {
     let mut bytes = super::line_bytes(8, [2, 3]);
     bytes.truncate(bytes.len() - 12);

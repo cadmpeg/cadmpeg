@@ -9,7 +9,6 @@ use cadmpeg_core::CodecError;
 use super::records::LocalHeader;
 use super::{ArchiveSnapshot, ZipCompression};
 
-/// The most expanded bytes that a signature test gets.
 const HEAD_BYTES: usize = 64 * 1024;
 
 /// How the first bytes of a file name a package format. A codec gives each

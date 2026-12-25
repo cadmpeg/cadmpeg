@@ -14,21 +14,14 @@ use crate::xt::identity::{XtProfiles, XtScopeRole};
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::Graph;
 
-/// The source attribute name of one GROUP record.
 pub(crate) const GROUP_ATTRIBUTE: &str = "XT_GROUP";
 
-/// The source attribute name of one GROUP member.
 pub(crate) const GROUP_MEMBER_ATTRIBUTE: &str = "XT_GROUP_MEMBER";
 
-/// One GROUP record with resolved member owner kinds.
 pub(crate) struct GroupFact {
-    /// Group node identity.
     pub(crate) node_id: u32,
-    /// Group type byte.
     pub(crate) kind: u8,
-    /// Source offset of the GROUP record.
     pub(crate) pos: usize,
-    /// Member owner identities and their graph node kind.
     pub(crate) members: Vec<(u32, Option<NodeKind>)>,
 }
 
@@ -36,7 +29,6 @@ pub(crate) struct GroupFact {
 pub struct StreamGroups {
     /// Global ordinal of the stream.
     pub ordinal: usize,
-    /// Group records in source order.
     pub(crate) groups: Vec<GroupFact>,
 }
 

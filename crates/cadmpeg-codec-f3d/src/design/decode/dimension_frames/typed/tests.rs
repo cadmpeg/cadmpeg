@@ -472,8 +472,6 @@ fn a_paired_part_off_its_fixed_values_keeps_the_native_dimension() {
     }
 }
 
-/// The native-link findings that validation gives the annotation frames of
-/// `native`.
 fn frame_findings(native: crate::native::F3dNative) -> Vec<cadmpeg_ir::report::check::Finding> {
     let frames = native
         .design_dimension_annotation_frames

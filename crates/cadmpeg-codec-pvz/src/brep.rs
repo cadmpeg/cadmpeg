@@ -20,7 +20,6 @@ use cadmpeg_core::CodecError;
 
 pub(crate) use emit::emit;
 
-/// Reads the expanded payload of the exact-geometry stream `stream_id`.
 pub(crate) fn parse(
     ctx: &DecodeContext<'_>,
     stream_id: u32,

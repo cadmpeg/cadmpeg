@@ -249,8 +249,6 @@ fn face_reference(entity_id: u32, source: u32) -> crate::feature::entity::Featur
     }
 }
 
-/// Feature 3 makes surfaces 11, 13 and 15. Shell 17 offsets 11 and 13 and
-/// references 15 from entity 30.
 fn removed_face_scan() -> Fixture {
     let mut fixture = scan_with_pairs(&[(11, 12, 2.0), (13, 14, 2.0), (15, 16, 2.0)]);
     let shell = &mut fixture.scan.features.entity_tables[0];

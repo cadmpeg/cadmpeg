@@ -29,7 +29,6 @@ fn key(entity: &crate::design::ids::SketchEntityId) -> &str {
     entity.as_str().rsplit('#').next().expect("key")
 }
 
-/// A use as `key`, `-key` against the entity, and `key i/n` for a piece.
 fn usage(usage: &FaceUse) -> String {
     let sign = if usage.reversed { "-" } else { "" };
     let piece = usage.fragment.map_or(String::new(), |piece| {
@@ -38,7 +37,6 @@ fn usage(usage: &FaceUse) -> String {
     format!("{sign}{}{piece}", key(&usage.entity))
 }
 
-/// A ring from its first use in alphabetical order.
 fn ring(ring: &[FaceUse]) -> Vec<String> {
     let mut uses = ring.iter().map(usage).collect::<Vec<_>>();
     let first = (0..uses.len())
@@ -48,10 +46,8 @@ fn ring(ring: &[FaceUse]) -> Vec<String> {
     uses
 }
 
-/// The outer ring and the holes of a face.
 type Shape = (Vec<String>, Vec<Vec<String>>);
 
-/// The shape of each face.
 fn shapes(arrangement: &Arrangement) -> Vec<Shape> {
     let mut found = arrangement
         .faces()
@@ -161,7 +157,6 @@ fn a_profile_lies_on_the_one_sketch_of_all_its_picks() {
     }
 }
 
-/// The faces of each taken region.
 fn taken(arrangement: &Arrangement, profile: &ProfileRef) -> Projected<Vec<Vec<Shape>>> {
     let faces = arrangement.faces()?.faces();
     let mut regions = arrangement
@@ -180,8 +175,6 @@ fn taken(arrangement: &Arrangement, profile: &ProfileRef) -> Projected<Vec<Vec<S
     Ok(regions)
 }
 
-/// A rectangle from `low` to `high`, counterclockwise, with the keys `s`,
-/// `e`, `n` and `w` after `name`.
 fn rectangle(name: &str, low: (f64, f64), high: (f64, f64)) -> Vec<SketchEntity<Planar>> {
     let corners = [low, (high.0, low.1), high, (low.0, high.1)];
     ["s", "e", "n", "w"]
@@ -539,8 +532,6 @@ fn squares_that_touch_at_a_corner_are_not_pinched() {
     assert!(faces.iter().all(|face| !face.pinched));
 }
 
-/// The whole loops of `arrangement`: the curves of each, and the loop around
-/// it by its first curve.
 fn whole_loops(arrangement: &Arrangement) -> Option<Vec<(Vec<String>, Option<String>)>> {
     let loops = arrangement.whole_loops()?;
     let mut found = loops
@@ -629,7 +620,6 @@ fn a_piece_drawn_twice_is_one_doubled_piece() {
     );
 }
 
-/// A clamped curve of degree one through its poles.
 fn polyline(key: &str, poles: &[(f64, f64)]) -> SketchEntity<Planar> {
     let knots = (0..poles.len())
         .map(|at| f64::from(u32::try_from(at).expect("count")))
@@ -861,8 +851,6 @@ fn an_unread_curve_leaves_the_picked_regions_of_whole_curves() {
     }
 }
 
-/// The curve v = u * u / 10 from u = -50 to u = 50, `apart` too low at its
-/// start and too high at its end, and by u * u * u between them.
 fn bend(key: &str, apart: f64) -> SketchEntity<Planar> {
     let poles = [
         (-50.0, 250.0 - apart),
@@ -1116,8 +1104,6 @@ fn a_loose_ring_far_from_the_origin_is_oriented_by_its_own_area() {
     assert_eq!(order.collect::<Vec<_>>(), keys);
 }
 
-/// The left side of `a` runs along the right side of `b`, the chord `cut`
-/// divides `a`, and its end outside `a` bounds nothing.
 #[test]
 fn a_piece_has_the_edge_of_the_piece_it_runs_along() {
     let mut drawn = rectangle("a", (0.0, 0.0), (5.0, 5.0));

@@ -52,7 +52,6 @@ use crate::generate::{
     emit_layout_rs, external_layout_files, format_outputs, render, GENERATED_LAYOUT_RS,
 };
 
-/// Every format directory the workspace ships a codec or spec for.
 const EXPECTED_FORMATS: &[&str] = &[
     "zip",
     "asm",
@@ -296,7 +295,6 @@ where
     deserializer.deserialize_any(OneOrMany)
 }
 
-/// True when `path` names a test module rather than a parser.
 fn is_test_source_path(path: &str) -> bool {
     Path::new(path)
         .components()
@@ -306,7 +304,6 @@ fn is_test_source_path(path: &str) -> bool {
         })
 }
 
-/// A token tag that can be emitted as a Rust constant.
 #[derive(Debug)]
 enum TokenConst {
     U8(u8),
@@ -316,7 +313,6 @@ enum TokenConst {
     Bytes(Vec<u8>),
 }
 
-/// Parse a token `tag` into a typed constant. Ranges such as `00..7f` are omitted.
 fn parse_token_tag(tag: &str) -> Option<TokenConst> {
     if tag.contains("..") {
         return None;
@@ -425,7 +421,6 @@ fn rust_token_ty(value: &TokenConst) -> String {
     }
 }
 
-/// Decode a field `value` against its declared type. `width` is the byte width.
 fn decode_field_value(raw: &toml::Value, ty: &str, width: Option<u64>) -> Result<String, String> {
     let element = ty.split_once('[').map_or(ty, |(head, _)| head);
     if matches!(
@@ -527,14 +522,12 @@ struct NotApplicable {
     anchor: String,
 }
 
-/// A builtin type's extent.
 #[derive(Debug, Clone, Copy)]
 enum Builtin {
     Fixed(u64),
     Variable,
 }
 
-/// Look up a builtin type name, or `None` when the name is not a builtin.
 fn builtin_width(ty: &str) -> Option<Builtin> {
     let fixed = |n: u64| Some(Builtin::Fixed(n));
     match ty {
@@ -550,7 +543,6 @@ fn builtin_width(ty: &str) -> Option<Builtin> {
     }
 }
 
-/// Resolve `type`, including `name[N]` array syntax and file-local composites.
 fn type_width(ty: &str, custom: &BTreeMap<String, u64>) -> Result<Option<u64>, String> {
     if let Some(open) = ty.find('[') {
         let Some(close) = ty.strip_suffix(']') else {
@@ -587,8 +579,6 @@ fn is_multibyte_scalar(ty: &str) -> bool {
     )
 }
 
-/// Collapse whitespace so an anchor matches across markdown table padding and
-/// hard-wrapped prose.
 fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -609,7 +599,7 @@ fn section_bodies(markdown: &str) -> BTreeMap<String, String> {
         }
         let rest = line[hashes..].trim_start();
         if rest.len() == line[hashes..].len() {
-            continue; // No space after the hashes.
+            continue;
         }
         let mut keys = vec![normalize(rest)];
         let number: String = rest
@@ -653,7 +643,6 @@ impl Context {
         }
     }
 
-    /// The identity registry's declared dialect ids, read once.
     fn declared_dialects(&mut self) -> &BTreeSet<String> {
         self.dialects.get_or_insert_with(|| {
             #[derive(Deserialize)]
@@ -683,12 +672,10 @@ impl Context {
     }
 }
 
-/// Read a text file with `\r\n` folded to `\n`.
 fn read_text(path: &Path) -> std::io::Result<String> {
     Ok(std::fs::read_to_string(path)?.replace("\r\n", "\n"))
 }
 
-/// Check that `anchor` occurs inside `section` of `spec`.
 fn check_anchor(
     ctx: &mut Context,
     spec: &str,
@@ -1058,7 +1045,6 @@ fn validate(ctx: &mut Context, path: &Path, file: &LayoutFile) -> Vec<String> {
     errors
 }
 
-/// Byte records must tile `[0, size)` with fields and explicitly named gaps.
 fn validate_byte_extent(
     record: &Record,
     custom: &BTreeMap<String, u64>,
@@ -1068,7 +1054,7 @@ fn validate_byte_extent(
     let mut spans: Vec<(u64, u64, String)> = Vec::new();
     for field in &record.fields {
         let (Some(offset), Ok(Some(width))) = (field.offset, type_width(&field.ty, custom)) else {
-            return; // Already reported above; extent arithmetic is meaningless.
+            return;
         };
         spans.push((offset, width, format!("field `{}`", field.name)));
     }
@@ -1106,7 +1092,6 @@ fn validate_byte_extent(
     reconcile(record, cursor, &overlaps, at, errors);
 }
 
-/// Column records must tile columns `1..=size` with no overlap.
 fn validate_columns(record: &Record, at: &str, errors: &mut Vec<String>) {
     let mut spans: Vec<(u64, u64, &str)> = Vec::new();
     for field in &record.fields {
@@ -1156,10 +1141,6 @@ fn validate_columns(record: &Record, at: &str, errors: &mut Vec<String>) {
     reconcile(record, cursor - 1, &overlaps, at, errors);
 }
 
-/// Reconcile the arithmetic problems the validator computed against the
-/// `[[record.discrepancy]]` blocks the table declares. The two sets must be
-/// equal: an undeclared problem fails, and a declared problem that does not
-/// exist fails just as hard, so the block cannot be used as an escape hatch.
 fn reconcile(
     record: &Record,
     computed: u64,

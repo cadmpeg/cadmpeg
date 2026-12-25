@@ -40,14 +40,12 @@ const TRANSLATE_Z: u32 = 8;
 const SLIDER: JointMotion = JointMotion::Slider { axis: FrameAxis::Z };
 const MAXIMUM: f64 = 5.08;
 
-/// The occurrences of the design: the second is in the component of the first.
 const OCCURRENCES: [(u32, &str); 3] = [
     (300, "aaaaaaaa-1111-4111-8111-111111111111"),
     (301, "aaaaaaaa-2222-4222-8222-222222222222"),
     (302, "bbbbbbbb-1111-4111-8111-111111111111"),
 ];
 
-/// What the joint record stores, and which other scope claims it.
 #[derive(Clone)]
 struct Stored {
     /// The occurrences of each connector's path, or none for a root path.
@@ -160,7 +158,6 @@ fn append_path(
     }
 }
 
-/// The parent run of a joint or motion record.
 fn append_parents(bytes: &mut Vec<u8>, parents: &[u32]) {
     bytes.extend([0; 8]);
     bytes.push(u8::from(!parents.is_empty()));
@@ -230,7 +227,6 @@ fn append_motion(bytes: &mut Vec<u8>, freedom: Option<u32>) {
     bytes.extend([0; 16]);
 }
 
-/// The type rows of `types`, with the scope type in the row of tag `257`.
 fn type_rows(types: &StreamTypes<'static>) -> Vec<SegmentType> {
     let mut rows = std::collections::BTreeMap::<_, Vec<u64>>::new();
     for (entity, row) in types {
@@ -255,7 +251,6 @@ fn type_rows(types: &StreamTypes<'static>) -> Vec<SegmentType> {
         .collect()
 }
 
-/// A decoded design: the joint scope, its motions and its occurrences.
 struct Design {
     scope: DesignParameterScope,
     motions: Vec<DesignJointMotion>,
@@ -314,7 +309,6 @@ fn decode(stored: &Stored, carriers: Vec<DesignComponentOccurrence>) -> Design {
     decode_base(base, stored, carriers)
 }
 
-/// Decode a scope of 633 bytes, a span that also selects a fixed layout.
 fn decode_fixed_span(stored: &Stored) -> Design {
     let base = fixed_span(false, true, false);
     assert_eq!(base.scope.frame_length(), 633);
@@ -410,8 +404,6 @@ fn occurrence_id(record: u32) -> OccurrenceId {
     OccurrenceId::mint(format!("f3d:model:occurrence#{}", key(record))).unwrap()
 }
 
-/// Project the joints of `design` with the occurrences `projected`, and return
-/// the scope as the projection leaves it.
 fn project(design: &Design, projected: &[u32]) -> (AssemblyJointProjection, DesignParameterScope) {
     let mut definitions = Vec::new();
     let mut occurrences = Vec::new();
@@ -475,8 +467,6 @@ fn joint_reference(scope: &DesignParameterScope) -> Option<u32> {
     joint.map(|joint| joint.value)
 }
 
-/// The joint keeps its frames, names no occurrence, and is fixed with the
-/// losses of an assumed binding.
 fn assert_unbound(projection: &AssemblyJointProjection, scope: &DesignParameterScope, what: &str) {
     assert_eq!(joint_reference(scope), None, "{what}");
     assert!(

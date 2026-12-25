@@ -1597,8 +1597,6 @@ fn framed_declaration_payload(entries: &[(&str, &str, [u32; 4])]) -> Vec<u8> {
     data
 }
 
-/// A product declaration with a fourth block of the code `code`. The declared
-/// length exceeds the blocks by `excess` units.
 fn declaration_with_block(code: [u8; 2], excess: u32) -> Vec<u8> {
     let mut data = crate::test_support::test_container::framed_container_declaration(
         [0x01, 0x00, 0x04, 0x00],

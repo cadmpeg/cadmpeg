@@ -11,8 +11,6 @@ const ROLE: &str = "MONIKER/BODY_ID_ATTRIB";
 const DESIGN: &str = "SE 7.0.0.1 Type86";
 const CONSTRUCTION: &str = "SE 7.0.0.1 Type96";
 
-/// A document that stores one part function, one group and one mirror carrier
-/// that the group names, with a navigator that lists `listed`.
 fn stored_parts(listed: &[u32]) -> Vec<u8> {
     let classes = [
         "ReferencePlaneObject",
@@ -60,7 +58,6 @@ fn feature_objects_outside_the_list_are_charged() {
     assert!(messages(&complete, "feature.unlisted").is_empty());
 }
 
-/// A part of `function` whose predecessor slot names `previous`.
 fn chained(function: &str, previous: u32) -> Vec<u8> {
     let mut body = part_body(function);
     body.extend_from_slice(&[0; 40]);
@@ -166,7 +163,6 @@ fn a_group_of_another_form_states_no_result_group() {
     }
 }
 
-/// A list of form 3 of the objects `entries`, each with its name.
 fn named_list(entries: &[(u32, &str)]) -> Vec<u8> {
     let mut list = vec![3];
     list.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
@@ -180,9 +176,6 @@ fn named_list(entries: &[(u32, &str)]) -> Vec<u8> {
     list
 }
 
-/// A document whose listed smart pattern group 20 patterns the listed cutout
-/// 10. The part `100 + k` of the result group `200 + k` follows the object
-/// `previous[k]`. The listed hole 11 follows the last part.
 fn smart_pattern(function: &[u8], previous: &[u32]) -> Vec<u8> {
     let object = |id, form, body| Object {
         id,
@@ -280,8 +273,6 @@ fn a_smart_pattern_with_a_part_outside_its_chain_states_no_copies() {
     assert!(found[0].contains("(1 CLSID_JMGroup, 1 JMCutoutFunction)"));
 }
 
-/// A document with a listed multi-hole `JMUserDefinedPatternFunction` group
-/// whose `JMHoleFunction` parts follow `previous`.
 fn hole_group_doc(previous: &[u32]) -> Vec<u8> {
     let object = |id, form, body| Object {
         id,
@@ -588,8 +579,6 @@ fn an_unowned_part_beside_a_smart_pattern_is_still_charged_unlisted() {
     assert!(!found[0].contains("PROCEDURE"));
 }
 
-/// A document with one listed feature and a part owner of the name `name` that
-/// holds the parts `held`, which have no function name.
 fn named_owner(name: &[u8], held: &[u32]) -> Vec<u8> {
     let object = |id, form, body| Object {
         id,
@@ -641,8 +630,6 @@ fn a_section_view_is_not_an_omitted_feature() {
     assert!(found[0].contains("(1 CLSID_JMPart)"));
 }
 
-/// A document with a solver navigator of `sections`, the owner of the
-/// synchronous section having `bodies` body entries.
 fn sectioned(sections: &[NavigatorSection<'_>], bodies: u32) -> Vec<u8> {
     let functions = [
         (10, "JMCutoutFunction"),
@@ -695,7 +682,6 @@ const FLAT: NavigatorSection<'_> = NavigatorSection {
     entries: &[(1, 20), (0, 21)],
 };
 
-/// The timeline members and the rollback position of a decoded document.
 fn timeline(
     result: &cadmpeg_ir::codec::DecodeResult,
 ) -> (

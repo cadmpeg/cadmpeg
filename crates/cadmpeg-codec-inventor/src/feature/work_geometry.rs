@@ -13,17 +13,12 @@ use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 use super::node::{Node, NodeKind};
 use super::{PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind};
 
-/// Internal centimetres to model millimetres.
 const CENTIMETRE_TO_MILLIMETRE: f64 = 10.0;
 
-/// Native family of a work axis whose stored span admits no direction.
 pub(crate) const AXIS_NATIVE_KIND: &str = "WorkAxis";
-/// Native family of a work point whose stored origin is not finite.
 pub(crate) const POINT_NATIVE_KIND: &str = "WorkPoint";
-/// Native family of a user coordinate system whose stored axes admit no frame.
 pub(crate) const FRAME_NATIVE_KIND: &str = "UserCoordinateSystem";
 
-/// The model-space position of a stored centimetre triple.
 fn position(origin: &[FiniteReal; 3]) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(
         origin[0].get() * CENTIMETRE_TO_MILLIMETRE,
@@ -32,9 +27,6 @@ fn position(origin: &[FiniteReal; 3]) -> Option<FinitePoint3> {
     ))
 }
 
-/// The model-space axis of a work-axis record: the line through `origin`
-/// along `span`, converted from centimetres to millimetres. A zero span
-/// admits no direction.
 pub(crate) fn axis(origin: &[FiniteReal; 3], span: &[FiniteReal; 3]) -> Option<AxisValue> {
     let direction = UnitVector3::normalized(Vector3::from(span.map(FiniteReal::get)))?;
     Some(AxisValue {
@@ -43,7 +35,6 @@ pub(crate) fn axis(origin: &[FiniteReal; 3], span: &[FiniteReal; 3]) -> Option<A
     })
 }
 
-/// The model-space position of a work-point record.
 pub(crate) fn point(origin: &[FiniteReal; 3]) -> Option<FinitePoint3> {
     position(origin)
 }
@@ -96,8 +87,6 @@ pub(crate) fn frame<'a>(
         .then_some(frame)
 }
 
-/// One loss per history work axis, work point, or user coordinate system
-/// that stays native.
 pub(crate) fn native_losses(nodes: &[Node]) -> Vec<LossNote> {
     nodes
         .iter()

@@ -10,8 +10,6 @@ use crate::test_support::design_facts::{feature, operation, scalar, wire};
 
 const EPS_HOLE_POSITION_MM: f64 = 1.0e-8;
 
-/// The decoded IR of a corpus file as JSON, after checking that the neutral
-/// model validates.
 fn decoded(bytes: &'static [u8]) -> serde_json::Value {
     let result = super::corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
@@ -19,7 +17,6 @@ fn decoded(bytes: &'static [u8]) -> serde_json::Value {
     wire(result.ir())
 }
 
-/// One direction of a linear layout.
 struct Run {
     direction: Option<[f64; 3]>,
     count: u32,
@@ -31,14 +28,12 @@ struct Run {
 const X: Option<[f64; 3]> = Some([1.0, 0.0, 0.0]);
 const Y: Option<[f64; 3]> = Some([0.0, 1.0, 0.0]);
 
-/// The layout and the instances of the pattern named `name`.
 fn linear_pattern<'a>(ir: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
     let pattern = operation(feature(ir, name), "pattern");
     assert_eq!(pattern["layout"]["kind"], "linear", "{pattern}");
     pattern
 }
 
-/// The direction `key` of the linear layout of `pattern`.
 fn run(ir: &serde_json::Value, pattern: &serde_json::Value, key: &str) -> Run {
     let stated = &pattern["layout"]["value"][key];
     let resolved = &stated["direction"]["resolved"];
@@ -79,7 +74,6 @@ fn run(ir: &serde_json::Value, pattern: &serde_json::Value, key: &str) -> Run {
     }
 }
 
-/// The grid indexes of the instances of `pattern` that are skipped.
 fn skipped(pattern: &serde_json::Value) -> Vec<serde_json::Value> {
     assert_eq!(pattern["instances"]["kind"], "implicit", "{pattern}");
     pattern["instances"]["value"]
@@ -93,7 +87,6 @@ fn skipped(pattern: &serde_json::Value) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// The symmetric byte of every rectangular-pattern distribution block.
 fn distribution_symmetry(ir: &serde_json::Value) -> Vec<bool> {
     ir["native"]["f3d"]["design_parameter_scopes"]
         .as_array()
@@ -124,7 +117,6 @@ fn a_symmetric_pattern_with_a_count_one_second_direction_reads_its_spacing() {
     }
 }
 
-/// The Compute option of every rectangular-pattern distribution block.
 fn distribution_compute(ir: &serde_json::Value) -> Vec<u64> {
     ir["native"]["f3d"]["design_parameter_scopes"]
         .as_array()
@@ -297,8 +289,6 @@ fn a_direction_two_without_a_picked_entity_reads_from_the_payload() {
     }
 }
 
-/// The Design `BulkStream.dat` member of a Fusion archive, which Fusion
-/// stores with Zstandard.
 fn design_bulk_stream(bytes: &[u8]) -> Vec<u8> {
     const NAME: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("archive");
@@ -370,9 +360,6 @@ fn the_payload_stores_the_symmetric_byte_of_direction_two_after_that_of_directio
     }
 }
 
-/// The offsets along one direction of a linear layout, from the seed. A
-/// symmetric direction has half of its count, rounded down, along the
-/// direction, and the rest of its copies against it.
 fn offsets(run: &Run) -> Vec<[f64; 3]> {
     let unit = match run.direction {
         Some(unit) => unit,
@@ -595,8 +582,6 @@ fn suppressed_instances_are_omitted_from_the_pattern() {
     }
 }
 
-/// A save, then the direction, count and symmetric byte of each of its two
-/// directions, and its skipped grid positions.
 type SymmetricSuppression = (
     &'static [u8],
     (Option<[f64; 3]>, u32, bool),

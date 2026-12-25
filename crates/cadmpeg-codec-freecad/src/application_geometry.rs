@@ -86,7 +86,6 @@ pub(crate) fn transfer(
     Ok(transferred)
 }
 
-/// The side entry a mesh or point-cloud property names on its value root.
 pub(crate) fn payload_entry(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -770,7 +769,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// One object `Geometry` of `object_type` whose property `Geometry` holds `values`.
     fn geometry_document(object_type: &str, property_type: &str, values: &str) -> String {
         format!(
             r#"<Document SchemaVersion="4" FileVersion="1">

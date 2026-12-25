@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operation-state group framing and count-constrained membership.
 
-/// Two admitted group opener encodings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OperationStateGroupOpener {
     /// `01 00` opener.
@@ -30,7 +29,6 @@ impl TryFrom<[u8; 2]> for OperationStateGroupOpener {
     }
 }
 
-/// Empty or explicitly counted operation-state group header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OperationStateGroupCount {
     /// Single zero byte, without an explicit count.
@@ -54,13 +52,6 @@ impl OperationStateGroupCount {
         }
     }
 
-    /// Rows the header states after the implicit owner slot.
-    ///
-    /// The declared count includes the owner slot, so a counted group of `n`
-    /// states `n - 1` rows. An empty group and a counted zero state no owner
-    /// slot and no rows. The count owns this arithmetic: a caller that
-    /// subtracts the owner slot itself can state a row count the header does
-    /// not carry.
     pub(super) fn member_row_count(self) -> usize {
         match self {
             Self::Empty | Self::Counted(0) => 0,

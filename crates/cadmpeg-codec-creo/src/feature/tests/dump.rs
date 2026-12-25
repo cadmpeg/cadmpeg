@@ -71,7 +71,6 @@ fn decode_keeps_differing_complete_round_carriers_unresolved() {
     design::assert_unread_round(&mixed.ir().design.features[0]);
 }
 
-/// A part whose protrusion 4 names datum plane 2 and feature 1 as strong parents.
 fn strong_parent_part(mdl_status: &[u8]) -> Vec<u8> {
     let mut datum = b"srf_array\0\xf8\x01".to_vec();
     datum.extend([4, 0x22, 1, 1, 1, 0]);

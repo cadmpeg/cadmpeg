@@ -142,10 +142,8 @@ use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::{report::check::Finding, Annotations, SourceFidelity};
 
-/// Retained-record id of the whole source part, the byte-replay baseline.
 const SOURCE_IMAGE_ID: &str = "sldprt:file:source-image#0";
 
-/// The identity of the retained source image, composed from its literal parts.
 fn source_image_id() -> UnknownId {
     UnknownId::compose(
         &cadmpeg_ir::identity_namespace!("sldprt", "file", "source-image"),
@@ -157,16 +155,12 @@ fn source_image_id() -> UnknownId {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SldprtCodec;
 
-/// The retained source a semantic write patches: its records and the source
-/// image as input of the encode.
 #[derive(Clone, Copy)]
 struct RetainedRecords<'r, 'f, 'i> {
     records: &'r [SourceRecord<'f>],
     input: Option<&'r writer::SourceInput<'i>>,
 }
 
-/// A joined native-record reference whose retained payload stays owned by the
-/// source-fidelity sidecar throughout export.
 struct SourceRecord<'a> {
     id: UnknownId,
     data: Option<&'a [u8]>,
@@ -204,11 +198,6 @@ impl SldprtCodec {
         Ok(written)
     }
 
-    /// Runs the semantic writer onto the retained source records, or
-    /// synthesizes the document where there are none. A part that does not
-    /// read back as the edits state it is refused. Where no stored record
-    /// carries the document's only edits, the part is the stored one. Returns
-    /// the path with the written bytes.
     fn write_semantic(
         ir: &CadIr,
         source: &SourceFidelity,
@@ -281,7 +270,6 @@ impl SldprtCodec {
         Ok((written, bytes))
     }
 
-    /// Write the part `ir` states, with no record of a source part.
     fn synthesize(
         ir: &CadIr,
         fidelity: SemanticFidelity,
@@ -312,7 +300,6 @@ impl SldprtCodec {
     }
 }
 
-/// How a semantic write consumed the fidelity it was given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SemanticFidelity {
     NotConsumed,
@@ -332,8 +319,6 @@ impl SemanticFidelity {
     }
 }
 
-/// The two ways the semantic writer can produce a document. A verbatim replay
-/// is not one of them, so a replay can never carry a semantic skip reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SemanticPath {
     /// Retained source records fed the write.
@@ -353,8 +338,6 @@ impl SemanticPath {
     }
 }
 
-/// A synthesis after the patch path declined the edited document. The
-/// report's synthesis cause states why the patch declined.
 struct HistoryDropped {
     /// Whether the write was given the sidecar whose image the patch did not
     /// write, so its path is degraded.
@@ -371,7 +354,6 @@ impl HistoryDropped {
     }
 }
 
-/// One completed write.
 enum Written {
     /// The retained source image, byte for byte. The dialect is the source's
     /// own, which this write neither chooses nor needs to name.
@@ -403,8 +385,6 @@ enum Written {
 }
 
 impl Written {
-    /// Which branch ran. The semantic writer can reproduce its input byte for
-    /// byte, so the output cannot say and only this value can.
     fn path(&self) -> WritePath {
         match self {
             Self::Replayed | Self::Stored { .. } => WritePath::VerbatimReplay,
@@ -417,8 +397,6 @@ impl Written {
         }
     }
 
-    /// Which model arenas the output carries. A replay runs only while the
-    /// document digest matches its decode baseline, so it carries every arena.
     fn coverage(&self) -> ArenaCoverage {
         match self {
             Self::Replayed => ArenaCoverage::Complete,
@@ -461,8 +439,6 @@ impl Written {
         native
     }
 
-    /// Whether the write patched retained records without the image of their
-    /// source part.
     fn patched_without_image(&self) -> bool {
         matches!(
             self,
@@ -548,8 +524,6 @@ impl CodecBackend for SldprtCodec {
 impl EncoderBackend for SldprtCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "SLDPRT";
-    /// Patches the retained source, so it plans from the design records it
-    /// rewrites.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;

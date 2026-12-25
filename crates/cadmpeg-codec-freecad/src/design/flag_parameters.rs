@@ -13,9 +13,6 @@ use super::{
 };
 use crate::native::{ObjectRecord, PropertyRecord};
 
-/// One parameter for each `App::PropertyBool` of a design object that its
-/// `ExpressionEngine` binds, named as the property, owned by the object's
-/// feature, and holding the expression and the stored value.
 pub(super) fn append(
     ctx: &DecodeContext<'_>,
     reads: &mut Vec<StoredParameter>,

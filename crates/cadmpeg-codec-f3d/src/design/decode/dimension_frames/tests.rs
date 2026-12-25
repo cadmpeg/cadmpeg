@@ -21,7 +21,6 @@ use cadmpeg_ir::ids::{EdgeId, FaceId};
 use std::collections::{HashMap, HashSet};
 
 const TEST_LINEAR_TOLERANCE: f64 = 1.0e-6;
-/// The null locus of a stream whose type table registers no `AssetSettings`.
 const UNREGISTERED: NullLocus =
     NullLocus(crate::design::decode::meta::AssetSettingsRegistration::Unregistered);
 
@@ -935,8 +934,6 @@ fn dimension_presentation_frame_requires_registered_geometry_and_paired_sketch_h
     .is_none());
 }
 
-/// A companion at offset 0 with payload at 58, owner record 10, a scope 12 at
-/// offset 80 that lists record 55, and the header of record 55 at offset 70.
 fn scope_member_fixture() -> (
     crate::records::parameters::DesignParameterCompanion,
     crate::records::feature::scope::DesignParameterScope,

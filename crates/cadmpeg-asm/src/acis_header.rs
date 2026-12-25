@@ -57,13 +57,9 @@ pub fn parse(bytes: &[u8]) -> Option<BinaryHeader> {
     })
 }
 
-/// Tag of the false flag that states the absence of the key string.
 const KEY_FLAG_FALSE: u8 = 0x0b;
-/// Tag of the true flag that announces the key string.
 const KEY_FLAG_TRUE: u8 = 0x0a;
 
-/// Offset past the key that closes the header of a save format with extended
-/// records: a false flag, or a true flag and one string.
 pub(crate) fn skip_key(bytes: &[u8], position: usize) -> usize {
     match bytes.get(position) {
         Some(&KEY_FLAG_FALSE) => position + 1,

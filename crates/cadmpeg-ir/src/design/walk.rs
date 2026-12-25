@@ -375,8 +375,6 @@ pub struct Reference<'a> {
     pub id: &'a str,
 }
 
-/// Walks an operand that only a feature marked `unstated` leaves out, or shows
-/// `name` where it is absent.
 fn operand<'a, T: Walk, V: Visit<'a>>(
     value: Option<&'a T>,
     name: &'static str,
@@ -449,7 +447,6 @@ impl<O: MemberOrder> WalkMut for Selection<O> {
     }
 }
 
-/// Walks the propagation of each term of a selection's rule.
 fn propagations<'a, O: MemberOrder, V: Visit<'a>>(
     selection: &'a Selection<O>,
     ctx: &DecodeContext<'_>,

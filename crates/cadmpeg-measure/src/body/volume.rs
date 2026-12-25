@@ -24,17 +24,12 @@ use crate::value::{
     Unavailable, Unit,
 };
 
-/// The divergence-theorem factors of a boundary move for the volume, the
-/// first and the second moments.
 const TRIM_FACTORS: [f64; 3] = [1.0 / 3.0, 1.0 / 4.0, 1.0 / 5.0];
 
-/// Cubic millimetres in one cubic metre.
 const CUBIC_MILLIMETRES_PER_CUBIC_METRE: f64 = 1.0e9;
 
-/// The index pairs of a tensor's entries `xx yy zz xy yz zx`.
 const TENSOR_ENTRIES: [(usize, usize); 6] = [(0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (2, 0)];
 
-/// One orientation reading of a body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BodyReading {
     /// Every face's sense, declared regions.
@@ -56,7 +51,6 @@ impl BodyReading {
     }
 }
 
-/// Which region each face contributes to an area centroid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Regions {
     /// Every face's declared region.
@@ -70,7 +64,6 @@ enum Regions {
 }
 
 impl Regions {
-    /// Whether a face with `verdict` contributes its complement region.
     const fn complement(self, verdict: Verdict) -> bool {
         match (self, verdict) {
             (Self::Declared, _) => false,
@@ -81,7 +74,6 @@ impl Regions {
     }
 }
 
-/// Whether two points agree within their summed error terms.
 fn same_point(a: &Measured<Point>, b: &Measured<Point>) -> bool {
     let allowed = a.numeric_error().get()
         + b.numeric_error().get()
@@ -93,16 +85,12 @@ fn same_point(a: &Measured<Point>, b: &Measured<Point>) -> bool {
         .all(|difference| difference.abs() <= allowed)
 }
 
-/// Why a body's volume is unavailable.
 #[derive(Debug, Clone)]
 pub(super) struct Failure {
     pub(super) reason: UnavailableReason,
     pub(super) message: String,
-    /// The cited member's category, for an aggregate reason.
     pub(super) category: Option<Category>,
-    /// The faces the failure names.
     pub(super) related: Vec<String>,
-    /// The region-order position of the shell the failure names.
     pub(super) shell: Option<usize>,
 }
 
@@ -118,7 +106,6 @@ impl Failure {
     }
 }
 
-/// One face of a body with its result.
 #[derive(Clone, Copy)]
 pub(super) struct Member<'a> {
     pub(super) id: &'a str,
@@ -134,38 +121,25 @@ fn sign(reading: NormalReading) -> Option<f64> {
     }
 }
 
-/// The body's fluxes under one reading: the sum and each shell's volume.
 #[derive(Debug, Clone)]
 struct Sum {
     flux: Flux,
     shells: Vec<f64>,
 }
 
-/// What a body's volume reads.
 pub(super) struct VolumeInput<'a> {
     pub(super) id: &'a str,
     pub(super) members: Vec<Member<'a>>,
-    /// Per shell in region order, whether it is closed and whether it is the
-    /// outer shell.
     pub(super) shells: Vec<(bool, bool)>,
     pub(super) origin: Point3,
-    /// `−1` under a reflecting body placement.
     pub(super) handedness: f64,
-    /// The body's box diagonal, the lever of a face without a box and of
-    /// the area centroid, or why it is unavailable.
     pub(super) diagonal: Result<f64, Unavailable<()>>,
-    /// The placement term of a value of dimension `d`.
     pub(super) placement: &'a dyn Fn(u8, f64) -> f64,
-    /// The material density of mass and inertia.
     pub(super) density: Option<Density>,
 }
 
-/// The first-order changes of the volume, the first and the second moments
-/// under a boundary move, and the largest lever, or why they are unavailable.
 type ModelTerms = Result<([f64; 3], f64), Unavailable<()>>;
 
-/// The body's volume, centroid, area centroid, mass properties and
-/// orientation facts.
 pub(super) struct VolumeFacts {
     pub(super) volume: Quantity<Scalar>,
     pub(super) centroid: Quantity<Point>,
@@ -175,8 +149,6 @@ pub(super) struct VolumeFacts {
     pub(super) orientation: BodyOrientation,
 }
 
-/// Second moments of volume about the centroid, their principal moments and
-/// axes, and, with a density, mass and inertia about the centroid.
 pub(super) struct MassFacts {
     pub(super) second_moments: Quantity<Tensor>,
     pub(super) principal_moments: [Quantity<Scalar>; 3],
@@ -186,8 +158,6 @@ pub(super) struct MassFacts {
 }
 
 impl VolumeInput<'_> {
-    /// The flux and sign a face contributes under `reading`, or why it has
-    /// none.
     fn term(&self, member: &Member<'_>, reading: BodyReading) -> Result<(Flux, f64), Missing> {
         let result = member.result;
         let missing = || Missing {
@@ -239,7 +209,6 @@ impl VolumeInput<'_> {
         Ok(sum)
     }
 
-    /// The centroid the fluxes give, `P_ref + m / V`.
     fn center(&self, flux: &Flux) -> Point3 {
         let volume = flux.volume();
         let moment = flux.moment();
@@ -250,8 +219,6 @@ impl VolumeInput<'_> {
         )
     }
 
-    /// The farthest a face's points lie from `center`, or the body's box
-    /// diagonal for a face without a box.
     fn lever(&self, member: &Member<'_>, center: Point3) -> Result<f64, Unavailable<()>> {
         match member
             .result
@@ -264,10 +231,6 @@ impl VolumeInput<'_> {
         }
     }
 
-    /// The first-order changes of the volume, the first moments and the
-    /// second moments about `center` when each face's surface moves by its
-    /// tolerance and its trimming edges by theirs, with the largest lever.
-    /// A face without trims moves as a whole by `τ_b`.
     fn model_terms(&self, center: Point3) -> ModelTerms {
         let mut terms = [0.0; 3];
         let mut largest: f64 = 0.0;
@@ -313,8 +276,6 @@ impl VolumeInput<'_> {
         Ok((terms, largest))
     }
 
-    /// The error terms of a volume `value` of `flux`, whose model terms about
-    /// its centroid are `terms`.
     fn volume_errors<'t>(
         &self,
         flux: &Flux,
@@ -328,11 +289,6 @@ impl VolumeInput<'_> {
         ))
     }
 
-    /// The second moments of volume about the centroid, `M = S − m mᵀ / V`
-    /// from the second moments `S` and first moments `m` about `P_ref`.
-    /// The numeric error is the first-order propagation of the flux
-    /// estimates. The model uncertainty is the second-moment term of
-    /// [`Self::model_terms`] plus the placement term.
     fn mass_facts(&self, sum: &Sum, terms: &ModelTerms) -> MassFacts {
         let volume = sum.flux.volume();
         let moment = sum.flux.moment();
@@ -484,7 +440,6 @@ impl VolumeInput<'_> {
         (moments, axes)
     }
 
-    /// Mass properties unavailable as the volume is.
     fn unavailable_mass(
         &self,
         reason: UnavailableReason,
@@ -522,7 +477,6 @@ impl VolumeInput<'_> {
         }
     }
 
-    /// The centroid `P_ref + m / V`.
     fn centroid_quantity(&self, sum: &Sum, terms: &ModelTerms) -> Quantity<Point> {
         let volume = sum.flux.volume();
         let moment = sum.flux.moment();
@@ -545,7 +499,6 @@ impl VolumeInput<'_> {
         )
     }
 
-    /// `|Z|` and its tolerance under one reading.
     fn closure(&self, sum: &Sum) -> (f64, f64, Errors) {
         let [x, y, z] = sum.flux.closure();
         let magnitude = (x * x + y * y + z * z).sqrt();
@@ -665,10 +618,6 @@ impl VolumeInput<'_> {
         None
     }
 
-    /// The failure of a body whose shells are closed and whose volume
-    /// readings conflict: an orientation conflict or a closure flux above
-    /// its tolerance. `None` when the volume is measured or fails for
-    /// another reason.
     pub(super) fn conflict(&self) -> Option<Failure> {
         self.failure(&self.sum(BodyReading::FaceSense))
             .filter(|failure| {
@@ -680,7 +629,6 @@ impl VolumeInput<'_> {
             })
     }
 
-    /// The candidates of an unavailable volume and centroid.
     fn candidates(
         &self,
         reason: UnavailableReason,
@@ -715,7 +663,6 @@ impl VolumeInput<'_> {
         (volumes, centroids)
     }
 
-    /// The body's volume, centroid, area centroid and orientation facts.
     pub(super) fn measure(&self) -> VolumeFacts {
         let in_use = self.sum(BodyReading::FaceSense);
         let winding = self.sum(BodyReading::LoopWinding);
@@ -802,8 +749,6 @@ impl VolumeInput<'_> {
         }
     }
 
-    /// The area moments, area and area error of the body's faces under
-    /// `regions`.
     fn area_sum(&self, regions: Regions) -> Result<(Flux, f64, f64), Missing> {
         let mut flux_sum = Flux::ZERO;
         let (mut area, mut area_error) = (0.0, 0.0);
@@ -839,11 +784,6 @@ impl VolumeInput<'_> {
         Ok((flux_sum, area, area_error))
     }
 
-    /// The area centroid `P_ref + M_A / A` of the faces under `regions`.
-    /// Its model uncertainty is the first-order move of the centroid when
-    /// the boundary moves by `τ_b`: the summed boundary length times `τ_b`
-    /// plus the placement term of the area, times the body box diagonal,
-    /// over the area.
     fn area_centroid_under(&self, regions: Regions) -> Quantity<Point> {
         let (flux, area, area_error) = match self.area_sum(regions) {
             Ok(found) => found,
@@ -885,11 +825,6 @@ impl VolumeInput<'_> {
         )
     }
 
-    /// The area-weighted centroid of a body with no closed shell, over the
-    /// regions the faces' witnesses establish. It rests on the declared
-    /// reading of every unconfirmed face, with the complement candidate; it
-    /// is unavailable with the `face_sense` and `loop_winding` candidates
-    /// when a witness contradicts a face.
     fn area_centroid(&self) -> Option<Quantity<Point>> {
         if self.shells.iter().all(|(closed, _)| *closed) && !self.shells.is_empty() {
             return None;

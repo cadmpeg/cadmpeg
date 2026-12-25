@@ -42,10 +42,6 @@ fn scaled_radii(geometry: &SolvedCurveGeometry) -> [f64; 2] {
     [ellipse.major_radius().get(), ellipse.minor_radius().get()]
 }
 
-/// The major radius is the successor of the minor one, and both round to one
-/// millimetre value at the inch scale. The order is not strict, so the
-/// ellipse with equal radii is admitted; rounding is monotone, so scaled
-/// radii never reverse.
 #[test]
 fn radii_that_round_to_one_value_keep_the_ellipse_order() {
     let minor = 1.9_f64;
@@ -130,9 +126,6 @@ fn plane() -> SolvedSurfaceGeometry {
     )
 }
 
-/// A chain at the admitted depth stays at it: scaling keeps every placement,
-/// so one more placement over the scaled chain is refused as over the
-/// original chain.
 #[test]
 fn a_scaled_placement_chain_keeps_its_nesting_depth() {
     std::thread::Builder::new()
@@ -296,8 +289,6 @@ fn a_scaled_placement_refuses_its_basis_before_its_translation() {
     );
 }
 
-/// An inline carrier scales by the rules of the solved carrier it spells:
-/// the same result, and the same refusal in the same order.
 #[test]
 fn an_inline_placement_scales_as_its_solved_spelling() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -360,8 +351,6 @@ fn an_inline_placement_scales_as_its_solved_spelling() {
     );
 }
 
-/// A cone radius is nonnegative, and a positive scale keeps a zero radius at
-/// zero; only a radius that overflows is refused.
 #[test]
 fn a_scaled_cone_keeps_a_zero_radius_and_refuses_only_overflow() {
     let cone = |radius: f64| {
@@ -401,8 +390,6 @@ fn a_scaled_cone_keeps_a_zero_radius_and_refuses_only_overflow() {
     );
 }
 
-/// A scaled polyline keeps its source parameters and refuses a point before
-/// a chordal deviation, each only when it overflows.
 #[test]
 fn a_scaled_polyline_keeps_its_parameters_and_refuses_only_overflow() {
     let polyline = |point: f64, deflection: f64| {
@@ -481,8 +468,6 @@ fn a_scaled_polyline_keeps_its_parameters_and_refuses_only_overflow() {
     );
 }
 
-/// A scaled polygonal surface keeps its triangles and refuses a vertex
-/// before a chordal deviation, each only when it overflows.
 #[test]
 fn a_scaled_polygonal_surface_keeps_its_triangles_and_refuses_only_overflow() {
     let surface = |x: f64, deflection: f64| {

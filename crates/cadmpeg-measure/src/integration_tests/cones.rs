@@ -20,7 +20,6 @@ use crate::test_support::builders::{
 };
 use crate::value::Quantity;
 
-/// Rounding of exact angle arithmetic.
 const ANGLE_ROUNDING: f64 = 1.0e-12;
 
 fn faces() -> Selection {
@@ -37,7 +36,6 @@ fn only_face(report: &MeasureReport) -> &FaceMeasures {
     face
 }
 
-/// The circle of the cone at height `z`.
 fn section(z: f64) -> Circle {
     Circle {
         frame: Frame::z_up([0.0, 0.0, z]),
@@ -49,7 +47,6 @@ fn cone(builder: &mut Builder) -> cadmpeg_ir::ids::SurfaceId {
     builder.cone(Frame::z_up([0.0, 0.0, 10.0]), 5.0, 0.5_f64.atan())
 }
 
-/// The lateral area between the apex and the circle of radius `rho`.
 fn tip_area(rho: f64) -> f64 {
     PI * rho * rho * 5.0_f64.sqrt()
 }

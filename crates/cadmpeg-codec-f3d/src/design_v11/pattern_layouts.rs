@@ -165,7 +165,6 @@ fn group_seeds(
     }
 }
 
-/// A rectangular pattern whose construction is not read.
 pub(super) fn unread(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let seeds = read_seeds(source)?;
     source.unstated("the runs");
@@ -173,7 +172,6 @@ pub(super) fn unread(source: &mut Source<'_>) -> Option<FeatureOperation> {
     Some(pattern(seeds, layout, Vec::new(), NativeOptions::new()))
 }
 
-/// The seeds of a pattern whose construction is not read, where it stores any.
 fn read_seeds(source: &mut Source<'_>) -> Option<PatternSeeds> {
     source
         .read
@@ -297,9 +295,6 @@ fn open_sense(stored: &DesignCircularPatternConstruction) -> Option<&'static str
     (!settled).then_some("the axis of this record form")
 }
 
-/// Whether the reversed sense of travel places other instances. It places the
-/// same ones where no instance is suppressed and the instances close a full
-/// turn or lie evenly on both sides of the seed.
 fn sense_decides(stored: &DesignCircularPatternConstruction, angle: f64, full: bool) -> bool {
     if stored
         .suppressed
@@ -320,7 +315,6 @@ fn sense_decides(stored: &DesignCircularPatternConstruction, angle: f64, full: b
     !(full || closed || balanced || seed_alone)
 }
 
-/// Whether a symmetric pattern has a negative total angle.
 fn sides_exchanged(stored: &DesignCircularPatternConstruction) -> bool {
     stored.angle.get() < 0.0
         && stored
@@ -329,9 +323,6 @@ fn sides_exchanged(stored: &DesignCircularPatternConstruction) -> bool {
             .is_some_and(|symmetric| symmetric.value)
 }
 
-/// Whether the read payload settles equal spacing: a one-sided full turn or a
-/// symmetric partial turn of a positive angle whose placements do not depend on
-/// the axis separator byte. An angle above a full turn is neither.
 fn equal_spacing_stated(
     stored: &DesignCircularPatternConstruction,
     angle: f64,
@@ -598,7 +589,6 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
     }
 }
 
-/// The earlier feature whose scope has the record index `identity`.
 fn seed_feature(identity: i64, source: &Source<'_>) -> Option<Picked> {
     let seed = source
         .read
@@ -614,7 +604,6 @@ fn seed_feature(identity: i64, source: &Source<'_>) -> Option<Picked> {
     .then(|| source.read.feature(seed))?
 }
 
-/// The lines and circular arcs of one planar sketch that a path picks.
 struct PickedPath {
     length: f64,
     /// The path is one line.
@@ -664,7 +653,6 @@ fn picked_path(path: &PathRef, read: &read::Read<'_>) -> Option<PickedPath> {
     })
 }
 
-/// The stored run of a path pattern with a start point, in millimetres.
 struct StartRun {
     count: f64,
     distance: f64,
@@ -675,7 +663,6 @@ struct StartRun {
     symmetric: bool,
 }
 
-/// What the picked path settles about the instances from a start point.
 #[derive(Clone, Copy, Default)]
 struct StartPlacement {
     /// The step and its side place the instances.
@@ -685,8 +672,6 @@ struct StartPlacement {
 }
 
 impl StartRun {
-    /// The picked curves are the whole path where the stored distances and the
-    /// start fraction give their length.
     fn placement(&self, path: &PickedPath, tolerance: f64) -> StartPlacement {
         let steps = match (self.total, self.symmetric) {
             (false, _) => 1.0,
@@ -715,8 +700,6 @@ impl StartRun {
     }
 }
 
-/// The plane group of the mirror, where it names the component of the mirror and
-/// the component that holds the plane.
 fn plane_group_elsewhere<'a>(
     stored: &DesignMirrorConstruction,
     source: &Source<'a>,
@@ -727,8 +710,6 @@ fn plane_group_elsewhere<'a>(
         .filter(|group| group.frame.auxiliary_records.len() == 2)
 }
 
-/// The placement, in millimetres, of the component that holds the mirror plane
-/// in the component of the mirror.
 fn plane_placement(group: &DesignConstructionOperandGroup) -> Option<Transform> {
     match (
         group.frame.trailing_transforms(),
@@ -741,7 +722,6 @@ fn plane_placement(group: &DesignConstructionOperandGroup) -> Option<Transform> 
     }
 }
 
-/// `plane` moved by `placement`.
 fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue> {
     let Some(placement) = placement.filter(|placement| *placement != Transform::identity()) else {
         return Some(plane);
@@ -753,9 +733,6 @@ fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue>
     })
 }
 
-/// The plane that history solved for a pick. A mirror does not use an x axis,
-/// so it is the model axis that follows the largest component of the normal,
-/// projected into the plane. An origin plane then gets its stored u axis.
 fn solved_plane(plane: DesignPlane) -> Option<PlaneValue> {
     let normal = plane.normal();
     let n = Vector3::from(normal);
@@ -774,9 +751,6 @@ fn solved_plane(plane: DesignPlane) -> Option<PlaneValue> {
     })
 }
 
-/// A path pattern stores its path in its group of role 0x5 and its seeds in
-/// its other group. Its count and its distance are the parameters of roles
-/// `countU` and `PathPatternDelta`.
 pub(super) fn path(
     stored: Option<&DesignPathPatternSettings>,
     source: &mut Source<'_>,

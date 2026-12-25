@@ -288,8 +288,6 @@ fn an_unbound_fallback_body_has_a_stored_frame_definition() {
         .any(|loss| loss.code == crate::loss::F3dLossCode::ComponentBodyOwnerFallback.kind()));
 }
 
-/// A history-only body-map pair at `offset` whose body has the entity suffix
-/// `suffix`, as the wire form states one: no body and no owner.
 fn history_only(offset: u64, suffix: u64) -> crate::records::bodies::DesignBodyBinding {
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "id": format!("{}:design-body-binding#{offset}", super::STREAM),
@@ -364,8 +362,6 @@ fn a_history_only_pair_takes_the_live_bodies_and_definition_of_its_entity_cluste
     );
 }
 
-/// A fallback-owned body and an owned body of the same ASM stream, with the
-/// cluster component placed by `placement` below the root.
 fn fallback_beside_owned_body(
     placement: DesignComponentOccurrencePlacement,
     owned_binding: crate::records::bodies::DesignBodyBinding,
@@ -454,8 +450,6 @@ fn candidate_owners_at_different_poses_keep_the_stored_frame_placement() {
     ));
 }
 
-/// The only bound component is the root component unless the root instance
-/// names another component record.
 #[test]
 fn the_only_bound_component_is_the_root_component_where_no_root_instance_names_one() {
     let root = |root_component: Option<u64>, only: Option<u64>| {
@@ -631,7 +625,6 @@ fn attach_history_container_owners_resolves_single_and_multi_component_streams()
     );
 }
 
-/// `binding` with its component definition, or `component`, named by a roster.
 fn through_roster(
     mut binding: crate::records::bodies::DesignBodyBinding,
     component: Option<u64>,

@@ -8,7 +8,6 @@ use crate::test_support::carchive::read_with;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 
-/// Asserts that `axistail` at `start` of `bytes` reads `values` and stops at `end`.
 #[track_caller]
 pub(super) fn assert_axis_tail(bytes: &[u8], start: usize, values: [f64; 7], end: usize) {
     read_with(bytes, None, |reader| {

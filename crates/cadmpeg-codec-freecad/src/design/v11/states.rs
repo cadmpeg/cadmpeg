@@ -100,7 +100,6 @@ macro_rules! with_arenas {
     };
 }
 
-/// Where a shape the document keeps beside its current model is stated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Home {
     /// A definition lists one of its bodies: it stays in the geometry.
@@ -116,8 +115,6 @@ enum Home {
     Native,
 }
 
-/// A `PartDesign::Body` the design states, an ordered `Body` container, or the
-/// timeline of a flat pattern.
 struct BodyStates {
     members: Vec<FeatureId>,
     /// The index of its current state in the scope's `current`. `None` for a
@@ -127,7 +124,6 @@ struct BodyStates {
     tip: Option<usize>,
 }
 
-/// What the design states about the document's Bodies.
 struct Design {
     scope: ProductDefinitionId,
     bodies: Vec<BodyStates>,
@@ -229,7 +225,6 @@ impl Design {
     }
 }
 
-/// Source records used to project persistent element-map names onto states.
 pub(crate) struct NameSources<'a> {
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) properties: &'a [PropertyRecord],
@@ -237,14 +232,6 @@ pub(crate) struct NameSources<'a> {
     pub(crate) occurrences: &'a [crate::topology_transfer::TopologyOccurrence],
 }
 
-/// State each intermediate payload where the specification puts it, and
-/// take every one that is no part of the current model out of
-/// `CadIr.geometry`, with the model-class records that name its records.
-///
-/// # Errors
-///
-/// Returns a codec error where a moved record's id or a state's records do
-/// not round-trip, or the decode's resource policy refuses the work.
 pub(crate) fn state(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -654,7 +641,6 @@ pub(crate) fn state(
     )
 }
 
-/// The index of `geometry` held in `extents`, built by the first caller.
 fn extent_index<'e, 't>(
     extents: &'e OnceLock<Result<ExtentIndex<'t>, EditError>>,
     geometry: &'t Topology,
@@ -716,7 +702,6 @@ fn tip_state_ids(
     Ok(ids)
 }
 
-/// The face, edge and vertex ids that one set of arenas holds.
 struct EntityIds<'a> {
     faces: HashSet<&'a str>,
     edges: HashSet<&'a str>,
@@ -733,8 +718,6 @@ impl<'a> EntityIds<'a> {
     }
 }
 
-/// Names the held entity `id` with the mapped name of `occurrence`, unless it
-/// has a name.
 fn name_occurrence(
     entries: &mut BTreeMap<EntityRef, NameEntry>,
     held: &EntityIds<'_>,
@@ -800,8 +783,6 @@ fn populate_current_names(
     Ok(())
 }
 
-/// The name entries of the faces, edges, and vertices of `records`. Each is
-/// looked up, so one state does not read the names of the whole document.
 fn current_state_names(ir: &CadIr, records: &Topology) -> BTreeMap<EntityRef, NameEntry> {
     let names = ir.design.names.entries();
     records
@@ -865,8 +846,6 @@ fn mint_entity(indexed_name: &str, id: &str) -> Result<EntityRef, CodecError> {
     }
 }
 
-/// Where the specification states intermediate payload `payload`, which no
-/// definition lists.
 fn home(
     ir: &CadIr,
     design: Option<&Design>,
@@ -916,12 +895,10 @@ fn home(
     }
 }
 
-/// The evaluation of the state a payload holds, keyed by the payload.
 fn evaluation_id(payload: &str) -> Result<EvaluationId, CodecError> {
     EvaluationId::mint(format!("fcstd:design:evaluation#{payload}")).map_err(CodecError::malformed)
 }
 
-/// Take the records of the payloads `keys` out of `geometry`, by payload.
 fn drain<'a>(geometry: &mut Topology, keys: &HashSet<&'a str>) -> HashMap<&'a str, Topology> {
     let mut out = HashMap::<&str, Topology>::default();
     macro_rules! split {
@@ -938,7 +915,6 @@ fn drain<'a>(geometry: &mut Topology, keys: &HashSet<&'a str>) -> HashMap<&'a st
     out
 }
 
-/// The number of records of `topology`.
 fn record_count(topology: &Topology) -> usize {
     let mut count = 0;
     macro_rules! count {
@@ -950,7 +926,6 @@ fn record_count(topology: &Topology) -> usize {
     count
 }
 
-/// The id of every record of `topology`.
 pub(crate) fn record_ids(topology: &Topology) -> RecordIds<'_> {
     let mut ids =
         HashSet::with_capacity_and_hasher(record_count(topology), FastBuildHasher::default());
@@ -1061,19 +1036,14 @@ impl Share for ProceduralCurve {
     }
 }
 
-/// The geometry a surface's wire value states: its solved geometry, or its
-/// cache where it is procedural and holds one; else its construction.
 fn shown(geometry: &SurfaceGeometry) -> Result<&SolvedSurfaceGeometry, &SurfaceGeometry> {
     geometry.solved().ok_or(geometry)
 }
 
-/// The geometry a curve's wire value states, as [`shown`] for a surface.
 fn shown_curve(geometry: &CurveGeometry) -> Result<&SolvedCurveGeometry, &CurveGeometry> {
     geometry.solved().ok_or(geometry)
 }
 
-/// The carrier that produces each procedural construction, by construction:
-/// the carrier whose geometry names it.
 #[derive(Default)]
 struct Owners {
     surfaces: HashMap<String, String>,
@@ -1081,8 +1051,6 @@ struct Owners {
 }
 
 impl Owners {
-    /// The owners of the constructions of `topology`, with ids under
-    /// `rename`.
     fn of(topology: &Topology, rename: &dyn Fn(&str) -> String) -> Self {
         Self {
             surfaces: topology
@@ -1105,7 +1073,6 @@ impl Owners {
     }
 }
 
-/// The record of `records`, sorted by id, whose id is `id`.
 fn find<'t, T: ArenaRecord>(records: &'t [T], id: &str) -> Option<(usize, &'t T)> {
     records
         .binary_search_by(|record| record.record_identity().cmp(id))
@@ -1117,7 +1084,6 @@ fn sort<T: ArenaRecord>(records: &mut [T]) {
     records.sort_unstable_by(|a, b| a.record_identity().cmp(b.record_identity()));
 }
 
-/// The plain shells of `region`, without its mark's list.
 fn shells(region: &Region) -> impl Iterator<Item = &ShellId> {
     let marked = match &region.unstated {
         Some(RegionUnstated::Exterior { voids }) => voids.len(),
@@ -1128,7 +1094,6 @@ fn shells(region: &Region) -> impl Iterator<Item = &ShellId> {
     region.stated_shells().take(count)
 }
 
-/// A state's records, each arena sorted by id, and the order of its bodies.
 #[derive(Default)]
 struct Resolved {
     keys: BaseKeyCache,
@@ -1136,15 +1101,12 @@ struct Resolved {
     bodies: Vec<String>,
 }
 
-/// A stored state a later state is based on.
 struct Base {
     chain: BaseChain,
     resolved: Resolved,
 }
 
 impl Base {
-    /// The extent of the current state at `at`: its bodies and the records
-    /// that `extents`, the index of the current geometry, reaches from them.
     fn current(
         ctx: &DecodeContext<'_>,
         extents: &ExtentIndex<'_>,
@@ -1164,8 +1126,6 @@ impl Base {
     }
 }
 
-/// Read every partition before appending any copies. A carrier referenced
-/// outside its payload is copied only to the partitions that need it.
 fn close_carriers(
     ctx: &DecodeContext<'_>,
     current: &mut Topology,
@@ -1300,7 +1260,6 @@ fn missing_carriers(
     Ok(extra)
 }
 
-/// Records of one partition whose names one task reads.
 const NAMES_BLOCK: usize = 1024;
 
 /// A record whose typed references name other records.
@@ -1335,7 +1294,6 @@ fn append_carriers(topology: &mut Topology, mut extra: Topology) {
     topology.finalize();
 }
 
-/// A state as a delta on its base.
 struct Snapshot {
     records: Topology,
     removed: Vec<RecordRef>,
@@ -1429,13 +1387,10 @@ fn snapshot(
     })
 }
 
-/// Rows of one fork of [`Restate::arena`].
 const RESTATE_CHUNK: usize = 256;
 
-/// Records of an arena that one worker keys by content at a time.
 const KEY_CHUNK: usize = 256;
 
-/// The rewrite of the rows of one snapshot to the ids of its state.
 struct Restate<'s, 'c> {
     ctx: &'s DecodeContext<'c>,
     workers: usize,
@@ -1447,19 +1402,11 @@ struct Restate<'s, 'c> {
 }
 
 impl Restate<'_, '_> {
-    /// The base records that no row shares or replaces, or the refusal that
-    /// a field walk intercepted.
     fn finish(self) -> Result<Vec<RecordRef>, CodecError> {
         self.identities.finish()?;
         Ok(self.removed)
     }
 
-    /// The records of one arena of a state and of its delta, each sorted by
-    /// id: each of `rows` with its ids mapped by `identities`, shared where
-    /// it equals the record of `base` of its id. Chunks of rows rewrite on
-    /// up to `workers` forks, each with its own cache of `in_state`; from
-    /// the first chunk whose fork fails, does not commit, or whose cache
-    /// collides with `identities`, the rows rewrite on `ctx`.
     fn arena<T: Record + Send + Sync>(
         &mut self,
         rows: Vec<T>,
@@ -1540,10 +1487,6 @@ impl Restate<'_, '_> {
     }
 }
 
-/// Add to the delta `stated` every carrier of `state` that a carrier of it
-/// names on the wire: a procedural construction's basis and carrier, and a
-/// procedural carrier's construction where the carrier holds no cache. A
-/// carrier of the delta whose construction stays out of it states its cache.
 fn close(
     ctx: &DecodeContext<'_>,
     state: &Topology,
@@ -1615,7 +1558,6 @@ fn close(
     Ok(())
 }
 
-/// Push to `names` every id `record` names on the wire.
 fn named<T: Carrier>(
     ctx: &DecodeContext<'_>,
     record: &T,
@@ -1732,8 +1674,6 @@ impl Carrier for ProceduralCurve {
     }
 }
 
-/// The records of one side of a match, with the carrier of each
-/// construction and the construction of each carrier.
 struct Side<'a> {
     records: &'a Topology,
     surface_owners: HashMap<&'a str, &'a str>,
@@ -1788,8 +1728,6 @@ impl<'a> Side<'a> {
     }
 }
 
-/// Content keys are computed lazily, only when a state becomes a base.
-/// A procedural construction and its owner contribute to each other's key.
 #[derive(Default)]
 struct BaseKeyCache(HashMap<String, Vec<u8>>);
 
@@ -1860,7 +1798,6 @@ impl BaseKeyCache {
     }
 }
 
-/// The unused base records of one carrier arena by content, each in id order.
 type ByContent<'a> = HashMap<&'a [u8], (&'a str, VecDeque<&'a str>)>;
 
 fn by_content<'a, T: Carrier>(
@@ -1882,13 +1819,6 @@ fn by_content<'a, T: Carrier>(
     by_content
 }
 
-/// Pair each unpaired row of `rows` with the first unused base record of
-/// `by_content` whose content its own equals under `map`; whether any pairs.
-/// `missed` holds, for each row keyed before, the strings its key found no
-/// image for in `map`. A row none of whose missed strings `map` has gained an
-/// image for since keeps the key that found no pair, and is not keyed again.
-/// `unpaired` holds the indices of the rows whose ids `map` may lack, in
-/// row order.
 fn pair_by_content<'a, T: Carrier + Sync>(
     rows: &[T],
     side: &Side<'_>,
@@ -2057,10 +1987,8 @@ impl<T: Serialize> Coupled for T {
     }
 }
 
-/// The records of one coupled arena, each as its id and its wire value.
 type Rows<'a> = (&'static str, Vec<(&'a str, &'a (dyn Coupled + Sync))>);
 
-/// The loops, coedges, and faces of `records`.
 fn coupled(records: &Topology) -> [Rows<'_>; 3] {
     fn rows<T: ArenaRecord + Serialize + Sync>(
         records: &[T],

@@ -21,7 +21,6 @@ use crate::container::{AlibreContainer, SAB_STREAM};
 use crate::decode::decode_kernel_stream;
 use crate::dialect::kernel_stream;
 
-/// Every committed part and its save format word, `100 * major + minor`.
 const SAVE_FORMAT_33_PARTS: [&str; 28] = [
     "P01a.AD_PRT",
     "P03a.AD_PRT",
@@ -53,7 +52,6 @@ const SAVE_FORMAT_33_PARTS: [&str; 28] = [
     "varfillet_revolve.AD_PRT",
 ];
 
-/// Assemblies of the corpus. Their components are the parts above.
 const ASSEMBLIES: [&str; 16] = [
     "M01a.AD_ASM",
     "M02a.AD_ASM",
@@ -184,7 +182,6 @@ fn measured_value(quantity: Option<&Quantity<cadmpeg_measure::value::Scalar>>) -
     }
 }
 
-/// The parts of simple shape: volume and area follow from the design values.
 #[test]
 fn simple_parts_have_the_volume_and_area_of_their_design_values() {
     let box_volume = 2.0 * BOX_HALF_X * 2.0 * BOX_HALF_Y * BOX_HEIGHT;

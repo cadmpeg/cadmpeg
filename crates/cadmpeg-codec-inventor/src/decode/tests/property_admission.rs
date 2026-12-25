@@ -12,8 +12,6 @@ use crate::property_set::{
 };
 use crate::test_support::test_fixtures::primary_envelope_fixture;
 
-/// Decodes the primary envelope fixture with one parsed property set that
-/// holds one `section`.
 fn decode_with_property_section(
     path: &str,
     version: u16,

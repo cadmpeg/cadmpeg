@@ -601,7 +601,6 @@ fn parameter_literals_state_the_value_of_their_unit_record() {
     }
 }
 
-/// The canonical text of a projected parameter's neutral expression.
 fn parameter_expression_text(parameter: &cadmpeg_ir::design::parameter::DesignParameter) -> String {
     use cadmpeg_ir::design::expr::{print, Expression, Neutral};
     use cadmpeg_ir::design::parameter::ParameterDefinition;
@@ -782,7 +781,6 @@ fn decodes_the_synthetic_primary_rse_envelope_end_to_end() {
     assert!(validation_findings(decoded.ir()).is_empty());
 }
 
-/// The `acis:` kernel layer one decode reported, with the losses beside it.
 fn kernel_layer_of(bytes: &[u8]) -> (cadmpeg_core::dialect::DialectMatch, Vec<String>) {
     let decoded = InventorCodec
         .decode(
@@ -1179,8 +1177,6 @@ fn each_history_state_with_assumed_helix_axes_is_charged() {
     );
 }
 
-/// The messages of the selector losses that a decode of the primary fixture
-/// charges when its B-rep record stores `selector`.
 fn selector_loss_messages(brep_selector: Option<u32>) -> Vec<String> {
     let source = primary_envelope_fixture_with(EnvelopeDeclarations {
         brep_selector,

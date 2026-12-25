@@ -39,7 +39,6 @@ fn legacy_schema_identifiers(
     )
 }
 
-/// Whether the record of `entity_id` holds the byte at `offset`.
 fn holds(run: &CatiaLegacyEntityRun, entity_id: u32, offset: u64) -> bool {
     let following = run
         .identities
@@ -51,7 +50,6 @@ fn holds(run: &CatiaLegacyEntityRun, entity_id: u32, offset: u64) -> bool {
             .is_some_and(|identity| identity.entity_id == entity_id)
 }
 
-/// The one text of the first field `role` of a record.
 fn field_text<'r>(
     run: &'r CatiaLegacyEntityRun,
     entity_id: u32,

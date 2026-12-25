@@ -105,7 +105,6 @@ fn strict_options(depth: cadmpeg_core::decode::DecodeDepth) -> DecodeOptions {
     options
 }
 
-/// The loss code that makes a pinned decode refuse `bytes`.
 fn pinned_refusal(bytes: Vec<u8>) -> String {
     strict_rejection(
         bytes,

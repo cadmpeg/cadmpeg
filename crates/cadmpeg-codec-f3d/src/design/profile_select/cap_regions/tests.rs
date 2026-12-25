@@ -30,7 +30,6 @@ use crate::design::profiles::SketchProfileRegion;
 use crate::test_support::history::{cut_history, plane_faces, plane_faces_from};
 
 const TOLERANCE: f64 = 1e-6;
-/// The cap face every test topology draws.
 const CAP: i64 = 100;
 
 fn xy_sketch() -> Sketch {
@@ -73,8 +72,6 @@ fn face_cap_reading(
     )
 }
 
-/// A topology whose cap face has one loop of `edges`, each `(start, end)`
-/// vertex pair stored in that direction, at height 2 above the sketch.
 fn loop_topology(corners: &[(f64, f64)], edges: &[(usize, usize)]) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology {
         face_loops: vec![AsmHistoricalRelation {
@@ -119,7 +116,6 @@ fn loop_topology(corners: &[(f64, f64)], edges: &[(usize, usize)]) -> AsmHistori
     topology
 }
 
-/// Gives every edge a straight carrier through its stored ends.
 fn straight_carriers(topology: &mut AsmHistoricalTopology) {
     for row in topology.edge_vertices.clone() {
         let at = |vertex: i64| {
@@ -226,8 +222,6 @@ fn a_face_has_loops_only_when_each_of_its_rows_is_the_only_one() {
     }
 }
 
-/// The unit square cap with edge 2, from corner 2 to corner 3, stripped of
-/// its curve axis and, when `bulge` is given, sampled at `(0.5, 1 + bulge)`.
 fn square_with_unproven_edge(bulge: Option<f64>) -> AsmHistoricalTopology {
     let mut topology = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 0)]);
     straight_carriers(&mut topology);
@@ -345,8 +339,6 @@ fn an_edge_with_two_rows_of_one_kind_proves_no_cap() {
     assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
 }
 
-/// A cap bounded by one closed edge where it meets a cylinder of `radius`
-/// about `center` along `axis`, with its seam at angle 0.
 fn circle_topology(center: (f64, f64), radius: f64, axis: Vector3) -> AsmHistoricalTopology {
     let mut topology = loop_topology(&[(center.0 + radius, center.1)], &[(0, 0)]);
     topology.face_loops.push(AsmHistoricalRelation {
@@ -447,7 +439,6 @@ fn boundary_use(entity: &SketchEntity, range: [f64; 2]) -> SketchProfileBoundary
     }
 }
 
-/// A region bounded by `entities` over `ranges`.
 fn region(entities: &[SketchEntity], ranges: &[[f64; 2]]) -> AtomicSketchRegion {
     AtomicSketchRegion {
         boundary: entities
@@ -624,8 +615,6 @@ fn a_cut_plane_compares_the_faces_it_deleted_with_the_faces_it_inserted() {
     );
 }
 
-/// A 20 x 20 window centred on the origin, braced by two bars along its
-/// diagonals, and the corners of its four openings.
 struct BracedWindow {
     sketch: Sketch,
     entities: Vec<crate::design::sketches::SketchEntity>,
@@ -677,8 +666,6 @@ fn braced_window() -> BracedWindow {
     }
 }
 
-/// The regions selected when the `cut` openings of `window` are cut through
-/// a 40 x 40 plate of thickness 5 whose top face is the sketch plane.
 fn cut_selection(
     window: &BracedWindow,
     cut: &[usize],
@@ -760,7 +747,6 @@ fn a_cut_through_an_x_braced_window_selects_its_four_openings() {
     assert!(loss.message.starts_with("1 extrude profile selection(s)"));
 }
 
-/// A reference line has no box, so each opening can hold an island of it.
 #[test]
 fn a_cut_beside_a_curve_that_no_region_excludes_reports_the_assumption() {
     use crate::loss::F3dLossCode;
@@ -794,7 +780,6 @@ fn a_cut_that_leaves_stored_profile_curves_unused_selects_no_regions() {
     assert!(work.losses().is_empty());
 }
 
-/// A parabolic arch from (2, 0) to (-2, 0) with its apex at (0, `apex`).
 fn arch(id: &str, apex: f64) -> SketchEntity {
     let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
         2,
@@ -1287,8 +1272,6 @@ fn region_sampler_finds_a_band_between_grid_points() {
     assert!((1.0..=99.0).contains(&inner.u) && (1.0..=99.0).contains(&inner.v));
 }
 
-/// The hole-ring counts of the trimmed regions that `selected` makes from a
-/// square face with a circle face nested directly in it.
 fn square_and_nested_circle_holes(selected: &[usize]) -> Vec<usize> {
     let square = polygon("square", &[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]);
     let disk = circle("disk", (2.0, 2.0), 1.0);

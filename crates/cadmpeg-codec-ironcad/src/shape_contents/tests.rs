@@ -4,7 +4,6 @@ use super::{objects, ObjectKind, SceneObject, BODY_ITEM, MEMBER_ITEM};
 use crate::layout::{shape_object_header as header, shape_object_item as item};
 use crate::placement::NAME_MARKER;
 
-/// One item of `kind`.
 fn item_of(kind: u16) -> Vec<u8> {
     let mut out = vec![0; item::LEN];
     out[item::TAG..item::TAG + 4].copy_from_slice(&item::TAG_VALUE.to_le_bytes());
@@ -14,7 +13,6 @@ fn item_of(kind: u16) -> Vec<u8> {
     out
 }
 
-/// The terminating item.
 fn terminator() -> Vec<u8> {
     let mut out = vec![0; item::LEN];
     out[item::TAG..item::TAG + 4].copy_from_slice(&item::TAG_VALUE.to_le_bytes());
@@ -22,7 +20,6 @@ fn terminator() -> Vec<u8> {
     out
 }
 
-/// A scene object entry.
 fn entry(id: u32, name: &str, end: u64, kinds: &[u16]) -> Vec<u8> {
     let mut out = vec![0; header::LEN];
     out[..4].copy_from_slice(&0x26d_u32.to_le_bytes());

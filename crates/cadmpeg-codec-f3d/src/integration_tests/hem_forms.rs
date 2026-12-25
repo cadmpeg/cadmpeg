@@ -38,8 +38,6 @@ const PLAIN: Hem = Hem {
     setback: None,
 };
 
-/// The design, the one sheet-metal operation that holds `hem`, and whether
-/// its frame is charged as an earlier one.
 fn decode(hem: Hem) -> (Value, Value, bool) {
     let bytes = f3d_with_hem(&synthetic_geometry_smbh(), hem);
     let result = F3dCodec
@@ -67,7 +65,6 @@ fn decode(hem: Hem) -> (Value, Value, bool) {
     (ir, operation["value"].clone(), assumed)
 }
 
-/// `hem` has the form `kind` whose dimensions are `values`.
 fn assert_form(hem: Hem, kind: &str, values: &[(&str, f64)]) -> Value {
     let (ir, operation, assumed) = decode(hem);
     assert_eq!(assumed, hem.version != 7);

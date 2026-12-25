@@ -2850,14 +2850,8 @@ fn validate_assembly(
     Ok(())
 }
 
-/// The header value of a segment metadata record whose low byte is the major
-/// version of the segment's registry entry. Header values 4 through 7 hold the
-/// registry entry's version tuple: `revision`, `minor`, `major`, and state.
 const META_HEADER_REGISTRY_MAJOR: usize = 5;
 
-/// The segment major version of each segment whose metadata record joins
-/// exactly one registry record, by segment token. These are the segments that
-/// the decoder joins to a registry entry.
 fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
     let mut entries = HashMap::<&str, usize>::new();
     for entry in &data.registry {
@@ -2873,10 +2867,6 @@ fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
         .collect()
 }
 
-/// The assembly design scope against the one the typed grounding records
-/// project: the same occurrences, grounding, and unproduced bodies. A history
-/// or a user parameter states the scope without grounding, and the history
-/// adds the roots and current states.
 pub(crate) fn assembly_scope_findings(
     ir: &CadIr,
     grounded: &std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
@@ -2916,8 +2906,6 @@ fn document_kind(ir: &CadIr) -> Option<&str> {
         .map(String::as_str)
 }
 
-/// Check the spatial curve members that list their points in a type-2 list
-/// and name the owning spatial sketch in their second value word.
 fn validate_spatial_curve_members<T>(
     findings: &mut Vec<Finding>,
     raw: &HashMap<(&str, u32), &str>,
@@ -3001,7 +2989,6 @@ fn finding(check: Check, message: String, entity: Option<String>) -> Finding {
     }
 }
 
-/// Record references a sketch constraint stores, in its header, maps, and kind.
 pub(crate) fn sketch_constraint_references(constraint: &PmDcSketchConstraint) -> Vec<u32> {
     let header = &constraint.header;
     let mut references = vec![
@@ -3107,10 +3094,6 @@ pub(crate) fn sketch_constraint_references(constraint: &PmDcSketchConstraint) ->
     references
 }
 
-/// Whether a fillet edge set's fifth reference is null or selects a Boolean
-/// record. `type_at` gives the type identifier of the record at an ordinal. A
-/// reference that selects no record is reported by the reference check, so it
-/// is admitted here.
 pub(crate) fn fillet_option_is_admitted<'a>(
     kind: &PmDcFeaturePropertyKind,
     type_at: impl Fn(u32) -> Option<&'a str>,
@@ -3145,7 +3128,6 @@ fn fillet_continuity_type_error<'a>(
 
 #[cfg(test)]
 impl NativeData {
-    /// Native data with every arena empty.
     pub(crate) fn empty() -> Self {
         Self {
             storage_bands: Vec::new(),

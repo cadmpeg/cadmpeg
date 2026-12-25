@@ -40,10 +40,6 @@ struct NurbsSurfaceBoundary {
     transverse_periodic: bool,
 }
 
-/// The four boundary curves of one NURBS surface carrier.
-///
-/// `surface_id` is the `VisibGeom` surface row that stated the surface. Every
-/// refusal names that row, so N refused rows stay N named records.
 fn nurbs_surface_boundaries(
     nurbs: &NurbsSurface,
     surface_id: u32,
@@ -431,7 +427,6 @@ fn unit_interval_parameter(root: f64) -> Option<f64> {
     Some(root)
 }
 
-/// At most four stationary parameters and three interval roots of a cubic.
 #[derive(Debug)]
 pub(in super::super) struct CubicRoots {
     values: [f64; 7],
@@ -574,11 +569,6 @@ pub(in super::super) fn cubic_unit_interval_roots(
     roots
 }
 
-/// Generator curve where a cubic extrusion surface meets a plane.
-///
-/// A refused boundary lane states no generator curve. The model carries the
-/// surface and the plane without it, so the refusal is a loss note naming the
-/// `VisibGeom` surface row and the decode continues with `Ok(None)`.
 pub(in super::super) fn cubic_extrusion_plane_generator_curve(
     nurbs: &NurbsSurface,
     surface_id: u32,

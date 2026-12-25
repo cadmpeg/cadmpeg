@@ -30,10 +30,8 @@ use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-/// Bytes of a marked indexed-record reference.
 const MARKED_REFERENCE_LEN: usize = 11;
 
-/// The records of a counted run of marked references at `view`.
 fn marked_references(bytes: &[u8], view: &mut View<'_>) -> Option<Vec<u32>> {
     let count = view.u32_le()?;
     let count = view.counted(u64::from(count), MARKED_REFERENCE_LEN)?.get();
@@ -47,8 +45,6 @@ fn marked_references(bytes: &[u8], view: &mut View<'_>) -> Option<Vec<u32>> {
         .collect()
 }
 
-/// The pieces that the scope removes: one list record for each removed region,
-/// and in each list one bounded-face recipe for each face piece of the region.
 fn removed_pieces(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -96,9 +92,6 @@ fn removed_pieces(
     Some(pieces)
 }
 
-/// The piece that the recipe at `record_index` names by its first operand. The
-/// token integer of the first name is the number of the piece. A piece of a face
-/// with several names has the further names of that face.
 fn removed_piece(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -243,7 +236,6 @@ fn exact_surface_trim_operation(
     .ok()
 }
 
-/// Decode the carrier of every `SurfaceTrim` scope into its own native arena.
 pub(crate) fn decode_surface_trim_operations(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],

@@ -558,8 +558,6 @@ fn object_head_slots_store_the_identity_in_each_token_form() {
     }
 }
 
-/// The high four bits of the lead state a class from 1 to 15. `FD` and a class
-/// token state a larger one.
 #[test]
 fn a_class_lead_head_states_its_class_owner_and_root() {
     const NULL: [u8; 5] = [0x80, 0xff, 0xff, 0xff, 0xff];
@@ -698,8 +696,6 @@ fn a_zero_identity_of_a_prefixed_entity_is_null() {
     );
 }
 
-/// Each `FE` before the last other byte is an atom. The start of the final
-/// run is one property of the payload.
 #[test]
 fn a_long_interior_fe_run_is_read_once() {
     let mut bytes = vec![0xfe; 1 << 20];
@@ -1790,8 +1786,6 @@ fn a_head_with_two_readings_has_the_form_of_the_other_heads() {
     }
 }
 
-/// `levels` object graphs, each inside a blob of the graph around it. Bytes
-/// after the last record make every graph fail at its end.
 fn failing_graph_tower(levels: usize) -> Vec<u8> {
     let mut inner = Vec::new();
     for _ in 0..levels {

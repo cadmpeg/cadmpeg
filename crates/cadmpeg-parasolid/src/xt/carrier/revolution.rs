@@ -20,25 +20,18 @@ use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-/// Directrix samples per directrix control point in the unseeded meridian
-/// search.
 const REVOLUTION_DIRECTRIX_SAMPLES_PER_CONTROL_POINT: usize = 2;
 
-/// Fewest directrix samples in the unseeded meridian search.
 const MIN_REVOLUTION_DIRECTRIX_SAMPLES: usize = 16;
 
-/// Most directrix samples in the unseeded meridian search.
 // resource-cap: MAX_REVOLUTION_DIRECTRIX_SAMPLES = 4
 const MAX_REVOLUTION_DIRECTRIX_SAMPLES: usize = 256;
 
-/// Directrix samples over one turn of a circle or ellipse directrix.
 const REVOLUTION_CONIC_DIRECTRIX_SAMPLES: usize = 16;
 
-/// Offset-chain links followed from a surface to its axis revolution.
 // resource-cap: MAX_REVOLUTION_OFFSET_DEPTH = 2
 const MAX_REVOLUTION_OFFSET_DEPTH: usize = 8;
 
-/// The axis and directrix of the axis revolution a surface is, or offsets.
 struct RevolutionFrame<'a> {
     directrix: &'a CurveId,
     origin: Point3,
@@ -47,7 +40,6 @@ struct RevolutionFrame<'a> {
 }
 
 impl RevolutionFrame<'_> {
-    /// Axial height and radial vector of `point`.
     fn meridian(&self, point: Point3) -> (f64, Vector3) {
         let displacement = Vector3::new(
             point.x - self.origin.x,
@@ -100,8 +92,6 @@ fn directrix_point(
     .map(cadmpeg_ir::units::FinitePoint3::get))
 }
 
-/// The meridian distance of the directrix point at `parameter` from
-/// `target`, or `None` when the directrix does not evaluate there.
 fn meridian_distance(
     index: &ModelIndex<'_>,
     frame: &RevolutionFrame<'_>,
@@ -117,11 +107,6 @@ fn meridian_distance(
     Ok(distance.is_finite().then_some(distance))
 }
 
-/// The directrix parameters the unseeded meridian search compares: evenly
-/// spaced over the knot domain of a NURBS directrix and over one turn of a
-/// circle or ellipse. A line directrix gives the parameters where its
-/// meridian point reaches the target height, reaches the target axis
-/// distance, and comes nearest the axis.
 fn directrix_candidates(
     index: &ModelIndex<'_>,
     frame: &RevolutionFrame<'_>,
@@ -170,9 +155,6 @@ fn directrix_candidates(
         .collect())
 }
 
-/// The line parameters where the meridian point of a line directrix reaches
-/// the target height, reaches the target axis distance, and comes nearest
-/// the axis.
 fn line_directrix_candidates(
     index: &ModelIndex<'_>,
     frame: &RevolutionFrame<'_>,
@@ -211,8 +193,6 @@ fn line_directrix_candidates(
     Ok(Some(candidates))
 }
 
-/// The directrix parameter whose meridian point is nearest the meridian
-/// point of `target`, among the candidates of `directrix_candidates`.
 fn nearest_directrix_parameter(
     index: &ModelIndex<'_>,
     frame: &RevolutionFrame<'_>,
@@ -238,8 +218,6 @@ fn nearest_directrix_parameter(
     Ok(best.map(|(parameter, _)| parameter))
 }
 
-/// The angle that revolves `from` onto `to` about the frame axis, nearest
-/// `near` modulo a full turn.
 fn revolution_angle(
     frame: &RevolutionFrame<'_>,
     from: Vector3,
@@ -259,9 +237,6 @@ fn revolution_angle(
     Some(nearest_turn(angle, near, std::f64::consts::TAU))
 }
 
-/// Refine `seed` on `surface` and return it when its image lies within
-/// `fit_tolerance` of `point`. An extended surface admits a foot past its
-/// stored domain.
 pub(super) fn refine_surface_parameters(
     index: &ModelIndex<'_>,
     surface: &SurfaceId,
@@ -284,11 +259,6 @@ pub(super) fn refine_surface_parameters(
         .map(|(parameters, _)| parameters))
 }
 
-/// Surface parameters of `point` on an axis revolution, or on an offset of
-/// one, whose image lies within `fit_tolerance` of `point`. A seed selects
-/// the directrix branch and the angular turn; without a seed, the nearest
-/// sampled directrix meridian point selects the branch. Any other surface
-/// returns `None` without evaluation.
 pub(super) fn axis_revolution_surface_parameters_with_index_and_budget(
     index: &ModelIndex<'_>,
     surface: &SurfaceId,

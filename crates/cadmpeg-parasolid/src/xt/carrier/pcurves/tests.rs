@@ -227,10 +227,6 @@ fn model_wide_intersection_completion_revisits_prior_coedge_incidence() {
     });
 }
 
-/// The unit cube with one line pcurve on its first coedge's face, offered as
-/// a deferred FIN pcurve whose ends missed the edge vertices before lane
-/// completion when `missed_before_completion` holds, and the number of uses
-/// the deferred pass attaches by assumption.
 fn deferred_fin_pcurve_attachment(
     pcurve_ends: impl FnOnce([Point2; 2]) -> [Point2; 2],
     support_absent: bool,
@@ -381,7 +377,6 @@ fn a_deferred_fin_pcurve_that_missed_before_completion_attaches_when_its_ends_re
     assert_eq!(ir.geometry.coedges[0].pcurves.len(), 1);
 }
 
-/// The surfaces of the faces that use `edge` in `ir`.
 fn edge_face_surfaces(ir: &CadIr, edge: &EdgeId) -> Vec<SurfaceId> {
     ir.geometry
         .coedges

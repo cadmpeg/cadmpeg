@@ -17,12 +17,10 @@ use super::{
     PmDcFeatureReferenceFamily, ProjectionIndex,
 };
 
-/// The feature-label class of the face draft.
 pub(crate) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x00, 0x09, 0xfa, 0xf4, 0xd1, 0x11, 0x0b, 0x2e, 0x60, 0x00, 0x8e, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
 ]));
 
-/// Native family of a feature whose operands are not read.
 pub(crate) const KIND: &str = "FaceDraft";
 
 pub(super) const CONSTRUCTION_TYPE: [u8; 16] = [
@@ -40,7 +38,6 @@ const DIRECTION_SLOT: usize = 0;
 const FACES_SLOT: usize = 1;
 const EDGES_SLOT: usize = 2;
 pub(crate) const ANGLE_SLOT: usize = 3;
-/// Slot of the body selection that names the drafted body.
 pub(super) const RESULT_SLOT: usize = 4;
 const DIMENSIONS_SLOT: usize = 5;
 const CONSTRUCTION_SLOT: usize = 6;
@@ -50,16 +47,12 @@ const PLANE_SLOT: usize = 11;
 const MODE_SLOT: usize = 15;
 const CONTROL_16_SLOT: usize = 16;
 
-/// The slot-15 value of a draft that holds a model face.
 pub(crate) const MODEL_FACE_MODE: u16 = 3;
 
-/// The slots that every read record leaves null.
 const NULL_SLOTS: [usize; 4] = [8, 12, 13, 19];
 
-/// The Boolean controls and their one read value each.
 const CONTROLS: [(usize, bool); 5] = [(7, false), (14, true), (17, false), (18, true), (20, true)];
 
-/// The value of the enumeration in `slot`, stored with `type_value`.
 fn enumeration(
     source: &PmDcFeature,
     slot: usize,
@@ -75,7 +68,6 @@ fn enumeration(
     }
 }
 
-/// The collection in `slot`, whose members are distinct and all named.
 fn collection<'a>(
     source: &PmDcFeature,
     slot: usize,
@@ -91,8 +83,6 @@ fn collection<'a>(
     .then(|| super::slot_property(source, slot, index))?
 }
 
-/// The geometry that the draft leaves in place. The three selector
-/// enumerations agree on it, and only its own slot is filled.
 fn hold(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Option<DraftHold> {
     let slots = source.properties.references();
     let PmDcFeaturePropertyKind::Enumeration {
@@ -187,7 +177,6 @@ fn read(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Option<Operation> 
     })
 }
 
-/// Project a Face Draft on the one body that its body selection names.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -214,8 +203,6 @@ pub(super) fn project(
     )
 }
 
-/// One note for the Face Drafts whose record is not read, and one for those
-/// that keep a face or edge selection by its record.
 pub(crate) fn native_losses(nodes: Nodes<'_>) -> Vec<LossNote> {
     let unread = nodes.native().filter(|(_, family)| *family == KIND).count();
     let selections = nodes

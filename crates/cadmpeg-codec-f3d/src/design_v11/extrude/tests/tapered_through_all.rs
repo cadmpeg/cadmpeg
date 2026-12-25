@@ -7,8 +7,6 @@ use crate::records::feature::extrude::{
 use crate::records::feature::scope::DesignScopePayloadMut;
 use crate::test_support::typed_reference_scopes::{parse, typed_scope_frame};
 
-/// A two-sided through-all extrusion with target option `1`, a taper of each
-/// side, and the control words `controls`.
 fn tapered(controls: [u32; 2], typed: bool) -> Stated {
     let mut stored = stored(to(DesignExtrudeExtent::TwoSidedThroughAll));
     let Some(DesignExtrudePrologue::ReferenceAware {
@@ -70,8 +68,6 @@ fn assert_tapers(stated: &Stated) {
     );
 }
 
-/// Only control word `2` of both sides in the plain reference spelling settles
-/// the reading.
 #[test]
 fn target_option_one_keeps_both_tapers_and_charges_the_open_controls() {
     for (controls, typed, assumed) in [

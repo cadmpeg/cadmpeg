@@ -1391,11 +1391,8 @@ pub struct CoedgeUseCurve {
 pub struct ParameterInterval([f64; 2]);
 
 impl ParameterInterval {
-    /// The unit interval `[0, 1]`.
     pub(crate) const UNIT: Self = Self([0.0, 1.0]);
 
-    /// The interval from `lower` to `upper`, absent when `upper` is below
-    /// `lower`. Finite reals need no finiteness test.
     pub(crate) fn ordered(
         lower: crate::scalar::FiniteReal,
         upper: crate::scalar::FiniteReal,
@@ -1453,18 +1450,12 @@ impl crate::geometry::nurbs::NurbsCurve {
 }
 
 impl crate::geometry::nurbs::KnotVector {
-    /// Knots `first` and `last` as an interval, absent past the last knot or
-    /// when `first` follows `last`. The vector admits finite non-decreasing
-    /// knots, so the interval is finite and ordered. The route lives beside
-    /// [`ParameterInterval`] because only this module constructs one.
     #[must_use]
     pub(crate) fn span(&self, first: usize, last: usize) -> Option<ParameterInterval> {
         (first <= last).then_some(())?;
         Some(ParameterInterval([*self.get(first)?, *self.get(last)?]))
     }
 
-    /// The intervals between consecutive distinct knots among knots
-    /// `first..=last`, in increasing order.
     pub(crate) fn active_spans(
         &self,
         first: usize,
@@ -1496,8 +1487,6 @@ impl From<ParameterInterval> for [f64; 2] {
 }
 
 impl From<IncreasingParameterInterval> for ParameterInterval {
-    /// Carry a strictly increasing interval. Its endpoints are finite and in
-    /// increasing order, so nothing is checked.
     fn from(value: IncreasingParameterInterval) -> Self {
         Self(value.endpoints())
     }
@@ -1546,8 +1535,6 @@ impl IncreasingParameterInterval {
         self.0[1]
     }
 
-    /// The two halves at the midpoint, absent when the midpoint rounds onto
-    /// an endpoint.
     #[must_use]
     pub(crate) fn split_at_midpoint(self) -> Option<(Self, Self)> {
         let [lower, upper] = self.0;
@@ -1688,7 +1675,6 @@ impl TryFrom<EdgeCarrierWire> for EdgeCarrier {
 }
 
 impl crate::structural_order::StructuralOrd for EdgeCarrier {
-    /// The order of the wire form, `curve` and then `param_range`.
     fn structural_cmp(&self, other: &Self) -> std::cmp::Ordering {
         let range = |carrier: &Self| carrier.param_range().map(crate::units::FiniteVector::get);
         self.curve()
@@ -2888,9 +2874,6 @@ mod tests {
         }
     }
 
-    /// A positive scale keeps the endpoint order; endpoints that round to
-    /// one value stay admitted, and only an endpoint that overflows is
-    /// refused.
     #[test]
     fn a_scaled_interval_keeps_its_order_and_refuses_only_overflow() {
         use super::ParameterInterval;

@@ -23,13 +23,8 @@ const EPS_DISTANCE_NONZERO: f64 = 1.0e-12;
 const EPS_TRANSVERSE_RESIDUAL: f64 = 1.0e-9;
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 const EPS_DISCRIMINANT_RESIDUAL: f64 = 1.0e-9;
-/// Largest half distance between the two lines in which a plane cuts a
-/// cylinder, as a part of its radius, at which they are one tangent line. The
-/// plane is then `1e-9` of the radius inside the cylinder.
 const EPS_TANGENT_HALF_WIDTH: f64 = 4.472_135_954_999_579e-5;
 
-/// The direction of `reference` in the plane with this normal, or a derived
-/// one where `reference` runs along the normal.
 fn reference_in_plane(normal: UnitVector3, reference: [f64; 3]) -> [f64; 3] {
     let projected = normal.perpendicular_part(Vector3::from(reference));
     let direction = unit_direction(projected.into())

@@ -36,10 +36,8 @@ const MODEL_POINT_TOLERANCE: cadmpeg_ir::scalar::PositiveLength =
         None => panic!("zero-entity point tolerance must be positive and finite"),
     };
 
-/// Minimum allowance for validating source-bound endpoint contributors.
 // resource-cap: MAX_ZERO_ENTITY_TOPOLOGY_OPERATIONS = 4
 const MAX_ZERO_ENTITY_TOPOLOGY_OPERATIONS: usize = 1_000_000;
-/// Comparison allowance per native support occurrence.
 // resource-cap: MAX_ZERO_ENTITY_TOPOLOGY_OPERATIONS_PER_SUPPORT = 4
 const MAX_ZERO_ENTITY_TOPOLOGY_OPERATIONS_PER_SUPPORT: usize = 256;
 
@@ -60,7 +58,6 @@ fn push_vertex_point(
     Some(true)
 }
 
-/// Counts one complete source-bound zero-entity topology transfer.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(in crate::families::zero_entity) struct ZeroEntityTopologyCounts {
     pub(super) bodies: usize,
@@ -94,20 +91,12 @@ struct OccurrencePcurve {
     parameter_range: [f64; 2],
 }
 
-/// The complete source allocation graph and solved carriers for one transfer.
-/// Geometry validates source bindings before topology is emitted. The caller
-/// retains the wire transfer when the complete graph cannot be admitted.
 #[derive(Clone, Copy)]
 pub(super) struct ZeroEntityClosedTopology<'a> {
-    /// Complete physical-edge, side-use, and persistent vertex identities.
     pub(super) allocation_topology: &'a AllocationTopology,
-    /// Support runs in record order.
     pub(super) support_runs: &'a [ZeroEntitySupportRun],
-    /// Surface id emitted for each carrier position.
     pub(super) surface_ids_by_position: &'a HashMap<usize, SurfaceId>,
-    /// Curve id emitted for each support.
     pub(super) support_curve_ids: &'a HashMap<u32, CurveId>,
-    /// Ownership root ordering the face slots, when the source states one.
     pub(super) ownership_root: Option<&'a ZeroEntityOwnershipRoot>,
 }
 

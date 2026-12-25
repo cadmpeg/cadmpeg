@@ -8,7 +8,6 @@ use crate::test_support::transmit::{
 };
 use crate::test_support::xt_nodes::XtNodes;
 
-/// A partition stream of `nodes` under an embedded 13006 schema.
 fn partition(nodes: &XtNodes) -> Vec<u8> {
     let mut bytes = transmit_prefix(b": TRANSMIT FILE (partition) extras", b"SCH_999_999_13006");
     bytes.extend_from_slice(&nodes.stream_body());

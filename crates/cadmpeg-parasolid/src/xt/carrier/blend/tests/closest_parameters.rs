@@ -9,9 +9,7 @@ use cadmpeg_ir::geometry::nurbs::{bezier::homogeneous_spans, NurbsCurve};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 
-/// The weights of a quartic with four branches near the origin.
 const CLOSE_BRANCH_WEIGHTS: [f64; 5] = [1.0, 1.1, 0.9, 1.2, 1.0];
-/// Its weighted pole coordinates.
 const CLOSE_BRANCH_NUMERATORS: [f64; 5] = [
     0.006_306_3,
     -0.029_213_45,
@@ -20,7 +18,6 @@ const CLOSE_BRANCH_NUMERATORS: [f64; 5] = [
     0.024_297_3,
 ];
 
-/// The close-branch quartic as a pcurve along `u`.
 fn close_branch_pcurve() -> PcurveGeometry {
     let controls = CLOSE_BRANCH_NUMERATORS
         .into_iter()

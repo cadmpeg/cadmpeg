@@ -26,7 +26,6 @@ use crate::ids::{
 };
 use crate::records::feature::scope_joint::ScopeJoint;
 
-/// The definition key of each placement scope of a member read from a file.
 pub(super) struct MemberKeys {
     keys: HashMap<String, String, FastBuildHasher>,
     /// The scopes the merge read a member at.
@@ -37,8 +36,6 @@ pub(super) struct MemberKeys {
 }
 
 impl MemberKeys {
-    /// Reads the members from the merged model, before `own_once` renames
-    /// the placing occurrences that `instance_scopes` keys.
     pub(super) fn new(model: &Model, instance_scopes: &InstanceScopes) -> Self {
         let definitions = model
             .product_definitions
@@ -108,10 +105,6 @@ impl MemberKeys {
         }
     }
 
-    /// `id` with the key of the member it was read from in place of the
-    /// placement scope that qualifies it. A member's `File` definition takes
-    /// the member's key, and the key of the member that places it as its
-    /// qualifier.
     pub(super) fn map(&self, id: &str) -> Option<String> {
         if let Some(read_at) = member_definition_key(id) {
             let key = self.keys.get(read_at)?;
@@ -126,14 +119,11 @@ impl MemberKeys {
         Some(format!("{SCHEME_PREFIX}{key}@{alone}"))
     }
 
-    /// The identity prefix of a member, whose records [`Self::map`] renames.
     pub(super) fn map_prefix(&self, prefix: &str) -> Option<String> {
         let key = self.keys.get(prefix.strip_suffix('@')?)?;
         Some(format!("{key}@"))
     }
 
-    /// `text` with each id read from a member, and each member's `File`
-    /// definition id, as [`Self::map`] states it.
     fn rekey_text(&self, text: &str) -> Option<String> {
         let definition = MEMBER_DEFINITION_SCOPE;
         let mut out = String::new();
@@ -178,12 +168,6 @@ impl MemberKeys {
         })
     }
 
-    /// Gives every record read from a member and every `File` definition of
-    /// a member its key, also where a loss names the record.
-    ///
-    /// An occurrence that a later placement of a member holds and whose id
-    /// the member's own records already state takes the key suffix
-    /// `/instance-<n>`.
     pub(super) fn apply(
         &self,
         ctx: &DecodeContext<'_>,
@@ -338,7 +322,6 @@ impl MemberKeys {
     }
 }
 
-/// Rewrites every identity of one entity that a member's scope holds.
 struct Rekey<'r, 'a> {
     native_text: &'r TextReplacements<'r>,
     ctx: &'r DecodeContext<'a>,

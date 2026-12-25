@@ -11,12 +11,10 @@ use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3};
 
 const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-7;
-/// The distance within which a path curve and a sketch entity are one curve.
 const SAME_CURVE_TOLERANCE_MM: f64 = 1.0e-7;
 // resource-cap: MAX_SWEEP_PATH_CURVES = 4
 const MAX_SWEEP_PATH_CURVES: usize = 1024;
 
-/// A reading of a path curve record that the format does not establish.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Assumption {
     /// An unframed spatial line with an identifier trailer, read by one-based
@@ -33,8 +31,6 @@ pub(super) enum Assumption {
     Orientation,
 }
 
-/// The ordered curves of one path, and whether that order assumes a direction
-/// the records do not already state.
 pub(super) struct ReadPath<G> {
     pub(super) curves: Vec<Curve<G>>,
     pub(super) orientation_assumed: bool,
@@ -50,8 +46,6 @@ pub(super) struct Curve<G> {
     pub(super) assumed: Option<Assumption>,
 }
 
-/// Whether `left` and `right` are one line or one arc, as two readings of the
-/// same record differ in the last digits of their coordinates.
 pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool {
     let near = |left: Point2, right: Point2| {
         (left.u - right.u).abs() <= SAME_CURVE_TOLERANCE_MM
@@ -373,10 +367,6 @@ fn point3_at(payload: &[u8], offset: usize) -> Option<Point3> {
     cadmpeg_ir::units::FinitePoint3::new(point).map(cadmpeg_ir::units::FinitePoint3::get)
 }
 
-/// The curves as one chain or one cycle, joined at either end of each curve, and
-/// whether that order assumes a direction. The order is the one with fewer
-/// reversals; a tie keeps the earliest record and then the stored direction of
-/// that record.
 fn ordered<G>(curves: Vec<Curve<G>>) -> Option<(Vec<Curve<G>>, bool)> {
     let mut joints = PointGrid::<Point3, 3>::new(PATH_JOIN_TOLERANCE_MM);
     let ends: Vec<_> = curves

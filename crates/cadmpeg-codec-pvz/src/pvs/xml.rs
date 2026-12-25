@@ -23,16 +23,10 @@ const PROPERTY_COMPONENT_REF: &str = "property_component_ref";
 const PROPERTY: &str = "property";
 /// The general property stream has the empty name (§3.3).
 const GENERAL_STREAM: &str = "";
-/// Root attribute that names the structure form.
 const ATTRIBUTE_TYPE: &[u8] = b"type";
-/// Value of [`ATTRIBUTE_TYPE`] on a structure member.
 const TYPE_PVS: &[u8] = b"PVS";
-/// Root attribute that holds the generation digits.
 const ATTRIBUTE_VERSION: &[u8] = b"version";
 
-/// The `version` attribute value of the `<PV_FILE type="PVS">` start tag
-/// that opens `bytes`. Reads the start tag only, so a prefix of the member
-/// suffices.
 pub(super) fn declared_version(bytes: &[u8]) -> Option<&[u8]> {
     let mut rest = bytes.strip_prefix(super::XML_PREFIX)?;
     let mut kind = None;
@@ -70,7 +64,6 @@ pub(super) fn declared_version(bytes: &[u8]) -> Option<&[u8]> {
     (kind == Some(TYPE_PVS)).then_some(version).flatten()
 }
 
-/// Decodes an XML structure member.
 pub(super) fn read(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Structure, CodecError> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| CodecError::malformed("XML structure member is not valid UTF-8"))?;
@@ -216,7 +209,6 @@ fn index(text: &str, attribute: &str) -> Result<usize, CodecError> {
     })
 }
 
-/// Parses exactly `N` comma-separated reals.
 fn reals<const N: usize>(text: &str, attribute: &str) -> Result<[f64; N], CodecError> {
     let invalid = || {
         CodecError::malformed(format_args!(

@@ -23,7 +23,6 @@ const ANGULAR_TOLERANCE: f64 = 1.0e-9;
 
 const GROUP: &str = "f3d:test:group#1448";
 
-/// An extrusion to the faces of the group, at `offset` from them.
 fn to_face(offset: f64) -> TravelSides {
     TravelSides::One(TravelEnd::Faces {
         group: GROUP.into(),
@@ -31,8 +30,6 @@ fn to_face(offset: f64) -> TravelSides {
     })
 }
 
-/// The fixture starts at 7.5 above the plane of the sketch and ends 1.5 below
-/// its face.
 fn fixture() -> (
     ExtrudeTravel,
     Sketch,
@@ -173,8 +170,6 @@ fn run_configured(
     (target.unwrap(), slots, losses)
 }
 
-/// Run the target step, after the history binding of the operand where
-/// `history_binding`. The losses are those of both steps.
 fn run_steps(
     ambiguous: bool,
     (cap, terminal_cap): (f64, Option<f64>),
@@ -259,7 +254,6 @@ fn run_steps(
     (face, operand.resolved_face_slots, losses)
 }
 
-/// The group keeps no target face, and one loss states it.
 #[track_caller]
 fn assert_unresolved_target(face: &Target, slots: &[i64], losses: &[LossNote]) {
     assert_eq!(
@@ -341,8 +335,6 @@ fn recipe_target_planes_match_stored_signed_offset_caps() {
     }
 }
 
-/// The offset runs along the outward normal of the target face, also when that
-/// normal runs against the travel.
 #[test]
 fn a_target_offset_runs_along_the_outward_normal_of_its_face() {
     for (forward, cap) in [(true, 24.0), (false, 16.0)] {
@@ -501,10 +493,6 @@ fn a_rejected_preceding_target_charges_a_dispute_without_a_sketch() {
     }
 }
 
-/// Run a reversed extrusion from the sketch plane to the recipe whose nodes
-/// all hold the first operand, which names `named`. The other operands name
-/// lateral planes. Face 3465, the sole preceding candidate, lies in a plane
-/// at 20 that the step changes; a further cap lies at `cap`.
 fn run_named(named: &[(i64, f64)], cap: f64) -> (Target, Vec<i64>, Vec<LossNote>) {
     run_named_configured(named, cap, |_, _| {})
 }
@@ -520,7 +508,6 @@ fn run_named_configured(
     })
 }
 
-/// State the reversed extrusion of [`run_named`] and its recipe.
 fn name_faces(
     named: &[(i64, f64)],
     extrusion: &mut Extrusion<'_>,
@@ -558,8 +545,6 @@ fn plane_of(topology: &mut AsmHistoricalTopology, face: i64) -> &mut AsmHistoric
         .unwrap()
 }
 
-/// The losses of the history binding and the target step, for a recipe of a
-/// changed boundary that names face 100 at -8. Face 101 lies at `beside`.
 fn losses_of_a_changed_boundary(cap: f64, beside: f64) -> Vec<LossNote> {
     let (target, slots, losses) = run_steps(
         false,
@@ -673,8 +658,6 @@ fn a_stored_cap_selects_one_of_several_named_faces() {
     assert!(losses.is_empty());
 }
 
-/// The first operand names face 100 at -8, which two nodes bind, and face 101
-/// at -5, which one of these nodes binds.
 fn name_two_faces(operand: &mut DesignFaceOperand, before: &mut AsmHistoricalTopology) {
     let bounded = crate::test_support::history::tetrahedron_topology();
     before.face_loops = bounded.face_loops;
@@ -726,8 +709,6 @@ fn equally_named_faces_select_a_target_in_one_plane() {
     assert_eq!(losses.len(), 1);
 }
 
-/// Two faces of one name in different planes, neither of which a cap or a
-/// recipe node selects.
 const APART: [(i64, f64); 2] = [(99, -5.0), (100, -8.0)];
 
 #[track_caller]

@@ -62,10 +62,7 @@ pub fn joined_planar_sheet(roster_control: u8, second_loop_tail: u8) -> Vec<u8> 
 
     let mut plane = vec![0x84, 0];
     for value in [
-        0.0_f64, 0.0, 0.0, // Origin.
-        1.0, 0.0, 0.0, // U direction.
-        0.0, 1.0, 0.0, // V direction.
-        0.0, 2.0, 0.0, 1.0, // Chart bounds.
+        0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 1.0,
     ] {
         plane.extend(value.to_le_bytes());
     }

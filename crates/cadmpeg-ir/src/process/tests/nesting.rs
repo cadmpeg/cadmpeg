@@ -33,9 +33,6 @@ fn groups(depth: usize) -> ProgramStep {
     })
 }
 
-/// Finds the deepest nesting the reader admits, requires one level more to
-/// be refused by the document's depth bound, and at the deepest admitted depth
-/// reads, prints, clones, compares, and drops on a default thread.
 fn nests_to_the_document_depth_bound<T>(nested: impl Fn(usize) -> T)
 where
     T: Serialize + DeserializeOwned + Clone + PartialEq + Send + 'static,

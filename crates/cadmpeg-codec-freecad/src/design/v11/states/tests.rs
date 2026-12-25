@@ -59,8 +59,6 @@ fn snapshot(topology: Topology, base: Resolved) -> Snapshot {
     super::snapshot(&ctx, topology, base).unwrap()
 }
 
-/// A body of one region and one shell, and the points `points`, all keyed by
-/// `key`.
 fn state(key: &str, points: &[(&str, f64)]) -> Topology {
     let id = |kind: &str, child: &str| format!("fcstd:model:{kind}#{key}:{child}");
     topology(&cadmpeg_core::json!({
@@ -153,8 +151,6 @@ fn a_record_that_differs_only_in_its_source_object_is_shared() {
     );
 }
 
-/// The cylinder `key:1`, its basis `key:1:basis`, and, where `subset`, the
-/// construction `key:1:construction` that bounds the basis to it.
 fn cylinder(key: &str, subset: bool) -> Topology {
     let surface = |child: &str| format!("fcstd:model:surface#{key}:{child}");
     let geometry = cadmpeg_core::json!({"kind": "solved", "value": {"kind": "cylinder",
@@ -176,8 +172,6 @@ fn cylinder(key: &str, subset: bool) -> Topology {
     }))
 }
 
-/// A carrier matches a base carrier only with the constructions that
-/// produce it, so a shared carrier keeps its construction in the state.
 #[test]
 fn a_carrier_is_shared_with_the_constructions_that_produce_it() {
     let base = || snapshot(cylinder("Pad:Shape:A.brp", true), Resolved::default()).resolved;
@@ -202,8 +196,6 @@ fn a_carrier_is_shared_with_the_constructions_that_produce_it() {
     assert!(surfaces.contains(&"fcstd:model:surface#Pad:Shape:A.brp:1:basis"));
 }
 
-/// The line `key:1`, its offset `key:2`, and the extrusion `key:1` of the
-/// line. Neither the offset nor the extrusion has a solved cache.
 fn cacheless(key: &str) -> Topology {
     let id = |kind: &str, child: &str| format!("fcstd:model:{kind}#{key}:{child}");
     let unknown = cadmpeg_core::json!({"kind": "solved", "value": {"kind": "unknown"}});
@@ -252,8 +244,6 @@ fn cacheless(key: &str) -> Topology {
     state
 }
 
-/// A carrier that only its construction states pairs with its earlier self,
-/// although carrier and construction name each other.
 #[test]
 fn a_carrier_without_a_cache_is_shared_with_its_construction() {
     let first = snapshot(cacheless("Pad:Shape:A.brp"), Resolved::default());
@@ -318,8 +308,6 @@ fn equal_points_take_distinct_base_ids_in_order_and_leave_the_excess_new() {
     assert!(next.removed.is_empty());
 }
 
-/// Two faces, each with one loop of one coedge on one shared edge, keyed
-/// `prefix`; the coedges' radial ring is `radial`, by coedge index.
 fn faces(
     prefix: &str,
     surfaces: [&str; 2],
@@ -380,8 +368,6 @@ fn couple(
         .collect()
 }
 
-/// Loops and coedges of equal shape pair by the records they name: each
-/// new record pairs with the base record whose references pair with its own.
 #[test]
 fn coupled_records_pair_through_the_records_they_name() {
     let pairs = couple(
@@ -400,8 +386,6 @@ fn coupled_records_pair_through_the_records_they_name() {
     assert_eq!(pairs, expected);
 }
 
-/// A coedge whose radial ring differs pairs with nothing, and neither do the
-/// records connected with it through references.
 #[test]
 fn a_changed_reference_leaves_every_connected_record_unpaired() {
     let pairs = couple(
@@ -677,7 +661,6 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
     }
 }
 
-/// The points `ids` at `x`, sorted by id.
 fn points(ids: impl Iterator<Item = usize>, x: f64) -> Vec<cadmpeg_ir::topology::Point> {
     let mut points = topology(&cadmpeg_core::json!({
         "points": ids

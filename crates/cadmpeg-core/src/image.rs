@@ -78,8 +78,6 @@ impl JpegFrame {
 mod tests {
     use super::{png_size, JpegFrame};
 
-    /// A JPEG head of an application segment and a frame of `components`
-    /// components, with `gap` between them.
     fn jpeg(gap: &[u8], length: u16, components: u8) -> Vec<u8> {
         let mut image = vec![0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 2];
         image.extend_from_slice(gap);

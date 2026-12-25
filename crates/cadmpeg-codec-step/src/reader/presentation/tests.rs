@@ -13,10 +13,6 @@ mod layers;
 mod shared_walks;
 mod surface_styles;
 
-/// A style whose override walk does not terminate states no depth. Its
-/// position is stated as absence and sorts after every stated depth; the
-/// decoder does not read it as the deepest style.
-/// Fail unless the model holds one appearance, of the opaque color given.
 #[track_caller]
 fn assert_sole_opaque_color(ir: &cadmpeg_ir::CadIr, r: f64, g: f64, b: f64) {
     assert_eq!(ir.model.appearances.len(), 1);
@@ -938,8 +934,6 @@ fn duplicate_surface_transparency_properties_do_not_select_by_set_order() {
     }
 }
 
-/// Fail unless the binding whose target `is_target` accepts is hidden and no
-/// decode warning contains `warning`.
 #[track_caller]
 fn assert_binding_hidden(
     result: &cadmpeg_ir::codec::DecodeResult,
@@ -1661,9 +1655,6 @@ fn presentation_layer_round_trips_product_occurrence_and_pmi_items() {
     assert!(matches!(&items[2].entity, PresentationItem::Pmi { .. }));
 }
 
-/// The soccer-ball case: a body carries a base color and one face overrides it.
-/// Every face must be styled (body color pushed down onto the faces that do not
-/// override it), and the overriding face must carry its own color.
 #[test]
 pub(crate) fn face_override_wins_over_body_color_and_body_fills_the_rest() {
     use cadmpeg_ir::appearance::AppearanceTarget;

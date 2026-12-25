@@ -129,7 +129,6 @@ struct EllipseSpec {
     end: [f64; 3],
 }
 
-/// Circle of major radius 2 about (1, 2, 3) with normal +z and reference direction +x.
 fn circle(range: [f64; 2], reversed: bool, start: [f64; 3], end: [f64; 3]) -> EllipseSpec {
     EllipseSpec {
         center: [1.0, 2.0, 3.0],
@@ -219,7 +218,6 @@ fn same_point(actual: &Point3, x: f64, y: f64, z: f64) -> bool {
         .all(|(a, b)| (a - b).abs() < 1.0e-9)
 }
 
-/// Whether `actual` is the unit vector along (x, y, z).
 fn same_direction(actual: &Vector3, x: f64, y: f64, z: f64) -> bool {
     let length = (x * x + y * y + z * z).sqrt();
     [(actual.x, x), (actual.y, y), (actual.z, z)]
@@ -231,7 +229,6 @@ fn revision_of(records: &[Record]) -> Option<EdgeGeometry> {
     sampled(records).map(|(geometry, _)| geometry)
 }
 
-/// The revision geometry and whether it samples a fitted approximation.
 fn sampled(records: &[Record]) -> Option<(EdgeGeometry, bool)> {
     let by_index = records
         .iter()
@@ -396,8 +393,6 @@ fn ellipse_revisions_that_the_vertices_do_not_prove_stay_unresolved() {
     assert!(revision_of(&records).is_none());
 }
 
-/// Quarter-circle arc about (1, 2, 3) from (3, 2, 3) to (1, 4, 3) with the
-/// carrier's two optional range endpoints replaced by `tail`.
 fn bounded_arc(reversed: bool, tail: &[Token]) -> Vec<Record> {
     let half = std::f64::consts::FRAC_PI_2;
     let mut records = if reversed {
@@ -472,8 +467,6 @@ fn ellipse_range_endpoints_bound_the_carrier_parameter_of_the_edge() {
     assert!(revision_of(&bounded_arc(false, &[Token::Long(0), Token::Long(0)])).is_none());
 }
 
-/// The arc of `bounded_arc` with its start vertex moved by `offset_cm` along x
-/// and tolerant with these three tolerance slots in centimetres.
 fn tolerant_start(offset_cm: f64, slots: Option<[f64; 3]>) -> Vec<Record> {
     let mut records = bounded_arc(false, &[Token::False, Token::False]);
     records[3].tokens.with_mut(|tokens| {
@@ -505,9 +498,6 @@ fn tolerant_vertex_tolerance_widens_the_endpoint_proof() {
     assert!(revision_of(&tolerant_start(1.0e-3, Some([-1.0, 3.0e-5, 3.0e-5]))).is_none());
 }
 
-/// A stored `intcurve` carrier: the cache poles in centimetres with optional
-/// weights, the unique knots with their stored multiplicities, and the record
-/// sense.
 struct SplineSpec {
     degree: i64,
     knots: Vec<(f64, i64)>,

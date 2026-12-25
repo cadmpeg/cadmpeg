@@ -1103,8 +1103,6 @@ fn body_group_partition_uses_match_the_pairwise_join_over_many_writes() {
     assert!(expected.len() > 1000);
 }
 
-/// The pairwise partition rule the indexed join replaced: each use rescans the
-/// writes, bindings, streams, groups and members.
 fn pairwise_body_partition_uses(
     writes: &[FeatureOperationBodyWrite],
     image_uses: &[crate::native::features::FeatureOperationBodyImageSegmentUse],

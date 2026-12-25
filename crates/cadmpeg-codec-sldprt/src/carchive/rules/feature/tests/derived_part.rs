@@ -33,7 +33,6 @@ fn hole_wizard_info_values_end_at_the_next_object() {
     assert_eq!(at, end);
 }
 
-/// Fourteen f64 of a reference axis's data.
 fn axis_values() -> Vec<u8> {
     let mut bytes = Vec::new();
     put_f64s(&mut bytes, &[0.25; 14]);
@@ -104,13 +103,10 @@ fn a_derived_feature_reference_reads_its_feature_words_and_a_zero_word_before_it
     assert_eq!(end, bytes.len());
 }
 
-/// The lead that an in-context plane takes at the start of `bytes`.
 fn plane_lead(bytes: &[u8]) -> Option<usize> {
     read_with(bytes, Some(18000), |reader| context_plane_box_lead(reader))
 }
 
-/// An in-context plane's fields from its u16 `1`, its handle block and, with `minus_one`, i32
-/// `-1`, then a box plane: a box, a point and a normal, flag `0`, three f64 and scale `1`.
 fn context_plane(minus_one: bool) -> (Vec<u8>, usize) {
     let mut bytes = vec![0, 0, 0, 0, 0, 0, 1, 0];
     bytes.extend([0; 20]);
@@ -135,8 +131,6 @@ fn an_in_context_plane_box_can_follow_i32_minus_one() {
     }
 }
 
-/// A mirror stock's bytes between its scale and its identifier pairs, with `ids` identifiers in
-/// their list.
 fn mirror_ids(ids: u32) -> Vec<u8> {
     let mut bytes = vec![0; 8];
     for word in [0x0180_9385, 2, 4, 16, 1, ids] {
@@ -149,7 +143,6 @@ fn mirror_ids(ids: u32) -> Vec<u8> {
     bytes
 }
 
-/// The length that a mirror stock takes for `bytes` before its identifier pairs.
 fn mirror_ids_len(bytes: &[u8]) -> usize {
     read_with(bytes, Some(18000), |reader| {
         super::super::mirror_stock::mirror_stock_ids_len(reader).expect("the length reads")

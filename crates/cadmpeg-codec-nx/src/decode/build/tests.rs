@@ -13,7 +13,6 @@ fn decode_partition(stream: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     decode_prt(file)
 }
 
-/// The `record.undecoded` that gives up the record at `pos` of stream 0.
 fn record_charge(
     losses: &[cadmpeg_ir::report::loss::LossNote],
     pos: usize,

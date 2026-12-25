@@ -22,8 +22,6 @@ const LENGTH_TOLERANCE: f64 = 1.0e-6;
 const ANGLE_TOLERANCE: f64 = 1.0e-9;
 const POINT_TOLERANCE: f64 = 1.0e-9;
 
-/// The files with sketch constraints and the number of dimensions each
-/// stores: distances, angles, radii, and diameters.
 const DIMENSIONS: &[(&str, usize)] = &[
     ("cam/cam-1.0.2", 20),
     ("cam/cam-1.1.4", 25),
@@ -79,7 +77,6 @@ fn fixture(name: &str) -> CadIr {
     decode_valid(&std::fs::read(path).unwrap_or_else(|error| panic!("{name}: {error}")))
 }
 
-/// The solved curves and the parameter values of a document.
 struct Solved<'a> {
     curves: BTreeMap<&'a str, &'a PlanarCurve>,
     parameters: BTreeMap<&'a ParameterId, f64>,
@@ -127,7 +124,6 @@ impl<'a> Solved<'a> {
         }
     }
 
-    /// A point of the line `operand` and its direction.
     fn line(&self, operand: &Operand<Planar>) -> Option<[[f64; 2]; 2]> {
         match operand {
             Operand::Frame(PrincipalEntity::XAxis) => Some([[0.0, 0.0], [1.0, 0.0]]),
@@ -143,8 +139,6 @@ impl<'a> Solved<'a> {
         }
     }
 
-    /// The bound value of a dimension, the same quantity measured on the
-    /// solved curves, and the tolerance of the two.
     fn dimension(&self, relation: &SketchRelation<Planar>) -> Option<[f64; 3]> {
         match relation {
             SketchRelation::Distance {
@@ -208,8 +202,6 @@ impl<'a> Solved<'a> {
     }
 }
 
-/// Each driving dimension of each file agrees with the solved geometry that
-/// the file stores, with the sign and the sector that its relation states.
 #[test]
 fn stored_sketch_geometry_agrees_with_its_dimensions() {
     let mut disagreements = Vec::new();
@@ -248,9 +240,6 @@ fn stored_sketch_geometry_agrees_with_its_dimensions() {
     assert_eq!(disagreements, Vec::<String>::new());
 }
 
-/// The arc and the line that a perpendicular constraint joins at their ends
-/// have one end point, and the line passes through the center of the arc. No
-/// other constraint of the sketch joins the two ends.
 #[test]
 fn a_stored_perpendicularity_at_two_ends_shares_the_end_point() {
     for (name, id) in [
@@ -305,9 +294,6 @@ fn a_stored_perpendicularity_at_two_ends_shares_the_end_point() {
     }
 }
 
-/// The ends of each bounded conic, from its axis angle and its bounds, are
-/// vertices of the shape that the sketch stores. The bounds of each conic are
-/// not symmetric about its axis, so the opposite sense gives other points.
 #[test]
 fn stored_conics_end_at_the_vertices_of_the_stored_shape() {
     let ir = fixture("sketch_conics");

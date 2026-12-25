@@ -13,7 +13,6 @@ use crate::test_support::test_feature_tree::{
     named_stream, part_records, part_with_inline_member, NamedEntity, ANNOTATION_SET,
 };
 
-/// The feature that the body lists.
 const PAD: u8 = 5;
 const AXIS: u8 = 16;
 const CURVE: u8 = 17;
@@ -26,7 +25,6 @@ fn admit(stream: &[u8]) -> EditableDecodeResult {
     result
 }
 
-/// The features that the container of the set `entity_id` states.
 fn members(result: &EditableDecodeResult, kind: &str, entity_id: u32) -> Vec<u32> {
     let members = match container(result.ir(), kind, entity_id) {
         Container::Ordered { members, .. } => members.iter().map(member).collect::<Vec<_>>(),
@@ -43,8 +41,6 @@ fn ungrouped(result: &EditableDecodeResult) -> bool {
     has_loss(result, CatiaLossCode::DesignFeaturesUngrouped, "")
 }
 
-/// A pad whose direction is the curve [`CURVE`], which goes through [`POINT`].
-/// The two owners are those of the curve and of the point.
 fn directed_pad([curve, point]: [u8; 2]) -> Vec<NamedEntity> {
     vec![
         NamedEntity::new(PAD, "Pad").one("Direction", AXIS),
@@ -58,9 +54,6 @@ fn directed_pad([curve, point]: [u8; 2]) -> Vec<NamedEntity> {
     ]
 }
 
-/// A feature that no list holds is in the body of the listed feature on its
-/// owner chain, right before that feature and after the features that it
-/// selects. The chain goes through operand records.
 #[test]
 fn an_owned_feature_is_right_before_the_listed_feature_that_owns_it() {
     let mut records = part_records(&[6, PAD], directed_pad([AXIS, CURVE]));
@@ -71,8 +64,6 @@ fn an_owned_feature_is_right_before_the_listed_feature_that_owns_it() {
     assert!(!ungrouped(&result));
 }
 
-/// A feature that no list holds and that no feature selects has the same
-/// place. The copies of a pattern own such sketches.
 #[test]
 fn a_sketch_of_a_pattern_copy_is_right_before_the_pattern() {
     let result = admit(&named_stream(&part_records(
@@ -91,8 +82,6 @@ fn a_sketch_of_a_pattern_copy_is_right_before_the_pattern() {
     assert!(!ungrouped(&result));
 }
 
-/// A member of a set and a member of the root's own list hold the features
-/// that they own in their containers.
 #[test]
 fn an_owned_feature_is_in_the_unordered_container_of_its_owner() {
     for (listed, kind, id, expected) in [
@@ -131,8 +120,6 @@ fn an_owned_feature_is_in_the_unordered_container_of_its_owner() {
     }
 }
 
-/// The feature that a member of a user feature owns is before the instance,
-/// whose members stay contiguous.
 #[test]
 fn an_owned_feature_does_not_divide_a_user_feature() {
     let mut records = part_records(&[30], directed_pad([AXIS, CURVE]));
@@ -142,8 +129,6 @@ fn an_owned_feature_does_not_divide_a_user_feature() {
     assert!(!ungrouped(&result));
 }
 
-/// An owner chain that reaches the root or a set before a listed feature, that
-/// returns to one of its links, or that ends gives no container.
 #[test]
 fn a_feature_without_a_listed_owner_is_ungrouped() {
     for owners in [[2, 2], [3, 3], [POINT, CURVE], [40, 40]] {
@@ -162,8 +147,6 @@ fn inline(lead: u8, tags: [u8; 2], identity: u32) -> Vec<u8> {
     body
 }
 
-/// A member with an inline body has the class that the second field of the
-/// body selects.
 #[test]
 fn an_inline_member_has_the_class_of_its_body() {
     let body = inline(0x03, [0x39, ANNOTATION_SET], 8);
@@ -180,7 +163,6 @@ fn an_inline_member_has_the_class_of_its_body() {
     assert!(!has_loss(&result, CatiaLossCode::DesignMembersUnread, ""));
 }
 
-/// A body whose class field is outside the catalog states no class.
 #[test]
 fn an_inline_member_without_a_catalog_class_is_unread() {
     let result = admit(&part_with_inline_member(&inline(0x03, [0x39, 0x70], 8)));

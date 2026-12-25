@@ -216,8 +216,6 @@ impl ParasolidDeltasMetadata {
     }
 }
 
-/// A stored Parasolid state: a mark of a Deltas stream, named by its
-/// metadata record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StoredState {
     pub(crate) id: String,
@@ -227,7 +225,6 @@ pub(crate) struct StoredState {
     pub(crate) forward: bool,
 }
 
-/// The marks of the Deltas streams of `namespace`, in stream order.
 pub(crate) fn stored_states(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,

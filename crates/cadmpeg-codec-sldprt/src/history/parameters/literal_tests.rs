@@ -11,12 +11,10 @@ use super::{bare_text_parameter_literal, formatted_text_dimension_literal};
 use crate::design_read::parameters::{DimensionDisplay, ParameterValue};
 use crate::equation::Function;
 
-/// A finite test value as the formatter's checked input.
 fn real(value: f64) -> cadmpeg_ir::scalar::FiniteReal {
     cadmpeg_ir::scalar::FiniteReal::new(value).expect("a finite test value")
 }
 
-/// The value of `expression`, which reads no other parameter.
 fn evaluated(expression: &str) -> Option<ParameterValue> {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     Equation::read(expression).value(&ctx, |_| None).unwrap()

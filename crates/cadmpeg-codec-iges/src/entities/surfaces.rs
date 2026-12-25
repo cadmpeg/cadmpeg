@@ -166,7 +166,6 @@ fn tabulated_directrix_type_allowed(
     )
 }
 
-/// The sign of the determinant of a placement that is a similarity.
 fn similarity_orientation(transform: cadmpeg_ir::transform::Transform) -> Option<f64> {
     let similarity = transform.similarity(EPS_PLACEMENT_SIMILARITY)?;
     Some(if similarity.mirrored { -1.0 } else { 1.0 })
@@ -397,8 +396,6 @@ fn bounded_evaluable_curve<'a>(
     Ok(geometry.solved().map(|_| (geometry, parameter_interval)))
 }
 
-/// `cadmpeg_ir::geometry::PlacedCurve::try_new` bounds the chain, so the walk
-/// needs no depth of its own.
 fn is_line_carrier(geometry: &SolvedCurveGeometry) -> bool {
     match geometry {
         SolvedCurveGeometry::Line(_) => true,
@@ -445,7 +442,6 @@ fn bernstein_binomial(n: usize, k: usize) -> Option<f64> {
     Some(value)
 }
 
-/// `bernstein_binomial(n, k)` for every `k` in `0..=n`.
 fn bernstein_binomial_row(n: usize) -> Vec<Option<f64>> {
     let mut row = Vec::new();
     row.extend((0..=n).map(|k| bernstein_binomial(n, k)));
@@ -701,9 +697,6 @@ fn same_basis_ruled_surface(
     .map_err(CodecError::malformed)
 }
 
-/// Refuses a ruled carrier whose pole count exceeds the projection limit.
-///
-/// The caller reports the refusal as a geometry loss for the ruled entity.
 fn admit_surface_pole_count(pole_count: usize) -> Result<(), CodecError> {
     if pole_count > MAX_SURFACE_POLES {
         return Err(CodecError::NotImplemented(format!(
@@ -771,8 +764,6 @@ fn ruled_surface_carrier(
     ))
 }
 
-/// The ruled carrier, the text of the geometry loss when the rails state
-/// none, or the decode resource refusal that stopped the projection.
 fn ruled_carrier_or_loss(
     carrier: Result<Option<NurbsSurface>, CodecError>,
 ) -> Result<Result<NurbsSurface, String>, CodecError> {
@@ -788,10 +779,6 @@ fn ruled_carrier_or_loss(
 
 type RuledSpanLanes = (u32, Vec<f64>, Vec<FinitePoint3>, Option<Vec<PositiveReal>>);
 
-/// The span lanes of a ruled carrier, or `None` when the rails state none.
-///
-/// Resource refusals from span extraction and pole admission remain distinct
-/// from a carrier that the two rails do not define.
 fn ruled_surface_span_lanes(
     first: &NurbsCurve,
     second: &NurbsCurve,
@@ -970,8 +957,6 @@ pub(crate) fn surface_boundary_is_closed(
     ))
 }
 
-/// The turn of a surface of revolution, on knots that are angles. A sweep that
-/// rounds past one turn is one turn.
 fn revolution_turn([start, end]: [f64; 2]) -> Option<RationalArc> {
     turn_arc([start, end])?;
     turn_arc([start, end.min(start + std::f64::consts::TAU)])

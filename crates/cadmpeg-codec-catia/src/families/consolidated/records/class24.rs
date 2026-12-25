@@ -70,7 +70,6 @@ pub(crate) struct Class24DomainRelation {
     pub(crate) sites: TargetSites,
 }
 
-/// Admit only a complete selector production and its numeric invariants.
 pub(crate) fn parse(payload: &[u8]) -> Option<Class24DomainRelation> {
     if payload.first() != Some(&0x82) {
         return None;

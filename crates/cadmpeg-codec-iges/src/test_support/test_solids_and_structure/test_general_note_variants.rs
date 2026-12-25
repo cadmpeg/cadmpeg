@@ -87,22 +87,22 @@ pub(super) fn new_general_note_parameters(
             character_width,
             character_height,
             character_spacing,
-            "", // LSPACE
+            "",
             font_style,
-            "", // CHRANG
-            "", // CCTEXT
+            "",
+            "",
             character_count,
-            "", // WT
-            "", // HT
+            "",
+            "",
             character_set,
-            "", // SL
-            "", // A
-            "", // M
-            "", // VH
-            "", // XS
-            "", // YS
-            "", // ZS
-            "", // TEXT
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
         ]
         .into_iter()
         .map(str::to_owned),

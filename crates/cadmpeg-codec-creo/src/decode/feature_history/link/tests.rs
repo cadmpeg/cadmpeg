@@ -98,7 +98,6 @@ fn history_link_records_sketch_dependency() {
     );
 }
 
-/// Feature 7's side table and the plane rows of its materialized surfaces.
 fn rowless_profile_fixture() -> (
     crate::feature::entity::FeatureEntityTable,
     [crate::surface::SurfaceRow; 3],

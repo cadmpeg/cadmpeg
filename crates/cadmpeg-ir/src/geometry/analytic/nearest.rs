@@ -19,7 +19,6 @@ const EPS_APEX: f64 = 2.0 * f64::EPSILON;
 /// rounding of the coordinates, so that the point is on the axis.
 const EPS_ON_AXIS: f64 = 8.0 * f64::EPSILON;
 
-/// One of the two halves of a cone, which meet at its apex.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Nappe {
     /// The half on which the signed radius is positive.
@@ -29,7 +28,6 @@ pub(crate) enum Nappe {
 }
 
 impl Nappe {
-    /// The nappe with a section of the signed radius `section`.
     fn of(section: f64) -> Self {
         if section < 0.0 {
             Self::Negative
@@ -78,8 +76,6 @@ impl SolvedSurfaceGeometry {
         self.foot(point, None)
     }
 
-    /// The nappe of a cone that is nearest to `point`: the one on the same side
-    /// of the apex. `None` for another surface.
     pub(crate) fn nappe_at(&self, point: Point3) -> Option<Nappe> {
         match self {
             Self::Cone(cone) => {
@@ -143,7 +139,6 @@ impl SolvedSurfaceGeometry {
     }
 }
 
-/// The nearest point in the half plane that the axis and the point bound.
 struct MeridianFoot {
     distance: f64,
     /// The distance of the nearest point from the axis.
@@ -175,8 +170,6 @@ impl RevolvedForm {
         self.foot(point, None)
     }
 
-    /// The point nearest to `point`, as [`SolvedSurfaceGeometry::foot`] states
-    /// it.
     fn foot(&self, point: Point3, nappe: Option<Nappe>) -> Option<FinitePoint3> {
         let (height, radial) = self.height_and_radial(point);
         if let RevolvedProfile::Ruled {
@@ -219,8 +212,6 @@ impl RevolvedForm {
         })
     }
 
-    /// The unit normal at `point`, as [`SolvedSurfaceGeometry::normal_at`]
-    /// states it.
     fn normal_at(&self, point: Point3) -> Option<UnitVector3> {
         let (height, radial) = self.height_and_radial(point);
         let across = radial.norm();
@@ -250,16 +241,12 @@ impl RevolvedForm {
         })
     }
 
-    /// The height of `point` along the axis and its displacement from there.
     fn height_and_radial(&self, point: Point3) -> (f64, Vector3) {
         let delta = point.vector_from(self.origin);
         let height = delta.dot(self.z);
         (height, delta - self.z.scale(height))
     }
 
-    /// The foot of the point at `height` and at the distance `across` from the
-    /// axis, on a surface with circular sections. It is on the ruling of
-    /// `nappe` where that is given.
     fn meridian_foot(&self, height: f64, across: f64, nappe: Option<Nappe>) -> MeridianFoot {
         match self.profile {
             RevolvedProfile::Ruled { radius, slope, .. } => {
@@ -368,13 +355,6 @@ impl RevolvedForm {
     }
 }
 
-/// The place across the axis of the center of the profile circle nearest to the
-/// point at `height` and at the distance `across` from the axis.
-///
-/// The half plane cuts the tube of a torus in two circles, the second one about
-/// a center past the axis. The mean distance from the two centers is not less
-/// than `offset`, so the second circle is nearer only where the tube reaches
-/// over the axis.
 fn sheet_center(offset: f64, radius: f64, height: f64, across: f64) -> f64 {
     let (offset, radius) = (offset.abs(), radius.abs());
     if offset == 0.0 || radius <= offset {
@@ -724,7 +704,6 @@ mod tests {
         assert_eq!(unknown.nearest_point(origin()), None);
     }
 
-    /// The points of `form` on a grid of its parameters.
     fn samples(form: &RevolvedForm) -> Vec<Point3> {
         let step = |index: u32, count: u32| f64::from(index) / f64::from(count);
         let mut samples = Vec::new();

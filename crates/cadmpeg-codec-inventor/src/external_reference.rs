@@ -35,33 +35,24 @@ pub(crate) struct UfrxDocument<'a> {
     pub(crate) caption: String,
     pub(crate) extended_lod_table_entries: usize,
     pub(crate) representation: Option<UfrxRepresentationState>,
-    /// The active design-view name of a schema that stores no design-view
-    /// list beside it.
     pub(crate) legacy_active_design_view: Option<String>,
     pub(crate) model_states: Vec<UfrxModelState<'a>>,
     pub(crate) levels_of_detail: Vec<UfrxLevelOfDetail>,
     pub(crate) references: Vec<InventorExternalReference>,
     pub(crate) embedded_references: Vec<InventorEmbeddedReference<'a>>,
     pub(crate) occurrences: Vec<UfrxOccurrence<'a>>,
-    /// Set when an occurrence record did not match the known layout; the
-    /// unparsed tail then starts at that record.
     pub(crate) occurrence_stop: Option<UfrxOccurrenceStop>,
     pub(crate) unparsed_tail: View<'a>,
 }
 
-/// The occurrence record at which the table read ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UfrxOccurrenceStop {
-    /// Zero-based index of the record that did not parse.
     pub(crate) index: usize,
-    /// Record count that the table declares.
     pub(crate) count: usize,
-    /// Offset of the record's first byte in the stream.
     pub(crate) offset: usize,
     pub(crate) detail: String,
 }
 
-/// The occurrences read before the table ended, and the reason it ended early.
 #[derive(Debug)]
 struct OccurrenceTable<'a> {
     occurrences: Vec<UfrxOccurrence<'a>>,
@@ -70,7 +61,6 @@ struct OccurrenceTable<'a> {
 
 #[derive(Debug)]
 pub(crate) struct UfrxOccurrence<'a> {
-    /// `reference_id` of the external reference the occurrence instantiates.
     pub(crate) reference_id: u32,
     pub(crate) occurrence_id: u32,
     pub(crate) occurrence_key: u32,
@@ -85,9 +75,6 @@ pub(crate) struct UfrxOccurrence<'a> {
     pub(crate) source: View<'a>,
 }
 
-/// Values of the first occurrence property section that join an occurrence
-/// to its external reference. A tag that repeats with different values is
-/// ambiguous and is kept as `None`.
 #[derive(Debug, Default)]
 struct OccurrenceJoinProperties {
     document_id: PropertySlot<[u8; 16]>,
@@ -138,8 +125,6 @@ pub(crate) struct UfrxLevelOfDetail {
     pub(crate) members: Vec<UfrxLevelOfDetailMember>,
 }
 
-/// One occurrence entry of a level-of-detail record, keyed by its decimal
-/// occurrence-id string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UfrxLevelOfDetailMember {
     pub(crate) occurrence: String,
@@ -161,7 +146,6 @@ pub(crate) enum UfrxLevelOfDetailMemberKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UfrxRepresentationState {
     pub(crate) prefix: u16,
-    /// The stored `(name, kind)` representation list of an assembly; a part stores none.
     pub(crate) design_views: Option<Vec<(String, String)>>,
     pub(crate) secondary_active_lod_state: [u16; 2],
     pub(crate) active_design_view: String,
@@ -192,19 +176,15 @@ pub(crate) struct InventorExternalReference {
     pub(crate) occurrence_count: u32,
     pub(crate) version: u32,
     pub(crate) flags: u32,
-    /// The family-table row of a reference entry that names a family member.
     pub(crate) member: Option<InventorFamilyMember>,
 }
 
-/// The trailer of an external-reference entry that names a family member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InventorFamilyMember {
-    /// The member's row in the family table.
     pub(crate) row: String,
     pub(crate) value: u32,
 }
 
-/// The external-reference flag bit that marks an entry as a family member.
 const FAMILY_MEMBER_FLAG: u32 = 0x20;
 
 #[derive(Debug)]
@@ -669,7 +649,6 @@ fn parse_occurrences<'a>(
     Ok(OccurrenceTable { occurrences, stop })
 }
 
-/// Whether an occurrence record parses at the cursor. The cursor does not move.
 fn record_follows(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
@@ -902,8 +881,6 @@ fn parse_occurrence_record<'a>(
     Ok((occurrence, name_block_error))
 }
 
-/// Whether the following bytes match a name block through its `1, 2, 2, 1`
-/// state words.
 fn name_block_matches_through_state_words(cursor: &mut Cursor<'_>) -> bool {
     let zero_u16 =
         |cursor: &mut Cursor<'_>| cursor.u16("occurrence name block padding").ok() == Some(0);
@@ -920,7 +897,6 @@ fn name_block_matches_through_state_words(cursor: &mut Cursor<'_>) -> bool {
             .all(|expected| word(cursor, expected))
 }
 
-/// The name block between the two extended headers of one record.
 fn parse_name_block(
     ctx: &DecodeContext<'_>,
     cursor: &mut Cursor<'_>,
@@ -963,8 +939,6 @@ fn parse_name_block(
     cursor.utf16_counted(ctx, "occurrence name block", units)
 }
 
-/// The record ending that replaces the property sections when the extended
-/// header's second state word is 0 and the following bytes are not a name block.
 fn parse_no_section_trailer(
     ctx: &DecodeContext<'_>,
     cursor: &mut Cursor<'_>,
@@ -1107,7 +1081,6 @@ fn parse_occurrence_items(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// A decoded occurrence property value; only the join tags are kept.
 #[derive(Debug)]
 enum OccurrenceValue {
     Text(String),
@@ -1329,8 +1302,6 @@ fn parse_levels_of_detail(
     Ok(levels)
 }
 
-/// The schema and section-version table of a stream that the decoder does
-/// not read. The u16 count bounds the table, so it takes no decoder cap.
 fn parse_schema_table(source: View<'_>) -> Result<(u16, Vec<u16>), CodecError> {
     let mut cursor = Cursor::new(source);
     let schema = cursor.u16("schema")?;
@@ -1342,8 +1313,6 @@ fn parse_schema_table(source: View<'_>) -> Result<(u16, Vec<u16>), CodecError> {
     Ok((schema, section_versions))
 }
 
-/// A count above the decoder's cap. The format states no maximum for it, so
-/// the stream holds a form that the decoder does not read.
 fn bound(
     field: &'static str,
     value: impl std::fmt::Display,
@@ -1702,8 +1671,6 @@ mod tests {
         ));
     }
 
-    /// Two level-of-detail records whose first member uses `first_kind`.
-    /// `framed` stores the zero byte after each member and after each record.
     fn level_of_detail_records(first_kind: u8, framed: bool) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 2);
@@ -2225,8 +2192,6 @@ mod tests {
         });
     }
 
-    /// One section-28 occurrence record whose export table holds two entries
-    /// that end after their eight state bytes.
     fn schema_9_occurrence() -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 1);
@@ -2597,8 +2562,6 @@ mod tests {
         }
     }
 
-    /// The name block that follows the first extended header of a record whose
-    /// second state word is 0.
     fn push_name_block(bytes: &mut Vec<u8>, name: &str) {
         for _ in 0..3 {
             push_u16(bytes, 0);
@@ -2870,7 +2833,6 @@ mod tests {
         }
     }
 
-    /// A separately counted title after a marker word is not the record.
     #[test]
     fn a_separately_counted_title_does_not_parse() {
         let mut bytes = Vec::new();
@@ -2904,8 +2866,6 @@ mod tests {
         assert_eq!(table.end, 8);
     }
 
-    /// A table of `count` records whose first record, of reference id 9, ends
-    /// with a no-section trailer that holds the `state` word and `text`.
     fn trailer_record(count: u32, state: u32, text: &str) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, count);
@@ -2924,7 +2884,6 @@ mod tests {
         bytes
     }
 
-    /// Asserts that `table` holds one record without a name, ending at `end`.
     #[track_caller]
     fn assert_one_unnamed_record(table: &OccurrenceTableShape, end: usize) {
         assert!(!table.stopped);
@@ -2976,8 +2935,6 @@ mod tests {
         assert_eq!(cursor.position(), 16);
     }
 
-    /// One model state named "Master" with no parameters, a `suffix_len`-byte
-    /// suffix, and four trailing bytes.
     fn model_state_record(suffix_len: usize) -> Vec<u8> {
         let mut bytes = vec![0];
         push_utf16(&mut bytes, "Master");

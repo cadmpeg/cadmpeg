@@ -6,18 +6,11 @@ use super::projection;
 use crate::test_support::located;
 
 use super::*;
-/// The sketch record ordinal of the square fixture.
 const SKETCH_ORDINAL: u32 = 2;
-/// The sketch reference that entity records of the square fixture store.
 const SKETCH_REFERENCE: u32 = 3;
-/// The ordinal of the circle that the fixture adds.
 const CIRCLE_ORDINAL: u32 = 11;
-/// The ordinal of the circle parameter that the fixture adds.
 const PARAMETER_ORDINAL: u32 = 12;
 
-/// A circle parameter body after a constraint header with the parameter
-/// reference `parameter`: `state:u32`, the entity reference, and four u32
-/// values.
 fn parameter_bytes(parameter: u32, entity: u32) -> Vec<u8> {
     let mut bytes = constraint_header(PARAMETER_ORDINAL, parameter);
     bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -34,8 +27,6 @@ fn parameter(bytes: &[u8]) -> PmDcSketchConstraint {
     located(parsed, CIRCLE_PARAMETER_TYPE, PARAMETER_ORDINAL)
 }
 
-/// The square fixture with a full circle of record `CIRCLE_ORDINAL`, in sketch
-/// `circle_sketch`, and a sketch that lists the circle and the constraint.
 fn inventory_with(circle_sketch: u32, constraint: PmDcSketchConstraint) -> SketchInventory {
     let (mut inventory, _) = closed_square_inventory();
     let circle = parse(

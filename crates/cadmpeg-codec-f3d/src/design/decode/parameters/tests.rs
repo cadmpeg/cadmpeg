@@ -36,7 +36,6 @@ mod text_owner;
 mod typed_legacy_form;
 mod unparsed_frames;
 
-/// A `MetaStream` that registers record 19 under the parameter type.
 fn parameter_type_metadata() -> Vec<u8> {
     crate::test_support::streams_fixture::design_metastream_with_records(
         &[(
@@ -50,7 +49,6 @@ fn parameter_type_metadata() -> Vec<u8> {
     )
 }
 
-/// The owned dimension record that the wide frame fixtures edit.
 fn owned_dimension_record() -> Vec<u8> {
     parameter_record(
         Some(0xee),
@@ -62,7 +60,6 @@ fn owned_dimension_record() -> Vec<u8> {
     )
 }
 
-/// State `discriminator` in the wide form, which moves the later fields by four.
 fn widen_discriminator(frame: &mut Vec<u8>, discriminator: u64) {
     frame[22..30].copy_from_slice(&discriminator.to_le_bytes());
     frame.splice(22..22, [0; 4]);
@@ -920,8 +917,6 @@ fn tagged_scalar_parameter_owner_can_carry_a_variant_slot() {
     assert_eq!(parsed.companion_record_index, 46);
 }
 
-/// Ends a frame's scope lane at its variant byte by dropping the zero byte
-/// that follows it.
 fn without_variant_padding(mut frame: Vec<u8>) -> Vec<u8> {
     frame.remove(frame.len() - 24);
     frame
@@ -1529,8 +1524,6 @@ const TYPED_PARAMETER_TAIL_TYPE: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
 const TYPED_OWNER_TYPE: &str = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0";
 const TYPED_SCOPE_TYPE: &str = "11111111-2222-3333-4444-555555555555";
 
-/// A typed compact parameter: owned through a typed owner reference, or a
-/// document parameter with the null owner reference.
 fn typed_parameter_record(record_index: u32, owner: Option<u32>, source_kind: &str) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&3u32.to_le_bytes());
@@ -1614,7 +1607,6 @@ fn typed_compact_parameters_read_owned_and_document_forms() {
     assert!(parse_design_parameter_record(&other_tail).is_none());
 }
 
-/// A scalar owner frame whose five references all use the typed spelling.
 fn typed_owner_frame(repeated_scope_tail: &[u8]) -> Vec<u8> {
     let mut frame = Vec::new();
     frame.extend_from_slice(&3u32.to_le_bytes());
@@ -1719,8 +1711,6 @@ fn typed_companion_prefix_moves_the_timestamp_after_the_wide_owner_reference() {
     assert!(parse_parameter_companion(&frame).is_none());
 }
 
-/// A wide discriminated document parameter whose expression is followed by
-/// nine zero bytes and `u8 1`.
 #[test]
 fn document_parameter_admits_the_ten_byte_expression_trailer() {
     let frame = |trailer: &[u8]| {
@@ -1843,8 +1833,6 @@ fn wide_owned_parameter_accepts_eleven_zero_bytes_after_expression() {
     assert!(parse_design_parameter_record(&scale).is_none());
 }
 
-/// A discriminated expression trailer is four zero bytes and five flag bytes;
-/// the last flag byte is set exactly for a document parameter.
 #[test]
 fn discriminated_expression_trailer_carries_flag_bytes() {
     let with_trailer = |owner: Option<u32>, source_kind: &str, flags: [u8; 5]| {

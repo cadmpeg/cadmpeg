@@ -15,9 +15,6 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 
 const HELD: &[(i64, f64)] = &[(7, 1.0), (8, 2.0)];
 
-/// A fillet of a group whose one member selects the edge 7, and which selects
-/// `slots` together in a state that holds the edges of `held`, each a slot with
-/// the place of its middle.
 fn fillet(slots: &[i64], inferred: bool, held: &[(i64, f64)]) -> Stated {
     let mut scope = scope(DesignFeatureKind::Fillet);
     scope
@@ -43,7 +40,6 @@ fn fillet(slots: &[i64], inferred: bool, held: &[(i64, f64)]) -> Stated {
     Document::new([scope]).groups([edges]).stated()
 }
 
-/// The last step of each marked path, with its exactness.
 fn fields(stated: &Stated) -> Vec<(&str, Exactness)> {
     assert_eq!(stated.inexact().len(), stated.marks.len());
     let marks = stated.marks.iter();
@@ -118,7 +114,6 @@ fn a_mark_names_the_field_of_the_feature() {
     );
 }
 
-/// A fillet of the edges of its picks states the same set under another rule.
 #[test]
 fn the_set_is_marked_under_each_rule_of_its_members() {
     let mut operation = fillet(&[7, 8], false, HELD).operation;

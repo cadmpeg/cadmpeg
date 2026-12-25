@@ -392,9 +392,6 @@ fn curve_bounded_surface_boundaries_take_the_winding_of_their_role() {
     assert_valid(result.ir());
 }
 
-/// The disc fixture as a ring: the radius 5 boundary `#10` and the radius 2
-/// boundary `#16`, listed hole first, on `support`, with no outer boundary
-/// curve and no implicit outer boundary.
 fn unflagged_ring(support: &str, extra: &str) -> cadmpeg_ir::codec::DecodeResult {
     let mut source = include_str!("../../../../tests/fixtures/ap242_geometric_set.p21").replace(
         "#11=CURVE_BOUNDED_SURFACE('disc',#8,(#10),.F.);",

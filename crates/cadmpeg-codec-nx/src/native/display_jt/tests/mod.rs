@@ -21,7 +21,6 @@ fn with_jt_context<T>(
     )
 }
 
-/// The high-degree lanes among the topology packets of `representation`.
 fn bounded_lane_count(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     work_bound: &crate::jt::ArithmeticWorkBound,

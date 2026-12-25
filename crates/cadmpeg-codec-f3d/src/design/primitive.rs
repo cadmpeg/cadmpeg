@@ -14,7 +14,6 @@ use crate::records::sketch_placement::SketchPlacementMatrix;
 
 const MM_PER_CM: f64 = 10.0;
 
-/// A size in centimetres and the record that holds it.
 #[derive(Clone, Copy)]
 pub(crate) struct Size {
     pub(crate) value: f64,
@@ -39,12 +38,9 @@ pub(crate) enum Shape {
     },
 }
 
-/// The primitive that a scope stores.
 pub(crate) struct Primitive {
     pub(crate) shape: Shape,
-    /// The frame in millimetres; `None` where it is not read.
     pub(crate) frame: Option<Transform>,
-    /// The record that the frame is constructed from.
     pub(crate) placement: Option<u32>,
     pub(crate) operation: DesignExtrudeOperation,
 }
@@ -53,7 +49,6 @@ fn size(value: f64, record: u32) -> Size {
     Size { value, record }
 }
 
-/// The frame of `matrix`, whose translation is in centimetres.
 fn frame(matrix: SketchPlacementMatrix) -> Option<Transform> {
     let [x, y, z, _] = matrix.rows();
     Transform::affine([x, y, z].map(|[x, y, z, translation]| [x, y, z, translation * MM_PER_CM]))
@@ -154,9 +149,6 @@ pub(crate) fn read(
     })
 }
 
-/// The frame of a box in model space and the record of its support. The frame
-/// that the box stores lies in its support frame, and the planar offsets move
-/// the corner along the axes of the stored frame.
 fn box_frame(
     scope: &DesignParameterScope,
     stored: &DesignBoxPrimitive,
@@ -227,8 +219,6 @@ fn box_frame(
     Some((placed, record))
 }
 
-/// The frame of the placement construction at `record`, and whether its flags
-/// leave the frame assumed.
 fn support_frame(
     scope: &DesignParameterScope,
     record: u32,

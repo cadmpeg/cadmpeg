@@ -546,7 +546,6 @@ fn operands<S: SketchSpace>(
     Some([operand(a, places)?, operand(b, places)?])
 }
 
-/// The class of what `place` names, `None` where it is not read.
 fn class<S: SketchSpace>(
     (entity, point): Place<'_, S::Entity>,
     places: &impl SketchPlaces<S>,
@@ -557,7 +556,6 @@ fn class<S: SketchSpace>(
     }
 }
 
-/// The operands of `members`, where `takes` accepts each class that is read.
 fn classed<S: SketchSpace, const N: usize>(
     members: [Place<'_, S::Entity>; N],
     places: &mut impl SketchPlaces<S>,
@@ -573,7 +571,6 @@ fn classed<S: SketchSpace, const N: usize>(
     found.try_into().ok()
 }
 
-/// One line, or two points.
 fn level<S: SketchSpace>(
     first: Place<'_, S::Entity>,
     second: Option<Place<'_, S::Entity>>,
@@ -587,11 +584,8 @@ fn level<S: SketchSpace>(
     Some((a, Some(b)))
 }
 
-/// Two curves, and where they touch.
 type Touching<S> = ([Operand<S>; 2], Option<Contact<S>>);
 
-/// The curves that a tangency names or whose ends it names, and where they
-/// touch. `None` also where it names points that are not an end of each curve.
 fn touching<S: SketchSpace>(
     pair: [Place<'_, S::Entity>; 2],
     places: &mut impl SketchPlaces<S>,
@@ -612,8 +606,6 @@ fn touching<S: SketchSpace>(
     Some((curves, contact))
 }
 
-/// The places of a distance in the order that makes a distance along an axis
-/// of the sketch not negative.
 fn ordered<'a, S: SketchSpace>(
     [first, second]: [Place<'a, S::Entity>; 2],
     along: &DistanceAxis<S>,
@@ -632,8 +624,6 @@ fn ordered<'a, S: SketchSpace>(
     })
 }
 
-/// `Some` where the entities whose class is read are all lines or all
-/// circles.
 fn equal<S: SketchSpace>(entities: &[&S::Entity], places: &impl SketchPlaces<S>) -> Option<()> {
     let all = |wanted| {
         entities

@@ -59,15 +59,12 @@ pub(crate) fn redactions(
     Ok(replacements)
 }
 
-/// The definition key of a qualified scope and the scope it qualifies.
 fn qualifier(scope: &str) -> (Option<&str>, &str) {
     scope
         .split_once('@')
         .map_or((None, scope), |(key, local)| (Some(key), local))
 }
 
-/// Anonymizes the scope `raw`, qualified by definition key `key` when the
-/// record was read from an archive member.
 fn remember_scope(
     key: Option<&str>,
     raw: &str,

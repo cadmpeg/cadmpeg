@@ -8,7 +8,6 @@ use crate::test_support::design_facts::{
     feature, operation, pick_records, resolved_bodies, rows, wire,
 };
 
-/// The owner that the record `id` of the geometry list `list` names in `field`.
 fn owner<'a>(ir: &'a Value, list: &str, id: &Value, field: &str) -> &'a Value {
     let record = rows(&ir["geometry"][list])
         .iter()
@@ -17,7 +16,6 @@ fn owner<'a>(ir: &'a Value, list: &str, id: &Value, field: &str) -> &'a Value {
     &record[field]
 }
 
-/// The count of the faces of `body` in the final model.
 fn face_count(ir: &Value, body: &str) -> usize {
     rows(&ir["geometry"]["faces"])
         .iter()

@@ -10,7 +10,6 @@ use cadmpeg_ir::design::selection::Picks;
 
 use crate::test_support::{kind_document, EdgeSpec, Operand, Slot};
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 fn decode(operand: &Operand<'_>, slots: &[(usize, Slot)]) -> DecodeResult {

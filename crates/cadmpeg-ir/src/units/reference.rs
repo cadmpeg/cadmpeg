@@ -8,7 +8,6 @@
 use super::UnitVector3;
 use crate::math::Vector3;
 
-/// The model axis that a rule starts from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Seed {
     /// The axis with the smallest component along the normal, the first one
@@ -19,7 +18,6 @@ enum Seed {
     XUnlessNear,
 }
 
-/// How a rule brings its seed into the plane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Square {
     /// The seed less its part along the normal.
@@ -30,8 +28,6 @@ enum Square {
     SeedCrossNormal,
 }
 
-/// The x component of a unit normal from which [`Seed::XUnlessNear`] starts
-/// at model y.
 const NEAR_X: f64 = 0.9;
 
 /// The rule by which a source derives the x axis of a plane, an axis or a
@@ -98,13 +94,10 @@ impl ReferenceRule {
     }
 }
 
-/// The least-aligned model axis projected into the plane of the unit vector
-/// `normal`, at unit length.
 pub(crate) fn shared(normal: Vector3) -> Vector3 {
     divided_by_norm(UnitVector3(normal).perpendicular_part(least_aligned(normal)))
 }
 
-/// The model axis with the smallest component along `normal`.
 fn least_aligned(normal: Vector3) -> Vector3 {
     if normal.x.abs() <= normal.y.abs() && normal.x.abs() <= normal.z.abs() {
         Vector3::new(1.0, 0.0, 0.0)
@@ -126,8 +119,6 @@ mod tests {
     use crate::math::Vector3;
     use crate::units::UnitVector3;
 
-    /// Every rule of the table with its answers for the normals +z, +x and
-    /// (0.6, 0, 0.8). The two seeds differ only for the last one.
     const TABLE: [(ReferenceRule, [[f64; 3]; 3]); 13] = [
         (
             ReferenceRule::ALIBRE_DATUM,

@@ -7,8 +7,6 @@ use crate::records::feature::joint_motion::{
 use crate::records::identity::Located;
 use crate::validate::assembly::{joint_activation_offsets_hold, joint_freedom_columns_hold};
 
-/// A revolute motion whose freedom code sits at 1021: its lock byte is at
-/// 1004, its entry ends at 1025, and its suffix starts `suppressed` bytes in.
 fn motion(locked: u64, suppressed: u64, light_bulb: u64) -> DesignJointMotion {
     let flag = |value, offset| Located { value, offset };
     DesignJointMotion {

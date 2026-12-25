@@ -506,7 +506,7 @@ fn full_decode_links_extrude_depth_to_owned_parameter() {
         "CLSID_JProfile",
     ];
     let mut part = vec![0_u8; crate::layout::function_object::BLOCK_COUNT - 8];
-    part.extend_from_slice(&0_u32.to_le_bytes()); // block length = 0
+    part.extend_from_slice(&0_u32.to_le_bytes());
     let fn_name = b"JMProtrusionFunction\0";
     part.extend_from_slice(&u32::try_from(fn_name.len()).unwrap().to_le_bytes());
     part.extend_from_slice(fn_name);
@@ -992,7 +992,7 @@ fn round_links_multiple_edge_sets_and_ignores_neighbouring_slot() {
         (1, 30, jdim_payload(2, 0.003, None, 52)),
         (1, 31, jdim_payload(2, 0.005, None, 52)),
         (1, 32, jdim_payload(2, 0.003, None, 52)),
-        (1, 99, jdim_payload(2, 0.004, None, 52)), // unnamed: normal, no loss
+        (1, 99, jdim_payload(2, 0.004, None, 52)),
         (2, 10, round_multi),
         (2, 11, round_plain),
         (3, 50, vec![0_u8; 8]),

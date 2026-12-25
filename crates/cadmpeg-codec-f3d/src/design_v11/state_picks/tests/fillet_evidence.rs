@@ -481,8 +481,6 @@ fn operand_slots_uses_resolved_edge_operand_unless_conflicting_identity() {
         .is_none());
 }
 
-/// The operand with the record index 501, whose edge 10 only the
-/// side-neighbour reading selects.
 pub(super) fn side_neighbor_operand() -> crate::records::topology::edge_identity::DesignEdgeOperand
 {
     use crate::records::topology::edge_identity::DesignEdgeOperand;

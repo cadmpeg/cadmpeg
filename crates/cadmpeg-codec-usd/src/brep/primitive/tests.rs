@@ -4,7 +4,6 @@ use super::{cube, plane, revolved, sphere, Axis, Segment};
 use crate::brep::Brep;
 use cadmpeg_ir::math::portable::Portable;
 
-/// The uses of each edge: `(forward, reversed)`.
 fn uses(brep: &Brep) -> Vec<(usize, usize)> {
     let mut uses = vec![(0, 0); brep.edges.len()];
     for oriented in &brep.oriented_edges {

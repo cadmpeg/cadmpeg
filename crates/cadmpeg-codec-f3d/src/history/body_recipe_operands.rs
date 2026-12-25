@@ -22,8 +22,6 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// Bind each body operand to a body of the state before its feature. Each
-/// loss comes with the position of its operand.
 pub(crate) fn bind_body_recipe_operand_history_candidates(
     operands: &mut [crate::records::topology::body_recipe::DesignBodyRecipeOperand],
     recipes: &[crate::records::recipes::ConstructionRecipe],
@@ -370,15 +368,12 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
     Ok(losses)
 }
 
-/// The loss of a body operand whose body a link decides whose group states
-/// another length than that of its Design id.
 pub(super) fn body_link_length_assumed(operand: &str) -> LossNote {
     F3dLossCode::BodyLinkLengthAssumed.note(format!(
         "body operand {operand}: a body group that states a length other than the length of its Design id is assumed to link that Design entity; this link decides the body of the operand"
     ))
 }
 
-/// The body slot of the operands with one recipe identity.
 #[derive(Clone, Copy)]
 struct IdentitySlot {
     /// `None` when the operands select different slots.
@@ -396,8 +391,6 @@ impl IdentitySlot {
     }
 }
 
-/// The one body slot that a (Design id, Design reference) pair links, and
-/// whether its group states another length than that of the Design id.
 type DesignLinkIndex<'a> = FastMap<(&'a str, i64), Option<(i64, bool)>>;
 
 fn build_design_link_index(topology: &AsmHistoricalTopology) -> DesignLinkIndex<'_> {
@@ -414,7 +407,6 @@ fn build_design_link_index(topology: &AsmHistoricalTopology) -> DesignLinkIndex<
     index
 }
 
-/// Each of `recipes` by its id. `None` where two of them have one id.
 pub(super) fn recipes_by_id(
     recipes: &[crate::records::recipes::ConstructionRecipe],
 ) -> FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>> {
@@ -426,7 +418,6 @@ pub(super) fn recipes_by_id(
     out
 }
 
-/// A body slot that a persistent design link selects in one history.
 #[derive(Clone, Copy)]
 pub(super) struct LinkedBody {
     pub(super) history: usize,
@@ -434,8 +425,6 @@ pub(super) struct LinkedBody {
     pub(super) length_assumed: bool,
 }
 
-/// The body that each last persistent design link selects over all states of
-/// the histories of a document.
 pub(super) struct LastBodyLinks<'h> {
     /// By document prefix, Design id and Design reference. `None` where the
     /// link is the last one of two bodies.
@@ -482,8 +471,6 @@ impl<'h> LastBodyLinks<'h> {
         out
     }
 
-    /// The body that the Design id and the selector of the recipe of
-    /// `operand` link.
     pub(super) fn select(
         &self,
         operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
@@ -501,7 +488,6 @@ impl<'h> LastBodyLinks<'h> {
     }
 }
 
-/// The Design id and the selector of the body recipe of `operand`.
 fn design_link<'r>(
     operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
     recipes_by_id: &FastMap<&str, Option<&'r crate::records::recipes::ConstructionRecipe>>,
@@ -517,7 +503,6 @@ fn design_link<'r>(
     Some((design.id.value.as_str(), i64::from(design.selector?.value)))
 }
 
-/// Whether a `Combine` scope selects `operand`.
 fn is_combine(
     operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
     scopes_by_key: &FastMap<(Option<&str>, u32), Option<&DesignParameterScope>>,
@@ -532,8 +517,6 @@ fn is_combine(
         })
 }
 
-/// Whether the last persistent design link of `body` stores a Design id that
-/// no face clause of `operand` names.
 fn made_by_unnamed_feature(
     operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
     topology: &AsmHistoricalTopology,
@@ -551,8 +534,6 @@ fn made_by_unnamed_feature(
         })
 }
 
-/// Whether the recipe of `operand` stores the Design id of its last face
-/// clause, the last feature that made the body.
 fn names_last_clause(
     operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
     recipes_by_id: &FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>>,
@@ -578,8 +559,6 @@ fn design_linked_body_slot_indexed(
         .flatten()
 }
 
-/// Bind each reference's candidate faces present in the previous-state
-/// topology.
 fn bind_body_recipe_operand_preceding_faces(
     operand: &mut crate::records::topology::body_recipe::DesignBodyRecipeOperand,
     topology: &AsmHistoricalTopology,
@@ -596,9 +575,6 @@ fn bind_body_recipe_operand_preceding_faces(
     }
 }
 
-/// Resolve the operand's unique face and body from the intersection of its
-/// references' non-empty preceding body sets when no reference carries an
-/// unmapped face in the preceding state.
 fn resolve_body_recipe_operand_preceding_body(
     operand: &mut crate::records::topology::body_recipe::DesignBodyRecipeOperand,
 ) {
@@ -631,8 +607,6 @@ fn resolve_body_recipe_operand_preceding_body(
     }
 }
 
-/// The state pair of a body recipe operand, and whether the BREP of its
-/// candidate faces selects the history among several that hold the pair.
 pub(super) fn body_recipe_operand_history_pair<'a>(
     operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
     scopes: &[DesignParameterScope],
@@ -671,7 +645,6 @@ fn body_recipe_operand_history_pair_for_scope<'a>(
     .map(|pair| (pair, true))
 }
 
-/// History, state and previous-state indexes of a body recipe operand.
 fn body_recipe_operand_state_indexes(
     operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
     scopes_by_key: &FastMap<(Option<&str>, u32), Option<&DesignParameterScope>>,

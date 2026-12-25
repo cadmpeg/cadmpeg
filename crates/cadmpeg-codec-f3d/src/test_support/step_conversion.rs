@@ -16,15 +16,12 @@ use cadmpeg_ir::CadIr;
 
 use crate::F3dCodec;
 
-/// A completed conversion.
 pub(crate) struct StepConversion {
     pub(crate) ir: CadIr,
     pub(crate) decode: DecodeReport,
     pub(crate) step: Vec<u8>,
 }
 
-/// Convert an `.f3d` archive to STEP under the desktop profile, panicking with
-/// the refusal the CLI would report.
 pub(crate) fn convert_to_step(bytes: &[u8]) -> StepConversion {
     let policy = DecodePolicy::default();
     let arena = DecodeArena::new();

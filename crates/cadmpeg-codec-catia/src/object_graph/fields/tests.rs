@@ -5,7 +5,6 @@ use cadmpeg_core::decode::test_support::work_charged;
 
 use super::{null_references, EntityToken, Fields, Value};
 
-/// A descriptor `E5 03000000 07 08 09`.
 const DESCRIPTOR: [u8; 8] = [0xe5, 3, 0, 0, 0, 7, 8, 9];
 
 fn values(payload: &[u8]) -> (Vec<Value<'_>>, Option<usize>) {

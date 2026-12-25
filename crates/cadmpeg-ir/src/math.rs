@@ -228,8 +228,6 @@ fn cross_component(a: f64, b: f64, c: f64, d: f64) -> f64 {
     }
 }
 
-/// `a * c - b * d` where [`sum::plain_dot`] of `[a, -b]` and `[c, d]`
-/// states it, with the same bits; `None` where that dot product does not.
 #[inline]
 fn plain_cross_component(a: f64, b: f64, c: f64, d: f64) -> Option<f64> {
     let left = a * c;
@@ -250,9 +248,6 @@ fn plain_cross_component(a: f64, b: f64, c: f64, d: f64) -> Option<f64> {
 impl std::ops::Add<Vector3> for Point3 {
     type Output = Point3;
 
-    /// The point translated by `offset`. The product in `point +
-    /// vector.scale(s)` is rounded before the sum, unlike
-    /// [`Point3::translated`].
     fn add(self, offset: Vector3) -> Point3 {
         Point3::new(self.x + offset.x, self.y + offset.y, self.z + offset.z)
     }
@@ -325,8 +320,6 @@ pub fn scale_power_of_two(value: f64, exponent: i32) -> Option<FiniteReal> {
     FiniteReal::new(power_of_two_product(value, exponent))
 }
 
-/// `value * 2^exponent` as [`scale_power_of_two`] forms it, without the
-/// admission: the product of a value that overflows is an infinity.
 pub(crate) fn power_of_two_product(mut value: f64, mut exponent: i32) -> f64 {
     while exponent > 1023 {
         value *= 2.0_f64.powi(1023);
@@ -345,9 +338,6 @@ pub(crate) fn power_of_two_product(mut value: f64, mut exponent: i32) -> f64 {
     value * normal_power_of_two(exponent).unwrap_or_else(|| power_of_two_by_powi(exponent))
 }
 
-/// `2.0_f64.powi(exponent)`, kept out of line: the optimizer may otherwise
-/// evaluate the `powi` intrinsic ahead of the branch that selects it, on every
-/// call.
 #[cold]
 #[inline(never)]
 fn power_of_two_by_powi(exponent: i32) -> f64 {

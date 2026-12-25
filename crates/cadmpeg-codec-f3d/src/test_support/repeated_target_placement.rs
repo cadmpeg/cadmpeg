@@ -5,8 +5,6 @@
 
 use super::{cross_document_reference, local_reference};
 
-/// A repeated-target occurrence placement whose path and final role are both
-/// `role`.
 pub(crate) fn repeated_target_occurrence_record(
     role: &str,
     entity_id: u64,
@@ -22,8 +20,6 @@ pub(crate) fn repeated_target_occurrence_record(
     )
 }
 
-/// A repeated-target occurrence placement whose path names `path_role` and
-/// whose final role is `role`.
 pub(crate) fn repeated_target_occurrence_record_with_path_role(
     path_role: &str,
     role: &str,

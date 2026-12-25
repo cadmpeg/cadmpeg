@@ -290,8 +290,6 @@ fn eval_snapshot(id_num: u32, pos: Position, topo: Topology) -> Evaluation {
     }
 }
 
-/// The timeline of `features`, sketched on the plane through `origin` with
-/// `normal`, whose feature 2 starts from `before` and leaves `after`.
 fn span_doc(
     features: Vec<Feature>,
     origin: Point3,

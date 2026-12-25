@@ -110,8 +110,6 @@ fn f30_insertions_follow_the_captured_owner_subtree_move() {
     }
 }
 
-/// The two insertions differ in the first byte of the control word of their
-/// placement records: `0` in record 329 and `1` in record 337.
 #[test]
 fn f30_insertions_state_whether_they_are_grounded_to_their_parent() {
     for bytes in [

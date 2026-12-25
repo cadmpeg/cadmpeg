@@ -141,7 +141,6 @@ fn cap_ruling_rejects_duplicate_curve_identity() {
     });
 }
 
-/// Curve 9 maps through its one present chart until `withhold` names it.
 #[track_caller]
 fn assert_withholding_blocks_single_chart(
     withhold: impl FnOnce(&mut crate::container::ContainerScan<'static>),

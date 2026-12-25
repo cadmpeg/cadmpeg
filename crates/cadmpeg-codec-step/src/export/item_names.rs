@@ -8,9 +8,6 @@ use super::Builder;
 use crate::writer::Ref;
 
 impl Builder<'_> {
-    /// `member`, the geometric set member written for the free carrier
-    /// `carrier`, named with the one `name` source attribute of the carrier.
-    /// That attribute counts as written.
     pub(super) fn name_member(&mut self, carrier: &str, member: Ref) -> Ref {
         let ir = self.ir;
         let names = self.member_names.get_or_init(|| {

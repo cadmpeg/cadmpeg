@@ -638,8 +638,6 @@ fn empty_support_uv_phases_skip_at_local_geometry_work_limit() {
     });
 }
 
-/// [`intersection_on_blend`] whose blend spine is the curve of a second cube
-/// edge with an intersection construction that states no support lane.
 fn lane_on_blend_with_spine_lane() -> (CadIr, cadmpeg_ir::ids::ProceduralCurveId) {
     use cadmpeg_ir::geometry::{
         intersection_curves::IntcurveSupportContext, intersection_curves::IntcurveSupportSide,
@@ -689,7 +687,6 @@ fn lane_on_blend_with_spine_lane() -> (CadIr, cadmpeg_ir::ids::ProceduralCurveId
     (ir, spine)
 }
 
-/// State a degree-1 lane on each of `sides` of the `spine` intersection.
 fn complete_spine_lanes(
     ir: &mut CadIr,
     spine: &cadmpeg_ir::ids::ProceduralCurveId,
@@ -751,10 +748,6 @@ fn a_blend_check_reads_the_incomplete_lanes_of_its_spine() {
     assert!(!reads(&ir, &blend));
 }
 
-/// [`blend_on_offset_spine`] with a cache-backed intersection of the first
-/// blend support and the blend, whose chart is the rail of the blend on that
-/// support and states `chordal_error`. Returns the model, the intersection,
-/// and its pending lane entry.
 fn rail_on_offset_spine_blend(
     chordal_error: f64,
 ) -> (

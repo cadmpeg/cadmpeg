@@ -12,7 +12,6 @@ use crate::F3dCodec;
 const RIB: &[u8] = include_bytes!("../../../../corpus/f3d/rib_two_lines.f3d");
 const WEB: &[u8] = include_bytes!("../../../../corpus/f3d/web_two_chains.f3d");
 
-/// The design of `bytes` and the wall of its feature `name`.
 fn wall(bytes: &[u8], name: &str) -> (Value, Value) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -24,8 +23,6 @@ fn wall(bytes: &[u8], name: &str) -> (Value, Value) {
     (ir, wall)
 }
 
-/// The wall is a join that is `mm` thick, half on each side, grows to the next
-/// material, and stands on `lines` distinct sketch curves.
 fn assert_wall(ir: &Value, wall: &Value, mm: f64, lines: usize) {
     let curves = picks(&wall["profile"]);
     assert_eq!(curves.len(), lines, "{wall}");

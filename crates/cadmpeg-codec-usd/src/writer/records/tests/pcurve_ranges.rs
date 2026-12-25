@@ -12,7 +12,6 @@ use cadmpeg_ir::topology::PcurveUse;
 
 use super::super::{pcurve_nurbs, use_range};
 
-/// The spline of `(t, 2t)` for `t` from 1 to 3.
 fn spline() -> PcurveGeometry {
     PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::from_lanes(
@@ -53,8 +52,6 @@ fn use_over(range: Option<[f64; 2]>) -> PcurveUse {
     }
 }
 
-/// The control points of the curve that a use of `geometry` over `stated`, or
-/// over the edge range `edge`, is written as.
 fn written(
     geometry: &PcurveGeometry,
     stated: Option<[f64; 2]>,
@@ -73,8 +70,6 @@ fn a_stated_range_outside_the_spline_is_not_written_as_the_whole_spline() {
     assert_eq!(written(&spline(), Some([2.0, 4.0]), None), None);
 }
 
-/// The parameter of an edge that leaves the domain of the pcurve is not the
-/// parameter of the pcurve.
 #[test]
 fn the_range_of_an_edge_bounds_a_pcurve_only_inside_its_domain() {
     let whole = Some(vec![[1.0, 2.0], [3.0, 6.0]]);

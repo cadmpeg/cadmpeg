@@ -46,7 +46,6 @@ impl Product {
             .find(|product| product.as_str() == name)
     }
 
-    /// Whether a decode at `depth` holds this product.
     const fn held_at(self, depth: DecodeDepth) -> bool {
         match self {
             Self::StoredStates | Self::ModelingHistory => matches!(depth, DecodeDepth::Design),

@@ -144,7 +144,6 @@ pub(super) fn edge_resolver<'a>(
     }
 }
 
-/// The first record of each id.
 fn first_by_id<'a, K: Ord, T>(
     records: &'a [T],
     id: impl Fn(&'a T) -> &'a K,

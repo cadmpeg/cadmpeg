@@ -7,9 +7,6 @@ use cadmpeg_ir::design::ids::FeatureId;
 
 use cadmpeg_ir::ids::BodyId;
 
-/// The bodies that the operations read so far write, by native history identity
-/// and by the neutral body identity established by projection. A segment-backed
-/// body image exists before feature replay and no operation writes it.
 #[derive(Default)]
 pub(super) struct BodyWriterHistory {
     native: BTreeMap<u32, FeatureId>,
@@ -18,7 +15,6 @@ pub(super) struct BodyWriterHistory {
 }
 
 impl BodyWriterHistory {
-    /// Return whether an operation already writes one of the selected bodies.
     pub(super) fn has_preceding_writer(
         &self,
         native_body: Option<u32>,

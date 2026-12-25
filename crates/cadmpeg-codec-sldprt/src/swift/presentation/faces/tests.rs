@@ -24,7 +24,6 @@ fn header(hops: u32) -> Vec<u8> {
     bytes
 }
 
-/// The head of a `moExtObject_c` written in place, up to its strings.
 fn document_head() -> Vec<u8> {
     let mut bytes = declaration("moExtObject_c");
     bytes.extend(declaration("moCStringHandle_c"));
@@ -37,8 +36,6 @@ fn document_head() -> Vec<u8> {
     bytes
 }
 
-/// A `moExtObject_c` written in place with `strings` empty strings and a
-/// `gap`-byte run before its configuration name.
 pub(in crate::swift) fn document_with(strings: usize, gap: usize) -> Vec<u8> {
     let mut bytes = document_head();
     for _ in 0..strings {
@@ -63,14 +60,10 @@ fn identity_words(feature: u32, words: &[u32]) -> Vec<u8> {
     bytes
 }
 
-/// The first face reference of the archive, whose hop declares its identity
-/// class, `moFR_c` and the document in place.
 pub(in crate::swift) fn declared_reference(feature: u32, words: [u32; 3]) -> Vec<u8> {
     declared_reference_with(&document(), feature, words, &[])
 }
 
-/// A declared first face reference with the given in-place document; each
-/// entry of `more` is a further hop entry.
 pub(in crate::swift) fn declared_reference_with(
     document: &[u8],
     feature: u32,
@@ -96,8 +89,6 @@ pub(in crate::swift) fn declared_reference_with(
     bytes
 }
 
-/// A later face reference whose hop and `moFR_c` use class tags and whose
-/// document is a back-reference.
 pub(in crate::swift) fn tagged_reference(
     feature: u32,
     words: [u32; 3],
@@ -238,9 +229,6 @@ fn a_two_string_document_is_read_as_an_assumed_layout() {
     );
 }
 
-/// A document whose bytes frame a configuration string after two strings and
-/// after three: an empty string, then 13 bytes, an empty configuration
-/// string, and the `Default` configuration string.
 fn two_count_document() -> Vec<u8> {
     let mut bytes = document_head();
     bytes.extend(cstring(""));

@@ -11,7 +11,6 @@ use cadmpeg_test_support::design::with_design_content;
 
 use crate::IgesVersion;
 
-/// The tetrahedron without entity labels or levels.
 fn tetrahedron_without_design_content() -> CadIr {
     let mut ir = tetrahedron();
     ir.model.attributes.clear();
@@ -43,9 +42,6 @@ fn a_solid_with_design_content_is_written_and_the_content_reported() {
     assert_eq!(decoded.ir().geometry.faces.len(), 4);
 }
 
-/// The written Type 314 restates the source Type 314 with its red, green,
-/// and blue, so it states the source Directory colour number, and no loss
-/// names the colour definition record.
 #[test]
 fn a_colour_definition_is_written_with_its_source_colour_number() {
     let source = include_bytes!("../../../tests/golden/fixtures/colored_explicit_vertex_loop.igs");

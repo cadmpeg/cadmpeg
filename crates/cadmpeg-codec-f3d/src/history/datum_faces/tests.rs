@@ -60,12 +60,10 @@ fn tag(slot: i64, token: &str, reference: i64) -> AsmHistoricalPersistentSubenti
     }
 }
 
-/// A history whose state 4 tags face `slot` with `token` and [`REFERENCE`].
 fn history(slot: i64, token: &str) -> AsmHistory {
     tagged_history("f3d:history", vec![tag(slot, token, i64::from(REFERENCE))])
 }
 
-/// The history `id` whose state 4 holds `tags`.
 fn tagged_history(id: &str, tags: Vec<AsmHistoricalPersistentSubentityTag>) -> AsmHistory {
     let topology = AsmHistoricalTopology {
         faces: vec![10, 11].into(),
@@ -100,8 +98,6 @@ fn tagged_history(id: &str, tags: Vec<AsmHistoricalPersistentSubentityTag>) -> A
     )
 }
 
-/// A simple face recipe operand of the scope at record 200 whose final face is
-/// slot 99.
 fn operand() -> DesignFaceOperand {
     let mut operand = DesignFaceOperand::try_new(DesignFaceOperandDraft {
         id: format!("{STREAM}:face-operand#201"),

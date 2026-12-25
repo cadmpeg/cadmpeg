@@ -5,18 +5,11 @@ use super::super::CIRCLE_CENTER_TYPE;
 use super::*;
 use crate::test_support::located;
 
-/// The sketch record ordinal of the square fixture.
 const SKETCH_ORDINAL: u32 = 2;
-/// The sketch reference that entity records of the square fixture store.
 const SKETCH_REFERENCE: u32 = 3;
-/// The ordinal of the circle that the fixture adds; its stored center is the
-/// square's corner point of ordinal 3, at the origin.
 const CIRCLE_ORDINAL: u32 = 11;
-/// The ordinal of a second point at the origin.
 const TWIN_ORDINAL: u32 = 12;
 
-/// A circle-center record of `ordinal` that names the circle and the point
-/// of ordinal `point`.
 fn center_record(ordinal: u32, point: u32) -> PmDcSketchConstraint {
     let mut bytes = constraint_header(ordinal, 0);
     bytes.extend_from_slice(&(0x8000_0000 | (CIRCLE_ORDINAL + 1)).to_le_bytes());

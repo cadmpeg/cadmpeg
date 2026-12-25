@@ -32,9 +32,6 @@ fn line(origin: Point2, direction: Point2) -> PcurveGeometry {
     PcurveGeometry::Line(LinePcurve::try_new(origin, direction).expect("line pcurve fixture"))
 }
 
-/// The line through the origin along `(MAX, 0)`, placed by a transform that
-/// doubles `u`: its point at `t = 0` is the origin and its tangent
-/// `(2 MAX, 0)` overflows.
 fn doubled_line() -> PcurveGeometry {
     PcurveGeometry::Transformed(
         PlacedPcurve::try_new(
@@ -478,8 +475,6 @@ fn nurbs_pcurve_tangents_whose_derivative_quotient_overflows_report_the_tangent_
     }
 }
 
-/// The bilinear NURBS surface over the unit square with poles at `x = 0` and
-/// `x = xs[1]`; at `u = 2` its `x` coordinate is `2 xs[1]`.
 fn bilinear_nurbs(u_knots: [f64; 4], x: f64) -> NurbsSurface {
     NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(1, u_knots.to_vec(), false),
@@ -724,8 +719,6 @@ fn an_offset_surface_whose_support_point_overflows_reaches_no_coordinate() {
     ));
 }
 
-/// A tolerant intersection of the planes `z = 0` and `y = 0` whose
-/// parameterization evaluates `pcurve` on both.
 fn tolerant_intersection_model(pcurve: PcurveGeometry) -> (CadIr, CurveId) {
     let plane = |normal: Vector3, reference: Vector3| {
         solved(SolvedSurfaceGeometry::Plane(

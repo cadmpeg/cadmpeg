@@ -155,7 +155,6 @@ impl SpellingSweep {
     }
 }
 
-/// A document that nodes are edited in, which reads back as `read`.
 struct Graft {
     document: Value,
     read: CadIr,
@@ -172,7 +171,6 @@ impl Graft {
         }))
     }
 
-    /// The canonical text of the unedited document.
     fn baseline(&self) -> Option<&str> {
         self.baseline
             .get_or_init(|| canonical_text(&self.read).ok())
@@ -180,7 +178,6 @@ impl Graft {
     }
 }
 
-/// The documents that the nodes of one swept document share.
 struct Grafts<'a> {
     ir: &'a Value,
     empty: &'a Value,
@@ -208,9 +205,6 @@ impl<'a> Grafts<'a> {
         }
     }
 
-    /// The first graft of the node at `path` that reads back, that of its
-    /// array element or that of its top-level member, with the path that
-    /// reaches the node inside it.
     fn of(&mut self, path: &'a [Step]) -> Option<(Rc<Graft>, Vec<Step>)> {
         let Some(member) = path.first() else {
             return Some((Rc::clone(&self.whole), Vec::new()));
@@ -234,13 +228,11 @@ impl<'a> Grafts<'a> {
     }
 }
 
-/// One object of a document: its concrete path and its shape.
 struct Node {
     path: Vec<Step>,
     shape: String,
 }
 
-/// Every non-native object of `ir`.
 fn nodes(ir: &Value) -> Vec<Node> {
     let mut found = Vec::new();
     collect(ir, &mut Vec::new(), &mut String::new(), &mut found);
@@ -286,7 +278,6 @@ fn collect(value: &Value, path: &mut Vec<Step>, shape: &mut String, found: &mut 
     shape.truncate(parent);
 }
 
-/// The shape with the keys the object states, marking each empty collection.
 fn signature(shape: &str, fields: &Map<String, Value>) -> String {
     let mut text = shape.to_owned();
     for (key, value) in fields {
@@ -304,11 +295,6 @@ fn canonical_text(ir: &CadIr) -> Result<String, serde_json::Error> {
         .map_err(<serde_json::Error as serde::ser::Error>::custom)
 }
 
-/// Whether two numbers state one value of a number field.
-///
-/// A golden harness stores an `f32` field either widened to `f64` or in its
-/// shortest `f32` digits, so two numbers that round to one `f32`, one of them
-/// exactly, state the same `f32`.
 fn numbers_agree(left: &serde_json::Number, right: &serde_json::Number) -> bool {
     if left == right {
         return true;
@@ -324,10 +310,6 @@ fn numbers_agree(left: &serde_json::Number, right: &serde_json::Number) -> bool 
         && (f64::from(narrow_left) == wide_left || f64::from(narrow_right) == wide_right)
 }
 
-/// The JSON pointer of the first value `read` and `written` differ at.
-///
-/// Each pair of values is compared once, and the pointer is written only for
-/// the difference found.
 pub(crate) fn first_difference(read: &Value, written: &Value) -> Option<String> {
     match (read, written) {
         (Value::Object(left), Value::Object(right)) => left
@@ -364,7 +346,6 @@ fn is_empty_collection(value: &Value) -> bool {
     }
 }
 
-/// Writes `value` as JSON text, stating `repeated` twice at `path`.
 pub(crate) fn write_repeating(value: &Value, path: &[Step], repeated: &str, text: &mut String) {
     match value {
         Value::Object(fields) => {

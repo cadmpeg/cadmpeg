@@ -35,17 +35,12 @@ const REFERENCE: &str = "f3d:xref:reference#0-occurrence-0";
 const MEMBER: &str = "f3d:xref:product-definition#role-r/reference-0/occurrence-0";
 const MEMBER_BODY: &str = "f3d:role-r/reference-0/occurrence-0@brep:entity#1";
 const OTHER_BODY: &str = "f3d:role-r/reference-0/occurrence-0@brep:entity#2";
-/// The source occurrence identity that the legacy placement fixture stores.
 const SOURCE_OCCURRENCE: u64 = 0x0102_0304_0506_0708;
 const BROWSER_NODE: u64 = 303;
-/// The second occurrence of the member, its reference, and the source
-/// occurrence identity that its placement stores.
 const OTHER_OCCURRENCE: &str = "f3d:model:occurrence#xref-0-1";
 const OTHER_REFERENCE: &str = "f3d:xref:reference#0-occurrence-1";
 const OTHER_SOURCE_OCCURRENCE: u64 = SOURCE_OCCURRENCE + 16;
 
-/// One tool selector: the source occurrence, browser node, and occurrence
-/// reference it stores.
 type Tool = (u64, u64, u64);
 
 const TOOL: Tool = (SOURCE_OCCURRENCE, BROWSER_NODE, 500);
@@ -111,8 +106,6 @@ fn modern_identity() -> DesignCombineExternalBodyIdentity {
     .unwrap()
 }
 
-/// A Combine whose tools store the legacy selectors `tools`; `None` is a tool
-/// of the same design.
 fn scope(tools: &[Option<Tool>]) -> DesignParameterScope {
     let selection = |(index, tool): (usize, &Option<Tool>)| DesignCombineBodySelection {
         record_index: 12 + u32::try_from(index).unwrap(),
@@ -162,7 +155,6 @@ fn visibility(body: &str, selector: u64, browser_node_entity: u64) -> BodyVisibi
     .unwrap()
 }
 
-/// The occurrence placement record that stores [`SOURCE_OCCURRENCE`].
 fn placement() -> Vec<u8> {
     crate::test_support::legacy_attributed_external_placement(
         crate::test_support::assembly_fixture::XREF_ROLE,
@@ -171,7 +163,6 @@ fn placement() -> Vec<u8> {
     )
 }
 
-/// `frame` with [`OTHER_SOURCE_OCCURRENCE`] in place of [`SOURCE_OCCURRENCE`].
 fn other(frame: &[u8]) -> Vec<u8> {
     let stored = SOURCE_OCCURRENCE.to_le_bytes();
     let mut frame = frame.to_vec();
@@ -183,7 +174,6 @@ fn other(frame: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// The reference `ordinal` that `frame` places.
 fn reference(id: &str, ordinal: u32, frame: Vec<u8>) -> XrefReference {
     XrefReference {
         current_pose: None,
@@ -212,9 +202,6 @@ fn reference(id: &str, ordinal: u32, frame: Vec<u8>) -> XrefReference {
     }
 }
 
-/// An archive whose root document holds the Combine of `tools` and two
-/// occurrences, placed by `frame` and its [`other`], of a member whose bodies
-/// have `visibilities`. The member is a design scope where `timeline` is set.
 fn archive(
     frame: Vec<u8>,
     tools: &[Option<Tool>],
@@ -282,8 +269,6 @@ fn archive(
     ir
 }
 
-/// The tool picks of the one Combine of the design of `ir`, and the losses of
-/// the tools.
 fn projected(mut ir: cadmpeg_ir::CadIr) -> (Vec<Picked>, Vec<LossNote>) {
     let mut losses = Vec::new();
     crate::test_support::with_decode_context(|ctx| {
@@ -321,7 +306,6 @@ fn projected(mut ir: cadmpeg_ir::CadIr) -> (Vec<Picked>, Vec<LossNote>) {
     (members.as_slice().to_vec(), losses)
 }
 
-/// The path that steps once, to `occurrence`.
 fn path(occurrence: &str) -> OccurrencePath {
     OccurrencePath(vec![PathStep {
         occurrence: StepRef::Occurrence(OccurrenceId::mint(occurrence).unwrap()),
@@ -329,7 +313,6 @@ fn path(occurrence: &str) -> OccurrencePath {
     }])
 }
 
-/// Assert that `pick` names the final state of `body` through `occurrence`.
 fn assert_binds(pick: &Picked, occurrence: &str, body: &str) {
     assert_eq!(
         pick.context,
@@ -404,7 +387,6 @@ fn legacy_tools_name_distinct_bodies_in_tool_order() {
     );
 }
 
-/// The tools of one Combine can name bodies of different occurrences.
 #[test]
 fn legacy_tools_name_one_body_of_two_occurrences() {
     let ir = archive(
@@ -464,8 +446,6 @@ fn a_legacy_tool_without_a_unique_join_states_no_body_and_charges_a_loss() {
     }
 }
 
-/// A member that is no design scope has no current state: the pick names the
-/// occurrence, and the missing body is charged.
 #[test]
 fn a_legacy_tool_of_a_member_without_a_design_scope_names_the_occurrence_alone() {
     let ir = archive(
@@ -486,9 +466,6 @@ fn a_legacy_tool_of_a_member_without_a_design_scope_names_the_occurrence_alone()
     assert_charges(&losses, F3dLossCode::FeatureCombineToolExternalBodyUnbound);
 }
 
-/// A legacy selector beside a tool of the same design, and two selectors of
-/// one identity, name no bodies: an archive and a document on its own charge
-/// them once.
 #[test]
 fn mixed_and_repeated_legacy_tools_are_charged_once() {
     for tools in [[Some(TOOL), None], [Some(TOOL), Some(TOOL)]] {
@@ -517,8 +494,6 @@ fn mixed_and_repeated_legacy_tools_are_charged_once() {
     }
 }
 
-/// A Combine of an embedded component names the body of a design inserted
-/// beside that component in the assembly of its scope.
 #[test]
 fn a_legacy_tool_beside_the_component_of_the_combine_is_named_in_context() {
     const COMPONENT_OCCURRENCE: &str = "f3d:model:occurrence#component";
@@ -573,7 +548,6 @@ fn a_legacy_tool_beside_the_component_of_the_combine_is_named_in_context() {
     );
 }
 
-/// No record of an archive joins the modern selector of a tool to a body.
 #[test]
 fn a_modern_cross_document_tool_states_no_body_and_charges_a_loss() {
     let mut ir = archive(

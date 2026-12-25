@@ -39,7 +39,6 @@ use super::{
     CONTACT, SIDE, TOLERANCE,
 };
 
-/// A curve of a planned test sketch, in cm.
 #[derive(Clone, Copy)]
 enum Draw {
     Line([f64; 2], [f64; 2]),
@@ -57,7 +56,6 @@ fn at(center: [f64; 2], radius: f64, angle: f64) -> [f64; 2] {
     [center[0] + radius * cos, center[1] + radius * sin]
 }
 
-/// A planned sketch on `XY` of `curves` in order.
 fn drawn<'a>(
     id: &'a cadmpeg_ir::design::ids::FeatureId,
     sketch: &'a cadmpeg_ir::design::ids::SketchId,
@@ -98,8 +96,6 @@ fn drawn<'a>(
     planned
 }
 
-/// A slot of half length `half` and radius `radius` about `center`, drawn
-/// counterclockwise: bottom line, right arc, top line, left arc.
 fn slot(center: [f64; 2], half: f64, radius: f64) -> [Draw; 4] {
     let [x, y] = center;
     [
@@ -118,7 +114,6 @@ fn slot(center: [f64; 2], half: f64, radius: f64) -> [Draw; 4] {
     ]
 }
 
-/// The closed polygon through `corners` as lines.
 fn polygon(corners: &[[f64; 2]]) -> Vec<Draw> {
     corners
         .iter()
@@ -172,8 +167,6 @@ fn a_slot_runs_counterclockwise_from_its_last_curve() {
     );
 }
 
-/// The ends of a line and a half circle bound no polygon; the arc's
-/// segment gives the loop its turn.
 #[test]
 fn a_half_disc_turns_by_its_arc() {
     let id = feature_id("half");
@@ -340,8 +333,6 @@ fn arcs_outside_a_closed_loop_bound_nothing() {
     );
 }
 
-/// Loops that hold arcs meet where the arcs, not their whole circles, come
-/// within the tolerance of another loop.
 #[test]
 fn loops_with_arcs_that_cross_or_touch_are_refused() {
     let id = feature_id("arcmeet");
@@ -399,8 +390,6 @@ fn loops_with_arcs_that_cross_or_touch_are_refused() {
     );
 }
 
-/// A hole that crosses the whole circle of an arc, away from the arc, is
-/// clear of the loop.
 #[test]
 fn holes_clear_of_the_arcs_are_written() {
     let id = feature_id("arcclear");
@@ -490,8 +479,6 @@ fn a_major_arc_turns_its_loop_by_its_segment() {
     );
 }
 
-/// A round hole in the end of a slot, beyond the chord of its arc, is
-/// inside the slot.
 #[test]
 fn a_hole_beyond_the_chord_of_an_arc_is_inside_the_loop() {
     let id = feature_id("slotend");
@@ -515,8 +502,6 @@ fn a_hole_beyond_the_chord_of_an_arc_is_inside_the_loop() {
     );
 }
 
-/// Each case at `gap` from an arc of the other loop: within the tolerance
-/// the loops meet, at twice the tolerance the profile has a hole.
 fn meets_by_gap(name: &str, case: impl Fn(f64) -> Vec<Draw>) {
     let id = feature_id(name);
     let sketch = sketch_id(name);
@@ -529,7 +514,6 @@ fn meets_by_gap(name: &str, case: impl Fn(f64) -> Vec<Draw>) {
     }
 }
 
-/// A lens of two arcs with its lower corner at `(0, y)`.
 fn lens(y: f64) -> [Draw; 2] {
     let left = [-1.5, y + 2.0];
     let right = [1.5, y + 2.0];
@@ -550,8 +534,6 @@ fn lens(y: f64) -> [Draw; 2] {
     ]
 }
 
-/// The nearest point of a hole's edge lies within the span of a concave
-/// arc of the exterior.
 #[test]
 fn a_line_beside_an_arc_meets_it() {
     meets_by_gap("linearc", |gap| {
@@ -579,8 +561,6 @@ fn a_line_beside_an_arc_meets_it() {
     });
 }
 
-/// A corner of a hole lies inside the circle of an arc of the exterior,
-/// its edges running away from the arc.
 #[test]
 fn a_line_end_beside_an_arc_meets_it() {
     meets_by_gap("cornerarc", |gap| {
@@ -592,8 +572,6 @@ fn a_line_end_beside_an_arc_meets_it() {
     });
 }
 
-/// The corner where the two arcs of a lens hole meet lies beside a line
-/// of the exterior.
 #[test]
 fn an_arc_end_beside_a_line_meets_it() {
     meets_by_gap("arcline", |gap| {
@@ -605,8 +583,6 @@ fn an_arc_end_beside_a_line_meets_it() {
     });
 }
 
-/// The corner where the two arcs of a lens hole meet lies beside the
-/// exterior circle.
 #[test]
 fn an_arc_end_beside_an_arc_meets_it() {
     meets_by_gap("arcarc", |gap| {
@@ -618,8 +594,6 @@ fn an_arc_end_beside_an_arc_meets_it() {
     });
 }
 
-/// Holes stand in the order of their smallest curve: a slot drawn around a
-/// round hole comes first, although its last curve comes after the circle.
 #[test]
 fn holes_stand_in_the_order_of_their_smallest_curve() {
     let id = feature_id("holeorder");
@@ -649,7 +623,6 @@ fn holes_stand_in_the_order_of_their_smallest_curve() {
     assert_eq!(curves_of, [vec![0], vec![1, 2, 3, 5], vec![4]]);
 }
 
-/// One side of a prism loop, from its corner to the next corner.
 #[derive(Clone, Copy)]
 pub(super) enum Side {
     Line,
@@ -960,7 +933,6 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
     ir
 }
 
-/// A curve of a source sketch, in mm.
 #[derive(Clone, Copy)]
 pub(super) enum Stroke {
     Line([f64; 2], [f64; 2]),
@@ -969,13 +941,10 @@ pub(super) enum Stroke {
     Circle([f64; 2], f64),
 }
 
-/// `strokes` as the extrude's sketch `c0`, `c1`, ... over the prism of
-/// `loops`, extruded [`SIDE`] mm.
 pub(super) fn extruded(strokes: &[Stroke], loops: &[Vec<([f64; 2], Side)>]) -> CadIr {
     extruded_between(strokes, loops, [0.0, SIDE])
 }
 
-/// [`extruded`] with the prism from `z = levels[0]` to `z = levels[1]` mm.
 pub(super) fn extruded_between(
     strokes: &[Stroke],
     loops: &[Vec<([f64; 2], Side)>],
@@ -1015,8 +984,6 @@ pub(super) fn extruded_between(
     ir
 }
 
-/// A slot of half length 4 mm and radius 3 mm about the origin: bottom
-/// line, right arc, top line, left arc.
 pub(super) fn slot_strokes(center: [f64; 2], radius: f64) -> [Stroke; 4] {
     let [x, y] = center;
     [
@@ -1027,7 +994,6 @@ pub(super) fn slot_strokes(center: [f64; 2], radius: f64) -> [Stroke; 4] {
     ]
 }
 
-/// The prism loop of [`slot_strokes`], counterclockwise for an exterior.
 pub(super) fn slot_loop(center: [f64; 2], radius: f64, hole: bool) -> Vec<([f64; 2], Side)> {
     let [x, y] = center;
     let corners = [
@@ -1057,8 +1023,6 @@ pub(super) fn slot_loop(center: [f64; 2], radius: f64, hole: bool) -> Vec<([f64;
     }
 }
 
-/// The region identity record `N + 3` of the written `Extrude`, and the
-/// `Extrude` scope.
 fn regions(design: &super::super::roster::Segment) -> (Vec<u8>, u64) {
     let timeline = design.record(207);
     let scope = reference_at(timeline, 47);
@@ -1066,8 +1030,6 @@ fn regions(design: &super::super::roster::Segment) -> (Vec<u8>, u64) {
     (design.record(selection + 3).to_vec(), scope)
 }
 
-/// The loops of a region identity record: per loop, its entries' primary
-/// identities and traversal flags, and its exterior byte.
 fn stored_loops(regions: &[u8]) -> Vec<(Vec<(u64, u32)>, u8)> {
     assert_eq!(u32_at(regions, 32), 1, "one region group");
     let mut at = 40;
@@ -1090,8 +1052,6 @@ fn stored_loops(regions: &[u8]) -> Vec<(Vec<(u64, u32)>, u8)> {
     loops
 }
 
-/// The curve record of a line or arc side: its curve, sense, and the one
-/// curve that meets it at its first and at its second end.
 fn neighbours(record: &[u8]) -> (u64, u32, u64, u64) {
     assert_eq!((u32_at(record, 73), u32_at(record, 85)), (1, 1));
     (
@@ -1112,7 +1072,6 @@ fn surface_of<'a>(
     }
 }
 
-/// The axis of the cylinder named `token` in the plane and its radius.
 fn cylinder(faces: &[(String, SolvedSurfaceGeometry)], token: &str) -> ([f64; 2], f64) {
     match surface_of(faces, token) {
         SolvedSurfaceGeometry::Cylinder(cylinder) => {
@@ -1123,7 +1082,6 @@ fn cylinder(faces: &[(String, SolvedSurfaceGeometry)], token: &str) -> ([f64; 2]
     }
 }
 
-/// Whether the plane named `token` holds the model point `(x, y, 0)`.
 fn plane_holds(faces: &[(String, SolvedSurfaceGeometry)], token: &str, at: [f64; 2]) -> bool {
     match surface_of(faces, token) {
         SolvedSurfaceGeometry::Plane(plane) => {

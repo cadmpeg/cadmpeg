@@ -3,8 +3,6 @@
 use super::{paths, PathNode};
 use crate::test_support::{usdc_compressed_ints, with_root};
 
-/// The tree `/`, `/a`, `/a/b`, `/a.p`, `/c` with the tokens `a`, `b`, `p`,
-/// `c`.
 fn expected() -> Vec<Option<PathNode>> {
     let node = |parent, element, property| {
         Some(PathNode {

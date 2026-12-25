@@ -22,29 +22,20 @@ use crate::writer::generate::presentation::TypeRow;
 /// The relation ordinal of the first frame's null locus; the `j`-th frame of
 /// the container's frame run takes `j` more (f3d-open-items.md DR-917).
 const NULL_LOCUS_ORDINAL: u32 = 3;
-/// The prefix of a frame whose expression names a parameter.
 const FORMULA_PREFIX: &str = "fx: ";
-/// The source-kind suffix of a sketch's first dimension of a kind.
 const FIRST_SUFFIX: u32 = 2;
-/// The text frame's default style byte and values.
 const STYLE: u8 = 0;
 const STYLE_VALUES: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
-/// The text frame's style byte and values in a driven dimension.
 const DRIVEN_STYLE: u8 = 1;
 const DRIVEN_STYLE_VALUES: [f32; 4] = [0.25, 0.25, 0.25, 1.0];
-/// The text frame's byte before its zero byte.
 const TEXT_MARKER: u8 = 1;
-/// The text frame's origin and axes.
 const TEXT_ORIGIN: [f64; 3] = [0.0, 0.0, 0.0];
 const TEXT_AXES: [[f64; 3]; 2] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-/// The u32 of a linear kind block and its two f64 values.
 const LINEAR_KIND_WORD: u32 = 2;
 const LINEAR_KIND_VALUES: [f64; 2] = [0.0, 1.0];
-/// The flag byte of a radial and of a diameter measurement.
 const RADIAL_FLAG: u8 = 1;
 const DIAMETER_FLAG: u8 = 0;
 
-/// The frame type of `kind`.
 pub(super) const fn frame_row(kind: DimensionKind) -> TypeRow {
     match kind {
         DimensionKind::Aligned | DimensionKind::Horizontal | DimensionKind::Vertical => {
@@ -57,9 +48,6 @@ pub(super) const fn frame_row(kind: DimensionKind) -> TypeRow {
 }
 
 impl Item<'_> {
-    /// Each dimension's frame, parameter, owner and companion. `named` is
-    /// the number of relation ordinals each member has taken in the
-    /// relations.
     pub(super) fn dimensions(
         &self,
         out: &mut DesignRecords,
@@ -167,7 +155,6 @@ impl Item<'_> {
         Ok(())
     }
 
-    /// The measurement of the frame's type.
     fn measurement(
         &self,
         out: &mut DesignRecords,
@@ -234,21 +221,16 @@ impl Item<'_> {
     }
 }
 
-/// The arc point of an angular measurement.
 fn arc(measure: &Measure) -> Result<[f64; 2], CodecError> {
     measure
         .arc()
         .ok_or_else(|| CodecError::Malformed("an angular dimension between parallel lines".into()))
 }
 
-/// A sketch point as three f64 with `w = 0`.
 fn position(out: &mut DesignRecords, [u, v]: [f64; 2]) {
     out.f64(u).f64(v).f64(0.0);
 }
 
-/// The 91-byte text frame in the default style, or the driven style for a
-/// driven dimension, its origin at the sketch origin and its axes the sketch
-/// axes.
 fn text_frame(out: &mut DesignRecords, driven: bool) {
     let (style, values) = if driven {
         (DRIVEN_STYLE, DRIVEN_STYLE_VALUES)
@@ -267,8 +249,6 @@ fn text_frame(out: &mut DesignRecords, driven: bool) {
     }
 }
 
-/// The kind block: the text position and, in a linear frame, `u32 2` and
-/// two f64 values; then the kind mask.
 fn kind_block(out: &mut DesignRecords, dimension: &PlannedDimension) -> Result<(), CodecError> {
     match &dimension.measure {
         Measure::Linear { text, .. } => {

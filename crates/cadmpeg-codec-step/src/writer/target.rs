@@ -675,12 +675,6 @@ pub(crate) fn recover_tolerant_edges<'a>(
     })
 }
 
-/// What the STEP writer does with each model arena.
-///
-/// `Builder::note_unrepresented` in `export.rs` charges a specific loss for
-/// every arena or record the graph does not carry. Arenas charged as a whole
-/// are `Dropped`, the design features among them, whose joints have a loss of
-/// their own.
 fn coverage(schema: StepSchema) -> ArenaDispositions {
     use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     let ap242 = |supported: bool| if supported { Written } else { Reported };

@@ -151,11 +151,6 @@ impl Clone for ParasolidGroupMember {
     }
 }
 
-/// Retain primary GROUP records and closed membership from one source cursor.
-///
-/// Deltas records use partition pairing only for source namespace attribution.
-/// A record in an unpaired deltas stream remains exact native
-/// evidence but has no partition-local namespace assignment.
 #[cfg(test)]
 pub(super) fn parasolid_groups(
     streams: &[Stream],
@@ -515,7 +510,6 @@ pub(in crate::native) struct ParasolidDeltasEvents {
     pub(super) metadata: Vec<ParasolidDeltasMetadata>,
 }
 
-/// Retain every completely bounded event in every Parasolid deltas stream.
 #[cfg(test)]
 fn parasolid_deltas_events(streams: &[Stream]) -> ParasolidDeltasEvents {
     let delta_records = streams
@@ -532,7 +526,6 @@ fn parasolid_deltas_events(streams: &[Stream]) -> ParasolidDeltasEvents {
     parasolid_deltas_events_from_records(streams, delta_records).expect("bounded test deltas")
 }
 
-/// Format one deltas event identity.
 fn deltas_event_id(
     stream_ordinal: usize,
     kind: &'static str,
@@ -545,7 +538,6 @@ fn deltas_event_id(
     }
 }
 
-/// Materialize native records exclusively from the shared sequential owner.
 pub(super) fn parasolid_deltas_events_from_records(
     streams: &[Stream],
     mut owners: Vec<Option<DeltasRecords<'_>>>,
@@ -673,10 +665,6 @@ fn push_deltas_residual_span(
     Ok(())
 }
 
-/// Shared skeleton for Parasolid record families read from the cached per-stream
-/// record view. It owns the stream loop, the `nx:s{ordinal}:{ID_STEM}#{xmt}`
-/// identity, and the sort by identity; each family supplies only its cached row
-/// slice and its record constructor.
 pub(super) trait ParasolidStreamRecords {
     /// Cached row type read from the stream's record [`StreamView`].
     type Row: Copy;
@@ -707,9 +695,6 @@ fn parasolid_offset_record_id(
     format!("nx:s{stream_ordinal}:{stem}#{xmt}-{offset}")
 }
 
-/// Run the cached-view record skeleton for one family: map every cached row of
-/// every stream to a record, then sort by identity. Deltas and non-Parasolid
-/// streams hold empty views, so no per-stream guard is needed.
 pub(super) fn per_parasolid_stream<P: ParasolidStreamRecords>(
     parsed: &ParsedStreams,
 ) -> Result<Vec<P::Record>, CodecError> {
@@ -747,8 +732,6 @@ trait ParasolidScanRecords {
     fn id(record: &Self::Record) -> &str;
 }
 
-/// Run the fresh-scan record skeleton for one family on primary Parasolid
-/// streams, map each scanned row to a record, then sort by identity.
 fn per_parasolid_scan<P: ParasolidScanRecords>(
     streams: &[Stream],
 ) -> Result<Vec<P::Record>, CodecError> {
@@ -907,7 +890,6 @@ pub(super) struct ParasolidBlendBoundRecord {
     pub(super) inflated_offset: u64,
 }
 
-/// Decode complete typed source records for Parasolid blend-bound bridges.
 pub(super) fn parasolid_blend_bound_records(
     streams: &[Stream],
 ) -> Result<Vec<ParasolidBlendBoundRecord>, CodecError> {
@@ -1110,7 +1092,6 @@ mod term_use_identity_tests {
     }
 }
 
-/// Decode complete typed source records for Parasolid `term_use` endpoints.
 pub(super) fn parasolid_term_use_records(
     streams: &[Stream],
     parsed: &ParsedStreams<'_>,
@@ -1175,7 +1156,6 @@ pub(super) struct ParasolidSupportUvRecord {
     pub(super) inflated_offset: u64,
 }
 
-/// Decode complete typed source records for Parasolid support-UV arrays.
 pub(super) fn parasolid_support_uv_records(
     streams: &[Stream],
 ) -> Result<Vec<ParasolidSupportUvRecord>, CodecError> {
@@ -1227,7 +1207,6 @@ pub(super) struct ParasolidChartRecord {
     pub(super) inflated_offset: u64,
 }
 
-/// Decode every complete physical Parasolid chart source record.
 pub(super) fn parasolid_chart_records(
     streams: &[Stream],
 ) -> Result<Vec<ParasolidChartRecord>, CodecError> {
@@ -1841,7 +1820,6 @@ impl TryFrom<ParasolidEntity62UnicodeRecordWire> for ParasolidEntity62UnicodeRec
     }
 }
 
-/// Attribute-value records discovered by one pass over the Parasolid streams.
 pub(in crate::native) struct ParasolidEntityValueRecords {
     pub(super) integers: Vec<ParasolidEntity52IntegerRecord>,
     pub(super) doubles: Vec<ParasolidEntity53DoubleRecord>,
@@ -1926,7 +1904,6 @@ pub(super) struct ParasolidEntity51StructuredUse {
     pub(super) inflated_offset: u64,
 }
 
-/// Resolved registered class of one Parasolid type-81 attribute instance.
 #[derive(Debug, PartialEq, Eq)]
 #[cfg_attr(not(test), derive(Clone))]
 pub(super) struct ParasolidAttributeClassUse {
@@ -2100,25 +2077,16 @@ impl Clone for ParasolidAttributeFieldUse {
     }
 }
 
-/// Resolved class of one topology-owned Parasolid attribute instance.
 #[derive(Debug, PartialEq, Eq)]
 #[cfg_attr(not(test), derive(Clone))]
 pub(super) struct ParasolidTopologyAttributeClassUse {
-    /// Globally unique relation identity.
     pub(super) id: String,
-    /// Owning topology-to-attribute relation.
     pub(super) topology_attribute_reference: String,
-    /// Topology-owned type-81 attribute-instance record.
     pub(super) entity_51_record: String,
-    /// Resolved class relation for the attribute instance.
     pub(super) attribute_class_use: String,
-    /// Stream-local XMT of the matched type-80 definition.
     pub(super) definition_xmt: NonNullXmt,
-    /// Uniquely matched attribute definition.
     pub(super) attribute_definition: String,
-    /// Zero-based source stream ordinal.
     pub(super) stream_ordinal: u32,
-    /// Offset of the owning type-81 record in the inflated stream.
     pub(super) inflated_offset: u64,
 }
 
@@ -2193,7 +2161,6 @@ impl From<ParasolidTopologyAttributeClassUse> for ParasolidTopologyAttributeClas
     }
 }
 
-/// Retain named attribute-class declarations from all Parasolid streams.
 pub(super) fn parasolid_attribute_definitions(
     streams: &[Stream],
     parsed: &ParsedStreams<'_>,
@@ -2239,7 +2206,6 @@ pub(super) fn parasolid_attribute_definitions(
     Ok(records)
 }
 
-/// Decode every counted type-99 attribute field-name record.
 pub(super) fn parasolid_field_names_records(
     streams: &[Stream],
     parsed: &ParsedStreams<'_>,
@@ -2276,7 +2242,6 @@ pub(super) fn parasolid_field_names_records(
     Ok(records)
 }
 
-/// Resolve complete type-80 field-name lists through type-99 and character records.
 pub(super) fn parasolid_attribute_field_names(
     definitions: &[ParasolidAttributeDefinition],
     field_names: &[ParasolidFieldNamesRecord],
@@ -2383,7 +2348,6 @@ impl ParasolidStreamRecords for ParasolidBlendSurfaceRecord {
     }
 }
 
-/// Retain every non-null topology-to-attribute-list reference.
 pub(super) fn parasolid_topology_attribute_list_references(
     parsed: &ParsedStreams,
     entity_records: &[ParasolidEntity51Record],
@@ -2452,7 +2416,6 @@ pub(super) fn parasolid_topology_attribute_list_references(
     Ok(references)
 }
 
-/// Decode every framed type-81 entity/attribute-list record.
 pub(super) fn parasolid_entity_51_records(
     streams: &[Stream],
     parsed: &ParsedStreams<'_>,
@@ -2691,7 +2654,6 @@ pub(super) fn parasolid_entity_value_records_with_parsed(
     Ok(records)
 }
 
-/// Index values by `(stream ordinal, XMT)`; an identity seen twice maps to `None`.
 fn unique_by_identity<T: Copy>(
     entries: impl IntoIterator<Item = ((u32, u32), T)>,
 ) -> BTreeMap<(u32, u32), Option<T>> {
@@ -2707,7 +2669,6 @@ fn unique_by_identity<T: Copy>(
     values
 }
 
-/// A type-81 field reference that names a value record of its stream.
 struct Entity51ValueUse<'a, K> {
     id: String,
     entity: &'a ParasolidEntity51Record,
@@ -2717,9 +2678,6 @@ struct Entity51ValueUse<'a, K> {
     value_record: &'a str,
 }
 
-/// Join type-81 field references to the value records whose identity is unique
-/// in their stream, in the order of the use ids. A value states its stream
-/// ordinal, its identity, its kind and its record id.
 fn entity_51_value_uses<'a, K: Copy>(
     stem: &'static str,
     entities: &'a [ParasolidEntity51Record],
@@ -2756,7 +2714,6 @@ fn entity_51_value_uses<'a, K: Copy>(
     uses
 }
 
-/// Join type-81 reference slots to unique same-stream numeric value records.
 pub(super) fn parasolid_entity_51_numeric_uses(
     entities: &[ParasolidEntity51Record],
     integers: &[ParasolidEntity52IntegerRecord],
@@ -2794,7 +2751,6 @@ pub(super) fn parasolid_entity_51_numeric_uses(
         .collect()
 }
 
-/// Join type-81 reference slots to unique same-stream type-84 strings.
 pub(super) fn parasolid_entity_51_string_uses(
     entities: &[ParasolidEntity51Record],
     strings: &[ParasolidEntity54StringRecord],
@@ -2816,7 +2772,6 @@ pub(super) fn parasolid_entity_51_string_uses(
         .collect()
 }
 
-/// Join type-81 reference slots to unique same-stream structured value records.
 pub(super) fn parasolid_entity_51_structured_uses(
     entities: &[ParasolidEntity51Record],
     vectors: &[ParasolidEntityVectorRecord],
@@ -2876,7 +2831,6 @@ pub(super) fn parasolid_entity_51_structured_uses(
     .collect()
 }
 
-/// Resolve topology-owned attribute instances through their type-80 definition.
 pub(super) fn parasolid_topology_attribute_class_uses(
     topology_references: &[ParasolidTopologyAttributeListReference],
     entity_records: &[ParasolidEntity51Record],
@@ -2969,7 +2923,6 @@ pub(super) fn parasolid_topology_attribute_class_uses(
     uses
 }
 
-/// Resolve every type-81 attribute instance through its type-80 definition reference.
 pub(super) fn parasolid_attribute_class_uses(
     entities: &[ParasolidEntity51Record],
     definitions: &[ParasolidAttributeDefinition],
@@ -3007,7 +2960,6 @@ pub(super) fn parasolid_attribute_class_uses(
     uses
 }
 
-/// Assign uniquely resolved attribute values to declared type-80 fields.
 pub(super) fn parasolid_attribute_field_uses(
     class_uses: &[ParasolidAttributeClassUse],
     definitions: &[ParasolidAttributeDefinition],

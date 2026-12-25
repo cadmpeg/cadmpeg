@@ -3,7 +3,6 @@
 
 use super::Value;
 
-/// A parameter list built from its values, in source order.
 pub(super) trait ParameterValues {
     fn from_values(values: std::vec::Drain<'_, Value>) -> Self;
 }

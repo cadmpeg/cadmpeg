@@ -305,8 +305,6 @@ fn model_slots(
     Ok((slots.logical.checked_sub(bounding_begin) == Some(6)).then_some(()))
 }
 
-/// The active length unit name from a unit-system section's `string_xar`
-/// heap: the string that follows `Offset` in the name table.
 pub(crate) fn unit_length_name(data: &[u8]) -> Option<String> {
     let offset = unique_label(data, STRINGS)?;
     let count_offset = offset.checked_add(STRINGS.len())?;

@@ -153,11 +153,8 @@ pub(super) fn b5_edge_support_definition(
     }
 }
 
-/// Lifted endpoints keyed by surface, pcurve, and range bits.
 type LiftedEndpoints = HashMap<(u32, u32, [u64; 2]), Option<[[f64; 3]; 2]>>;
 
-/// Lifted support endpoints, evaluated once per support. A support whose
-/// range was reversed reads the reversed endpoints of its earlier lift.
 pub(super) struct SupportLifts<'a, 'ctx> {
     ctx: &'a cadmpeg_core::decode::DecodeContext<'ctx>,
     surfaces: &'a BTreeMap<u32, SurfacePlan>,
@@ -179,7 +176,6 @@ impl<'a, 'ctx> SupportLifts<'a, 'ctx> {
         }
     }
 
-    /// [`b5_support_endpoints`] of `support`.
     pub(super) fn endpoints(
         &self,
         support: &B5Support,
@@ -358,8 +354,6 @@ pub(super) fn b5_supports_follow_curve(
     Ok(true)
 }
 
-/// Emit the edges, their lifted 3D curves, and any procedural curve
-/// definitions, returning the map from native edge id to emitted [`EdgeId`].
 pub(super) fn emit_edges(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,

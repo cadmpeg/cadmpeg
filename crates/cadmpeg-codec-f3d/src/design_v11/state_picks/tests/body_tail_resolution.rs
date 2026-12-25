@@ -48,8 +48,6 @@ fn history_only_pair(
     .unwrap()
 }
 
-/// The IR in which the Remove Body `consumer` follows the creating scope
-/// `creator`, after which the bodies 5 and 6 are held.
 fn removal_ir(
     creator: &DesignParameterScope,
     consumer: &DesignParameterScope,
@@ -72,7 +70,6 @@ fn removal_ir(
     )
 }
 
-/// The first pick of `bodies` is `expected`, with no loss and a derived mark.
 #[track_caller]
 fn assert_bound(
     bodies: &SetSelection,
@@ -87,7 +84,6 @@ fn assert_bound(
         .any(|mark| mark.field.ends_with(".resolved") && mark.exactness == Exactness::Derived));
 }
 
-/// The first pick of `bodies` stays native with the unbound loss.
 #[track_caller]
 fn assert_unbound(bodies: &SetSelection, losses: &[LossNote]) {
     assert_eq!(picks(bodies)[0].resolved, None);
@@ -96,9 +92,6 @@ fn assert_unbound(bodies: &SetSelection, losses: &[LossNote]) {
         .any(|loss| loss.code == F3dLossCode::FeatureBodyTailUnbound.kind()));
 }
 
-/// With `two_histories`, a second history stores states of the same
-/// identities, no scope is bound to a history, and the blob name of the
-/// history-only pair selects the history.
 fn history_only_multi_body_insertion(two_histories: bool) {
     let creator = with_states(scope_at(DesignFeatureKind::Split, CREATOR), 1, 0);
     let consumer = with_states(scope_at(DesignFeatureKind::RemoveBody, SCOPE), 2, 1);

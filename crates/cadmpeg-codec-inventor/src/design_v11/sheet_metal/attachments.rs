@@ -22,9 +22,6 @@ use crate::feature::sheet_metal::flange::{Flange, FlangeKind};
 use crate::feature::{FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind};
 use crate::pmdc::PmDcReference;
 
-/// The contour flange of the attached plate `source` under `parent`.
-/// `witness` gives the witness of the attachment edge with a selector
-/// source.
 pub(crate) fn definition<'a>(
     parent: &Flange,
     source: &PmDcFeature,
@@ -217,8 +214,6 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// The witness of the edge with selector source `selector` of the plate's
-/// attachment, where the attachment holds one sample of it.
 fn witness(attachment: &EdgeRead, selector: u32) -> Option<Witness> {
     let mut samples = attachment
         .input_edges()

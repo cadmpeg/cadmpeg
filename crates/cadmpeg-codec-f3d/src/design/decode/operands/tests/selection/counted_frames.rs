@@ -705,7 +705,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
     });
 }
 
-/// Build a 240-byte selection member with synthetic values.
 fn plain_extrude_scope() -> DesignParameterScope {
     DesignParameterScope::try_new(
         crate::records::feature::scope::DesignParameterScopeDraft {
@@ -745,8 +744,6 @@ fn plain_extrude_scope() -> DesignParameterScope {
     .unwrap()
 }
 
-/// A plain-reference group with one member and `separator` between its two
-/// nested-record references.
 fn plain_group_bytes(separator: &[u8]) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"331", 100);

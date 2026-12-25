@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic `moCompRefPlane_c` plane records (`sldprt.md` §2).
 
-/// The second frame of a test record.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Second {
     /// No second frame: the trailer follows the scale.
@@ -13,10 +12,6 @@ pub(crate) enum Second {
     Rotation([f64; 9]),
 }
 
-/// A principal-plane component record with the feature number `3`, the
-/// selector `selector`, the row-major matrix `matrix`, a zero translation and
-/// the scale `1`, then `second`, the trailer kind `4` and the sentinel, and
-/// eight zero bytes.
 pub(crate) fn principal_record_bytes(selector: u32, matrix: [f64; 9], second: Second) -> Vec<u8> {
     use crate::layout::compact_principal_plane_component as layout;
     let mut record = vec![0u8; layout::TRAILER_RESERVED];
@@ -50,7 +45,5 @@ pub(crate) fn principal_record_bytes(selector: u32, matrix: [f64; 9], second: Se
     record
 }
 
-/// Top turned a quarter turn: u = (0,0,-1), v = (-1,0,0), n = (0,1,0).
 pub(crate) const TOP_TURNED: [f64; 9] = [0.0, -1.0, 0.0, 0.0, 0.0, 1.0, -1.0, 0.0, 0.0];
-/// A quarter turn about the third axis.
 pub(crate) const QUARTER_TURN: [f64; 9] = [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];

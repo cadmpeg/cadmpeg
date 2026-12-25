@@ -5,8 +5,6 @@ use crate::test_support::{indexed_header, lp_ascii, push_marked_reference, with_
 
 const SELECTION: u32 = 92;
 
-/// The operation-identity record of an operand, with a `flag` property of the
-/// type `flag.0` and the value `flag.1`.
 fn operand(flag: Option<(&str, &[u8])>) -> Vec<u8> {
     let mut record = Vec::new();
     indexed_header(&mut record, *b"283", 91);

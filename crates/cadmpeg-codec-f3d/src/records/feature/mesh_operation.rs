@@ -4,7 +4,6 @@
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
-/// The kind of a scope that cuts mesh bodies with a plane.
 pub(crate) const PLANE_CUT_KIND: &str = "MeshPlaneCut";
 
 /// The scope fields of one mesh operation. A record index is absent where the
@@ -87,7 +86,6 @@ pub(crate) enum DesignMeshSettings {
 }
 
 impl DesignMeshSettings {
-    /// The kind of the scope that stores these settings.
     pub(crate) fn scope_kind(self) -> &'static str {
         match self {
             Self::Combine { .. } => "MeshCombine",

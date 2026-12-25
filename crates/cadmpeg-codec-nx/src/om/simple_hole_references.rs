@@ -55,7 +55,6 @@ impl ReferencePair {
     }
 }
 
-/// Decode both pairs without discarding their tagged token encodings.
 pub(crate) fn simple_hole_repeated_scalar_lane_block_references(
     record: OperationPayload<'_>,
 ) -> Option<[ReferencePair; 2]> {

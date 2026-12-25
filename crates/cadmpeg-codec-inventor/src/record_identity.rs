@@ -53,7 +53,6 @@ impl RecordIdentity {
         )
     }
 
-    /// The identity key of this record: `{segment_token}-{record_ordinal}`.
     pub(crate) fn key(&self) -> Result<IdentityKey, CodecError> {
         let key = format!("{}-{}", self.segment_token, self.record_ordinal);
         IdentityKey::try_new(key).map_err(CodecError::malformed)
@@ -90,7 +89,6 @@ impl<T> Located<T> {
 
 #[cfg(test)]
 impl<T> Located<T> {
-    /// Change the payload of a test fixture in place.
     pub(crate) fn edit(&mut self, change: impl FnOnce(&mut T)) {
         change(&mut self.payload);
     }
@@ -116,7 +114,6 @@ pub(crate) fn push_record<T>(
     Ok(())
 }
 
-/// Admit a record whose body the decoder does not read, keeping its identity.
 pub(crate) fn push_identity(
     ctx: &DecodeContext<'_>,
     records: &mut Vec<RecordIdentity>,

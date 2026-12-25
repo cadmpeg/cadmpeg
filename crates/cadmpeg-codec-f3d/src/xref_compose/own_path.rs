@@ -21,7 +21,6 @@ use crate::tree::{pose_below, InstanceTree};
 use crate::xref::operation_pose::agree;
 use crate::xref_compose::operation_pose::Projection;
 
-/// The local owners of an instance, innermost first.
 struct Owners {
     records: Vec<u64>,
     /// Whether every owner below the root occurrence has a record.
@@ -36,7 +35,6 @@ impl Owners {
     }
 }
 
-/// The instance tree of a document and the record of each local occurrence.
 struct Tree<'a> {
     occurrences: &'a [Occurrence],
     instances: InstanceTree,
@@ -56,7 +54,6 @@ impl<'a> Tree<'a> {
         }
     }
 
-    /// The owners of the instance at `position`.
     fn owners(&self, position: usize) -> Result<Owners, CodecError> {
         let mut owners = Owners {
             records: Vec::new(),
@@ -82,18 +79,12 @@ impl<'a> Tree<'a> {
     }
 }
 
-/// An instance at a pose that a record of its complete occurrence chain
-/// states: an own component path, or an operation table beside superseded own
-/// component paths.
 #[derive(Clone, Copy)]
 pub(crate) struct OwnPlaced {
     pub(crate) position: usize,
-    /// The occurrence whose frame the pose stands in; `None` for the root
-    /// component of the document.
     pub(crate) frame: Option<usize>,
 }
 
-/// The external occurrences that their own component paths place.
 struct Placed {
     /// The occurrences that a stored pose places, those of the operation
     /// tables included.
@@ -101,11 +92,6 @@ struct Placed {
     own: Vec<OwnPlaced>,
 }
 
-/// Places the external occurrences at the poses of their own component paths,
-/// then the members of the rigid groups. `operations` is what the operation
-/// tables placed, and `superseded` names the local occurrence carriers whose
-/// two-element component path gives no pose. Returns the occurrences that a
-/// stored pose places.
 pub(crate) fn place_with_rigid_groups(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -130,9 +116,6 @@ pub(crate) fn place_with_rigid_groups(
     Ok(placed.protected)
 }
 
-/// Runs `place_groups`, which places the members of the rigid groups. An
-/// instance of `placed` keeps its pose when a group places one of its owners.
-/// `instance_scopes` names the placement that each member occurrence sits in.
 pub(crate) fn keep_own_poses(
     ir: &mut cadmpeg_ir::CadIr,
     instance_scopes: &BTreeMap<OccurrenceId, String>,
@@ -185,8 +168,6 @@ pub(crate) fn keep_own_poses(
     Ok(())
 }
 
-/// Places the external occurrences at the poses of their own component paths,
-/// relative to their owners.
 fn place(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -309,8 +290,6 @@ fn place(
     Ok(placed)
 }
 
-/// Whether an instance stands at the document root at the pose of its own path
-/// with an owner chain, because its owner is not known.
 fn at_chain_pose(reference: &XrefReference, instance: &Occurrence, owners: &Owners) -> bool {
     owners.complete
         && owners.records.is_empty()

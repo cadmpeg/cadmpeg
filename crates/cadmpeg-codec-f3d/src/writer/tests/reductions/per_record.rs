@@ -106,12 +106,8 @@ fn a_subset_that_cannot_be_restated_on_its_source_is_written_as_its_cache() {
     assert!(agree(&written, &cache), "{written:#}\n{cache:#}");
 }
 
-/// The largest difference between a written number and the number it
-/// states.
 const EPS_WRITTEN_VALUE: f64 = 1.0e-9;
 
-/// Whether `written` has the shape of `stated` and every number in it is
-/// within [`EPS_WRITTEN_VALUE`] of the number it states.
 fn agree(written: &serde_json::Value, stated: &serde_json::Value) -> bool {
     use serde_json::Value;
     match (written, stated) {
@@ -136,8 +132,6 @@ fn agree(written: &serde_json::Value, stated: &serde_json::Value) -> bool {
     }
 }
 
-/// The source-less document of a design holding the configuration rule
-/// `name`.
 fn with_configuration_rule(name: &str) -> CadIr {
     let decoded = F3dCodec
         .decode(

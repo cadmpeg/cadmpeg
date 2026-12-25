@@ -293,7 +293,6 @@ fn decode_reports_unclassified_bounded_offset_store_controls() {
     }));
 }
 
-/// One closed edge on a synthesized vertex, with its one loop and coedge.
 #[track_caller]
 fn assert_synthesized_closed_edge(ir: &cadmpeg_ir::document::CadIr) {
     let edge = ir.geometry.edges.first().expect("closed edge");
@@ -439,19 +438,7 @@ fn decode_keeps_a_closed_edge_whose_partner_fin_has_no_links() {
     put_ref(&mut stream, fin + 12, 1);
     put_ref(&mut stream, fin + 14, 20);
 
-    stream.extend(fin_record(
-        20,
-        [
-            1, // not a loop member
-            1, // no forward link
-            1, // no backward link
-            1, // null vertex
-            7, // partner fin
-            8, // same edge
-            9, // same curve
-        ],
-        b'-',
-    ));
+    stream.extend(fin_record(20, [1, 1, 1, 1, 7, 8, 9], b'-'));
 
     let result = decode_prt(prt_with_partition(&stream));
 
@@ -469,19 +456,7 @@ fn decode_aliases_partner_closed_null_vertex_fin_to_edge_start() {
     put_ref(&mut stream, fin + 12, 1);
     put_ref(&mut stream, fin + 14, 20);
 
-    stream.extend(fin_record(
-        20,
-        [
-            1,  // radial partner is not a loop member
-            20, // self-forward closed endpoint
-            20, // self-backward closed endpoint
-            1,  // null vertex
-            7,  // partner fin
-            8,  // same edge
-            9,  // same curve
-        ],
-        b'+',
-    ));
+    stream.extend(fin_record(20, [1, 20, 20, 1, 7, 8, 9], b'+'));
 
     let result = decode_prt(prt_with_partition(&stream));
 
@@ -1406,8 +1381,6 @@ fn graph_reads_the_swept_surface_section_and_direction() {
     assert_eq!(swept[0].pos, 0);
 }
 
-/// The graph of one spun surface whose first parameter bound is `first_bound`
-/// and whose other three bounds are missing.
 fn spun_surface_graph(first_bound: f64) -> cadmpeg_parasolid::xt::topology::Graph {
     let mut stream = record(68, 165);
     put_ref(&mut stream, 2, 11);

@@ -43,9 +43,6 @@ fn oriented_plane(ir: &CadIr, carriers: &SourceUnitCarriers, id: u32) -> Option<
     })
 }
 
-/// The faces a shell removes: the affected-geometry roster where the feature
-/// stores one, else the face its entity table references without an offset. The
-/// flag tells the second source from the first.
 pub(super) fn removed_faces(
     scan: &ContainerScan,
     feature_id: u32,
@@ -76,9 +73,6 @@ pub(super) fn removed_faces(
     }))
 }
 
-/// The preceding surface of the only related-form class-214 entry, where the
-/// table holds a class-210 link and it is the only result surface without one
-/// among the producers of the named and the linked surfaces.
 fn referenced_removed_face(scan: &ContainerScan, feature_id: u32) -> Option<u32> {
     let entries = || {
         scan.features
@@ -129,8 +123,6 @@ fn referenced_removed_face(scan: &ContainerScan, feature_id: u32) -> Option<u32>
     Some(removed)
 }
 
-/// Infer the wall side from the offset plane walls, whose source-unit carriers
-/// are oriented, and the wall dimension.
 pub(super) fn wall_side(
     scan: &ContainerScan,
     feature_id: u32,

@@ -7,7 +7,6 @@ use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 
 use crate::placement::NAME_MARKER;
 
-/// The unit that each stored unit name selects.
 const UNIT_NAMES: [(&str, Quantity, UnitSymbol); 10] = [
     ("Millimeters", Quantity::Length, UnitSymbol::Mm),
     ("Centimeters", Quantity::Length, UnitSymbol::Cm),
@@ -21,7 +20,6 @@ const UNIT_NAMES: [(&str, Quantity, UnitSymbol); 10] = [
     ("Pounds", Quantity::Mass, UnitSymbol::Lb),
 ];
 
-/// The SI scale of each unit that an entry's scale can select.
 const UNIT_SCALES: [(f64, Quantity, UnitSymbol); 10] = [
     (0.001, Quantity::Length, UnitSymbol::Mm),
     (0.01, Quantity::Length, UnitSymbol::Cm),
@@ -39,14 +37,10 @@ const UNIT_SCALES: [(f64, Quantity, UnitSymbol); 10] = [
     (0.453_592_37, Quantity::Mass, UnitSymbol::Lb),
 ];
 
-/// Relative agreement of a stored SI scale with the scale of a unit.
 const EPS_SCALE_RELATIVE: f64 = 1.0e-9;
 
-/// Strings in one unit entry: the name, the abbreviation, and the precision.
 const ENTRY_STRINGS: usize = 3;
 
-/// Entry positions of the scene length, angle, and mass units. The entry at
-/// position 2 is the second length entry.
 const SCENE_ENTRIES: [(usize, Quantity); 3] = [
     (0, Quantity::Length),
     (1, Quantity::Angle),
@@ -70,16 +64,12 @@ impl Quantity {
     }
 }
 
-/// One unit entry: the f64 before its name, and its name.
 #[derive(Debug, PartialEq)]
 struct Entry {
     scale: Option<f64>,
     name: String,
 }
 
-/// The scene units, a note for each scene entry whose name the table does
-/// not hold, and a note for each scene entry whose stored scale contradicts
-/// its name.
 #[derive(Debug, Default)]
 pub(crate) struct SceneUnits {
     pub(crate) units: Option<UnitSystem>,
@@ -87,8 +77,6 @@ pub(crate) struct SceneUnits {
     pub(crate) conflicts: Vec<String>,
 }
 
-/// The scene unit system: the units of the first length entry, the angle
-/// entry, and the mass entry.
 pub(crate) fn scene_units(payload: &[u8]) -> SceneUnits {
     let entries = entries(payload);
     let mut scene = SceneUnits::default();
@@ -148,7 +136,6 @@ pub(crate) fn scene_units(payload: &[u8]) -> SceneUnits {
     scene
 }
 
-/// The unit of `quantity` whose SI scale is `scale`.
 fn unit_of_scale(scale: f64, quantity: Quantity) -> Option<UnitSymbol> {
     UNIT_SCALES
         .iter()
@@ -156,8 +143,6 @@ fn unit_of_scale(scale: f64, quantity: Quantity) -> Option<UnitSymbol> {
         .map(|(.., symbol)| *symbol)
 }
 
-/// The unit entries in stored order: each run of three adjacent strings,
-/// with the f64 that precedes its first string.
 fn entries(payload: &[u8]) -> Vec<Entry> {
     let mut entries = Vec::new();
     let mut run: Vec<(usize, String)> = Vec::new();
@@ -187,7 +172,6 @@ fn entries(payload: &[u8]) -> Vec<Entry> {
     entries
 }
 
-/// Records `run` as an entry when it holds the three strings of one.
 fn close_run(payload: &[u8], run: &mut Vec<(usize, String)>, entries: &mut Vec<Entry>) {
     if run.len() == ENTRY_STRINGS {
         let (at, name) = run.swap_remove(0);

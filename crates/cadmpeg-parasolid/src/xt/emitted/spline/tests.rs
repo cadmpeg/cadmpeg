@@ -121,9 +121,6 @@ fn patch_shape_counts_do_not_narrow_to_the_native_multiplicity_width() {
     assert_eq!(multiplicities, [count, 1]);
 }
 
-/// A rational pole whose coordinate times its weight overflows declines
-/// the patch, where its homogeneous coordinate was written as an
-/// infinity.
 #[test]
 fn a_pole_whose_weighted_coordinate_overflows_declines_the_patch() {
     let point = FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0e300, 0.0, 0.0)).unwrap();
@@ -161,8 +158,6 @@ fn missing_surface_knot_arrays_decline_the_patch() {
     );
 }
 
-/// A second array with the pole attribute of the curve comes first and holds
-/// the poles of another curve.
 #[test]
 fn a_curve_patch_goes_into_the_pole_array_that_holds_the_curve() {
     let curve = |height: f64, end: f64| {

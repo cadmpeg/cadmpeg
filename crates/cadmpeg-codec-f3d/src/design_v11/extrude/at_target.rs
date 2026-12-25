@@ -19,8 +19,6 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 const NEAREST: u32 = 1;
 const FARTHEST: u32 = 2;
 
-/// State for each target of `span` whether its side ends at the farthest place.
-/// The side `last` ends the span, and the sides `at_body` end at a body.
 pub(super) fn state(
     stored: &DesignExtrudeScope,
     last: usize,
@@ -75,7 +73,6 @@ pub(super) fn state(
     }
 }
 
-/// Whether a member of the target `group` is a whole-body recipe.
 pub(super) fn names_a_body(
     group: Option<&DesignConstructionOperandGroup>,
     source: &Source<'_>,
@@ -90,7 +87,6 @@ pub(super) fn names_a_body(
     })
 }
 
-/// Whether `target` is one plane face. The profile meets it at one place.
 fn is_one_plane(target: &SetSelection) -> bool {
     let (Picks::Named(members)
     | Picks::Rule {

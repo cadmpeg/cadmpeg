@@ -8,7 +8,6 @@ use crate::unknown::part::Cause;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-/// The entity or value occurrence class.
 #[derive(Debug, Clone, Copy)]
 enum OccurrencePrefix {
     Entity,
@@ -1059,8 +1058,6 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         }
     }
 
-    /// A token that the grammar admits and whose value the reader holds no
-    /// form for.
     fn unrepresentable(offset: usize, message: &str) -> LexError {
         LexError {
             cause: Cause::Undecoded,
@@ -1097,13 +1094,11 @@ impl HexDigit {
         }))
     }
 
-    /// The four bits the digit names, 0 through 15.
     const fn nibble(self) -> u8 {
         self.0
     }
 }
 
-/// The end of `expected` at `at`, with control bytes skipped.
 fn match_exact_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
     match_bytes_ignoring_controls(input, at, expected, u8::eq)
 }
@@ -1114,8 +1109,6 @@ fn match_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<u
     match_bytes_ignoring_controls(input, at, expected, u8::eq_ignore_ascii_case)
 }
 
-/// Matches `expected` at `at`, skipping control bytes. Returns the offset after
-/// the match.
 fn match_bytes_ignoring_controls(
     input: &[u8],
     mut at: usize,

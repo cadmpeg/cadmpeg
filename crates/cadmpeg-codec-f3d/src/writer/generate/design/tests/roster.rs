@@ -8,7 +8,6 @@ use std::io::{Cursor, Read};
 
 use super::{loss, residual_note, scoped_cube, u32_at, u64_at, write_bytes};
 
-/// One segment's `MetaStream` fields and its `BulkStream`.
 pub(super) struct Segment {
     short_name: String,
     id: u32,
@@ -26,8 +25,6 @@ pub(super) struct Segment {
     bulk: Vec<u8>,
 }
 
-/// The indices of the records of `design` whose type GUID starts with
-/// `prefix`, in primary table order.
 pub(super) fn records_of(design: &Segment, prefix: &str) -> Vec<u64> {
     design
         .primary
@@ -131,7 +128,6 @@ pub(super) fn segment(archive: &[u8], folder: &str) -> Segment {
 }
 
 impl Segment {
-    /// The bytes of record `index`, bounded by the next primary entry.
     pub(super) fn record(&self, index: u64) -> &[u8] {
         let position = self
             .primary
@@ -148,7 +144,6 @@ impl Segment {
         &self.bulk[start..end]
     }
 
-    /// The type GUID and version of record `index`.
     pub(super) fn type_of(&self, index: u64) -> (&str, u32) {
         self.types
             .iter()
@@ -159,7 +154,6 @@ impl Segment {
             )
     }
 
-    /// The record indices of the type `guid`, each with the type's version.
     pub(super) fn records_of(&self, guid: &str) -> Vec<(u64, u32)> {
         self.types
             .iter()
@@ -229,7 +223,6 @@ fn f64_at(bytes: &[u8], at: usize) -> f64 {
     f64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes"))
 }
 
-/// The written user parameters: the count of the parameter collection.
 fn parameters(design: &Segment) -> u64 {
     u64::from(u32_at(design.record(17), 46))
 }
@@ -535,12 +528,10 @@ fn the_home_camera_fits_the_body_box() {
     }
 }
 
-/// The three components of the vector at `at` in `record`.
 fn vector_at(record: &[u8], at: usize) -> [f64; 3] {
     [0, 1, 2].map(|axis| f64_at(record, at + 8 * axis))
 }
 
-/// The largest difference between a stored and an expected direction component.
 const EPS_DIRECTION: f64 = 1e-9;
 
 fn assert_vector(found: [f64; 3], expected: [f64; 3]) {
@@ -654,7 +645,6 @@ fn two_writes_are_identical() {
     assert!(first == second, "the archive is a function of the document");
 }
 
-/// The `(target, segment)` of the cross-segment reference at `at`.
 fn cross(record: &[u8], at: usize) -> (u64, u32) {
     assert_eq!((record[at], record[at + 9], record[at + 10]), (1, 0, 1));
     (u64_at(record, at + 1), u32_at(record, at + 11))
@@ -814,7 +804,6 @@ fn every_cross_segment_reference_names_its_stated_target() {
     assert_eq!(u64_at(design.record(3), after_name + 2), 43);
 }
 
-/// `name` with each lowercase 36-character GUID replaced by `<uuid>`.
 fn masked(name: &str) -> String {
     let is_guid = |text: &str| {
         text.len() == 36
@@ -882,7 +871,6 @@ fn the_archive_holds_the_stated_members() {
     }
 }
 
-/// The flags word and the `scale` of a binary ASM stream.
 fn stream_header(stream: &[u8]) -> (u64, f64) {
     let mut at = 47;
     for _ in 0..3 {

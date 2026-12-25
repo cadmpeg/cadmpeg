@@ -96,7 +96,6 @@ pub(super) fn registered_face_operand_frame(
     })
 }
 
-/// Decode face-recipe operand frames named by grouped and direct feature references.
 pub(crate) fn decode_face_operands(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,

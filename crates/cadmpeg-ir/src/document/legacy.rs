@@ -3,15 +3,12 @@
 
 use super::IR_VERSION;
 
-/// What a wire 10 reader must change to read the current wire.
 const WIRE_10_CHANGES: &str = "wire 11 writes each enum value's variant under `kind` and a non-struct payload \
      under `value`, omits a `None` option and refuses `null`, writes every list, map, and set and every \
      default value, writes `units` with `length`, `angle`, `mass`, and `time`, always writes `fragment`, \
      holds the topology arenas under `geometry` instead of `model`, records `scope` instead of \
      `decode_depth`, and writes `design`";
 
-/// The `model` members that earlier builds of wire 11 wrote and the current
-/// wire does not state: the arenas of the design model before `design`.
 const EARLIER_DESIGN_ARENAS: [&str; 14] = [
     "assembly_joints",
     "configurations",
@@ -29,9 +26,6 @@ const EARLIER_DESIGN_ARENAS: [&str; 14] = [
     "spreadsheets",
 ];
 
-/// The refusal of a `model` member that names an arena the wire omits,
-/// given the reader's refusal `message`. Earlier builds of wire 11 wrote these
-/// arenas.
 pub(super) fn omitted_arena_refusal(message: &str) -> Option<String> {
     let arena = EARLIER_DESIGN_ARENAS.iter().find(|arena| {
         message.contains(&format!(
@@ -44,8 +38,6 @@ pub(super) fn omitted_arena_refusal(message: &str) -> Option<String> {
     ))
 }
 
-/// The hint a read reports with an ignored `model` member that names an
-/// arena of an earlier wire 11 document.
 pub(super) fn omitted_arena_hint(key: &str) -> String {
     if EARLIER_DESIGN_ARENAS.contains(&key) {
         format!(
@@ -57,16 +49,13 @@ pub(super) fn omitted_arena_hint(key: &str) -> String {
     }
 }
 
-/// What a wire 9 reader must change to read wire 10.
 const WIRE_9_CHANGES: &str = "wire 10 names the trailing pair of an ASM inline pcurve `uv_offset` in place \
      of `parameter_range`, adds an optional `uv_offset` to the general pcurve form, and adds the root \
      members `fragment` and `repro` and the `point_clouds` arena";
 
-/// What a wire 8 reader must change to read wire 9.
 const WIRE_8_CHANGES: &str =
     "wire 9 lists the sketches a product definition owns in `ProductDefinition.sketches`";
 
-/// The refusal of a document whose `ir_version` is not [`IR_VERSION`].
 pub(super) fn unsupported_version(version: Option<&serde_json::Value>) -> String {
     let Some(version) = version else {
         return format!("no `ir_version`; expected {IR_VERSION}");
@@ -85,7 +74,6 @@ mod tests {
 
     use super::super::CadIr;
 
-    /// `examples::unit_cube` as the wire 10 writer wrote it.
     const WIRE_10_UNIT_CUBE: &str = concat!(
         r#"{"ir_version":"10","decode_depth":"full","units":{"length":"millimeter"},"tolerances":{""#,
         r#"linear":1e-6,"angular":1e-10},"model":{"bodies":[{"id":"synthetic:cube:body#0","kind":"s"#,
@@ -249,7 +237,6 @@ mod tests {
         r#"layers":[]},"native":{}}"#,
     );
 
-    /// The refusal of `document` contains `refusal` and names each of `changes`.
     #[track_caller]
     fn assert_refusal_names(document: &str, refusal: &str, changes: &[&str]) -> String {
         let error = CadIr::from_json(document).unwrap_err().to_string();

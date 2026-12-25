@@ -35,8 +35,6 @@ pub struct StepCodec {
 impl EncoderBackend for StepCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "STEP";
-    /// Writes B-rep, product structure, presentation and PMI; design arenas are
-    /// reported as omitted, not read.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
@@ -45,8 +43,6 @@ impl EncoderBackend for StepCodec {
     const TARGET: Catalog =
         cadmpeg_ir::write_catalog!(StepSchema::TARGETS, Some(StepSchema::DEFAULT_INDEX));
 
-    /// Synthesis-only encoder. Every emitted schema stamps object-identifier
-    /// arcs, so an off-catalog STEP source is written as the catalog default.
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
@@ -194,8 +190,6 @@ impl StepCodec {
     }
 }
 
-/// One Part 21 exchange as `inspect` sees it: its single classification and
-/// the container facts every packaging of it reports.
 struct InspectedExchange {
     matched: DialectMatch,
     entries: Vec<ContainerEntry>,
@@ -586,8 +580,6 @@ fn ascii_starts_with(value: &[u8], prefix: &[u8]) -> bool {
             .all(|(value, prefix)| value.eq_ignore_ascii_case(prefix))
 }
 
-/// The local name and attributes of the root element within the first 4096
-/// bytes.
 fn xml_root(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     let bytes = &bytes[..bytes.len().min(4096)];
     let (name, attributes) = xml_root_start_tag(bytes)?;

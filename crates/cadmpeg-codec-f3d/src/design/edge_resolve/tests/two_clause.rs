@@ -24,9 +24,6 @@ fn an_edge_of_the_tail_alone_is_stored_and_marked() {
     assert_eq!(loaded, operand);
 }
 
-/// The operands with the record indices 100, 101 and so on, and their group.
-/// Each entry gives the edge of the tail and the edge of another rule, with
-/// the state.
 fn group_of(
     members: &[(Option<i64>, Option<i64>, i64)],
 ) -> (DesignConstructionOperandGroup, Vec<DesignEdgeOperand>) {
@@ -109,8 +106,6 @@ fn a_group_stores_the_edges_that_only_the_tail_selects() {
     );
 }
 
-/// A member with an edge of another rule, in this or another state, and a
-/// member without an edge are not part of the selection.
 #[test]
 fn a_group_selection_of_the_tail_leaves_the_other_members_out() {
     for other in [(None, Some(20), 4), (None, Some(20), 5), (None, None, 4)] {
@@ -132,7 +127,6 @@ fn a_group_without_an_edge_of_the_tail_alone_or_with_two_states_stores_none() {
     );
 }
 
-/// A member whose words match both grammars has the edge as its own edge.
 #[test]
 fn a_group_selection_marks_a_member_of_both_grammars() {
     let both = (Some(20), Some(20), 5);

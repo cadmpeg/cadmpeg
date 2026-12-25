@@ -6,7 +6,6 @@ use crate::history;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 
-/// Validate persistent body links and their history ordering.
 pub(super) fn validate_body_links(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let ir = ctx.ir;
@@ -50,7 +49,6 @@ pub(super) fn validate_body_links(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>
     }
 }
 
-/// Validate persistent subentity tags and their group ordering.
 pub(super) fn validate_subentity_tags(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let ir = ctx.ir;
@@ -117,7 +115,6 @@ pub(super) fn validate_subentity_tags(ctx: &Ctx<'_, '_>, findings: &mut Vec<Find
     }
 }
 
-/// Validate each ASM history graph as a coherent state chain.
 pub(super) fn validate_history_graphs(ctx: &Ctx, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     if ctx.ir.fragment

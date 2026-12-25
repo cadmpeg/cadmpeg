@@ -189,7 +189,6 @@ fn controller_design_resolves_brep_picks_across_feature_families() {
     );
 }
 
-/// The picks of the start faces and the geometry limits of `extrude`.
 fn extrude_extent_picks(extrude: &Extrude) -> Vec<&Picked> {
     let mut selections = Vec::new();
     if let Some(ExtrudeOrigin::Faces { faces, .. }) = &extrude.origin {

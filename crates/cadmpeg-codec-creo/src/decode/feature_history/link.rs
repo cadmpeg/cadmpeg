@@ -129,9 +129,6 @@ pub(in super::super) fn generated_profile_entry_is_admissible(
         })
 }
 
-/// The source of the one cylinder of a complete section's sweep table that also
-/// retains sources the section no longer holds. A circle of the section with
-/// this identifier is the sweep's profile.
 pub(in super::super) fn retained_table_circle_profile_source(
     segment_table_complete: bool,
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -156,9 +153,6 @@ pub(in super::super) fn retained_table_circle_profile_source(
     retained_table_circle_source(feature_id, &section_ids, tables, rows)
 }
 
-/// The table form of [`retained_table_circle_profile_source`]: two owned cap
-/// planes, then one owned source-less cylinder among rowless sources of which
-/// exactly one is in `section_ids`.
 fn retained_table_circle_source(
     feature_id: u32,
     section_ids: &BTreeSet<u32>,

@@ -30,14 +30,8 @@ use cadmpeg_test_support::losses::loss_kinds;
 
 /// Neutral millimetres per stream metre (§8.21).
 const MM: f64 = 1000.0;
-/// Allowance of a measured value beyond its stated numeric error, relative
-/// to the expected magnitude.
 const MEASURE_RELATIVE_FLOOR: f64 = 1.0e-9;
 
-/// The decoded document of `bytes`, with no neutral finding of warning
-/// severity or worse. Its losses are the zero geometry-element bounds and
-/// the appearance tail of [`solid_package`], and the
-/// losses `exact`.
 fn decode_clean(bytes: &[u8], exact: &[PvzLossCode]) -> CadIr {
     let result = decode(bytes);
     let mut expected = vec![
@@ -62,8 +56,6 @@ fn decode_clean(bytes: &[u8], exact: &[PvzLossCode]) -> CadIr {
     result.ir().clone()
 }
 
-/// The measured body row of the one solid body of `ir`. The solid has no
-/// orientation finding.
 fn measured_solid(ir: &CadIr) -> BodyMeasures {
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
@@ -91,8 +83,6 @@ fn measured_solid(ir: &CadIr) -> BodyMeasures {
     body.clone()
 }
 
-/// Asserts that `quantity` is measured within its numeric error of
-/// `expected`.
 fn assert_measured(
     quantity: Option<&Quantity<cadmpeg_measure::value::Scalar>>,
     expected: f64,
@@ -107,7 +97,6 @@ fn assert_measured(
     );
 }
 
-/// Asserts the surface kinds, volume, and area of the solid of `ir`.
 fn assert_solid(ir: &CadIr, kinds: &[(SurfaceKind, usize)], volume: f64, area: f64) {
     let body = measured_solid(ir);
     let expected: BTreeMap<SurfaceKind, usize> = kinds.iter().copied().collect();

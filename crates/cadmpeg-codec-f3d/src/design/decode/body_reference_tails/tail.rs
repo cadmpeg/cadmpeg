@@ -45,7 +45,6 @@ fn reference_run(view: &mut View<'_>) -> Option<ReferenceRunSpan> {
     })
 }
 
-/// The serialization form and the two reference runs after it.
 pub(super) fn runs(
     view: &mut View<'_>,
 ) -> Option<(Located<u32>, ReferenceRunSpan, ReferenceRunSpan)> {

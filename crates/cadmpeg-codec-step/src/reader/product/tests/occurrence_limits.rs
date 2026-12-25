@@ -11,7 +11,6 @@ use crate::loss::StepLossCode;
 use crate::reader::Lost;
 use crate::test_support::has_loss;
 
-/// The instances the decode gave up, each with its cause and error text.
 fn given_up(exchange: &crate::parse::Exchange) -> Vec<(u64, Cause, String)> {
     exchange
         .lost()
@@ -25,8 +24,6 @@ fn given_up(exchange: &crate::parse::Exchange) -> Vec<(u64, Cause, String)> {
         .collect()
 }
 
-/// Runs the product decode of one source into a model, with a limit of
-/// occurrences.
 type Expand<'a> = dyn FnMut(
         &mut cadmpeg_ir::CadIr,
         usize,
@@ -35,8 +32,6 @@ type Expand<'a> = dyn FnMut(
         cadmpeg_core::CodecError,
     > + 'a;
 
-/// Parses `source` and decodes its carriers and topology, then runs `check`
-/// with the model and the product decode of that exchange.
 fn with_decoded_carriers(
     source: &[u8],
     policy: &DecodePolicy,
@@ -68,8 +63,6 @@ fn with_decoded_carriers(
     });
 }
 
-/// Decodes `source` once, then again into the same model with a limit of
-/// the occurrences that the first decode placed.
 fn occurrence_output_truncates(source: &[u8]) {
     with_decoded_carriers(
         source,
@@ -111,7 +104,6 @@ fn child_occurrence_output_limit_truncates_with_a_loss() {
     occurrence_output_truncates(super::PRODUCT_STRING_LIMIT_SOURCE);
 }
 
-/// A chain of `levels` products, each the single child of the previous one.
 fn assembly_chain(levels: u64) -> Vec<u8> {
     let mut data = String::from(
         "#1=APPLICATION_CONTEXT('mechanical design');#2=PRODUCT_CONTEXT('',#1,'mechanical');#3=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');",
@@ -140,8 +132,6 @@ fn assembly_chain(levels: u64) -> Vec<u8> {
     format!("ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;{data}ENDSEC;END-ISO-10303-21;").into_bytes()
 }
 
-/// A chain of `chain + 1` products whose last `fan` levels each hold the
-/// next product twice, and a usage from the last product back to `P50`.
 fn fanned_assembly(chain: u64, fan: u64) -> Vec<u8> {
     let mut data = String::from(
         "#1=APPLICATION_CONTEXT('mechanical design');#2=PRODUCT_CONTEXT('',#1,'mechanical');#3=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');",

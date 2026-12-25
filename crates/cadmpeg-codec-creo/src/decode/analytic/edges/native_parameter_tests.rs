@@ -105,7 +105,6 @@ fn periodic_range(
         .expect("find the periodic conic edge parameter range")
 }
 
-/// The line through (1, 2, 3) along +x.
 fn unit_x_line() -> CurveGeometry {
     CurveGeometry::Solved(SolvedCurveGeometry::Line(
         cadmpeg_ir::geometry::analytic::LineCurve::try_new(

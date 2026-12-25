@@ -25,7 +25,6 @@ use crate::loss::AlibreLossCode;
 pub(crate) mod registry_ids;
 use self::registry_ids::{ALIBRE_CFB_ACIS_BINARY, ALIBRE_CFB_ASSEMBLY, ALIBRE_UNKNOWN};
 
-/// The `SAB_DATA` stream's kernel header and the offset its record stream starts at.
 pub(crate) struct KernelStream {
     pub(crate) header: BinaryHeader,
     pub(crate) records_at: usize,
@@ -41,14 +40,11 @@ pub(crate) fn kernel_stream(bytes: &[u8]) -> Option<KernelStream> {
     Some(KernelStream { header, records_at })
 }
 
-/// The host and kernel matches of one part.
 pub(crate) struct Classification {
     pub(crate) host: DialectMatch,
     pub(crate) kernel: Option<DialectMatch>,
 }
 
-/// Classifies a part from its `SAB_DATA` bytes. The single construction path
-/// for a [`DialectMatch`] in this codec.
 pub(crate) fn classify(kernel: Option<&KernelStream>) -> Classification {
     match kernel {
         Some(stream) => Classification {
@@ -62,7 +58,6 @@ pub(crate) fn classify(kernel: Option<&KernelStream>) -> Classification {
     }
 }
 
-/// Classifies an assembly, which holds no kernel stream.
 pub(crate) fn classify_assembly() -> Classification {
     Classification {
         host: DialectMatch::admitted(ALIBRE_CFB_ASSEMBLY),
@@ -71,7 +66,6 @@ pub(crate) fn classify_assembly() -> Classification {
 }
 
 impl Classification {
-    /// The recovery loss the kernel layer charges, if it recovered.
     pub(crate) fn kernel_loss(&self) -> Option<LossNote> {
         let kernel = self.kernel.as_ref()?;
         cadmpeg_asm::dialect::unverified_message("the SAB_DATA stream", kernel)

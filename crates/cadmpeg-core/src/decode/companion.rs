@@ -88,7 +88,6 @@ pub enum CompanionLoad<'a> {
     Unavailable(CompanionError),
 }
 
-/// The state of a decode that opens the input alone.
 fn no_source() -> CompanionError {
     CompanionError::Unread("the decode has no companion file source".to_owned())
 }

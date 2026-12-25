@@ -14,8 +14,6 @@ fn results(populations: &[&[i32]], exact: bool) -> StoredResults {
     StoredResults::new(&populations, exact)
 }
 
-/// Rosters of one face given by the positions of their lifted vertices. `None`
-/// is a roster of two faces without lifted vertices.
 fn cover(stored: &StoredResults, rosters: &[Option<&[i32]>], equal: bool) -> Cover {
     let faces: Vec<usize> = rosters
         .iter()

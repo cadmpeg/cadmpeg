@@ -31,14 +31,12 @@ pub(crate) fn a8_surface_stream() -> Vec<u8> {
     record
 }
 
-/// The knots 0, 1, ... for `count` sites.
 fn push_ordinal_knots(payload: &mut Vec<u8>, count: u32) {
     for knot in 0..count {
         payload.extend_from_slice(&le_f64(f64::from(knot)));
     }
 }
 
-/// The jet arrays of a `count`-site pcurve and its parameter range.
 fn push_unit_pcurve_jets(payload: &mut Vec<u8>, count: u32) {
     for array in 0..4 {
         for _ in 0..count {

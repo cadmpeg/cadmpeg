@@ -4,7 +4,6 @@ use super::*;
 
 const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 
-/// A parameter whose expression is `text`.
 fn stated(text: &str) -> DesignParameter {
     use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 

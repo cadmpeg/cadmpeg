@@ -24,8 +24,6 @@ fn an_outward_bound_does_not_lie_inside_its_value() {
     assert_eq!(outward(0.5, true), 0.5);
 }
 
-/// A unit square face, `[0, 1]²` of a bilinear plane, bounded by the four
-/// trim lines between `corners`, in order.
 fn square_face(corners: [[f64; 2]; 4]) -> crate::brep::Brep {
     use crate::brep::{
         Brep, Catalog, FaceRecord, Form, LoopRecord, NurbsCurveRecord, NurbsSurfaceRecord,
@@ -168,8 +166,6 @@ fn preparation_finishes_the_body_that_reaches_the_face_target() {
     });
 }
 
-/// What a prepared body writes: its prims by kind, a meshed prim's
-/// tessellation, and the records it leaves to each loss.
 fn written(prepared: &super::Prepared<'_>) -> String {
     let prims = prepared
         .prims

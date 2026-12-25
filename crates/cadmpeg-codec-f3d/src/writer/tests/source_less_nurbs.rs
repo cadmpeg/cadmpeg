@@ -978,10 +978,6 @@ fn generated_source_less_writes_translational_extrusion_definition() {
     );
 }
 
-/// The revision-gated `cyl_spl_sur` layout carries the shared surface tail, so
-/// the tail's enum, discontinuity arrays, and closing boolean reach the IR and
-/// come back byte-identical through source-less generation. The compact layout
-/// has no tail and keeps writing the compact record.
 #[test]
 fn generated_source_less_writes_revision_gated_extrusion_definition() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -1069,8 +1065,6 @@ fn generated_source_less_writes_revision_gated_extrusion_definition() {
     );
 }
 
-/// A form-`2` extrusion stores its parameterization in place of a solved cache.
-/// It regenerates from that parameterization, with no cache to draw on.
 #[test]
 fn generated_source_less_writes_parameterized_extrusion_definition() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -1473,8 +1467,6 @@ fn generated_source_less_writes_rolling_ball_blend_definition() {
     ));
 }
 
-/// The subset construction, its spline cache, and the ranges of the edges on
-/// the decoded subset curve.
 fn subset_state(
     ir: &cadmpeg_ir::CadIr,
 ) -> (

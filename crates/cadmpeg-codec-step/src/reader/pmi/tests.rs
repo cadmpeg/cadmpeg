@@ -38,7 +38,6 @@ mod shared_walks;
 mod source_text;
 mod words;
 
-/// The PMI annotation that record `#id` states.
 fn annotation(
     result: &cadmpeg_ir::codec::DecodeResult,
     id: u64,

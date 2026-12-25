@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// The weights of a program that must decode, whether they are inferred, and the read cursor.
 #[track_caller]
 fn read_weights(bytes: &[u8], rows: usize, columns: usize, end: usize) -> (Vec<f64>, bool, usize) {
     let mut at = 0;

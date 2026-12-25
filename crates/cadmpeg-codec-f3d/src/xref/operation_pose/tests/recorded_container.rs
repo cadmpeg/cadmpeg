@@ -27,7 +27,6 @@ fn affine(rows: Rows) -> Transform {
     Transform::affine(rows).unwrap()
 }
 
-/// The product of the placements `chain`, outermost first.
 fn product(chain: &[Rows]) -> Transform {
     chain.iter().fold(Transform::identity(), |world, local| {
         world.compose(affine(*local)).unwrap()
@@ -42,8 +41,6 @@ fn centimetres(transform: Transform) -> [[f64; 4]; 4] {
     rows
 }
 
-/// One occurrence of a chain: its record, its placement in the model, the
-/// placement of its carrier, and the final entry of its table.
 struct Link {
     record: u32,
     placed: Rows,
@@ -66,7 +63,6 @@ fn link(record: u32, stored: Rows, table: Option<Transform>) -> Link {
     }
 }
 
-/// The container at its record, with the captured pose of its own table.
 fn container(captured: Option<Rows>) -> Link {
     Link {
         placed: RECORD,
@@ -74,14 +70,10 @@ fn container(captured: Option<Rows>) -> Link {
     }
 }
 
-/// Project the tables of `chain`, outermost first. The first occurrence has the
-/// record `RECORD`, which takes precedence over its table where `overruled` and
-/// is superseded otherwise.
 fn projected(chain: &[Link], overruled: bool) -> (Vec<Transform>, usize) {
     projected_at(RECORD, chain, overruled)
 }
 
-/// [`projected`] with `record` in place of `RECORD`.
 fn projected_at(record: Rows, chain: &[Link], overruled: bool) -> (Vec<Transform>, usize) {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut ir = cadmpeg_ir::CadIr::empty();
@@ -355,7 +347,6 @@ fn a_container_whose_superseded_record_equals_its_placement_charges_no_captured_
     assert_eq!(frames, 0);
 }
 
-/// `link` at a record of any length with the world pose `world`.
 fn at_record(link: &Link, world: Transform, overrules: bool) -> Link {
     Link {
         record_pose: Some(PathRecord {

@@ -8,8 +8,6 @@ use std::time::{Duration, Instant};
 
 use super::WorkerPool;
 
-/// Generous ceiling when polling for asynchronous watchdog/worker exit under
-/// loaded CI runners; fast runs finish as soon as the condition holds.
 const IDLE_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
@@ -26,14 +24,10 @@ fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
     }
 }
 
-/// A pool of `threads` workers that stay while the test runs.
 fn pool(threads: usize) -> WorkerPool {
     WorkerPool::new(threads, Duration::from_secs(60))
 }
 
-/// Runs a call that offers `helpers` copies of a task that runs the same
-/// call `depth` levels deeper, records in `seen` each thread that runs a
-/// part, and returns the parts of the outermost call that ran.
 fn ids(pool: &WorkerPool, helpers: usize, depth: usize, seen: &Mutex<HashSet<ThreadId>>) -> usize {
     let runs = AtomicUsize::new(0);
     let task = || {
@@ -162,8 +156,6 @@ fn a_panic_in_the_caller_waits_for_the_started_copies() {
     assert_eq!(finished.into_inner(), 1);
 }
 
-/// Successive schedules run on the global pool's workers and the calling
-/// thread, and start fewer threads than calls.
 #[test]
 fn schedules_reuse_the_global_workers() {
     let seen = Mutex::new(HashSet::new());

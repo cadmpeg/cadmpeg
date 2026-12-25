@@ -14,10 +14,6 @@ pub(super) struct PolylineEvaluationSamples {
     pub(super) parameters: Vec<FiniteReal>,
 }
 
-/// The polyline's samples with the parameterization it evaluates on.
-///
-/// A sample row carries its own parameter, so the two lists this returns agree
-/// by construction. An unparameterized polyline evaluates on its sample index.
 pub(super) fn polyline_samples(polyline: &PolylineCurve) -> Option<PolylineEvaluationSamples> {
     let points: Vec<_> = polyline.points().collect();
     let parameters = match polyline.parameters() {
@@ -29,11 +25,6 @@ pub(super) fn polyline_samples(polyline: &PolylineCurve) -> Option<PolylineEvalu
     Some(PolylineEvaluationSamples { points, parameters })
 }
 
-/// The point of a sampled polyline at `t`, interpolated on the first
-/// segment whose parameters enclose it, at its fraction of that segment. A
-/// parameter outside every segment, and a segment of zero parameter width,
-/// have no value; a coordinate whose interpolation overflows carries its
-/// plain sum.
 pub(super) fn polyline_point(
     admission: EvaluationAdmission<'_, '_>,
     count: usize,
@@ -72,11 +63,6 @@ pub(super) fn polyline_point(
     Ok(FinitePoint3::from_coordinates(x, y, z))
 }
 
-/// The tangent of a sampled polyline at `t`: the chord slope of every
-/// segment whose parameters enclose it, which must agree. A parameter outside
-/// every segment, a segment of zero parameter width, and a vertex whose
-/// segments disagree have no tangent; a slope that overflows leaves the
-/// tangent outside the finite range.
 pub(super) fn polyline_tangent(
     admission: EvaluationAdmission<'_, '_>,
     points: &[FinitePoint3],

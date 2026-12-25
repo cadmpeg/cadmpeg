@@ -22,19 +22,12 @@ use super::super::states::Scope;
 use super::UNREAD_BODIES;
 use crate::loss::F3dLossCode;
 
-/// The body that the body-map pairs of each `(stream, entity suffix)` select,
-/// or `None` where they select several.
 pub(in crate::design_v11) type PairBodies = BTreeMap<(String, u64), Option<BodyId>>;
 
-/// The features whose operation [`restate`] states, each with the native
-/// options that it keeps.
 #[derive(Default)]
 pub(crate) struct Restated(BTreeMap<FeatureId, BTreeSet<String>>);
 
 impl Restated {
-    /// Removes from `losses` what no longer holds for the restated features,
-    /// removes these features from `incomplete`, and adds those that keep no
-    /// native option to `cleared`.
     pub(crate) fn note(
         &self,
         losses: &mut Vec<LossNote>,
@@ -55,7 +48,6 @@ impl Restated {
     }
 }
 
-/// Records that a pair of `suffix` in `stream` selects `body`.
 pub(in crate::design_v11) fn pair(
     pairs: &mut PairBodies,
     stream: &str,
@@ -72,11 +64,6 @@ pub(in crate::design_v11) fn pair(
         .or_insert_with(|| Some(body.clone()));
 }
 
-/// States the bodies of each native Base Feature of `scope` whose body entity
-/// suffixes all select one body in `pairs`, or whose one suffix no pair names
-/// and whose state adds one body, where the state directly after
-/// the feature holds each of these bodies and the latest stored state before
-/// it holds none. Any other feature stays native and keeps its losses.
 pub(in crate::design_v11) fn restate(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -125,7 +112,6 @@ pub(in crate::design_v11) fn restate(
     Ok(restated)
 }
 
-/// A native Base Feature whose stored states give its bodies.
 struct Found {
     /// The position of the feature in the design.
     index: usize,
@@ -135,7 +121,6 @@ struct Found {
     assumed: bool,
 }
 
-/// The features that [`restate`] states, last first.
 fn consumed_results(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -203,7 +188,6 @@ pub(super) fn suffix_option() -> CodecName {
     cadmpeg_ir::codec_name!("f3d:body_entity_suffixes")
 }
 
-/// The body entity suffixes of a native Base Feature.
 pub(in crate::design_v11) fn suffixes(operation: &FeatureOperation) -> Option<Vec<u64>> {
     let FeatureOperation::Native { native_options, .. } = operation else {
         return None;
@@ -221,9 +205,6 @@ pub(in crate::design_v11) fn suffixes(operation: &FeatureOperation) -> Option<Ve
         .collect()
 }
 
-/// Whether the state directly after the member at `at`, in each configuration
-/// that stores one, holds every one of `bodies`,
-/// and the latest stated state before it holds none.
 fn contributes(states: &mut ScopeBodies<'_, '_>, at: usize, bodies: &BTreeSet<&BodyId>) -> bool {
     let held = |state: &HashSet<&str, FastBuildHasher>| {
         bodies
@@ -261,9 +242,6 @@ fn contributes(states: &mut ScopeBodies<'_, '_>, at: usize, bodies: &BTreeSet<&B
     true
 }
 
-/// The one body that the state directly after the member at `at` holds and
-/// the latest stated state before it does not: the result of a Base Feature
-/// with one body entity suffix that no body-map pair names.
 fn inserted_body(states: &mut ScopeBodies<'_, '_>, at: usize) -> Option<BodyId> {
     let after = states.after_indices(at);
     let [after_idx] = after.as_slice() else {
@@ -288,7 +266,6 @@ fn inserted_body(states: &mut ScopeBodies<'_, '_>, at: usize) -> Option<BodyId> 
     BodyId::mint(only.to_owned()).ok()
 }
 
-/// The bodies of the stored states of a scope.
 struct ScopeBodies<'a, 'c> {
     ctx: &'a DecodeContext<'c>,
     scope: &'a Scope,
@@ -316,7 +293,6 @@ impl<'a, 'c> ScopeBodies<'a, 'c> {
         }
     }
 
-    /// The stored states after the member at `at`.
     fn after_indices(&self, at: usize) -> Vec<usize> {
         let Member::Feature(feature) = &self.scope.members[at] else {
             return Vec::new();

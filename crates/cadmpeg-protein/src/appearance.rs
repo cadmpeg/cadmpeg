@@ -151,10 +151,8 @@ fn color(record: &DecodedRecord, id: &str) -> Option<Color> {
     Color::new(r.get(), g.get(), b.get(), a.get())
 }
 
-/// A transparency that is not a scalar in the unit interval.
 struct InvalidTransparency;
 
-/// The opacity that a generic asset states beside its colour.
 fn opacity(record: &DecodedRecord) -> Result<Option<f64>, InvalidTransparency> {
     if record.schema != "GenericSchema" {
         return Ok(None);
@@ -171,7 +169,6 @@ fn opacity(record: &DecodedRecord) -> Result<Option<f64>, InvalidTransparency> {
         .ok_or(InvalidTransparency)
 }
 
-/// A decoded texture awaiting its appearance-property slot.
 #[derive(PartialEq)]
 struct TextureAsset {
     asset_guid: String,
@@ -183,7 +180,6 @@ struct TextureAsset {
 }
 
 impl TextureAsset {
-    /// Bind this texture to an appearance property.
     fn to_ref(&self, slot: &str) -> Result<TextureRef, CodecError> {
         let asset_guid = NonBlankString::new(self.asset_guid.clone()).ok_or_else(|| {
             CodecError::malformed(format_args!(
@@ -230,7 +226,6 @@ pub fn mark_mappings_inferred(
     Ok(())
 }
 
-/// Result of projecting one record as a texture asset.
 enum TextureAssetResult {
     /// The record describes another asset type.
     NotTexture,
@@ -243,8 +238,6 @@ enum TextureAssetResult {
     },
 }
 
-/// Project a bitmap or bump asset without constructing a scale from an unknown unit.
-/// A stated float or distance that is not finite refuses the asset.
 fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecError> {
     if !is_texture_schema(&record.schema) {
         return Ok(TextureAssetResult::NotTexture);
@@ -356,7 +349,6 @@ fn property_with_suffix<'a>(record: &'a DecodedRecord, suffix: &str) -> Option<&
         .and_then(|(_, property)| property.value())
 }
 
-/// Map Protein property names to the neutral material vocabulary.
 fn neutral_property_name(id: &str) -> &str {
     match id {
         "generic_reflectivity_at_0deg" => "reflectivity_at_0deg",
@@ -381,7 +373,6 @@ fn integer_property(record: &DecodedRecord, suffix: &str) -> Option<u32> {
     }
 }
 
-/// The float property the record states under `suffix`, admitted finite.
 fn finite_float_property(record: &DecodedRecord, suffix: &str) -> Option<FiniteReal> {
     property_with_suffix(record, suffix).and_then(PropertyValue::float_value)
 }

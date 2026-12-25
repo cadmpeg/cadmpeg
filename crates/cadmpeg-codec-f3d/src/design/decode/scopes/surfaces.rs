@@ -72,7 +72,6 @@ pub(super) fn exact_surface_extend_operation(
     })
 }
 
-/// The loss of a `SurfaceExtend` operation whose distance or method is unsettled.
 pub(super) fn surface_extend_loss(
     scope_id: &str,
     operation: &DesignSurfaceExtendOperation,
@@ -105,7 +104,6 @@ pub(super) fn surface_extend_loss(
     })
 }
 
-/// The method code of the fixed or short `SurfaceExtend` scope prologue and its byte offset.
 fn surface_extend_method(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -444,7 +442,6 @@ fn surface_boundary_flag_loss(
     }
 }
 
-/// The grouped support form and the ordinal of each of its groups.
 fn exact_surface_offset_face_groups(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

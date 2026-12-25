@@ -72,7 +72,6 @@ fn cylinder(axis: Vector3, reference: Vector3, radius: f64) -> SolvedSurfaceGeom
     )
 }
 
-/// One edge without a curve between two faces, displayed along `points`.
 fn edge_between(surfaces: [SolvedSurfaceGeometry; 2], points: &[Point3], displayed: bool) -> CadIr {
     let mut ir = CadIr::empty();
     let edge = EdgeId::mint("catia:test:edge#0").expect("edge");
@@ -199,7 +198,6 @@ fn curve(ir: &CadIr) -> (&SolvedCurveGeometry, [f64; 2]) {
     )
 }
 
-/// Points of the edge curve that no fit samples.
 fn points(ir: &CadIr) -> Vec<Point3> {
     let (curve, [low, high]) = curve(ir);
     crate::test_support::with_service_context(|ctx| {
@@ -287,7 +285,6 @@ fn a_fit_between_touching_surfaces_stays_on_both() {
     }
 }
 
-/// A ribbon about the z axis with 40 turns of 8 poles each.
 fn ribbon() -> NurbsSurface {
     let rows = [5.0_f64, 6.0]
         .map(|radius| {
@@ -340,7 +337,6 @@ fn a_foot_is_found_on_the_right_turn_of_a_long_surface() {
     });
 }
 
-/// Where a [`grazing`] surface has its border.
 #[derive(Clone, Copy)]
 struct Border {
     /// At the end of its parameter.
@@ -368,8 +364,6 @@ const BORDERS: [Border; 4] = [
     },
 ];
 
-/// The place in a turned frame away from the origin, where each coordinate is
-/// rounded.
 fn turned(x: f64, y: f64, z: f64) -> Point3 {
     Point3::new(-30.8, -12.2, 162.8)
         .translated(Vector3::new(6.0, 2.0, -3.0), x / 7.0)
@@ -377,7 +371,6 @@ fn turned(x: f64, y: f64, z: f64) -> Point3 {
         .translated(Vector3::new(3.0, -6.0, 2.0), z / 7.0)
 }
 
-/// The place at `x` of the border of a [`grazing`] surface, a parabola.
 fn grazed(x: f64) -> Point3 {
     turned(x, 0.06 * x * (10.0 - x), 0.0)
 }
@@ -589,7 +582,6 @@ fn an_offset_over_an_extrusion_has_points() {
     });
 }
 
-/// The points `(r cos t, r sin t, height)` with the height of a branch.
 fn branch(radius: f64, angles: [f64; 5], height: impl Fn(f64, f64) -> f64) -> Vec<Point3> {
     angles
         .iter()
@@ -807,7 +799,6 @@ fn an_edge_without_a_section_or_display_points_is_counted() {
     assert!(ir.geometry.edges[0].param_range().is_none());
 }
 
-/// Give surface `side` the construction `definition` without a solved cache.
 fn construct(ir: &mut CadIr, side: usize, definition: ProceduralSurfaceDefinition) {
     let owner = ir.geometry.surfaces[side].id.clone();
     ir.geometry.surfaces[side].geometry =
@@ -834,7 +825,6 @@ fn directrix(ir: &mut CadIr, geometry: SolvedCurveGeometry) -> CurveId {
     id
 }
 
-/// The four constructions of the cylinder of radius 3 about the z axis.
 fn swept_cylinders() -> [fn(&mut CadIr) -> ProceduralSurfaceDefinition; 4] {
     fn turn(ir: &mut CadIr, transposed: bool) -> ProceduralSurfaceDefinition {
         let sweep = RevolutionSurfaceConstruction::try_new(
@@ -875,7 +865,6 @@ fn swept_cylinders() -> [fn(&mut CadIr) -> ProceduralSurfaceDefinition; 4] {
     ]
 }
 
-/// The edge crosses the angle zero, where the angle has no end.
 #[test]
 fn an_edge_beside_a_swept_construction_is_a_section() {
     let samples = branch(3.0, [-0.8, -0.4, 0.0, 0.4, 0.8], |x, _| x);
@@ -897,7 +886,6 @@ fn an_edge_beside_a_swept_construction_is_a_section() {
     }
 }
 
-/// State the parameter curve `pcurve` of surface 0 over `range` for the edge.
 fn state_pcurve(ir: &mut CadIr, pcurve: PcurveGeometry, range: [f64; 2]) {
     let owner = ir.geometry.curves[0].id.clone();
     let sides = [
@@ -932,7 +920,6 @@ fn line_pcurve(origin: Point2, direction: Point2) -> PcurveGeometry {
     PcurveGeometry::Line(LinePcurve::try_new(origin, direction).expect("line"))
 }
 
-/// The edge is the helix `(3 cos t, 3 sin t, 2 t)`.
 #[test]
 fn a_parameter_curve_along_the_edge_is_lifted_over_its_interval() {
     let ends = [0.0_f64, 1.0].map(|t| Point3::new(3.0 * t.cos(), 3.0 * t.sin(), 2.0 * t));
@@ -952,8 +939,6 @@ fn a_parameter_curve_along_the_edge_is_lifted_over_its_interval() {
     assert_eq!(context(&ir).parameter_range().endpoints(), [0.0, 1.0]);
 }
 
-/// The curve of the edge takes its own interval, and the stored parameter
-/// curve keeps its interval.
 #[test]
 fn a_parameter_curve_against_the_edge_keeps_its_interval() {
     let ends = [0.0_f64, 2.0].map(|angle| Point3::new(3.0 * angle.cos(), 3.0 * angle.sin(), 0.0));
@@ -976,8 +961,6 @@ fn a_parameter_curve_against_the_edge_keeps_its_interval() {
     assert_eq!(stated.endpoints(), [0.0, 1.0]);
 }
 
-/// The lift starts and ends at the vertices of the edge, and its interior
-/// leaves the other plane.
 #[test]
 fn a_parameter_curve_off_the_section_does_not_hide_the_section() {
     let ends = [Point3::new(1.0, 0.0, 0.0), Point3::new(5.0, 0.0, 0.0)];
@@ -994,7 +977,6 @@ fn a_parameter_curve_off_the_section_does_not_hide_the_section() {
     }
 }
 
-/// The parabola `z = x (2 - x)` swept along the y axis, cut across.
 #[test]
 fn a_plane_along_an_isoline_takes_the_isoline() {
     let row = |x: f64, z: f64| vec![Point3::new(x, 0.0, z), Point3::new(x, 4.0, z)];
@@ -1019,8 +1001,6 @@ fn a_plane_along_an_isoline_takes_the_isoline() {
     }
 }
 
-/// A display edge from one corner to another through a middle point, with
-/// `spokes` more edges at the first corner that end at once.
 fn hub(spokes: u32) -> (CadIr, [Point3; 3]) {
     let path = [0.0, 1.0, 2.0].map(|x| Point3::new(10.0 * x, 0.0, 0.0));
     let sides = [plane(ORIGIN, Z, X), plane(ORIGIN, Y, X)];
@@ -1278,7 +1258,6 @@ fn a_coedge_pcurve_without_a_procedure_lifts_beside_an_unresolved_surface() {
     }
 }
 
-/// Two offsets of each other have no parameters.
 #[test]
 fn a_cycle_of_offset_supports_has_no_foot() {
     let surface =
@@ -1348,8 +1327,6 @@ fn an_undisplayed_section_is_the_assumed_arc_nearest_to_its_chord() {
     }
 }
 
-/// A patch that shrinks to a point at the start of its first border, a
-/// parabola whose middle is `lift` above the plane of its ends.
 fn cornered(lift: f64) -> SolvedSurfaceGeometry {
     let rows = vec![
         vec![

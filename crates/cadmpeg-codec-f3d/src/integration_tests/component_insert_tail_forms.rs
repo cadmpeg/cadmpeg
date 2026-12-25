@@ -11,8 +11,6 @@ use crate::test_support::component_insert_frames::{
     TRANSFORM,
 };
 
-/// Whether the native validator rejects `scope` with `construction` as an
-/// invalid paired frame; the relation record is at `relation_at`.
 fn paired_frame_rejected(
     mut scope: DesignParameterScope,
     construction: crate::records::feature::assembly_features::DesignComponentInsertConstruction,

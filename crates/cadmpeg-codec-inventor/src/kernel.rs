@@ -26,7 +26,6 @@ pub(crate) const KERNEL_RECORD_TYPE_ID: [u8; 16] = [
 #[derive(Debug)]
 pub(crate) struct ActiveCarrier<'a> {
     pub(crate) segment_token: cadmpeg_ir::ids::IdentityKey,
-    /// Length of the carrier window, which is never empty.
     pub(crate) carrier_len: std::num::NonZeroU64,
     pub(crate) record_ordinal: u32,
     pub(crate) segment_version_major: u8,
@@ -39,7 +38,6 @@ pub(crate) struct ActiveCarrier<'a> {
     pub(crate) bytes: View<'a>,
     pub(crate) header: Result<Box<BinaryHeader>, String>,
     pub(crate) selected_key: u32,
-    /// The footer's Boolean byte; the class-offset head's footer stores none.
     pub(crate) enabled: Option<bool>,
     pub(crate) delta_state: i32,
     pub(crate) history_reference: u32,
@@ -53,8 +51,6 @@ impl ActiveCarrier<'_> {
         )
     }
 
-    /// The offset in the expanded bulk stream of the carrier byte at
-    /// `within`.
     pub(crate) fn stream_offset(&self, within: usize) -> Result<u64, CodecError> {
         self.carrier_offset
             .checked_add(cadmpeg_core::decode::u64_from_index(within))
@@ -98,12 +94,8 @@ impl From<CarrierFailure> for CodecError {
 pub(crate) struct DecodedKernelCarrier {
     pub(crate) header: BinaryHeader,
     pub(crate) brep: AsmBrep,
-    /// Each record the decode withheld, with its offset in the expanded bulk
-    /// stream.
     pub(crate) withheld: Vec<(u64, WithheldRecord)>,
-    /// Framed records other than the `asmheader` record.
     pub(crate) model_records: usize,
-    /// The framed active records, when a construction history follows them.
     pub(crate) active: Option<FramedSpan>,
 }
 
@@ -165,7 +157,6 @@ pub(crate) fn decode_kernel_carrier(
     })
 }
 
-/// The graph of a carrier that the caller reads and drops.
 pub(crate) fn inspect_kernel_carrier(
     scratch: &ScratchContext<'_>,
     carrier: &ActiveCarrier<'_>,
@@ -181,10 +172,6 @@ pub(crate) fn inspect_kernel_carrier(
     )
 }
 
-/// The solved records of a carrier. Every save-format band frames and decodes
-/// the same way: the band moves the carrier's `acis:` admission and its
-/// source.kernel-dialect-unverified mark ([`crate::dialect`]), never whether the
-/// records are read.
 fn frame_kernel_records(
     ctx: &DecodeContext<'_>,
     carrier: &ActiveCarrier<'_>,
@@ -209,12 +196,6 @@ fn frame_kernel_records(
         })
 }
 
-/// Selects the kernel carrier of an assembly document's `AmBRep` segment.
-///
-/// The `AmBRep` segment carries the record layout of a part's `PmBRep`
-/// segment, so the carrier record parses with the same envelope. The caller
-/// reads the changed solids the segment's body descriptors name; a segment
-/// without a single framed carrier record selects nothing.
 pub(crate) fn select_assembly_carrier<'a>(
     segments: &[SegmentDescriptor<'a>],
 ) -> ActiveCarrierState<'a> {
@@ -231,8 +212,6 @@ pub(crate) fn select_active_carrier<'a>(
     select_carrier(segments, &SegmentKind::PmBRep, "part", "PmBRep")
 }
 
-/// Selects the one kernel-carrier record of the one segment of `kind`. The
-/// refusal text calls the document `document` and the segment `name`.
 fn select_carrier<'a>(
     segments: &[SegmentDescriptor<'a>],
     kind: &SegmentKind,
@@ -432,13 +411,10 @@ fn parse_carrier_layout<'a>(
     })
 }
 
-/// Whether the carrier footer of a segment major version stores the Boolean
-/// `enabled` byte. The class-offset head's footer stores none.
 pub(crate) const fn footer_stores_enabled(segment_version_major: u8) -> bool {
     !crate::pmdc::class_offsets::stores_class_offsets(segment_version_major)
 }
 
-/// Header and footer widths of one kernel-carrier record.
 struct CarrierLayout {
     header_len: usize,
     footer_len: usize,
@@ -513,8 +489,6 @@ fn parse_flagged_footer(
     })
 }
 
-/// The class-offset head's footer: the payload offset of the footer, the
-/// selected key, the delta state, and the history reference.
 fn parse_class_offset_footer(
     bytes: &[u8],
     carrier_end: usize,
@@ -665,8 +639,6 @@ mod tests {
         });
     }
 
-    /// Frames `kernel` as the carrier of a segment at `segment_version_major`
-    /// and decodes it.
     fn decode_carrier(
         kernel: &[u8],
         segment_version_major: u8,
@@ -876,9 +848,6 @@ mod tests {
         bytes
     }
 
-    /// A class-offset-head carrier record around `kernel` at `schema`.
-    /// `kernel_end_error` moves the footer's kernel end away from the footer
-    /// offset.
     fn class_offset_carrier_fixture(
         kernel: &[u8],
         schema: u32,
@@ -923,8 +892,6 @@ mod tests {
         acis_fixture(21_800)
     }
 
-    /// The same carrier at one save format, so a band no `acis:` row verifies
-    /// can be read beside a verified one.
     fn acis_fixture(save_format_version: u32) -> Vec<u8> {
         let mut bytes = b"ACIS BinaryFile".to_vec();
         for value in [save_format_version, 0, 0, 0] {

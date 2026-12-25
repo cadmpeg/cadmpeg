@@ -15,8 +15,6 @@ use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
 use cadmpeg_parasolid::xt::carrier::support_uv::{complete_support_uv, SerializedSupportUv};
 use cadmpeg_test_support::EditableDecodeResult;
 
-/// The completed side-0 pcurve of a copy of the decoded lane whose side 0 is
-/// missing and whose side 1 keeps or drops its pcurve.
 fn completed_first_side(keep_opposite: bool) -> (Option<PcurveGeometry>, bool) {
     let mut completed = (None, false);
     crate::test_support::with_decode_context(|ctx| {

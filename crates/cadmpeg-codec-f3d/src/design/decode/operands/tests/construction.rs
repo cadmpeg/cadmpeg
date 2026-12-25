@@ -1320,8 +1320,6 @@ fn legacy_move_body_groups_accept_a_set_closing_flag() {
 }
 
 mod closing_flag;
-/// A class-306/260 `RemoveBody` group frame: the three-byte discriminant
-/// `01 00 00` precedes the reference to `N+1`.
 fn remove_body_group_bytes(
     group_record_index: u32,
     scope_record_index: u32,
@@ -1412,7 +1410,6 @@ fn a_remove_body_group_parses_any_role_and_refuses_truncation() {
     assert!(remove_body_group_fixture(&complete[..complete.len() - 11], 2181, 2180).is_none());
 }
 
-/// An operand group record that ends in an independent empty record.
 fn independent_empty_tail_group(
     header: &RecordFrame,
     role: DesignOperandRole,

@@ -8,7 +8,6 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 
-/// Validate Canvas scope and Design object joins.
 pub(super) fn validate_canvas_images(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let mut scope_bindings = HashSet::new();
@@ -89,7 +88,6 @@ pub(super) fn validate_canvas_images(ctx: &Ctx<'_, '_>, findings: &mut Vec<Findi
     }
 }
 
-/// Validate Decal native and neutral object joins.
 pub(super) fn validate_decal_images(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     const TARGET_ROLE: DesignOperandRole = DesignOperandRole::BODIES_A;
     let mut scope_bindings = HashSet::new();

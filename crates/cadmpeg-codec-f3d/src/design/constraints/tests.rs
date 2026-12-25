@@ -22,7 +22,6 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
-/// A degree one NURBS segment between `poles` with weights 1 and 2.
 fn weighted_segment(poles: [Point2; 2]) -> SketchGeometry {
     SketchGeometry::Curve(PlanarCurve::Nurbs(
         PcurveNurbs::from_lanes(
@@ -252,7 +251,6 @@ fn grid_point_entity(id: &str, u: f64, v: f64) -> crate::design::sketches::Sketc
     )
 }
 
-/// An adjacent-spacing rectangular point pattern with both direction clauses.
 fn rectangular_grid_relation(counts: [u32; 2], distances: [f64; 2]) -> SketchRelation {
     let direction = |count: u32, count_parameter, distance: f64, distance_parameter, axis| {
         crate::records::sketch_relations::SketchPatternDirection {
@@ -556,7 +554,6 @@ fn circular_entity(id: &str, geometry: SketchGeometry) -> crate::design::sketche
     )
 }
 
-/// The centre point of the circular pattern fixtures, at `(2, -3)`.
 fn circular_center() -> crate::design::sketches::SketchEntity {
     circular_entity(
         "generated:test:point#center",
@@ -564,7 +561,6 @@ fn circular_center() -> crate::design::sketches::SketchEntity {
     )
 }
 
-/// A circle at `angle` on the radius 5 orbit of the circular pattern centre.
 fn orbit_circle(id: &str, angle: f64) -> crate::design::sketches::SketchEntity {
     circular_entity(
         id,
@@ -576,8 +572,6 @@ fn orbit_circle(id: &str, angle: f64) -> crate::design::sketches::SketchEntity {
     )
 }
 
-/// A three-instance circular pattern relation over members 1 to 4 that stores
-/// `angle`.
 fn circular_relation(angle: f64) -> SketchRelation {
     SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
         id: "f3d:native:sketch-relation#circular".into(),
@@ -867,8 +861,6 @@ fn fixed_lane_point(
     genesis_lane_point(scope, record_index, lanes, entity_genesis)
 }
 
-/// A point of the fixed record form, genesis `2`, that sets the flag lanes
-/// `lanes`.
 fn lane_point(scope: &str, record_index: u32, lanes: &[usize]) -> SketchPoint {
     genesis_lane_point(scope, record_index, lanes, Some(2))
 }
@@ -995,8 +987,6 @@ fn a_point_that_sets_lane_three_outside_the_fixed_form_keeps_its_unassigned_loss
     );
 }
 
-/// A point outside the fixed form takes lane 3 from its curves when each of
-/// them is a fixed curve of its stream.
 #[test]
 fn a_lane_three_point_that_ends_only_fixed_curves_has_no_unassigned_loss() {
     let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");

@@ -61,21 +61,14 @@ mod reversed;
 mod stored_sketch_shape;
 
 const TOLERANCE: f64 = 1e-9;
-/// The distance within which the arrangement lets two curves touch, in cm.
 const CONTACT: f64 = 1e-6;
-/// The cube's edge, in mm.
 const SIDE: f64 = 10.0;
-/// The loss code of a feature written without its state.
 const EVALUATION_MISSING: &str = "export/evaluation.missing";
 
-/// The cube's bottom square on `XY`, drawn counterclockwise about +Z as
-/// four lines whose corners are four points with two roles each.
 fn square() -> Source {
     square_drawn([false; 4])
 }
 
-/// [`square`] with line `l<i + 1>` drawn from its counterclockwise end to
-/// its start where `against[i]`.
 fn square_drawn(against: [bool; 4]) -> Source {
     let mut sketch = Source::new(
         "profile",
@@ -148,15 +141,10 @@ fn blind() -> Span<Length> {
     }
 }
 
-/// The unit cube as `Sketch` (the bottom square on `XY`), `Extrude` (one
-/// side, the cube's height, `D1 = 10 mm`), and a datum plane after it, with
-/// the current state after the datum. `later` adds a `Sketch` of one line
-/// after the extrude.
 fn sketch_and_extrude(span: Span<Length>, later: bool) -> CadIr {
     sketch_and_extrude_of(square(), span, later)
 }
 
-/// [`sketch_and_extrude`] with `profile` as the extrude's sketch.
 fn sketch_and_extrude_of(profile: Source, span: Span<Length>, later: bool) -> CadIr {
     let mut ir = scoped_cube();
     let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
@@ -208,7 +196,6 @@ fn sketch_and_extrude_of(profile: Source, span: Span<Length>, later: bool) -> Ca
     ir
 }
 
-/// The decoded features' kinds in timeline order.
 pub(super) fn kinds(decoded: &CadIr) -> Vec<&'static str> {
     let native = super::f3d_native(decoded);
     let ordinals = crate::design::features::ordinals(
@@ -242,7 +229,6 @@ fn decoded_extrude(decoded: &CadIr) -> &cadmpeg_ir::design::feature::Feature {
         .expect("a decoded Extrude")
 }
 
-/// Resolve the end of the decoded one-sided span through its design parameter.
 #[track_caller]
 fn decoded_depth(decoded: &CadIr) -> f64 {
     let FeatureOperation::Extrude(extrude) = &decoded_extrude(decoded).definition.operation else {
@@ -730,7 +716,6 @@ fn the_extrude_commits_the_head_state() {
     );
 }
 
-/// The plane of each decoded face: a point on it and its normal.
 fn planes(decoded: &CadIr) -> Vec<(&cadmpeg_ir::ids::FaceId, [f64; 3], [f64; 3])> {
     decoded
         .geometry
@@ -881,7 +866,6 @@ fn u64_at(bytes: &[u8], at: usize) -> u64 {
     super::u64_at(bytes, at)
 }
 
-/// The record index a plain reference at `at` names.
 fn reference_at(bytes: &[u8], at: usize) -> u64 {
     u64::from(u32_at(bytes, at + 1))
 }
@@ -1040,8 +1024,6 @@ fn a_sketch_after_the_extrude_follows_it() {
     );
 }
 
-/// A planned sketch on `XY` of `lines`, each from its first to its second
-/// point, in cm.
 fn planned<'a>(
     id: &'a FeatureId,
     sketch: &'a SketchId,
@@ -1080,16 +1062,13 @@ fn entry(curve: usize, reversed: bool) -> LoopEntry {
     LoopEntry { curve, reversed }
 }
 
-/// Why a profile that nests loops that meet is refused.
 pub(super) const NESTED_MEET: &str =
     "loops of the profile meet, and whether one bounds a hole in the other is not established";
 
-/// A profile that picks the whole of `sketch`.
 fn whole(sketch: &SketchId) -> Selection<Ordered> {
     design::picked(PickTarget::Sketch(sketch.clone()))
 }
 
-/// The loops of the whole of `sketch`, whose curves are also its source's.
 fn loops(sketch: &PlannedSketch<'_>) -> Result<Vec<ProfileLoop>, &'static str> {
     let mm = |at: [f64; 2]| point2(at[0] * 10.0, at[1] * 10.0);
     let radius = |value: f64| PositiveLength::new(value * 10.0).expect("a radius");
@@ -1157,7 +1136,6 @@ fn loops(sketch: &PlannedSketch<'_>) -> Result<Vec<ProfileLoop>, &'static str> {
     Ok(profile(&planned, &arrangement, &regions)?.loops)
 }
 
-/// The one loop of `sketch`'s profile.
 fn ring(sketch: &PlannedSketch<'_>) -> Result<Vec<LoopEntry>, &'static str> {
     match loops(sketch)?.as_slice() {
         [ProfileLoop {
@@ -1243,7 +1221,6 @@ fn a_failure_in_the_extrude_records_keeps_the_sketches_and_the_base_feature() {
     );
 }
 
-/// The timeline context value of the written `bytes`.
 fn context_value(bytes: &[u8]) -> u64 {
     let design = segment(bytes, "FusionDesignSegmentType1");
     let context = design.record(198);
@@ -1256,9 +1233,6 @@ fn context_value(bytes: &[u8]) -> u64 {
     u64_at(context, at)
 }
 
-/// [`sketch_and_extrude`] with a literal depth and no user parameter,
-/// whose profile dimensions `p1` to `p2` with `value`; `edge` is the
-/// design's one parameter where given.
 fn dimensioned_profile(value: Dimension<Length>, edge: Option<DesignParameter>) -> CadIr {
     let mut profile = square();
     let relation = SketchRelation::Distance {
@@ -1281,8 +1255,6 @@ fn dimensioned_profile(value: Dimension<Length>, edge: Option<DesignParameter>) 
     ir
 }
 
-/// The `export/record.residual-unavailable` notes of `report` that name
-/// the timeline context.
 fn context_notes(report: &cadmpeg_ir::report::export::ExportReport) -> Vec<&str> {
     loss(report, "export/record.residual-unavailable")
         .into_iter()

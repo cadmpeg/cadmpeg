@@ -20,7 +20,6 @@ const PROFILE: u32 = 1500;
 const PATH: u32 = 1510;
 const RAIL: u32 = 1520;
 
-/// The settings of a Sweep: the two scaling bytes and the orientation u32.
 #[derive(Clone, Copy)]
 struct Settings {
     scaling: [u8; 2],
@@ -61,8 +60,6 @@ fn controls(settings: Settings) -> Vec<u8> {
     out
 }
 
-/// The Sweep of a generated design with `settings`, and the messages of its
-/// losses.
 fn sweep(settings: Settings) -> (Value, Vec<String>) {
     let mut stream = ScopeStream::new();
     stream.group(PROFILE, PROFILE + 5, PROFILE_ROLE);

@@ -554,8 +554,6 @@ fn certified_helix_refuses_at_the_subdivision_cap() {
 
 const CURVED_TOLERANCE: f64 = 1.0e-4;
 
-/// Put `geometry` on the surface of the first edge's first face and move that
-/// edge's ends to the ends of the composition.
 fn curved_edge(
     surface: SolvedSurfaceGeometry,
     geometry: PcurveGeometry,

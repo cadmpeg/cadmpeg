@@ -7,11 +7,8 @@ use serde::{Deserialize, Serialize};
 use super::branch_items::BranchItems;
 use super::scalar::ShiftedBinary64;
 
-/// Every pattern-lane atom states four times its value.
 const PATTERN_ATOM_SCALE: f64 = 0.25;
 
-/// A four-byte pattern atom: a shifted binary64 with its third byte repeated
-/// through the omitted middle bytes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PatternNarrow([u8; 4], FiniteReal);
 
@@ -47,8 +44,6 @@ impl PatternNarrow {
     }
 }
 
-/// An eight-byte pattern atom: a shifted binary64 that states four times its
-/// value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PatternWide(ShiftedBinary64, FiniteReal);
 
@@ -70,7 +65,6 @@ impl PatternWide {
     }
 }
 
-/// One scalar-row pattern atom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PatternAtom {
     Narrow(PatternNarrow),

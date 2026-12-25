@@ -423,9 +423,6 @@ fn cylindrical_zero_nonzero_code6_and_angular_geometric_relationships_project_as
     );
 }
 
-/// A cylindrical relationship whose zero offset names a parameter of a joint
-/// operand keeps its native kind and its offset, because the name binds. The
-/// same offset is a literal zero where no joint names the operand.
 #[test]
 fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native() {
     use crate::design_v11::tests::joint_origin_parameters::{joint, zero, ORIGIN};

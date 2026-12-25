@@ -42,15 +42,12 @@ use crate::source_fidelity::SourceFidelity;
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::unknown::part::{gives_up, Cause, DecodeParts, GivenUpPart, Part};
 
-/// The refusals one record's repairs may take before the record is given up.
 // resource-cap: MAX_REPAIRS = 2
 const MAX_REPAIRS: usize = 64;
 
-/// The objects of a record tried as the home of one omitted collection.
 // resource-cap: MAX_COLLECTION_SITES = 2
 const MAX_COLLECTION_SITES: usize = 16;
 
-/// The root's members.
 const ROOT_MEMBERS: &[&str] = &[
     "ir_version",
     "fragment",
@@ -219,14 +216,11 @@ impl CadIr {
     }
 }
 
-/// The loss a given-up part charges, with the index in the reader's parts
-/// of the part where the read keeps one.
 struct GivenUp {
     loss: LossNote,
     part: Option<usize>,
 }
 
-/// A record of an arena that the read gave up.
 struct Lost {
     /// Its id, where it states one that reads.
     id: Option<String>,
@@ -247,7 +241,6 @@ fn session_failure(error: &CodecError) -> ReadFailure {
     }
 }
 
-/// One read in progress.
 struct Reader<'r, 'a> {
     bytes: &'r [u8],
     ctx: &'r DecodeContext<'a>,
@@ -270,7 +263,6 @@ struct Reader<'r, 'a> {
     refusal: Option<ResourceLimit>,
 }
 
-/// The members of one object, by the name the reader reads each under.
 struct Members {
     named: BTreeMap<&'static str, Span>,
     /// Whether the object closes before the text stops being JSON.
@@ -287,7 +279,6 @@ impl Members {
         self.named.remove(name)
     }
 
-    /// The members of an object the reader gave up or never opened.
     fn unread() -> Self {
         Self {
             named: BTreeMap::new(),
@@ -298,15 +289,12 @@ impl Members {
     }
 }
 
-/// What a part's reader reads: the part's text, or the value a repair made
-/// of it.
 #[derive(Clone, Copy)]
 enum Source<'s> {
     Text(&'s str),
     Value(&'s Value),
 }
 
-/// The reader of one part's type, which keeps the last value it read.
 type ReadPart<'r> = dyn FnMut(Source<'_>) -> Result<(), serde_json::Error> + 'r;
 
 impl Reader<'_, '_> {
@@ -329,10 +317,6 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// Gives up the text `span` frames as one part for `cause`, and returns
-    /// the loss the part charges. The part retains the canonical JSON of the
-    /// text where it holds one that keeps each of its values, and the text
-    /// as stated otherwise.
     fn give_up_part(
         &mut self,
         span: Span,
@@ -387,7 +371,6 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// Adds the loss of `given` to the report.
     fn charge(&mut self, given: GivenUp) {
         if let Some(part) = given.part {
             self.part_entries.insert(self.report.len(), part);
@@ -395,10 +378,6 @@ impl Reader<'_, '_> {
         self.report.push(given.loss);
     }
 
-    /// The value at `path`, keys joined by `.`, of the object that `span`
-    /// frames, once for each copy of a key the object restates. The scan
-    /// reads no other value, so a record given up for its depth or for its
-    /// unclosed text still states its members.
     fn stated_at(&self, span: Span, path: &str) -> Vec<Span> {
         path.split('.').fold(vec![span], |holders, key| {
             let members = |holder: Span| {
@@ -418,7 +397,6 @@ impl Reader<'_, '_> {
         })
     }
 
-    /// What the record `span` frames states at `path`.
     fn stated(&self, span: Span, path: &str) -> Stated {
         let copies = self.stated_at(span, path);
         let Some(&first) = copies.first() else {
@@ -442,7 +420,6 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// Each id that the record `span` frames, of the arena at `path`, states.
     fn stated_ids(&self, path: &str, span: Span) -> BTreeSet<String> {
         self.stated_at(span, stand_in::id_path(path))
             .into_iter()
@@ -457,9 +434,6 @@ impl Reader<'_, '_> {
             .collect()
     }
 
-    /// Records the record of the arena at `path` whose copies `spans` frame
-    /// as given up, named by the last report entry since `from` that gives up
-    /// a record.
     fn lost(&mut self, path: &str, spans: &[Span], from: usize) {
         let gives_up = |entry: &LossNote| {
             gives_up(&entry.code) || entry.code == ReadLossCode::RecordRepeated.kind()
@@ -487,9 +461,6 @@ impl Reader<'_, '_> {
         }));
     }
 
-    /// The stand-in of each record of the arena at `path` given up since
-    /// `from` whose id no record the arena keeps has (`kept`), with the
-    /// record's text: one that each copy of the id agrees on.
     fn stand_ins(
         &self,
         path: &str,
@@ -519,9 +490,6 @@ impl Reader<'_, '_> {
             .collect()
     }
 
-    /// The shells or bodies of `document` that a given-up face or region
-    /// names by its parent pointer, or each of them where the pointer does
-    /// not read.
     fn lost_parents(
         &self,
         document: &mut CadIr,
@@ -573,7 +541,6 @@ impl Reader<'_, '_> {
         marked
     }
 
-    /// Each text the copies of a given-up neutral record hold.
     fn names(&self, lost: &Lost) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
         for span in &lost.spans {
@@ -701,7 +668,6 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
-    /// Gives up `span` for `cause` and charges its loss.
     fn give_up(
         &mut self,
         span: Span,
@@ -743,7 +709,6 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// Reads one part as a value of `T`, or gives it up.
     fn value<T: DeserializeOwned>(
         &mut self,
         span: Span,
@@ -762,8 +727,6 @@ impl Reader<'_, '_> {
         read.filter(|_| kept)
     }
 
-    /// Reads one part with `read`, or gives it up. Returns whether the part
-    /// is kept: `read` then holds the last value it read.
     fn read_part(
         &mut self,
         span: Span,
@@ -816,8 +779,6 @@ impl Reader<'_, '_> {
         self.repair(span, path, classes, read)
     }
 
-    /// Reads one part through its value, repairing each refusal that has one
-    /// reading, or gives it up.
     fn repair(
         &mut self,
         span: Span,
@@ -987,8 +948,6 @@ impl Reader<'_, '_> {
         false
     }
 
-    /// States the omitted collection `name` as empty in the object of
-    /// `value` that the record's type then reads past it.
     fn collection(&self, value: &mut Value, name: &str, read: &mut ReadPart<'_>) -> bool {
         let missing = format!("missing field `{name}`");
         for site in repair::collection_sites(value, name, MAX_COLLECTION_SITES) {
@@ -1151,8 +1110,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok((document, fidelity))
     }
 
-    /// Reads a part with no repairs, for a member whose refusal refuses the
-    /// read.
     fn plain<T: DeserializeOwned>(&self, span: Span) -> Option<T> {
         if !span.closed {
             return None;
@@ -1161,8 +1118,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         one_zero::from_str(text).ok()
     }
 
-    /// Reads a required root member, or states `default` where it is
-    /// missing or given up.
     fn required<T: DeserializeOwned>(&mut self, root: &mut Members, name: &str, default: T) -> T {
         if let Some(span) = root.take(name) {
             if let Some(value) = self.value(span, name, 1, &[]) {
@@ -1176,7 +1131,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         default
     }
 
-    /// Reads an optional root member.
     fn optional<T: DeserializeOwned>(&mut self, root: &mut Members, name: &str) -> Option<T> {
         let span = root.take(name)?;
         if span.closed && &self.bytes[span.start..span.end] == b"null" {
@@ -1189,11 +1143,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         self.value(span, name, 1, &[])
     }
 
-    /// Resolves the members of an object to the names of its type: a key that
-    /// differs from exactly one name only in letter case is read as that
-    /// name; a name stated more than once, in any letter case, is read once
-    /// where every copy holds one value and given up otherwise; any other key
-    /// is not stated. `closed` states whether the object closes.
     fn members(
         &mut self,
         path: &str,
@@ -1340,7 +1289,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         (distinct, repeated)
     }
 
-    /// Whether two parts hold one value.
     fn same_value(&self, left: Span, right: Span) -> bool {
         if !(left.closed && right.closed) {
             return false;
@@ -1354,7 +1302,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             && value(left).is_some_and(|left| value(right).is_some_and(|right| left == right))
     }
 
-    /// Opens a home of the root.
     fn home<'h>(
         &'h mut self,
         root: &mut Members,
@@ -1385,8 +1332,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
     }
 
-    /// Frames the members of the object `span` holds, with whether it
-    /// closes, or gives up a part that holds no object.
     fn object(
         &mut self,
         span: Span,
@@ -1404,8 +1349,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Some((members, closed))
     }
 
-    /// Reads the records of one arena, sorted by id, with each id once, and
-    /// the span of each.
     fn arena<T: DeserializeOwned, K: Ord + AsRef<str> + ?Sized>(
         &mut self,
         path: &str,
@@ -1474,8 +1417,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         records
     }
 
-    /// Keeps one record of each id where every copy holds one value, and
-    /// gives up every copy of an id stated with different values.
     fn distinct_ids<T, K: Ord + AsRef<str> + ?Sized>(
         &mut self,
         path: &str,
@@ -1495,9 +1436,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             .collect()
     }
 
-    /// Which of `records`, each an id and its span in id order, are kept:
-    /// the one record of an id, the first copy of an id whose copies hold
-    /// one value, and no copy of an id stated with different values.
     fn distinct_copies<K: Ord + AsRef<str> + ?Sized>(
         &mut self,
         path: &str,
@@ -1598,7 +1536,6 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 }
 
-/// One home of the root, read arena by arena.
 pub(super) struct Home<'h, 'r, 'a> {
     reader: &'h mut Reader<'r, 'a>,
     path: &'static str,
@@ -1608,7 +1545,6 @@ pub(super) struct Home<'h, 'r, 'a> {
 }
 
 impl Home<'_, '_, '_> {
-    /// Reads the name table, whose entries are parts as a record is.
     pub(super) fn names(&mut self) -> NameTable {
         self.arena_spans("names", |entry: &(EntityRef, NameEntry)| &entry.0)
             .into_iter()
@@ -1617,7 +1553,6 @@ impl Home<'_, '_, '_> {
             .into()
     }
 
-    /// Reads the arena `name`.
     pub(super) fn arena<T: DeserializeOwned>(&mut self, name: &str, id: fn(&T) -> &str) -> Vec<T> {
         self.arena_spans(name, id)
             .into_iter()
@@ -1625,7 +1560,6 @@ impl Home<'_, '_, '_> {
             .collect()
     }
 
-    /// Reads the arena `name`, keeping each record's span for a later give-up.
     pub(super) fn arena_keeping_spans<T: DeserializeOwned>(
         &mut self,
         name: &str,
@@ -1654,8 +1588,6 @@ impl Home<'_, '_, '_> {
         self.reader.arena(&path, span, 2, self.class, id)
     }
 
-    /// Gives up the record `id` of arena `name` that its type admitted and
-    /// the home then cannot hold.
     pub(super) fn give_up_record(&mut self, name: &str, id: &str, error: &str) {
         let arena = format!("{}.{name}", self.path);
         let path = format!("{arena} {id}");

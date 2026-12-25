@@ -540,8 +540,6 @@ fn buf_line_count(text: &str) -> usize {
     text.lines().filter(|l| l.starts_with('#')).count()
 }
 
-/// A minimal single-cylinder-surface document exercising analytic emission and
-/// interning of shared points/directions.
 pub(super) fn cylinder_surface_doc() -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.push(Surface {
@@ -718,8 +716,6 @@ fn writer_round_trips_every_exact_step_pcurve_family(
     Ok(())
 }
 
-/// A parabola whose unit axes and focal distance are not the parameterization
-/// of a `PARABOLA` record.
 #[test]
 fn a_trimmed_parabola_keeps_its_points_through_the_parameter_of_its_record(
 ) -> Result<(), cadmpeg_ir::geometry::nurbs::NurbsError> {
@@ -1518,8 +1514,8 @@ fn v1_document_uses_canonical_millimeter_unit() {
 #[test]
 fn real_formatting_always_has_decimal_point() {
     let s = export(&unit_cube().expect("unit cube fixture is admitted"));
-    assert!(s.contains("10.")); // cube corner coordinate
-    assert!(!s.contains("(10,")); // no bare integer coordinate
+    assert!(s.contains("10."));
+    assert!(!s.contains("(10,"));
 }
 
 #[test]

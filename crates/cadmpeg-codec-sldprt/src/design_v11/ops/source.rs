@@ -19,10 +19,8 @@ use super::super::names::native;
 use super::Reader;
 use crate::records::Feature;
 
-/// The class of a feature that an add-in defines.
 const MACRO_CLASS: &str = "moMacroFeature_c";
 
-/// A feature with a construction of the source's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::design_v11) enum SourceForm {
     /// A mesh that an add-in keeps as a feature.
@@ -58,8 +56,6 @@ pub(in crate::design_v11) enum SourceForm {
 }
 
 impl SourceForm {
-    /// The form of `record`, from its class. Add-in features share one class: the dimensions that
-    /// only a lip or only a groove has, and the type tokens of the mesh add-in, tell them apart.
     pub(in crate::design_v11) fn of(record: &Feature) -> Option<Self> {
         Some(match record.input_class.as_deref()? {
             "moWeldBeadFeat_c" => Self::WeldBead,
@@ -107,7 +103,6 @@ impl SourceForm {
         }
     }
 
-    /// The source's kind name in an open arm.
     fn name(self) -> NonBlankString {
         match self {
             Self::Mesh => cadmpeg_core::nonblank_literal!("sldprt:mesh"),
@@ -156,7 +151,6 @@ impl Reader<'_> {
     }
 }
 
-/// The operation of a feature of `form`, with its operands named as unread.
 pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation {
     let name = form.name();
     match form {

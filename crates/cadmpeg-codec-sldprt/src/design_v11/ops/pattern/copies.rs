@@ -18,33 +18,18 @@ use crate::brep::attrib::NativeIdentity;
 #[cfg(test)]
 mod tests;
 
-/// The `FACE_ID_2001` codes of a circular-pattern copy hop, each with the
-/// number of its own words: the instance, then a zero word for code `124`.
 pub(super) const COPY_HOPS: [(u32, usize); 2] = [(52, 1), (124, 2)];
 
-/// The words of a hop before its own words: the code, the producer, the
-/// stamp and a zero word.
 pub(super) const HOP_HEAD: usize = 4;
 
-/// The word of a hop head that names the feature that made the face.
 pub(super) const HOP_PRODUCER: usize = 1;
 
-/// The word of a hop head that is zero.
 pub(super) const HOP_ZERO: usize = 3;
 
-/// How far a line may turn from the axis and still count as parallel to it.
 const EPS_PARALLEL_SINE: f64 = 1e-6;
 
-/// The least sine between a plane's normal and the axis for which a turn
-/// about the axis moves the plane.
 const MIN_PLANE_SINE: f64 = 1e-3;
 
-/// The groups of copies of the circular pattern whose source id is `source`,
-/// each with its seed face, and the solved surface of each face. A copy is a
-/// face whose list in `wrapped` starts with a copy hop of the pattern; the
-/// copies of one seed face in one shell carry the same list after the hop,
-/// and the seed face carries that list alone, in `wrapped` or in
-/// `identities`.
 struct Groups<'a> {
     members: Vec<Vec<&'a FaceId>>,
     surface_of: HashMap<&'a FaceId, &'a SolvedSurfaceGeometry>,
@@ -116,11 +101,6 @@ impl<'a> Groups<'a> {
     }
 }
 
-/// Whether the copies of the circular pattern whose source id is `source`
-/// contradict `axis`: copies test it, and the copies of no seed face stand
-/// about it. A turn about the axis keeps the distance of each face's
-/// surface from the axis, so the copies of one seed face stand about the
-/// axis where their distances agree within the linear resolution.
 pub(super) fn contradicted(
     axis: &AxisValue,
     source: u32,
@@ -156,14 +136,6 @@ pub(super) fn contradicted(
     tested
 }
 
-/// The axis along the direction of `axis` about which the copies of the
-/// circular pattern whose source id is `source` stand, where they contradict
-/// `axis`. A group whose faces are cylinders, cones or tori with axes
-/// parallel to the direction, or spheres, places the axis where the axis
-/// points or centres of its faces, seen along the direction, lie on one
-/// circle of at least three distinct points within the linear resolution:
-/// the axis runs through the circle's centre. Groups that place the axis
-/// agree within the linear resolution, and the copies hold the placed axis.
 pub(super) fn placed_axis(
     axis: &AxisValue,
     source: u32,
@@ -293,9 +265,6 @@ fn turn_sense(
     Some(if sine > 0.0 { along } else { along.scale(-1.0) })
 }
 
-/// The point that a turn about a line along the unit `direction` carries
-/// around that line: the axis point of a cylinder, cone or torus whose axis
-/// is parallel to the direction, or the centre of a sphere.
 fn centre(surface: &SolvedSurfaceGeometry, direction: Vector3) -> Option<Point3> {
     if let SolvedSurfaceGeometry::Sphere(sphere) = surface {
         return Some(sphere.center().get());
@@ -304,10 +273,6 @@ fn centre(surface: &SolvedSurfaceGeometry, direction: Vector3) -> Option<Point3>
     (axis.as_raw().cross(direction).norm() < EPS_PARALLEL_SINE).then(|| point.get())
 }
 
-/// The centre of the circle that `points`, seen along the unit `direction`,
-/// lie on, as the point of the line through that centre nearest `origin`:
-/// where at least three of them are distinct and each lies on the circle
-/// within the linear resolution.
 fn circle_centre(points: &[Point3], origin: Point3, direction: Vector3) -> Option<Point3> {
     let first = if direction.x.abs() < 0.9 {
         Vector3::new(1.0, 0.0, 0.0)
@@ -342,8 +307,6 @@ fn circle_centre(points: &[Point3], origin: Point3, direction: Vector3) -> Optio
     Some(origin.translated(u, centre.u).translated(v, centre.v))
 }
 
-/// The list of the seed face of a copy whose stored list `values` starts
-/// with a copy hop of the pattern `source`.
 fn copied(values: &[u32], source: u32) -> Option<&[u32]> {
     let (_, own) = COPY_HOPS
         .iter()
@@ -353,9 +316,6 @@ fn copied(values: &[u32], source: u32) -> Option<&[u32]> {
         .then_some(seed)
 }
 
-/// The distance of `surface` from the line through `point` along the unit
-/// `direction`, which a turn about that line keeps, and whether such a turn
-/// moves the surface. `None` for a surface with no such distance.
 fn distance(
     surface: &SolvedSurfaceGeometry,
     point: Point3,
@@ -397,15 +357,11 @@ fn distance(
     }
 }
 
-/// The distance of `other` from the line through `point` along the unit
-/// `direction`.
 fn point_distance(point: Point3, direction: Vector3, other: Point3) -> f64 {
     let offset = other.vector_from(point);
     offset.cross(direction).norm()
 }
 
-/// The distance between the line through `point` along the unit `direction`
-/// and the line through `origin` along the unit `axis`.
 fn line_distance(point: Point3, direction: Vector3, origin: Point3, axis: Vector3) -> f64 {
     let normal = direction.cross(axis);
     let sine = normal.norm();

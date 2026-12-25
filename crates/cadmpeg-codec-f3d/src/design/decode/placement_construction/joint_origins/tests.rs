@@ -18,7 +18,6 @@ fn scope(kind: DesignFeatureKind, members: Vec<u32>) -> DesignParameterScope {
     scope
 }
 
-/// A version-8 placement whose base level ends with a reference to `SCOPE`.
 fn carrier() -> DesignPlacementConstruction {
     linked(8)
 }

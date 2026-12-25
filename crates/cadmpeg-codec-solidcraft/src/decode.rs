@@ -30,13 +30,9 @@ use crate::loss::SolidcraftLossCode;
 use crate::package::{BlobKind, Marker, MemberRole, Package, DOCUMENT_MEMBER};
 use crate::source::Source;
 
-/// Source attribute: the document name.
 const ATTRIBUTE_DOCUMENT_NAME: &str = "document_name";
-/// Source attribute: the document length unit.
 const ATTRIBUTE_UNITS: &str = "units";
-/// Source attribute: the feature record count.
 const ATTRIBUTE_FEATURES: &str = "feature_records";
-/// Source attribute: the parameter record count.
 const ATTRIBUTE_PARAMS: &str = "parameter_records";
 
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
@@ -164,9 +160,6 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     })
 }
 
-/// The document sections that decode into neutral records with the history.
-/// Their content that has no neutral record stays in a retained section
-/// record, or is named by a loss of its own.
 const DECODED_SECTIONS: &[&str] = &[
     "components",
     "occurrences",
@@ -180,8 +173,6 @@ const DECODED_SECTIONS: &[&str] = &[
     "canvases",
 ];
 
-/// The document sections that have a retained record of their own, so that
-/// the application data keeps its identity through a rewrite.
 const SECTION_RECORDS: &[&str] = &[
     "metadata",
     "plugin_data",
@@ -211,8 +202,6 @@ const SECTION_RECORDS: &[&str] = &[
     "named_views",
 ];
 
-/// The losses for the document content that this decoder retains without
-/// decoding. The parameters decode with the history.
 fn document_losses(header: &Header, decodes_model: bool, decodes_history: bool) -> Vec<LossNote> {
     let mut losses = Vec::new();
     let unread: Vec<&str> = header
@@ -249,14 +238,11 @@ fn document_losses(header: &Header, decodes_model: bool, decodes_history: bool) 
     losses
 }
 
-/// Whether the container holds both members of a model cache.
 fn has_cache(package: &Package<'_>) -> bool {
     package.contains(crate::cache::MANIFEST_MEMBER)
         && package.contains(crate::cache::PAYLOAD_MEMBER)
 }
 
-/// The losses for the container members that this decoder retains without
-/// decoding.
 fn package_losses(package: &Package<'_>, has_document: bool) -> Vec<LossNote> {
     let mut losses = Vec::new();
     let mut payloads: BTreeMap<BlobKind, usize> = BTreeMap::new();
@@ -306,8 +292,6 @@ fn package_losses(package: &Package<'_>, has_document: bool) -> Vec<LossNote> {
     losses
 }
 
-/// One unknown record per container member, or one for the whole plain JSON
-/// document, each holding its expanded bytes.
 fn retained_records(
     ctx: &DecodeContext<'_>,
     source: &Source<'_>,

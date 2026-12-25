@@ -115,8 +115,6 @@ fn inflate_display_jt<'a>(
     })))
 }
 
-/// Inflate the member that follows the 33-byte header of a compressed segment.
-/// `None` means that the segment bytes or the stream are unusable.
 fn inflate_display_jt_segment<'a>(
     cache: &'a mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -195,12 +193,10 @@ impl DisplayJtIndex {
         })
     }
 
-    /// Number of indexed JT documents.
     fn declared_count(&self) -> usize {
         self.rows.len()
     }
 
-    /// Indexed document rows in serialized order.
     pub(super) fn rows(&self) -> impl Iterator<Item = &DisplayJtIndexRow> {
         self.rows.iter()
     }
@@ -1156,7 +1152,6 @@ impl From<JtRangeLimits> for Vec<f32> {
     }
 }
 
-/// Finite bounds whose minimum does not exceed the matching maximum.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct JtBounds([[FiniteBinary32; 3]; 2]);
 
@@ -1195,7 +1190,6 @@ impl From<JtBounds> for [[f32; 3]; 2] {
     }
 }
 
-/// A finite nonnegative JT binary32 area.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct JtArea(FiniteBinary32);
 
@@ -1219,7 +1213,6 @@ impl TryFrom<f32> for JtArea {
     }
 }
 
-/// A finite JT specular exponent in the inclusive range one through 128.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct JtShininess(FiniteBinary32);
 
@@ -1290,8 +1283,6 @@ impl JtTransformMatrix {
         self.0.map(|row| row.map(FiniteBinary32::get))
     }
 
-    /// The map of the column vectors in metres that the matrix states for row
-    /// vectors.
     fn placement(self) -> Option<Transform> {
         let matrix = self.get().map(|row| row.map(f64::from));
         Transform::affine(std::array::from_fn(|row| {
@@ -1522,7 +1513,6 @@ pub(super) struct DisplayJtCompressedElement {
 }
 
 impl DisplayJtCompressedElement {
-    /// Bytes following the common element header.
     fn body_byte_len(&self) -> u32 {
         self.body_byte_len
     }
@@ -1611,12 +1601,10 @@ pub(super) struct DisplayJtCompressedElementSequence {
 }
 
 impl DisplayJtCompressedElementSequence {
-    /// Ordered decoded element identities.
     fn elements(&self) -> &[String] {
         &self.elements
     }
 
-    /// Inflated byte length through the end-object marker.
     fn framed_byte_len(&self) -> u32 {
         self.framed_byte_len
     }
@@ -2066,7 +2054,6 @@ impl From<DisplayJtMaterialAttribute> for DisplayJtMaterialAttributeWire {
     }
 }
 
-/// Extra partition-node bounds selected by flag bit zero.
 #[derive(Debug, Clone, PartialEq)]
 enum DisplayJtPartitionBounds {
     /// Reserved bounds when partition flag bit zero is clear.
@@ -2370,11 +2357,8 @@ fn parse_jt9_tri_strip_lod_header(body: &[u8]) -> Option<Jt9TriStripLodHeader<'_
     ))
 }
 
-/// The value count, codec, and byte length of one framed integer packet.
 type PacketFrame = (u32, u8, usize);
 
-/// The integer packets that follow each other from the start of a
-/// representation, each framed once.
 struct PacketChain<'a> {
     representation: &'a [u8],
     frames: Vec<PacketFrame>,
@@ -2394,8 +2378,6 @@ impl<'a> PacketChain<'a> {
         }
     }
 
-    /// The end offset of packet `index`, or `None` when the chain breaks
-    /// before it.
     fn end_of(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -2420,17 +2402,9 @@ impl<'a> PacketChain<'a> {
     }
 }
 
-/// The topology packets before the high-degree lanes.
 const PREFIX_PACKET_COUNT: usize = 21;
-/// The split-face packets after the high-degree lanes.
 const SPLIT_PACKET_COUNT: usize = 2;
 
-/// The frames of the topology packets of `representation`, whose high-degree
-/// lane count the vertex records after them prove.
-///
-/// The search frames packets past the last topology lane, where the bytes are
-/// not packets. A probe there that passes [`crate::jt::MAX_ARITHMETIC_WORK`]
-/// drops no lane, so its bound counts only when no lane count is found.
 fn jt9_topology_packet_frames(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -2918,7 +2892,6 @@ fn parse_jt9_material_body(body: &[u8]) -> Option<ParsedJt9Material> {
     ))
 }
 
-/// Decode the complete outer index of each `/Root/UG_PART/DisplayJT` stream.
 pub(super) fn display_jt_indices(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -3025,7 +2998,6 @@ pub(super) fn display_jt_indices(
     Ok(indices)
 }
 
-/// Decode complete standard JT headers and tables of contents from an outer index.
 pub(super) fn display_jt_documents(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -3167,7 +3139,6 @@ pub(super) fn display_jt_documents(
     Ok(documents)
 }
 
-/// Decode every segment declared by complete embedded JT documents.
 pub(super) fn display_jt_segments(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -3285,7 +3256,6 @@ pub(super) fn display_jt_segments(
     Ok(segments)
 }
 
-/// Decode complete object-element sequences from type-7 shape-LOD segments.
 pub(super) fn display_jt_shape_lod_elements(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -3332,7 +3302,6 @@ pub(super) fn display_jt_shape_lod_elements(
 
 type Jt9TriStripLodHeader<'a> = (u64, u16, u32, u16, &'a [u8]);
 
-/// Each JT 9 tri-strip LOD element with its parsed header; `None` for an unreadable element.
 fn jt9_tri_strip_lods<'a, 'b>(
     container: &'a Container<'b>,
     elements: &'a [DisplayJtShapeLodElement],
@@ -3353,7 +3322,6 @@ fn jt9_tri_strip_lods<'a, 'b>(
         })
 }
 
-/// Decode fixed headers from JT 9 tri-strip shape-LOD elements.
 pub(super) fn display_jt_tri_strip_lod_headers(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -3392,7 +3360,6 @@ pub(super) fn display_jt_tri_strip_lod_headers(
     Ok(headers)
 }
 
-/// Decode the initial face-degree packet from each JT 9 topological mesh.
 pub(super) fn display_jt_initial_face_degree_symbols(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -3430,7 +3397,6 @@ pub(super) fn display_jt_initial_face_degree_symbols(
     Ok(vectors)
 }
 
-/// Bound every JT 9 topology vector and decode the following vertex-record header.
 #[derive(Default)]
 pub(super) struct DisplayJtTopologyArrays {
     pub(super) sequences: Vec<DisplayJtTopologyPacketSequence>,
@@ -3669,7 +3635,6 @@ pub(super) fn display_jt_topology_packet_sequences(
     })
 }
 
-/// Decode every complete JT 9 coordinate array.
 pub(super) fn display_jt_vertex_coordinates(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -3721,7 +3686,6 @@ pub(super) fn display_jt_vertex_coordinates(
     Ok(arrays)
 }
 
-/// Reconstruct every complete JT 9 polygon mesh from its dual-mesh lanes.
 pub(super) fn display_jt_polygon_meshes(
     ctx: &DecodeContext<'_>,
     sequences: &[DisplayJtTopologyPacketSequence],
@@ -3832,7 +3796,6 @@ pub(super) fn display_jt_polygon_meshes(
     Ok(meshes)
 }
 
-/// Decode every complete JT 9 normal array following a coordinate array.
 pub(super) fn display_jt_vertex_normals(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -3885,7 +3848,6 @@ pub(super) fn display_jt_vertex_normals(
     Ok(arrays)
 }
 
-/// Decode every complete JT 9 color array after coordinates and optional normals.
 pub(super) fn display_jt_vertex_colors(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -3942,7 +3904,6 @@ pub(super) fn display_jt_vertex_colors(
     Ok(arrays)
 }
 
-/// Decode texture-coordinate channels after preceding coordinate, normal, and color arrays.
 #[derive(Clone, Copy)]
 pub(super) struct DisplayJtTextureCoordinateInputs<'a, 'b> {
     pub(super) container: &'a Container<'b>,
@@ -4032,7 +3993,6 @@ pub(super) fn display_jt_vertex_texture_coordinates(
     Ok(arrays)
 }
 
-/// Decode every complete JT 9 vertex-flag array after all preceding vertex arrays.
 #[derive(Clone, Copy)]
 pub(super) struct DisplayJtVertexFlagInputs<'a, 'b> {
     pub(super) container: &'a Container<'b>,
@@ -4122,7 +4082,6 @@ pub(super) fn display_jt_vertex_flags(
     Ok(arrays)
 }
 
-/// Decode element framing and exact post-marker tails from compressed segments.
 pub(super) fn display_jt_compressed_element_sequences(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4197,7 +4156,6 @@ fn display_jt_framing_error(message: &str) -> cadmpeg_core::CodecError {
     ))
 }
 
-/// Decode all string property atoms from complete type-31 segment sequences.
 pub(super) fn display_jt_string_property_atoms(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4243,7 +4201,6 @@ pub(super) fn display_jt_string_property_atoms(
     }
     Ok(atoms)
 }
-/// Resolve JT 9 logical shape nodes to their late-loaded type-7 LOD segments.
 pub(super) fn display_jt_shape_lod_bindings(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4399,7 +4356,6 @@ pub(super) fn display_jt_shape_lod_bindings(
     }
     Ok(bindings)
 }
-/// The outcome of one admission step over the logical scene graph.
 enum JtStep<T> {
     Skip,
     /// Discards every record of the family.
@@ -4407,7 +4363,6 @@ enum JtStep<T> {
     Take(T),
 }
 
-/// One element of a type-1 logical scene-graph segment.
 struct JtSceneElement<'a> {
     document: &'a DisplayJtDocument,
     segment: &'a DisplayJtSegment,
@@ -4432,8 +4387,6 @@ fn pre_jt10_segment(document: &DisplayJtDocument, _: &DisplayJtSegment) -> JtSte
     }
 }
 
-/// Decode one record family from the elements of the type-1 segments.
-/// An unresolved document, an unusable segment, or a rejection discards every record.
 fn decode_jt_scene_elements<T>(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4480,7 +4433,6 @@ fn decode_jt_scene_elements<T>(
     Ok(records)
 }
 
-/// Decode the common node-data header from every type-1 segment element.
 pub(super) fn display_jt_base_node_data(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4536,7 +4488,6 @@ pub(super) fn display_jt_base_node_data(
         },
     )
 }
-/// Decode common group-node data from every JT 9 group-derived scene node.
 pub(super) fn display_jt_group_node_data(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4586,7 +4537,6 @@ pub(super) fn display_jt_group_node_data(
         },
     )
 }
-/// Decode complete JT 9 instance nodes from logical scene-graph segments.
 pub(super) fn display_jt_instance_nodes(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4635,7 +4585,6 @@ pub(super) fn display_jt_instance_nodes(
         },
     )
 }
-/// Decode JT 9 geometric-transform attributes from logical scene-graph segments.
 pub(super) fn display_jt_geometric_transform_attributes(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4688,7 +4637,6 @@ pub(super) fn display_jt_geometric_transform_attributes(
         },
     )
 }
-/// Decode JT 9 material attributes from logical scene-graph segments.
 pub(super) fn display_jt_material_attributes(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4747,7 +4695,6 @@ pub(super) fn display_jt_material_attributes(
         },
     )
 }
-/// Decode complete JT 9 partition nodes from logical scene-graph segments.
 pub(super) fn display_jt_partition_nodes(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4800,7 +4747,6 @@ pub(super) fn display_jt_partition_nodes(
         },
     )
 }
-/// Decode complete JT 9 range-LOD nodes from logical scene-graph segments.
 pub(super) fn display_jt_range_lod_nodes(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4852,7 +4798,6 @@ pub(super) fn display_jt_range_lod_nodes(
         },
     )
 }
-/// Decode complete JT 9 tri-strip shape nodes from logical scene-graph segments.
 pub(super) fn display_jt_tri_strip_shape_nodes(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4994,7 +4939,6 @@ fn display_jt_path_color(path: &DisplayJtPath) -> Option<Color> {
     ]))
 }
 
-/// The Display-JT node graph of one scene segment.
 struct JtSceneGraph<'b> {
     by_object: BTreeMap<u32, &'b DisplayJtBaseNodeData>,
     parents: BTreeMap<u32, Vec<u32>>,
@@ -5006,11 +4950,6 @@ struct JtSceneGraph<'b> {
 }
 
 impl<'b> JtSceneGraph<'b> {
-    /// The node graph of `scene_segment`, or `None` when a node object id or
-    /// an instance object id repeats, a node has more than one child list, or
-    /// a child is not a node of the scene.
-    ///
-    /// `elements` holds the first compressed element of each id.
     fn new(
         scene_segment: &str,
         inputs: &DisplayJtTessellationInputs<'b>,
@@ -5106,8 +5045,6 @@ impl<'b> JtSceneGraph<'b> {
         })
     }
 
-    /// Every instance path of the shape node `shape_object_id`, or `None` when
-    /// the node is not in the graph or a path does not resolve.
     fn node_paths(
         &self,
         ctx: &DecodeContext<'_>,
@@ -5121,7 +5058,6 @@ impl<'b> JtSceneGraph<'b> {
     }
 }
 
-/// The first record of each key.
 fn first_by_key<'a, T, K: Eq + Hash>(
     records: &'a [T],
     key: impl Fn(&'a T) -> K,
@@ -5174,7 +5110,6 @@ fn past_colors(
     ))
 }
 
-/// The coordinates of each tri-strip element's first coordinate-array header.
 fn element_coordinates<'a>(
     coordinate_headers: &'a [DisplayJtVertexCoordinateArrayHeader],
     coordinates: &'a [DisplayJtVertexCoordinates],
@@ -5189,7 +5124,6 @@ fn element_coordinates<'a>(
         .collect()
 }
 
-/// The record of each key, or `None` when the key repeats.
 fn unique_by_key<T: Copy, K: Eq + Hash>(
     records: impl IntoIterator<Item = T>,
     key: impl Fn(T) -> K,
@@ -5197,10 +5131,6 @@ fn unique_by_key<T: Copy, K: Eq + Hash>(
     unique_index(records.into_iter().map(|record| (key(record), record)))
 }
 
-/// Upper bound on node visits while enumerating the instance paths of one
-/// shape node. Shared parents make the path count exponential in graph depth;
-/// a graph that exceeds the bound yields no tessellations and a
-/// `source.scan-bounded` loss.
 // resource-cap: MAX_JT_NODE_PATH_VISITS = 4
 const MAX_JT_NODE_PATH_VISITS: usize = 1 << 16;
 
@@ -5289,27 +5219,11 @@ fn resolve_display_jt_node_paths(
 
 const MM_PER_METRE: f64 = 1000.0;
 
-/// A stored position in metres as one in millimetres.
 fn jt_point([x, y, z]: [FiniteBinary32; 3]) -> Option<FinitePoint3> {
     let millimetres = |metres: FiniteBinary32| f64::from(metres.get()) * MM_PER_METRE;
     FinitePoint3::new(Point3::new(millimetres(x), millimetres(y), millimetres(z)))
 }
 
-/// Every Display-JT tessellation the shape graph states.
-///
-/// A mesh the graph does not resolve, or that renders no triangle, keeps
-/// none of its tessellations and pushes a
-/// `carrier.display-jt-tessellations-dropped` loss naming it; the other
-/// meshes are kept and it is not an error. A mesh whose lanes do not pair is.
-///
-/// A shape node whose instance paths exceed [`MAX_JT_NODE_PATH_VISITS`]
-/// yields no tessellation for any mesh bound to it and pushes one
-/// `source.scan-bounded` loss.
-///
-/// # Errors
-///
-/// Refuses a vertex-normal lane that does not cover the vertex lane, and a
-/// tessellation the IR will not admit.
 pub(super) fn display_jt_tessellations(
     ctx: &DecodeContext<'_>,
     inputs: &DisplayJtTessellationInputs<'_>,
@@ -5642,7 +5556,6 @@ pub(super) fn display_jt_tessellations(
     Ok(tessellations)
 }
 
-/// Report that `mesh` did not resolve and none of its tessellations are kept.
 fn dropped_display_jt_mesh(losses: &mut Vec<LossNote>, mesh: &DisplayJtPolygonMesh) {
     losses.push(NxLossCode::DisplayJtTessellationsDropped.note(format!(
         "Display-JT polygon mesh {} did not resolve to a tessellation; \

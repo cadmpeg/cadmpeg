@@ -26,12 +26,8 @@ use crate::topology_arenas;
 use crate::transform::Transform;
 use crate::CadIr;
 
-/// Default maximum number of resolved topology snapshots (including the active
-/// working cursor) retained by [`EvaluationResolver`].
 const DEFAULT_MAX_CACHED_STATES: usize = 64;
 
-/// Maximum record count in an arena for which a single-record upsert uses a
-/// linear scan instead of building a hash index.
 const LINEAR_UPSERT_LIMIT: usize = 32;
 
 /// Algorithmic counters recorded by an [`EvaluationResolver`] session.
@@ -468,8 +464,6 @@ impl WorkingState {
     }
 }
 
-/// `state` with `deltas` applied in order. The arenas keep their identity
-/// indexes from one delta to the next.
 pub(in crate::design::edit) fn apply_chain<'d>(
     state: State,
     deltas: impl Iterator<Item = &'d StateDelta>,
@@ -707,7 +701,6 @@ impl StateCache {
     }
 }
 
-/// The place of a current state: its scope and its place in the scope.
 type CurrentIndex = (usize, usize);
 
 enum StartSource<'b> {
@@ -934,8 +927,6 @@ impl<'a> EvaluationResolver<'a> {
         }
     }
 
-    /// [`Self::resolve`] without the owner of each body and occurrence that
-    /// the state gives none.
     pub(in crate::design::edit) fn state(
         &mut self,
         id: &EvaluationId,
@@ -972,7 +963,6 @@ impl<'a> EvaluationResolver<'a> {
         Ok(self.finish_resolved_state(scope, state))
     }
 
-    /// The place and the state of the evaluation `id`.
     fn stored_state(
         &mut self,
         id: &EvaluationId,
@@ -1269,8 +1259,6 @@ impl<'a> EvaluationResolver<'a> {
 #[cfg(test)]
 mod tests;
 
-/// Maps each member to the first definition that lists it, and counts the
-/// memberships that were hashed.
 fn first_owners<'a, K: Eq + std::hash::Hash>(
     ir: &'a CadIr,
     hashed: &mut usize,

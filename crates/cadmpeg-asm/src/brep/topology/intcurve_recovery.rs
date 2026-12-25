@@ -36,7 +36,6 @@ const MIN_ENDPOINT_TOL_MM: f64 = 1.0e-3;
 const MARCH_MAX_STEPS: usize = 128;
 const PCURVE_FIT_SAMPLES: usize = 33;
 
-/// One edge use referencing an uncached curve record.
 pub(super) struct EdgeUseContext {
     pub(super) start: Option<Point3>,
     pub(super) end: Option<Point3>,
@@ -47,7 +46,6 @@ pub(super) struct EdgeUseContext {
     pub(super) coedge_pcurves: Vec<(i64, PcurveNurbs)>,
 }
 
-/// Outcome of attempting to recover a cacheless procedural `intcurve`.
 pub(super) enum RecoveredCurve {
     /// Exact analytic curve (or exact pcurve isoline on an analytic surface),
     /// with zero geometric approximation beyond input tolerances.
@@ -59,7 +57,6 @@ pub(super) enum RecoveredCurve {
     },
 }
 
-/// Forward-parameter interval, endpoint positions, and matching tolerance.
 #[derive(Clone, Copy)]
 struct CurveSpan {
     domain: [f64; 2],
@@ -69,8 +66,6 @@ struct CurveSpan {
 }
 
 impl CurveSpan {
-    /// The middle of the chord. Where the curve is on one nappe of a cone, this
-    /// point is on the same side of the apex.
     fn middle(&self) -> Point3 {
         Point3::new(
             self.p_lo.x.midpoint(self.p_hi.x),
@@ -80,7 +75,6 @@ impl CurveSpan {
     }
 }
 
-/// Center and conjugate semi-axes of a conic section.
 #[derive(Clone, Copy)]
 struct ConicBasis {
     center: Point3,
@@ -108,7 +102,6 @@ impl ConicBasis {
     }
 }
 
-/// Read an edge's vertex coordinates (in mm) and combined vertex/edge tolerance.
 pub(super) fn edge_endpoints_and_tolerance<'r>(
     edge: &Record,
     mut lookup: impl FnMut(i64) -> Option<&'r Record>,
@@ -132,7 +125,6 @@ pub(super) fn edge_endpoints_and_tolerance<'r>(
     (start, end, tol.max(MIN_ENDPOINT_TOL_MM))
 }
 
-/// Read an edge's native parameter bounds `(t_start, t_end)`.
 pub(super) fn edge_raw_range(edge: &Record) -> Option<[f64; 2]> {
     match (edge.chunk(4), edge.chunk(6)) {
         (Some(Token::Double(a)), Some(Token::Double(b)))
@@ -144,8 +136,6 @@ pub(super) fn edge_raw_range(edge: &Record) -> Option<[f64; 2]> {
     }
 }
 
-/// Attempt to recover a 3D `NurbsCurve` carrier for a cacheless procedural
-/// `intcurve` shared by `uses`.
 pub(super) fn recover_cacheless_intcurve(
     ctx: &DecodeContext<'_>,
     record_reversed: bool,

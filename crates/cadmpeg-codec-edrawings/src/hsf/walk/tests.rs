@@ -9,12 +9,10 @@ use crate::dialect::Grammar;
 use super::{Faces, MaterialValue, Points, Record, WalkError, Walker, MAX_SEGMENT_DEPTH};
 use crate::test_support::hsf::{face_tag, range_block, translation, Stream};
 
-/// Walks `bytes` to the end record and returns the record count.
 fn walk(bytes: &[u8]) -> Result<usize, WalkError> {
     walk_as(Grammar::new(19, 10), bytes)
 }
 
-/// Walks `bytes` under the rules of `grammar`.
 fn walk_as(grammar: Grammar, bytes: &[u8]) -> Result<usize, WalkError> {
     let mut walker = Walker::new(View::over_retained(bytes), grammar);
     let mut count = 0;
@@ -26,7 +24,6 @@ fn walk_as(grammar: Grammar, bytes: &[u8]) -> Result<usize, WalkError> {
     }
 }
 
-/// Every record kind once, balanced, ending with the trailer and `z`.
 fn every_record_of(grammar: Grammar) -> Vec<u8> {
     let mut s = Stream::of(grammar);
     s.header(3).camera("default").user_option("length=`3`");
@@ -73,8 +70,6 @@ fn every_record_of(grammar: Grammar) -> Vec<u8> {
     s.into_bytes()
 }
 
-/// One of each geometry item: point, line, arc, circle, and a polyline set of
-/// two polylines.
 fn geometry_items() -> Vec<u8> {
     let mut items = Vec::new();
     let floats = |count: usize| vec![0x3f_u8; 4 * count];
@@ -102,8 +97,8 @@ fn bitmap_trailer(revision: u32, width: i32, height: i32) -> Vec<u8> {
     out.extend_from_slice(&9_u32.to_le_bytes());
     out.push(0xbe);
     out.extend_from_slice(&revision.to_le_bytes());
-    out.extend_from_slice(&0_u32.to_le_bytes()); // reserved
-    out.extend_from_slice(&1_u32.to_le_bytes()); // count
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&1_u32.to_le_bytes());
     out.extend_from_slice(&96_u32.to_le_bytes());
     let mut carrier = [0_u8; 96];
     carrier[32..36].copy_from_slice(&40_u32.to_le_bytes());
@@ -118,7 +113,7 @@ fn bitmap_trailer(revision: u32, width: i32, height: i32) -> Vec<u8> {
         0xaa,
         usize::try_from(pixel_len).unwrap(),
     ));
-    out.extend_from_slice(&0_u32.to_le_bytes()); // trailing zero
+    out.extend_from_slice(&0_u32.to_le_bytes());
     out.extend_from_slice(b"]z");
     out
 }
@@ -233,7 +228,7 @@ fn header_and_bitmap_trailer_follow_user_data_rules() {
     assert!(matches!(walker.next().unwrap(), Record::UserData(_)));
     assert!(matches!(walker.next().unwrap(), Record::End));
     let mut bad = trailer.clone();
-    bad[55] = 1; // corrupt header_len inside carrier (1 + 22 + 32)
+    bad[55] = 1;
     let mut walker = Walker::new(View::over_retained(&bad), Grammar::new(20, 90));
     assert!(matches!(walker.next().unwrap(), Record::Pause));
     assert!(matches!(
@@ -328,8 +323,8 @@ fn shell_variants_quantized_connectivity_and_attributes_walk() {
 
     let mut conn = vec![b'S', 0x50, 0, 5];
     let mut stream = [0_u8; 24];
-    stream[0] = 2; // layout 2
-    stream[16..20].copy_from_slice(&1_u32.to_le_bytes()); // 1 point
+    stream[0] = 2;
+    stream[16..20].copy_from_slice(&1_u32.to_le_bytes());
     conn.extend(24_u32.to_le_bytes());
     conn.extend(stream);
     conn.extend([0_u8; 12]);
@@ -399,7 +394,7 @@ fn rendering_options_three_words_and_misc_opcodes_walk() {
     for word in [0x8001_0000_u32, 0x8000_0000, 0x0000_0002, 0x0001_0000, 0, 0] {
         bytes.extend(word.to_le_bytes());
     }
-    bytes.push(0); // display_list_level
+    bytes.push(0);
     bytes.push(b'+');
     bytes.extend((-2.0_f32).to_le_bytes());
     bytes.push(2);

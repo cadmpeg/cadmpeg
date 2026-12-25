@@ -99,7 +99,6 @@ fn faces_decode_nested_offset_surface_with_hidden_support() {
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
-/// The decoded blend's cache and the losses that report on it.
 struct DecodedBlend {
     /// The fit tolerance of the cache.
     fit_tolerance: Option<f64>,

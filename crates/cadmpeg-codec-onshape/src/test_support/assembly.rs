@@ -15,7 +15,6 @@ use serde_json::Value;
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
 
-/// The `Joint` features of `ir`, in timeline order.
 pub(crate) fn joint_features(ir: &CadIr) -> Vec<&Feature> {
     ir.design
         .features
@@ -24,7 +23,6 @@ pub(crate) fn joint_features(ir: &CadIr) -> Vec<&Feature> {
         .collect()
 }
 
-/// The joint operation of `feature`.
 pub(crate) fn joint_of(feature: &Feature) -> &Joint {
     match &feature.definition.operation {
         FeatureOperation::Joint(joint) => joint,
@@ -32,7 +30,6 @@ pub(crate) fn joint_of(feature: &Feature) -> &Joint {
     }
 }
 
-/// Occurrence ids the assembly scope marks grounded.
 pub(crate) fn grounded_ids(ir: &CadIr) -> Vec<String> {
     ir.design
         .scopes
@@ -47,7 +44,6 @@ pub(crate) fn grounded_ids(ir: &CadIr) -> Vec<String> {
         .collect()
 }
 
-/// The stored mate frame of connector `index`.
 pub(crate) fn connector_frame(joint: &Joint, index: usize) -> Transform {
     let JointConnector::Frame(frame) = &joint.connectors[index] else {
         panic!("connector is not a frame");
@@ -62,7 +58,6 @@ pub(crate) fn connector_frame(joint: &Joint, index: usize) -> Transform {
         .expect("connector has a fixed frame")
 }
 
-/// The occurrence path of connector `index`, as occurrence id strings.
 pub(crate) fn connector_path(joint: &Joint, index: usize) -> Vec<String> {
     let JointConnector::Frame(frame) = &joint.connectors[index] else {
         panic!("connector is not a frame");
@@ -114,8 +109,6 @@ pub(crate) fn bundle(definition: Value) -> Vec<u8> {
 pub(crate) fn bundle_with_studios(definition: Value, extra: bool) -> Vec<u8> {
     bundle_with_other_studio(definition, extra.then(step))
 }
-/// A bundle whose second studio, `other`, exports the STEP text `other`
-/// states, where `other` is given.
 pub(crate) fn bundle_with_other_studio(definition: Value, other: Option<&[u8]>) -> Vec<u8> {
     let extra = other.is_some();
     let mut members = json!({
@@ -184,7 +177,6 @@ pub(crate) fn nested() -> Value {
     definition
 }
 
-/// Reads a bundle and asserts that neutral validation reports no error.
 pub(crate) fn decode(bytes: &[u8]) -> (crate::reader::Model, Report) {
     let mut report = Report::default();
     let model = read_bytes(Path::new("synthetic.onshape-bundle"), bytes, &mut report).unwrap();
@@ -200,12 +192,10 @@ pub(crate) fn decode(bytes: &[u8]) -> (crate::reader::Model, Report) {
     (model, report)
 }
 
-/// [`decode`] of the [`bundle`] around `definition`.
 pub(crate) fn read(definition: Value) -> (crate::reader::Model, Report) {
     decode(&bundle(definition))
 }
 
-/// A STEP backend that names the two decoded bodies `left` and `right`.
 pub(crate) fn names_from_step<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'a>,
     view: cadmpeg_core::decode::View<'a>,

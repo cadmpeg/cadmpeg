@@ -4,7 +4,6 @@
 
 use super::super::BorrowedField;
 
-/// The schema-16100 field list of `kind`.
 pub(super) fn fields(kind: u16) -> Option<&'static [BorrowedField<'static>]> {
     Some(match kind {
         70 => &super::v30100::LIST,

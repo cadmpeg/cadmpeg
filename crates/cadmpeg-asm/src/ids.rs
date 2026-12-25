@@ -24,7 +24,6 @@ impl IdFormat {
         }
     }
 
-    /// Construct the namespace used by BREP identities.
     #[must_use]
     #[inline]
     pub(crate) fn brep_namespace(self, kind: &IdentityComponent) -> IdentityNamespace {
@@ -32,7 +31,6 @@ impl IdFormat {
         IdentityNamespace::from_components(self.format, &scope, kind)
     }
 
-    /// Compose an identity under a static BREP namespace.
     #[must_use]
     #[inline]
     pub(crate) fn brep_identity(
@@ -43,7 +41,6 @@ impl IdFormat {
         Identity::compose(&self.brep_namespace(kind), key)
     }
 
-    /// Compose an identity whose kind came from a source record.
     pub(crate) fn try_brep_identity(
         self,
         kind: &IdentityComponent,

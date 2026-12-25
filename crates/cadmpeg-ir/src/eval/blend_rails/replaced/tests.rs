@@ -10,8 +10,6 @@ use crate::eval::blend_rails::tests::{
 use crate::eval::blend_rails::{BlendRails, Unproven};
 use crate::math::Point3;
 
-/// The edge of `case` starts and ends at `ends`, and its blend proves the
-/// linear radius from 2 to 1 on it.
 fn assert_replaced(case: Case, ends: [Point3; 2]) {
     let geometry = case.geometry();
     let rails = BlendRails::new(&geometry);

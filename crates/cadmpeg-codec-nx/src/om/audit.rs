@@ -21,7 +21,6 @@ impl AuditRecord {
         bytes[..len].to_vec()
     }
 
-    /// The complete frame fits in 19 bytes; serializers use this stack value.
     pub(crate) fn raw_array(self) -> ([u8; 19], usize) {
         let mut bytes = [0_u8; 19];
         let mut at = 0;
@@ -47,7 +46,6 @@ impl AuditRecord {
     }
 }
 
-/// Source positions are derived from the immutable fields and a checked origin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AuditTrailRow {
     record: AuditRecord,

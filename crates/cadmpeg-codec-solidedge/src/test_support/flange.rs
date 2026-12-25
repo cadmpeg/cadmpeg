@@ -6,7 +6,6 @@ use super::{
     type_table, Object, Slot, EXTENT_CLASSES,
 };
 
-/// The class names of a flange document, by form.
 const FLANGE_CLASSES: [&str; 19] = [
     EXTENT_CLASSES[0],
     EXTENT_CLASSES[1],
@@ -30,35 +29,21 @@ const FLANGE_CLASSES: [&str; 19] = [
 ];
 const PROXY_FORM: u16 = 17;
 const RELATION_FORM: u16 = 18;
-/// Bytes of a relation object.
 const RELATION_LEN: usize = 161;
-/// The first feature object and the first slot object of a flange document.
 const FIRST_FEATURE: u32 = 10;
 const SLOT_BASE: u32 = 1000;
-/// Identifiers spent on the slot objects of one flange.
 const SLOTS_PER_FLANGE: u32 = 2_000;
-/// The distance from a flange object's identifier to its relation's.
 const RELATION_OFFSET: u32 = 1_000;
 
-/// One flange of [`flange_document`], in metres and radians.
 #[derive(Clone)]
 pub(crate) struct FlangeSpec {
     pub(crate) unread_slot: Option<usize>,
-    /// The extent kind: 134 full edge, 135 centred partial width, 138 offset
-    /// from the start and width, 139 offset from the end and width, 140
-    /// setbacks from both ends.
     pub(crate) extent: f64,
-    /// The partial width, stored with extent kinds 135, 138 and 139; the end setback,
-    /// stored with extent kind 140.
     pub(crate) partial_width: f64,
-    /// The offset, stored with extent kinds 138 and 139; the start setback, stored with
-    /// extent kind 140.
     pub(crate) offset: f64,
     pub(crate) length: f64,
-    /// The entered angle.
     pub(crate) angle: f64,
     pub(crate) side: f64,
-    /// The material side: 1 inside, 2 outside, 9 bend outside.
     pub(crate) material_side: f64,
     pub(crate) dimension_side: f64,
     pub(crate) relief_extension: f64,
@@ -68,24 +53,17 @@ pub(crate) struct FlangeSpec {
     pub(crate) relief_width: f64,
     pub(crate) relief_length: f64,
     pub(crate) relief_type: f64,
-    /// Whether a relation binds the radius to the document variable.
     pub(crate) radius_bound: bool,
-    /// The bend method: 0 neutral factor, 1 bend deduction, 2 bend allowance.
     pub(crate) bend_method: f64,
     pub(crate) neutral_factor: f64,
     pub(crate) bend_deduction: f64,
     pub(crate) bend_allowance: f64,
-    /// Whether a relation binds the bend method to the document variable.
     pub(crate) bend_method_bound: bool,
-    /// Whether relations bind the neutral factor, the bend deduction and the
-    /// bend allowance to the document variables.
     pub(crate) bend_values_bound: bool,
-    /// The size of the edge proxy; 559 and above.
     pub(crate) proxy_len: usize,
     pub(crate) edge_start: [f64; 3],
     pub(crate) edge_direction: [f64; 3],
     pub(crate) edge_length: f64,
-    /// The number of further records in the edge proxy that do not read.
     pub(crate) unread_edge_records: usize,
 }
 
@@ -143,8 +121,6 @@ fn proxy_body(spec: &FlangeSpec) -> Vec<u8> {
     body
 }
 
-/// Store the identifier of the object `slot` states `after` bytes past the
-/// function name at `end`, and return that identifier.
 fn put_slot(
     body: &mut [u8],
     end: usize,

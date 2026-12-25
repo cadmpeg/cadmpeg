@@ -294,7 +294,6 @@ fn signed_area(points: &[Point3], plane: &PlaneSurface) -> f64 {
         * 0.5
 }
 
-/// The loops to reverse so that the two uses of an edge run opposite ways.
 struct Orientation {
     flips: Flips,
     /// The groups of [`Flips::groups`] that keep their loops as they are: no
@@ -303,8 +302,6 @@ struct Orientation {
     unsettled: Vec<bool>,
 }
 
-/// The [`Orientation`] of the loops, from the flip that `seeds` fixes for each
-/// one, and from the loop and the direction of each use of an edge.
 fn settle_orientation(
     seeds: &[Option<bool>],
     edge_uses: &HashMap<usize, Vec<(usize, bool)>>,

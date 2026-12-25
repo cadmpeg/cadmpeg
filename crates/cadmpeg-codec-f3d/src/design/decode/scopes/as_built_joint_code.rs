@@ -9,16 +9,10 @@ use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::identity::Located;
 
-/// The bytes of a connector frame whose identity flag is clear.
 const FRAME_MATRIX_LEN: usize = 128;
-/// The freedom slots of a joint record.
 const SLOTS: usize = 6;
-/// The bytes of a filled slot after its self reference: the flags, the rest
-/// flag, the limits, the rest value, and the freedom code.
 const LANE_AFTER_SELF_REFERENCE_LEN: usize = 40;
 
-/// The kind of a joint record and its place among the relations of its
-/// component.
 pub(super) struct JointMembers {
     /// Whether a freedom slot is filled.
     moves: bool,
@@ -26,8 +20,6 @@ pub(super) struct JointMembers {
     pub(super) code: Located<u32>,
 }
 
-/// The kind code of the joint record before `scope`. `None` where a slot is
-/// filled and where [`members`] reads none.
 pub(super) fn read(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -94,8 +86,6 @@ pub(super) fn members(
     })
 }
 
-/// The bytes up to the end of the record `index`, and the cursor after its
-/// parent run and property block.
 pub(super) fn after_properties<'a>(
     bytes: &'a [u8],
     records: &IndexedRecordOffsets,
@@ -119,7 +109,6 @@ pub(super) fn after_properties<'a>(
     Some((record, view))
 }
 
-/// The u32 at the cursor.
 pub(super) fn word(view: &mut View<'_>) -> Option<Located<u32>> {
     Some(Located {
         offset: u64_from_index(view.position()),
@@ -127,9 +116,6 @@ pub(super) fn word(view: &mut View<'_>) -> Option<Located<u32>> {
     })
 }
 
-/// Move past a connector: its identity flag with the matrix that a clear flag
-/// has, the counted references of its occurrence path, and the reference to
-/// the component where that path starts.
 fn connector(record: &[u8], view: &mut View<'_>) -> Option<()> {
     if !flag(view)? {
         view.skip(FRAME_MATRIX_LEN)?;
@@ -170,8 +156,6 @@ mod tests {
     const SCOPE: u32 = 30;
     const JOINT: u32 = 29;
 
-    /// A joint record with `parents` parents and one filled freedom slot where
-    /// `slot` names it, the record after it, and the offset of the code.
     fn joint_record(
         parents: u32,
         properties: bool,
@@ -239,7 +223,6 @@ mod tests {
         assert_eq!(code(&bytes[..at + 3], 6), None);
     }
 
-    /// The parts of an older joint record that differ between records.
     #[derive(Clone, Copy)]
     struct Older {
         version: u32,
@@ -264,8 +247,6 @@ mod tests {
         surplus: 0,
     };
 
-    /// A version-3 or version-4 joint record with the kind code `code` after
-    /// its connectors, the record after it, and the offset of the code.
     fn older_record(older: Older, code: u32) -> (Vec<u8>, usize) {
         let reference = |out: &mut Vec<u8>, target: u32| {
             if older.typed {

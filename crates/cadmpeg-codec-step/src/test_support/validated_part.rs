@@ -6,32 +6,21 @@ use std::fmt::Write as _;
 
 use super::box_brep::{box_shell, BoxFaceUse};
 
-/// One body of a part: a solid box, or a box without its face at
-/// `z = max.z` as an open shell of a shell-based surface model.
 #[derive(Clone, Copy)]
 pub(crate) enum PartBody {
     Solid { min: [f64; 3], max: [f64; 3] },
     Sheet { min: [f64; 3], max: [f64; 3] },
 }
 
-/// The records of one part and the instance numbers that validation
-/// properties name.
 pub(crate) struct Part {
     pub(crate) records: String,
-    /// `PRODUCT_DEFINITION_SHAPE` of the part.
     pub(crate) shape: u64,
-    /// The length unit of the model context.
     pub(crate) length_unit: u64,
-    /// The model context.
     pub(crate) context: u64,
-    /// The shape representation that lists the bodies.
     pub(crate) representation: u64,
-    /// The `MANIFOLD_SOLID_BREP` or `SHELL_BASED_SURFACE_MODEL` of each body.
     pub(crate) items: Vec<u64>,
 }
 
-/// A part `#1..#8` whose shape representation lists `bodies`, numbered from
-/// 100.
 pub(crate) fn part(bodies: &[PartBody]) -> Part {
     let mut records = String::new();
     let mut next = 100;
@@ -107,7 +96,6 @@ pub(crate) fn part(bodies: &[PartBody]) -> Part {
     }
 }
 
-/// One validation item of a combined validation representation.
 #[derive(Clone, Copy)]
 pub(crate) enum Item {
     /// A `MEASURE_REPRESENTATION_ITEM` with an `AREA_MEASURE`.
@@ -120,9 +108,6 @@ pub(crate) enum Item {
     Point(&'static str, [f64; 3]),
 }
 
-/// The records of one `'geometric validation property'` on `definition`,
-/// numbered from `first`, whose combined representation holds `items`
-/// from `first + 7` on.
 pub(crate) fn validation_property(
     part: &Part,
     first: u64,

@@ -33,7 +33,6 @@ use crate::test_support::smbh_surfaces_fixture::synthetic_exact_spl_sur_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 
-/// `ir` again, with its decoded ids moved under `prefix`.
 #[track_caller]
 fn renamed_copy(ir: &cadmpeg_ir::CadIr, prefix: &str, context: &str) -> cadmpeg_ir::CadIr {
     let json = ir
@@ -43,7 +42,6 @@ fn renamed_copy(ir: &cadmpeg_ir::CadIr, prefix: &str, context: &str) -> cadmpeg_
     cadmpeg_ir::document::CadIr::from_json(&json).expect(context)
 }
 
-/// Move the edges, vertices, points, and curves of `from` into `ir`.
 fn append_wire_carriers(ir: &mut cadmpeg_ir::CadIr, from: &mut cadmpeg_ir::CadIr) {
     ir.geometry.edges.append(&mut from.geometry.edges);
     ir.geometry.vertices.append(&mut from.geometry.vertices);
@@ -51,8 +49,6 @@ fn append_wire_carriers(ir: &mut cadmpeg_ir::CadIr, from: &mut cadmpeg_ir::CadIr
     ir.geometry.curves.append(&mut from.geometry.curves);
 }
 
-/// The generated model of `smbh`, with no source image and its first wire on
-/// the inward side.
 #[track_caller]
 fn inward_wire(smbh: &[u8]) -> cadmpeg_ir::CadIr {
     let mut source_less = into_source_less(decode_full(&f3d_with_smbh(smbh)));
@@ -260,8 +256,6 @@ fn decode_transfers_generated_wire_body_topology() {
     );
 }
 
-/// The one wire body of `result` holds its one vertex, at the generated point,
-/// as a free vertex of its shell.
 #[track_caller]
 fn assert_free_vertex_wire(result: &cadmpeg_ir::codec::DecodeResult) {
     assert_eq!(result.ir().geometry.bodies.len(), 1);

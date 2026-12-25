@@ -3,9 +3,6 @@
 
 use crate::design::decode::scopes::shared_frames::exact_fixed_scalar;
 
-/// One 103-byte fixed scalar frame owned by scope `8622`, with lane ordinal 1
-/// and value 0.05, followed by its same-index paired header. Bytes 78 and 79
-/// hold the compact scalar-owner trailer selector.
 fn compact_scalar_frame(trailer: [u8; 2]) -> Vec<u8> {
     let record_index = 9294u32;
     let owner = 8622u32;
@@ -33,8 +30,6 @@ fn compact_scalar_frame(trailer: [u8; 2]) -> Vec<u8> {
     bytes
 }
 
-/// A compact fixed scalar frame stores either an eight-byte repeated-scope
-/// trailer or a six-byte trailer followed by `u8 1 + u8 variant`.
 #[test]
 fn compact_fixed_scalar_admits_both_trailer_forms() {
     for trailer in [[0, 0], [1, 0], [1, 1]] {

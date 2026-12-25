@@ -86,7 +86,6 @@ impl SymbolicThreadWitness {
             + usize::from(self.tail_sentinel)
     }
 
-    /// The returned position is relative to the enclosing section's bytes.
     pub(crate) fn read(
         record: OperationPayload<'_>,
         cut_offset: usize,

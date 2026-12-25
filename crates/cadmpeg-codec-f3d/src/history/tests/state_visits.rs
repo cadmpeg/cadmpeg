@@ -36,8 +36,6 @@ fn decoded_histories() -> Vec<AsmHistory> {
     })
 }
 
-/// Every state of every history, newest history first and newest state first
-/// within each history.
 fn newest_first_jobs(histories: &[AsmHistory]) -> Vec<(usize, usize, (usize, usize))> {
     let mut jobs = Vec::new();
     for (history_index, history) in histories.iter().enumerate().rev() {

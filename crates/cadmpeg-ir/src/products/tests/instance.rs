@@ -39,7 +39,6 @@ fn at_x(x: f64) -> Option<Transform> {
     ])
 }
 
-/// An occurrence that places the definition of its own name at `x = 0`.
 fn occurrence(name: &str, overrides: Vec<NestedOverride>) -> Occurrence {
     Occurrence {
         overrides,

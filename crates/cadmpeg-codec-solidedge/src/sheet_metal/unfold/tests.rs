@@ -11,7 +11,6 @@ use cadmpeg_ir::design::options::NativeOption;
 use super::bends::bend_faces;
 use crate::test_support::{bends_proxy, kind_document, BendSpec, Operand};
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 /// Bytes after the function name of the bends proxy of an unfold (§15.6).
 const UNFOLD_BENDS: usize = 96;
@@ -248,7 +247,6 @@ fn a_refold_adds_no_bend_options() {
     assert!(option_mm(&result, "bend_width").is_none());
 }
 
-/// The object bytes of a proxy body: the 8-byte frame in front of it.
 fn proxy_with_frame(body: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0_u8; 8];
     bytes.extend_from_slice(body);

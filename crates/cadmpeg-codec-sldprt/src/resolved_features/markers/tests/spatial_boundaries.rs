@@ -77,7 +77,6 @@ fn current_indexed_xyz_spatial_relation_point(object_index: u32, coordinates: [f
     payload
 }
 
-/// Writes the compact spatial point record through its coordinate tag.
 fn put_compact_prefix(payload: &mut [u8]) {
     payload[compact_spatial::MARKER..compact_spatial::HEADER].copy_from_slice(SKETCH_MARKER);
     payload[compact_spatial::HEADER..compact_spatial::SENTINEL].fill(0xff);

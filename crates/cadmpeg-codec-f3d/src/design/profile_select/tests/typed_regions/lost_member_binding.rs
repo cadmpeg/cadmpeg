@@ -7,9 +7,6 @@ use crate::design::profile_select::{
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
-/// The profile that an Extrude with a native profile on the fixture group
-/// binds from `selections`, and its count of
-/// `feature.profile-member-reference-lost` notes.
 fn bind(selections: &[DesignProfileCurveSelection]) -> (ProfileRef, usize) {
     let (group, placements, _, curves, entities, sketches) = two_circle_profile_fixture();
     let scope = DesignParameterScope::empty("stream:scope#7", DesignScopePayload::Extrude(None), 7);

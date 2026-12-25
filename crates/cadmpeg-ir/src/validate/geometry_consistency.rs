@@ -37,9 +37,6 @@ use cadmpeg_core::CodecError;
 use crate::index::identities::BorrowedIdentities;
 use crate::index::StandardIndex;
 
-/// A curve point as the checks measure it: the finite point, or the point an
-/// evaluation outside the finite range reached, whose mismatch is then the
-/// finding's measure. An evaluation with no value has no point.
 fn measured_point(
     evaluation: Result<FinitePoint3, EvaluationFailure<Point3>>,
 ) -> Result<Option<Point3>, ResourceLimit> {
@@ -49,7 +46,6 @@ fn measured_point(
     }
 }
 
-/// Model evaluations of one validation pass against its model index.
 #[derive(Clone, Copy)]
 struct PassEvaluator<'pass, 'model, P = &'pass ModelEvaluationPass> {
     index: &'pass crate::index::ModelIndex<'model>,
@@ -135,10 +131,6 @@ fn worse_mismatch(first: f64, second: f64) -> f64 {
     }
 }
 
-/// The bound a decoder applies to a procedural support side: two
-/// independently evaluated procedural carriers can each consume the binding
-/// allowance, which the solved cache's explicit fit tolerance widens when it
-/// is larger.
 fn procedural_support_allowance(
     document_tolerance: crate::scalar::PositiveLength,
     cache_fit_tolerance: Option<f64>,
@@ -146,9 +138,6 @@ fn procedural_support_allowance(
     COINCIDENCE_TOLERANCE + binding_allowance(document_tolerance, &[cache_fit_tolerance])
 }
 
-/// The largest finite coordinate magnitude of `points`: the part of the
-/// magnitude that enters a comparison's evaluation that the compared
-/// positions give.
 fn magnitude(points: &[Point3]) -> f64 {
     points
         .iter()
@@ -157,8 +146,6 @@ fn magnitude(points: &[Point3]) -> f64 {
         .fold(0.0, |largest, coordinate| largest.max(coordinate.abs()))
 }
 
-/// The fit tolerance of the solved cache that a surface is evaluated
-/// through, where it states one.
 fn surface_cache_fit(index: &crate::index::ModelIndex<'_>, surface: &str) -> Option<f64> {
     index
         .procedural_surface_for_surface(surface, crate::index::StandardIndex)
@@ -204,8 +191,6 @@ pub(super) fn check_surface_curve_fit_home(ir: &CadIr, findings: &mut Vec<Findin
     }
 }
 
-/// Embedded support pcurves must map through their surfaces onto the curve
-/// they constrain at both ends of the used parameter hull.
 pub(super) fn check_procedural_support_consistency(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'_>,
@@ -480,7 +465,6 @@ pub(super) fn check_procedural_support_consistency(
     Ok(())
 }
 
-/// The distance within which a support side meets its endpoint contract.
 #[derive(Clone, Copy)]
 struct SideAllowance {
     /// The decoder's bound: the binding allowance of the solved cache,
@@ -505,9 +489,6 @@ impl SideAllowance {
         }
     }
 
-    /// The bound for a side whose support surface's cache states
-    /// `surface_fit`, comparing positions of `magnitude`; `witness` where the
-    /// comparison takes the construction witness.
     fn bound(
         self,
         linear: crate::scalar::PositiveLength,
@@ -717,12 +698,8 @@ fn visit_support_failures(
     Ok(())
 }
 
-/// The construction endpoints as solved points and as construction parameters.
 type ConstructionWitness = ([Point3; 2], [f64; 2]);
 
-/// The construction endpoints as a second witness of a used-hull contract: a
-/// support pcurve that meets the curve at the construction ends satisfies the
-/// contract even when its fit leaves an interior hull end outside the allowance.
 fn construction_witness(
     context: &crate::geometry::intersection_curves::IntcurveSupportContext,
     parameters: [f64; 2],
@@ -738,14 +715,8 @@ fn construction_witness(
     Ok(Some(([start, end], construction)))
 }
 
-/// Relative slack for a used parameter lying on the construction interval.
 const EPS_USE_IN_CONSTRUCTION: f64 = 1.0e-9;
 
-/// The endpoints of a support contract as solved-curve parameters and as
-/// construction parameters. Edge and coedge ranges are on the solved curve. A
-/// reversed curve is the negation of its construction parameter, so its use
-/// hull lies on the negated construction interval. A hull on neither interval
-/// leaves the full construction interval.
 fn support_contract_parameters(
     index: &crate::index::ModelIndex<'_>,
     owner: &str,
@@ -787,9 +758,6 @@ fn curve_owners(ir: &CadIr) -> BorrowedIdentities<'_, &crate::ids::CurveId> {
     })
 }
 
-/// Whether a curve carrier is open: a bounded carrier whose ends do not
-/// coincide within `bound`, or an unbounded line, parabola, or hyperbola. A
-/// carrier that neither its kind nor an evaluation decides is not open.
 fn carrier_is_open(
     ctx: &DecodeContext<'_>,
     geometry: &crate::geometry::CurveGeometry,
@@ -818,9 +786,6 @@ fn carrier_is_open(
     ))
 }
 
-/// Whether `edge`, which has no vertex, lies on an open carrier: it states no
-/// parameter range and `curve` is open within the edge's allowance, which
-/// the fit tolerance of the curve's procedural cache widens.
 pub(super) fn vertexless_edge_on_open_carrier(
     ctx: &DecodeContext<'_>,
     linear: crate::scalar::PositiveLength,
@@ -857,7 +822,6 @@ pub(crate) struct ComparedEnd<'ir> {
     pub(crate) allowance: f64,
 }
 
-/// The carrier a comparison evaluates its positions on.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ComparedCarrier<'ir> {
     Curve(&'ir crate::geometry::Curve),
@@ -870,23 +834,15 @@ pub(crate) enum ComparedCarrier<'ir> {
 /// ends, or a coedge's pcurve image on its face's surface.
 #[derive(Debug)]
 pub(crate) struct VertexComparison<'ir> {
-    /// The edge or coedge the comparison is made for.
     pub(crate) subject: &'ir str,
-    /// The records the compared positions are evaluated from.
     pub(crate) records: ComparedRecords<'ir>,
     pub(crate) carrier: ComparedCarrier<'ir>,
     pub(crate) ends: [ComparedEnd<'ir>; 2],
-    /// Whether the positions agree with the vertices within the allowances.
     pub(crate) agrees: bool,
-    /// Whether a pcurve image agrees only in the direction opposite to the
-    /// coedge, over an interval that the coedge states.
     pub(crate) against_use: bool,
-    /// The measure a finding states where the positions disagree.
     pub(crate) mismatch: f64,
 }
 
-/// The records a comparison's positions are evaluated from: the pcurves of
-/// its coedge's uses, then the others in order.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ComparedRecords<'ir> {
     pcurves: &'ir [crate::topology::PcurveUse],
@@ -902,15 +858,12 @@ impl<'ir> ComparedRecords<'ir> {
     }
 }
 
-/// The two ends of a curve evaluated against two vertices.
 struct MeasuredEnds {
     at: [Point3; 2],
     vertices: [Point3; 2],
     bound: f64,
 }
 
-/// Run bounded batches and deliver only the prefix whose charges commit.
-/// A refused chunk and the remaining suffix run on the caller's context.
 pub(crate) fn compared_chunks<'a, I: Sync, T: Send, E>(
     ctx: &DecodeContext<'_>,
     workers: usize,
@@ -951,7 +904,6 @@ pub(crate) fn compared_chunks<'a, I: Sync, T: Send, E>(
     Ok(())
 }
 
-/// The lookups the curve-end comparisons of one document read.
 pub(crate) struct CurveEndComparisons<'index, 'ir> {
     index: &'index crate::index::ModelIndex<'ir>,
     widened: &'index BTreeMap<String, f64>,
@@ -1086,7 +1038,6 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
         }
     }
 
-    /// The ends of a ranged edge's curve against the edge's vertices.
     pub(crate) fn edge(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1105,7 +1056,6 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
             .map(|measured| Self::comparison(edge.id.as_str(), curve, None, vertices, &measured)))
     }
 
-    /// The ends of a coedge's use curve against the vertices it traverses.
     pub(crate) fn coedge(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1146,11 +1096,6 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
     }
 }
 
-/// An edge's curve evaluated at its parameter range must land on the edge's
-/// start and end vertex positions within the topology tolerances or the
-/// evaluated curve cache's fit tolerance. An edge with no range on an open
-/// bounded curve must not have its start vertex at the curve's end and its end
-/// vertex at the curve's start.
 pub(super) fn check_edge_endpoint_consistency(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'_>,
@@ -1304,11 +1249,6 @@ fn check_coedges<'ir>(
     Ok(())
 }
 
-/// A coedge's pcurve, mapped through its face's surface, must land on the
-/// owning edge's vertex positions over the edge's parameter interval within
-/// the topology tolerances or the evaluated pcurve carriers' fit tolerances.
-/// An interval that the use states runs in the direction of the use. The
-/// parameter of the pcurve itself can run either way.
 pub(super) fn check_pcurve_surface_consistency(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'_>,
@@ -1354,10 +1294,6 @@ pub(super) fn check_pcurve_surface_consistency(
     .map_err(Into::into)
 }
 
-/// The comparison of each coedge's pcurve image on its face's surface with
-/// the owning edge's vertices, passed to `visit`. Where a candidate interval
-/// agrees, its ends are the comparison's; otherwise the ends of the candidate
-/// that misses least.
 pub(crate) fn pcurve_image_comparisons<'ir>(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'ir>,
@@ -1832,8 +1768,6 @@ fn parameter_pairs(starts: &[FiniteReal], ends: &[FiniteReal]) -> Vec<[f64; 2]> 
     pairs
 }
 
-/// Find a pcurve parameter whose mapped surface point is near a topology
-/// vertex.
 fn mapped_pcurve_parameter_near_point(
     ctx: &DecodeContext<'_>,
     context: &SurfacePcurveContext<'_, '_, impl EvaluationWork>,
@@ -1984,9 +1918,6 @@ fn solved_surface_parameter_domains(
     })
 }
 
-/// Explicit trim metadata, if the pcurve carrier itself supplies it. A raw
-/// NURBS knot domain is deliberately excluded: it bounds the carrier, not the
-/// edge occurrence.
 fn pcurve_parameter_extremes(
     ctx: &DecodeContext<'_>,
     pcurve: &crate::geometry::pcurve::Pcurve,

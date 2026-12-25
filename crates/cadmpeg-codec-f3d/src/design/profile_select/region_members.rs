@@ -55,8 +55,6 @@ fn resolve_counted_later(
     )
 }
 
-/// The curve identities that the region members of `profile` name and that
-/// no curve of `sketch` holds.
 pub(super) fn absent_members(
     stream: &str,
     profile: &DesignSketchProfileOperand,
@@ -351,8 +349,6 @@ fn resolve_atomic_regions(
     Ok(profile)
 }
 
-/// The selection of the arc-bridge reading, or else of the later-curve
-/// boundary reading, with the loss of an arc bridge.
 pub(super) fn resolve_assumed_boundary(
     stream: &str,
     profile: &DesignSketchProfileOperand,
@@ -856,9 +852,6 @@ pub(super) fn resolve_arc_bridges(
 #[cfg(test)]
 mod tests;
 
-/// The entities of `sketch` whose curve records belong to the owner of
-/// `profile` and carry a persistent identity above every identity that the
-/// member lists name. Curves with tail marker `1` are not later.
 fn later_curves(
     stream: &str,
     owner: u32,

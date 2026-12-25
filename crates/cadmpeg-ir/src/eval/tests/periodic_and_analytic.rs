@@ -436,8 +436,6 @@ fn analytic_surface_points_that_overflow_report_the_non_finite_point() {
     );
 }
 
-/// A plane whose points at `u` beyond `2^970` overflow: its origin is the
-/// largest finite x coordinate.
 fn overflowing_plane() -> SolvedSurfaceGeometry {
     SolvedSurfaceGeometry::Plane(
         crate::geometry::analytic::PlaneSurface::try_new(

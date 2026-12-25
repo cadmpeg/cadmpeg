@@ -46,7 +46,6 @@ fn decode_with_losses(
     (visibilities, losses)
 }
 
-/// `losses` is one `code` loss that names `subject`.
 #[track_caller]
 fn assert_single_loss(
     losses: &[cadmpeg_ir::report::loss::LossNote],
@@ -606,8 +605,6 @@ fn collection_counted_run_requires_complete_plain_local_references() {
     assert!(collection_given_up(&given_up), "{given_up:?}");
 }
 
-/// Whether `given_up` holds the ordinal collection, given up as a form the
-/// decoder has no reading for.
 fn collection_given_up(given_up: &[crate::design::decode::record::GivenUpFrame]) -> bool {
     given_up.iter().any(|frame| {
         let (cause, text) = frame.reason();

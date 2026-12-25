@@ -44,8 +44,6 @@ fn approximate_measurement_refuses_nonfinite_values() {
     }
 }
 
-/// Adds to `feature` the related object `name`: a geometry entity of `class`
-/// that holds `doubles`.
 fn push_related<'a>(
     feature: &mut Entity,
     name: &str,
@@ -66,7 +64,6 @@ fn push_related<'a>(
     });
 }
 
-/// Points the diameter annotation of `root` at the pattern feature.
 fn measure_pattern(root: &mut Entity) {
     root.annotations
         .entities
@@ -1383,8 +1380,6 @@ fn bestfit_distance_root() -> Entity {
     root
 }
 
-/// The first side that `class` states between `first` and `second`, where the
-/// pattern `P` holds the planes `A`, `B` and `C`, and `D` is another plane.
 fn first_side_between(class: &str, first: &str, second: &str) -> Option<u32> {
     let mut root = semantic_root();
     let mut subfeatures = entity("GdtAppliedFeatureCollection");

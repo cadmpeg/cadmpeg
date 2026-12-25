@@ -14,7 +14,6 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use crate::test_support::read_emboss_construction;
 
-/// What the selection record of the operand holds.
 #[derive(Clone, Copy)]
 enum Selected {
     Nothing,
@@ -22,8 +21,6 @@ enum Selected {
     Text,
 }
 
-/// An Emboss whose profile operand 44 names Sketch `0_42` and holds `selected`,
-/// where a text selection names the text record 900.
 fn document(selected: Selected) -> (Document, SketchId) {
     let mut operand = cadmpeg_core::json!({
         "scope_reference_ordinal": 1,
@@ -73,7 +70,6 @@ fn document(selected: Selected) -> (Document, SketchId) {
     (document, sketch)
 }
 
-/// The document of a text selection whose text record 900 belongs to `owner`.
 fn text_document(owner: u32) -> (Document, SketchId) {
     let (mut document, sketch) = document(Selected::Text);
     let mut text = crate::test_support::sketch_text::neutral_text_record();
@@ -84,8 +80,6 @@ fn text_document(owner: u32) -> (Document, SketchId) {
     (document, sketch)
 }
 
-/// The one profile pick, after checking that it names the operand, and
-/// whether the loss `code` with `reason` is charged.
 fn stated(document: &Document, code: F3dLossCode, reason: &str) -> (PickTarget, bool) {
     let stated = document.stated();
     let FeatureOperation::Emboss(emboss) = &stated.operation else {

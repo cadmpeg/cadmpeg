@@ -17,10 +17,6 @@ use crate::test_support::test_archive::rewrite_entry;
 const PRODUCT_ASSEMBLY: &[u8] =
     include_bytes!("../../../../corpus/freecad_fcstd/fixtures/product_assembly.FCStd");
 
-/// The authored assembly with its joint changed to a Distance joint of
-/// distance `distance` between the references `first` and `second`, each the
-/// `XLink` element of the reference. The joint detaches its first connector,
-/// whose pick names the occurrence and no element.
 fn distance_joint(first: &str, second: &str, distance: f64) -> Vec<u8> {
     rewrite_entry(PRODUCT_ASSEMBLY, "Document.xml", |data| {
         let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
@@ -73,7 +69,6 @@ fn decode_archive(archive: Vec<u8>) -> Decoded {
     decode_joint(archive, "RevoluteJoint")
 }
 
-/// The joint feature of object `name` in `archive`.
 fn decode_joint(archive: Vec<u8>, name: &str) -> Decoded {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(archive), &DecodeOptions::default())
@@ -97,8 +92,6 @@ fn decode_joint(archive: Vec<u8>, name: &str) -> Decoded {
     }
 }
 
-/// The shape of connector `connector`, the element its pick names, and the
-/// last occurrence of the pick's path.
 fn connector(connector: &JointConnector) -> (&'static str, Option<String>, Option<String>) {
     let (shape, inputs) = match connector {
         JointConnector::Frame(construction) => ("frame", &construction.inputs),
@@ -326,8 +319,6 @@ fn an_element_of_another_document_stays_native() {
     ));
 }
 
-/// Assemblies of two linked files, each with one Distance joint between the
-/// end face of a pad and a face of a revolution, and the distance it stores.
 const LINKED: [(&[u8], f64); 4] = [
     (
         include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.0.2-A02a.FCStd"),
@@ -347,7 +338,6 @@ const LINKED: [(&[u8], f64); 4] = [
 const LINKED_APART: &[u8] =
     include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.1.4-A02b.FCStd");
 
-/// [`LINKED_APART`] with each `from` of its document replaced by `to`.
 fn linked_with(from: &str, to: &str) -> Decoded {
     let archive = rewrite_entry(LINKED_APART, "Document.xml", |data| {
         let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");

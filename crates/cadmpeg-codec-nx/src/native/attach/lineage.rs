@@ -16,7 +16,6 @@ use crate::native::parasolid::ParasolidGroupMember;
 #[cfg(test)]
 mod tests;
 
-/// One GROUP that holds an entity.
 struct Claim {
     /// The mark whose change creates the GROUP.
     group: MarkOrdinal,
@@ -26,24 +25,18 @@ struct Claim {
     feature: FeatureId,
 }
 
-/// The mark whose change creates an entity, and the mark whose change
-/// creates its surface where the entity is a face.
 #[derive(Clone, Copy)]
 struct Birth {
     entity: MarkOrdinal,
     surface: Option<MarkOrdinal>,
 }
 
-/// The claims of an entity. A claim is `None` where the records do not state
-/// every part of it.
 #[derive(Default)]
 struct Claims {
     birth: Option<Birth>,
     claims: Vec<Option<Claim>>,
 }
 
-/// The lineage of each current entity that several GROUPs hold, by entity
-/// identity, where the main line of the partition states it.
 pub(super) fn lineages(
     uses: &[FeatureBodyWriteGroupPartitionUse],
     writers: &BTreeMap<&str, FeatureId>,
@@ -112,12 +105,6 @@ impl Claim {
 }
 
 impl Claims {
-    /// One change creates the entity, one GROUP, and the entity's membership
-    /// in it: the feature of that GROUP is the maker. A later change that
-    /// creates another GROUP with the entity's membership in it modifies the
-    /// entity. An older GROUP collects the entity where the change that
-    /// creates the entity also creates its surface, so that the entity is no
-    /// piece of an older face.
     fn lineage(self) -> Option<EntityLineage> {
         let birth = self.birth?;
         let claims = self.claims.into_iter().collect::<Option<Vec<_>>>()?;

@@ -7,7 +7,6 @@ use super::regions::Regions;
 use super::MeshBrepError;
 use cadmpeg_ir::math::array::cross;
 
-/// Boundary loops of one region, as ring-ordered half-edge lists.
 pub(super) struct RegionLoops {
     pub(super) loops: Vec<Vec<u32>>,
     /// Index into `loops` of the outer loop: the only loop that runs
@@ -28,20 +27,11 @@ impl Loops {
     }
 }
 
-/// All loops plus the boundary flag of every half-edge.
 pub(super) struct Loops {
     pub(super) regions: Vec<RegionLoops>,
-    /// Whether the half-edge has no twin in its own region.
     pub(super) boundary: Vec<bool>,
 }
 
-/// Trace the boundary of every region.
-///
-/// A boundary half-edge `a -> b` is followed by the next boundary half-edge
-/// leaving `b` that the same region's triangle fan around `b` reaches. The fan
-/// walk is purely combinatorial, so at a pinch vertex (several boundary
-/// half-edges of one region leave it) each sector of the region closes its
-/// own loop and loops never cross.
 pub(super) fn trace(mesh: &Mesh, twin: &[u32], regions: &Regions) -> Result<Loops, MeshBrepError> {
     let half_edges = mesh.tris.len() * 3;
     let mut boundary: Vec<bool> = (0..half_edges).map(|_| false).collect();

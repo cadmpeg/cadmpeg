@@ -16,15 +16,11 @@ use super::named_records::{NamedRecord, NamedRecords};
 use super::named_value::{named_value, StoredValue};
 use super::{CatiaCatalog, CatiaNative};
 
-/// Container field that selects the record of a material name.
 pub(crate) const MATERIAL_FIELD: &str = "MaterialLiteral";
 
 const CONTAINER_CLASS: &str = "CATMaterialCont";
-/// The text of a material name where no material is applied.
 const NO_MATERIAL: &str = "None";
-/// The second name of the record that states how a material looks.
 const RENDERING: &str = "RenderingMaterial";
-/// The properties of a rendering with one real.
 const RENDERING_SCALARS: [&str; 7] = [
     "Contrast",
     "Luminosity",
@@ -34,20 +30,15 @@ const RENDERING_SCALARS: [&str; 7] = [
     "SpecularExponent",
     "Transparency",
 ];
-/// The colors of a rendering beside its diffuse color.
 const RENDERING_COLORS: [&str; 3] = ["AmbientColor", "SpecularColor", "TransparencyColor"];
-/// One kg/m³ in kg/mm³.
 const DENSITY_UNIT: f64 = 1.0e-9;
 
-/// The material name that a record stores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StoredName<'c> {
     Text(&'c str),
     Unread,
 }
 
-/// The material name of a record. `None` where the record stores none, or
-/// states that no material is applied.
 pub(crate) fn stored_name<'c>(
     entity: &CatiaEntityRecord,
     catalog: &'c CatiaCatalog,
@@ -63,7 +54,6 @@ pub(crate) fn stored_name<'c>(
     }
 }
 
-/// The density in kg/mm³ that a material container states for a label.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum StoredDensity {
     Absent,
@@ -72,22 +62,14 @@ pub(crate) enum StoredDensity {
     Unread,
 }
 
-/// The look of a material.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Rendering {
-    /// `None` where the rendering stores no diffuse color.
     pub(crate) diffuse: Option<Color>,
-    /// The other stored values, by property. A component of a color has the
-    /// suffix `.r`, `.g` or `.b`.
     pub(crate) properties: BTreeMap<NonBlankString, FiniteReal>,
-    /// The rendering names a texture image.
     pub(crate) textured: bool,
-    /// The rendering stores a value without a reading, which the other fields
-    /// leave out.
     pub(crate) unread: bool,
 }
 
-/// The rendering that a material container states for a label.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum StoredRendering {
     /// The material has no rendering, or its rendering states no look.
@@ -98,14 +80,12 @@ pub(crate) enum StoredRendering {
     Unread,
 }
 
-/// What a material container states for a label.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Described {
     pub(crate) density: StoredDensity,
     pub(crate) rendering: StoredRendering,
 }
 
-/// The description of each material of the material containers, by label.
 pub(crate) fn described<'n>(
     native: &'n CatiaNative,
     named: &NamedRecords<'n>,
@@ -230,7 +210,6 @@ fn density<'n>(named: &NamedRecords<'n>, material: &NamedRecord<'n>) -> StoredDe
     stored.map_or(StoredDensity::Unread, StoredDensity::Stated)
 }
 
-/// The member that a list holds of one kind.
 enum Listed<T> {
     None,
     One(T),
@@ -238,8 +217,6 @@ enum Listed<T> {
     Unread,
 }
 
-/// The one member of the list field `field` whose class and name `selects`
-/// takes.
 fn listed<'r, 'n>(
     named: &'r NamedRecords<'n>,
     owner: &NamedRecord<'n>,
@@ -265,7 +242,6 @@ fn listed<'r, 'n>(
     }
 }
 
-/// Whether `selects` takes the class and the name of the definition.
 fn names(record: &NamedRecord<'_>, selects: impl Fn(&str, &str) -> bool) -> bool {
     compact_entries(record.entity.definition_prefix(), record.catalog)
         .is_some_and(|(class, name)| selects(&class.value, &name.value))

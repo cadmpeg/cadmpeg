@@ -16,7 +16,6 @@ use cadmpeg_core::CodecError;
 const FIT_TOLERANCE: f64 = 1.0e-6;
 const STEP: f64 = 1.0e-4;
 
-/// The cache when every face vertex lies on it.
 fn solve_holding(
     ctx: &DecodeContext<'_>,
     inputs: &BlendInputs<'_>,
@@ -39,7 +38,6 @@ fn point(ctx: &DecodeContext<'_>, surface: &NurbsSurface, u: f64, v: f64) -> Poi
         .get()
 }
 
-/// The oriented normal of the cache by central differences.
 fn normal(ctx: &DecodeContext<'_>, surface: &NurbsSurface, u: f64, v: f64) -> [f64; 3] {
     let difference =
         |left: Point3, right: Point3| [right.x - left.x, right.y - left.y, right.z - left.z];

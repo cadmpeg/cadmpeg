@@ -420,9 +420,6 @@ pub(crate) fn bind(
     Ok(())
 }
 
-/// Whether `path` continues inside a document that was not read: its longest
-/// leading run of pairs that is an occurrence path names exactly one occurrence,
-/// and that occurrence places the unread document.
 fn continues_unread(
     path: &[u64],
     paths: &BTreeMap<Vec<u64>, Option<OccurrenceId>>,

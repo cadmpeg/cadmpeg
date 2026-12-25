@@ -6,19 +6,12 @@ use cadmpeg_core::xml::{push_xml, XmlPlace};
 
 use super::{ids, Facts, Feature, MATERIAL_NAME, TIME_STAMP};
 
-/// The byte that opens a `KeyWords` payload before its XML declaration.
 const KEYWORDS_LEAD: u8 = 0x86;
 
-/// The XML declaration of the `swXmlContents` payloads, with the line break
-/// after it.
 const XML_DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n";
 
-/// The `swSolidWorks` namespace of `swXmlContents/Features`.
 const FEATURES_NAMESPACE: &str = "http://www.solidworks.com/sw2003/schema";
 
-/// One `KeyWords` record: element tag, identifier, name, type label (empty
-/// for a user sketch, which writes none), whether it is dissectable, and its
-/// dimensions.
 struct Record<'a> {
     tag: &'static str,
     id: u32,
@@ -28,9 +21,6 @@ struct Record<'a> {
     dimensions: Vec<(&'static str, String)>,
 }
 
-/// `swXmlContents/KeyWords`: the lead byte, the XML declaration and a
-/// `Keywords` element holding the configuration and one record per named
-/// tree node, grouped by tag and ordered by identifier compared as text.
 pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
     let mut records = vec![
         Record {
@@ -299,7 +289,6 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
     payload
 }
 
-/// Metres to millimetres.
 pub(crate) const MILLIMETRES_PER_METRE: f64 = 1000.0;
 
 /// `swXmlContents/Features`: the `swSolidWorks` document listing the file,
@@ -326,7 +315,6 @@ pub(super) fn features(facts: &Facts<'_>) -> Vec<u8> {
     xml.into_bytes()
 }
 
-/// `Contents/View Orientation Data`: an empty `VIEWS` document.
 pub(super) fn view_orientations() -> Vec<u8> {
     b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<VIEWS/>\n".to_vec()
 }

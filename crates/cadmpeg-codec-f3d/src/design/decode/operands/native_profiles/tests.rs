@@ -49,8 +49,6 @@ fn scope() -> DesignParameterScope {
     )
 }
 
-/// The member `record` with the faces `slots` and, where `named`, with names
-/// that occur in the preceding state.
 fn face(record: u32, ordinal: u32, slots: &[i64], named: bool) -> DesignFaceOperand {
     let mut member = bounded_face_member(100, record, ordinal);
     member.resolved_face_slots = slots.to_vec();
@@ -62,7 +60,6 @@ fn face(record: u32, ordinal: u32, slots: &[i64], named: bool) -> DesignFaceOper
     member
 }
 
-/// The entity selection `record` of the group.
 fn entity(record: u32) -> DesignEntitySelectionOperand {
     let guid = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned();
     DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
@@ -108,8 +105,6 @@ fn records<'a>(
     }
 }
 
-/// The messages after the native profile `native` of `scope` is charged beside
-/// `losses`.
 fn charged(native: &str, records: &MemberRecords<'_>, mut losses: Vec<LossNote>) -> Vec<String> {
     let scope = scope();
     let native = ProfileRef::Planar(PlanarProfileRef::Native(native.to_owned()));
@@ -306,7 +301,6 @@ fn edge(record: u32) -> DesignEdgeOperand {
     .unwrap()
 }
 
-/// A Sweep scope of `stream`, with a readable construction where `construction`.
 fn sweep(stream: &str, construction: bool) -> DesignParameterScope {
     DesignParameterScope::empty(
         &format!("{stream}:design-parameter-scope#42"),
@@ -327,7 +321,6 @@ fn sweep(stream: &str, construction: bool) -> DesignParameterScope {
     )
 }
 
-/// The profile group of a Sweep of `stream` with one member.
 fn section(stream: &str, member: u32) -> DesignConstructionOperandGroup {
     let id = format!("{stream}:design-construction-operand-group#90");
     let mut wire = operand_group_wire(&id, 42, &[member]);
@@ -457,7 +450,6 @@ fn face_without_history() -> DesignFaceOperand {
     face(110, 0, &[], true)
 }
 
-/// The Extrude `number` with the profile picks `picks`.
 fn extrude(number: u32, picks: &serde_json::Value) -> Feature {
     json::from_value(cadmpeg_core::json!({
         "id": format!("f3d:model:feature#{number}"),
@@ -471,7 +463,6 @@ fn extrude(number: u32, picks: &serde_json::Value) -> Feature {
     .unwrap()
 }
 
-/// The pick of the operand `record`, with the face that it resolves to.
 fn pick(record: u32, face: Option<&str>) -> serde_json::Value {
     let mut pick = cadmpeg_core::json!({
         "target": {"kind": "native", "value": {}},

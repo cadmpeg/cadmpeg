@@ -3,7 +3,6 @@
 
 use cadmpeg_ir::attributes::AttributeTarget;
 
-/// Whether `keep` keeps the owner of each of `rows`, in order.
 pub(super) fn row_mask<T>(rows: &[T], keep: impl Fn(&T) -> bool) -> Vec<bool> {
     rows.iter().map(keep).collect()
 }
@@ -36,8 +35,6 @@ fn target_selected(target: &AttributeTarget, keep: &impl Fn(&str) -> bool) -> bo
     keep(id)
 }
 
-/// Whether `keep` keeps the target of each of `rows`, in order. A link to
-/// the document is kept.
 pub(super) fn link_mask<T>(
     rows: &[T],
     keep: &impl Fn(&str) -> bool,
@@ -48,7 +45,6 @@ pub(super) fn link_mask<T>(
         .collect()
 }
 
-/// Keeps the rows of `rows` that `mask` marks, in order.
 pub(super) fn retain_masked<T>(rows: &mut Vec<T>, mask: Vec<bool>) {
     let mut mask = mask.into_iter();
     rows.retain(|_| mask.next().unwrap_or(false));

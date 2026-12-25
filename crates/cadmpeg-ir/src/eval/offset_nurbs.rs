@@ -90,7 +90,6 @@ pub fn offset_nurbs(
     }))
 }
 
-/// `curve` as a periodic spline, where its ends meet within `tolerance`.
 fn closed(curve: NurbsCurve, tolerance: f64) -> Option<NurbsCurve> {
     let (degree, knots, mut poles, _) = curve.into_parts();
     let mut meets = false;

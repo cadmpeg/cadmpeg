@@ -329,7 +329,6 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
     }
 }
 
-/// Twice the signed area of a boundary made of line uses and one full circle.
 fn signed_area(sketches: &[super::super::sketch::SolvedSketch], uses: &[RingUse]) -> f64 {
     let find = |id: &SketchEntityId| {
         sketches
@@ -565,7 +564,7 @@ fn a_shifted_biquadratic_keeps_its_four_roots() {
     let shift = 0.3;
     let stored = [4.0, 0.0, -5.0, 0.0, 1.0];
     let mut coefficients = vec![0.0; 5];
-    let mut power = vec![1.0]; // (x + shift)^k, ascending
+    let mut power = vec![1.0];
     for c in stored {
         for (slot, p) in coefficients.iter_mut().zip(&power) {
             *slot += c * p;
@@ -585,8 +584,6 @@ fn a_shifted_biquadratic_keeps_its_four_roots() {
     assert_eq!(roots.len(), 4);
 }
 
-/// Residual bound of a normalized conic equation `|n|^2 - 1` at an
-/// intersection point; the carriers are exact closed forms.
 const EPS_CONIC_RESIDUAL: f64 = 1e-12;
 
 #[test]
@@ -810,8 +807,6 @@ fn join(param: f64, curves: &[&str]) -> Join {
     }
 }
 
-/// Three listed edges leave a gap from (4,2) to (0,2); the vertices at the gap name `end` and
-/// `start`.
 fn gap_case(sketch: &[(&str, Value)], end: &[&str], start: &[&str]) -> (Mapping<bool>, Vec<Edge>) {
     let mut edges = vec![
         walked("A", [0.0, 0.0], [4.0, 0.0]),

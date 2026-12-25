@@ -118,7 +118,6 @@ fn generated_edge_outputs_follow_producer_history_before_ir_feature_insertion() 
     );
 }
 
-/// A feature whose operand is a face of the result of feature 50.
 fn thickened_feature() -> SourceUnitCarriers {
     let id = |id| cadmpeg_ir::design::ids::FeatureId::mint(id).expect("identity grammar");
     let mut carriers = SourceUnitCarriers::default();
@@ -151,7 +150,7 @@ fn suffix_refresh_follows_an_earlier_producers_generated_input() {
         visible: None,
         unstated: None,
     });
-    let mut carriers = thickened_feature(); // 10 consumes 50.
+    let mut carriers = thickened_feature();
     let mut positions = BTreeMap::new();
     assert!(!FeatureOutputIndex::index_features(
         &mut positions,
@@ -325,7 +324,6 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
     );
 }
 
-/// Thicken features that each consume the results of the features they name.
 fn consuming_features(consumers: &[(u32, &[u32])]) -> Vec<FeatureRecord> {
     let id = |id: u32| {
         cadmpeg_ir::design::ids::FeatureId::mint(format!("creo:model:feature#{id}"))

@@ -14,8 +14,6 @@ fn body_id(slot: i64) -> BodyId {
     BodyId::mint(format!("f3d:brep/a.smbh/brep:entity#{slot}")).unwrap()
 }
 
-/// The topology of the bodies and faces at these slots, with the region and
-/// the shell of each body that `owner` gives a face.
 fn topology(bodies: &[i64], faces: &[i64], owner: impl Fn(i64) -> Option<i64>) -> Topology {
     let mut topology = Topology::default();
     for slot in bodies {
@@ -49,7 +47,6 @@ fn topology(bodies: &[i64], faces: &[i64], owner: impl Fn(i64) -> Option<i64>) -
     topology
 }
 
-/// What a face pick states.
 #[derive(Debug, PartialEq)]
 struct Outcome {
     resolved: Option<Vec<EntityRef>>,
@@ -58,12 +55,6 @@ struct Outcome {
     assumed: Vec<String>,
 }
 
-/// The pick with the slots 15 and 25 after a join. The first state holds the
-/// bodies `first` and face 15. The state before the join holds both bodies and
-/// both faces. The state after it holds the kept body and face 25. The first
-/// state gives face 15 the first body of `owners`, and the state before the
-/// join gives it the last one. Face 25 belongs to the kept body where face 15
-/// has an owner.
 fn picked(first: &[i64], consumed: &[i64], owners: &[i64]) -> Outcome {
     let owned_by = |owner: Option<&i64>| {
         let owner = owner.copied();

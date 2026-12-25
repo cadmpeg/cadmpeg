@@ -5,7 +5,6 @@ use super::{bodyhead, feature, objat, units, PMARK};
 use crate::carchive::reader::{bad, Reader, Res, V};
 use crate::layout::blend_options_block as options;
 
-/// The cross-section class of a loft: a `moGeneralCurveRef_w` that holds a `moCompProfile_c`.
 const CROSS_SECTION: &[&str] = &["moGeneralCurveRef_w"];
 
 /// `moBlend_c`: a loft. The feature, the body head and the mark record are those of an extrusion.

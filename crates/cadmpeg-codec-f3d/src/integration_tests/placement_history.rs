@@ -22,14 +22,12 @@ const SCALE: DesignScale = DesignScale {
     updates_per_state: 2,
 };
 
-/// State ids count down from the head, so state 3 links to state 2.
 const HISTORY_BOUND: ComponentInsertEnvelope = ComponentInsertEnvelope {
     translation_cm: [1.0, 2.0, 3.0],
     history_state_id: 3,
     previous_history_state_id: 2,
 };
 
-/// A later envelope whose state pair is absent from the history.
 const UNBOUND: ComponentInsertEnvelope = ComponentInsertEnvelope {
     translation_cm: [4.0, 5.0, 6.0],
     history_state_id: 1_000,
@@ -41,7 +39,6 @@ struct Decoded {
     retained_bytes: u64,
 }
 
-/// A document that holds one geometry BREP beside the given Design streams.
 fn module_document(bulk: &[u8], meta: &[u8]) -> Vec<u8> {
     f3d_with_breps_and_design(
         &[(
@@ -86,7 +83,6 @@ fn decode(bytes: &[u8], max_retained_bytes: u64) -> Result<Decoded, String> {
     })
 }
 
-/// Decode under the desktop allowance, where history binding fits.
 fn decode_bound(bytes: &[u8]) -> Decoded {
     let bound = decode(bytes, DecodePolicy::desktop().limits.max_retained_bytes)
         .unwrap_or_else(|error| panic!("the design decodes under the desktop allowance: {error}"));
@@ -94,8 +90,6 @@ fn decode_bound(bytes: &[u8]) -> Decoded {
     bound
 }
 
-/// Decode under each `step / steps` fraction of `full_charge` below it, one
-/// decode per item taken.
 fn below_full_charge(
     bytes: &[u8],
     full_charge: u64,
@@ -523,9 +517,6 @@ fn later_fixed_identity_occurrence_reports_loss_and_stays_out_of_neutral_structu
         .all(|o| !o.id.as_str().ends_with("000000000404")));
 }
 
-/// The occurrence frame whose identity ordinal no matrix states is given up
-/// as a part over its own bytes, under a stub, and the pinned decode accepts
-/// the give-up.
 #[test]
 fn an_unproven_occurrence_frame_is_given_up_as_a_design_record() {
     let (bulk, meta) =

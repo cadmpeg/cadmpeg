@@ -81,7 +81,6 @@ impl std::fmt::Display for OperationFailure {
 }
 
 impl StreamFailure {
-    /// Classify a context operation without labeling other errors as resources.
     pub(crate) fn from_operation(error: cadmpeg_core::CodecError) -> Self {
         match OperationFailure::try_from(error) {
             Ok(error) => Self::Operation(error),

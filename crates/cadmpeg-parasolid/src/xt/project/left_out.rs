@@ -12,10 +12,6 @@ use crate::xt::issue::XtLoss;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::{Graph, Node};
 
-/// Each record of one stream that projection leaves out, by its kind and XMT
-/// index. A record given up as a part of the stream maps to the part's stub
-/// id. A record dropped because it needs another maps to its own id. A later
-/// charge names either id as the record it needs.
 pub(super) struct LeftOut<'parts, 'stream> {
     parts: &'parts mut PendingParts,
     stream: &'stream PartStream,
@@ -27,18 +23,12 @@ pub(super) struct LeftOut<'parts, 'stream> {
     named: NamedRecords,
 }
 
-/// The ids under which projection gives up FACE, LOOP, and EDGE records.
 pub(super) struct NamedRecords {
-    /// The stream scope of the ids.
     pub(super) scope: crate::xt::identity::XtIdScope,
-    /// The kind texts of a face, a loop, and an edge.
     pub(super) kinds: [&'static str; 3],
 }
 
 impl<'parts, 'stream> LeftOut<'parts, 'stream> {
-    /// The ledger of `stream`, which starts with each record of the stream
-    /// that `parts` gives up and `graph` does not hold, and gives up each
-    /// later FACE, LOOP, and EDGE record by its id under `named`.
     pub(super) fn new(
         parts: &'parts mut PendingParts,
         stream: &'stream PartStream,
@@ -63,17 +53,12 @@ impl<'parts, 'stream> LeftOut<'parts, 'stream> {
         self.ids.get(&(kind, xmt))
     }
 
-    /// The id a charge names for the left-out record `xmt` of any kind.
     pub(super) fn get_xmt(&self, xmt: u32) -> Option<&Identity> {
         self.ids
             .iter()
             .find_map(|((_, left_out), id)| (*left_out == xmt).then_some(id))
     }
 
-    /// Gives up `node` as `why` states, unless an earlier site left it out,
-    /// and returns the id a charge names for it. Projection leaves a record
-    /// out when a record that it names is not emitted or its fields have no
-    /// reading, so the give-up is [`Cause::Undecoded`].
     pub(super) fn give_up(
         &mut self,
         kind: NodeKind,
@@ -108,8 +93,6 @@ impl<'parts, 'stream> LeftOut<'parts, 'stream> {
         Ok(id)
     }
 
-    /// Drops `record`, entered as `kind` `xmt`, with the left-out record
-    /// `needs` names.
     pub(super) fn drop_with(
         &mut self,
         (kind, xmt): (NodeKind, u32),
@@ -141,8 +124,6 @@ impl<'parts, 'stream> LeftOut<'parts, 'stream> {
         self.parts.mark(root, record.into());
     }
 
-    /// Drops `record` with the left-out record that `needs` names, or else
-    /// gives up `node` as `why` states.
     pub(super) fn drop_with_or_give_up(
         &mut self,
         (kind, node): (NodeKind, &Node),
@@ -159,9 +140,6 @@ impl<'parts, 'stream> LeftOut<'parts, 'stream> {
         Ok(())
     }
 
-    /// Drops `record`, which projection built from no stream record of its
-    /// own, with the left-out record that `needs` names. Without such a
-    /// record, `record` is scaffolding that no record of the stream carries.
     pub(super) fn drop_built(
         &mut self,
         record: impl Into<Identity>,

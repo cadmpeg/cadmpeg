@@ -23,11 +23,6 @@ pub(crate) const CORE_OPERATIONS: &[u8] = include_bytes!(concat!(
     "/../../corpus/freecad_fcstd/fixtures/core_operations.FCStd"
 ));
 
-/// Repack `bytes` with `Document.xml`'s `SchemaVersion` set to `version` and
-/// every other entry carried across verbatim.
-///
-/// The one edit is the attribute value, so a decode difference between the
-/// original and the result is attributable to the declared version alone.
 pub(crate) fn rewrite_schema_version(bytes: &[u8], version: &str) -> Vec<u8> {
     rewrite_entry(bytes, "Document.xml", |data| {
         let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
@@ -39,7 +34,6 @@ pub(crate) fn rewrite_schema_version(bytes: &[u8], version: &str) -> Vec<u8> {
     })
 }
 
-/// Change or add one independent archive member while retaining every peer's bytes.
 pub(crate) fn rewrite_entry(
     bytes: &[u8],
     target: &str,
@@ -80,7 +74,6 @@ pub(crate) fn assert_valid_document(ir: &cadmpeg_ir::CadIr) {
     assert!(errors.is_empty(), "{errors:#?}");
 }
 
-/// Names every archive entry with its payload.
 pub(crate) fn entry_payloads(archive: &[u8]) -> std::collections::BTreeMap<String, Vec<u8>> {
     let mut zip = zip::ZipArchive::new(Cursor::new(archive.to_vec())).expect("readable ZIP");
     (0..zip.len())
@@ -113,7 +106,6 @@ pub(crate) fn archive_entries(entries: &[(&str, &[u8])]) -> Vec<u8> {
     bytes.into_inner()
 }
 
-/// Decodes an archive of `entries` with default options.
 pub(crate) fn decode_entries(entries: &[(&str, &[u8])]) -> Result<DecodeResult, DecodeFailure> {
     FcstdCodec.decode(
         &mut Cursor::new(archive_entries(entries)),
@@ -121,18 +113,15 @@ pub(crate) fn decode_entries(entries: &[(&str, &[u8])]) -> Result<DecodeResult, 
     )
 }
 
-/// Decodes an archive whose only entry is `document` as `Document.xml`.
 pub(crate) fn decode_document(document: &str) -> Result<DecodeResult, DecodeFailure> {
     decode_entries(&[("Document.xml", document.as_bytes())])
 }
 
-/// One `Part::Feature` object `Shape` that stores its shape in `Shape.brp`.
 pub(crate) const SHAPE_DOCUMENT: &str = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
 <ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
 </Document>"#;
 
-/// Decodes `SHAPE_DOCUMENT` with `brep` as its `Shape.brp`.
 pub(crate) fn decode_shape(brep: &[u8]) -> Result<DecodeResult, DecodeFailure> {
     decode_entries(&[
         ("Document.xml", SHAPE_DOCUMENT.as_bytes()),

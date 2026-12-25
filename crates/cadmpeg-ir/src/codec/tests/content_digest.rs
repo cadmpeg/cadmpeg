@@ -8,8 +8,6 @@ use cadmpeg_core::serde_erase::json;
 use super::{Codec, ContentDigest, DecodeOptions, DecodeResult};
 use super::{LargePastTheBoundCodec, PastTheBoundCodec};
 
-/// `omitted`, decoded without a digest, holds the document, report and
-/// retained records of `recorded`, and records no content digest.
 pub(super) fn assert_same_give_ups(recorded: &DecodeResult, omitted: &DecodeResult) {
     assert_eq!(
         json::to_string(omitted.ir()).unwrap(),

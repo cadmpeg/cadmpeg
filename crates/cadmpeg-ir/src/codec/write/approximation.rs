@@ -29,46 +29,26 @@ use crate::CadIr;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, Forked, ResourceLimit, WorkBudget};
 
-/// Largest patch count along one parameter axis.
 // resource-cap: MAX_PATCHES = N
 const MAX_PATCHES: usize = 1024;
-/// Stored approximation poles one export may write.
 // resource-cap: MAX_POLES = N
 const MAX_POLES: usize = 1 << 20;
-/// Point evaluations one export may spend on sampling and residual probes.
 // resource-cap: MAX_SAMPLES = N
 const MAX_SAMPLES: usize = 1 << 23;
-/// Model evaluation work one export may spend.
 // resource-cap: MAX_EVALUATION_WORK = N
 const MAX_EVALUATION_WORK: usize = 1 << 31;
-/// Model evaluation work one export may spend on exact curves, which can fall back to their charts.
 // resource-cap: MAX_EXACT_CURVE_WORK = N
 const MAX_EXACT_CURVE_WORK: usize = 1 << 26;
-/// Model evaluation work one export may spend on strict-limit attempts at exact curves on
-/// free-form surfaces. An exhausted attempt leaves the curve to the free-form limit.
 // resource-cap: MAX_STRICT_CURVE_WORK = N
 const MAX_STRICT_CURVE_WORK: usize = 1 << 26;
-/// Share of the model linear tolerance that one sampled carrier may use.
 pub(crate) const TOLERANCE_FRACTION: f64 = 0.25;
-/// Relative slack for a trim parameter at the end of a sampled domain.
 const DOMAIN_SLACK_RELATIVE: f64 = 1.0e-9;
-/// Probe fractions inside each patch. The end fractions lie on knot lines.
 const PROBES: [f64; 5] = [0.0, 0.125, 0.5, 0.875, 1.0];
-/// Initial patch count along a sampled parameter axis.
 const SEED_PATCHES: usize = 4;
-/// Residual limit for a blend with a free-form support, in model length units. A
-/// piecewise support makes the blend only piecewise smooth, so the strict limit
-/// would spend the export's whole evaluation budget without being reached.
 const FREE_FORM_BLEND_RESIDUAL: f64 = 1.0e-3;
-/// Residual limit for a blend on analytic supports, in model length units. The
-/// patch count along each direction grows with the inverse fourth root of the
-/// limit, and the strict limit makes a single blend face megabytes long.
 const ANALYTIC_BLEND_RESIDUAL: f64 = 1.0e-4;
-/// Intervals sampled along each edge of a blend face without trim pcurves.
 const EDGE_DOMAIN_SAMPLES: usize = 16;
 
-/// A point evaluation: `Some` point, or `None` when the carrier states no
-/// point there or a budget ran out.
 type Evaluate<'f> = dyn FnMut(f64, f64) -> Option<Point3> + 'f;
 
 struct FitEvaluation<'c> {
@@ -81,7 +61,6 @@ struct FitEvaluation<'c> {
     ahead: Option<Drawn<'c>>,
 }
 
-/// The pools of the fits run ahead, and the work one fit has drawn from them.
 struct Drawn<'p> {
     pools: &'p AheadPools,
     item: usize,
@@ -99,7 +78,6 @@ impl<'c> FitEvaluation<'c> {
         EvaluationAdmission::Write(self.context)
     }
 
-    /// The work counters: general, exact curve, and strict curve work.
     fn counters(&self) -> [&WorkBudget; 3] {
         [&self.work, &self.exact_curve_work, &self.strict_curve_work]
     }
@@ -111,9 +89,6 @@ impl<'c> FitEvaluation<'c> {
         &self.strict_curve_work
     }
 
-    /// For a fit run ahead, adds the work spent since the last call to its item and draws
-    /// `samples` point evaluations. A counter the fit draws on runs out where the items up to
-    /// this one have spent more of it than the export had, or where the evaluations are spent.
     fn settle(&self, samples: usize) {
         let Some(drawn) = &self.ahead else {
             return;
@@ -163,7 +138,6 @@ impl<'c> FitEvaluation<'c> {
     }
 }
 
-/// The point evaluations and poles that fits may still use, and the most a fit asked for.
 #[derive(Clone, Copy, Debug)]
 struct FitBudget {
     samples: usize,
@@ -186,7 +160,6 @@ impl FitBudget {
     }
 }
 
-/// A sampled surface and the residual limit it was held to.
 #[derive(Debug)]
 struct SurfaceFit {
     surface: NurbsSurface,
@@ -194,8 +167,6 @@ struct SurfaceFit {
     analytic_blend: bool,
 }
 
-/// A fit run on a fork by [`Approximator::fit_ahead`] or [`Approximator::fit_curves_ahead`],
-/// and what it spent.
 #[derive(Debug)]
 struct AheadFit<T> {
     fit: T,
@@ -209,7 +180,6 @@ struct AheadFit<T> {
     largest_grid: usize,
 }
 
-/// A curve fit: the carrier, and whether it keeps the free-form limit.
 #[derive(Debug)]
 struct CurveFit {
     curve: SolvedCurveGeometry,
@@ -286,10 +256,6 @@ enum AheadResult {
     Curve(Option<AheadFit<Option<CurveFit>>>),
 }
 
-/// What the fits run ahead draw on together. The fits are items in the order they are expected
-/// to be asked for, and an item may spend the work, point evaluations, and poles that the export
-/// had left when they started less what the items before it spent, as it would when asked for in
-/// that order.
 struct AheadPools {
     /// The work of each counter, in the order of [`FitEvaluation::counters`].
     work: [PrefixSums; 3],
@@ -301,8 +267,6 @@ struct AheadPools {
     start: FitBudget,
 }
 
-/// Work spent by item, summed by prefix in a Fenwick tree whose counters only grow, so a sum
-/// read while items spend is at most what those items spend in the end.
 struct PrefixSums(Vec<AtomicUsize>);
 
 impl PrefixSums {
@@ -329,7 +293,6 @@ impl PrefixSums {
         }
     }
 
-    /// The work of the items up to and including `item`, or `None` past `usize::MAX`.
     fn through(&self, item: usize) -> Option<usize> {
         let mut node = item + 1;
         let mut sum = 0_usize;
@@ -341,7 +304,6 @@ impl PrefixSums {
     }
 }
 
-/// The lowest set bit of a positive `node`.
 fn lowest_bit(node: usize) -> usize {
     1 << node.trailing_zeros()
 }
@@ -372,8 +334,6 @@ impl AheadPools {
                     .is_none_or(|spent| spent >= self.start_work[2]))
     }
 
-    /// Runs `fit`, item `item`, on `context`. `None` where a pool, a budget or a refusal cut
-    /// the fit short, so that the same fit could end otherwise on the export's budgets.
     fn run<T>(
         &self,
         context: &DecodeContext<'_>,
@@ -862,8 +822,6 @@ impl<'a> Approximator<'a> {
         }
     }
 
-    /// The fit `forked` ran ahead, where the export's budgets now allow the same fit, with its
-    /// spending charged to them. `None` where the fit has to run here.
     fn take<T>(&mut self, forked: Forked<Option<AheadFit<T>>>) -> Option<AheadFit<T>> {
         let ahead = forked.value.as_ref()?;
         let counters = self.evaluation.counters();
@@ -1399,8 +1357,6 @@ impl<'ir> Approximator<'ir> {
     }
 }
 
-/// The owner, degree-one chart and cache of an intersection curve whose stored carrier is a
-/// degree-one chart.
 fn exact_intersection_chart<'a>(
     index: &ModelIndex<'a>,
     curve: &str,
@@ -1422,9 +1378,6 @@ fn exact_intersection_chart<'a>(
     (chart.degree() == 1).then_some((&owner.id, chart, cache.as_ref()))
 }
 
-/// The exact intersection carrier of `curve` within the strict limit, or within the free-form
-/// limit for a curve on a free-form surface that misses the strict limit, drawing on
-/// `evaluation` and `budget`.
 fn fit_exact_intersection(
     ir: &CadIr,
     index: &ModelIndex<'_>,
@@ -1597,8 +1550,6 @@ fn sample_curve_with_limit(
     Some(SolvedCurveGeometry::Nurbs(curve))
 }
 
-/// The clamped cubic that follows `evaluate` along `axis` within `tolerance`, and the largest
-/// distance measured between the two.
 fn fit_curve(
     axis: Axis,
     tolerance: f64,
@@ -1626,7 +1577,6 @@ fn fit_curve(
     Some((curve, miss))
 }
 
-/// [`fit_curve`] over the spans of `range` between `breaks`, with a budget for one curve.
 pub(crate) fn follow_spans(
     range: [f64; 2],
     breaks: &[f64],
@@ -1641,7 +1591,6 @@ pub(crate) fn follow_spans(
     )
 }
 
-/// The knots of the spline that gives `curve` its parameter, each once.
 pub(crate) fn distinct_knots(curve: &SolvedCurveGeometry) -> Vec<f64> {
     match curve {
         SolvedCurveGeometry::Nurbs(nurbs) => {
@@ -1654,8 +1603,6 @@ pub(crate) fn distinct_knots(curve: &SolvedCurveGeometry) -> Vec<f64> {
     }
 }
 
-/// The exact spline of a parameter-space spline on a plane. A plane is affine in its parameters,
-/// so the curve keeps its knots, including the corners that a uniform sampled fit cannot resolve.
 fn spline_through_plane(
     index: &ModelIndex<'_>,
     definition: &ProceduralCurveDefinition,
@@ -1690,8 +1637,6 @@ fn spline_through_plane(
     nurbs.lift(|uv| plane.point(uv)).ok()
 }
 
-/// The parameters inside `range` where the parameter-space spline of a surface curve has only
-/// position continuity: its interior knots repeated as often as its degree.
 fn curve_corner_parameters(definition: &ProceduralCurveDefinition, range: [f64; 2]) -> Vec<f64> {
     let ProceduralCurveDefinition::SurfaceCurve {
         family: crate::geometry::surface_curves::SurfaceCurveFamily::Parametric { context, .. },
@@ -1718,8 +1663,6 @@ fn curve_corner_parameters(definition: &ProceduralCurveDefinition, range: [f64; 
         .collect()
 }
 
-/// The exact isocurve of a straight parameter-space line that crosses a whole spline surface at a
-/// constant parameter. Its knots can be far too dense for a uniform sampled fit to resolve.
 fn isocurve_of_spline_surface(
     index: &ModelIndex<'_>,
     definition: &ProceduralCurveDefinition,
@@ -1787,7 +1730,6 @@ fn isocurve_of_spline_surface(
     }
 }
 
-/// The direction in which a straight parameter-space line crosses a whole parameter interval.
 #[derive(Clone, Copy)]
 enum LineCrossing {
     Forward,
@@ -1805,7 +1747,6 @@ impl LineCrossing {
         }
     }
 
-    /// `curve` in the direction of the line, over the same parameter interval.
     fn orient(self, mut curve: NurbsCurve, domain: (f64, f64)) -> Option<NurbsCurve> {
         if matches!(self, Self::Backward) {
             curve.reverse_parameterization_in_range(
@@ -1817,9 +1758,6 @@ impl LineCrossing {
     }
 }
 
-/// The directrix of a linear sweep, moved along the sweep, for a straight parameter-space line
-/// that crosses the whole sweep at a constant sweep parameter. Its knots can be far too dense for
-/// a uniform sampled fit to resolve.
 fn isocurve_of_linear_sweep(
     index: &ModelIndex<'_>,
     definition: &ProceduralCurveDefinition,
@@ -1903,9 +1841,6 @@ fn keep_refusal<T, R>(
     }
 }
 
-/// Whether every trim of these faces has both ends in the sampled domain and
-/// maps them onto the two vertices of its edge, in either order. A pcurve the
-/// evaluator cannot place at an endpoint, of any kind, fails the check.
 fn trims_meet_vertices(
     ir: &CadIr,
     index: &ModelIndex<'_>,
@@ -2000,7 +1935,6 @@ fn trims_meet_vertices(
     true
 }
 
-/// The bounding box of the faces' trim pcurves.
 fn face_domain(index: &ModelIndex<'_>, faces: &[&Face]) -> Option<[[f64; 2]; 2]> {
     let mut bounds: Option<[[f64; 2]; 2]> = None;
     for face in faces {
@@ -2060,7 +1994,6 @@ fn face_domain(index: &ModelIndex<'_>, faces: &[&Face]) -> Option<[[f64; 2]; 2]>
     bounds
 }
 
-/// How to evaluate an intersection curve exactly.
 #[derive(Clone, Copy)]
 enum ExactCarrier<'ir> {
     /// A transversal intersection of two solved surfaces.
@@ -2170,10 +2103,6 @@ fn exact_carrier<'ir>(
     )
 }
 
-/// Copy a degree-one chart with each end moved onto a vertex of an edge on the
-/// curve when the vertex lies within the chart's fit tolerance. A chart can stop
-/// short of a tangential end of its curve, and a fitted carrier must reach the
-/// vertices of its edges.
 fn chart_ending_on_edge_vertices(
     index: &ModelIndex<'_>,
     edges: &[&Edge],
@@ -2213,12 +2142,10 @@ fn chart_ending_on_edge_vertices(
     })
 }
 
-/// Whether a surface is a blend without a stored section cache.
 fn is_spine_blend(definition: &ProceduralSurfaceDefinition) -> bool {
     matches!(definition, ProceduralSurfaceDefinition::Blend(payload) if payload.native().is_none())
 }
 
-/// Whether a blend without a stored section cache rests on a NURBS surface.
 fn blend_has_free_form_support(
     index: &ModelIndex<'_>,
     definition: &ProceduralSurfaceDefinition,
@@ -2246,7 +2173,6 @@ fn has_closed_rail(index: &ModelIndex<'_>, faces: &[&Face]) -> bool {
         .any(|edge| edge.ends.as_ref().is_none_or(|ends| ends.start == ends.end))
 }
 
-/// The domain of a blend from sample points along the edges of its faces.
 fn spine_blend_face_domain(
     index: &ModelIndex<'_>,
     edges: &CurveEdges<'_>,
@@ -2492,7 +2418,6 @@ struct Grid {
     miss: f64,
 }
 
-/// A grid count as a real; counts stay far below 2^53.
 fn real(count: usize) -> f64 {
     f64_from_index(count).unwrap_or(f64::NAN)
 }
@@ -2501,9 +2426,6 @@ fn parameter(range: [f64; 2], fraction: f64) -> f64 {
     range[0] * (1.0 - fraction) + range[1] * fraction
 }
 
-/// One patch of a sampled axis: the interval from `index / count` to `(index + 1) / count` of
-/// its span. A patch that refines splits into two patches of twice the count, so a parameter
-/// is the same fraction of its span, and has the same bits, however the axis reached it.
 #[derive(Clone, Copy)]
 struct Patch {
     range: [f64; 2],
@@ -2512,12 +2434,10 @@ struct Patch {
 }
 
 impl Patch {
-    /// The axis parameter at `fraction` of the patch.
     fn parameter(self, fraction: f64) -> f64 {
         parameter(self.range, (real(self.index) + fraction) / real(self.count))
     }
 
-    /// The parameter `step` thirds into the patch.
     fn third(self, step: usize) -> f64 {
         parameter(
             self.range,
@@ -2525,7 +2445,6 @@ impl Patch {
         )
     }
 
-    /// The two halves of the patch.
     fn halves(self) -> [Self; 2] {
         [0, 1].map(|half| Self {
             range: self.range,
@@ -2535,8 +2454,6 @@ impl Patch {
     }
 }
 
-/// One sampled parameter axis: patches over the spans between carrier breaks, in parameter
-/// order. Each patch refines on its own, so a fit spends samples only where its probes miss.
 struct Axis {
     patches: Vec<Patch>,
     /// The most patches the axis may have. No span may have more than [`MAX_PATCHES`].
@@ -2544,9 +2461,6 @@ struct Axis {
 }
 
 impl Axis {
-    /// The spans of `range` between `breaks`, which lie strictly inside it in
-    /// increasing order, sharing `seed` patches. An axis with as many breaks
-    /// as the patch limit has one span.
     fn new(range: [f64; 2], breaks: &[f64], seed: usize) -> Option<Self> {
         let breaks: &[f64] = if breaks.len() < MAX_PATCHES {
             breaks
@@ -2556,9 +2470,6 @@ impl Axis {
         Self::divided(range, breaks, seed, MAX_PATCHES)
     }
 
-    /// The spans of `range` between those of the increasing `breaks` that lie strictly inside
-    /// it, sharing [`SEED_PATCHES`]. Each span may have [`MAX_PATCHES`], so a long spline
-    /// has as many patches as its spans need.
     fn over_spans(range: [f64; 2], breaks: &[f64]) -> Option<Self> {
         let inside: Vec<f64> = breaks
             .iter()
@@ -2596,14 +2507,11 @@ impl Axis {
         self.patches.len()
     }
 
-    /// Whether the axis has more patches than its limit, or a patch is finer than the patch
-    /// limit allows a whole span to be.
     fn too_fine(&self) -> bool {
         self.patch_count() > self.limit
             || self.patches.iter().any(|patch| patch.count > MAX_PATCHES)
     }
 
-    /// The parameters at thirds of each patch and at the end of the axis.
     fn samples(&self) -> Vec<f64> {
         let mut samples: Vec<f64> = self
             .patches
@@ -2632,7 +2540,6 @@ impl Axis {
         knots
     }
 
-    /// Split each patch in `grow`, by its position on the axis.
     fn refine(&mut self, grow: &HashSet<usize>) {
         self.patches = self
             .patches

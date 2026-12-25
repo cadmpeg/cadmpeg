@@ -16,8 +16,6 @@ fn member_entity(ordinal: u32, bytes: &[u8]) -> PmDcSketchEntity {
     )
 }
 
-/// The closed square with a member listed in its sketch and, when `member`
-/// holds the member's bytes, present as an entity record.
 fn square_with_member(member: Option<Vec<u8>>) -> SketchInventory {
     let (mut inventory, _) = closed_square_inventory();
     list_member(&mut inventory, 11);

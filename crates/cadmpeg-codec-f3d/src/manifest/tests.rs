@@ -13,13 +13,10 @@ const DESIGN_GUID: &str = "10000000-0000-4000-8000-000000000001";
 const OTHER_GUID: &str = "20000000-0000-4000-8000-000000000002";
 const SECONDARY_GUID: &str = "30000000-0000-4000-8000-000000000003";
 
-/// The header of a Design asset manifest, ahead of its revision words.
 fn design_header_bytes(base_name: &str) -> Vec<u8> {
     encode_asset_header(base_name, DESIGN_GUID, SECONDARY_GUID, DESIGN_ASSET_TYPE).unwrap()
 }
 
-/// `bytes` parses as the header of a Design asset named `base_name` with no
-/// Fusion subtype.
 #[track_caller]
 fn assert_design_asset(bytes: &[u8], base_name: &str) {
     let header = parse_asset_header(bytes).unwrap();
@@ -40,7 +37,6 @@ fn current_top_level_manifest_round_trips() {
     assert!(manifest.lineage_urn.is_none());
 }
 
-/// The words that open a top-level manifest, up to its first counted field.
 fn top_level_head() -> Vec<u8> {
     let mut bytes = Vec::new();
     push_ascii(&mut bytes, "3-2-0-0").unwrap();
@@ -242,9 +238,6 @@ fn two_folders_with_manifests_for_one_base_stay_ambiguous() {
     }
 }
 
-/// Resolve the Design folder of a document whose listed bases are Fusion
-/// assets with the given subtypes; an empty subtype is the plain Design asset.
-/// A `PCBAssetSubType` asset carries the Design manifest tail after its subtype.
 fn resolve_fusion_assets(assets: &[(&str, &str, &str)]) -> Result<DesignAssetFolder, CodecError> {
     let bases = assets.iter().map(|(base, _, _)| *base).collect::<Vec<_>>();
     let manifest = parse_top_level(&encode_top_level(OTHER_GUID, &bases).unwrap()).unwrap();
@@ -326,7 +319,6 @@ fn active_guid_can_be_shared_by_a_non_design_asset() {
     assert_eq!(folder.asset_guid, DESIGN_GUID);
 }
 
-/// Replace the leading version field, keeping every later byte.
 fn with_version(bytes: &[u8], version: &str) -> Vec<u8> {
     let mut supported = Vec::new();
     push_ascii(&mut supported, TOP_LEVEL_MANIFEST_VERSION).unwrap();
@@ -394,7 +386,6 @@ fn top_level_manifest_rejects_trailing_bytes() {
     assert!(parse_top_level(&bytes).is_err());
 }
 
-/// `manifest` up to the `NA_EXPORT` terminal that it must end with.
 #[track_caller]
 fn without_export_terminal(manifest: &[u8]) -> &[u8] {
     let mut terminal = vec![1];

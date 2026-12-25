@@ -13,13 +13,10 @@ pub const LINEAR_RESOLUTION_MM: f64 = 1.0e-5;
 #[derive(Debug, Clone)]
 /// One exact curve carrier and its record extent.
 pub struct CurveCarrier {
-    /// Field value.
     pub(crate) geometry: CurveGeometry,
-    /// Field value.
     pub(crate) parameter_range: Option<cadmpeg_ir::units::FiniteVector<2>>,
 }
 
-/// The polyline point at `parameter` between the stored nodes.
 fn chart_point(nodes: &[(f64, Point3)], parameter: f64) -> Option<Point3> {
     let segment = nodes
         .windows(2)
@@ -41,7 +38,6 @@ fn chart_point(nodes: &[(f64, Point3)], parameter: f64) -> Option<Point3> {
 #[derive(Clone)]
 /// Ordered supports and optional UV lanes for the model-space chart curve.
 pub struct IntersectionSupportData {
-    /// Field value.
     pub(crate) supports: [u32; 2],
     /// `None` when the chart's chordal error is null.
     pub(crate) fit_tolerance_mm: Option<f64>,
@@ -160,13 +156,10 @@ impl IntersectionCarrier {
 #[derive(Clone)]
 /// One validated intersection curve and its solved chart.
 pub struct IntersectionCarrier {
-    /// Field value.
     pub(crate) carrier: CurveCarrier,
-    /// Field value.
     pub(crate) support_data: IntersectionSupportData,
 }
 
-/// What an `SP_CURVE`'s pcurve is evaluated on.
 #[derive(Clone, Copy)]
 pub(crate) enum Support<'a> {
     /// A surface carrier; the pcurve is in the IR's parameters of it.

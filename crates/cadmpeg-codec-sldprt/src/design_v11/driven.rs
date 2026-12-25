@@ -10,8 +10,6 @@ use cadmpeg_ir::native::native_record_id;
 
 use crate::design_read::parameters::Parameter;
 
-/// The `Driven` parameter `id` of `quantity` that a dimension of `owner`
-/// binds, with the value that its record `source` stores in that quantity.
 pub(super) fn parameter(
     id: &ParameterId,
     source: Option<&Parameter>,

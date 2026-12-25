@@ -6,8 +6,6 @@ use crate::test_support::tokens_fixture::{
 };
 use std::collections::HashMap;
 
-/// The color of the attribute chain of the first record framed from `bytes`, as
-/// red, green, blue and alpha.
 fn chain_rgba(bytes: &[u8]) -> Option<(f64, f64, f64, f64)> {
     let records = cadmpeg_asm::test_support::sab::frame(
         bytes,

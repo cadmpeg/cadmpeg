@@ -87,8 +87,6 @@ pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
     Ok((output, report))
 }
 
-/// Blanks the values of the property-set stream `stream` in `patched`, its
-/// copy.
 fn properties(
     ctx: &DecodeContext<'_>,
     stream: View<'_>,

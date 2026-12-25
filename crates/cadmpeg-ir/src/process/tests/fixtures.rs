@@ -68,7 +68,6 @@ use crate::transform::Transform;
 use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
-/// An identity of kind `kind` with key `key`.
 pub(super) fn id<T>(kind: &str, key: u32) -> T
 where
     T: TryFrom<String>,
@@ -170,13 +169,10 @@ pub(super) fn native_name(value: &str) -> NativeName {
     }
 }
 
-/// A literal process dimension.
 pub(super) fn lit<T>(value: T) -> ProcessDimension<T> {
     Dimension::Literal(value)
 }
 
-/// One dimension of each form: a literal, a process parameter, and a negated
-/// design parameter.
 pub(super) fn dims<T>(value: T) -> Vec<ProcessDimension<T>> {
     vec![
         Dimension::Literal(value),
@@ -189,7 +185,6 @@ pub(super) fn lengths() -> Vec<ProcessDimension<Length>> {
     dims(length(2.5))
 }
 
-/// A choice the source holds as a constant.
 pub(super) fn constant<T>(value: T) -> Choice<T> {
     Choice {
         value: Some(value),
@@ -197,8 +192,6 @@ pub(super) fn constant<T>(value: T) -> Choice<T> {
     }
 }
 
-/// A constant choice, a choice read from parameters, and a choice whose
-/// parameters hold no value.
 pub(super) fn choices<T>(value: T, read: T) -> Vec<Choice<T>> {
     vec![
         constant(value),
@@ -263,8 +256,6 @@ pub(super) fn construction<K: ConstructionKind>(resolved: Option<K::Value>) -> C
     }
 }
 
-/// A construction on a workpiece, resolved in setup space, and one in the
-/// definition's frame with nothing resolved.
 pub(super) fn process_constructions<K: ConstructionKind>(
     resolved: K::Value,
 ) -> Vec<ProcessConstruction<K>> {

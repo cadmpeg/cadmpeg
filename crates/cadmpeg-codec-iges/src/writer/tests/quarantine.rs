@@ -9,7 +9,6 @@ use cadmpeg_ir::report::export::WritePath;
 
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
-/// A file whose second Directory Entry pair carries a non-integer Parameter Data pointer.
 fn quarantined_directory_file() -> Vec<u8> {
     let mut bytes = owned_test_file(&[
         OwnedTestEntity::new(116, 0, "POINT", "00000000", "116,1,2,3,0;"),

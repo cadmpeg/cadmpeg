@@ -325,8 +325,6 @@ fn omitted_unit_settings_have_one_loss_per_set() {
     }
 }
 
-/// Builds a type-5 property record whose value is `text` padded with
-/// `pad_units` extra UTF-16LE NUL code units.
 fn text_record(name: &str, raw_value: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let name_units: Vec<u8> = name
@@ -336,9 +334,9 @@ fn text_record(name: &str, raw_value: &[u8]) -> Vec<u8> {
         .collect();
     out.extend_from_slice(&u32::try_from(name_units.len()).unwrap().to_le_bytes());
     out.extend_from_slice(&name_units);
-    out.extend_from_slice(&0_u32.to_le_bytes()); // identifier
-    out.extend_from_slice(&0_u32.to_le_bytes()); // flag
-    out.extend_from_slice(&5_u32.to_le_bytes()); // type 5 string
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&5_u32.to_le_bytes());
     out.extend_from_slice(&u32::try_from(raw_value.len()).unwrap().to_le_bytes());
     out.extend_from_slice(raw_value);
     out

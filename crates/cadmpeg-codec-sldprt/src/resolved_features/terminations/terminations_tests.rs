@@ -29,8 +29,6 @@ use crate::test_support::records::input_class;
 use crate::test_support::records::input_name;
 use std::collections::BTreeMap;
 
-/// Writes at `marker` a compact edge vector whose one entry has the token
-/// `token`, a signature of `fill` bytes and the identifier `local_id`.
 fn put_edge_vector(payload: &mut [u8], marker: usize, token: u8, fill: u8, local_id: u32) {
     payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
     payload[marker + 18..marker + 22].copy_from_slice(&[token, 0x80, 0, 0]);
@@ -38,9 +36,6 @@ fn put_edge_vector(payload: &mut [u8], marker: usize, token: u8, fill: u8, local
     payload[marker + 34..marker + 38].copy_from_slice(&local_id.to_le_bytes());
 }
 
-/// The histories of an extrusion, a child of `input_class` named `child`, and
-/// a chamfer, after termination enrichment over one lane whose through-all end
-/// spec follows the name of the child.
 fn terminations_past_a_child(child: &str, input_class: &str) -> Vec<FeatureHistory> {
     let mut payload = vec![0; 600];
     let anchor = 350;
@@ -962,7 +957,6 @@ fn compact_extrusion_two_direction_blind_returns_the_second_code() {
     assert_eq!(compact_extrusion_two_direction_blind_at(&payload, 0), None);
 }
 
-/// One extrusion record named `extrusion` and one lane that holds `native_payload`.
 fn extrusion_lane(native_payload: Vec<u8>) -> (Vec<FeatureHistory>, FeatureInputLane) {
     let histories = vec![history(vec![Feature {
         source_id: FeatureSource::from_value(10),
@@ -1033,8 +1027,6 @@ fn two_direction_blind_end_spec_sets_the_second_termination() {
     }
 }
 
-/// The Boolean word at anchor +8 states whether a cut removes the outside of
-/// its profile.
 #[test]
 fn the_boolean_word_states_a_cut_of_the_outside() {
     let anchor = 100;

@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Seed selections of rectangular, circular, and Mirror pattern scopes.
 
-/// Seed kinds of the distribution block of a rectangular pattern.
 pub(crate) const FACE_SEED: u32 = 0;
 pub(crate) const FEATURE_SEED: u32 = 1;
 pub(crate) const BODY_SEED: u32 = 2;
 
-/// How the payload of a rectangular pattern breaks the rules of its
-/// distribution block or disagrees with seeds of `seed_kind`.
 pub(crate) fn payload_conflicts(
     distribution: &crate::records::feature::patterns::DesignRectangularPatternDistribution,
     seed_kind: Option<u32>,

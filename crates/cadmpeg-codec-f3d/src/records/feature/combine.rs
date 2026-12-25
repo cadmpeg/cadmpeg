@@ -682,7 +682,6 @@ impl Serialize for DesignCombineOperation {
     }
 }
 
-/// Ordered nonempty tools of a Combine operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignCombineTools {
     pub(crate) first: DesignCombineBodySelection,

@@ -7,8 +7,6 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use std::collections::HashMap;
 
-/// Withholds each spline surface whose control points and the stored bounds of
-/// every face on it have no common point, and returns the number of them.
 pub(super) fn withhold_disjoint_spline_surfaces(
     ir: &mut CadIr,
     face_bounds: &[Option<StandardFaceBounds>],

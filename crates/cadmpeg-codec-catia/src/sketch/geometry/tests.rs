@@ -4,7 +4,6 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
 
-/// The curve of a roster member of `class` with the scalars `values`.
 fn element_curve(class: &str, values: &[f64]) -> Option<PlanarCurve> {
     let scalars = values.iter().map(|value| FiniteReal::new(*value));
     super::element_curve(class, scalars.collect::<Option<_>>()?)

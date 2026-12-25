@@ -23,7 +23,6 @@ use crate::SldprtCodec;
 
 const EPS_COORD: f64 = 1.0e-9;
 
-/// A part whose history holds one extrusion with a 12 mm depth.
 fn part() -> Vec<u8> {
     part_with_history(&triangle_body())
 }
@@ -53,7 +52,6 @@ fn saved(ir: &CadIr) -> CadIr {
     CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back")
 }
 
-/// The bytes, losses and notes `ir` writes with `fidelity`.
 fn report(ir: &CadIr, fidelity: &SourceFidelity) -> (Vec<u8>, Vec<LossNote>, Vec<String>) {
     let plan = SldprtCodec
         .plan(EncodeInput::new(ir, Some(fidelity)))
@@ -63,7 +61,6 @@ fn report(ir: &CadIr, fidelity: &SourceFidelity) -> (Vec<u8>, Vec<LossNote>, Vec
     (bytes, report.losses, report.notes)
 }
 
-/// The bytes `ir` writes with the decode's sidecar, or why it refuses.
 fn written(ir: &CadIr, decoded: &DecodeResult) -> Result<Vec<u8>, String> {
     let plan = SldprtCodec
         .plan(EncodeInput::new(ir, Some(decoded.source_fidelity())))
@@ -74,7 +71,6 @@ fn written(ir: &CadIr, decoded: &DecodeResult) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// The messages of the losses of `code` in `losses`.
 fn messages(losses: &[LossNote], code: &str) -> Vec<String> {
     losses
         .iter()
@@ -223,8 +219,6 @@ fn a_saved_part_writes_an_edited_suppression_as_its_decode_does() {
     assert_eq!(written(&read, &decoded), written(&direct, &decoded));
 }
 
-/// A parameter comment has no field in the feature history: the part is
-/// written with the dimension edit beside it, and the loss names the comment.
 #[test]
 fn a_design_edit_the_history_cannot_state_is_left_out_and_named() {
     let decoded = decode(part());
@@ -250,8 +244,6 @@ fn a_design_edit_the_history_cannot_state_is_left_out_and_named() {
     );
 }
 
-/// A compound-file part whose only edit the history cannot state is the
-/// part its decode states, so it replays, and the loss names the edit.
 #[test]
 fn an_edited_saved_compound_file_part_keeps_its_stored_part() {
     let source = cadmpeg_test_support::compound::compound_fixture();
@@ -272,8 +264,6 @@ fn an_edited_saved_compound_file_part_keeps_its_stored_part() {
     );
 }
 
-/// A part whose display-face header states two triangles over a table of
-/// one, which the decode refuses.
 fn undecodable() -> Vec<u8> {
     let mut payload = display_list_payload();
     let marker = b"uoTempFaceTessData_c";
@@ -286,8 +276,6 @@ fn undecodable() -> Vec<u8> {
     sldprt_with_body_and_display_payload(&triangle_body(), &payload)
 }
 
-/// A retained source that does not decode restores no history: the edited
-/// part is written as the stored part, and `export:edit.dropped` names it.
 #[test]
 fn a_saved_part_whose_source_does_not_decode_is_written_as_stored() {
     let decoded = decode(part());

@@ -15,9 +15,6 @@ use cadmpeg_ir::{
 };
 use cadmpeg_measure::{MeasureOptions, WorkProfile};
 
-/// Minimum number of geometry records that switches composed validation from
-/// 3-way overlap to the 2-phase schedule so neutral and native working sets
-/// drop before full-width measurement runs.
 const TWO_PHASE_GEOMETRY_RECORDS: usize = 500_000;
 
 /// The geometry measurement findings a check adds to its report.
@@ -32,7 +29,6 @@ pub enum GeometryFindings {
 }
 
 impl GeometryFindings {
-    /// Whether the check measures `document` at all.
     fn measures(self, document: &CadIr) -> bool {
         match self {
             Self::All => {
@@ -42,8 +38,6 @@ impl GeometryFindings {
         }
     }
 
-    /// The findings of one measurement pass over `document` in `ctx`, reusing
-    /// `index`.
     fn run_with_index<'ir>(
         self,
         ctx: &DecodeContext<'_>,
@@ -203,7 +197,6 @@ pub fn check_with_context(
     Ok(report)
 }
 
-/// The validators of a document check that run on worker threads.
 enum Remote {
     Neutral,
     Geometry,

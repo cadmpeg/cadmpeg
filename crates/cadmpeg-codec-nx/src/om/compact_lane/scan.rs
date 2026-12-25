@@ -5,7 +5,6 @@ use super::{AbrLane, CountedLane, ABR_TERMINATOR, COUNTED_PREFIX, COUNTED_TERMIN
 use crate::om::compact::{CountedIndexMembers, LocatedCompactIndex, NullableCompactIndex};
 use cadmpeg_core::CodecError;
 
-/// Decode fixed-width `ABR` block-reference lanes from contiguous column storage.
 pub(crate) fn abr_lanes(bytes: &[u8]) -> Vec<AbrLane> {
     let mut lanes = Vec::new();
     let mut start = 0;
@@ -44,11 +43,6 @@ pub(crate) fn abr_lanes(bytes: &[u8]) -> Vec<AbrLane> {
     lanes
 }
 
-/// Decode complete counted compact-index lanes from one bounded store block.
-///
-/// A lane is `01, count:u8, anchor, member[count-2], 01 11`, with
-/// `count >= 3`. Compact indices use the ordinary direct/extended encoding;
-/// null indices reject the candidate atomically.
 pub(crate) fn counted_lanes(bytes: &[u8]) -> Result<Vec<CountedLane>, CodecError> {
     let decode = |start: usize| -> Result<Option<(CountedLane, usize)>, CodecError> {
         let Some((anchor, members_start, member_count, end)) = (|| {

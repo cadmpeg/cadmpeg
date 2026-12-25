@@ -28,7 +28,6 @@ use crate::design::program::{ProgramBody, Statement};
 use crate::design::units::ValueKind;
 use crate::report::check::Finding;
 
-/// The relative tolerance of a coupling's ratio.
 const RELATIVE: f64 = 1e-9;
 
 pub(super) fn check_caches(
@@ -52,8 +51,6 @@ pub(super) fn check_caches(
     }
 }
 
-/// The value of `dimension`: its literal, or its parameter's cache in the
-/// configuration that `chain` states.
 fn dimension_value<'a, T: Bound + Clone>(
     index: &DesignRecords<'a>,
     chain: &[&'a DesignConfiguration],
@@ -67,8 +64,6 @@ fn dimension_value<'a, T: Bound + Clone>(
     from_cache(cache_in(index, chain, parameter)?, negated)
 }
 
-/// The parameters that at least one dimension binds, each dimension binding
-/// them as the angle of a rotation step.
 fn rotations<'a>(held: &[Held<'a>]) -> HashSet<&'a str> {
     let mut rotation = HashMap::<&str, bool>::new();
     for dimension in held.iter().flat_map(|record| &record.dimensions) {
@@ -80,11 +75,6 @@ fn rotations<'a>(held: &[Held<'a>]) -> HashSet<&'a str> {
         .collect()
 }
 
-/// A parameter's cached value against its neutral expression, where the
-/// expression depends on no measure, in its own tree or through the
-/// parameters it references; and an integer parameter's evaluated value is a
-/// whole number. A parameter that binds only rotations agrees with its
-/// expression modulo whole turns.
 fn check_parameter(
     index: &DesignRecords<'_>,
     parameter: &DesignParameter,
@@ -142,12 +132,6 @@ fn check_parameter(
     }
 }
 
-/// Whether a tree reads a measure, in itself or through the expressions of
-/// the parameters it references. An assigned parameter reads what its
-/// program's conditions and its own assigned values read. A reference whose
-/// value no in-IR arithmetic decides (a driven parameter, one a `Source`
-/// program assigns, a parameter of a document that was not read, or one read
-/// through an occurrence path) counts as one.
 fn depends_on_measure(index: &DesignRecords<'_>, root: &Node<ParameterRef>) -> bool {
     let mut seen = BTreeSet::new();
     let mut pending = vec![root];
@@ -197,8 +181,6 @@ fn depends_on_measure(index: &DesignRecords<'_>, root: &Node<ParameterRef>) -> b
     false
 }
 
-/// The trees a program reads to assign `parameter`: every condition, and
-/// each value it assigns to `parameter`, walked without recursion.
 fn program_reads<'a>(statements: &'a [Statement], parameter: &str) -> Vec<&'a Node<ParameterRef>> {
     let mut reads = Vec::new();
     let mut pending: Vec<&Statement> = statements.iter().collect();
@@ -222,8 +204,6 @@ fn program_reads<'a>(statements: &'a [Statement], parameter: &str) -> Vec<&'a No
     reads
 }
 
-/// A gear's or a belt's literal ratio against its literal radii: the ratio
-/// is `r₀ / r₁`.
 fn check_coupling(feature: &str, coupling: &Coupling, findings: &mut Vec<Finding>) {
     let (ratio, radii) = match coupling {
         Coupling::Gear { ratio, radii } | Coupling::Belt { ratio, radii } => (ratio, radii),

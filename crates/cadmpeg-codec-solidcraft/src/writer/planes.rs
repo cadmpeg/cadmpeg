@@ -83,8 +83,6 @@ pub(super) fn mirror_plane_ref(
     Ok(plane_ref(ir, plane, lineage, None)?.plane)
 }
 
-/// The resolved value of a plane whose only statement is that it coincides
-/// with one native record.
 fn native_plane(plane: &Construction<kinds::Plane>) -> Option<&PlaneValue> {
     let [input] = plane.inputs.as_slice() else {
         return None;

@@ -80,7 +80,6 @@ enum ColorAtom {
     Shifted(ShiftedScalar, u32),
 }
 
-/// Source atom whose normalized value lies in the closed unit interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ColorComponent(ColorAtom);
 

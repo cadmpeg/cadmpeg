@@ -16,7 +16,6 @@ use cadmpeg_test_support::EditableDecodeResult;
 use crate::loss::CatiaLossCode;
 use crate::CatiaCodec;
 
-/// One decode of the solid serves every check of its geometry and PMI.
 #[test]
 fn nist_ftc_07_agrees_with_its_ap242_model() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -41,7 +40,6 @@ fn nist_ftc_07_agrees_with_its_ap242_model() {
     nist_ftc_07_states_no_extrude_profile(&decoded);
 }
 
-/// The part stores no `Profile` record, so no feature takes a sketch.
 fn nist_ftc_07_states_no_extrude_profile(decoded: &EditableDecodeResult) {
     assert!(!decoded
         .ir()
@@ -135,7 +133,6 @@ fn nist_ftc_07_transfers_every_solid_face_carrier(decoded: &EditableDecodeResult
     );
 }
 
-/// The curve of `edge` on the face that `surface` carries.
 fn face_curve<'a>(
     geometry: &'a cadmpeg_ir::document::Topology,
     edge: &cadmpeg_ir::topology::Edge,
@@ -1005,7 +1002,6 @@ fn nist_ftc_07_transfers_the_semantic_step_geometric_tolerances(decoded: &Editab
     }
 }
 
-/// Owners, storage links, list members, and keyed references of the design graph.
 #[test]
 fn nist_ftc_07_object_graph_owners_and_field_keys() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1140,8 +1136,6 @@ fn nist_ftc_07_object_graph_owners_and_field_keys() {
     }
 }
 
-/// The compact and the fixed form of a definition selector name the class and
-/// the declared name of the same tolerance parameters.
 #[test]
 fn nist_ftc_07_compact_definition_selectors_name_tolerance_scalars() {
     use crate::native::entity_record::CatiaEntityRecordBody;

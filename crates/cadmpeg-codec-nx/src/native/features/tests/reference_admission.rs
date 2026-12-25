@@ -39,8 +39,6 @@ use crate::test_support::test_bytes::FIXED_LANE_BYTES;
 use crate::test_support::type_definitions;
 use cadmpeg_core::serde_erase::json;
 
-/// A container whose feature-history links exceed what the stable sort sorts
-/// without scratch, so a scoped limit of zero refuses at the link sort.
 fn reference_container(
     label: &'static str,
     payload: Vec<u8>,

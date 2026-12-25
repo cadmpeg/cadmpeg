@@ -38,21 +38,15 @@ const OFFSET_SURFACE_CLASS: u8 = 0xd7;
 /// Largest dot-product error between a class-`0x6e` normal and its extrusion
 /// direction.
 const NORMAL_ALIGNMENT_TOLERANCE: f64 = 1.0e-9;
-/// Distance target for fitting a profile curve on a non-planar surface.
 const PROFILE_FIT_TARGET_MM: f64 = 5.0e-5;
-/// Largest accepted sample distance for a fitted non-planar profile curve.
 const PROFILE_FIT_LIMIT_MM: f64 = 0.1;
-/// Interior check points used to verify a fitted non-planar profile curve.
 const PROFILE_FIT_CHECKS: usize = 32;
 
-/// A profile curve in model space, with the factor from the native parameter
-/// to the parameter of the curve.
 struct Profile {
     geometry: CurveGeometry,
     scale: FiniteReal,
 }
 
-/// The records of one stream that a profile chain can name.
 struct Profiles<'a> {
     records: HashMap<u32, (u8, &'a [u8])>,
     planes: HashMap<u32, E5Surface>,
@@ -61,10 +55,6 @@ struct Profiles<'a> {
     limit: RefCell<Option<CodecError>>,
 }
 
-/// Append the extrusion and revolution carriers of `data` to `surfaces`.
-///
-/// A carrier whose profile is not a read curve is left out. A stream without a
-/// face record has no carrier to transfer.
 pub(super) fn append_e5_swept_surfaces(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -271,7 +261,6 @@ struct Swept {
     offset_base: Option<(Option<SurfaceId>, Box<E5Surface>)>,
 }
 
-/// The only reference of a payload and the bytes after it.
 fn single_reference(payload: &[u8]) -> Option<(u32, &[u8])> {
     let (references, end) = crate::wire::tokens::counted_refs(payload)?;
     let [reference] = references.as_slice() else {
@@ -280,8 +269,6 @@ fn single_reference(payload: &[u8]) -> Option<(u32, &[u8])> {
     Some((*reference, payload.get(end..)?))
 }
 
-/// The native chart is the profile parameter and the length along the
-/// direction.
 fn extrusion(
     ctx: &DecodeContext<'_>,
     id: u32,
@@ -382,8 +369,6 @@ fn extrusion(
     }))
 }
 
-/// The native chart is the profile parameter and the scaled angle. The profile
-/// lies at angle zero.
 fn revolution(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -439,8 +424,6 @@ impl Profiles<'_> {
         Some((base_ref, offset))
     }
 
-    /// The profile that record `id` states: a space curve, or the reference
-    /// facet of a curve support.
     fn resolve_base(
         &self,
         ctx: &DecodeContext<'_>,
@@ -503,8 +486,6 @@ impl Profiles<'_> {
         })
     }
 
-    /// Fit a model-space NURBS profile to a p-curve lying on a non-planar
-    /// decoded carrier, keeping its native parameter.
     fn surface_profile(&self, ctx: &DecodeContext<'_>, pcurve: &E5Pcurve) -> Option<Profile> {
         let mut carrier = pcurve.surface_record_id();
         if let Some(&(0xd4, payload)) = self.records.get(&carrier) {
@@ -627,7 +608,6 @@ fn jet_curve(payload: &[u8], refusal: &mut LaneRefusals) -> Option<NurbsCurve> {
     )
 }
 
-/// Three component lanes of `count` scalars each, as rows.
 fn component_lanes(view: &mut View<'_>, count: usize) -> Option<Vec<[f64; 3]>> {
     let mut lanes = [const { Vec::new() }; 3];
     for lane in &mut lanes {

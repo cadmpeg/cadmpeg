@@ -8,13 +8,10 @@ use crate::records::component_path::{
 use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
 use crate::test_support::{cross_document_reference, local_reference};
 
-/// A `CommonData` component-path carrier with the given local path elements.
 fn path_carrier(entity_id: u64, elements: &[(u64, u32)], transform: [[f64; 4]; 4]) -> Vec<u8> {
     path_carrier_with_tail(entity_id, elements, transform, true)
 }
 
-/// A carrier whose closing reference run has the tagged u32 run, or the two
-/// closing references alone.
 fn path_carrier_with_tail(
     entity_id: u64,
     elements: &[(u64, u32)],
@@ -146,12 +143,9 @@ fn a_retained_path_is_checked_against_its_record() {
     assert!(!crate::xref::component_path_matches(&moved));
 }
 
-/// The `CommonData` component-path type of the synthetic Design stream.
 const PATH_TYPE: &str = "3B6814F4-D87B-46BD-AD9D-0BE07880F7BB";
 const DESIGN_BULK: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 
-/// A path record whose class tag is the registered ordinal `256` and whose
-/// primary entity is `entity_id`.
 fn registered_path(entity_id: u64, tagged: bool) -> Vec<u8> {
     let mut bytes =
         path_carrier_with_tail(entity_id, &[(10, 0), (11, 0)], translation(0.5), tagged);
@@ -159,8 +153,6 @@ fn registered_path(entity_id: u64, tagged: bool) -> Vec<u8> {
     bytes
 }
 
-/// The `BulkStream` and the `MetaStream` of a Design stream holding `records`
-/// as component-path records with the entities from 100 on.
 fn path_stream(records: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>) {
     let mut bulk = Vec::new();
     let mut index = Vec::new();
@@ -179,8 +171,6 @@ fn path_stream(records: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>) {
     (bulk, meta)
 }
 
-/// The unread-path count that `decode_local_components` stores for a Design
-/// stream holding `records` as component-path records.
 fn unread_paths_of(records: &[Vec<u8>]) -> usize {
     use std::io::{Cursor, Write};
 
@@ -328,8 +318,6 @@ fn a_tag_byte_of_zero_or_one_after_the_counted_references_is_not_the_tagged_run(
     }
 }
 
-/// `bytes` with the first untyped reference to `target` replaced by the
-/// typed reference of `type_guid`.
 fn retype(bytes: &[u8], target: u64, type_guid: &str) -> Vec<u8> {
     let untyped = local_reference(target);
     let at = bytes

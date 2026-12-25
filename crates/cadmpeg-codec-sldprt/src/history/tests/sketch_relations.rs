@@ -49,8 +49,6 @@ fn constraint<'a>(
         .unwrap()
 }
 
-/// Asserts that the dimension `D2`, stored as `text` on the sketch whose lane
-/// `source` holds, reads as `expected`.
 #[track_caller]
 fn assert_sketch_dimension_reads(mut source: Vec<u8>, text: &str, expected: f64) {
     let keywords = format!(

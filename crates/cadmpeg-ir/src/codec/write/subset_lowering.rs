@@ -24,8 +24,6 @@ use crate::ids::{CoedgeId, CurveId, EdgeId, ProceduralCurveId};
 use crate::scalar::FiniteReal;
 use crate::topology::{IncreasingParameterInterval, ParameterInterval};
 
-/// The map from a subset's local parameter `s` onto its root source's
-/// parameter, `offset + s` or `offset - s`.
 #[derive(Clone, Copy)]
 struct RootMap {
     offset: f64,
@@ -38,7 +36,6 @@ impl RootMap {
         forward: true,
     };
 
-    /// This map followed by a subset map from `[first, last]` with `sense`.
     fn then(self, [first, last]: [f64; 2], sense: bool) -> Self {
         if sense {
             Self {
@@ -53,7 +50,6 @@ impl RootMap {
         }
     }
 
-    /// `cache`, a spline on the local parameter, on the root parameter.
     fn spline(self, cache: &NurbsCurve) -> Option<NurbsCurve> {
         let mut spline = cache.clone();
         if self.forward {
@@ -230,8 +226,6 @@ fn subset_owner<'ir>(
     Some((&ir.geometry.curves[*index.curves.get(owner)?], subset))
 }
 
-/// The restatement of `curve`, defined by `subset`, with every interval on it
-/// mapped, so that [`apply`] cannot fail part way.
 fn lowering(
     ir: &CadIr,
     procedural: &ProceduralCurve,

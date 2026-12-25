@@ -107,10 +107,6 @@ impl PmDcReference {
             .collect()
     }
 
-    /// The zero-based record ordinal this reference names.
-    ///
-    /// A `PmDc` reference is one-based. Index 0 is the null reference: it names
-    /// no record, and it is not the record at ordinal 0.
     pub(crate) fn record_ordinal(self) -> Option<u32> {
         self.index().checked_sub(1)
     }
@@ -148,7 +144,6 @@ pub(crate) const fn record_version_supported(version: u8) -> bool {
     matches!(version, 10 | 11 | 12 | 13 | 15..=31)
 }
 
-/// The zero u32 that segment major versions from 28 store after a record's `flags`.
 pub(crate) fn flags_extension(
     cursor: &mut Cursor<'_>,
     version: u8,
@@ -266,7 +261,6 @@ impl TryFrom<PmDcReferenceListWire> for PmDcReferenceList {
     }
 }
 
-/// A reference list with metadata whose format prefixes it with no marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PmDcPairedReferenceList<M> {
     #[cfg(test)]
@@ -384,7 +378,6 @@ impl PmDcU32List {
             .map_or(&[][..], |(_, values)| values.as_slice())
     }
 
-    /// A copy of the values under its own allocation charge.
     pub(crate) fn retained_values(
         &self,
         ctx: &DecodeContext<'_>,
@@ -422,8 +415,6 @@ impl TryFrom<PmDcU32ListWire> for PmDcU32List {
     }
 }
 
-/// Pairs a list's entries with its metadata, which a list stores exactly when it
-/// has entries. `Err` when one is present without the other.
 fn paired_items<M, T>(metadata: Option<M>, values: Vec<T>) -> Result<Option<(M, Vec<T>)>, ()> {
     match (metadata, values.is_empty()) {
         (None, true) => Ok(None),
@@ -471,7 +462,6 @@ impl<'a> Cursor<'a> {
         crate::reader::u32(&mut view, field)
     }
 
-    /// Reads a fixed-width byte array.
     pub(crate) fn take_array<const N: usize>(
         &mut self,
         field: &str,
@@ -525,8 +515,6 @@ impl<'a> Cursor<'a> {
         Ok([self.f64(field)?, self.f64(field)?, self.f64(field)?])
     }
 
-    /// `count` stored reals, bounded by the remaining bytes and allocated under
-    /// `operation`.
     pub(crate) fn counted_reals(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -547,7 +535,6 @@ impl<'a> Cursor<'a> {
         Ok(values)
     }
 
-    /// The admitted code-unit count of a counted string.
     fn utf16_len(&mut self, field: &str) -> Result<usize, CodecError> {
         let units = usize::try_from(self.u32("string length")?).map_err(|_| {
             CodecError::Malformed("Inventor numeric value exceeds target range".into())
@@ -575,8 +562,6 @@ impl<'a> Cursor<'a> {
         )
     }
 
-    /// A counted string that keeps its exact code units when they hold an
-    /// unpaired surrogate.
     pub(crate) fn utf16_units(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -636,8 +621,6 @@ pub(crate) fn content_header(
     header_with_stamps(cursor, version, stamps)
 }
 
-/// The content header of a record whose body starts with a state value. These
-/// headers store no stamps.
 pub(crate) fn state_content_header(
     cursor: &mut Cursor<'_>,
     version: u8,
@@ -828,7 +811,6 @@ impl<V> PmDcPairedMap<V> {
         })
     }
 
-    /// The map that carries no metadata and no entries.
     pub(crate) fn empty() -> Self {
         Self {
             #[cfg(test)]

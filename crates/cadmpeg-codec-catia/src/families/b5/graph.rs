@@ -28,18 +28,13 @@ use cadmpeg_ir::units::{
 
 /// Bodies that class-`5b` groups own.
 pub(in crate::families) mod body_groups;
-/// Geometry closure over every object run of a stream.
 pub(in crate::families) mod closure;
-/// Admitted topology control bytes.
 pub(in crate::families) mod controls;
 mod curve_wrapper;
 mod placement;
-/// Source-closed shell orientation for selected standard plane charts.
 pub(in crate::families) mod shell_orientation;
 mod spline_pcurve;
-/// Copies of a surface under a similarity.
 pub(in crate::families) mod surface_copy;
-/// Vertex tables and typed endpoint references.
 pub(in crate::families) mod vertex_refs;
 use vertex_refs::{B5VertexRef, B5Vertices};
 
@@ -68,18 +63,9 @@ const EPS_B5_GRAPH_GEOMETRY: f64 = 1.0e-9;
 const EPS_B5_GRAPH_DEGENERATE: f64 = 1.0e-10;
 const EPS_B5_GRAPH_EXACT_GEOMETRY: f64 = 1.0e-12;
 
-/// Maximum frame-index, record-materialization, census, and graph-selection
-/// operations admitted for one free-form object population. The allowance
-/// covers one indexed-frame pass, topology materialization, dependency
-/// closure, and one bounded graph-resolution pass.
 // resource-cap: MAX_OBJECT_STREAM_SELECTION_WORK = 4
 pub(in crate::families) const MAX_OBJECT_STREAM_SELECTION_WORK: usize = 2_000_000;
 
-/// Passes that the surface resolution makes over the records of a population.
-///
-/// One pass resolves the surfaces that name earlier records. A record that
-/// names a later one waits for the next pass, so the bound is the number of
-/// such steps in one chain.
 // resource-cap: MAX_SURFACE_RESOLUTION_PASSES = 4
 pub(crate) const MAX_SURFACE_RESOLUTION_PASSES: usize = 256;
 
@@ -88,9 +74,6 @@ pub(crate) const MAX_SURFACE_RESOLUTION_PASSES: usize = 256;
 /// together with the `05 08 01` vertex points used to bind edge endpoints.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B5Graph {
-    /// `true` when every serialized face and loop node belongs to the resolved
-    /// reference-closed graph; `false` when the graph is its maximal closed
-    /// subset.
     pub(in crate::families) complete: bool,
     /// `b5 03 5f` face nodes, in stream declaration order (equal to STEP
     /// `ADVANCED_FACE` order, [spec §6.6](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#66-object-stream-topology-b5-03)).
@@ -101,28 +84,19 @@ pub(crate) struct B5Graph {
     pub(in crate::families) loops: BTreeMap<u32, B5Loop>,
     /// `b5 03 21` pcurve nodes, keyed by `object_id`.
     pub(in crate::families) pcurves: BTreeMap<u32, B5Pcurve>,
-    /// Structurally bounded pcurve records whose parameter-space geometry is
-    /// not yet assigned, keyed by `object_id`.
     pub(in crate::families) opaque_pcurves: BTreeMap<u32, B5OpaquePcurve>,
-    /// Pcurve occurrence ids whose support is bound by a loop and both native
-    /// edge-endpoint incidence records, but which have no standalone geometry
-    /// record.
     pub(in crate::families) implicit_pcurves: BTreeMap<u32, u32>,
     /// `b5 03 27/28/2d` analytic surface nodes and `a8 03 34` NURBS
     /// surfaces, keyed by `object_id`.
     pub(in crate::families) surfaces: BTreeMap<u32, B5Surface>,
     /// Resolved class-`2e`/`38` surface alias targets, keyed by alias identity.
     pub(in crate::families) surface_aliases: BTreeMap<u32, u32>,
-    /// Class-`3d` surfaces resolved by the placement of another surface.
     pub(in crate::families) placed_surfaces: BTreeSet<u32>,
     /// `b5 03 30` offset constructions, keyed by their result surface id.
     pub(in crate::families) offset_surfaces: BTreeMap<u32, B5OffsetSurface>,
     /// `b5 03 2c` extrusion constructions, keyed by their result surface id.
     pub(in crate::families) extrusion_surfaces: BTreeMap<u32, B5ExtrusionSurface>,
-    /// Constructions of the revolution profiles that no line or arc record
-    /// states, keyed by their curve id.
     pub(in crate::families) revolution_profiles: BTreeMap<u32, B5ExtrusionDirectrix>,
-    /// `b5 03 37/3b` support-bound constructions, keyed by result surface id.
     pub(in crate::families) supported_surfaces: BTreeMap<u32, B5SupportedSurface>,
     /// Native class-`06` curve-parameter incidences, keyed by object id.
     pub(in crate::families) parameter_incidences: BTreeMap<u32, B5ParameterIncidence>,
@@ -133,13 +107,10 @@ pub(crate) struct B5Graph {
     pub(in crate::families) chart_senses: BTreeMap<u32, Sense>,
     /// Native class-`5d` vertex-to-incidence links, keyed by object id.
     pub(in crate::families) vertex_incidence_links: BTreeMap<u32, B5VertexIncidenceLink>,
-    /// Vertex tables with bounds-checked edge bindings.
     pub(in crate::families) vertices: B5Vertices,
     /// Ordered class-`06` start/end parameter-incidence references from each
     /// native class-`5e` edge.
     pub(in crate::families) edge_parameter_incidences: BTreeMap<u32, [u32; 2]>,
-    /// Maximum incident endpoint residual for each logical vertex, keyed by
-    /// the combined vertex index used by `edge_vertices`.
     pub(in crate::families) vertex_residuals: BTreeMap<usize, PositiveReal>,
     /// Greatest distance of a class-`06` station from its class-`5d` vertex,
     /// by vertex object id, where it exceeds the coincidence bound.
@@ -149,7 +120,6 @@ pub(crate) struct B5Graph {
     pub(in crate::families) profiles: BTreeMap<u32, B5Profile>,
 }
 
-/// The part of an object-stream graph that a caller reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::families) enum B5GraphScope {
     /// The complete graph, absent without a face or a loop.
@@ -161,24 +131,18 @@ pub(in crate::families) enum B5GraphScope {
     Carriers,
 }
 
-/// One native `5d` logical vertex: its object id and resolved world-frame
-/// coordinate.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct B5LogicalVertex {
-    /// Native `5d` object id.
     pub(in crate::families) object_id: u32,
-    /// World-frame coordinate resolved from native incidence.
     pub(in crate::families) point: FinitePoint3,
 }
 
 impl B5Graph {
-    /// Follow surface aliases to their canonical terminal identity.
     #[must_use]
     pub(super) fn canonical_surface_id(&self, object_id: u32) -> Option<u32> {
         canonical_surface_id(&self.surface_aliases, object_id)
     }
 
-    /// Return the length of the section coordinate of a rolling-ball surface.
     pub(super) fn rolling_ball_width(&self, object_id: u32) -> Option<PositiveLength> {
         rolling_ball_width(
             &self.surfaces,
@@ -188,7 +152,6 @@ impl B5Graph {
         )
     }
 
-    /// Greatest vertex gap at the ends of one edge.
     pub(super) fn edge_gap(&self, edge: u32) -> f64 {
         self.edges.get(&edge).map_or(0.0, |edge| {
             edge.vertices
@@ -199,7 +162,6 @@ impl B5Graph {
         })
     }
 
-    /// Object ids of the vertices with a gap on the edges of the graph faces.
     pub(in crate::families) fn gapped_vertices(&self) -> BTreeSet<u32> {
         self.loops
             .values()
@@ -210,7 +172,6 @@ impl B5Graph {
             .collect()
     }
 
-    /// Object ids of the faces whose surface is a placement of another surface.
     pub(in crate::families) fn placed_faces(&self) -> HashSet<u32> {
         self.faces
             .iter()
@@ -222,7 +183,6 @@ impl B5Graph {
             .collect()
     }
 
-    /// Object ids of the faces whose sense no roster states.
     pub(in crate::families) fn gauged_faces(&self) -> HashSet<u32> {
         self.faces
             .iter()
@@ -231,8 +191,6 @@ impl B5Graph {
             .collect()
     }
 
-    /// Return whether one face owns each loop, each loop member lies on the
-    /// surface of its loop, and the edges of each loop close.
     pub(in crate::families) fn closes(&self) -> bool {
         let owners = face_loop_owner_counts(&self.faces);
         let edges = self.vertices.edges();
@@ -256,8 +214,6 @@ impl B5Graph {
     }
 }
 
-/// Return the ordered start/end stations for one edge's occurrence of a
-/// pcurve when both native endpoint incidences name that pcurve consistently.
 pub(super) fn edge_pcurve_parameters(
     graph: &B5Graph,
     edge: u32,
@@ -293,8 +249,6 @@ fn edge_pcurve_parameter_values(
     Some([endpoints[0]?, endpoints[1]?])
 }
 
-/// Return the end of an interval that a station passes by at most the
-/// incidence tolerance.
 pub(super) fn interval_end(
     station: FiniteReal,
     [lower, upper]: [FiniteReal; 2],
@@ -335,8 +289,6 @@ fn pcurve_parameter(
     }
 }
 
-/// Return the section width of a rolling-ball surface. The pcurves of the
-/// surface run from zero at the first limit to this length at the second limit.
 fn rolling_ball_width(
     surfaces: &BTreeMap<u32, B5Surface>,
     supported: &BTreeMap<u32, B5SupportedSurface>,
@@ -387,8 +339,6 @@ fn constant_rolling_ball_radius(
         .flatten()
 }
 
-/// Follow a functional chain of ids with memoized outcomes so each node is
-/// visited once; cycles resolve to `None`.
 fn follow_chain(
     object_id: u32,
     resolved: &mut HashMap<u32, Option<u32>>,
@@ -413,7 +363,6 @@ fn follow_chain(
     target
 }
 
-/// Follow one surface identity through a direct alias map.
 pub(in crate::families) fn canonical_surface_id(
     aliases: &BTreeMap<u32, u32>,
     mut object_id: u32,
@@ -651,7 +600,6 @@ pub(in crate::families) enum B5Surface {
     },
 }
 
-/// An offset result carrier kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum B5OffsetCarrierKind {
     /// The cache carrier form.
@@ -691,30 +639,20 @@ impl B5OffsetCarrierKind {
 /// A `b5 03 30` offset construction with an explicit result carrier.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct B5OffsetSurface {
-    /// This construction's result surface id.
     pub(super) object_id: u32,
-    /// Explicit analytic carrier for the offset result.
     pub(super) carrier_surface: u32,
-    /// Surface from which the result is offset.
     pub(super) source_surface: u32,
-    /// Signed offset distance in millimetres.
     pub(super) distance: FiniteReal,
-    /// Native carrier-kind discriminator.
     pub(super) carrier_kind: B5OffsetCarrierKind,
-    /// Increasing native U and V bounds.
     pub(super) parameter_bounds: [IncreasingParameterInterval; 2],
 }
 
 /// A `b5 03 2c` extrusion construction with an exact directrix.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct B5ExtrusionSurface {
-    /// This construction's result surface id.
     pub(super) object_id: u32,
-    /// Unit world-space extrusion direction.
     pub(super) direction: UnitVector3,
-    /// Directrix parameter interval, then signed extrusion distance interval.
     pub(super) parameter_bounds: [IncreasingParameterInterval; 2],
-    /// Exact directrix construction.
     pub(super) directrix: B5ExtrusionDirectrix,
 }
 
@@ -765,7 +703,6 @@ impl B5ExtrusionDirectrix {
         }
     }
 
-    /// The curve on one support that this construction starts from.
     fn source(&self) -> &Self {
         match self {
             Self::SurfaceCurve { .. } => self,
@@ -781,22 +718,15 @@ impl B5ExtrusionDirectrix {
     }
 }
 
-/// A two-support fillet or chamfer construction with an explicit result carrier.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct B5SupportedSurface {
-    /// This construction's result surface id.
     pub(super) object_id: u32,
-    /// Explicit carrier for the result geometry and chart.
     pub(super) carrier_surface: u32,
-    /// Ordered construction support surfaces.
     pub(super) support_surfaces: [u32; 2],
-    /// Ordered pcurves, one bound to each support surface.
     pub(super) support_pcurves: [u32; 2],
-    /// Class-specific native controls and scalar parameters.
     pub(super) parameters: B5SupportedSurfaceParameters,
 }
 
-/// Native parameter layouts of a support-bound surface construction.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum B5SupportedSurfaceParameters {
     /// Class `37`: constant-radius fillet controls and construction radius.
@@ -813,20 +743,15 @@ pub(super) enum B5SupportedSurfaceParameters {
 /// One class-`06` incidence lane connecting curves to parameters at a vertex.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct B5ParameterIncidence {
-    /// This record's stream object id.
     pub(super) object_id: u32,
-    /// Curve, local parameter, and arc number in serialized order.
     pub(in crate::families) lanes: Vec<B5IncidenceLane>,
 }
 
 /// One curve station of a class-`06` incidence record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct B5IncidenceLane {
-    /// Referenced curve or pcurve object id.
     pub(super) curve: u32,
-    /// Finite native parameter on that curve.
     pub(super) parameter: FiniteReal,
-    /// Compact arc number; together with the local parameter, a `CATCrvParam`.
     pub(super) control: u32,
 }
 
@@ -841,7 +766,6 @@ pub(in crate::families) struct B5Edge {
     vertices: [u32; 2],
     /// Ordered start/end class-`06` parameter-incidence identities.
     parameter_incidences: [u32; 2],
-    /// Exact admitted terminal control.
     pub(in crate::families) terminal_control: B5EdgeTerminalControl,
 }
 
@@ -852,7 +776,6 @@ pub(in crate::families) struct B5VertexIncidenceLink {
     object_id: u32,
     /// Referenced counted class-`05` incidence roster.
     incidence: u32,
-    /// Exact admitted terminal control.
     pub(in crate::families) terminal_control: B5VertexIncidenceControl,
 }
 
@@ -861,38 +784,24 @@ pub(in crate::families) struct B5VertexIncidenceLink {
 /// parameter space ([spec §6.6](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#66-object-stream-topology-b5-03)).
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct B5Pcurve {
-    /// This record's stream `object_id`.
     pub(super) object_id: u32,
     /// `object_id` of the owning surface, taken directly from the pcurve's
     /// `catia_support_ref` ([spec §6.6](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#66-object-stream-topology-b5-03)).
     pub(super) surface: u32,
-    /// B-spline degree.
     pub(super) degree: u32,
-    /// Distinct knot values, strictly increasing.
     pub(super) distinct_knots: Vec<FiniteReal>,
-    /// Per-knot multiplicities, index-aligned with `distinct_knots`.
     pub(super) multiplicities: Vec<u32>,
-    /// `(u, v)` control points in the surface's parameter space.
     pub(super) control_points: Vec<FiniteVector<2>>,
-    /// Positive per-pole rational weights. `None` denotes a polynomial
-    /// pcurve.
     pub(super) weights: Option<Vec<PositiveReal>>,
-    /// Explicit occurrence parameter interval when the pcurve record stores one.
     pub(super) parameter_range: Option<[FiniteReal; 2]>,
-    /// Coordinate convention for evaluating the stored knot vector.
     pub(super) parameterization: B5PcurveParameterization,
     /// Positive arc-local parameter that ends the active range of a class-`21`
     /// pcurve.
     pub(in crate::families) class_21_suffix_scalar: Option<PositiveReal>,
-    /// The curve's two clamped-end poles lifted through `surface` into
-    /// world-frame 3D points, or `None` before [`parse`] resolves them or
-    /// when the lift fails (unresolved surface, degenerate revolution
-    /// scale, or NURBS evaluation failure).
     pub(super) lifted_endpoints: Option<[FinitePoint3; 2]>,
 }
 
 impl B5Pcurve {
-    /// The knots that the stored parameters of this curve count from.
     fn lane(&self) -> Option<KnotLane> {
         match self.parameterization {
             B5PcurveParameterization::Native => None,
@@ -904,7 +813,6 @@ impl B5Pcurve {
     }
 }
 
-/// Parameter coordinates used by one B5 pcurve record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum B5PcurveParameterization {
     /// The stored parameter is the curve parameter.
@@ -917,7 +825,6 @@ pub(super) enum B5PcurveParameterization {
 }
 
 impl B5PcurveParameterization {
-    /// Return the curve parameter of a stored arc number and local parameter.
     fn parameter(self, knots: &[FiniteReal], arc: u32, local: FiniteReal) -> Option<FiniteReal> {
         match self {
             Self::Native => Some(local),
@@ -932,36 +839,20 @@ impl B5PcurveParameterization {
 /// Exact great-circle fields carried by a class-`1d` sphere pcurve.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct B5SphereGreatCirclePcurve {
-    /// Increasing length-valued U bounds of the curve in the sphere chart.
     pub(super) u_bounds: IncreasingParameterInterval,
-    /// Length-valued V bounds of the curve in the sphere chart.
     pub(super) v_bounds: [FiniteReal; 2],
-    /// Length-valued shift contributing to the great-circle plane phase.
     pub(super) chart_shift: FiniteReal,
-    /// Positive length scale converting the sphere chart's angular
-    /// coordinates.
     pub(super) chart_scale: PositiveReal,
-    /// Signed slope in `tan(latitude) = slope * cos(azimuth - phase)`.
     pub(super) slope: FiniteReal,
-    /// Stored phase term. The geometric phase is `chart_shift / chart_scale + phase`.
     pub(super) phase: FiniteReal,
-    /// Intrinsic parameter direction and interval when the curve is
-    /// equator-reflected (`U = chart_shift + direction * t`); `None` selects
-    /// the principal branch where the station is `U`.
     pub(super) reflected: Option<(FiniteReal, IncreasingParameterInterval)>,
 }
 
-/// An identity- and support-resolved pcurve whose native chart equation is
-/// opaque or only partly assigned.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct B5OpaquePcurve {
-    /// This record's stream `object_id`.
     pub(super) object_id: u32,
-    /// Owning surface object id.
     pub(super) surface: u32,
-    /// Native pcurve class.
     pub(super) class: u8,
-    /// Exact source payload.
     pub(super) payload: Vec<u8>,
     /// Exact great-circle carrier fields when this is a validated class-`1d`
     /// sphere pcurve.
@@ -990,20 +881,14 @@ type DependencyCandidates = HashMap<u32, Option<ObjectFrame>>;
 /// A resolved `b5 03 5f` face node ([spec §6.6](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#66-object-stream-topology-b5-03)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::families) struct B5Face {
-    /// This record's stream `object_id`.
     pub(in crate::families) object_id: u32,
-    /// `object_id` of the face's surface, taken from the first reference
-    /// token.
     pub(super) surface: u32,
     /// `object_id`s of the face's `b5 03 62` loop nodes, in reference
     /// order.
     pub(super) loops: Vec<u32>,
-    /// Exact terminal control of the counted face production. Uncounted face
-    /// framing has no terminal control.
     pub(in crate::families) terminal_control: Option<B5FramingControl>,
 }
 
-/// Count the face incidences for each object-stream loop.
 pub(super) fn face_loop_owner_counts(faces: &[B5Face]) -> HashMap<u32, usize> {
     let mut owners = HashMap::new();
     for face in faces {
@@ -1021,12 +906,8 @@ pub(super) fn face_loop_owner_counts(faces: &[B5Face]) -> HashMap<u32, usize> {
 /// One structurally complete class-`5f` face reference production.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::families) struct B5FaceRecord {
-    /// This record's stream object id.
     pub(in crate::families) object_id: u32,
-    /// Ordered native references.
     pub(in crate::families) references: Vec<u32>,
-    /// Exact counted-production terminal control. Uncounted framing has no
-    /// terminal control.
     pub(in crate::families) terminal_control: Option<B5FramingControl>,
 }
 
@@ -1034,14 +915,9 @@ pub(in crate::families) struct B5FaceRecord {
 /// (pcurve_ref edge_ref)* surface_ref` ([spec §6.6](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#66-object-stream-topology-b5-03)).
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct B5Loop {
-    /// This record's stream `object_id`.
     pub(super) object_id: u32,
-    /// Pcurve/edge occurrences in serialized order, each with its native
-    /// control triple.
     pub(super) members: Vec<B5LoopMember>,
-    /// Source-native framing and optional numeric extension.
     pub(in crate::families) metadata: B5LoopMetadata,
-    /// `object_id` of the loop's surface (the trailing reference token).
     pub(super) surface: u32,
 }
 
@@ -1052,18 +928,13 @@ pub(super) struct B5LoopMember {
     pub(super) pcurve: u32,
     /// `object_id` of the member `b5 03 5e` edge.
     pub(super) edge: u32,
-    /// Edge occurrence, pcurve-to-edge parameter orientation, and pcurve
-    /// occurrence signs, in source order. The middle sign compares composite
-    /// stations by arc first, then local parameter within the same arc.
     pub(super) controls: [i16; 3],
 }
 
 /// Complete metadata following a class-`62` loop's reference lanes.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct B5LoopMetadata {
-    /// Primary and secondary loop framing controls.
     pub(in crate::families) framing_controls: [B5FramingControl; 2],
-    /// Optional fixed-width numeric extension.
     pub(in crate::families) extension: Option<B5LoopMetadataExtension>,
 }
 
@@ -1095,7 +966,6 @@ impl B5Loop {
     }
 }
 
-/// Resolve the dominant object-stream topology graph through inline object ids.
 pub(crate) fn parse(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -1110,7 +980,6 @@ pub(crate) fn parse(
     Ok(graphs.next().is_none().then_some(graph))
 }
 
-/// Resolve each contiguous object-stream run independently.
 fn topology_runs(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -1145,7 +1014,6 @@ fn parse_flat(
     parse_from_records(ctx, bytes, &records, &frames, scope, refusal)
 }
 
-/// The topology graph of `frames` without its vertices.
 pub(in crate::families) fn topology_carriers_from_frames(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -1787,7 +1655,6 @@ fn parse_from_records_with_class21(
     Ok(Some(graph))
 }
 
-/// Increasing vertex parameters of each line, circle, and ellipse pcurve record.
 fn pcurve_stations(
     incidences: &BTreeMap<u32, B5ParameterIncidence>,
     by_id: &HashMap<u32, &B5Record>,
@@ -1828,7 +1695,6 @@ fn merge_pcurve_candidate(
     }
 }
 
-/// What one more statement of a surface does to the surface of an object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SurfaceMerge {
     /// The object now has another surface.
@@ -1944,9 +1810,6 @@ fn resolve_surface_aliases(
     Ok(changed)
 }
 
-/// The non-alias record at the end of the alias chain from `object_id`.
-/// `resolved` stores the outcome of every visited record so each record is
-/// followed once.
 fn surface_alias_carrier_id(
     object_id: u32,
     by_id: &HashMap<u32, &B5Record>,
@@ -2170,8 +2033,6 @@ pub(in crate::families) fn targeted_surfaces_from_frames(
     Ok(surfaces)
 }
 
-/// Resolve the unique length-closed geometry construction frames independently
-/// of the dominant topology run.
 #[cfg(test)]
 fn targeted_geometry_graph(
     ctx: &DecodeContext<'_>,
@@ -2250,18 +2111,11 @@ fn is_targeted_geometry_class(family: u8, class: u8) -> bool {
     }
 }
 
-/// Resolution calls for one requested surface. An analytic offset resolves
-/// both its carrier and its source, so shared offsets can branch.
 // resource-cap: MAX_TARGETED_SURFACE_RESOLUTION_STEPS = 4
 pub(crate) const MAX_TARGETED_SURFACE_RESOLUTION_STEPS: usize = 4_096;
-/// Analytic offsets one requested surface may resolve through before its
-/// resolution stops; each level holds two resolution frames on the stack.
 // resource-cap: MAX_TARGETED_SURFACE_OFFSET_DEPTH = 4
 pub(crate) const MAX_TARGETED_SURFACE_OFFSET_DEPTH: usize = 64;
 
-/// Resolve one requested surface through aliases, constructions and analytic
-/// offsets. `None` when it does not resolve; `budget` is exhausted when the
-/// resolution stopped at its bound instead.
 fn resolve_targeted_surface(
     object_id: u32,
     records: &HashMap<u32, Option<B5Record>>,
@@ -2308,8 +2162,6 @@ impl TargetedSurfaceResolver<'_> {
         Ok(surface)
     }
 
-    /// Follow aliases from `object_id`, adding each object to `path` and to the
-    /// active set, up to the object that carries or constructs the surface.
     fn resolve_path(
         &mut self,
         mut object_id: u32,
@@ -2423,7 +2275,6 @@ struct B5PcurveContext<'a> {
 }
 
 impl B5PcurveContext<'_> {
-    /// Whether the curve has a reader and a carrier that lifts its endpoints.
     fn evaluates(&self, curve: u32) -> bool {
         self.pcurves
             .get(&curve)
@@ -2505,8 +2356,6 @@ fn incidence_vertex_coordinates(
     Ok(vertices)
 }
 
-/// Return the first point that the most points share, and the distance of the
-/// farthest point from it.
 fn shared_point(points: &[FinitePoint3]) -> Option<(FinitePoint3, f64)> {
     let gap = |from| {
         let distances = points
@@ -2757,7 +2606,6 @@ pub(super) fn evaluate_pcurve(
     Ok(point.map(|point| [point.u, point.v]))
 }
 
-/// Return the knot vector with each distinct knot at its multiplicity.
 pub(super) fn pcurve_nurbs_knots(pcurve: &B5Pcurve) -> Option<Vec<FiniteReal>> {
     let mut knots = Vec::new();
 
@@ -2803,8 +2651,6 @@ pub(super) fn pcurve_parameter_domain(pcurve: &B5Pcurve) -> Option<[FiniteReal; 
     }
 }
 
-/// Clamp an occurrence range to an increasing native domain. A range whose ends
-/// meet there spans no part of the domain.
 pub(super) fn bounded_occurrence_range(
     parameters: [FiniteReal; 2],
     domain: [FiniteReal; 2],
@@ -2815,7 +2661,6 @@ pub(super) fn bounded_occurrence_range(
     (start != end).then_some([start, end])
 }
 
-/// Clamp one parameter to an increasing native domain that contains it.
 fn parameter_in_occurrence_domain(
     parameter: FiniteReal,
     [lower, upper]: [FiniteReal; 2],
@@ -2848,7 +2693,6 @@ struct BoundVertices {
     gaps: BTreeMap<u32, PositiveLength>,
 }
 
-/// The lifted endpoints of each loop member, by its edge and its pcurve.
 type MemberEndpoints = HashMap<(u32, u32), [FinitePoint3; 2]>;
 
 fn member_endpoints(
@@ -3117,13 +2961,6 @@ fn vertex_coordinate(
     })
 }
 
-/// Read the edge occurrence senses of one loop against the stored endpoint
-/// order of its edges.
-///
-/// The member order and the pcurve occurrence senses are common to every loop.
-/// The edge occurrence senses of a loop agree with them or oppose them as a
-/// whole. The native vertex chain selects the reading. When the chain closes
-/// under both, the pcurve occurrence senses select it.
 fn settle_occurrence_senses(
     loop_: &mut B5Loop,
     edges: &BTreeMap<u32, B5Edge>,
@@ -3167,8 +3004,6 @@ fn settle_occurrence_senses(
     }
 }
 
-/// The start and the end of each edge occurrence of a loop. `stored` gives the
-/// stored ends of an edge.
 fn occurrence_ends<T: Copy>(
     loop_: &B5Loop,
     stored: impl Fn(u32) -> Option<[T; 2]>,
@@ -3195,8 +3030,6 @@ pub(super) fn loop_chain_closes(
         .is_some_and(|ends| closes(&ends))
 }
 
-/// Read a line, an arc, or a plane conic that a revolution names as its
-/// profile.
 fn swept_profile(
     record: &B5Record,
     by_id: &HashMap<u32, &B5Record>,
@@ -3415,14 +3248,11 @@ fn pcurve_endpoints(
         .map(|(start, end)| [start, end]))
 }
 
-/// CATIA's object-stream on-carrier incidence tolerance, in millimetres.
 const POINT_TOLERANCE: f64 = 1e-3;
 
-/// Greatest distance between a vertex and a station that names it.
 // resource-cap: MAX_VERTEX_GAP_MM = N
 const MAX_VERTEX_GAP_MM: f64 = 0.1;
 
-/// The points by number, each found again on the carrier that it lies on.
 fn on_carrier_points(points: &[FinitePoint3]) -> PointGrid<Point3, 3> {
     PointGrid::of(POINT_TOLERANCE, points.iter().map(|point| point.get()))
 }
@@ -3477,8 +3307,6 @@ fn completed_frame(first: [f64; 3], second: ExactUnitVector3) -> Option<Orthonor
     )
 }
 
-/// Largest distance of a stored cone axis from the normal of its two
-/// transverse directions.
 const CONE_AXIS_DEVIATION: f64 = 1.0e-7;
 
 /// Admit a `b5 03 29` cone frame: the directions are unit length, the two
@@ -3893,7 +3721,6 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
     }
 }
 
-/// Angle in radians over one turn at which a revolution still counts as closed.
 const REVOLUTION_SPAN_TOLERANCE: f64 = 1.0e-6;
 
 fn surface_node(
@@ -3961,7 +3788,6 @@ fn guide_and_limits(
     )
 }
 
-/// The surface that a wrapper record names as its own geometry.
 fn surface_alias_target(record: &B5Record) -> Option<u32> {
     if record.class == 0x37 {
         return extended_fillet_result(record);
@@ -4148,9 +3974,6 @@ fn parse_offset_surface_cached(
     (carrier_kind == expected_kind).then_some(fields)
 }
 
-/// The first support of a chain of offsets that starts at `surface`, and the
-/// sum of `distance` and the distances of the chain. `resolved` stores the
-/// outcome of every visited record so each record is followed once.
 fn first_offset_support(
     surface: u32,
     distance: FiniteReal,
@@ -4504,7 +4327,6 @@ struct B5ObjectStreamPcurve {
     lane: KnotLane,
 }
 
-/// The object-stream pcurves that state knots, by object id.
 fn object_stream_curve_sides(
     pcurves: &BTreeMap<u32, B5Pcurve>,
 ) -> BTreeMap<u32, B5ObjectStreamPcurve> {
@@ -4564,8 +4386,6 @@ fn parse_extrusion_surface(
     }))
 }
 
-/// Resolve the curve that a swept surface names: a curve construction, or one
-/// pcurve.
 fn parse_swept_curve(
     ctx: &DecodeContext<'_>,
     object_id: u32,
@@ -4588,13 +4408,6 @@ fn parse_swept_curve(
     })())
 }
 
-/// Resolve the limits of a swept surface to parameters of its directrix.
-///
-/// A spline states knots, and each limit counts from the knot that its
-/// ordinal selects. The limits on a line, an arc, or a sampled parameter map
-/// are parameters. Ordinals other than one on such a curve name arcs that the
-/// record of the curve does not state, and the limits are then its complete
-/// interval.
 fn directrix_limits(
     directrix: &B5ExtrusionDirectrix,
     ordinals: [u32; 2],
@@ -4729,7 +4542,6 @@ fn parameter_map_support(
     pcurve_side(object_id, records, object_stream_pcurves)
 }
 
-/// The support surface, identity, and native range of one pcurve.
 fn pcurve_side(
     object_id: u32,
     records: &HashMap<u32, &B5Record>,
@@ -5075,8 +4887,6 @@ fn supported_surface_pcurves_match(
         })
 }
 
-/// Evaluate two parameter points of a surface, or of the surface that an
-/// extrusion sweeps from a curve on one support surface.
 fn lift_surface_points(
     ctx: &DecodeContext<'_>,
     surface_id: u32,
@@ -5604,8 +5414,6 @@ struct GreatCircleFields {
     reflected: bool,
 }
 
-/// Read the principal form, or the form of two coordinate expressions whose
-/// second selector reverses the latitude.
 fn great_circle_fields(bytes: &[u8]) -> Option<GreatCircleFields> {
     use crate::layout::b5_great_circle_pcurve_tail as principal;
     use crate::layout::b5_reflected_great_circle_pcurve_tail as reflected;
@@ -5833,8 +5641,6 @@ fn circle_pcurves_from_frames(
     pcurves
 }
 
-/// Read a line pcurve. The line has no end: a vertex station outside the stored
-/// interval widens it.
 fn parse_line_pcurve(record: &B5Record, stations: &[FiniteReal]) -> Option<B5Pcurve> {
     let line = parse_line_pcurve_fields(record)?;
     let mut range = line.range;
@@ -5912,12 +5718,6 @@ fn records(bytes: &[u8]) -> Vec<B5Record> {
     records_from_frames(bytes, &frames, None)
 }
 
-/// Dependency-admission fixpoint with an optional local work budget.
-///
-/// The dependency candidates are indexed once by object identity. Earlier
-/// passes rescanned every frame for every newly discovered dependency, which
-/// made a large population spend its bounded work slice on repeated scans
-/// before the selected topology graph could be parsed.
 fn records_from_frames(
     bytes: &[u8],
     frames: &[ObjectFrame],
@@ -5927,10 +5727,6 @@ fn records_from_frames(
     admit_dependency_records(bytes, &mut records, &candidates, budget)
 }
 
-/// Materialize one already-indexed topology population.
-///
-/// Each materialized topology record and each admitted dependency in the
-/// closure fixpoint spends one unit of the local work budget.
 fn records_from_indexed_frames(
     bytes: &[u8],
     frames: &[ObjectFrame],
@@ -6003,9 +5799,6 @@ fn admit_dependency_records(
     std::mem::take(records)
 }
 
-/// Build the topology records and the exact dependency index in one frame
-/// pass. The two views used to scan the same frame slice independently, which
-/// spent the bounded selection budget twice before dependency closure began.
 fn framed_records_and_dependency_candidates(
     bytes: &[u8],
     frames: &[ObjectFrame],
@@ -6064,9 +5857,6 @@ fn framed_records_and_dependency_candidates(
     (ordered, candidates)
 }
 
-/// Build topology records and dependency candidates from an existing frame
-/// index without charging a second frame walk. Candidate identity conflicts
-/// remain ambiguous until the dependency is requested.
 fn indexed_topology_records_and_dependency_candidates(
     bytes: &[u8],
     frames: &[ObjectFrame],
@@ -6177,7 +5967,6 @@ fn framed_records(bytes: &[u8], frames: &[ObjectFrame]) -> Vec<B5Record> {
     records.into_iter().map(|(_, record)| record).collect()
 }
 
-/// Return runs that declare at least one face or loop topology root.
 #[cfg(test)]
 fn topology_root_run_ranges(bytes: &[u8]) -> Vec<Range<usize>> {
     let runs = object_stream_run_ranges(bytes);
@@ -6223,8 +6012,6 @@ fn frame_face(stream: &[u8], frame: &ObjectFrame) -> Option<B5FaceRecord> {
     parse_face_payload(frame.object_id, frame.payload(stream)?)
 }
 
-/// The face and surface identities of the axis systems in `frames`, or `None`
-/// when `budget` ends.
 fn axis_system_faces(
     stream: &[u8],
     frames: &[ObjectFrame],
@@ -6294,9 +6081,6 @@ fn axis_system_faces(
     Some(axis_faces)
 }
 
-/// Drop the faces of datum planes and axis systems from the frames of
-/// `stream`, with the loops that bound them. Return the object ids of those
-/// faces, or `None` when `budget` ends.
 fn retain_result_faces(
     stream: &[u8],
     frames: &mut Vec<ObjectFrame>,
@@ -6332,7 +6116,6 @@ fn retain_result_faces(
     Some(dropped_ids)
 }
 
-/// The counted references that start a payload.
 fn leading_references(payload: &[u8]) -> Option<Vec<u32>> {
     let mut position = 0;
     let count = counted_cardinality(payload, &mut position)?;
@@ -6355,7 +6138,6 @@ fn is_valid_topology_root_frame(stream: &[u8], frame: ObjectFrame) -> bool {
     is_topology_root_frame(frame)
 }
 
-/// Partition one logical stream into independently resolved object populations.
 pub(in crate::families) fn object_stream_populations<'stream>(
     stream: &'stream [u8],
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -6396,7 +6178,6 @@ pub(in crate::families) fn object_stream_populations<'stream>(
     populations
 }
 
-/// Unique object population selected across reconstructed logical streams.
 pub(in crate::families) enum ObjectStreamSelection {
     /// Work budget ran out before a population could be chosen.
     Exhausted {
@@ -6478,12 +6259,6 @@ struct IndexedObjectRun {
     topology: bool,
 }
 
-/// Select one topology-root population, or one unrooted run when it is the
-/// only object run in the reconstructed logical streams. The faces of datum
-/// planes and axis systems are in no population and in no census.
-///
-/// Between several topology-root runs, the run that holds a group of `shown`
-/// is the population.
 pub(in crate::families) fn select_object_stream_population(
     streams: &[impl AsRef<[u8]>],
     shown: &HashSet<u32>,
@@ -6689,14 +6464,9 @@ pub(in crate::families) fn select_object_stream_population(
     }
 }
 
-/// Attached isolated-geometry bytes the topology runs of one logical stream may
-/// copy into their populations, per stream byte.
 // resource-cap: MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE = 4
 pub(crate) const MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE: usize = 2;
 
-/// The topology populations of one logical stream: its object runs, its
-/// single-frame geometry runs by object id, and the attached bytes its
-/// populations may still copy.
 struct StreamPopulations<'stream> {
     stream: &'stream [u8],
     runs: Vec<Range<usize>>,
@@ -6740,11 +6510,6 @@ impl<'stream> StreamPopulations<'stream> {
         }
     }
 
-    /// Build one topology population from its owning run and the uniquely
-    /// stated geometry frames it references. A run never names its own
-    /// single geometry frame: a run that references surfaces holds a face or
-    /// loop root, so it is not a single geometry frame. Past the allowance the
-    /// run is read alone and counted in `bounded_runs`.
     fn population(&mut self, topology_run: Range<usize>) -> std::borrow::Cow<'stream, [u8]> {
         let run = &self.stream[topology_run];
         let mut referenced = HashSet::<u32, cadmpeg_ir::index::FastBuildHasher>::default();
@@ -6882,7 +6647,6 @@ fn topology_surface_references(records: &[B5Record]) -> HashSet<u32> {
     surfaces
 }
 
-/// The frame that fills `run`, if topology can refer to its class.
 fn lone_geometry_frame(stream: &[u8], run: &Range<usize>) -> Option<ObjectFrame> {
     ObjectFrame::at(stream, run.start).filter(|frame| {
         frame.end == run.end && is_referenced_geometry_class(frame.family, frame.class)
@@ -7011,8 +6775,6 @@ fn parse_face_payload(object_id: u32, payload: &[u8]) -> Option<B5FaceRecord> {
     }
 }
 
-/// Read every structurally complete face record independently of target
-/// resolution.
 #[cfg(test)]
 fn typed_face_records(bytes: &[u8]) -> BTreeMap<u32, B5FaceRecord> {
     let frames = object_stream_frames(bytes).collect::<Vec<_>>();
@@ -7032,8 +6794,6 @@ pub(in crate::families) fn typed_face_records_from_records(
     faces
 }
 
-/// Read every structurally complete loop record independently of target
-/// resolution.
 #[cfg(test)]
 fn typed_loop_records(bytes: &[u8]) -> BTreeMap<u32, B5Loop> {
     let frames = object_stream_frames(bytes).collect::<Vec<_>>();
@@ -7053,8 +6813,6 @@ pub(in crate::families) fn typed_loop_records_from_records(
     loops
 }
 
-/// Read every structurally complete physical-edge record independently of
-/// topology resolution.
 #[cfg(test)]
 fn typed_edge_records(bytes: &[u8]) -> BTreeMap<u32, B5Edge> {
     let frames = object_stream_frames(bytes).collect::<Vec<_>>();
@@ -7074,8 +6832,6 @@ pub(in crate::families) fn typed_edge_records_from_records(
     edges
 }
 
-/// Read every structurally complete vertex-incidence link independently of
-/// topology resolution.
 #[cfg(test)]
 fn typed_vertex_incidence_links(bytes: &[u8]) -> BTreeMap<u32, B5VertexIncidenceLink> {
     let frames = object_stream_frames(bytes).collect::<Vec<_>>();
@@ -7116,8 +6872,6 @@ pub(in crate::families) fn typed_class_21_pcurves_from_records(
     pcurves
 }
 
-/// Read every structurally complete parameter incidence independently of
-/// curve, edge, and topology resolution.
 #[cfg(test)]
 fn typed_parameter_incidences(bytes: &[u8]) -> BTreeMap<u32, B5ParameterIncidence> {
     let frames = object_stream_frames(bytes).collect::<Vec<_>>();
@@ -7137,8 +6891,6 @@ pub(in crate::families) fn typed_parameter_incidences_from_records(
     incidences
 }
 
-/// Read every structurally complete vertex-incidence roster independently of
-/// member and topology resolution.
 #[cfg(test)]
 fn typed_vertex_incidence_rosters(bytes: &[u8]) -> BTreeMap<u32, Vec<u32>> {
     let frames = object_stream_frames(bytes).collect::<Vec<_>>();
@@ -7158,7 +6910,6 @@ pub(in crate::families) fn typed_vertex_incidence_rosters_from_records(
     rosters
 }
 
-/// Read each face's leading surface reference independently of its loop grammar.
 #[cfg(test)]
 fn face_surface_references(bytes: &[u8]) -> Vec<(u32, u32)> {
     let frames = object_stream_frames(bytes).collect::<Vec<_>>();

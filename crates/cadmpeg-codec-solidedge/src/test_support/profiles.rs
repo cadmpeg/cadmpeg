@@ -2,7 +2,6 @@
 
 use super::part_body;
 
-/// The frame of a synthetic profile: origin, normal `A` and x axis `B`.
 pub(crate) struct ProfileFrame {
     pub(crate) origin: [f64; 3],
     pub(crate) normal: [f64; 3],
@@ -48,7 +47,6 @@ pub(crate) fn profile_set_body(first: &[u32], second: &[u32], with_zero: bool) -
     body
 }
 
-/// The bytes after the frame of a `CLSID_JProfile` object.
 pub(crate) fn profile_body(frame: &ProfileFrame, members: u32, plane: u32) -> Vec<u8> {
     let mut body = vec![0_u8; 304 - 8];
     put_reals(&mut body, 26, &frame.origin);
@@ -59,7 +57,6 @@ pub(crate) fn profile_body(frame: &ProfileFrame, members: u32, plane: u32) -> Ve
     body
 }
 
-/// The bytes after the frame of a `CLSID_JProfile2d` object.
 pub(crate) fn profile_2d_body(members: &[u32]) -> Vec<u8> {
     let mut body = Vec::new();
     body.extend_from_slice(&u32::try_from(members.len()).unwrap().to_le_bytes());
@@ -79,8 +76,6 @@ pub(crate) fn second_member_table(ids: &[u32], marker: u8) -> Vec<u8> {
     table
 }
 
-/// The bytes after the frame of a `CLSID_JMPart` object whose function block
-/// stores `profile` at the offset after the function name that `after` gives.
 pub(crate) fn part_body_with_profile(function: &str, after: usize, profile: u32) -> Vec<u8> {
     let mut body = part_body(function);
     body.resize(body.len() + after, 0);

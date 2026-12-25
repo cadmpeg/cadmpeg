@@ -11,8 +11,6 @@ use crate::report::{FaceMeasures, LoopRole, MeasureReport};
 use crate::select::Selection;
 use crate::test_support::builders::{assert_measured, measure, Builder, Circle, Frame};
 
-/// The poles and weights of a unit circle as a rational quadratic curve of
-/// four quarter arcs, counterclockwise from `(1, 0)`.
 const CIRCLE: [(f64, f64, f64); 9] = [
     (1.0, 0.0, 1.0),
     (1.0, 1.0, FRAC_1_SQRT_2),
@@ -39,8 +37,6 @@ fn only_face(report: &MeasureReport) -> &FaceMeasures {
     face
 }
 
-/// The surface that revolves the profile `(radius, z, weight)` of degree
-/// `degree` and knots `knots` once about Z, starting at the X axis.
 fn revolved(
     builder: &mut Builder,
     degree: u32,
@@ -66,9 +62,6 @@ fn revolved(
     )
 }
 
-/// The band on [`revolved`] between the circles at its first and last
-/// profile points, each from a vertex at angle `start`, with `hole` as a
-/// second ring when it has one.
 fn band(
     degree: u32,
     knots: Vec<f64>,

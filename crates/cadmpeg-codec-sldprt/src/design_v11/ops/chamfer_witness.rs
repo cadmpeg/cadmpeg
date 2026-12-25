@@ -13,14 +13,9 @@ use super::super::names::class;
 use super::Reader;
 use crate::sole;
 
-/// How far, in radians, the angle between two faces can lie from the angle of
-/// the chamfer.
 const EPS_ANGLE: f64 = 1.0e-6;
-/// The largest sine of the angle between the lines of two parallel axes.
 const EPS_AXIS_SINE: f64 = 4.472_135_953_881_545e-5;
 
-/// The position in `sides`, the stored lists of the two faces beside the edge,
-/// of the one face that every face of the chamfer meets at `angle` radians.
 pub(super) fn reference(reader: &Reader<'_>, sides: &[Vec<u32>], angle: f64) -> Option<usize> {
     let source = reader.record.source_value()?;
     let chamfers = surfaces(
@@ -35,8 +30,6 @@ pub(super) fn reference(reader: &Reader<'_>, sides: &[Vec<u32>], angle: f64) -> 
     side(&chamfers, [&one, &other], angle)
 }
 
-/// The surfaces of the faces of the solid whose list `of` holds for, at least
-/// one.
 fn surfaces<'a>(
     reader: &Reader<'a>,
     of: impl Fn(&[u32]) -> bool,
@@ -74,8 +67,6 @@ fn side(
     }
 }
 
-/// The acute angle between `chamfer` and `face` along a common edge: two
-/// planes, or a cone and a plane across its axis or a cylinder about it.
 fn between(chamfer: &SurfaceGeometry, face: &SurfaceGeometry) -> Option<f64> {
     use SolvedSurfaceGeometry::{Cone, Cylinder, Plane};
     let along = |axis, other| parallel::directions(axis, other, EPS_AXIS_SINE).is_some();

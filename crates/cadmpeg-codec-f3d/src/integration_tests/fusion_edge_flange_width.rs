@@ -6,8 +6,6 @@ use serde_json::Value;
 
 use crate::test_support::design_facts::{feature, operation, picks, wire};
 
-/// The sheet-metal operation of `EdgeFlange1`, and whether its miter is
-/// charged.
 fn flange(result: &DecodeResult) -> (Value, bool) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");

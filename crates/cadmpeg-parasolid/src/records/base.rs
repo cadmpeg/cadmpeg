@@ -7,7 +7,6 @@ mod v26105;
 mod v30000;
 mod v30100;
 
-/// The field list of `kind` in the list set a direct schema token frames with.
 pub(super) fn assumed_fields(
     lists: AssumedFieldLists,
     kind: u16,
@@ -21,12 +20,6 @@ pub(super) fn assumed_fields(
     }
 }
 
-/// Whether a node sequence that frames the node types `kinds` with `lists`
-/// rests on an assumed field list.
-///
-/// Every list of the base-11004, schema-16100, and schema-30100 sets is
-/// assumed. The schema-26105 and schema-30000 sets assume only the lists of
-/// the types that their declarations leave unstated.
 pub(super) fn assumes_any(lists: AssumedFieldLists, mut kinds: impl Iterator<Item = u16>) -> bool {
     match lists {
         AssumedFieldLists::V11004 | AssumedFieldLists::V16100 | AssumedFieldLists::V30100 => true,
@@ -35,7 +28,6 @@ pub(super) fn assumes_any(lists: AssumedFieldLists, mut kinds: impl Iterator<Ite
     }
 }
 
-/// The greatest node type of an assumed list set.
 pub(super) fn assumed_maximum(lists: AssumedFieldLists) -> u16 {
     match lists {
         AssumedFieldLists::V11004 => maximum(BaseVersion::V11004),
@@ -46,8 +38,6 @@ pub(super) fn assumed_maximum(lists: AssumedFieldLists) -> u16 {
     }
 }
 
-/// Whether the effective field list of `plan` is the `version` base field list
-/// of its node type.
 pub(super) fn matches_base(version: BaseVersion, plan: &SchemaPlan) -> bool {
     fields(version, plan.kind).is_some_and(|expected| {
         plan.fields.len() == expected.len()
@@ -1868,11 +1858,6 @@ const FIELDS_11000_12: [BorrowedField<'static>; 27] = [
     BorrowedField::new("schema_embedding_map", DataType::Pointer, 82, 0, true),
 ];
 
-/// The base-11000 FACE field list an embedded carrier stream declares.
-///
-/// The embedded carrier form stores the nine fields through `sense`; the
-/// base-11004 and base-13006 FACE lists add the five surface and front-shell
-/// references after `sense`.
 const FIELDS_11000_14: [BorrowedField<'static>; 9] = [
     BorrowedField::new("node_id", DataType::Integer, 0, 0, true),
     BorrowedField::new("attributes_features", DataType::Pointer, 1019, 0, true),

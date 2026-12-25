@@ -23,8 +23,6 @@ use cadmpeg_parasolid::test_support::fixed_record::{put_ref, record};
 use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 
-/// `stream` with its prologue's schema token blanked, so a pinned decode
-/// judges it by its give-ups alone.
 fn schemaless(mut stream: Vec<u8>) -> Vec<u8> {
     let schema = find(&stream, b"SCH_").expect("fixture prologue states a schema token");
     stream[schema] = b'X';
@@ -58,7 +56,6 @@ fn is_part_charge(loss: &LossNote, (offset, length): (usize, usize)) -> bool {
             .contains(&format!("\" offset={offset} length={length} record="))
 }
 
-/// The charge that gives up the record at `span` as a part of stream 0.
 fn part_charge(losses: &[LossNote], span: (usize, usize)) -> &LossNote {
     losses
         .iter()
@@ -66,8 +63,6 @@ fn part_charge(losses: &[LossNote], span: (usize, usize)) -> &LossNote {
         .unwrap_or_else(|| panic!("the record at {span:?} is given up as a part: {losses:#?}"))
 }
 
-/// The charge that gives up the FACE, LOOP, or EDGE record `id` of stream 0
-/// under its own record id, with no part.
 fn record_charge<'l>(losses: &'l [LossNote], id: &str) -> &'l LossNote {
     losses
         .iter()
@@ -143,8 +138,6 @@ fn an_edge_whose_fin_does_not_resolve_is_given_up_with_its_loop_fin_and_vertex()
     ));
 }
 
-/// [`topology_partition_stream`] whose shell 3 also holds FACE 14, with
-/// LOOP 15, FIN 16 and EDGE 17, on the surface `surface`.
 fn two_face_shell_stream(surface: u16) -> Vec<u8> {
     let mut stream = topology_partition_stream();
     let first = node_at(&stream, NodeKind::Face, 4);
@@ -341,8 +334,6 @@ fn a_vertex_whose_point_the_primary_framing_refuses_is_dropped_with_the_point() 
     ));
 }
 
-/// The `(offset, length)` of each part of stream 0 of `kind` that `losses`
-/// gives up.
 fn part_spans(losses: &[LossNote], kind: &str) -> Vec<(usize, usize)> {
     charged_spans(losses, |message| {
         message.starts_with(&format!("part {kind} stream=\"nx:parasolid#0:"))

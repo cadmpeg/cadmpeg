@@ -16,8 +16,6 @@ use cadmpeg_ir::units::FiniteVector3;
 
 use crate::{RhinoArchiveVersion, RhinoCodec};
 
-/// One point body, one part definition holding it, and a root definition
-/// placing that part at x=100 and x=200.
 fn placed_point_product() -> CadIr {
     let mut ir = CadIr::empty();
     let body: cadmpeg_ir::ids::BodyId = "cadir:model:body#pin".try_into().expect("identity");
@@ -136,7 +134,6 @@ fn product_structure_is_represented_without_arena_omission() {
     assert!(omitted.is_empty(), "{omitted:#?}");
 }
 
-/// The archive and the messages of its `export` losses.
 fn write_v8(ir: &CadIr) -> (Vec<u8>, Vec<String>) {
     let plan = RhinoCodec
         .plan(

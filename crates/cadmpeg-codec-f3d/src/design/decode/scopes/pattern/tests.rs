@@ -1670,9 +1670,6 @@ fn rectangular_pattern_payload_binds_secondary_vector_to_owners_and_seed() {
     }
 }
 
-/// A pattern payload of a 5 by 3 pattern with a distribution block: a prefix
-/// with the given symmetric byte, the optional V-direction reference, the
-/// distance-type byte, two instance entries, and fifteen instance references.
 fn distribution_payload(symmetric: u8, v_direction: Option<u32>, distance_type: u8) -> Vec<u8> {
     let mut bytes = spacing_payload();
     bytes.truncate(133);
@@ -1703,8 +1700,6 @@ fn distribution_payload(symmetric: u8, v_direction: Option<u32>, distance_type: 
     bytes
 }
 
-/// The scope, the 5 by 3 construction, and the U direction that
-/// `distribution_payload` belongs to.
 fn distribution_inputs() -> (
     DesignParameterScope,
     crate::records::feature::patterns::DesignRectangularPatternConstruction,

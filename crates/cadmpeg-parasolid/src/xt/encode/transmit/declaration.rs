@@ -6,7 +6,6 @@
 //! for each field. An edit program over a base type states the descriptor of
 //! each inserted or appended field in the same form.
 
-/// One field of a first-use type declaration.
 pub(super) struct Descriptor {
     name: &'static str,
     /// Pointer class; zero for a value field.
@@ -48,7 +47,6 @@ pub(super) const fn variable(
     }
 }
 
-/// The first-use declaration of the node type `name` with `fields`.
 pub(super) fn declare(name: &str, description: &str, fields: &[Descriptor]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     out.push(u8::try_from(fields.len()).ok()?);

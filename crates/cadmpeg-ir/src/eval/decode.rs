@@ -15,10 +15,8 @@ use crate::scalar::FiniteReal;
 use crate::units::FinitePoint2;
 use crate::units::{FinitePoint3, FiniteVector3};
 
-/// Inline spline support through degree 15; larger windows use heap storage.
 pub(super) const INLINE_SUPPORT: usize = 16;
 
-/// A basis or pole window with bounded inline storage.
 #[derive(Debug, PartialEq)]
 pub(super) enum SupportValues<T> {
     Inline {
@@ -47,7 +45,6 @@ impl<T> std::ops::DerefMut for SupportValues<T> {
     }
 }
 
-/// Refusal state shared by one evaluation and its recursive calls.
 pub(super) struct Scratch<'ctx, 'arena> {
     pub(super) admission: EvaluationAdmission<'ctx, 'arena>,
     independent_depth: Cell<usize>,
@@ -63,8 +60,6 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         }
     }
 
-    /// Runs `evaluate` over a new scratch and settles its result against the
-    /// refusal the scratch then holds.
     pub(super) fn evaluate<T, R>(
         admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
         evaluate: impl FnOnce(&Self) -> Result<T, EvaluationFailure<R>>,
@@ -89,8 +84,6 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         }
     }
 
-    /// The refusal recorded by a step or held by the admission. A session
-    /// refusal takes precedence over an exhausted work slice.
     pub(super) fn refused(&self) -> Option<EvaluationRefusal> {
         let recorded = self.refusal.get();
         if let Some(EvaluationRefusal::ResourceLimit(limit)) = recorded {
@@ -101,18 +94,14 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         refusal
     }
 
-    /// `Err` with the recorded refusal, or `Ok` when nothing was refused.
     pub(super) fn unless_refused(&self) -> Result<(), EvaluationRefusal> {
         self.refused().map_or(Ok(()), Err)
     }
 
-    /// The recorded refusal, or `absent` when a value is missing for another
-    /// reason.
     pub(super) fn failure<R>(&self, absent: EvaluationFailure<R>) -> EvaluationFailure<R> {
         self.refused().map_or(absent, EvaluationFailure::from)
     }
 
-    /// The result, or the recorded refusal when one was recorded.
     pub(super) fn settle<T, R>(
         &self,
         result: Result<T, EvaluationFailure<R>>,
@@ -121,13 +110,11 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
             .map_or(result, |refusal| Err(EvaluationFailure::from(refusal)))
     }
 
-    /// `count` copies of `value`, one work step each.
     pub(super) fn filled<T: Clone>(&self, count: usize, value: T) -> Option<Vec<T>> {
         self.work(count)?;
         Some((0..count).map(|_| value.clone()).collect())
     }
 
-    /// Collect present values, one work step per item drawn.
     pub(super) fn collect<T>(&self, values: impl IntoIterator<Item = Option<T>>) -> Option<Vec<T>> {
         self.work(0)?;
         let mut values = values.into_iter();
@@ -142,7 +129,6 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         Some(output)
     }
 
-    /// Collect a local spline window without heap backing through degree 15.
     pub(super) fn support_values<T: Copy + Default>(
         &self,
         values: impl ExactSizeIterator<Item = Option<T>>,
@@ -178,7 +164,6 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         Some(output)
     }
 
-    /// Copy `source`, one work step per copied byte.
     pub(super) fn copied<T: Copy>(&self, source: &[T]) -> Option<Vec<T>> {
         self.work(std::mem::size_of_val(source))?;
         Some(source.to_vec())
@@ -191,8 +176,6 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         self.admit(self.admission.work(count))
     }
 
-    /// Whether charges of `work` steps in all, made one after another while
-    /// nothing else charges, each succeed.
     pub(super) fn can_pay(&self, work: usize) -> bool {
         self.refusal.get().is_none()
             && self.admission.refusal().is_none()
@@ -228,9 +211,6 @@ pub(super) enum LeafDepthGuard<'a> {
 }
 
 impl Scratch<'_, '_> {
-    /// Finishes an evaluation: a recorded resource refusal, or one the
-    /// evaluation reports, is the outer error. An exhausted work slice stays
-    /// the inner [`EvaluationFailure::WorkExhausted`].
     pub(super) fn finish_evaluation<T, R>(
         self,
         result: Result<T, EvaluationFailure<R>>,
@@ -238,8 +218,6 @@ impl Scratch<'_, '_> {
         outer_refusal(self.settle(result))
     }
 
-    /// The optional result, or the recorded refusal when one was recorded: a
-    /// session refusal is the error and an exhausted work slice is no value.
     pub(super) fn settle_option<T, E: From<ResourceLimit>>(
         &self,
         result: Result<Option<T>, E>,

@@ -38,7 +38,6 @@ use crate::commands::reporting::listing::FullReport;
 use crate::commands::reporting::{command_report_json, print_decode_report, write_json_report};
 use crate::loader;
 
-/// How the command prints its result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Output {
     /// Human-readable blocks.
@@ -49,7 +48,6 @@ pub(crate) enum Output {
     Json,
 }
 
-/// One `measure` invocation.
 pub(crate) struct MeasureCommand<'a> {
     pub(crate) path: &'a Path,
     pub(crate) selection: &'a SelectionArgs,
@@ -59,13 +57,9 @@ pub(crate) struct MeasureCommand<'a> {
     pub(crate) options: DecodeOptions,
     pub(crate) profile: WorkProfile,
     pub(crate) density: Option<cadmpeg_measure::Density>,
-    /// Tessellate every body in scope and report each face.
     pub(crate) mesh: bool,
-    /// Chord deviation of `--mesh`, in model length units.
     pub(crate) chord: Option<f64>,
-    /// Angular tolerance of `--mesh`, in radians.
     pub(crate) angle: Option<f64>,
-    /// Refuse a measurement that charges `measure:output.empty`.
     pub(crate) reject_empty: bool,
     pub(crate) history: &'a HistoryArgs,
 }
@@ -109,7 +103,6 @@ fn input_summary(document: &LoadedDocument) -> InputSummary<'_> {
     }
 }
 
-/// Measure a CAD file and print the result.
 pub(crate) fn measure(
     inputs: &InputCatalog,
     command: &MeasureCommand<'_>,
@@ -224,7 +217,6 @@ pub(crate) fn measure(
     report_failure(result, command.path, command.report, "measure", json, false)
 }
 
-/// The decode policy and work profile one measurement session runs under.
 #[derive(Clone, Copy)]
 struct Session<'a> {
     options: &'a DecodeOptions,
@@ -235,7 +227,6 @@ struct Session<'a> {
 }
 
 impl Session<'_> {
-    /// The measurement's strictness.
     fn strictness(self) -> Strictness {
         if self.reject_empty {
             Strictness::default().with_code("measure:output.empty")
@@ -245,8 +236,6 @@ impl Session<'_> {
     }
 }
 
-/// Refuse a document that holds no geometry, for `diff --geometry`. The
-/// refusal names `path`.
 fn require_geometry(loaded: &LoadedDocument, path: &Path) -> Result<(), ApplicationError> {
     if loaded.ir.scope().model {
         return Ok(());
@@ -259,12 +248,6 @@ fn require_geometry(loaded: &LoadedDocument, path: &Path) -> Result<(), Applicat
     ))
 }
 
-/// Refuse a document whose recorded scope excludes design, for `diff --design`
-/// and for `measure` with a history selector.
-///
-/// A native file decoded at design depth keeps `scope.design` even when its
-/// design arenas are empty. Only a document that recorded a shallower scope
-/// is refused. The refusal names `path`.
 pub(crate) fn require_design(loaded: &LoadedDocument, path: &Path) -> Result<(), ApplicationError> {
     if loaded.ir.scope().design {
         return Ok(());
@@ -291,7 +274,6 @@ fn insufficient_depth(
     .with_load(loaded)
 }
 
-/// Measure the loaded document under one session.
 fn run(
     session: Session<'_>,
     loaded: &LoadedDocument,

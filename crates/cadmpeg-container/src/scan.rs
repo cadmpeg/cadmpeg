@@ -32,7 +32,6 @@ fn malformed(what: &str) -> StopReason {
     StopReason::Malformed(what.into())
 }
 
-/// The bytes of a ZIP, charged to a scan.
 struct ScanBytes<'a, 'b> {
     reader: ScanReader<'a, 'b>,
     start: usize,
@@ -52,7 +51,6 @@ impl<'a, 'b> ScanBytes<'a, 'b> {
         }
     }
 
-    /// The `length` bytes at `start`, from the first byte of the ZIP.
     fn take(&mut self, start: u64, length: usize) -> Result<&'a [u8], StopReason> {
         let at = usize::try_from(start)
             .ok()
@@ -78,7 +76,6 @@ impl ZipBytes for ScanBytes<'_, '_> {
     }
 }
 
-/// The members that a directory lists.
 struct Directory {
     /// Offset of the first central header.
     start: u64,
@@ -225,8 +222,6 @@ impl<'a, 'b> ScanZip<'a, 'b> {
 }
 
 impl Directory {
-    /// Reads the directory of `claim`, after admitting the storage of its
-    /// members.
     fn read(
         bytes: &mut ScanBytes<'_, '_>,
         budget: &ScanBudget<'_>,
@@ -293,8 +288,6 @@ impl Directory {
         })
     }
 
-    /// The start and the end of the entries of `claim`, which start at `start`
-    /// unless a signature follows them.
     fn extent(
         bytes: &mut ScanBytes<'_, '_>,
         claim: &DirectoryClaim,

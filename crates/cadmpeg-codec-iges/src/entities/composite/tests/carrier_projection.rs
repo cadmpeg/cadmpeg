@@ -39,7 +39,6 @@ use super::super::trim_nurbs_to_interval;
 use super::test_nurbs;
 use crate::IgesCodec;
 
-/// Asserts that `source` and `result` agree at each of `parameters`.
 #[track_caller]
 fn assert_same_points<const N: usize>(
     source: &NurbsCurve,
@@ -587,8 +586,6 @@ fn decode_projects_a_large_composite_batch_without_repeated_curve_scans() {
     );
 }
 
-/// A child whose stated interval does not increase is not an endpoint-join
-/// failure, and the refusal says so.
 #[test]
 fn a_reversed_child_interval_names_itself_not_the_endpoint_join() {
     crate::test_support::with_service_context(&[], |decode_ctx| {
@@ -616,7 +613,6 @@ fn a_reversed_child_interval_names_itself_not_the_endpoint_join() {
     });
 }
 
-/// A composite that states no child at all is refused by name.
 #[test]
 fn an_empty_child_list_names_itself() {
     crate::test_support::with_service_context(&[], |decode_ctx| {

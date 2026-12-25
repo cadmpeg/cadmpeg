@@ -36,7 +36,6 @@ fn scope(kind: DesignFeatureKind) -> DesignParameterScope {
     )
 }
 
-/// The token that names a lane's faces in the fixture topology.
 fn token(faces: &[i64]) -> String {
     faces
         .iter()
@@ -45,8 +44,6 @@ fn token(faces: &[i64]) -> String {
         .join("-")
 }
 
-/// A bounded-face operand with one recipe operand per lane whose only
-/// unreferenced candidate is the bottom face 40 of the box.
 fn operand(lanes: &[&[i64]]) -> DesignFaceOperand {
     let mut operand = bounded_face_operand(
         lanes
@@ -60,8 +57,6 @@ fn operand(lanes: &[&[i64]]) -> DesignFaceOperand {
     operand
 }
 
-/// Two box states whose faces carry the tags that bind `lanes`; the second
-/// state revises the records of the `updated` faces.
 fn history(lanes: &[&[i64]], updated: &[i64]) -> AsmHistory {
     let mut topology = box_topology();
     for faces in lanes {

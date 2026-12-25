@@ -308,7 +308,6 @@ fn axis_owner_scale_resolves_only_its_linked_positive_axis_factors() {
     }
 }
 
-/// The owner-backed per-axis form with its legacy head, or with the modern head that moves the later fields four bytes.
 fn axis_owner_scale_form(modern: bool) {
     const STREAM: &str = "f3d:synthetic/BulkStream.dat";
     let mut prefix = legacy_uniform_prefix()[..40].to_vec();
@@ -504,7 +503,6 @@ fn decode_typed_scale(bytes: &[u8]) -> Option<DesignScaleOperation> {
     decode_typed_scale_and_losses(bytes).0
 }
 
-/// The typed Scale operation and the loss codes its reading adds.
 fn decode_typed_scale_and_losses(
     bytes: &[u8],
 ) -> (

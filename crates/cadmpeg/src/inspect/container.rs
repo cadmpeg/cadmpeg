@@ -8,7 +8,6 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLim
 
 const CFB_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
-/// ZIP or CFB, decided from the file prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ContainerKind {
     /// OLE compound file.
@@ -18,7 +17,6 @@ pub(super) enum ContainerKind {
 }
 
 impl ContainerKind {
-    /// Returns the report label for this container.
     pub(super) const fn label(self) -> &'static str {
         match self {
             Self::Cfb => "cfb",
@@ -27,7 +25,6 @@ impl ContainerKind {
     }
 }
 
-/// Classifies a container from its prefix.
 pub(super) fn detect(bytes: &[u8]) -> ContainerKind {
     if bytes.starts_with(&CFB_MAGIC) {
         ContainerKind::Cfb
@@ -36,7 +33,6 @@ pub(super) fn detect(bytes: &[u8]) -> ContainerKind {
     }
 }
 
-/// An empty stream owns no sectors, so it has no allocation.
 fn allocation_label(allocation: Option<CompoundAllocation>) -> Option<&'static str> {
     allocation.map(|allocation| match allocation {
         CompoundAllocation::Regular => "fat",
@@ -44,7 +40,6 @@ fn allocation_label(allocation: Option<CompoundAllocation>) -> Option<&'static s
     })
 }
 
-/// Container members listed from a ZIP archive or a CFB file.
 pub(in crate::inspect) enum Listing {
     /// ZIP central-directory entries.
     Zip(Vec<EntryRecord>),
@@ -132,7 +127,6 @@ fn missing_compound_member_message(snapshot: &CompoundSnapshot<'_>, name: &str) 
     )
 }
 
-/// Builds the error text for a member name with no exact match.
 fn missing_member_message(snapshot: &ArchiveSnapshot<'_>, name: &str) -> String {
     let entries = snapshot.entries().iter().map(|entry| entry.name.as_str());
     format!(
@@ -143,12 +137,6 @@ fn missing_member_message(snapshot: &ArchiveSnapshot<'_>, name: &str) -> String 
     )
 }
 
-/// The member names to suggest for the absent `name`, after their label.
-///
-/// Names that contain the request case-insensitively, or whose final path
-/// component equals it, are suggested first; with no near-miss the first
-/// names are listed instead. Every name is shell-quoted the way the listing
-/// prints it.
 fn suggestions<'a>(
     members: impl Iterator<Item = &'a str> + Clone,
     name: &str,
@@ -192,10 +180,6 @@ pub(super) fn shell_quote(name: &str) -> String {
     out
 }
 
-/// Formats an entry listing as the JSON command-report envelope.
-///
-/// Names are raw strings here — shell quoting belongs to the table
-/// rendering, not to JSON.
 pub(super) fn render_json(listing: &Listing) -> Result<String> {
     let (container_kind, entries): (&str, Vec<serde_json::Value>) = match listing {
         Listing::Zip(entries) => (
@@ -248,7 +232,6 @@ pub(super) fn render_json(listing: &Listing) -> Result<String> {
     Ok(rendered)
 }
 
-/// Formats an entry listing as an aligned table.
 pub(super) fn render(listing: &Listing) -> String {
     let mut rows = Vec::new();
     match listing {

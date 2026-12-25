@@ -4,7 +4,6 @@ use crate::test_support::name;
 use cadmpeg_ir::design::units::UnitSymbol;
 
 use super::scene_units;
-/// One unit entry: two separator bytes, the f64, and three adjacent strings.
 fn entry(scale: f64, unit: &str, abbreviation: &str) -> Vec<u8> {
     [
         vec![0, 0],
@@ -16,7 +15,6 @@ fn entry(scale: f64, unit: &str, abbreviation: &str) -> Vec<u8> {
     .concat()
 }
 
-/// A `Document Data` prefix: the scene path, then the four unit entries.
 fn document(length: Vec<u8>) -> Vec<u8> {
     [
         name("scene.ics"),

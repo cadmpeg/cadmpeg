@@ -29,9 +29,6 @@ use crate::units::{FinitePoint3, FiniteVector3};
 
 type JetResult = Result<SurfaceJet, EvaluationFailure<Point3>>;
 
-/// The highest partial order a reader takes of a surface. An order above it
-/// is not evaluated where the surface can leave it out, and reads as having
-/// no value.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum SurfaceOrder {
     Point,
@@ -39,11 +36,8 @@ pub(super) enum SurfaceOrder {
     Second,
 }
 
-/// The deviation from a similarity up to which a replica keeps the offset of its
-/// source an offset.
 const OFFSET_REPLICA_DEVIATION: f64 = 1.0e-9;
 
-/// The orders a walk evaluates of a direct support.
 #[derive(Clone, Copy)]
 struct SupportOrder {
     order: SurfaceOrder,
@@ -61,8 +55,6 @@ impl SupportOrder {
         }
     }
 
-    /// An offset's point reads its support's first partials, and its first
-    /// partials read the support's second.
     fn below_offset(self) -> Self {
         Self {
             order: match self.order {
@@ -76,7 +68,6 @@ impl SupportOrder {
 }
 
 impl SurfaceJet {
-    /// The jet of an evaluation that formed its point alone.
     fn at(point: FinitePoint3) -> Self {
         Self {
             point,
@@ -85,8 +76,6 @@ impl SurfaceJet {
         }
     }
 
-    /// Whether the jet has each partial up to `order`, or the refusal that
-    /// ended one.
     fn completes(&self, order: SurfaceOrder) -> Result<bool, EvaluationRefusal> {
         match refusal_of(&self.first).or_else(|| refusal_of(&self.second)) {
             Some(refusal) => Err(refusal),
@@ -99,8 +88,6 @@ impl SurfaceJet {
     }
 }
 
-/// The point of an arena surface with its partials up to `order`, each order
-/// with its own outcome, or why the point has none.
 pub(super) fn model_surface_jet<'ir>(
     admission: EvaluationAdmission<'_, '_>,
     index: &ModelIndex<'ir>,
@@ -114,17 +101,11 @@ pub(super) fn model_surface_jet<'ir>(
     surface_mapping(admission, index, surface, [u, v], order, selected)?.jet()
 }
 
-/// An arena surface at one place, with the surface that it is an offset of.
 pub(super) struct SurfaceWithBase {
-    /// The point of the surface with its first partials.
     pub(super) surface: SurfaceFirstOrder,
-    /// The jet of the surface without its offset, in the same parameters. The
-    /// two have one unit normal at each place, up to its sign.
     pub(super) base: SurfaceJet,
 }
 
-/// The point of an arena surface and the jet that states how its unit normal
-/// turns, or why the point has none.
 pub(super) fn model_surface_with_base(
     admission: EvaluationAdmission<'_, '_>,
     index: &ModelIndex<'_>,
@@ -139,8 +120,6 @@ pub(super) fn model_surface_with_base(
     })
 }
 
-/// The point of a surface carrier: its solved geometry where it states one,
-/// otherwise its construction's point.
 pub(super) fn model_carrier_point(
     admission: EvaluationAdmission<'_, '_>,
     index: &ModelIndex<'_>,
@@ -169,9 +148,6 @@ pub(super) fn model_carrier_point(
         .map(|jet| jet.point)
 }
 
-/// A surface's walk to the carrier that its offsets start from: that
-/// carrier's jet at the mapped coordinates, the offset from it, and the
-/// directions the mapping reverses.
 #[derive(Clone, Copy)]
 struct SurfaceMapping {
     base: SurfaceJet,
@@ -196,8 +172,6 @@ impl SurfaceMapping {
         }
     }
 
-    /// The offset of the evaluated surface by `distance` along its oriented
-    /// normal.
     fn offset(self, distance: f64) -> Self {
         let distance = if self.normal_reversed {
             -distance
@@ -210,8 +184,6 @@ impl SurfaceMapping {
         }
     }
 
-    /// The jet that the offset reaches from `base`, in the parameters of
-    /// `base`.
     fn offset_base(&self) -> JetResult {
         if self.offset_distance == 0.0 {
             Ok(self.base)
@@ -220,13 +192,10 @@ impl SurfaceMapping {
         }
     }
 
-    /// The jet of the evaluated surface in its own parameters.
     fn jet(&self) -> JetResult {
         self.offset_base().map(|jet| self.in_own_parameters(jet))
     }
 
-    /// `jet`, stated in the parameters of `base`, in those of the evaluated
-    /// surface.
     fn in_own_parameters(&self, jet: SurfaceJet) -> SurfaceJet {
         let [u_reversed, v_reversed] = self.reversed;
         let directed = |vector: FiniteVector3, reversed: bool| {
@@ -248,7 +217,6 @@ impl SurfaceMapping {
     }
 }
 
-/// The walk of an arena surface at `uv`, or why its point has none.
 fn surface_mapping<'ir>(
     admission: EvaluationAdmission<'_, '_>,
     index: &ModelIndex<'ir>,
@@ -303,9 +271,6 @@ fn selected_procedural_surface<'ir>(
     }
 }
 
-/// The walk that ends at a carrier's solved geometry, whose oriented normal
-/// a NURBS surface can state against the cross product of its partials. A
-/// placed carrier keeps that relation to its own partials, also in a mirror.
 fn solved_mapping(
     admission: EvaluationAdmission<'_, '_>,
     geometry: &SurfaceGeometry,
@@ -339,7 +304,6 @@ fn solved_jet(
     }
 }
 
-/// The walk of the carrier `geometry` that `procedural` constructs.
 fn construction_mapping(
     admission: EvaluationAdmission<'_, '_>,
     index: &ModelIndex<'_>,
@@ -541,8 +505,6 @@ fn construction_mapping(
     }
 }
 
-/// For each parameter of `subset`, the interval from zero that it runs over and
-/// the interval of its support parameter from the same end.
 pub(crate) fn subset_intervals(subset: &SubsetSurfaceConstruction) -> Option<[[[f64; 2]; 2]; 2]> {
     let interval = |range: DirectedParameterRange, sense| {
         let range = range.finite_endpoints();
@@ -558,11 +520,6 @@ pub(crate) fn subset_intervals(subset: &SubsetSurfaceConstruction) -> Option<[[[
     ])
 }
 
-/// Map a subset parameter onto its support: the support parameter, and
-/// whether it runs against the subset's. The range endpoints are finite and
-/// distinct, so the span is not zero. A sense against the range direction
-/// runs the support parameter away from the range, where it can leave the
-/// finite range; the support evaluation then reports that evaluation.
 fn subset_parameter(
     range: [FiniteReal; 2],
     parameter: f64,
@@ -578,13 +535,6 @@ fn subset_parameter(
     Some((start + derivative * parameter, !agrees))
 }
 
-/// The jet of the offset by `distance` along the unit normal of `base`, or
-/// why its point has none. The offset point reads the base's first partials,
-/// and its first partials read the base's second. A distance or normal
-/// outside the finite range reaches no coordinate; a zero normal has no
-/// direction. Where the cross product of finite partials leaves the finite
-/// range, the point has a value and the first partials do not. The second
-/// partials read the base's third, which no jet has, so they have no value.
 pub(super) fn offset_surface_jet(base: SurfaceJet, distance: f64) -> JetResult {
     let unreached = |failure: EvaluationFailure<()>| failure.map(|()| UNREACHED_POINT);
     if !distance.is_finite() {

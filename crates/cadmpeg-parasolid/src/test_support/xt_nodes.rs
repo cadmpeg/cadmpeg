@@ -11,10 +11,8 @@ use std::collections::BTreeSet;
 
 use crate::xt::driver::MISSING_TOLERANCE;
 
-/// The null XMT reference.
 const NULL: u16 = 1;
 
-/// The highest node type an embedded-schema header declares.
 const MAXIMUM_NODE_TYPE: u16 = 250;
 
 /// One embedded-schema node sequence under construction.
@@ -27,7 +25,6 @@ pub struct XtNodes {
     last: usize,
 }
 
-/// One fixed record under construction.
 struct Record {
     bytes: Vec<u8>,
 }
@@ -62,7 +59,6 @@ impl Record {
         self
     }
 
-    /// A geometry record whose five common-header references are null.
     fn geometry(tag: u8, len: usize, xmt: u16, forward: bool) -> Self {
         let mut record = Self::new(tag, len, xmt);
         for at in [8, 10, 12, 14, 16] {
@@ -599,7 +595,6 @@ impl XtNodes {
         )
     }
 
-    /// A counted record: type, count, identity, then the values.
     fn counted(&mut self, tag: u8, xmt: u16, count: usize, values: &[u8]) -> &mut Self {
         let mut bytes = vec![0, tag];
         bytes.extend_from_slice(&count_word(count));

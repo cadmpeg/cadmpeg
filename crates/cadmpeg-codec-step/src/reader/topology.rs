@@ -87,9 +87,6 @@ fn push_source_identity<T>(groups: &mut BTreeMap<u64, NonemptyGroup<T>>, source:
     }
 }
 
-/// A recovered neutral face cannot fully represent conflicting source roles.
-/// Withdraw those claims so exact face and bound records enter source fidelity,
-/// including bounds also referenced by another, conforming face.
 pub(super) fn retain_noncanonical_face_sources(
     exchange: &Exchange,
     topology: &TopologyData,
@@ -138,8 +135,6 @@ fn topology_commit_error(context: &str, error: &DraftError) -> Result<String, Co
     }
 }
 
-/// The members of drafts that the commit session refused, with the reason
-/// for each refusal.
 #[derive(Default)]
 struct Rejected {
     members: Vec<(u64, String)>,
@@ -168,8 +163,6 @@ impl Rejected {
     }
 }
 
-/// Gives each member that a build omitted or a commit refused the reason it
-/// is lost.
 fn lost_members(
     owner: &str,
     member: &str,
@@ -192,10 +185,6 @@ fn lost_members(
         .collect()
 }
 
-/// Settles the lost members of a wireframe model `owner`. The members of a
-/// model that committed a body join `unresolved`, each with the reason it is
-/// lost. A model that committed no body gives up as a whole for `failure`,
-/// and each lost member drops with it as the record `record` names for it.
 fn settle_lost_members(
     exchange: &Exchange,
     owner: u64,
@@ -293,21 +282,6 @@ fn assembly_placement_orientation(exchange: &Exchange) -> BTreeMap<u64, Option<(
     oriented
 }
 
-/// A product shape can use a placement-only `SHAPE_REPRESENTATION` and link
-/// it to the body-producing representation with `SHAPE_REPRESENTATION_RELATIONSHIP`.
-/// Such a link is undirected for body reachability; retain both endpoints
-/// in one indexed graph so resolution does not rescan the exchange per call.
-///
-/// An assembly component's placement is a `SHAPE_REPRESENTATION_RELATIONSHIP` too: the complex
-/// entity with `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` that a
-/// `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` names. Kept undirected, it lets a component reach the
-/// bodies of the assembly that places it. Such a placement is a one-way edge from the parent's
-/// representation to the child's, oriented by [`assembly_placement_orientation`]; one whose
-/// structure does not resolve is left out. The edge joins the two definitions' representations,
-/// not the relationship's own endpoints: an endpoint no definition owns directly can be the
-/// component's geometry, and an edge into it would list the component's body as the assembly's. A transformed relationship that no
-/// `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` names is not an assembly placement and stays
-/// undirected.
 fn shape_representation_relationships(
     exchange: &Exchange,
 ) -> std::collections::BTreeMap<u64, std::vec::Vec<u64>> {
@@ -967,7 +941,6 @@ pub(super) fn decode(
     Ok(result)
 }
 
-/// Each geometric set among the items of `representation`, with its members.
 fn geometric_sets<'a>(
     representation: &'a RawRecord,
     exchange: &'a Exchange,
@@ -1185,8 +1158,6 @@ fn note_failure(failure: &mut Option<BuildFailure>, record_id: u64, carrier_kind
     });
 }
 
-/// Builds each member that the `entity` wireframe model lists. `build` takes a
-/// member and whether the model lists more than one.
 fn build_wire_members(
     id: u64,
     exchange: &Exchange,
@@ -1898,7 +1869,6 @@ struct CurveBoundedSources<'a, 'b> {
     ctx: &'a DecodeContext<'a>,
 }
 
-/// Topology staged for the curve-bounded faces of one geometric set.
 #[derive(Default)]
 struct BoundedFaceParts {
     points: Vec<cadmpeg_ir::topology::Point>,
@@ -1908,8 +1878,6 @@ struct BoundedFaceParts {
     loops: Vec<Loop>,
 }
 
-/// One composite-curve segment as a bounded edge carrier, with the model
-/// points at its parameter ends.
 struct BoundarySegment {
     curve: CurveId,
     same_sense: bool,
@@ -1917,7 +1885,6 @@ struct BoundarySegment {
     ends: [Point3; 2],
 }
 
-/// What a geometric-set member states of its face's boundary.
 enum CurveBoundedFace {
     /// A surface with no boundary of its own: its face has no loop.
     Bare,
@@ -1928,9 +1895,6 @@ enum CurveBoundedFace {
     Unresolved { boundary: u64 },
 }
 
-/// The loops of a `CURVE_BOUNDED_SURFACE` face: one ring per boundary
-/// composite curve, one edge per segment. `Unresolved` names the first
-/// boundary that is not a closed chain of bounded segments.
 fn curve_bounded_face_loops(
     face: &FaceId,
     face_tail: &IdentityKeyTail,
@@ -2029,10 +1993,6 @@ fn curve_bounded_face_loops(
     }))
 }
 
-/// The index of the outer boundary of a curve-bounded surface with no
-/// outer boundary curve and no implicit outer boundary: the sole boundary,
-/// or the boundary that encloses the largest parameter area when every
-/// boundary has a measured area.
 fn largest_boundary(areas: impl ExactSizeIterator<Item = Option<f64>>) -> Option<usize> {
     if areas.len() == 1 {
         return Some(0);
@@ -2045,7 +2005,6 @@ fn largest_boundary(areas: impl ExactSizeIterator<Item = Option<f64>>) -> Option
         .map(|(index, _)| index)
 }
 
-/// The bounded segments of a composite boundary curve, in order.
 fn boundary_segments(
     boundary_step: u64,
     sources: CurveBoundedSources<'_, '_>,
@@ -2089,10 +2048,6 @@ fn boundary_segments(
     Ok(Some(bounded))
 }
 
-/// Twice the signed area of a boundary in the parameter plane of the
-/// analytic surface `support`, from samples of its segments in traversal
-/// order. `None` when a sample has no parameters or the boundary wraps
-/// around a periodic parameter.
 fn boundary_parameter_area(
     support: &SolvedSurfaceGeometry,
     segments: &[BoundarySegment],
@@ -2139,8 +2094,6 @@ fn boundary_parameter_area(
     Ok(polygon_area_twice(&uvs).map(cadmpeg_ir::scalar::FiniteReal::get))
 }
 
-/// Stages one ring loop over `segments`. Consecutive segments share the
-/// vertex where one ends and the next starts; `None` when they do not meet.
 fn stage_boundary_loop(
     face: &FaceId,
     key: &IdentityKey,
@@ -2809,7 +2762,6 @@ fn root_shell_steps(
     None
 }
 
-/// The faces of the connected face set `shell`.
 fn shell_faces(shell: u64, exchange: &Exchange) -> Vec<u64> {
     exchange
         .records()
@@ -4007,8 +3959,6 @@ fn build_one(
     Ok(built)
 }
 
-/// The tail of the id of each face that root `root` mints from its shell
-/// `shell_step`.
 fn face_suffix(root: u64, shell_step: u64, scope_faces: bool, scope_root: bool) -> IdentityKeyTail {
     if !scope_faces {
         return IdentityKeyTail::empty();
@@ -4021,8 +3971,6 @@ fn face_suffix(root: u64, shell_step: u64, scope_faces: bool, scope_root: bool) 
     tail.dash(key_word!("shell")).dash(shell_step)
 }
 
-/// The shell that wireframe model `id` mints from its connected edge set
-/// `set_id`. A model of more than one set scopes the shell by the set.
 fn wire_set_shell(id: u64, set_id: u64, scoped: bool) -> ShellId {
     let suffix = if scoped {
         IdentityKeyTail::empty().dash(key_word!("set")).dash(set_id)
@@ -4048,7 +3996,6 @@ fn shell_identity(root_id: u64, shell_step: u64, scope_root: bool) -> ShellId {
     }
 }
 
-/// The key of an instance that one shell of one root states.
 fn scoped_key(
     base: IdentityKey,
     root_id: u64,
@@ -4132,7 +4079,6 @@ fn poly_edge_key(
     }
 }
 
-/// The straight segment of a poly loop between two points.
 fn poly_segment_curve(
     id: CurveId,
     start: Point3,
@@ -4354,13 +4300,6 @@ fn associated_pcurves(
     associated
 }
 
-/// Select the only non-seam pcurve candidate with endpoint and locus witnesses.
-/// Part 42 supplies no selector for competing same-surface pcurves; the CADIR
-/// policy leaves that set detached. A sole candidate uses its declared trim or
-/// a bounded search when no usable finite trim is declared. The interval found
-/// is stated where neither the trim nor the domain of the pcurve runs from
-/// vertex to vertex. The model-space samples are an admission witness, not a
-/// global equality proof.
 struct SelectedPcurve {
     id: PcurveId,
     /// The interval that the edge runs over, in the direction of its curve.
@@ -4516,7 +4455,6 @@ fn select_associated_pcurve(
     })
 }
 
-/// The point halfway along the edge by the parameter of its curve.
 fn edge_middle(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -4551,11 +4489,6 @@ fn edge_middle(
     Ok(middle.map(FinitePoint3::get))
 }
 
-/// The interval of the pcurve that the edge runs over, from vertex to vertex.
-/// Both ends of a pcurve that closes over its domain carry one point, so an end
-/// of the edge there can stand for either; the interval is the one that passes
-/// `middle`, a point inside the edge. `None` where no interval does, as for an
-/// edge that runs across the closing point.
 fn pcurve_interval_of_edge(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -4889,7 +4822,6 @@ fn surface_selection_point(
     }
 }
 
-/// The image of the pcurve at `parameter` on its surface.
 fn mapped_pcurve_point(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -4945,8 +4877,6 @@ fn pcurve_declared_endpoint_fit_directed(
     ))
 }
 
-/// The pcurve point at `parameter`. A non-finite point is returned as the
-/// evaluation reached it; its distance decides in `surface_selection_point`.
 fn pcurve_selection_uv(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &PcurveGeometry,
@@ -4994,11 +4924,6 @@ fn pcurve_surface_closest(
     Ok(best)
 }
 
-/// Search for a low-residual parameter on one pcurve branch. A pcurve and its
-/// 3D surface curve need not share parameter units, so this is an independent
-/// one-dimensional inverse rather than a parameter copy. The returned distance
-/// is evaluated at the returned parameter and is an admission witness, not a
-/// proof of a global minimum. The search is done within `reach`.
 fn mapped_pcurve_closest(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -5090,7 +5015,6 @@ fn pcurve_parameter_break_fractions(
     Ok(())
 }
 
-/// Seed storage belongs to one immutable geometry index during root drafting.
 #[derive(Default)]
 struct PcurveSeedCache {
     surfaces: BTreeMap<SurfaceId, BTreeMap<PcurveId, Rc<Vec<f64>>>>,
@@ -5236,9 +5160,6 @@ fn pcurve_selection_seeds(
     Ok(seeds)
 }
 
-/// Drops non-finite seeds and every seed equal to an earlier one, keeping
-/// first occurrences in order. Finite values compare equal exactly when their
-/// bits match after negative zero folds into zero.
 fn retain_distinct_finite(seeds: &mut Vec<f64>) {
     let mut seen = HashSet::new();
     seeds.retain(|seed| seed.is_finite() && seen.insert((seed + 0.0).to_bits()));
@@ -5537,8 +5458,6 @@ struct FaceInfo<'a> {
 }
 
 impl FaceInfo<'_> {
-    /// Reverses the face use: the oriented normal and the traversal of every
-    /// bound change together, so the face stays on the left of each loop.
     fn reverse(&mut self) {
         self.same_sense = !self.same_sense;
         self.reverse_bound_orientation = !self.reverse_bound_orientation;
@@ -5682,9 +5601,6 @@ fn face_attributes_inner<'a>(
     Ok(result)
 }
 
-/// The `name` of a representation item: the first parameter of a simple
-/// instance, else of `REPRESENTATION_ITEM` or of the first of `types` that has
-/// one.
 fn item_name_value<'a>(record: &'a RawRecord, types: &[&str]) -> Option<&'a Value> {
     if record.partials.len() == 1 {
         return record.parameter(0);
@@ -5694,9 +5610,6 @@ fn item_name_value<'a>(record: &'a RawRecord, types: &[&str]) -> Option<&'a Valu
         .find_map(|name| record.partial(name)?.parameters.first())
 }
 
-/// The `REPRESENTATION_ITEM.name` of topology root `id`, decoded, unless it
-/// is empty. A complex instance whose `REPRESENTATION_ITEM` partial is absent
-/// takes the name from its first root-type partial.
 fn root_name(
     exchange: &Exchange,
     root: &RawRecord,
@@ -5776,8 +5689,6 @@ fn direct_face_bounds(record: &RawRecord, exchange: &Exchange) -> Option<std::ve
     None
 }
 
-/// Reads an attribute from the `governing` face partial. An `ADVANCED_FACE`
-/// inherits it from `FACE_SURFACE`.
 fn face_surface_attribute<T>(governing: &str, read: impl Fn(&str) -> Option<T>) -> Option<T> {
     read(governing).or_else(|| {
         (governing == "ADVANCED_FACE")
@@ -5834,9 +5745,6 @@ fn subface_parent(record: &RawRecord) -> Option<u64> {
         .or_else(|| last_reference(record_values(record)))
 }
 
-/// Selects the partial that carries inherited `FACE_BOUND` attributes.
-/// `FACE_OUTER_BOUND` adds the outer role but may be empty in a complex
-/// instance, so subtype classification and attribute lookup are separate.
 fn face_bound_attribute_type(record: &RawRecord) -> Option<&'static str> {
     if record
         .partial("FACE_OUTER_BOUND")

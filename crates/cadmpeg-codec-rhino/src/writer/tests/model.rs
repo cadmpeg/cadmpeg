@@ -9,7 +9,6 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::EdgeCarrier;
 
-/// The writer refuses the model of `ir` as not implemented.
 #[track_caller]
 fn assert_writer_limit(ir: &cadmpeg_ir::document::CadIr, expectation: &str) {
     let error = WritableModel::try_new(

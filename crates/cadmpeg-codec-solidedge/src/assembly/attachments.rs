@@ -11,7 +11,6 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::layout::{attachments_header, file_moniker};
 
-/// Root stream path in an assembly document.
 pub(super) const STREAM: &str = "Attachments";
 
 const VERSION_FIVE: u32 = 5;
@@ -32,21 +31,17 @@ const NAMED_OCC_TAIL_LEN: usize = 32;
 const MIN_SITE_LEN: usize = 16 + MATRIX_LEN + BOUNDS_LEN + 16 + OCC_TAIL_V5_LEN;
 const EPS_HOMO: f64 = 1e-9;
 
-/// Parsed site paths from an assembly `Attachments` stream.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Attachments {
     paths: BTreeMap<u32, NonBlankString>,
 }
 
 impl Attachments {
-    /// The absolute path stored for `site`, if present.
     pub(super) fn path(&self, site: u32) -> Option<&NonBlankString> {
         self.paths.get(&site)
     }
 }
 
-/// Validate a 4×4 row-major homogeneous rigid placement (`p * R + t`,
-/// translation in metres in row 3) at `at` and return the offset after it.
 fn valid_homogeneous_placement(bytes: &[u8], at: usize) -> Option<usize> {
     let m = View::finite_f64s_le_at::<16>(bytes, at)?;
     if m[3].abs() > EPS_HOMO
@@ -62,8 +57,6 @@ fn valid_homogeneous_placement(bytes: &[u8], at: usize) -> Option<usize> {
     at.checked_add(MATRIX_LEN)
 }
 
-/// Validate an axis-aligned bounding box (`min`, then `max`) in metres at `at`
-/// and return the offset after it.
 fn valid_bounds(bytes: &[u8], at: usize) -> Option<usize> {
     let b = View::finite_f64s_le_at::<6>(bytes, at)?;
     if !(0..3).all(|k| b[k] <= b[k + 3] + EPS_HOMO) {
@@ -72,9 +65,6 @@ fn valid_bounds(bytes: &[u8], at: usize) -> Option<usize> {
     at.checked_add(BOUNDS_LEN)
 }
 
-/// Validate a length-prefixed UTF-16LE block (`u32` outer length, `u32` byte
-/// length, UTF-16LE bytes), optionally checking its exact text, and return
-/// `(outer, end)`.
 fn utf16_block(bytes: &[u8], at: usize, expected: Option<&str>) -> Option<(u32, usize)> {
     let outer = View::u32_le_at(bytes, at)?;
     let byte_len = usize::try_from(View::u32_le_at(bytes, at.checked_add(4)?)?).ok()?;
@@ -102,7 +92,6 @@ fn skip_references_block(bytes: &[u8], at: usize) -> Option<usize> {
     (outer == REFERENCES_TAG).then_some(end)
 }
 
-/// Walk the per-occurrence tail that follows a `References` label.
 fn skip_occ_tail(bytes: &[u8], at: usize, version: u32) -> Option<usize> {
     let word = View::u32_le_at(bytes, at)?;
     if word == OCC_TAIL_WORDS {
@@ -172,9 +161,6 @@ fn parse_site(
     Some((site, occ_count, abs_path, cursor))
 }
 
-/// Read site document paths from a root `Attachments` stream. Returns `None`
-/// where the header, version, counts, site records, or trailing occurrence
-/// table do not validate.
 pub(super) fn read(bytes: &[u8]) -> Option<Attachments> {
     if bytes.get(..attachments_header::GUID_VALUE.len())? != attachments_header::GUID_VALUE {
         return None;
@@ -415,10 +401,7 @@ mod tests {
     #[test]
     fn reads_unicode_non_ascii_unc_multi_occ_and_named_tail_sites() {
         let rot_z = [
-            0.0, 1.0, 0.0, 0.0, //
-            -1.0, 0.0, 0.0, 0.0, //
-            0.0, 0.0, 1.0, 0.0, //
-            0.02, -0.01, 0.03, 1.0,
+            0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.02, -0.01, 0.03, 1.0,
         ];
         let first = site_entry(
             7,

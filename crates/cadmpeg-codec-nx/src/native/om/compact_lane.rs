@@ -32,7 +32,6 @@ pub(in crate::native) struct DataBlockAbrReferenceLane {
     source_entry: String,
 }
 
-/// Decode complete in-range counted block-index lanes from offset-only stores.
 pub(in crate::native) fn data_block_counted_index_lanes(
     container: &Container,
 ) -> Result<Vec<DataBlockCountedIndexLane>, CodecError> {
@@ -78,7 +77,6 @@ pub(in crate::native) fn data_block_counted_index_lanes(
     Ok(output)
 }
 
-/// Decode complete in-range `ABR` reference lanes from offset-store column storage.
 pub(in crate::native) fn data_block_abr_reference_lanes(
     container: &Container,
 ) -> Result<Vec<DataBlockAbrReferenceLane>, CodecError> {

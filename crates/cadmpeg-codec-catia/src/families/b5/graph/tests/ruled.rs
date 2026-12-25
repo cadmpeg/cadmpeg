@@ -16,8 +16,6 @@ use cadmpeg_ir::math::Point3;
 const GUIDE: u32 = 2;
 const RULED: u32 = 4;
 
-/// Two parallel straight guides at unit distance, over `[0, 2]`.
-/// `guides` holds the V values of the two guides.
 fn guide_payload(v_limits: [f64; 2], guides: [f64; 2]) -> Vec<u8> {
     let mut payload = vec![0x80, 0x09, 0x15, 0x01, 0x01, 0x09, 0x01];
     payload.extend([0.0_f64, 2.0].map(f64::to_le_bytes).as_flattened());
@@ -53,7 +51,6 @@ fn stream(guide: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// A chamfer whose result is the guide jet. `kind` is its result control.
 fn chamfer_stream(guide: &[u8], kind: u8) -> Vec<u8> {
     let mut bytes = stream(guide);
     bytes.truncate(11 + guide.len());

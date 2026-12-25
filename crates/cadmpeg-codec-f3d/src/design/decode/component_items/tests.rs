@@ -32,8 +32,6 @@ fn reference(bytes: &mut Vec<u8>, record: u32, guid: Option<&str>) {
     bytes.extend_from_slice(&[0; 2]);
 }
 
-/// A component record, with `flags` after its aggregate reference, and where
-/// its paired header starts.
 fn record(flags: &[u8], typed: bool) -> (Vec<u8>, usize) {
     let guid = |guid: &'static str| typed.then_some(guid);
     let mut bytes = Vec::new();
@@ -107,8 +105,6 @@ fn a_component_record_with_other_bytes_names_no_item() {
     assert_eq!(component_record(&longer, paired), None);
 }
 
-/// What the records `(known, bytes, start)` name, where [`ITEM`] is the one
-/// PCB item.
 fn created_by(records: &[(bool, &[u8], usize)], paired: usize) -> Created {
     created(
         records.iter().map(|(known, bytes, start)| Record {
@@ -148,7 +144,6 @@ fn a_record_that_does_not_read_and_names_a_pcb_item_is_unread() {
     assert!(!created_by(&[(true, &other, 0)], paired).unread);
 }
 
-/// A scope of `kind` that stores `state` after the history state 2.
 fn scope_of(kind: DesignFeatureKind, state: Option<i64>) -> DesignParameterScope {
     let mut scope =
         DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#0"), kind, 322);
@@ -171,8 +166,6 @@ fn scope_of(kind: DesignFeatureKind, state: Option<i64>) -> DesignParameterScope
     scope
 }
 
-/// The item of `scope`, and whether it is unread, where its paired record in
-/// `stream` names [`COLLECTION`].
 fn marks(
     scope: &DesignParameterScope,
     created: &Created,
@@ -181,7 +174,6 @@ fn marks(
     marks_beside(scope, created, stream, &HashSet::new())
 }
 
-/// [`marks`], where the scopes `placed` belong to other timeline items.
 fn marks_beside(
     scope: &DesignParameterScope,
     created: &Created,

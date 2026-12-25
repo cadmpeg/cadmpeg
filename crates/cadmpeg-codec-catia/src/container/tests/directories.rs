@@ -22,7 +22,6 @@ fn extents_in_any_stored_order_tile_the_stream() {
     assert!(roster(5, &[[1, 3, 0, 0], [7, 2, 0, 0]]).is_none());
 }
 
-/// The second extent passes the logical length, so no later one is read.
 #[test]
 fn reading_stops_at_the_first_extent_that_passes_the_length() {
     let mut reads = 0;
@@ -40,7 +39,6 @@ fn reading_stops_at_the_first_extent_that_passes_the_length() {
     assert_eq!(reads, 2);
 }
 
-/// Each aligned word is a candidate count that the directory has room for.
 #[test]
 fn a_directory_of_equal_words_holds_no_descriptor() {
     let mut directory = DIR_MAGIC.to_vec();

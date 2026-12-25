@@ -13,9 +13,7 @@ use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
 
-/// The sine of the angle whose cosine is `1 - 1e-9`.
 const SAME_AXIS_LINE_DIRECTION_SINE: f64 = 4.472_135_953_881_546e-5;
-/// Millimetres between two lines that are one axis.
 const SAME_AXIS_LINE_DISTANCE: f64 = 1.0e-8;
 
 pub(crate) fn same_axis_line(left: (Point3, UnitVector3), right: (Point3, UnitVector3)) -> bool {
@@ -23,7 +21,6 @@ pub(crate) fn same_axis_line(left: (Point3, UnitVector3), right: (Point3, UnitVe
         .is_some_and(|(_, distance)| distance <= SAME_AXIS_LINE_DISTANCE)
 }
 
-/// Stream-size and history-entry-count pair from an ASM history preamble.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AsmPreamble {
     pub(crate) stream_size: i64,
@@ -87,8 +84,6 @@ impl AsmHistory {
         self.preamble.map(|preamble| preamble.history_entry_count)
     }
 
-    /// The errors of the history records whose framing failed, in record
-    /// order, including those of records that were dropped.
     pub(crate) fn framing_errors(&self) -> impl Iterator<Item = &str> {
         self.framing_errors.iter().map(String::as_str).chain(
             self.states
@@ -98,9 +93,6 @@ impl AsmHistory {
         )
     }
 
-    /// Drops the bulletin boards and history records of every state and
-    /// keeps the framing errors of the records. The source image holds the
-    /// bytes of both verbatim.
     #[cfg(test)]
     pub(crate) fn retain_state_headers(&mut self) {
         self.snapshot_edges = self.snapshot_records().collect();
@@ -169,7 +161,6 @@ impl AsmHistory {
         self.changes = Vec::new();
     }
 
-    /// Whether the states keep no bulletin board and no history record.
     pub(crate) fn holds_state_headers_only(&self) -> bool {
         self.states
             .iter()
@@ -285,7 +276,6 @@ impl AsmDeltaState {
     }
 }
 
-/// Whether a serialized field still holds its default.
 pub(crate) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
@@ -481,7 +471,6 @@ pub(crate) const PAGE_TARGET: usize = 256;
 pub(crate) const PAGE_MAX: usize = 512;
 pub(crate) const PAGE_MIN: usize = 64;
 
-/// Sorted slot sequence backed by persistent copy-on-write pages.
 pub(crate) type PagedSlots = SharedVec<i64>;
 
 pub(crate) fn chunk_vec_into_pages<T>(mut data: Vec<T>) -> Vec<Arc<Vec<T>>> {
@@ -553,11 +542,9 @@ impl<T: std::fmt::Debug> std::fmt::Debug for SharedVecInner<T> {
     }
 }
 
-/// Persistent block-chunked copy-on-write list shared across historical snapshots.
 #[derive(Debug)]
 pub(crate) struct SharedVec<T>(std::sync::Arc<SharedVecInner<T>>);
 
-/// Iterator over elements of a [`SharedVec`].
 pub(crate) struct SharedVecIter<'a, T> {
     pages: std::slice::Iter<'a, Arc<Vec<T>>>,
     front: std::slice::Iter<'a, T>,
@@ -894,8 +881,6 @@ impl<T> SharedVec<T> {
         }
     }
 
-    /// Take ownership of the page vector when uniquely owned, or clone the
-    /// outer `Vec<Arc<Vec<T>>>` (cheap refcount bumps, zero element copies).
     #[inline]
     pub(crate) fn take_pages_for_edit(&mut self) -> Vec<Arc<Vec<T>>> {
         if let Some(inner) = std::sync::Arc::get_mut(&mut self.0) {
@@ -910,8 +895,6 @@ impl<T> SharedVec<T> {
         }
     }
 
-    /// Commit updated non-empty pages back into `self`, reusing the outer
-    /// allocation when uniquely owned.
     #[inline]
     pub(crate) fn commit_pages(&mut self, pages: Vec<Arc<Vec<T>>>) {
         let (prefix, len) = rebuild_page_prefix(&pages);
@@ -1200,8 +1183,6 @@ impl<T> SharedVec<T> {
         self.commit_pages(chunk_vec_into_pages(data));
     }
 
-    /// Holds the rows alone when the sequence is a single page, avoiding
-    /// whole-table flattening on multi-page sequences.
     pub(crate) fn reserve_total(&mut self, total: usize) {
         if total > PAGE_MAX || self.0.pages.len() > 1 {
             return;
@@ -1262,8 +1243,6 @@ impl SharedVec<i64> {
 }
 
 impl<T: AsmHistoricalRow> SharedVec<T> {
-    /// Whether the rows are in key order. The rows remember the answer until
-    /// they change.
     #[inline]
     pub(crate) fn in_key_order(&self) -> bool {
         match self.0.sorted.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1486,7 +1465,6 @@ impl AsmHistoricalRow for AsmHistoricalEnvelope {
     }
 }
 
-/// Shared immutable text payload backed by `Arc<str>`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct SharedStr(Arc<str>);
 
@@ -1670,7 +1648,6 @@ pub(crate) struct AsmHistoricalCylinder {
 }
 
 impl AsmHistoricalCylinder {
-    /// The axis line, or `None` where the stored axis has no length.
     pub(crate) fn axis_line(&self) -> Option<(Point3, UnitVector3)> {
         Some((self.origin, UnitVector3::normalized(self.axis)?))
     }
@@ -1697,8 +1674,6 @@ pub(crate) struct AsmHistoricalPlane {
 }
 
 impl AsmHistoricalPlane {
-    /// The point and the normal, or `None` where the stored normal has no
-    /// length.
     pub(crate) fn point_normal(&self) -> Option<(Point3, UnitVector3)> {
         Some((self.origin, UnitVector3::normalized(self.normal)?))
     }
@@ -1711,15 +1686,12 @@ pub(crate) struct AsmHistoricalPoint {
     pub(crate) position: Point3,
 }
 
-/// Out-of-line interval box and carrier curve for a historical edge sample.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AsmHistoricalEdgeSampleExtra {
     pub(crate) bounds: Option<[Point3; 2]>,
     pub(crate) carrier: Option<HistoricalEdgeCarrier>,
 }
 
-/// Carrier midpoint, unit tangent, box of evaluated interval samples, and the
-/// carrier curve with the edge's interval on it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AsmHistoricalEdgeSample {
     pub(crate) edge: i64,
@@ -1729,7 +1701,6 @@ pub(crate) struct AsmHistoricalEdgeSample {
 }
 
 impl AsmHistoricalEdgeSample {
-    /// Builds a historical edge sample, storing optional bounds and carrier out of line.
     pub(crate) fn new(
         edge: i64,
         interior: Point3,
@@ -1750,7 +1721,6 @@ impl AsmHistoricalEdgeSample {
         }
     }
 
-    /// Builds a compact historical edge sample without bounds or carrier.
     pub(crate) fn compact(edge: i64, interior: Point3, tangent: Option<Vector3>) -> Self {
         Self {
             edge,
@@ -1760,14 +1730,12 @@ impl AsmHistoricalEdgeSample {
         }
     }
 
-    /// Optional interval sample box.
     #[cfg(test)]
     #[inline]
     pub(crate) fn bounds(&self) -> Option<&[Point3; 2]> {
         self.extra.as_ref().and_then(|extra| extra.bounds.as_ref())
     }
 
-    /// Optional carrier curve and parameter interval.
     #[cfg(test)]
     #[inline]
     pub(crate) fn carrier(&self) -> Option<&HistoricalEdgeCarrier> {
@@ -1835,7 +1803,6 @@ pub(crate) struct HistoricalEdgeCarrier {
     pub(crate) range: cadmpeg_ir::topology::ParameterInterval,
 }
 
-/// Reference-counted NURBS carrier curve shared across historical snapshots.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SharedHistoricalNurbsCurve(
     pub(crate) std::sync::Arc<cadmpeg_ir::geometry::nurbs::NurbsCurve>,
@@ -1877,8 +1844,6 @@ pub(crate) enum HistoricalEdgeCurve {
 }
 
 impl HistoricalEdgeCurve {
-    /// The carrier of `geometry`, absent for a carrier that refers to other
-    /// curves or holds no closed-form shape.
     #[cfg(test)]
     pub(crate) fn from_solved(
         geometry: &cadmpeg_ir::geometry::SolvedCurveGeometry,
@@ -1902,7 +1867,6 @@ impl HistoricalEdgeCurve {
     }
 }
 
-/// Reference-counted NURBS carrier surface shared across historical snapshots.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SharedHistoricalNurbsSurface(
     pub(crate) std::sync::Arc<cadmpeg_ir::geometry::nurbs::NurbsSurface>,
@@ -1945,7 +1909,6 @@ pub(crate) enum HistoricalFaceSurface {
 }
 
 impl HistoricalFaceSurface {
-    /// The surface as a neutral inline carrier.
     pub(crate) fn inline(&self) -> cadmpeg_ir::geometry::InlineSurface {
         use cadmpeg_ir::geometry::InlineSurface;
         match self {
@@ -1958,8 +1921,6 @@ impl HistoricalFaceSurface {
         }
     }
 
-    /// The carrier of `geometry`, absent for a carrier that refers to other
-    /// surfaces or holds no closed-form shape.
     pub(crate) fn from_solved(
         geometry: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
     ) -> Option<Self> {
@@ -1977,7 +1938,6 @@ impl HistoricalFaceSurface {
         }
     }
 
-    /// The carrier as solved surface geometry, for evaluation.
     pub(crate) fn to_solved(&self) -> cadmpeg_ir::geometry::SolvedSurfaceGeometry {
         use cadmpeg_ir::geometry::SolvedSurfaceGeometry as Solved;
         match self {
@@ -2006,7 +1966,6 @@ pub(crate) struct AsmHistoricalRelation {
     pub(crate) member_refs: Vec<i64>,
 }
 
-/// The members of the only row of `rows` that `owner` holds.
 pub(crate) fn sole_relation_members(
     rows: &SharedVec<AsmHistoricalRelation>,
     owner: i64,
@@ -2015,7 +1974,6 @@ pub(crate) fn sole_relation_members(
 }
 
 impl AsmHistoricalTopology {
-    /// The outward normal of a planar face slot.
     pub(crate) fn outward_normal(&self, slot: i64) -> Option<Vector3> {
         if !self.faces.contains(&slot) {
             return None;
@@ -2333,12 +2291,6 @@ impl From<AsmHistoryRecord> for AsmHistoryRecordWire {
     }
 }
 
-/// The text of a native record id or parent reference.
-///
-/// A clone shares the text: a record's parent shares its owner's id, and the
-/// native record and annotation of a record share its id
-/// ([`cadmpeg_ir::ids::Identity::from_shared`]). Validation as an identity
-/// happens where the native record is built, as for any other record.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct SharedText(Arc<str>);
 
@@ -2347,7 +2299,6 @@ impl SharedText {
         &self.0
     }
 
-    /// The shared text, for an identity that keeps the same allocation.
     pub(crate) fn shared(&self) -> Arc<str> {
         Arc::clone(&self.0)
     }
@@ -2853,8 +2804,6 @@ impl<R> AsmHistoricalRowDelta<R> {
     }
 }
 
-/// One row in a keyed family. Keys increase strictly unless the family
-/// shares keys, in which case they do not decrease.
 pub(crate) trait AsmHistoricalRow: Clone + PartialEq {
     /// Rows keyed by a surface or curve slot can share their key: a state
     /// names one carrier slot more than once when a blend face's base surface
@@ -3055,7 +3004,6 @@ impl AsmHistoricalRow for AsmHistoricalSurfaceRadius {
     }
 }
 
-/// A transition invariant that prevents chain reconstruction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AsmTransitionError {
     MissingTransition,

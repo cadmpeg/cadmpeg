@@ -22,7 +22,6 @@ use crate::feature::operation::DraftHold;
 
 use super::super::{selections, swept, Projected};
 
-/// A wall whose side the record does not state.
 fn wall(thickness: PositiveLength) -> Thickness {
     Thickness::OneSide {
         value: Some(Dimension::Literal(thickness)),

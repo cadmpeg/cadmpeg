@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 
 use super::{FcstdDocumentBuilder, FcstdPropertyValue, Property};
 
-/// Attach the declared `Box` to `Part` and install the fixture side entry.
 pub(crate) fn attach_part_fixture(builder: &mut FcstdDocumentBuilder, payload: &[u8]) {
     let part = builder
         .objects

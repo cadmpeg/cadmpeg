@@ -3,21 +3,16 @@
 
 use super::cone_half_angle_fields;
 
-/// The reader's half-angle of the stated sine and cosine.
 fn read(fields: [f64; 2]) -> f64 {
     crate::geometry::cone_half_angle(fields[0], fields[1])
         .expect("the fields state a cone half-angle")
         .get()
 }
 
-/// Angles that step across the open interval (0, π/2).
 fn angles() -> impl Iterator<Item = f64> {
     (1..20_000_i32).map(|step| f64::from(step) * std::f64::consts::FRAC_PI_2 / 20_000.0)
 }
 
-/// Half-angles that the reader takes from stated fields: the sine and cosine
-/// of each angle, and the same pair scaled by a factor that keeps the
-/// identity within its tolerance.
 fn half_angles() -> impl Iterator<Item = f64> {
     angles().flat_map(|angle| {
         let (sine, cosine) = angle.sin_cos();

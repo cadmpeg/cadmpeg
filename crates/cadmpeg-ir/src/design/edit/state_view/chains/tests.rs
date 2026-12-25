@@ -22,7 +22,6 @@ where
     T::try_from(format!("test:chains:{kind}#{key}")).unwrap()
 }
 
-/// A state that adds the body `key` and removes the body `key - 1`.
 fn state(key: usize, base: StateBase) -> Evaluation {
     let mut delta = StateDelta::default();
     delta.records.bodies.push(Body {
@@ -48,7 +47,6 @@ fn state(key: usize, base: StateBase) -> Evaluation {
     }
 }
 
-/// States that each hold the body 1000 of the current state and one more.
 fn chain(len: usize) -> (ProductDefinitionId, Position, [BodyId; 1], Vec<Evaluation>) {
     let at = Position::Start(id("container", 0));
     let evaluations = (0..len)

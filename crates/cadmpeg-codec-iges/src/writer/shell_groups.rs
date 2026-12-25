@@ -7,9 +7,6 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::ids::ShellId;
 use cadmpeg_ir::topology::{Face, FaceBoundary};
 
-/// The faces of `shell` in their connected groups, `groups` giving the group
-/// of each face of `faces`. Fewer than two faces, or a face that states no
-/// boundary, are one group.
 pub(super) fn joined_groups<'a>(
     faces: &'a [Face],
     groups: &[usize],

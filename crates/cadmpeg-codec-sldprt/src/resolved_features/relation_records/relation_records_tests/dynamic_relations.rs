@@ -20,7 +20,6 @@ fn relation_marker() -> crate::records::SketchInputEntity {
     )
 }
 
-/// Point markers with ordinals from `first_ordinal`, at offsets 10, 20 and so on.
 fn point_markers(
     first_ordinal: u32,
     points: &[(&str, [f64; 2])],
@@ -41,7 +40,6 @@ fn point_markers(
         .collect()
 }
 
-/// A distance relation marker followed by the point markers `points`.
 fn distance_markers(points: &[(&str, [f64; 2])]) -> Vec<crate::records::SketchInputEntity> {
     let mut markers = vec![relation_marker()];
     markers.extend(point_markers(1, points));
@@ -52,7 +50,6 @@ fn dynamic_point_markers() -> Vec<crate::records::SketchInputEntity> {
     distance_markers(&[("p0", [0.0, 0.0]), ("p1", [1.0, 0.0]), ("p2", [3.0, 0.0])])
 }
 
-/// A driving scalar at `offset` whose operands are dynamic markers.
 fn dynamic_tag_scalar(offset: u64, indices: &[u16], value: f64) -> FeatureInputScalar {
     dynamic_scalar(
         offset,

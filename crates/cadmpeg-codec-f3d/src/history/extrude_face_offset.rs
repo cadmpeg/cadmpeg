@@ -9,9 +9,6 @@ use cadmpeg_ir::scalar::Length;
 
 use crate::history_records::AsmHistoricalTopology;
 
-/// The offset along `travel` that moves a planar face onto its plane offset
-/// by `stored` along `outward`, when `outward` is not perpendicular to
-/// `travel`.
 pub(crate) fn along_travel(
     stored: Length,
     outward: Vector3,
@@ -25,8 +22,6 @@ pub(crate) fn along_travel(
     Length::new(stored.get() / cosine)
 }
 
-/// The distance along `travel` at which an end at `stored` from the face
-/// `slot` lies. A face without a sense keeps the stored sign.
 pub(super) fn along_face(
     topology: &AsmHistoricalTopology,
     slot: i64,

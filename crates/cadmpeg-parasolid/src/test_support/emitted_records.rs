@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Attribute and entity records that the host codecs and this crate read alike.
 
-/// The face identity family named by the test data.
 const FACE_ID: &str = "FACE_ID_2001";
 
 /// The descriptor of the non-pointer field `name`: `n_elements` values of type

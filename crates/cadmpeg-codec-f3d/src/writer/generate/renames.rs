@@ -50,8 +50,6 @@ impl<'a> Renames<'a> {
         self.written.is_empty()
     }
 
-    /// Change only name tokens. A name swap must resolve both operands
-    /// against the source, including records absent from the neutral design.
     pub(super) fn rewrite(
         &self,
         owner: Option<&DesignParameter>,

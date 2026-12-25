@@ -18,7 +18,6 @@ mod zero_entity_records;
 
 mod rolling_ball_continuations;
 
-/// Decode `bytes` and load the stored CATIA native namespace.
 #[track_caller]
 fn decode_and_load(
     bytes: Vec<u8>,

@@ -119,7 +119,7 @@ fn layer_record_with_userdata(archive: ArchiveVersion, userdata: &[u8]) -> Vec<u
         &layer_payload(archive),
         userdata,
     );
-    #[allow(clippy::single_range_in_vec_init)] // The class wrapper is one checksum child.
+    #[allow(clippy::single_range_in_vec_init)]
     crate::test_support::test_dump::crc_chunk_excluding(
         archive,
         0x2000_8050,
@@ -140,7 +140,7 @@ fn layer_record_with_id(archive: ArchiveVersion, id: [u8; 16]) -> Vec<u8> {
         &layer_payload_with_id(&rendering, &[0], id),
         &[],
     );
-    #[allow(clippy::single_range_in_vec_init)] // The class wrapper is one checksum child.
+    #[allow(clippy::single_range_in_vec_init)]
     crate::test_support::test_dump::crc_chunk_excluding(
         archive,
         0x2000_8050,
@@ -160,7 +160,7 @@ fn layer_record_with_rendering_and_extensions(
         &layer_payload_with(rendering, extension_items),
         &[],
     );
-    #[allow(clippy::single_range_in_vec_init)] // The class wrapper is one checksum child.
+    #[allow(clippy::single_range_in_vec_init)]
     crate::test_support::test_dump::crc_chunk_excluding(
         archive,
         0x2000_8050,
@@ -320,10 +320,6 @@ fn layer_userdata_future_payload_retains_complete_layer_record() {
     assert_layer_record_retained(&result, &layer, "layer per-viewport userdata at offset");
 }
 
-/// The layer parent-link charge reaches the report as a typed loss code.
-///
-/// `parse_layer` creates the typed loss at the decision site. This asserts the
-/// code that survives the decode pipeline.
 #[test]
 fn unstamped_layer_carries_the_parent_link_typed_loss_code() {
     let archive = ArchiveVersion::V8;
@@ -361,8 +357,6 @@ fn layer_userdata_malformed_payload_retains_complete_layer_record() {
     assert_layer_record_retained(&result, &layer, "layer per-viewport userdata at offset");
 }
 
-/// A layer with the obsolete settings `userdata` decodes as the plain layer
-/// and no loss names per-viewport userdata.
 #[track_caller]
 fn assert_layer_settings_dropped(userdata: &[u8]) {
     let archive = ArchiveVersion::V8;

@@ -572,8 +572,6 @@ fn base_feature_scope_decodes_class_452_compact_result_body_run() {
         .is_none());
 }
 
-/// `bytes` reads under `scope` as `body_count` result bodies with metadata
-/// record 301.
 #[track_caller]
 fn assert_result_body_count(
     bytes: &[u8],
@@ -763,8 +761,6 @@ fn base_feature_scope_decodes_class_290_261_result_body_variant() {
     assert_eq!(metadata_field, [0, 0]);
 }
 
-/// A class-444/class-263 `BaseFeature` frame of `frame_length` bytes at
-/// `prefix` that selects no body, with its scope. The caller writes the tail.
 fn zero_body_result_frame(
     prefix: usize,
     frame_length: usize,

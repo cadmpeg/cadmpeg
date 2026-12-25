@@ -82,11 +82,6 @@ pub(in super::super) fn named_operation_with(
     .map(Some)
 }
 
-/// Resolve a named definition before consulting its schema class.
-/// Generic material labels also require an admitted procedural family.
-///
-/// Every answer here comes from the name and the scan, so the function has no
-/// failure of its own; `None` means the name establishes nothing.
 fn name_only_operation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,

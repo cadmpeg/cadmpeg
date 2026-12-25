@@ -6,8 +6,6 @@ use std::collections::HashMap;
 use super::part_with_history;
 use crate::brep::attrib::NativeIdentity;
 
-/// A face can hold several stored lists. One feature made it alone where every
-/// list names that feature.
 #[test]
 fn a_feature_made_a_face_alone_where_every_list_of_the_face_names_it() {
     let ir = part_with_history(

@@ -106,13 +106,6 @@ fn numerical_followup_equal_length_tangency_keeps_its_single_coordinate() {
     );
 }
 
-/// The single U coordinate an equal-length tangency states.
-///
-/// Point 1 sits at the origin and point 2 at `segment`. Point 3 carries the
-/// missing U coordinate and sits on the U axis; point 4 sits at
-/// `(partner_u, length)`, where `length` is the length of segment 1-2. The
-/// equal-length constraint 1-2 against 3-4 is then tangent, with the single
-/// solution u3 = `partner_u`.
 fn equal_length_tangency_u(
     segment: [f64; 2],
     partner_u: f64,

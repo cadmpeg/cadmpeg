@@ -446,9 +446,6 @@ const GUESS_WORD: [u8; 8] = [0x3f, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde];
 const DECLARED_ROWS: u8 = 12;
 const ROW_CLASS: [u8; 2] = [0x80, 0xa3];
 
-/// A count-12 `var_arr` with a seven-field named prototype and positional rows,
-/// followed by the next array's opener. Ordinals 3, 4, and 10 are full-width `ed`
-/// coordinates with keys 1, 2, and 5 and `uvar_id` 1, 2, and 7.
 fn named_variable_table() -> Vec<u8> {
     fn full_width_row(key: u8, uvar: u8) -> Vec<u8> {
         [

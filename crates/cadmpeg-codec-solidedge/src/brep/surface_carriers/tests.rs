@@ -9,7 +9,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::records::PrimaryRecords;
 
-/// Whether the carrier at `index` of stream 0 constructs a surface in `ir`.
 fn construct(
     ctx: &DecodeContext<'_>,
     nodes: &Nodes<'_>,

@@ -87,8 +87,6 @@ fn closed_shell_signed_volume(patches: &[&Patch]) -> Result<Option<f64>, CodecEr
     Ok(volume.signed())
 }
 
-/// The point of the surface of `patch` at the mean of the middles of its
-/// sides.
 fn inside_point(patch: &Patch) -> Result<Option<Point3>, CodecError> {
     let mut middles = Vec::new();
     for side in &patch.sides {

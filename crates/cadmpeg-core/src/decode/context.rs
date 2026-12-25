@@ -15,7 +15,6 @@ use super::policy::DecodePolicy;
 use super::space::{ByteRange, SpaceId};
 use super::view::{u64_from_index, BoundedCount, View};
 
-/// Which decompression allowance a refusal exceeded.
 #[derive(Clone, Copy)]
 enum ExpansionAllowance {
     /// The session's cumulative allowance.
@@ -24,7 +23,6 @@ enum ExpansionAllowance {
     PerExpand,
 }
 
-/// Cap on the initial per-expand reservation before any output is produced.
 const RESERVE_CLAMP: usize = 8 * 1024 * 1024;
 
 /// Shared monotonic decode state.
@@ -266,7 +264,6 @@ impl<'a> DecodeContext<'a> {
         Ok(SpaceId::from_index(index))
     }
 
-    /// Records a permanent fuse and returns the resource error to propagate.
     fn fuse(
         &self,
         reason: ResourceFailure,

@@ -15,7 +15,6 @@ use std::borrow::Cow;
 
 use serde::de;
 
-/// Reads `text` as one JSON value of `T`, every float zero as 0.
 pub(super) fn from_str<T: de::DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
     let normalized = normalize_negative_zero(text);
     let mut deserializer = crate::bounds::deserializer(&normalized)?;
@@ -24,8 +23,6 @@ pub(super) fn from_str<T: de::DeserializeOwned>(text: &str) -> Result<T, serde_j
     Ok(value)
 }
 
-/// Reads `value` as one value of `T`, every float zero as 0. A refusal
-/// carries no position: the text it would name is written here, not read.
 pub(super) fn from_value<T: de::DeserializeOwned>(
     value: &serde_json::Value,
 ) -> Result<T, serde_json::Error> {
@@ -97,8 +94,6 @@ fn is_json_delimiter(byte: u8) -> bool {
     )
 }
 
-/// If `bytes[start..]` starts with a valid negative-zero JSON number token
-/// followed by a JSON delimiter or EOF, returns `(end_offset, has_float_marker)`.
 fn negative_zero_end(bytes: &[u8], start: usize) -> Option<(usize, bool)> {
     let mut cursor = start + 2;
     let mut has_float_marker = false;

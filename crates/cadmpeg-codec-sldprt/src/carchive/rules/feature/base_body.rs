@@ -8,10 +8,8 @@ use cadmpeg_core::decode::View;
 use super::super::super::reader::{bad, Ptr, Reader, Res, V};
 use super::{bodyhead, feature, named, objat, FFFEFF, PMARK};
 
-/// The zero bytes that a base body can write in place of its `moPMarkRecord_c` before its trailer.
 const BASE_BODY_UNMARKED_ZEROS: usize = 64;
 
-/// The body head fields of a `moBaseBody_c`, keyed by property name.
 type HeadFields = BTreeMap<String, String>;
 
 /// `moBaseBody_c`: the feature, its body head, its `moPMarkRecord_c` (or
@@ -38,8 +36,6 @@ pub(crate) fn basebody(r: &mut Reader<'_>) -> Res<V> {
     result
 }
 
-/// The owner name and the body head fields; no head fields when the feature block reaches the
-/// stream end.
 pub(crate) fn basebody_head(r: &mut Reader<'_>) -> Res<(Option<String>, Option<HeadFields>)> {
     feature(r, "moBaseBody_c")?;
     let owner = r.open.last().and_then(|(_, at)| r.names.get(at)).cloned();

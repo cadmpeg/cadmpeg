@@ -75,8 +75,6 @@ fn unit(direction: NonzeroVector3) -> Option<UnitVector3> {
     UnitVector3::normalized_nonzero(direction.into())
 }
 
-/// The positions of a hole. Where the decoder reads only the line a hole lies
-/// on, its position is a point on that line.
 fn positions(positions: &[HolePosition]) -> HolePositions {
     let placed = positions
         .iter()
@@ -105,7 +103,6 @@ fn position(position: &HolePosition) -> Option<Construction<kinds::Point>> {
     })
 }
 
-/// The drilling direction that every position states.
 fn direction(positions: &[HolePosition]) -> Option<Construction<kinds::Direction>> {
     let mut shared = None;
     for position in positions {

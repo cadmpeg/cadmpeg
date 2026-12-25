@@ -15,8 +15,6 @@ use super::super::{
     SketchCurveSelectionResolution,
 };
 
-/// An Extrude scope that selects the one region bounded by the sketch curve
-/// `curve_primary`.
 pub(super) fn circle_region_scope(
     scope_idx: u32,
     op_idx: u32,
@@ -76,7 +74,6 @@ pub(super) fn circle_region_scope(
     scope
 }
 
-/// Bind the sketch-profile selections of `extrusions` with no history.
 pub(super) fn bind_sketch_profiles(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     extrusions: &mut [crate::design::extrusions::Extrusion<'_>],
@@ -118,7 +115,6 @@ pub(super) fn bind_sketch_profiles(
     .unwrap()
 }
 
-/// A selection of one profile loop over the curve primaries `primaries`.
 pub(super) fn loop_selection(
     record_index: u32,
     ordinal: u32,

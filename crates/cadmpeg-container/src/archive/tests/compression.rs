@@ -176,20 +176,8 @@ fn a_wrong_crc32_is_refused_on_every_method() {
     }
 }
 
-/// The Zstandard window cap is the decode policy's per-expansion allowance, checked on
-/// BOTH sides, and its refusal leaves the session open.
-///
-/// `cadmpeg_core`'s `open_zstd` admits a frame whose buffered output -- its window, or its
-/// declared content size when that is smaller -- fits the per-expansion allowance. For an
-/// archive this small the allowance is its 16 MiB base, so windowLog 24 decodes and one
-/// mantissa step past it is refused as `NotImplemented`, with no session refusal.
-///
-/// The frames are built here rather than committed, and are deliberately minimal: a header
-/// declaring a window and one raw block. That makes this a boundary test of the ceiling and
-/// NOT an interop test -- the frames come from this file, not from a producer.
 #[test]
 fn the_zstandard_window_cap_is_the_policys_and_bites_on_both_sides() {
-    /// A frame declaring `window_log` and `mantissa`, carrying one raw block of `payload`.
     fn frame_declaring(window_log: u8, mantissa: u8, payload: &[u8]) -> Vec<u8> {
         let mut out = vec![0x28, 0xb5, 0x2f, 0xfd];
         out.push(0x00); // no Frame_Content_Size, not single-segment, no checksum
@@ -402,9 +390,6 @@ fn a_reference_written_zstandard_entry_decodes() {
 /// what the frame regenerated.
 const ZSTD_GOLDEN_ACCEPTING_BYTES: &[usize] = &[4, 18, 19, 285, 290, 294, 301, 302, 334];
 
-/// Check that accepted corruptions preserve the output and that checksum mutations fail.
-/// The default sweep covers every bit and every header and trailer byte value; the
-/// environment variable enables every byte value at every position.
 #[test]
 fn no_corruption_of_the_zstandard_frame_yields_wrong_output() {
     let plain = zip_fixture::zstd_golden_plaintext();
@@ -662,12 +647,6 @@ fn a_multi_frame_zstandard_entry_decodes() {
     );
 }
 
-/// A payload whose declared uncompressed size disagrees with the frame is refused.
-///
-/// `ExpandSpec::Exact` is the guard that does not depend on the decoder at all: whatever a
-/// Zstandard decoder makes of the entry, the bytes it yields must be exactly as many as the
-/// central directory declares.  The two directions are separate failures and both are
-/// asserted.
 #[test]
 fn a_zstandard_entry_whose_declared_size_disagrees_is_refused() {
     let plain = zip_fixture::zstd_golden_plaintext();

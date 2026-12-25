@@ -21,8 +21,6 @@ fn source_kind(operation: &FeatureOperation) -> Option<&str> {
     }
 }
 
-/// The parameter that states the thickness of the one sheet-metal rule of
-/// `ir`, which `case` decodes.
 #[track_caller]
 fn rule_thickness<'a>(
     ir: &'a cadmpeg_ir::document::CadIr,
@@ -394,7 +392,6 @@ fn flanges_use_the_design_feature_identity() {
     }
 }
 
-/// Whether the parameter `id` of `ir` is a length.
 fn is_length(ir: &cadmpeg_ir::document::CadIr, id: &cadmpeg_ir::design::ids::ParameterId) -> bool {
     ir.design.parameters.iter().any(|p| {
         &p.id == id
@@ -405,7 +402,6 @@ fn is_length(ir: &cadmpeg_ir::document::CadIr, id: &cadmpeg_ir::design::ids::Par
     })
 }
 
-/// The one rule of a part whose template states the Keywords `dimensions`.
 fn rule_of(dimensions: &str) -> Vec<cadmpeg_ir::design::ops::sheet_metal::SheetMetalRule> {
     let keywords = format!(
         r#"<Keywords><Feature Name="Rule" Type="Label A" id="31">{dimensions}</Feature></Keywords>"#

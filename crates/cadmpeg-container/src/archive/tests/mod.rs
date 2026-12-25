@@ -432,7 +432,6 @@ fn central_directory_signature_after_entries_keeps_archive_readable() {
     );
 }
 
-/// Rewrites the central-directory `uncompressed_size` of `name` to `size`.
 fn patch_central_uncompressed_size(bytes: &mut [u8], name: &str, size: u32) {
     let mut at = 0;
     while let Some(found) = bytes[at..]
@@ -644,8 +643,6 @@ fn a_member_name_is_a_file_a_folder_or_unsafe() {
     }
 }
 
-/// The evidence of a member is its stored bytes, and the declaration of a
-/// member whose frame bounds none. Both are at their place in the archive.
 #[test]
 fn the_evidence_of_a_member_is_its_stored_bytes_or_its_declaration() {
     let mut bytes = b"prefix".to_vec();

@@ -10,19 +10,13 @@
 
 use crate::tolerance::JACOBI_RELATIVE_RESIDUAL;
 
-/// Jacobi sweeps of one eigen-decomposition.
 // resource-cap: MAX_JACOBI_SWEEPS = 4
 const MAX_JACOBI_SWEEPS: usize = 32;
 
-/// The eigen-decomposition of a symmetric 3×3 matrix.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Eigen {
-    /// Eigenvalues, ascending.
     pub(crate) values: [f64; 3],
-    /// Unit eigenvectors in the order of `values`, each with its component
-    /// of largest magnitude positive.
     pub(crate) vectors: [[f64; 3]; 3],
-    /// The Frobenius norm of the off-diagonal part left by the last sweep.
     pub(crate) residual: f64,
 }
 
@@ -40,8 +34,6 @@ fn frobenius(matrix: &[[f64; 3]; 3]) -> f64 {
         .sqrt()
 }
 
-/// The rotation that zeroes `matrix[first][second]`, applied to `matrix`
-/// and accumulated in the columns of `basis`.
 fn rotate(matrix: &mut [[f64; 3]; 3], basis: &mut [[f64; 3]; 3], first: usize, second: usize) {
     let off = matrix[first][second];
     if off == 0.0 {
@@ -65,7 +57,6 @@ fn rotate(matrix: &mut [[f64; 3]; 3], basis: &mut [[f64; 3]; 3], first: usize, s
     basis.iter_mut().for_each(turn);
 }
 
-/// The eigen-decomposition of the symmetric matrix `matrix`.
 pub(crate) fn symmetric_eigen(matrix: [[f64; 3]; 3]) -> Eigen {
     let mut reduced = matrix;
     let mut basis = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -110,7 +101,6 @@ pub(crate) fn symmetric_eigen(matrix: [[f64; 3]; 3]) -> Eigen {
 mod tests {
     use super::symmetric_eigen;
 
-    /// Rounding of a decomposition of entries of order one.
     const DECOMPOSITION_ROUNDING: f64 = 1.0e-14;
 
     fn reconstruct(eigen: &super::Eigen) -> [[f64; 3]; 3] {
@@ -134,9 +124,6 @@ mod tests {
         assert_eq!(eigen.residual, 0.0);
     }
 
-    /// The rotation by 30° about `z` of `diag(1, 4, 9)`: eigenvalues 1, 4
-    /// and 9 with eigenvectors `(cos 30°, sin 30°, 0)`, `(−sin 30°, cos 30°,
-    /// 0)` and `z`.
     #[test]
     fn a_rotated_diagonal_matrix_gives_its_values_and_axes() {
         let (s, c) = std::f64::consts::FRAC_PI_6.sin_cos();

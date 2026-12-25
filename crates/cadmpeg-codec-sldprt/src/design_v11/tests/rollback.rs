@@ -23,8 +23,6 @@ fn marked_feature(name: &str, suppressed: bool) -> cadmpeg_ir::design::feature::
     }
 }
 
-/// A rolled-back reading whose records the features `after` and `later`
-/// hold.
 fn rolled_back(after: &str, later: &[&str]) -> crate::rollback::Reading {
     crate::rollback::Reading::RolledBack {
         after: after.to_owned(),
@@ -36,8 +34,6 @@ fn rolled_back(after: &str, later: &[&str]) -> crate::rollback::Reading {
     }
 }
 
-/// An end reading whose last record `last` holds and whose other records
-/// `earlier` hold.
 fn end(last: &str, earlier: &[&str]) -> crate::rollback::Reading {
     crate::rollback::Reading::End {
         last: last.to_owned(),
@@ -140,7 +136,6 @@ const MARKED_KEYWORDS: &[u8] = br#"<Keywords Name="Marked">
     </Extrusion>
 </Keywords>"#;
 
-/// [`MARKED_KEYWORDS`] with a sketch after the extrusion.
 const TRAILING_SKETCH_KEYWORDS: &[u8] = br#"<Keywords Name="Marked">
     <Extrusion Name="Boss" Type="BossExtrude" id="7">
         <Sketch Name="Sketch1" Type="ProfileFeature" id="8"/>
@@ -148,19 +143,14 @@ const TRAILING_SKETCH_KEYWORDS: &[u8] = br#"<Keywords Name="Marked">
     <Sketch Name="Sketch2" Type="ProfileFeature" id="9"/>
 </Keywords>"#;
 
-/// The current mark `test_pmarks::prefix` writes.
 const CURRENT_MARK: u32 = 0x1234_5678;
 
-/// The rollback losses of a decoded part.
 struct Marked {
     ir: CadIr,
     unread: Vec<String>,
     inferred: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// A part whose partition section holds a deltas transmit at
-/// [`CURRENT_MARK`], whose `Config-0` declares `class` at the record's class
-/// index, and whose one feature record `Boss` holds, naming `record_mark`.
 fn part_with_marks(keywords: &[u8], class: &str, record_mark: u32) -> Marked {
     use crate::test_support::carchive::config_object_stream_declaring;
 
@@ -171,7 +161,6 @@ fn part_with_marks(keywords: &[u8], class: &str, record_mark: u32) -> Marked {
     )
 }
 
-/// [`part_with_marks`] with `config` as its `Contents/Config-0` stream.
 fn part_with_marks_stream(keywords: &[u8], config: &[u8], record_mark: u32) -> Marked {
     use crate::test_support::carchive::held_mark_record_stream;
 
@@ -179,14 +168,10 @@ fn part_with_marks_stream(keywords: &[u8], config: &[u8], record_mark: u32) -> M
     part_decoded(keywords, config, Some(&resolved))
 }
 
-/// [`part_decoded`] with `resolved` as its `Config-0-ResolvedFeatures` stream.
 fn part_with_marks_stream_parts(keywords: &[u8], config: &[u8], resolved: &[u8]) -> Marked {
     part_decoded(keywords, config, Some(resolved))
 }
 
-/// [`part_with_marks_stream`] with `resolved` as its
-/// `Config-0-ResolvedFeatures` stream, or with no such stream where it is
-/// `None`: the configuration then holds its feature-input objects itself.
 fn part_decoded(keywords: &[u8], config: &[u8], resolved: Option<&[u8]>) -> Marked {
     use cadmpeg_parasolid::test_support::test_pmarks;
 
@@ -350,8 +335,6 @@ enum SphereTip {
     LocalBody,
 }
 
-/// The partition before the last feature contains a loopless sphere. The
-/// current partition either changes its radius or removes its nodes.
 fn part_with_earlier_sphere(tip_kind: SphereTip) -> cadmpeg_ir::codec::DecodeResult {
     SldprtCodec
         .decode(

@@ -13,32 +13,19 @@ use serde_json::{Map, Value};
 
 use crate::package::BlobName;
 
-/// The tag prefix of current designs.
 pub(crate) const FORMAT_PREFIX: &str = "solidcraft/";
-/// The tag prefix of designs written before the application rename.
 pub(crate) const LEGACY_FORMAT_PREFIX: &str = "solvecraft/";
-/// The member that holds the format tag.
 const KEY_FORMAT: &str = "format";
-/// The member that lists the changes applied past the tagged format.
 const KEY_FORMAT_PENDING: &str = "format_pending";
-/// The document name.
 const KEY_NAME: &str = "name";
-/// The length unit of the document.
 const KEY_UNITS: &str = "units";
-/// The feature timeline.
 pub(crate) const KEY_FEATURES: &str = "features";
-/// The parameter table.
 pub(crate) const KEY_PARAMS: &str = "params";
-/// The identifier counter that readers recompute.
 const KEY_NEXT_ID: &str = "next_id";
-/// The table of linked designs, by component id.
 const KEY_LINKS: &str = "links";
-/// The linked design file of a link record.
 const KEY_LINK_PATH: &str = "path";
-/// The suffix of a member that names a blob.
 const BLOB_FIELD_SUFFIX: &str = "_blob";
 
-/// The spelling of a document's format tag prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TagPrefix {
     /// `solidcraft/`.
@@ -47,7 +34,6 @@ pub(crate) enum TagPrefix {
     Solvecraft,
 }
 
-/// The format a document declares.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Tag {
     /// No `format` member: format 1.
@@ -64,7 +50,6 @@ pub(crate) enum Tag {
 }
 
 impl Tag {
-    /// Reads a `format` member value.
     fn of(value: Option<&Value>) -> Self {
         match value {
             None => Self::Untagged,
@@ -76,7 +61,6 @@ impl Tag {
         }
     }
 
-    /// The format number: 1 for an untagged document.
     pub(crate) fn version(&self) -> Option<u32> {
         match self {
             Self::Untagged => Some(1),
@@ -86,8 +70,6 @@ impl Tag {
     }
 }
 
-/// The prefix and version of a design format tag, or `None` for any other
-/// text and for version 0.
 pub(crate) fn design_version(text: &str) -> Option<(TagPrefix, u32)> {
     let (prefix, digits) = if let Some(digits) = text.strip_prefix(FORMAT_PREFIX) {
         (TagPrefix::Solidcraft, digits)
@@ -104,50 +86,31 @@ pub(crate) fn design_version(text: &str) -> Option<(TagPrefix, u32)> {
         .map(|version| (prefix, version))
 }
 
-/// One member that names a blob.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BlobReference {
-    /// The member name, for example `step_blob`.
     pub(crate) field: String,
-    /// The referenced member name.
     pub(crate) target: String,
-    /// The parsed name, when it is a well-formed blob name.
     pub(crate) blob: Option<BlobName>,
 }
 
-/// The facts the container layer reads from a design document.
 #[derive(Debug, Clone)]
 pub(crate) struct Header {
-    /// The declared format.
     pub(crate) tag: Tag,
-    /// The `format_pending` names, in document order.
     pub(crate) pending: Vec<String>,
-    /// The document name.
     pub(crate) name: Option<String>,
-    /// The document length unit.
     pub(crate) units: Option<String>,
-    /// The number of feature records.
     pub(crate) features: usize,
-    /// The number of parameter records.
     pub(crate) params: usize,
-    /// The top-level members outside the header and the timeline, in key
-    /// order.
     pub(crate) sections: Vec<String>,
-    /// Every blob reference, in key order within each object.
     pub(crate) blobs: Vec<BlobReference>,
-    /// The linked design files, as (component id, path), in id order.
     pub(crate) links: Vec<(String, String)>,
 }
 
-/// A parsed design document.
 pub(crate) struct Document {
-    /// The header facts of the document object.
     pub(crate) header: Header,
-    /// The document object.
     pub(crate) object: serde_json::Map<String, Value>,
 }
 
-/// Parses the document text of `view` and reads its header.
 pub(crate) fn parse(ctx: &DecodeContext<'_>, view: View<'_>) -> Result<Document, CodecError> {
     let text = std::str::from_utf8(view.window())
         .map_err(|error| CodecError::malformed(format_args!("design document: {error}")))?;
@@ -226,8 +189,6 @@ impl Header {
     }
 }
 
-/// Every string member whose name ends in `_blob`, depth first. The
-/// walk keeps its own stack, so its depth is that of the parsed tree.
 fn blob_references(object: &Map<String, Value>) -> Vec<BlobReference> {
     let mut references = Vec::new();
     for (key, value) in object {

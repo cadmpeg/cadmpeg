@@ -79,10 +79,6 @@ impl KnotVector {
         &self.0
     }
 
-    /// Reverse the order and negate every value, the knots of the reversed
-    /// parameterization. Negation turns a non-decreasing sequence into a
-    /// non-increasing one, and the reversal restores the order, so the
-    /// result stays admitted.
     pub(super) fn reverse_negated(&mut self) {
         self.0.reverse();
         for knot in &mut self.0 {
@@ -90,9 +86,6 @@ impl KnotVector {
         }
     }
 
-    /// Reverse the order and reflect every value between `start` and `end`,
-    /// the knots of the parameterization `start + end - t`. The knots stay
-    /// unchanged when a reflected value is not finite.
     pub(super) fn reverse_reflected(&mut self, start: FiniteReal, end: FiniteReal) -> Option<()> {
         let reflect = |knot: f64| {
             FiniteReal::new(knot)
@@ -329,7 +322,6 @@ pub(super) fn map_pole<P: PoleValue<T>, T>(point: P) -> Result<T, NurbsError> {
     }
 }
 
-/// Build one row for each pole and weight pair, in order.
 pub(super) fn pair_weights<P, W, T, E>(
     points: Vec<P>,
     weights: Vec<W>,
@@ -343,7 +335,6 @@ pub(super) fn pair_weights<P, W, T, E>(
         .collect()
 }
 
-/// Pair each pole with its weight.
 fn weighted_poles<P, W, E>(
     points: Vec<P>,
     weights: Vec<W>,
@@ -444,7 +435,6 @@ impl<P> NurbsPoles3<P> {
         }
     }
 
-    /// Map every pole position in parameter order, keeping the weights.
     fn try_map_points<Q, E>(
         self,
         mut point: impl FnMut(P) -> Result<Q, E>,
@@ -658,7 +648,6 @@ impl<P> NurbsPoleGrid<P> {
         }
     }
 
-    /// Map every pole position in grid order, keeping the weights.
     fn try_map_points<Q, E>(
         self,
         mut point: impl FnMut(P) -> Result<Q, E>,
@@ -1002,7 +991,6 @@ fn checked_knot_count(field: &str, pole_count: usize, degree: u32) -> Result<usi
     }
 }
 
-/// Check every row width in source order through the caller's work policy.
 fn require_rectangular_grid<T>(field: &str, rows: &[Vec<T>]) -> Result<(), NurbsError> {
     let width = rows.first().map_or(0, Vec::len);
     for row in rows {
@@ -1026,7 +1014,6 @@ fn require_length(field: &str, actual: usize, expected: usize) -> Result<(), Nur
     }
 }
 
-/// A weight lane covers the pole lane it belongs to.
 pub(super) fn require_weight_lane(
     field: &str,
     poles: usize,
@@ -1043,7 +1030,6 @@ pub(super) fn require_weight_lane(
     }
 }
 
-/// Admit one weight a source states, naming its index within its lane.
 pub(crate) fn admit_weight(
     field: &str,
     index: usize,
@@ -1059,7 +1045,6 @@ pub(crate) fn admit_weight(
     })
 }
 
-/// Check the nonzero condition of a weight whose finiteness is already admitted.
 pub(super) fn admit_finite_weight(
     field: &str,
     index: usize,

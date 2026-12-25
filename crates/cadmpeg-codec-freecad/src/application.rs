@@ -10,7 +10,6 @@ use crate::native::{
     EntryFacts, EntryRecord, LinkTarget, ObjectRecord, PropertyFamily, PropertyRecord,
 };
 
-/// Write the legacy census from authoritative object, property, and entry records.
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     namespace: &mut NativeNamespace,
@@ -22,7 +21,6 @@ pub(crate) fn install(
     namespace.set_arena(ctx, "applications", &records)
 }
 
-/// Check the persisted census against the same authoritative records used for writing.
 pub(crate) fn matches_native<E: EntryFacts>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     namespace: &NativeNamespace,

@@ -13,8 +13,6 @@ use cadmpeg_ir::CadIr;
 use crate::test_support::native_findings;
 use crate::{loss::InventorLossCode, InventorCodec};
 
-/// Asserts that a feature property of `ir` that `change` edits no longer
-/// resolves in the native validation.
 #[track_caller]
 fn assert_changed_property_does_not_resolve(
     ctx: &DecodeContext<'_>,
@@ -146,8 +144,6 @@ fn thicken_selection_validation_checks_both_references() {
     }
 }
 
-/// Asserts that the Thicken stays native and that its construction loss
-/// carries `message`.
 #[track_caller]
 fn assert_refused_natively(ir: &CadIr, report: &DecodeReport, message: &str) {
     assert!(matches!(

@@ -34,18 +34,14 @@ fn picked(kind: NameKind, key: u32) -> Picked {
     }
 }
 
-/// A named selection of one generated face.
 pub(in crate::design::ops) fn face_selection<O: MemberOrder>(key: u32) -> Selection<O> {
     named(picked(NameKind::Face, key))
 }
 
-/// A named selection of one generated edge.
 pub(in crate::design::ops) fn edge_selection<O: MemberOrder>(key: u32) -> Selection<O> {
     named(picked(NameKind::Edge, key))
 }
 
-/// A construction with one `Coincident` input, a generated entity of `input`,
-/// and no step after it.
 pub(in crate::design::ops) fn construction<K: ConstructionKind>(
     input: NameKind,
     resolved: Option<K::Value>,
@@ -72,7 +68,6 @@ pub(in crate::design::ops) fn point_construction(input: NameKind) -> Constructio
     construction(input, Some(point(1.0, 2.0, 3.0)))
 }
 
-/// Each instance orientation; `native` names the one this crate does not read.
 pub(in crate::design::ops) fn instance_orientations(native: &str) -> Vec<InstanceOrientation> {
     vec![
         InstanceOrientation::Fixed,

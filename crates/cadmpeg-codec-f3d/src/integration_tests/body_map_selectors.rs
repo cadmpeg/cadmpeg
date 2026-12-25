@@ -36,8 +36,6 @@ fn ordinal_losses(result: &EditableDecodeResult) -> usize {
         .count()
 }
 
-/// The source body ordinal that each Design body binding resolves to, by
-/// entity suffix.
 fn bound_ordinals(result: &EditableDecodeResult) -> Vec<(u64, Option<u32>)> {
     let native = f3d_native(result.ir());
     let mut bound = native

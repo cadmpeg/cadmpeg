@@ -92,7 +92,6 @@ impl<O> DraftLeadingLane<(), O> {
     }
 }
 
-/// Decode the exactly positioned counted compact-index lane preceding a `DRAFT` graph.
 pub(crate) fn scan(record: OperationPayload<'_>) -> Option<DraftLeadingLane> {
     const PREFIX: [u8; 22] = [
         0x67, 0x00, 0x00, 0x01, 0x00, 0x2f, 0xa4, 0x7a, 0xe1, 0x47, 0xae, 0x14, 0x7b, 0x03, 0xff,

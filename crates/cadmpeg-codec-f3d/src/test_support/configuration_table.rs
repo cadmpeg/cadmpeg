@@ -18,7 +18,6 @@ use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use crate::test_support::{indexed_header, lp_ascii, lp_utf16};
 use crate::F3dCodec;
 
-/// `ir` with no source and no unknown native records.
 pub(crate) fn unsourced(ir: &CadIr) -> CadIr {
     let mut ir = ir.clone();
     ir.source = None;
@@ -31,8 +30,6 @@ pub(crate) fn unsourced(ir: &CadIr) -> CadIr {
     ir
 }
 
-/// `ir` written with `fidelity`: the report, which names one of the write
-/// paths `paths`, and the bytes.
 pub(crate) fn written_on(
     ir: &CadIr,
     fidelity: Option<&SourceFidelity>,
@@ -53,7 +50,6 @@ pub(crate) fn written_on(
     (report, bytes)
 }
 
-/// The Design stream of the parameter records of [`Natives`].
 pub(crate) const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
 fn typed(kind: &str, value: Value) -> Value {
@@ -83,7 +79,6 @@ fn component(name: &str, kind: &str, properties: Value) -> Value {
     })
 }
 
-/// The `object` value of a document-property column.
 pub(crate) fn property_target(key: &str) -> Value {
     component_value(
         "configuredProperty-1.0.0",
@@ -96,7 +91,6 @@ pub(crate) fn property_target(key: &str) -> Value {
     )
 }
 
-/// The `object` value of a column that names Design record `record` of `kind`.
 pub(crate) fn object_target(record: &str, kind: &str) -> Value {
     component_value(
         "configuredObject-1.0.0",
@@ -104,7 +98,6 @@ pub(crate) fn object_target(record: &str, kind: &str) -> Value {
     )
 }
 
-/// The `data` value of a parameter cell.
 pub(crate) fn expression_cell(expression: &str, value: f64) -> Value {
     component_value(
         "variant.expression-1.0.0",
@@ -115,7 +108,6 @@ pub(crate) fn expression_cell(expression: &str, value: f64) -> Value {
     )
 }
 
-/// The `data` value of a feature cell.
 pub(crate) fn bool_cell(value: bool) -> Value {
     component_value(
         "variant.bool-1.0.0",
@@ -123,7 +115,6 @@ pub(crate) fn bool_cell(value: bool) -> Value {
     )
 }
 
-/// The `data` value of a property cell.
 pub(crate) fn string_cell(text: &str) -> Value {
     component_value(
         "variant.string-1.0.0",
@@ -131,11 +122,8 @@ pub(crate) fn string_cell(text: &str) -> Value {
     )
 }
 
-/// One table row: id, name, and `(column id, data)` cells.
 pub(crate) type Row<'a> = (&'a str, &'a str, Vec<(&'a str, Value)>);
 
-/// A table document with one table `table_id`, the `(column id, object)`
-/// columns, `rows` in array order, and the authored `row_order`.
 pub(crate) fn table_document(
     table_id: &str,
     columns: &[(&str, Value)],
@@ -217,7 +205,6 @@ pub(crate) fn table_document(
     })
 }
 
-/// A Design `DesignConfigurationRoot` record that names `row_id` of `table_id`.
 pub(crate) fn root_record(
     class_tag: [u8; 3],
     record_index: u32,
@@ -236,16 +223,12 @@ pub(crate) fn root_record(
     record
 }
 
-/// Indexed-record index of the root record that [`with_root_segment`] stores.
 pub(crate) const ROOT_RECORD: u32 = 349;
 
-/// `archive` with a `FusionDesignSegmentType1` segment whose one primary record
-/// is `root`, which must carry class tag `256` and index [`ROOT_RECORD`].
 pub(crate) fn with_root_segment(archive: Vec<u8>, root: Vec<u8>) -> Vec<u8> {
     with_root_segment_in(archive, "FusionDesignSegmentType1", root)
 }
 
-/// [`with_root_segment`] with the segment folder `segment`.
 pub(crate) fn with_root_segment_in(archive: Vec<u8>, segment: &str, root: Vec<u8>) -> Vec<u8> {
     use std::io::Write;
 
@@ -274,8 +257,6 @@ pub(crate) fn with_root_segment_in(archive: Vec<u8>, segment: &str, root: Vec<u8
     zip.finish().unwrap().into_inner()
 }
 
-/// The rows that the native configuration documents of `ir` read as against
-/// its native and neutral records.
 pub(crate) fn rows(ir: &cadmpeg_ir::CadIr) -> Vec<crate::design::configurations::Configuration> {
     use crate::design::configurations::StatedTargets;
     let native = crate::test_support::native_fixture::f3d_native(ir);
@@ -321,8 +302,6 @@ pub(crate) fn rows(ir: &cadmpeg_ir::CadIr) -> Vec<crate::design::configurations:
     .configurations
 }
 
-/// Attach the active row `row_id` of table `1` to the first native
-/// configuration document.
 pub(crate) fn set_active_row(ir: &mut cadmpeg_ir::CadIr, row_id: &str) {
     crate::test_support::native_fixture::update_f3d_native(ir, |native| {
         native.design_configurations[0]
@@ -337,7 +316,6 @@ pub(crate) fn set_active_row(ir: &mut cadmpeg_ir::CadIr, row_id: &str) {
     });
 }
 
-/// Document parameter record `index` in the test parameter stream.
 pub(crate) fn parameter(index: u32, name: &str) -> DesignParameter {
     let mut frame = crate::design::test_support::parameter_record(
         None,
@@ -381,7 +359,6 @@ pub(crate) fn scope(index: u32) -> DesignParameterScope {
     )
 }
 
-/// A parameter of the design, as a configuration column names it.
 #[derive(Debug, Clone)]
 pub(crate) struct NeutralParameter {
     pub(crate) id: ParameterId,
@@ -391,7 +368,6 @@ pub(crate) struct NeutralParameter {
     pub(crate) native_ref: Option<String>,
 }
 
-/// A feature of the design, as a configuration column names it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NeutralFeature {
     pub(crate) id: FeatureId,
@@ -419,8 +395,6 @@ pub(crate) fn neutral_feature(scope: &DesignParameterScope) -> NeutralFeature {
     }
 }
 
-/// Native and neutral records of a configuration table whose columns name
-/// parameter records 202 and 329 (through owner 330) and parameter scope 314.
 pub(crate) struct Natives {
     pub(crate) parameters: Vec<DesignParameter>,
     pub(crate) owners: Vec<DesignParameterOwner>,
@@ -442,9 +416,6 @@ impl Natives {
         }
     }
 
-    /// Run the decoder's design attachment over `documents` and these
-    /// records, and keep the parameter scopes in the state that it leaves
-    /// them.
     pub(crate) fn attach(
         &mut self,
         documents: &[crate::records::configuration::DesignConfiguration],
@@ -510,7 +481,6 @@ impl Natives {
         }
     }
 
-    /// The id, the record and the state of each neutral parameter.
     pub(crate) fn own_parameters(&self) -> Vec<(ParameterId, Option<&str>, OwnParameter)> {
         self.neutral_parameters
             .iter()
@@ -530,7 +500,6 @@ impl Natives {
             .collect()
     }
 
-    /// The id, the record and the state of each neutral feature.
     pub(crate) fn own_features(&self) -> Vec<(FeatureId, Option<&str>, OwnFeature)> {
         self.neutral_features
             .iter()
@@ -553,8 +522,6 @@ impl Natives {
     }
 }
 
-/// Configuration columns resolved against neutral parameter and feature
-/// records.
 pub(crate) struct NeutralTargets<'a> {
     targets: ConfigurationTargets<'a>,
     parameters: &'a [NeutralParameter],

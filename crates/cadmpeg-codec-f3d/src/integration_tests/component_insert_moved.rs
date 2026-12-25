@@ -89,8 +89,6 @@ fn component_insert_binds_the_occurrence_a_joint_moved() {
     }
 }
 
-/// A cut `Revolve` whose angle parameter is a wide frame with family
-/// discriminator 2 reads as a revolve with its span.
 #[test]
 fn a_revolve_with_a_discriminator_2_angle_parameter_is_a_revolve() {
     let result = decode(

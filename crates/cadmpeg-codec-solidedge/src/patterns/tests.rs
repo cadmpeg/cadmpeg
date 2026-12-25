@@ -20,19 +20,14 @@ use crate::test_support::{
     pattern_document, Member2d, MirrorSpec, PatternSpec, ProfileFrame, FIRST_COPY, SECOND_MIRROR,
 };
 
-/// Agreement of a computed millimetre or radian value with the hand-computed
-/// one.
 const EPS_VALUE: f64 = 1e-9;
 
-/// A profile on the XY plane with normal +Z.
 const XY: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
 
-/// A profile on the XY plane whose local x axis is +Y, so that its local y
-/// axis is -X.
 const TURNED: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
@@ -48,7 +43,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .collect()
 }
 
-/// The operation of the group, which is object 11.
 fn operation(result: &DecodeResult) -> &FeatureOperation {
     let id = feature_id(11);
     &result
@@ -106,7 +100,6 @@ fn circular(counts: u32, step: f64, centre: [f64; 2]) -> DecodeResult {
     }))
 }
 
-/// The count and the pitch of a length run.
 fn length_run(run: &PatternRun<cadmpeg_ir::scalar::Length>) -> (u32, f64) {
     match &run.spacing {
         Spacing::Pitch {
@@ -364,7 +357,6 @@ fn mirror_about_x_20() {
     assert!(near3(normal, [1.0, 0.0, 0.0]));
 }
 
-/// A mirror can follow only a plane that the navigator lists before it.
 #[test]
 fn a_mirror_names_its_plane_when_the_plane_is_listed_before_it() {
     for (listed, linked) in [([10, 20, 11], true), ([10, 11, 20], false)] {
@@ -650,7 +642,6 @@ fn an_unlisted_seed_is_refused_with_its_class() {
     assert!(super::seed_of(&cluster, &types, &listed_index, 9, 3).is_err());
 }
 
-/// The older form of a pattern of `kind` with four instances at 30 degrees.
 fn older(kind: u32, class: &str) -> DecodeResult {
     decode(older_pattern_document(
         &PatternSpec {
@@ -701,8 +692,6 @@ fn earlier_pattern_parameters_need_the_older_class_and_the_circular_kind() {
     }
 }
 
-/// The features that the second mirror of a two-mirror document repeats, or
-/// `None` when that mirror stays unresolved.
 fn second_mirror_seeds(result: &DecodeResult) -> Option<Vec<PickTarget>> {
     let id = feature_id(SECOND_MIRROR);
     let feature = result
@@ -804,8 +793,6 @@ fn push_triple(body: &mut Vec<u8>, id: u32) {
     body.extend_from_slice(&[0; 16]);
 }
 
-/// Build a `JMGroupDummyFastPatternFunction` wrapper object whose variable
-/// ASCII occurrence label shifts fixed offsets after it.
 fn dummy_wrapper_body(occ_label: &str, carrier: u32, seed: u32) -> Vec<u8> {
     let mut object = vec![0_u8; 80];
     counted(&mut object, format!("{occ_label}\0").as_bytes());
@@ -1098,9 +1085,6 @@ fn smart_result_group_body(parts: &[u32]) -> Vec<u8> {
     object
 }
 
-/// Build a `CLSID_JProfile` (id 101), `CLSID_JProfile2d` (id 100),
-/// `CLSID_JPattern2d` (id 200), and its referenced arc (id 201) using
-/// `test_support::profile_group`.
 fn pattern_profile_for_doc(count: u32, step: f64) -> Vec<crate::test_support::Object> {
     use crate::test_support::{profile_group, Member2d};
     const PATTERN_GUID: [u8; 16] = [

@@ -11,7 +11,6 @@ use super::{assert_valid, decode};
 
 const EPS_MM: f64 = 1.0e-6;
 
-/// The occurrences of `prototype` with the translation of each.
 fn placed<'a>(ir: &'a CadIr, prototype: &ProductDefinitionId) -> Vec<(&'a Occurrence, [f64; 3])> {
     ir.model
         .occurrences
@@ -34,7 +33,6 @@ fn at<'a>(placed: &[(&'a Occurrence, [f64; 3])], position: [f64; 3]) -> &'a Occu
     found[0]
 }
 
-/// The occurrences a nested override hides, by the last step of its path.
 fn hidden_inside(occurrence: &Occurrence) -> Vec<&OccurrenceId> {
     occurrence
         .overrides

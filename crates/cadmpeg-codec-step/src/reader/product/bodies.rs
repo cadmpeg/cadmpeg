@@ -51,9 +51,6 @@ impl<'a> RepresentationOwnership<'a> {
         }
     }
 
-    /// The bodies that `representation` gives to `definition`. The links that
-    /// lead there depend on `definition`, so each call walks them again and is
-    /// charged for the walk.
     pub(super) fn bodies(
         &self,
         definition: u64,
@@ -110,7 +107,6 @@ impl<'a> RepresentationOwnership<'a> {
         Ok(bodies)
     }
 
-    /// The definitions that assembly usages place under `definition`.
     fn descendants(
         &self,
         definition: u64,

@@ -7,11 +7,8 @@ use super::{closed_square_inventory, real};
 use crate::sketch::{PmDcSketchEntityKind, SketchInventory};
 const CONSTRUCTION_FLAG: u32 = 0x8_0000;
 const PROFILE_FLAG: u32 = 0x40;
-/// Native reference of the first square side.
 const FIRST_SIDE: &str = "inventor:pmdc:sketch-entity#segment-7";
 
-/// Sets the flags of the first square side and, when `skew` is true, turns
-/// its carrier direction 45 degrees away from the side.
 fn edit_first_side(inventory: &mut SketchInventory, flags: u32, skew: bool) {
     let index = inventory
         .entities

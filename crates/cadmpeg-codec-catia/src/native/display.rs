@@ -15,33 +15,19 @@ use crate::sketch::geometry::{
 };
 use crate::value_block::{groups, Property};
 
-/// `VPGlobal` bit of an explicit show attribute.
 const SHOW_STATED: u8 = 0x01;
-/// `VPGlobal` bit of a hidden record, read where [`SHOW_STATED`] is set.
 const NO_SHOW: u8 = 0x08;
 
-/// The attribute sets that can hold a color, in the order that selects the
-/// color of a record.
 const COLORED: [&str; 5] = ["VPMesh", "VPLine", "VPPoint", "VPEdge", "VPAsm"];
-/// Attribute-set bit of a color, `<red:u8> <green:u8> <blue:u8>`.
 const COLOR: u8 = 0x01;
-/// Attribute-set bit of an opacity byte.
 const OPACITY: u8 = 0x02;
-/// Attribute-set bit of the symbol byte of a point.
 const SYMBOL: u8 = 0x04;
-/// Attribute-set bit of the line-type byte.
 const LINE_TYPE: u8 = 0x08;
-/// Attribute-set bit of the thickness byte.
 const THICKNESS: u8 = 0x10;
-/// The attribute set of the edges of a body or a set.
 pub(crate) const EDGES: &str = "VPEdge";
-/// The attribute set of a product component.
 pub(crate) const COMPONENT: &str = "VPAsm";
-/// Bit of a component's attribute set for a byte that names, by their bits,
-/// the attributes that pass to the content of the component.
 const PASSED: u8 = 0x20;
 
-/// The user's name of a record: the text of its `MMAlias` facet.
 pub(crate) fn alias<'c>(
     entity: &'c CatiaEntityRecord,
     catalog: &'c CatiaCatalog,
@@ -49,14 +35,11 @@ pub(crate) fn alias<'c>(
     stated_text(&Properties::read(entity, catalog), "MMAlias")
 }
 
-/// The text of the property `name`, where it is not blank.
 pub(crate) fn stated_text<'c>(properties: &Properties<'c>, name: &str) -> Option<&'c str> {
     let text = properties.text(name)?.entry.value.as_str();
     (!text.trim().is_empty()).then_some(text)
 }
 
-/// The name of a record: its alias, or else the entry of its second field
-/// where that entry is not the record's class or subtype.
 pub(crate) fn display_name<'c>(
     entity: &'c CatiaEntityRecord,
     catalog: &'c CatiaCatalog,
@@ -69,38 +52,27 @@ pub(crate) fn display_name<'c>(
     })
 }
 
-/// The display properties of one record.
 #[derive(Debug, Default)]
 pub(crate) struct RecordDisplay<'n> {
-    /// The explicit show state. `None` where the record states none.
     pub(crate) shown: Option<bool>,
-    /// The stored colors, in the order of [`COLORED`].
     pub(crate) colors: Vec<StoredColor>,
-    /// The color of the [`COMPONENT`] set.
     pub(crate) component: Option<ComponentColor>,
-    /// The name of each stored property that states a look or a value that no
-    /// neutral field has.
     pub(crate) unread: Vec<&'n str>,
 }
 
-/// The color of one attribute set of a record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StoredColor {
     pub(crate) set: &'static str,
     pub(crate) rgba: [u8; 4],
-    /// The record has this color where a user gave it none.
     pub(crate) unchanged: bool,
 }
 
-/// The color that a product component states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ComponentColor {
     pub(crate) rgba: [u8; 4],
-    /// The color passes to the content of the component.
     pub(crate) passes: bool,
 }
 
-/// Properties that mark a record and state no look. Their one value is 1.
 const MARKS: [&str; 5] = [
     "CATCkeRelationVersion",
     "ContextualPart",
@@ -108,15 +80,12 @@ const MARKS: [&str; 5] = [
     "FromCATPart",
     "IsRoot",
 ];
-/// Properties that move the text of a constraint. The value zero moves none.
 const TEXT_OFFSETS: [&str; 3] = [
     "center_offset",
     "vertical_callout_offset",
     "vertical_offset",
 ];
 
-/// Whether `value`, which is not inline, states nothing that a user can
-/// change: a null value, a mark, or a text that is not moved.
 fn states_nothing(key: &str, value: &[u8]) -> bool {
     match value {
         [0x81] => true,
@@ -126,8 +95,6 @@ fn states_nothing(key: &str, value: &[u8]) -> bool {
     }
 }
 
-/// Whether the bytes of a `VPGlobal` value other than the show state are those
-/// of a record that a user did not change.
 fn plain_global(value: &[u8]) -> bool {
     let other = |flags: u8| flags & !(SHOW_STATED | NO_SHOW);
     match *value {
@@ -138,8 +105,6 @@ fn plain_global(value: &[u8]) -> bool {
     }
 }
 
-/// A record that has an attribute set, for the look that a user did not
-/// change.
 #[derive(Clone, Copy)]
 struct Subject<'n> {
     class: &'n str,
@@ -162,7 +127,6 @@ impl<'n> Subject<'n> {
         Self { class, marks }
     }
 
-    /// The color in the attribute set `set`.
     fn color(self, set: &str) -> Option<[u8; 3]> {
         const WHITE: [u8; 3] = [0xff; 3];
         const GRAY: [u8; 3] = [0x8c; 3];
@@ -187,7 +151,6 @@ impl<'n> Subject<'n> {
         }
     }
 
-    /// The line type and the thickness.
     fn line(self) -> Option<[u8; 2]> {
         if is_drawn_class(self.class) {
             return Some(if self.marks & CONSTRUCTION_MARK != 0 {
@@ -205,8 +168,6 @@ impl<'n> Subject<'n> {
         }
     }
 
-    /// Whether `attributes`, without the color and an opacity beside it, state
-    /// the look that a user did not change.
     fn plain(self, attributes: &[u8]) -> bool {
         let Some((flags, mut stored)) = attributes.split_first() else {
             return false;
@@ -247,9 +208,7 @@ impl<'n> Subject<'n> {
     }
 }
 
-/// The class of an axis line that its position defines.
 const EXPLICIT_AXIS: &str = "GSMAxisExplicit";
-/// The classes of the bodies and the sets that display their edges.
 const FILLED_SETS: [&str; 2] = ["MechanicalTool", "HybridBody"];
 
 impl<'n> RecordDisplay<'n> {
@@ -308,18 +267,12 @@ impl<'n> RecordDisplay<'n> {
         display
     }
 
-    /// The color of the record's surfaces.
     pub(crate) fn surface_color(&self) -> Option<[u8; 4]> {
         let first = self.colors.first()?;
         (first.set == "VPMesh").then_some(first.rgba)
     }
 }
 
-/// The color of an attribute set, and whether the set holds another attribute
-/// than a color and its opacity.
-///
-/// The first byte has one bit for each stored attribute, and the attributes
-/// follow in bit order.
 fn attribute_color(attributes: &[u8]) -> (Option<[u8; 4]>, bool) {
     let (color, opacity) = match *attributes {
         [flags, red, green, blue, opacity, ..] if flags & (COLOR | OPACITY) == COLOR | OPACITY => {
@@ -335,9 +288,6 @@ fn attribute_color(attributes: &[u8]) -> (Option<[u8; 4]>, bool) {
     (Some([red, green, blue, opacity]), unread)
 }
 
-/// The color of a component's attribute set, and whether the set holds an
-/// attribute that has no reading. A passed color has no place for an opacity
-/// that does not pass.
 fn component_color(attributes: &[u8]) -> (Option<ComponentColor>, bool) {
     let (Some(rgba), unread) = attribute_color(attributes) else {
         return (None, true);
@@ -365,8 +315,6 @@ fn component_color(attributes: &[u8]) -> (Option<ComponentColor>, bool) {
     (Some(component), unread)
 }
 
-/// The byte of bit [`PASSED`]. It follows the attributes of the lower bits and
-/// names only stored attributes.
 fn passed_attributes(attributes: &[u8]) -> Option<u8> {
     let (flags, stored) = attributes.split_first()?;
     let color = if flags & COLOR != 0 { 3 } else { 0 };
@@ -375,7 +323,6 @@ fn passed_attributes(attributes: &[u8]) -> Option<u8> {
     (u32::try_from(stored.len()) == Ok(length) && mask & !flags == 0).then_some(*mask)
 }
 
-/// One `7C0B` value block and the display properties that it stores.
 pub(crate) struct BlockDisplay<'n> {
     pub(crate) block: &'n CatiaValueBlock,
     pub(crate) graph: Option<&'n CatiaObjectGraph>,
@@ -390,7 +337,6 @@ pub(crate) struct BlockDisplay<'n> {
 }
 
 impl<'n> BlockDisplay<'n> {
-    /// The display properties of each value block.
     pub(crate) fn all(native: &'n CatiaNative) -> Vec<Self> {
         let mut entities = BTreeMap::<&str, Vec<&CatiaEntityRecord>>::new();
         for entity in &native.entity_records {
@@ -459,17 +405,14 @@ impl<'n> BlockDisplay<'n> {
             .collect()
     }
 
-    /// Whether every byte of the block belongs to a group.
     pub(crate) fn is_read(&self) -> bool {
         self.groups.is_some()
     }
 
-    /// Whether the block states the display properties of its entities.
     pub(crate) fn names_entities(&self) -> bool {
         !self.entities.is_empty()
     }
 
-    /// The display properties that the blocks of `graph` state for `entity`.
     pub(crate) fn in_graph<'d>(
         displays: &'d [Self],
         graph: &str,
@@ -481,12 +424,10 @@ impl<'n> BlockDisplay<'n> {
             .find_map(|display| display.record(entity))
     }
 
-    /// The display properties of `entity`.
     pub(crate) fn record(&self, entity: u32) -> Option<&RecordDisplay<'n>> {
         self.groups.as_ref()?.get(*self.positions.get(&entity)?)
     }
 
-    /// Each group and the entity record that it describes, in stored order.
     pub(crate) fn records(
         &self,
     ) -> impl Iterator<Item = (Option<&'n CatiaEntityRecord>, &RecordDisplay<'n>)> + '_ {
@@ -497,13 +438,11 @@ impl<'n> BlockDisplay<'n> {
             .map(|(position, record)| (self.entities.get(position).copied(), record))
     }
 
-    /// The key that the design records of `entity` have.
     pub(crate) fn record_key(&self, entity: &CatiaEntityRecord) -> Option<String> {
         Some(record_key(self.graph?.byte_offset, entity.entity_id))
     }
 }
 
-/// The key that the design records of an entity of a graph have.
 pub(crate) fn record_key(graph_offset: u64, entity_id: u32) -> String {
     format!("{graph_offset:010}-{entity_id:010}")
 }

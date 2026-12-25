@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::Nesting;
 
-/// The nesting of circles by their centres on one axis and their radii.
 fn circles(circles: &[(f64, f64)]) -> Nesting {
     Nesting::new(circles.len(), |outer, inner| {
         let ((at, radius), (held, small)) = (circles[outer], circles[inner]);

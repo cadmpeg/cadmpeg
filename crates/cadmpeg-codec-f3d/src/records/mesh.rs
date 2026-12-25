@@ -79,7 +79,6 @@ pub(crate) struct DesignOccurrenceKey(cadmpeg_ir::ids::IdentityKey);
 /// Longest occurrence key that the reader admits, in UTF-16 code units.
 pub(crate) const OCCURRENCE_KEY_UNIT_LIMIT: usize = 256;
 
-/// Longest decimal occurrence key.
 const DECIMAL_OCCURRENCE_KEY_DIGITS: usize = 9;
 
 impl Serialize for DesignOccurrenceKey {
@@ -89,26 +88,20 @@ impl Serialize for DesignOccurrenceKey {
 }
 
 impl DesignOccurrenceKey {
-    /// The original key text.
     pub(crate) fn as_str(&self) -> &str {
         self.0.as_str()
     }
 
-    /// The key with ASCII letters converted to lowercase.
     pub(crate) fn identity_key(&self) -> cadmpeg_ir::ids::IdentityKey {
         self.0.to_ascii_lowercase()
     }
 
-    /// Whether `value` is a decimal occurrence key rather than a GUID.
     pub(crate) fn is_decimal_key(value: &str) -> bool {
         (1..=DECIMAL_OCCURRENCE_KEY_DIGITS).contains(&value.len())
             && value.bytes().all(|byte| byte.is_ascii_digit())
             && !value.starts_with('0')
     }
 
-    /// Whether `value` is the key of a library component on a board: five
-    /// fields separated by `|`, with a footprint name third and an element
-    /// designator at the end of the last. The second and fourth can be empty.
     pub(crate) fn is_library_key(value: &str) -> bool {
         let mut fields = value.split('|');
         let (Some(first), Some(_), Some(footprint), Some(_), Some(element), None) = (
@@ -151,7 +144,6 @@ impl From<DesignRelaxedGuidText> for DesignOccurrenceKey {
     }
 }
 
-/// Text that identifies a placed component occurrence.
 pub(crate) trait OccurrenceIdentity {
     /// The original text.
     fn identity_text(&self) -> &str;
@@ -189,12 +181,10 @@ impl Serialize for DesignRelaxedGuidText {
 }
 
 impl DesignRelaxedGuidText {
-    /// The original GUID text.
     pub(crate) fn as_str(&self) -> &str {
         self.0.as_str()
     }
 
-    /// The admitted GUID with ASCII letters converted to lowercase.
     pub(crate) fn identity_key(&self) -> cadmpeg_ir::ids::IdentityKey {
         self.0.to_ascii_lowercase()
     }
@@ -220,24 +210,16 @@ impl From<DesignRelaxedGuidText> for String {
     }
 }
 
-/// One texture resource owned by a Design mesh feature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignMeshTextureResource {
-    /// Zero-based position in the serialized flags map.
     pub(crate) ordinal: u32,
-    /// Stable resource GUID used as the key in both texture maps.
     pub(crate) resource_guid: DesignGuidText,
-    /// Opaque resource flags retained without reinterpretation.
     pub(crate) flags: u32,
-    /// Zero-based position of the same GUID in the serialized filename map.
     pub(crate) filename_ordinal: u32,
-    /// Filename record joined to its archive entry.
     pub(crate) file: DesignMeshTextureFile,
-    /// Neutral embedded asset projected from the matching archive entry.
     pub(crate) asset: AssetId,
 }
 
-/// A filename record and the archive entry with its exact basename.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignMeshTextureFile {
     record: DesignMeshRecordIdentity,
@@ -322,7 +304,6 @@ const MESH_TEXTURE_FLAGS_ENTRY_BYTES: u64 = 4 + 36 + 4;
 
 const MESH_TEXTURE_FILENAME_ENTRY_BYTES: u64 = 4 + 36 + 11;
 
-/// Texture resources with complete flags and filename ordinal permutations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignMeshTextureTable {
     record: DesignMeshRecordIdentity,
@@ -380,7 +361,6 @@ impl DesignMeshTextureTable {
     pub(crate) fn resources(&self) -> &[DesignMeshTextureResource] {
         &self.resources
     }
-    /// Borrow resources in the serialized flags-map order.
     pub(crate) fn resources_in_flags_order(&self) -> Vec<&DesignMeshTextureResource> {
         let mut resources = Vec::new();
         resources.extend(&self.resources);
@@ -505,7 +485,6 @@ impl DesignMeshTextureTable {
     }
 }
 
-/// One finite axis-aligned bound stored by a mesh Scene record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DesignMeshSceneBounds {
     maximum: [f64; 3],
@@ -564,7 +543,6 @@ struct DesignMeshSceneBoundsWire {
     pub(super) offsets: [u64; 2],
 }
 
-/// A fixed Scene-state record and its optional finite bounds.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignMeshSceneState {
     record: DesignMeshFixedRecord<95>,
@@ -605,7 +583,6 @@ impl DesignMeshSceneState {
     }
 }
 
-/// A compact or placed Scene-node record with bounds at the form's fixed location.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignMeshSceneNode {
     form: DesignMeshSceneNodeForm,
@@ -714,12 +691,9 @@ impl DesignMeshSceneNode {
     }
 }
 
-/// The Scene node of a mesh body and the auxiliary cache that it names.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignMeshSceneLink {
-    /// Compact or placed Scene node with its optional bounds.
     pub(crate) node: DesignMeshSceneNode,
-    /// Separately typed Scene auxiliary cache reached through the Scene node.
     pub(crate) auxiliary_record: DesignMeshRecordIdentity,
 }
 
@@ -755,7 +729,6 @@ impl From<DesignMeshUuid> for String {
     }
 }
 
-/// A container GUID in a record with the complete fixed join prefix.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignMeshGuid {
     record: DesignMeshRecordIdentity,
@@ -892,7 +865,6 @@ pub(crate) struct VariableMeshBodyLayout {
     pub(crate) reference_offsets: [u64; 5],
 }
 
-/// Mesh-body placement and the complete prefix plus terminal collection reference.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignMeshPlacement {
     record: DesignMeshRecordIdentity,
@@ -1730,7 +1702,6 @@ impl MeshAffineTransform {
         }
     }
 
-    /// Check finite coefficients, an affine last row, and an invertible linear part.
     pub(crate) fn new(cells: [f64; 16]) -> Result<Self, String> {
         let rows: [[f64; 4]; 4] = std::array::from_fn(|row| {
             [
@@ -1750,13 +1721,10 @@ impl MeshAffineTransform {
         })
     }
 
-    /// The affine map. Admission checked every coefficient, so no second
-    /// admission is needed.
     pub(crate) fn transform(self) -> Transform {
         self.affine
     }
 
-    /// Four row-major rows.
     fn rows(self) -> [[f64; 4]; 4] {
         let [first, second, third] = self.affine.affine_rows();
         [first, second, third, self.bottom]
@@ -1778,7 +1746,6 @@ impl From<MeshAffineTransform> for [[f64; 4]; 4] {
 
 pub(crate) const MESH_COLLECTION_ENTRY_NAME: &str = "netfabb.mesh_body";
 
-/// Collection-owner record with a fixed-prefix or terminal backlink.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignMeshCollectionOwner {
     record: DesignMeshRecordIdentity,
@@ -1902,15 +1869,12 @@ impl DesignMeshCollectionOwner {
     }
 }
 
-/// Feature-scope record with its same-index closing base and owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignMeshScope {
     record: DesignMeshRecordIdentity,
     base_class_tag: DesignClassTag,
     owner_record_index: std::num::NonZeroU32,
     flagged_word: Option<u32>,
-    /// The mesh-body records that the scope lists and that are no joined body
-    /// of the collection, in list order.
     pub(crate) absent_body_records: Vec<u32>,
 }
 
@@ -2006,7 +1970,6 @@ pub(crate) struct DesignMeshFlaggedCollection {
     pub(crate) entries: Vec<DesignMeshFlaggedEntry>,
 }
 
-/// Mesh collection with its same-index nested base and complete body-reference run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignMeshCollection {
     record: DesignMeshRecordIdentity,
@@ -2099,8 +2062,6 @@ impl DesignMeshCollection {
             flagged_data,
         })
     }
-    /// Record the collection-prefix count of the bodies the collection has
-    /// received. A count equal to the listed bodies records nothing.
     pub(crate) fn with_received_count(mut self, count: u32) -> Result<Self, String> {
         if self.flagged || count < self.body_count {
             return Err(
@@ -2826,7 +2787,6 @@ impl From<DesignMeshRecordIdentity> for DesignMeshRecordIdentityWire {
     }
 }
 
-/// An indexed mesh record with a fixed byte length.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignMeshFixedRecord<const LENGTH: u64> {
     class_tag: DesignClassTag,

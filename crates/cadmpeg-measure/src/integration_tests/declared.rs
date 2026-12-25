@@ -155,8 +155,6 @@ fn a_part_target_counts_each_owned_body_once() {
     assert!(run(&cube).is_empty());
 }
 
-/// The findings and the pass work of `ir`'s declared measures, from the
-/// declared pass and from a full pass over the same bodies.
 fn declared_and_full(ir: &CadIr) -> ([Vec<Finding>; 2], [usize; 2]) {
     let resolved = crate::declared::resolve_declared(ir);
     let selection = crate::select::Selection {
@@ -202,8 +200,6 @@ fn declared_and_full(ir: &CadIr) -> ([Vec<Finding>; 2], [usize; 2]) {
     )
 }
 
-/// `ir` with the face of rank `rank` in ID order on a surface the document
-/// does not hold, and a declared solid area of its first body.
 fn with_unresolved_face(mut ir: CadIr, rank: usize) -> CadIr {
     let mut ids: Vec<String> = ir
         .geometry

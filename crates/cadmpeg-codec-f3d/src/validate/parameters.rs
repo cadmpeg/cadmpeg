@@ -5,9 +5,6 @@ use super::{design_stream, push_constant_finding, Ctx};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::HashSet;
 
-/// Validate parameter owner frames and their indexed parameter links. The
-/// companion links resolve into design-intent records, so a document without
-/// them has nothing to check.
 pub(super) fn validate_parameter_owners(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     if !ctx.holds_design_intent() {
         return;
@@ -79,7 +76,6 @@ pub(super) fn validate_parameter_owners(ctx: &Ctx<'_, '_>, findings: &mut Vec<Fi
     }
 }
 
-/// Validate parameter companion prefixes and owned recipe runs.
 pub(super) fn validate_parameter_companions(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -143,7 +139,6 @@ pub(super) fn validate_parameter_companions(ctx: &Ctx<'_, '_>, findings: &mut Ve
     }
 }
 
-/// Validate parameter record identity uniqueness.
 pub(super) fn validate_parameters(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let mut parameter_indices = HashSet::new();

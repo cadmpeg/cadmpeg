@@ -415,10 +415,8 @@ mod proof {
     use crate::feature::profile::selection::{PathCurve, PathSpan, SectionWire, SweepCurve};
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    /// The generator of the synthetic circular sweep model.
     const GENERATOR: u32 = 17;
     const RADIUS: f64 = 2.0;
-    /// The associative name of the section circle and of the one path edge.
     const SECTION: i64 = 8;
     const EDGE: i64 = 9;
 

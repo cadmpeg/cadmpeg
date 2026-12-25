@@ -28,7 +28,6 @@ fn counted_record_with_suffix(
     (integer_parameter_record(1, &values), list_end)
 }
 
-/// What the list at index 1, with items from index 2, holds up to the record end.
 #[track_caller]
 fn assert_tail_counts(
     record: &ParameterRecord,
@@ -50,8 +49,6 @@ fn assert_tail_counts(
     );
 }
 
-/// Sweeps lists that end with a whole or a partial item, each declaring
-/// `surplus` items more than are present.
 #[track_caller]
 fn assert_items_to_record_end(surplus: usize, admitted: impl Fn(usize) -> DefaultTailCount) {
     for stride in [2, 12, 20] {

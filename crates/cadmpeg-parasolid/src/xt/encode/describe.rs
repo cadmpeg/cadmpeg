@@ -7,8 +7,6 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 
-/// The leading identifier of a `Debug` rendering, which is the variant name of
-/// an enum value.
 fn variant_name(debug: &str) -> &str {
     let end = debug
         .find(|character: char| !(character.is_alphanumeric() || character == '_'))
@@ -16,8 +14,6 @@ fn variant_name(debug: &str) -> &str {
     &debug[..end]
 }
 
-/// The kind name of one solved surface carrier, with the basis chain of a
-/// placed carrier.
 pub(super) fn solved_surface_kind(geometry: &SolvedSurfaceGeometry) -> String {
     match geometry {
         SolvedSurfaceGeometry::Plane(_) => "plane".to_owned(),
@@ -34,8 +30,6 @@ pub(super) fn solved_surface_kind(geometry: &SolvedSurfaceGeometry) -> String {
     }
 }
 
-/// The kind name of one solved curve carrier, with the basis chain of a placed
-/// carrier.
 pub(super) fn solved_curve_kind(geometry: &SolvedCurveGeometry) -> String {
     match geometry {
         SolvedCurveGeometry::Line(_) => "line".to_owned(),
@@ -54,7 +48,6 @@ pub(super) fn solved_curve_kind(geometry: &SolvedCurveGeometry) -> String {
     }
 }
 
-/// The construction kind of one procedural surface.
 pub(super) fn procedural_surface_kind(
     ir: &CadIr,
     construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
@@ -69,7 +62,6 @@ pub(super) fn procedural_surface_kind(
         )
 }
 
-/// The construction kind of one procedural curve.
 pub(super) fn procedural_curve_kind(
     ir: &CadIr,
     construction: &cadmpeg_ir::ids::ProceduralCurveId,
@@ -84,8 +76,6 @@ pub(super) fn procedural_curve_kind(
         )
 }
 
-/// The kind name of one surface carrier: the solved kind, or the procedural
-/// construction kind and the kind of its solved cache.
 pub(super) fn surface_kind(ir: &CadIr, geometry: &SurfaceGeometry) -> String {
     match geometry {
         SurfaceGeometry::Solved(solved) => solved_surface_kind(solved),
@@ -103,8 +93,6 @@ pub(super) fn surface_kind(ir: &CadIr, geometry: &SurfaceGeometry) -> String {
     }
 }
 
-/// The kind name of one curve carrier: the solved kind, or the procedural
-/// construction kind and the kind of its solved cache.
 pub(super) fn curve_kind(ir: &CadIr, geometry: &CurveGeometry) -> String {
     match geometry {
         CurveGeometry::Solved(solved) => solved_curve_kind(solved),

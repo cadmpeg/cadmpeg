@@ -150,7 +150,6 @@ impl PlanarCurve {
         })
     }
 
-    /// The end `index` of [`Self::ends`].
     fn end(&self, index: usize) -> Option<FinitePoint2> {
         let parameter = match self {
             Self::Line { start, end } => return Some([*start, *end][index]),
@@ -164,8 +163,6 @@ impl PlanarCurve {
     }
 }
 
-/// The first or the last pole of `spline`, where the spline is open and ends
-/// there: the knots at that end have the full multiplicity and no more.
 fn end_pole(spline: &PcurveNurbs, index: usize) -> Option<FinitePoint2> {
     let knots = spline.knots().as_slice();
     let poles = spline.pole_rows();
@@ -183,7 +180,6 @@ fn end_pole(spline: &PcurveNurbs, index: usize) -> Option<FinitePoint2> {
     poles.point_at(pole)
 }
 
-/// The point of `spline` at an end of its knot domain.
 fn evaluated_end(
     ctx: &DecodeContext<'_>,
     spline: &PcurveNurbs,

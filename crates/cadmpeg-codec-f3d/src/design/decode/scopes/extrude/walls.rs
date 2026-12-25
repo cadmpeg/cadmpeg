@@ -15,7 +15,6 @@ use crate::records::feature::extrude::{
 };
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
 
-/// A nullable slot at `at`: the record index it names and the offset after it.
 fn nullable_slot(bytes: &[u8], at: usize, members: &[u32]) -> Option<(Option<u32>, usize)> {
     match bytes.get(at)? {
         0 => Some((None, at.checked_add(1)?)),
@@ -29,7 +28,6 @@ fn nullable_slot(bytes: &[u8], at: usize, members: &[u32]) -> Option<(Option<u32
     }
 }
 
-/// The wall location u32 at `at` and the nullable wall slot after it.
 fn wall_at(bytes: &[u8], at: usize, members: &[u32]) -> Option<(DesignExtrudeWall, usize)> {
     let location = DesignExtrudeWallLocation::from_raw(View::u32_le_at(bytes, at)?)?;
     let (owner, end) = nullable_slot(bytes, at.checked_add(4)?, members)?;
@@ -67,7 +65,6 @@ fn second_side_extent(
     }
 }
 
-/// The last type version of the Extrude scope without a thin-wall block.
 const LAST_VERSION_WITHOUT_WALLS: u32 = 6;
 
 /// Whether the scope of `prologue` stores a thin-wall block. In a scope of
@@ -84,8 +81,6 @@ pub(crate) fn stores_wall_block(
         && matches!(prologue, DesignExtrudePrologue::ReferenceAware { .. })
 }
 
-/// Read no thin-wall block in an Extrude `scope` whose type `version` stores
-/// none.
 pub(in crate::design::decode::scopes) fn withhold_absent_walls(
     scope: &mut DesignParameterScope,
     version: Option<u32>,

@@ -32,10 +32,8 @@ fn rational_grid() -> NurbsSurface {
 
 type Term = Option<([f64; 2], f64, crate::units::FinitePoint3)>;
 
-/// A draw's bounds before it, and the term it drew.
 type Draw = ((usize, Option<usize>), Option<Term>);
 
-/// Each draw, until the traversal ends.
 fn draws(mut terms: impl Iterator<Item = Term>) -> Vec<Draw> {
     let mut draws = Vec::new();
     loop {

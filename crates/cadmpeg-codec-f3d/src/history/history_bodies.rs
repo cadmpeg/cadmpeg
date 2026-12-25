@@ -29,7 +29,6 @@ const MAX_HISTORY_BODIES: usize = 64;
 // resource-cap: MAX_HISTORY_BODY_WORK = 4
 const MAX_HISTORY_BODY_WORK: usize = 1 << 21;
 
-/// A body slot of the history state that a feature results in.
 struct Want {
     /// The position of the scope of the feature.
     scope: usize,
@@ -40,8 +39,6 @@ struct Want {
     slot: i64,
 }
 
-/// Captures the result body of each Derived Base scope whose body decodes at
-/// the scope's own history state.
 pub(crate) fn derived_base_snapshots(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -196,9 +193,6 @@ pub(super) fn output_history<'a>(
     matches.next().is_none().then_some(history.id.as_str())
 }
 
-/// The record revisions of the states that wants read, held from the walk that
-/// reaches them to the last want that reads them. The history of a want holds
-/// one state of its number.
 struct StateTables {
     /// The position of the last want of each source and state.
     last_use: HashMap<(usize, i64), usize>,
@@ -219,10 +213,6 @@ impl StateTables {
         }
     }
 
-    /// The table of the state of `want`, the want at `position`, or `None`
-    /// where its history holds no such state. A walk of `history` for it also
-    /// holds the tables of the states that later wants read, up to
-    /// [`MAX_HISTORY_BODY_WORK`] rows.
     fn at(
         &mut self,
         position: usize,
@@ -269,7 +259,6 @@ impl StateTables {
         }
     }
 
-    /// Drops the table that no want after `position` reads.
     fn release(&mut self, position: usize, want: &Want) {
         let key = (want.source, want.state);
         if self.last_use.get(&key) == Some(&position) {
@@ -280,10 +269,6 @@ impl StateTables {
     }
 }
 
-/// Reads the body of each of `wants`, in their order, at its state of its
-/// history in `sources`. `open` gives the header and the length of the stream
-/// of a source. Returns the position of the want and the kind of each body
-/// that decodes.
 fn read_kinds(
     ctx: &DecodeContext<'_>,
     sources: &[&AsmHistory],
@@ -361,7 +346,6 @@ pub(super) fn archive_subtypes(
         .with_save_format_version(version)
 }
 
-/// Materialize the sorted full record table from a hashed slot-to-revision map.
 pub(super) fn materialize_hashed_table<'a>(
     versions: &crate::history_records::fast_map::FastMap<i64, i64>,
     archive: &'a crate::history_records::archive::HistoricalRecordArchive,
@@ -390,9 +374,6 @@ pub(super) fn materialize_hashed_table<'a>(
     Some(records)
 }
 
-/// Extract the closed subset of live records reachable from `body_slot`
-/// (plus `asmheader` at slot 0 when present) so decoding one history body
-/// avoids decoding every other body in the state.
 fn body_record_closure<'a>(
     versions: &crate::history_records::fast_map::FastMap<i64, i64>,
     archive: &'a crate::history_records::archive::HistoricalRecordArchive,
@@ -511,8 +492,6 @@ fn body_record_closure<'a>(
     Some(records)
 }
 
-/// The kind of the body at `slot`, when its records are closed and their
-/// topology is valid.
 fn read_kind(
     ctx: &DecodeContext<'_>,
     (archive, versions): (
@@ -580,7 +559,6 @@ fn read_kind(
         .unwrap_or_else(|limit| Err(Unbuilt::Bounded(limit))))
 }
 
-/// Why a requested body was not read.
 enum Unbuilt {
     /// The state does not decode, or its body is not closed.
     Undecoded,

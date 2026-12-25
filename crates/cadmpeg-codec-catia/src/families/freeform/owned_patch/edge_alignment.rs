@@ -41,10 +41,6 @@ fn solved_lift(surface: &SolvedSurfaceGeometry, uv: Point2) -> Option<Point3> {
         .map(FinitePoint3::get)
 }
 
-/// The pcurve of `curve` through the surface parameters `uv_at`, fitted at the
-/// first of `tolerances` that a fit reaches, and the largest distance between
-/// `curve` and the `lift` of the pcurve at [`LOCUS_STEPS`] even steps. Absent
-/// where that distance exceeds `max_lift`.
 fn fit_on_surface(
     curve: &NurbsCurve,
     uv_at: impl Fn(f64) -> Option<[f64; 3]>,

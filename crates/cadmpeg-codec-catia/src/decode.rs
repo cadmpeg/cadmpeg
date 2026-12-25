@@ -44,17 +44,6 @@ use crate::presentation;
 use crate::product::structure::Structure;
 use crate::sketch;
 
-/// Decodes a `.CATPart` reader into an IR document and decode report.
-///
-/// When [`DecodeOptions::container_only`] is set, the result contains source
-/// metadata and container diagnostics without entity decoding.
-///
-/// Otherwise each route in [`crate::families::ROUTES`] whose applicability
-/// predicate accepts the scanned variant is tried in table order; the first to
-/// return a model wins, a `None` falls through to the next applicable route, and
-/// exhausting the table yields the metadata-only fallback. A standard result
-/// with no faces, edges, or surfaces can be merged with a wire result. The
-/// standard points remain unlinked to the wire edges.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -235,10 +224,6 @@ fn merge_standard_with_wire(
     Ok(standard)
 }
 
-/// Decodes `root` over `routes`, the ordered fall-back table.
-///
-/// `routes` is a parameter so a test can drive the router with a table whose
-/// behaviour it states: the production call passes [`families::ROUTES`].
 fn decode_over_routes(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -356,20 +341,13 @@ fn decode_over_routes(
     )
 }
 
-/// Largest distance between a transferred vertex and its stored row.
 const NESTED_SPINE_ROW_REACH_MM: f64 = 1.0e-5;
 
-/// Largest distance between a vertex of an E5 result and the vertex of the
-/// nested body that stands for it.
 const NESTED_SPINE_E5_VERTEX_REACH_MM: f64 = 2.0e-3;
 
-/// Distances that the check of a nested body can compute. A body that needs
-/// more is no evidence for the part.
 // resource-cap: MAX_NESTED_SPINE_ROW_COMPARISONS = 4
 const MAX_NESTED_SPINE_ROW_COMPARISONS: usize = 1 << 24;
 
-/// Whether an E5 result has no face, lacks a face or a face surface, or is one
-/// of several candidates.
 fn e5_result_is_incomplete(output: &families::FamilyOutput) -> bool {
     output.ir.geometry.faces.is_empty()
         || output.report.losses.iter().any(|loss| {
@@ -423,8 +401,6 @@ fn nested_spine_after_incomplete_e5(
     Ok(Some((nested_variant, nested)))
 }
 
-/// Why the nested body does not stand for an E5 result with faces, or `None`
-/// when it has no fewer faces and a vertex at each vertex of the result.
 fn e5_result_conflict(
     e5: &families::FamilyOutput,
     nested: &families::FamilyOutput,
@@ -444,8 +420,6 @@ fn e5_result_conflict(
     .then_some("it has no vertex at a vertex of the E5 result")
 }
 
-/// Why the nested body is not evidence for this part, or `None` when its
-/// boundary graph closes and every vertex lies on a stored vertex row.
 fn nested_spine_conflict(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -479,7 +453,6 @@ fn nested_spine_conflict(
     )
 }
 
-/// Whether each point is at most `reach` from a row.
 fn points_lie_on_rows(points: impl Iterator<Item = Point3>, rows: &[Point3], reach: f64) -> bool {
     let grid = PointGrid::<_, 3>::of(reach, rows.iter().copied());
     let budget = WorkBudget::new(MAX_NESTED_SPINE_ROW_COMPARISONS);
@@ -2631,8 +2604,6 @@ fn finish_decode(
     Ok(decoded)
 }
 
-/// The losses of the parameter sets, the design tables, and the relations
-/// other than formulas.
 fn knowledge_losses(
     transfer: &formula::FormulaTransfer,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -2711,7 +2682,6 @@ fn knowledge_losses(
     losses
 }
 
-/// Modeling scope of a part's decoded object graphs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ModelingGraphScope {
     /// No outer container declarations: every object graph is in modeling scope.
@@ -2723,7 +2693,6 @@ pub(crate) enum ModelingGraphScope {
 }
 
 impl ModelingGraphScope {
-    /// Reports whether an object graph identity is inside the modeling scope.
     pub(crate) fn contains(&self, graph: &str) -> bool {
         match self {
             Self::Unscoped => true,
@@ -2732,12 +2701,10 @@ impl ModelingGraphScope {
         }
     }
 
-    /// Reports whether no outer container declaration bounds the modeling scope.
     pub(crate) fn is_unscoped(&self) -> bool {
         matches!(self, Self::Unscoped)
     }
 
-    /// Returns the number of scoped graphs among `decoded` decoded graphs.
     fn graph_count(&self, decoded: usize) -> usize {
         match self {
             Self::Unscoped => decoded,
@@ -2772,11 +2739,6 @@ fn modeling_graph_scope(
     })
 }
 
-/// The single site that finishes a decode and records dialect admission loss.
-///
-/// Identity is authored once from the match classified at the decode entry;
-/// the sealed wrapper stamps it onto the report. This function merges the
-/// container-level notes and records dialect loss from that same match.
 fn decode_result(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -2892,7 +2854,6 @@ fn decode_result(
     })
 }
 
-/// The root definition of the document, stated where the model holds none.
 fn state_root<'i>(
     ctx: &DecodeContext<'_>,
     ir: &'i mut CadIr,
@@ -2904,7 +2865,6 @@ fn state_root<'i>(
     )
 }
 
-/// The records that state how a document shows.
 struct PresentationSource<'a, 'n> {
     native: &'n CatiaNative,
     named: &'a NamedRecords<'n>,
@@ -2917,10 +2877,6 @@ struct PresentationSource<'a, 'n> {
     selected: &'a crate::appearance::SelectedFaces,
 }
 
-/// Give each transferred body the name, the visibility, the color and the
-/// material that the part stores for it, and each design record and product
-/// component its color.
-/// Returns the record that owns each body, in body order.
 fn transfer_presentation(
     ctx: &DecodeContext<'_>,
     tree: Option<&container::scene_tree::SceneTree>,
@@ -3053,7 +3009,6 @@ fn transfer_presentation(
     Ok(places.into_iter().map(|place| place.owner).collect())
 }
 
-/// The name and the number of each entry, or `none`.
 fn tally<K: std::fmt::Display>(counts: &BTreeMap<K, usize>) -> String {
     if counts.is_empty() {
         return "none".to_owned();

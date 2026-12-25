@@ -33,7 +33,6 @@ fn assert_unsupported_dialect(
     assert_eq!(message, expected_message);
 }
 
-/// Fail unless the parse refuses `source` with an error that states `message`.
 #[track_caller]
 fn assert_refused(source: &str, message: &str) {
     let error =

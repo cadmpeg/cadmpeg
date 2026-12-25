@@ -102,18 +102,13 @@ impl DoubleForm {
     }
 }
 
-/// Common typed header preceding tag-specific datum-plane construction data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DatumPlanePayloadHeader {
-    /// Payload control byte.
     pub(crate) control: u8,
-    /// Declared construction count.
     pub(crate) declared_count: u8,
-    /// Tag selecting the following construction branch.
     pub(crate) branch_tag: u8,
 }
 
-/// Exact construction references without redundant source positions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DatumPlaneBranch<B> {
     Single {
@@ -154,7 +149,6 @@ impl<B> DatumPlaneBranch<B> {
     }
 }
 
-/// A complete construction prefix whose reference locations derive from one origin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DatumPlaneFrame<B> {
     origin: u64,
@@ -260,7 +254,6 @@ impl DatumPlaneFrame<()> {
     }
 }
 
-/// Decode the common header of a bounded `DATUM_PLANE` payload.
 pub(crate) fn datum_plane_payload_header(
     record: OperationPayload<'_>,
 ) -> Option<DatumPlanePayloadHeader> {
@@ -279,7 +272,6 @@ pub(crate) fn datum_plane_payload_header(
     })
 }
 
-/// Decode exact descriptor/object grammar with a retained part-local class selector.
 pub(crate) fn datum_plane_descriptor_reference_branch(
     record: OperationPayload<'_>,
 ) -> Option<DatumPlaneFrame<()>> {
@@ -305,7 +297,6 @@ pub(crate) fn datum_plane_descriptor_reference_branch(
     )
 }
 
-/// Decode either exact tag-`29` two-reference branch form.
 pub(crate) fn datum_plane_double_reference_branch(
     record: OperationPayload<'_>,
 ) -> Option<DatumPlaneFrame<()>> {

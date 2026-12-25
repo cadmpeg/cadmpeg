@@ -28,7 +28,6 @@ const SKETCH: u32 = 100;
 const CURVE: u64 = 11;
 const ORIGIN: u64 = 600;
 
-/// The type of the one selection.
 #[derive(Clone, Copy)]
 enum Selection {
     Entity,
@@ -36,7 +35,6 @@ enum Selection {
     Other,
 }
 
-/// The order of the reference table after its `RotateAngle` owner.
 #[derive(Clone, Copy)]
 enum Table {
     PlacementFirst,
@@ -47,7 +45,6 @@ enum Table {
     PlacementLast,
 }
 
-/// The one stored fact a case changes from the rule's form.
 #[derive(Clone, Copy, PartialEq)]
 enum Alter {
     Nothing,
@@ -70,7 +67,6 @@ fn local(record: u32) -> PlacementReference {
     PlacementReference::new(0, bytes).unwrap()
 }
 
-/// The plane inputs and losses of a work plane with `ref_type`.
 fn stated(
     ref_type: u32,
     selection: Selection,
@@ -80,7 +76,6 @@ fn stated(
     outcome(&document(ref_type, selection, table, alter))
 }
 
-/// A document of one work plane with `ref_type`.
 fn document(ref_type: u32, selection: Selection, table: Table, alter: Alter) -> Document {
     use crate::design::decode::placement_construction::work_planes::bind;
 
@@ -190,7 +185,6 @@ fn document(ref_type: u32, selection: Selection, table: Table, alter: Alter) -> 
     document
 }
 
-/// The plane inputs and losses of the work plane of `document`.
 fn outcome(document: &Document) -> (Vec<ConstructionInput>, Vec<LossNote>) {
     let stated = document.stated();
     let FeatureOperation::Datum(datum) = stated.operation else {
@@ -202,7 +196,6 @@ fn outcome(document: &Document) -> (Vec<ConstructionInput>, Vec<LossNote>) {
     (plane.inputs, stated.losses)
 }
 
-/// The record that the first pick of `input` names.
 fn named_record(input: &ConstructionInput) -> Option<i64> {
     let Some(InputReference::Picks(selection)) = &input.reference else {
         return None;
@@ -346,8 +339,6 @@ fn a_one_selection_work_plane_of_another_form_stays_unread() {
     }
 }
 
-/// Add an earlier planar sketch at `origin` with `x_axis` and `y_axis` whose
-/// curve `CURVE` is `curve`, and return the entity.
 fn add_sketch(
     document: &mut Document,
     origin: [f64; 3],
@@ -450,7 +441,6 @@ fn add_sketch(
     entity
 }
 
-/// The target of the one pick of `input`.
 fn target(input: &ConstructionInput) -> PickTarget {
     let Some(InputReference::Picks(selection)) = &input.reference else {
         panic!("a picked line")
@@ -464,8 +454,6 @@ fn target(input: &ConstructionInput) -> PickTarget {
     pick.target.clone()
 }
 
-/// Set the solved frame of the work plane of `document`, with the stored
-/// origin in centimeters.
 fn set_frame(document: &mut Document, normal_axis: usize, origin: [f64; 3]) {
     let mut rows = [[0.0; 4]; 4];
     for (column, axis) in [(0, normal_axis + 1), (1, normal_axis + 2), (2, normal_axis)] {
@@ -481,7 +469,6 @@ fn set_frame(document: &mut Document, normal_axis: usize, origin: [f64; 3]) {
         .work_plane_transform = rows.try_into().unwrap();
 }
 
-/// Record `inputs` as the read selections of the work plane of `document`.
 fn record_inputs(document: &mut Document, inputs: Vec<DesignWorkPlaneInput>) {
     document.records.design_parameter_scopes[0]
         .work_plane_frame_mut()
@@ -634,8 +621,6 @@ fn a_line_angle_work_plane_names_the_origin_axis_that_its_solved_frame_holds() {
     }
 }
 
-/// Register one component origin: the X, Y, and Z axes from `ORIGIN`, then the
-/// XY, XZ, and YZ planes.
 fn add_origin_types(document: &mut Document) {
     let component = "21F379C8-CAFD-4985-B461-767673A4C502";
     for (offset, guid, base, module, entities) in [
@@ -706,9 +691,6 @@ fn a_work_plane_that_no_rule_reads_names_its_placement_ref_type() {
     }
 }
 
-/// Add the `WorkAxis` scope at the record after `identity`, whose line runs
-/// along `displacement` from `origin` in centimeters, list `identity` as an
-/// axis entity, and return the pick of the scope.
 fn add_work_axis(
     document: &mut Document,
     identity: u32,

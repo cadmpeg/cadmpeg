@@ -24,7 +24,6 @@ fn decode_curve(record: &cadmpeg_asm::sab::Record) -> Option<CurveGeometry> {
     cadmpeg_asm::brep::geometry::decode_curve(record)
 }
 
-/// Edits that change no geometry.
 pub(super) const NO_EDITS: GeometryEdits<'static> = GeometryEdits {
     positions: &BTreeMap::new(),
     lines: &BTreeMap::new(),
@@ -53,7 +52,6 @@ pub(super) const NO_EDITS: GeometryEdits<'static> = GeometryEdits {
     tolerant_vertices: &BTreeMap::new(),
 };
 
-/// The records of a generated stream of eight-byte references.
 fn framed(bytes: &[u8]) -> Vec<Record> {
     sab::frame(
         bytes,
@@ -64,7 +62,6 @@ fn framed(bytes: &[u8]) -> Vec<Record> {
     .expect("generated records")
 }
 
-/// The first record of `bytes` after `edits` patch the stream.
 fn patched_record(bytes: &mut [u8], edits: &GeometryEdits<'_>) -> Record {
     let records = framed(bytes);
     patch_framed_geometry(bytes, &records, edits).expect("generated geometry edit");
@@ -146,7 +143,6 @@ fn generated_straight_record_patches_by_token_boundaries() {
     );
 }
 
-/// The record of the curve holds two poles, and the edit has three.
 #[test]
 fn a_refused_spline_edit_names_the_edited_curve() {
     use cadmpeg_asm::test_support::carrier::{put_double, put_int, put_name};

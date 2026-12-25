@@ -53,7 +53,6 @@ impl ExtrudeProfileReferenceField {
     }
 }
 
-/// Decode the unique witnessed profile-reference field in an `EXTRUDE` payload.
 pub(crate) fn extrude_profile_references(
     record: OperationPayload<'_>,
 ) -> Option<ExtrudeProfileReferenceField> {

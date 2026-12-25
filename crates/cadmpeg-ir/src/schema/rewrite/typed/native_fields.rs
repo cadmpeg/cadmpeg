@@ -20,7 +20,6 @@ pub fn rewrite_field<Owner, Field: RewriteIdentities>(
     }
 }
 
-/// The member `name` of the object `value`, where it states a value.
 fn stated_field<'v>(value: &'v mut Value, name: &str) -> Option<&'v mut Value> {
     let Value::Object(fields) = value else {
         return None;
@@ -28,7 +27,6 @@ fn stated_field<'v>(value: &'v mut Value, name: &str) -> Option<&'v mut Value> {
     fields.get_mut(name).filter(|value| !value.is_null())
 }
 
-/// Rewrite an owner-declared native identity field without touching display text.
 pub(crate) fn rewrite_reference(
     value: &mut Value,
     name: &str,
@@ -54,7 +52,6 @@ pub(crate) fn rewrite_reference(
     Ok(())
 }
 
-/// Native link fields preserve their string wire shape while owning identity semantics.
 pub(crate) trait FullFidelityReference: Sized {
     fn rewrite(self, map: &mut IdentityMap<'_>) -> Result<Self, CodecError>;
 

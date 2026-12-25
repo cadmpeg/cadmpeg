@@ -45,8 +45,6 @@ fn revisions(revision: i64) -> Revisions {
     [(7, revision), (10, 10), (30, 30)].into_iter().collect()
 }
 
-/// The delta of the step from `before` to `after`, the head of its history,
-/// over the current geometry `current`.
 #[track_caller]
 fn stepped(
     before: &Topology,
@@ -214,8 +212,6 @@ fn stepper_keeps_the_first_targets_head_revisions_across_steps() {
     }
 }
 
-/// The changes of a history that steps into the states `into` from the head
-/// state 9, and the comparison work it leaves of `limit`.
 fn steps_into(into: &[i64], limit: usize) -> (Vec<Change>, usize) {
     let current = topology(edge(31, 20.0));
     let names = HashSet::new();
@@ -239,7 +235,6 @@ fn steps_into(into: &[i64], limit: usize) -> (Vec<Change>, usize) {
     (stepper.finish().changes, budget.remaining())
 }
 
-/// A want of the state `state` that keeps the consumed bodies `consumed`.
 fn keeping(state: i64, consumed: &[u64]) -> Want {
     Want {
         state,
@@ -247,9 +242,6 @@ fn keeping(state: i64, consumed: &[u64]) -> Want {
     }
 }
 
-/// The pairs of consecutive wants of `walk` whose step a segment worker
-/// takes, for the targets `into` after the head state 9, once the states
-/// `taken` are handed over.
 fn compacted(into: &[Want], taken: &[Want], walk: &[Want]) -> Vec<(Want, Want)> {
     let current = topology(edge(31, 20.0));
     let names = HashSet::new();

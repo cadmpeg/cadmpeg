@@ -29,15 +29,12 @@ fn circle(center: (f64, f64), radius: f64) -> PlanarCurve {
     }
 }
 
-/// [`square`] and a circle apart from it.
 fn two_regions() -> Source {
     let mut sketch = square();
     sketch.entity("apart", circle((3.0 * SIDE, 0.0), SIDE / 2.0), &[]);
     sketch
 }
 
-/// [`square`] and a line across its middle, from the middle of `l1` to the
-/// middle of `l3`.
 fn divided() -> Source {
     let mut sketch = square();
     sketch.entity(
@@ -87,7 +84,6 @@ fn picks(targets: Vec<PickTarget>) -> Picks<cadmpeg_ir::design::selection::Order
     )
 }
 
-/// Lets each extrude of `ir` pick `targets`.
 fn select(ir: &mut CadIr, targets: &[PickTarget]) {
     for feature in &mut ir.design.features {
         if let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation {
@@ -102,8 +98,6 @@ fn selecting(sketch: Source, targets: &[PickTarget]) -> CadIr {
     ir
 }
 
-/// The number of curves of the loops of the profile of each decoded
-/// extrude: exterior, then holes.
 fn decoded_loops(decoded: &CadIr) -> Vec<Vec<Vec<usize>>> {
     decoded
         .design
@@ -134,8 +128,6 @@ fn decoded_loops(decoded: &CadIr) -> Vec<Vec<Vec<usize>>> {
         .collect()
 }
 
-/// Asserts that the design writes the extrude with the square as its
-/// profile.
 fn writes_the_square(ir: &CadIr) {
     let (report, decoded) = write(ir);
     assert_eq!(
@@ -147,7 +139,6 @@ fn writes_the_square(ir: &CadIr) {
     assert_eq!(decoded_loops(&decoded), [vec![vec![4]]]);
 }
 
-/// Asserts that the design charges the extrude with `reason`.
 fn charges(ir: &CadIr, reason: &str) {
     let (report, decoded) = write(ir);
     assert!(!kinds(&decoded).contains(&"extrude"));
@@ -298,7 +289,6 @@ fn line(start: (f64, f64), end: (f64, f64)) -> PlanarCurve {
     }
 }
 
-/// A parabola about `center` that `regions` does not read.
 fn parabola(center: (f64, f64)) -> PlanarCurve {
     PlanarCurve::Parabola {
         vertex: point2(center.0, center.1),
@@ -308,7 +298,6 @@ fn parabola(center: (f64, f64)) -> PlanarCurve {
     }
 }
 
-/// An ellipse about `center` within a tenth of the square's side.
 fn ellipse(center: (f64, f64)) -> PlanarCurve {
     PlanarCurve::Ellipse {
         center: point2(center.0, center.1),

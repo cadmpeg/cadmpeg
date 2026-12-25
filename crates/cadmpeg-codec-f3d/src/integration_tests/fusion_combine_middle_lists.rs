@@ -14,8 +14,6 @@ use crate::test_support::history_stream::DesignScale;
 use crate::test_support::native_fixture::{decode_full, f3d_native};
 use crate::F3dCodec;
 
-/// The native operation of the one Combine scope of a corpus file and the
-/// decode loss codes.
 fn combine_operation(bytes: &[u8]) -> (Value, Vec<String>) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())

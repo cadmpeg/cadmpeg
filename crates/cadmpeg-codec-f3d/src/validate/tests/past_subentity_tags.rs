@@ -2,7 +2,6 @@
 
 use crate::test_support::native_fixture::f3d_native_mut;
 
-/// Whether the tag group `id` on `target` has an invalid target.
 fn refused(id: &str, target: Option<&str>) -> bool {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let held = ir.geometry.faces[0].id.as_str().to_owned();

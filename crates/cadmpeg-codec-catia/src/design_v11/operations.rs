@@ -35,14 +35,11 @@ use super::datums;
 use super::selections::{self, unread_construction, Place};
 use crate::operation::{BooleanKind, Curve, Effect, Operation, ToolBody};
 
-/// The design operation and whether the feature leaves a stored operand unread.
 pub(super) struct Stated {
     pub(super) operation: FeatureOperation,
     pub(super) unstated: Option<Unstated>,
 }
 
-/// The design operation of `operation` at `place`. `options` are the options
-/// of an operation that the decoder admits from a design object.
 pub(super) fn design(
     operation: &Operation,
     place: Place<'_>,
@@ -297,7 +294,6 @@ fn feature_operation(
     })
 }
 
-/// The class of the native placeholder for a member whose record is unread.
 const PLACEHOLDER_CLASS: &str = "feature";
 
 fn native(class: &str) -> Result<FeatureOperation, CodecError> {
@@ -311,8 +307,6 @@ const fn unread<O: MemberOrder>(place: Place<'_>) -> Selection<O> {
     selections::unread(place.anchor())
 }
 
-/// A solid feature of a body combines with that body, and the first of a
-/// body with no material makes the body.
 pub(super) const fn boolean(effect: Effect, place: Place<'_>) -> Boolean {
     match (effect, place) {
         (Effect::Add, Place::Body { first: true, .. }) => Boolean::NewBody,
@@ -321,9 +315,6 @@ pub(super) const fn boolean(effect: Effect, place: Place<'_>) -> Boolean {
     }
 }
 
-/// The field of a solid feature's `NewBody`. The file stores no Boolean: the
-/// value follows from the order of the body's members. A class that makes a
-/// sheet or a surface states its own.
 pub(super) fn inferred_boolean(operation: &FeatureOperation) -> Option<&'static str> {
     const OUTPUT: &str = "definition.operation.value.output.boolean";
     const RIB: &str = "definition.operation.value.boolean";
@@ -515,8 +506,6 @@ fn knit(solid: Option<Solidify>, boolean: Option<Boolean>, place: Place<'_>) -> 
     }))
 }
 
-/// A Boolean acts on the body that lists it and absorbs its tool, whose
-/// result it picks at the tool's rollback position.
 fn combine(
     kind: BooleanKind,
     tool: Option<&ToolBody>,

@@ -4,14 +4,12 @@ use crate::records::feature::work_geometry::DesignWorkPointInput;
 use cadmpeg_core::serde_erase::json;
 use serde_json::Value;
 
-/// `wire` is admitted as a work-point input and written back unchanged.
 #[track_caller]
 fn assert_input_round_trips(wire: &Value) {
     let admitted: DesignWorkPointInput = json::from_value(wire.clone()).unwrap();
     assert_eq!(&json::to_value(admitted).unwrap(), wire);
 }
 
-/// Each change alone to `wire`'s carrier selection is refused.
 #[track_caller]
 fn assert_selection_changes_refused(wire: &Value, changes: &[(&str, u32)]) {
     for &(field, value) in changes {

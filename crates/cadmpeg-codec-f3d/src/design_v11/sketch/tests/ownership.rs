@@ -18,8 +18,6 @@ fn tail(state: i64, history: Option<&'static str>) -> Tail<'static> {
     }
 }
 
-/// A timeline of two items, whose tails store the states 10 and 20 of one
-/// history, and the tails of those items and of the owner `owner`.
 fn two_items(owner: Option<Tail<'static>>) -> (timeline::Projected, Tails<'static>) {
     let mut projected = timeline::Projected::default();
     projected.containers.push(Container::Ordered {
@@ -360,9 +358,6 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
     assert_eq!(findings_of(&ir), 0);
 }
 
-/// The order of the timeline of [`two_items`] after it takes the owner of the
-/// sketch, whose scope stores no tail, and the losses, where the item at the
-/// record `item` lists the sketch.
 fn listed_by(item: u64) -> (Vec<String>, usize) {
     let (mut projected, tails) = two_items(None);
     let mut owner = unresolved_sketch(OWNER);

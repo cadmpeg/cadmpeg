@@ -14,7 +14,6 @@ use super::constraints::Constraints;
 use super::paths::Step;
 use crate::wire::stored_identity::StoredIdentity;
 
-/// The records of one document that state its product structure.
 pub(super) trait Store {
     /// The root definition.
     fn root(&self) -> Option<u32>;
@@ -27,26 +26,21 @@ pub(super) trait Store {
     fn instance(&self, entity_id: u32) -> Result<Option<Instance>, CodecError>;
 }
 
-/// One definition and the identities that it lists as its components.
 pub(super) struct StoredDefinition {
     pub(super) name: Option<String>,
     pub(super) part_number: Option<String>,
     pub(super) texts: Texts,
     pub(super) user_values: Vec<UserValue>,
-    /// `None` for a member that is not an entity of the document.
     pub(super) components: Vec<Option<u32>>,
 }
 
-/// The descriptive texts of a definition.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Texts {
     pub(super) description: Option<String>,
-    /// The other texts by the name of their property.
     pub(super) others: Vec<(&'static str, String)>,
 }
 
 impl Texts {
-    /// The texts among those that `text` gives for the property names.
     pub(super) fn of(text: impl Fn(&str) -> Option<String>) -> Self {
         Self {
             description: text("_DescriptionRef"),
@@ -58,31 +52,20 @@ impl Texts {
     }
 }
 
-/// A value record that the user added to a definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UserValue {
     pub(crate) entity_id: u32,
     pub(crate) name: String,
-    /// The value repeats a parameter of another document.
     pub(crate) external: bool,
 }
 
-/// The product definitions that a path of instances from the root reaches.
-/// No definition is placed inside itself.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Structure {
-    /// The root definition first.
     pub(super) definitions: Vec<Definition>,
-    /// At least one listed instance is not in `definitions`.
     pub(super) unread_instances: bool,
     pub(super) constraints: Constraints,
-    /// The object graph that stores the product. `None` for a legacy run.
     pub(super) graph: Option<String>,
-    /// The instances inside a component that the graph states for one place of
-    /// the component.
     pub(super) contextual: Vec<Contextual>,
-    /// The instances inside a component that state something for one place of
-    /// it which `contextual` does not hold.
     pub(super) unread_contextual: usize,
 }
 
@@ -140,15 +123,12 @@ impl Structure {
         self.graph.as_deref()
     }
 
-    /// The user's values of the definitions.
     pub(crate) fn user_values(&self) -> impl Iterator<Item = &UserValue> {
         self.definitions
             .iter()
             .flat_map(|definition| &definition.user_values)
     }
 
-    /// The number of values of the instances that repeat a parameter of another
-    /// document.
     pub(crate) fn external_instance_values(&self) -> usize {
         self.instances()
             .map(|instance| instance.external_values)
@@ -161,8 +141,6 @@ impl Structure {
             .flat_map(|definition| &definition.instances)
     }
 
-    /// Drop every definition on or behind a placement cycle, and the
-    /// instances that place one.
     fn drop_cycles(&mut self) {
         let Some(root) = self.definitions.first().map(|root| root.entity_id) else {
             return;
@@ -207,7 +185,6 @@ impl Structure {
     }
 }
 
-/// One product definition stored in the document.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Definition {
     pub(super) entity_id: u32,
@@ -218,29 +195,20 @@ pub(super) struct Definition {
     pub(super) instances: Vec<Instance>,
 }
 
-/// One component instance of a definition.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Instance {
-    /// Later insertions have higher identities.
     pub(super) entity_id: u32,
     pub(super) name: Option<String>,
     pub(super) component: Component,
-    /// The component's part number when the instance was inserted.
     pub(super) recorded_part_number: Option<String>,
-    /// The kind of a component of another document.
     pub(super) document_kind: Option<ProductDefinitionKind>,
     pub(super) placement: Placement,
-    /// The explicit show state.
     pub(super) visible: Option<bool>,
     pub(super) activation: Activation,
-    /// The description and the user's values, by name.
     pub(super) attributes: Vec<(String, Option<AttributeValue>)>,
-    /// The attributes that repeat a parameter of another document.
     pub(super) external_values: usize,
 }
 
-/// Whether an instance states that it is part of the product and of the bill
-/// of materials.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Activation {
     pub(super) component: Option<bool>,
@@ -252,38 +220,30 @@ impl Activation {
         [self.component, self.bill_of_materials].contains(&Some(false))
     }
 
-    /// Whether the instance is left out of the product, where it states that.
     pub(super) fn suppressed(self) -> Option<bool> {
         self.component.map(|active| !active)
     }
 }
 
-/// An instance inside the component of another instance.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Contextual {
     pub(super) entity_id: u32,
-    /// The instances from a definition of the document to this one.
     pub(super) path: Vec<Step>,
     pub(super) state: ContextualState,
 }
 
-/// What the graph states for one place of an instance.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct ContextualState {
     pub(super) transform: Option<Transform>,
-    /// The explicit show state.
     pub(super) visible: Option<bool>,
     pub(super) activation: Activation,
 }
 
 impl ContextualState {
-    /// Whether an override of the instance holds a part of the state.
     pub(super) fn overrides(self) -> bool {
         self.transform.is_some() || self.visible.is_some() || self.activation.component.is_some()
     }
 
-    /// Whether the instance states that it is not in the bill of materials. No
-    /// override holds this state.
     pub(super) fn leaves_bill_of_materials(self) -> bool {
         self.activation.bill_of_materials == Some(false)
     }
@@ -298,7 +258,6 @@ impl Instance {
     }
 }
 
-/// Where an instance places its component.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Placement {
     /// The transform that the representation stores.
@@ -323,7 +282,6 @@ impl Placement {
     }
 }
 
-/// What an instance places.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Component {
     /// The definition of this document with this entity identity.
@@ -341,7 +299,6 @@ pub(super) enum Component {
     Unread(UnreadLink),
 }
 
-/// A component link that names no definition.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum UnreadLink {
     /// An entity of the document that is not a definition.
@@ -350,7 +307,6 @@ pub(super) enum UnreadLink {
     Identity(Vec<u8>),
 }
 
-/// The identity of a definition in another document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct DocumentLink {
     pub(super) document: [u8; 16],
@@ -359,7 +315,6 @@ pub(super) struct DocumentLink {
 }
 
 impl DocumentLink {
-    /// The link that a stored identity states.
     pub(super) fn from_identity(identity: &[u8]) -> Option<Self> {
         let identity = StoredIdentity::read(identity)?;
         Some(Self {
@@ -370,15 +325,12 @@ impl DocumentLink {
     }
 }
 
-/// A stored text that is not blank.
 pub(super) fn stated(text: &str) -> Option<String> {
     (!text.trim().is_empty()).then(|| text.to_owned())
 }
 
-/// The property of an instance that describes it.
 pub(super) const DESCRIPTION: &str = "_DescriptionInst";
 
-/// The attribute that a stored [`DESCRIPTION`] gives its instance.
 pub(super) fn description(text: Option<String>) -> Option<(String, Option<AttributeValue>)> {
     Some((DESCRIPTION.to_owned(), Some(AttributeValue::String(text?))))
 }

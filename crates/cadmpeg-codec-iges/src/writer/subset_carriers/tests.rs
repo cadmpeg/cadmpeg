@@ -26,9 +26,6 @@ fn construction_id() -> ProceduralCurveId {
     ProceduralCurveId::try_from("test:model:construction#cut".to_owned()).expect("identity grammar")
 }
 
-/// A document with the line `cut.source` along x, and the curve `cut`, its
-/// subset over `[2, 5]` carried by the subset's local cache with no
-/// interval.
 fn subset() -> (CadIr, CurveId) {
     let mut ir = CadIr::empty();
     let source_id = curve_id("cut.source");

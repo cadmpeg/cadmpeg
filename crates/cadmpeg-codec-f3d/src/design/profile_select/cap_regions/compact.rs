@@ -177,9 +177,6 @@ pub(in crate::design::profile_select) fn selection_agrees(
     ))
 }
 
-/// The pieces of the outline between the part of `plane` that the transition
-/// changed and the part it left, when they cover the boundaries of the
-/// `covered` regions exactly. `None` when they do not.
 fn changed_outline(
     plane: &PlaneSides,
     sampled: &[super::Sampled<'_>],
@@ -229,8 +226,6 @@ fn changed_outline(
     Ok(Some(cap.pieces))
 }
 
-/// A lateral face that a transition deletes: its carrier and the heights of
-/// its vertices above the sketch plane.
 struct DeletedSide {
     carrier: SideCarrier,
     low: f64,
@@ -297,8 +292,6 @@ fn unit(vector: Vector3) -> Option<Vector3> {
     (norm > 0.0).then(|| vector.scale(1.0 / norm))
 }
 
-/// The lateral faces among `faces` in `before`: faces on a plane or
-/// cylinder carrier that is not parallel to the sketch.
 fn deleted_sides(
     before: &AsmHistoricalTopology,
     faces: &[i64],
@@ -692,9 +685,6 @@ fn signed_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
     blind_interval(travel)
 }
 
-/// The signed heights along the profile normal where a blind one-sided travel
-/// starts and ends: `(0, signed length)` from the profile plane, and
-/// `(offset, offset + signed length)` from an offset plane.
 pub(super) fn blind_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
     let [near, far] = travel.heights()?;
     matches!(travel.sides, TravelSides::One(_)).then_some((near, far))
@@ -736,7 +726,6 @@ fn lateral_carrier_agrees(
     false
 }
 
-/// The carriers of the faces that use `edge`.
 fn edge_surfaces(topology: &AsmHistoricalTopology, edge: i64) -> HashSet<i64> {
     let mut surfaces = HashSet::new();
     for row in topology
@@ -930,8 +919,6 @@ fn edge_height_is_bounded(
     })
 }
 
-/// The lowest and the highest height above the sketch plane that the tool of a
-/// blind Extrude spans.
 fn extent_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
     let [first, second] = travel.heights()?;
     Some((first.min(second), first.max(second)))
@@ -988,8 +975,6 @@ fn plane_material(
     Some(caps)
 }
 
-/// The curve and the ordered parameter interval of one boundary piece, which
-/// the two faces on either side of the piece share.
 fn fragment(
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
 ) -> (&cadmpeg_ir::design::ids::SketchEntityId, [u64; 2]) {

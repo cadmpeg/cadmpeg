@@ -15,7 +15,6 @@ fn design(creator: u32, features: &[u32]) -> DesignBody {
     }
 }
 
-/// Run `read` on the owner objects of a document whose part class is `part`.
 fn with_owners<T>(
     part: &str,
     owners: &[Vec<u8>],

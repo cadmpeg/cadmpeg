@@ -80,7 +80,6 @@ pub(crate) mod composite;
 
 const EPS_FEATURE_PROJECT_HOLE_E10: f64 = 1.0e-10;
 
-/// Label class name of a flat-pattern definition.
 pub(crate) const FLAT_PATTERN_DEFINITION_KIND: &str = "FlatPatternDefinition";
 pub(crate) const FEATURE_TYPE: [u8; 16] = [
     0x91, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
@@ -161,20 +160,17 @@ pub(crate) const MIRROR_FEATURE_TYPE: [u8; 16] = [
 pub(crate) const CIRCULAR_PATTERN_FEATURE_TYPE: [u8; 16] = [
     0x31, 0x71, 0x97, 0x06, 0xd2, 0x11, 0x32, 0x32, 0x60, 0x00, 0x2c, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
 ];
-/// The record types of the pattern features.
 pub(crate) const PATTERN_FEATURE_TYPES: [[u8; 16]; 3] = [
     RECTANGULAR_PATTERN_FEATURE_TYPE,
     MIRROR_FEATURE_TYPE,
     CIRCULAR_PATTERN_FEATURE_TYPE,
 ];
-/// Mode enumeration of a circular pattern, which its tail names.
 const CIRCULAR_PATTERN_MODE_TYPE: [u8; 16] = [
     0x2e, 0xe6, 0x2b, 0x8b, 0xd2, 0x11, 0xdc, 0xdb, 0x60, 0x00, 0xa6, 0xab, 0xc8, 0x43, 0x3c, 0xb0,
 ];
 pub(crate) const PROFILE_SELECTION_TYPE: [u8; 16] = [
     0x3b, 0x24, 0x77, 0xa4, 0xd1, 0x11, 0x8f, 0x96, 0x00, 0x08, 0x26, 0xbd, 0x06, 0x63, 0xdc, 0x09,
 ];
-/// Profile selection of a sheet-metal plate; it uses the profile-selection layout.
 const PLATE_PROFILE_SELECTION_TYPE: [u8; 16] = [
     0x47, 0x3f, 0x20, 0xfc, 0xd1, 0x11, 0x01, 0xcf, 0x00, 0x08, 0x35, 0xbd, 0x06, 0x63, 0xdc, 0x09,
 ];
@@ -190,35 +186,25 @@ const TERMINATION_FLAG_TYPE: [u8; 16] = [
 const SURFACE_TYPE: [u8; 16] = [
     0xf0, 0x80, 0x12, 0x15, 0xd4, 0x11, 0x9e, 0x8e, 0xef, 0x90, 0xa8, 0xac, 0x7f, 0x9a, 0xc3, 0xff,
 ];
-/// Surface-form value of a plane in a surface record.
 const PLANE_SURFACE_FORM: u32 = 25;
-/// Surface form 29 and the byte length of its class parameters after the value.
 const FORM_29_SURFACE_FORM: u32 = 29;
 const FORM_29_PARAMETER_BYTES: usize = 116;
-/// Surface form 73 and the byte length of its class parameters after the value.
 const FORM_73_SURFACE_FORM: u32 = 73;
 const FORM_73_PARAMETER_BYTES: usize = 156;
-/// First segment major version whose surface records store a u32 extension
-/// value after the three references.
 const SURFACE_EXTENSION_FIRST_MAJOR: u8 = 22;
 pub(crate) const WORK_POINT_TYPE: [u8; 16] = [
     0x3e, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
 ];
-/// Work-plane value that precedes the explicit plane frame in its extended form.
 pub(crate) const WORK_PLANE_FRAME_MARKER: u32 = 0x203;
 pub(crate) const WORK_AXIS_TYPE: [u8; 16] = [
     0x89, 0x6c, 0xf0, 0x8e, 0xd1, 0x11, 0x3c, 0x04, 0x60, 0x00, 0x7c, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
 ];
-/// The origin folder that holds a part's own work planes, axes, and point.
 pub(crate) const ORIGIN_FOLDER_TYPE: [u8; 16] = [
     0x09, 0x13, 0x24, 0x2b, 0xd2, 0x11, 0xcc, 0x72, 0x60, 0x00, 0x7b, 0xb7, 0x9b, 0x49, 0xeb, 0xb0,
 ];
-/// A user coordinate system. Its label lists three work planes, three work
-/// axes, and a work point, in that order.
 pub(crate) const USER_COORDINATE_SYSTEM_TYPE: [u8; 16] = [
     0x4d, 0x20, 0xca, 0x4a, 0x7b, 0x40, 0x3e, 0x43, 0x9a, 0x1b, 0x1c, 0x82, 0x46, 0x47, 0xee, 0xc9,
 ];
-/// Revolve extent value of a full revolution.
 const REVOLVE_EXTENT_FULL: u16 = 3;
 pub(crate) const FEATURE_LABEL_TYPE: [u8; 16] = [
     0x2b, 0xa4, 0x48, 0x2b, 0xd2, 0x11, 0x58, 0x64, 0x60, 0x00, 0x74, 0xb7, 0x9b, 0x49, 0xeb, 0xb0,
@@ -231,8 +217,6 @@ pub(crate) struct FeatureInventory {
     pub(crate) features: Vec<PmDcFeature>,
     pub(crate) pattern_features: Vec<PmDcPatternFeature>,
     pub(crate) pattern_operands: pattern::Operands,
-    /// The left-out copies that a circular pattern's suppression record lists,
-    /// by segment and record ordinal.
     pub(crate) circular_suppressions: HashMap<(String, u32), Vec<[u32; 2]>>,
     pub(crate) terminators: Vec<PmDcFeatureTerminator>,
     pub(crate) properties: Vec<PmDcFeatureProperty>,
@@ -240,32 +224,21 @@ pub(crate) struct FeatureInventory {
     pub(crate) sheet_metal_unfold_selections: Vec<sheet_metal::unfold::Selection>,
     pub(crate) sheet_metal_styles: Vec<sheet_metal::style::Style>,
     pub(crate) sheet_metal_flanges: Vec<sheet_metal::flange::Flange>,
-    /// Sheet-metal face records that a Mirror lists as participants.
     pub(crate) sheet_metal_faces: Vec<sheet_metal::flange::Flange>,
-    /// Segment major versions of sheet-metal style records without a field layout.
     pub(crate) unread_style_versions: std::collections::BTreeSet<u8>,
     pub(crate) dimensions: Vec<revolve::Dimension>,
     pub(crate) labels: Vec<PmDcFeatureLabel>,
-    /// The origin folders that hold a part's own work geometry.
     pub(crate) origin_folders: Vec<crate::record_identity::RecordIdentity>,
-    /// The user coordinate systems of a part.
     pub(crate) user_coordinate_systems: Vec<crate::record_identity::RecordIdentity>,
     pub(crate) thread_definitions: Vec<thread::Definition>,
-    /// Thread-definition records whose payload does not consume exactly under
-    /// the stated grammar; they stay native.
     pub(crate) thread_definition_layout_native: usize,
     pub(crate) entity_style_links: Vec<PmDcEntityStyleLink>,
     pub(crate) kernel_entity_links: Vec<PmDcKernelEntityLink>,
     pub(crate) work_planes: Vec<PmDcWorkPlane>,
-    /// Wire bodies of `PmDc` kernel-body records, which profile selections name.
     pub(crate) issues: Vec<RecordIssue>,
 }
 
 impl FeatureInventory {
-    /// The number of labels that store no display name outside the fixed
-    /// browser nodes, given by segment and record ordinal in `fixed_owners`.
-    /// The root label of a model root and the label of the end-of-features
-    /// record are empty by design and charge no loss.
     pub(crate) fn unnamed_optional_label_count(
         &self,
         fixed_owners: &HashSet<(cadmpeg_ir::ids::IdentityKey, u32)>,
@@ -283,9 +256,7 @@ impl FeatureInventory {
 }
 
 pub(crate) struct FeatureProjection {
-    /// Resolved source facts for their corresponding design feature.
     pub(crate) feature_options: BTreeMap<FeatureId, cadmpeg_ir::design::options::NativeOptions>,
-    /// The results that the feature records name, in history order.
     pub(crate) results: Vec<FeatureResult>,
     pub(crate) unresolved_features: usize,
     pub(crate) unresolved_states: usize,
@@ -293,20 +264,14 @@ pub(crate) struct FeatureProjection {
     pub(crate) revolve_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) edge_treatment_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) loft_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// Surface lofts that stay native because an earlier feature names their
-    /// result wrapper.
     pub(crate) refused_surface_lofts: std::collections::HashSet<String>,
     pub(crate) split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) thicken_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) bend_part_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) plate_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// Operation records, before the body map resolves their operands.
     pub(crate) operations: BTreeMap<String, operation::Operation>,
-    /// The selections of refused lofts and sweeps that the profile joins
-    /// resolved, by the id of the selection record that states each.
     pub(crate) selection_reads: BTreeMap<String, loft_sweep::ResolvedSelection>,
-    /// The history nodes, in history order.
     pub(crate) nodes: Vec<node::Node>,
 }
 
@@ -318,7 +283,6 @@ pub(crate) struct PmDcFeaturePropertyPayload {
 }
 
 impl PmDcFeatureProperty {
-    /// The code of a part-operation enumeration.
     pub(crate) fn part_operation(&self) -> Option<u16> {
         match self.kind {
             PmDcFeaturePropertyKind::Enumeration {
@@ -330,7 +294,6 @@ impl PmDcFeatureProperty {
         }
     }
 
-    /// The members of a reference list of one family.
     pub(crate) fn listed(
         &self,
         family: PmDcFeatureReferenceFamily,
@@ -344,7 +307,6 @@ impl PmDcFeatureProperty {
         }
     }
 
-    /// The one body that an object collection states.
     pub(crate) fn sole_result(&self) -> Option<crate::pmdc::PmDcReference> {
         match self
             .listed(PmDcFeatureReferenceFamily::ObjectCollection)?
@@ -769,7 +731,6 @@ impl PmDcFeatureLabelPayload {
         self.class_id
     }
 
-    /// Whether the neutral name replaces unpaired surrogates of the stored name.
     pub(crate) fn name_replaced(&self) -> bool {
         self.name_units.is_some()
     }
@@ -1450,8 +1411,6 @@ fn property(
     }
 }
 
-/// Decodes a feature property record: the content header, then the fields that
-/// `kind` reads, and nothing after them.
 fn parse_property(
     source: View<'_>,
     version: u8,
@@ -1508,8 +1467,6 @@ enum_parser!(parse_fillet, Fillet);
 enum_parser!(parse_auxiliary_enum, Auxiliary);
 enum_parser!(parse_plate_side, PlateSide);
 
-/// A circular pattern's mode enumeration: an enumeration followed by up to
-/// three u32 values that the releases add.
 fn parse_circular_pattern_mode(
     _: &DecodeContext<'_>,
     source: View<'_>,
@@ -1707,8 +1664,6 @@ pub(crate) fn parse_kernel_entity_link(
     })
 }
 
-/// Reads the frame marker word when the record stores one, and reports whether
-/// it did.
 pub(crate) fn frame_marker(
     cursor: &mut Cursor<'_>,
     field: &'static str,
@@ -1811,8 +1766,6 @@ fn parse_termination_flag(
     })
 }
 
-/// Parse a surface record. Only the plane form is typed; other forms are not
-/// admitted.
 fn parse_surface(
     source: View<'_>,
     version: u8,
@@ -1878,8 +1831,6 @@ fn parse_surface(
     )))
 }
 
-/// The segment major version whose entity-style links store their value and
-/// associative identifier as u16 values.
 const NARROW_ENTITY_STYLE_LINK_MAJOR: u8 = 10;
 
 fn parse_entity_style_link(
@@ -1929,8 +1880,6 @@ fn parse_placement(
     })
 }
 
-/// The segment major version whose fillet edge sets store no continuity
-/// reference and whose fillets store no fillet-form property.
 pub(crate) const FILLET_EDGE_SET_NO_CONTINUITY_MAJOR: u8 = 10;
 
 fn parse_fillet_edge_set(
@@ -2046,32 +1995,27 @@ const BASE_CLASS_ID: ClassId = ClassId(NativeBytes::new([
 const EXTRUSION_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x31, 0x11, 0xa9, 0x0c, 0xd0, 0x11, 0x8b, 0x83, 0x00, 0x08, 0x19, 0xb0, 0x05, 0x24, 0xdc, 0x09,
 ]));
-/// Feature-label class of a surface extrusion.
 const SURFACE_EXTRUSION_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0xf0, 0xa4, 0x97, 0xe5, 0xd4, 0x11, 0xd8, 0x84, 0x10, 0x00, 0xfa, 0xa5, 0xbb, 0xa6, 0x47, 0xb5,
 ]));
-/// Feature-label class of a rectangular pattern.
 const RECTANGULAR_PATTERN_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0xda, 0xc2, 0x7a, 0x76, 0xd2, 0x11, 0x0d, 0x2e, 0x60, 0x00, 0x2a, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
 ]));
 const FILLET_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0xdc, 0x15, 0xf7, 0xf1, 0xd1, 0x11, 0x42, 0x05, 0x00, 0x08, 0x30, 0xb0, 0x05, 0x24, 0xdc, 0x09,
 ]));
-/// Sheet-metal corner round: the constant-radius fillet record layout.
 pub(crate) const CORNER_ROUND_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0xb5, 0x4d, 0xd6, 0xf6, 0xd3, 0x11, 0xc4, 0x96, 0x60, 0x00, 0xf2, 0xb2, 0x1d, 0x6e, 0xef, 0xb0,
 ]));
 const REVOLVE_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x5f, 0x01, 0x54, 0x00, 0xd2, 0x11, 0x25, 0x1c, 0x60, 0x00, 0x67, 0xb7, 0x9b, 0x49, 0xeb, 0xb0,
 ]));
-/// Sheet-metal plate: the solid of one sheet-metal face.
 const PLATE_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0xc6, 0x5f, 0x58, 0x55, 0xd3, 0x11, 0x73, 0x0c, 0x60, 0x00, 0x3a, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
 ]));
 const CHAMFER_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x3f, 0x71, 0x00, 0xf9, 0xd2, 0x11, 0x8b, 0x6f, 0x60, 0x00, 0xf0, 0xa8, 0x9d, 0xcc, 0xef, 0xb0,
 ]));
-/// Sheet-metal corner chamfer: the chamfer record layout.
 pub(crate) const CORNER_CHAMFER_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x85, 0x98, 0xcc, 0x98, 0xd3, 0x11, 0xeb, 0xa8, 0x60, 0x00, 0xf4, 0xb2, 0x1d, 0x6e, 0xef, 0xb0,
 ]));
@@ -2091,7 +2035,6 @@ const SHELL_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x12, 0x96, 0x3c, 0xb8, 0xd1, 0x11, 0x8a, 0x28, 0x60, 0x00, 0x8b, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
 ]));
 
-/// Native family names of feature-label classes outside the neutral families.
 const NATIVE_CLASSES: &[([u8; 16], &str)] = &[
     (
         [
@@ -2285,7 +2228,6 @@ pub(crate) enum FeatureFamily {
 }
 
 impl FeatureFamily {
-    /// The feature-label classes whose records use this family's layout.
     pub(crate) fn class_ids(self) -> &'static [ClassId] {
         match self {
             Self::Base => &[BASE_CLASS_ID, derived::CLASS_ID],
@@ -2427,16 +2369,12 @@ pub(crate) struct ProjectionIndex<'a> {
     selection_reads: std::cell::RefCell<BTreeMap<String, loft_sweep::ResolvedSelection>>,
 }
 
-/// The sketch reads that features consume.
 #[derive(Default)]
 pub(crate) struct ProjectedSketches<'a> {
     pub(crate) sketches: &'a [ReadSketch],
     pub(crate) entities: &'a [ReadEntity],
-    /// Sketches whose member list is not a closed neutral graph, and the
-    /// curves that did project on them.
     pub(crate) open_sketches: &'a [ReadSketch],
     pub(crate) open_entities: &'a [ReadEntity],
-    /// The decoded profile bodies that extrusion profiles resolve through.
     pub(crate) profile_bodies: &'a [profile::ProfileBody],
     pub(crate) result_model: Option<&'a CadIr>,
     pub(crate) result_states: Option<&'a dyn history_views::ResultStates>,
@@ -3510,7 +3448,6 @@ pub(crate) fn project(
     })
 }
 
-/// One projected history node and the record that supplies it.
 struct HistoryItem<'a> {
     record: u32,
     node: node::Node,
@@ -3520,7 +3457,6 @@ struct HistoryItem<'a> {
 }
 
 impl HistoryItem<'_> {
-    /// The operation record of the item's feature.
     fn operation<'a>(&self, operations: &'a operation::Operations) -> Option<&'a Operation> {
         self.node.operation(operations)
     }
@@ -3530,8 +3466,6 @@ fn charge_history_feature(ctx: &DecodeContext<'_>) -> Result<(), CodecError> {
     ctx.charge_entities(1, "project Inventor history feature")
 }
 
-/// Apply browser order, suppression, and end-of-part state to the projected
-/// history nodes.
 fn apply_history(
     projected: &mut [HistoryItem<'_>],
     history: &history::History,
@@ -3579,8 +3513,6 @@ fn apply_history(
     Ok(())
 }
 
-/// The datum features a user work item's label lists as the work geometry it
-/// is built from, in label order, without repeats and without the item itself.
 fn work_item_inputs(item: &HistoryItem<'_>, work_ids: &HashMap<u32, FeatureId>) -> Vec<FeatureId> {
     let mut inputs = Vec::new();
     for reference in item
@@ -3613,8 +3545,6 @@ pub(crate) fn history_feature_id(
     ))
 }
 
-/// One note for each feature-label class with no recognized family, with the
-/// number of its native features.
 pub(crate) fn unrecognized_class_losses(
     nodes: node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -3647,7 +3577,6 @@ pub(crate) fn unrecognized_class_losses(
         .collect()
 }
 
-/// Native family of a feature-label class identifier.
 fn native_kind(class_id: Option<ClassId>) -> Cow<'static, str> {
     let Some(class_id) = class_id else {
         return "InventorFeature".into();
@@ -3693,8 +3622,6 @@ fn native_kind(class_id: Option<ClassId>) -> Cow<'static, str> {
         )
 }
 
-/// Admit Thread annotations with nine typed slots and a closed, nonempty face selection.
-/// Edge members must resolve to edge items; both numeric parameters must be decoded.
 pub(crate) fn thread_face_collection<'a>(
     source: &PmDcFeature,
     property: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
@@ -3792,12 +3719,8 @@ fn project_thread(
     Some(Ok(()))
 }
 
-/// Content-header flag of a profile selection that starts a region. A
-/// selection without it is an inner loop of the region selection before it.
 const PROFILE_SELECTION_REGION: u32 = 0x8000_0000;
 
-/// The profile selections of a boundary patch and the one planar sketch that
-/// the feature label names.
 struct BoundaryProfile<'a> {
     selections: Vec<String>,
     links: Vec<u32>,
@@ -3874,8 +3797,6 @@ impl<'a> BoundaryProfile<'a> {
         })
     }
 
-    /// The native selection of the profile curves. A surface extrusion keeps
-    /// it for a closed ring: it does not state whether the ring is filled.
     fn selection(self) -> maps::ProfileRead {
         maps::ProfileRead::Selection {
             sketch: self.sketch_id,
@@ -3883,8 +3804,6 @@ impl<'a> BoundaryProfile<'a> {
         }
     }
 
-    /// The sketch curves of the one selected wire, when it is an open path
-    /// whose edges each cover a whole curve.
     fn open_path(&self, index: &ProjectionIndex<'_>) -> Option<maps::ProfileRead> {
         let ([link], [selection]) = (self.links.as_slice(), self.selections.as_slice()) else {
             return None;
@@ -3905,9 +3824,6 @@ impl<'a> BoundaryProfile<'a> {
         })
     }
 
-    /// The selected sketch regions, or the native selection when they do not
-    /// resolve. Resolution can append loops to the sketch profile table, so a
-    /// projection resolves its profile after every other check.
     fn resolve(self, index: &ProjectionIndex<'_>) -> maps::ProfileRead {
         index
             .sketches_by_id
@@ -3936,8 +3852,6 @@ impl<'a> BoundaryProfile<'a> {
     }
 }
 
-/// Rings of a zero-value boundary patch on a sketch that has no closed
-/// neutral graph, when every selected wire joins a curve that did project.
 fn open_sketch_regions(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -4057,9 +3971,6 @@ fn project_extrusion(
     Some(Ok(result))
 }
 
-/// The bodies of the result collection, for an operation that changes existing
-/// bodies. The versions whose result is one body-reference record store no
-/// collection.
 fn body_targets(
     source: &PmDcFeature,
     slots: ResultSlots,
@@ -4080,12 +3991,8 @@ fn plane_side_loss() -> cadmpeg_ir::report::loss::LossNote {
     )
 }
 
-/// Slots of a surface extrusion that hold no operand. Slot 14 is null or
-/// selects the solid body wrapper; slot 26 is the solid result collection.
 const SURFACE_EXTRUSION_NULL_SLOTS: [usize; 4] = [8, 9, 12, 26];
 
-/// Slots that hold the start face of a from-to surface extrusion. Every other
-/// extent leaves them null.
 const SURFACE_EXTRUSION_START_FACE_SLOTS: [usize; 2] = [10, 17];
 
 /// Content-header flags of a generated surface-extrusion instance.
@@ -4093,11 +4000,6 @@ const SURFACE_EXTRUSION_START_FACE_SLOTS: [usize; 2] = [10, 17];
 /// Those extra bits have no separate reading.
 const SURFACE_EXTRUSION_OCCURRENCE_FLAGS: [u32; 2] = [0x0000_6200, 0x0000_6604];
 
-/// A generated instance of a rectangular pattern of a surface extrusion.
-///
-/// The pattern label lists the record, slot 1 names a seed's source index,
-/// and slot 2 names the pattern's source index. The record is not itself a
-/// history feature. A browser-placed copy and a mirror-owned copy do not match.
 fn surface_extrusion_occurrence<'a>(
     feature: &PmDcFeature,
     label: Option<&PmDcFeatureLabel>,
@@ -4175,7 +4077,6 @@ fn surface_extrusion_occurrence<'a>(
     })
 }
 
-/// Source index of a feature or pattern-feature record in `token`.
 fn record_source_index(inventory: &FeatureInventory, token: &str, ordinal: u32) -> Option<u32> {
     if let Some(record) = inventory.features.iter().find(|record| {
         record.identity.segment_token.as_str() == token && record.identity.record_ordinal == ordinal
@@ -4192,9 +4093,6 @@ fn record_source_index(inventory: &FeatureInventory, token: &str, ordinal: u32) 
         .map(|record| record.header.source_index)
 }
 
-/// The profile of a surface extrusion: the curves of a selected open path,
-/// else the native selection of the boundary patch, or the native patch record
-/// when no neutral sketch exists.
 fn surface_extrusion_profile(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -4421,20 +4319,14 @@ fn plate_sketches<'a>(
     plates
 }
 
-/// Plate slots that hold a bend to an existing face or relief options.
 const PLATE_BEND_SLOTS: [usize; 6] = [4, 9, 10, 11, 12, 13];
 
-/// Whether a plate names a bend or relief option, so the attached-plate form
-/// owns it.
 fn is_bent_plate(source: &PmDcFeature) -> bool {
     PLATE_BEND_SLOTS
         .iter()
         .any(|slot| source.slot_is_set(*slot))
 }
 
-/// The first check that keeps a sheet-metal plate without a bend native, in
-/// the order [`project_plate`] evaluates them. The string is the pinned
-/// `detail` of the loss note.
 fn face_refusal(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> &'static str {
     let Some((_, normal)) = plate_profile(source, index) else {
         return "profile";
@@ -4463,9 +4355,6 @@ fn face_refusal(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> &'static s
     "result"
 }
 
-/// A sheet-metal plate without a bend: the profile of its face sketch,
-/// thickened by the slot-3 parameter from the sketch plane along the sketch
-/// normal, or against it when the slot-2 Boolean is true.
 fn project_plate(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -4571,7 +4460,6 @@ fn plate_result(
     }
 }
 
-/// The result of a feature whose output slot holds one surface-body record.
 fn body_result(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -4586,7 +4474,6 @@ fn body_result(
     charged_result(ctx, &source.identity, bodies, body.id())
 }
 
-/// The result of the feature record `source`, charged to `ctx`.
 fn charged_result(
     ctx: &DecodeContext<'_>,
     source: &crate::record_identity::RecordIdentity,
@@ -4607,12 +4494,8 @@ const EXTENT_THROUGH_ALL: u16 = 5;
 const EXTENT_FROM_TO: u16 = 6;
 const EXTENT_TO: u16 = 7;
 
-/// Extent value of a distance from a start plane: the side runs the slot-4
-/// length along the travel direction from the plane in slot 8 or the face in
-/// slot 17.
 const EXTENT_FROM_PLANE_DISTANCE: u16 = 12;
 
-/// Property slots of one extrusion side.
 #[derive(Clone, Copy)]
 struct ExtrusionSideSlots {
     length: usize,
@@ -4638,10 +4521,6 @@ impl ExtrusionSideSlots {
     };
 }
 
-/// A To Next side ends on the first face along the travel only where its
-/// terminator slot is null or selects the bodies the feature acts on. A
-/// terminator on another body, a selection that does not read, and a side
-/// with no terminator slot keep the termination unresolved.
 fn to_next_termination(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
@@ -4737,8 +4616,6 @@ fn side_has_point(source: &PmDcFeature, slots: ExtrusionSideSlots) -> bool {
     slots.point.is_some_and(|slot| source.slot_is_set(slot))
 }
 
-/// The work point that ends an extent-7 extrusion: its position in
-/// millimetres and its native record.
 struct ExtentPoint {
     native: String,
     origin: Point3,
@@ -4792,8 +4669,6 @@ fn extent_target_point(
     })
 }
 
-/// Passes when the property at `reference` is a termination flag that holds
-/// `expected`.
 fn require_termination_flag(
     token: &str,
     reference: u32,
@@ -4809,9 +4684,6 @@ fn require_termination_flag(
     .then_some(())
 }
 
-/// Resolve an extent target: a work plane, or a model face recorded as a
-/// termination flag with value 1 and its plane surface. Both store a plane
-/// in centimetres and no face identity.
 fn extent_target_plane(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
@@ -4875,9 +4747,6 @@ fn extent_target_plane(
     })
 }
 
-/// The termination target that is a model face whose surface record has form 29
-/// or 73. The record stores no carrier that selects the face, so the
-/// termination names the surface record as a native face selection.
 fn extent_target_parametric_face(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
@@ -4920,10 +4789,6 @@ fn extent_target_parametric_face(
     })
 }
 
-/// The termination target that is a model face whose record names it by a face
-/// item: a value-0 termination flag at `flag_slot`, a face item at
-/// `item_slot`, and no surface. The face item stores one nonzero index value
-/// and no carrier, so the record states no face that the reader can place.
 fn extent_target_face_item(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
@@ -4954,8 +4819,6 @@ fn extent_target_face_item(
     })
 }
 
-/// Build a model-space plane frame from an origin in centimetres and two
-/// in-plane axes. The normal is the cross product of the axes.
 fn target_plane(
     origin: [cadmpeg_ir::scalar::FiniteReal; 3],
     u_axis: [cadmpeg_ir::scalar::FiniteReal; 3],
@@ -5357,7 +5220,6 @@ fn project_thicken(
     noted_result(ctx, source, index, projected, operation)
 }
 
-/// Charges the feature whose result is `result` and records its operation.
 fn noted_result(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -5376,9 +5238,6 @@ fn noted_result(
     Some(Ok(result))
 }
 
-/// The result slots of one feature class: the object collection of segment
-/// major versions from 15, and the body reference that segment major versions
-/// 10, 11, 12, and 13 store in its place.
 #[derive(Clone, Copy)]
 struct ResultSlots {
     collection: usize,
@@ -5408,9 +5267,6 @@ impl ResultSlots {
     };
 }
 
-/// The result of `source`. In segment major versions 10, 11, 12, and 13 the property
-/// vector ends before the result collection, and the body-reference slot
-/// selects the one surface body that the feature changes.
 fn versioned_result(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -5483,7 +5339,6 @@ fn slot_property<'a>(
     )
 }
 
-/// Whether exactly one label owns `feature`.
 fn unique_owner(labels: &[PmDcFeatureLabel], feature: &PmDcFeature) -> bool {
     labels
         .iter()
@@ -5523,10 +5378,8 @@ fn references<'a>(
     }
 }
 
-/// First segment major version whose extent enumerations use type value 12.
 const EXTENT_TYPE_12_FIRST_MAJOR: u8 = 22;
 
-/// The type value of an extent enumeration in segment major version `major`.
 pub(crate) const fn extent_type_value(major: u8) -> i16 {
     if crate::pmdc::class_offsets::stores_class_offsets(major) {
         10
@@ -5537,8 +5390,6 @@ pub(crate) const fn extent_type_value(major: u8) -> i16 {
     }
 }
 
-/// The type value of a hole-form enumeration in segment major version
-/// `major`.
 const fn hole_type_value(major: u8) -> i16 {
     if major == 10 {
         2
@@ -5613,12 +5464,10 @@ fn length_parameter(
 }
 
 impl<'a> ProjectionIndex<'a> {
-    /// The parameter record at `ordinal` of the segment `token`.
     fn parameter(&self, token: &str, ordinal: u32) -> Option<&'a crate::design::PmDcParameter> {
         self.parameters.get(&(token, ordinal)).copied().flatten()
     }
 
-    /// The value that one read states for the parameter at `ordinal`.
     fn parameter_value(&self, token: &str, ordinal: u32) -> Option<&ParameterValue> {
         let parameter = self.parameter(token, ordinal)?;
         self.parameter_values.get(parameter.id().as_str())
@@ -5632,8 +5481,6 @@ fn length_reference(token: &str, reference: u32, index: &ProjectionIndex<'_>) ->
     }
 }
 
-/// The model value of a parameter record as a length in millimetres. The
-/// record stores centimetres.
 fn raw_length_reference(
     token: &str,
     reference: u32,
@@ -5688,7 +5535,6 @@ impl PmDcFeaturePayload {
         self.save_version_major
     }
 
-    /// Whether the property vector has `slot` and the slot holds a reference.
     fn slot_is_set(&self, slot: usize) -> bool {
         self.properties
             .references()
@@ -5759,8 +5605,6 @@ pub(crate) mod tests {
         >,
     >;
 
-    /// Pairs a projected feature result with the operation that the projection
-    /// recorded for `source`.
     fn with_recorded_operation(
         source: &PmDcFeature,
         index: &ProjectionIndex<'_>,
@@ -5945,8 +5789,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Builds a feature whose first result slot is an object collection of
-    /// `items`.
     fn object_collection_result(items: &[u32]) -> (PmDcFeature, [PmDcFeatureProperty; 2]) {
         let properties = [
             test_property(
@@ -6010,8 +5852,6 @@ pub(crate) mod tests {
         with_record(type_id, payload, policy, crate::test_support::features)
     }
 
-    /// Run `read` over a `PmDc` segment whose first record has `type_id` and
-    /// `payload`.
     fn with_record<T>(
         type_id: [u8; 16],
         payload: &[u8],
@@ -6088,7 +5928,6 @@ pub(crate) mod tests {
         });
     }
 
-    /// A selected edge of item `item`, straight along X from the origin to `end`.
     pub(in crate::feature) fn straight_edge(
         item: u32,
         end: f64,
@@ -6224,7 +6063,6 @@ pub(crate) mod tests {
         test_feature_at(16, ordinal, slot_count, slots)
     }
 
-    /// A feature record of segment major version `version`.
     pub(crate) fn test_feature_at(
         version: u8,
         ordinal: u32,
@@ -6310,8 +6148,6 @@ pub(crate) mod tests {
         assert_eq!(inventory.unnamed_optional_label_count(&fixed_owners), 1);
     }
 
-    /// The payload of a feature label owned by the record at `owner_ordinal`
-    /// that lists the records `participants`.
     pub(super) fn label_payload(
         save_version_major: u8,
         owner_ordinal: u32,
@@ -6366,7 +6202,6 @@ pub(crate) mod tests {
         )
     }
 
-    /// The work axis through `origin` along `span`.
     pub(super) fn work_axis(ordinal: u32, origin: [f64; 3], span: [f64; 3]) -> PmDcFeatureProperty {
         let finite = |values: [f64; 3]| {
             values.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite"))
@@ -6467,7 +6302,6 @@ pub(crate) mod tests {
         parameter
     }
 
-    /// Set the cached value of `parameter`. `None` removes the cache.
     pub(crate) fn cache(parameter: &mut ReadParameter, value: Option<ParameterValue>) {
         let Some(value) = value else {
             parameter.number = None;
@@ -7476,9 +7310,6 @@ pub(crate) mod tests {
     mod shell;
     mod thread;
 
-    /// The inputs of a work item are the work-geometry records its label
-    /// lists, in label order, without repeats, without the item itself, and
-    /// without records that are no history node.
     #[test]
     fn work_item_inputs_take_the_label_work_geometry_in_order() {
         let id = |ordinal: u32| {

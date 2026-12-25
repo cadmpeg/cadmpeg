@@ -23,9 +23,6 @@ use super::{Operand, Row, Rule};
 use crate::instances::enumerate_instances;
 use crate::value::Unit;
 
-/// The placements of each body of a document, by body ID, or `None` when an
-/// occurrence chain repeats, a placement does not compose to a finite
-/// transform, or the instances exceed `MAX_COMPARE_INSTANCES`.
 pub(super) fn world_instances(ir: &CadIr) -> Option<BTreeMap<&str, Vec<Transform>>> {
     let instances = enumerate_instances(ir).ok()?;
     let mut placed: BTreeMap<&str, Vec<Transform>> = BTreeMap::new();
@@ -38,9 +35,6 @@ pub(super) fn world_instances(ir: &CadIr) -> Option<BTreeMap<&str, Vec<Transform
     Some(placed)
 }
 
-/// The distance by which `b` moves a point of a box of diagonal `scale`
-/// away from where `a` places it, bounded by the translation difference
-/// plus `scale` times the largest difference of a linear coefficient.
 fn deviation(a: Transform, b: Transform, scale: f64) -> f64 {
     let (a, b) = (a.affine_rows(), b.affine_rows());
     let mut translation = 0.0_f64;
@@ -55,10 +49,6 @@ fn deviation(a: Transform, b: Transform, scale: f64) -> f64 {
     translation.sqrt() + scale * linear
 }
 
-/// The instance rows of two documents whose bodies `pairs` pairs: the
-/// instance count of the paired bodies, and whether each pair's instances
-/// in one document match its instances in the other one to one within
-/// `tolerance`.
 pub(super) fn instance_rows(
     a: &BTreeMap<&str, Vec<Transform>>,
     b: &BTreeMap<&str, Vec<Transform>>,

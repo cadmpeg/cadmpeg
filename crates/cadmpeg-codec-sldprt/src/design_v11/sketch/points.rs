@@ -11,8 +11,6 @@ use cadmpeg_ir::design::stated_relation::{CurvePoint, Place};
 
 use crate::design_read::sketches::SketchEntity;
 
-/// Whether `candidate` is the record that `curve` names at `place`. Any
-/// point at the center of a curve that names no center record is.
 fn recorded(curve: &SketchEntity, place: CurvePoint, candidate: &SketchEntity) -> bool {
     if candidate.projection_instance() != curve.projection_instance() {
         return false;
@@ -27,9 +25,6 @@ fn recorded(curve: &SketchEntity, place: CurvePoint, candidate: &SketchEntity) -
     candidate.native_ref.as_ref() == Some(record)
 }
 
-/// The points of the curves of `entities`: the entities that stand there
-/// within `linear`, and the points that `places` name. The second value names
-/// each point where several entities stand alike, with those entities.
 pub(super) fn curve_points<'a>(
     ctx: &DecodeContext<'_>,
     entities: &[&'a SketchEntity],

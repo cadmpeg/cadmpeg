@@ -14,7 +14,6 @@ pub(super) struct CreoSketchSectionPoint {
     pub(super) state: CreoSketchPointState,
 }
 
-/// Reconciled section-point coordinate state.
 pub(super) enum CreoSketchPointState {
     Conflicting,
     Resolved([f64; 2]),
@@ -50,7 +49,6 @@ pub(super) struct CreoSketchTableHeader {
     pub(super) offset: usize,
 }
 
-/// Sketch table kind and its header fields.
 pub(super) enum CreoSketchTableKind {
     Variables {
         declared_count: u32,
@@ -437,7 +435,6 @@ fn serialize_spline_field<T: Serialize, S: serde::Serializer>(
     map.end()
 }
 
-/// Optional spline endpoint tangents flattened as their value and body keys.
 pub(super) struct SplineTangents<'a>(pub(crate) Option<&'a DecodedField<[[f64; 3]; 2]>>);
 
 impl Serialize for SplineTangents<'_> {
@@ -451,7 +448,6 @@ impl Serialize for SplineTangents<'_> {
     }
 }
 
-/// Optional spline parameters flattened as their value and body keys.
 pub(super) struct SplineParameters<'a>(pub(crate) Option<&'a DecodedField<Vec<f64>>>);
 
 impl Serialize for SplineParameters<'_> {

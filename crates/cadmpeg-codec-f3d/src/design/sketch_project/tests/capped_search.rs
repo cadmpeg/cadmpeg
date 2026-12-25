@@ -2,8 +2,6 @@
 
 use super::*;
 
-/// A spatial sketch whose closed-profile search exceeds its local cap keeps
-/// its entities, has no profiles, and reports the capped search as a loss.
 #[test]
 fn capped_spatial_profile_search_reports_a_loss() {
     let placement = DesignSketchPlacement {

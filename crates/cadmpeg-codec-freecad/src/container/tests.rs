@@ -87,8 +87,6 @@ fn x62_object_envelope_is_admitted_before_the_xml_tree() {
     );
 }
 
-/// Asserts that the object count of `document` is charged, with `refusal`
-/// when the entity ceiling is zero, before the XML tree is parsed.
 #[track_caller]
 fn assert_object_admission_precedes_tree(document: &str, refusal: &str) {
     let bytes = archive(document);
@@ -120,8 +118,6 @@ fn x62_prefixed_object_envelope_is_admitted_before_the_xml_tree() {
     );
 }
 
-/// A member of a compression method the decoder has no reading for gives up
-/// as one `record.undecoded`, which a pinned decode accepts.
 #[test]
 fn a_member_of_an_unsupported_compression_method_gives_up_as_undecoded() {
     use cadmpeg_test_support::zip_fixture::{self, RawEntry};
@@ -248,8 +244,6 @@ fn zstd_member_past_the_window_allowance_is_an_undecoded_entry_without_a_refusal
         .any(|window| window == [0x28, 0xb5, 0x2f, 0xfd]));
 }
 
-/// An archive whose deflated `Document.xml` nests `depth` elements below
-/// `Document`, beside stored GUI, side, and thumbnail entries.
 fn archive_with_deflated_document(depth: usize) -> (Vec<u8>, usize) {
     use std::io::Write;
     let document = format!(

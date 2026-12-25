@@ -845,8 +845,6 @@ fn every_iso_si_prefix_resolves_to_its_exact_factor() {
     }
 }
 
-/// Fail unless each unit record of `source` scales to its radians and leaves no
-/// record active.
 #[track_caller]
 fn assert_radian_scales(source: &[u8], scales: [(u64, f64); 2]) {
     crate::test_support::with_service_context(b"", |_, ctx| {
@@ -1038,11 +1036,6 @@ fn numerical_followup_periodic_edge_preserves_small_domain_phase() {
     }
 }
 
-/// The offset a circle's parameter cannot remove is the AXIAL and RADIAL part.
-///
-/// The vertex sits exactly on the circle in plan -- its in-plane offset from the
-/// center is a 3-4-5 triangle scaled to the radius -- and 2.5e-3 BELOW the
-/// circle's plane, 250x a declared accuracy of 1e-5.
 #[test]
 fn conic_irreducible_offset_is_the_component_no_parameter_can_remove() {
     let circle = solved_circle(
@@ -1077,10 +1070,6 @@ fn solved_circle(
     )
 }
 
-/// On the axis there is no angle to derive, so the admission is NOT widened.
-///
-/// `atan2(0, 0)` returns a defined value that means nothing, and that is the one conic
-/// case the document tolerance was right to refuse. It stays refused.
 #[test]
 fn conic_irreducible_offset_declines_on_the_axis_where_no_angle_exists() {
     let circle = solved_circle(
@@ -1129,12 +1118,6 @@ fn conic_irreducible_offset_declines_a_rounding_error_off_the_axis() {
     );
 }
 
-/// Every other carrier keeps the document tolerance, which bounds the blast radius.
-///
-/// A line's parameter is a signed distance and its perpendicular offset is irreducible
-/// too, but a line with no range falls back to its vertices exactly, so nothing is lost
-/// by leaving it alone -- and a NURBS inversion is iterative, where the distance check
-/// is the only guard against converging on the wrong branch.
 #[test]
 fn conic_irreducible_offset_declines_for_every_non_circular_carrier() {
     use cadmpeg_ir::geometry::analytic::{EllipseCurve, LineCurve};
@@ -1162,10 +1145,6 @@ fn conic_irreducible_offset_declines_for_every_non_circular_carrier() {
     );
 }
 
-/// Build one circular edge whose END vertex sits `axial` off the carrier's plane.
-///
-/// A 1.5 mm arc in a document declaring 1e-5 accuracy, with a vertex the exporter
-/// placed off the plane. Refusing the edge's range loses the whole body.
 fn off_carrier_edge_ir(axial: f64) -> CadIr {
     use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, Point, Vertex};
@@ -1214,8 +1193,6 @@ fn off_carrier_edge_ir(axial: f64) -> CadIr {
     ir
 }
 
-/// The repair: the range is derived and the offset is
-/// REPORTED, where before both the range and the report were absent.
 #[test]
 fn infer_edge_parameter_ranges_admits_an_off_carrier_vertex_and_reports_it() {
     let mut ir = off_carrier_edge_ir(2.5e-3);
@@ -1248,9 +1225,6 @@ fn infer_edge_parameter_ranges_admits_an_off_carrier_vertex_and_reports_it() {
     );
 }
 
-/// The admitted edge carries the bound it was admitted at as its tolerance, so
-/// a consumer holding edges to their tolerance does not refuse the body for an
-/// offset the decoder measured and reported.
 #[test]
 fn infer_edge_parameter_ranges_gives_an_off_carrier_edge_its_admission_bound() {
     let mut ir = off_carrier_edge_ir(2.5e-3);
@@ -1274,7 +1248,6 @@ fn infer_edge_parameter_ranges_gives_an_off_carrier_edge_its_admission_bound() {
     );
 }
 
-/// A tolerance the source stated is never tightened by the admission bound.
 #[test]
 fn infer_edge_parameter_ranges_keeps_a_wider_stated_tolerance() {
     let mut ir = off_carrier_edge_ir(2.5e-3);
@@ -1287,7 +1260,6 @@ fn infer_edge_parameter_ranges_keeps_a_wider_stated_tolerance() {
     assert_eq!(ir.geometry.edges[0].tolerance, Some(stated));
 }
 
-/// An offset the document's own accuracy already covers is not a finding.
 #[test]
 fn infer_edge_parameter_ranges_reports_nothing_for_ordinary_precision() {
     let mut ir = off_carrier_edge_ir(1.0e-9);

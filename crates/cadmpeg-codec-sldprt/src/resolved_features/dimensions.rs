@@ -152,8 +152,6 @@ fn radial_construction_center(
         .map(cadmpeg_ir::units::FiniteVector::get)
 }
 
-/// Fold the construction states of one lane's radial records whose witness
-/// lies at `radius` from the center; `None` when two states disagree.
 fn fold_radial_construction_state<'a>(
     state: &mut Option<bool>,
     [cu, cv]: [f64; 2],
@@ -350,13 +348,6 @@ fn dimensioned_arc_native_geometry(
     }))
 }
 
-/// Resolve the duplicate-link arc carrier used by a declared entity handle.
-///
-/// The coordinate-less handle is a reference identity, not a second curve.
-/// Exactly two identical links to one earlier arc marker select that marker;
-/// the link local identifier and feature scope must agree.  The arc still
-/// needs the normal endpoint or radial-witness validation, so a duplicate
-/// link cannot turn an arbitrary relation handle into a circular carrier.
 fn unique_linked_declared_entity_handle_arc_carrier<'a>(
     lanes: &'a [FeatureInputLane],
     feature: &str,
@@ -681,7 +672,6 @@ fn indexed_relation_carrier<'a>(
     })
 }
 
-/// A dimensioned arc's sketch geometry beside the radius it was built from.
 struct DimensionedArcGeometry {
     geometry: SketchGeometry,
     radius: f64,
@@ -750,7 +740,6 @@ fn transformed_dimensioned_arc(
     })
 }
 
-/// Materialize dimensioned circular sketch geometry omitted by a selected-profile stream.
 pub(crate) fn project_dimensioned_sketch_geometry(
     entities: &mut Vec<SketchEntity>,
     sketches: &[crate::design_read::sketches::Sketch],
@@ -983,14 +972,6 @@ pub(crate) fn project_dimensioned_sketch_geometry(
     Ok(())
 }
 
-/// Materialize a circle dimension when its point operand already has one
-/// neutral point witness in the owning sketch.
-///
-/// Some selected profile streams omit the circle carrier but retain the
-/// dimension's point marker. The point marker is a center witness for this
-/// relation family, not sufficient geometry by itself. Use it only after the
-/// relation-point projector has established one same-sketch neutral point;
-/// ambiguous or missing witnesses remain native.
 pub(crate) fn project_relation_point_dimensioned_circles(
     entities: &mut Vec<SketchEntity>,
     nodes: &[Node],
@@ -1316,14 +1297,6 @@ pub(super) fn extended_radial_circle_index(payload: &[u8], offset: usize) -> Opt
     supported.then_some(usize::from(index))
 }
 
-/// Remove a native circular marker after its exact circle-dimension relation
-/// has materialized the same geometry.
-///
-/// A direct circular operand is an identity carrier for the dimensioned circle,
-/// not an additional sketch entity. Remove only a native entity that carries
-/// that marker and only when the relation projector left a typed circle linked
-/// to the relation. This keeps unresolved, indirect, and non-circular markers
-/// native.
 fn reconcile_direct_circle_dimension_carriers(
     entities: &mut Vec<SketchEntity>,
     sketch: Option<&mut Sketch>,
@@ -1522,15 +1495,12 @@ fn copy_marker_circle_sketch_id(
     })
 }
 
-/// One lane's sketch markers owned by one feature, in stream order.
 struct FeatureLaneMarkers<'a> {
     position: usize,
     lane: &'a FeatureInputLane,
     markers: Vec<&'a SketchInputEntity>,
 }
 
-/// The parameters and lane records the marker circle projection reads for
-/// each sketch feature, gathered once in parameter, lane and stream order.
 struct MarkerCircleInputs<'a> {
     radial_dimensions: HashMap<
         &'a cadmpeg_ir::design::ids::FeatureId,
@@ -1614,7 +1584,6 @@ impl<'a> MarkerCircleInputs<'a> {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Radial records of the last lane with this id.
     fn lane_radial_records(&self, lane: &str) -> &[(usize, usize, bool)] {
         self.radial_records_by_lane
             .get(lane)
@@ -1649,7 +1618,6 @@ impl<'a> MarkerCircleInputs<'a> {
     }
 }
 
-/// The first sketch with this id.
 fn sketch_at<'s>(
     sketches: &'s mut [Sketch],
     positions: &HashMap<cadmpeg_ir::design::ids::SketchId, usize>,
@@ -1658,8 +1626,6 @@ fn sketch_at<'s>(
     sketches.get_mut(*positions.get(id)?)
 }
 
-/// Materialize marker-only circles whose radial witnesses have exact radial
-/// dimensions, including repeated circles constrained to the same radius.
 pub(crate) fn project_marker_dimensioned_circles(
     entities: &mut Vec<SketchEntity>,
     sketches: &mut [Sketch],

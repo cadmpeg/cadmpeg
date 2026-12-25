@@ -30,16 +30,11 @@ const WRAPPED_FRAME_HEADER_LEN: usize = chain_frame_hdr::LEN;
 // resource-cap: MAX_WRAPPED_FRAME_UNCOMPRESSED = 2
 const MAX_WRAPPED_FRAME_UNCOMPRESSED: usize = 512 * 1024 * 1024;
 
-/// One extracted stream with the location and header proven during extraction.
 #[derive(Debug, Clone)]
 pub(crate) struct ExtractedStream {
     pub(crate) carrier: StreamCarrier,
-    /// Direct-stream or wrapper offset in the outer payload.
     pub(crate) offset: usize,
-    /// Extracted Parasolid stream bytes. A chained section cut at a frame
-    /// that does not read holds the frames before that frame.
     pub(crate) payload: Vec<u8>,
-    /// Header parsed from `payload` at extraction time.
     pub(crate) header: StreamHeader,
 }
 
@@ -58,16 +53,12 @@ pub(crate) enum StreamCarrier {
 /// zlib candidate charges the payload bytes after it.
 pub(crate) const PROBE_WORK_PER_PAYLOAD_BYTE: usize = 16;
 
-/// Streams extracted from one outer payload.
 #[derive(Debug)]
 pub(crate) struct ExtractedStreams {
-    /// Streams in payload order.
     pub(crate) streams: Vec<ExtractedStream>,
     /// The legacy zlib probe reached its work limit before trying every
     /// candidate, so a later embedded body may be missing.
     pub(crate) probe_capped: bool,
-    /// The byte ranges of the outer payload whose ZLB-wrapped frames do not
-    /// read, in payload order.
     pub(crate) unread: Vec<Range<usize>>,
 }
 
@@ -104,7 +95,6 @@ pub(crate) fn extract_streams_in_section(
     extract_streams_with_offsets_mode(payload, ctx, dedup)
 }
 
-/// Extract every stream with its direct or wrapper offset in the outer payload.
 pub(crate) fn extract_streams_with_offsets(
     payload: &[u8],
     ctx: &DecodeContext<'_>,
@@ -485,21 +475,13 @@ fn direct_stream_headers(payload: &[u8]) -> Result<Vec<(usize, StreamHeader)>, C
     Ok(headers)
 }
 
-/// Parsed framing fields for one Parasolid stream.
 #[derive(Debug, Clone)]
 pub(crate) struct StreamHeader {
-    /// Human-readable stream description.
     pub(crate) description: String,
-    /// `SCH_<modeller>_<schema>_<format>` schema token.
     pub(crate) schema: cadmpeg_parasolid::OwnedSchemaToken,
-    /// Exclusive byte end of the schema token.
     pub(crate) body_offset: usize,
 }
 
-/// Parse a Parasolid header from a buffer containing a leading-window signature.
-///
-/// Returns `None` when the signature, description, or schema token is missing or
-/// truncated.
 pub(crate) fn stream_header(payload: &[u8]) -> Result<Option<StreamHeader>, CodecError> {
     let Some(header) = cadmpeg_parasolid::xt::stream::read(
         payload,
@@ -548,13 +530,6 @@ fn append_lossy_utf8(output: &mut String, mut bytes: &[u8]) {
     }
 }
 
-/// The body bytes a Parasolid stream header names.
-///
-/// # Errors
-///
-/// Refuses a body offset past the payload, naming the offset and the payload
-/// length: a header that states its body outside its own stream is a framing
-/// error, not an empty body.
 pub(crate) fn header_body<'a>(
     payload: &'a [u8],
     header: &StreamHeader,
@@ -583,7 +558,6 @@ pub(crate) fn stream_kind(header: &StreamHeader) -> DescriptionKind {
     }
 }
 
-/// Test whether the description identifies a partition or deltas body stream.
 pub(crate) fn is_body_stream(header: &StreamHeader) -> bool {
     matches!(
         stream_kind(header),
@@ -591,8 +565,6 @@ pub(crate) fn is_body_stream(header: &StreamHeader) -> bool {
     )
 }
 
-/// The payload of the `: MESH FILE` stream whose meshes the stream at `offset` within `streams`
-/// receives.
 pub(crate) fn following_mesh_file(streams: &[ExtractedStream], offset: usize) -> Option<&[u8]> {
     let following = || streams.iter().filter(|stream| stream.offset > offset);
     let position = mesh_file_after(following().map(|stream| stream_kind(&stream.header)))?;

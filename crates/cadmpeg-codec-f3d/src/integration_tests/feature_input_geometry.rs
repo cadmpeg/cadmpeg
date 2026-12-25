@@ -8,8 +8,6 @@ use crate::test_support::design_facts::{
     feature, history_graph, operation, rows, source_histories, wire,
 };
 
-/// The count of the edges that the Fillet `name` of a corpus file selects,
-/// after asserting that each pick has the geometry of its edge.
 fn selected_edges(bytes: &[u8], name: &str) -> usize {
     let result = crate::test_support::native_fixture::decode_full(bytes);
     let ir = wire(result.ir());
@@ -53,8 +51,6 @@ fn selected_input_edges_keep_their_geometry_through_the_full_decode() {
     }
 }
 
-/// Check selected historical edges and selected-face boundaries against the
-/// sampled geometry read from the source history.
 fn selected_edges_with_geometry(bytes: &[u8]) -> usize {
     use crate::records::topology::construction::DesignGroupEntity;
 

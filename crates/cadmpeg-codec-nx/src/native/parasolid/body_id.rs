@@ -14,14 +14,12 @@ pub(in crate::native) struct BodyIdMatch<'a> {
     pub(in crate::native) value_record: &'a str,
 }
 
-/// The operation family fixes the declared field and identity convention.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::native) enum BodyIdEncoding {
     CurveMeshIgnored,
     BrepInteger,
 }
 
-/// Duplicate definitions, instances, values, or matching streams are unresolved.
 pub(in crate::native) fn resolve<'a>(
     identity: u8,
     encoding: BodyIdEncoding,

@@ -164,7 +164,6 @@ fn check_tool_length(
     }
 }
 
-/// A setting of the operation that only some classes admit.
 #[derive(Clone, Copy)]
 enum ClassField {
     Radii,
@@ -253,16 +252,12 @@ fn base(limit: &Choice<RadialLimit>) -> Option<&RadiusFrom> {
     }
 }
 
-/// What a limit or height that names a slot needs the slot's geometry to
-/// hold.
 #[derive(Clone, Copy, PartialEq)]
 enum SlotSource {
     Selection,
     Points,
 }
 
-/// A slot names a `Reference` geometry of the operation whose source is a
-/// `Selection`, or `Points` for `Positions`, holding at least one entry.
 fn check_slot(operation: &Operation, slot: &str, wanted: SlotSource, findings: &mut Vec<Finding>) {
     let id = operation.id.as_str();
     let Some(geometry) = operation
@@ -479,8 +474,6 @@ fn is_jet_cutter(records: &ProcessRecords<'_>, tool: &ToolId) -> bool {
         .is_some_and(|tool| matches!(tool.class, ToolClass::JetCutter))
 }
 
-/// Whether the preset's tool is a jet cutter, or is one that the document does
-/// not state.
 fn preset_may_cut_by_jet(records: &ProcessRecords<'_>, preset: &Preset) -> bool {
     match &preset.tool {
         Some(tool) => is_jet_cutter(records, tool),
@@ -521,10 +514,6 @@ fn check_profile_ranges(operation: &Operation, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Radial limits: a `Limit` names another stated role and the `Limit`
-/// references form no cycle; `Positions` occurs on `Inner` or `Outer`, on at
-/// most one role, and no `Limit` names its role; selection and position
-/// bases name their slots.
 fn check_radii(operation: &Operation, findings: &mut Vec<Finding>) {
     let id = operation.id.as_str();
     let positions: Vec<&RadiusRole> = operation
@@ -598,9 +587,6 @@ fn check_radii(operation: &Operation, findings: &mut Vec<Finding>) {
     }
 }
 
-/// A literal `LineTurn::Angle` lies from 0° to 90°, on a lead with no arc
-/// (its `arc_radius` not stated, or known to be zero), and `SpindleAxis`
-/// occurs only on a turning operation.
 fn check_leads(
     records: &ProcessRecords<'_>,
     operation: &Operation,
@@ -663,10 +649,6 @@ fn check_leads(
     }
 }
 
-/// `cycle` occurs only on a drilling or probing operation; on a probing one
-/// it states `probe_at` and nothing else, and only there `probe_at`; a
-/// `depth` states a field, a literal `break_through` is not negative, and an
-/// operation whose cycle states `depth` states a `Bottom` height.
 fn check_cycle(operation: &Operation, class: Option<&OperationClass>, findings: &mut Vec<Finding>) {
     let id = operation.id.as_str();
     let Some(cycle) = &operation.cycle else {
@@ -753,8 +735,6 @@ fn check_cycle(operation: &Operation, class: Option<&OperationClass>, findings: 
     }
 }
 
-/// The number of picks a named selection lists; `None` for a rule or an
-/// unread selection.
 fn named_picks(selection: &Selection<Ordered>) -> Option<usize> {
     match &selection.picks {
         Picks::Named(members) => Some(members.as_slice().len()),
@@ -762,10 +742,6 @@ fn named_picks(selection: &Selection<Ordered>) -> Option<usize> {
     }
 }
 
-/// `InPlane.plane` picks one plane, `ThroughLine.line` one line, and
-/// `NormalToSurface.surfaces` and `AlongRuling.surfaces` at least one face.
-/// A pick whose target states no kind is not refused, and a body or a
-/// feature's result is taken to hold faces.
 fn check_tool_axis(operation: &Operation, findings: &mut Vec<Finding>) {
     let id = operation.id.as_str();
     let admits: fn(Class) -> bool;
@@ -822,8 +798,6 @@ fn check_tool_axis(operation: &Operation, findings: &mut Vec<Finding>) {
     }
 }
 
-/// A line: an edge or a curve, a datum, a principal axis, a sketch's axis,
-/// or a sketch entity.
 const fn is_line(class: Class) -> bool {
     matches!(
         class,
@@ -838,8 +812,6 @@ const fn is_line(class: Class) -> bool {
     )
 }
 
-/// What holds a face: a face or a surface, a datum or principal plane, a
-/// sketch region, a body, or a feature's result.
 const fn holds_faces(class: Class) -> bool {
     picks::is_plane(class)
         || matches!(
@@ -848,7 +820,6 @@ const fn holds_faces(class: Class) -> bool {
         )
 }
 
-/// `WcsOrigin::FrameOrigin` occurs only with `WcsOrientation::Frame`.
 fn check_wcs(holder: &str, wcs: &Wcs, findings: &mut Vec<Finding>) {
     let frame_origin = matches!(
         wcs.origin,
@@ -879,8 +850,6 @@ fn check_wcs(holder: &str, wcs: &Wcs, findings: &mut Vec<Finding>) {
     }
 }
 
-/// The literal ranges of a technology; `ConstantEngagement` only in
-/// `stepover_rule`; `jet_cut` only with a jet cutter (`jet`).
 fn check_technology(holder: &str, technology: &Technology, jet: bool, findings: &mut Vec<Finding>) {
     let negative =
         |d: &ProcessDimension<Length>| matches!(d, Dimension::Literal(v) if v.get() < 0.0);
@@ -964,8 +933,6 @@ fn check_technology(holder: &str, technology: &Technology, jet: bool, findings: 
     }
 }
 
-/// Probe values occur only in a probe cycle, and a probe target's widths,
-/// diameters, and spacing are positive.
 fn check_motions(holder: &str, motions: &[Motion], findings: &mut Vec<Finding>) {
     for motion in motions {
         if let Motion::Cycle(cycle) = motion {

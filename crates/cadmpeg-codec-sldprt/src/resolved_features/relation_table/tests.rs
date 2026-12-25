@@ -6,15 +6,12 @@ const LINE_TAG: u16 = 0x9cc8;
 const ARC_TAG: u16 = 0x9cc6;
 const POINT_TAG: u16 = 0x9cc2;
 
-/// A lane payload under construction.
 #[derive(Default)]
 struct Lane {
     payload: Vec<u8>,
 }
 
 impl Lane {
-    /// The ten bytes before a record, preceded by the array's count when the
-    /// record is the first of its array.
     fn prefix(&mut self, count: Option<u32>, external: bool) {
         if let Some(count) = count {
             self.payload.extend_from_slice(&count.to_le_bytes());
@@ -37,7 +34,6 @@ impl Lane {
         at
     }
 
-    /// A local point at `(u, v)` metres naming `cells` as the curves that end at it.
     fn point(&mut self, count: Option<u32>, u: f64, v: f64, cells: &[(u16, u16)]) -> usize {
         self.prefix(count, false);
         let at = self.head();
@@ -55,7 +51,6 @@ impl Lane {
         at
     }
 
-    /// The head that line and arc records share, through the word at +72.
     fn curve_head(&mut self, count: Option<u32>, start: u16, end: u16) -> usize {
         self.prefix(count, false);
         let at = self.head();
@@ -67,14 +62,12 @@ impl Lane {
         at
     }
 
-    /// A line record from point slot `start` to `end`.
     fn line(&mut self, count: Option<u32>, start: u16, end: u16) -> usize {
         let at = self.curve_head(count, start, end);
         self.payload.resize(at + 92, 0);
         at
     }
 
-    /// An arc record from `start` to `end` about `centre`.
     fn arc(&mut self, count: Option<u32>, start: u16, end: u16, centre: u16) -> usize {
         let at = self.curve_head(count, start, end);
         self.payload.extend_from_slice(&1i32.to_le_bytes());
@@ -91,7 +84,6 @@ impl Lane {
             .extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
     }
 
-    /// A cell whose class reference is `ff 7f` and a u32 index.
     fn wide_cell(&mut self, index: u32, slot: u16) {
         self.payload.extend_from_slice(&[0xff, 0x7f]);
         self.payload.extend_from_slice(&index.to_le_bytes());
@@ -100,7 +92,6 @@ impl Lane {
             .extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
     }
 
-    /// A cell whose class reference is an inline class declaration.
     fn declared_cell(&mut self, name: &str, schema: u16, slot: u16) {
         self.payload.extend_from_slice(&[0xff, 0xff]);
         self.payload.extend_from_slice(&schema.to_le_bytes());
@@ -130,9 +121,6 @@ impl Lane {
     }
 }
 
-/// Three lines in a chain and a separate arc: points 0..3 join lines 0..2,
-/// arc 0 runs from point 4 to 5 about point 6. Rows: Horizontal(line 0),
-/// Tangent(arc 0, line 2) with flag 1, Coincident(point 0, point 5).
 fn chain_and_arc() -> (Lane, [usize; 3]) {
     let mut lane = Lane::default();
     lane.payload.resize(64, 0);
@@ -392,8 +380,6 @@ mod projection {
         entity
     }
 
-    /// `chain_and_arc`'s lane with a marker for every record and an IR entity
-    /// for every point and curve, all in one sketch of feature `FEATURE`.
     fn fixture() -> Fixture {
         let (mut lane_bytes, [horizontal, tangent, coincident]) = chain_and_arc();
         let on_line = lane_bytes.row(9, 0, &[(POINT_TAG, 1), (LINE_TAG, 1)]);

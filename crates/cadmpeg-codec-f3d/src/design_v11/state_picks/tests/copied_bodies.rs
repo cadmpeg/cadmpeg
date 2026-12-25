@@ -60,9 +60,6 @@ impl Resolved {
     }
 }
 
-/// Resolves the paste of the bodies with the suffixes 41 and 42, which the
-/// body map binds to the slots 600 and 601, in a scope whose operand record 41
-/// selects slot 9. `input` is the stored state before the paste.
 fn paste(input: Option<Topology>) -> Resolved {
     let creator = scope_at(DesignFeatureKind::Extrude, CREATOR);
     let copies = serde_json::from_str(
@@ -78,9 +75,6 @@ fn paste(input: Option<Topology>) -> Resolved {
     Resolved::new(&extract.source, marks, losses)
 }
 
-/// `operation` of `scope` after its picks resolve in the state `input` that
-/// `creator` leaves, where the body map binds the suffixes 41 and 42 to the
-/// slots 600 and 601.
 fn settled(
     creator: DesignParameterScope,
     scope: DesignParameterScope,
@@ -172,7 +166,6 @@ fn a_paste_source_outside_the_input_state_keeps_its_native_operand() {
     }
 }
 
-/// The source of a moved body, which the link of its result names.
 #[test]
 fn the_source_of_a_moved_body_resolves_in_the_input_state() {
     use crate::records::feature::base_feature::{

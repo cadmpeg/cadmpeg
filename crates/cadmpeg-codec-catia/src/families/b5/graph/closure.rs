@@ -7,19 +7,11 @@ use std::ops::Range;
 use super::B5Record;
 use crate::families::object_frames::{object_stream_frames, object_stream_run_ranges, ObjectFrame};
 
-/// The surface records that a set of faces names, with every geometry record
-/// that they reference.
 pub(in crate::families) struct SurfaceClosure {
-    /// Each requested tag and the surface that it names.
     pub(in crate::families) bindings: Vec<(u32, u32)>,
-    /// The frames of the records, in stream order.
     pub(in crate::families) bytes: Vec<u8>,
 }
 
-/// Collect the geometry records of the surfaces and faces that `tags` name.
-///
-/// A record can reference a record of another object run. An id that two
-/// frames state with different bytes names no record.
 pub(in crate::families) fn surface_closure(
     stream: &[u8],
     tags: &HashSet<u32>,

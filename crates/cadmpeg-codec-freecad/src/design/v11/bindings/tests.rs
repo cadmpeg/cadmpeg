@@ -32,30 +32,22 @@ fn selector(name: &str, value: i64) -> String {
     )
 }
 
-/// The Boolean property `name` that stores `value` and is bound to the cell
-/// `A1` of the document's sheet.
 fn bound(name: &str, value: bool) -> String {
     format!(
         r#"<Property name="{name}" type="App::PropertyBool"><Bool value="{value}"/></Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="{name}" expression="Sheet.A1"/></ExpressionEngine></Property>"#
     )
 }
 
-/// The sizes of a box.
 fn sizes() -> String {
     ["Length", "Width", "Height"]
         .map(|name| number(name, "Length", 2.0))
         .concat()
 }
 
-/// A sheet whose cell `A1` holds 1 where `cell` is true and 0 where it is not,
-/// a placed sketch, a datum plane, a box, and the object `Target`. Gives the decoded
-/// document and the messages of its operand losses that name a binding.
 fn decode(cell: bool, kind: &str, properties: &str) -> (CadIr, Vec<String>) {
     decode_all(cell, &[("Target", kind, properties)])
 }
 
-/// As [`decode`], with the objects `(name, type, properties)` in place of
-/// `Target`.
 fn decode_all(cell: bool, objects: &[(&str, &str, &str)]) -> (CadIr, Vec<String>) {
     let cell = u8::from(cell);
     let sizes = sizes();
@@ -113,7 +105,6 @@ fn target(ir: &CadIr) -> &Feature {
         .unwrap()
 }
 
-/// The value at `path` in the operation of `Target`.
 fn stated(ir: &CadIr, path: &str) -> Option<Value> {
     serde_erase::json::to_value(&target(ir).definition.operation)
         .unwrap()
@@ -203,7 +194,6 @@ fn a_flip_reads_the_bound_reversal_for_each_stored_value() {
     }
 }
 
-/// The parameters of a stage belong to the multi-transform that lists it.
 #[test]
 fn the_flip_of_a_pattern_stage_reads_the_bound_reversal_of_the_stage() {
     let multi = [

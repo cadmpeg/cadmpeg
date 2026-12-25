@@ -12,7 +12,6 @@ use crate::history_records::{
     AsmHistoryRecordFraming,
 };
 
-/// One state of an insert-only chain whose board inserts `inserted`.
 fn insert_only_state(node_index: i64, next_ref: Option<i64>, inserted: &[i64]) -> AsmDeltaState {
     let state_id = format!("state-{node_index}");
     let board_id = format!("board-{node_index}");
@@ -182,8 +181,6 @@ pub(crate) fn geometry_history(split: bool) -> Vec<u8> {
     bytes
 }
 
-/// The decode of [`geometry_history`] as the stream `stream`, under the
-/// default binding work.
 #[track_caller]
 fn decode_geometry_history(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,

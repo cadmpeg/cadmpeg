@@ -7,8 +7,6 @@ fn entity(key: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("test:design:entity#{key}")).expect("entity")
 }
 
-/// Entities by key: a class, and the places of its points. A curve has the
-/// points `start` at its first position and `center` at its second.
 #[derive(Default)]
 struct Sketch(Vec<(SketchEntityId, Option<EntityClass>, Vec<[f64; 2]>)>);
 

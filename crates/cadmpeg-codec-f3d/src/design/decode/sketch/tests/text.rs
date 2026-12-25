@@ -58,8 +58,6 @@ use crate::design::decode::sketch::decode_sketch_texts_from_stream;
 
 use crate::design::decode::sketch::decode_sketch_curve_identities_from_stream;
 
-/// The first and second path references of a text record; only the textex-tag
-/// layout stores them.
 fn path_references(text: &crate::records::sketch_geometry::SketchText) -> [Option<u32>; 2] {
     use crate::records::sketch_geometry::SketchTextLayout;
 
@@ -594,8 +592,6 @@ fn sketch_records_use_the_primary_index_live_copy() {
     assert_eq!(points[0].owner_reference, None);
 }
 
-/// The sketch fixture with the bytes `at` replaced by `tail`, and the record
-/// offsets behind them moved by the change in length.
 fn with_replaced_tail(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -1072,9 +1068,6 @@ fn the_txt_tag_anchor_run_widens_with_the_class_version() {
     }
 }
 
-/// One curve of a `txt_tag` glyph outline: two zero bytes, the degree, the fit
-/// tolerance, the knot, weight, and control-point arrays, an f64, two Boolean
-/// bytes, and the parameter interval.
 fn txt_tag_outline_curve(degree: u32, knots: &[f64], points: &[[f64; 3]]) -> Vec<u8> {
     txt_tag_outline_curve_with_weights(degree, knots, &[], points)
 }
@@ -1113,8 +1106,6 @@ fn txt_tag_outline_curve_with_weights(
     bytes
 }
 
-/// A `txt_tag` glyph outline: the counted curve blocks and `lines` counted
-/// 48-byte lines.
 fn txt_tag_outline(curves: &[Vec<u8>], lines: u32) -> Vec<u8> {
     let mut bytes = u32::try_from(curves.len())
         .expect("fixture value fits u32")
@@ -1132,8 +1123,6 @@ fn txt_tag_outline(curves: &[Vec<u8>], lines: u32) -> Vec<u8> {
     bytes
 }
 
-/// A `txt_tag` record with `outline` stored between the eight-byte lane that
-/// follows its anchor and the two zero bytes ahead of its text.
 fn txt_tag_sketch_text_record_with_outline(outline: &[u8]) -> Vec<u8> {
     let mut bytes =
         txt_tag_sketch_text_record_at(&[("txt_tag_base", 300)], &[261], &[261], (0.25, -1.5), 3);
@@ -1395,9 +1384,6 @@ fn sketch_text_record(
     bytes
 }
 
-/// Build the indexed Design form of a `textex_tag` record. Its header carries
-/// a u32 record index and a nine-byte zero entity lane, and its class tail ends
-/// after the fixed frame suffix and owning-sketch reference.
 fn indexed_sketch_text_record(text_type: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     let push_ascii = |bytes: &mut Vec<u8>, value: &str| {
@@ -1449,10 +1435,6 @@ fn indexed_sketch_text_record(text_type: u32) -> Vec<u8> {
     bytes
 }
 
-/// An indexed record that closes with the legacy class tail: the text-type
-/// discriminator, the flag byte that repeats it, `matrix` when present, the
-/// thirty-byte trailing run, and the padded owner reference. The fixed suffix
-/// and padded owner reference of the plain indexed fixture are 42 bytes.
 fn indexed_sketch_text_record_with_class_tail(
     text_type: u32,
     matrix: Option<[f64; 16]>,
@@ -1561,8 +1543,6 @@ fn an_indexed_class_tail_is_refused_with_a_misplaced_or_non_rigid_transform() {
     .is_none());
 }
 
-/// Decode one sketch-text record at `class_version`, the version its Design
-/// `MetaStream` type table gives its class.
 fn decode_sketch_text_at(
     bytes: &[u8],
     class_version: u32,
@@ -1578,17 +1558,10 @@ fn decode_sketch_text_at(
     .unwrap()
 }
 
-/// Decode one sketch-text record at the class version that writes an identity
-/// key and the wider anchor run.
 fn decode_sketch_text(bytes: &[u8]) -> Option<crate::records::sketch_geometry::SketchText> {
     decode_sketch_text_at(bytes, 4)
 }
 
-/// Build one sketch-text record in the `txt_tag` identity form: `properties`
-/// are the property-block keys in stream order, `frame` is the leading block's
-/// reference run, `run` is the counted reference run after the text, `anchor`
-/// is the text anchor point in centimetres, and `class_version` selects the
-/// width of the run between the anchor and the text string.
 fn txt_tag_sketch_text_record_at(
     properties: &[(&str, u64)],
     frame: &[u32],
@@ -1664,8 +1637,6 @@ fn txt_tag_sketch_text_record_at_with_rotation(
     bytes
 }
 
-/// Build one `txt_tag` sketch-text record at the class version that writes an
-/// identity key and the wider anchor run.
 fn txt_tag_sketch_text_record(
     properties: &[(&str, u64)],
     frame: &[u32],

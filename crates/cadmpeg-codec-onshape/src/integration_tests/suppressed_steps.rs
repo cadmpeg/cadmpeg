@@ -23,7 +23,6 @@ fn unresolved(feature: &mut Value) {
         json!([{"deterministicIds": [], "queryString": QUERY}]);
 }
 
-/// The messages of the losses of `Corner round` under `code`.
 fn losses<'r>(result: &'r DecodeResult, code: &str) -> Vec<&'r str> {
     result
         .report()
@@ -169,7 +168,6 @@ fn a_later_fillet_reads_the_body_that_a_suppressed_fillet_leaves_unchanged() {
     review::validate(result);
 }
 
-/// The suppressed hole `Bore` under the name `Corner round`, with the added parameters.
 fn suppressed_hole(end: &str, added: &[Value]) -> DecodeResult {
     review::decode(&review::edit(&fixture("hole"), |path, value| {
         if path.ends_with("/features.json") {

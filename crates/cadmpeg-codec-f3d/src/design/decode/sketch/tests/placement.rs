@@ -94,8 +94,6 @@ fn frame(sketch: &crate::design::sketches::Sketch) -> (Point3, Vector3, Vector3)
     )
 }
 
-/// A placement record of `length` bytes that stores `transform` at its offset,
-/// followed by the paired header.
 fn placement_record(
     (class_tag, paired_tag): ([u8; 3], [u8; 3]),
     record_index: u32,
@@ -747,8 +745,6 @@ fn modern_sketch_nurbs_accepts_spare_array_capacity_and_rejects_short_or_oversiz
     assert!(tested_decode_sketch_nurbs(&oversized, 17).is_none());
 }
 
-/// The head of a reference-run NURBS record 1200: its curve record head and the
-/// paired header of class `paired_tag`.
 fn nurbs_record_head(class_tag: &str, paired_tag: &str) -> Vec<u8> {
     let mut bytes = curve_record_head(class_tag, 1200, 700);
     assert_eq!(bytes.len(), 133);
@@ -759,8 +755,6 @@ fn nurbs_record_head(class_tag: &str, paired_tag: &str) -> Vec<u8> {
     bytes
 }
 
-/// The degree-2 body of a reference-run NURBS record: degree, knot tolerance,
-/// then the knot, weight, and pole arrays, each with capacity 8.
 fn push_nurbs_arrays(bytes: &mut Vec<u8>) {
     bytes.extend_from_slice(&2u32.to_le_bytes());
     bytes.extend_from_slice(&[0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e]);
@@ -794,7 +788,6 @@ fn legacy_sketch_nurbs_payload() -> Vec<u8> {
     bytes
 }
 
-/// A reference-run NURBS record whose four local references are typed.
 fn typed_reference_run_sketch_nurbs_payload() -> Vec<u8> {
     const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
     let mut bytes = nurbs_record_head("431", "432");
@@ -1057,8 +1050,6 @@ fn sketch_graph_point(record_index: u32) -> SketchPoint {
     .unwrap()
 }
 
-/// The Geometry member bytes from offset 11 through the zero byte after an
-/// empty display name, with a direct-container reference to record 300.
 fn push_unnamed_contained_member_head(bytes: &mut Vec<u8>) {
     bytes.extend_from_slice(&[0; 25]);
     bytes.push(1);
@@ -1102,7 +1093,6 @@ fn push_typed_member_reference(bytes: &mut Vec<u8>, target: u32, guid: &str) {
     typed_local_reference(bytes, u64::from(target), guid);
 }
 
-/// A typed member-run record for sketch container 100 with `name`.
 fn typed_member_run_record(name: &str, members: &[u32]) -> Vec<u8> {
     const HEAD: &str = "F47A46FB-DA27-4AFA-8A72-1B38FA596E23";
     const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
@@ -1325,8 +1315,6 @@ fn typed_legacy_sketch_pair_reads_wide_member_references_and_head_frame() {
     );
 }
 
-/// The compact planar line's trailing reference can use the 51-byte typed
-/// spelling; a truncated typed reference is not admitted.
 #[test]
 fn compact_planar_line_admits_a_typed_trailing_reference() {
     let values: [f64; 9] = [0.5, 0.875, 0.0, 0.0, -1.75, 0.0, 0.0, -1.0, 0.0];
@@ -1345,9 +1333,6 @@ fn compact_planar_line_admits_a_typed_trailing_reference() {
     assert!(truncated.is_none());
 }
 
-/// A compact planar line's z component is zero when it is at most 1024
-/// floating-point epsilons of the same vector's largest planar coordinate,
-/// floored at 1 cm; a larger z keeps the line rejected.
 #[test]
 fn compact_planar_line_reads_sub_resolution_z_noise_as_zero() {
     assert!(crate::design::decode::sketch::planar_z_is_zero(

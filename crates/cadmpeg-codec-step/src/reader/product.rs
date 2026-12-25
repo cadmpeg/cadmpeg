@@ -30,8 +30,6 @@ use super::StageOutcome;
 
 mod bodies;
 
-/// Occurrences that product expansion may add to the model. Expansion stops
-/// at the limit and reports one loss.
 // resource-cap: MAX_OCCURRENCES = 4
 pub(super) const MAX_OCCURRENCES: usize = 100_000;
 const PRODUCT_DEFINITION_FORMATION_TYPES: &[&str] = &[
@@ -60,8 +58,6 @@ const DRAWING_ITEM_OWNER_TYPES: &[&str] = &[
 pub(super) struct ProductData {
     pub(super) product_definition_ids_by_source: BTreeMap<u64, Vec<ProductDefinitionId>>,
     pub(super) product_definition_ids_by_shape: BTreeMap<u64, ProductDefinitionId>,
-    /// The product definition that each read `PRODUCT_DEFINITION` record
-    /// stands for.
     pub(super) prototypes_by_definition: BTreeMap<u64, ProductDefinitionId>,
 }
 
@@ -873,7 +869,6 @@ fn shape_bindings(
     Ok(result)
 }
 
-/// The definition and the representation that `record` binds.
 fn shape_binding(
     record: &RawRecord,
     pds: &BTreeMap<u64, u64>,
@@ -1435,8 +1430,6 @@ fn product_definition_ir_id(
     }
 }
 
-/// The parameters of the `keyword` partial, or of a simple instance of one of
-/// its `subtypes`.
 fn subtype_parameters<'a>(
     record: &'a RawRecord,
     keyword: &str,
@@ -1458,8 +1451,6 @@ fn product_definition_parameters(record: &RawRecord) -> Option<&[Value]> {
 #[cfg(test)]
 pub(crate) mod tests;
 
-/// The root definition where the file itself is the root: the document,
-/// which places the file's top definitions.
 pub(crate) fn document_definition_id() -> ProductDefinitionId {
     ProductDefinitionId::from(ids::product(kind!("product"), key_word!("document")))
 }

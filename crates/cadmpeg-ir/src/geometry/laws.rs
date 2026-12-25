@@ -83,7 +83,6 @@ impl FiniteLawFormula {
     }
 }
 
-/// Refusal of a law formula that carries a non-finite scalar.
 pub(super) const LAW_FORMULA_NOT_FINITE: &str = "law formula constants must be finite";
 
 /// Recursion bound of the law-expression walk. An expression nested deeper than

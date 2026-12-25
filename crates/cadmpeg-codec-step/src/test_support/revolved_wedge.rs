@@ -14,7 +14,6 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::model::{id, push_edge, push_vertex};
 
-/// A point `(rho, z)` of the meridian plane.
 pub(crate) type Meridian = [f64; 2];
 
 /// One piece of a profile that runs counterclockwise in `(rho, z)` around the
@@ -62,7 +61,6 @@ impl Builder {
         }
     }
 
-    /// The circle swept by each profile point, and the piece on each side plane.
     fn edges(&mut self) {
         let [first, last] = self.angles;
         let count = self.profile.len();
@@ -95,7 +93,6 @@ impl Builder {
         }
     }
 
-    /// One face whose ring is `uses`, in loop order.
     fn face(
         &mut self,
         key: &str,
@@ -199,8 +196,6 @@ impl Builder {
     }
 }
 
-/// The curve of `piece` on the plane at `angle`, and its range from the
-/// piece's start to its end.
 fn meridian_curve(start: Meridian, piece: Piece, angle: f64) -> (SolvedCurveGeometry, [f64; 2]) {
     let from = on_plane(start, angle);
     match piece {
@@ -237,8 +232,6 @@ fn meridian_curve(start: Meridian, piece: Piece, angle: f64) -> (SolvedCurveGeom
     }
 }
 
-/// The surface `piece` sweeps and the face sense on it. The material's
-/// outward normal lies to the right of the profile.
 fn swept_surface(start: Meridian, piece: Piece) -> (SolvedSurfaceGeometry, Sense) {
     let axis = Vector3::new(0.0, 0.0, 1.0);
     let reference = Vector3::new(1.0, 0.0, 0.0);
@@ -288,7 +281,6 @@ fn swept_surface(start: Meridian, piece: Piece) -> (SolvedSurfaceGeometry, Sense
     }
 }
 
-/// The solid that the closed `profile` sweeps from `angles[0]` to `angles[1]`.
 pub(crate) fn revolved_wedge(start: Meridian, pieces: &[Piece], angles: [f64; 2]) -> CadIr {
     let mut profile = Vec::with_capacity(pieces.len());
     let mut at = start;
@@ -314,7 +306,6 @@ pub(crate) fn revolved_wedge(start: Meridian, pieces: &[Piece], angles: [f64; 2]
     ir
 }
 
-/// Each edge has two uses; each names the other as its radial partner.
 fn pair_radial_uses(ir: &mut CadIr) {
     let mut first_use = std::collections::HashMap::new();
     for index in 0..ir.geometry.coedges.len() {

@@ -19,32 +19,24 @@ pub(crate) struct ObjectLayer {
     pub(crate) object_graphs: Vec<CatiaObjectGraph>,
     pub(crate) entity_records: Vec<CatiaEntityRecord>,
     pub(super) value_blocks: Vec<value_block::ValueBlock>,
-    /// Catalog candidates that the scan did not read.
     pub(super) bounded_catalogs: usize,
-    /// Object-graph candidates that the scan did not read.
     pub(super) bounded_graphs: usize,
-    /// Object heads whose form is assumed.
     pub(super) assumed_heads: usize,
 }
 
-/// The container structure around one object graph.
 #[derive(Default)]
 pub(super) struct GraphPlace {
     pub(super) finjpl_segment: Option<String>,
     pub(super) outer_container: Option<CatiaOuterContainerBinding>,
-    /// Catalog offset of the legacy run that the graph restates.
     pub(super) legacy_run: Option<u64>,
 }
 
 impl ObjectLayer {
-    /// The layer without the container structure around its graphs.
     #[cfg(test)]
     pub(crate) fn unplaced(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Self, CodecError> {
         Self::read(ctx, bytes, |_, _| GraphPlace::default())
     }
 
-    /// The layer of `design`, recording which legacy run each restated graph
-    /// comes from.
     pub(crate) fn for_design(
         ctx: &DecodeContext<'_>,
         design: &crate::legacy_entity::restatement::DesignSource<'_>,
@@ -55,8 +47,6 @@ impl ObjectLayer {
         })
     }
 
-    /// `place` gives the container structure around the graph at an offset with
-    /// a length.
     pub(super) fn read(
         ctx: &DecodeContext<'_>,
         bytes: &[u8],
@@ -100,8 +90,6 @@ impl ObjectLayer {
         Ok(layer)
     }
 
-    /// Give each graph its entity records, its catalog, and the classes that
-    /// the definition prefixes name.
     fn pair(
         &mut self,
         ctx: &DecodeContext<'_>,

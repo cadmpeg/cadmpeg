@@ -14,8 +14,6 @@ use super::{key, plane};
 use crate::xt::emitted::project::site::blend_support_levels;
 use crate::xt::emitted::project::ProjectedBrep;
 
-/// Add a constant-radius blend of `radius` on `supports`, with no cache, and
-/// one face on it.
 fn add_blend(brep: &mut ProjectedBrep, name: &str, supports: [&SurfaceId; 2], radius: f64) {
     let construction = ProceduralSurfaceId::mint(key(&format!("{name}-construction"))).unwrap();
     let surface = SurfaceId::mint(key(name)).unwrap();

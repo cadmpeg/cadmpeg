@@ -105,7 +105,6 @@ impl DecodedProceduralSurface {
         &self.definition
     }
 
-    /// Return the tolerance stored outside a legacy construction.
     #[cfg(test)]
     pub(crate) fn legacy_cache_fit_tolerance(&self) -> Option<f64> {
         match self.cache {
@@ -114,7 +113,6 @@ impl DecodedProceduralSurface {
         }
     }
 
-    /// Return the effective fit tolerance of the solved surface cache.
     pub(crate) fn cache_fit_tolerance(&self) -> Option<f64> {
         match self.cache {
             ProceduralSurfaceCache::Legacy(tolerance) => tolerance,
@@ -713,8 +711,6 @@ pub(super) fn decode_nullable_embedded_pcurve(
     })
 }
 
-/// Decode a `nullbs`-or-2D-block pcurve slot. Token-space counterpart of
-/// [`decode_nullable_embedded_pcurve`].
 pub(super) fn nullable_embedded_pcurve(cur: &mut Cur<'_>) -> Option<Nullable<PcurveNurbs>> {
     let saved = cur.pos();
     if cur.take_ident() == Some("nullbs") {
@@ -1351,7 +1347,6 @@ pub enum EmbeddedLawFormula {
 }
 
 impl EmbeddedLawFormula {
-    /// Native formula name.
     #[cfg(test)]
     pub(super) fn name(&self) -> &str {
         match self {
@@ -1360,7 +1355,6 @@ impl EmbeddedLawFormula {
         }
     }
 
-    /// Formula operands, empty for the null form.
     #[cfg(test)]
     fn variables(&self) -> &[EmbeddedLawExpression] {
         match self {
@@ -2162,8 +2156,6 @@ fn revision_loft(
     )))
 }
 
-/// The closure a wrap interval of the revision loft states. A reversed pair is
-/// the empty interval of a direction that does not wrap.
 fn wrap_closure(cur: &mut Cur<'_>) -> Option<cadmpeg_ir::geometry::surface_payloads::LoftClosure> {
     use cadmpeg_ir::geometry::surface_payloads::LoftClosure;
     let interval = [
@@ -2178,7 +2170,6 @@ fn wrap_closure(cur: &mut Cur<'_>) -> Option<cadmpeg_ir::geometry::surface_paylo
     })
 }
 
-/// The closure a closure slot of the pre-revision loft states.
 fn legacy_loft_closure(code: i64) -> Option<cadmpeg_ir::geometry::surface_payloads::LoftClosure> {
     use cadmpeg_ir::geometry::surface_payloads::LoftClosure;
     match code {
@@ -2250,9 +2241,6 @@ fn loft_spl_sur(
     )))
 }
 
-/// One revision-gated compound-loft scale block: counted profile members,
-/// nullable path curve with optional endpoints, counted auxiliary BS3
-/// curves, and one tail integer.
 fn revision_cl_scale(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -2639,7 +2627,6 @@ fn scaled_compound_loft_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurfa
     ))
 }
 
-/// Decode one recursive law expression.
 pub(super) fn law_expression(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -2648,10 +2635,6 @@ pub(super) fn law_expression(
     law_expression_resolving(ctx, cur, depth, None)
 }
 
-/// Decode a law slot of the sweep layout. Older sweep records use the
-/// recursive law grammar, while revision-gated records may store the whole
-/// expression as one serializer string. The text form is scoped to sweep
-/// law slots so an unknown operator in another law grammar remains a refusal.
 fn sweep_law_expression(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -2793,7 +2776,6 @@ fn law_expression_resolving(
     }
 }
 
-/// Decode one named law formula and its counted variables.
 pub(super) fn law_formula(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -2944,12 +2926,6 @@ fn revision_skin_entry(
     }))
 }
 
-/// Revision-integer `skin_spl_sur`: the long after the name, three booleans,
-/// counted sections, one closing integer, and the shared surface tail.
-///
-/// A support other than `null_surface`, a member pcurve other than `nullbs`,
-/// a formula other than `null_law`, a trailing pcurve other than `null_pcurve`
-/// or `nullbs`, or a tail other than the solved-cache form stays unparsed.
 fn revision_skin_spl_sur(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -3498,7 +3474,6 @@ fn sweep_spl_sur(
     )))
 }
 
-/// Revision-gated `sweep_sur` layouts.
 fn revision_sweep_sur(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     span: &[Token],
@@ -3654,7 +3629,6 @@ fn revision_sweep_sur(
     )))
 }
 
-/// The reference curve field of a revision-gated taper.
 fn taper_reference(cur: &mut Cur<'_>, table: &SubtypeTable) -> Option<TaperReference> {
     let start = cur.pos();
     if let Some(curve) = embedded_base_curve_resolving_refs(cur, table) {
@@ -3857,7 +3831,6 @@ pub enum RevisionSurfaceCache {
 }
 
 impl RevisionSurfaceCache {
-    /// Convert cache metadata to its neutral representation.
     pub(super) fn into_form(self) -> Option<RevisionCacheForm> {
         Some(match self {
             Self::Solved { fit_tolerance, .. } => RevisionCacheForm::SolvedCache {
@@ -5241,13 +5214,11 @@ mod tail_selector_tests {
     use crate::kernel_header::RefWidth;
     use crate::nurbs::toks::{self, Cur};
 
-    /// A four-byte enum field.
     fn push_enum(span: &mut Vec<u8>, value: i32) {
         span.push(0x15);
         span.extend_from_slice(&value.to_le_bytes());
     }
 
-    /// A four-byte counted float array of `count` zeros.
     fn push_float_array(span: &mut Vec<u8>, count: i32) {
         span.push(0x04);
         span.extend_from_slice(&count.to_le_bytes());
@@ -5257,9 +5228,6 @@ mod tail_selector_tests {
         }
     }
 
-    /// A shared revision-gated surface tail whose opening enum selects an
-    /// undefined cache form. The helper rejects the form and retains the
-    /// containing record verbatim.
     #[test]
     fn undefined_tail_form_is_rejected_for_verbatim_retention() {
         let mut span = Vec::new();
@@ -5272,9 +5240,6 @@ mod tail_selector_tests {
         assert!(revision_surface_tail(&mut cur).is_none());
     }
 
-    /// Tail form `2` stores no cache and no fit tolerance: the U parameter
-    /// interval, the V parameter interval, then U closure, V closure, U
-    /// singularity, and V singularity.
     #[test]
     fn parameterized_tail_form_decodes_intervals_then_closure_enums() {
         let mut span = Vec::new();

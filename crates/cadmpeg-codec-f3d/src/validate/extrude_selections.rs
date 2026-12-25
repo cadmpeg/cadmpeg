@@ -6,7 +6,6 @@ use crate::{design, history, ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{HashMap, HashSet};
 
-/// Validate compact selection groups and their counted member frames.
 pub(super) fn validate_extrude_selection_groups(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -56,7 +55,6 @@ pub(super) fn validate_extrude_selection_groups(ctx: &Ctx<'_, '_>, findings: &mu
     }
 }
 
-/// Validate Extrude selection members against their resolved sketch geometry.
 pub(super) fn validate_extrude_selection_members(ctx: &Ctx, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -212,7 +210,6 @@ pub(super) fn validate_extrude_selection_members(ctx: &Ctx, findings: &mut Vec<F
     }
 }
 
-/// Validate entity-selection operand nested frames.
 pub(super) fn validate_entity_selection_operands(ctx: &Ctx, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -253,7 +250,6 @@ pub(super) fn validate_entity_selection_operands(ctx: &Ctx, findings: &mut Vec<F
     }
 }
 
-/// Report Extrude selection groups with missing or inconsistent members.
 pub(super) fn validate_extrude_selection_group_members(
     ctx: &Ctx<'_, '_>,
     findings: &mut Vec<Finding>,

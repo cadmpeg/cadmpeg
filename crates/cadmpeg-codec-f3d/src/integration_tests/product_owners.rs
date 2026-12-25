@@ -89,7 +89,6 @@ fn root_sketch_owner_follows_document_membership() {
     assert_valid(&merged);
 }
 
-/// The component of each feature of the one scope that holds `sketch`.
 fn sketch_components<'a>(
     ir: &'a cadmpeg_ir::CadIr,
     sketch: &cadmpeg_ir::design::ops::sketch::Sketch,

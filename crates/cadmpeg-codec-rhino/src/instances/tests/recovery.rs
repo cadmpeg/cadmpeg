@@ -34,7 +34,7 @@ fn definition(id: [u8; 16], member: [u8; 16], metadata: Metadata) -> Vec<u8> {
     });
     component.push(1);
     component.extend(id);
-    component.extend([0, 0, 0]); // absent component type, index, and name
+    component.extend([0, 0, 0]);
     let component = bytes::crc_chunk(archive, 0x4000_8002, &component);
     let units = match metadata {
         Metadata::InvalidCustomScale => bytes::unit_detail(archive, 11, 0.0),
@@ -86,7 +86,7 @@ fn definition(id: [u8; 16], member: [u8; 16], metadata: Metadata) -> Vec<u8> {
     tail.push(1);
     tail.extend(1_i32.to_le_bytes());
     tail.extend(member);
-    tail.push(0); // no linked payload
+    tail.push(0);
     let kind = 1_u32.to_le_bytes();
     let direct = [versions.as_slice(), &kind, &tail].concat();
     let mut outer = [versions, component, kind.to_vec(), units, tail].concat();

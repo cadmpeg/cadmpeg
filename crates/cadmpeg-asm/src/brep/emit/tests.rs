@@ -162,8 +162,6 @@ fn face_sidedness_retains_the_decode_time_carrier_flip() {
     }
 }
 
-/// Emits the tolerant coedge record with `tokens` of a stream that states
-/// `save_format_major`.
 fn emit_one_tcoedge(
     out: &mut AsmBrep,
     tokens: Vec<Token>,
@@ -636,8 +634,6 @@ fn evaluated_and_absent_vertex_slots_have_distinct_native_tail_wires() {
     );
 }
 
-/// Decodes an `f3d` body with one face whose one edge runs on the intcurve
-/// `curve_tokens`.
 fn decode_one_edge(curve_tokens: Vec<Token>) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let record = |index, name: &str, tokens: Vec<Token>| Record {
         index,
@@ -1277,9 +1273,6 @@ fn a_tolerant_coedge_interval_off_its_knot_domain_by_noise_names_the_domain_end(
     );
 }
 
-/// The support pcurves of a cached intcurve follow every reversal of its
-/// cache: a reversed curve record reverses them, and an edge use that
-/// reverses the cache again restores them.
 #[test]
 fn a_reversed_intcurve_cache_reverses_its_support_pcurves() {
     use crate::brep::ProceduralCurveSource;
@@ -1364,10 +1357,6 @@ fn a_reversed_intcurve_cache_reverses_its_support_pcurves() {
     }
 }
 
-/// A `subset_int_cur` runs against its parent once for a reversed record and
-/// once for an edge use that reverses it. The subset sense is the net
-/// direction, so localization moves the cache and the edge range onto the
-/// local parameter for all four combinations.
 #[test]
 fn a_reversed_subset_record_localizes_its_cache_and_edge_ranges() {
     use crate::brep::ProceduralCurveSource;

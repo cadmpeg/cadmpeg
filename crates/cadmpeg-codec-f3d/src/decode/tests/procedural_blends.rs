@@ -407,9 +407,6 @@ fn generated_rolling_ball_and_sss_blends_decode_full_native_graphs() {
     }
 }
 
-/// The complete rolling-ball grammar opens with a positive serializer
-/// revision. A record whose leading integer is not positive is outside that
-/// grammar and carries no native rolling-ball graph.
 #[test]
 fn a_non_positive_rolling_ball_revision_is_outside_the_complete_grammar() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -447,10 +444,6 @@ fn a_non_positive_rolling_ball_revision_is_outside_the_complete_grammar() {
     }
 }
 
-/// Tail form `2` stores no cache and no fit tolerance: it stores the U
-/// parameter interval, the V parameter interval, and the U closure, V closure,
-/// U singularity, and V singularity enums. The carrier fields that follow the
-/// tail decode at their stored values only when the tail is framed exactly.
 #[test]
 fn parameterized_tail_form_decodes_in_every_blend_carrier() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -625,10 +618,6 @@ fn stale_variable_blend_cache_yields_to_the_construction_carrier() {
         .any(|finding| finding.severity == Severity::Error));
 }
 
-/// Tail form `2` stores no solved cache, so a blend record carrying it owns
-/// every surface block it holds as a construction support and rests on its
-/// procedural carrier. Source-less generation writes the construction back from
-/// the stored parameterization rather than needing a cache it never had.
 #[test]
 fn parameterized_blend_tails_round_trip_source_less_generation() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;

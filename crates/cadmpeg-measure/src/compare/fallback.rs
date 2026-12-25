@@ -20,7 +20,6 @@ use crate::select::SurfaceKind;
 
 use super::rows::kind_name;
 
-/// The identity-free facts that a fallback pair must share.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Signature {
     pub(super) kind: &'static str,
@@ -30,7 +29,6 @@ pub(super) struct Signature {
     pub(super) surfaces: BTreeMap<SurfaceKind, usize>,
 }
 
-/// The measured values that rank the candidates of one group.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) struct Measures {
     pub(super) area: Option<f64>,
@@ -38,8 +36,6 @@ pub(super) struct Measures {
     pub(super) bounds: Option<([f64; 3], [f64; 3])>,
 }
 
-/// One unmatched body: its side (`false` for the first document), its
-/// signature when it has a face, and its measured values.
 #[derive(Debug, Clone)]
 pub(super) struct Unpaired {
     pub(super) side: bool,
@@ -48,7 +44,6 @@ pub(super) struct Unpaired {
 }
 
 impl Unpaired {
-    /// The fallback facts of `body` on side `side`.
     pub(super) fn of(side: bool, body: &BodyMeasures) -> Self {
         let signature = (*body.faces() > 0).then(|| Signature {
             kind: kind_name(*body.kind()),
@@ -86,7 +81,6 @@ impl Unpaired {
     }
 }
 
-/// `|x - y| / max(|x|, |y|)`, and 0 when both are 0.
 fn relative(x: f64, y: f64) -> f64 {
     let magnitude = x.abs().max(y.abs());
     if magnitude == 0.0 {
@@ -103,9 +97,6 @@ fn diagonal((min, max): ([f64; 3], [f64; 3])) -> f64 {
         .sqrt()
 }
 
-/// The distance of two bodies, or `None` when no quantity is measured on
-/// both sides. The box term is the largest corner offset relative to the
-/// larger box diagonal.
 fn distance(a: &Measures, b: &Measures) -> Option<f64> {
     let mut terms = Vec::new();
     for pair in [(a.area, b.area), (a.volume, b.volume)] {
@@ -132,8 +123,6 @@ fn distance(a: &Measures, b: &Measures) -> Option<f64> {
     (!terms.is_empty()).then(|| terms.iter().sum())
 }
 
-/// The member of `others` strictly nearest to `from`, by `measure(from,
-/// other)`; `None` when no distance is defined or the least distance ties.
 fn strict_nearest(
     from: usize,
     others: &[usize],
@@ -157,7 +146,6 @@ fn strict_nearest(
     best.filter(|_| !tied).map(|(_, index)| index)
 }
 
-/// The fallback pairs `(a, b)` of `bodies`, by index, in index order of `a`.
 pub(super) fn fallback_pairs(bodies: &[Unpaired]) -> Vec<(usize, usize)> {
     let mut groups: BTreeMap<&Signature, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
     for (index, body) in bodies.iter().enumerate() {

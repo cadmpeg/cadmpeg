@@ -3,9 +3,6 @@
 use super::{connected, omni_pbr};
 use crate::schema::tests::with_layer;
 
-/// A material whose preview surface takes its diffuse color from a
-/// `UsdUVTexture` that reads coordinates `uv` through a transform, and its
-/// roughness from the green channel of a second texture.
 const PREVIEW: &str = r#"#usda 1.0
 def Material "M"
 {

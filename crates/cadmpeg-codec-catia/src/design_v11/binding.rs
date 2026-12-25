@@ -30,7 +30,6 @@ use crate::operation::{
 pub(super) mod shapes;
 mod sheet_metal;
 
-/// Fill the fields of `operation` that `operands` establishes.
 pub(super) fn bind(
     operation: &mut FeatureOperation,
     operands: &Operands,
@@ -284,8 +283,6 @@ fn ball(radius: &BallRadius, reach: Reach<'_>) -> Result<FilletSize, CodecError>
     })
 }
 
-/// Select `target` in `selection`, and return whether a stated sketch holds the
-/// target.
 fn drawn<O: MemberOrder>(
     selection: &mut Selection<O>,
     target: Option<&Drawn>,
@@ -309,7 +306,6 @@ fn drawn<O: MemberOrder>(
     }
 }
 
-/// The thin wall of a solid that a section sweeps.
 fn thin(output: &mut SolidOutput, operands: &Operands) {
     output.body = operands
         .thickness
@@ -318,7 +314,6 @@ fn thin(output: &mut SolidOutput, operands: &Operands) {
         .or_else(|| output.body.take());
 }
 
-/// Select `targets` in `selection`, which stays unread where there are none.
 fn records<O: MemberOrder>(
     selection: &mut Selection<O>,
     targets: &[Target],
@@ -330,7 +325,6 @@ fn records<O: MemberOrder>(
     Ok(())
 }
 
-/// The construction on `target`.
 fn on<K: ConstructionKind>(
     target: &Target,
     reach: Reach<'_>,
@@ -345,7 +339,6 @@ fn built<K: ConstructionKind>(
     target.map(|target| on(target, reach)).transpose()
 }
 
-/// One set for each of `stated`, from the first of `sets`.
 fn sets<T: Clone, S>(
     sets: &[T],
     stated: &[EdgeSet<S>],
@@ -377,7 +370,6 @@ fn limit(end: &End, reach: Reach<'_>) -> Result<Limit<Length>, CodecError> {
     })
 }
 
-/// The stored pull direction.
 fn pull<K: ConstructionKind<Value = cadmpeg_ir::units::UnitVector3>>(
     slope: &Slope,
 ) -> Option<Construction<K>> {

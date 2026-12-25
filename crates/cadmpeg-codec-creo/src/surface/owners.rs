@@ -12,20 +12,13 @@ use crate::psb::token;
 
 use super::SurfaceRow;
 
-/// `list_type` of a row owned by a body.
 const LIST_TYPE_BODY: u8 = 0x62;
-/// `list_type` of a row owned by a quilt.
 const LIST_TYPE_QUILT: u8 = 0x39;
-/// Null `srf_flip_dat` member that precedes `list_id`.
 const NULL_MEMBER: u8 = 0xe1;
-/// Null compact value.
 const NULL_VALUE: u8 = 0xf6;
-/// Opener of a three-byte identifier.
 const WIDE_IDENTIFIER: u8 = 0xf5;
-/// Opener of a positional row in a counted frame.
 const ROW_OPEN: u8 = 0xe3;
 
-/// The owner named by a surface row's `list_id` and `list_type`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum SurfaceOwner {
     /// `list_type` `62`: the body whose identifier is `list_id`.
@@ -36,14 +29,10 @@ pub(crate) enum SurfaceOwner {
     Unowned,
 }
 
-/// The owner of one row in a complete counted `srf_array` frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceRowOwner {
-    /// The row's `geom_id`.
     pub(crate) surface_id: u32,
-    /// The owner the row names.
     pub(crate) owner: SurfaceOwner,
-    /// Byte offset of the row's `geom_id` field.
     pub(crate) offset: usize,
 }
 
@@ -115,13 +104,6 @@ fn positional_owner(payload: &[u8], start: usize, boundary: usize) -> Option<Sur
     owner(list_id, *payload.get(kind_at)?)
 }
 
-/// The `first_geom_ptr` roots of the `qlt_array` records in a geometry
-/// payload.
-///
-/// A record states `quilt_id`, `data_type`, `first_geom_ptr`, and
-/// `next_quilt_ptr` by name. Only records whose `data_type` is the quilt type
-/// contribute a root. A quilt whose `used_by_feat_id` names a feature has been
-/// used up by it: the feature's body owns its rows, so it contributes none.
 pub(crate) fn quilt_geometry_roots(payload: &[u8]) -> Vec<u32> {
     const LABEL: &[u8] = b"qlt_array\0";
     const NEXT_LABELS: [&[u8]; 4] = [LABEL, b"srf_array\0", b"crv_array\0", b"lo_array\0"];
@@ -170,12 +152,6 @@ fn named_identifier_value(record: &[u8], label: &[u8]) -> Option<u32> {
     list_id_value(record, at)?.0
 }
 
-/// The surface-row identifiers in the complete `next_geom_ptr` chain of each
-/// quilt root.
-///
-/// Visible rows are resolved first; an active-datum row is followed only when
-/// its identifier is absent from the visible rows, and it is traversed without
-/// being reported. A complete chain must end on a visible row.
 pub(crate) fn quilt_geometry_ids<'a>(
     roots: &[u32],
     surface_rows: &'a [SurfaceRow],
@@ -206,8 +182,6 @@ pub(crate) fn quilt_geometry_ids<'a>(
         .collect()
 }
 
-/// `list_id`: a compact integer, a three-byte `f5 <XX> <YY>` identifier, or
-/// null.
 fn list_id_value(payload: &[u8], at: usize) -> Option<(Option<u32>, usize)> {
     match *payload.get(at)? {
         NULL_VALUE => Some((None, at + 1)),

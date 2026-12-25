@@ -70,8 +70,6 @@ pub(crate) mod states;
 mod text_outlines;
 pub(crate) mod unfolds;
 
-/// The link records of a document, its joint records, and the decoded
-/// topology the joints' element names select.
 pub(crate) struct Assembly<'a> {
     pub(crate) nodes: &'a ProductNodes,
     pub(crate) joints: &'a [JointRecord],
@@ -80,20 +78,12 @@ pub(crate) struct Assembly<'a> {
 
 pub(crate) struct Document<'a> {
     pub(crate) graph: &'a crate::persistence::Graph,
-    /// Parameters and sheets read from the document's properties.
     pub(crate) read: &'a crate::design::FileParameters,
-    /// The design objects as their properties store them.
     pub(crate) features: &'a [ReadFeature],
 }
 
-/// What the projection found that decides which losses the caller charges.
 pub(crate) struct Projection {
-    /// The features that the design states and that were read as native ones:
-    /// the texts whose outline is a sketch.
     pub(crate) texts: BTreeSet<FeatureId>,
-    /// The loss of each object with a binding that no design parameter holds, by
-    /// the object. The caller charges it where the process records do not read
-    /// the object's bindings either.
     pub(crate) unheld: Vec<(String, LossNote)>,
 }
 
@@ -713,7 +703,6 @@ fn fixed(frame: FiniteFrame) -> Option<Construction<kinds::Frame>> {
     })
 }
 
-/// The origin and axes of frame `frame`.
 fn frame_value(frame: FiniteFrame) -> Option<FrameValue> {
     let rows = frame.rows();
     let axis = |column: usize| {
@@ -731,16 +720,12 @@ fn frame_value(frame: FiniteFrame) -> Option<FrameValue> {
     })
 }
 
-/// The container of the Body `feature`, or the timeline of the flat pattern
-/// `feature`.
 pub(super) fn own_container(feature: &FeatureId) -> ContainerId {
     ContainerId::from(
         Identity::from(feature.clone()).with_kind(&cadmpeg_ir::identity_component!("container")),
     )
 }
 
-/// What the projection reads from the document's object records beside the
-/// decoded features.
 pub(super) struct Source<'a> {
     /// The objects `FreeCAD` marks `Touched`, out of date.
     touched: BTreeSet<&'a str>,
@@ -770,12 +755,10 @@ impl<'a> Source<'a> {
         }
     }
 
-    /// The property `name` that object `object` stores.
     fn property(&self, object: &str, name: &str) -> Option<&'a PropertyRecord> {
         self.properties.get(&(object, name)).copied()
     }
 
-    /// The properties that each of `objects` stores, by name.
     fn stored_by(&self, objects: &BTreeSet<&str>) -> HashMap<&'a str, Vec<&'a PropertyRecord>> {
         let mut stored = HashMap::<_, Vec<_>>::new();
         for (&(owner, _), &property) in &self.properties {
@@ -789,7 +772,6 @@ impl<'a> Source<'a> {
         stored
     }
 
-    /// The `Label` that object `object` stores, its user-visible name.
     fn label(&self, object: &str) -> Option<String> {
         self.property(object, "Label")?.label().map(str::to_owned)
     }
@@ -842,7 +824,6 @@ fn multi_transform_stages<'a>(
         .collect()
 }
 
-/// A stage of a `MultiTransform`, as the owner of its parameters.
 struct Stage<'a> {
     /// The feature that the parameters are listed under.
     owner: FeatureId,
@@ -850,10 +831,6 @@ struct Stage<'a> {
     name: &'a str,
 }
 
-/// The stages of the document's `MultiTransform` objects, by the feature
-/// identity of the object. A stage is no feature, so the first of `features`
-/// that lists it, in document order, owns its parameters. A `MultiTransform`
-/// that is a stage itself passes its own stages on to the one that lists it.
 fn stage_owners<'a>(
     objects: &'a [ObjectRecord],
     properties: &[PropertyRecord],
@@ -908,8 +885,6 @@ fn stage_owners<'a>(
         .collect()
 }
 
-/// The design objects of the document and the `PartDesign::Body` objects among
-/// them.
 pub(super) struct History<'a> {
     features: BTreeMap<&'a FeatureId, &'a ReadFeature>,
     pub(super) bodies: Vec<BodyHistory<'a>>,
@@ -919,7 +894,6 @@ pub(super) struct History<'a> {
     contained: BTreeSet<FeatureId>,
 }
 
-/// A `PartDesign::Body`: its members in the order it builds them and its `Tip`.
 pub(super) struct BodyHistory<'a> {
     pub(super) read: &'a ReadFeature,
     pub(super) members: Vec<FeatureId>,
@@ -1054,8 +1028,6 @@ fn native(kind: &str) -> FeatureOperation {
     )
 }
 
-/// The feature's operation before its operands are stated: its family where
-/// the operation is read, and the source's kind where it is not.
 fn operation(read: &ReadFeature) -> FeatureOperation {
     let family = match &read.operation {
         ReadOperation::Stored | ReadOperation::Import(_) | ReadOperation::Binder(_) => {

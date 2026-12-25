@@ -295,7 +295,6 @@ fn decode_checks_a_pcurve_shared_by_many_faces_like_a_single_reference() {
     }
 }
 
-/// A polynomial, non-periodic NURBS pcurve.
 fn nurbs_pcurve(degree: u32, knots: Vec<f64>, points: Vec<Point2>) -> PcurveGeometry {
     PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::from_lanes(degree, knots, points, None, false)
@@ -785,7 +784,6 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
     ));
 }
 
-/// The placement of the plane nests one level deeper than the session allows.
 #[test]
 fn mapped_pcurve_ends_keep_the_resource_refusal_of_the_surface() {
     let arena = DecodeArena::new();
@@ -826,8 +824,6 @@ fn mapped_pcurve_ends_keep_the_resource_refusal_of_the_surface() {
     ));
 }
 
-/// The ends of a pcurve on a closed edge agree with both directions; a point
-/// inside it tells which one a `SENSE=2` collection takes.
 #[test]
 fn a_reversed_closed_boundary_takes_the_direction_of_its_pcurve() {
     let arena = DecodeArena::new();

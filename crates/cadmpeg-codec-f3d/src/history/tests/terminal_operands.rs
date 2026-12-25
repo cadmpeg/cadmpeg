@@ -42,7 +42,6 @@ fn side(header_value: i32, scalars: [i32; 2]) -> DesignTopologyRecipeSide {
     }
 }
 
-/// A primary side that names ordinals 2 and 1.
 fn structure() -> DesignEdgeRecipeStructure {
     DesignEdgeRecipeStructure {
         root: 2,

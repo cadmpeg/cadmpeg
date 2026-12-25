@@ -62,7 +62,6 @@ impl Fixture {
         self.encode().0
     }
 
-    /// The frame and the offset of its reference-table count.
     fn encode(&self) -> (Vec<u8>, usize) {
         let typed = self.typed;
         let marked = move |bytes: &mut Vec<u8>, record: u32| {
@@ -164,7 +163,6 @@ impl Fixture {
         (bytes, table_at)
     }
 
-    /// A version-2 scope, which stores one option.
     fn version_two(inside: Option<u32>, outside: Option<u32>) -> Self {
         let mut fixture = Self::new(inside, outside);
         fixture.rounded_corners = None;

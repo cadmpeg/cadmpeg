@@ -257,7 +257,6 @@ mod tests {
             .is_none());
     }
 
-    /// One edge over `range` of the peaked curve.
     fn peaked_edge_brep(range: [f64; 2]) -> cadmpeg_asm::brep::AsmBrep {
         use cadmpeg_ir::geometry::{Curve, CurveGeometry};
         use cadmpeg_ir::ids::{CurveId, EdgeId, VertexId};

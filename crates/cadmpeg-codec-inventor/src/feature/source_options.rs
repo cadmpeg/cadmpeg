@@ -19,7 +19,6 @@ pub(super) fn record_ids(
     Ok(options)
 }
 
-/// The stored controls of a typed operation, read from its property slots.
 pub(crate) fn controls<'a>(
     operation: &super::operation::Operation,
     source: &super::PmDcFeature,

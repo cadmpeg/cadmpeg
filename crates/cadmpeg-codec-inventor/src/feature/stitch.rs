@@ -16,35 +16,24 @@ use super::{
     ProjectionIndex,
 };
 
-/// Feature-label class of a Stitch Surface.
 pub(super) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x60, 0x8b, 0xa3, 0x9e, 0xd6, 0x11, 0x74, 0x73, 0x27, 0x99, 0x43, 0xad, 0x7f, 0xbe, 0x0b, 0x63,
 ]));
 
-/// Source tag of the projected feature.
 pub(crate) const TAG: &str = "stitch";
 
-/// Slot of the result surface-body wrapper.
 pub(super) const RESULT_SLOT: usize = 2;
 
-/// Count of property slots of the record.
 const SLOT_COUNT: usize = 6;
 
-/// Slots of the two Boolean controls.
 pub(crate) const CONTROL_SLOTS: [usize; 2] = [3, 5];
 
-/// Slot of the tolerance parameter.
 const TOLERANCE_SLOT: usize = 4;
 
-/// The model value of a parameter record in millimetres. The record stores
-/// centimetres.
 pub(crate) fn millimetres(parameter: &crate::design::PmDcParameter) -> Option<Length> {
     Length::new(parameter.model_value.get() * 10.0)
 }
 
-/// The neutral operation and the result wrapper that the `PmDc` slots give.
-/// `property` resolves a record reference index to a feature property, and
-/// `length` resolves one to the value of a length parameter.
 pub(crate) fn operation<'a>(
     source: &PmDcFeature,
     property: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
@@ -98,7 +87,6 @@ pub(crate) fn operation<'a>(
     Some((result, operation))
 }
 
-/// Project a Stitch Surface with its operand wrappers and its result body.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -119,7 +107,6 @@ pub(super) fn project(
     Some(result)
 }
 
-/// The loss of the projection, if any Stitch Surface feature exists.
 pub(crate) fn losses(projected: usize) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     if projected == 0 {
         return Vec::new();

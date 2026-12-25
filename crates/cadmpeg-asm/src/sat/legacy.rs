@@ -8,9 +8,6 @@ use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::UnitVector3;
 use Slot::{DLen, DLenSentinel, OptB, Sense, Sides, Sub, UvSense, VLen, VUnit, B, D, L, P, R, S};
 
-/// These subtype layouts start with the solved block, with an optional `full`
-/// cache form. The remaining construction context stays lexical when its layout
-/// is not represented by the modern native construction grammar.
 pub(super) fn cache_tail(
     cur: &mut Cur<'_, '_, '_>,
     out: &mut Vec<Token>,

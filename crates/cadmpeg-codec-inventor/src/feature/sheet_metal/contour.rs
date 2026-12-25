@@ -27,20 +27,12 @@ use crate::pmdc::PmDcReference;
 
 pub(in crate::feature) mod attachment;
 
-/// Largest deviation of the travel direction from the profile-plane normal.
 const EPS_TRAVEL_NORMAL: f64 = 1.0e-10;
-/// Millimetres in one internal centimetre.
 const INTERNAL_CM_TO_MM: f64 = 10.0;
 
-/// Plate slots that the contour form requires null.
 const RESERVED_SLOTS: [usize; 3] = [5, 6, 14];
-/// Plate slots and the corner slots that repeat them.
 const CORNER_SHARED: [(usize, usize); 4] = [(9, 0), (12, 3), (0, 4), (15, 6)];
 
-/// The first admission check that a contour flange fails.
-///
-/// The variants appear in the order the projection evaluates them. The kebab
-/// string of each variant is the pinned `detail` of the loss note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum ContourRefusal {
     /// The label participants and children are not one planar sketch and the
@@ -113,7 +105,6 @@ pub(crate) enum ContourRefusal {
 }
 
 impl ContourRefusal {
-    /// The pinned kebab string of this refusal.
     pub(crate) const fn detail(self) -> &'static str {
         match self {
             Self::Members => "members",
@@ -151,7 +142,6 @@ impl ContourRefusal {
         }
     }
 
-    /// The contour refusal for a failed shared relief or transition check.
     const fn from_operand(refusal: PlateRefusal) -> Self {
         match refusal {
             PlateRefusal::Relief => Self::Relief,
@@ -296,23 +286,15 @@ pub(in crate::feature) fn read_attachments(
     retain_attachments(ctx, inventory, &resolved)
 }
 
-/// The construction scalars of a contour flange.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ContourOperands {
-    /// Travel direction, plate slot 1, in model coordinates.
     pub(crate) direction: UnitVector3,
-    /// Travel length, plate slot 3.
     pub(crate) distance: PositiveLength,
-    /// Sheet thickness, the attachment thickness.
     pub(crate) thickness: PositiveLength,
-    /// Inside bend radius, the attachment radius.
     pub(crate) inside_radius: NonNegativeLength,
-    /// Wall side, plate slot 2: forward is `(2, 0)`.
     pub(crate) side: PlateSide,
 }
 
-/// The travel length that a plate slot-3 parameter value states: a length,
-/// or a dimensionless value in internal centimetres.
 pub(crate) fn travel_length(value: &crate::design::ParameterValue) -> Option<Length> {
     match value {
         crate::design::ParameterValue::Length(length) => Some(*length),
@@ -321,8 +303,6 @@ pub(crate) fn travel_length(value: &crate::design::ParameterValue) -> Option<Len
     }
 }
 
-/// A length reader for the operands of `plate`: slot 3 reads its parameter
-/// through [`travel_length`], every other reference through `length`.
 pub(crate) fn plate_lengths<'a>(
     plate: &PmDcFeature,
     value: impl Fn(PmDcReference) -> Option<&'a crate::design::ParameterValue>,
@@ -338,7 +318,6 @@ pub(crate) fn plate_lengths<'a>(
     }
 }
 
-/// The plate, bend, and corner records of one contour flange.
 #[derive(Clone, Copy)]
 pub(crate) struct Children<'a> {
     pub(crate) plate: &'a PmDcFeature,
@@ -347,11 +326,6 @@ pub(crate) struct Children<'a> {
     pub(crate) attachment_edges: Option<&'a AttachmentEdges>,
 }
 
-/// The construction scalars of a contour flange, after every operand check.
-///
-/// `stored` reports whether a reference names a stored direction record;
-/// `direction` normalizes one. `normal` is the profile-plane normal in model
-/// coordinates.
 pub(crate) fn operands<'a>(
     children: Children<'_>,
     style: Option<&Style>,
@@ -537,8 +511,6 @@ fn plate_side(property: Option<&PmDcFeatureProperty>) -> Option<PlateSide> {
     }
 }
 
-/// Whether the seven-property corner repeats the plate corner control,
-/// attachment selection, profile selection, and result collection.
 fn corner_repeats<'a>(
     plate: &PmDcFeature,
     corner: &PmDcFeature,
@@ -556,7 +528,6 @@ fn corner_repeats<'a>(
         && operands::feature_dimensions(property(c[2]))
 }
 
-/// The plate, bend, and corner records of `members`.
 pub(crate) fn children<'a>(
     features: &'a [PmDcFeature],
     token: &str,
@@ -578,17 +549,13 @@ pub(crate) fn children<'a>(
     })
 }
 
-/// One projected contour flange.
 pub(in crate::feature) struct Projected<'a> {
     pub(in crate::feature) result: FeatureResult,
-    /// The flange and children that this feature's native construction names.
     pub(in crate::feature) options: cadmpeg_ir::design::options::NativeOptions,
-    /// The parent label: its name and participants describe the operation.
     pub(in crate::feature) label: &'a PmDcFeatureLabel,
     pub(in crate::feature) members: Members,
 }
 
-/// Why a contour-flange projection stops.
 #[derive(Debug)]
 pub(in crate::feature) enum ContourError {
     /// A named admission check fails; the children stay native.
@@ -609,8 +576,6 @@ impl From<CodecError> for ContourError {
     }
 }
 
-/// Every contour flange of the inventory, keyed by segment token and plate
-/// record ordinal. A flange whose plate is not unique has no entry.
 pub(in crate::feature) fn project_all<'a>(
     ctx: &DecodeContext<'_>,
     inventory: &'a FeatureInventory,
@@ -649,14 +614,12 @@ pub(in crate::feature) fn project_all<'a>(
     Ok(outcomes)
 }
 
-/// The contour-flange outcome of each contour plate.
 #[derive(Default)]
 pub(in crate::feature) struct Outcomes<'a>(
     BTreeMap<(String, u32), Result<Projected<'a>, ContourRefusal>>,
 );
 
 impl<'a> Outcomes<'a> {
-    /// Take the outcome of the plate at `ordinal`, when it is a contour plate.
     pub(in crate::feature) fn take(
         &mut self,
         token: &str,
@@ -665,8 +628,6 @@ impl<'a> Outcomes<'a> {
         self.0.remove(&(token.to_owned(), ordinal))
     }
 
-    /// The bend and corner records that a projected contour flange consumes,
-    /// each with the contour-flange feature that represents it.
     pub(in crate::feature) fn consumed(&self) -> BTreeMap<(String, u32), FeatureId> {
         self.0
             .iter()
@@ -803,7 +764,6 @@ fn project<'a>(
     })
 }
 
-/// The native records represented by a contour-flange feature.
 fn source_options(
     flange: &Flange,
     children: Children<'_>,
@@ -832,23 +792,18 @@ fn source_options(
     Ok(options)
 }
 
-/// The first refused check of each contour flange that stays native.
 #[derive(Debug, Default)]
 pub(in crate::feature) struct Refusals(BTreeMap<String, ContourRefusal>);
 
 impl Refusals {
-    /// Whether the plate record `source` has a refusal.
     pub(in crate::feature) fn contains(&self, source: &str) -> bool {
         self.0.contains_key(source)
     }
 
-    /// Record the refusal of the contour plate `source`.
     pub(in crate::feature) fn insert(&mut self, source: String, refusal: ContourRefusal) {
         self.0.entry(source).or_insert(refusal);
     }
 
-    /// One loss note for each contour plate that stays native in the final
-    /// features.
     pub(in crate::feature) fn losses(
         &self,
         nodes: crate::feature::node::Nodes<'_>,
@@ -876,7 +831,6 @@ impl Refusals {
     }
 }
 
-/// Whether `source` is the plate, bend, or corner of a contour flange.
 pub(crate) fn is_child(flanges: &[Flange], source: &PmDcFeature) -> bool {
     flanges.iter().any(|flange| {
         FlangeKind::of(flange) == Some(FlangeKind::Contour)

@@ -70,7 +70,6 @@ fn decoded(bytes: &[u8], table: Vec<u32>) -> Option<DesignUnstitchOperation> {
     decoded_at(0, bytes, table)
 }
 
-/// The decoding of the scope `bytes` that start at `start` in the stream.
 fn decoded_at(start: usize, bytes: &[u8], table: Vec<u32>) -> Option<DesignUnstitchOperation> {
     let mut stream = vec![0xA5_u8; start];
     stream.extend_from_slice(bytes);

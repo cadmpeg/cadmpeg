@@ -25,8 +25,6 @@ use cadmpeg_ir::native::NativeToken;
 
 use crate::container::ContainerScan;
 
-/// The source archive that the fidelity of a document keeps. A write scans it
-/// and decodes it at most once.
 pub(crate) struct KeptArchive<'a> {
     bytes: &'a [u8],
     /// What the scan and the decode allocate.
@@ -73,7 +71,6 @@ impl<'a> KeptArchive<'a> {
     }
 }
 
-/// The document that the decode of the archive of `scan` returns.
 fn decoded(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

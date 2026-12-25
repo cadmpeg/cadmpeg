@@ -156,10 +156,6 @@ fn sketch_derivation(projected: bool, kind: u32, results: &[Option<u32>]) -> Ske
     }
 }
 
-/// Whether a derivation gives solved results to compare. Record 30 is a
-/// line on the sketch plane, record 31 a line off it, record 32 a line of
-/// another sketch, record 33 two lines, record 40 a point, and record 41 a
-/// point of another sketch.
 fn gives_results(derivation: &SketchDerivation, placements: &[DesignSketchPlacement]) -> bool {
     solved(derivation, placements, &BTreeSet::new()).is_some()
 }
@@ -368,8 +364,6 @@ fn solved_results_that_settle_no_history_alone_give_no_source() {
     assert_eq!(choose_source(Vec::new(), None), SourceChoice::Native);
 }
 
-/// The locators of a selection whose one locator record has `len` bytes
-/// and names an operation table with the occurrence path `path`.
 fn locators(len: usize, path: Option<&[u32]>, auxiliary: &[u32]) -> Option<OccurrenceLocators> {
     let types = vec![
         (LOCATOR_TYPE_GUID.to_owned(), 3),

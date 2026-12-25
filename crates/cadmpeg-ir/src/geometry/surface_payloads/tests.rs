@@ -13,8 +13,6 @@ fn support() -> SurfaceId {
     SurfaceId::mint("synthetic:test:surface#support").unwrap()
 }
 
-/// The positive serializer-revision lane at `pointer` in an admitted
-/// definition's wire refuses `0` and `-1` and admits `i64::MAX`.
 fn assert_positive_revision_lane(wire: &serde_json::Value, pointer: &str) {
     assert!(
         wire.pointer(pointer)

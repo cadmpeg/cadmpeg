@@ -28,8 +28,6 @@ fn every_process_root_type_round_trips() {
     report.finish();
 }
 
-/// Every arena of the populated root holds a record, so each arena's round
-/// trip above carries a populated element.
 #[test]
 fn the_populated_process_root_fills_every_arena() {
     let populated = to_value(&root::processes().remove(1));
@@ -129,8 +127,6 @@ fn optional_fields_required_fields_and_unknown_keys() {
     refuses::<ProcessContent>(&extra.to_string());
 }
 
-/// Requires `value` to refuse `null` for each field of `optional`, the
-/// omission of each field of `required`, and an unknown key.
 fn reads_strictly<T: DeserializeOwned + std::fmt::Debug>(
     value: &serde_json::Value,
     optional: &[&str],
@@ -182,8 +178,6 @@ fn finalize_sorts_the_process_arenas() {
     assert_eq!(ir.process.states, root::process_states());
 }
 
-/// A process record under a scope that excludes the process class is
-/// kept, written, and read back, and the breach names the arena by its home.
 #[test]
 fn a_process_record_outside_the_scope_is_kept_and_named() {
     let mut ir = CadIr::empty();

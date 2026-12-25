@@ -30,8 +30,6 @@ fn a_vertex_position_follows_the_first_run_of_two_or_three_sentinel_words() {
     assert_eq!(stored_vertex_point(&four, 0, four.len()), None);
 }
 
-/// The block of an up-to-vertex extrusion holding `point`, then the 74-byte
-/// block and a class token.
 fn vertex_block_bytes(point: [f64; 3]) -> Vec<u8> {
     let mut bytes = vec![0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0x82, 0];
     bytes.extend_from_slice(&[0; 14]);

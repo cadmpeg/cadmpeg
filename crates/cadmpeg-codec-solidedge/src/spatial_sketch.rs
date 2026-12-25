@@ -31,9 +31,7 @@ use crate::layout::{curve_by_table_slots, jline, point_set, sketch_3d, sketch_3d
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The construction function name of a 3D sketch.
 pub(crate) const SKETCH_3D_FUNCTION: &str = "JMSketch3DFeatureRecompute";
-/// The construction function name of a curve defined by a point table.
 pub(crate) const CURVE_BY_TABLE_FUNCTION: &str = "JMCurveByTableFeatureAssocFunc";
 
 const SKETCH_3D_CLASS: &str = "CLSID_JMSketch3D";
@@ -318,8 +316,6 @@ fn read_curve_by_table(
     }))))
 }
 
-/// State each `JMSketch3DFeatureRecompute` as a spatial sketch and each
-/// `JMCurveByTableFeatureAssocFunc` as a spline curve.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,

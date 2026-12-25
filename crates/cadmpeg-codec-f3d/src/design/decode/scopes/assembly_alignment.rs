@@ -45,7 +45,6 @@ impl TryFrom<AsBuiltAlignmentDraft> for assembly::DesignAssemblyAlignmentForm {
     }
 }
 
-/// [`exact_assembly_alignment_with_types`] without the stream's record types.
 #[cfg(test)]
 pub(super) fn exact_assembly_alignment(
     bytes: &[u8],
@@ -124,8 +123,6 @@ fn placement_ordered_owner_run(
             == 1
 }
 
-/// The alignment of an assembly scope. `stream_types` names the stream's
-/// record types, which admit typed operand-path records.
 pub(super) fn exact_assembly_alignment_with_types(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],

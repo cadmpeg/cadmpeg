@@ -38,7 +38,6 @@ macro_rules! by_ord {
 by_ord!(bool, u8, u16, u32, u64, usize, i8, i16, i32, i64, char, NonZeroI64, NonZeroU32);
 
 impl StructuralOrd for f64 {
-    /// By value: −0 and 0 are one number.
     fn structural_cmp(&self, other: &Self) -> Ordering {
         (self + 0.0).total_cmp(&(other + 0.0))
     }
@@ -76,7 +75,6 @@ impl StructuralOrd for CodecId {
 }
 
 impl<T: StructuralOrd> StructuralOrd for Option<T> {
-    /// `None` before `Some`.
     fn structural_cmp(&self, other: &Self) -> Ordering {
         match (self, other) {
             (None, None) => Ordering::Equal,
@@ -88,8 +86,6 @@ impl<T: StructuralOrd> StructuralOrd for Option<T> {
 }
 
 impl<T: StructuralOrd> StructuralOrd for [T] {
-    /// Lexicographically: the first unequal member decides, else the shorter
-    /// list is first.
     fn structural_cmp(&self, other: &Self) -> Ordering {
         self.iter()
             .zip(other)
@@ -112,7 +108,6 @@ impl<T: StructuralOrd> StructuralOrd for Vec<T> {
 }
 
 impl<A: StructuralOrd, B: StructuralOrd> StructuralOrd for (A, B) {
-    /// A tuple is written as a list, so it compares member by member.
     fn structural_cmp(&self, other: &Self) -> Ordering {
         self.0
             .structural_cmp(&other.0)

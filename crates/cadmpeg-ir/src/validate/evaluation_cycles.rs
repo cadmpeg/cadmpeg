@@ -103,7 +103,6 @@ fn surface_dependencies(definition: &ProceduralSurfaceDefinition) -> Vec<&str> {
     }
 }
 
-/// Report cycles in the dependencies an evaluator can follow from a carrier.
 pub(super) fn check_evaluation_cycles<'ir>(
     ir: &'ir CadIr,
     index: &ModelIndex<'ir>,

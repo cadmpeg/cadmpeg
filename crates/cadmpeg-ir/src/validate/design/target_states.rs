@@ -49,8 +49,6 @@ mod tests {
         }
     }
 
-    /// The fixture document with one PMI annotation per state, each on the
-    /// cube's body with no path.
     fn annotated(states: Vec<StateRef>) -> CadIr {
         let mut ir = document();
         let body = body(&ir);
@@ -67,7 +65,6 @@ mod tests {
         ir
     }
 
-    /// The annotations the rule names, by key.
     fn flagged(ir: &CadIr) -> Vec<String> {
         design_findings(ir)
             .into_iter()

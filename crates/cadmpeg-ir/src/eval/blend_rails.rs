@@ -34,7 +34,6 @@ use crate::ids::{CurveId, EdgeId, FaceId};
 use crate::math::{interpolate, Point3};
 use crate::topology::EdgeCarrier;
 
-/// The steps between the samples of a rail.
 const STEPS: u8 = 16;
 
 /// The radius that a blend proves along its edge or chain.
@@ -263,8 +262,6 @@ impl<'a> BlendRails<'a> {
         }))
     }
 
-    /// The section across `edge`, and the rails of those of `blends` that lie
-    /// between two faces that cross in the edge.
     fn sampled<'f>(
         &self,
         blends: impl IntoIterator<Item = &'f FaceId>,
@@ -323,8 +320,6 @@ impl<'a> BlendRails<'a> {
         Ok(rails.map(|rails| (section, rails)).ok_or(Unproven::NoRails))
     }
 
-    /// The edges between `blend` and a face that holds the edge of `section`,
-    /// each with the surface and the profile of that face.
     fn rails(
         &self,
         blend: &FaceId,
@@ -345,8 +340,6 @@ impl<'a> BlendRails<'a> {
             .collect()
     }
 
-    /// Points at even steps of the parameter of `rail`, from its start to its
-    /// end. `None` where it has no bounded curve that evaluates.
     fn samples(&self, rail: &EdgeId) -> Result<Option<Vec<Point3>>, ResourceLimit> {
         let Some(EdgeCarrier::Bounded(curve, interval)) = self.carriers.get(rail) else {
             return Ok(None);
@@ -375,20 +368,16 @@ impl<'a> BlendRails<'a> {
     }
 }
 
-/// What the rails of one edge show.
 struct Shown {
     radius: ProvenRadius,
     measured: Measured,
     length: f64,
 }
 
-/// The middle one of the samples of a rail.
 fn middle(points: &[Point3]) -> Option<Point3> {
     points.get(points.len() / 2).copied()
 }
 
-/// `edges` in one direction, where each begins at the end of the one before it
-/// and the last does not end where the first begins.
 fn run(edges: &[BlendEdge], resolution: f64) -> Result<Vec<BlendEdge>, Unproven> {
     let touch = |one: Point3, other: Point3| one.distance(other) <= resolution;
     let [first, second, rest @ ..] = edges else {

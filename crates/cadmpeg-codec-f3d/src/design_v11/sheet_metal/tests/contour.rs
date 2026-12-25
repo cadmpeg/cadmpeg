@@ -3,8 +3,6 @@
 
 use super::*;
 
-/// A version-7 contour flange with 40 mm along its direction, under a rule with
-/// a bend radius of 5 mm.
 fn current_contour_flange(
     extent: &str,
     side: &str,

@@ -23,7 +23,6 @@ pub(crate) fn card_with_ending(data: &[u8], section: u8, sequence: u32, ending: 
     card
 }
 
-/// The card payloads that the writer gives the fields of `section`.
 pub(crate) fn laid_out(
     section: FreeFormat,
     bytes: &[u8],
@@ -37,7 +36,6 @@ pub(crate) fn laid_out(
     Ok(cards)
 }
 
-/// The parameter and record delimiters that a Global record states.
 fn stated_delimiters(global: &[u8]) -> Option<(u8, u8)> {
     let (parameter, record) = match global {
         [b',', record @ ..] => (b',', record),
@@ -51,8 +49,6 @@ fn stated_delimiters(global: &[u8]) -> Option<(u8, u8)> {
     }
 }
 
-/// The payloads of the Global cards of `global`, laid out as the writer lays
-/// them out. A record that has no layout fills each card.
 pub(crate) fn global_payloads(global: &[u8]) -> Vec<Vec<u8>> {
     stated_delimiters(global)
         .and_then(|delimiters| laid_out(FreeFormat::Global, global, delimiters).ok())
@@ -102,7 +98,6 @@ pub(crate) fn parameter_card(data: &[u8], directory_sequence: u32, sequence: u32
     card(&payload, b'P', sequence)
 }
 
-/// One Parameter Data card for each fragment, numbered from `first_sequence`.
 fn numbered_parameter_cards<'a>(
     fragments: impl IntoIterator<Item = &'a [u8]>,
     directory_sequence: u32,

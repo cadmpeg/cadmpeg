@@ -1000,8 +1000,6 @@ fn every_sheet_metal_type_round_trips() {
     assert!(report.failures.is_empty(), "{:#?}", report.failures);
 }
 
-/// Each enum writes its stated tag form, and an arm with no payload in an
-/// internally tagged enum refuses another key.
 #[test]
 fn each_sheet_metal_enum_has_its_tag_form() {
     assert_eq!(to_value(&RadiusSide::Inside), json!("inside"));
@@ -1067,7 +1065,6 @@ fn every_adjacent_unit_variant_refuses_a_stated_value() {
     assert_units_refuse_value(&[file], &BTreeMap::from(readers));
 }
 
-/// A bend table block's grid is one row per angle, one column per radius.
 #[test]
 fn a_bend_table_grid_is_rows_of_angles() {
     let block = BendTableBlock {
@@ -1083,7 +1080,6 @@ fn a_bend_table_grid_is_rows_of_angles() {
     round_trip(&block).unwrap();
 }
 
-/// A corner relief always states its relief.
 #[test]
 fn a_corner_relief_has_one_spelling() {
     let kind = SheetMetalKind::CornerRelief {
@@ -1106,8 +1102,6 @@ fn a_corner_relief_has_one_spelling() {
     refuses::<SheetMetalKind>(&extra.to_string());
 }
 
-/// A feature's own allowance and a flange's corner are absent where the source
-/// states none, never `null`.
 #[test]
 fn a_feature_allowance_and_a_flange_corner_have_one_spelling() {
     let flange = |corner| {
@@ -1148,8 +1142,6 @@ fn a_feature_allowance_and_a_flange_corner_have_one_spelling() {
     refuses::<CornerSeamForm>(r#"{"kind": "open", "value": {"over": "first"}}"#);
 }
 
-/// A corner seam's corner is a fixed pair of selections, and its optional
-/// fields have one spelling each: absent, never `null`.
 #[test]
 fn a_corner_seam_has_one_spelling() {
     let seam = SheetMetalKind::CornerSeam {
@@ -1206,7 +1198,6 @@ fn a_corner_seam_has_one_spelling() {
     }
 }
 
-/// A connect between two faces that do not touch picks exactly two.
 #[test]
 fn a_connect_apart_is_a_fixed_pair() {
     let written = to_value(&ConnectBetween::Apart([selection(1), selection(2)]));

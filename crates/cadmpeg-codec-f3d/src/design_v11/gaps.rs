@@ -132,9 +132,6 @@ pub(super) fn report(
     }
 }
 
-/// The `feature.definition-incomplete` note of `design`, where a feature is
-/// incomplete when it is marked unstated, its operation is native or
-/// unresolved, or `unread` holds it.
 fn definition_incomplete(
     records: &Records,
     design: &Design,
@@ -184,8 +181,6 @@ fn definition_incomplete(
     None
 }
 
-/// Restate the `feature.definition-incomplete` note in `losses` after pick
-/// resolution left `unread` as the set of incomplete features.
 pub(super) fn restate_definition_incomplete(
     records: &Records,
     design: &Design,

@@ -51,7 +51,6 @@ pub(crate) fn prt() -> Vec<u8> {
     super::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)])
 }
 
-/// The common envelope and counted SKIN branch grammar, with no Studio lane.
 pub(crate) fn skin_prt() -> Vec<u8> {
     let studio = payload();
     let mut skin = studio[..109].to_vec();

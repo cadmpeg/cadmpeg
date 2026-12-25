@@ -59,7 +59,6 @@ fn stored() -> DesignCoilScope {
     }
 }
 
-/// The parameters of every coil, in the order of `ROLES`.
 const ROLES: [(&str, Quantity, f64); 6] = [
     ("Diameter", Quantity::LENGTH, 20.0),
     ("SectionSize", Quantity::LENGTH, 2.0),
@@ -78,7 +77,6 @@ fn dimension<T>(role: &str) -> Dimension<T> {
     Dimension::Parameter(id(role))
 }
 
-/// A document of `stored` whose parameter `changed` has another value.
 fn document(stored: DesignCoilScope, changed: Option<(&str, f64)>) -> Document {
     let mut scope = scope(DesignFeatureKind::CoilPrimitive);
     if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
@@ -383,7 +381,6 @@ fn a_new_body_with_a_body_group_names_the_group() {
     assert_eq!(swept(&stated).output.boolean, Some(Boolean::NewBody));
 }
 
-/// The first feature of a design joins its bodies with an empty state.
 #[test]
 fn a_join_with_an_empty_state_makes_a_new_body_and_misses_no_target() {
     let mut coil = stored();

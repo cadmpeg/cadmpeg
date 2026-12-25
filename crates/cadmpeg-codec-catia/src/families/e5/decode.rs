@@ -68,14 +68,10 @@ const E5_ISOPARAMETRIC_DIRECTION_TOLERANCE: f64 = EPS_E5_DECODE_POSITION;
 const E5_PARAMETER_RELATIVE_TOLERANCE: f64 = EPS_E5_DECODE_GEOMETRY;
 const E5_CARRIER_AXIS_COSINE_TOLERANCE: f64 = EPS_E5_DECODE_GEOMETRY;
 
-/// The loop members that the results of a stream of any size can read again
-/// after they refuse a face.
 const MEMBER_REREADS_FLOOR: usize = 1 << 23;
-/// The further loop members for each byte of the stream.
 // resource-cap: MAX_MEMBER_REREADS_PER_INPUT_BYTE = 4
 const MAX_MEMBER_REREADS_PER_INPUT_BYTE: usize = 4;
 
-/// The parameter that stays constant along a chart line in `direction`.
 fn e5_constant_parameter(direction: Point2) -> Option<SurfaceParameterAxis> {
     let scale = direction.u.abs().max(direction.v.abs());
     if !scale.is_finite() || scale == 0.0 {
@@ -92,9 +88,6 @@ fn e5_constant_parameter(direction: Point2) -> Option<SurfaceParameterAxis> {
     }
 }
 
-/// Decode direct E5 circle carriers.  Their edge and face references are a
-/// separate record layer, so curves remain unattached until that layer is
-/// decoded rather than being assigned speculatively.
 pub(in crate::families) fn try_decode_e5(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -675,12 +668,6 @@ fn e5_source_ordinal(id: &str) -> (bool, usize) {
     }
 }
 
-/// Coordinate roster for `vertex_count` distinct edge endpoints.
-///
-/// The governing run is the single contiguous unframed run of that length.
-/// Another run of a different length does not compete. Two runs of that
-/// length leave the binding unresolved. When no single run matches, runs
-/// whose rows concatenate to that length stay the split roster.
 pub(super) fn governing_e5_vertices(data: &[u8], vertex_count: usize) -> Vec<FinitePoint3> {
     if vertex_count == 0 {
         return Vec::new();
@@ -740,7 +727,6 @@ struct LiftedEnd {
     stated: bool,
 }
 
-/// The surface carriers of one stream by record identity.
 pub(super) struct E5Carriers {
     /// The loop members that results read again after they refuse a face.
     rereads: WorkBudget,
@@ -750,7 +736,6 @@ pub(super) struct E5Carriers {
 }
 
 impl E5Carriers {
-    /// `surfaces` are the carriers of `stream` that are not planes.
     fn new(stream: &[u8], surfaces: Vec<E5Surface>) -> Self {
         Self {
             rereads: WorkBudget::new(
@@ -780,7 +765,6 @@ impl E5Carriers {
             .or_else(|| self.planes.get(&record_id))
     }
 
-    /// Charge one more reading of the loops of `topology`.
     fn charge_reread(&self, topology: &E5Topology) {
         let members = topology
             .faces
@@ -791,8 +775,6 @@ impl E5Carriers {
         self.rereads.charge_by(members);
     }
 
-    /// Add the planes that the faces of `topology` name after the other
-    /// carriers, in stream order.
     fn name_planes(&mut self, topology: &E5Topology) {
         let named = topology
             .faces
@@ -809,7 +791,6 @@ impl E5Carriers {
     }
 }
 
-/// The identity and the carrier of each surface by record identity.
 fn e5_surface_ids(
     surfaces: &[E5Surface],
 ) -> Result<HashMap<u32, (SurfaceId, &E5Surface)>, cadmpeg_core::CodecError> {
@@ -830,7 +811,6 @@ fn e5_surface_ids(
     Ok(surface_for_ref)
 }
 
-/// One result with a position for each vertex.
 struct E5Seat {
     topology: E5Topology,
     /// Positions in `vertex_refs` order. Empty when no vertex has a position.
@@ -844,8 +824,6 @@ struct E5Seat {
 }
 
 impl E5Seat {
-    /// The vertices take the positions `selected`, then the governing roster
-    /// of `file`, then the ends of the occurrence p-curves.
     fn new(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         topology: E5Topology,
@@ -904,9 +882,6 @@ impl E5Seat {
             .collect()
     }
 
-    /// Take the faces of `refused` without their carriers. When they disagree
-    /// with stored positions and every face agrees with the ends of the
-    /// p-curves, the vertices take these ends instead.
     fn refuse(
         &mut self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -949,14 +924,6 @@ fn detach_unread_carriers(topology: &mut E5Topology, carriers: &E5Carriers) {
     topology.detach_carriers(&unread);
 }
 
-/// Place the vertices of `topology` at the ends of its occurrence p-curves, in
-/// `vertex_refs` order.
-///
-/// A face whose p-curves have no position on its carrier stays without the
-/// carrier. A face with a vertex that no other face places leaves the
-/// topology; the second value names these faces. No position remains when no
-/// face keeps its carrier. `refusal` takes the refused lanes of the faces that lose their
-/// carrier.
 pub(super) fn place_e5_vertices(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     topology: &mut E5Topology,
@@ -989,7 +956,6 @@ pub(super) fn place_e5_vertices(
     Ok((Vec::new(), removed))
 }
 
-/// What keeps the p-curves of a result from placing its vertices.
 #[derive(Debug, PartialEq, Eq)]
 enum E5Unplaced {
     /// A p-curve of each face has no position, or disagrees with another face.
@@ -998,11 +964,6 @@ enum E5Unplaced {
     Vertices(HashSet<u32>),
 }
 
-/// The largest distance between two positions of a vertex.
-///
-/// The facets of an edge lie within the map accuracy of its support, so two
-/// faces of a vertex lie within twice the greatest accuracy of its edges. Only
-/// an accuracy that the support repeats as its fit tolerance widens the distance.
 struct E5VertexTolerances(HashMap<u32, f64>);
 
 impl E5VertexTolerances {
@@ -1038,7 +999,6 @@ impl E5VertexTolerances {
     }
 }
 
-/// The records of one loop member on a carrier.
 fn e5_member_records<'a>(
     topology: &'a E5Topology,
     carriers: &'a E5Carriers,
@@ -1056,7 +1016,6 @@ fn e5_member_records<'a>(
     ))
 }
 
-/// The vertex positions that one face states.
 #[derive(Default)]
 struct E5FaceEnds {
     /// Positions of the edge ends that a bound names.
@@ -1065,8 +1024,6 @@ struct E5FaceEnds {
     pending: Vec<LiftedEnd>,
 }
 
-/// The positions that `face` states, or `None` when a p-curve has no position
-/// or disagrees with `assigned`.
 fn e5_face_ends(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     topology: &E5Topology,
@@ -1133,7 +1090,6 @@ fn e5_face_ends(
     Ok(Some(ends))
 }
 
-/// Whether each occurrence of `face` meets the positions `assigned`.
 fn e5_face_meets_vertices(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     topology: &E5Topology,
@@ -1177,11 +1133,6 @@ fn e5_face_meets_vertices(
     Ok(true)
 }
 
-/// The vertices of `topology` at the ends of its occurrence p-curves, or every
-/// face that one pass refuses.
-///
-/// `refusal` takes the refused lanes of the refused faces. The boundary plan
-/// states those of the other faces.
 fn derive_e5_vertices(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     topology: &E5Topology,
@@ -1635,15 +1586,12 @@ struct E5OccurrenceIntersectionSide {
     curve: Option<(CurveGeometry, [f64; 2])>,
 }
 
-/// The faces that one pass over a result refuses, and the refused lanes of
-/// their records.
 #[derive(Debug, Default)]
 struct E5RefusedFaces {
     faces: HashSet<u32>,
     refusal: crate::nurbs::LaneRefusals,
 }
 
-/// The lowering of loop members.
 #[derive(Default)]
 struct E5MemberBoundary {
     pcurves: BTreeMap<u32, (PcurveGeometry, [f64; 2])>,
@@ -1656,8 +1604,6 @@ struct E5MemberBoundary {
 }
 
 impl E5MemberBoundary {
-    /// Whether `other` lowers a loop member again, or states another curve for
-    /// an edge or a p-curve.
     fn contradicts(&self, other: &Self) -> bool {
         let spline = |curve: &CurveGeometry| {
             matches!(curve, CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_)))
@@ -1678,7 +1624,6 @@ impl E5MemberBoundary {
             })
     }
 
-    /// Add `other`, or return `false` when it contradicts this boundary.
     fn add(&mut self, other: Self) -> bool {
         if self.contradicts(&other) {
             return false;
@@ -1716,7 +1661,6 @@ impl E5MemberBoundary {
     }
 }
 
-/// Boundary lowering plan built by [`plan_e5_boundary`].
 struct E5BoundaryPlan<'a> {
     faces: Vec<E5FacePlan<'a>>,
     pcurves: BTreeMap<u32, (PcurveGeometry, [f64; 2])>,
@@ -1779,14 +1723,11 @@ impl<'a> E5LoopPlan<'a> {
     }
 }
 
-/// Body/region/shell ownership resolved by [`resolve_e5_ownership`].
 struct E5Ownership {
     bodies: Vec<E5BodyPlan>,
     face_shell: HashMap<u32, ShellId>,
 }
 
-/// Emit the bodies of `topology` on its boundary plan. `false` when the plan
-/// is not total for the bodies.
 fn transfer_e5_topology(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     (ir, annotations): (
@@ -1891,8 +1832,6 @@ fn transfer_e5_topology(
     )
 }
 
-/// The sense that the root record states. A neutral chart that reverses the
-/// native one also reverses the surface normal.
 fn e5_stored_sense(surface: &E5Surface, root_sign: super::graph::Sign) -> Sense {
     let sign = if surface.reverses_native_chart() {
         root_sign.flipped()
@@ -1905,7 +1844,6 @@ fn e5_stored_sense(surface: &E5Surface, root_sign: super::graph::Sign) -> Sense 
     }
 }
 
-/// Lowers the members of the loops of a result.
 struct E5MemberPlanner<'a, 'b> {
     ctx: &'a cadmpeg_core::decode::DecodeContext<'b>,
     topology: &'a E5Topology,
@@ -1919,8 +1857,6 @@ struct E5MemberPlanner<'a, 'b> {
 }
 
 impl E5MemberPlanner<'_, '_> {
-    /// Read the native occurrence of each member of `face`, and the breaks of
-    /// its arcs. `false` when a member has no occurrence.
     fn read_occurrences(
         &mut self,
         face: &E5Face,
@@ -1974,7 +1910,6 @@ impl E5MemberPlanner<'_, '_> {
         Ok(true)
     }
 
-    /// The positions of the start and the end of `edge`.
     fn ends(&self, edge: &super::graph::E5Edge) -> Option<[Point3; 2]> {
         Some([
             *self.point_for_ref.get(&edge.start_vertex)?,
@@ -1982,7 +1917,6 @@ impl E5MemberPlanner<'_, '_> {
         ])
     }
 
-    /// The boundary of `face`, or `None` when a member fails admission.
     fn face(
         &self,
         face: &E5Face,
@@ -2131,11 +2065,6 @@ impl E5MemberPlanner<'_, '_> {
     }
 }
 
-/// Lowers every face loop to boundary curves, pcurves, and intersection contexts,
-/// or names the faces whose bindings fail admission. A face without a carrier has
-/// loops only.
-///
-/// `refusal` takes the refused lanes of an admitted plan only.
 fn plan_e5_boundary<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     topology: &'a crate::families::e5::graph::E5Topology,
@@ -2463,7 +2392,6 @@ fn plan_e5_boundary<'a>(
     }))
 }
 
-/// The period of each axis of the neutral chart of an analytic surface.
 fn e5_chart_periods(geometry: &SurfaceGeometry) -> [Option<f64>; 2] {
     let turn = Some(std::f64::consts::TAU);
     match geometry {
@@ -2477,9 +2405,6 @@ fn e5_chart_periods(geometry: &SurfaceGeometry) -> [Option<f64>; 2] {
     }
 }
 
-/// `value` moved by whole periods to at most half a period from `previous`, or
-/// `None` when the spacing of floats at `value` is too coarse to place the
-/// image.
 fn e5_unwrap(previous: f64, value: f64, period: f64) -> Option<f64> {
     let step = value - previous;
     let excess = step.abs() - period * 0.5;
@@ -2571,8 +2496,6 @@ fn prune_e5_unused_surfaces(
     }
 }
 
-/// Drops the construction, and the profile it owns, of each procedural
-/// surface in `dropped`.
 fn drop_unowned_e5_constructions(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -2608,7 +2531,6 @@ fn drop_unowned_e5_constructions(
     });
 }
 
-/// Resolves body face groupings into region/shell components, or `None` on failure.
 fn resolve_e5_ownership(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     topology: &crate::families::e5::graph::E5Topology,
@@ -2642,7 +2564,6 @@ fn resolve_e5_ownership(
     Ok(Some(E5Ownership { bodies, face_shell }))
 }
 
-/// Emits the boundary curve, intersection/surface-curve procedural, and edge layers.
 struct EmitE5CurvesAndEdgesInputs<
     'input0,
     'input1,
@@ -2838,8 +2759,6 @@ fn emit_e5_curves_and_edges(
     Ok(())
 }
 
-/// The stored distance bound between each facet of an intersection and the
-/// other facet, over every support that names the facet.
 fn e5_facet_accuracies(
     topology: &crate::families::e5::graph::E5Topology,
 ) -> HashMap<u32, FitTolerance> {
@@ -2864,7 +2783,6 @@ fn e5_facet_accuracies(
     accuracies
 }
 
-/// Emits the surface pcurve layer.
 fn emit_e5_pcurves(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -2908,7 +2826,6 @@ fn emit_e5_pcurves(
     Ok(())
 }
 
-/// Emits the body/region/shell layer.
 fn emit_e5_bodies(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -2994,10 +2911,6 @@ fn emit_e5_bodies(
     Ok(())
 }
 
-/// Emits the face/loop/coedge layer and the radial-next fixup.
-///
-/// Returns `false` when the lowering plan is not total for a serialized loop
-/// member.
 fn emit_e5_faces_loops_coedges(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -3131,7 +3044,6 @@ fn emit_e5_faces_loops_coedges(
     Ok(true)
 }
 
-/// The p-curve of one loop member, with its range along the coedge.
 fn e5_pcurve_use(
     boundary: &E5BoundaryPlan<'_>,
     occurrence: (u32, usize),
@@ -3151,9 +3063,6 @@ fn e5_pcurve_use(
     Ok(PcurveUse::over(pcurve, range, member.orientation.reversed ^ reversed).ok())
 }
 
-/// Whether an edge runs against `native_range`, from the stored parameters of
-/// its ends on the pcurve. One stored end fixes the direction when it equals
-/// exactly one end of `occurrence`.
 fn e5_stored_pcurve_reversed(
     topology: &crate::families::e5::graph::E5Topology,
     edge_ref: u32,
@@ -3188,8 +3097,6 @@ fn e5_stored_pcurve_reversed(
     parameter_ranges_reversed(parameters, native_range)
 }
 
-/// Whether an edge runs against a lift, when one order of the ends alone meets
-/// the model tolerance, or else `tolerance`.
 fn unique_endpoint_direction(
     forward_error: f64,
     reverse_error: f64,
@@ -3370,7 +3277,6 @@ fn e5_parameter_of_point(
     }
 }
 
-/// The parameter length of one turn of a chart line around each periodic axis.
 fn e5_line_turns(
     surface: &crate::families::e5::records::E5Surface,
     direction: [f64; 2],
@@ -3477,7 +3383,6 @@ fn e5_sampled_parameter_of_point(
     Ok(None)
 }
 
-/// Evaluate a decoded carrier at neutral `(u, v)`.
 fn e5_surface_point(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     surface: &crate::families::e5::records::E5Surface,
@@ -3647,7 +3552,6 @@ pub(super) fn e5_lift_pcurve_at(
     Ok(Some(point.get()))
 }
 
-/// The break of an arc that states `angle`.
 fn e5_arc_break(breaks: &[f64], angle: f64) -> Option<f64> {
     breaks
         .iter()
@@ -3655,10 +3559,6 @@ fn e5_arc_break(breaks: &[f64], angle: f64) -> Option<f64> {
         .find(|stored| (stored - angle).abs() <= EPS_E5_DECODE_EXACT_GEOMETRY * (1.0 + angle.abs()))
 }
 
-/// State an occurrence over increasing parameters.
-///
-/// A descending range runs against the pcurve, so the ascending form takes the
-/// opposite direction and exchanges the endpoints.
 fn e5_ascending_occurrence(
     (range, endpoints, reversed): ([f64; 2], [Point3; 2], bool),
 ) -> ([f64; 2], [Point3; 2], bool) {
@@ -3706,9 +3606,6 @@ fn e5_oriented_occurrence_pcurve(
     Some((reversed, range))
 }
 
-/// The neutral chart curve of `pcurve`, its occurrence range, and the lifted
-/// ends. `breaks` holds the ordered angles that every occurrence of an arc
-/// uses as an end; an arc without them breaks at its native range.
 fn e5_pcurve_on_surface(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &crate::families::e5::graph::E5Pcurve,
@@ -3779,7 +3676,6 @@ fn e5_pcurve_on_surface(
     Ok(Some((geometry, range, [start.get(), end.get()])))
 }
 
-/// The neutral chart curve of a jet or NURBS p-curve, in its native parameter.
 pub(super) fn e5_spline_pcurve(
     pcurve: &crate::families::e5::graph::E5Pcurve,
     decoded_surface: &crate::families::e5::records::E5Surface,
@@ -4039,7 +3935,6 @@ fn e5_line_through(endpoints: [Point3; 2]) -> Option<(CurveGeometry, [f64; 2])> 
     ))
 }
 
-/// The exact isoparametric curve of a spline surface, from `uv[0]` to `uv[1]`.
 fn e5_spline_isoparametric_curve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     surface: &NurbsSurface,
@@ -4062,8 +3957,6 @@ fn e5_spline_isoparametric_curve(
     ))
 }
 
-/// `curve` from the parameter `range[0]` to the parameter `range[1]`, over an
-/// increasing range.
 fn e5_curve_from_to(
     curve: CurveGeometry,
     range: [f64; 2],
@@ -4078,8 +3971,6 @@ fn e5_curve_from_to(
     crate::nurbs::reverse_curve_geometry(&curve, ordered, refusal, record)
 }
 
-/// The model-space curve of a chart line along one axis of an extrusion or a
-/// revolution, from `uv[0]` to `uv[1]`.
 fn e5_swept_isoparametric_curve(
     procedure: &crate::families::e5::records::E5Procedure,
     fixed: SurfaceParameterAxis,
@@ -4166,7 +4057,6 @@ fn e5_translated_curve(curve: &CurveGeometry, offset: Vector3) -> Option<CurveGe
     }))
 }
 
-/// `point` turned by `angle` about the axis through `origin`.
 fn e5_turned_point((origin, axis): (Point3, Vector3), angle: f64, point: Point3) -> Point3 {
     let radial = e5_point_radial(origin, axis, point);
     let foot = origin.translated(axis, e5_point_height(origin, axis, point));
@@ -4512,7 +4402,6 @@ mod route_tests {
     use crate::test_support::test_b5::{finite, finite_lane, finite_pair, point, positive};
     use std::collections::{BTreeMap, HashMap};
 
-    /// Plan `topology` on `surface` with the vertices of `ir`, then transfer it.
     fn transferred(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         (ir, annotations): (
@@ -4557,7 +4446,6 @@ mod route_tests {
         .expect("transfer E5 topology")
     }
 
-    /// The model point of a chart curve at `parameter`.
     fn e5_lift_chart_point(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         surface: &SurfaceGeometry,

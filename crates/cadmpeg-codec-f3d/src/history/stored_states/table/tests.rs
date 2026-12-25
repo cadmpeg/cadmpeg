@@ -20,7 +20,6 @@ fn state(changes: Vec<EntityChange>) -> DeltaStateView<'static> {
     }
 }
 
-/// A record of slot `slot` at revision `revision` that refers to `targets`.
 fn record(slot: i64, revision: i64, targets: &[i64]) -> Record {
     Record {
         index: usize::try_from(slot).unwrap(),
@@ -40,7 +39,6 @@ fn identities(records: Option<&[&Record]>) -> Option<Vec<Identity>> {
     records.map(|records| records.iter().copied().map(Identity::of).collect())
 }
 
-/// A deterministic sequence in `0..bound`.
 struct Sequence(u64);
 
 impl Sequence {
@@ -53,12 +51,6 @@ impl Sequence {
     }
 }
 
-/// Walks a history of `SLOTS` slots whose boards change up to three slots
-/// each, and asserts at every third state that the patched table equals the
-/// table of its revisions. A `rough` history has missing revisions,
-/// revisions of other slots, and references to slots the table does not
-/// hold. In a smooth one, records refer only to their own slot and to slot
-/// 0, which every state holds. Returns the number of complete tables.
 fn walk(seed: u64, rough: bool) -> usize {
     const SLOTS: i64 = 24;
     let mut sequence = Sequence(seed);

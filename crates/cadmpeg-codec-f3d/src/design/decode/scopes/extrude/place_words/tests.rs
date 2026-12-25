@@ -33,7 +33,6 @@ fn marked(bytes: &mut Vec<u8>, owner: u32) {
     bytes.extend_from_slice(&[0; 2]);
 }
 
-/// The two-sided target payload with `words`, at [`FIRST_AT`].
 fn payload_bytes(words: [u32; 2]) -> Vec<u8> {
     let mut bytes = vec![0; FIRST_AT];
     bytes.extend_from_slice(&TO_TARGET.to_le_bytes());

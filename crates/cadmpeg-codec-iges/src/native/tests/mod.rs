@@ -177,10 +177,6 @@ fn codes_charged_to(report: &DecodeReport, sequence: u32) -> Vec<String> {
         .collect()
 }
 
-/// Run the overdeclared-count contract for one defective Directory Entry: the
-/// loss is charged once in both decode modes, it is the entry's only loss when
-/// no projection runs, a full decode also refuses that entry's projection, and
-/// a strict decode refuses the document on the count or on the entry given up.
 fn assert_overdeclared_contract(bytes: &[u8], sequence: u32) {
     let overdeclared = IgesLossCode::ParameterCountOverdeclared.kind();
     for depth in [
@@ -365,9 +361,6 @@ fn decode_preserves_native_entities_and_graph() {
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
-/// A geometry-depth decode delivers the neutral model, losses, and source
-/// image of a design-depth decode, builds no `native.iges` arena, and states
-/// each Directory entity's ledger row as an omitted native record.
 #[test]
 fn a_geometry_depth_decode_builds_no_native_arena() {
     let bytes = crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file();

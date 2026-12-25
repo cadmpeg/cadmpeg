@@ -55,8 +55,6 @@ pub(crate) fn cgm_source_key(
     })
 }
 
-/// Note `key`'s exactness and, unless the decoder derived it, its provenance.
-/// The decode keeps only provenance it can place in a stream of the file.
 pub(crate) fn annotate(
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     key: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
@@ -80,8 +78,6 @@ pub(crate) fn annotate(
     )
 }
 
-/// Removes the topology and the pcurves of a trial that the route does not
-/// keep. The carriers that the trial added differ by route.
 pub(crate) fn clear_trial_topology(ir: &mut CadIr) {
     ir.geometry.bodies.clear();
     ir.geometry.regions.clear();
@@ -93,7 +89,6 @@ pub(crate) fn clear_trial_topology(ir: &mut CadIr) {
     ir.geometry.pcurves.clear();
 }
 
-/// One give-up for each face, undecoded for `cause` under `code`.
 pub(crate) fn give_up_faces<F: Into<cadmpeg_ir::ids::Identity>>(
     faces: impl IntoIterator<Item = F>,
     code: CatiaLossCode,
@@ -110,11 +105,6 @@ pub(crate) fn give_up_faces<F: Into<cadmpeg_ir::ids::Identity>>(
     })
 }
 
-/// Judge one candidate neutral model after canonicalizing arena order.
-///
-/// Matches [`DecodeResult::new`](cadmpeg_ir::codec::DecodeResult::new), which
-/// sorts arenas by entity id before a document leaves the codec. Admission uses
-/// [`cadmpeg_ir::CATIA_ADMISSION`], not full final-document validation.
 pub(crate) fn neutral_model_is_admissible(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
@@ -129,11 +119,6 @@ pub(crate) fn neutral_model_is_admissible(
     )
 }
 
-/// Judge one candidate neutral model as [`neutral_model_is_admissible`] does.
-///
-/// `None` admits the model. Otherwise return the faces that the findings name
-/// through their boundary, geometry, or owners. A finding on another entity
-/// names no face.
 pub(crate) fn inadmissible_faces(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
@@ -215,14 +200,12 @@ pub(crate) fn inadmissible_faces(
     ))
 }
 
-/// One curve or surface carrier identity.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Carrier<'a> {
     Curve(&'a str),
     Surface(&'a str),
 }
 
-/// Resolved curve and surface carrier identities.
 #[derive(Default)]
 struct ResolvedCarriers<'a> {
     curves: HashSet<&'a str>,
@@ -245,8 +228,6 @@ impl<'a> ResolvedCarriers<'a> {
     }
 }
 
-/// Carriers a surface construction reads before it resolves its owner, or
-/// `None` when the construction never resolves one.
 fn surface_construction_reads(
     definition: &ProceduralSurfaceDefinition,
 ) -> Option<Vec<Carrier<'_>>> {
@@ -273,8 +254,6 @@ fn surface_construction_reads(
     }
 }
 
-/// Carriers a curve construction reads before it resolves its owner, or
-/// `None` when the construction never resolves one.
 fn curve_construction_reads(definition: &ProceduralCurveDefinition) -> Option<Vec<Carrier<'_>>> {
     match definition {
         ProceduralCurveDefinition::Exact { .. } | ProceduralCurveDefinition::Helix(_) => {
@@ -303,8 +282,6 @@ fn curve_construction_reads(definition: &ProceduralCurveDefinition) -> Option<Ve
     }
 }
 
-/// The unique carrier of each construction identity, or `None` when several
-/// carriers name it.
 fn unique_owners<'a, K: Eq + std::hash::Hash>(
     carriers: impl IntoIterator<Item = (Option<K>, Carrier<'a>)>,
 ) -> HashMap<K, Option<Carrier<'a>>> {
@@ -315,13 +292,6 @@ fn unique_owners<'a, K: Eq + std::hash::Hash>(
     )
 }
 
-/// Carriers that are solved, or that a construction resolves from resolved
-/// carriers.
-///
-/// A construction resolves its unique owning carrier once every carrier it
-/// reads is resolved. This is the least fixed point of that rule; each
-/// construction is checked when it is first seen and again only when a
-/// carrier it reads becomes resolved.
 fn resolved_carriers(ir: &CadIr) -> ResolvedCarriers<'_> {
     let mut resolved = ResolvedCarriers::default();
     for curve in &ir.geometry.curves {
@@ -399,10 +369,6 @@ fn resolved_carriers(ir: &CadIr) -> ResolvedCarriers<'_> {
     resolved
 }
 
-/// Identities of the curve and surface carriers the transfer left unresolved.
-///
-/// A carrier is one record instance, so a report about them names the
-/// identities, not only how many there are.
 fn unresolved_carrier_ids(ir: &CadIr) -> (Vec<&str>, Vec<&str>) {
     let ResolvedCarriers {
         curves: resolved_curves,
@@ -444,14 +410,12 @@ fn unresolved_carrier_ids(ir: &CadIr) -> (Vec<&str>, Vec<&str>) {
     (curves, surfaces)
 }
 
-/// How many curve and surface carriers the transfer left unresolved.
 #[cfg(test)]
 fn unresolved_carrier_counts(ir: &CadIr) -> (usize, usize) {
     let (curves, surfaces) = unresolved_carrier_ids(ir);
     (curves.len(), surfaces.len())
 }
 
-/// The sentence naming one carrier kind, or nothing when none is unresolved.
 fn carrier_clause<'a>(kind: &'a str, ids: &'a [&str]) -> impl std::fmt::Display + 'a {
     struct Clause<'a> {
         kind: &'a str,
@@ -663,7 +627,6 @@ pub(crate) fn circle_parameter_range_from_surface_branch(
     Ok((end.is_finite() && end != start).then_some([start, end]))
 }
 
-/// Counts of each typed analytic surface kind decoded.
 #[derive(Debug, Default)]
 pub(crate) struct TypedCounts {
     pub(crate) plane: usize,
@@ -690,7 +653,6 @@ impl TypedCounts {
     }
 }
 
-/// Counts used to account for decoded geometry and topology populations.
 pub(crate) struct GeometryReportCounts {
     pub(crate) face_local_freeform: usize,
     pub(crate) unbound_revolution: usize,
@@ -849,7 +811,6 @@ pub(crate) fn build_geometry_report(
     }
 }
 
-/// The returned classes are the ones the retained payload holds undecoded.
 pub(crate) fn build_metadata_fallback(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -934,9 +895,6 @@ pub(crate) fn preserve_raw_payload(
     Ok(unknowns.len() - 1)
 }
 
-/// Attribute typed carrier views to the preserved payload when CATIA's binding
-/// layer was not recovered. The raw payload is their byte-backed owner; this
-/// avoids inventing topology or procedural relationships.
 pub(crate) fn link_payload_carriers(
     ir: &CadIr,
     payload: &mut UnknownRecord,
@@ -961,8 +919,6 @@ pub(crate) fn link_payload_carriers(
     Ok(())
 }
 
-/// The note that a part without a boundary representation has. A product has
-/// none, because its components store the bodies.
 pub(crate) fn absent_boundary_note(
     scan: &ContainerScan,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
@@ -1003,8 +959,6 @@ pub(crate) fn build_container_report(scan: &ContainerScan) -> DecodeBody {
     }
 }
 
-/// `value` moved by whole turns to its place nearest `reference`. A value half
-/// a turn away stands below it.
 pub(crate) fn unwrap_angle(value: f64, reference: f64) -> f64 {
     let nearest = nearest_turn(value, reference, std::f64::consts::TAU);
     if nearest - reference >= std::f64::consts::PI {
@@ -1318,8 +1272,6 @@ mod route_tests {
         assert!(!is_admissible(&mut invalid));
     }
 
-    /// A finding of a check outside the admission set does not drop a
-    /// candidate.
     #[test]
     fn neutral_model_admissibility_ignores_findings_outside_its_checks() {
         let mut ir = cadmpeg_test_support::admissibility::rejected_outside_admission("catia:test")
@@ -1327,7 +1279,6 @@ mod route_tests {
         assert!(is_admissible(&mut ir));
     }
 
-    /// Phase 5 freeze: shared builders must match the CATIA admission gate.
     #[test]
     fn phase5_freeze_shared_admissibility_fixtures() {
         let mut accepted = cadmpeg_test_support::admissibility::accepted_empty();

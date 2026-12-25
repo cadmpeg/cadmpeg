@@ -5,7 +5,6 @@ use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
-/// The group of a primitive holds its target bodies.
 #[test]
 fn a_solid_primitive_admits_a_body_group_alone() {
     for kind in [

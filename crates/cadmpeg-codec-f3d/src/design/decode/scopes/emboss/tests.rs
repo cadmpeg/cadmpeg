@@ -21,7 +21,6 @@ fn reference(bytes: &mut Vec<u8>, index: u32) {
     bytes.extend_from_slice(&[0; 2]);
 }
 
-/// The indexed header and prologue zeros of Emboss scope record 40 at `start`.
 fn emboss_record_head(start: usize) -> Vec<u8> {
     let mut bytes = vec![0; start];
     crate::test_support::indexed_header(&mut bytes, *b"900", 40);

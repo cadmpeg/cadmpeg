@@ -43,20 +43,15 @@ pub(crate) use options::is_unset;
 
 use options::{boolean, codec_name, integer, pick, real_list, scalar, unset, uuid, Options, Space};
 
-/// The bodies each object of the object table committed, keyed by the
-/// object's UUID, for the objects whose UUID no other object holds.
 pub(crate) type ObjectBodies = HashMap<Uuid, Vec<BodyId>>;
 
-/// What the values of the history records are read with.
 #[derive(Clone, Copy)]
 pub(crate) struct Source<'a> {
     pub(crate) expand: MeshExpand<'a>,
     pub(crate) archive: ArchiveVersion,
-    /// `None` where the document binds no length unit.
     pub(crate) scale: Option<MillimeterScale>,
 }
 
-/// The design of one document.
 pub(crate) struct Design {
     pub(crate) features: Vec<Feature>,
     pub(crate) containers: Vec<Container>,
@@ -218,7 +213,6 @@ pub(crate) fn project(
     })
 }
 
-/// The stored values a feature does not state, by cause.
 #[derive(Default)]
 struct Unread {
     /// Embedded geometry with no native form, or whose form holds only some
@@ -285,8 +279,6 @@ impl Unread {
     }
 }
 
-/// The record that lists each object among its descendants: `Some` where
-/// exactly one record does, `None` where several do.
 pub(super) fn producers(records: &[HistoryRecord]) -> HashMap<&Uuid, Option<usize>> {
     let mut producers = HashMap::new();
     for (index, record) in records.iter().enumerate() {
@@ -300,14 +292,12 @@ pub(super) fn producers(records: &[HistoryRecord]) -> HashMap<&Uuid, Option<usiz
     producers
 }
 
-/// The non-nil ids of a list, first occurrence of each.
 fn distinct(ids: &[Uuid]) -> impl Iterator<Item = &Uuid> {
     let mut seen = HashSet::new();
     ids.iter()
         .filter(move |id| !id.is_nil() && seen.insert(**id))
 }
 
-/// What the records of one document say about the objects they name.
 struct History<'a> {
     objects: &'a ObjectBodies,
     producers: HashMap<&'a Uuid, Option<usize>>,
@@ -316,8 +306,6 @@ struct History<'a> {
 }
 
 impl History<'_> {
-    /// The bodies of `object` where `record` is the one record that lists it
-    /// among its descendants.
     fn produced(&self, object: &Uuid, record: usize) -> Vec<BodyId> {
         match self.producers.get(object) {
             Some(Some(producer)) if *producer == record => {
@@ -327,7 +315,6 @@ impl History<'_> {
         }
     }
 
-    /// The one other record that produces `object`.
     fn producer(&self, object: &Uuid, record: usize) -> Option<usize> {
         self.producers
             .get(object)
@@ -346,8 +333,6 @@ impl History<'_> {
         }
     }
 
-    /// A pick of an object by its UUID. It resolves to the object's bodies,
-    /// unless several records produce the object.
     fn pick(&self, object: &Uuid) -> Result<Picked, CodecError> {
         let bodies = match self.producers.get(object) {
             Some(None) => None,
@@ -380,7 +365,6 @@ impl History<'_> {
     }
 }
 
-/// The options of one history record under construction.
 struct Values<'h, 'a, 'c, 'd> {
     options: Options<'c, 'd>,
     history: &'h History<'a>,
@@ -414,8 +398,6 @@ impl Values<'_, '_, '_, '_> {
         Ok(())
     }
 
-    /// Each value the record stores, under its value id: `value_<id>`, or
-    /// `value_<id>_<n>` for its n-th repeat.
     fn record(&mut self, record: &HistoryRecord) -> Result<(), CodecError> {
         let mut repeats = HashMap::<i32, usize>::new();
         for value in &record.values {
@@ -593,8 +575,6 @@ impl Values<'_, '_, '_, '_> {
         })
     }
 
-    /// One embedded geometry: its class, and its values where the class is a
-    /// point, a point cloud, a curve or a surface. A null object has no key.
     fn geometry(&mut self, prefix: &str, value: &EmbeddedGeometry) -> Result<(), CodecError> {
         if value.class_id.is_nil() {
             return Ok(());
@@ -691,15 +671,11 @@ impl Values<'_, '_, '_, '_> {
     }
 }
 
-/// How much of an embedded geometry its keys hold.
 enum Stated {
     Whole,
     Part,
 }
 
-/// The keys of a surface hold its carrier: not the clipping of a clipping
-/// plane, and not the construction of a surface of revolution or a sum
-/// surface.
 fn surface_stated(class: Uuid, surface: &DecodedSurface) -> Stated {
     match surface {
         DecodedSurface::Typed { .. } if class != crate::surfaces::CLIPPING_PLANE_SURFACE => {
@@ -727,7 +703,6 @@ fn evaluation(
     Ok(())
 }
 
-/// The stored color bytes: red, green, blue, and alpha (0 is opaque).
 fn color(value: [u8; 4]) -> NativeOption {
     NativeOption::List(
         value

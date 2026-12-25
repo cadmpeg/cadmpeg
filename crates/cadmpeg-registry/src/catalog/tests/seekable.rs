@@ -250,8 +250,6 @@ fn a_whole_source_of_one_start_card_gets_a_second_look() {
     ctx.finish_session().expect("session");
 }
 
-/// Asserts that `bytes`, probed with its first `prefix_len` bytes, stays
-/// unrecognized and that the source position is unchanged.
 #[track_caller]
 fn assert_stays_unrecognized(bytes: &[u8], prefix_len: usize) {
     let prefix = &bytes[..prefix_len];

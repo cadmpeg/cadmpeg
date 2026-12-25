@@ -8,9 +8,6 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
-/// The relation stated for a `form` dimension driven by parameter
-/// reference 5, with no solver hint, between the entities at ordinals 7 and
-/// 3 in stored order or swapped, and the ids of those two entities.
 fn definition(
     form: &str,
     swapped: bool,

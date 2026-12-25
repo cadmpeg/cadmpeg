@@ -31,7 +31,6 @@ fn extended_fixture(
     (bytes, scope, owners, types)
 }
 
-/// Store the counted references of the additional owners `run`.
 pub(super) fn add_owner_run(
     bytes: &mut Vec<u8>,
     scope: &mut DesignParameterScope,

@@ -28,7 +28,6 @@ use crate::sketches::{
     LOFT_SECTION_STRIDE,
 };
 
-/// The fewest sections a loft has.
 const MIN_SECTIONS: usize = 2;
 /// Bytes from the end of the function name to the two extent slots of a loft
 /// with no section; each section adds [`LOFT_SECTION_STRIDE`] (§5.3).
@@ -38,7 +37,6 @@ const SECOND_EXTENT_AFTER_NAME_BASE: usize = loft_slots::SECOND_EXTENT;
 const EXTENT_OPEN: f64 = 44.0;
 const EXTENT_CLOSED: f64 = 47.0;
 
-/// Whether an extent slot of a loft with `sections` sections names an object.
 fn names_extent(object: &Object<'_>, end: usize, sections: usize) -> bool {
     let Some(span) = sections.checked_mul(LOFT_SECTION_STRIDE) else {
         return false;
@@ -49,8 +47,6 @@ fn names_extent(object: &Object<'_>, end: usize, sections: usize) -> bool {
         .any(|after| slot(object, end, after).is_ok_and(|id| id != 0))
 }
 
-/// Whether the two extent slots of a loft with `sections` sections state a
-/// closed loft; `None` where a slot is empty or the slots disagree.
 fn closed(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -189,9 +185,6 @@ fn loft(
     ))
 }
 
-/// State the loft of each lofted protrusion or cutout whose sections are
-/// stated sketches or readable edge proxies. A feature that does not read
-/// keeps its unresolved operation and adds `feature.extent-unread`.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,

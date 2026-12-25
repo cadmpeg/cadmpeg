@@ -82,7 +82,6 @@ fn item(feature: &TestFeature, record: u32, neutral: bool) -> HistoryItem<'stati
     }
 }
 
-/// The losses of the plates that `nodes` and `operations` leave native.
 fn plate_notes(
     refusals: &Refusals,
     nodes: &[Node],
@@ -201,7 +200,6 @@ pub(in crate::feature::sheet_metal) fn flange() -> Flange {
     flange_of(400, [100, 200, 300])
 }
 
-/// The flange of the records of a plate, a bend and a corner.
 pub(in crate::feature::sheet_metal) fn flange_of(ordinal: u32, children: [u32; 3]) -> Flange {
     use crate::{
         record_identity::{Located, RecordTypeId},
@@ -568,8 +566,6 @@ fn selecting_fixture() -> Fixture {
     fixture
 }
 
-/// The attachment result of the plate of `fixture` when the edge collection 52
-/// holds `items` and the index 61 names one edge.
 fn refusal_with_edge_items(mut fixture: Fixture, items: &[u32]) -> Result<EdgeRead, PlateRefusal> {
     use crate::feature::{PmDcFeaturePropertyKind as Kind, PmDcFeatureReferenceFamily as Family};
     use crate::test_support::sheet_metal::{list, property};
@@ -603,7 +599,6 @@ fn refusal_with_edge_items(mut fixture: Fixture, items: &[u32]) -> Result<EdgeRe
     ))
 }
 
-/// The attachment result with its refusal; a decode error fails the test.
 fn refusal(result: Result<EdgeRead, PlateError>) -> Result<EdgeRead, PlateRefusal> {
     result.map_err(|error| match error {
         PlateError::Refused(refusal) => refusal,
@@ -1112,7 +1107,6 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
     );
 }
 
-/// A pattern feature record at `ordinal`, with the header of a feature record.
 fn pattern_record(ordinal: u32, source_index: Option<u32>) -> crate::feature::PmDcPatternFeature {
     let base = crate::test_support::sheet_metal::feature(ordinal, &[]);
     let mut payload = cadmpeg_core::serde_erase::json::to_value(&*base).expect("payload");
@@ -1187,8 +1181,6 @@ fn a_pattern_feature_generates_a_historical_attachment_edge() {
     assert_eq!(producers(&inventory), None);
 }
 
-/// The 17-property plate of a plate-and-bend face record: slot 5 holds the
-/// joined-edge collection and slot 12 is null.
 fn joined_edge_fixture() -> Fixture {
     let mut fixture = selecting_fixture();
     fixture.plate = crate::test_support::sheet_metal::feature(
@@ -1628,7 +1620,6 @@ fn an_attachment_that_names_the_seam_gap_charges_the_width_assumption() {
     );
 }
 
-/// The codes that a bend with an unread line charges for its relief record.
 fn unread_line_relief_losses(fixture: &Fixture, controls: bool) -> Vec<String> {
     use super::super::operands::bend_controls;
     let controls = controls.then(|| {

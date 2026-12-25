@@ -81,8 +81,6 @@ fn stored_json_part_refusals_are_losses_and_session_entities_remain_errors() {
     }
 }
 
-/// The Onshape admission of `root` with a backend that builds an empty
-/// document.
 fn admission_only(
     ctx: &DecodeContext<'_>,
     root: cadmpeg_core::decode::View<'_>,
@@ -99,11 +97,6 @@ fn admission_only(
     backend.decode_impl(ctx, cadmpeg_ir::codec::Codec::native_token(&backend), root)
 }
 
-/// A stored JSON member's tree is charged to the session's expanded bytes
-/// (decode-resource-caps). The `features.json` member with 4096 added
-/// numbers needs at least 64 bytes for each of their values. A ceiling one
-/// below the session's count at that member refuses the decode in the
-/// session, and the default ceiling admits it.
 #[test]
 fn a_json_member_past_the_expanded_bytes_ceiling_refuses_the_session() {
     use cadmpeg_core::decode::test_support::at_charge;

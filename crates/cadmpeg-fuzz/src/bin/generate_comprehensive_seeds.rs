@@ -179,8 +179,6 @@ mod sldprt {
         b
     }
 
-    /// The loop, coedges, edge uses, and vertex uses of one triangle whose
-    /// record attributes start at `base`.
     fn triangle_ring(base: u16) -> Vec<u8> {
         let mut b = loop_head(base + 20, base + 30, base + 10);
         for (offset, next) in [(0, 1), (1, 2), (2, 0)] {
@@ -203,7 +201,6 @@ mod sldprt {
         b
     }
 
-    /// A unit right triangle at `x` on the XY plane, owned by `owner`.
     fn owned_triangle(plane: u16, base: u16, owner: u16, x: f64) -> Vec<u8> {
         let mut b = plane_carrier(plane, [x, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
         b.extend(bridge_owned(base + 10, base + 20, plane, owner));
@@ -625,9 +622,6 @@ mod nx {
         put_f64, put_ref, put_vec3, record, single_part_prt_with_partition,
     };
 
-    /// A connected sheet: body, shell, one face on a plane, one loop with a
-    /// one-fin ring, one edge on a line, one vertex on a point, and the
-    /// shell's region. Face, edge and vertex carry their tolerances.
     fn topology_partition_stream() -> Result<Vec<u8>, CodecError> {
         let mut s = Vec::new();
         s.extend_from_slice(
@@ -842,9 +836,6 @@ mod nx {
             CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
         };
 
-        /// Inspect and decode one seed. The container must catalogue the
-        /// `/Root/UG_PART/UG_PART` file entry and inflate exactly one
-        /// Parasolid partition stream from it.
         fn decode_single_partition(bytes: &[u8]) -> DecodeResult {
             let summary = NxCodec
                 .inspect(&mut Cursor::new(bytes), &InspectOptions::default())

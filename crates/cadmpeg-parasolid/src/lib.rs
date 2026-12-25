@@ -66,7 +66,6 @@ impl<'a> SchemaToken<'a> {
         self.value
     }
 
-    /// Exclusive byte end of the token in the supplied prologue.
     #[must_use]
     pub(crate) const fn end(self) -> usize {
         self.offset + self.value.len()
@@ -94,11 +93,6 @@ pub fn find_schema_token(prologue: &[u8]) -> Option<SchemaToken<'_>> {
         })
 }
 
-/// Find a complete schema token whose byte length immediately precedes it.
-///
-/// The windowed transmit-header reading takes the token this way. The declared
-/// length bounds the token even when the first record begins with an ASCII
-/// token character.
 #[must_use]
 pub(crate) fn find_u8_length_prefixed_schema_token(prologue: &[u8]) -> Option<SchemaToken<'_>> {
     prologue
@@ -119,7 +113,6 @@ fn schema_token(prologue: &[u8], offset: usize, end: usize) -> Option<SchemaToke
     Some(SchemaToken { value, offset })
 }
 
-/// The shared token grammar: `SCH_` and at least one more token byte.
 fn is_schema_token(bytes: &[u8]) -> bool {
     bytes.len() > 4
         && bytes.starts_with(b"SCH_")
@@ -203,10 +196,6 @@ impl std::fmt::Display for Carrier {
     }
 }
 
-/// Registry row named by one schema token, or the residual row.
-///
-/// Identity comes from this shared schema-token map so hosts cannot disagree
-/// about the identity of the same declaration.
 fn schema_row(schema: &str) -> DialectId {
     if schema.eq_ignore_ascii_case("SCH_SW_33103_11000") {
         PARASOLID_SCH_SW_33103
@@ -294,8 +283,6 @@ pub fn add_layers(
     report
 }
 
-/// Explain why a Parasolid layer was admitted without verification. The host
-/// gives the message its own loss code.
 fn unverified_message(matched: &DialectMatch) -> Option<String> {
     if matched.format() != FORMAT
         || !matches!(

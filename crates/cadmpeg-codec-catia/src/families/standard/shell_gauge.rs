@@ -22,9 +22,6 @@ const EDGE_SAMPLE_LAST: u32 = 7;
 
 type SampledRing = Vec<[f64; 3]>;
 
-/// Direct every boundary component by its display triangles, or by the stored
-/// sense of its planar faces when it has none, and take each face sense from
-/// the side its display triangles face.
 pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
     ir: &mut CadIr,
@@ -99,7 +96,6 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     Ok(())
 }
 
-/// Readings of the loop direction, with and against the current direction.
 #[derive(Default)]
 struct LoopVotes {
     with: usize,
@@ -121,8 +117,6 @@ impl LoopVotes {
         self.with + self.against + self.near_with + self.near_against == 0
     }
 
-    /// Whether the current direction holds, when every deciding reading gives
-    /// one answer.
     fn along(&self) -> Option<bool> {
         let (with, against) = if self.with + self.against > 0 {
             (self.with, self.against)
@@ -192,8 +186,6 @@ fn planar_loop_readings<'ctx, 'arena: 'ctx>(
     Ok(readings)
 }
 
-/// The directed boundary of one face's display triangles, cut at the vertices
-/// of the face.
 struct DisplayBoundary {
     corners: HashMap<VertexId, usize>,
     /// The boundary points from each corner to the next corner.
@@ -306,7 +298,6 @@ fn loop_coedges<'ir>(
         .filter_map(move |coedge| ir.geometry.coedges.get(*index.coedges.get(coedge)?))
 }
 
-/// The start and end vertex of `coedge` in its own direction.
 fn coedge_ends<'ir>(
     ir: &'ir CadIr,
     index: &IrIndex,
@@ -358,7 +349,6 @@ fn display_loop_votes<'ctx, 'arena: 'ctx>(
     Ok(votes)
 }
 
-/// The loops joined by shared edges, in loop order.
 fn loop_components(ir: &CadIr, index: &IrIndex) -> Vec<Vec<LoopId>> {
     let loops = &ir.geometry.loops;
     let uses = loops.iter().enumerate().flat_map(|(position, loop_)| {
@@ -370,8 +360,6 @@ fn loop_components(ir: &CadIr, index: &IrIndex) -> Vec<Vec<LoopId>> {
         .collect()
 }
 
-/// The sense that turns the surface normal to the side the display triangles
-/// face, read at the centroid of the largest triangle.
 fn display_sense<'ctx, 'arena: 'ctx>(
     admission: EvaluationAdmission<'ctx, 'arena>,
     ir: &CadIr,
@@ -420,9 +408,6 @@ fn display_sense<'ctx, 'arena: 'ctx>(
     })
 }
 
-/// The unit normal of a solved surface at the parameters of `point`, on the
-/// side a forward face takes. A NURBS surface answers only when it passes
-/// within `reach` of the point.
 fn surface_normal_at<'ctx, 'arena: 'ctx>(
     admission: EvaluationAdmission<'ctx, 'arena>,
     geometry: &SurfaceGeometry,
@@ -1144,8 +1129,6 @@ mod tests {
         ir.model.tessellations.push(tessellation);
     }
 
-    /// One face over `points` with one loop through the edges of each entry of
-    /// `loops`, with the display triangles `triangles` over the same points.
     fn patch(
         surface: SolvedSurfaceGeometry,
         points: &[Point3],

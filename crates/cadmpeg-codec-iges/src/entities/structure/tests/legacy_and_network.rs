@@ -29,15 +29,11 @@ use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::Codec;
 use std::io::Cursor;
 
-/// Definition type, instance type and definition arena of the subfigure and
-/// network definition families.
 const DEFINITION_FAMILIES: [(i64, i64, &str); 2] = [
     (308, 408, "subfigure_definitions"),
     (320, 420, "network_definitions"),
 ];
 
-/// Asserts the root flag of an occurrence that its definition places at
-/// (10, 20, 30).
 #[track_caller]
 fn assert_placed_occurrence(result: &cadmpeg_ir::codec::DecodeResult, id: &str, root: bool) {
     let occurrence = iges_arena(result, "product_occurrences")
@@ -490,8 +486,6 @@ fn decode_omits_occurrence_with_malformed_placement_and_reports_it() {
     assert_eq!(source_tag(loss), Some("directory_entry:D5"));
 }
 
-/// The caps of a decode under the default policy that emits `output`
-/// product occurrences.
 fn occurrence_limits(output: usize) -> crate::reader::DecodeLimits {
     crate::reader::DecodeLimits {
         occurrences: crate::native::ProductOccurrenceLimits::new(
@@ -758,8 +752,6 @@ fn decode_omits_occurrences_for_rejected_structure_entities() {
     );
 }
 
-/// Asserts that a rejected containing definition promotes no occurrence of the
-/// instance that it holds, and that an admitted one and a container decode do.
 #[track_caller]
 fn assert_rejected_definition_promotes_no_instance(
     rejected_file: fn() -> Vec<u8>,

@@ -712,7 +712,6 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
 }
 
-/// The report names a history-only body once, with its presentation.
 #[test]
 fn the_owner_of_a_history_only_pair_charges_no_unresolved_owner() {
     let vis = "11111111-2222-3333-4444-555555555511";
@@ -757,8 +756,6 @@ fn the_owner_of_a_history_only_pair_charges_no_unresolved_owner() {
     assert_eq!(unresolved(&bindings), 0);
 }
 
-/// The token of a material of a user library leaves the material members of the
-/// record unread. A body outside the model takes no name.
 #[test]
 fn a_body_with_unread_material_members_takes_its_stored_name() {
     let vis = "11111111-2222-3333-4444-555555555511";
@@ -790,8 +787,6 @@ fn a_body_with_unread_material_members_takes_its_stored_name() {
     }
 }
 
-/// Two body-map entries with the entity of one body-presentation record do not
-/// say which body it describes.
 #[test]
 fn an_owner_with_two_body_map_entries_charges_loss_and_binds_nothing() {
     let vis = "11111111-2222-3333-4444-555555555511";

@@ -313,8 +313,6 @@ fn source_shaped_plane_brep_stages_complete_scaled_valid_ir() {
     assert!(report.is_ok(), "{report:?}");
 }
 
-/// The plane triangle Brep with each combination of a reversed face and a
-/// trim whose C2 curve runs against it, staged, committed, and validated.
 fn plane_brep_variant(face_reversed: bool, proxy_reversed: bool) -> CadIr {
     let (mut data, mut raw) = source_shaped_plane_brep();
     raw.faces[0].reversed_surface = face_reversed;
@@ -831,7 +829,6 @@ fn reused_brep_c2_curve_decodes_every_pcurve() {
     assert_eq!(success.values.len(), 3);
 }
 
-/// A dropped Brep display-mesh cache slot carries the mesh-cache code itself.
 #[test]
 fn a_dropped_brep_mesh_cache_slot_carries_the_mesh_cache_code() {
     let mut staged = BrepDraft::default();

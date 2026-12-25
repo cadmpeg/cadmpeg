@@ -16,11 +16,8 @@ use crate::test_support::reports_loss;
 use crate::StepCodec;
 
 const EPS_LINEAR_UNCERTAINTY: f64 = 1.0e-12;
-/// The `LENGTH_MEASURE(1.E-07)` each context declares, in millimetres.
 const DECLARED_CONTEXT_UNCERTAINTY_MM: f64 = 1.0e-7;
 
-/// Assert one ambiguous linear-uncertainty note that names `values` in
-/// ascending order and the kept `default_linear`.
 fn assert_ambiguous_length_uncertainty(
     losses: &[cadmpeg_ir::report::loss::LossNote],
     values: &[f64],
@@ -576,7 +573,6 @@ fn decode_resolves_agreeing_context_uncertainties_without_ambiguity() {
         .all(|loss| { loss.code != StepLossCode::UncertaintyLengthAmbiguous.kind() }));
 }
 
-/// Two representation contexts that declare different length uncertainties.
 const DISTINCT_CONTEXT_UNCERTAINTY_SOURCE: &str = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('distinct context uncertainty'),'2;1');FILE_NAME('distinct-context-uncertainty','2026-08-18T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));ENDSEC;DATA;#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));#2=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));#3=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1,'distance_accuracy_value','');#4=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#3)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('coarse','3D'));#5=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1,'distance_accuracy_value','');#6=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#5)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('fine','3D'));#7=CARTESIAN_POINT('coarse point',(1.,0.,0.));#8=SHAPE_REPRESENTATION('coarse',(#7),#4);#9=CARTESIAN_POINT('fine point',(2.,0.,0.));#10=SHAPE_REPRESENTATION('fine',(#9),#6);ENDSEC;END-ISO-10303-21;";
 
 #[test]
@@ -589,8 +585,6 @@ fn decode_reports_distinct_context_uncertainties_as_ambiguous() {
     assert_ambiguous_length_uncertainty(&result.report().losses, &[0.1, 0.2], default_linear);
 }
 
-/// A kept default replaces the source value and reports it. Its code pins no
-/// strict floor, so a pinned decode admits the substitution.
 #[test]
 fn a_pinned_decode_admits_a_substituted_length_uncertainty() {
     let mut options = DecodeOptions::default();
@@ -646,7 +640,6 @@ fn decode_scales_geometry_by_its_representation_context() {
         .any(|loss| { loss.code == StepLossCode::ConflictingRepresentationUnits.kind() }));
 }
 
-/// The unit scales of `source` and the losses of their resolution.
 #[track_caller]
 fn unit_scales_of(
     source: &str,
@@ -739,8 +732,6 @@ fn shared_representation_items_reject_conflicting_context_units() {
         .any(|loss| { loss.code == StepLossCode::ConflictingRepresentationUnits.kind() }));
 }
 
-/// A circle of radius 1 trimmed from parameter 0 to 90 in a plane-angle
-/// unit named `name` whose radian factor is `factor`.
 fn quarter_circle_trim(name: &str, factor: &str) -> cadmpeg_ir::codec::DecodeResult {
     crate::test_support::exchange::decode_inline(&format!(
         "#10=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
@@ -760,7 +751,6 @@ fn quarter_circle_trim(name: &str, factor: &str) -> cadmpeg_ir::codec::DecodeRes
     ))
 }
 
-/// The end of the parameter range of the decoded trim.
 fn trim_end(result: &cadmpeg_ir::codec::DecodeResult) -> f64 {
     let [curve] = result.ir().geometry.procedural_curves.as_slice() else {
         panic!("one trimmed curve");
@@ -778,8 +768,6 @@ fn corrections(result: &cadmpeg_ir::codec::DecodeResult) -> usize {
         .count()
 }
 
-/// A unit named degree that states `1/57.3` rad is read as `π/180`: the
-/// trim at 90 ends at `π/2`, and one loss names the correction.
 #[test]
 fn a_degree_unit_with_an_approximate_factor_reads_as_pi_over_180() {
     let result = quarter_circle_trim("degree", "0.017452006980802792");
@@ -787,7 +775,6 @@ fn a_degree_unit_with_an_approximate_factor_reads_as_pi_over_180() {
     assert_eq!(corrections(&result), 1);
 }
 
-/// A unit named DEGREE that states `π/180` needs no correction.
 #[test]
 fn a_degree_unit_with_the_exact_factor_reports_no_correction() {
     let result = quarter_circle_trim(" DEGREE ", "0.0174532925199433");
@@ -795,7 +782,6 @@ fn a_degree_unit_with_the_exact_factor_reports_no_correction() {
     assert_eq!(corrections(&result), 0);
 }
 
-/// A unit with another name keeps the factor it states.
 #[test]
 fn a_grad_unit_keeps_its_stated_factor() {
     let result = quarter_circle_trim("grad", "0.0157");

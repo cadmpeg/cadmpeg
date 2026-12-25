@@ -194,9 +194,6 @@ fn a_record_with_no_resolved_class_takes_the_unresolved_class_name() {
     );
 }
 
-/// Attach one stream's attribute instances of class `class` to a unit cube
-/// whose first shell, face and loop carry the stream-3 identities of
-/// records 58, 60 and 59.
 fn attach_to_cube(
     class: AttributeClass,
     instances: Vec<AttributeInstance>,
@@ -320,7 +317,6 @@ fn topology_numeric_attribute_values_transfer_in_native_lane_order() {
     }
 }
 
-/// The class of `name` whose fields carry `field_codes`.
 fn class_with(name: &str, field_codes: Vec<AttributeField>) -> AttributeClass {
     AttributeClass {
         field_codes,

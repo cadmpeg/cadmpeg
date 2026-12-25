@@ -18,7 +18,6 @@ use super::{
     PcurveForm,
 };
 
-/// What the ring directions and the face sense give for a torus face.
 pub(super) enum RingBand {
     /// The face is not a torus face of two stated rings.
     NotRings,
@@ -34,16 +33,6 @@ pub(super) enum RingBand {
     Upper { index: usize, turns: f64 },
 }
 
-/// The band of a torus face, not under a placement, whose boundary is two
-/// loops of one trim each, where each trim is a stated pcurve at one `v`
-/// that runs one period of `u`. A ring has the face toward increasing `v`
-/// where it runs toward increasing `u` along its coedge on a forward face,
-/// or toward decreasing `u` on a reversed face; that ring is the lower
-/// ring, and one ring whose direction is decided fixes which ring is which.
-/// The upper ring moves by the whole periods of `v` that put it above the
-/// lower ring by more than the slack of a written patch and at most one
-/// period and that slack, so that two rings at one `v` bound the whole tube,
-/// whatever their directions.
 pub(super) fn ring_band(
     surface: &SurfaceGeometry,
     sense: Sense,

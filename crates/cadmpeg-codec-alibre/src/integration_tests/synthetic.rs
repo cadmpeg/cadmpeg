@@ -31,7 +31,6 @@ const BOX_GUID: &str = "58F88938-2D66-43CA-BFF8-892C49CE60A9";
 
 const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
-/// The entity that attribute 11 of an inclusion references.
 #[derive(Clone, Copy, PartialEq)]
 enum Profile {
     /// A `PROFILE` that lists nothing, as every real file has.
@@ -42,7 +41,6 @@ enum Profile {
     Product,
 }
 
-/// One inclusion of a synthetic assembly. Lengths are centimetres.
 #[derive(Clone)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -102,8 +100,6 @@ struct Config {
     position: Option<u32>,
 }
 
-/// One constraint of a synthetic assembly: a `DESIGNMATING` over a mate
-/// operation whose two operands name the own member of an inclusion.
 #[derive(Clone)]
 struct Mating {
     name: String,
@@ -139,7 +135,6 @@ impl Mating {
     }
 }
 
-/// The logical at attribute 5 of a synthetic mate.
 fn odd(state: Option<bool>, usual: bool) -> &'static str {
     if state.unwrap_or(usual) {
         ".T."
@@ -148,7 +143,6 @@ fn odd(state: Option<bool>, usual: bool) -> &'static str {
     }
 }
 
-/// A synthetic assembly.
 struct Synth {
     inclusions: Vec<Inc>,
     configurations: Vec<Config>,
@@ -171,7 +165,6 @@ struct Synth {
     flexible_listed: Option<Vec<usize>>,
 }
 
-/// The origin datums of a synthetic assembly.
 #[derive(Clone, Copy, PartialEq)]
 enum Datums {
     /// A plane through the origin.
@@ -480,13 +473,11 @@ impl Synth {
         out
     }
 
-    /// The compound file of `ASM_TWO` with this text as its `STEP_DATA`.
     fn file(&self) -> Vec<u8> {
         replace_step(ASM_TWO, &self.text())
     }
 }
 
-/// The compound file `base` with `text` as its `STEP_DATA` stream.
 fn replace_step(base: &[u8], text: &str) -> Vec<u8> {
     let start = find(base, b"ISO-10303-21;").expect("a STEP_DATA stream");
     let end_mark = b"END-ISO-10303-21;";
@@ -508,7 +499,6 @@ fn find(bytes: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-/// The files `asm_box.AD_PRT` and `asm_cylinder.AD_PRT`, and any more.
 #[derive(Debug)]
 struct Beside {
     files: Vec<(String, Vec<u8>)>,
@@ -772,7 +762,6 @@ fn the_configuration_loss_names_only_what_is_lost() {
     );
 }
 
-/// The configuration that the one occurrence of a decode states.
 fn used_configuration(
     result: &cadmpeg_ir::codec::DecodeResult,
 ) -> Option<cadmpeg_ir::design::refs::ConfigurationRef> {
@@ -1471,7 +1460,6 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
     );
 }
 
-/// The value of the length parameter `id`.
 fn length_of(result: &cadmpeg_ir::codec::DecodeResult, id: &ParameterId) -> f64 {
     let parameter = result
         .ir()
@@ -1486,8 +1474,6 @@ fn length_of(result: &cadmpeg_ir::codec::DecodeResult, id: &ParameterId) -> f64 
     value.get()
 }
 
-/// The second plane lies 10 mm below the first, against the normal of the
-/// first: the offset of the joint is the negated parameter.
 #[test]
 fn a_distance_against_the_first_normal_negates_its_parameter() {
     use crate::assembly::DatumKind;
@@ -1525,8 +1511,6 @@ fn a_distance_against_the_first_normal_negates_its_parameter() {
     assert!((length_of(&result, offset) - 10.0).abs() < 1e-9);
 }
 
-/// The freedom that `mates` leave to the second of two boxes at one place,
-/// the first of which is anchored.
 fn freedom_under(mates: Vec<Mating>, what: &str) -> usize {
     let mut fixed = Inc::new("a/asm_box", BOX_GUID);
     fixed.anchored = true;
@@ -1572,8 +1556,6 @@ fn a_part_under_several_mates_keeps_what_no_mate_holds() {
 /// (30, 0, 20) mm.
 const SUB3_SECOND_CYLINDER: &str = "C441B953-E343-49AE-B0A8-CF95C40DEE97";
 
-/// An anchored box at `at` cm and an occurrence of `sub3` at the origin, whose
-/// second cylinder stands 20 mm above the base of the box and on its axis.
 fn mated_below(at: [f64; 3], link: &str) -> Synth {
     use crate::assembly::DatumKind;
     let up = [0.0, 0.0, 1.0];

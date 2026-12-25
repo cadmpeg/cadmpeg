@@ -49,8 +49,6 @@ fn face(slot: i64) -> FaceId {
     FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap()
 }
 
-/// A Loft scope evaluated from state 6 to state 7, one edge operand with one
-/// reference context naming face 100 in both states, and both boundaries.
 fn native() -> crate::native::F3dNative {
     let mut result = state(7, 20);
     let preceding = state(6, 10);
@@ -130,7 +128,6 @@ fn native() -> crate::native::F3dNative {
     }
 }
 
-/// Messages of the face-boundary findings for `native`.
 fn findings(
     native: &crate::native::F3dNative,
     expected: Option<&[AsmFaceBoundary]>,

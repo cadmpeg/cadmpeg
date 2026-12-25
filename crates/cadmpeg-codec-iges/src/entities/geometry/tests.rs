@@ -21,7 +21,6 @@ use super::{
     DeclaredInterval, DeclaredTransformFrameError, PlanarPairBudget,
 };
 
-/// The circle carrier of the first curve of `result`.
 #[track_caller]
 fn first_circle(
     result: &cadmpeg_ir::codec::DecodeResult,

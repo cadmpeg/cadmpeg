@@ -15,19 +15,15 @@ use crate::tolerance::EXTREMUM_PARAMETER_RESOLUTION;
 // resource-cap: MAX_EXTREMUM_REFINEMENT_STEPS = 4
 const MAX_EXTREMUM_REFINEMENT_STEPS: usize = 64;
 
-/// Equal panels each span between breaks is split into before sampling.
 const PANELS_PER_SPAN: u32 = 8;
 
-/// The extremes of a function on an interval.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Extrema {
     pub(crate) min: f64,
     pub(crate) max: f64,
-    /// `|f'|` times the final bracket width at each refined root.
     pub(crate) error: f64,
 }
 
-/// Sample abscissae of one panel: its ends and the Kronrod nodes.
 fn samples(a: f64, b: f64) -> impl Iterator<Item = f64> {
     const XGK: [f64; 7] = [
         0.991_455_371_120_812_6,
@@ -47,10 +43,6 @@ fn samples(a: f64, b: f64) -> impl Iterator<Item = f64> {
         .chain(std::iter::once(b))
 }
 
-/// The extremes of each of the `N` coordinates of `f` between `start` and
-/// `end`; `f` returns the coordinates and their derivatives. A bracket is
-/// bisected until it is below the parameter resolution or `|f'|` times its
-/// width is within `precision`. `charge` pays one unit per evaluation.
 pub(crate) fn extrema<const N: usize>(
     charge: &mut dyn FnMut(usize) -> Measure<()>,
     f: &mut dyn FnMut(f64) -> Measure<([f64; N], [f64; N])>,

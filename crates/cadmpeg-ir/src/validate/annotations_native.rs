@@ -16,8 +16,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
-/// Keep only field matches, in the order of the note's field paths. Native
-/// fields are read in reporting order, and only if no model record projected.
 enum Candidate<'ir> {
     Native(NativeEntity<'ir>),
     Model(Vec<bool>),
@@ -46,8 +44,6 @@ impl Requested<'_, '_> {
 
 macro_rules! define_entity_projection {
     ($( $field:ident: $element:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; )*) => {
-        /// Project one record at a time in arena order so the depth
-        /// account sees the same requests regardless of field matches.
         fn entity_projection(
             ctx: &DecodeContext<'_>,
             ir: &CadIr,
@@ -70,12 +66,6 @@ macro_rules! define_entity_projection {
 }
 crate::document::classified_arena_registry!(define_entity_projection);
 
-/// The records that annotation keys name outside `all_ids`: the records of
-/// the design and process arenas, built when a key first names an entity
-/// outside `all_ids`, and the records of the deltas of the evaluations and
-/// process states that have content, with the field-path matches of each
-/// delta record that an exactness key with field overrides names, or `None`
-/// where it could not be serialized.
 struct Unindexed<'ir> {
     ir: &'ir CadIr,
     records: std::cell::OnceCell<HashSet<&'ir str, FastBuildHasher>>,
@@ -84,8 +74,6 @@ struct Unindexed<'ir> {
 }
 
 impl<'ir> Unindexed<'ir> {
-    /// Indexes the deltas of `ir` where a key of `annotations` names a
-    /// delta record.
     fn of(
         ctx: &DecodeContext<'_>,
         ir: &'ir CadIr,
@@ -164,8 +152,6 @@ impl<'ir> Unindexed<'ir> {
         Ok(unindexed)
     }
 
-    /// Whether `key` names a top-level entity of `all_ids`, a design or
-    /// process record, or a record of a delta.
     fn resolves(&self, key: &AnnotationKey, all_ids: &dyn IdentitySet) -> bool {
         match key.target() {
             AnnotationTarget::Entity(id) => {
@@ -303,8 +289,6 @@ pub(super) fn check_annotations(
     Ok(())
 }
 
-/// Whether `path` names a member of a native record, given the record's
-/// codec-owned fields.
 fn native_field_path_resolves(
     fields: &serde_json::Map<String, serde_json::Value>,
     path: &str,

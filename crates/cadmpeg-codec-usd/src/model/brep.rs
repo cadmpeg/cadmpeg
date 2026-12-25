@@ -43,7 +43,6 @@ use crate::brep::{
 use crate::ids::brep as id;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 
-/// The entities of one B-rep, in arena order.
 #[derive(Debug, Default)]
 pub(crate) struct Imported {
     pub(crate) points: Vec<Point>,
@@ -59,18 +58,12 @@ pub(crate) struct Imported {
     pub(crate) shells: Vec<Shell>,
     pub(crate) regions: Vec<Region>,
     pub(crate) kind: Option<BodyKind>,
-    /// The IR face of each `brep:face:id`.
     pub(crate) face_ids: BTreeMap<i64, FaceId>,
-    /// Each face stated partial, with the reason its boundary is not stated
-    /// in full.
     pub(crate) unstated: Vec<String>,
 }
 
-/// Why a B-rep has no neutral form.
 type Refusal = String;
 
-/// A pole of a loop: the position of the coedge before it, when one comes
-/// before it, the pole vertex, and its pcurve with the pcurve's identity.
 type PoleUse = (Option<usize>, usize, Option<(Reference, PcurveId)>);
 
 fn vector(values: [f64; 3]) -> Vector3 {
@@ -86,8 +79,6 @@ fn unit(values: [f64; 3]) -> Option<[f64; 3]> {
     (length.is_finite() && length > 0.0).then(|| values.map(|value| value / length))
 }
 
-/// A frame's origin, unit axis, and unit reference direction, with the
-/// reference direction made orthogonal to the axis.
 fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), Refusal> {
     let axis = unit(frame.axis).ok_or("a frame axis is zero or not finite")?;
     let along = dot(frame.ref_direction, axis);
@@ -101,7 +92,6 @@ fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), 
     Ok((Point3::new(x, y, z), vector(axis), vector(reference)))
 }
 
-/// The factor from a record curve parameter to its IR parameter.
 fn curve_factor(brep: &Brep, curve: Reference, scale: f64) -> f64 {
     match curve {
         (Catalog::Analytic, index) => match brep.analytic_curves.get(index).map(|curve| curve.kind)
@@ -114,8 +104,6 @@ fn curve_factor(brep: &Brep, curve: Reference, scale: f64) -> f64 {
     }
 }
 
-/// Whether a curve is a circle or an ellipse, whose parameter has period
-/// `2π`.
 fn is_periodic_conic(brep: &Brep, curve: Reference) -> bool {
     matches!(curve, (Catalog::Analytic, index)
     if matches!(
@@ -124,8 +112,6 @@ fn is_periodic_conic(brep: &Brep, curve: Reference) -> bool {
     ))
 }
 
-/// The factors from the `(u, v)` of a record surface to its IR
-/// parameters.
 fn chart(brep: &Brep, surface: Reference, scale: f64) -> [f64; 2] {
     let angle = brep.angle_scale;
     let profile = |record: &AnalyticSurface| {
@@ -148,7 +134,6 @@ fn chart(brep: &Brep, surface: Reference, scale: f64) -> [f64; 2] {
     }
 }
 
-/// The weights of a rational record, or `None` when every weight is one.
 fn rational(weights: &[f64]) -> Option<Vec<f64>> {
     weights
         .iter()
@@ -233,8 +218,6 @@ fn curve_geometry(
     }
 }
 
-/// The surface geometry of an analytic or NURBS record. An extrusion or a
-/// revolution returns its construction.
 enum SurfaceShape {
     Solved(SolvedSurfaceGeometry),
     Constructed(Box<ProceduralSurfaceDefinition>),
@@ -456,7 +439,6 @@ fn degenerate(brep: &Brep, edge: usize) -> bool {
     }
 }
 
-/// Adds pcurve `pcurve` as `pcurve_id` and returns its use.
 fn pcurve_use(
     out: &mut Imported,
     brep: &Brep,
@@ -484,7 +466,6 @@ fn catalog_name(catalog: Catalog) -> &'static str {
     catalog.token()
 }
 
-/// Imports the B-rep of definition `key`, its lengths multiplied by `scale`.
 pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Refusal> {
     let mut out = Imported::default();
 
@@ -877,7 +858,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
 #[cfg(test)]
 mod tests;
 
-/// The B-reps of the `BrepArray` prim `prim`.
 pub(super) fn decoded(
     prim: &crate::stage::Prim<'_>,
     issues: &mut crate::schema::Issues,
@@ -886,8 +866,6 @@ pub(super) fn decoded(
     crate::brep::solid::decode(&packed)
 }
 
-/// Whether `prim` is a fallback of a sibling `BrepArray` prim whose B-reps
-/// decode.
 pub(super) fn is_fallback(
     stage: &crate::stage::Stage<'_>,
     prim: &crate::stage::Prim<'_>,
@@ -937,7 +915,6 @@ pub(super) fn folded(
     .then_some(source)
 }
 
-/// The body key of the B-rep at `ordinal` of the `BrepArray` keyed `key`.
 fn brep_key(key: &str, ordinal: usize) -> String {
     if ordinal == 0 {
         key.to_owned()
@@ -947,8 +924,6 @@ fn brep_key(key: &str, ordinal: usize) -> String {
 }
 
 impl super::Builder<'_, '_, '_, '_> {
-    /// Adds a body for each B-rep of the `BrepArray` prim `prim`, and the
-    /// fallback meshes of `fallbacks` as tessellations of its first body.
     pub(super) fn brep_array(
         &mut self,
         prim: &crate::stage::Prim<'_>,
@@ -1117,7 +1092,6 @@ impl super::Builder<'_, '_, '_, '_> {
         Ok(())
     }
 
-    /// Binds the material of `prim` to `body`.
     fn body_material(
         &mut self,
         prim: &crate::stage::Prim<'_>,
@@ -1139,8 +1113,6 @@ impl super::Builder<'_, '_, '_, '_> {
         )
     }
 
-    /// Adds fallback mesh `ordinal` of definition `key` as a tessellation of
-    /// `body`.
     fn fallback_mesh(
         &mut self,
         prim: &crate::stage::Prim<'_>,
@@ -1208,8 +1180,6 @@ impl super::Builder<'_, '_, '_, '_> {
         self.admit("usd_mesh")
     }
 
-    /// Adds the body of B-rep records `records`, which `prim` defines, or
-    /// gives the reason that the records have no neutral form.
     pub(super) fn brep_body(
         &mut self,
         prim: &crate::stage::Prim<'_>,

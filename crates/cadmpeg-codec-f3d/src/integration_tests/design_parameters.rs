@@ -5,8 +5,6 @@ use super::decode;
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::zip_fixture::design_stream_archive;
 
-/// A document whose `Design1` stream holds `frame`, which a `CommonData` entry
-/// registers for the record `record_index`.
 pub(super) fn parameter_design_archive(frame: &[u8], record_index: u64) -> Vec<u8> {
     const TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
     let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
@@ -26,8 +24,6 @@ pub(super) fn parameter_design_archive(frame: &[u8], record_index: u64) -> Vec<u
     )
 }
 
-/// The compact frame of user parameter `d87`, which names record `target` and no
-/// owner.
 pub(super) fn compact_null_owner_frame(target: u32) -> Vec<u8> {
     let mut frame = Vec::new();
     frame.extend_from_slice(&3u32.to_le_bytes());
@@ -72,8 +68,6 @@ fn a_compact_parameter_with_the_fourth_flag_has_no_owner() {
         .any(crate::test_support::parameter_frame_given_up));
 }
 
-/// A discriminated parameter frame that sets the header flag decodes through
-/// the full decode and reports the uninterpreted header flag.
 #[test]
 fn a_parameter_with_the_header_flag_decodes_and_reports_the_flag() {
     let mut frame = crate::design::test_support::parameter_record(
@@ -104,8 +98,6 @@ fn a_parameter_with_the_header_flag_decodes_and_reports_the_flag() {
         .any(crate::test_support::parameter_frame_given_up));
 }
 
-/// A wide parameter frame that sets the header flag, or the first flag byte of
-/// its trailer, decodes through the full decode and reports the flag.
 #[test]
 fn a_wide_parameter_with_an_uninterpreted_flag_decodes_and_reports_it() {
     use crate::loss::F3dLossCode::{
@@ -146,9 +138,6 @@ fn a_wide_parameter_with_an_uninterpreted_flag_decodes_and_reports_it() {
     }
 }
 
-/// A discriminated parameter frame whose ten-byte trailer sets the second
-/// flag byte decodes through the full decode as driven and reports the
-/// driven-flag reading.
 #[test]
 fn ten_byte_trailer_driven_flag_reports_its_reading() {
     let mut frame = crate::design::test_support::parameter_record(
@@ -353,9 +342,6 @@ fn derived_instance_with_unresolved_sources_keeps_a_neutral_component_selection(
     }
 }
 
-/// A commented document parameter keeps its comment through a source-less
-/// write in the comment discriminated form, a decode, a second write and a
-/// second decode.
 #[test]
 fn commented_document_parameter_keeps_its_comment_through_a_rewrite() {
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};

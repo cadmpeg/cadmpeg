@@ -25,8 +25,6 @@ use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::Codec;
 use std::io::Cursor;
 
-/// Appends a display-face class whose header states `counts`, over one
-/// display-list table of the unit triangle.
 fn push_display_face(payload: &mut Vec<u8>, counts: [u32; 2]) {
     class_with_sources(payload, "uoTempFaceTessData_c", &[]);
     for count in counts {
@@ -324,8 +322,6 @@ fn a_declared_face_count_disagreement_refuses_the_display_face() {
     );
 }
 
-/// A display-list table whose normal lane does not cover its vertex lane
-/// states a shaded mesh it cannot fill. It is refused by name, not dropped.
 #[test]
 fn a_short_normal_lane_refuses_the_display_table() {
     let mut payload = descriptor(4, 8, 1, &3_u32.to_le_bytes());
@@ -352,7 +348,6 @@ fn a_short_normal_lane_refuses_the_display_table() {
     assert!(error.contains("vertex normal(s)"), "{error}");
 }
 
-/// One reused-tag probe: the u16 tag and the two u32 counts it frames.
 fn reused_tag_block(tag: u16, triangles: u32, strips: u32) -> Vec<u8> {
     let mut block = Vec::new();
     block.extend(tag.to_le_bytes());
@@ -361,8 +356,6 @@ fn reused_tag_block(tag: u16, triangles: u32, strips: u32) -> Vec<u8> {
     block
 }
 
-/// Two face tables with `gap` bytes between the first table and the second
-/// declaration and `second_metadata` bytes after the second table.
 fn two_face_payload(gap: &[u8], second_metadata: &[u8]) -> Vec<u8> {
     let mut payload = Vec::new();
     push_display_face(&mut payload, [1, 1]);
@@ -372,7 +365,6 @@ fn two_face_payload(gap: &[u8], second_metadata: &[u8]) -> Vec<u8> {
     payload
 }
 
-/// The reused tag that the second of the two faces of `payload` admits.
 #[track_caller]
 fn reuse_of_second_face(payload: &[u8]) -> ReusedTagVerdict {
     let faces = display_faces_of(payload);
@@ -381,7 +373,6 @@ fn reuse_of_second_face(payload: &[u8]) -> ReusedTagVerdict {
     admit_reused_face_tag(payload, &faces[1], faces[0].table.end(), &classes)
 }
 
-/// The persistent join of the second face of `payload`.
 fn join_of_second_face(payload: &[u8]) -> PersistentJoinVerdict {
     persistent_join_verdict(
         payload,

@@ -27,7 +27,6 @@ fn owner(native: &crate::native::SldprtNative, name: &str) -> cadmpeg_ir::design
     crate::history::project::neutral_feature_id(&record.id).unwrap()
 }
 
-/// The parameter of `parameters` whose name is `name`.
 #[track_caller]
 fn listed<'a>(
     parameters: &'a [cadmpeg_ir::design::parameter::DesignParameter],
@@ -197,8 +196,6 @@ fn dimensions_and_global_variables_are_parameters_of_the_scope() {
     assert_no_design_findings(&ir);
 }
 
-/// A dimension takes its place in its feature's dimension list, also where
-/// it reads a dimension listed after it.
 #[test]
 fn a_dimension_is_placed_by_its_feature_list() {
     let ir = part_with_history(
@@ -215,9 +212,6 @@ fn a_dimension_is_placed_by_its_feature_list() {
     assert_no_design_findings(&ir);
 }
 
-/// The v11 parameters of a part whose decoder read each dimension named in
-/// `readings` as the value and bound scalar given there, with the scalar
-/// classes `classes`, and the notes of their reading.
 fn parameters_with_readings(
     keywords: &[u8],
     readings: &[(
@@ -236,12 +230,8 @@ fn parameters_with_readings(
     parameters_with_scalars(keywords, readings, classes, &[], &[], length_unit, None)
 }
 
-/// The scalars a history feature holds under a dimension's name: feature
-/// name, dimension name, and the scalar.
 type NamedScalars<'a> = [(&'a str, &'a str, super::super::parameters::NamedScalar)];
 
-/// The decoder's readings of dimensions: feature name, dimension name, the
-/// value, and the scalar it is bound to.
 type DimensionReadings<'a> = [(
     &'a str,
     &'a str,
@@ -249,10 +239,6 @@ type DimensionReadings<'a> = [(
     Option<&'a str>,
 )];
 
-/// As [`parameters_with_readings`], with what the records of the scalars
-/// `stated` state of their parameters, the scalars `named` the features hold
-/// under their dimensions' names, and the part's length precision
-/// `length_places`.
 fn parameters_with_scalars(
     keywords: &[u8],
     readings: &DimensionReadings<'_>,
@@ -277,17 +263,8 @@ fn parameters_with_scalars(
     )
 }
 
-/// The dimensions (feature, dimension) the decoder bound to a PMI record,
-/// and the dimensions (feature, dimension, metres) whose stored metres a line
-/// of the equation manager confirms.
 type Records<'a> = (&'a [(&'a str, &'a str)], &'a [(&'a str, &'a str, f64)]);
 
-/// As [`parameters_with_scalars`], in a part of length unit and precision
-/// `units`, where the decoder bound the dimensions `pmi` (feature,
-/// dimension) of `records` to a PMI record and the active configuration's
-/// equation manager stores the metres of its `confirmed` (feature,
-/// dimension, metres) beside those dimensions, each confirmed by the line
-/// that drives it.
 fn parameters_with_scalars_and_records(
     keywords: &[u8],
     readings: &DimensionReadings<'_>,
@@ -400,7 +377,6 @@ fn parameters_with_scalars_and_records(
     (ir, parameters, notes)
 }
 
-/// The note of `code` among `notes`.
 fn note_of(
     notes: &[cadmpeg_ir::report::loss::LossNote],
     code: crate::loss::SldprtLossCode,
@@ -1160,7 +1136,6 @@ fn a_bound_scalar_shows_a_bare_length_display_at_the_part_length_precision() {
     assert!(reading(&parameters, "D2"), "{parameters:#?}");
 }
 
-/// The neutral expression `text` over `targets`, as a parameter definition.
 fn neutral_definition(
     text: &str,
     targets: &[&cadmpeg_ir::design::ids::ParameterId],

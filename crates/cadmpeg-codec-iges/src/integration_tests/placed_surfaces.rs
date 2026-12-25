@@ -18,12 +18,8 @@ use crate::loss::IgesLossCode;
 use crate::test_support::plan_at;
 use crate::{IgesCodec, IgesVersion};
 
-/// Allowance of a measured value against its expression beyond the value's
-/// numeric error, per unit of the larger of the expected magnitude and 1.
 const TEST_ABSOLUTE_FLOOR: f64 = 1.0e-9;
 
-/// `ir` moved by `transform`, with each surface and curve stated as its
-/// unplaced carrier under `transform`.
 fn placed(mut ir: CadIr, transform: Transform) -> CadIr {
     for point in &mut ir.geometry.points {
         let placed = transform
@@ -50,7 +46,6 @@ fn placed(mut ir: CadIr, transform: Transform) -> CadIr {
     ir
 }
 
-/// The 10 mm example cube moved by `transform`.
 fn placed_cube(transform: Transform) -> CadIr {
     placed(unit_cube().expect("unit cube"), transform)
 }
@@ -87,9 +82,6 @@ fn assert_close(computed: f64, expected: f64, numeric: f64) {
     );
 }
 
-/// The 10 mm cube under a quarter turn about Z and the translation
-/// `(1, 2, 3)` keeps its six faces, its volume 1000 and its centroid, the
-/// image `(-4, 7, 8)` of `(5, 5, 5)`.
 #[test]
 fn a_rigidly_placed_cube_keeps_its_faces_and_measure() {
     let transform = Transform::affine([
@@ -134,8 +126,6 @@ fn a_rigidly_placed_cube_keeps_its_faces_and_measure() {
     assert_close(centroid.z, 8.0, numeric);
 }
 
-/// A cube under a uniform scale changes the parameters of each placed
-/// surface, so its faces stay omitted and named.
 #[test]
 fn a_scaled_cube_keeps_its_faces_omitted() {
     let transform = Transform::affine([
@@ -152,8 +142,6 @@ fn a_scaled_cube_keeps_its_faces_omitted() {
     assert_eq!(omitted, 6, "{losses:?}");
 }
 
-/// The line that `transform` maps the placed line `geometry` to, with the
-/// same parameter: the image of its origin, and its direction mapped.
 fn mirrored_line(geometry: &CurveGeometry, transform: Transform) -> SolvedCurveGeometry {
     let Some(SolvedCurveGeometry::Transformed(placed)) = geometry.solved() else {
         panic!("a placed curve");
@@ -180,9 +168,6 @@ fn mirrored_line(geometry: &CurveGeometry, transform: Transform) -> SolvedCurveG
     )
 }
 
-/// The cube mirrored in the plane `x = 0`, with each surface stated under
-/// the mirror and each line already mirrored, keeps its six faces and its
-/// measure: a reflection keeps the parameters of a plane.
 #[test]
 fn a_mirrored_cube_keeps_its_faces_and_measure() {
     let transform = Transform::affine([
@@ -201,9 +186,6 @@ fn a_mirrored_cube_keeps_its_faces_and_measure() {
     measures_agree("mirrored cube", &ir, &decoded).expect("the round trip keeps its measure");
 }
 
-/// The solid cylinder under a rigid motion keeps the faces that the unplaced
-/// cylinder writes, and its measure: a rigid motion keeps the parameters of a
-/// cylinder, so its parameter curves stay as they are.
 #[test]
 fn a_rigidly_placed_cylinder_keeps_its_faces_and_measure() {
     let transform = Transform::affine([
@@ -225,8 +207,6 @@ fn a_rigidly_placed_cylinder_keeps_its_faces_and_measure() {
     measures_agree("placed cylinder", &ir, &decoded).expect("the round trip keeps its measure");
 }
 
-/// A placed cylinder that carries no face has no finite domain, so it is
-/// withheld as an unplaced one is.
 #[test]
 fn a_placed_cylinder_without_a_face_is_withheld() {
     let mut ir = CadIr::empty();
@@ -267,7 +247,6 @@ fn a_placed_cylinder_without_a_face_is_withheld() {
     );
 }
 
-/// The kind of each surface of `ir`, sorted.
 fn surface_kinds(ir: &CadIr) -> Vec<String> {
     let mut kinds = ir
         .geometry
@@ -291,9 +270,6 @@ fn surface_kinds(ir: &CadIr) -> Vec<String> {
     kinds
 }
 
-/// In IGES 5.0, which has no manifold solid, each face is written outside a
-/// B-rep: a face on the rigidly placed cylinder is written as one on the
-/// unplaced cylinder is, on the same surface kinds, with the same measure.
 #[test]
 fn a_placed_cylinder_outside_a_b_rep_is_written_as_an_unplaced_one() {
     let transform = Transform::affine([

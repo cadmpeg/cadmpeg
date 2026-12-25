@@ -14,10 +14,8 @@ pub(super) const HELIX_TABLE_MARK: [u8; 5] = [1, 2, 0, 0, 0];
 /// The head of a range record of that table: u32 `8`, u32 `16` and u32 `1`.
 pub(super) const HELIX_RECORD_HEAD: [u8; 12] = [8, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0];
 
-/// The longest run of zero bytes that a helix writes before its display objects.
 pub(super) const HELIX_ZERO_RUN: usize = 200;
 
-/// Skips the zero bytes at the read position, up to [`HELIX_ZERO_RUN`].
 pub(super) fn skip_helix_zeros(reader: &mut Reader<'_>) -> Res<()> {
     let mut zeros = 0;
     while reader.byte(reader.p + zeros)? == 0 && zeros < HELIX_ZERO_RUN {
@@ -52,7 +50,6 @@ pub(super) fn helix_table(reader: &mut Reader<'_>) -> Res<usize> {
     Ok(records)
 }
 
-/// The u32 word that follows the 18-byte block of a helix: `0` or `1`.
 pub(super) fn helix_flag(reader: &mut Reader<'_>) -> Res<u32> {
     let word = reader.u32()?;
     if HELIX_FLAG_WORDS.contains(&word) {
@@ -66,7 +63,6 @@ pub(super) fn helix_flag(reader: &mut Reader<'_>) -> Res<u32> {
 /// bytes and an f64.
 const HELIX_FLAGS_LEAD: usize = 14;
 
-/// `moHelix_c`.
 pub(crate) fn helix(reader: &mut Reader<'_>) -> Res<V> {
     let count = feature(reader, "moHelix_c")?;
     reader.expect_bytes(&[0, 0], "helix u16 0")?;

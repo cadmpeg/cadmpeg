@@ -16,21 +16,18 @@ use crate::feature::definitions::{
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
-/// The class identifiers these payloads give an `ent_tab`.
 const ENTITY_CLASSES: TrimTableClasses = TrimTableClasses {
     table: 66,
     bucket: 67,
     entry: 67,
 };
 
-/// The class identifiers these payloads give a `vert_tab`.
 const VERTEX_CLASSES: TrimTableClasses = TrimTableClasses {
     table: 68,
     bucket: 69,
     entry: 69,
 };
 
-/// The class identifiers these payloads give a bucketed table whose entries have their own class.
 const BUCKET_CLASSES: TrimTableClasses = TrimTableClasses {
     table: 66,
     bucket: 67,

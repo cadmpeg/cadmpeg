@@ -33,7 +33,6 @@ use crate::CatiaCodec;
 
 const EPS_TRANSFER_PLANE_FRAME: f64 = 1.0e-6;
 
-/// The context of the resolved consolidated intersection construction.
 #[track_caller]
 fn consolidated_intersection(
     decoded: &cadmpeg_ir::codec::DecodeResult,
@@ -73,8 +72,6 @@ fn assert_pcurve_ends(
     }
 }
 
-/// Decode a standard part that carries the A5 surface and the construction
-/// `stream_for` builds over its parameter domain.
 fn decode_over_a5_surface_domain(
     stream_for: fn([f64; 4]) -> Vec<u8>,
 ) -> (cadmpeg_ir::codec::DecodeResult, [f64; 4]) {

@@ -10,7 +10,6 @@ use cadmpeg_asm::test_support::sab::record;
 
 mod native;
 
-/// The content header of a `PmDc` record that carries `source`.
 fn header(source: u32) -> Vec<u8> {
     let mut bytes = 0_u32.to_le_bytes().to_vec();
     bytes.extend_from_slice(&1_u16.to_le_bytes());
@@ -20,9 +19,6 @@ fn header(source: u32) -> Vec<u8> {
     bytes
 }
 
-/// The edge inventory and its issues for a part whose record 1 is `selector`
-/// and whose record 0 has `type_id` and the source index 3. The records at
-/// ordinals 3, 7 and 9 are the context, item and body that the selector names.
 fn selector_inventory(type_id: [u8; 16], selector: Vec<u8>) -> (EdgeInventory, usize) {
     let mut design = vec![([0; 16], Vec::new()); 10];
     design[0] = (type_id, header(3));
@@ -72,7 +68,6 @@ fn a_selector_that_does_not_parse_is_recorded() {
     assert_eq!(issues, 1);
 }
 
-/// The records of an edge on a straight carrier with its two vertices.
 pub(super) fn line_edge_records() -> Vec<Record> {
     vec![
         record(

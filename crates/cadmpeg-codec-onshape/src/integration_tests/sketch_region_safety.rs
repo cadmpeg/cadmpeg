@@ -6,7 +6,6 @@ use serde_json::Value;
 use crate::test_support::fixture;
 use crate::test_support::review::{decode, design_operation, edit, members, validate};
 
-/// The blend feature of the plate fixture as `kind`, with the edge ids `ids`.
 fn blend(kind: &str, ids: &Value) -> Vec<u8> {
     edit(&fixture("plate-fillet"), |path, response| {
         if path.ends_with("features.json") {
@@ -24,7 +23,6 @@ fn blend(kind: &str, ids: &Value) -> Vec<u8> {
     })
 }
 
-/// Count the history losses with the specified reason.
 fn refusals(result: &cadmpeg_ir::codec::DecodeResult, reason: &str) -> usize {
     let message = format!("{reason}; kept the final STEP geometry; subject: Corner round");
     result

@@ -5,7 +5,6 @@
 use super::super::{BorrowedField, DataType};
 use super::v30100::{pointer, scalar, variable};
 
-/// The schema-26105 field list of `kind`.
 pub(super) fn fields(kind: u16) -> Option<&'static [BorrowedField<'static>]> {
     Some(match kind {
         12 => &BODY,
@@ -18,16 +17,12 @@ pub(super) fn fields(kind: u16) -> Option<&'static [BorrowedField<'static>]> {
     })
 }
 
-/// Whether the list of `kind` is the assumed list of the part-list type.
 pub(super) const fn assumes(kind: u16) -> bool {
     kind == PART_LIST
 }
 
-/// The greatest node type of the schema-26105 field lists.
 pub(super) const MAXIMUM: u16 = 196;
 
-/// The node type that lists the transmitted parts of a direct schema-26105
-/// stream.
 const PART_LIST: u16 = 176;
 
 const PART_LIST_FIELDS: [BorrowedField<'static>; 5] = [

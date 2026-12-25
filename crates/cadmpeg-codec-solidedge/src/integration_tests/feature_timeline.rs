@@ -416,7 +416,6 @@ fn full_decode_states_folder_members_as_features_and_reports_the_folder() {
     assert!(!codes.iter().any(|code| code == "feature.kind-unknown"));
 }
 
-/// The timeline container and the suppressed state of its features.
 fn timeline_of(
     result: &cadmpeg_ir::codec::DecodeResult,
 ) -> (&cadmpeg_ir::design::container::Container, Vec<Option<bool>>) {

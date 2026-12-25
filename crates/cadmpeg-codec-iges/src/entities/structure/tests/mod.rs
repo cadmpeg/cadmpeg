@@ -1334,10 +1334,6 @@ fn a_legacy_zero_slot_beside_a_generic_child_gives_up_only_that_slot() {
     );
 }
 
-/// Decodes `file`, a legacy single-parent relation at DE 9 one of whose
-/// children bounds no hole, and returns the roles of the relation face's
-/// loops and the message of the one charge that names the loop at
-/// `lost_slot`.
 fn legacy_face_with_a_lost_hole(
     file: Vec<u8>,
     lost_slot: usize,
@@ -1468,9 +1464,6 @@ fn a_legacy_child_without_its_back_pointer_gives_up_only_its_slot() {
     );
 }
 
-/// A negative bounded plane that a legacy single-parent relation names, and
-/// whose hole the relation's face does not state, is charged naming that
-/// relation.
 #[test]
 fn a_legacy_hole_the_face_does_not_state_names_its_relation() {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";

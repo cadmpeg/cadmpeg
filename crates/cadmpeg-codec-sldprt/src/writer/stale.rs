@@ -18,10 +18,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::patch::ShapingEdit;
 use crate::design_read::configurations::Configuration;
 
-/// The states of one write that take the stale mark.
 #[derive(Default)]
 pub(super) struct StaleStates {
-    /// The configurations, by name, whose row takes the mark.
     pub(super) configurations: BTreeSet<String>,
     /// The records whose written edit the stored state of a configuration
     /// does not show, by the name of that configuration; `None` for those of
@@ -33,10 +31,6 @@ pub(super) struct StaleStates {
 }
 
 impl StaleStates {
-    /// The states of `ir` that take the stale mark: the configuration of
-    /// each edit in `shaped`, which the write carries without regenerating
-    /// the solid it shapes, and the configuration of each evaluation the
-    /// document states `Stale` or `Failed`.
     pub(super) fn of(ir: &CadIr, configurations: &[Configuration], shaped: &[ShapingEdit]) -> Self {
         let mut states = Self::default();
         let names = ir
@@ -116,10 +110,6 @@ impl StaleStates {
         states
     }
 
-    /// The `export:evaluation.stale` losses of the write, given the
-    /// configurations whose row the output marks: one naming the edits of
-    /// each configuration, and one naming each `Stale` or `Failed`
-    /// evaluation whose configuration has no row the output marks.
     pub(super) fn losses(&self, marked: &BTreeSet<String>) -> Vec<LossNote> {
         let mut losses = Vec::new();
         for (name, edits) in &self.edited {
@@ -154,13 +144,8 @@ impl StaleStates {
     }
 }
 
-/// A payload with the stale mark, and the names of the rows that carry it.
 type Marked = (Vec<u8>, Vec<String>);
 
-/// `payload` with `swConfigurationNeedsUpdate="YES"` on each `swConfiguration`
-/// row whose `swName` is in `names`, and the names of the rows that carry the
-/// mark, parsed in the session `ctx`. `None` where `payload` is no
-/// `swSolidWorks` document or holds no such row.
 pub(super) fn mark(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -176,8 +161,6 @@ pub(super) fn mark(
     }
 }
 
-/// `text`, parsed as `document`, with the stale mark on each row of `names`
-/// ([`mark`]).
 fn marked(
     document: &XmlDocument<'_>,
     text: &str,
@@ -225,9 +208,6 @@ fn marked(
     Some((crate::container::xml_bytes(payload, &output), marked))
 }
 
-/// Sets the stale mark of each configuration in `names` on the
-/// `swSolidWorks` documents of `sections`, and returns the names of the rows
-/// that carry it.
 pub(super) fn mark_sections(
     ctx: &DecodeContext<'_>,
     sections: &mut [(String, Vec<u8>)],

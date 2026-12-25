@@ -13,20 +13,14 @@ use crate::records::feature::work_geometry::DesignWorkPointInput;
 use crate::records::feature::work_geometry::DesignWorkPointRule;
 use cadmpeg_core::decode::View;
 
-/// Type GUID of the point-data class a `WorkPoint` scope references. Every
-/// record of this class carries the `point3d` member sequence below.
 pub(in crate::design) const POINT_DATA_TYPE_GUID: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
 
-/// The members of a point-data record that depend on the version of its type
-/// [`POINT_DATA_TYPE_GUID`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PointDataVersion(u32);
 
 impl PointDataVersion {
-    /// Every version whose members are known.
     const KNOWN: [Self; 4] = [Self(0), Self(1), Self(2), Self(3)];
 
-    /// `None` for a version whose members are not known.
     pub(super) fn new(version: u32) -> Option<Self> {
         let version = Self(version);
         Self::KNOWN.contains(&version).then_some(version)
@@ -45,7 +39,6 @@ impl PointDataVersion {
     }
 }
 
-/// The base class level of a point-data record, read under one record version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PointDataLevel {
     /// Byte offset of the first of the two point parameters.
@@ -156,8 +149,6 @@ pub(in crate::design::decode) fn exact_point_data_construction<'a>(
         .map(|(construction, _)| construction)
 }
 
-/// The construction of a point-data record and the byte offset of its two
-/// point parameters.
 pub(super) fn exact_point_data<'a>(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

@@ -64,15 +64,12 @@ const CORNER_FORM_TYPE: [u8; 16] = [
 const TRANSITION_FORM_TYPE: [u8; 16] = [
     0x07, 0xa6, 0x61, 0x30, 0xd4, 0x11, 0x88, 0x95, 0x60, 0x00, 0x53, 0xaa, 0x9d, 0xcc, 0xef, 0xb0,
 ];
-/// The slot-4 reference list of an Unfold or Refold.
 pub(crate) const FOLD_LIST_TYPE: [u8; 16] = [
     0x39, 0xaa, 0x15, 0x7e, 0x54, 0x41, 0xb3, 0xcb, 0x7c, 0xea, 0xb7, 0x87, 0x51, 0x94, 0xc3, 0x8a,
 ];
-/// The slot-7 enumeration of an Unfold.
 pub(crate) const UNFOLD_MODE_TYPE: [u8; 16] = [
     0xa3, 0xeb, 0x88, 0x46, 0x22, 0x42, 0x22, 0x5c, 0x48, 0x11, 0x51, 0xb1, 0x2e, 0xf4, 0xb0, 0x63,
 ];
-/// The slot-7 enumeration of a Refold.
 pub(crate) const REFOLD_MODE_TYPE: [u8; 16] = [
     0x6e, 0x3d, 0xb2, 0xeb, 0x41, 0x49, 0xfe, 0x4f, 0x20, 0xfb, 0x6c, 0x81, 0x1f, 0x21, 0x10, 0xb4,
 ];
@@ -220,7 +217,6 @@ fn parse_attachment_state(
     ))
 }
 
-/// The attachment fields from `control` through `second_option`.
 struct AttachmentFields {
     control: PmDcReference,
     thickness: PmDcReference,
@@ -258,7 +254,6 @@ fn attachment_fields(cursor: &mut Cursor<'_>) -> Result<AttachmentFields, CodecE
     })
 }
 
-/// Decodes a sheet-metal property record whose fields `definition` reads.
 fn sheet_metal_property(
     source: View<'_>,
     version: u8,
@@ -855,8 +850,6 @@ pub(crate) fn native_kind_losses(
     losses
 }
 
-/// One note for each sheet-metal face plate without a bend that stays native,
-/// with the first refused check.
 pub(crate) fn face_losses(
     refusals: &std::collections::BTreeMap<String, &'static str>,
     nodes: super::node::Nodes<'_>,
@@ -875,9 +868,6 @@ pub(crate) fn face_losses(
         .collect()
 }
 
-/// The stage that keeps a native sheet-metal plate, bend, or corner native
-/// when no other sheet-metal note covers it. `refused` tells whether a
-/// source record has an attached-plate, face, or contour-flange refusal.
 pub(crate) fn unexplained_losses(
     inventory: &super::FeatureInventory,
     nodes: super::node::Nodes<'_>,
@@ -969,8 +959,6 @@ pub(crate) fn unexplained_losses(
     losses
 }
 
-/// The edge-inventory note of a document with sheet-metal flanges or plates
-/// that select edges, when the joins have no archive records.
 fn edge_inventory_loss(
     inventory: &super::FeatureInventory,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
@@ -1037,7 +1025,6 @@ pub(super) const BEND_CLASS: super::ClassId = super::ClassId(NativeBytes::new(BE
 pub(super) const CORNER_CLASS: super::ClassId = super::ClassId(NativeBytes::new([
     0x7f, 0x58, 0x80, 0x68, 0xb7, 0x43, 0x78, 0xa0, 0x55, 0x95, 0x15, 0x94, 0x6f, 0x7a, 0x1c, 0x12,
 ]));
-/// The feature-label class bytes of the hem (section 13.5).
 pub(super) const HEM_CLASS_BYTES: [u8; 16] = [
     0x85, 0x2f, 0x6b, 0xb0, 0xd4, 0x11, 0xdb, 0x6f, 0x60, 0x00, 0x4d, 0xaa, 0x9d, 0xcc, 0xef, 0xb0,
 ];

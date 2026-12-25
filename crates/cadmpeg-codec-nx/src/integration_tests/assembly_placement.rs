@@ -7,7 +7,6 @@ use crate::test_support::{decode_prt, native_findings};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-/// The source bytes of placement `A`, whose first translation byte is `x`.
 fn placement_frame(x: u8) -> Vec<u8> {
     let mut bytes = vec![0x45, 1, 4, 1];
     bytes.extend([1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]);

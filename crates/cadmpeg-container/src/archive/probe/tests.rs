@@ -292,9 +292,6 @@ fn conflicting_terminal_namespaces_are_a_required_declaration_failure() {
     ctx.finish_session().expect("session");
 }
 
-/// A 1 MiB prefix followed by `count` nested end records, each `stride`
-/// bytes after the previous and each with a comment reaching end of file.
-/// `write` fills the bytes before and including each end record.
 fn nested_end_records(count: usize, stride: usize, write: impl Fn(&mut [u8], usize)) -> Vec<u8> {
     use cadmpeg_test_support::bytes::{put_u16, put_u32};
     let prefix = 1 << 20;

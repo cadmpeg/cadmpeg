@@ -12,7 +12,6 @@ use cadmpeg_core::{
 use std::borrow::Cow;
 use std::io::SeekFrom;
 
-/// A seekable ZIP whose reads are charged as detection metadata.
 pub(super) struct SeekBytes<'source, 'ctx, 'a> {
     pub(super) ctx: &'ctx DecodeContext<'a>,
     pub(super) source: &'source mut dyn ReadSeek,
@@ -71,9 +70,6 @@ fn read_inner(
     })
 }
 
-/// The bytes from `start`, the first entry, to the end record of `candidate`
-/// without its comment, with each stated position made relative to `start`.
-/// `end` is the offset of the first end record.
 fn directory_image(
     bytes: &mut SeekBytes<'_, '_, '_>,
     candidate: &Candidate,
@@ -114,8 +110,6 @@ fn directory_image(
     Ok(image)
 }
 
-/// The start of the `count` entries of `size` bytes that end at `end`, with or
-/// without the directory signature in that size.
 fn directory_start(
     source: &mut SeekBytes<'_, '_, '_>,
     count: u64,

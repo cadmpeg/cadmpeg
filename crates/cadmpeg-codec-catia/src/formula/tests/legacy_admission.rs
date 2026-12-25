@@ -4,7 +4,6 @@
 use crate::native::CatiaNative;
 use crate::test_support::test_legacy_run::Run;
 
-/// One named value and one inline value.
 fn legacy_values() -> CatiaNative {
     let mut run = Run::new(&[]);
     run.identity(1).value_head("LENGTH", 10);

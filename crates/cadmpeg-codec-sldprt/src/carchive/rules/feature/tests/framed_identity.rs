@@ -7,25 +7,16 @@ use crate::test_support::carchive::{
     declaration, named_feature_object, read_object, AFTER_NAMED_OBJECT,
 };
 
-/// The bytes by which the block tail of a file of `swVersion` 12000 and later is longer than
-/// the tail of `named_feature_object`.
 const LATER_TAIL_EXTRA: usize = 8;
-/// The map indices of the classes that [`sculpt_with_identity_lists`] declares: the feature's
-/// class and object take 2 and 3 and its name object 4; each declaration takes the class index
-/// and the next index for its object.
 const SCULPT_CLASS: u16 = 2;
 const RIGHT_EDGE_CLASS: u16 = 5;
 const FRAME_CLASS: u16 = 7;
 const SKETCH_HOP_CLASS: u16 = 9;
 
-/// The tag of a class at map index `index`.
 fn tag(index: u16) -> Vec<u8> {
     (0x8000 | index).to_le_bytes().to_vec()
 }
 
-/// An identity that opens with `class` (a declaration or a tag), wraps a
-/// `moFromSktEntSurfIdRep_c` hop, then writes its `tail` words. `frame` opens the identity's
-/// `moFR_c` frame and `hop` opens the hop; the hop's frame is a tag of [`FRAME_CLASS`].
 fn wrapping_identity(class: &[u8], frame: &[u8], hop: &[u8], tail: &[u32]) -> Vec<u8> {
     let mut bytes = class.to_vec();
     bytes.extend([0, 0]);
@@ -46,10 +37,6 @@ fn wrapping_identity(class: &[u8], frame: &[u8], hop: &[u8], tail: &[u32]) -> Ve
     bytes
 }
 
-/// A declared intersect feature whose block opens with three counted identity lists: a right
-/// sculpt edge; a left sculpt edge and a punch face; and a right sculpt edge that opens with
-/// the tag of its class. A second intersect, a named feature, follows. Returns the bytes and the
-/// offset of the second intersect.
 fn sculpt_with_identity_lists() -> (Vec<u8>, usize) {
     let mut bytes = declaration("moSculpt_c");
     let mut feature = named_feature_object(false, false);

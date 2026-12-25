@@ -434,7 +434,6 @@ fn decode_fixture(
     )
 }
 
-/// The surface that a fixture decodes to.
 #[track_caller]
 fn decode_surface(fixture: Fixture, scale: MillimeterScale) -> subd::SubdSurface {
     let Some(DecodedSubd { surface, .. }) =

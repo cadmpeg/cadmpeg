@@ -142,8 +142,6 @@ fn vertex_use_anchor(
     })
 }
 
-/// Whether an edge of a closed shell lacks the two uses of opposite senses,
-/// given the uses of each edge.
 fn closed_shell_radial_is_inconsistent(radial: &BTreeMap<(u32, u32, usize), Vec<Sense>>) -> bool {
     radial
         .values()
@@ -307,10 +305,8 @@ fn project_pcurve_uses(
     Ok(projected)
 }
 
-/// One resolved pcurve use: its geometry and the parameter range it covers.
 type ResolvedPcurveUses = Vec<(PcurveGeometry, [f64; 2])>;
 
-/// A pcurve resolved on its support, with its end points mapped onto it.
 #[derive(Clone)]
 struct ResolvedPcurve {
     /// The geometry and the parameter range it covers.
@@ -333,11 +329,6 @@ struct ResolvedPcurve {
 /// [`MAX_BEZIER_BLENDS`]: super::nurbs_controls::MAX_BEZIER_BLENDS
 type BodyPcurves = BTreeMap<(u32, u32), Option<ResolvedPcurve>>;
 
-/// Per-body curve lookups for pcurve resolution.
-///
-/// The edge arena grows as each body commits, so both indexes are rebuilt
-/// for the body on first pcurve use. `model` borrows the document; it must
-/// be dropped before the body commits.
 struct BodyPcurveIndexes<'a> {
     model: Option<cadmpeg_ir::index::ModelIndex<'a>>,
     composite: Option<CompositeIndex>,
@@ -380,9 +371,6 @@ fn resolve_pcurve(
     Ok(Some(ResolvedPcurve { use_, ends }))
 }
 
-/// Positions in the edge arena by carrier curve identity. Body commits only
-/// append to the arena, so each lookup indexes the edges appended since the
-/// previous one.
 #[derive(Default)]
 struct EdgesByCurve {
     indexed: usize,
@@ -443,7 +431,6 @@ impl BrepEdgesLookup<'_> {
     }
 }
 
-/// The first parameter curve of `uses` that has no projected curve record.
 fn missing_pcurve(ir: &CadIr, uses: &[(bool, u32)]) -> Option<u32> {
     uses.iter().map(|(_, sequence)| *sequence).find(|sequence| {
         let id = crate::ids::curve(&crate::ids::Stem::directory(*sequence));
@@ -1238,9 +1225,6 @@ fn commit_staged_brep_body(
     Ok(())
 }
 
-/// Projects the explicit B-rep entities. Records in `supports`, for each
-/// parsed vertex list, edge list, loop, and face, the entities that read it
-/// as their input.
 pub(super) fn project(
     ir: &mut CadIr,
     directory: &[DirectoryEntry],

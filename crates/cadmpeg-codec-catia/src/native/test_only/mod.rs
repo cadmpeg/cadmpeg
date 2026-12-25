@@ -7,8 +7,6 @@ mod test_links;
 pub(super) mod test_load;
 mod test_zero_entity;
 
-/// Refuses the first record that is not named `catia:{arena}#{index}`, does not
-/// lie after the previous record, or is `defective`.
 pub(super) fn require_ordered_records<T, K: Ord>(
     records: &[T],
     arena: &str,

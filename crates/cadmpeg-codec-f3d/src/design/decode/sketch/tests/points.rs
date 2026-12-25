@@ -255,9 +255,6 @@ fn point_companion_retains_both_prefixes_and_reference_encodings() {
     }
 }
 
-/// A derived sketch-point record: the primary frame stores the property block,
-/// and the nested base-type frame stores eight zero bytes and the version-11
-/// members without a property block.
 fn derived_point_stream(nested_property_block: bool) -> (Vec<u8>, usize) {
     let base = tagged_point_payload(11, false, 4, 0, false);
     let property_block = 20..70;
@@ -531,7 +528,6 @@ fn decode_group_stream(bytes: &[u8], meta: &crate::metastream::MetaStream) -> Gr
     (points, curves, losses, given_up)
 }
 
-/// The group frame is unread: no group is admitted and one loss says so.
 fn assert_group_unread(bytes: &[u8], meta: &crate::metastream::MetaStream) {
     let (groups, losses, given_up) = decode_group_records(bytes, meta);
     assert!(groups.is_empty());

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact parameter spelling with its parsed index and qualifier boundary.
 
-/// A name parsed once at construction. `u32` requires canonical parameter syntax;
-/// `Option<u32>` also admits ordinary expression names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ParameterName<S, I = Option<u32>> {
     spelling: S,

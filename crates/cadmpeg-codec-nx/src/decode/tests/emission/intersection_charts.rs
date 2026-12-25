@@ -305,7 +305,6 @@ fn opposite_intersection_chart_transfer_fails_closed_at_sample_budget() {
     });
 }
 
-/// Transfers 300 candidates and expects each to gain its opposite pcurve.
 #[track_caller]
 fn assert_all_candidates_transfer(fit_tolerance: f64, contact_chart: bool) {
     const CANDIDATE_COUNT: usize = 300;

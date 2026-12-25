@@ -32,8 +32,6 @@ use crate::topology::IncreasingParameterInterval;
 use crate::units::FinitePoint3;
 use crate::units::{UnitVector2, UnitVector3};
 
-/// The square of side 10 at the sketch origin, counterclockwise from the
-/// origin.
 fn square() -> Vec<PlanarCurve> {
     vec![
         line([0.0, 0.0], [10.0, 0.0]),
@@ -43,7 +41,6 @@ fn square() -> Vec<PlanarCurve> {
     ]
 }
 
-/// The free entities `c0`, `c1`, … of `sketch`, one for each curve in order.
 fn free_entities<S>(
     kind: &str,
     sketch: &S::Sketch,
@@ -72,8 +69,6 @@ where
         .collect()
 }
 
-/// Gives the fixture the current sketch of the extrude that holds `curves`,
-/// keyed by their place.
 fn sketched(ir: &mut CadIr, curves: Vec<PlanarCurve>) -> Vec<SketchEntityId> {
     ir.design.sketches = vec![Sketch {
         loops: Vec::new(),
@@ -223,7 +218,6 @@ fn a_contour_flange_sketch_profile_is_one_open_chain() {
     assert_eq!(ruled(&ir, open).len(), 1);
 }
 
-/// The clamped quadratic NURBS curve through three control points.
 fn quadratic<P>(
     points: [P; 3],
     build: impl FnOnce(Vec<f64>, Vec<P>) -> PlanarCurve,
@@ -304,8 +298,6 @@ fn a_profile_chain_reads_the_ends_of_splines_and_elliptical_arcs() {
     assert!(ruled(&ir, side).is_empty());
 }
 
-/// Gives the fixture the current spatial sketch of the extrude that holds
-/// `pieces`, keyed by their place.
 fn spatially_sketched(ir: &mut CadIr, pieces: Vec<BoundedCurve>) -> Vec<PickTarget> {
     ir.design.spatial_sketches = vec![SpatialSketch {
         id: id("spatial-sketch", "path"),

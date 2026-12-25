@@ -7,7 +7,6 @@ use cadmpeg_core::CodecError;
 use super::operand::{Links, ReadSelection};
 use super::PropertyRecord;
 
-/// A `Part::Face`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadFace {
     pub(super) sources: ReadSelection,
@@ -33,7 +32,6 @@ pub(super) fn read_face(
     }))
 }
 
-/// How a ruled surface matches the directions of its two curves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadRuledOrientation {
     Automatic,
@@ -41,7 +39,6 @@ pub(super) enum ReadRuledOrientation {
     Reversed,
 }
 
-/// A `Part::RuledSurface`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadRuled {
     pub(super) curves: [ReadSelection; 2],

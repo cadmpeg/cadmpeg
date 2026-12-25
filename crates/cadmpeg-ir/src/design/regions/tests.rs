@@ -8,12 +8,10 @@ use crate::units::{FinitePoint2, UnitVector2};
 
 mod faces;
 
-/// The arrangement of `sketch()`.
 fn arrange(entities: &[SketchEntity<Planar>]) -> Arrangement {
     Arrangement::new(entities, &sketch()).expect("arrangement")
 }
 
-/// The region of the trimmed `outer` ring and `holes` among `entities`.
 fn region_of(
     entities: &[SketchEntity<Planar>],
     outer: &[Stored],
@@ -22,7 +20,6 @@ fn region_of(
     arrange(entities).region(outer, holes)
 }
 
-/// Agreement of two parameters that the same arithmetic reaches.
 const EPS_TEST_PARAMETER: f64 = 1.0e-9;
 
 fn fragments(pieces: &[Covered]) -> Vec<Option<Fragment>> {
@@ -106,7 +103,6 @@ fn construction(mut value: SketchEntity<Planar>) -> SketchEntity<Planar> {
     value
 }
 
-/// A trimmed use.
 struct Stored {
     entity: SketchEntityId,
     range: [f64; 2],
@@ -133,7 +129,6 @@ fn stored(key: &str, range: [f64; 2], reversed: bool) -> Stored {
     }
 }
 
-/// The entity keys and fragments of a ring, in order.
 fn shape(ring: &[BoundaryUse]) -> Vec<(String, Option<(u32, u32)>)> {
     ring.iter()
         .map(|usage| {
@@ -157,8 +152,6 @@ fn expected(rows: &[(&str, Option<(u32, u32)>)]) -> Vec<(String, Option<(u32, u3
         .collect()
 }
 
-/// A square of side 10 from the origin, counterclockwise, cut by a vertical
-/// line at u = 5 that runs 5 below and above it.
 fn square_and_cut() -> Vec<SketchEntity<Planar>> {
     vec![
         line("bottom", (0.0, 0.0), (10.0, 0.0)),
@@ -321,12 +314,8 @@ fn a_construction_curve_cuts_nothing_and_cannot_be_used() {
         .is_err());
 }
 
-/// A strip along the u axis from 5 to 15 and 5 high, with posts at both
-/// ends and a spur that rises from the long edge between them.
-/// The direction of a use and the ends of its piece.
 type Traversal = (Option<bool>, Option<[(f64, f64); 2]>);
 
-/// The direction and the ends of each use of a ring, in order.
 fn traversal(ring: &[BoundaryUse]) -> Vec<Traversal> {
     ring.iter()
         .map(|usage| {
@@ -415,8 +404,6 @@ fn strip() -> Vec<SketchEntity<Planar>> {
     ]
 }
 
-/// The strip as a clockwise ring: up one post, across the lid, down the
-/// other post, and back along the base.
 fn clockwise_strip() -> Vec<Stored> {
     vec![
         stored("post_a", [0.0, 1.0], false),
@@ -558,7 +545,6 @@ fn elliptical_arc(
     )
 }
 
-/// A periodic curve, which is not read, with poles at the two points.
 fn unread_segment(key: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity<Planar> {
     entity(
         key,
@@ -1155,7 +1141,6 @@ fn an_elliptical_arc_and_a_line_cut_each_other() {
     assert_eq!(arr_en.cuts(0).unwrap_err(), UNREAD_CURVE);
 }
 
-/// Agreement of a parameter that a crossing found by subdivision gives.
 const EPS_TEST_FOUND: f64 = 1.0e-6;
 
 #[track_caller]
@@ -1212,8 +1197,6 @@ fn two_ellipses_cut_each_other() {
     assert_found(arrangement.cuts(1), &[PI - near, PI + near]);
 }
 
-/// The parabola v = u * u / 10 from u = -10 to u = 10. Its parameter runs from
-/// 0 to 1 with u.
 fn parabola(key: &str) -> SketchEntity<Planar> {
     entity(
         key,

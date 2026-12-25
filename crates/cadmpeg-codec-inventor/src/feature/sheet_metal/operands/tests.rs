@@ -417,8 +417,6 @@ fn off_axis_first_directions_refuse_an_orthogonal_attachment_frame() {
     }
 }
 
-/// The plate of `fixture` whose direction slots 2, 33 and 34 hold
-/// `plate_slot`, `first` and `second`.
 fn plate_with_directions(
     fixture: &Fixture,
     plate_slot: cadmpeg_ir::units::UnitVector3,

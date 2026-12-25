@@ -20,7 +20,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::collections::BTreeSet;
 
-/// Identity text to whether a native record owns it.
 type Ids = std::collections::HashMap<String, bool, crate::index::identities::FastBuildHasher>;
 
 pub(crate) enum CandidateScope {
@@ -28,9 +27,6 @@ pub(crate) enum CandidateScope {
     Detached,
 }
 
-/// Reusable admission facts for an exclusively owned, append-only document.
-/// Shared neutral references use combined validation. Independent graphs use
-/// the same validators on the appended records and their native dependencies.
 #[derive(Debug)]
 pub(crate) struct AdmittedState {
     identities: Ids,
@@ -73,7 +69,6 @@ impl AdmittedState {
         self.dirty_unknowns.insert(position);
     }
 
-    /// Validate a combined append, restoring every model arena before returning.
     pub(crate) fn probe(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -213,9 +208,6 @@ impl AdmittedState {
         Ok(())
     }
 
-    /// Annotation admission errors concern unresolved owners. Field-path
-    /// findings are warnings and do not change admission. A core-only route
-    /// can retain these facts without adding annotation checks to its gate.
     pub(crate) fn annotation_owners_resolve(&self, annotations: &Annotations) -> bool {
         for id in annotations
             .provenance

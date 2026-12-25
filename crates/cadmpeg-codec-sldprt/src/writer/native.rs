@@ -27,22 +27,17 @@ use cadmpeg_core::CodecError;
 /// The `swVersion` whose layout the skeleton follows.
 const VERSION: u32 = 14000;
 
-/// The date the skeleton's blocks state: year × 1000 + day of year.
 const CREATION_DATE: u32 = 2_024_001;
 
-/// The time stamp, in seconds since 1970-01-01 UTC, of 2024-01-01.
 const TIME_STAMP: u32 = 1_704_067_200;
 
 /// The FILETIME of [`TIME_STAMP`], high u32 then low u32.
 const FILETIME: (u32, u32) = (31_079_493, 1_988_739_072);
 
-/// Half the side of the default reference planes' display square, in metres.
 const PLANE_HALF_EXTENT: f64 = 0.05;
 
-/// The name class every named object opens with.
 const NODE_NAME_CLASS: &str = "moNodeName_c";
 
-/// The material folder of a part with no material.
 const MATERIAL_NAME: &str = "Material <not specified>";
 
 /// The object identifiers of the default tree's nodes: the first layout and
@@ -71,31 +66,19 @@ pub(crate) mod ids {
     pub(super) const FAVORITES: u32 = 20;
     pub(super) const HISTORY: u32 = 21;
     pub(super) const SELECTION_SETS: u32 = 22;
-    /// The identifier of the first user feature.
     pub(crate) const FIRST_USER: u32 = 23;
 }
 
-/// The object identifiers of the objects whose count varies with the part.
-/// After the user features, in this order: the stored bodies' features, the
-/// dimension parameters in write order, and the notes folder pair and the
-/// markups folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Numbering {
-    /// The first stored body's feature; the next bodies' follow it.
     pub(super) first_body: u32,
-    /// The first dimension parameter; the next parameters follow it.
     pub(super) first_parameter: u32,
-    /// The `Notes` folder.
     pub(super) notes: u32,
-    /// The `Notes1___EndTag___` folder.
     pub(super) notes_end: u32,
-    /// The `Markups` folder.
     pub(super) markups: u32,
 }
 
 impl Numbering {
-    /// The numbering of a part with `bodies` stored bodies and the user
-    /// features `features`, numbered from [`ids::FIRST_USER`].
     pub(super) fn new(bodies: usize, features: &[Feature]) -> Result<Self, CodecError> {
         let after = |id: u32, count: usize| {
             u32::try_from(count)
@@ -129,23 +112,15 @@ impl Numbering {
     }
 }
 
-/// What the skeleton states about the part.
 pub(super) struct Facts<'a> {
-    /// The identifiers of the objects whose count varies.
     pub(super) numbering: Numbering,
-    /// The part's name.
     pub(super) name: &'a str,
-    /// The name of the configuration the skeleton writes.
     pub(super) active: &'a str,
-    /// The user features, in source order, written after the origin.
     pub(super) features: &'a [Feature],
-    /// One stored body per body of the configuration's partition.
     pub(super) bodies: &'a [Body],
-    /// The `res_linear` (metres) the partition's BODY nodes store.
     pub(super) linear_resolution: f64,
 }
 
-/// A user feature the tree writes.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Feature {
     Sketch(sketch::Sketch),
@@ -153,7 +128,6 @@ pub(super) enum Feature {
 }
 
 impl Feature {
-    /// The feature's object identifier.
     pub(super) fn id(&self) -> u32 {
         match self {
             Self::Sketch(sketch) => sketch.feature_id,
@@ -161,8 +135,6 @@ impl Feature {
         }
     }
 
-    /// The count of dimension parameters the feature writes: one per sketch
-    /// dimension, and an extrusion's depth.
     fn parameters(&self) -> usize {
         match self {
             Self::Sketch(sketch) => sketch.dimensions.len(),
@@ -171,17 +143,12 @@ impl Feature {
     }
 }
 
-/// One stored body.
 pub(super) struct Body {
-    /// The body identifier: [`config::FIRST_BODY_ID`] and up.
     pub(super) id: u32,
-    /// The object identifier of its `moBaseBody_c` feature.
     pub(super) feature_id: u32,
-    /// The feature's name.
     pub(super) name: String,
     /// The body's GUID text.
     pub(super) guid: String,
-    /// Whether the body is a sheet body, recorded as a `moCompSurfaceBody_c`.
     pub(super) sheet: bool,
 }
 
@@ -226,21 +193,15 @@ fn guid(part: &str, id: u32) -> String {
     cadmpeg_core::text::guid_text(bytes).to_ascii_uppercase()
 }
 
-/// The count and total length of the detailing settings' byte runs, which
-/// the skeleton writes as zero bytes.
 pub(super) fn detailing_zero_runs() -> (usize, usize) {
     detailing::zero_runs()
 }
 
-/// The skeleton's other zero byte runs in which native parts of the version
-/// hold values.
 pub(super) const OTHER_ZERO_RUNS: &str = "the twenty bytes after the part's visual properties, \
      the 64 bytes of the moAtom_c, the twelve identifier bytes of the sketch-block manager and the \
      30 bytes of its moPMarkRecord_c, the 26 bytes after the exploded-view manager, and the \
      origin sketch's 76-byte and 42-byte settings runs";
 
-/// The streams every native part of the version holds that the skeleton
-/// leaves out.
 pub(super) const OMITTED_STREAMS: [&str; 22] = [
     "Header2",
     "ModelStamps",
@@ -266,7 +227,6 @@ pub(super) const OMITTED_STREAMS: [&str; 22] = [
     "docProps/OpenTime.xml",
 ];
 
-/// The streams of the skeleton, by name.
 pub(super) fn skeleton(facts: &Facts<'_>) -> Result<Vec<(String, Vec<u8>)>, CodecError> {
     let (config, map, part) = config::config(facts)?;
     let resolved = tree::resolved_features(facts, map, &part)?;

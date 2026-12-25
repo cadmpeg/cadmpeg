@@ -12,8 +12,6 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::CadIr;
 
-/// A document that holds `directrix` and its extrusion along `+z` over
-/// `interval`, and the identity of that construction.
 fn extruded(
     directrix: SolvedCurveGeometry,
     interval: [f64; 2],

@@ -17,7 +17,6 @@ fn translated(x: f64) -> [[f64; 4]; 4] {
     transform
 }
 
-/// The occurrence transfer scope at record 348, which names record 346.
 fn transfer_scope(
     kind: crate::records::feature::scope::DesignFeatureKind,
     intent: crate::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent,
@@ -167,8 +166,6 @@ fn a_strict_copy_with_intent_joins_its_occurrence() {
     );
 }
 
-/// The occurrences that `scope` places among `carriers` and `references`, and
-/// whether a loss names its pasted placement.
 fn joined(
     scope: DesignParameterScope,
     references: &[crate::records::xref::XrefReference],

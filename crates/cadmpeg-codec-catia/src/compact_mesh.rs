@@ -40,19 +40,12 @@ const FACE_TAG: [u8; 4] = [0x02, 0x00, 0x33, 0x32];
 const MAX_VERTICES: usize = 2_000_000;
 // resource-cap: MAX_PRIMITIVES = 2
 const MAX_PRIMITIVES: usize = 200_000;
-/// Vertices that the markers of a file can claim for each of its bytes. A slot
-/// table stores four vertices in a byte.
 // resource-cap: MAX_VERTEX_READS_PER_INPUT_BYTE = 4
 const MAX_VERTEX_READS_PER_INPUT_BYTE: usize = 8;
 const TOKEN_WINDOW: usize = 64;
 const HEADER_WINDOW: usize = 48;
-/// The length of a `50` record without an extra block.
 const NO_EXTRA: u16 = 0xffff;
 
-/// Emit compact face meshes that the indexed visualization table did not cover.
-///
-/// A part that already holds a display tessellation keeps that mesh. Each
-/// admitted compact node then emits one unresolved tessellation.
 pub(crate) fn attach(
     ctx: &DecodeContext<'_>,
     file: &[u8],
@@ -147,9 +140,6 @@ pub(crate) fn attach(
     Ok(())
 }
 
-/// The vertex positions of each compact face mesh of a file. The coordinate
-/// block of a mesh reads without its triangle records. A slot before the first
-/// written row is the origin.
 pub(crate) fn stored_positions(file: &[u8]) -> Vec<Vec<FinitePoint3>> {
     find_nodes(file)
         .nodes
@@ -815,7 +805,6 @@ fn mesh_agrees(
     Ok(true)
 }
 
-/// Whether each position of `stored` is a position of the mesh.
 fn holds_stored_vertices(stored: &[Point3], node: &CompactNode) -> bool {
     let positions: Vec<Point3> = node
         .points
@@ -830,11 +819,8 @@ fn holds_stored_vertices(stored: &[Point3], node: &CompactNode) -> bool {
         })
 }
 
-/// Boxes of the transferred vertices.
 pub(crate) struct VertexBoxes {
-    /// The box of every vertex of the model.
     pub(crate) model: Option<[f64; 6]>,
-    /// The box of each body. A model with one body has the model box only.
     pub(crate) bodies: BTreeMap<BodyId, [f64; 6]>,
 }
 
@@ -959,7 +945,6 @@ fn bare_untagged(file: &[u8], at: usize, start: usize) -> bool {
     file.get(kind_at..kind_end) == Some(&[0x00, 0x03][..])
 }
 
-/// The surfaces of a model that a mesh vertex can lie on.
 struct ModelSurfaces<'a> {
     analytic: Vec<&'a SolvedSurfaceGeometry>,
     nurbs: Vec<BoundedNurbs<'a>>,
@@ -976,7 +961,6 @@ struct BoundedNurbs<'a> {
     bounds: Option<[f64; 6]>,
 }
 
-/// The surface and the parameters that held the last vertex of a mesh.
 #[derive(Clone, Copy)]
 enum LastHeld {
     Analytic(usize),
@@ -1040,8 +1024,6 @@ impl<'a> ModelSurfaces<'a> {
         Ok(surfaces)
     }
 
-    /// Whether one surface passes within `allowance` of `point`. `last` is
-    /// tried first, because the vertices of one face follow each other.
     fn hold(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1097,7 +1079,6 @@ impl<'a> ModelSurfaces<'a> {
 }
 
 impl BoundedNurbs<'_> {
-    /// Parameters whose image is within `allowance` of `point`.
     fn parameters(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1650,7 +1631,6 @@ mod tests {
         assert!(!super::boxes_agree(&mesh, &[], 0.1));
     }
 
-    /// Each marker claims 1000 vertices of one block that stores none.
     #[test]
     fn markers_that_claim_one_block_again_end_the_search() {
         let marker = prefix_count_first(3000, 0x01);

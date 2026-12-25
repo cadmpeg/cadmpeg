@@ -85,8 +85,6 @@ fn decode_tessellation_stage(
     Ok((ir, outcome.losses))
 }
 
-/// Fail unless the decode of `records` is refused as malformed input, with a
-/// message that contains `fragment`.
 #[track_caller]
 fn assert_refused_as_malformed(records: &str, fragment: &str) {
     let error = decode_inline_result(records).expect_err(fragment);
@@ -600,8 +598,6 @@ fn tessellated_shape_relationship_supplies_exact_body_owner() {
     ));
 }
 
-/// Relationships join both tessellated representations to the one that holds
-/// the body, so each of them stands for that body.
 #[test]
 fn every_tessellated_representation_linked_to_an_exact_one_has_its_body() {
     let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21")

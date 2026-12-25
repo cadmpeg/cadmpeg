@@ -28,7 +28,6 @@ pub(super) const DESIGN_BULK: &str =
 #[derive(Default)]
 pub(in crate::writer::generate) struct Source {
     native: F3dNative,
-    /// Original spellings survive reduction of the native Design stream.
     pub(in crate::writer::generate) expressions: BTreeMap<String, String>,
 }
 

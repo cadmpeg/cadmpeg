@@ -12,10 +12,6 @@ const MATRIX: [[f64; 4]; 4] = [
 
 type Change = fn(&mut Vec<u8>, usize);
 
-/// A design with one captured Position of two rows, whose type row states
-/// `version`, in a segment with version `base` of the operation base type.
-/// `change` takes the stream that ends with the scope frame, and the offset of
-/// its reference count.
 fn position_member(version: u32, base: u32, change: Change) -> Vec<u8> {
     const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
     const POSITION: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";

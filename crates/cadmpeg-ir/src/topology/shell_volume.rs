@@ -95,7 +95,6 @@ mod tests {
     use super::{mean_chart_point, ShellVolume};
     use crate::math::{Point2, Point3};
 
-    /// The square of side 2 about the origin, counterclockwise seen from +z.
     fn square() -> Vec<Point3> {
         [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]
             .map(|[x, y]| Point3::new(x, y, 0.0))
@@ -107,8 +106,6 @@ mod tests {
         ring
     }
 
-    /// The volume between two faces on the ring of [`square`] whose inside
-    /// points lie at `top` and `bottom` above the square.
     fn between(top: Option<f64>, bottom: Option<f64>) -> f64 {
         let above = |height: Option<f64>| height.map(|z| Point3::new(0.0, 0.0, z));
         let mut volume = ShellVolume::default();

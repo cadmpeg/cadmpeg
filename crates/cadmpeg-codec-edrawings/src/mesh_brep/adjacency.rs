@@ -6,21 +6,13 @@ use super::mesh::Mesh;
 use super::{MeshBrepError, MIN_WEDGE_ANGLE_RAD};
 use cadmpeg_ir::math::array::cross;
 
-/// Twin table and edge statistics.
 pub(super) struct Adjacency {
-    /// Opposite half-edge of a manifold, oppositely oriented pair, or [`NONE`].
     pub(super) twin: Vec<u32>,
-    /// Half-edges whose undirected edge is used by exactly one triangle.
     pub(super) open_he: Vec<u32>,
-    /// Undirected edges used by exactly one triangle.
     pub(super) open_edges: usize,
-    /// Undirected edges used by more than two triangles or by a pair with
-    /// equal direction. Their half-edges stay unpaired.
     pub(super) non_manifold_edges: usize,
 }
 
-/// Pair the half-edges of `tris`; half-edge `3 * t + k` runs from corner `k`
-/// of triangle `t` to corner `(k + 1) % 3`.
 pub(super) fn build(tris: &[[u32; 3]]) -> Result<Adjacency, MeshBrepError> {
     let half_edges = tris
         .len()
@@ -114,16 +106,6 @@ pub(super) fn build(tris: &[[u32; 3]]) -> Result<Adjacency, MeshBrepError> {
     Ok(adjacency)
 }
 
-/// Pair the half-edges of every non-manifold edge whose triangles alternate in
-/// direction around it, as at two solids that touch along an edge.
-///
-/// The triangles around the edge are ordered by their angle about it. In a
-/// valid arrangement consecutive triangles run in opposite directions; the two
-/// faces that bound each wedge of material become twins. Returns the number of
-/// edges paired. An edge with a direction imbalance, equal angles, or two
-/// consecutive triangles of the same direction stays unpaired.
-/// When `allow_coincident` is true, two opposite-direction triangles at the
-/// same angle may pair to restore alternating directions.
 pub(super) fn pair_around_edges(
     mesh: &Mesh,
     twin: &mut [u32],
@@ -176,10 +158,6 @@ pub(super) fn pair_around_edges(
     Ok(paired)
 }
 
-/// The half-edges of one edge `lo..hi` with their direction flag, in
-/// increasing angle about the edge; `None` when they do not alternate in
-/// direction or two share an angle (unless `allow_coincident` permits swapping
-/// a tied opposite-direction pair).
 fn angular_order(
     mesh: &Mesh,
     lo: u32,

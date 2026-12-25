@@ -19,8 +19,6 @@ use crate::metastream::{primary_record_frames, MetaStream, PrimaryRecordFrame};
 use crate::records::feature::base_feature::DesignPasteSource;
 use crate::records::presentation::BROWSER_NODE_TYPE_GUID;
 
-/// Each operand group whose one member is a whole-body selection of one
-/// browser node, with the body that the node names.
 pub(in crate::design::decode::scopes) fn group_sources(
     root: View<'_>,
     meta: &MetaStream,
@@ -65,7 +63,6 @@ fn node_source(bytes: &[u8], node: PrimaryRecordFrame) -> Option<DesignPasteSour
     })
 }
 
-/// The member of the operand group at `frame`, when it stores exactly one.
 fn only_member(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<u64> {
     let bytes = bytes.get(..frame.member_end)?;
     let prologue_at = frame.start.checked_add(header::ZERO_RUN_9)? + size_of::<u64>();
@@ -80,8 +77,6 @@ fn only_member(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<u64> {
     Some(take_reference(bytes, &mut cursor)?.into_local()?.0)
 }
 
-/// The source that each body group of the paste object `owner` selects, in
-/// group order. `None` unless every group selects one source.
 pub(super) fn selected_sources(
     bytes: &[u8],
     owner: TimelineBodyOwner,

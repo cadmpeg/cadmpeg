@@ -9,7 +9,6 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Thickness, WallSi
 
 use crate::test_support::{kind_document, variable_table, Member2d, Operand, ProfileFrame, Slot};
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 const XZ: ProfileFrame = ProfileFrame {

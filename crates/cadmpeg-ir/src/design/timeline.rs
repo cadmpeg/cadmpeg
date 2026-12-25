@@ -81,7 +81,6 @@ impl fmt::Display for TimelineProblem<'_> {
     }
 }
 
-/// A container whose members the walk reads.
 struct Open<'a> {
     at: usize,
     members: std::iter::Enumerate<std::vec::IntoIter<&'a Member>>,

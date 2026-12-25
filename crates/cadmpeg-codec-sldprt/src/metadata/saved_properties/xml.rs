@@ -132,8 +132,6 @@ fn user_defined_fmtid(text: &str) -> bool {
         .eq_ignore_ascii_case(USER_DEFINED_FMTID)
 }
 
-/// What the property record `node` stores in its one typed child. An `FPVals`
-/// element beside it caches the evaluation of a formula.
 fn stored(ctx: &DecodeContext<'_>, node: roxmltree::Node<'_, '_>) -> Result<Stored, CodecError> {
     let typed = crate::sole::sole(
         node.children()
@@ -172,14 +170,12 @@ fn stored(ctx: &DecodeContext<'_>, node: roxmltree::Node<'_, '_>) -> Result<Stor
     Ok(scalar(typed.tag_name().name(), texts().collect()))
 }
 
-/// Whether `node` has no attribute but an `xml:space` declaration.
 fn states_only_space(node: roxmltree::Node<'_, '_>) -> bool {
     node.attributes().all(|attribute| {
         attribute.name() == "space" && attribute.namespace() == Some(roxmltree::NS_XML_URI)
     })
 }
 
-/// The scalar that `value` states as the variant type `kind`.
 fn scalar(kind: &str, value: String) -> Stored {
     fn integer<T: std::str::FromStr>(text: &str) -> Option<AttributeValue>
     where
@@ -224,7 +220,6 @@ fn flag(text: &str) -> Option<bool> {
     }
 }
 
-/// A stored form the decoder does not read, as opposed to malformed content.
 fn form(what: &str) -> CodecError {
     CodecError::NotImplemented(format!("saved-property XML {what} is not read"))
 }

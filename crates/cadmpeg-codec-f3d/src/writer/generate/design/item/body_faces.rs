@@ -14,11 +14,9 @@ use super::super::extrude::point;
 pub(in super::super) struct BodyFaces<'a> {
     children: ChildLists<'a>,
     surfaces: HashMap<&'a SurfaceId, &'a Surface>,
-    /// Each edge's coedges with their faces.
     pub(in super::super) edges: HashMap<&'a EdgeId, Vec<(&'a CoedgeId, &'a FaceId)>>,
     /// The edge of each coedge of a face, in coedge order.
     face_edges: HashMap<&'a FaceId, Vec<&'a EdgeId>>,
-    /// The model points of each edge's start and end vertex.
     pub(in super::super) ends: HashMap<&'a EdgeId, [[f64; 3]; 2]>,
 }
 
@@ -76,7 +74,6 @@ impl<'a> BodyFaces<'a> {
         }
     }
 
-    /// The faces of `body` with their solved surfaces.
     pub(in super::super) fn of(
         &self,
         body: &BodyId,
@@ -93,7 +90,6 @@ impl<'a> BodyFaces<'a> {
             .collect()
     }
 
-    /// The edges of `face`, once for each of its coedges.
     pub(in super::super) fn edges_of(&self, face: &FaceId) -> &[&'a EdgeId] {
         self.face_edges.get(face).map_or(&[], Vec::as_slice)
     }

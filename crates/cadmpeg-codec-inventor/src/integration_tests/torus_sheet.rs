@@ -88,7 +88,6 @@ impl SabBuilder {
         self.bytes.push(0x11);
     }
 
-    /// Starts the topology record `name` with the references `refs`.
     fn topology(&mut self, name: &str, refs: &[i32]) {
         self.ident(0x0d, name);
         self.ref_(-1);
@@ -192,9 +191,6 @@ impl SabBuilder {
     }
 }
 
-/// Build a synthetic Inventor part holding one torus (major radius `major_cm`,
-/// minor radius `minor_cm`, unit = cm) and one face per point in `points_cm`.
-/// Each face is bounded by a collapsed vertex loop at its point.
 fn decode_torus(
     major_cm: f64,
     minor_cm: f64,

@@ -125,9 +125,6 @@ fn entity(ordinal: u32, curve: PlanarCurve) -> ReadEntity {
     }
 }
 
-/// A 20 mm square from the origin with a 3 mm circle at its center, on the
-/// model XY plane. Square sides are entities 11 through 14; the circle is 15.
-/// The regions of a profile that names its regions.
 #[track_caller]
 fn regions_of(profile: ProfileRead) -> Vec<RegionRead> {
     let ProfileRead::Regions { regions, .. } = profile else {
@@ -202,7 +199,6 @@ fn edge(associative_id: i64, start: (f64, f64), end: (f64, f64)) -> ProfileEdge 
     }
 }
 
-/// An edge whose carrier passes through `middle` halfway along it.
 fn edge_through(
     associative_id: i64,
     start: (f64, f64),
@@ -234,8 +230,6 @@ pub(super) fn kernel_link(ordinal: u32, entity_id: u32) -> PmDcKernelEntityLink 
     )
 }
 
-/// Profile wires for the square (key 7) and the circle (key 8). The square
-/// wire starts its sides at `square_start`.
 fn profile_body(square_start: (f64, f64)) -> ProfileBody {
     ProfileBody {
         segment_token: cadmpeg_ir::identity_key!("segment"),
@@ -602,8 +596,6 @@ fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 1, &[])]);
 }
 
-/// A raw sketch entity record of `kind` at `ordinal`, in the sketch or block
-/// definition at one-based `sketch`.
 fn raw_entity(ordinal: u32, sketch: u32, kind: &serde_json::Value) -> PmDcSketchEntity {
     json::from_value(cadmpeg_core::json!({
         "id": format!("inventor:pmdc:sketch-entity#segment-{ordinal}"),
@@ -897,7 +889,6 @@ fn swapped_or_shared_edge_names_fall_back_to_unique_sketch_curve_geometry() {
         .is_none());
 }
 
-/// A dense polyline through each curve of a closed loop.
 fn loop_polylines(curves: &[LoopCurve]) -> Vec<Vec<Point2>> {
     curves
         .iter()

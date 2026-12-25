@@ -14,7 +14,6 @@ use cadmpeg_ir::topology::{Coedge, Edge, Face, Loop, Sense};
 use crate::xt::emitted::project::{derive_revolved_pcurves, BrepArenas, ProjectedBrep};
 use crate::xt::identity::XtScopeRole;
 
-/// One torus with a face on it and one coedge on a coaxial circle.
 fn coaxial_circle_fixture(torus: TorusSurface, circle: CircleCurve) -> ProjectedBrep {
     face_curve_fixture(
         SolvedSurfaceGeometry::Torus(torus),
@@ -23,7 +22,6 @@ fn coaxial_circle_fixture(torus: TorusSurface, circle: CircleCurve) -> Projected
     )
 }
 
-/// One face on `surface` with one coedge on the interval `range` of `curve`.
 fn face_curve_fixture(
     surface: SolvedSurfaceGeometry,
     curve: SolvedCurveGeometry,
@@ -139,7 +137,6 @@ fn derived_lines(brep: &ProjectedBrep) -> Vec<(f64, f64, f64, f64)> {
     .collect()
 }
 
-/// The circle point at its own parameter, in millimetres.
 fn circle_point(circle: &CircleCurve, t: f64) -> Point3 {
     let center = circle.center().get();
     let axis = circle.frame().axis().as_raw();
@@ -153,7 +150,6 @@ fn circle_point(circle: &CircleCurve, t: f64) -> Point3 {
     )
 }
 
-/// The torus point of the table at `(u, v)`, in millimetres.
 fn torus_point(major: f64, minor: f64, u: f64, v: f64) -> Point3 {
     let ring = major + minor * v.cos();
     Point3::new(ring * u.cos(), ring * u.sin(), minor * v.sin())
@@ -245,7 +241,6 @@ fn a_reversed_parameter_frame_mirrors_the_latitude_and_moves_the_azimuth() {
     }
 }
 
-/// The cone of radius `1 + v` at the height `v`.
 fn unit_cone() -> SolvedSurfaceGeometry {
     ConeSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -264,8 +259,6 @@ fn cone_point(u: f64, v: f64) -> Point3 {
     Point3::new(ring * u.cos(), ring * u.sin(), v)
 }
 
-/// The angle of a point on the far nappe is half a turn from its azimuth, so a
-/// generator that starts at the apex has one angle in each direction.
 #[test]
 fn a_generator_of_a_cone_keeps_one_angle() {
     let slant = std::f64::consts::FRAC_1_SQRT_2;

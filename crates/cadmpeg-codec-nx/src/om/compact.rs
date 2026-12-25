@@ -7,11 +7,9 @@ enum Encoding {
     Extended(ExtendedCompactIndex),
 }
 
-/// Exact compact-index encoding, excluding the `ff` null token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CompactIndexAtom(Encoding, u8);
 
-/// Serialize one retained compact token as its exact byte sequence.
 #[derive(Clone, Copy)]
 pub(crate) struct RawCompactIndex(pub(crate) CompactIndexAtom);
 
@@ -24,12 +22,10 @@ impl serde::Serialize for RawCompactIndex {
     }
 }
 
-/// Reads one wire compact index, naming the field in the rejection message.
 pub(crate) fn atom(value: u32, raw: &[u8], field: &str) -> Result<CompactIndexAtom, String> {
     CompactIndexAtom::from_wire(value, raw).map_err(|error| format!("{field}: {error}"))
 }
 
-/// Reads a row's compact indices from their wire values and raw tokens.
 pub(crate) fn row_indices<const N: usize>(
     values: &[u32; N],
     raw: &[impl AsRef<[u8]>; N],
@@ -72,7 +68,6 @@ impl CompactIndexAtom {
     }
 }
 
-/// One source index paired with its resolved target, or `()` before resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CompactIndexTarget<T> {
     pub(crate) atom: CompactIndexAtom,
@@ -80,7 +75,6 @@ pub(crate) struct CompactIndexTarget<T> {
 }
 
 impl<T> CompactIndexTarget<T> {
-    /// The same atom with the target `resolve` finds for it.
     pub(crate) fn try_resolve<U>(
         self,
         resolve: impl FnOnce(CompactIndexAtom) -> Option<U>,
@@ -98,7 +92,6 @@ impl From<CompactIndexAtom> for CompactIndexTarget<()> {
     }
 }
 
-/// Read-only projection of one compact index and its derived source position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PositionedIndex<'a, T, O> {
     pub(crate) atom: CompactIndexAtom,
@@ -106,7 +99,6 @@ pub(crate) struct PositionedIndex<'a, T, O> {
     pub(crate) offset: O,
 }
 
-/// Non-null compact index restricted to its two-byte encoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ExtendedCompactIndex([u8; 2]);
 
@@ -135,7 +127,6 @@ impl ExtendedCompactIndex {
     }
 }
 
-/// Extended compact index inside a `3d high low 00` word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct WrappedCompactIndex(ExtendedCompactIndex);
 
@@ -210,7 +201,6 @@ impl NullableCompactIndex {
     }
 }
 
-/// Nonempty members of a byte-counted lane reserving entries for its framing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CountedIndexMembers<T, const RESERVED: u8 = 2>(Vec<T>, u8);
 

@@ -24,8 +24,6 @@ fn read_back(first: u32) -> CadIr {
         .clone()
 }
 
-/// What a reader can observe of the B-rep, independent of the node indices
-/// that the decoded identities carry.
 #[derive(Debug, PartialEq)]
 struct Observed {
     counts: [usize; 8],

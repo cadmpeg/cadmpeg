@@ -26,8 +26,6 @@ const KINDS: [DesignFeatureKind; 2] = [
     DesignFeatureKind::SurfaceExtend,
 ];
 
-/// One face whose loop uses `edges`, one persistent name per prefix
-/// reference, and the target edge, on the face or off it.
 fn topology(edges: [i64; 4]) -> AsmHistoricalTopology {
     let coedge = |place: usize| 30 + i64::try_from(place % 4).unwrap();
     let tag = |name: usize, entity_kind, entity_ref| AsmHistoricalPersistentSubentityTag {
@@ -210,8 +208,6 @@ fn a_common_edge_off_the_common_face_binds_nothing() {
     }
 }
 
-/// `topology` with a second face whose loop also uses the target edge. The
-/// first name has the first face and the second name has the second face.
 fn two_face_topology() -> AsmHistoricalTopology {
     let mut topology = topology([21, TARGET, 23, 24]);
     topology.faces.push(12);
@@ -274,9 +270,6 @@ fn an_extension_without_a_common_edge_takes_the_standard_reading() {
     }
 }
 
-/// The two-clause and the standard reading of one program select edge 25 and
-/// the target edge, or both select the target edge. A `SurfaceExtend` operand
-/// keeps what the standard rules give.
 #[test]
 fn an_extension_keeps_the_standard_edge_and_its_losses() {
     let mut program = TWO_FACE_PROGRAM.to_vec();
@@ -328,9 +321,6 @@ fn an_extension_keeps_the_standard_edge_and_its_losses() {
     }
 }
 
-/// The edge name has two Design references that list different edges of the
-/// face, or edges that share only the target. A `SurfaceExtend` operand with
-/// such a name takes no edge from the tail.
 #[test]
 fn a_patch_keeps_the_edge_of_the_first_design_reference() {
     let topology = topology([21, TARGET, 23, 24]);
@@ -401,9 +391,6 @@ fn a_patch_keeps_the_edge_of_the_first_design_reference() {
     }
 }
 
-/// The face name is first. The second name has two Design references, so
-/// ordinal two names its second reference by one count and the third name by
-/// the other.
 #[test]
 fn a_patch_keeps_the_edge_that_counting_design_references_selects() {
     let topology = topology([21, TARGET, 23, 24]);
@@ -436,8 +423,6 @@ fn a_patch_keeps_the_edge_that_counting_design_references_selects() {
     }
 }
 
-/// The names of `a_patch_keeps_the_edge_that_counting_design_references_selects`
-/// with their entities bound in the entering state.
 #[test]
 fn an_executed_patch_keeps_the_edge_that_counting_design_references_selects() {
     const OTHER_REFERENCE: u32 = DESIGN_REFERENCE + 1;
@@ -534,9 +519,6 @@ fn an_extension_takes_no_edge_from_a_face_name_of_two_faces() {
     assert_eq!(operand.resolved_edge_slot, None);
 }
 
-/// Both states have the face of the operand, so the standard rules take no
-/// state. The first state has the face without its target edge, so the tail
-/// selects the edge in the second state alone.
 #[test]
 fn the_terminal_fields_of_an_extension_and_its_edge_describe_one_state() {
     let first = topology([21, 25, 23, 24]);
@@ -652,8 +634,6 @@ fn a_second_bind_drops_an_edge_of_the_tail() {
     assert_eq!(operand.two_clause_edge_slot.0, None);
 }
 
-/// `count` operands of one design with two histories. The tail selects its
-/// edge in the terminal state of the second history alone.
 #[test]
 fn an_edge_of_one_of_several_histories_charges_the_history_assumption() {
     let histories = [
@@ -696,9 +676,6 @@ fn an_edge_of_one_of_several_histories_charges_the_history_assumption() {
     }
 }
 
-/// Two terminal states hold the candidate face, so the standard rules select
-/// no edge in the design. In the one state in which the tail selects an edge,
-/// they select the same edge or another one.
 #[test]
 fn a_history_that_the_tail_selects_charges_its_assumption_beside_the_standard_rules() {
     let mut program = TWO_FACE_PROGRAM.to_vec();

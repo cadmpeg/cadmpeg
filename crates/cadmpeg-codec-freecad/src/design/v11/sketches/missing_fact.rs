@@ -7,8 +7,6 @@ use cadmpeg_ir::design::ops::sketch::DefiningRole;
 
 use super::{quantity, OperandTarget, StoredConstraint, View};
 
-/// What `stored`, a constraint that no typed relation states, lacks for one.
-/// The text completes a sentence whose subject is the constraint.
 pub(super) fn missing_fact(view: &View<'_>, stored: &StoredConstraint) -> Cow<'static, str> {
     let Some(code) = stored.code else {
         return Cow::Borrowed(if stored.type_malformed {

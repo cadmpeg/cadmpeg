@@ -7,8 +7,6 @@ use tempfile::tempdir;
 
 use crate::binary_support::{cadmpeg, read_json};
 
-/// A sheet of one face, 10 mm by 10 mm, on the extrusion of a spline that no
-/// edge uses.
 const EXTRUDED_SHEET: &str = "\
 ISO-10303-21;
 HEADER;

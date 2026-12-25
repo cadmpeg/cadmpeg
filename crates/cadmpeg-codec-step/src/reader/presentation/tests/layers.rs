@@ -3,8 +3,6 @@
 
 use crate::test_support::exchange::decode_inline;
 
-/// A layer name that does not decode gives the layer up once, with the
-/// decode error in its text, and no `metadata.string-invalid` stands beside.
 #[test]
 fn a_layer_name_that_does_not_decode_is_one_charge() {
     let result = decode_inline(

@@ -240,8 +240,6 @@ fn binary_stdout_guard_writes_the_requested_refusal_report() {
     assert_eq!(value["refusal"]["stage"], "plan");
 }
 
-/// `check` admits its report file before the decode, so a report directory
-/// that cannot be opened stops the run before the input limit applies.
 #[test]
 fn an_unopenable_report_directory_is_refused_before_the_decode() {
     let directory = tempdir().unwrap();

@@ -226,7 +226,6 @@ fn parse_four_ref_edge_node(payload: &[u8]) -> Option<CompactEdgeEndpoints> {
     })
 }
 
-/// One reading of a representation record, before its end-point test.
 struct RepresentationCandidate {
     pcurve: PcurveGeometry,
     range: [f64; 2],
@@ -996,8 +995,6 @@ pub(in crate::families) struct WeightedEdgesSource<'a> {
     pub(in crate::families) edge_tables: &'a FileEdgeTables,
 }
 
-/// The edge-node records of one file by their absolute address, `None` where
-/// two records share the address, each with its record index.
 #[derive(Default)]
 pub(super) struct EdgeNodes {
     pub(super) full: HashMap<u64, Option<(usize, B2EdgeNode)>>,
@@ -1038,7 +1035,6 @@ impl EdgeNodes {
     }
 }
 
-/// The pcurve and support records of one file by their position.
 struct EdgeSupports {
     jets: HashMap<usize, crate::wire::records::ConsolidatedPcurve>,
     planes: HashMap<usize, crate::families::b2::records::B2PlaneCarrier>,
@@ -1078,8 +1074,6 @@ impl EdgeSupports {
     }
 }
 
-/// The edge tables of the consolidated records of one file, each built at its
-/// first use.
 #[derive(Default)]
 pub(in crate::families) struct FileEdgeTables {
     nodes: std::cell::OnceCell<EdgeNodes>,

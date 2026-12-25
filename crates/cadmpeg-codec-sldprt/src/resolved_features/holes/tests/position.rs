@@ -721,9 +721,6 @@ fn ordered_legacy_sketch_children_identify_the_unique_hole_profile() {
     assert_eq!(history.features[2].source_id, None);
 }
 
-/// A history whose roster order differs from the Keywords order: each record
-/// keeps the serialized position in its id and the construction order in its
-/// `ordinal`.
 fn reordered_sketch(
     template: &crate::records::Feature,
     serialized: u32,

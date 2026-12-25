@@ -13,7 +13,6 @@ fn only(choices: &[Vec<i64>]) -> Option<Vec<i64>> {
         .map(Matching::into_partners)
 }
 
-/// Each way to give the items distinct partners, by trial of all of them.
 fn all(choices: &[Vec<i64>], taken: &mut Vec<i64>, ways: &mut Vec<Vec<i64>>) {
     let Some(partners) = choices.get(taken.len()) else {
         ways.push(taken.clone());

@@ -17,11 +17,8 @@ use super::{
 use crate::parse::{Exchange, RawRecord};
 use crate::reader::index::CarrierIndex;
 
-/// Exchanges with fewer DATA instances build their roots on the calling
-/// thread alone.
 const MIN_PARALLEL_RECORDS: usize = 50_000;
 
-/// One distinct topology root and the body name it takes.
 pub(super) struct Root<'a> {
     pub(super) key: RootKey,
     pub(super) id: u64,
@@ -29,7 +26,6 @@ pub(super) struct Root<'a> {
     pub(super) name: Option<String>,
 }
 
-/// The sources every root reads; none of them changes while roots build.
 #[derive(Clone, Copy)]
 pub(super) struct SharedSources<'a, 'm> {
     pub(super) exchange: &'a Exchange,
@@ -66,8 +62,6 @@ impl<'a, 'm> SharedSources<'a, 'm> {
 
 type RootBuild = (BuildOutcome, Vec<LossNote>);
 
-/// Builds every root in `roots` and returns each outcome with its losses,
-/// keyed by root.
 pub(super) fn build_roots(
     roots: Vec<Root<'_>>,
     sources: SharedSources<'_, '_>,
@@ -111,8 +105,6 @@ thread_local! {
     static BUILT_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The number of roots that `work` built on this thread, with roots of an
-/// exchange of any size open to several threads.
 #[cfg(test)]
 pub(crate) fn roots_built_on_this_thread(work: impl FnOnce()) -> usize {
     BUILT_HERE.with(|built| built.set(0));
@@ -120,9 +112,6 @@ pub(crate) fn roots_built_on_this_thread(work: impl FnOnce()) -> usize {
     BUILT_HERE.with(std::cell::Cell::get)
 }
 
-/// Runs `work` with roots built on several threads when `parallel` is true
-/// and on the calling thread alone when it is false, whatever the exchange
-/// size.
 #[cfg(test)]
 pub(crate) fn with_root_threads<T>(parallel: bool, work: impl FnOnce() -> T) -> T {
     FORCE.with(|force| force.set(Some(parallel)));

@@ -19,7 +19,6 @@ enum Scale {
     Imperial,
 }
 
-/// A model prefix, and the logical slot count it supplies.
 fn model_prefix(leading_repeat: bool, scale: Scale, trailing_one: bool) -> (Vec<u8>, u8) {
     let mut bytes = vec![STOCK_ONE];
     let mut logical = 1;
@@ -45,7 +44,6 @@ fn model_prefix(leading_repeat: bool, scale: Scale, trailing_one: bool) -> (Vec<
     (bytes, logical)
 }
 
-/// One bounding field of `width` source bytes, with a tail distinct per seed.
 fn field(opener: u8, width: usize, seed: u8) -> Vec<u8> {
     let mut bytes = vec![opener];
     bytes.extend((1..width).map(|index| seed.wrapping_add(u8::try_from(index).expect("small"))));

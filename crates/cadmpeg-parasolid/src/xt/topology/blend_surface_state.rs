@@ -18,8 +18,6 @@ enum BlendOffsets {
 }
 
 impl BlendOffsets {
-    /// Admit the metre offsets as unit-free scalars, then convert them to
-    /// model lengths. The scale cannot round a nonzero offset to zero.
     fn from_metres(offsets: [f64; 2]) -> Result<Self, &'static str> {
         const SOURCE: &str =
             "offsets: require two zero offsets or finite nonzero offsets with equal source magnitudes";
@@ -40,7 +38,6 @@ impl BlendOffsets {
         Ok(Self::Rolling([first, second]))
     }
 
-    /// The edge pair of two signed zeros, which keep their signs.
     fn edge(offsets: [f64; 2]) -> Option<Self> {
         let [Some(first), Some(second)] =
             offsets.map(|offset| (offset == 0.0).then_some(offset).and_then(Length::new))
@@ -187,8 +184,6 @@ impl BlendSurfaceState {
     pub fn offsets(&self) -> [f64; 2] {
         self.offsets.into()
     }
-    /// The signed model offset at the first support, a finite millimetre
-    /// distance. It is zero for the zero-radius canal of an edge.
     pub(crate) fn first_offset(&self) -> Length {
         self.offsets.model()[0]
     }
@@ -260,8 +255,6 @@ mod tests {
         assert!(model.iter().all(|value| *value != 0.0));
     }
 
-    /// Two zero offsets state the zero-radius canal of an edge. Each zero
-    /// keeps its sign through the model and wire forms.
     #[test]
     fn two_zero_offsets_admit_the_edge_canal_with_their_signs() {
         for source in [[0.0, 0.0], [-0.0, 0.0], [0.0, -0.0]] {

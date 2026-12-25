@@ -27,7 +27,6 @@ fn coil(bytes: &[u8]) -> Value {
     .clone()
 }
 
-/// The origin, start direction, and axis of the coil frame, and its hand.
 fn assert_frame(coil: &Value, origin: [f64; 3], start: [f64; 3], hand: &str) {
     let frame = &coil["helix"]["placement"]["resolved"];
     for (name, expected) in [

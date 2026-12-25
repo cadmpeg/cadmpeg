@@ -1263,7 +1263,6 @@ fn feature_projection_index_matches_the_owned_procedural_scan() {
     assert!(owned > 100);
 }
 
-/// The loop-edge comparison the edge-set test replaced.
 fn pairwise_same_loop_edges(
     ir: &cadmpeg_ir::document::CadIr,
     first: &cadmpeg_ir::ids::LoopId,

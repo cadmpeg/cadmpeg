@@ -29,8 +29,6 @@ fn uv(pcurve: &PcurveGeometry, parameter: f64) -> Point2 {
         .get()
 }
 
-/// Asserts that the reversed `pcurve` has at `t` the point of `pcurve` at
-/// `start + end - t`, and that a second reversal gives `pcurve` back.
 fn assert_reversed_over(pcurve: &PcurveGeometry, [start, end]: [f64; 2]) -> PcurveGeometry {
     let once = reversed(pcurve, [start, end]).expect("a reversed pcurve");
     let twice = reversed(&once, [start, end]).expect("a pcurve reversed two times");

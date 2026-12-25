@@ -74,7 +74,6 @@ fn push_inline_test_signed_first_directrix(bytes: &mut Vec<u8>, value: f64) {
     }
 }
 
-/// The frame of the cylinder carrier that an inline cylinder body resolves, if any.
 fn inline_cylinder_frame(body: &[u8]) -> Option<PositionalCylinderFrame> {
     crate::decode::with_service_context(|ctx| {
         inline_surface_body(

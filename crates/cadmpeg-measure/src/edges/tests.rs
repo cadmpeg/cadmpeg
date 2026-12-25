@@ -15,10 +15,8 @@ use crate::reason::UnavailableReason;
 use crate::test_support::builders::{service_context, Builder};
 use crate::value::Method;
 
-/// One edge's interval and its length with the length's method.
 type Measured = (super::Outcome<[f64; 2]>, Option<(f64, Method)>);
 
-/// Measure every edge of `ir`.
 fn edges(ir: &cadmpeg_ir::CadIr) -> Vec<Measured> {
     let ctx = service_context();
     let owners = Owners::new(ir);
@@ -119,7 +117,6 @@ fn a_closed_edge_on_a_curve_without_a_period_has_no_interval() {
     assert!(length.is_none());
 }
 
-/// `ir` with every edge's vertices removed.
 fn without_vertices(mut ir: cadmpeg_ir::CadIr) -> cadmpeg_ir::CadIr {
     for edge in &mut ir.geometry.edges {
         edge.ends = None;
@@ -267,8 +264,6 @@ fn an_ellipse_quarter_integrates_to_its_series_length() {
     );
 }
 
-/// The box edges of the cuboid from the origin to (2, 3, 4) under
-/// `placement`, each with its row.
 fn cuboid_rows(
     placement: &super::Outcome<Placement>,
 ) -> Vec<(cadmpeg_ir::math::Point3, crate::report::EdgeMeasures)> {
@@ -296,10 +291,6 @@ fn cuboid_rows(
         .collect()
 }
 
-/// A stored endpoint is `source` with its vertex point as provenance; an
-/// endpoint the body transform moves by (0, 0, 5) is `closed_form`, with
-/// the body transform in its provenance as well; under a placement that
-/// does not resolve, the endpoint is unavailable with its reason.
 #[test]
 fn placed_endpoints_are_closed_form_and_name_the_body_transform() {
     let moved = cadmpeg_ir::transform::Transform::affine([

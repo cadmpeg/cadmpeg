@@ -63,8 +63,6 @@ fn a_pcurve_end_whose_support_point_overflows_is_refused_as_non_finite() {
     );
 }
 
-/// The error the orientation context states for the single use of a line
-/// pcurve over `[-1, 1]` on `surface`.
 fn line_pcurve_end_error(surface: &SurfaceGeometry, line: LinePcurve) -> String {
     test_ctx!(ctx);
     let id = PcurveId::mint("test:iges:pcurve#overflow").expect("identity grammar");

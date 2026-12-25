@@ -423,7 +423,6 @@ mod tests {
         }
     }
 
-    /// A top-level optional key on a frame wire names itself in its refusal.
     #[test]
     fn a_top_level_frame_key_names_itself_in_its_refusal() {
         for key in [

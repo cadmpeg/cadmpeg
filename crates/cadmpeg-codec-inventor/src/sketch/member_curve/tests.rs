@@ -28,7 +28,6 @@ fn point_list(bytes: &mut Vec<u8>, references: &[u32]) {
     }
 }
 
-/// How a fixture stores its auxiliary lists.
 #[derive(Clone, Copy)]
 pub(crate) enum Auxiliary {
     /// One empty type-2 list.
@@ -60,7 +59,6 @@ pub(crate) fn prefix(first: u32, second: u32, auxiliary: Auxiliary) -> Vec<u8> {
     bytes
 }
 
-/// A kind-5 record.
 pub(crate) fn reference_fixture(first: u32, second: u32, auxiliary: Auxiliary) -> Vec<u8> {
     let mut bytes = prefix(first, second, auxiliary);
     for value in [5, 0, 77] {
@@ -69,9 +67,6 @@ pub(crate) fn reference_fixture(first: u32, second: u32, auxiliary: Auxiliary) -
     bytes
 }
 
-/// A kind-4 record of degree 2 with three poles. A rational curve has
-/// `weights` of the pole count; a polynomial curve has none.
-/// Stored values that the record form does not fix.
 struct Unfixed {
     state: u32,
     form: u32,

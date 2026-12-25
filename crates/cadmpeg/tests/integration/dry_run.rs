@@ -27,7 +27,6 @@ fn names(dir: &Path) -> Vec<String> {
     names
 }
 
-/// A temporary directory that holds the unit cube as `input.cadir.json`.
 fn cube_dir() -> TempDir {
     let dir = tempdir().expect("temporary directory");
     cube_fixture(dir.path(), "input.cadir.json");
@@ -428,8 +427,6 @@ fn dry_run_refuses_the_input_as_the_output() {
     .stderr(predicate::str::contains("refusing to overwrite input"));
 }
 
-/// A CADIR output of a decoded file has a decode sidecar beside it. The
-/// dry-run plans it, and the real run names both files it wrote.
 #[cfg(feature = "f3d")]
 #[test]
 fn dry_run_and_real_run_name_the_same_files() {
@@ -501,8 +498,6 @@ fn refused_dry_run_report_records_dry_run() {
     assert_eq!(names(dir.path()), vec!["input.cadir.json".to_owned()]);
 }
 
-/// `asm_two.AD_ASM` holds two part definitions, so the `sldprt` writer
-/// plans `-1` and `-2` files beside the root.
 #[cfg(all(feature = "alibre", feature = "sldprt"))]
 #[test]
 fn dry_run_refuses_an_existing_secondary_output() {

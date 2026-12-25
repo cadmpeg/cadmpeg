@@ -35,8 +35,6 @@ fn decode_fillet_radius_groups(
     )
 }
 
-/// A localized Fillet scope whose reference table names its two operand
-/// groups and the parameter owners `10, 20, ..., 150` of these tests.
 fn localized_fillet_scope() -> DesignParameterScope {
     let mut scope = localized_fillet_scope_without_owners();
     crate::design::test_support::name_scope_references(&mut scope, (10..=150).step_by(10));
@@ -261,7 +259,6 @@ fn detached_fillet_owner_supplies_no_radius() {
     );
 }
 
-/// The two-offset form also occurs without a `TangencyWeight` owner.
 #[test]
 fn two_offsets_pair_with_the_one_group_with_or_without_a_weight() {
     let scope = localized_fillet_scope();

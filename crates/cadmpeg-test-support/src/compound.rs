@@ -89,7 +89,6 @@ pub fn directory_entry(
     entry[120..128].copy_from_slice(&size.to_le_bytes());
 }
 
-/// Borrow one sector body, counting the header as sector 0.
 fn sector_mut(file: &mut [u8], sector: usize) -> &mut [u8] {
     let start = (sector + 1) * CFB_SECTOR;
     &mut file[start..start + CFB_SECTOR]

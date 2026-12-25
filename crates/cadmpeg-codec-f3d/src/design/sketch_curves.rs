@@ -9,20 +9,15 @@ use crate::records::topology::entity_selection::DesignEntitySelectionOperand;
 use crate::records::topology::sketch_profile::DesignSketchProfileRegionMember;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 
-/// The persistent numbers that name a curve of one Sketch.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CurveName<'a> {
     pub(crate) stream: &'a str,
-    /// The record index of the Sketch.
     pub(crate) owner: u32,
     pub(crate) primary: u64,
-    /// `None` where the selection states only the primary number.
     pub(crate) secondary: Option<u64>,
 }
 
 impl<'a> CurveName<'a> {
-    /// The name in an entry of a stored loop, whose secondary number is zero
-    /// where it states none.
     pub(crate) fn of_entry(stream: &'a str, owner: u32, primary: u64, secondary: u64) -> Self {
         Self {
             stream,
@@ -47,8 +42,6 @@ impl<'a> CurveName<'a> {
         }
     }
 
-    /// The name in an entity selection. `None` when the selection names no
-    /// sketch curve.
     pub(crate) fn of_selection(
         stream: &'a str,
         operand: &DesignEntitySelectionOperand,
@@ -74,7 +67,6 @@ impl<'a> CurveName<'a> {
             && native_stream(&curve.id) == Some(self.stream)
     }
 
-    /// The only curve of `curves` that has the name.
     pub(crate) fn sole_of<'c>(
         &self,
         curves: &'c [SketchCurveIdentity],
@@ -83,7 +75,6 @@ impl<'a> CurveName<'a> {
     }
 }
 
-/// Curve records of Sketches by their persistent numbers.
 #[derive(Default)]
 pub(crate) struct SketchCurveIndex<'a> {
     curves: FastMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
@@ -104,7 +95,6 @@ impl<'a> SketchCurveIndex<'a> {
         index
     }
 
-    /// The curves that have the name, in record order.
     pub(crate) fn named<'n>(
         &'n self,
         name: CurveName<'n>,
@@ -120,12 +110,10 @@ impl<'a> SketchCurveIndex<'a> {
             })
     }
 
-    /// The only curve that has the name.
     pub(crate) fn sole(&self, name: CurveName<'_>) -> Option<&'a SketchCurveIdentity> {
         sole(self.named(name))
     }
 
-    /// The entity that `curve` gives in the planar `sketch`.
     pub(crate) fn entity_id(
         &self,
         sketch: &SketchId,
@@ -138,7 +126,6 @@ impl<'a> SketchCurveIndex<'a> {
         }
     }
 
-    /// The entity that `curve` gives in the spatial `sketch`.
     pub(crate) fn spatial_entity_id(
         &self,
         sketch: &SpatialSketchId,
@@ -155,8 +142,6 @@ impl<'a> SketchCurveIndex<'a> {
         }
     }
 
-    /// Whether several curve records of the Sketch of `curve` have both its
-    /// numbers. Such a pair names no single record.
     fn shares_name(&self, curve: &SketchCurveIdentity) -> bool {
         let (Some(stream), Some(owner)) = (native_stream(&curve.id), curve.owner_reference) else {
             return false;

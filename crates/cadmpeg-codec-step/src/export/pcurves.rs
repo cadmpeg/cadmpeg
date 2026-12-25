@@ -16,13 +16,10 @@ use cadmpeg_ir::units::{FinitePoint2, FiniteVector};
 
 use super::PcurveEnds;
 
-/// Relative tolerance for a use range to state the edge range unchanged.
 const EPS_PARAMETER_RANGE_MATCH: f64 = 1.0e-9;
 
-/// Relative tolerance for two consecutive loop pcurves to meet.
 const EPS_LOOP_JOIN: f64 = 1.0e-6;
 
-/// The arcs of one turn, the most that a conic use takes.
 const TURN_ARCS: u32 = 4;
 
 pub(super) fn align_line_to_edge(
@@ -91,13 +88,6 @@ pub(super) fn ranges_match(source_range: Option<[f64; 2]>, edge: &Edge) -> bool 
     (source_start - target_start).abs() <= tolerance && (source_end - target_end).abs() <= tolerance
 }
 
-/// A conic pcurve that no conic record states at the same parameters is
-/// written as its exact B-spline over the parameter range of the use. Without
-/// one, a closed conic takes one turn, and an open one the range of the edge.
-/// Each knot is the parameter of the conic at that pole, so the spline meets
-/// the conic at every knot and runs in the same direction; the result then
-/// takes the same edge-range mapping and loop joins as any spline pcurve. Any
-/// other pcurve is left unchanged.
 pub(super) fn lower_conic_without_record<'a>(
     geometry: &'a PcurveGeometry,
     source_range: Option<DirectedParameterRange>,
@@ -122,13 +112,6 @@ pub(super) fn lower_conic_without_record<'a>(
         })
 }
 
-/// `SURFACE_CURVE` inherits the 3D curve's parameterization, so a spline
-/// pcurve must run on its edge's range. `source_range` is the use interval on
-/// the pcurve's own parameter, directed from the edge's start to its end; a
-/// decreasing interval runs against the pcurve. The affine map from the edge
-/// range onto that interval moves the knots, and a decreasing interval also
-/// reverses the knot and pole order. The parameter-space locus is unchanged.
-/// The mapping is per use: a shared pcurve can serve different edge ranges.
 pub(super) fn align_spline_to_edge<'a>(
     geometry: &'a PcurveGeometry,
     source_range: Option<[f64; 2]>,
@@ -184,7 +167,6 @@ pub(super) fn align_spline_to_edge<'a>(
     aligned.map_or_else(|| Cow::Borrowed(geometry), Cow::Owned)
 }
 
-/// Preserve an active spline interval when a vertex can lie off its edge.
 pub(super) fn bounded_spline_use(geometry: &PcurveGeometry, edge: &Edge) -> Option<[f64; 2]> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
@@ -204,10 +186,6 @@ pub(super) fn bounded_spline_use(geometry: &PcurveGeometry, edge: &Edge) -> Opti
         .then_some(range)
 }
 
-/// The whole-period shift of each pcurve in a loop, given each pcurve's
-/// parameter-space start and end in loop order and the `walk` of the loop
-/// before its first use. A pcurve that no whole-period shift joins to its
-/// predecessor keeps its place.
 pub(super) fn loop_period_shifts(ends: &[PcurveEnds], mut walk: LoopWalk) -> Vec<[f64; 2]> {
     let periods = walk.periods();
     ends.iter()
@@ -225,7 +203,6 @@ pub(super) fn loop_period_shifts(ends: &[PcurveEnds], mut walk: LoopWalk) -> Vec
         .collect()
 }
 
-/// `geometry` moved by `shift` in parameter space. Only spline pcurves move.
 pub(super) fn shifted(geometry: &PcurveGeometry, shift: [f64; 2]) -> Option<PcurveGeometry> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;

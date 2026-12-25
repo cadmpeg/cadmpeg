@@ -10,8 +10,6 @@ use crate::test_support::sketch_relations::as_distance;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 
-/// Project a distance dimension between entities at ordinals 7 and 3,
-/// where the lines named in `axis` carry the axis-line flag.
 fn distance_definition(axis: &[u32]) -> serde_json::Value {
     let distance = as_distance(&hinted_relation(0));
     let native = |ordinal: u32| format!("inventor:pmdc:sketch-entity#segment-{ordinal}");

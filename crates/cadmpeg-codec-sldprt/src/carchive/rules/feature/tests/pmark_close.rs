@@ -3,7 +3,6 @@
 use crate::carchive::rules::feature::pmark_close::counted;
 use crate::test_support::carchive::read_with;
 
-/// Eight zero bytes, the u16 count of `refs`, the back-references and four zero bytes.
 fn close(refs: &[u16]) -> Vec<u8> {
     let mut bytes = vec![0; 8];
     bytes.extend(u16::try_from(refs.len()).expect("count").to_le_bytes());

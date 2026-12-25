@@ -473,8 +473,6 @@ fn scaled_hyperbolic_products_that_overflow_carry_their_plain_products() {
     );
 }
 
-/// A component drawn across every binary64 exponent, with the values about
-/// the `ε` length threshold and the non-finite values weighted in.
 fn any_unit_component() -> impl proptest::strategy::Strategy<Value = f64> {
     use proptest::strategy::Strategy;
     proptest::prop_oneof![
@@ -518,7 +516,6 @@ fn vector_bits(vector: Vector3) -> [u64; 3] {
     [vector.x, vector.y, vector.z].map(f64::to_bits)
 }
 
-/// The finite dot product of each cross product component, one at a time.
 fn cross_by_components(left: Vector3, right: Vector3) -> Vector3 {
     let component = |a: f64, b: f64, c: f64, d: f64| {
         super::sum::finite_dot([a, -b], [c, d]).map_or_else(|plain| plain, FiniteReal::get)

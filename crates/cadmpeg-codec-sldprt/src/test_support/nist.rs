@@ -15,12 +15,10 @@ static FTC_06: LazyLock<DecodeResult> =
 static FTC_08: LazyLock<DecodeResult> =
     LazyLock::new(|| decode("nist_ftc_08_asme1_rc_sw1802.SLDPRT"));
 
-/// The decoded NIST FTC-06 specimen.
 pub(crate) fn ftc_06() -> &'static DecodeResult {
     &FTC_06
 }
 
-/// The decoded NIST FTC-08 specimen.
 pub(crate) fn ftc_08() -> &'static DecodeResult {
     &FTC_08
 }

@@ -345,8 +345,6 @@ fn budgeted_nurbs_surface_inverse_stops_before_unbounded_patch_work() {
     assert!(budget.consumed() > 0);
 }
 
-/// The search splits a large surface only around the point, so it answers with
-/// less work than the surface has knot spans.
 #[test]
 fn a_fit_on_a_large_surface_costs_the_work_of_the_spans_near_the_point() {
     const POLES: u16 = 200;
@@ -388,8 +386,6 @@ fn a_fit_on_a_large_surface_costs_the_work_of_the_spans_near_the_point() {
     assert!(search(Point3::new(on.x, on.y, on.z + 0.1)).is_none());
 }
 
-/// Asserts that a search seeded at `seed` under `cap` work runs out of its
-/// local slice without a value, and that the session continues.
 #[track_caller]
 fn assert_seeded_search_exhausts(
     surface: &NurbsSurface,
@@ -575,8 +571,6 @@ fn nurbs_surface_local_inverse_answers_alike_whether_or_not_it_is_charged() {
     assert!(consumed > 0);
 }
 
-/// The answer of `run` under a session slice of `budget` steps, and the
-/// budget it leaves: its remainder, or `None` once exhausted.
 fn sliced_inversion(
     budget: usize,
     each_step: bool,
@@ -627,8 +621,6 @@ fn surface_inversion_with_its_point_answers_as_inversion_then_evaluation() {
     }
 }
 
-/// Paying work at once answers and charges as paying each step does, under
-/// every budget up to the complete run.
 fn answers_and_charges_as_each_step(
     run: &dyn Fn(&cadmpeg_core::decode::DecodeContext<'_>, &WorkBudget) -> String,
 ) -> usize {
@@ -649,7 +641,6 @@ fn answers_and_charges_as_each_step(
     charged
 }
 
-/// A quarter cylinder of radius 2 over a rational quadratic arc.
 fn quarter_cylinder() -> NurbsSurface {
     let half = std::f64::consts::FRAC_1_SQRT_2;
     NurbsSurface::from_lanes(
@@ -821,8 +812,6 @@ fn a_search_from_no_seed_charges_alike_whether_or_not_its_thread_has_the_grid() 
     }
 }
 
-/// A rational surface of degree four by three over uneven knots, with an
-/// interior knot of multiplicity two in `u`.
 fn rational_quartic_patch() -> NurbsSurface {
     let u_axis = NurbsSurfaceAxis::new(
         4,

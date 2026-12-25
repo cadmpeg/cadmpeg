@@ -19,9 +19,6 @@ use crate::math::distance;
 
 const EPS_VERTEX_RESIDUAL_INCREMENT: f64 = 1.0e-9;
 
-/// The largest distance of each vertex of an edge of `supports` from the
-/// lifted ends of its edges' supports and from the graph's own lifted ends,
-/// keyed by combined vertex index. The support gates read it as their radius.
 pub(super) fn endpoint_gate_residuals(
     lifts: &SupportLifts<'_, '_>,
     graph: &B5Graph,
@@ -82,9 +79,6 @@ pub(super) fn endpoint_gate_residuals(
     Ok(tolerances)
 }
 
-/// Whether the stations of each support reach the vertices of its edge within
-/// the coincidence bound of the topology contract or the vertex gap. A support on a carrier
-/// that is the cache of a construction is not compared.
 pub(super) fn stations_reach_vertices(
     lifts: &SupportLifts<'_, '_>,
     graph: &B5Graph,
@@ -122,7 +116,6 @@ pub(super) fn stations_reach_vertices(
     Ok(true)
 }
 
-/// Emit the points and vertices for every endpoint used by a transferred edge.
 pub(super) fn emit_vertices(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,

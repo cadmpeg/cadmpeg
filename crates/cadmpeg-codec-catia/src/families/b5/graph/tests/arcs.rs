@@ -12,7 +12,6 @@ use crate::test_support::test_a5a8::a8_freeform_curve_stream;
 use crate::test_support::test_b5;
 use std::collections::BTreeMap;
 
-/// A loop whose members run over `edges` with one stored control triple each.
 fn sensed_loop(controls: &[[i16; 3]]) -> B5Loop {
     let count = u32::try_from(controls.len()).expect("small loop");
     let pcurves = (0..count).map(|member| 100 + member).collect::<Vec<_>>();

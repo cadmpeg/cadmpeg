@@ -90,10 +90,6 @@ fn assert_serial_parallel_identical(ir: &CadIr, schema: StepSchema) {
     assert_eq!(par_outcome.notes, serial_outcome.notes);
 }
 
-/// Append a copy of the cube `template` whose topology ids end in `tag`. Its
-/// edges, surfaces and curves end in `carrier_tag`, and so do its first vertex
-/// and point, or all of them under `share_full_carriers`. A `carrier_tag` other
-/// than `tag` names the carriers of an earlier cube, which are shared.
 fn append_cube(
     ir: &mut CadIr,
     template: &cadmpeg_ir::document::Topology,
@@ -252,9 +248,6 @@ fn append_cube(
     }
 }
 
-/// Tiles `count` bodies/regions while sharing edge, vertex, point, curve, and
-/// surface carriers between pairs of regions so cross-chunk external references
-/// are exercised across all carrier kinds.
 fn multi_region_shared_carriers_ir(count: usize, share_full_carriers: bool) -> CadIr {
     let mut base = cadmpeg_ir::examples::unit_cube().expect("unit_cube");
     let template = base.geometry.clone();
@@ -290,10 +283,6 @@ fn multi_region_shared_carriers_ir(count: usize, share_full_carriers: bool) -> C
     base
 }
 
-/// Combines `count` blocks into ONE single shell (`6 * count` faces > 48 chunk
-/// size), sharing vertices, edges, curves, and surfaces across slice boundaries
-/// so intra-shell chunking exercises external refs, edge pcurve surface refs,
-/// and exact deterministic entity `#id` numbering.
 fn single_shell_shared_blocks_ir(count: usize) -> CadIr {
     let mut base = multi_region_shared_carriers_ir(count, true);
     let first_shell = base.geometry.shells[0].id.clone();
@@ -493,9 +482,6 @@ fn linear_nurbs_curve(axis: Vector3, span_count: usize) -> NurbsCurve {
     NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap()
 }
 
-/// Ensures multi-worker STEP export preserves the exact serial interleaving of
-/// `Approximator` surface and curve sampling when the shared pole budget is
-/// exhausted across a model with >= 64 faces.
 #[test]
 fn approximator_budget_order_matches_serial_with_multiple_workers() {
     let mut ir = multi_region_shared_carriers_ir(17, false);
@@ -1269,7 +1255,6 @@ fn self_contained_regions_with_intersections_surfaces_and_helices_match_1t_and_1
     );
 }
 
-/// Drops the shape of the first face's surface in the region's only shell.
 fn remove_first_face_surface(ir: &mut CadIr, region: usize) -> RegionId {
     let region = &ir.geometry.regions[region];
     let id = region.id.clone();
@@ -1291,8 +1276,6 @@ fn remove_first_face_surface(ir: &mut CadIr, region: usize) -> RegionId {
     id
 }
 
-/// Writes the model serially and in parallel, and returns the text after
-/// checking that the only reduced solid is `reduced`.
 fn text_with_one_reduced_region(ir: &CadIr, reduced: &RegionId) -> String {
     let ctx = write_context();
     let (serial_bytes, serial) =

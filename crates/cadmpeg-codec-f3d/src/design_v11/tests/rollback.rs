@@ -76,8 +76,6 @@ fn rollback_marker_resets_per_timeline_and_keeps_suppression() {
     assert!(losses.is_empty());
 }
 
-/// The suppression of each feature, the marker and the losses of one timeline
-/// whose items store the tails `tails`.
 fn features_of(
     scopes: &[DesignParameterScope],
     items: &[u64],

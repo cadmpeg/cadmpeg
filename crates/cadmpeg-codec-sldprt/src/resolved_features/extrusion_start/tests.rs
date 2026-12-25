@@ -11,14 +11,10 @@ use crate::records::{
 use crate::resolved_features::terminations::enrich_history_extrusion_terminations;
 use std::collections::BTreeMap;
 
-/// Where the extrusion's name record starts in the synthetic payload.
 const EXTRUSION_NAME_AT: usize = 10;
-/// Where the extrusion's block starts.
 const BLOCK_AT: usize = 100;
-/// A class token the synthetic start object uses.
 const START_TOKEN: [u8; 2] = [0xb0, 0x83];
 
-/// A display-dimension child written with a class token.
 fn dimension_child() -> Vec<u8> {
     let mut child = vec![0x4f, 0x82];
     child.extend_from_slice(&[0; 16]);
@@ -29,11 +25,8 @@ fn dimension_child() -> Vec<u8> {
     child
 }
 
-/// The first eight bytes of the extrusion's 72-byte and 76-byte blocks.
 const BLOCK_HEADER: [u8; 8] = [0, 0, 1, 0, 0, 1, 0, 0];
 
-/// The block of an extrusion: with eight zero bytes after its u32 word (76
-/// bytes) or four (72).
 fn block(with_word: bool) -> Vec<u8> {
     let mut bytes = BLOCK_HEADER.to_vec();
     bytes.extend_from_slice(&[0; 56]);
@@ -48,8 +41,6 @@ fn block(with_word: bool) -> Vec<u8> {
     bytes
 }
 
-/// The bytes of a start object of `kind`, by token: a nonzero type word is
-/// followed by a display dimension.
 fn start_object(kind: u32) -> Vec<u8> {
     let mut bytes = START_TOKEN.to_vec();
     if kind == 0 {
@@ -62,9 +53,6 @@ fn start_object(kind: u32) -> Vec<u8> {
     bytes
 }
 
-/// An extrusion payload: padding, the block, and a start object of `kind`
-/// that names its class by token or by declaration. A nonzero type word is
-/// followed by a display dimension.
 fn payload(kind: u32, declared: bool, with_word: bool) -> Vec<u8> {
     let mut payload = vec![0; BLOCK_AT];
     payload.extend(block(with_word));
@@ -92,7 +80,6 @@ fn condition_of(payload: &[u8]) -> Option<StartCondition> {
     ))
 }
 
-/// The history properties the enrichment gives the extrusion in `payload`.
 fn enriched(payload: Vec<u8>) -> BTreeMap<cadmpeg_core::text::NonBlankString, String> {
     let feature = Feature {
         id: "extrusion".into(),
@@ -227,10 +214,6 @@ fn the_74_byte_block_and_the_72_byte_block_with_its_word_precede_a_start() {
     assert_eq!(condition_of(&block72), Some(StartCondition::ProfilePlane));
 }
 
-/// A drafted block: its head with u32 `1` at +16 and the draft dimension in
-/// its pointer slot, a compact-tail look-alike inside the dimension that ends
-/// at the high half of f64 `-1.0`, then `tail` and a start object of type 5.
-/// Also where that start object starts.
 fn drafted_block(mut payload: Vec<u8>, tail: &[u8]) -> (Vec<u8>, usize) {
     payload.extend_from_slice(&BLOCK_HEADER);
     payload.extend_from_slice(&[0; 8]);
@@ -270,9 +253,6 @@ fn a_drafted_tail_precedes_a_start_whose_token_a_plain_block_gives() {
     }
 }
 
-/// A lane that declares the start class, then holds a drafted tail and an
-/// object of the class token `token`; and where the type word of that object
-/// starts.
 fn declared_lane(token: u16) -> (Vec<u8>, usize) {
     let mut payload = 0x100u32.to_le_bytes().to_vec();
     payload.extend_from_slice(DECLARATION);

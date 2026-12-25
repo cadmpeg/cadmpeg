@@ -11,7 +11,6 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_geometry::DesignWorkPointRule;
 use crate::test_support::lp_utf16;
 
-/// The `WorkPoint` construction of `scope` when the segment names no types.
 fn untyped_work_point(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -24,7 +23,6 @@ fn untyped_work_point(
     )
 }
 
-/// A `WorkPoint` scope record and its paired header.
 fn work_point_scope_record() -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());
@@ -66,9 +64,6 @@ fn parse_work_point_scope(bytes: &[u8]) -> DesignParameterScope {
     .expect("WorkPoint scope")
 }
 
-/// A `WorkPoint` stream whose class `282` point record reads inputs 56 and 57
-/// and spans 208 bytes. The offsets are those of the point record, its
-/// position, and its input count.
 fn direct_work_point_stream(
     position: [f64; 3],
     reference_type: u32,
@@ -79,10 +74,6 @@ fn direct_work_point_stream(
     (bytes, scope, offsets)
 }
 
-/// A `WorkPoint` scope record, its paired header, and one point-data record
-/// frame: the indexed header, the payload prologue with an optional property
-/// block, the class-level members of `version`, a base-level run of `inputs`
-/// references, and the second header that closes the frame.
 fn work_point_stream(
     class_tag: &str,
     version: u32,

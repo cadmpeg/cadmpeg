@@ -384,8 +384,6 @@ impl<'a> Iterator for Dictionary<'a> {
     }
 }
 
-/// Takes the bytes from the cursor to the next multiple of four from the start
-/// of the window.
 pub(super) fn take_padding<'a>(cursor: &mut View<'a>) -> Result<&'a [u8], Fault> {
     let location = cursor.location();
     cursor
@@ -396,7 +394,6 @@ pub(super) fn take_padding<'a>(cursor: &mut View<'a>) -> Result<&'a [u8], Fault>
         })
 }
 
-/// The bytes of `view` from `offset`, where `field` starts.
 fn tail<'a>(view: View<'a>, offset: usize, field: &'static str) -> Result<View<'a>, Fault> {
     let mut rest = view;
     rest.skip(offset)
@@ -407,7 +404,6 @@ fn tail<'a>(view: View<'a>, offset: usize, field: &'static str) -> Result<View<'
         })
 }
 
-/// The fault of `field`, which does not fit at the cursor of `view`.
 pub(super) fn truncated(view: View<'_>, field: &'static str) -> Fault {
     Fault::Truncated {
         field,

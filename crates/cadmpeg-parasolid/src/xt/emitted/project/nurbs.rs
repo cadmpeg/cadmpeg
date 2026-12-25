@@ -16,21 +16,10 @@ use super::{
 
 pub(crate) mod inverse;
 
-/// Weight tolerance within which two NURBS weights count as equal.
 pub(crate) const EPS_NURBS_WEIGHT: f64 = 1.0e-12;
 
-/// Relative pole roundoff factor for representation equality.
 const NURBS_POLE_ROUNDOFF_FACTOR: f64 = 256.0 * f64::EPSILON;
 
-/// The boundary isocurve of one NURBS curve on `surface`.
-///
-/// The curve equals the surface's isocurve at one fixed parameter of
-/// `fixed_axis` within the coordinate tolerance, and the isocurve's active knot
-/// range supplies the varying parameter.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn nurbs_boundary_pcurve(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -112,8 +101,6 @@ pub(crate) fn nurbs_boundary_pcurve(
     Ok(isoparametric_line_pcurve(fixed_axis, fixed))
 }
 
-/// The line pcurve of the isocurve at `fixed` on `fixed_axis` whose varying
-/// coordinate is the edge curve parameter.
 pub(crate) fn isoparametric_line_pcurve(
     fixed_axis: SurfaceParameterAxis,
     fixed: f64,
@@ -134,16 +121,6 @@ pub(crate) fn isoparametric_line_pcurve(
     }
 }
 
-/// The strict isocurve of one NURBS curve on `surface`.
-///
-/// The curve states the surface's isocurve on either axis with the surface's
-/// degree, knot vector, and poles; an axis that is a linear ruled direction or
-/// a boundary knot vector falls back to
-/// [`nurbs_boundary_pcurve`].
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn nurbs_strict_isocurve_pcurve(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -310,8 +287,6 @@ pub(crate) fn nurbs_strict_isocurve_pcurve(
     ]))
 }
 
-/// The active parameter domain of one knot vector: its `degree`-th to
-/// `count`-th knot, when the vector states a nonempty interval.
 #[must_use]
 pub(crate) fn nurbs_active_domain(knots: &[f64], degree: u32, count: usize) -> Option<[f64; 2]> {
     let degree = usize::try_from(degree).ok()?;
@@ -322,8 +297,6 @@ pub(crate) fn nurbs_active_domain(knots: &[f64], degree: u32, count: usize) -> O
     (domain[0] < domain[1]).then_some(domain)
 }
 
-/// Whether two NURBS curves are the same curve at the same parameters, within
-/// the roundoff of their poles.
 #[must_use]
 pub(crate) fn nurbs_representation_matches(
     expected: &cadmpeg_ir::geometry::nurbs::NurbsCurve,

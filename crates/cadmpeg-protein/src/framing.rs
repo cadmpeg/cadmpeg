@@ -123,7 +123,6 @@ pub fn record_frames(bytes: &[u8]) -> Result<Vec<RecordFrame>, CodecError> {
     Ok(records)
 }
 
-/// End the open record, if any, at the page that starts the next record.
 fn close_open_record(
     current: &mut Option<RecordFrame>,
     logical_offset: &mut usize,
@@ -160,8 +159,6 @@ mod tests {
         assert_eq!(frames[0].bytes(), [crate::RECORD_MARKER, b"frame"].concat());
     }
 
-    /// A stream of `pages`, each a next-page index, a used byte count, a
-    /// record-start flag, and a fill byte for its used body bytes.
     fn paged(pages: &[(i32, u16, u16, u8)]) -> Vec<u8> {
         let mut bytes = vec![0_u8; crate::STREAM_HEADER_LEN];
         let offset = crate::layout::instance_stream_header::DECLARED_SIZE;

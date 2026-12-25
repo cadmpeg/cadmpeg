@@ -73,7 +73,6 @@ macro_rules! tag {
 }
 
 impl NodeKind {
-    /// Every supported kind.
     const ALL: [Self; 26] = [
         Self::Body,
         Self::Shell,

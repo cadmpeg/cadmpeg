@@ -177,7 +177,6 @@ fn constraint_envelope_reads_with_and_without_the_trailing_word() {
     }
 }
 
-/// The content header stamps a member record carries at each version.
 fn stamps(version: u8) -> &'static [i32] {
     match version {
         0..=22 => &[],
@@ -186,8 +185,6 @@ fn stamps(version: u8) -> &'static [i32] {
     }
 }
 
-/// The shared member prefix: content header, entity flags, and the value
-/// words whose second names the owning spatial sketch.
 fn member(version: u8) -> Vec<u8> {
     let mut bytes = content_at(7, version, stamps(version));
     bytes.extend_from_slice(&0x41_u32.to_le_bytes());
@@ -199,8 +196,6 @@ fn member(version: u8) -> Vec<u8> {
     bytes
 }
 
-/// A spline with a clamped cubic curve block of four poles and a retained
-/// tail.
 fn spline(version: u8, tail: &[u8]) -> Vec<u8> {
     let mut bytes = member(version);
     bytes.extend_from_slice(&list(2, &[0x8000_0079, 0x8000_007d]));
@@ -300,7 +295,6 @@ fn spline_reads_the_curve_block_and_retains_the_tail() {
     }
 }
 
-/// A route line with its three listed points.
 fn route(version: u8) -> Vec<u8> {
     let mut bytes = member(version);
     bytes.extend_from_slice(&list(2, &[0x8000_0079, 0x8000_007d, 0x8000_0081]));
@@ -330,7 +324,6 @@ fn route_reads_the_work_axis_grammar_with_the_middle_point() {
     }
 }
 
-/// An ellipse arc with unit, square axis directions.
 fn ellipse_arc(version: u8) -> Vec<u8> {
     let mut bytes = member(version);
     bytes.extend_from_slice(&list(2, &[0x8000_0079, 0x8000_007d]));
@@ -366,7 +359,6 @@ fn ellipse_arc_reads_the_frame_radii_and_angles() {
     }
 }
 
-/// A copied curve with its value word and a retained tail.
 fn copied_curve(version: u8, tail: &[u8]) -> Vec<u8> {
     let mut bytes = member(version);
     bytes.extend_from_slice(&list(2, &[0x8000_0079, 0x8000_007d]));

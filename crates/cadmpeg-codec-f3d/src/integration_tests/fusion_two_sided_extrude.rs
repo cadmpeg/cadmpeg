@@ -23,8 +23,6 @@ fn decoded() -> serde_json::Value {
     wire(result.ir())
 }
 
-/// The interval of the solid along the profile normal. The sketch lies on XY,
-/// so this is the z range of the body.
 fn span(ir: &serde_json::Value, extrude: &serde_json::Value) -> (f64, f64) {
     let direction = &extrude["direction"];
     assert_eq!(direction["kind"], "profile_normal", "{extrude}");
@@ -62,8 +60,6 @@ fn two_sided_distances_of_every_sign_pair_span_the_final_bodies() {
     }
 }
 
-/// Side one is 3 mm along +Z from the top face of a 10 mm block, and side two
-/// ends at the bottom face.
 #[test]
 fn a_distance_and_a_face_target_end_the_two_sides() {
     let bytes = include_bytes!("../../../../corpus/f3d/extrude_distance_then_face.f3d");
@@ -102,8 +98,6 @@ fn a_distance_and_a_face_target_end_the_two_sides() {
     assert_eq!(words, [expected]);
 }
 
-/// Draft and wall thickness are native options of a typed Extrude that does
-/// not state all its members.
 #[test]
 fn drafted_and_wall_thickness_extrudes_keep_their_native_options() {
     let ir = decoded();

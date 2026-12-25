@@ -13,36 +13,28 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterVa
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::scalar::{Angle, Length};
 
-/// The depth the scalar stores, in metres, which `12.35` shows.
 const DEPTH_M: f64 = 0.012_345_678;
 
 const EPS_VALUE: f64 = 1.0e-9;
 
-/// A feature of the part: its Keywords element, name and type.
 struct Owner {
     element: &'static str,
     name: &'static str,
     kind: &'static str,
 }
 
-/// A boss extrusion, whose `D1` is a length.
 const BOSS: Owner = Owner {
     element: "Extrusion",
     name: "Boss",
     kind: "BossExtrude",
 };
 
-/// A sketch, whose `D1` no feature dimension types.
 const SKETCH: Owner = Owner {
     element: "Feature",
     name: "Sketch1",
     kind: "ProfileFeature",
 };
 
-/// The `D1` parameter and the notes of a part in millimetres, whose units
-/// table states two decimal places, with one boss extrusion whose `D1`
-/// Keywords shows as `display`, whose decoder parameter holds `reading`,
-/// and whose extrusion holds the scalars `named` under `D1`.
 fn dimension(
     display: &str,
     reading: Stored,
@@ -51,10 +43,6 @@ fn dimension(
     dimension_of(&BOSS, display, reading, named, (&[], &[]))
 }
 
-/// As [`dimension`], of the feature `owner`, where the decoder bound the
-/// dimensions of `records` to a PMI record and the equation manager confirms
-/// the metres it stores beside its others (see
-/// [`parameters_with_scalars_and_records`]).
 fn dimension_of(
     owner: &Owner,
     display: &str,
@@ -96,14 +84,10 @@ fn dimension_of(
     (parameter, notes)
 }
 
-/// The depth parameter of a part whose decoder parameter holds the
-/// display's number `12.35`.
 fn depth(named: &[NamedScalar]) -> (DesignParameter, Vec<cadmpeg_ir::report::loss::LossNote>) {
     dimension("12.35", Stored::Length(Length::new(12.35).unwrap()), named)
 }
 
-/// The angle parameter of a part whose decoder parameter holds the
-/// display's number `degrees`, shown as `display`.
 fn angle(
     display: &str,
     degrees: f64,
@@ -116,8 +100,6 @@ fn angle(
     )
 }
 
-/// A scalar whose record states no parameter class, of archive class
-/// `class`, storing `value`.
 fn unclassed(value: f64, class: Option<ArchiveParameterClass>) -> NamedScalar {
     NamedScalar {
         stated: None,
@@ -127,7 +109,6 @@ fn unclassed(value: f64, class: Option<ArchiveParameterClass>) -> NamedScalar {
     }
 }
 
-/// A scalar whose record states the length `metres`.
 fn stated_length(metres: f64) -> NamedScalar {
     NamedScalar {
         stated: Some(Statement::Parameter(StatedParameter::Length(metres))),
@@ -137,7 +118,6 @@ fn stated_length(metres: f64) -> NamedScalar {
     }
 }
 
-/// The number of a parameter's value, of kind `quantity`.
 fn number(parameter: &DesignParameter, quantity: Quantity) -> f64 {
     assert_eq!(
         parameter.kind,
@@ -150,8 +130,6 @@ fn number(parameter: &DesignParameter, quantity: Quantity) -> f64 {
     value.get()
 }
 
-/// Whether the notes name the display's rounded number and the class-unread
-/// reading.
 fn charged(notes: &[cadmpeg_ir::report::loss::LossNote]) -> (bool, bool) {
     (
         note_of(notes, SldprtLossCode::DesignParameterDisplayRounded).is_some(),

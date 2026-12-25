@@ -38,8 +38,6 @@ pub const ARC_SWEEPS: [f64; 5] = [
     3.2,
 ];
 
-/// The angle in radians on the source curve at which the trim of
-/// [`ArcCurve::Trimmed`] and of [`ArcCurve::TrimmedEllipse`] starts.
 const TRIM_START: f64 = 1.0;
 
 /// How a model states the curve of an [`Arc`].
@@ -214,7 +212,6 @@ impl Arc {
         self.clockwise != self.against
     }
 
-    /// Add `curve` as the part of `source` that a trim keeps.
     fn push_trimmed(&self, ir: &mut CadIr, curve: &CurveId, source: SolvedCurveGeometry) {
         let source_id: CurveId = id(CurveId::mint, "curve", "source");
         let subset = SubsetCurveConstruction::try_new(
@@ -238,7 +235,6 @@ impl Arc {
             .expect("the trim defines the curve");
     }
 
-    /// The vertices, the curve and the edge of the arc.
     fn model(&self) -> CadIr {
         let mut ir = CadIr::empty();
         let end = self.at(1.0);
@@ -311,8 +307,6 @@ impl Arc {
     }
 }
 
-/// The reference direction of a curve whose angle [`TRIM_START`] is the angle 0
-/// of an [`Arc`].
 fn before_the_trim() -> Vector3 {
     Vector3::new(TRIM_START.cos(), -TRIM_START.sin(), 0.0)
 }
@@ -344,7 +338,6 @@ fn circle(axis: Vector3) -> SolvedCurveGeometry {
     circle_from(axis, along_x())
 }
 
-/// The circle whose angle 0 lies along `reference`.
 fn circle_from(axis: Vector3, reference: Vector3) -> SolvedCurveGeometry {
     SolvedCurveGeometry::Circle(
         CircleCurve::try_new(origin(), axis, reference, ARC_RADIUS).expect("a circle"),
@@ -371,7 +364,6 @@ fn push_curve(
     });
 }
 
-/// The source of a curve that only defines another one.
 fn support() -> SourceObjectAssociation {
     SourceObjectAssociation {
         format: cadmpeg_ir::codec_id!("step"),

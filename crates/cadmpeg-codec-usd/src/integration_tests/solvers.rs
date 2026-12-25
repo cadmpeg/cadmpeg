@@ -6,7 +6,6 @@ use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
 
 use crate::test_support::{decode, encode, solver_value};
 
-/// Relative agreement of a binary32 attribute with its scaled value.
 const FLOAT_TOLERANCE: f64 = 1e-6;
 
 fn close(found: f64, expected: f64) -> bool {
@@ -91,7 +90,6 @@ def Xform "Arm" (
 }
 "#;
 
-/// The settings record of schema `schema` and the solver it names.
 fn settings_of<'ir>(ir: &'ir cadmpeg_ir::CadIr, schema: &str) -> &'ir SolverSettings {
     ir.model
         .solver_settings
@@ -100,8 +98,6 @@ fn settings_of<'ir>(ir: &'ir cadmpeg_ir::CadIr, schema: &str) -> &'ir SolverSett
         .unwrap_or_else(|| panic!("no {schema} settings"))
 }
 
-/// The Newton and `MuJoCo` schemas decode as the settings of their solvers in
-/// IR units, and the mimic relationship names the leader joint feature.
 #[test]
 fn newton_and_mujoco_settings_decode_in_ir_units() {
     let result = decode(NEWTON_ARM);
@@ -181,8 +177,6 @@ fn newton_and_mujoco_settings_decode_in_ir_units() {
     );
 }
 
-/// A write keeps the Newton and `MuJoCo` schemas on the joint prims, in layer
-/// units, and a read of the written layer gives the same settings.
 #[test]
 fn newton_and_mujoco_settings_survive_a_write() {
     let first = decode(NEWTON_ARM);
@@ -310,9 +304,6 @@ def Xform "Arm" (
 }
 "#;
 
-/// `NewtonArticulationRootAPI` applies `PhysicsArticulationRootAPI`: the
-/// prim is an articulation root, and its Newton settings target the
-/// articulation.
 #[test]
 fn a_newton_articulation_root_is_an_articulation() {
     let result = decode(BUILT_INS);
@@ -332,8 +323,6 @@ fn a_newton_articulation_root_is_an_articulation() {
     );
 }
 
-/// `MjcJointAPI` applies `NewtonJointAPI` and `MjcEqualityJointAPI` applies
-/// `NewtonMimicAPI`: the properties of the built-in schemas are read.
 #[test]
 fn the_newton_properties_of_mujoco_joint_schemas_are_read() {
     let result = decode(BUILT_INS);

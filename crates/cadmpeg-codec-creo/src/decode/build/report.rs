@@ -65,7 +65,6 @@ pub(in super::super) fn has_transferred_geometry(ir: &CadIr, sections: &[Section
         || !ir.model.tessellations.is_empty()
 }
 
-/// Build the decode body from the entry point's one dialect classification.
 pub(in super::super) fn build_report(
     scan: &ContainerScan,
     classification: &crate::dialect::DialectClassification,

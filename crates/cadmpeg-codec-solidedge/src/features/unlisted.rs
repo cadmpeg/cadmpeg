@@ -27,7 +27,6 @@ pub(super) fn predecessor(part: &Object<'_>) -> Option<u32> {
     View::u32_le_at(part.bytes, end.checked_add(feature_predecessor::PREVIOUS)?)
 }
 
-/// The object `id` where it is of the class `class`.
 fn of_class<'a>(
     cluster: &Cluster<'a>,
     types: &TypeTable,
@@ -39,15 +38,11 @@ fn of_class<'a>(
         .filter(|object| types.class_name(object.form, object.flags) == Some(class))
 }
 
-/// An atomic group of child/result parts: either all belong to the predecessor
-/// chain (together with any result groups), or none do.
 struct AtomicGroup {
     groups: Vec<u32>,
     parts: BTreeMap<u32, u32>,
 }
 
-/// The parts of `named` reachable from `chain` along the predecessor chain,
-/// computed with a local BFS without cloning `chain`.
 pub(super) fn reachable_atomic(
     named: &BTreeMap<u32, u32>,
     chain: &BTreeSet<u32>,
@@ -169,10 +164,6 @@ fn procedure_entries(owner: &Object<'_>) -> Option<Vec<u32>> {
         .collect()
 }
 
-/// The number of feature objects of each kind that neither `listed` nor
-/// `apart` holds, and how many of them are held directly by a `PROCEDURE`
-/// owner. A group accounts for its carrier part, its results, and its child
-/// hole parts along the predecessor chain.
 fn unlisted(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -277,8 +268,6 @@ fn unlisted(
     (kinds, procedural_count)
 }
 
-/// Charge the feature objects that the feature list omits, and the stored
-/// design bodies that no active listed feature creates.
 pub(super) fn charge(
     cluster: &Cluster<'_>,
     types: &TypeTable,

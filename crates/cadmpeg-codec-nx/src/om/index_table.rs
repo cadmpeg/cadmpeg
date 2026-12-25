@@ -72,8 +72,6 @@ impl<'a> DescendingU32Edges<'a> {
     }
 }
 
-/// `first` precedes the remaining whole words; the terminal word bounds source.
-/// Monotonicity and the source bound make each record range infallible.
 #[derive(Debug, Clone, Copy)]
 struct IndexRecords<'a> {
     source: &'a [u8],
@@ -98,7 +96,6 @@ impl<'a> IndexRecords<'a> {
     }
 }
 
-/// Fixed-table identities and record intervals have the same number of words.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FixedIndex<'a> {
     index_start: usize,

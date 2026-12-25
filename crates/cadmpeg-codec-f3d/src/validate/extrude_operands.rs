@@ -28,11 +28,6 @@ pub(super) fn one_sided_face_target_lacks_only_its_termination(
             .map(Some))
 }
 
-/// Validate Extrude profile, operation, start, and extent operand agreement.
-/// The body operands are design-intent records, so the operation is checked
-/// against them only in a document that holds them. In a boolean Extrude
-/// whose profile group closes, an unclosed group stands for the body-operand
-/// group.
 pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let parameters_by_index = &ctx.parameters_by_index;

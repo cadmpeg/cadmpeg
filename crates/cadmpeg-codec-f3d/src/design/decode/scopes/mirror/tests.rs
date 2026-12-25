@@ -184,8 +184,6 @@ fn marked(bytes: &mut Vec<u8>, record: u32) {
     bytes.extend_from_slice(&[0; 6]);
 }
 
-/// A Mirror scope prefix in its expanded or compact form and its settings
-/// record.
 fn mirror_with_settings(expanded: bool, combine: u8, plane_group: u32) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"300", 10);

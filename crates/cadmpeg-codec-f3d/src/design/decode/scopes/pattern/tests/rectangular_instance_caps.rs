@@ -56,7 +56,6 @@ fn rectangular_instance_fixture() -> (
     (bytes, records, scope, construction)
 }
 
-/// The instance search over `bytes` under the caps that `limit` gives.
 fn instance_search(
     bytes: &[u8],
     scope: &DesignParameterScope,

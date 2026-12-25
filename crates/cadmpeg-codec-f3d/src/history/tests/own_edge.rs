@@ -11,12 +11,10 @@ use crate::history_records::{
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 
-/// Two faces of a sheet, each with one free edge, and their common edge.
 const FACES: [i64; 2] = [10, 20];
 const FREE: [i64; 2] = [30, 32];
 const COMMON: i64 = 31;
 
-/// The sheet with a name on each face, and the name `edge` on each of `named`.
 fn sheet(named: &[i64]) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology {
         faces: FACES.to_vec().into(),
@@ -77,15 +75,11 @@ const REFERENCES: [Names<'static>; 3] = [
     &[("second", &[50])],
 ];
 
-/// The program of a recipe whose prelude counts one face.
 const FREE_EDGE: [i32; 19] = [
     0, -1, 1, 1, -1, 2, -1, 1, 1, -1, 0, 0, -1, 1, 1, -1, 0, 0, -1,
 ];
-/// The program of a recipe whose prelude counts two faces.
 const TWO_FACES: [i32; 17] = [0, -1, 2, 1, -1, 2, -1, 1, -1, 2, 1, -1, 2, -1, 0, 0, -1];
 
-/// The edge that a `Loft` recipe `program` selects where `named` carry the
-/// name of its reference to the edge.
 fn selected(program: &[i32], named: &[i64]) -> Option<i64> {
     let (edge, notes) = selected_in(DesignFeatureKind::Loft, program, &REFERENCES, sheet(named));
     assert!(notes.is_empty(), "{notes:?}");
@@ -103,8 +97,6 @@ fn selected_in(
     (operand.resolved_edge_slot, notes)
 }
 
-/// The sheet whose first free edge carries the name `edge`, and whose second
-/// face and its free edge carry the names of the first ones under `reference`.
 fn sheet_with_second_names(reference: i64) -> AsmHistoricalTopology {
     let mut topology = sheet(&[FREE[0]]);
     let second = topology
@@ -205,8 +197,6 @@ fn a_recipe_that_counts_two_faces_names_their_common_edge() {
 
 const FIRST_NAME: &str = "history.edge-first-name-assumed";
 
-/// The prefix references whose edge and first face have the names of both
-/// Design references of [`sheet_with_second_names`]`(60)`.
 const TWO_NAMES: [Names<'static>; 3] = [
     &[("edge", &[50, 60])],
     &[("first", &[50, 60])],

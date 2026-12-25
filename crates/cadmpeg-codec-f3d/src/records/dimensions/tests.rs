@@ -377,8 +377,6 @@ fn annotation_frame_empty_metadata_validates_wire_offsets_and_operand_shape() {
     assert!(Frame::try_new(ambiguous).is_err());
 }
 
-/// The draft of `draft` with every reference spelled as a 51-byte typed
-/// local reference.
 fn typed_draft(base: u64) -> Draft {
     let mut typed = draft(base);
     for (ordinal, operand) in typed.operands.iter_mut().enumerate() {

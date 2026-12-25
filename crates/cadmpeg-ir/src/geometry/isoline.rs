@@ -50,7 +50,6 @@ pub struct IsolineCurve {
 }
 
 impl IsolineCurve {
-    /// A curve that has the surface parameter as its own.
     pub(crate) const fn on_surface_parameter(geometry: SolvedCurveGeometry) -> Self {
         Self {
             geometry,

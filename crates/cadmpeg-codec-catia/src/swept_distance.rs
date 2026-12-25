@@ -11,17 +11,11 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::display_mesh::TopologyIndex;
 
-/// Sections of one knot span, and of one eighth of a conic.
 const SPAN_SECTIONS: usize = 16;
-/// Local minima of the section distances that are refined.
 const REFINED_MINIMA: usize = 4;
-/// Bound of the way that a section travels to its neighbor, as a multiple of
-/// the distance between the two. The way is an arc, and its chord is shorter.
 const TRAVEL_BOUND: f64 = 2.0;
-/// Bisection steps of one refinement.
 const REFINEMENT_STEPS: usize = 48;
 
-/// A swept carrier and its sections at sampled sweep parameters.
 pub(crate) struct SweptCarrier<'a> {
     sweep: Sweep<'a>,
     sections: Vec<(f64, Section)>,
@@ -42,7 +36,6 @@ enum Sweep<'a> {
     RollingBall(&'a ProceduralSurfaceDefinition),
 }
 
-/// The part of a carrier at one parameter of its profile or spine.
 #[derive(Clone, Copy)]
 enum Section {
     /// A line or a circle through a profile point.
@@ -52,7 +45,6 @@ enum Section {
 }
 
 impl<'a> SweptCarrier<'a> {
-    /// The swept carrier of `geometry`, or `None` for another carrier.
     pub(crate) fn new(
         ctx: &DecodeContext<'_>,
         topology: &TopologyIndex<'a>,
@@ -133,7 +125,6 @@ impl<'a> SweptCarrier<'a> {
         }))
     }
 
-    /// Whether `point` lies on the carrier within `allowance`.
     pub(crate) fn holds(
         &self,
         ctx: &DecodeContext<'_>,
@@ -143,7 +134,6 @@ impl<'a> SweptCarrier<'a> {
         Ok(self.nearest(ctx, point, Some(allowance))? <= allowance)
     }
 
-    /// Distance of `point` from the carrier.
     pub(crate) fn distance(
         &self,
         ctx: &DecodeContext<'_>,
@@ -152,9 +142,6 @@ impl<'a> SweptCarrier<'a> {
         self.nearest(ctx, point, None)
     }
 
-    /// The least distance that the search finds. With an `allowance`, it stops
-    /// at the first distance within it and leaves out sections that cannot come
-    /// that near.
     fn nearest(
         &self,
         ctx: &DecodeContext<'_>,
@@ -202,8 +189,6 @@ impl<'a> SweptCarrier<'a> {
         Ok(nearest)
     }
 
-    /// The nearest local minima of the section distances that can come within
-    /// `allowance` on the way to a neighbor section.
     fn refined_minima(&self, distances: &[f64], allowance: Option<f64>) -> Vec<usize> {
         let mut minima = (0..distances.len())
             .filter(|&index| {
@@ -220,7 +205,6 @@ impl<'a> SweptCarrier<'a> {
     }
 }
 
-/// The distinct knots of a spline, or eighths of a turn of a conic.
 fn profile_breaks(profile: &SolvedCurveGeometry) -> Vec<f64> {
     match profile {
         SolvedCurveGeometry::Nurbs(nurbs) => {
@@ -265,8 +249,6 @@ impl Sweep<'_> {
         }
     }
 
-    /// The largest distance of the stored points of `to` from the section
-    /// `from`, and of corresponding points of two arcs.
     fn step(&self, from: &Section, to: &Section) -> f64 {
         match (from, to) {
             (Section::Arc(from), Section::Arc(to)) => from
@@ -302,7 +284,6 @@ impl Sweep<'_> {
     }
 }
 
-/// Distance of `point` from the arc through `start`, `middle`, and `end`.
 fn arc_distance([start, middle, end]: [Point3; 3], point: Point3) -> f64 {
     let ends = point.distance(start).min(point.distance(end));
     let [chord, whole] = [middle.vector_from(start), end.vector_from(start)];

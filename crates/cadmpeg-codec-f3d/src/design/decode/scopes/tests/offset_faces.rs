@@ -21,9 +21,6 @@ fn fixture(count: u32, marker_one: bool, tail_length: usize) -> (Vec<u8>, usize)
     ordered_fixture(count, marker_one, tail_length, false)
 }
 
-/// An `OffsetFaces` scope whose ordered references name the face group 301
-/// and its members 302, 303, ..., and the distance scalar 71 either last or,
-/// with `distance_first`, first.
 fn ordered_fixture(
     count: u32,
     marker_one: bool,

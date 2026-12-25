@@ -20,7 +20,6 @@ use super::{assert_no_design_findings, ROOT};
 use crate::history::configuration::ConfigurationSamples;
 use crate::loss::SldprtLossCode;
 
-/// Reproject with the parameter histories used by the decoder.
 pub(in crate::design_v11) fn project_from(
     ir: &mut CadIr,
     histories: &[crate::records::FeatureHistory],
@@ -39,7 +38,6 @@ pub(in crate::design_v11) fn project_from(
     project_from_read(ir, &read, histories, parameter_histories, lanes, equations)
 }
 
-/// Reproject from explicit decoder-owned readings.
 pub(super) fn project_read(
     ir: &mut CadIr,
     read: &crate::design_read::DesignRead,
@@ -446,10 +444,6 @@ fn a_sketch_no_timeline_feature_lists_is_owned_by_a_member_of_one_group() {
     assert_no_design_findings(&ir);
 }
 
-/// A marker sketch that stays unbound beside the feature's stream sketch
-/// carries no name, so the feature minted to own it holds no name and no
-/// stored record: the name of the native sketch feature stays on that
-/// feature alone.
 #[test]
 fn an_unnamed_unbound_sketch_is_owned_by_an_unnamed_feature() {
     const EXTRA: &str = "sldprt:model:sketch#markers:lane:9";
@@ -598,9 +592,6 @@ fn a_part_without_history_states_its_sketches_in_one_group_with_its_bodies_unpro
     assert_no_design_findings(&ir);
 }
 
-/// A sketch under the annotations node, which no timeline feature restates,
-/// is the operation of its own feature in the root `Group`: that feature is
-/// a design feature, and it owns the sketch's dimensions.
 #[test]
 fn a_sketch_under_the_annotations_node_is_a_group_member_that_owns_its_dimensions() {
     let ir = super::part_with_history(

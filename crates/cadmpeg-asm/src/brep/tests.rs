@@ -524,8 +524,6 @@ fn saved_top_level_edge_projects_as_a_wire_body() {
     assert_eq!(brep.curves.len(), 1);
 }
 
-/// A cone closed by a disk. The apex loop is one null-curve edge whose two
-/// vertex references name the apex vertex.
 pub(in crate::brep) const CONE_WITH_POINT_APEX_SAT: &[u8] = b"23200 0 1 0 \n\
 14 cadmpeg-tests 4 ACIS 0 \n\
 1 1e-06 1e-10 \n\
@@ -683,9 +681,6 @@ fn null_curve_edge_between_distinct_vertices_stays_curveless() {
     .expect("fixture is within the service input limit");
 }
 
-/// Emit the attributes of `records` into `brep`, whose entities are the
-/// `(record position, emitted kind)` pairs of `emitted`, and return the indices
-/// of the emitted attribute records.
 fn emit_attributes(
     brep: &mut AsmBrep,
     records: &[Record],
@@ -1151,12 +1146,12 @@ fn record(bytes: &mut Vec<u8>, name: &str, fields: &[i64]) {
 #[test]
 fn generated_subshell_hierarchy_flattens_faces_onto_shell() {
     let mut bytes = Vec::new();
-    record(&mut bytes, "asmheader", &[]); // 0
-    record(&mut bytes, "shell", &[-1, -1, -1, -1, 2, -1, -1, -1]); // 1
-    record(&mut bytes, "subshell", &[-1, -1, -1, 1, -1, 3, 4, -1]); // 2
-    record(&mut bytes, "subshell", &[-1, -1, -1, 2, -1, -1, 5, -1]); // 3
-    record(&mut bytes, "face", &[-1, -1, -1, -1, -1, 1, 2]); // 4
-    record(&mut bytes, "face", &[-1, -1, -1, -1, -1, 3, 3]); // 5
+    record(&mut bytes, "asmheader", &[]);
+    record(&mut bytes, "shell", &[-1, -1, -1, -1, 2, -1, -1, -1]);
+    record(&mut bytes, "subshell", &[-1, -1, -1, 1, -1, 3, 4, -1]);
+    record(&mut bytes, "subshell", &[-1, -1, -1, 2, -1, -1, 5, -1]);
+    record(&mut bytes, "face", &[-1, -1, -1, -1, -1, 1, 2]);
+    record(&mut bytes, "face", &[-1, -1, -1, -1, -1, 3, 3]);
 
     let records = crate::test_support::sab::frame(&bytes, 0, bytes.len(), RefWidth::Eight)
         .expect("generated subshell bytes must frame");
@@ -1185,13 +1180,13 @@ fn generated_subshell_hierarchy_flattens_faces_onto_shell() {
 #[test]
 fn subshell_wires_project_onto_the_nearest_shell() {
     let mut bytes = Vec::new();
-    record(&mut bytes, "asmheader", &[]); // 0
-    record(&mut bytes, "shell", &[-1, -1, -1, -1, 2, -1, 4, -1]); // 1
-    record(&mut bytes, "subshell", &[-1, -1, -1, 1, -1, 3, -1, 5]); // 2
-    record(&mut bytes, "subshell", &[-1, -1, -1, 2, -1, -1, -1, 6]); // 3
-    record(&mut bytes, "wire", &[]); // 4
-    record(&mut bytes, "wire", &[]); // 5
-    record(&mut bytes, "wire", &[]); // 6
+    record(&mut bytes, "asmheader", &[]);
+    record(&mut bytes, "shell", &[-1, -1, -1, -1, 2, -1, 4, -1]);
+    record(&mut bytes, "subshell", &[-1, -1, -1, 1, -1, 3, -1, 5]);
+    record(&mut bytes, "subshell", &[-1, -1, -1, 2, -1, -1, -1, 6]);
+    record(&mut bytes, "wire", &[]);
+    record(&mut bytes, "wire", &[]);
+    record(&mut bytes, "wire", &[]);
 
     let records = crate::test_support::sab::frame(&bytes, 0, bytes.len(), RefWidth::Eight)
         .expect("generated subshell-wire bytes must frame");
@@ -1417,9 +1412,6 @@ fn append_preserves_body_ordinals_within_each_source_brep() {
     );
 }
 
-/// The ASM join maps are projections of the key records, not wire keys: a
-/// document that restates one is refused by name, and a document without it
-/// reads.
 #[test]
 fn a_restated_join_map_names_no_wire_key() {
     let brep = AsmBrep::default();
@@ -1441,7 +1433,6 @@ fn a_restated_join_map_names_no_wire_key() {
     }
 }
 
-/// The projections the readers build come from one place.
 #[test]
 fn the_join_projections_read_the_key_records() {
     let face = FaceId::mint("asm:test:face#1".to_string()).expect("identity grammar");

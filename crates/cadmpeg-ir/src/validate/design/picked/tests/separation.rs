@@ -21,7 +21,6 @@ fn across() -> Vector3 {
     Vector3::new(1.0, 0.0, 0.0)
 }
 
-/// The number of findings with the support face on `geometry`.
 fn off(geometry: SolvedSurfaceGeometry) -> usize {
     let (mut ir, floor) = top_on_floor();
     set_surface(&mut ir, floor, geometry);
@@ -39,8 +38,6 @@ fn torus(major: f64, minor: f64) -> SolvedSurfaceGeometry {
     SolvedSurfaceGeometry::Torus(torus)
 }
 
-/// The cone about the vertical axis through the cube's middle whose section
-/// at height `base` has major radius `radius`.
 pub(super) fn cone(base: f64, radius: f64, ratio: f64, half_angle: f64) -> SolvedSurfaceGeometry {
     let origin = Point3::new(5.0, 5.0, base);
     let cone = ConeSurface::try_new(origin, up(), across(), radius, ratio, half_angle).unwrap();
@@ -68,8 +65,6 @@ fn a_patch_support_on_a_cone_meets_its_boundary_curve() {
     assert_eq!(off(cone(10.0, 30.0, 0.5, 0.2)), 1);
 }
 
-/// The bilinear NURBS patch over the cube's square at height `z`, with the
-/// pole weights `weights`.
 pub(super) fn sheet(z: f64, weights: Option<Vec<Vec<f64>>>) -> SolvedSurfaceGeometry {
     let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
     let poles = vec![
@@ -94,7 +89,6 @@ fn a_patch_support_on_a_nurbs_surface_meets_its_boundary_curve() {
     );
 }
 
-/// `geometry` placed by the translation `dz` along the vertical.
 fn raised(geometry: SolvedSurfaceGeometry, dz: f64) -> SolvedSurfaceGeometry {
     let rows = [
         [1.0, 0.0, 0.0, 0.0],

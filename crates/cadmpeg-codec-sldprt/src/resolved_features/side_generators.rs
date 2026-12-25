@@ -28,8 +28,6 @@ use crate::records::{
     LineSides, SketchInputEntity, SketchInputKind,
 };
 
-/// Distance within which two profile endpoints are one corner, in the units
-/// of the sketch.
 const EPS_SAME_CORNER: f64 = 1.0e-6;
 
 /// Classes of the `*SurfIdRep_c` family whose first object of a lane is
@@ -45,9 +43,6 @@ const END_CLASSES: [&str; 2] = ["moEndFaceSurfIdRep_c", "moEndFace3IntSurfIdRep_
 /// (bit 15 clear), by lane id ([`crate::resolved_features::hops::SelectionHops`]).
 pub(crate) type LaneTagClasses = HashMap<String, HashMap<u16, String>>;
 
-/// The classes of the instance cells of a lane's generated-surface
-/// identities: whether each cell's class is a side-face class, and the
-/// offsets of the side-face identities declared inline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceClasses {
     /// Each classified cell, `true` where its class is a side-face class.
@@ -58,27 +53,12 @@ pub(crate) struct SurfaceClasses {
 }
 
 impl SurfaceClasses {
-    /// The classes of the instance cells of `lane`.
-    ///
-    /// Each class of the surface-identity family whose first identity the
-    /// lane declares inline takes, in stream order, the next instance cell in
-    /// ascending order among the cells the lane's identities carry, where
-    /// that cell is first used after the inline identity. A class declared
-    /// after the first use of every cell takes none. Where the classes and
-    /// cells do not pair one to one, `tags`, the classes that the lane's
-    /// identity hops give their tags, name the cells. A lane that holds no
-    /// side-face cell states none.
     pub(crate) fn of(lane: &FeatureInputLane, tags: Option<&HashMap<u16, String>>) -> Option<Self> {
         Self::inline_classes(lane)
             .or_else(|| Self::anchored_classes(lane))
             .or_else(|| Self::tagged_classes(lane, tags?))
     }
 
-    /// The classes `tags` gives the cells of the lane's identities. A cell
-    /// whose tag `tags` does not name stays unclassified. Where the lane
-    /// declares a side-face class, the identity declared inline after the
-    /// declaration is a side face; a lane whose declaration has no such
-    /// identity states none.
     fn tagged_classes(lane: &FeatureInputLane, tags: &HashMap<u16, String>) -> Option<Self> {
         let mut cells = BTreeMap::new();
         for cell in lane
@@ -243,8 +223,6 @@ impl SurfaceClasses {
         })
     }
 
-    /// Whether `identity` is a side-face identity of a lane with these
-    /// classes, `None` where its cell has no class.
     fn is_side(&self, identity: &FeatureInputGeneratedSurfaceIdentity) -> Option<bool> {
         match last_instance(identity) {
             Some(cell) => self.cells.get(&cell).copied(),
@@ -252,8 +230,6 @@ impl SurfaceClasses {
         }
     }
 
-    /// Whether `cell` is classified as a side-face cell, `None` where it has
-    /// no class.
     #[cfg(test)]
     pub(crate) fn side_cell(&self, cell: u16) -> Option<bool> {
         self.cells.get(&cell).copied()
@@ -277,7 +253,6 @@ fn last_instance(identity: &FeatureInputGeneratedSurfaceIdentity) -> Option<u16>
         .and_then(|component| component.instance)
 }
 
-/// One 92-byte line record of an extruded polygon.
 #[derive(Debug, Clone)]
 struct Record {
     sides: LineSides,
@@ -286,9 +261,6 @@ struct Record {
     read: Option<([f64; 2], [f64; 2], SketchEntityId)>,
 }
 
-/// The local identifier of the side face each record sweeps, where the rule
-/// settles it. `records` is in stream order, `sides` the side identifiers of
-/// the extrusion.
 fn join(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> {
     let none = vec![None; records.len()];
     let Some((last, others)) = records.split_last() else {
@@ -310,10 +282,8 @@ fn join(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> {
     named.faces
 }
 
-/// The side identifier that a side word of `1` beside an identity states.
 const DIRECT_FORM_FACE: u32 = 1;
 
-/// The side face that the words of a curve record state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StatedFace {
     Explicit(u32),
@@ -331,7 +301,6 @@ fn stated_face(sides: LineSides) -> Option<StatedFace> {
     })
 }
 
-/// The side faces that the curve records of an extrusion name.
 struct NamedFaces {
     /// The face of each record.
     faces: Vec<Option<u32>>,
@@ -362,8 +331,6 @@ impl NamedFaces {
         Self { faces, sound }
     }
 
-    /// The one record that names no face and the one side face that no record
-    /// names.
     fn last(&self, sides: &BTreeSet<u32>) -> Option<(usize, u32)> {
         if !self.sound {
             return None;
@@ -375,8 +342,6 @@ impl NamedFaces {
     }
 }
 
-/// Whether the read lines of consecutive records share a corner, the last
-/// record with the first.
 fn contour_closes(records: &[Record]) -> bool {
     let same = |a: [f64; 2], b: [f64; 2]| {
         (a[0] - b[0]).abs() <= EPS_SAME_CORNER && (a[1] - b[1]).abs() <= EPS_SAME_CORNER
@@ -394,7 +359,6 @@ fn contour_closes(records: &[Record]) -> bool {
             .all(|(left, right)| shares(left, right))
 }
 
-/// The faces of `records` where they form a closed polygon, else none.
 fn polygon_faces(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> {
     if contour_closes(records) {
         join(records, sides)
@@ -466,7 +430,6 @@ fn linked_polygon_faces(
     faces.iter().all(Option::is_some).then_some(faces)
 }
 
-/// Two endpoints of a line or bounded arc in sketch coordinates.
 fn curve_endpoints(
     geometry: &crate::design_read::sketches::SketchGeometry,
 ) -> Option<([f64; 2], [f64; 2])> {
@@ -493,7 +456,6 @@ fn curve_endpoints(
     }
 }
 
-/// Converts a raw `CurveSideTail` into `LineSides` for the marker-stream join.
 fn tail_line_sides(tail: CurveSideTail) -> LineSides {
     let direct_form =
         tail.next_side == DIRECT_FORM_FACE && tail.identity != 0 && tail.identity != u32::MAX;
@@ -503,7 +465,6 @@ fn tail_line_sides(tail: CurveSideTail) -> LineSides {
     }
 }
 
-/// Extracts `(lane_key, record_offset)` from a `:record:{offset}` entity id.
 fn record_id_lane_and_offset(id: &SketchEntityId) -> Option<(&str, usize)> {
     let rest = id
         .as_str()
@@ -513,7 +474,6 @@ fn record_id_lane_and_offset(id: &SketchEntityId) -> Option<(&str, usize)> {
     Some((lane_key, offset.parse().ok()?))
 }
 
-/// Finds the lane whose `:record:{offset}` id suffix matches `entities`.
 fn record_lane<'l>(
     entities: &[&SketchEntity],
     lanes: &'l [FeatureInputLane],
@@ -544,7 +504,6 @@ fn zero_tail_geometry_line(payload: &[u8], offset: usize) -> bool {
         })
 }
 
-/// The sketch whose profile each record of `read` names.
 fn profile_sketches(read: &DesignRead) -> HashMap<&str, &SketchId> {
     let nodes = read
         .nodes
@@ -575,16 +534,12 @@ fn profile_sketches(read: &DesignRead) -> HashMap<&str, &SketchId> {
     found
 }
 
-/// The sketch entity that generates each side face the join settles, by the
-/// source identifier of the extruding feature and the face's local
-/// identifier.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SideGenerators {
     by_face: HashMap<(u32, u32), Vec<SketchEntityId>>,
 }
 
 impl SideGenerators {
-    /// The generators of the extrusions of the nodes of `read`.
     pub(crate) fn derive(
         read: &DesignRead,
         histories: &[FeatureHistory],
@@ -796,9 +751,6 @@ impl SideGenerators {
         }
     }
 
-    /// Joins curves of `entities` directly from `SketchRecordLists` (`curve_side_tail`
-    /// and 14-byte curve-list headers). Returns `false` when the lane carries no
-    /// unique curve list for `entities` so the marker-stream join can run.
     fn try_sketch_list_join(
         &mut self,
         source: u32,
@@ -945,8 +897,6 @@ impl SideGenerators {
         true
     }
 
-    /// The generator of each face that has one, whose entity satisfies
-    /// `stated`, by source identifier and local identifier.
     pub(crate) fn into_stated(
         self,
         stated: impl Fn(&SketchEntityId) -> bool,
@@ -960,8 +910,6 @@ impl SideGenerators {
             .collect()
     }
 
-    /// Each generator that `to` maps to another entity, as that entity; a
-    /// face whose generators become one entity keeps it once.
     pub(crate) fn redirect(
         mut self,
         to: impl Fn(&SketchEntityId) -> Option<SketchEntityId>,
@@ -984,8 +932,6 @@ impl SideGenerators {
         self
     }
 
-    /// The one sketch entity that generates the side face with local
-    /// identifier `face` of the feature with source identifier `source`.
     #[cfg(test)]
     pub(crate) fn generator(&self, source: u32, face: u32) -> Option<&SketchEntityId> {
         match self.by_face.get(&(source, face))?.as_slice() {

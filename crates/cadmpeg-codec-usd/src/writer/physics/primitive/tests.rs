@@ -12,8 +12,6 @@ fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
     FinitePoint3::new(Point3::new(x, y, z)).unwrap()
 }
 
-/// A capsule from the origin to 100 mm along x with a 10 mm radius, in
-/// metres: its z axis is the x axis and its origin the segment's middle.
 #[test]
 fn a_capsule_is_centred_on_its_segment_along_its_z_axis() {
     let shape = ColliderShape::Capsule {

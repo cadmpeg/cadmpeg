@@ -99,7 +99,6 @@ fn a_second_box_form_holds_four_f64_a_flag_and_zero_bytes() {
     });
 }
 
-/// A body selector of `ids`, a u32 word and eight zero bytes, then `next`.
 fn selector_then(ids: &[u32], next: &[u8]) -> Vec<u8> {
     let mut bytes = u32::try_from(ids.len()).unwrap().to_le_bytes().to_vec();
     for id in ids {
@@ -165,8 +164,6 @@ fn a_box_body_selector_keeps_its_identifiers_and_word() {
     });
 }
 
-/// A `moBBoxCenterData_c` body in its short form: u32 `1`, four f64, eight zero bytes, u16 `0` and
-/// u32 `1`, `reference`, u16 `0`, two u16 `1` and the next chooser.
 fn box_with_reference(reference: &[u8]) -> Vec<u8> {
     let mut bytes = 1_u32.to_le_bytes().to_vec();
     for value in [0.0_f64, 0.01, 0.001, 0.02] {

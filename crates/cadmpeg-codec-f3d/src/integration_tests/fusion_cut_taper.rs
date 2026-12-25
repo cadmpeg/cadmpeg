@@ -13,7 +13,6 @@ use crate::test_support::native_fixture::decode_full;
 const EPS_MM: f64 = 1.0e-6;
 const EPS_ANGLE: f64 = 1.0e-9;
 
-/// The radii of the circles of the final body at height `z`.
 fn rim_radii(ir: &CadIr, z: f64) -> Vec<f64> {
     ir.geometry
         .curves
@@ -27,8 +26,6 @@ fn rim_radii(ir: &CadIr, z: f64) -> Vec<f64> {
         .collect()
 }
 
-/// The Cut states its direction and the `draft` angles of its end and its
-/// start in degrees, and the hole has the radii `rims` at z 0 and z 10.
 fn assert_cut(bytes: &[u8], reversed: bool, draft: [Option<f64>; 2], rims: [f64; 2]) {
     let result = decode_full(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
@@ -69,10 +66,6 @@ fn assert_cut(bytes: &[u8], reversed: bool, draft: [Option<f64>; 2], rims: [f64;
     }
 }
 
-/// The sketch lies on the top face, z 10, and the Cut runs against its normal
-/// with a taper angle of 5 degrees. The hole is wider at the bottom face. A
-/// `draft` of the design narrows with a positive angle, so its sign is the
-/// opposite of the stored one.
 #[test]
 fn a_positive_taper_widens_a_cut_away_from_its_profile_plane() {
     assert_cut(
@@ -83,8 +76,6 @@ fn a_positive_taper_widens_a_cut_away_from_its_profile_plane() {
     );
 }
 
-/// The sketch lies at z 5. The first side runs up with a taper angle of 5
-/// degrees, and the second side runs down with -5 degrees.
 #[test]
 fn each_side_of_a_cut_widens_or_narrows_by_the_sign_of_its_own_taper() {
     let change = 5.0 * 5_f64.to_radians().tan();

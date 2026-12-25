@@ -294,8 +294,6 @@ fn edge_parameters_follow_ordered_edge_refs_for_a_closed_vertex() {
     );
 }
 
-/// Missing geometry cannot turn a closed source population into a recovered
-/// sheet by discarding one of the two face occurrences on each shared edge.
 #[test]
 fn incomplete_graph_does_not_publish_a_partial_face_body() {
     let bytes = crate::test_support::test_b5::b5_closed_triangle_stream_with_native_vertex_chain();
@@ -346,8 +344,6 @@ fn incomplete_graph_does_not_publish_a_partial_face_body() {
     assert_eq!(ir, CadIr::empty());
 }
 
-/// A closed walk of the edges 30, 31, 32 along the line pcurve 20: to the
-/// middle, on to the end, and back to the start.
 fn walk_along_one_pcurve() -> B5Graph {
     let mut graph = B5Graph {
         complete: true,
@@ -1332,8 +1328,6 @@ fn lifted_support_ends_set_the_endpoint_gate_residual() {
     assert!(!tolerances.contains_key(&1));
 }
 
-/// Two equal supports on `surface` whose pcurve runs from the origin to u = MAX
-/// agree.
 #[track_caller]
 fn assert_overflowing_supports_agree(surface: SurfaceGeometry) {
     let surfaces = BTreeMap::from([(

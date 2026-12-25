@@ -35,7 +35,6 @@ use super::brep::{Brep, Loop as NativeLoop, Shell as NativeShell, Surface as Nat
 use super::carrier::{self, Transfer};
 use crate::loss::SolidcraftLossCode;
 
-/// Counts that become one loss note per code.
 #[derive(Debug, Default)]
 pub(super) struct Tally {
     counts: BTreeMap<SolidcraftLossCode, usize>,
@@ -48,14 +47,12 @@ impl Tally {
         }
     }
 
-    /// Adds the counts of `other`.
     pub(super) fn merge(&mut self, other: Self) {
         for (code, count) in other.counts {
             self.add(code, count);
         }
     }
 
-    /// The loss notes of the counts.
     pub(super) fn notes(self) -> Vec<LossNote> {
         self.counts
             .into_iter()
@@ -95,17 +92,12 @@ impl Tally {
     }
 }
 
-/// Destination of the neutral records of one body.
 pub(super) struct Sink<'s> {
-    /// Neutral topology the records are appended to.
     pub(super) geometry: &'s mut Topology,
-    /// Exactness of the records.
     pub(super) annotations: &'s mut AnnotationBuilder,
-    /// Losses of the body.
     pub(super) tally: &'s mut Tally,
 }
 
-/// Identities of the records of one body, keyed under `scope`.
 struct Ids<'k> {
     scope: &'k IdentityKey,
 }
@@ -173,8 +165,6 @@ fn tolerance(value: f64) -> Option<PositiveLength> {
     PositiveLength::new(value)
 }
 
-/// Writes the neutral B-rep of `brep` and returns its body, or `None` for a
-/// body with no shell.
 pub(super) fn emit(
     ctx: &DecodeContext<'_>,
     brep: &Brep,

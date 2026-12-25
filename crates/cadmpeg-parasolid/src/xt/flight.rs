@@ -13,12 +13,10 @@ use std::thread::ThreadId;
 
 use cadmpeg_ir::index::FastBuildHasher;
 
-/// The value behind `mutex`, also after a thread panicked while it held it.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The solves of one store that threads run now.
 pub(crate) struct Flights<K, T>(HashMap<K, Arc<Flight<T>>, FastBuildHasher>);
 
 impl<K, T> Default for Flights<K, T> {
@@ -27,7 +25,6 @@ impl<K, T> Default for Flights<K, T> {
     }
 }
 
-/// What a thread does for a key that no stored solve answers.
 pub(crate) enum Claim<T> {
     /// Run the solve and give its result to the waiting threads through a
     /// [`Landing`].
@@ -65,7 +62,6 @@ impl<K: Eq + Hash, T> Flights<K, T> {
         self.0.remove(key);
     }
 
-    /// Whether another thread runs `key`, so that a claim would wait.
     pub(crate) fn runs_elsewhere(&self, key: &K) -> bool {
         self.0
             .get(key)
@@ -76,14 +72,12 @@ impl<K: Eq + Hash, T> Flights<K, T> {
         self.0.is_empty()
     }
 
-    /// Whether a thread waits for a solve of this table.
     #[cfg(test)]
     pub(crate) fn has_waiter(&self) -> bool {
         self.0.values().any(|flight| Arc::strong_count(flight) >= 3)
     }
 }
 
-/// A solve that one thread runs and others wait for.
 pub(crate) struct Flight<T> {
     outcome: Mutex<Outcome<T>>,
     done: Condvar,
@@ -97,7 +91,6 @@ enum Outcome<T> {
 }
 
 impl<T: Clone> Flight<T> {
-    /// The shared result, once the solve ended.
     pub(crate) fn wait(&self) -> Option<T> {
         let mut outcome = lock(&self.outcome);
         loop {
@@ -112,7 +105,6 @@ impl<T: Clone> Flight<T> {
     }
 }
 
-/// Ends a flight on every return and unwind of the thread that runs it.
 pub(crate) struct Landing<T, R: FnMut()> {
     flight: Arc<Flight<T>>,
     release: R,
@@ -120,7 +112,6 @@ pub(crate) struct Landing<T, R: FnMut()> {
 }
 
 impl<T, R: FnMut()> Landing<T, R> {
-    /// `release` takes the key of `flight` out of its table.
     pub(crate) fn new(flight: Arc<Flight<T>>, release: R) -> Self {
         Self {
             flight,
@@ -129,7 +120,6 @@ impl<T, R: FnMut()> Landing<T, R> {
         }
     }
 
-    /// Give `result` to the waiting threads when the flight ends.
     pub(crate) fn share(&mut self, result: T) {
         self.result = Some(result);
     }

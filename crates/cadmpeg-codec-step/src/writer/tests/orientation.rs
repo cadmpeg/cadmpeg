@@ -157,8 +157,6 @@ fn a_bspline_face_with_a_reversed_normal_keeps_its_outward_side() {
     assert_one_patch_faces_down(&on_a_part);
 }
 
-/// Fail unless the written `source` has one face on a bilinear patch and that
-/// face has its outward side toward `-z`.
 #[track_caller]
 fn assert_one_patch_faces_down(source: &CadIr) {
     use cadmpeg_ir::topology::Sense;

@@ -6,8 +6,6 @@ use super::super::EditSupport;
 use super::*;
 use cadmpeg_core::decode::{LimitScope, ResourceDimension};
 
-/// A backend that reads past the input ceiling, drops the refusal, and
-/// either plans its write or returns a different error.
 struct DroppedRefusal {
     fail_after_refusal: bool,
 }

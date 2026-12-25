@@ -4,8 +4,6 @@ use super::walk;
 use crate::design::dimension::ParamRef;
 use crate::validate::process::fixture::document;
 
-/// The walk finds every `Choice`, `ParamRef`, workpiece index, and anchor
-/// the record holds.
 #[test]
 fn the_walk_finds_the_values_a_record_holds() {
     let ir = document();

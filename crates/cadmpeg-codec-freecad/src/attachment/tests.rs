@@ -66,8 +66,6 @@ fn retains_support_attachment_and_distinct_offset_frame() {
     }
 }
 
-/// A sketch keeps the support that the property `support` states and its two
-/// frames.
 #[track_caller]
 fn assert_support_attachment_and_offset_frame(support: &str) {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
@@ -219,8 +217,6 @@ fn map_mode_admission_checks_indices_and_preserves_decimal_wire() {
     }
 }
 
-/// Every admissible index writes the same JSON text through a writer-backed
-/// serializer as through the value serializer: the digits, quoted, unescaped.
 #[test]
 fn map_mode_writes_the_same_text_through_a_writer() {
     for index in 0..super::MAP_MODE_NAMES.len() {

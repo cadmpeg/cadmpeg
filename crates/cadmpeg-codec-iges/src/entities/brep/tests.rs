@@ -559,9 +559,6 @@ fn brep_projected_pcurve_use_adds_one_model_pcurve() {
     assert_eq!(candidate.geometry().pcurves.len(), 1);
 }
 
-/// An open shell whose loop repeats one edge `uses` times, each use naming
-/// the same composite pcurve: a degree-1, 64-span child joined to a
-/// single-span degree-127 child.
 fn shared_composite_pcurve_loop_file(uses: usize) -> Vec<u8> {
     use crate::test_support::test_curves_and_surfaces::planar_nurbs_parameters;
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
@@ -813,9 +810,6 @@ fn pole_use_follows_the_next_edge_use_of_a_reversed_face() {
     );
 }
 
-/// A face used through a false `OF` traverses its loop backward, so the two
-/// parameter curves of its first edge use are listed from the coedge's start
-/// to its end, each on the reversed interval of its parameter curve.
 #[test]
 fn reversed_face_use_lists_parameter_curves_in_traversal_order() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;

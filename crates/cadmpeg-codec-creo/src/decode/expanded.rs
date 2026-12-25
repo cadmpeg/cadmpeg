@@ -211,11 +211,6 @@ fn visit_feature_surface_replays(
     Ok(())
 }
 
-/// Start positions of the leftmost non-overlapping occurrences of `pattern` in
-/// `text`, in order, where a `None` symbol matches nothing.
-///
-/// Knuth-Morris-Pratt with the match state cleared after each occurrence, so
-/// the scan is linear in `pattern` and `text`.
 fn disjoint_occurrences<T: PartialEq>(pattern: &[T], text: &[Option<T>]) -> Vec<usize> {
     let mut starts = Vec::new();
     if pattern.is_empty() {
@@ -439,8 +434,6 @@ mod tests {
 
     type Association = (u32, usize, usize, u32, u32);
 
-    /// The association rule as a window slid over the replay entries, with
-    /// every row looked up by a scan of its namespace.
     fn windowed_associations(scan: &crate::container::ContainerScan<'_>) -> Vec<Association> {
         use crate::surface::unique_surface_row;
         let mut associations = Vec::new();
@@ -588,8 +581,6 @@ mod tests {
         assert!(compared > 0, "the generated tables produce associations");
     }
 
-    /// The 40,000 replay entries make an association that finds each row by
-    /// a scan of its namespace quadratic in the entries.
     #[test]
     fn long_replay_tables_associate_every_window() {
         use crate::surface::SurfaceKind;

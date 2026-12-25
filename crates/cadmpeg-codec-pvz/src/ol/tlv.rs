@@ -11,12 +11,9 @@ use crate::read::{at, record};
 /// Tag of the stream index record (§4.5): the identity of the edge
 /// tessellation stream.
 const STREAM_INDEX_TAG: u32 = token::STREAM_EDGE_TESSELLATION;
-/// Payload bytes of the stream index record.
 const STREAM_INDEX_LEN: usize = 4;
-/// Mask of the stream identity byte the stream index record repeats.
 const STREAM_INDEX_MASK: u32 = 0xff;
 
-/// One TLV record.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Record<'a> {
     pub(crate) tag: u32,
@@ -24,13 +21,11 @@ pub(crate) struct Record<'a> {
 }
 
 impl Record<'_> {
-    /// Whether this is the tag-0, length-0 scope terminator.
     pub(crate) fn is_terminator(&self) -> bool {
         self.tag == 0 && self.payload.window().is_empty()
     }
 }
 
-/// Reads the next record, or `None` at the end of the stream.
 pub(super) fn next<'a>(stream: &mut View<'a>) -> Result<Option<Record<'a>>, CodecError> {
     if stream.is_empty() {
         return Ok(None);
@@ -42,8 +37,6 @@ pub(super) fn next<'a>(stream: &mut View<'a>) -> Result<Option<Record<'a>>, Code
     Ok(Some(Record { tag, payload }))
 }
 
-/// Reads the stream index record of a stream with identity `stream_id` and
-/// returns its value, or refuses a stream that does not open with one.
 pub(super) fn stream_index(stream: &mut View<'_>, stream_id: u32) -> Result<u32, CodecError> {
     let first = next(stream)?.filter(|first| {
         first.tag == STREAM_INDEX_TAG && first.payload.window().len() == STREAM_INDEX_LEN

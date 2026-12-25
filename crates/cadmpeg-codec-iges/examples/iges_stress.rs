@@ -81,13 +81,11 @@ impl Record {
         }
     }
 
-    /// One unsigned parameter, such as a Directory sequence.
     fn unsigned(&mut self, value: u64) {
         self.0.push(',');
         self.0.push_str(&value.to_string());
     }
 
-    /// One counted length, which is a decimal parameter already.
     fn count(&mut self, value: usize) {
         self.unsigned(cadmpeg_core::decode::u64_from_index(value));
     }
@@ -235,11 +233,6 @@ fn parameter_card(
     card(out, &payload, b'P', sequence)
 }
 
-/// The Directory sequence of the entity at `index`: odd and one-based.
-///
-/// A `usize` position converts to `u64` with no loss on every supported
-/// target, so the sequence needs no range check. `right_aligned` refuses a
-/// sequence that does not fit its fixed card field.
 fn directory_sequence(index: usize) -> u64 {
     cadmpeg_core::decode::u64_from_index(index * 2 + 1)
 }

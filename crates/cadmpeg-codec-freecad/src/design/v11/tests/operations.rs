@@ -152,8 +152,6 @@ fn native_features_keep_their_values_and_charge_an_unheld_support() {
     crate::test_support::test_archive::assert_valid_document(ir);
 }
 
-/// The native options of a `PartDesign::FeatureBase` that stores
-/// `properties`, and the property names that its loss gives.
 fn native_values(properties: &[&str]) -> (cadmpeg_ir::design::options::NativeOptions, String) {
     use cadmpeg_ir::{Codec, DecodeOptions};
 
@@ -454,8 +452,6 @@ fn multitransform_stage_keeps_typed_link_and_flip() {
     );
 }
 
-/// A mirror plane that a sketch or a coordinate system states is that
-/// frame's XY plane, also where the pick is the sketch normal.
 #[test]
 fn a_mirror_plane_of_a_frame_is_its_xy_plane() {
     use cadmpeg_ir::design::construction::{InputReference, InputRole, Relation, Subject};

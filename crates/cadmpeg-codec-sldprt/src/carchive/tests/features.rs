@@ -9,8 +9,6 @@ use crate::test_support::cstring;
 use cadmpeg_core::decode::DecodePolicy;
 use std::collections::BTreeMap;
 
-/// A feature's named header (its `moNodeName_c` at class index 1) and a
-/// feature-object block with no children.
 pub(super) fn feature_head(name: &str) -> Vec<u8> {
     let mut bytes = vec![0x01, 0x80];
     bytes.extend(cstring(name));
@@ -104,7 +102,6 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
     );
 }
 
-/// Twelve zero bytes, the 35 fixed bytes and the empty +55 string with its tail, up to tail +64.
 fn block_tail() -> Vec<u8> {
     let mut bytes = vec![0; 12 + 35];
     bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
@@ -115,7 +112,6 @@ fn block_tail() -> Vec<u8> {
     bytes
 }
 
-/// A named header: the name `A`, family `0x4e40`, object id `0x4e` and an empty `CString`.
 fn named_header() -> Vec<u8> {
     let mut bytes = vec![0x01, 0x80];
     bytes.extend(name_body());
@@ -150,9 +146,6 @@ fn a_configuration_table_folder_holds_a_design_table_feature() {
         .any(|trace| &*trace.class == "moDesignTableFeature_c"));
 }
 
-/// An extrusion whose mark record and end specification are null pointers:
-/// the head, its units, the two null pointers, no end block, the from-end
-/// specification and its two trailing pointers.
 fn null_end_spec_extrusion() -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&[0xff, 0xff, 0, 0]);

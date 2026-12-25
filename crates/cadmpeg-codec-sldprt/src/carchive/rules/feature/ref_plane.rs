@@ -39,7 +39,6 @@ const FOUR_ZERO_TAIL_ASSUMED: &str =
 const UNVERIFIED_TAIL_ASSUMED: &str =
     "a reference plane writes a zero run that no object of the stream follows";
 
-/// `CONSTRAINTPLN`.
 pub(crate) const CONSTRAINTPLN: &[&str] = &[
     "moConstraintCoincPlaneRefplaneData_c",
     "moConstraintMidPlaneRefplaneData_c",
@@ -57,7 +56,6 @@ pub(crate) const CONSTRAINTPLN: &[&str] = &[
     "moConstraintCoincPointPerpTwoPlnsRefplaneData_c",
 ];
 
-/// `REFPLN`.
 pub(crate) const REFPLN: &[&str] = &[
     "moPerLinePtRefPlnData_c",
     "moLinePtRefPlnData_c",
@@ -66,7 +64,6 @@ pub(crate) const REFPLN: &[&str] = &[
     "moRefThreePtsData_c",
 ];
 
-/// The plane-data classes that are in neither `CONSTRAINTPLN` nor `REFPLN`.
 const PLANE_DATA: &[&str] = &[
     "moDefaultRefPlnData_c",
     "moFaceRefPlnData_c",
@@ -74,8 +71,6 @@ const PLANE_DATA: &[&str] = &[
     "moFixedRefPlnData_c",
 ];
 
-/// `PLNDATA`: the object at `at` is of one of the four plane-data classes, of `CONSTRAINTPLN` or
-/// of `REFPLN`.
 pub(crate) fn plndata_at(reader: &Reader<'_>, at: usize) -> Res<bool> {
     for names in [PLANE_DATA, CONSTRAINTPLN, REFPLN] {
         if isclass(reader, at, names)? {
@@ -126,7 +121,6 @@ fn plane_tail(r: &mut Reader<'_>) -> usize {
     6
 }
 
-/// The plane-data classes (`PLNDATA`).
 pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
     let mut pt = Vec::new();
     for _ in 0..6 {
@@ -452,11 +446,8 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
 /// The most zero bytes between a handle-only plane reference's box-form plane and its u32 `1`.
 const PLANE_REF_BOX_TAIL: usize = 32;
 
-/// The references of a plane by references (inside `BYREF`).
-/// The lengths of a plane by references' tail before the next object.
 const BYREF_TAIL_LENGTHS: [usize; 2] = [12, 11];
 
-/// The largest u32 in that tail.
 const BYREF_TAIL_WORD_MAX: u32 = 2;
 
 /// Whether a plane by references ends at `at` with u16 `0` and an object pointer: a null pointer
@@ -490,12 +481,8 @@ fn byref_tail_at(r: &Reader<'_>, at: usize) -> Option<usize> {
     })
 }
 
-/// The f64 values at the end of a plane by references.
-/// How far a plane tail's copy of the face geometry can run.
 const PLANE_REF_GEOMETRY_REACH: usize = 2048;
 
-/// The first named object within `reach` bytes of `from`. The values before it can hold the bytes
-/// of a known class tag, which no object of the values opens and which this search passes.
 fn named_object_after_values(r: &Reader<'_>, from: usize, reach: usize) -> Res<Option<usize>> {
     let limit = from + reach;
     let mut at = from;
@@ -512,16 +499,13 @@ fn named_object_after_values(r: &Reader<'_>, from: usize, reach: usize) -> Res<O
 }
 const PLANE_REF_TAIL_VALUES: usize = 7;
 
-/// The bytes after those values before the next object.
 const PLANE_REF_TAIL: usize = 15;
 
-/// How far a plane by references' value tail can run before the next object.
 const PLANE_REF_VALUES_REACH: usize = 160;
 
 /// The bytes after those values in the short form: u32 `0`, a byte and u32 `1`.
 const PLANE_REF_SHORT_TAIL: usize = 9;
 
-/// The length of a plane by references' flag tail.
 const BYREF_FLAG_TAIL: usize = 14;
 
 /// Whether a plane by references' flag tail stands at `at` before the next object: four zero
@@ -535,7 +519,6 @@ pub(super) fn byref_flag_tail_at(r: &Reader<'_>, at: usize) -> bool {
 
 /// The zero bytes between a bare face's context component and its i32 `-1`.
 const BARE_FACE_CONTEXT_ZEROS: usize = 12;
-/// The f64 of a bare face's plane before its frame: a box, a point and a normal.
 const BARE_FACE_PLANE_VALUES: usize = 10;
 
 /// Whether u16 `0`, u16 `1` and a context component stand at `at`.
@@ -655,39 +638,29 @@ pub(crate) fn planeiface(r: &mut Reader<'_>) -> Res<V> {
 /// no box and frame stand there: eight zero bytes and two f64.
 const PLANE_GEOM_FRAMED_LEAD: usize = 24;
 
-/// The most zero bytes before a plane geometry's handle block.
 pub(crate) const PLANE_GEOM_LEAD: usize = 64;
 
-/// How far a plane geometry's face geometry can reach after its component transforms.
 pub(crate) const PLANE_GEOM_FACE_REACH: usize = 700;
 
 /// The f64 values of a plane geometry's component transform with its flag set: a 3x3 rotation
 /// and a translation (three f64, the translation, with the flag clear).
 pub(crate) const PLANE_GEOM_TRANSFORM_VALUES: usize = 12;
 
-/// The f64 values before a plane frame's flag byte: a box and a point and normal.
 pub(crate) const PLANE_FRAME_LEAD_VALUES: usize = 10;
 
-/// The most bytes after a plane frame before the next object.
 const PLANE_FRAME_TAIL_REACH: usize = 64;
 
-/// The zero bytes after the version of a plane reference's transform tail.
 pub(crate) const PLANE_TRANSFORM_TAIL_ZEROS: usize = 12;
 
-/// The f64 values of a plane geometry's point form.
 const PLANE_GEOM_POINT_VALUES: usize = 3;
 
-/// The most bytes of values before a plane geometry's compressed curve body.
 const PLANE_GEOM_BLOB_LEAD: usize = 24;
 
-/// How far the next object can stand after that body.
 const PLANE_GEOM_BLOB_TAIL_REACH: usize = 1024;
 
 /// The zero bytes a two-sentinel handle block writes after its version from `swVersion` 9000.
 const PLANE_GEOM_VERSION_GAP: usize = 8;
 
-/// Whether the values after a plane geometry's handle block start at `at`: a point, a box-form
-/// plane or a compressed curve body.
 fn plane_geom_values_at(r: &Reader<'_>, at: usize) -> bool {
     plane_geom_point_at(r, at)
         || sketch::box_plane_at(r, at).unwrap_or(false)
@@ -707,7 +680,6 @@ pub(crate) fn plane_geom_point_at(r: &Reader<'_>, at: usize) -> bool {
         && objat(r, point_end + 40)
 }
 
-/// The constraint-plane geometry classes (`planegeom`).
 pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
     r.st.sk.set_mirror(true);
     let rf = r.ptr(None);
@@ -905,7 +877,6 @@ const PLANE_GEOM_FRAME_FLAG: usize = 40;
 /// byte and two f64.
 const PLANE_GEOM_FRAME: usize = 57;
 
-/// How far a `moRefPlnData_c` body's values run before the next named object.
 const PLANE_DATA_VALUES_REACH: usize = 1024;
 
 /// `moRefPlnData_c`: a reference plane's data with no references: values (frames, points and
@@ -937,14 +908,10 @@ pub(crate) fn plndata(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::Bytes(values))
 }
 
-/// The words that close a plane data object's values before an object with no name.
 const PLANE_DATA_CLOSE: [u8; 12] = [1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
 
-/// How far after those words that object can stand.
 const PLANE_DATA_TAIL_REACH: usize = 16;
 
-/// The most zero bytes between a point-and-surface plane's type and its
-/// face reference.
 const POINT_SURFACE_PLANE_REACH: usize = 64;
 
 /// `moPntSurfRefPlnData_c` after the box: a little-endian u32 type, zero
@@ -971,18 +938,12 @@ fn point_surface_plane(r: &mut Reader<'_>, pt: Vec<V>, m: V, bx: Vec<V>) -> Res<
     ]))
 }
 
-/// The most bytes from a plane reference to its frame, and of zero bytes
-/// after the frame.
 const PLANE_AXIS_FRAME_REACH: usize = 256;
 
-/// How far before a plane reference's end its frame can start.
 const PLANE_AXIS_FRAME_BACK: usize = 16;
 
-/// The most bytes of values between a plane axis's first plane frame and its
-/// second plane reference.
 const PLANE_AXIS_VALUES_REACH: usize = 64;
 
-/// The bytes of the point after an axis's point reference.
 const PLANE_AXIS_POINT_BYTES: usize = 24;
 
 /// `moPlaneInterAxisData_c` (an axis where two planes meet) and `moPlanePtAxisData_c` (an axis

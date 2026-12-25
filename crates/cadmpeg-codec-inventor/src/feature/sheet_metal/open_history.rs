@@ -13,14 +13,11 @@ use crate::kernel::ActiveCarrierState;
 use crate::rse::SegmentKind;
 
 pub(super) struct OpenHistory<'h, 'a> {
-    /// The edge selectors of the one `PmDc` segment, by segment token.
     pub(super) selectors: HashMap<&'h str, Vec<historical::StoredSelector>>,
     pub(super) schema: u32,
     pub(super) chain: &'h Closed<'a>,
 }
 
-/// The history of the active carrier. `None` where it does not close or the
-/// part does not have one `PmDc` segment.
 pub(super) fn read<'h, 'a>(
     ctx: &DecodeContext<'_>,
     document: &'h crate::rse::RseInventory<'_>,
@@ -46,8 +43,6 @@ pub(super) fn read<'h, 'a>(
     }))
 }
 
-/// The edge selectors of each `PmDc` segment that link to their record types,
-/// by segment token.
 fn selectors_by_token<'a>(
     ctx: &DecodeContext<'_>,
     document: &'a crate::rse::RseInventory<'_>,

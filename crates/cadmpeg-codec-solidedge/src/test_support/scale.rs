@@ -58,7 +58,6 @@ pub(crate) fn cluster(
     )
 }
 
-/// A Scale Body record with factor references relative to the function-name end.
 pub(crate) fn scale_body(ids: [u32; 3]) -> Vec<u8> {
     use crate::layout::scale_body;
 
@@ -74,7 +73,6 @@ pub(crate) fn scale_body(ids: [u32; 3]) -> Vec<u8> {
     body
 }
 
-/// A navigator-listed scale with absent body and origin references.
 pub(crate) fn document(factors: [Option<f64>; 3]) -> Vec<u8> {
     let mut ids = [0_u32; 3];
     let mut extra = Vec::new();

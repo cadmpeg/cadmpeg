@@ -16,7 +16,6 @@ use crate::instances::{DefinitionKind, LinkSource, UnitDetail};
 use crate::settings::UnitBinding;
 use crate::wire::Uuid;
 
-/// The root definition: the model the file holds at its top.
 pub(crate) fn root_definition_id() -> cadmpeg_ir::ids::ProductDefinitionId {
     cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("rhino", "model", "product-definition"),
@@ -170,8 +169,6 @@ fn external_record(definition_uuid: Uuid, link: &LinkSource) -> Option<ExternalR
     })
 }
 
-/// Installs the source product graph without requiring occurrence expansion,
-/// and returns the given-up occurrence objects.
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,

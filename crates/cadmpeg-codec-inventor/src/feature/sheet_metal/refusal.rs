@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The first check that keeps an attached plate in its native form.
 
-/// The first admission check that an attached plate fails.
-///
-/// The variants appear in the order the projection evaluates them. The kebab
-/// string of each variant is the pinned `detail` of the loss note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum PlateRefusal {
     /// The plate has no unique sheet-metal style record in its segment.
@@ -80,7 +76,6 @@ pub(crate) enum PlateRefusal {
 }
 
 impl PlateRefusal {
-    /// The pinned kebab string of this refusal.
     pub(crate) const fn detail(self) -> &'static str {
         match self {
             Self::Style => "style",
@@ -121,7 +116,6 @@ impl PlateRefusal {
     }
 }
 
-/// Turn a failed check into the refusal that names it.
 pub(crate) trait Refuse<T> {
     fn refuse<R>(self, refusal: R) -> Result<T, R>;
 }
@@ -132,7 +126,6 @@ impl<T> Refuse<T> for Option<T> {
     }
 }
 
-/// Fail with `refusal` unless `condition` holds.
 pub(crate) fn require<R>(condition: bool, refusal: R) -> Result<(), R> {
     if condition {
         Ok(())
@@ -141,7 +134,6 @@ pub(crate) fn require<R>(condition: bool, refusal: R) -> Result<(), R> {
     }
 }
 
-/// Why an attached-plate projection stops.
 #[derive(Debug)]
 pub(crate) enum PlateError {
     /// A named admission check fails; the plate stays native.

@@ -87,8 +87,6 @@ fn standard_nested_pipeline_aligns_detection_inspection_and_decode() {
     assert_valid(&result);
 }
 
-/// One standard topology is attached, no loss blocks the shape, and the model
-/// validates.
 #[track_caller]
 fn assert_attached_valid_topology(result: &EditableDecodeResult) {
     assert_eq!(
@@ -165,8 +163,6 @@ fn fbb_only_pipeline_places_a_row_with_separate_handles_through_the_point_table(
     assert_attached_valid_topology(&result);
 }
 
-/// A population without a point table drops its faces as undecoded records,
-/// each named by one give-up, and a pinned decode admits them.
 #[test]
 fn a_pinned_decode_admits_faces_dropped_without_a_point_table() {
     let bytes = standard_catpart_from_streams(

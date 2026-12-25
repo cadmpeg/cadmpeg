@@ -9,10 +9,6 @@ use crate::test_support::put_cstring;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 
-/// A 3D plane-backed curve record of `kind`: an attribute record whose
-/// `sgExtEnt_c` pointer holds a `mo3DPlaneBackedUpData_c`, then the plane
-/// block, the plane name, eight zero bytes, the point flag, the point when
-/// the flag is set, and u32 `0`.
 fn plane3d_record(kind: u32, point: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&[
@@ -121,9 +117,6 @@ fn a_3d_plane_backed_curve_record_reads_to_its_closing_u32() {
     }
 }
 
-/// The tail of a sketch without groups after its marker: marker `3`, a
-/// flag byte, u32 `0`, no references, u32 `0`, u32 `100000`, u16 `0` and
-/// two null pointers.
 fn marked_sketch_tail() -> Vec<u8> {
     let mut bytes = Vec::new();
     put_u32(&mut bytes, 3);
@@ -136,8 +129,6 @@ fn marked_sketch_tail() -> Vec<u8> {
     bytes
 }
 
-/// An inline `sgBlock` object with null pointers and an empty entity-handle
-/// table.
 fn block_object() -> Vec<u8> {
     let mut bytes = inline_declaration("sgBlock");
     put_u32(&mut bytes, 0);
@@ -257,8 +248,6 @@ fn a_text_off_the_sketch_plane_keeps_its_third_coordinate() {
     });
 }
 
-/// A text with its own character format: the font, the size slots, four
-/// further slots and empty outlines, then no characters.
 fn formatted_text(slots: &[u8; 16]) -> Vec<u8> {
     let mut bytes = TEXT_AB.to_vec();
     put_f64s(&mut bytes, &[0.01, -0.02, 0.0]);
@@ -362,8 +351,6 @@ fn path_body() -> Vec<u8> {
     compressed_body(b"x", flate2::Compression::default(), [0; 16], 0)
 }
 
-/// A text on a path up to its path's geometry block: the text head, a
-/// back-reference to the path, then `gap`.
 fn path_text_head(gap: &[u8]) -> Vec<u8> {
     let mut bytes = text_head(0);
     bytes.extend(text_after_characters());
@@ -372,8 +359,6 @@ fn path_text_head(gap: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Reads `bytes` as one `moDimText_c` and asserts that it ends on a path at
-/// the end of `bytes`.
 fn assert_path_text(bytes: &[u8], case: &str) {
     read_with(bytes, None, |reader| {
         super::super::rules::sketch::dimtext(reader).expect(case);
@@ -462,19 +447,14 @@ fn a_path_body_search_stops_at_the_next_class_tag() {
     });
 }
 
-/// The text `A` as a Unicode `CString`.
 const TEXT: [u8; 6] = [0xff, 0xfe, 0xff, 0x01, b'A', 0];
 
-/// The text `AB` as a Unicode `CString`.
 const TEXT_AB: [u8; 8] = [0xff, 0xfe, 0xff, 0x02, b'A', 0, b'B', 0];
 
-/// A `moDimText_c` up to its character data: the text, its position, u32
-/// `3`, a null format with empty outlines, two u32 and the character count.
 fn text_head(characters: u32) -> Vec<u8> {
     text_head_of(&TEXT, characters)
 }
 
-/// [`text_head`] for the text `text`.
 fn text_head_of(text: &[u8], characters: u32) -> Vec<u8> {
     let mut bytes = text.to_vec();
     put_f64s(&mut bytes, &[1.0, 2.0, 0.0]);
@@ -489,8 +469,6 @@ fn text_head_of(text: &[u8], characters: u32) -> Vec<u8> {
     bytes
 }
 
-/// A `moDimText_c` after its character data: two f64, 18 zero bytes, f64
-/// `1` and u32 `0`.
 fn text_after_characters() -> Vec<u8> {
     let mut bytes = Vec::new();
     put_f64s(&mut bytes, &[1e-6, 1e-6]);
@@ -500,8 +478,6 @@ fn text_after_characters() -> Vec<u8> {
     bytes
 }
 
-/// An `sgSketch` tail: u32 `3`, a compressed body, then the fields after it
-/// with no references, groups or plane.
 fn sketch_tail() -> (Vec<u8>, usize) {
     let mut bytes = 3_u32.to_le_bytes().to_vec();
     let stream = bytes.len() + 6;
@@ -574,7 +550,6 @@ fn a_profile_body_takes_the_extent_of_its_holding_object() {
     );
 }
 
-/// Runs `check` on a reader over `bytes`.
 fn with_reader(bytes: &[u8], check: impl FnOnce(&mut Reader<'_>)) {
     read_with(bytes, None, check);
 }
@@ -744,10 +719,8 @@ fn a_reference_dimension_body_follows_its_frame_and_direction_flags() {
     }
 }
 
-/// The zero bytes of a slot's 72-byte record block and its six null handles.
 const SLOT_OBJECT_BODY: usize = 72 + 12;
 
-/// An inline `sgSlot_c` object with a zero record block and six null handles.
 fn slot_object() -> Vec<u8> {
     let mut bytes = inline_declaration("sgSlot_c");
     put_u32(&mut bytes, 0);
@@ -756,7 +729,6 @@ fn slot_object() -> Vec<u8> {
     bytes
 }
 
-/// A sketch tail at its slot map: `key`, `count`, u32 `0`, `object` and the marked tail.
 fn slot_map(key: u32, count: u32, object: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
     put_u32(&mut bytes, key);
@@ -793,7 +765,6 @@ fn a_sketch_tail_refuses_a_slot_map_that_names_no_slot_object() {
     });
 }
 
-/// An inline `sgPointHandle` object with the placeholder slot `0x777f` and entry index `-2`.
 fn placeholder_handle() -> Vec<u8> {
     let mut bytes = inline_declaration("sgPointHandle");
     bytes.extend_from_slice(&0x777f_u16.to_le_bytes());

@@ -48,7 +48,6 @@ impl SectionFunctionSixDistance {
         }
     }
 
-    /// The distance for an equation with both endpoints resolved.
     pub(in crate::decode) fn constraint_distance(self) -> Option<PositiveLength> {
         match self.distance {
             SectionSixDistance::Measured(distance) => Some(distance),
@@ -57,7 +56,6 @@ impl SectionFunctionSixDistance {
         }
     }
 
-    /// Whether the equation is enabled.
     pub(in crate::decode) fn active(self) -> bool {
         !matches!(self.distance, SectionSixDistance::Inactive(_))
     }
@@ -1160,8 +1158,6 @@ pub(in crate::decode) fn solve_section_coordinate_equations(
     Ok(points)
 }
 
-/// Coefficient elimination is independent of the right-hand side. Replay the
-/// same ordered scalar operations for each signed-distance right-hand side.
 #[derive(Default)]
 struct SectionRowReduction {
     operations: Vec<SectionRowOperation>,

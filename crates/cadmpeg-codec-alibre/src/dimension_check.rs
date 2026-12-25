@@ -5,12 +5,8 @@
 use crate::history::{Vec2, CM_TO_MM};
 use crate::part21::{Instance, Part21, Value};
 
-/// The distance, in millimetres, within which the points hold a relation: the
-/// linear tolerance that the header of the body states.
 const HOLDS_WITHIN_MM: f64 = 1e-5;
 
-/// What the first two points, the feet, state against the direction of the
-/// dimension axis and the length that the dimension measures.
 fn feet(points: &[Vec2; 3], direction: Option<Vec2>, length: Option<f64>) -> &'static str {
     let Some([x, y]) = direction else {
         return "the dimension axis is not read";
@@ -28,7 +24,6 @@ fn feet(points: &[Vec2; 3], direction: Option<Vec2>, length: Option<f64>) -> &'s
     }
 }
 
-/// What the third point states against the feet.
 fn third(points: &[Vec2; 3], direction: Option<Vec2>) -> &'static str {
     let Some([x, y]) = direction else {
         return "the place of the third point is not compared";
@@ -42,8 +37,6 @@ fn third(points: &[Vec2; 3], direction: Option<Vec2>) -> &'static str {
     }
 }
 
-/// The relations of the points, in millimetres, of a dimension along the unit
-/// `direction` of its axis. `length` is the value of a length parameter.
 pub(crate) fn describe(points: &[Vec2; 3], direction: Option<Vec2>, length: Option<f64>) -> String {
     format!(
         "{}, and {}",
@@ -52,8 +45,6 @@ pub(crate) fn describe(points: &[Vec2; 3], direction: Option<Vec2>, length: Opti
     )
 }
 
-/// The one `MEASUREMENT` record of a `LINEARDIMENSION`: attribute 3 names the
-/// annotation, whose attribute 12 names the list of measurements.
 fn measurement<'a>(part: &'a Part21, linear: &Instance) -> Option<&'a Instance> {
     let annotation = part.of(linear.arg(3)?.as_ref()?, "DIMENSIONANNOTATION")?;
     let composite = part.of(annotation.arg(12)?.as_ref()?, "COMPOSITEMEASUREMENT")?;
@@ -63,14 +54,10 @@ fn measurement<'a>(part: &'a Part21, linear: &Instance) -> Option<&'a Instance> 
     part.of(measurement, "MEASUREMENT")
 }
 
-/// Whether a value is null, zero, or the empty text.
 fn is_unset(value: &Value) -> bool {
     *value == Value::Null || value.as_real() == Some(0.0) || value.as_str() == Some("")
 }
 
-/// What the measurement of the `LINEARDIMENSION` record `linear` states apart
-/// from the parameter, whose length is `length`: another value, or a
-/// tolerance. Empty where it states neither.
 pub(crate) fn measurement_deviations(
     part: &Part21,
     linear: &Instance,

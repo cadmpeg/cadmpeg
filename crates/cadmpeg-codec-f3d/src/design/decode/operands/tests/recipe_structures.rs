@@ -47,8 +47,6 @@ fn face_recipe_nodes_split_at_each_node_marker() {
     assert_eq!(nodes[0].byte_offset, 12);
 }
 
-/// An edge-recipe program whose one counted side has 3,000 payload-prefix
-/// splits, so the side search needs more work than its cap allows.
 fn exhausting_edge_recipe_program() -> Vec<i32> {
     let mut program = vec![-1, -1, 2, 0, -1, 1, -1];
     program.extend_from_slice(&[1, -1, 2, 5, -1, 7, -1]);

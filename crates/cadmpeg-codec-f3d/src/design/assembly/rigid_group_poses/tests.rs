@@ -285,10 +285,10 @@ fn rigid_group_respects_explicit_poses_suppression_and_non_rigid_groups() {
     ];
 
     let carriers = [
-        local_carrier(10, true),  // has current_pose
-        local_carrier(11, false), // protected via set
-        local_carrier(12, false), // in suppressed scope
-        local_carrier(13, false), // in non-rigid scope
+        local_carrier(10, true),
+        local_carrier(11, false),
+        local_carrier(12, false),
+        local_carrier(13, false),
     ];
     ir.model.occurrences = vec![
         Occurrence::new(
@@ -474,8 +474,6 @@ fn a_superseded_component_path_leaves_the_member_to_its_group() {
     }
 }
 
-/// A stream in which one active rigid group places the occurrence `moved` at
-/// the returned frame. `carriers` and `references` are its records.
 fn group_moving(
     ir: &mut CadIr,
     moved: &str,
@@ -504,8 +502,6 @@ fn group_moving(
     (joints, frame)
 }
 
-/// Runs the pose passes of the archive merge, rigid groups included, and
-/// returns the occurrences that a stored pose places.
 fn place_merged(
     ir: &mut CadIr,
     references: Vec<XrefReference>,
@@ -537,7 +533,6 @@ fn place_merged(
     .unwrap()
 }
 
-/// What states the pose of placement 500, 60 mm along x.
 #[derive(Clone, Copy, Debug)]
 enum Stated {
     /// A two-element own path with this closing chain.
@@ -621,7 +616,6 @@ fn an_own_path_keeps_its_world_pose_when_a_rigid_group_places_its_owner() {
     }
 }
 
-/// The placement `xref-0` has a stored pose and `xref-1` has none.
 #[test]
 fn the_charge_of_a_derive_source_leaves_its_occurrences_and_records() {
     use crate::xref_compose::insertion_frame::InsertionFrames;
@@ -657,15 +651,12 @@ fn the_charge_of_a_derive_source_leaves_its_occurrences_and_records() {
     }
 }
 
-/// `reference` and a reference without a path, 30 mm along x.
 fn references_beside(reference: &XrefReference) -> Vec<XrefReference> {
     let mut plain = xref_record(1, false);
     plain.transform = Some(translate(3.0, 0.0, 0.0).rows().try_into().unwrap());
     vec![reference.clone(), plain]
 }
 
-/// Occurrence `outer` holds `container`, which holds the placements of
-/// [`references_beside`]. A rigid group places `outer` at the returned frame.
 fn moved_outer_owner(reference: &XrefReference) -> (CadIr, Vec<ScopeJoint>, Transform) {
     let part = crate::xref::document_definition_id("part.f3d");
     let holding = |name: &str, held: &[&str]| {
@@ -699,8 +690,6 @@ fn moved_outer_owner(reference: &XrefReference) -> (CadIr, Vec<ScopeJoint>, Tran
     (ir, joints, frame)
 }
 
-/// Runs the pose passes of a document without an archive, and returns the
-/// occurrences that a stored pose places.
 fn place_standalone(
     ir: &mut CadIr,
     tables: &BTreeMap<String, OperationPose>,
@@ -728,14 +717,10 @@ fn place_standalone(
     .unwrap()
 }
 
-/// The captured pose of the outer owner in [`recorded_outer_owner`].
 fn captured() -> Transform {
     translate(1.0, 0.0, 0.0)
 }
 
-/// The tree of [`moved_outer_owner`] with `outer` at its component-path record,
-/// and the operation tables that bind there. The table of `outer` states
-/// `outer_table`, and the table of placement 500 states 60 mm along x.
 fn recorded_outer_owner(
     reference: &XrefReference,
     outer_table: Transform,
@@ -799,7 +784,6 @@ fn recorded_outer_owner(
     (ir, bound)
 }
 
-/// The recorded pose of `outer`; `unit` is the length of a centimetre.
 fn recorded(unit: f64) -> Transform {
     rotate_z_90_at(unit, 2.0 * unit, 3.0 * unit)
 }
@@ -873,9 +857,6 @@ fn a_carried_pose_beside_a_superseded_own_path_follows_the_owner_that_carries_it
     }
 }
 
-/// An inserted design holds a local owner, which holds the placement of the
-/// path. The path, or the table beside a superseded path, states its pose in
-/// the root component of that design.
 #[test]
 fn an_own_path_of_a_member_follows_the_rigid_group_that_places_the_member() {
     for by in [Stated::Chain(&[10, 500]), Stated::Table(&[10, 500], true)] {
@@ -885,7 +866,6 @@ fn an_own_path_of_a_member_follows_the_rigid_group_that_places_the_member() {
     }
 }
 
-/// `decoded` states whether the placement of the insertion decodes.
 fn assert_member_pose_follows_its_insertion(by: Stated, decoded: bool) {
     const MEMBER_STREAM: &str = "f3d:member@Design1/BulkStream.dat";
     let member_id = |name: &str| -> OccurrenceId {
@@ -960,8 +940,6 @@ fn assert_member_pose_follows_its_insertion(by: Stated, decoded: bool) {
     assert_transform_close(local(2), translate(55.0, 0.0, 0.0));
 }
 
-/// A root that places the parts `a` and `b` and a linked holder of `child`,
-/// with one active rigid group scope.
 fn linked_group(linked: ProductDefinitionId, holder: Transform) -> (CadIr, String) {
     let ctx = service_decode_context();
     let mut ir = CadIr::empty();
@@ -1000,7 +978,6 @@ fn member(name: &str, frame: Transform) -> Connector {
     )
 }
 
-/// One group whose first member is `first` and whose other members follow it.
 fn group(scope_id: &str, first: &Connector, others: &[Connector]) -> Vec<ScopeJoint> {
     others
         .iter()
@@ -1269,9 +1246,6 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
     }
 }
 
-/// A group that the component `sub` owns, with the origin of `sub` as its
-/// first member and the unplaced occurrence `inside` of `sub` as its second.
-/// The root places `sub` at each of `placements`.
 fn group_in_component(placements: &[Transform], locator: Transform) -> (CadIr, Vec<ScopeJoint>) {
     let mut ir = CadIr::empty();
     let part = def_id("part");
@@ -1326,7 +1300,6 @@ fn the_origin_of_the_component_that_owns_a_group_stands_where_the_component_does
     }
 }
 
-/// Move the member of [`group_in_component`] into the root.
 fn move_member_to_root(ir: &mut CadIr) {
     ir.model.product_definitions[1].occurrences.clear();
     ir.model.product_definitions[0]

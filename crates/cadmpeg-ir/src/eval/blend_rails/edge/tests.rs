@@ -61,7 +61,6 @@ fn a_point_before_the_start_of_an_arc_has_a_negative_position() {
     assert!((before.point[1] - 2.0).abs() < 1.0e-9);
 }
 
-/// The points of a circle beside the arc, at each degree from `from` to `to`.
 fn rail(from: u16, to: u16) -> Vec<Point3> {
     (from..=to)
         .map(|degree| turned(AROUND - 1.0, f64::from(degree).to_radians(), 0.0))

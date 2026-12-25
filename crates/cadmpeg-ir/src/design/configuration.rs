@@ -167,14 +167,11 @@ impl<'a> ConfigurationChain<'a> {
 /// parameters they state (§5.13).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Stated {
-    /// Some override, material, or arrangement is stated.
     pub(crate) anything: bool,
-    /// Some occurrence override is stated.
     pub(crate) occurrences: bool,
 }
 
 impl Stated {
-    /// What a configuration chain states.
     pub(crate) fn of(chain: &[&DesignConfiguration]) -> Self {
         Self {
             anything: !chain.iter().all(|level| level.states_nothing()),
@@ -185,9 +182,6 @@ impl Stated {
     }
 }
 
-/// The parameters that the definition of `record` reads itself, or `None`
-/// where the definition alone keeps the record's own value from holding, as
-/// [`ParameterCaches`] states.
 fn own_reads<'a>(
     record: &'a DesignParameter,
     stated: Stated,
@@ -272,9 +266,6 @@ pub(crate) struct ParameterCaches<'a, 'f> {
 }
 
 impl<'a, 'f> ParameterCaches<'a, 'f> {
-    /// The caches where the overrides that apply state `stated`. `stating`
-    /// gives the nearest of them that states a parameter; `parameter` and
-    /// `program` look up records of the design.
     pub(crate) fn new(
         stated: Stated,
         stating: &'f dyn Fn(&ParameterId) -> Option<&'a ParameterOverride>,
@@ -290,7 +281,6 @@ impl<'a, 'f> ParameterCaches<'a, 'f> {
         }
     }
 
-    /// The cache of the parameter `record`.
     pub(crate) fn of(&mut self, record: &'a DesignParameter) -> Option<&'a ParameterValue> {
         match (self.stating)(&record.id) {
             Some(entry) => entry.value.as_ref(),
@@ -298,7 +288,6 @@ impl<'a, 'f> ParameterCaches<'a, 'f> {
         }
     }
 
-    /// Whether the own value of the parameter `id` holds.
     fn hold(&mut self, id: &ParameterId) -> bool {
         let Some(record) = (self.parameter)(id) else {
             return false;

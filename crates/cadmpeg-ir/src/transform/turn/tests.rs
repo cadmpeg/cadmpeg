@@ -63,8 +63,6 @@ fn a_turn_by_an_angle_that_is_not_finite_has_no_transform() {
     assert!(turn.transform(Point3::new(0.0, 0.0, 0.0)).is_none());
 }
 
-/// Rotations on each branch of the quaternion: a small turn, turns near a half
-/// turn about each axis, and a turn in between.
 fn rotations() -> Vec<(UnitVector3, f64)> {
     vec![
         (unit(1.0, 2.0, 3.0), 0.3),

@@ -3,9 +3,6 @@
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
 
-/// In each part the extrusions' blocks have the 74-byte form, and every
-/// extrusion starts on its profile plane: the start object after the block
-/// states it, so no start is assumed.
 #[test]
 fn a_start_after_the_74_byte_block_is_read() {
     for file in [

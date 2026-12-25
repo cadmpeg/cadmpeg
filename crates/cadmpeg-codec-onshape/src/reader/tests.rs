@@ -25,8 +25,6 @@ fn occurrence_counts_ignore_long_tokens_and_span_writes() {
     }
 }
 
-/// The revolve fixture's bundle with `states` as its bodydetails, each a list of
-/// (part id, part name).
 fn with_parts(states: &[(usize, &[(&str, &str)])]) -> Vec<u8> {
     let fixture: &[u8] = &fixture("revolve");
     let mut archive = zip::ZipArchive::new(Cursor::new(fixture)).unwrap();
@@ -127,8 +125,6 @@ fn a_part_binds_to_the_feature_that_made_it_by_its_unique_name() {
     assert_eq!(bound_parts(&two, &[0]), [0]);
 }
 
-/// The revolve fixture's model with its body owned by one of two root products, each placed
-/// once; `x` moves the second placement.
 fn two_part_studio(x: f64) -> Model {
     let mut report = Report::default();
     let model = crate::test_support::read_bytes(
@@ -180,7 +176,6 @@ fn a_part_label_names_the_part_body_over_its_solid_name() {
     assert_eq!(model.ir.geometry.bodies[0].name.as_deref(), Some("Part 1"));
 }
 
-/// The two-product studio with both placements owned by one root file product.
 fn rooted_two_part_studio() -> Model {
     let model = two_part_studio(0.0);
     let mut wire = json::to_value(&model.ir).unwrap();

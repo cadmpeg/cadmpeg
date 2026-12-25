@@ -20,12 +20,8 @@ use crate::layout::corner_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
-/// The function of a close corner.
 const FUNCTION: &str = "JMCloseCornerAssocFunction";
 
-/// Add the stored close-corner fields to the native options of each close
-/// corner. A field that does not read is left out and adds
-/// `sheet-metal.corner-field-unread`.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,

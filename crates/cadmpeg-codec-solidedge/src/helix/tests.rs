@@ -13,10 +13,8 @@ use crate::test_support::decode;
 use crate::test_support::design_errors;
 use crate::test_support::{helix_document, HelixSpec, Member2d, ProfileFrame, Slot, EXTENT_SET};
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
-/// A profile on the XY plane with normal +Z.
 const XY: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
@@ -32,7 +30,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .collect()
 }
 
-/// A circle of radius 1 mm centred 10 mm from the origin along x.
 fn circle() -> Vec<Member2d> {
     vec![Member2d::Circle([0.010, 0.0, 0.001])]
 }
@@ -276,7 +273,6 @@ fn a_feature_without_a_profile_is_unread() {
     unread(&decode(helix_document(&XY, &[], &HelixSpec::default())));
 }
 
-/// The stored angle of the decoded helix taper.
 #[track_caller]
 fn angle_taper(result: &DecodeResult) -> f64 {
     let HelixShape::Helix {

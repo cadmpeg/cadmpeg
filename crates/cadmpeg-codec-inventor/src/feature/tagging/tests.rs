@@ -340,8 +340,6 @@ fn class_label(
     .expect("label")
 }
 
-/// Derived feature at ordinal 0, Tagging feature at `tag_ordinal`.
-/// Slot 1 of the derived feature and the collection member are property ordinal 2.
 fn derived_then_tag(tag_ordinal: u32) -> FeatureInventory {
     FeatureInventory {
         features: vec![

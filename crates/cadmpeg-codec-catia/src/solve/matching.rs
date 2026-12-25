@@ -6,10 +6,6 @@ use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use std::collections::VecDeque;
 
-/// Charge one matching visit to the caller's slice.
-///
-/// Returns `false` when the caller's slice is used up; the search then ends
-/// without a matching.
 fn charge_matching_work(budget: &WorkBudget) -> bool {
     !budget.exhausted() && budget.remaining() != 0 && budget.charge()
 }

@@ -43,8 +43,6 @@ fn exactly_the_alternate_encoding_rows_carry_a_refusal_message() {
     );
 }
 
-/// A Part 21 exchange whose `FILE_SCHEMA` list is `identifiers` and whose
-/// `FILE_DESCRIPTION` implementation level is `level`.
 fn exchange(identifiers: &[&str], level: &str) -> crate::parse::Exchange {
     let list = identifiers
         .iter()
@@ -61,7 +59,6 @@ fn exchange(identifiers: &[&str], level: &str) -> crate::parse::Exchange {
         .0
 }
 
-/// One matrix row: a declaration and the row its discriminants match.
 struct Case {
     /// The `FILE_SCHEMA` identifiers, verbatim as written on the card.
     identifiers: &'static [&'static str],

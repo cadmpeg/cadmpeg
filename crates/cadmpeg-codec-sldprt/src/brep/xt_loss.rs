@@ -11,7 +11,6 @@ use cadmpeg_parasolid::xt::topology::FaceLoopFailure;
 
 use crate::loss::SldprtLossCode;
 
-/// Maps one shared decode fact to the SLDPRT loss vocabulary.
 pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
     use SldprtLossCode as Code;
     if !fact.states_loss() {
@@ -62,7 +61,6 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
     Some(code.note(fact.to_string()))
 }
 
-/// Maps one shared projection decision to the SLDPRT loss vocabulary.
 pub(super) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
     let code = match issue {
         XtProjectIssue::FaceLoopUnresolved {
@@ -84,8 +82,6 @@ pub(super) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
     code.note(issue.to_string())
 }
 
-/// The losses of the bounded geometry phases that stopped at their limits and
-/// of the intersection lanes that geometric completion left incomplete.
 pub(super) fn completion_losses(ir: &CadIr, stats: &XtStats) -> Vec<LossNote> {
     use SldprtLossCode as Code;
     let facts = completion_bound_facts(ir, stats);
@@ -98,7 +94,6 @@ pub(super) fn completion_losses(ir: &CadIr, stats: &XtStats) -> Vec<LossNote> {
     bounded.into_iter().chain(unresolved).collect()
 }
 
-/// The loss for intersection constructions the shared driver refused.
 pub(super) fn intersection_rejection_loss(stats: &XtStats) -> Option<LossNote> {
     intersection_rejection_message(stats.counts.intersection_rejections)
         .map(|message| SldprtLossCode::GeometryCarrierNotTransferred.note(message))

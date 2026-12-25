@@ -8,7 +8,6 @@ use crate::history_records::{
     AsmHistory,
 };
 
-/// A state of the `BREP.input` history with the given topology.
 fn recipe_state(
     state_id: i64,
     topology: AsmHistoricalTopology,
@@ -211,9 +210,6 @@ fn complete_body_boundary_rejects_incomplete_or_ambiguous_incidence() {
     );
 }
 
-/// The fixture operand with `candidate` as its one candidate face, bound
-/// against a preceding state that holds `bodies` and none of the operand's
-/// faces.
 fn sole_body_case(candidate: &str, bodies: Vec<i64>) -> Option<i64> {
     linked_sole_body_case(
         crate::records::feature::scope::DesignFeatureKind::Extrude,
@@ -223,7 +219,6 @@ fn sole_body_case(candidate: &str, bodies: Vec<i64>) -> Option<i64> {
     )
 }
 
-/// A scope of `kind` at `record_index` that makes history state `state_id`.
 fn scope_of_state(
     kind: crate::records::feature::scope::DesignFeatureKind,
     record_index: u32,
@@ -242,8 +237,6 @@ fn scope_of_state(
     scope
 }
 
-/// `sole_body_case` for a scope of `kind`, with the design link
-/// `(7, design_id, 8)` on body 7.
 fn linked_sole_body_case(
     kind: crate::records::feature::scope::DesignFeatureKind,
     candidate: &str,
@@ -253,8 +246,6 @@ fn linked_sole_body_case(
     charged_sole_body_case(kind, candidate, bodies, design_id, false).0
 }
 
-/// `linked_sole_body_case` with the codes of the losses that the binding
-/// charges, for a link whose group states its length or another one.
 fn charged_sole_body_case(
     kind: crate::records::feature::scope::DesignFeatureKind,
     candidate: &str,
@@ -445,12 +436,6 @@ fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
     assert_eq!(slots("303"), [None, Some(7)]);
 }
 
-/// The slots of three operands with one recipe identity. The first enters a
-/// state whose body 7 has the design link that the recipe stores. The second
-/// enters a state whose body 7 has another link, in the same history or in
-/// another one. The scope of the third has no history state, or with
-/// `shared_pair` a state pair that both histories hold. With `linked_twice`,
-/// a further history links the recipe to its body 9. Also gives the losses.
 fn identity_slots(
     same_history: bool,
     shared_pair: bool,
@@ -629,11 +614,6 @@ fn an_operand_without_a_state_of_one_history_is_charged_for_the_slot_of_its_reci
     }
 }
 
-/// The fixture operand bound against a preceding state of bodies 7 and 8,
-/// whose last persistent design links are `links`. Each face clause names
-/// face 70 of body 7 and face 80 of body 8, or face 99 outside the state
-/// when `in_state` is false. The operand's body recipe stores design id
-/// `design_id` and `selector`.
 fn design_linked_case(
     design_id: &str,
     selector: u32,
@@ -643,8 +623,6 @@ fn design_linked_case(
     design_linked_clauses_case(design_id, selector, links, &[in_state])
 }
 
-/// `design_linked_case` for an operand with one face clause for each entry
-/// of `clauses_in_state`, in order.
 fn design_linked_clauses_case(
     design_id: &str,
     selector: u32,
@@ -658,8 +636,6 @@ fn design_linked_clauses_case(
     design_linked_topology_case(design_id, selector, links, &clauses, |_| {})
 }
 
-/// Face 70 of body 7 and face 80 of body 8, or face 99 outside the state
-/// when `in_state` is false.
 fn clause_faces(in_state: bool) -> &'static [&'static str] {
     if in_state {
         &["f3d:brep:entity#70", "f3d:brep:entity#80"]
@@ -668,9 +644,6 @@ fn clause_faces(in_state: bool) -> &'static [&'static str] {
     }
 }
 
-/// The design-linked fixture for an operand with one face clause for each
-/// entry of `clauses`, which lists that clause's candidate faces, with `edit`
-/// applied to the preceding-state topology.
 fn design_linked_topology_case(
     design_id: &str,
     selector: u32,
@@ -681,8 +654,6 @@ fn design_linked_topology_case(
     design_linked_last_clause_case(design_id, selector, links, clauses, 301, edit)
 }
 
-/// `design_linked_topology_case` with `last_clause` as the Design reference of
-/// the last clause. Every other clause names Design reference 301.
 fn design_linked_last_clause_case(
     design_id: &str,
     selector: u32,
@@ -694,8 +665,6 @@ fn design_linked_last_clause_case(
     disputed_case(design_id, selector, links, clauses, last_clause, edit).0
 }
 
-/// The selected body of `design_linked_last_clause_case`, and the other body
-/// that its link or its clauses name.
 fn disputed_case(
     design_id: &str,
     selector: u32,
@@ -708,7 +677,6 @@ fn disputed_case(
     (slot, disputed)
 }
 
-/// `disputed_case` with the codes of the losses that the binding charges.
 fn charged_case(
     design_id: &str,
     selector: u32,

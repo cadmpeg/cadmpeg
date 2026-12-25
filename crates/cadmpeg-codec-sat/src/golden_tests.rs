@@ -49,8 +49,6 @@ fn golden_output_is_deterministic() {
     harness().check_determinism_inputs(&inputs(), &branches());
 }
 
-/// A geometry-depth decode agrees with the full decode outside the design
-/// arenas. It omits the ASM native arenas, so every input delivers geometry.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let summary =

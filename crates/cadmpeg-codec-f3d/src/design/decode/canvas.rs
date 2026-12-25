@@ -21,7 +21,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::Asset;
 use cadmpeg_ir::math::Point2;
 
-/// Decode every structurally complete Canvas geometry and image-asset record.
 pub(crate) fn decode_canvas_images(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -35,7 +34,6 @@ pub(crate) fn decode_canvas_images(
     )
 }
 
-/// The raster assets of the Canvas images of timeline scopes.
 pub(crate) fn project_canvas_images(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,

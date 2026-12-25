@@ -16,7 +16,6 @@ use crate::records::recipes::CreationTimestamp;
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
 use crate::F3dCodec;
 
-/// `archive` with every member re-stored as Zstandard.
 fn every_member_as_zstandard(archive: &[u8]) -> Vec<u8> {
     let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let entries = (0..source.len())
@@ -37,7 +36,6 @@ fn every_member_as_zstandard(archive: &[u8]) -> Vec<u8> {
     zip_fixture::archive(&entries)
 }
 
-/// Each member's name, method, and bytes as stored (still compressed).
 fn stored_members(archive: &[u8]) -> Vec<(String, CompressionMethod, Vec<u8>)> {
     let mut archive = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     (0..archive.len())

@@ -31,7 +31,6 @@ pub(crate) struct TextTriangulation {
 }
 
 impl TextTriangulation {
-    /// Admits attributes with exactly one value per node.
     pub(super) fn try_new(
         deflection: f64,
         nodes: Vec<Point3>,
@@ -89,7 +88,6 @@ impl TextTriangulation {
         })
     }
 
-    /// Build from coordinates already admitted by the B-rep parser.
     pub(super) fn from_admitted_parts(
         deflection: FiniteReal,
         nodes: Vec<FinitePoint3>,
@@ -130,23 +128,19 @@ impl TextTriangulation {
         Ok(triangles)
     }
 
-    /// Returns ordered model-space vertices.
     pub(crate) fn nodes(&self) -> &[FinitePoint3] {
         &self.nodes
     }
 
-    /// Returns zero-based triangle indices.
     pub(crate) fn triangles(&self) -> &[[u32; 3]] {
         &self.triangles
     }
 
     #[cfg(test)]
-    /// Returns optional UV coordinates in node order.
     pub(super) fn uv_nodes(&self) -> Option<&[FinitePoint2]> {
         self.uv_nodes.as_ref().map(|values| values.0.as_slice())
     }
 
-    /// Returns optional normals in node order.
     pub(crate) fn normals(&self) -> Option<&[FiniteVector3]> {
         self.normals.as_ref().map(|values| values.0.as_slice())
     }
@@ -174,7 +168,6 @@ struct TextTriangulationOut<'a> {
     normals: Option<&'a [FiniteVector3]>,
 }
 
-/// Triangle node indices written one-based, as the wire states them.
 struct OneBasedTriangles<'a>(&'a [[u32; 3]]);
 
 impl Serialize for OneBasedTriangles<'_> {

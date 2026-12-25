@@ -69,15 +69,12 @@ impl<'a> Index<'a> {
         index
     }
 
-    /// The tagged faces of `member` that `reference` joins.
     fn joined(&self, member: Option<&'a str>, reference: Option<i64>) -> &[TaggedFace<'a>] {
         reference
             .and_then(|reference| self.tags.get(&(member, reference)))
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Whether `face` joins `reference` only through attributes that hold a
-    /// nonzero discriminator.
     fn is_discriminated(
         &self,
         member: Option<&'a str>,
@@ -96,10 +93,6 @@ impl<'a> Index<'a> {
             && tags.all(|(tag, _)| self.discriminated.contains(tag.attribute_id()))
     }
 
-    /// The faces of the edge recipes of `scope` that name their B-rep, those
-    /// of bodies outside the current model included. The faces that only
-    /// attributes with a nonzero discriminator supply count where there are no
-    /// others.
     fn qualified_faces(&self, scope: &DesignParameterScope) -> Vec<&'a FaceId> {
         let mut faces = Vec::new();
         let mut discriminated = Vec::new();

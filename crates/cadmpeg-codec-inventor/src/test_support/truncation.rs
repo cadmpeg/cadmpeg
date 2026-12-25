@@ -8,7 +8,6 @@
 
 use cadmpeg_core::CodecError;
 
-/// The diagnostic a truncated read produces, without an unwrap on the route.
 pub(crate) fn displayed_truncation<T: std::fmt::Debug>(result: Result<T, CodecError>) -> String {
     match result {
         Ok(value) => format!("the read succeeded with {value:?}"),
@@ -16,8 +15,6 @@ pub(crate) fn displayed_truncation<T: std::fmt::Debug>(result: Result<T, CodecEr
     }
 }
 
-/// The truncation a read reports, as its variant, field and offset,
-/// without an unwrap on the route.
 pub(crate) fn located_truncation<T: std::fmt::Debug>(result: Result<T, CodecError>) -> String {
     match result {
         Ok(value) => format!("the read succeeded with {value:?}"),
@@ -50,8 +47,6 @@ pub(crate) fn assert_located_truncations<const N: usize>(cases: [(&str, String);
     }
 }
 
-/// Asserts that `refused` holds for every truncation of `bytes` and for `bytes`
-/// with a zero byte appended.
 #[track_caller]
 pub(crate) fn assert_exact_frame(bytes: &[u8], refused: impl Fn(&[u8]) -> bool) {
     for len in 0..bytes.len() {

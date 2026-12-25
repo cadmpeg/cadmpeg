@@ -8,7 +8,6 @@ use cadmpeg_ir::scalar::Length;
 
 const TOLERANCE: f64 = 1.0e-6;
 
-/// One circle loop per `(centre u, radius)` on the line `v = 0`, in order.
 fn circles(loops: &[(f64, f64)]) -> (Sketch, Vec<SketchEntity>) {
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let mut entities = Vec::new();

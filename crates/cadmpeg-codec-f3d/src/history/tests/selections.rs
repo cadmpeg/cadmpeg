@@ -1080,9 +1080,6 @@ fn insert_only_history_rejects_gaps_and_updates() {
     assert_eq!(insert_only_active_record_count(&[state]), None);
 }
 
-/// State 1, whose one change revises entity 1 from record revision 2, and the
-/// record archive built from it over `archived_bytes` and the active records
-/// `asmheader` and `active_name`.
 fn revised_record_archive(
     archived_bytes: &[u8],
     record_name: &str,

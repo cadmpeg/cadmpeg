@@ -175,7 +175,6 @@ impl PrettyBatch {
     }
 }
 
-/// What a pretty-JSON walk shares with the values it writes.
 struct WalkShared {
     floats: JsonFloats,
     /// The containers the formatter has open.
@@ -209,8 +208,6 @@ thread_local! {
     static CURRENT_WALK: RefCell<Option<Rc<WalkShared>>> = const { RefCell::new(None) };
 }
 
-/// Makes a walk the current walk of this thread until dropped, then restores
-/// the enclosing one.
 struct CurrentWalk(Option<Rc<WalkShared>>);
 
 impl CurrentWalk {
@@ -281,16 +278,11 @@ impl CurrentWalkView {
     }
 }
 
-/// The text of `serde_json::ser::PrettyFormatter` with its two-space indent.
-/// Each line break goes to the writer with its separator and indentation in
-/// one write, where `PrettyFormatter` writes each indentation level apart.
 struct PrettyLines<'w> {
     level: &'w Cell<usize>,
     has_value: bool,
 }
 
-/// A separator, a line break, and the indentation of the deepest line one
-/// write states; a deeper line takes more writes.
 static LINE: [u8; 2 + 2 * 128] = {
     let mut line = [b' '; 2 + 2 * 128];
     line[0] = b',';
@@ -298,7 +290,6 @@ static LINE: [u8; 2 + 2 * 128] = {
     line
 };
 
-/// Emits a line break and the indent of `level`, after a comma where `comma`.
 #[inline]
 pub(crate) fn line_break<E>(
     level: usize,
@@ -326,8 +317,6 @@ impl<'w> PrettyLines<'w> {
         }
     }
 
-    /// Writes a line break at the current level, after a comma where
-    /// `comma`.
     fn line<W: ?Sized + std::io::Write>(&self, writer: &mut W, comma: bool) -> std::io::Result<()> {
         line_break(self.level.get(), comma, |part| writer.write_all(part))
     }
@@ -415,7 +404,6 @@ struct FiniteGuard<'a, 'input> {
     walk: &'a WalkShared,
 }
 
-/// One value the guard has entered, left when dropped.
 struct Entered<'g> {
     walk: &'g WalkShared,
     _depth: Option<DepthGuard<'g>>,

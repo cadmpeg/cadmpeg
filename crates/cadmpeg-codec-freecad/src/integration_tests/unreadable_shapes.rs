@@ -32,8 +32,6 @@ fn fixtures() -> Vec<(String, Vec<u8>)> {
     fixtures
 }
 
-/// Each `.brp` entry with a nonempty stored payload, and that payload's first
-/// byte offset.
 fn shape_entries(bytes: &[u8]) -> Vec<(String, usize)> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
@@ -71,8 +69,6 @@ fn properties(ir: &cadmpeg_ir::CadIr) -> Vec<PropertyRecord> {
         .unwrap()
 }
 
-/// The ids in the `dropped=[...]` field of a `record.unreadable` message.
-/// The lowercase `file` of a Geometry property's direct payload carrier.
 fn payload_root_file(property: &PropertyRecord) -> Option<String> {
     let tag = match property.type_name.as_str() {
         "Part::PropertyPartShape" => "Part",

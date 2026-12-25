@@ -163,8 +163,6 @@ fn instance_reference_requires_finite_invertible_affine_payload_and_skips_future
     assert_eq!(parsed.transform, Transform::identity());
 }
 
-/// The refused transform names the first byte of the matrix it read, which
-/// follows the version byte and the definition UUID.
 #[test]
 fn nonfinite_instance_transform_is_refused_at_the_matrix_first_byte() {
     let mut rows = Transform::identity().rows();
@@ -178,8 +176,6 @@ fn nonfinite_instance_transform_is_refused_at_the_matrix_first_byte() {
     );
 }
 
-/// A transform that is not finite, not affine, or not invertible has no typed
-/// reading and breaks no stated rule; a nil definition names no record.
 #[test]
 fn a_transform_without_a_typed_reading_is_undecoded() {
     use cadmpeg_ir::unknown::part::Cause;
@@ -1351,9 +1347,6 @@ fn failed_instance_expansion_retains_inflated_member_mesh_budget() {
     });
 }
 
-/// Decodes a scan of the object `member`, named `name`, and one reference that
-/// places its definition by `rows`. The identities are those of the member, the
-/// definition and the reference.
 fn decode_single_instance(
     member: Vec<u8>,
     name: &str,
@@ -1711,8 +1704,6 @@ fn file_reference_fixtures_have_valid_nested_checksums() {
     }
 }
 
-/// Decodes and commits the scan under the expansion limits `limits`, with no
-/// resource refusal.
 #[track_caller]
 fn decode_under_limits(
     scan: &crate::container::Scan<'_>,

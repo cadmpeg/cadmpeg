@@ -6,7 +6,6 @@ use cadmpeg_ir::document::CadIr;
 
 use super::{document, helix, operation, property, SKETCH};
 
-/// The number that parameter `name` of feature `object` caches.
 fn cached(ir: &CadIr, object: &str, name: &str) -> Option<f64> {
     let id = format!("fcstd:design:parameter#{object}:{name}");
     let parameter = ir.design.parameters.iter().find(|p| p.id.as_str() == id)?;

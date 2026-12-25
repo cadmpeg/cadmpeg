@@ -460,8 +460,6 @@ fn mesh_inventory_counts_collection_members_without_container_geometry() {
     }
 }
 
-/// A mesh operation keeps the GUID and entry-name records of the state before
-/// it, which no mesh body names.
 #[test]
 fn records_of_an_earlier_mesh_state_leave_the_current_bodies_joined() {
     let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
@@ -483,8 +481,6 @@ fn records_of_an_earlier_mesh_state_leave_the_current_bodies_joined() {
     assert_eq!(parsed.unnamed_entries.len(), 1);
 }
 
-/// A body that a mesh operation makes names the scope of the operation, and no
-/// `Base Mesh Feature` scope lists it.
 #[test]
 fn a_listed_body_of_an_operation_scope_has_no_scope_ordinal() {
     let mut graph = synthetic_mesh_graph_with_body_count(false, 1);
@@ -511,7 +507,6 @@ fn a_listed_body_of_an_operation_scope_has_no_scope_ordinal() {
     );
 }
 
-/// Append a scope of type `type_guid` that names the GUID records `states`.
 fn push_state_scope(
     graph: &mut SyntheticMeshGraph,
     type_guid: &str,
@@ -569,9 +564,6 @@ fn unsettled_scopes(feature: &crate::records::mesh::DesignMeshFeature) -> Vec<Op
         .collect()
 }
 
-/// An operation scope names the state that it makes before the state that it
-/// takes. A scope that names one state, once or twice, makes no mesh. A body
-/// that is newer than the scope holds a copy of the state.
 #[test]
 fn an_operation_scope_changes_the_older_bodies_to_the_first_state_that_it_names() {
     for (scope_index, states, made) in [
@@ -600,9 +592,6 @@ fn an_operation_scope_changes_the_older_bodies_to_the_first_state_that_it_names(
     }
 }
 
-/// The import scope 109 and the body 117 are both newer than a scope 99, so
-/// the body holds a copy. Between the two, scope 113 is newer than the import
-/// and older than the body.
 #[test]
 fn a_body_newer_than_an_operation_after_its_import_is_unsettled() {
     for (scope_index, unsettled) in [(99, None), (113, Some(113)), (122, None)] {
@@ -618,9 +607,6 @@ fn a_body_newer_than_an_operation_after_its_import_is_unsettled() {
     }
 }
 
-/// The two mesh references of a face-group scope have no settled order, and an
-/// unknown scope type has no known references. The bodies whose state such a
-/// scope names keep the scope.
 #[test]
 fn only_a_mesh_operation_that_makes_a_state_changes_a_body() {
     let changed = |type_guid: &str| {
@@ -658,8 +644,6 @@ fn only_a_mesh_operation_that_makes_a_state_changes_a_body() {
     }
 }
 
-/// The order of the two references is known for the listed type versions. A
-/// scope of another version leaves the mesh to the import and is unsettled.
 #[test]
 fn a_mesh_operation_of_another_version_makes_no_state() {
     for (type_guid, known) in [
@@ -690,8 +674,6 @@ fn a_mesh_operation_of_another_version_makes_no_state() {
     }
 }
 
-/// A face-group scope is unsettled also where it names one state. Another scope
-/// that names one state only uses it.
 #[test]
 fn a_scope_that_names_one_state_is_unsettled_only_for_face_groups() {
     for (type_guid, unsettled) in [
@@ -742,8 +724,6 @@ fn guid_records(
         .collect()
 }
 
-/// Each kind of record that no mesh body uses has its own loss. The bodies of
-/// the graph keep their meshes.
 #[test]
 fn every_kind_of_leftover_mesh_record_is_charged() {
     for (type_guid, record, message) in [
@@ -788,7 +768,6 @@ fn every_kind_of_leftover_mesh_record_is_charged() {
     }
 }
 
-/// An import scope whose bodies are all deleted lists no body.
 #[test]
 fn an_import_scope_without_a_body_is_no_leftover() {
     let mut graph = synthetic_mesh_graph_with_body_count(false, 1);
@@ -802,7 +781,6 @@ fn an_import_scope_without_a_body_is_no_leftover() {
     assert!(parse_mesh_graph(&graph).losses.is_empty());
 }
 
-/// Add record `index` to the registered type `type_guid`.
 fn register(graph: &mut SyntheticMeshGraph, type_guid: &str, index: u64) {
     let row = graph
         .meta

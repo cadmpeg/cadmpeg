@@ -24,8 +24,6 @@ use crate::F3dCodec;
 const RULE_RADIUS_ASSUMED: &str = "feature.contour-rule-radius-assumed";
 const VECTOR_ASSUMED: &str = "feature.contour-owner-vector-direction-assumed";
 
-/// The native operation of `flange`, the options of its feature, and the codes
-/// of the losses.
 fn decode(
     version: u32,
     flange: ContourFlange,
@@ -107,8 +105,6 @@ fn a_current_contour_flange_reads_its_extent_and_side() {
     }
 }
 
-/// The sketch of each flange has the normal -z. A box beside the flange spans
-/// z = 0 to 10 mm.
 #[test]
 fn a_contour_flange_travels_along_the_normal_of_its_sketch() {
     for (bytes, along, against, span) in [

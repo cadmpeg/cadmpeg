@@ -19,7 +19,6 @@ fn decode(count: u32, named: Option<u32>) -> DecodeResult {
         .expect("decode the generated design")
 }
 
-/// The one feature of `result`.
 fn feature(result: &DecodeResult) -> Value {
     let ir = wire(result.ir());
     let [feature] = rows(&ir["design"]["features"]) else {
@@ -28,8 +27,6 @@ fn feature(result: &DecodeResult) -> Value {
     feature.clone()
 }
 
-/// How many losses of `result` name each assumption on a mesh of a Design
-/// stream: its frame, and that it is current.
 fn assumptions(result: &DecodeResult) -> [usize; 2] {
     [
         F3dLossCode::MeshInlineFrameAssumed,

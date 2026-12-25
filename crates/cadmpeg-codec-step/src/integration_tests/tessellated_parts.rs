@@ -6,9 +6,6 @@ use crate::test_support::assert_valid;
 use crate::test_support::exchange::{decode_source, written_step};
 use crate::test_support::has_loss;
 
-/// A tetrahedron stated only as a triangulated surface set, the product
-/// structure of one part, and the shape representation `shape` that the
-/// part's `SHAPE_DEFINITION_REPRESENTATION` names, with `extra` records.
 fn tetrahedron_part(shape: u32, extra: &str) -> String {
     format!(
         "ISO-10303-21;
@@ -37,8 +34,6 @@ END-ISO-10303-21;
     )
 }
 
-/// The part's one product definition owns the mesh, the mesh represents no
-/// body, and the model validates.
 fn assert_owned_mesh(source: &str) {
     let decoded = decode_source(source.as_bytes());
     let ir = decoded.ir();

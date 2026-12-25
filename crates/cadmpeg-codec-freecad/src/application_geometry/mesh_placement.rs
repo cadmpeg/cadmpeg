@@ -18,7 +18,6 @@ use crate::native::{ProductNode, ProductNodeRecord, PropertyRecord};
 // resource-cap: MAX_MESH_PLACEMENT_WORK = 4
 const MAX_MESH_PLACEMENT_WORK: usize = 65_536;
 
-/// `parents` names the container occurrence each occurrence sits in.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -362,8 +361,6 @@ impl Scene<'_, '_> {
     }
 }
 
-/// Reports that the mesh or mesh use `subject` has no model-space placement
-/// because a placement on its path is stored in a form the decoder cannot read.
 fn unplaced_loss(
     ctx: &DecodeContext<'_>,
     losses: &mut Vec<LossNote>,
@@ -390,8 +387,6 @@ fn push_loss(
     Ok(())
 }
 
-/// The model-space transform of `occurrence`: `None` where an occurrence on
-/// its path states no transform.
 fn world_transform(
     ctx: &DecodeContext<'_>,
     occurrence: &Occurrence,

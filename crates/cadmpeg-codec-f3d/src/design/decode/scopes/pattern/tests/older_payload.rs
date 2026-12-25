@@ -6,9 +6,6 @@ use crate::records::feature::patterns::{
 
 const TYPE_GUID: &[u8] = b"D91D429C-1BB5-4640-B49F-69AF14F463E9";
 
-/// The payload of `distribution_payload` in the older form: without the
-/// sentinel and four zero bytes of the prefix and without the zero run and the
-/// sentinel of the block.
 fn older(total: u8, typed: bool) -> Vec<u8> {
     let mut bytes = distribution_payload(1, None, total);
     bytes.drain(154..158);

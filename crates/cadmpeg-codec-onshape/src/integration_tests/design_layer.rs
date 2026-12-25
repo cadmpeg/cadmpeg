@@ -317,8 +317,6 @@ fn a_cadir_write_carries_the_restated_constraints() {
     );
 }
 
-/// The plate-fillet bundle with its fillet replaced by a chamfer of the
-/// parameters `parameters`.
 fn chamfer(parameters: &Value) -> Vec<u8> {
     crate::test_support::review::edit(&fixture("plate-fillet"), |path, value| {
         if path.ends_with("/features.json") {
@@ -374,8 +372,6 @@ fn a_chamfer_states_its_setbacks_and_flip() {
     validate(result);
 }
 
-/// The flip and the side assumption of the first set of a chamfer with the
-/// parameters `parameters`.
 fn chamfer_side(parameters: &Value) -> (Value, bool) {
     let result = decode(&chamfer(parameters));
     let operation = design_operation(result.ir(), "Corner round");
@@ -497,7 +493,6 @@ fn holes_state_their_bore_head_extent_and_thread() {
     validate(result);
 }
 
-/// The design parameter `native` of the decode of `bytes`, and the decode.
 fn design_parameter(bytes: &[u8], native: &str) -> (Value, cadmpeg_ir::codec::DecodeResult) {
     let result = decode(bytes);
     let parameter = wire(&result)["design"]["parameters"]
@@ -510,8 +505,6 @@ fn design_parameter(bytes: &[u8], native: &str) -> (Value, cadmpeg_ir::codec::De
     (parameter, result)
 }
 
-/// The plate-fillet bundle with the sketch length dimension stored as
-/// `expression`.
 fn sketch_length(expression: &str) -> Vec<u8> {
     crate::test_support::review::edit(&fixture("plate-fillet"), |path, value| {
         if path.ends_with("/features.json") {

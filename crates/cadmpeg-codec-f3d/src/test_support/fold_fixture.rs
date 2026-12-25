@@ -11,16 +11,13 @@ const BEND_LINE_GUID: &str = "88277BC9-C80C-4758-9AD4-DE6CCBEA220A";
 const LINE_ROLE: u32 = 0x21;
 const SCOPE: u32 = 1500;
 
-/// One bend line.
 #[derive(Clone, Copy)]
 pub(crate) struct Line {
-    /// The record that selects the sketch line.
     pub(crate) pick: u32,
     pub(crate) degrees: f64,
     pub(crate) position: u32,
 }
 
-/// The bend-line records of a Fold.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Links {
     /// Each names the angle owner after its line group.
@@ -31,8 +28,6 @@ pub(crate) enum Links {
     Shifted,
 }
 
-/// An archive whose one timeline item is a Fold along `lines`, in the order in
-/// which they were added.
 pub(crate) fn f3d_with_fold(smbh: &[u8], lines: &[Line], links: Links) -> Vec<u8> {
     let mut records = RecordArchive::new();
     let mut references = Vec::new();

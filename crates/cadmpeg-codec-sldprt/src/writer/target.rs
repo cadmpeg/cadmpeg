@@ -127,11 +127,6 @@ fn write(
     Ok((Written::Stored { losses }, image.bytes().to_vec(), None))
 }
 
-/// The `export:edit.dropped` losses of `ir` written as its stored part
-/// `image` for the reason `why`: one per arena, naming each record that `ir`
-/// adds, removes or edits against the stored part as a full decode reads it.
-/// Where the image does not decode for any reason
-/// but a resource ceiling, or no record differs, one loss names the file.
 fn stored_losses(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -176,8 +171,6 @@ fn drop_history(written: &mut Written, sidecar: bool) {
     }
 }
 
-/// Run replay when the target equals the source row; otherwise run the
-/// semantic writer and let its emitted envelope state the resulting row.
 fn write_first(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -212,8 +205,6 @@ fn write_first(
     }
 }
 
-/// The row a semantic write is: the dialect its emitted `swSolidWorks`
-/// envelope states.
 fn written_row(written: &Written) -> Option<WrittenRow> {
     let Written::Semantic { dialect, .. } = written else {
         return None;

@@ -6,8 +6,6 @@ use super::tokens_fixture::{
 };
 use crate::test_support::smbh_records::solved_records;
 
-/// The construction of the variable blend that is the first procedural surface
-/// of `ir`.
 #[track_caller]
 pub(crate) fn variable_blend_construction(
     ir: &cadmpeg_ir::CadIr,

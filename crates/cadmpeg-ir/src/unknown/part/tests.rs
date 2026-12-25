@@ -23,12 +23,10 @@ fn identity(text: &str) -> Identity {
     Identity::new(text.to_owned()).expect("fixture identity")
 }
 
-/// A decode context over [`SOURCE`] under the default policy, and its root view.
 fn open_source(arena: &DecodeArena) -> (DecodeContext<'_>, View<'_>) {
     DecodeContext::from_root_bytes(SOURCE, arena, &DecodePolicy::default()).expect("root")
 }
 
-/// Runs `decode` as one part and gives the part up when it fails.
 fn decode_part<T>(
     ctx: &DecodeContext<'_>,
     part: Part<'_>,
@@ -669,9 +667,6 @@ fn an_undecoded_record_is_one_warning_that_a_pinned_decode_accepts() {
     assert!(!super::gives_up(&why.code));
 }
 
-/// A part whose decode a resource refusal of its own scope ends is cut by a
-/// bound, so its give-up is `record.undecoded` whatever cause its decoder
-/// states.
 #[test]
 fn a_part_cut_by_its_resource_ceiling_is_undecoded() {
     let arena = DecodeArena::new();
@@ -695,9 +690,6 @@ fn a_part_cut_by_its_resource_ceiling_is_undecoded() {
     assert_eq!(given_up.loss().severity, Severity::Warning);
 }
 
-/// A form the decoder has no reading for is a bound of the decoder, so its
-/// give-up is `record.undecoded` whatever cause its decoder states; a broken
-/// frame keeps the stated cause.
 #[test]
 fn a_form_without_a_reading_is_undecoded_and_a_broken_frame_keeps_its_cause() {
     let unread = CodecError::NotImplemented("a later generation".into());

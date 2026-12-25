@@ -89,17 +89,11 @@ pub type JoinedLoops = HashMap<LoopId, LoopId>;
 /// The in-place model rewrites one seam synthesis returns for the host.
 #[derive(Debug, Default)]
 pub struct SeamRewrites {
-    /// Points the synthesis moves to the seam position.
     pub(crate) points: Vec<(PointId, FinitePoint3)>,
-    /// Edges whose stored curve the synthesis replaces.
     pub(crate) edge_curves: Vec<(EdgeId, CurveId)>,
-    /// Coedges whose owner loop the synthesis rewrites.
     pub(crate) coedge_owners: Vec<(CoedgeId, LoopId)>,
-    /// Loops whose boundary the synthesis rewrites.
     pub(crate) loop_boundaries: Vec<(LoopId, IrLoopBoundary)>,
-    /// Faces whose loop list the synthesis rewrites.
     pub(crate) face_loops: Vec<(FaceId, Vec<LoopId>)>,
-    /// Loops the synthesis joins into another loop, each with that loop.
     pub(crate) joined_loops: JoinedLoops,
 }
 
@@ -526,7 +520,6 @@ pub fn synthesize_band_seams(
     Ok(seams)
 }
 
-/// The rings of a two-ring face that its seam joins.
 struct SeamRings<K> {
     /// The vertex of each ring.
     vertices: [K; 2],
@@ -540,13 +533,6 @@ struct SeamRings<K> {
     reference: cadmpeg_ir::math::Vector3,
 }
 
-/// The seam points of each face of `faces`, in the same order.
-///
-/// Faces that share a ring vertex share the position of that vertex. A face
-/// takes its seam after a face that shares a ring vertex with it, and its
-/// seam runs through the position that this face gave the vertex. A face
-/// with no such vertex starts with a face that has a stored ring vertex, or
-/// else with the first face.
 fn place_ring_seams<K: Eq + std::hash::Hash>(
     faces: &[SeamRings<K>],
 ) -> Vec<Option<[cadmpeg_ir::math::Point3; 2]>> {
@@ -597,12 +583,6 @@ fn place_ring_seams<K: Eq + std::hash::Hash>(
     seams
 }
 
-/// The seam points of a two-ring face, one on each ring circle.
-///
-/// A ring vertex that another edge also bounds keeps its stored position, and
-/// the seam runs along the generator through it. Two such vertices off one
-/// generator admit no seam. Without such a vertex, the seam lies opposite the
-/// surface's reference direction.
 fn ring_seam_points(
     circles: [(cadmpeg_ir::math::Point3, f64); 2],
     pinned: [Option<cadmpeg_ir::math::Point3>; 2],
@@ -656,18 +636,12 @@ fn ring_seam_points(
     Some(seam)
 }
 
-/// Largest distance at which a stored ring vertex lies on the seam line
-/// through the other ring's stored vertex.
 const PINNED_SEAM_ALIGNMENT_MM: f64 = 1.0e-3;
 
-/// Distance within which a sphere ring vertex counts as a pole: the linear
-/// resolution.
 const POLE_VERTEX_RESOLUTION_MM: f64 = 1.0e-5;
 
-/// Angle between two meridians, in radians, up to which they are one meridian.
 const POLE_ANGLE_RESOLUTION: f64 = 1.0e-9;
 
-/// The edge at a pole that closes the ring of one sphere face.
 struct PoleSeam {
     face_index: usize,
     loop_id: LoopId,

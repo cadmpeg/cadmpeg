@@ -24,7 +24,6 @@ fn decoded(bytes: &[u8]) -> Value {
     wire(result.ir())
 }
 
-/// The box feature and the model-space extents of the box that it states.
 fn box_extents(wire: &Value) -> (Value, [[f64; 3]; 2]) {
     let primitive = operation(feature(wire, "BoxPrimitive1"), "primitive").clone();
     let frame = &primitive["placement"]["resolved"];
@@ -88,7 +87,6 @@ fn a_box_joined_onto_a_face_stands_on_that_face() {
     assert_extents(extents, [[0.0, 0.0, 10.0], [10.0, 8.0, 15.0]]);
 }
 
-/// The box joins both blocks, and the join leaves one body.
 #[test]
 fn a_box_that_bridges_two_blocks_targets_both_and_consumes_one() {
     let wire = decoded(include_bytes!("../../../../corpus/f3d/box_join_two.f3d"));

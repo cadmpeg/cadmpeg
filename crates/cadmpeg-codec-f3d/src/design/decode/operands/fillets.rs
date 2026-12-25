@@ -10,7 +10,6 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::fillet::{DesignFilletRadiusGroup, DesignFilletRadiusLaw};
 use std::collections::HashMap;
 
-/// Pair Fillet construction-operand groups with their radius inputs.
 pub(super) fn push_fillet_radius_group(
     out: &mut Vec<DesignFilletRadiusGroup>,
     stream: &str,
@@ -38,8 +37,6 @@ pub(super) fn push_fillet_radius_group(
     });
 }
 
-/// The edge group and the face group of a Fillet selection set that stores its
-/// face selections in a separate group, in scope-reference order.
 pub(crate) fn fillet_edge_and_face_groups<'a>(
     scope_groups: &[&'a DesignConstructionOperandGroup],
 ) -> Option<[&'a DesignConstructionOperandGroup; 2]> {
@@ -51,7 +48,6 @@ pub(crate) fn fillet_edge_and_face_groups<'a>(
         .then_some([*first, *second])
 }
 
-/// Whether fixed scalar laws leave several construction groups without a pairing.
 pub(crate) fn fixed_fillet_assignment_is_unresolved(
     scope: &DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
@@ -71,9 +67,6 @@ pub(crate) fn fixed_fillet_assignment_is_unresolved(
         && !(fixed.groups.len() == 1 && fillet_edge_and_face_groups(&scope_groups).is_some())
 }
 
-/// Whether a parameter-owned Fillet scope has operand groups, owned
-/// parameters, neither fixed lanes nor an admitted set list, and no radius
-/// assignment for any of its groups.
 pub(crate) fn fillet_set_list_is_unadmitted(
     scope: &DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
@@ -477,7 +470,6 @@ fn reference_order_sets<'a>(
     (pending.is_empty() && weight.is_none()).then_some(sets)
 }
 
-/// Remove fixed Fillet interpretations of frames that are indexed parameter owners.
 pub(crate) fn disambiguate_fixed_fillet_parameters(
     scopes: &mut [DesignParameterScope],
     owners: &[DesignParameterOwner],

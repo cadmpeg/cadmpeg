@@ -131,8 +131,6 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
     assert_eq!(project(&scopes, &motions, &paths, &mut joints), (0, 1));
 }
 
-/// The revolute joint of a rack and pinion comes first, whichever joint the
-/// link names first. Two sliders have no coupling.
 #[test]
 fn a_motion_link_of_a_revolute_joint_and_a_slider_is_a_rack_and_pinion() {
     const REVOLUTE: u32 = 23;

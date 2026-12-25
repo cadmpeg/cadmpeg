@@ -22,8 +22,6 @@ use cadmpeg_measure::{
     state_document, MeasureError, MeasureInput, MeasureOptions, Measurer, Selection, WorkProfile,
 };
 
-/// [`StepCodec`] with [`StepWriteOptions::region_shells`] measured from the
-/// document it writes.
 pub(crate) struct StepWriter;
 
 impl EncoderBackend for StepWriter {
@@ -55,8 +53,6 @@ impl EncoderBackend for StepWriter {
     }
 }
 
-/// The shell roles of each solid region of `ir` that states every child and
-/// more than one shell.
 fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
     let several: Vec<&Region> = ir
         .geometry
@@ -99,7 +95,6 @@ fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
         .collect()
 }
 
-/// A closed shell whose volume has a certain sign.
 #[derive(Debug, Clone, Copy)]
 struct MeasuredShell {
     /// Whether the shell bounds material, and not a cavity.
@@ -164,8 +159,6 @@ impl MeasuredShell {
     }
 }
 
-/// Measures each shell as the one shell of a body of its own, so the order of
-/// a region's shells gives no shell a role.
 fn measure_shells<'ir>(
     ir: &CadIr,
     shells: impl Iterator<Item = &'ir ShellId>,
@@ -229,8 +222,6 @@ fn measure_shells<'ir>(
         .collect())
 }
 
-/// The solids that `shells` bound, each its outer shell and then its voids, or
-/// why their roles are not certain.
 fn roles(
     shells: &[ShellId],
     measured: &BTreeMap<&ShellId, Result<MeasuredShell, String>>,
@@ -293,9 +284,6 @@ fn roles(
     })
 }
 
-/// A shell of positive volume in the box of another one with no cavity shell
-/// between them, and that other shell. The inner one can be a cavity whose
-/// faces are stated outward.
 fn unseparated<'a>(
     outer: &'a [(&MeasuredShell, Vec<ShellId>)],
     voids: &[(&ShellId, &MeasuredShell)],

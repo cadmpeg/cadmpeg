@@ -134,9 +134,6 @@ impl LinearForm {
             .reduce(|[low, high], [value, _]| [low.min(value), high.max(value)])
     }
 
-    /// The range over the points of an ellipse, all of them or those from the
-    /// first to the second parameter. Equal parameters, and a second one that
-    /// is a turn or more after the first, take all of them.
     fn ellipse(
         self,
         center: FinitePoint2,

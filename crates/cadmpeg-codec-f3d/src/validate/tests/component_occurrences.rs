@@ -101,8 +101,6 @@ fn validation_names_a_repeated_occurrence_guid() {
     );
 }
 
-/// A placed occurrence matrix is orthonormal; a determinant of -1 places a
-/// mirrored occurrence, while scale or shear is not a placement.
 #[test]
 fn validation_admits_a_reflected_occurrence_placement() {
     use crate::records::feature::assembly_features::{

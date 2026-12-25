@@ -33,10 +33,6 @@ use crate::FcstdCodec;
 
 const EPS_ANGLE: f64 = 1.0e-12;
 
-/// A Body whose sketch lies on the Body's XY plane, offset by 1 mm along X
-/// and flipped. Line 1 runs from (0, 0) to (10, 0), line 2 is a
-/// construction line from (10, 0) to (10, 5), and circle 3 has its center
-/// at (5, 5).
 const BODY_SKETCH: &str = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="4">
  <Object type="PartDesign::Body" name="Body" id="1"/>
@@ -361,7 +357,6 @@ fn a_detached_sketch_has_no_input() {
     assert!(plane.mode.is_none());
 }
 
-/// The plane of the sketch read from `object`.
 fn placement<'a>(ir: &'a CadIr, object: &str) -> &'a Construction<kinds::Frame> {
     let id = format!("fcstd:design:sketch#{object}");
     let sketch = ir
@@ -376,8 +371,6 @@ fn placement<'a>(ir: &'a CadIr, object: &str) -> &'a Construction<kinds::Frame> 
     plane
 }
 
-/// The pick targets of each input of the plane of the sketch read from
-/// `object`.
 fn input_picks(ir: &CadIr, object: &str) -> Vec<Vec<PickTarget>> {
     placement(ir, object)
         .inputs
@@ -400,7 +393,6 @@ fn input_picks(ir: &CadIr, object: &str) -> Vec<Vec<PickTarget>> {
         .collect()
 }
 
-/// The single pick of the plane of the sketch read from `object`.
 fn support(ir: &CadIr, object: &str) -> PickTarget {
     let [input] = input_picks(ir, object)
         .try_into()
@@ -409,8 +401,6 @@ fn support(ir: &CadIr, object: &str) -> PickTarget {
     picked
 }
 
-/// The subject and relation of each input of the plane of the sketch read
-/// from `object`.
 fn roles(ir: &CadIr, object: &str) -> Vec<Option<(Subject, Relation)>> {
     placement(ir, object)
         .inputs
@@ -424,8 +414,6 @@ fn roles(ir: &CadIr, object: &str) -> Vec<Option<(Subject, Relation)>> {
         .collect()
 }
 
-/// `BODY_SKETCH` with one more sketch in the Body for each of `attached`:
-/// its name, the `<Link>` elements of its support, and its `MapMode` index.
 fn attached_sketches(attached: &[(&str, &str, u32)]) -> String {
     let objects = attached
         .iter()
@@ -482,7 +470,6 @@ fn attached_sketches(attached: &[(&str, &str, u32)]) -> String {
         .replace("</ObjectData>", &format!("{data}</ObjectData>"))
 }
 
-/// A document of `objects`, each `(type, name, properties)`.
 fn document(objects: &[(&str, &str, String)]) -> String {
     let heads =
         objects
@@ -513,12 +500,10 @@ fn document(objects: &[(&str, &str, String)]) -> String {
     )
 }
 
-/// The properties of a Body of `members` whose `Tip` is the last.
 fn body(members: &[&str]) -> String {
     body_tip(members, members.last().unwrap())
 }
 
-/// The properties of a Body of `members` whose `Tip` is `tip`.
 fn body_tip(members: &[&str], tip: &str) -> String {
     let links = members.iter().fold(String::new(), |mut out, member| {
         write!(out, r#"<Link value="{member}"/>"#).unwrap();
@@ -530,9 +515,6 @@ fn body_tip(members: &[&str], tip: &str) -> String {
     )
 }
 
-/// The properties of a sketch attached in `mode` to `support`, the
-/// `<Link>` elements of its support, with external geometry linking each of
-/// `externals`, an `(object, subelement)`.
 fn sketch_on(support: &str, mode: u32, externals: &[(&str, &str)]) -> String {
     let mut properties = format!(
         r#"<Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="{}">{support}</LinkSubList></Property><Property name="MapMode" type="App::PropertyEnumeration"><Integer value="{mode}"/></Property><Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>"#,
@@ -566,13 +548,10 @@ fn sketch_on(support: &str, mode: u32, externals: &[(&str, &str)]) -> String {
     properties
 }
 
-/// A support link to `object`, or to its subelement `sub`.
 fn link(object: &str, sub: &str) -> String {
     format!(r#"<Link obj="{object}" sub="{sub}"/>"#)
 }
 
-/// The selection of the single support input of the sketch read from
-/// `object`.
 fn support_selection<'a>(ir: &'a CadIr, object: &str) -> &'a Selection<Ordered> {
     let [input] = placement(ir, object).inputs.as_slice() else {
         panic!("{:?}", placement(ir, object));
@@ -592,8 +571,6 @@ fn source_anchor(ir: &CadIr, object: &str, index: usize) -> Anchor {
     source_selection(ir, object, index).at.clone()
 }
 
-/// The source of the external geometry `:external:index` of the sketch
-/// read from `object`.
 fn source_selection<'a>(ir: &'a CadIr, object: &str, index: usize) -> &'a Selection<Ordered> {
     let suffix = format!("#{object}:external:{index}");
     let entity = ir
@@ -1010,8 +987,6 @@ fn an_external_geometry_of_an_unread_object_picks_its_link_by_native_name() {
     );
 }
 
-/// The `FreeCAD` paths of `picks`, each a `Native` pick that no design
-/// record holds.
 fn native_paths(picks: &Picks<Ordered>) -> Vec<String> {
     let Picks::Named(members) = picks else {
         panic!("{picks:?}");
@@ -1173,8 +1148,6 @@ fn an_offset_rotation_is_a_yaw_about_z() {
     assert!((angle.get() - FRAC_PI_2).abs() < EPS_ANGLE);
 }
 
-/// Whether decoding `document` charges `code` with a message that holds
-/// `subject`.
 fn charges(document: &str, code: crate::loss::FreecadLossCode, subject: &str) -> bool {
     let decoded = FcstdCodec
         .decode(
@@ -1277,8 +1250,6 @@ fn a_constraint_form_no_typed_relation_holds_stays_native() {
     );
 }
 
-/// `BODY_SKETCH` with `geometry` after its three curves and `constraint`
-/// after its seven constraints.
 fn with_constraint(geometry: &[&str], constraint: &str) -> String {
     BODY_SKETCH
         .replace(
@@ -1396,8 +1367,6 @@ fn a_native_constraint_names_the_fact_it_lacks() {
     }
 }
 
-/// The stored geometry of each bounded conic is that of
-/// `corpus/freecad_fcstd/fixtures/sketch_conics.FCStd`.
 #[test]
 fn a_constraint_names_the_ends_and_the_center_of_each_conic() {
     const EPS_POINT: f64 = 1.0e-9;
@@ -1809,8 +1778,6 @@ fn a_dimension_that_stores_no_value_names_the_missing_value() {
     ));
 }
 
-/// `BODY_SKETCH` with an ellipse, its major axis, and the constraint
-/// `constraint`.
 fn ellipse_sketch(constraint: &str) -> String {
     BODY_SKETCH
         .replace(r#"<GeometryList count="3">"#, r#"<GeometryList count="5">"#)

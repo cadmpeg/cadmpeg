@@ -477,8 +477,6 @@ fn record_counts_cannot_exceed_their_payload() {
     assert!(parse(stream).is_err());
 }
 
-/// A non-rational B-spline surface record of `u_order` in u with one pole
-/// row per u knot interval and order 2 in v, with the u knots `u_knots`.
 fn spline_surface_record(stream: &Stream, u_order: u32, u_knots: &[f64]) -> Vec<u8> {
     let knot_count = u32::try_from(u_knots.len()).unwrap();
     let u_count = knot_count - u_order;
@@ -502,8 +500,6 @@ fn spline_surface_record(stream: &Stream, u_order: u32, u_knots: &[f64]) -> Vec<
         .bytes()
 }
 
-/// A non-rational B-spline edge curve (`dimension` 3) or pcurve
-/// (`dimension` 2) record of `order` with the knots `knots`.
 fn spline_curve_record(stream: &Stream, dimension: usize, order: u32, knots: &[f64]) -> Vec<u8> {
     let knot_count = u32::try_from(knots.len()).unwrap();
     let pole_count = knot_count - order;
@@ -522,7 +518,6 @@ fn spline_curve_record(stream: &Stream, dimension: usize, order: u32, knots: &[f
         .bytes()
 }
 
-/// `order` clamped knots `0` and `order` clamped knots `1`.
 fn clamped_knots(order: u32) -> Vec<f64> {
     let order = usize::try_from(order).unwrap();
     let mut knots = vec![0.0; order];

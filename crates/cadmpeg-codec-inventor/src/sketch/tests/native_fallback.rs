@@ -13,8 +13,6 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::SketchRelation;
 
-/// Projects the closed square with the relation listed by the sketch,
-/// against no projected parameters.
 pub(super) fn project_square_with(relation: PmDcSketchConstraint) -> SketchProjection {
     let (mut inventory, sketch) = closed_square_inventory();
     inventory.constraints.push(relation);

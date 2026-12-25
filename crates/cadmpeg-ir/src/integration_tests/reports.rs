@@ -30,7 +30,6 @@ fn loss_provenance_root_alias_constructs_and_serializes() {
     );
 }
 
-/// A report that names no dialect states its format inside its identity.
 #[test]
 fn unclassified_reports_serialize_empty_dialect_keys() {
     let decode = DecodeReport::unclassified(

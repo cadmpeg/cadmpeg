@@ -8,7 +8,6 @@ use cadmpeg_core::convert::truncate_f64_to_i64;
 use super::portable::Portable;
 use crate::index::FastBuildHasher;
 
-/// The least width of a cell.
 const MIN_CELL: f64 = 1.0e-6;
 
 /// Numbered points, each found again by a point within one tolerance of it.
@@ -115,7 +114,6 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
             .copied()
     }
 
-    /// The cell that holds the point `offset` beyond `point` on each axis.
     fn cell(&self, point: [f64; N], offset: f64) -> [i64; N] {
         let width = (4.0 * self.tolerance).max(MIN_CELL);
         if !width.is_finite() {

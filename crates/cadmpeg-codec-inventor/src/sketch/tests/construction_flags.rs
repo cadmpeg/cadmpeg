@@ -13,8 +13,6 @@ use crate::sketch::{project, SketchProjection as Projected};
 use crate::test_support::test_fixtures::parse;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-/// Projects `inventory` after setting the entity flags of its first
-/// record that `select` accepts.
 fn project_with_flags(
     mut inventory: SketchInventory,
     select: fn(&PmDcSketchEntityKind) -> bool,
@@ -61,8 +59,6 @@ fn construction_count(projected: &Projected) -> usize {
         .count()
 }
 
-/// The construction entities, unresolved construction flags, and first-sketch
-/// profiles of a projection.
 #[derive(Debug, PartialEq)]
 struct FlagState {
     construction: usize,
@@ -70,14 +66,12 @@ struct FlagState {
     profiles: usize,
 }
 
-/// One construction entity, which leaves the sketch without a closed profile.
 const CONSTRUCTION: FlagState = FlagState {
     construction: 1,
     unresolved: 0,
     profiles: 0,
 };
 
-/// No construction entity, and the sketch closes its profile.
 const IN_PROFILE: FlagState = FlagState {
     construction: 0,
     unresolved: 0,
@@ -210,10 +204,6 @@ fn the_construction_bit_marks_a_circular_arc_as_construction_geometry() {
     assert_eq!(flag_state(&projected), CONSTRUCTION);
 }
 
-/// A unit full circle about the origin with its center point: the circle
-/// alone closes a profile region. The half disc's sketch list names the
-/// midpoint constraint at ordinal 8; without that constraint the reference
-/// is dropped so the sketch still closes.
 fn full_circle_inventory() -> SketchInventory {
     let mut inventory = half_disc_inventory();
     inventory.constraints = Vec::new();

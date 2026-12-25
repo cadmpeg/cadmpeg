@@ -50,9 +50,6 @@ pub(crate) fn chart_partition(scale: f64) -> Vec<u8> {
     bytes
 }
 
-/// The chart partition plus trimmed curves: node 8 restricts the
-/// intersection, node 9 restricts node 8, node 10 restricts itself and node 11
-/// restricts a node that is absent.
 pub(crate) fn trimmed_chart_partition() -> Vec<u8> {
     let mut bytes = chart_partition(1.0);
     bytes.truncate(bytes.len() - 4);

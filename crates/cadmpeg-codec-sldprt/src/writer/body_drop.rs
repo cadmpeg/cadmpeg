@@ -14,20 +14,12 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::body_records::BodyRecords;
 use crate::loss::SldprtLossCode;
 
-/// The encoded partitions, the reduced document when bodies were left out,
-/// and the losses that name them.
 pub(super) struct Encoded<T> {
     pub(super) partitions: T,
     pub(super) reduced: Option<CadIr>,
     pub(super) losses: Vec<LossNote>,
 }
 
-/// Run `encode` on `ir`, and on each failure leave out the bodies the failure
-/// names. A failure that names no body's record first leaves out the geometry
-/// no body owns, then every body. A resource failure, and a failure with
-/// nothing left to leave out, is returned. `state` names the
-/// configuration whose stored state `ir` is, which the note names; `None` is
-/// the current geometry.
 pub(super) fn encode_without_unwritable_bodies<T>(
     ir: &CadIr,
     state: Option<&ConfigurationId>,
@@ -100,8 +92,6 @@ pub(super) fn encode_without_unwritable_bodies<T>(
     }
 }
 
-/// The note entry of `body`, left out of `ir` with its tessellations for
-/// `reason`.
 fn entry(ir: &CadIr, body: &BodyId, reason: &str) -> String {
     let meshes = ir
         .model

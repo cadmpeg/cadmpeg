@@ -7,7 +7,6 @@ use cadmpeg_ir::math::Vector3;
 
 use super::{angle, signed_area};
 
-/// Upper bound on the angle between `(1, 0, 0)` and `(1, EPSILON, 0)`.
 const NEARLY_PARALLEL_ANGLE: f64 = 1e-6;
 
 #[test]

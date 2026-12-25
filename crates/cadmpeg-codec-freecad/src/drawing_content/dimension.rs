@@ -20,15 +20,11 @@ use crate::facts::attribute;
 use crate::loss::FreecadLossCode;
 use crate::native::{AnnotationRuntimeType, ObjectRecord};
 
-/// What a dimension's saved reference geometry states: the value the
-/// dimension measures, and its end anchors in the frame of its view.
 pub(crate) struct Measurement {
     pub(crate) value: Option<FiniteReal>,
     pub(crate) anchors: Vec<FiniteVector<2>>,
 }
 
-/// Measures the dimensions whose saved reference geometry is that of their
-/// view's current sources, by object id.
 pub(super) fn measure(
     ctx: &DecodeContext<'_>,
     ir: &cadmpeg_ir::CadIr,
@@ -118,7 +114,6 @@ struct MeasureView {
     upright: bool,
 }
 
-/// The `TechDraw::DrawViewPart` views by object.
 fn measure_views(
     ir: &cadmpeg_ir::CadIr,
     objects: &[ObjectRecord],

@@ -402,20 +402,17 @@ fn generate_mutated_seeds() -> Result<(), SeedError> {
     Ok(())
 }
 
-/// The UTF-8 file name of a seed path.
 fn seed_name(path: &Path) -> Result<&str, SeedError> {
     path.file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| format!("seed path has no UTF-8 file name: {}", path.display()).into())
 }
 
-/// Whether a seed path carries one of the generated mutant suffixes.
 fn is_mutant(path: &Path) -> Result<bool, SeedError> {
     let name = seed_name(path)?;
     Ok(MUTANT_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)))
 }
 
-/// Delete every generated mutant in one seed directory.
 fn remove_mutants(directory: &Path) -> Result<(), SeedError> {
     for entry in fs::read_dir(directory)? {
         let path = entry?.path();

@@ -10,11 +10,8 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::FaceLoops;
 
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-10;
-/// Fraction of the local length inside which an axial angle is undefined.
 const EPS_AXIS_NEIGHBORHOOD: f64 = 1.0e-8;
 
-/// Boundary points one planar face may state before its loops are left
-/// unclassified. Segment intersection and containment are quadratic in them.
 // resource-cap: MAX_PLANAR_BOUNDARY_POINTS = 4
 pub(crate) const MAX_PLANAR_BOUNDARY_POINTS: usize = 4096;
 
@@ -128,16 +125,6 @@ fn polygon_boundaries_intersect(
     false
 }
 
-/// Classify complete planar boundary polygons by strict containment.
-///
-/// Each row pairs a loop id with the closed polygon of that boundary, so the
-/// classification and the loop list are one value and cannot disagree in
-/// length or order. A single boundary is the outer boundary by the face
-/// invariant. Multiple boundaries are classified only when one unique largest
-/// non-degenerate polygon strictly contains every other polygon. This
-/// deliberately declines disjoint, touching, nested-hole, malformed, and
-/// non-planar arrangements. A face past [`MAX_PLANAR_BOUNDARY_POINTS`] is
-/// declined with a loss in `refusal`.
 pub(crate) fn classify_planar_boundaries(
     surface: &SurfaceGeometry,
     rows: &[(LoopId, Vec<Point3>)],
@@ -161,13 +148,6 @@ fn unspecified_rows(rows: &[(LoopId, Vec<Point3>)]) -> FaceLoops {
     FaceLoops::unspecified(ids)
 }
 
-/// Classify outer and inner loops from the face carrier's chart.
-///
-/// A plane uses its frame. A cylinder or a cone uses unwrapped axial angle
-/// and axial height. Any other carrier with more than one loop stays
-/// unclassified. A loop that turns a full period, a boundary through the
-/// axis, and disjoint, touching, nested, or near-equal polygons stay
-/// unclassified.
 pub(crate) fn classify_surface_boundaries(
     surface: &SurfaceGeometry,
     rows: &[(LoopId, Vec<Point3>)],
@@ -513,8 +493,6 @@ fn frame_axes(
     )
 }
 
-/// `raw` with each angle on the turn nearest the angle before it, and the
-/// whole turns from the first angle over the others back to it.
 fn unwrap_angles(raw: &[f64]) -> (Vec<f64>, f64) {
     let mut unwrapped: Vec<f64> = Vec::with_capacity(raw.len());
     for angle in raw.iter().copied() {

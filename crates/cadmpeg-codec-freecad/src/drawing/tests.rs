@@ -28,7 +28,6 @@ fn drawing<'a>(
         .unwrap_or_else(|| panic!("{name}"))
 }
 
-/// The wire form of a drawing's definition.
 fn definition(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> serde_json::Value {
     json::to_value(&drawing(result, name).definition).expect("definition")
 }

@@ -18,7 +18,6 @@ use cadmpeg_test_support::model::{id, push_edge, push_vertex};
 
 use crate::plane::sub;
 
-/// Appends the surface `key`.
 pub(super) fn push_surface(ir: &mut CadIr, key: &str, surface: SolvedSurfaceGeometry) {
     ir.geometry.surfaces.push(Surface {
         id: id(SurfaceId::mint, "surface", key),
@@ -27,7 +26,6 @@ pub(super) fn push_surface(ir: &mut CadIr, key: &str, surface: SolvedSurfaceGeom
     });
 }
 
-/// The bilinear NURBS patch over `[0, 1]²` with the pole rows `lanes`.
 pub(super) fn bilinear_patch(lanes: [[Point3; 2]; 2]) -> SolvedSurfaceGeometry {
     SolvedSurfaceGeometry::Nurbs(
         NurbsSurface::new(
@@ -40,15 +38,12 @@ pub(super) fn bilinear_patch(lanes: [[Point3; 2]; 2]) -> SolvedSurfaceGeometry {
     )
 }
 
-/// Appends the vertex and point of each corner, keyed by its index.
 pub(super) fn push_corners(ir: &mut CadIr, corners: &[Point3]) {
     for (index, corner) in corners.iter().enumerate() {
         push_vertex(ir, &index.to_string(), *corner);
     }
 }
 
-/// Appends the curve, edge and coedge `key`, from the vertex `ends[0]` to the
-/// vertex `ends[1]`, the coedge in the loop `owner`, and returns the coedge.
 pub(super) fn push_side<K: ToString>(
     ir: &mut CadIr,
     key: &str,
@@ -63,8 +58,6 @@ pub(super) fn push_side<K: ToString>(
     push_coedge(ir, key, owner, key, sense)
 }
 
-/// Appends the edge and coedge `key`, which has no curve and both ends at the
-/// vertex `corner`, the coedge in the loop `owner`, and returns the coedge.
 pub(super) fn push_point_side(ir: &mut CadIr, key: &str, owner: &str, corner: &str) -> CoedgeId {
     let corner: VertexId = id(VertexId::mint, "vertex", corner);
     ir.geometry.edges.push(Edge {
@@ -76,8 +69,6 @@ pub(super) fn push_point_side(ir: &mut CadIr, key: &str, owner: &str, corner: &s
     push_coedge(ir, key, owner, key, Sense::Forward)
 }
 
-/// Appends the coedge `key` of the edge `edge` in the loop `owner`, and returns
-/// it.
 pub(super) fn push_coedge(
     ir: &mut CadIr,
     key: &str,
@@ -98,8 +89,6 @@ pub(super) fn push_coedge(
     coedge
 }
 
-/// Gives the coedge `key` the straight pcurve from `origin` along `direction`,
-/// over `range` where the use states one.
 pub(super) fn push_line_pcurve(
     ir: &mut CadIr,
     key: &str,
@@ -128,8 +117,6 @@ pub(super) fn push_line_pcurve(
     }];
 }
 
-/// Appends the straight side of the polygon `corners` that runs from corner
-/// `start` to the next one, keyed `start`, and returns its coedge.
 pub(super) fn push_polygon_side(
     ir: &mut CadIr,
     owner: &str,
@@ -152,7 +139,6 @@ pub(super) fn push_polygon_side(
     )
 }
 
-/// Appends the loop `key` of the face `face` around `ring`.
 pub(super) fn push_loop(ir: &mut CadIr, face: &str, key: &str, ring: Vec<CoedgeId>) -> LoopId {
     let loop_id = id(LoopId::mint, "loop", key);
     ir.geometry.loops.push(Loop {
@@ -163,7 +149,6 @@ pub(super) fn push_loop(ir: &mut CadIr, face: &str, key: &str, ring: Vec<CoedgeI
     loop_id
 }
 
-/// Appends the face `key` of the shell `key` on the surface `surface`.
 pub(super) fn push_face(
     ir: &mut CadIr,
     key: &str,

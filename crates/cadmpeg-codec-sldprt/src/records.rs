@@ -194,7 +194,6 @@ impl Serialize for FeatureSource {
 }
 
 impl FeatureSource {
-    /// The native identifier, when this source is not the reserved marker.
     pub(crate) fn id(self) -> Option<FeatureSourceId> {
         match self {
             Self::Reserved => None,
@@ -202,12 +201,10 @@ impl FeatureSource {
         }
     }
 
-    /// The native identifier value, when this source is not the reserved marker.
     pub(crate) fn value(self) -> Option<u32> {
         self.id().map(FeatureSourceId::value)
     }
 
-    /// The source for a native identifier value, when the value is a real identifier.
     pub(crate) fn from_value(value: u32) -> Option<Self> {
         FeatureSourceId::try_from(value).ok().map(Self::Id)
     }
@@ -242,10 +239,8 @@ impl From<FeatureSource> for String {
     }
 }
 
-/// The wire spelling of the reserved feature-source marker.
 const RESERVED_FEATURE_SOURCE: &str = "-1";
 
-/// A construction-tree parent reference.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TreeParent {
     Record {
@@ -323,13 +318,9 @@ mod tree_parent_wire {
     );
 }
 
-/// The Keywords element whose `id` indexes a drawing layer instead of naming a
-/// feature object.
 pub(crate) const LAYER_XML_TAG: &str = "Layer";
 
 impl Feature {
-    /// The source identifier as text: `-1` for the reserved one, and the
-    /// record id without one.
     pub(crate) fn source_text(&self) -> String {
         match self.source_id {
             Some(FeatureSource::Reserved) => "-1".to_owned(),
@@ -346,17 +337,10 @@ impl Feature {
             .unwrap_or(self.ordinal)
     }
 
-    /// Whether the record stands for a feature object, whose source `id` is
-    /// then an identity in the space of feature objects. A layer `id` indexes
-    /// the layers of its document.
     pub(crate) fn names_object(&self) -> bool {
         self.xml_tag != LAYER_XML_TAG
     }
 
-    /// The source identity under which the record names one feature object.
-    ///
-    /// The reserved `-1` marker and the index of a layer name no object, so
-    /// they take no part in the identity space of feature objects.
     pub(crate) fn object_identity(&self) -> Option<FeatureSource> {
         self.source_id
             .filter(|source| *source != FeatureSource::Reserved && self.names_object())
@@ -370,27 +354,18 @@ impl Feature {
         self.tree_parent.as_ref().and_then(TreeParent::source_id)
     }
 
-    /// The value of [`Feature::object_identity`].
     pub(crate) fn source_value(&self) -> Option<u32> {
         self.object_identity().and_then(FeatureSource::value)
     }
 
-    /// Whether the record states any of the properties `keys`.
     pub(crate) fn states_any(&self, keys: &[&str]) -> bool {
         keys.iter().any(|key| self.properties.contains_key(*key))
     }
 }
 
-/// The revolution axis, filled from the feature-input lane.
 pub(crate) const REVOLUTION_AXIS_PROPERTIES: [&str; 2] = ["AxisOrigin", "AxisDirection"];
-/// The translation of a move-face feature, filled from the feature-input lane.
 pub(crate) const MOVE_FACE_PROPERTIES: [&str; 2] = ["Mode", "Direction"];
-/// The end condition whose absence makes the decoder fill an extrusion's
-/// termination from the feature-input lane.
 pub(crate) const EXTRUSION_TERMINATION_GATE: [&str; 1] = ["EndCondition"];
-/// The record fields of a circular pattern the decoder fills from its walked
-/// object: the axis, the seed's source id, and the names of the dimensions
-/// that hold the count and the angle.
 pub(crate) const CIRCULAR_PATTERN_WALKED_PROPERTIES: [&str; 5] = [
     "AxisOrigin",
     "AxisDirection",
@@ -399,13 +374,10 @@ pub(crate) const CIRCULAR_PATTERN_WALKED_PROPERTIES: [&str; 5] = [
     CIRCULAR_PATTERN_ANGLE_DIMENSION,
 ];
 
-/// The source ids of a walked circular pattern's seeds.
 pub(crate) const CIRCULAR_PATTERN_SEED_SOURCES: &str = "SeedSources";
 
-/// The name of the dimension that holds a walked circular pattern's count.
 pub(crate) const CIRCULAR_PATTERN_COUNT_DIMENSION: &str = "CountDimension";
 
-/// The name of the dimension that holds a walked circular pattern's angle.
 pub(crate) const CIRCULAR_PATTERN_ANGLE_DIMENSION: &str = "AngleDimension";
 
 /// One parametric construction-history feature (e.g. an extrude or fillet operation).
@@ -554,8 +526,6 @@ impl FeatureHistory {
     }
 }
 
-/// The features of `histories`, each with the index of its history and its
-/// index in it.
 pub(crate) fn indexed_features(
     histories: &[FeatureHistory],
 ) -> impl Iterator<Item = ((usize, usize), &Feature)> {
@@ -565,11 +535,6 @@ pub(crate) fn indexed_features(
     })
 }
 
-/// Every history's features by record id, and in history order.
-///
-/// Record ids are unique in decoded and written histories. When a native
-/// record set repeats one, the first feature with it is kept, as a history
-/// order search would find it.
 pub(crate) struct HistoryFeatures<'a> {
     by_id: HashMap<&'a str, &'a Feature>,
     in_order: Vec<&'a Feature>,
@@ -596,7 +561,6 @@ impl<'a> HistoryFeatures<'a> {
         self.by_id.get(id).copied()
     }
 
-    /// The kept features, in history order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &'a Feature> + '_ {
         self.in_order.iter().copied()
     }
@@ -881,7 +845,6 @@ pub(crate) struct FeatureInputSurfaceSelection {
     pub(crate) components: Vec<FeatureInputComponentPathEntry>,
 }
 
-/// Form of a retained surface-component selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureInputSurfaceSelectionKind {
     Component,
@@ -1178,7 +1141,6 @@ pub(crate) enum ObjectId {
 }
 
 impl ObjectId {
-    /// The identifier, when the trailer names a native object.
     fn id(self) -> Option<FeatureSourceId> {
         match self {
             Self::Absent => None,
@@ -1186,12 +1148,10 @@ impl ObjectId {
         }
     }
 
-    /// The identifier value, when the trailer names a native object.
     pub(crate) fn value(self) -> Option<u32> {
         self.id().map(FeatureSourceId::value)
     }
 
-    /// The trailer for a raw identifier value.
     #[cfg(test)]
     pub(crate) fn from_value(value: u32) -> Option<Self> {
         FeatureSourceId::try_from(value).ok().map(Self::Id)
@@ -1302,7 +1262,6 @@ pub(crate) enum ArchiveParameterClass {
 }
 
 impl ArchiveParameterClass {
-    /// The class a parameter object's class name names.
     pub(crate) fn from_class_name(name: &str) -> Option<Self> {
         Some(match name {
             "moLengthParameter_c" => Self::Length,
@@ -1316,7 +1275,6 @@ impl ArchiveParameterClass {
 
 #[cfg(test)]
 impl FeatureInputScalar {
-    /// Local sketch-entity indices carried by D6 dimension operands.
     pub(crate) fn entity_indices(&self) -> Vec<u16> {
         scalar_operands_wire::entity_indices(&self.operands)
     }
@@ -1664,7 +1622,6 @@ fn sketch_entities_from_wire(
         .collect()
 }
 
-/// A selector paired with a nonempty collection of resolved marker links.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SketchInputLinks {
     selector: u16,
@@ -1676,7 +1633,6 @@ impl SketchInputLinks {
         (!entries.is_empty()).then_some(Self { selector, entries })
     }
 
-    /// The layout selector this marker's links were read under.
     pub(crate) fn selector(&self) -> u16 {
         self.selector
     }
@@ -1738,17 +1694,14 @@ impl SketchInputEntity {
         self.links.as_ref().map_or(&[], SketchInputLinks::entries)
     }
 
-    /// Globally unique deterministic identifier for this native record.
     pub(crate) fn id(&self) -> &str {
         &self.id
     }
 
-    /// Owning feature-input lane record id.
     pub(crate) fn parent(&self) -> &str {
         &self.parent
     }
 
-    /// Sketch-entity kind this marker identifies.
     pub(crate) fn kind(&self) -> SketchInputKind {
         self.kind
     }
@@ -1759,20 +1712,16 @@ impl SketchInputEntity {
         self.listed_curve.map_or(self.kind, |listed| listed.stored)
     }
 
-    /// Reclassifies this marker once its payload neighbourhood identifies a
-    /// narrower entity family than the marker prefix alone.
     pub(crate) fn reclassify(&mut self, kind: SketchInputKind) {
         self.kind = kind;
     }
 
     #[cfg(test)]
-    /// Sets the record identity on a cloned fixture.
     pub(crate) fn set_test_id(&mut self, id: impl Into<String>) {
         self.id = id.into();
     }
 
     #[cfg(test)]
-    /// Sets the owning lane on a cloned fixture.
     pub(crate) fn set_test_parent(&mut self, parent: impl Into<String>) {
         self.parent = parent.into();
     }
@@ -1785,23 +1734,19 @@ impl SketchInputEntity {
         self.offset
     }
 
-    /// Returns the feature-local object index.
     pub(crate) fn object_index(&self) -> Option<u32> {
         self.object_index
     }
 
-    /// Returns the feature-local object identifier.
     pub(crate) fn local_id(&self) -> Option<u32> {
         self.local_id
     }
 
-    /// The side words of this marker when it is a 92-byte record.
     pub(crate) fn line_sides(&self) -> Option<LineSides> {
         self.line_sides
     }
 
     #[cfg(test)]
-    /// Sets the identity fields on a cloned fixture.
     pub(crate) fn with_test_identity(
         &self,
         object_index: Option<u32>,
@@ -1879,12 +1824,6 @@ impl SketchInputEntity {
         })
     }
 
-    /// Re-admit this record against the payload it references.
-    ///
-    /// The nested native arena is mutable after deserialization, so the
-    /// checked JSON route alone does not protect `store` or native rewrite.
-    /// Keep the payload-derived marker identity tied to the record at every
-    /// outbound boundary.
     pub(crate) fn validate_against_payload(&self, payload: &[u8]) -> Result<(), &'static str> {
         let expected = Self::try_new(
             self.id.clone(),
@@ -2011,7 +1950,6 @@ impl From<SketchInputKind> for SketchInputKindWire {
 }
 
 impl SketchInputKind {
-    /// Maps a code in the geometry-marker namespace.
     pub(crate) fn from_native_code(code: u32) -> Self {
         use sketch_code::{LowMarkerCode, NativeSketchCode};
         match NativeSketchCode::try_from(code) {
@@ -2023,7 +1961,6 @@ impl SketchInputKind {
         }
     }
 
-    /// Retains a code whose handle layout does not assign geometry semantics.
     pub(crate) fn from_handle_code(code: u32) -> Self {
         match sketch_code::NativeSketchCode::try_from(code) {
             Ok(code) => Self::Native(code),
@@ -2031,7 +1968,6 @@ impl SketchInputKind {
         }
     }
 
-    /// Maps a marker code using its layout to separate geometry and relation handles.
     pub(crate) fn from_native_code_and_layout(code: u32, coordinate_bearing: bool) -> Self {
         if code == 0 || (coordinate_bearing && code <= 3) {
             return Self::from_native_code(code);
@@ -2040,7 +1976,6 @@ impl SketchInputKind {
             .map_or_else(|| Self::from_native_code(code), Self::Relation)
     }
 
-    /// Returns the stored code; the marker layout selects its namespace.
     pub(crate) fn native_code(self) -> u32 {
         match self {
             Self::Point => 0,
@@ -2053,9 +1988,6 @@ impl SketchInputKind {
         }
     }
 
-    /// Whether this marker owns constraint semantics that require a neutral
-    /// projection. Dimensional marker handles are operands of scalar-bearing
-    /// relation instances and do not independently encode a constraint.
     pub(crate) fn owns_constraint(self) -> bool {
         match self {
             Self::Relation(
@@ -2247,7 +2179,6 @@ pub(crate) enum SketchRelationKind {
 }
 
 impl SketchRelationKind {
-    /// Decodes relation codes `1..85`.
     fn from_native_code(code: u32) -> Option<Self> {
         Some(match code {
             1 => Self::Distance,
@@ -2339,7 +2270,6 @@ impl SketchRelationKind {
         })
     }
 
-    /// Returns the serialized relation code.
     pub(crate) fn native_code(self) -> u32 {
         match self {
             Self::Distance => 1,
@@ -3042,7 +2972,6 @@ mod tests {
         states_the_key("link_selector", &refusal::<Links>("link_selector"));
     }
 
-    /// A top-level optional key on a record names itself in its refusal.
     #[test]
     fn a_top_level_record_key_names_itself_in_its_refusal() {
         for key in ["source_index", "material"] {

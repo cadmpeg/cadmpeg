@@ -65,8 +65,6 @@ impl CountedOwnerTail {
     }
 }
 
-/// The limits of a loop on one chart axis. Each limit is an offset from the
-/// knot that its ordinal selects.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ChartLimits {
     pub(crate) ordinals: [u32; 2],
@@ -74,8 +72,6 @@ pub(crate) struct ChartLimits {
 }
 
 impl CountedOwnerTail {
-    /// The limits of the loop on each chart axis, from the chart rectangle that
-    /// the loop states. The form without ordinals counts from the first knot.
     pub(crate) fn chart_limits(&self) -> Option<[ChartLimits; 2]> {
         let bytes = self.as_slice();
         let edges = usize::from(bytes.first()?.checked_sub(0x80)?);

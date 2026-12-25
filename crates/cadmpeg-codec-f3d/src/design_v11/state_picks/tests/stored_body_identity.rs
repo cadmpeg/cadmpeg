@@ -4,7 +4,6 @@ use super::*;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::records::feature::combine::DesignCombineBodyNode;
 
-/// The body-map pair of the target.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TargetPair {
     /// The pair names a current body.
@@ -21,8 +20,6 @@ fn fixture(ambiguous: bool, bound: bool, pair: TargetPair) -> (CadIr, Vec<LossNo
     fixture_with_body(ambiguous, bound, pair, 600)
 }
 
-/// The creator inserts the body in slot 6 beside the one in slot 9, and the pair
-/// names the body `slot`.
 fn fixture_with_body(
     ambiguous: bool,
     bound: bool,
@@ -33,8 +30,6 @@ fn fixture_with_body(
     (ir, losses, creator)
 }
 
-/// As [`fixture_with_body`], where the targets are the operands `targets`. Only
-/// operand 101 has a creator.
 fn targets_fixture(
     ambiguous: bool,
     bound: bool,

@@ -15,7 +15,6 @@ use crate::transform::Transform;
 
 const TURN: IncreasingParameterInterval = IncreasingParameterInterval::TURN;
 
-/// Distance within which a computed parameter equals the expected one.
 const EPS_PARAMETER: f64 = 1.0e-12;
 
 fn unit_circle() -> SolvedCurveGeometry {
@@ -30,7 +29,6 @@ fn unit_circle() -> SolvedCurveGeometry {
     )
 }
 
-/// The ellipse with the radii 2 along `+x` and 1 along `+y`.
 fn ellipse() -> SolvedCurveGeometry {
     SolvedCurveGeometry::Ellipse(
         EllipseCurve::try_new(
@@ -245,9 +243,6 @@ fn nonperiodic_nurbs_endpoint_seed_selects_the_terminal_branch() {
     assert!((end - 1.0).abs() < EPS_PARAMETER);
 }
 
-/// The first place of a spline within the allowance of a vertex is not the end
-/// of the edge. The end is the place nearest to the vertex, also where a knot
-/// lies within the allowance of both vertices. A vertex on the knot keeps the knot.
 #[test]
 fn an_edge_on_a_spline_ends_at_the_feet_of_its_vertices() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};

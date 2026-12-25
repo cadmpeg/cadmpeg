@@ -248,7 +248,6 @@ fn offset_from_planar_face_is_proved_by_the_stored_attachment_of_a_sketch_on_it(
     );
 }
 
-/// The plane resolves, and its only ONSHAPE-009 charge names the assumed in-plane axis.
 fn assert_axis_assumed_only(report: &Report) {
     let charged = |code: &str| {
         report
@@ -367,7 +366,6 @@ fn compressed_created_plane_query_retains_stored_sketch_attachment() {
     );
 }
 
-/// The offset bundle with `response` as its stored sketch response.
 fn sketch_response_bundle(response: &[u8]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new_append(Cursor::new(offset_bundle(false, "OFFSET"))).unwrap();
     zip.start_file(
@@ -586,7 +584,6 @@ fn unreadable_and_stale_sketch_responses_are_given_up_and_duplicates_kept() {
     }
 }
 
-/// The support plane's frame that an unusable stored matrix leaves in place.
 fn assert_support_frame_kept(model: &Model, case: &str) {
     assert_eq!(
         design_kinds(model),
@@ -601,7 +598,6 @@ fn assert_support_frame_kept(model: &Model, case: &str) {
     );
 }
 
-/// Whether `report` states `code` as `charge` with `detail`.
 fn has_loss(report: &Report, code: &str, detail: &str, charge: Charge) -> bool {
     report
         .losses()

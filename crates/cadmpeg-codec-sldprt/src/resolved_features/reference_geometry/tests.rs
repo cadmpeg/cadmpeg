@@ -168,8 +168,6 @@ fn repeated_block_instances_pair_definition_indices_with_definitions_in_stream_o
     assert!(definitions_by_index(&[0x20], &[650, 700]).is_empty());
 }
 
-/// The type token of a block instance is the name of its definition and `-`. A name that two
-/// definitions share names neither.
 #[test]
 fn a_block_instance_names_its_definition_by_its_type_token() {
     use std::collections::BTreeMap;

@@ -34,7 +34,6 @@ fn owner_in(stream: &str, scope_record_index: u32, record_index: u32) -> DesignP
     .unwrap()
 }
 
-/// A scope whose prefix stores `kind`, `owners` and `groups`.
 fn stream(
     kind: u32,
     owners: [Option<u32>; 3],

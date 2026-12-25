@@ -27,7 +27,6 @@ fn decode_encode_is_equivariant_under_rigid_motion() {
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::transform::Transform;
 
-    /// An affine motion and the point map it must induce.
     struct Motion {
         rows: [[f64; 4]; 3],
         apply: fn(Point3) -> Point3,
@@ -174,10 +173,6 @@ fn decode_encode_decode_reaches_fixpoint() {
     );
 }
 
-/// Metamorphic property: a rigid translation of the input produces the same
-/// rigid translation of the decoded output (equivariance), and topology is
-/// invariant. Reader and writer cannot silently drop or reorient geometry
-/// without breaking one of these relations.
 #[test]
 fn decode_is_equivariant_under_rigid_translation() {
     let base = source_less_cube();
@@ -215,10 +210,6 @@ fn decode_is_equivariant_under_rigid_translation() {
     }
 }
 
-/// Decode → encode → decode fixpoint: once through the writer, a source-less
-/// model reaches a fixed point whose semantic hash and topology no longer
-/// change. Paired with the value golden below so a shared reader/writer
-/// misconception cannot hide behind a self-consistent round trip.
 #[test]
 fn authored_with_retained_native_envelope_cube_reaches_encode_decode_fixpoint() {
     let first = EditableDecodeResult::from(encode_decode_result(&source_less_cube()));

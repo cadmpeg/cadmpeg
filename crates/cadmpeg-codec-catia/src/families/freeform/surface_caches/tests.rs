@@ -29,8 +29,6 @@ fn complete(ir: &mut CadIr) -> Vec<LossNote> {
     losses
 }
 
-/// Add the construction `definition` and answer a surface over it without a
-/// cache.
 fn stated(ir: &mut CadIr, definition: ProceduralSurfaceDefinition) -> SurfaceGeometry {
     let key = ir.geometry.procedural_surfaces.len();
     let construction =
@@ -46,7 +44,6 @@ fn stated(ir: &mut CadIr, definition: ProceduralSurfaceDefinition) -> SurfaceGeo
     }
 }
 
-/// The extrusion along Y of a directrix on X that has parameters 3 to 23.
 fn extrusion(ir: &mut CadIr, z: f64) -> SurfaceGeometry {
     let directrix = CurveId::mint("catia:test:curve#directrix").expect("id");
     let curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(

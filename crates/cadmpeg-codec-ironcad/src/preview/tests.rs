@@ -47,7 +47,6 @@ fn checked(bytes: &[u8]) -> Result<(), Refusal> {
     check(View::over_retained(bytes))
 }
 
-/// The refusal of an 8-bit bitmap of three by two pixels after `change`.
 fn refused(change: impl FnOnce(&mut Vec<u8>)) -> Refusal {
     let mut bytes = bitmap(8, 3, 2);
     change(&mut bytes);
@@ -217,13 +216,10 @@ fn the_preview_asset_holds_the_stream_bytes_as_a_bitmap() {
     assert_eq!(preview.native_ref, None);
 }
 
-/// The corpus box scene.
 fn scene() -> Vec<u8> {
     corpus("Box_50x40x25.ics")
 }
 
-/// The preview assets and the pending notes that `project` states for
-/// `bytes` under `policy`, after `spend` has taken from the session budget.
 fn projected_under(
     policy: &DecodePolicy,
     bytes: &[u8],
@@ -249,7 +245,6 @@ fn projected(bytes: &[u8], spend: impl FnOnce(&DecodeContext<'_>, u64)) -> (usiz
     projected_under(&DecodePolicy::default(), bytes, spend)
 }
 
-/// The one pending note of `notes`, which names `PREVIEW`.
 fn one_note(notes: &[String]) -> &str {
     let [note] = notes else {
         panic!("one pending note: {notes:?}");
@@ -277,7 +272,6 @@ fn a_corpus_preview_that_fails_a_check_is_charged_with_the_check() {
     assert!(one_note(&notes).ends_with(Refusal::ColoursUsed.check()));
 }
 
-/// Spends the retained-byte budget down to `left` bytes.
 fn leave_bytes(ctx: &DecodeContext<'_>, left: u64) {
     let available = ctx.retained_bytes_available();
     ctx.retain_bytes(available - left, "spend the session budget")
@@ -298,8 +292,6 @@ fn a_preview_that_the_retained_byte_budget_just_holds_projects() {
     assert_eq!((assets, notes.len()), (1, 0));
 }
 
-/// The entities that `policy` leaves for the box scene once its container
-/// is open, counted in a context of its own.
 fn entities_left(policy: &DecodePolicy) -> u64 {
     let bytes = scene();
     let arena = DecodeArena::new();
@@ -318,7 +310,6 @@ fn entity_policy() -> DecodePolicy {
     policy
 }
 
-/// Spends the entity budget of `policy` down to `left` entities.
 fn leave_entities(policy: &DecodePolicy, left: u64) -> impl FnOnce(&DecodeContext<'_>, u64) {
     let spend = entities_left(policy) - left;
     move |ctx, _| {

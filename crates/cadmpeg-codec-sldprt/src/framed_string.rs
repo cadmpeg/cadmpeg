@@ -11,28 +11,16 @@
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-/// One decoded framed string with the offset of its framing marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FramedString {
-    /// The decoded text.
     pub(crate) value: String,
-    /// The offset of the framing marker.
     pub(crate) offset: usize,
 }
 
-/// Marker opening a framed string.
 pub(crate) const MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
-/// Count byte selecting the `u16` count frame.
 const WIDE_COUNT: u8 = 0xff;
-/// Count selecting the `u32` count frame.
 const FAR_COUNT: u16 = 0xffff;
 
-/// Read one framed string at the view position.
-///
-/// Returns `None` when the marker is absent, leaving the view at the entry
-/// position. A present marker with a truncated frame or invalid code units is
-/// a failed read: the view rolls back to the marker offset and the error
-/// carries the read location.
 pub(crate) fn read_framed_string(
     ctx: &DecodeContext<'_>,
     view: &mut View<'_>,
@@ -58,7 +46,6 @@ pub(crate) fn read_framed_string(
     read.map(Some)
 }
 
-/// Read the count frame and code units after an accepted marker.
 fn read_after_marker(
     ctx: &DecodeContext<'_>,
     view: &mut View<'_>,

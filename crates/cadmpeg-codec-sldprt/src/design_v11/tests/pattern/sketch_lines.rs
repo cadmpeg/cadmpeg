@@ -6,7 +6,6 @@ use crate::carchive::reader::WalkedLine;
 use crate::records::FeatureInputLane;
 use crate::resolved_features::profiles::ExactProfiles;
 
-/// The sketch lines `held` in the object of `Pattern1`.
 pub(super) fn exact(lane: &FeatureInputLane, held: &[[f64; 7]]) -> ExactProfiles {
     let mut exact = ExactProfiles::default();
     let name = lane.names.iter().find(|name| name.value == "Pattern1");
@@ -23,8 +22,6 @@ pub(super) fn exact(lane: &FeatureInputLane, held: &[[f64; 7]]) -> ExactProfiles
     exact
 }
 
-/// Each reference gives the direction of its line, and the walked flags its
-/// sense. A count of lines that is not the count of the directions gives none.
 #[test]
 fn the_sketch_lines_of_a_linear_pattern_give_its_directions() {
     let along_y = [0.005, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];

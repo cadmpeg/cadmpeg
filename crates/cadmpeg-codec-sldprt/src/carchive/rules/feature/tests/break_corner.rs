@@ -9,17 +9,12 @@ use crate::test_support::carchive::flange_display;
 use crate::test_support::carchive::read_with_classes;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-/// The most bytes that lie between the display objects of a break corner and its named object in these inputs.
 const FAR_GAP: usize = 12000;
 
-/// A gap beyond the window in which the next named object is looked for.
 const BEYOND_WINDOW: usize = 12600;
 
-/// A gap that a corner relief's window does not cover and a break corner's window covers.
 const RELIEF_BEYOND: usize = 8000;
 
-/// Reads the corner feature at the start of `bytes` with the rule of the break corner (`relief` false) or the corner
-/// relief: the result, the position and the map counter after it.
 fn read(bytes: &[u8], version: u32, relief: bool) -> (Result<(), Stop>, usize, u32) {
     read_with_classes(bytes, known(), FIRST_INDEX, Some(version), |reader| {
         reader.depth = 1;
@@ -32,12 +27,10 @@ fn read(bytes: &[u8], version: u32, relief: bool) -> (Result<(), Stop>, usize, u
     })
 }
 
-/// The refusal that reading `bytes` as a break corner gives.
 fn refusal(bytes: &[u8], version: u32) -> Option<Stop> {
     read(bytes, version, false).0.err()
 }
 
-/// A break corner of a file of `version` with the tail `tail` and a named object after `between` filler bytes.
 fn corner(version: u32, tail: &[u8], between: usize) -> (Vec<u8>, usize) {
     relief_with_gap(version, tail, between)
 }

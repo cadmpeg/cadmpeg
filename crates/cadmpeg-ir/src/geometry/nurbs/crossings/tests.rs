@@ -4,9 +4,7 @@ use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use super::*;
 use crate::scalar::PositiveLength;
 
-/// Agreement of two values that differ by the rounding of a quadrature.
 const EPS_VALUE: f64 = 1.0e-10;
-/// The distance within which a crossing is found.
 const EPS_FOUND: f64 = 1.0e-6;
 const WORK: usize = 100_000;
 
@@ -22,12 +20,10 @@ fn curve(degree: u32, knots: &[f64], poles: &[(f64, f64)], weights: Option<&[f64
     PlanarSpans::build(&curve).expect("spans")
 }
 
-/// The parabola v = u * u from u = 0 to u = 1, with u as its parameter.
 fn parabola() -> PlanarSpans {
     parabola_part(0.0, 1.0)
 }
 
-/// The unit circle about the origin as four quarters, from angle 0.
 fn round() -> PlanarSpans {
     let half = FRAC_1_SQRT_2;
     curve(
@@ -48,7 +44,6 @@ fn round() -> PlanarSpans {
     )
 }
 
-/// The parabola v = u * u from u = `from` to u = `to`.
 fn parabola_part(from: f64, to: f64) -> PlanarSpans {
     curve(
         2,

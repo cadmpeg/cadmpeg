@@ -131,8 +131,6 @@ fn is_same_spline<S: Spline>(
         && poles_agree(first, second, sense, tolerance, same_point).is_some()
 }
 
-/// `Some` where each pole of `first` has its partner in `second`, a spline of
-/// as many poles.
 fn poles_agree<S: Spline>(
     first: &S,
     second: &S,

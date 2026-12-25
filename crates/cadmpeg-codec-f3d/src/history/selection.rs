@@ -183,7 +183,6 @@ impl EdgeContextRows for AsmHistoricalTopology {
     }
 }
 
-/// Edge contexts of one topology, indexed for passes that query many edges.
 pub(super) struct EdgeContextIndex<'a> {
     incident: FastMap<i64, Vec<&'a AsmHistoricalCoedge>>,
     loops: FastMap<i64, &'a [i64]>,
@@ -526,7 +525,6 @@ pub(super) fn faces_in_topology<'a>(
         .collect()
 }
 
-/// Topology families and states containing one requested stable ASM slot.
 #[derive(Default)]
 struct HistoricalIdentityMembership {
     kinds: FastSet<AsmHistoricalEntityKind>,
@@ -539,8 +537,6 @@ struct HistoricalRevisionMembership {
     states: Vec<i64>,
 }
 
-/// Ambiguity-aware ASM identity data restricted to the Design identities a
-/// binding pass requests.
 #[derive(Default)]
 pub(super) struct HistoricalIdentityIndex {
     state_positions: FastMap<i64, usize>,
@@ -786,7 +782,6 @@ fn ambiguous_history_state_ids(histories: &[&AsmHistory]) -> HashSet<i64> {
     ambiguous
 }
 
-/// Whether the BREP stream with the basename `blob` stores `history`.
 pub(super) fn history_of_blob(history: &AsmHistory, blob: &str) -> bool {
     crate::ids::native_stream(&history.id)
         .and_then(|stream| stream.strip_prefix(crate::ids::SCHEME_PREFIX))
@@ -794,10 +789,6 @@ pub(super) fn history_of_blob(history: &AsmHistory, blob: &str) -> bool {
         .is_some_and(|basename| crate::ids::encoded_identity_key_component_matches(basename, blob))
 }
 
-/// Select the complete BREP-history set owned by one component context.
-/// `None` means the stream predates component naming-space registrations and
-/// retains the aggregate compatibility path. `Some(empty)` is a known
-/// component with no history-bearing BREP.
 fn component_histories<'a>(
     context_id: &str,
     naming_spaces: &[DesignComponentNamingSpace],
@@ -959,9 +950,6 @@ pub(crate) fn bind_extrude_selection_history(
     }
 }
 
-/// Resolve both identities of each nested entity-selection operand, other than
-/// a compact sketch-point identity, against the owning feature's exact input
-/// topology.
 struct OperandTarget {
     primary: u64,
     secondary: Option<u64>,
@@ -1148,7 +1136,6 @@ pub(crate) fn bind_selection_history(
     }
 }
 
-/// Resolve persistent circular-pattern axis identities in the feature input topology.
 pub(crate) fn bind_circular_pattern_axes(
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
     histories: &[AsmHistory],
@@ -1352,8 +1339,6 @@ fn historical_surface_axis(
     candidates.next().is_none().then_some(candidate)
 }
 
-/// Bind persistent Mirror plane selections to exact planes in the selected
-/// historical topology.
 pub(crate) fn bind_mirror_selection_planes(
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
@@ -1552,8 +1537,6 @@ pub(crate) fn bind_mirror_selection_planes(
     }
 }
 
-/// The `WorkPlane` scope after a compact plane-selection identity, when every
-/// face candidate of the selection is readable and gives no plane.
 pub(super) fn assumed_mirror_plane_scope(
     operand: &crate::records::topology::entity_selection::DesignEntitySelectionOperand,
     local_ids: &[u64],
@@ -1606,8 +1589,6 @@ pub(super) fn assumed_mirror_plane_scope(
     })
 }
 
-/// Whether the candidate face lies on one surface that has an analytic
-/// non-plane definition in the state, or `None` when the state is unreadable.
 fn historical_face_is_not_planar(
     candidate: &crate::records::topology::entity_selection::DesignEntitySelectionFaceCandidate,
     state_id: i64,
@@ -1757,10 +1738,6 @@ pub(crate) struct HistoricalMirrorPlane {
     pub(crate) normal: cadmpeg_ir::math::Vector3,
 }
 
-/// The Design Geometry origin plane at one ordinal of its origin: XY, XZ, or YZ.
-///
-/// A body face selected as a plane is a face-recipe operand, so an ASM entity
-/// that carries the same identity value is a different entity.
 pub(crate) fn design_geometry_origin_plane(ordinal: usize) -> Option<HistoricalMirrorPlane> {
     let normal = match ordinal {
         0 => cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
@@ -1855,7 +1832,6 @@ fn historical_mirror_plane_for_face_slot(
     historical_mirror_plane_for_face_slot_in_topology(face_slot, &topology)
 }
 
-/// The plane of the one surface that the face at `face_slot` is bound to.
 pub(super) fn unique_face_plane(
     topology: &AsmHistoricalTopology,
     face_slot: i64,
@@ -1948,14 +1924,6 @@ pub(super) fn historical_loop_plane(
         .then_some(first.clone())
 }
 
-/// Resolve a Mirror plane from a selected coedge's complete radial cycle.
-///
-/// A coedge selects a boundary occurrence, not a face. Its owning face can be
-/// non-planar while another face incident to the same topological edge is the
-/// selected plane. The cycle and relation checks keep that inference exact:
-/// every coedge for the edge must participate in one closed radial cycle, each
-/// cycle member must belong to one loop and one face, and the incident faces
-/// must expose one coincident set of exact plane carriers.
 pub(super) fn historical_mirror_coedge_plane(
     coedge_ref: i64,
     topology: &AsmHistoricalTopology,
@@ -2066,7 +2034,6 @@ pub(super) fn historical_mirror_coedge_plane(
         .then_some(first.clone())
 }
 
-/// Each history paired with its own identity index over `local_ids`.
 pub(super) fn per_history_identities<'a>(
     histories: &'a [AsmHistory],
     local_ids: &[u64],
@@ -2094,8 +2061,6 @@ pub(super) fn entity_selection_face_candidates(
     })
 }
 
-/// The kind, entity, and state ids that `local_id` names in `identities`, and
-/// the index of the one member state of `history` with each state id.
 fn identity_states(
     identities: &HistoricalIdentityIndex,
     local_id: u64,
@@ -2108,8 +2073,6 @@ fn identity_states(
     Some((kind, entity_ref, state_ids, indexes))
 }
 
-/// The face that the historical entity `identity` names in `topology`, when
-/// it names exactly one.
 fn unique_identity_face(
     (kind, entity_ref): (AsmHistoricalEntityKind, i64),
     topology: &AsmHistoricalTopology,
@@ -2199,8 +2162,6 @@ fn identity_faces(
     }
 }
 
-/// The faces that historical entities name in member states, read for a set
-/// of identities in one pass over the states of each history.
 type FaceLookup = FastMap<(usize, AsmHistoricalEntityKind, i64), i64>;
 struct StateFaces(Vec<FaceLookup>);
 
@@ -2277,9 +2238,6 @@ impl StateFaces {
     }
 }
 
-/// The face candidates of `local_id` in each history, where `state_face`
-/// gives the face that a historical entity names in the member state at an
-/// index of the history at an ordinal of `histories`.
 fn entity_selection_face_candidates_from_refs(
     local_id: u64,
     histories: &[(&AsmHistory, &HistoricalIdentityIndex)],
@@ -2849,14 +2807,6 @@ pub(super) fn complete_compact_edge_treatment_deletions(
     }
 }
 
-/// Resolve a class-297 edge-treatment member whose persistent local identity
-/// names the member's embedded bounded-face recipe. The rule selects every
-/// coedge edge of every loop of the preceding face that the recipe's first
-/// reference names, in the treatment transition edge set. When the first
-/// reference names no unique preceding face, the rule selects the transition
-/// edges on the recipe's exact preceding support face. A Chamfer member drops
-/// each edge whose two adjacent faces meet with tangent continuity, and keeps
-/// each edge whose continuity is undetermined with a loss.
 pub(crate) fn bind_edge_identity_bounded_face_rules(
     operands: &mut [DesignEdgeIdentityOperand],
     face_operands: &[crate::records::topology::face::DesignFaceOperand],
@@ -2969,8 +2919,6 @@ pub(crate) fn bind_edge_identity_bounded_face_rules(
     losses
 }
 
-/// The preceding face that the first recipe reference of a bounded-face
-/// edge-treatment member names.
 enum NamedFace<'a> {
     /// The reference names one preceding face, and these are its boundaries.
     Unique(&'a [crate::records::topology::historical_context::DesignHistoricalFaceBoundaryContext]),
@@ -3024,8 +2972,6 @@ fn named_preceding_face_boundaries(
     }
 }
 
-/// The boundary of `face_slot` that `contexts` store, when every loop of it
-/// has a coedge.
 fn complete_face_boundary(
     contexts: &[crate::records::topology::historical_context::DesignHistoricalFaceSupportContext],
     face_slot: i64,
@@ -3172,7 +3118,6 @@ fn historical_identity_edges(
     candidates
 }
 
-/// Refs of historical entities, in a set with the fast deterministic hasher.
 type HistoricalRefs = HashSet<i64, cadmpeg_ir::index::FastBuildHasher>;
 
 fn historical_identity_faces(

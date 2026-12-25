@@ -26,8 +26,6 @@ pub(super) fn item_values(record: &RawRecord) -> Option<&[Value]> {
     })
 }
 
-/// The one item of representation `representation` and its record: every
-/// member of its item set references that record.
 pub(super) fn single_item(exchange: &Exchange, representation: u64) -> Option<(u64, &RawRecord)> {
     let record = exchange.records().get(representation)?;
     let values = item_values(record)?;
@@ -48,8 +46,6 @@ pub(super) fn is_representation_name(name: &str) -> bool {
         || name == "TESSELLATED_SHAPE_REPRESENTATION_WITH_ACCURACY_PARAMETERS"
 }
 
-/// The representations that a `SHAPE_REPRESENTATION_RELATIONSHIP` with no
-/// transformation relates to each, in either direction.
 pub(super) fn related(exchange: &Exchange) -> BTreeMap<u64, BTreeSet<u64>> {
     let mut related = BTreeMap::<u64, BTreeSet<u64>>::new();
     for record in exchange.records().values() {
@@ -78,7 +74,6 @@ pub(super) fn related(exchange: &Exchange) -> BTreeMap<u64, BTreeSet<u64>> {
     related
 }
 
-/// The representation and every one that `related` joins to it.
 pub(super) fn joined(representation: u64, related: &BTreeMap<u64, BTreeSet<u64>>) -> BTreeSet<u64> {
     let mut joined = BTreeSet::from([representation]);
     let mut pending = vec![representation];

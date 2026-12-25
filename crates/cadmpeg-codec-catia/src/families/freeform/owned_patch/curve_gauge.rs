@@ -10,10 +10,7 @@ use cadmpeg_ir::math::Point3;
 
 use super::curve_point;
 
-/// Largest degree with a plain value.
 const PLAIN_DEGREE: usize = 5;
-/// Rounding margin of a plain and of an admitted value, as a part of the
-/// largest pole coordinate.
 const ROUNDING: f64 = 4096.0 * f64::EPSILON;
 
 pub(super) struct CurveGauge<'a> {
@@ -21,7 +18,6 @@ pub(super) struct CurveGauge<'a> {
     plain: Option<Plain<'a>>,
 }
 
-/// A polynomial curve that is continuous inside its domain.
 struct Plain<'a> {
     degree: usize,
     knots: &'a [f64],
@@ -37,7 +33,6 @@ impl<'a> CurveGauge<'a> {
         }
     }
 
-    /// Whether the curve has a point at `t` within `limit` of `point`.
     pub(super) fn within(&self, t: f64, point: Point3, limit: f64) -> bool {
         self.plain
             .as_ref()
@@ -47,8 +42,6 @@ impl<'a> CurveGauge<'a> {
             })
     }
 
-    /// Whether the curve at `t` and `other` at `s` have points within `limit`
-    /// of each other.
     pub(super) fn meets(&self, t: f64, other: &Self, s: f64, limit: f64) -> bool {
         self.plain
             .as_ref()
@@ -65,7 +58,6 @@ impl<'a> CurveGauge<'a> {
     }
 }
 
-/// Whether `distance`, which is known within `margin`, is within `limit`.
 fn decided(distance: f64, limit: f64, margin: f64) -> Option<bool> {
     ((distance - limit).abs() > margin).then_some(distance <= limit)
 }

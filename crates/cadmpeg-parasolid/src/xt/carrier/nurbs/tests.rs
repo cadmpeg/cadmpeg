@@ -148,8 +148,6 @@ fn assert_same_pcurves(actual: &[Pcurve], expected: &[Pcurve]) {
     }
 }
 
-/// The carriers that `decode` reads from the scanned lanes of `bytes`, with its
-/// refusals.
 fn scanned<T>(
     bytes: &[u8],
     decode: impl FnOnce(&Graph, &super::Lanes<'_>, &mut Vec<CarrierRefusal>) -> Vec<T>,
@@ -1431,7 +1429,6 @@ fn status_curve_descriptor(vertices: u16) -> Vec<u8> {
     descriptor
 }
 
-/// The partition stream with one descriptor replaced by `replacements`.
 fn replace_descriptor(prefix: [u8; 4], len: usize, replacements: &[Vec<u8>]) -> Vec<u8> {
     let mut stream = bspline_partition_stream();
     let at = stream

@@ -552,8 +552,6 @@ fn pinned_container_reads_reach_the_rollback_state_and_its_delta_base() {
     }
 }
 
-/// A state read in the reader's own scope names no feature outside the
-/// frozen ones, and a state of another scope names each feature it holds.
 #[test]
 fn named_outside_holds_references_and_the_states_of_other_scopes() {
     let mut document = timeline();

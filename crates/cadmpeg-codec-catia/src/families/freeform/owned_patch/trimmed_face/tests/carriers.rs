@@ -47,7 +47,6 @@ fn chamfer_stream() -> Vec<u8> {
     bytes
 }
 
-/// The point of the surface of record `index` at the stored parameters `uv`.
 fn carrier_point(bytes: &[u8], index: usize, uv: [f64; 2]) -> Option<Point3> {
     let records = consolidated_records(bytes);
     let source = Source {
@@ -100,9 +99,6 @@ fn chamfer_requires_matching_result_kind_and_resolved_support_types() {
     assert_eq!(carrier_point(&unresolved, CHAMFER, CHAMFER_SITE), None);
 }
 
-/// The stored U of a cylinder is an arc length. A line at a constant height is
-/// an arc about the axis, and the sweep of it is a part of the cylinder. The
-/// sweep has the parameter of the line, also over a part of the line.
 #[test]
 fn a_directrix_on_a_cylinder_turns_by_its_arc_length_over_the_radius() {
     let numbers = |values: &[f64]| {

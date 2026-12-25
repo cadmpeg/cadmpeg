@@ -36,7 +36,6 @@ fn json<T: serde::Serialize>(value: &T) -> Value {
     cadmpeg_core::serde_erase::json::to_value(value).unwrap()
 }
 
-/// The id and cached number of the native parameter `name` of `owner`.
 fn parameter(ir: &CadIr, owner: &str, name: &str) -> (String, f64) {
     json(&projection(ir).parameters)
         .as_array()

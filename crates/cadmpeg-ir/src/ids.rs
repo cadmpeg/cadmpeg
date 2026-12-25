@@ -228,8 +228,6 @@ impl Identity {
         }
     }
 
-    /// Construct an identity from a prefix and suffix whose concatenation is
-    /// already guaranteed to satisfy [`is_valid_identity`].
     pub(crate) fn join_admitted(prefix: &str, suffix: &str) -> Self {
         if let Some(total) = prefix.len().checked_add(suffix.len()).filter(|&n| n <= 192) {
             let mut buf = [0_u8; 192];
@@ -247,7 +245,6 @@ impl Identity {
         Self(Arc::from(out))
     }
 
-    /// Admit owned text, returning it unchanged when the grammar does not match.
     pub(crate) fn admit_text(value: String) -> Result<Self, String> {
         if is_valid_identity(&value) {
             Ok(Self(Arc::from(value)))
@@ -275,7 +272,6 @@ impl Identity {
         &self.0
     }
 
-    /// The shared text, for a key that holds the same text.
     pub(crate) fn shared_text(&self) -> &Arc<str> {
         &self.0
     }
@@ -316,8 +312,6 @@ thread_local! {
         const { std::cell::RefCell::new(String::new()) };
 }
 
-/// Shared text of `parts` in order, built in a reused per-thread buffer so the
-/// only allocation is the shared text itself.
 fn joined(parts: &[&str]) -> Arc<str> {
     COMPOSE_BUFFER.with_borrow_mut(|buffer| {
         buffer.clear();
@@ -333,8 +327,6 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Shared text for a deserialized identity: inside [`sharing_read_text`],
-/// equal texts share one allocation.
 fn read_text(text: &str) -> Arc<str> {
     READ_TEXT.with_borrow_mut(|texts| {
         let Some(texts) = texts else {
@@ -349,8 +341,6 @@ fn read_text(text: &str) -> Arc<str> {
     })
 }
 
-/// Run `read` with identity deserialization on this thread sharing the text
-/// of equal identities, as a decode shares them by cloning.
 pub(crate) fn sharing_read_text<T>(read: impl FnOnce() -> T) -> T {
     struct Restore(Option<std::collections::HashSet<Arc<str>>>);
     impl Drop for Restore {
@@ -444,7 +434,6 @@ const fn decode_scalar(bytes: &[u8], index: usize) -> (u32, usize) {
     }
 }
 
-/// True for the Unicode `White_Space` property used by `char::is_whitespace`.
 const fn is_unicode_whitespace(codepoint: u32) -> bool {
     matches!(
         codepoint,
@@ -462,7 +451,6 @@ const fn is_unicode_whitespace(codepoint: u32) -> bool {
     )
 }
 
-/// True when `value` contains Unicode whitespace.
 const fn contains_unicode_whitespace(value: &str) -> bool {
     let bytes = value.as_bytes();
     let mut index = 0;
@@ -476,7 +464,6 @@ const fn contains_unicode_whitespace(value: &str) -> bool {
     false
 }
 
-/// True when `value` is a valid namespace component.
 const fn valid_component_text(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.is_empty() || contains_unicode_whitespace(value) {
@@ -492,7 +479,6 @@ const fn valid_component_text(value: &str) -> bool {
     true
 }
 
-/// True when `value` is a valid identity key.
 const fn valid_key_text(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.is_empty() || contains_unicode_whitespace(value) {
@@ -682,7 +668,6 @@ impl IdentityKeyRepr {
     }
 }
 
-/// Pushes `%HH`, with uppercase hexadecimal digits, for one byte.
 fn push_percent_byte<E>(byte: u8, push: &mut impl FnMut(char) -> Result<(), E>) -> Result<(), E> {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     push('%')?;
@@ -710,12 +695,10 @@ fn push_percent_encoded<E>(
     Ok(())
 }
 
-/// Whether key text escapes `character`.
 fn key_text_escapes(character: char) -> bool {
     matches!(character, '%' | '#') || character.is_whitespace()
 }
 
-/// The sink of a `String`, which admits every character.
 fn append(text: &mut String) -> impl FnMut(char) -> Result<(), Infallible> + '_ {
     |character| {
         text.push(character);
@@ -777,8 +760,6 @@ impl IdentityKey {
         Self::decimal_inline(value < 0, value.unsigned_abs())
     }
 
-    /// The inline key that spells `magnitude` in decimal, after a minus sign
-    /// when `negative`.
     fn decimal_inline(negative: bool, mut magnitude: u64) -> Self {
         let mut buf = [0_u8; INLINE_KEY_CAP];
         let mut pos = INLINE_KEY_CAP;
@@ -1487,7 +1468,6 @@ impl AdmittedPrefix {
     }
 }
 
-/// The text pieces of `<format>:<scope>:<kind>#<key>`.
 fn composed_parts<'a>(namespace: &'a IdentityNamespace, key: &'a IdentityKey) -> [&'a str; 7] {
     [
         namespace.format(),
@@ -1500,8 +1480,6 @@ fn composed_parts<'a>(namespace: &'a IdentityNamespace, key: &'a IdentityKey) ->
     ]
 }
 
-/// The text of [`Identity::compose`] as an owned string, for the state-local
-/// identities that hold their own text.
 pub(crate) fn composed_text(namespace: &IdentityNamespace, key: &IdentityKey) -> String {
     composed_parts(namespace, key).concat()
 }

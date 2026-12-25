@@ -67,7 +67,6 @@ fn a_periodic_pcurve_use_range_keeps_one_period_across_the_seam() {
     assert_eq!(super::snap_pcurve_use_range(&geometry, [0.0, 0.9]), None);
 }
 
-/// One model holding a single pcurve with the given NURBS lanes.
 fn model_with_pcurve(
     knots: Vec<f64>,
     points: Vec<cadmpeg_ir::math::Point2>,
@@ -626,8 +625,6 @@ fn trim_limits_past_a_b_curve_domain_clamp_and_bind_at_their_vertices() {
     });
 }
 
-/// A model whose intersection curve, of a cylinder of radius `radius` about
-/// the z axis and the plane `z = 0`, has a degree-1 chart through `chart`.
 fn circle_intersection_model(
     radius: f64,
     chart: Vec<Point3>,
@@ -1156,9 +1153,6 @@ fn refusal_graph(stream: &[u8]) -> crate::xt::topology::Graph {
     crate::xt::topology::Graph::parse(stream, &crate::xt::layout_profile::ParasolidFixedLayout)
 }
 
-/// The give-up cause of each refused record, each checked to give the
-/// record up as a `parasolid-record` part over its own bytes in its stream,
-/// inside the retained record of that stream, with one loss of that cause.
 fn surface_refusal_causes(stream: &[u8]) -> Vec<cadmpeg_ir::unknown::part::Cause> {
     let graph = refusal_graph(stream);
     let part_stream = crate::xt::give_up::PartStream {

@@ -39,10 +39,6 @@ fn face(face: i64, surface: HistoricalFaceSurface) -> AsmHistoricalFaceSample {
     }
 }
 
-/// The top face `z = 10` of a 20 mm box, a 2 mm fillet cylinder on its
-/// `y = 20` edge, and its `x = 20` side face. The top face meets the
-/// cylinder at `y = 18` and the side face at `x = 20`. A third top-face edge
-/// has one coedge.
 fn filleted_box_top() -> AsmHistoricalTopology {
     let top = PlaneSurface::try_new(
         Point3::new(10.0, 10.0, 10.0),

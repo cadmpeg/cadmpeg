@@ -1650,8 +1650,6 @@ fn face_reference_slots_after_the_carrier_require_loops() {
     assert!(parse_face(&record, &loops, &surfaces, &mut HashMap::new(), &aliases).is_none());
 }
 
-/// A plane chamfer over `carrier`. Its supports and pcurves are absent, so the
-/// construction is refused and only the surface is taken.
 fn plane_chamfer(object_id: u32, carrier: u32) -> B5Record {
     let mut payload = vec![0x85];
     for reference in [carrier, 6, 7, 8, 9] {

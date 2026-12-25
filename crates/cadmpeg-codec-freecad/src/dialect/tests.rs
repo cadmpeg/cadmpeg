@@ -19,7 +19,6 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// A document element with the declarations this codec projects, fixed.
 fn document() -> DocumentFacts {
     DocumentFacts {
         id: "document-0".into(),
@@ -31,7 +30,6 @@ fn document() -> DocumentFacts {
     }
 }
 
-/// One matrix row: a `SchemaVersion` declaration and what it must classify as.
 struct Case {
     /// `Document/@SchemaVersion` as written in the file.
     declaration: &'static str,

@@ -198,8 +198,6 @@ pub(in crate::native) enum FeatureFsetReferenceGroup {
     Second,
 }
 
-/// Decode and resolve exact `FSET` reference graphs without assigning semantic
-/// roles to either reference group.
 pub(in crate::native) fn feature_fset_reference_graphs(
     container: &Container,
 ) -> Result<Vec<FeatureFsetReferenceGraph>, cadmpeg_core::CodecError> {
@@ -240,8 +238,6 @@ pub(in crate::native) fn feature_fset_reference_graphs(
     Ok(graphs)
 }
 
-/// Reconstruct the two ordered logical payloads selected by each complete
-/// same-store `FSET` reference graph.
 pub(in crate::native) fn feature_fset_construction_payloads(
     container: &Container,
     graphs: &[FeatureFsetReferenceGraph],

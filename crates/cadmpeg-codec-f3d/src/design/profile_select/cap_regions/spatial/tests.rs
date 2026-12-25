@@ -15,8 +15,6 @@ use crate::test_support::history::{history_of_topologies, plane_faces, PlaneFace
 
 const TOLERANCE: f64 = 1e-6;
 
-/// Two squares on the XY plane: profile 0 spans 0..10 and profile 1 spans
-/// 20..30 along x.
 fn two_squares() -> (SpatialSketch, Vec<SpatialSketchEntity>) {
     let id = SpatialSketchId::mint("f3d:model:spatial-sketch#squares").unwrap();
     let mut entities = Vec::new();
@@ -71,7 +69,6 @@ fn square(x: f64) -> Vec<(f64, f64)> {
     vec![(x, 0.0), (x + 10.0, 0.0), (x + 10.0, 10.0), (x, 10.0)]
 }
 
-/// A history whose state 1 follows the empty state 0 and holds `faces`.
 fn extrusion(faces: &[PlaneFace]) -> AsmHistory {
     history_of_topologies(
         "synthetic:test",

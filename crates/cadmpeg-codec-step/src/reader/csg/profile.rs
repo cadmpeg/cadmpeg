@@ -13,8 +13,6 @@ use super::angles::AngleUnits;
 use super::frame::{rotate_about, unit, Frame};
 use crate::parse::{Exchange, RawRecord, Value};
 
-/// One curve segment of a profile loop, in model millimetres, traversed from
-/// its start to its end.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Segment {
     /// A straight segment.
@@ -50,7 +48,6 @@ impl Segment {
         }
     }
 
-    /// The point at `fraction` of the traversal.
     pub(super) fn point_at(&self, fraction: f64) -> Point3 {
         match *self {
             Self::Line { start, end } => start.translated(end.vector_from(start), fraction),
@@ -64,7 +61,6 @@ impl Segment {
         }
     }
 
-    /// The unit direction of travel at `fraction` of the traversal.
     pub(super) fn tangent_at(&self, fraction: f64) -> Option<Vector3> {
         match *self {
             Self::Line { start, end } => unit(end.vector_from(start)),
@@ -74,7 +70,6 @@ impl Segment {
         }
     }
 
-    /// The same point set traversed from its end to its start.
     pub(super) fn reversed(&self) -> Self {
         match *self {
             Self::Line { start, end } => Self::Line {
@@ -97,8 +92,6 @@ impl Segment {
         }
     }
 
-    /// The segment moved by `map`, which is a rigid motion given as a point
-    /// map and its direction map.
     pub(super) fn moved(
         &self,
         place: &impl Fn(Point3) -> Point3,
@@ -126,10 +119,8 @@ impl Segment {
     }
 }
 
-/// A closed loop of segments: segment `i` ends where segment `i + 1` starts.
 pub(super) type ProfileLoop = Vec<Segment>;
 
-/// A planar area: its plane and its boundary loops, the outer loop first.
 #[derive(Debug, Clone)]
 pub(super) struct Profile {
     pub(super) origin: Point3,
@@ -137,7 +128,6 @@ pub(super) struct Profile {
     pub(super) loops: Vec<ProfileLoop>,
 }
 
-/// The number of chords per arc that the signed-area estimate takes.
 const AREA_CHORDS_PER_ARC: u32 = 16;
 
 impl Profile {
@@ -153,12 +143,6 @@ impl Profile {
         self
     }
 
-    /// The profile with every segment end and arc centre moved by `place`,
-    /// in the plane through `origin` normal to the unit `normal`. Each arc
-    /// keeps its sense about the plane normal and runs from its moved start
-    /// to its moved end. Its centre then moves to the point equidistant from
-    /// both ends, along the direction `slide` gives for the source centre or
-    /// else along the chord.
     pub(super) fn mapped(
         &self,
         origin: Point3,
@@ -207,8 +191,6 @@ impl Profile {
         }
     }
 
-    /// The profile moved by a rigid motion, given as its point map and its
-    /// direction map.
     pub(super) fn moved(
         &self,
         place: &impl Fn(Point3) -> Point3,
@@ -230,7 +212,6 @@ impl Profile {
         }
     }
 
-    /// Every point the loops reach at their segment ends and arc midpoints.
     pub(super) fn sample_points(&self) -> Vec<Point3> {
         let mut points = Vec::new();
         for segment in self.loops.iter().flatten() {
@@ -241,8 +222,6 @@ impl Profile {
     }
 }
 
-/// `center` moved along `direction`, or along the chord where `direction`
-/// is `None`, to the point as far from `start` as from `end`.
 fn equidistant(center: Point3, start: Point3, end: Point3, direction: Option<Vector3>) -> Point3 {
     let Some(direction) = direction.or_else(|| unit(end.vector_from(start))) else {
         return center;
@@ -255,13 +234,10 @@ fn equidistant(center: Point3, start: Point3, end: Point3, direction: Option<Vec
     center.translated(direction, excess / (2.0 * span))
 }
 
-/// The loop traversed backward.
 fn reversed_loop(profile_loop: &[Segment]) -> ProfileLoop {
     profile_loop.iter().rev().map(Segment::reversed).collect()
 }
 
-/// Twice the signed area enclosed by the loop about `normal`, from a chord
-/// polygon through the segment ends and arc interiors.
 fn signed_area(profile_loop: &[Segment], normal: Vector3) -> f64 {
     let mut polygon = Vec::new();
     for segment in profile_loop {
@@ -288,11 +264,8 @@ fn signed_area(profile_loop: &[Segment], normal: Vector3) -> f64 {
     sum.dot(normal)
 }
 
-/// The relative resolution of profile coordinates: two profile coordinates
-/// closer than this fraction of the profile's extent are one coordinate.
 pub(super) const PROFILE_RELATIVE_RESOLUTION: f64 = 1.0e-7;
 
-/// A planar area and the largest junction gap its boundaries closed.
 pub(super) struct ReadProfile {
     pub(super) profile: Profile,
     pub(super) gap: f64,
@@ -374,7 +347,6 @@ pub(super) fn read(
     })
 }
 
-/// The diagonal of the box that holds every segment end and arc circle.
 fn extent<'a>(read: impl Iterator<Item = &'a ReadSegment>) -> f64 {
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
@@ -406,7 +378,6 @@ fn record_of(exchange: &Exchange, id: u64) -> Result<&RawRecord, String> {
         .ok_or_else(|| format!("#{id} is not an entity instance of the exchange"))
 }
 
-/// The parameters of a simple entity instance of type `name`.
 fn simple_parameters<'a>(
     record: &'a RawRecord,
     name: &str,
@@ -418,7 +389,6 @@ fn simple_parameters<'a>(
     }
 }
 
-/// One curve segment as read, before the junctions are closed.
 struct ReadSegment {
     segment: Segment,
     /// Whether the segment's ends are stated points (a line, or a trim by
@@ -479,9 +449,6 @@ fn boundary_segments(
     Ok(read)
 }
 
-/// Join each segment's end to the next segment's start, and re-run every arc
-/// through its junction points. A gap above `tolerance` refuses the loop.
-/// One arc closes on itself as its full circle.
 fn close_junctions(read: &[ReadSegment], tolerance: f64) -> Result<(ProfileLoop, f64), String> {
     let wide = |gap: f64| {
         format!("leaves a gap of {gap:e} mm, above the closing tolerance {tolerance:e} mm")
@@ -567,7 +534,6 @@ fn turn_between(center: Point3, normal: Vector3, start: Point3, end: Point3) -> 
     Some(angle)
 }
 
-/// The traversed pieces of a composite segment's parent curve.
 fn parent_curve(
     curve: u64,
     exchange: &Exchange,
@@ -619,7 +585,6 @@ fn point_of(id: Option<u64>, geometry: &GeometryData, owner: u64) -> Result<Poin
         .ok_or_else(|| format!("#{owner} names an unresolved point"))
 }
 
-/// A `CIRCLE` in model millimetres.
 struct Circle {
     frame: Frame,
     radius: f64,
@@ -647,7 +612,6 @@ impl Circle {
         }
     }
 
-    /// The parameter of the point of the circle nearest `point`.
     fn parameter_of(&self, point: Point3) -> f64 {
         let offset = point.vector_from(self.frame.origin);
         offset.dot(self.frame.y).atan2(offset.dot(self.frame.x))
@@ -673,7 +637,6 @@ fn circle(id: u64, parameters: &[Value], geometry: &GeometryData) -> Result<Circ
     Ok(Circle { frame, radius })
 }
 
-/// A trim selector: a Cartesian point, a curve parameter, or both.
 struct Trim {
     point: Option<Point3>,
     parameter: Option<f64>,
@@ -825,10 +788,7 @@ mod tests {
         assert!(close_junctions(&[arc(6.0)], CLOSING_TEST_TOLERANCE).is_err());
     }
 
-    /// A turn whose chord on a circle of radius 2 lies below
-    /// [`CLOSING_TEST_TOLERANCE`].
     const CLOSING_TEST_TURN: f64 = 1.0e-9;
 
-    /// The closing tolerance of the unit tests.
     const CLOSING_TEST_TOLERANCE: f64 = 1.0e-6;
 }

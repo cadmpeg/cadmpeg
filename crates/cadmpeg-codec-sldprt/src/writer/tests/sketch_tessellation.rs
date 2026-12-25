@@ -87,7 +87,6 @@ fn planar_curves(ir: &cadmpeg_ir::CadIr) -> impl Iterator<Item = &PlanarCurve> {
         })
 }
 
-/// Edits each planar curve the design states.
 fn edit_curves(decoded: &mut EditableDecodeResult, mut edit: impl FnMut(&mut PlanarCurve)) {
     for entity in &mut decoded.ir_mut().design.sketch_entities {
         match &mut entity.definition {
@@ -101,7 +100,6 @@ fn edit_curves(decoded: &mut EditableDecodeResult, mut edit: impl FnMut(&mut Pla
     }
 }
 
-/// Moves each end of a curve at `from` to `to`.
 fn move_ends(curve: &mut PlanarCurve, from: Point2, to: Point2) {
     let moved = |point: &mut FinitePoint2| {
         if (point.get().u - from.u).abs() < EPS_SKETCH_ANGLE
@@ -120,7 +118,6 @@ fn move_ends(curve: &mut PlanarCurve, from: Point2, to: Point2) {
     }
 }
 
-/// The start of the first line of the design.
 fn first_start(decoded: &EditableDecodeResult) -> Point2 {
     decoded
         .ir()

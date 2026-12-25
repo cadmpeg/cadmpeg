@@ -32,7 +32,6 @@ use crate::selections::Selections;
 const LAW_FIELD: &str = "definition.operation.value.sets.0.section.size.value.law";
 const START_FIELD: &str = "definition.operation.value.sets.0.section.size.value.chain_start";
 
-/// The records of the `AUTOGRAPH_DATA` stream of `P04d`.
 const RECORDS: [&str; 8] = [
     "#0{512,0,1,0,3,LF,1}",
     "#1{512,0,1,0,3,LF,4}",
@@ -96,12 +95,8 @@ fn p04d() -> CadIr {
     decode(P04D).ir().clone()
 }
 
-/// The radii at attributes 3 and 4 of the fillet of `P04d`.
 const RADII: [f64; 2] = [1.0, 3.0];
 
-/// What the proof states for the fillet of `ir`, with the face records
-/// `records`, the edges `signatures`, and the stored radii `radii`, where the
-/// extrusion is a feature before the fillet if `after_extrusion`.
 fn shown(
     ir: &CadIr,
     records: &[&str],
@@ -164,17 +159,14 @@ fn shown(
     .unwrap()
 }
 
-/// Whether the proof states a law for the stored radii of `P04d`.
 fn proven(ir: &CadIr, records: &[&str], signatures: &[&str], after_extrusion: bool) -> bool {
     shown(ir, records, signatures, after_extrusion, RADII).is_ok()
 }
 
-/// What the proof states for `ir` with the records of `P04d`.
 fn proven_as_stored(ir: &CadIr) -> bool {
     proven(ir, &RECORDS, &["#0"], true)
 }
 
-/// The face that states the face records `text`.
 fn face_of(ir: &CadIr, text: &str) -> FaceId {
     let mut attributes = ir.model.attributes.iter();
     attributes
@@ -191,7 +183,6 @@ fn face_of(ir: &CadIr, text: &str) -> FaceId {
         .unwrap()
 }
 
-/// Gives the face that states the face records `from` the records `to`.
 fn restate(ir: &mut CadIr, from: &str, to: &str) {
     let value = ir
         .model
@@ -203,7 +194,6 @@ fn restate(ir: &mut CadIr, from: &str, to: &str) {
     *value = AttributeValue::String(to.to_owned());
 }
 
-/// The edge between the faces `one` and `other`.
 fn edge_between(ir: &CadIr, one: &FaceId, other: &FaceId) -> EdgeId {
     let edges = |face: &FaceId| {
         let loops = ir
@@ -225,9 +215,6 @@ fn edge_between(ir: &CadIr, one: &FaceId, other: &FaceId) -> EdgeId {
         .unwrap()
 }
 
-/// `P04d` whose rail on the face of record 2 lies `x_face` from the edge, and
-/// whose rail on the face of record 3 lies `y_face` from it, by poles that run
-/// evenly from the start of the edge to `reach`.
 fn with_rails(x_face: &[f64], y_face: &[f64], reach: f64) -> CadIr {
     let mut ir = p04d();
     let blend = face_of(&ir, "[#6]");
@@ -281,7 +268,6 @@ fn a_rail_level_at_both_ends_proves_a_smooth_radius() {
     assert_eq!(radius.law, Interpolation::Smooth);
 }
 
-/// The faces of the body at the corner `start`, by the names of `ir`.
 fn corner_faces(ir: &CadIr, start: &Picked) -> BTreeSet<FaceId> {
     let PickTarget::Entity(TopoName::Meeting { faces, .. }) = &start.target else {
         panic!("a corner")

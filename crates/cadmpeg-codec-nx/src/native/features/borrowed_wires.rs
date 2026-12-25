@@ -30,7 +30,6 @@ pub(super) struct ReferenceView<'a> {
     pub(super) source_offset: u64,
 }
 
-/// Serialize references in payload order, numbering them from zero.
 pub(super) fn serialize_references<'a, S: serde::Serializer>(
     serializer: S,
     len: usize,
@@ -48,7 +47,6 @@ pub(super) fn serialize_references<'a, S: serde::Serializer>(
     sequence.end()
 }
 
-/// Write the values of a scalar lane and their payload and source locations.
 pub(super) fn serialize_scalar_lane<M, F, V, R>(
     wire: &mut M,
     lane: &FramedScalarRun<F, u64>,

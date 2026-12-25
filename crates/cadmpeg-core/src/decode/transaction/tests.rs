@@ -4,8 +4,6 @@ use crate::decode::{
     DecodeArena, DecodeContext, DecodeDemand, DecodeDepth, DecodePolicy, Product, ResourceLimits,
 };
 
-/// Runs `run` with a design-depth context under `limits` and a task resumed
-/// from its checkpoint.
 fn with_task(limits: ResourceLimits, run: impl FnOnce(&DecodeContext<'_>, &DecodeContext<'_>)) {
     let policy = DecodePolicy { limits };
     let arena = DecodeArena::new();
@@ -406,7 +404,6 @@ fn a_lent_arena_admits_the_nesting_it_is_given_and_keeps_the_callers() {
     assert!(ctx.enter_nested("past the caller's nesting").is_err());
 }
 
-/// Deterministic source of generated trace-merging cases (splitmix64).
 struct Cases(u64);
 
 impl Cases {
@@ -418,7 +415,6 @@ impl Cases {
         (mixed ^ (mixed >> 31)) % bound
     }
 
-    /// One charge group recorded from up to six charges and leaves.
     fn group(&mut self) -> super::Charges {
         use crate::decode::ResourceDimension::{
             DecompressedBytes, Entities, RecursionDepth, RetainedBytes,

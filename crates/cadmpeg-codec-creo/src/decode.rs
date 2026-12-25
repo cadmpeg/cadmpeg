@@ -58,12 +58,6 @@ pub(crate) fn with_service_context<T>(run: impl FnOnce(&DecodeContext<'_>) -> T)
     )
 }
 
-/// Decode a `.prt` stream into an IR document and decode body; the sealed
-/// wrapper stamps the report identity from `ir.source`.
-///
-/// The stream is read from its beginning. When the context requests only the
-/// container, the returned IR contains source metadata and preserved geometry
-/// sections but no transferred entities.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -167,8 +161,6 @@ fn root_definition_id() -> Result<ProductDefinitionId, CodecError> {
     crate::identity::compose_checked(&crate::identity::MODEL_PRODUCT_DEFINITION, "root")
 }
 
-/// The definition at the top of the model. The archive header states it when it
-/// names the model; it is minted here for a header that names none.
 fn root_definition<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir mut CadIr,
@@ -176,10 +168,6 @@ fn root_definition<'ir>(
     ir.root_definition(ctx, root_definition_id()?, ExternalDocument::default())
 }
 
-/// Gives up the section whose compressed payload `expansion` reports as
-/// unexpanded, as a `compressed-section` part. The passthrough record of the
-/// section retains its bytes, so the part keeps only their length and digest
-/// and its stub links to that record.
 fn give_up_unexpanded_section(
     ctx: &DecodeContext<'_>,
     scan: &container::ContainerScan<'_>,

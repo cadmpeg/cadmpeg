@@ -62,7 +62,6 @@ impl Serialize for HistoryArenaView<'_> {
     }
 }
 
-/// An empty array for the native sections this view leaves unpopulated.
 const NO_ENTRIES: &[()] = &[];
 
 struct LaneArenaView<'a>(&'a FeatureInputLane);
@@ -97,9 +96,6 @@ impl Serialize for LaneArenaView<'_> {
 const SERIALIZE_CHUNK: usize = 512;
 const NATIVE_PAR_BYTES: usize = 256 * 1024;
 
-/// Store the records of a family that can hold few but large ones: on workers
-/// where they are many, or where their `estimated_bytes` reach
-/// [`NATIVE_PAR_BYTES`].
 fn set_arena_of_large_records<T: Serialize + Sync>(
     namespace: &mut cadmpeg_ir::native::NativeNamespace,
     ctx: &DecodeContext<'_>,
@@ -287,7 +283,6 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
 const SLDPRT_CATALOGUE: Catalogue<'static, SldprtNative, (), cadmpeg_ir::NativeNamespace, ()> =
     Catalogue::new(SLDPRT_FAMILIES);
 
-/// Byte-wise string equality, usable in a constant expression.
 const fn arena_name_eq(left: &str, right: &str) -> bool {
     let (left, right) = (left.as_bytes(), right.as_bytes());
     if left.len() != right.len() {
@@ -303,7 +298,6 @@ const fn arena_name_eq(left: &str, right: &str) -> bool {
     true
 }
 
-/// `true` when `name` is the arena of one declared family row.
 const fn family_declares(name: &str) -> bool {
     let mut index = 0;
     while index < SLDPRT_FAMILIES.len() {
@@ -315,7 +309,6 @@ const fn family_declares(name: &str) -> bool {
     false
 }
 
-/// `true` when `name` is one of the pinned arena names.
 const fn pinned_declares(name: &str) -> bool {
     let mut index = 0;
     while index < SLDPRT_ARENA_NAMES.len() {
@@ -327,12 +320,6 @@ const fn pinned_declares(name: &str) -> bool {
     false
 }
 
-/// The pinned arena list and the emitted family table state the same arenas.
-///
-/// `Catalogue::emit_all` runs every row and each row writes `row.arena`, so
-/// this agreement is exactly the statement that a store leaves every pinned
-/// arena present. The check is a constant expression, so a family added or
-/// removed without the matching pinned name fails the build.
 const fn arena_names_agree_with_families() -> bool {
     if SLDPRT_ARENA_NAMES.len() != SLDPRT_FAMILIES.len() {
         return false;
@@ -1190,7 +1177,6 @@ fn body_state_ids_disagree_with_payload(
         != record.body_state_ids
 }
 
-/// `true` when a body selection disagrees with the compact selection in its lane payload.
 fn body_selection_disagrees_with_payload(
     lane: &FeatureInputLane,
     record: &FeatureInputBodySelection,
@@ -1208,9 +1194,6 @@ fn body_selection_disagrees_with_payload(
         ) != record.mode
 }
 
-/// `true` when an edge selection disagrees with the compact selection in its lane payload.
-///
-/// `features` are the history features with this lane's object sources.
 fn edge_selection_disagrees_with_payload(
     ctx: &DecodeContext<'_>,
     lane: &FeatureInputLane,
@@ -1248,9 +1231,6 @@ fn edge_selection_disagrees_with_payload(
         ) != record.producer_feature_refs)
 }
 
-/// `true` when a surface selection disagrees with the compact reference in its lane payload.
-///
-/// `features` are the history features with this lane's object sources.
 fn surface_selection_disagrees_with_payload(
     ctx: &DecodeContext<'_>,
     lane: &FeatureInputLane,
@@ -1285,7 +1265,6 @@ fn surface_selection_disagrees_with_payload(
         } != record.terminal_feature_ref)
 }
 
-/// References to `records` grouped by parent id, each group in source order.
 fn group_by_parent<'a, T>(
     records: &'a [T],
     parent: impl Fn(&'a T) -> &'a str,
@@ -1297,7 +1276,6 @@ fn group_by_parent<'a, T>(
     groups
 }
 
-/// Copies of the records grouped under `parent`, in source order.
 fn children<T: Clone>(groups: &HashMap<&str, Vec<&T>>, parent: &str) -> Vec<T> {
     groups
         .get(parent)
@@ -1305,9 +1283,6 @@ fn children<T: Clone>(groups: &HashMap<&str, Vec<&T>>, parent: &str) -> Vec<T> {
         .unwrap_or_default()
 }
 
-/// Class, scalar, and name records keyed by id. Each id maps to its first
-/// record, which is the record a front-to-back search finds; a scalar also
-/// keeps its position in the source list.
 struct RecordIds<'a> {
     classes: HashMap<&'a str, &'a FeatureInputClass>,
     scalars: HashMap<&'a str, (usize, &'a FeatureInputScalar)>,

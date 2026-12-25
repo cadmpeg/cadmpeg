@@ -334,8 +334,6 @@ fn topology_export_reports_unwritten_arenas_and_geometry() {
     }
 }
 
-/// The view provider of a body states the colour and the visibility that a
-/// binding alone states of the body.
 #[test]
 fn topology_export_states_the_display_of_a_bound_appearance() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();

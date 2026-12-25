@@ -11,39 +11,28 @@
 
 use serde_json::{Map, Number, Value};
 
-/// The extent of one value in the input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Span {
-    /// The offset of the value's first byte.
     pub(super) start: usize,
-    /// The offset after the value's last byte, or the point where the text
-    /// stops being JSON inside the value.
     pub(super) end: usize,
-    /// Whether the value closes before the text stops being JSON.
     pub(super) closed: bool,
     /// The value's JSON depth (§2.5), as far as it was read.
     pub(super) depth: usize,
 }
 
-/// One member of an object: its key and its value's extent.
 #[derive(Debug, Clone)]
 pub(super) struct Member {
     /// The key, with each invalid UTF-8 sequence replaced by U+FFFD.
     pub(super) key: String,
     /// Whether the key holds an invalid UTF-8 sequence.
     pub(super) key_invalid: bool,
-    /// The offset of the key's opening quote.
     pub(super) at: usize,
-    /// The member's value.
     pub(super) value: Span,
 }
 
-/// Where the text stops being JSON, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Stop {
-    /// The offset of the first byte that is not JSON, or the input's length.
     pub(super) at: usize,
-    /// What the reader expected there.
     pub(super) expected: &'static str,
 }
 
@@ -57,7 +46,6 @@ impl std::fmt::Display for Stop {
     }
 }
 
-/// A cursor over the input that frames values.
 pub(super) struct Scanner<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -99,7 +87,6 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    /// Whether the next byte, after whitespace, is `byte`.
     pub(super) fn next_is(&mut self, byte: u8) -> bool {
         self.whitespace();
         self.peek() == Some(byte)
@@ -178,8 +165,6 @@ impl<'a> Scanner<'a> {
         Ok(unit)
     }
 
-    /// The scalar a `\u` escape states, reading the low half that follows a
-    /// high surrogate; `None` for an unpaired surrogate.
     fn surrogate_pair(&mut self, unit: u32) -> Result<Option<char>, Stop> {
         if !(0xd800..0xdc00).contains(&unit) {
             return Ok(char::from_u32(unit));
@@ -208,7 +193,6 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    /// Reads a number and returns its text.
     fn number(&mut self) -> Result<&'a str, Stop> {
         let start = self.at;
         if self.peek() == Some(b'-') {
@@ -256,8 +240,6 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    /// Frames the next value. The walk keeps its own stack, so input of any
-    /// nesting is framed without recursion.
     pub(super) fn value(&mut self) -> Span {
         self.whitespace();
         let start = self.at;
@@ -318,10 +300,6 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    /// Frames the members of the object at the cursor. Returns the members
-    /// whose values were framed, and where the text stops being JSON when it
-    /// does inside the object; a member whose value does not close is
-    /// returned with an open span.
     pub(super) fn members(&mut self) -> (Vec<Member>, Option<Stop>) {
         let mut members = Vec::new();
         let stop = self.members_into(&mut members).err();
@@ -346,8 +324,6 @@ impl<'a> Scanner<'a> {
         })
     }
 
-    /// Frames the elements of the array at the cursor, as
-    /// [`Self::members`] frames an object's members.
     pub(super) fn elements(&mut self) -> (Vec<Span>, Option<Stop>) {
         let mut elements = Vec::new();
         let stop = self.elements_into(&mut elements).err();
@@ -363,8 +339,6 @@ impl<'a> Scanner<'a> {
         })
     }
 
-    /// Reads the comma-separated items of the container that opens at the
-    /// cursor. `item` reads one item and returns whether its value closed.
     fn delimited(
         &mut self,
         (open, opening): (u8, &'static str),
@@ -393,7 +367,6 @@ impl<'a> Scanner<'a> {
     }
 }
 
-/// What reading a part's text into a value found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Found {
     /// A string held an invalid UTF-8 sequence, replaced by U+FFFD.
@@ -408,7 +381,6 @@ pub(super) enum Found {
     },
 }
 
-/// Why a part's text has no value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Unreadable {
     /// The text is not JSON.
@@ -446,7 +418,6 @@ pub(super) fn value(bytes: &[u8], span: Span, found: &mut Vec<Found>) -> Result<
 }
 
 impl Scanner<'_> {
-    /// Reads the value at the cursor; `member` is the key that holds it.
     fn read(&mut self, found: &mut Vec<Found>, member: Option<&str>) -> Result<Value, Unreadable> {
         self.whitespace();
         let at = self.at;
@@ -551,8 +522,6 @@ impl Scanner<'_> {
     }
 }
 
-/// The value of a JSON number, read as `serde_json` reads it: an integer
-/// where the text states one that fits 64 bits, and a float otherwise.
 fn number(text: &str) -> Option<Value> {
     if !text.contains(['.', 'e', 'E']) {
         if let Ok(value) = text.parse::<u64>() {

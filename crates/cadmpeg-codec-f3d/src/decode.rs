@@ -73,8 +73,6 @@ fn index_selected_body_key(
     index.insert(name, keys);
 }
 
-/// Whether `bindings` name the BREP entry `entry` and only for bodies outside
-/// the current model. Such a blob decodes and gives no current body.
 fn names_past_bodies_only(
     bindings: &[crate::records::bodies::DesignBodyBinding],
     entry: &str,
@@ -148,7 +146,6 @@ fn container_only_dimension_parameters(
     parameters_by_id
 }
 
-/// Design records that the dimension-companion count reads.
 struct DimensionCompanionSources<'a> {
     parameters: &'a [crate::records::parameters::DesignParameter],
     owners: &'a [crate::records::parameters::DesignParameterOwner],
@@ -942,7 +939,6 @@ fn push_loss_vec(
     losses.push(code.note(args.to_string()));
 }
 
-/// Part kind of a Design parameter frame that matches no parameter grammar.
 const PARAMETER_FRAME_PART: &str = "parameter-frame";
 
 fn give_up_unparsed_parameter_records(
@@ -977,8 +973,6 @@ fn give_up_unparsed_parameter_records(
     Ok(())
 }
 
-/// Report each per-stream count of parameter frames that states something the
-/// decoder does not interpret or has to assume.
 fn report_parameter_findings(report: &mut DecodeBody, prereqs: &prereqs::ProductPrereqs) {
     for (counts, code, subject, finding) in [
         (
@@ -1037,8 +1031,6 @@ fn report_unparsed_parameter_owners(report: &mut DecodeBody, count: usize) {
     }
 }
 
-/// The stream and record of each paste object whose owned `Base Feature`
-/// scope states the source and the copy of every pasted body.
 fn stated_paste_objects(
     scopes: &[crate::records::feature::scope::DesignParameterScope],
 ) -> std::collections::HashSet<(Option<&str>, u32)> {
@@ -1053,7 +1045,6 @@ fn stated_paste_objects(
         .collect()
 }
 
-/// Whether `scope` is one of the paste objects `stated`.
 fn is_stated_paste(
     stated: &std::collections::HashSet<(Option<&str>, u32)>,
     scope: &crate::records::feature::scope::DesignParameterScope,
@@ -1425,13 +1416,6 @@ fn model_brep_candidates<'s>(
     Ok(candidates)
 }
 
-/// Decode the document model from its text-encoded carriers.
-///
-/// The text encoding is the model carrier only when no binary stream decoded,
-/// so the caller runs this after the binary candidate loop. Every `.sat` and
-/// `.smt` entry that parses and produces geometry joins the merged graph;
-/// with more than one contributing entry, each graph is qualified by its
-/// entry basename.
 fn try_decode_text_model(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -1506,16 +1490,11 @@ fn try_decode_text_model(
     Ok(merged)
 }
 
-/// Optional geometry index after a successful B-rep transfer.
-///
-/// Absence means the document is assembled from Design / mesh / presentation
-/// content alone; product decoding still runs through the same session path.
 struct GeometryIndex {
     primary_model_brep_name: String,
     annotation_records: Vec<cadmpeg_asm::brep::annotations::AnnotationRecord>,
 }
 
-/// Whether to omit source-image-backed native arenas on decode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeCompact {
     /// Emit all decoded native arenas (used by the writer's baseline reader).
@@ -1542,7 +1521,6 @@ impl NativeCompact {
     }
 }
 
-/// State shared by every finalization path for one decoded F3D member.
 #[derive(Debug)]
 struct DecodeSessionState {
     token: NativeToken,
@@ -1565,7 +1543,6 @@ struct DeferredBodylessInputs {
     mesh_projection: MeshProjection,
 }
 
-/// Geometry-path inputs carried from construction to product decoding.
 struct GeometrySessionPath {
     index: GeometryIndex,
 }
@@ -1579,10 +1556,6 @@ enum SessionPath {
     },
 }
 
-/// Store a bodyless design's records and attach its owners. The body history
-/// tails collected for the design are reported here, as on the geometry path.
-/// Returns the ASM history
-/// of each parameter scope that binds one, by scope id.
 fn store_bodyless_design(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -1624,9 +1597,6 @@ fn store_bodyless_design(
     Ok((scope_histories, parameters))
 }
 
-/// Bind the stored design's features and sketches to their product
-/// definitions, then project the configuration tables from the features as
-/// this pass leaves them, and with the output bodies the body history bound.
 pub(crate) fn attach_design(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -1641,7 +1611,6 @@ pub(crate) fn attach_design(
     Ok(())
 }
 
-/// Phase-2 outcome as product projection and finalization see it.
 enum DesignState {
     /// Phase 2 ran. Its native records wait for finalization.
     Projected(Box<design_intent::DesignNative>),
@@ -1652,7 +1621,6 @@ enum DesignState {
     Absent,
 }
 
-/// The inputs one decoded path hands to finalization.
 enum FinalizePath {
     Geometry(GeometryIndex),
     Bodyless(DeferredBodylessInputs),
@@ -1680,9 +1648,6 @@ pub(crate) fn saved_free_edge_bodies_loss(
     )))
 }
 
-/// Whether the Design streams name a body that can be in the current model: a
-/// body-map pair that is not history-only, or a `BodiesRoot` member that no
-/// history-only pair of its stream names.
 fn declares_current_body(
     bindings: &[crate::records::bodies::DesignBodyBinding],
     members: &[crate::records::bodies::DesignBodyMember],
@@ -1725,7 +1690,6 @@ impl FinalizePath {
     }
 }
 
-/// Private decode accumulator for one `.f3d` document.
 struct F3dDecodeSession<'a> {
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     ctx: &'a DecodeContext<'a>,
@@ -2003,7 +1967,6 @@ impl<'a> F3dDecodeSession<'a> {
         )
     }
 
-    /// Decode design graph, products, annotations, and the report.
     fn into_result(
         mut self,
         path: SessionPath,
@@ -2054,15 +2017,6 @@ impl<'a> F3dDecodeSession<'a> {
         self.finalize(path, prereqs, design)
     }
 
-    /// Run phase 2 and merge its outputs, or contain its failure.
-    ///
-    /// This is the one point that decides whether design intent enters the
-    /// document. Phase 2 does not run when the phase-1 timelines did not
-    /// decode, nor below [`DecodeDepth::Design`] where
-    /// [`Self::cuts_design_intent`] holds; where it does not, phase 2 runs and
-    /// the session delivers `Design`. [`DesignState::Absent`] leaves a complete
-    /// product and geometry document from phase 1. A resource refusal, or any
-    /// error after the session fused, still refuses the document.
     fn decode_design_state(
         &mut self,
         path: &FinalizePath,
@@ -2120,11 +2074,6 @@ impl<'a> F3dDecodeSession<'a> {
         Ok(DesignState::Absent)
     }
 
-    /// Gives up for `cause` the sources phase 2 reads after it failed with
-    /// `failure`: each Design stream and Design configuration entry as an
-    /// archive entry, and the history partition of each history BREP that
-    /// stores one, from where the history decode starts, each holding Design
-    /// content.
     fn give_up_design_sources(&mut self, cause: Cause, failure: &str) -> Result<(), CodecError> {
         let error = || cause.error(format!("design intent was not decoded: {failure}"));
         let scan = self.scan;
@@ -2167,8 +2116,6 @@ impl<'a> F3dDecodeSession<'a> {
         }
     }
 
-    /// Note design content held in typed native envelopes whose payload the
-    /// decoder did not interpret.
     fn note_uninterpreted_design(&mut self) {
         let stated_pastes = stated_paste_objects(&self.native.design_parameter_scopes);
         let uninterpreted_scope = self.native.design_parameter_scopes.iter().any(|scope| {
@@ -2191,16 +2138,6 @@ impl<'a> F3dDecodeSession<'a> {
         }
     }
 
-    /// Whether a decode below full depth can stop before phase 2 and still
-    /// agree with the full decode on every model arena.
-    ///
-    /// Phase 2 projects Canvas and Decal images into model assets; a decode
-    /// that stops reads those images alone from the phase-1 scopes. A bodyless
-    /// document without a mesh, BREP stream, or declared body that is not an
-    /// assembly classifies itself by the sketch entities and canvas images
-    /// phase 2 projects. An assembly classifies itself by its external
-    /// references alone. An F3Z member whose archive delivers design decodes
-    /// its design.
     fn cuts_design_intent(
         &self,
         path: &FinalizePath,
@@ -2231,10 +2168,6 @@ impl<'a> F3dDecodeSession<'a> {
         )
     }
 
-    /// Add the Canvas and Decal image assets that phase 2 projects into the
-    /// model to a decode that stops before phase 2. Where phase 2 would have
-    /// failed to read them, design intent holds them as undecoded Design
-    /// content, and the model keeps no image.
     fn project_scope_images(
         &mut self,
         prereqs: &prereqs::ProductPrereqs,
@@ -2269,8 +2202,6 @@ impl<'a> F3dDecodeSession<'a> {
         }
     }
 
-    /// Phase 1: take the geometry body bindings and decode the other product
-    /// prerequisites.
     fn decode_product_prereqs(
         &mut self,
         path: &SessionPath,
@@ -2309,7 +2240,6 @@ impl<'a> F3dDecodeSession<'a> {
         Ok(prereqs)
     }
 
-    /// Phase 2: decode design intent over the prerequisites and the geometry.
     fn decode_design_intent(
         &self,
         path: &FinalizePath,
@@ -2362,8 +2292,6 @@ impl<'a> F3dDecodeSession<'a> {
         Ok(outputs)
     }
 
-    /// Add the phase-2 losses and assets. Native records wait for
-    /// finalization, after the product prerequisites.
     fn merge_design(
         &mut self,
         design: design_intent::DesignOutputs,
@@ -3365,8 +3293,6 @@ fn project_document(
     Ok(decoded)
 }
 
-/// Decode one already-scanned F3Z member under archive-owned identity. With
-/// `design`, the member decodes its design intent at every depth.
 pub(crate) fn decode_archive_member<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
@@ -3684,7 +3610,6 @@ fn decode_scanned_document<'a>(
     session.into_result(path, None)
 }
 
-/// Projected mesh geometry and the Design records that own it.
 struct MeshProjection {
     /// Number of projected mesh bodies, from containers and Design streams.
     count: usize,
@@ -3692,8 +3617,6 @@ struct MeshProjection {
     unjoined: usize,
 }
 
-/// Append each asset that neither `prior` nor `assets` holds. One id that
-/// carries two different projections is malformed.
 fn extend_unique_assets(
     prior: &[cadmpeg_ir::assets::Asset],
     assets: &mut Vec<cadmpeg_ir::assets::Asset>,
@@ -3718,8 +3641,6 @@ fn extend_unique_assets(
     Ok(())
 }
 
-/// Collects one mesh container outcome. A container that failed to decode
-/// goes to `failed` for the caller to give up as an archive entry.
 fn collect_mesh_outcome(
     bodies: &mut Vec<crate::design::decode::mesh::MeshBody>,
     report: &mut DecodeBody,
@@ -3792,7 +3713,6 @@ fn insert_mesh_texture_table(
     Ok(())
 }
 
-/// Embed the archive entry of one mesh texture file as a neutral asset.
 fn mesh_texture_asset(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -3827,8 +3747,6 @@ fn mesh_texture_asset(
     .map_err(CodecError::Malformed)
 }
 
-/// The meshes that `Mesh` scopes store in the Design streams, each a triangle
-/// list of the document root. Returns their number.
 fn project_inline_meshes(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -3890,12 +3808,6 @@ fn project_inline_meshes(
     Ok(count)
 }
 
-/// Project each mesh body's container geometry into the tessellation arena.
-///
-/// A mesh body carries no B-rep topology: its geometry is a triangle list, and
-/// the neutral tessellation arena is where a standalone triangle list belongs.
-/// Returns the number of bodies projected and reports every mesh-geometry
-/// container that no body claimed.
 fn project_mesh_bodies(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -4074,8 +3986,6 @@ fn project_mesh_bodies(
     Ok(projection)
 }
 
-/// Resolve one-based `tid` values through a Design texture table. Zero leaves
-/// the triangle untextured.
 fn mesh_texture_assignments(
     ctx: &DecodeContext<'_>,
     texture_ids: Option<&[u32]>,
@@ -4127,8 +4037,6 @@ fn mesh_texture_assignments(
     Ok(assignments)
 }
 
-/// Report mesh attribute channels that the projector left unresolved, grouped by
-/// domain.
 fn report_unresolved_mesh_attributes(
     report: &mut DecodeBody,
     unresolved: &std::collections::BTreeMap<crate::paramesh::MeshAttributeDomain, usize>,
@@ -4162,7 +4070,6 @@ fn report_unresolved_mesh_attributes(
     }
 }
 
-/// Record the `Properties.dat` docstruct declaration on the source metadata.
 fn annotate_docstruct(
     ctx: &DecodeContext<'_>,
     attributes: &mut std::collections::BTreeMap<String, String>,
@@ -4196,8 +4103,6 @@ fn failed_target<'t>(
         })
 }
 
-/// Report typed occurrence placements whose role path was readable but whose
-/// generation-specific payload did not close.
 fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::XrefTable) {
     for (placement, carriers) in &table.ambiguous_current_poses {
         push_loss_vec(
@@ -4282,8 +4187,6 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
     }
 }
 
-/// Report structured placements that were ignored because a scope-bound
-/// Component Insert construction supplied the transform for the same carrier.
 fn report_xref_placement_overrides(report: &mut DecodeBody, table: &crate::xref::XrefTable) {
     for override_ in &table.placement_overrides {
         let ordinal = override_.ordinal;
@@ -4307,19 +4210,13 @@ fn report_xref_placement_overrides(report: &mut DecodeBody, table: &crate::xref:
     }
 }
 
-/// Geometry carriers a design stores, counted before its transfer is classified.
 pub(crate) struct DesignCarriers {
     pub(crate) decoded_meshes: usize,
     pub(crate) unjoined_mesh_containers: usize,
     pub(crate) paramesh_entries: usize,
-    /// Binary and text BREP entries, whether or not their payload opened.
     pub(crate) brep_entries: usize,
-    /// BREP streams, or `0` where every body that the Design names is in the
-    /// past of the design.
     pub(crate) current_brep_streams: usize,
-    /// BREP streams that the model-body maps select.
     pub(crate) selected_brep_streams: usize,
-    /// Every selected modern model-body map has zero pairs and no basename.
     pub(crate) model_body_maps_explicitly_empty: bool,
     pub(crate) text_brep_streams: usize,
     /// The bodies of the current model: the body-map pairs, and the
@@ -4329,22 +4226,12 @@ pub(crate) struct DesignCarriers {
     pub(crate) declared_bodies: usize,
     pub(crate) sketch_entities: usize,
     pub(crate) reference_images: usize,
-    /// Parameter scopes whose read item tail sets the rolled-back flag.
     pub(crate) rolled_back_scopes: usize,
-    /// Design carriers that state geometry: feature timeline items, indexed
-    /// record headers outside the parameter machinery, sketch placements and
-    /// relations, component occurrences, mesh features and the other carriers
-    /// that name construction or selection. Parameters, parameter scopes,
-    /// owners and companions do not count.
     pub(crate) design_records: usize,
-    /// A Design metastream entry exists and its design intent decoded and
-    /// projected, so `design_records` is a complete count.
     pub(crate) design_decoded: bool,
-    /// The XREF table failed to parse, so the document may hold components.
     pub(crate) xref_unparsed: bool,
 }
 
-/// Classify the geometry transfer of a design from the carriers it stores.
 pub(crate) fn apply_carrier_classification(
     report: &mut DecodeBody,
     carriers: &DesignCarriers,
@@ -4394,10 +4281,6 @@ pub(crate) fn apply_carrier_classification(
     }
 }
 
-/// Classify a mesh-body document.
-///
-/// Mesh bodies use tessellation as their geometry carrier. The report marks
-/// geometry as transferred and records vertex precision.
 fn apply_mesh_body_classification(
     report: &mut DecodeBody,
     current_brep_streams: usize,
@@ -4424,12 +4307,6 @@ fn apply_mesh_body_classification(
     );
 }
 
-/// Classify a bodyless design whose transferred content requires no BREP.
-///
-/// The Design segment selects no BREP stream and declares zero bodies.
-/// Sketch entities can supply the complete geometry. Reference-image timeline
-/// objects are presentation content and require no geometry carrier. A design
-/// that is `empty` (the caller's rule) holds neither.
 fn apply_bodyless_design_classification(
     report: &mut DecodeBody,
     carriers: &DesignCarriers,
@@ -4557,7 +4434,6 @@ impl std::fmt::Display for XrefPropertyNote<'_> {
     }
 }
 
-/// A decoded member whose authored source remains available to archive composition.
 pub(crate) struct AuthoredDecoded {
     untyped: std::collections::BTreeSet<ArenaClass>,
     pub(crate) scene_sources: crate::scene::Sources,
@@ -4568,20 +4444,14 @@ pub(crate) struct AuthoredDecoded {
     pub(crate) source: cadmpeg_ir::SourceMeta,
     pub(crate) body: DecodeBody,
     pub(crate) source_fidelity: cadmpeg_ir::SourceFidelity,
-    /// The ASM history of each parameter scope that binds one, by scope id.
     pub(crate) scope_histories: std::collections::HashMap<String, String>,
     pub(crate) parameters: Vec<crate::design::parameters::Parameter>,
-    /// The owner that the component-ownership rule gives each history-only
-    /// body-map pair, by pair id.
     pub(crate) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
-    /// The local occurrence carriers whose two-element component path gives no pose.
     pub(crate) superseded_poses: std::collections::BTreeSet<String>,
     pub(crate) sketches: crate::design::sketches::Sketches,
     pub(crate) tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
-    /// The stored records that the design reads.
     pub(crate) records: crate::design_v11::records::Records,
-    /// The joints of the assembly scopes, in order of their ids.
     pub(crate) joints: Vec<ScopeJoint>,
 }
 
@@ -4733,9 +4603,6 @@ fn decode_result(
     })
 }
 
-/// Commits the given-up parts and returns their losses. The stub of an
-/// archive entry links to the product definition of the file that holds the
-/// archive.
 pub(crate) fn commit_parts(
     ctx: &DecodeContext<'_>,
     parts: impl IntoIterator<Item = GivenUpPart>,
@@ -4750,13 +4617,6 @@ pub(crate) fn commit_parts(
     GivenUpPart::commit_all(parts, ctx, ir, fidelity)
 }
 
-/// The definition the decoded file holds at its top: the prototype of its
-/// root occurrences the source places, or with none, of the decoder's
-/// stored-frame root occurrences, or with none, the one definition no
-/// occurrence places. A stored-frame occurrence places a definition the
-/// source holds in the file's design without an occurrence, so beside a
-/// source root it is held by that root's definition. Definitions of merged
-/// archive members belong to their own files.
 fn file_definition(
     model: &cadmpeg_ir::document::Model,
 ) -> Option<cadmpeg_ir::ids::ProductDefinitionId> {
@@ -4823,8 +4683,6 @@ pub(crate) fn preserve_source_image(bytes: &[u8]) -> UnknownRecord {
     )
 }
 
-/// The machine-local digest by which the F3D patch path compares two documents
-/// it holds; see [`cadmpeg_ir::hash::document_local_sha256`].
 pub(crate) fn document_local_sha256(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -4841,13 +4699,10 @@ pub(crate) fn document_local_sha256(
     })
 }
 
-/// The document stream name of the archive member `entry_name`.
 fn stream_name(entry_name: &str) -> cadmpeg_ir::StreamName {
     cadmpeg_ir::stream_name!("f3d:").with_suffix(crate::ids::identity_key_component(entry_name))
 }
 
-/// Note `key` as read from the archive member that `source_id` names, with no
-/// offset: a native id does not give its record's byte position.
 fn note_source_annotation(
     annotations: &mut AnnotationBuilder,
     streams: &std::collections::HashMap<String, StreamHandle>,
@@ -5339,9 +5194,6 @@ fn compact_root_source_backed_for_states(
     );
 }
 
-/// Remove unlinked root-scope source-backed native records except in arenas
-/// listed in `except`, removing the entries of each dropped record from
-/// `annotations` where the caller gives them.
 pub(crate) fn compact_root_source_backed_except(
     token: NativeToken,
     ir: &mut CadIr,
@@ -5381,9 +5233,6 @@ pub(crate) fn compact_root_source_backed_except(
     }
 }
 
-/// Remove unlinked source-backed native records (and their provenance entries)
-/// for every document scope whose `source_image` is retained in
-/// `source_fidelity`.
 pub(crate) fn compact_source_backed_native(
     token: NativeToken,
     ir: &mut CadIr,
@@ -5455,10 +5304,6 @@ pub(crate) fn compact_source_backed_native(
     }
 }
 
-/// Compact the root scope of `ir`'s `f3d` native namespace to match the
-/// `native_ref` set and explicitly supplied arenas of `reference`. Used by the
-/// patch completeness check when comparing a reconstructed baseline against a
-/// source-image-compacted target.
 pub(crate) fn compact_root_source_backed(token: NativeToken, ir: &mut CadIr, reference: &CadIr) {
     let linked =
         cadmpeg_ir::native_refs::targets(&reference.model, &reference.design, &reference.process);
@@ -5584,8 +5429,6 @@ fn prereq_mode(
     }
 }
 
-/// A bare EOF delta-state identifier is an empty partition boundary, not a
-/// historical record. Every other declared history tail remains conservative.
 pub(crate) fn source_has_history_records(scan: &ContainerScan<'_>) -> bool {
     if container::history_breps(scan).any(|brep| !brep.empty_history) {
         return true;
@@ -5773,8 +5616,6 @@ fn total_brep_capacities(streams: &[Result<ModelStream, CodecError>]) -> BrepCap
     caps
 }
 
-/// Reserve in each arena of `brep` the number of records that `extra` derives
-/// from the arena's total in `totals` and its current length.
 fn reserve_brep_capacities(
     brep: &mut Brep,
     totals: &BrepCapacities,
@@ -6069,7 +5910,6 @@ impl SelectedBreps {
         )
     }
 
-    /// Keep the selection and identity charges in the same transaction as framing.
     fn stream(
         &self,
         ctx: &DecodeContext<'_>,
@@ -6252,7 +6092,6 @@ impl SelectedBreps {
     }
 }
 
-/// Why a BREP entry gives no graph.
 enum BrepFailure {
     /// The ASM record stream does not frame, for the stated reason.
     Unframed(String),
@@ -6289,7 +6128,6 @@ impl std::fmt::Display for BrepFailure {
     }
 }
 
-/// The ASM header of a BREP entry, or why the entry has no graph.
 fn asm_framing(kernel: Option<&KernelFraming>) -> Result<&BinaryHeader, BrepFailure> {
     match kernel {
         Some(KernelFraming::Asm { header, .. }) => Ok(header),
@@ -6299,12 +6137,8 @@ fn asm_framing(kernel: Option<&KernelFraming>) -> Result<&BinaryHeader, BrepFail
     }
 }
 
-/// Smallest lazy BREP stream whose decode gets more than one worker.
 const PARALLEL_BREP_BYTES: usize = 16 << 20;
 
-/// Frame and decode one Design-selected or explicit fallback BREP SAB stream.
-/// Returns also the kernel framing of a lazy entry, which the container scan
-/// did not read.
 fn try_decode_brep(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -6340,8 +6174,6 @@ fn try_decode_brep(
     decode_asm_stream(ctx, &brep_entry.name, bytes, header, 1).map(|decoded| (decoded, None))
 }
 
-/// Frame and decode the solved records of the ASM stream `bytes` of the entry
-/// `name`.
 fn decode_asm_stream(
     ctx: &DecodeContext<'_>,
     name: &str,
@@ -6374,7 +6206,6 @@ fn decode_asm_stream(
     brep::decode_with_workers(ctx, &records, bytes, name, crate::ids::ID_FORMAT, workers).map(Ok)
 }
 
-/// Assemble the IR document from the decoded B-rep graph.
 fn build_geometry_ir(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -6450,10 +6281,6 @@ fn build_geometry_ir(
 /// and region comparisons in this crate act on.
 const MIN_ANALYTIC_LINEAR_TOLERANCE_MM: f64 = 1.0e-7;
 
-/// Admit each optional kernel tolerance independently. An unrepresentable value
-/// leaves the document default; reports diagnose it from the retained header.
-/// A valid `resabs` below the analytic floor remains unsupported because it
-/// cannot drive profile and region matching at the declared precision.
 fn admit_kernel_tolerances(
     resabs: Option<f64>,
     resnor: Option<f64>,
@@ -6477,8 +6304,6 @@ fn admit_kernel_tolerances(
     Ok(tolerances)
 }
 
-/// Source metadata attributes and kernel tolerances from the header of the model
-/// carrier `brep`.
 fn source_attributes_and_tolerances(
     scan: &ContainerScan,
     brep: Option<&BrepFacts>,
@@ -6526,7 +6351,6 @@ fn source_attributes_and_tolerances(
     Ok((attributes, tolerances))
 }
 
-/// The loss that the report states for `loss`, if one is due.
 fn kernel_loss(loss: &AsmLoss<'_>) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let (code, message) = match loss {
         AsmLoss::RecordRetained(
@@ -6590,7 +6414,6 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<cadmpeg_ir::report::loss::LossNote>
     Some(code.note(message))
 }
 
-/// Loss report for a successful geometry decode.
 fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let s = &decoded.asm.stats;
     let mut losses = Vec::new();
@@ -6730,7 +6553,6 @@ enum ModelBrepOutcome {
     Empty { stream: String },
 }
 
-/// Report the selected model carrier and its decode outcome.
 fn container_losses(
     scan: &ContainerScan,
     outcome: &ModelBrepOutcome,
@@ -6842,11 +6664,6 @@ fn container_losses(
     losses
 }
 
-/// Resolve the appearance loss note against the appearances in the IR.
-///
-/// The report adds this note before appearance decoding. This function removes
-/// it when the IR carries a complete document-local catalog and keeps it when a
-/// serialized assignment failed to resolve.
 pub(crate) fn reconcile_appearance_loss(
     report: &mut DecodeBody,
     ir: &CadIr,
@@ -7102,8 +6919,6 @@ pub(crate) fn resolve_face_appearance_bindings(
     Ok(losses)
 }
 
-/// Charge the faces with an appearance entry that is not read. The face GUID
-/// of such an entry joins as in [`resolve_face_appearance_bindings`].
 pub(crate) fn unread_face_appearance_loss(
     ir: &CadIr,
     unread: &std::collections::BTreeSet<String>,
@@ -7147,10 +6962,6 @@ pub(crate) fn unread_face_appearance_loss(
     })
 }
 
-/// State the opacity of each translucent body in its display colour and in
-/// the display colours of its faces, whether the record or a binding states
-/// the colour that it fades. Returns the loss of the bodies without a colour,
-/// whose opacity has no home, and that of the assumed display members.
 fn apply_body_opacities(
     ir: &mut CadIr,
     visibilities: &[crate::records::bodies::BodyVisibility],

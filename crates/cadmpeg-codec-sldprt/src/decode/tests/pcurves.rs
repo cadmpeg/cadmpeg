@@ -83,7 +83,6 @@ fn oblique_cylinder_section_gets_an_exact_polar_harmonic_pcurve() {
         .is_ok());
 }
 
-/// The origin and direction of the first pcurve of `result`, which must be a line.
 #[track_caller]
 fn first_line_pcurve(
     result: &EditableDecodeResult,
@@ -247,7 +246,6 @@ fn a_great_circle_pcurve_keeps_its_latitude_within_the_poles() {
     }
 }
 
-/// Decodes the sheet of `nodes`.
 fn decode_sheet(
     nodes: &cadmpeg_parasolid::test_support::xt_nodes::XtNodes,
 ) -> EditableDecodeResult {
@@ -262,7 +260,6 @@ fn decode_sheet(
     )
 }
 
-/// Whether `result` holds an isoparametric NURBS pcurve of geometry `shape` with no provenance.
 fn has_isoparametric_pcurve(
     result: &EditableDecodeResult,
     shape: impl Fn(&cadmpeg_ir::geometry::pcurve::PcurveGeometry) -> bool,
@@ -501,7 +498,6 @@ fn closed_cylinder_gets_derived_seam() {
     )));
 }
 
-/// The number of pcurves of each coedge, by loop, of the one face in `body`.
 fn pcurve_counts(body: &[u8]) -> Vec<Vec<usize>> {
     let result = SldprtCodec
         .decode(
@@ -547,8 +543,6 @@ fn a_band_of_a_cone_gets_a_seam_along_its_generator() {
     assert_eq!(pcurve_counts(&band), [[1; 4]]);
 }
 
-/// The material of a face lies to the left of its coedges, so the two rings of
-/// a band run in opposite directions around the axis.
 #[test]
 fn rings_that_run_the_same_way_get_no_seam() {
     let rings = two_ring_body(1.0, true, |nodes| {

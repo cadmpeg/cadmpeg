@@ -22,7 +22,6 @@ const MM_PER_CM: f64 = 10.0;
 const COORDINATE_LEN: usize = 4;
 const INDEX_LEN: usize = 4;
 
-/// The lanes of one mesh record, in model millimetres.
 #[derive(Debug, PartialEq)]
 pub(crate) struct InlineMeshGeometry {
     pub(crate) scope_record_index: u32,
@@ -30,8 +29,6 @@ pub(crate) struct InlineMeshGeometry {
     pub(crate) triangles: Vec<[u32; 3]>,
 }
 
-/// The mesh of every mesh record that matches the layout and that the scope it
-/// names stores.
 pub(crate) fn decode_inline_meshes(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -102,14 +99,11 @@ pub(crate) fn decode_inline_meshes(
     Ok(out)
 }
 
-/// The mesh record of the `Mesh` scope `bytes`, which stores one mesh.
 fn scope_mesh_record(bytes: &[u8]) -> Option<u32> {
     (View::u32_le_at(bytes, scope::MESH_COUNT)? == 1)
         .then(|| marked_record_reference(bytes, scope::MESH_REFERENCE))?
 }
 
-/// The mesh of the record `bytes`, or `None` where a stored count, index, or
-/// edge disagrees with the others.
 fn mesh(bytes: &[u8]) -> Option<InlineMeshGeometry> {
     let scope_record_index = marked_record_reference(bytes, record::SCOPE_REFERENCE)?;
     let coordinates = View::u32_le_at(bytes, record::COORDINATE_COUNT)?;
@@ -182,8 +176,6 @@ fn mesh(bytes: &[u8]) -> Option<InlineMeshGeometry> {
     })
 }
 
-/// The byte range of `count` elements of `size` bytes at `start`, and its end.
-/// `count` is a positive multiple of three.
 fn lane(
     bytes: &[u8],
     start: usize,

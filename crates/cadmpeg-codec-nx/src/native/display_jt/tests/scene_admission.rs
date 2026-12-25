@@ -19,7 +19,6 @@ fn base_node(
     }
 }
 
-/// A scene graph that holds only `base`, as object 7.
 fn single_node_scene(
     base: &crate::native::display_jt::DisplayJtBaseNodeData,
 ) -> crate::native::display_jt::JtSceneGraph<'_> {
@@ -144,11 +143,6 @@ fn jt_node_path_skips_after_the_visit_bound() {
     });
 }
 
-/// Tessellate one triangle bound to a shape node with 2^`levels` instance
-/// paths: two group nodes per level, each the parent of both nodes one level
-/// below. Without a vertex-records header the mesh does not resolve.
-/// `leading_mesh_header` adds a mesh named `leading-mesh` before it that
-/// reads that coordinate header.
 fn tessellate_scene(
     levels: u32,
     with_vertex_header: bool,

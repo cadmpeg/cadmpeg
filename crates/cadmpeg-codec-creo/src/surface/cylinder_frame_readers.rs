@@ -113,13 +113,6 @@ pub(crate) fn bounded_rotation_cylinder_frame(
     Some(frame)
 }
 
-/// Index of the coordinate axis when `axis` is one `+-1` component and two
-/// zeros, each within the surface-agreement tolerance of the exact value:
-/// stored rotation components carry floating-point roundoff.
-///
-/// The position is the first component within tolerance of unit magnitude;
-/// the remaining components must all be within tolerance of zero. A tilted
-/// axis with two sizeable components matches no index.
 fn exact_coordinate_axis(axis: [f64; 3]) -> Option<usize> {
     let index = axis
         .iter()
@@ -1854,15 +1847,12 @@ pub(super) fn decode_directrix_lane_axis_aligned_cylinder_frame(
     )
 }
 
-/// The corner the cylinder axis runs from, out of the two corners a body states.
 #[derive(Clone, Copy)]
 enum AxisAlignedCornerOrientation {
     FirstToSecond,
     SecondToFirst,
 }
 
-/// The model axes of one corner-pair cylinder: the axis the cylinder runs along, the perpendicular
-/// axis whose corner span is the diameter, and the perpendicular axis whose span is the radius.
 #[derive(Clone, Copy)]
 struct AxisAlignedCylinderAxes {
     axis: usize,
@@ -1870,14 +1860,6 @@ struct AxisAlignedCylinderAxes {
     radius: usize,
 }
 
-/// Two axis-aligned corners of a cylinder body, with the corner spans and the magnitude scale that
-/// every step of the corner-to-cylinder derivation reads.
-///
-/// The derivation takes a corner pair to a cylinder in three steps: an axis whose perpendicular
-/// spans hold a diameter and a radius, an agreement tolerance that scales with the body's
-/// magnitudes, and a frame whose origin sits on the diameter midpoint and whose directions run
-/// from one corner to the other. A reader states which axis its lane selects and which extent the
-/// frame carries; the steps below are the same for every reader.
 #[derive(Clone, Copy)]
 struct AxisAlignedCorners {
     first: [f64; 3],
@@ -1889,8 +1871,6 @@ struct AxisAlignedCorners {
 }
 
 impl AxisAlignedCorners {
-    /// Takes the corner pair. `extent` is an axial extent the body states outside the corners; its
-    /// magnitude joins the scale.
     fn new(first: [f64; 3], second: [f64; 3], extent: Option<f64>) -> Self {
         Self {
             first,
@@ -1905,12 +1885,9 @@ impl AxisAlignedCorners {
                 .fold(1.0, f64::max),
         }
     }
-    /// States that two extents agree within the body's scaled agreement tolerance.
     fn close(&self, left: f64, right: f64) -> bool {
         (left - right).abs() <= EPS_SURFACE_AGREEMENT * self.scale
     }
-    /// Splits the two axes perpendicular to `axis` into the diameter axis and the radius axis,
-    /// which the corners state as one span twice the other.
     fn axes(&self, axis: crate::axis::Axis) -> Option<AxisAlignedCylinderAxes> {
         let [left, right] = axis.complement().map(crate::axis::Axis::index);
         let (diameter, radius) = match (
@@ -1927,8 +1904,6 @@ impl AxisAlignedCorners {
             radius,
         })
     }
-    /// Admits the cylinder the corners state on `axes`, running along the axis as `orientation`
-    /// states, with `length` as the frame's axial extent and the radius span as the radius.
     fn frame(
         &self,
         axes: AxisAlignedCylinderAxes,
@@ -1957,13 +1932,6 @@ impl AxisAlignedCorners {
     }
 }
 
-/// Admits the cylinder frame that two axis-aligned corners describe.
-///
-/// `stored_length` is a body's own axial extent, which the candidate filter uses as a witness of
-/// the axial span within `EPS_SURFACE_AGREEMENT`. Its type states the extent's sign and finiteness,
-/// so a caller reading one admits it once and this function states no refusal of its own. A body
-/// whose lane carries no extent, or carries one the frame does not witness, passes `None`. The
-/// frame carries the axial corner span, which the extent only witnesses.
 fn axis_aligned_cylinder_from_corners(
     first: [f64; 3],
     second: [f64; 3],
@@ -2099,18 +2067,14 @@ pub(crate) fn rotation_cylinder_parameter_bounds(
     super::bends::parameter_bounds(body, frame)
 }
 
-/// The parts of a cylinder frame that a compact rotation and its radius state.
 pub(super) struct RotationRadiusSplit {
     pub(super) origin: [f64; 3],
     pub(super) axis: [f64; 3],
     pub(super) reference: [f64; 3],
     pub(super) radius: f64,
-    /// Offset of the compound close after the radius.
     pub(super) close: usize,
 }
 
-/// Every split of `body` from `start` into a compact plane rotation, an inline
-/// radius and a compound close.
 pub(super) fn rotation_radius_splits<'a>(
     body: &'a [u8],
     cache: &'a scalar::ScalarCache,

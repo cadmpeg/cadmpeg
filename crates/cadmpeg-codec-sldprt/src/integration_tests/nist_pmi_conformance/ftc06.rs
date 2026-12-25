@@ -72,8 +72,6 @@ fn assert_radius_count(geometries: &[(f64, [f64; 3], [f64; 3])], radius: f64, co
     );
 }
 
-/// Asserts that `annotation` is a dimension of `kind` with the nominal
-/// `nominal_mm` and the deviations `deviation_mm` below and above it.
 #[track_caller]
 fn assert_symmetric_dimension(
     annotation: &PmiAnnotation,
@@ -96,8 +94,6 @@ fn assert_symmetric_dimension(
     assert!((upper.get() - deviation_mm).abs() < VALUE_TOLERANCE);
 }
 
-/// Whether a target of `annotation` is a face on the sphere of `radius` at
-/// `center`.
 fn targets_sphere(ir: &CadIr, annotation: &PmiAnnotation, radius: f64, center: [f64; 3]) -> bool {
     annotation.targets.iter().any(|target| {
         let PmiTarget::Face { face: face_id } = &target.entity else {

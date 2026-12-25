@@ -21,77 +21,46 @@ use crate::xt::project::{ordered_curve_candidates, ordered_point_candidates};
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{Graph, Node};
 
-/// One resolved wire vertex of a transferable wireframe edge.
 pub(crate) struct WireVertexFact {
-    /// Vertex identity.
     pub(crate) vertex: VertexId,
-    /// Position carrier identity.
     pub(crate) point: PointId,
-    /// Model-space position in millimetres.
     pub(crate) position: FinitePoint3,
-    /// Geometric tolerance in millimetres.
     pub(crate) tolerance: Option<f64>,
-    /// Source offset of the VERTEX record.
     pub(crate) offset: usize,
 }
 
-/// One resolved wireframe edge.
 pub(crate) struct WireEdgeFact {
-    /// Edge identity.
     pub(crate) edge: EdgeId,
-    /// Resolved curve carrier, when one was emitted for the edge.
     pub(crate) curve: Option<CurveId>,
-    /// Start vertex.
     pub(crate) start: WireVertexFact,
-    /// End vertex.
     pub(crate) end: WireVertexFact,
-    /// Geometric tolerance in millimetres.
     pub(crate) tolerance: Option<f64>,
-    /// Source offset of the EDGE record.
     pub(crate) offset: usize,
 }
 
-/// One resolved wire shell.
 pub(crate) struct WireShellFact {
-    /// Shell identity.
     pub(crate) shell: ShellId,
-    /// Stream-local shell identity.
     pub(crate) shell_xmt: u32,
-    /// Owning region identity.
     pub(crate) region: Option<RegionId>,
-    /// Source offset of the SHELL record.
     pub(crate) offset: usize,
-    /// Transferable wireframe edges.
     pub(crate) edges: Vec<WireEdgeFact>,
-    /// Transferable free vertices.
     pub(crate) vertices: Vec<WireVertexFact>,
 }
 
-/// One resolved wire body.
 pub(crate) struct WireBodyFact {
-    /// Body identity.
     pub(crate) body: BodyId,
-    /// Source offset of the BODY record.
     pub(crate) offset: usize,
-    /// Transferable wire shells.
     pub(crate) shells: Vec<WireShellFact>,
 }
 
-/// The wire topology one transmit stream states.
 pub(crate) struct StreamWire {
-    /// Global ordinal of the stream.
     pub(crate) ordinal: usize,
-    /// Bodies with at least one transferable wire shell.
     pub(crate) bodies: Vec<WireBodyFact>,
-    /// Wire bodies with no transferable shell.
     pub(crate) dropped_bodies: usize,
-    /// Wireframe edges with no resolvable endpoint or point.
     pub(crate) dropped_edges: usize,
-    /// Free vertices with no resolvable point.
     pub(crate) dropped_vertices: usize,
 }
 
-/// Resolves the wire topology one transmit stream states.
 pub(crate) fn stream_wire(
     parsed: &ParsedStreams<'_>,
     index: usize,
@@ -239,7 +208,6 @@ pub(crate) fn stream_wire(
     }))
 }
 
-/// Resolves one wireframe edge and its two endpoint vertices.
 fn resolve_wire_edge(
     graph: &Graph,
     scope: &XtIdScope,
@@ -280,7 +248,6 @@ fn resolve_wire_edge(
     })
 }
 
-/// Resolves one wireframe-edge endpoint vertex and its position point.
 fn resolve_wire_vertex(
     graph: &Graph,
     scope: &XtIdScope,
@@ -304,7 +271,6 @@ fn resolve_wire_vertex(
     })
 }
 
-/// Adds one wire vertex position carrier unless the identity already exists.
 fn ensure_wire_point(ir: &mut CadIr, known: &mut HashSet<PointId>, fact: &WireVertexFact) {
     if !known.insert(fact.point.clone()) {
         return;
@@ -314,7 +280,6 @@ fn ensure_wire_point(ir: &mut CadIr, known: &mut HashSet<PointId>, fact: &WireVe
         .push(Point::new(fact.point.clone(), fact.position, None));
 }
 
-/// Adds one wire vertex unless the identity already exists.
 fn ensure_wire_vertex(
     ir: &mut CadIr,
     known: &mut HashSet<VertexId>,
@@ -331,7 +296,6 @@ fn ensure_wire_vertex(
     true
 }
 
-/// Adds one wireframe edge unless the identity already exists.
 fn ensure_wire_edge(
     ir: &mut CadIr,
     known: &mut HashSet<EdgeId>,
@@ -354,16 +318,11 @@ fn ensure_wire_edge(
     Ok(true)
 }
 
-/// One Parasolid tolerance in model millimetres, or none when it is absent.
 fn tolerance_millimetres(tolerance: f64) -> Option<f64> {
     (tolerance.is_finite() && tolerance > 0.0 && tolerance != MISSING_TOLERANCE)
         .then_some(tolerance * 1000.0)
 }
 
-/// Emits the wire topology of every decoded stream.
-///
-/// Each wire carries the stream handle its annotations name. A stream that
-/// drops wire material yields one [`XtLoss::WireTopologyNotTransferred`].
 pub(crate) fn attach_wire_topology(
     ir: &mut CadIr,
     annotations: &mut cadmpeg_ir::AnnotationBuilder,

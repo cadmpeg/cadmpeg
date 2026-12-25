@@ -10,7 +10,6 @@ use crate::records::sketch_relations::{SketchPatternDefinition, SketchPatternDir
 use crate::test_support::push_reference_u64;
 use cadmpeg_core::serde_erase::json;
 
-/// The class-298 design record header of `record_index`.
 fn relation_header(record_index: u32) -> crate::records::decal::DesignRecordHeader {
     crate::records::decal::DesignRecordHeader {
         id: format!("f3d:BulkStream.dat:design-record-header#{record_index}"),
@@ -274,13 +273,10 @@ fn tested_parse_classed_sketch_relation(
     parse_classed_sketch_relation(payload, class).unwrap()
 }
 
-/// One absent reference.
 fn push_absent_reference(out: &mut Vec<u8>) {
     out.push(0);
 }
 
-/// The relation record layout around `body`: the header, the member run,
-/// `body`, `ParentNode`, the u64 mask and the return run.
 pub(super) fn relation_frame(
     members: &[(u32, u32)],
     body: &[u8],
@@ -317,9 +313,6 @@ pub(super) fn relation_frame(
     out
 }
 
-/// A relation record: a paired member run, an empty property block,
-/// `class_members`, and the trailing zero byte. The record ends where the
-/// parse must end.
 fn relation_record(
     members: &[(u32, u32)],
     class_members: &[u8],
@@ -333,7 +326,6 @@ fn relation_record(
     out
 }
 
-/// A relation-base-class version-0 record: no paired run and a u32 mask.
 fn legacy_relation_record(owner: u32, mask: u32, returns: &[u32]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&3u32.to_le_bytes());
@@ -356,12 +348,10 @@ fn legacy_relation_record(owner: u32, mask: u32, returns: &[u32]) -> Vec<u8> {
     out
 }
 
-/// The two pattern tables, both empty.
 fn empty_pattern_tables() -> [u8; 8] {
     [0u8; 8]
 }
 
-/// One rectangular direction clause.
 fn push_direction_clause(
     out: &mut Vec<u8>,
     count: u32,
@@ -379,8 +369,6 @@ fn push_direction_clause(
     push_reference_u64(out, u64::from(distance_parameter));
 }
 
-/// A glyph run: the text reference, the character count, and one block of
-/// `u32 16` and a row-major 4x4 transform.
 fn push_glyph_run(out: &mut Vec<u8>, text: u32, translation: f64) {
     push_reference_u64(out, u64::from(text));
     out.extend_from_slice(&1u32.to_le_bytes());

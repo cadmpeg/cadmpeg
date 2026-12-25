@@ -26,7 +26,6 @@ fn assumed(result: &EditableDecodeResult) -> bool {
     has_loss(result, CatiaLossCode::DesignSheetMetalReadingAssumed, "")
 }
 
-/// The kind of a sheet-metal operation and its fields.
 fn sheet(result: &EditableDecodeResult) -> (String, Value) {
     let kind = operation(result.ir(), USER)["kind"].clone();
     (
@@ -41,8 +40,6 @@ fn number(entity_id: u8, name: &'static str, value: f64) -> NamedEntity {
         .stores(Stored::Real(value))
 }
 
-/// A sheet-metal part states the defaults of its features as a rule, and the
-/// record applies it. A factor that is not positive is no K factor.
 #[test]
 fn a_sheet_metal_part_states_its_rule() {
     for (factor, stated) in [(0.4, true), (0.0, false)] {
@@ -71,8 +68,6 @@ fn a_sheet_metal_part_states_its_rule() {
     }
 }
 
-/// The direction of the material is a side of the normal of the profile. A
-/// centered wall and a shifted wall have an assumed reading.
 #[test]
 fn a_wall_lies_on_a_side_of_its_profile() {
     for (direction, position, shift, side, loss) in [
@@ -127,8 +122,6 @@ fn wall_on_edge(records: Vec<NamedEntity>) -> EditableDecodeResult {
     )
 }
 
-/// The stored angle is between the walls, so the bend turns by its supplement.
-/// Zero offsets give the whole width of the edge.
 #[test]
 fn a_wall_on_an_edge_turns_by_the_supplement_of_its_angle() {
     let result = wall_on_edge(vec![angle(34, "Angle", 120.0), length(37, "Offset2", 0.0)]);
@@ -157,9 +150,6 @@ fn a_wall_on_an_edge_turns_by_the_supplement_of_its_angle() {
     assert!(options["catia:NewWallOnEdge_WidthOffset2"].is_object());
 }
 
-/// The number of the length kind names the line that the length starts at, and
-/// the number of the angle kind tells the turn from the angle between the
-/// walls. A flange of another type keeps its values.
 #[test]
 fn a_flange_measures_its_length_and_its_angle_by_kind() {
     let sized = |kind, measure, turn, height| {
@@ -205,8 +195,6 @@ fn a_flange_measures_its_length_and_its_angle_by_kind() {
     assert!(options["catia:PredefinedFlange_Length"].is_object());
 }
 
-/// The start length runs against the normal of the profile, and the inverted
-/// direction turns both lengths. A zero length ends at the profile.
 #[test]
 fn a_sheet_extrusion_runs_to_both_sides_of_its_profile() {
     for (inverted, ends) in [
@@ -247,8 +235,6 @@ fn a_sheet_extrusion_runs_to_both_sides_of_its_profile() {
     }
 }
 
-/// A bend joins two walls with the radius of its surface, and a bend of a flat
-/// sheet lies on a line of a sketch.
 #[test]
 fn a_bend_joins_two_walls_or_lies_on_a_line() {
     let result = user(
@@ -291,8 +277,6 @@ fn a_bend_joins_two_walls_or_lies_on_a_line() {
     assert!(assumed(&result));
 }
 
-/// A rounded corner is a fillet, a cut-out a cut, and a mirror of a sheet
-/// feature a mirror pattern of it.
 #[test]
 fn sheet_features_with_a_solid_operation_state_it() {
     let result = user(
@@ -334,8 +318,6 @@ fn sheet_features_with_a_solid_operation_state_it() {
     assert_eq!(mirror["seeds"]["kind"], "features");
 }
 
-/// The punch of a stamp gives its form. A punch of another class keeps its
-/// records.
 #[test]
 fn a_stamp_has_the_form_of_its_punch() {
     for (class, radius, form) in [
@@ -400,7 +382,6 @@ fn stamp(class: &'static str, radius: &'static str) -> EditableDecodeResult {
     )
 }
 
-/// A sheet-metal class without a reading names itself and keeps its records.
 #[test]
 fn a_sheet_feature_without_a_reading_keeps_its_records() {
     let result = user(feature("CATSma_Web").one("Web_Support", PLANE), Vec::new());

@@ -383,7 +383,6 @@ fn assembly_root_forms_and_element_characters_are_explicit() {
         ));
     }
 }
-/// The give-up of the root is the one entry for an invalid root assembly id.
 #[test]
 fn an_invalid_root_assembly_id_has_one_entry() {
     let bytes = edited(definition(), |members| {

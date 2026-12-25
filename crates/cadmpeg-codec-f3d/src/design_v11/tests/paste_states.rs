@@ -10,8 +10,6 @@ const PASTE: u32 = 50;
 const LINKED: u32 = 51;
 const HISTORY: &str = "f3d:BREP.b:asm-history#0";
 
-/// The `Base Feature` scope `record`, which stores the history state `state`
-/// after the state `previous`.
 fn stored(record: u32, state: i64, previous: i64) -> DesignParameterScope {
     let mut stored = scope(STREAM, DesignFeatureKind::BaseFeature, record);
     stored
@@ -24,13 +22,10 @@ fn stored(record: u32, state: i64, previous: i64) -> DesignParameterScope {
     stored
 }
 
-/// The state, the preceding state and the history of the item `PASTE` of
-/// `scopes`, which links the scope `LINKED`.
 fn item(scopes: Vec<DesignParameterScope>) -> Option<(Option<i64>, Option<i64>, Option<String>)> {
     item_flagged(scopes, None)
 }
 
-/// As [`item`], where the item tail of `PASTE` stores `flags`.
 fn item_flagged(
     scopes: Vec<DesignParameterScope>,
     flags: Option<DesignScopeTailFlags>,

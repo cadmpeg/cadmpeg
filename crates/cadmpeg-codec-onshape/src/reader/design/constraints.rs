@@ -27,17 +27,13 @@ use super::super::sketch::{
 };
 use super::options;
 
-/// The design constraints of one sketch, with the point entities they mint.
 #[derive(Default)]
 pub(super) struct Projected {
     pub(super) relations: Vec<SketchConstraint<Planar>>,
     pub(super) points: Vec<SketchEntity<Planar>>,
-    /// The constraints the reader read that are stated `Native`, with the
-    /// reason.
     pub(super) native: Vec<(SketchConstraintId, String)>,
 }
 
-/// The design constraints of `source`, whose design entities are `entities`.
 pub(super) fn project(source: &SolvedSketch, entities: &[SketchEntity<Planar>]) -> Projected {
     let mut points = Points {
         sketch: &source.id,
@@ -79,8 +75,6 @@ pub(super) fn project(source: &SolvedSketch, entities: &[SketchEntity<Planar>]) 
     out
 }
 
-/// The native relation of `constraint`, with the stored parameters that are no
-/// operand or value of it.
 fn native(
     constraint: &SolvedRelation,
     points: &mut Points<'_>,
@@ -120,8 +114,6 @@ struct Points<'e> {
 }
 
 impl Points<'_> {
-    /// The operand at `locus`: a whole entity, or the point entity at the
-    /// start, end, or centre of a curve.
     fn operand(&mut self, locus: &Locus) -> Result<Operand<Planar>, &'static str> {
         self.entity(locus).map(Operand::Entity)
     }
@@ -222,7 +214,6 @@ impl Points<'_> {
     }
 }
 
-/// The point at `role` of a free curve.
 fn position(curve: &SketchEntity<Planar>, role: &DefiningRole) -> Option<FinitePoint2> {
     match &curve.definition {
         EntityDefinition::Free(curve) => curve.role_point(role),
@@ -230,8 +221,6 @@ fn position(curve: &SketchEntity<Planar>, role: &DefiningRole) -> Option<FiniteP
     }
 }
 
-/// The operands of a Horizontal or Vertical relation: one line, or two points.
-/// An operand that is not a point or line of that count stays native.
 fn aligned(
     points: &mut Points<'_>,
     of: &Locus,
@@ -256,7 +245,6 @@ fn aligned(
     }
 }
 
-/// The relation `stated` in the design.
 fn relation(
     stated: &Relation,
     points: &mut Points<'_>,

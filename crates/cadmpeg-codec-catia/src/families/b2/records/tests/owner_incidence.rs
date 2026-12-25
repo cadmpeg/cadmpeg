@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Counted incidence grammar and fixed-nine dialect separation.
 
-/// The records of `bytes` read once for each of two sources over all of it.
 fn two_source_records(bytes: &[u8]) -> Vec<crate::wire::records::ConsolidatedRecord> {
     crate::wire::records::consolidated_records_in_range_sources(
         bytes,

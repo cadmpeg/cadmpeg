@@ -12,7 +12,6 @@ use crate::test_support::{assembly_package_of, part_package};
 use crate::EdrawingsCodec;
 
 const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-edrawings golden";
-/// The unit of the fixtures' length: metres per centimetre.
 const CENTIMETRE: f32 = 0.01;
 
 fn harness() -> Harness {

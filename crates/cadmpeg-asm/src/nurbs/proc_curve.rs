@@ -32,8 +32,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveI64;
 
 const EPS_PARAMETER_AGREEMENT: f64 = 1.0e-12;
-/// Least sine of the angle between a helix major and minor vector that span a
-/// radial plane.
 const EPS_HELIX_RADIAL_PLANE_SINE: f64 = 1.0e-10;
 
 macro_rules! propagate_resource {
@@ -470,8 +468,6 @@ impl HelixDefinition {
         self.axis == Vector3::new(0.0, 0.0, 0.0)
     }
 
-    /// The stored axis, or the unit normal `major x minor` of the radial plane
-    /// for a record that stores the zero vector.
     fn stated_axis(&self) -> Vector3 {
         if !self.stores_zero_axis() {
             return self.axis;
@@ -503,7 +499,6 @@ impl HelixDefinition {
     }
 }
 
-/// The unit vector of `major x minor` for vectors that span a radial plane.
 pub(crate) fn helix_radial_plane_normal(major: Vector3, minor: Vector3) -> Option<Vector3> {
     let normal = major.unit()?.cross(minor.unit()?);
     if normal.norm() > EPS_HELIX_RADIAL_PLANE_SINE {
@@ -595,8 +590,6 @@ pub fn pcurve_for_selector_with_chart(
     })
 }
 
-/// [`pcurve_for_selector_with_chart`] with `construction` in place of
-/// [`procedural_curve_resolving_refs`] of `toks`.
 pub(crate) fn pcurve_for_selector_with_construction(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
@@ -619,12 +612,9 @@ pub(crate) fn pcurve_for_selector_with_construction(
     )
 }
 
-/// Decodes the procedural curve of one token run.
 type DecodeConstruction<'a> =
     dyn Fn() -> Option<Result<DecodedProceduralCurve, cadmpeg_core::CodecError>> + 'a;
 
-/// The first result that `direct` reads from `toks` or, depth first, from the
-/// definitions that they reference, entering each definition once.
 fn first_through_refs<T>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     (toks, table): (&[Token], &SubtypeTable),
@@ -730,12 +720,6 @@ fn pcurve_for_selector_recursive(
         .map(|pcurve| Ok((pcurve, true)))
 }
 
-/// The pcurve in `slot` of a cache-first spring curve whose support in that
-/// slot is a spline that the record names by subtype-table index.
-///
-/// The record states the pcurve in the parameters of that spline, also when
-/// the spline has no decoded carrier and the members after the two pcurves do
-/// not read.
 fn spring_spline_support_pcurve(
     toks: &[Token],
     slot: usize,
@@ -781,11 +765,6 @@ fn spring_spline_support_pcurve(
     pcurves.into_iter().nth(slot)?
 }
 
-/// Return the sole record-level subtype-table reference of an untyped wrapper.
-///
-/// A nested reference inside a typed construction is deliberately excluded:
-/// its owner has a structural pcurve slot, while an untyped wrapper has no
-/// carrier of its own and delegates the complete construction.
 fn direct_subtype_reference(toks: &[Token]) -> Option<usize> {
     if crate::nurbs::toks::owned_construction_subtype(toks).is_some() {
         return None;
@@ -1529,7 +1508,6 @@ pub fn compound_patch_layout(bytes: &[u8], int_width: RefWidth) -> Option<Compou
     })
 }
 
-/// The payload position of the owned `name` subtype.
 fn owned_subtype_payload(bytes: &[u8], name: &[u8], int_width: RefWidth) -> Option<usize> {
     let marker = find_owned_subtype_marker(bytes, &[name], int_width).map(|(marker, _)| marker)?;
     subtype_span(bytes, marker, int_width)?;
@@ -1615,8 +1593,6 @@ pub fn extrusion_patch_layout(bytes: &[u8], int_width: RefWidth) -> Option<Extru
     })
 }
 
-/// Embedded cache-first base curve: a direct NURBS block, an analytic
-/// `straight`, or a referenced `intcurve` resolved to its solved cache.
 pub(super) fn embedded_base_curve_resolving_refs(
     cur: &mut Cur<'_>,
     table: &SubtypeTable,
@@ -1854,7 +1830,6 @@ pub fn surface_offset_patch_layout(
     })
 }
 
-/// Draft factor of the marker template, replaced by the native tail value.
 const ZERO_DRAFT_FACTOR: cadmpeg_ir::scalar::FiniteReal = cadmpeg_ir::scalar::FiniteReal::ZERO;
 
 fn embedded_silhouette(toks: &[Token]) -> Option<EmbeddedSilhouette> {
@@ -1976,19 +1951,6 @@ fn embedded_surface_curve(
         .or_else(|| cache_first_surface_curve(ctx, toks, position, family, table))
 }
 
-/// Decode a form-1 or form-2 `par_int_cur` scope into the curve it denotes.
-///
-/// Form 2 replaces the solved cache and its fit tolerance with a bool-gated
-/// curve interval and a closed-form enum; the members from the supports onward
-/// are the shared cache-first context. The construction is therefore the
-/// occupied support surface restricted to the parameter curve in the matching
-/// slot.
-///
-/// Only a pcurve that holds one surface parameter constant is decoded, over the
-/// whole domain of a spline support in the other parameter: that restriction is
-/// exactly a NURBS curve of the support's degree over the support's knot vector.
-/// Any other pcurve denotes a curve a NURBS cache can only approximate, so it is
-/// refused. A linear pcurve on a plane is exact too.
 pub(crate) fn par_int_cur_isoline(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: &[Token],
@@ -2015,8 +1977,6 @@ pub(crate) fn par_int_cur_isoline(
     }
 }
 
-/// Embedded support surfaces, normalized pcurves, and optional parameter range
-/// extracted from a cacheless procedural `intcurve` construction.
 #[derive(Clone)]
 pub(crate) struct CachelessCurveSupports {
     pub(crate) surfaces: [Option<SurfaceGeometry>; 2],
@@ -2024,8 +1984,6 @@ pub(crate) struct CachelessCurveSupports {
     pub(crate) parameter_range: Option<[f64; 2]>,
 }
 
-/// Extract embedded support surfaces and pcurves from a cacheless procedural
-/// `intcurve` record, following subtype-table references.
 pub(crate) fn cacheless_curve_supports_resolving_refs(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
@@ -2217,7 +2175,6 @@ fn cacheless_curve_supports(
     }
 }
 
-/// Build an exact degree-1 NURBS line segment over `[domain[0], domain[1]]`.
 pub(crate) fn exact_line_nurbs(start: Point3, end: Point3, domain: [f64; 2]) -> Option<NurbsCurve> {
     if !(domain[0].is_finite() && domain[1].is_finite() && domain[0] < domain[1]) {
         return None;
@@ -2233,13 +2190,9 @@ pub(crate) fn exact_line_nurbs(start: Point3, end: Point3, domain: [f64; 2]) -> 
     .ok()
 }
 
-/// Most quarter turns that a recovered conic edge covers.
 const CONIC_EDGE_QUARTER_TURNS: u32 = 16;
-/// Largest sweep, in radians, that states no arc.
 const EMPTY_CONIC_ARC: f64 = 1.0e-12;
 
-/// The arc from `angles[0]` to `angles[1]` over `domain`, for a conic edge
-/// recovered from its support.
 pub(crate) fn conic_edge_arc(angles: [f64; 2], domain: [f64; 2]) -> Option<RationalArc> {
     if (angles[1] - angles[0]).abs() <= EMPTY_CONIC_ARC {
         return None;
@@ -2247,9 +2200,6 @@ pub(crate) fn conic_edge_arc(angles: [f64; 2], domain: [f64; 2]) -> Option<Ratio
     RationalArc::circular(angles, domain).filter(|arc| arc.spans() <= CONIC_EDGE_QUARTER_TURNS)
 }
 
-/// Exact 3D curve of a linear 2-pole pcurve along an analytic surface: a line
-/// of a plane, or a ruling, circle or ellipse of a cylinder, cone, sphere or
-/// torus along which one parameter is constant.
 pub(crate) fn analytic_surface_isoline_along(
     support: &SolvedSurfaceGeometry,
     pcurve: &PcurveNurbs,
@@ -2349,8 +2299,6 @@ fn par_int_cur_supports(
     Some(Ok(ParametricCurveSupports { supports, pcurves }))
 }
 
-/// The support isoline a uv pcurve selects, or `None` when the pcurve is not an
-/// isoline of the support's full domain.
 fn surface_isoline_along(
     admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
     support: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -2385,12 +2333,10 @@ fn surface_isoline_along(
     cadmpeg_ir::eval::nurbs_surface_isocurve(admission, support, fixed, at)
 }
 
-/// Span of a parameter domain.
 fn width(domain: [f64; 2]) -> f64 {
     (domain[1] - domain[0]).abs()
 }
 
-/// Two parameters name the same value at `scale`'s representable precision.
 fn agree(left: f64, right: f64, scale: f64) -> bool {
     (left - right).abs() <= EPS_PARAMETER_AGREEMENT * scale
 }
@@ -2564,7 +2510,6 @@ fn embedded_surface_curve_from_parts(
     })
 }
 
-/// The offsets of the two range doubles at `position`.
 fn take_double_range(bytes: &[u8], position: &mut usize) -> Option<[usize; 2]> {
     Some([
         take_double_payload(bytes, position)?,
@@ -2572,8 +2517,6 @@ fn take_double_range(bytes: &[u8], position: &mut usize) -> Option<[usize; 2]> {
     ])
 }
 
-/// Walk two supports and two pcurves from `position`, then locate the parameter
-/// range and discontinuities that follow them.
 fn context_patch_layout(
     bytes: &[u8],
     position: &mut usize,
@@ -2822,8 +2765,6 @@ fn embedded_intersection(
         .or_else(|| cache_first_intersection(ctx, toks, position, solved, table))
 }
 
-/// The two supports, two pcurves, parameter range and discontinuities that a
-/// context-first intcurve stores.
 fn context_first_context(cur: &mut Cur<'_>) -> Option<EmbeddedIntersection> {
     let RequiredSupportPair { surfaces, pcurves } = required_support_pair(cur)?;
     let parameter_range = [cur.take_range_value()?, cur.take_range_value()?];
@@ -3040,13 +2981,10 @@ fn decode_embedded_surface(
     crate::nurbs::toks::read_payload(bytes, position, int_width, embedded_surface)
 }
 
-/// Decode one embedded analytic or spline support surface.
 pub(super) fn embedded_surface(cur: &mut Cur<'_>) -> Option<SurfaceGeometry> {
     embedded_surface_fields(cur, false).map(|value| value.surface)
 }
 
-/// An embedded support surface, the native chart of the pcurves on it, and
-/// its four trailing U/V range fields.
 #[derive(Clone)]
 pub(super) struct EmbeddedSupport {
     pub(super) surface: SurfaceGeometry,
@@ -3054,18 +2992,14 @@ pub(super) struct EmbeddedSupport {
     pub(super) ranges: [[Option<f64>; 2]; 2],
 }
 
-/// [`embedded_surface`] with the native chart of its pcurves. The range
-/// fields are not preserved.
 pub(super) fn embedded_support(cur: &mut Cur<'_>) -> Option<EmbeddedSupport> {
     embedded_surface_fields(cur, false)
 }
 
-/// [`embedded_support`], preserving the four trailing U/V range fields.
 pub(super) fn embedded_surface_with_ranges(cur: &mut Cur<'_>) -> Option<EmbeddedSupport> {
     embedded_surface_fields(cur, true)
 }
 
-/// Skip one cone interval bound: `TRUE` and a `DOUBLE`, or a bare `FALSE`.
 fn skip_cone_bound(cur: &mut Cur<'_>) -> Option<()> {
     if cur.take_bool()? {
         cur.take_f64()?;
@@ -3165,8 +3099,6 @@ fn embedded_surface_fields(cur: &mut Cur<'_>, preserve_ranges: bool) -> Option<E
     })
 }
 
-/// Native support presence, standalone geometry, the native chart of the
-/// pcurves on it, and four optional U/V bounds.
 #[derive(Clone)]
 pub(super) struct EmbeddedSurfaceWithBounds {
     pub(super) surface: SupportSlot,
@@ -3185,7 +3117,6 @@ impl EmbeddedSurfaceWithBounds {
     }
 }
 
-/// Parse an optional embedded support surface and its U/V bounds.
 pub(super) fn optional_embedded_surface_with_bounds(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -3354,19 +3285,11 @@ fn vector_offset_definition(toks: &[Token]) -> Option<VectorOffsetDefinition> {
     ))
 }
 
-/// Decode the `helix_int_cur` construction fields. Token-space counterpart of
-/// the byte helix walk retained by [`helix_patch_layout`].
 pub(super) fn helix_definition(toks: &[Token]) -> Option<HelixDefinition> {
     let (marker, _) = crate::nurbs::toks::find_owned_subtype_marker(toks, &["helix_int_cur"])?;
     helix_fields(&mut Cur::at(toks, marker + 2))
 }
 
-/// A cacheless `helix_int_cur` in an embedded curve field: `intcurve`, the
-/// forward sense, and the subtype scope or its table reference.
-///
-/// Refused, with the cursor then unspecified, are a reversed sense, a scope
-/// that stores anything after the construction but the two null surfaces and
-/// null pcurves, and a zero axis vector.
 pub(super) fn embedded_cacheless_helix(
     cur: &mut Cur<'_>,
     table: &SubtypeTable,
@@ -3900,16 +3823,12 @@ mod cache_form_tests {
         assert_eq!(bytes, before);
     }
 
-    /// A native identifier.
     fn push_ident(bytes: &mut Vec<u8>, value: &str) {
         bytes.push(0x0d);
         bytes.push(u8::try_from(value.len()).expect("short identifier"));
         bytes.extend_from_slice(value.as_bytes());
     }
 
-    /// The shared cache-first intcurve context after its leading enum: two null
-    /// supports, two null pcurves, two absent solved-interval endpoints, three
-    /// empty discontinuity arrays, and the ASM extension integer.
     fn push_cache_first_remainder(bytes: &mut Vec<u8>, int_width: RefWidth) {
         push_ident(bytes, "null_surface");
         push_ident(bytes, "null_surface");
@@ -3922,7 +3841,6 @@ mod cache_form_tests {
         put_int(bytes, int_width, 0x04, 7);
     }
 
-    /// A degree-one solved curve whose parameter domain is `[0, 1]`.
     fn solved_curve() -> NurbsCurve {
         NurbsCurve::from_lanes(
             1,
@@ -3934,9 +3852,6 @@ mod cache_form_tests {
         .unwrap()
     }
 
-    /// Cache form `2` stores no `bs3_curve` and no fit tolerance: the leading
-    /// enum is followed by the bool-gated curve interval and the closed-form
-    /// enum, and the rest of the context continues unchanged.
     #[test]
     fn parameterized_cache_form_reads_the_interval_and_closed_form_enum() {
         let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
@@ -3990,8 +3905,6 @@ mod cache_form_tests {
         }
     }
 
-    /// A cache form with no defined grammar fails, so the containing record is
-    /// retained verbatim rather than misparsed.
     #[test]
     fn undefined_cache_form_is_rejected_for_verbatim_retention() {
         let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
@@ -4060,8 +3973,6 @@ mod tests {
         assert_eq!(ctx.nesting_headroom(), before);
     }
 
-    /// `intcurve`, the sense, and a `helix_int_cur` scope with the given axis
-    /// and the given fields after it.
     fn embedded_helix_tokens(
         reversed: bool,
         release: bool,

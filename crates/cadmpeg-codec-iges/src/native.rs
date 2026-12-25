@@ -1153,8 +1153,6 @@ mod occurrence {
     use cadmpeg_core::text::write_separated;
     use serde::{Serialize, Serializer};
 
-    /// What one product occurrence record is: the assembly root, a nested
-    /// occurrence, or one member of an occurrence's definition.
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum OccurrenceRole {
         Root,
@@ -1198,10 +1196,6 @@ mod occurrence {
     }
 
     impl NativeProductOccurrence {
-        /// The occurrence reached by `path`, or one member of its definition.
-        ///
-        /// The assembly root is the occurrence at the head of the path that
-        /// names no member; every other record is nested or a member.
         pub(super) fn new(
             path: &[u32],
             member: Option<u32>,
@@ -1356,7 +1350,6 @@ pub(crate) enum UnstatableAttributeTable {
 }
 
 impl UnstatableAttributeTable {
-    /// The clause naming this refusal in the instance's loss message.
     pub(crate) fn reason(self) -> String {
         match self {
             Self::AttributeCount => {
@@ -1461,8 +1454,6 @@ fn attribute_table_rows<'a>(
     }))
 }
 
-/// Collects at most one overdeclared-count verdict per Directory Entry. The
-/// first verdict a record earns is the one its loss reports.
 #[derive(Default)]
 struct OverdeclaredCounts(BTreeMap<u32, OverdeclaredCount>);
 
@@ -2082,7 +2073,6 @@ impl std::fmt::Display for ColonsAsUnderscores<'_> {
     }
 }
 
-/// Most records one fork of the decode context serializes.
 const SERIALIZE_CHUNK: usize = 1024;
 
 fn collect_native_items<I, T>(
@@ -2099,18 +2089,10 @@ where
     Ok(values)
 }
 
-/// Whether the decode delivers the `native.iges` arenas. A geometry-depth
-/// decode delivers none: the outputs that request it read only the neutral
-/// model and the retained source image. The analyses that charge losses and
-/// add reference edges run at every depth.
 pub(crate) fn delivers_native_arenas(ctx: &DecodeContext<'_>) -> bool {
     ctx.depth() != cadmpeg_core::decode::DecodeDepth::Geometry
 }
 
-/// The card records of every physical line outside the Directory Entry and
-/// Parameter Data sections, numbered by position among all physical lines.
-/// Each entity record locates its Directory Entry and Parameter Data cards,
-/// and the retained source image holds their bytes.
 fn native_cards<'a>(scan: &'a CardScan<'_>) -> Vec<NativeCard<'a>> {
     scan.lines
         .iter()

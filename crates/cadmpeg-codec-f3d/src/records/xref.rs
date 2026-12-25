@@ -32,7 +32,6 @@ const EPS_XREF_PLACEMENT_RIGID_E8: f64 = 1.0e-8;
 pub(crate) struct XrefPlacementTransform(DesignAffineTransform);
 
 impl XrefPlacementTransform {
-    /// Four row-major rows.
     pub(crate) fn rows(self) -> [[f64; 4]; 4] {
         self.0.rows()
     }

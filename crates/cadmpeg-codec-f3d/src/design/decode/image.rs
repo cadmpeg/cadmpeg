@@ -62,7 +62,6 @@ pub(super) fn image_media_type(asset_name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Decode image scopes in their owning streams, ordered by native identity.
 pub(super) fn decode_scoped_images<T>(
     scan: &ContainerScan,
     scopes: &[crate::records::feature::scope::DesignParameterScope],

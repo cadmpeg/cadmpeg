@@ -31,10 +31,8 @@ impl<N> Cycles<N> {
     }
 }
 
-/// The order number of a node whose set is complete.
 const COMPLETE: usize = usize::MAX;
 
-/// A node on the path of the walk.
 struct Visit<T> {
     node: usize,
     targets: T,

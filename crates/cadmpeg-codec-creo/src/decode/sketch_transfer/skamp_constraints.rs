@@ -928,9 +928,6 @@ mod tests {
         }
     }
 
-    /// Decode one `FeatDefs` section. Its skamp table starts with a type-35
-    /// incidence between entity 42 and the type-5 point entity 43 at section
-    /// point 9, followed by `further_skamps`, each closed by the table trailer.
     fn decode_type35_section(
         variables: &[(u8, u8, &[u8])],
         target_row: [u8; 12],
@@ -966,12 +963,8 @@ mod tests {
     }
 
     const X: [u8; 8] = [0x46, 0x08, 0, 0, 0, 0, 0, 0];
-    /// A type-25 section-reference row with external identifier 42 and the
-    /// endpoint references 7 and 8.
     const REFERENCE_LINE_ROW: [u8; 12] = [25, 0, 0, 0, 7, 8, 0xf6, 0, 0xf6, 0xf6, 0xf6, 42];
 
-    /// Assert that the type-35 incidence retains its native form over the
-    /// target entity and the point entity, and that the document validates.
     fn assert_type35_retains_its_native_form(
         result: &cadmpeg_ir::codec::DecodeResult,
         target: &SketchEntityId,
@@ -1113,8 +1106,6 @@ mod tests {
         assert_type35_retains_its_native_form(&result, &axis_line.id);
     }
 
-    /// An opaque `segtab` row with the unknown type 99 and external identifier
-    /// `external_id`.
     fn opaque_row(external_id: u8) -> [u8; 12] {
         [
             99,
@@ -1132,7 +1123,6 @@ mod tests {
         ]
     }
 
-    /// The decoded sketch entity with external identifier 42.
     fn entity_42(result: &cadmpeg_ir::codec::DecodeResult) -> &SketchEntityId {
         &result
             .ir()
@@ -1178,7 +1168,6 @@ mod tests {
         assert_type35_retains_its_native_form(&result, entity_42(&result));
     }
 
-    /// The native kind of entity 42, after the document validates.
     fn native_kind_42(result: &cadmpeg_ir::codec::DecodeResult) -> &str {
         let validation =
             cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");

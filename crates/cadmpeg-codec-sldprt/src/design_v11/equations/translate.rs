@@ -25,17 +25,12 @@ use super::Names;
 use crate::design_v11::parameters::LITERAL_UNITS;
 use crate::equation::{self, Token, Tree};
 
-/// What a tree is typed against.
 pub(super) struct Typing<'a> {
     pub(super) parameters: &'a [DesignParameter],
-    /// The kind of the parameter the expression defines.
     pub(super) target: Option<&'a ValueKind>,
     pub(super) length_unit: Option<UnitSymbol>,
 }
 
-/// The neutral tree of `expression`, where every construct translates and the
-/// tree's quantity is the target's: dimensionless, rounded at the root, for
-/// an integer target.
 pub(super) fn tree(
     expression: &str,
     names: &Names,
@@ -67,9 +62,6 @@ pub(super) fn source_tree(
     typing.tree(&equation::parse(tokens)?)
 }
 
-/// The tree, quantity, and canonical value of an expression that is one
-/// number, negated or not, with or without a unit: a bare number is
-/// dimensionless.
 pub(super) fn literal(expression: &str) -> Option<(Node<ParameterRef>, Quantity, f64)> {
     let tokens = equation::tokens(expression).map(|token| Some(token?.1));
     let (word, sign) = match equation::parse(tokens)? {
@@ -87,7 +79,6 @@ pub(super) fn literal(expression: &str) -> Option<(Node<ParameterRef>, Quantity,
     Some((Node::literal(signed, unit)?, quantity, signed * scale))
 }
 
-/// The number that `word` is, with the unit its suffix names.
 fn number(word: &str) -> Option<(f64, Option<UnitSymbol>)> {
     let bytes = word.as_bytes();
     let mut end = bytes
@@ -116,7 +107,6 @@ fn number(word: &str) -> Option<(f64, Option<UnitSymbol>)> {
     Some((value, Some(*unit)))
 }
 
-/// How a unit-blind number reads at its place.
 #[derive(Debug, Clone, Copy)]
 enum Blind {
     Dimensionless,
@@ -129,8 +119,6 @@ impl Typing<'_> {
         parameter.owner.is_none() && parameter.kind == Some(ValueKind::Quantity(Quantity::REAL))
     }
 
-    /// Whether `tree` is unit-blind: a bare number, a global variable, or a
-    /// negation or sum of such.
     fn is_blind(&self, tree: &Tree<'_, usize>) -> bool {
         match tree {
             Tree::Word(word) => matches!(number(word), Some((_, None))),
@@ -143,7 +131,6 @@ impl Typing<'_> {
         }
     }
 
-    /// How a unit-blind number reads as a `quantity`.
     fn blind(&self, quantity: Quantity) -> Option<Blind> {
         match quantity {
             Quantity::REAL => Some(Blind::Dimensionless),
@@ -153,7 +140,6 @@ impl Typing<'_> {
         }
     }
 
-    /// The neutral tree of `tree` as the expression of the target.
     fn tree(&self, tree: &Tree<'_, usize>) -> Option<Node<ParameterRef>> {
         let quantity = kind_quantity(self.target?)?;
         let (node, found) = self.node(tree, quantity)?;
@@ -173,8 +159,6 @@ impl Typing<'_> {
         })
     }
 
-    /// The neutral tree of `tree` and its quantity. A unit-blind `tree` has
-    /// the quantity `place`.
     fn node(
         &self,
         tree: &Tree<'_, usize>,
@@ -269,8 +253,6 @@ impl Typing<'_> {
     }
 }
 
-/// The quantity of a parameter's value in an expression: its quantity, or
-/// dimensionless for an integer.
 fn kind_quantity(kind: &ValueKind) -> Option<Quantity> {
     match kind {
         ValueKind::Quantity(quantity) => Some(*quantity),

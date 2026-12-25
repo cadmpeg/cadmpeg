@@ -58,10 +58,6 @@ fn sampled_fallback_preserves_implicit_outer() {
     }
 }
 
-/// A unit cube whose first face lies on a constant-radius circular blend of
-/// radius 1 with no native construction, and the quarter cylinder about the
-/// x axis, from `(x, 1, 0)` at `v = 0` to `(x, 0, 1)` at `v = 1`, that samples
-/// it; `x` runs with `u` along `direction`.
 fn sampled_blend(direction: f64) -> (cadmpeg_ir::CadIr, SolvedSurfaceGeometry) {
     use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
     use cadmpeg_ir::geometry::nurbs::{

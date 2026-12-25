@@ -1,23 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Text and binary sphere-stream fixtures.
 
-/// Save-format word of a band no Spatial ACIS row verifies: major 700.
 pub(crate) const UNVERIFIED_SAVE_FORMAT: u32 = 70_000;
 
-/// A text stream carrying one loopless closed sphere face at header scale
-/// `scale` millimetres per unit.
 pub(crate) fn text_sphere_stream(scale: f64) -> Vec<u8> {
     text_sphere_stream_with(23_200, scale, "End-of-ASM-data")
 }
 
-/// The same solid under the `End-of-ACIS-data` terminator at
-/// `save_format_version`, so a text stream outside the verified Spatial ACIS
-/// band carries real geometry to recover.
 pub(crate) fn acis_text_sphere_stream(save_format_version: u32) -> Vec<u8> {
     text_sphere_stream_with(save_format_version, 1.0, "End-of-ACIS-data")
 }
 
-/// The sphere text stream at one save format, scale, and terminator.
 fn text_sphere_stream_with(save_format_version: u32, scale: f64, terminator: &str) -> Vec<u8> {
     let mut text = String::new();
     text.push_str(&save_format_version.to_string());
@@ -36,8 +29,6 @@ fn text_sphere_stream_with(save_format_version: u32, scale: f64, terminator: &st
     text.into_bytes()
 }
 
-/// The same solid in the binary encoding, built token by token. The binary
-/// unit is centimetres, so the same 25 mm radius is stored as 2.5.
 #[derive(Clone, Copy)]
 pub(crate) enum BinaryFixtureKind {
     Asm,
@@ -60,8 +51,8 @@ pub(crate) fn binary_sphere_stream(kind: BinaryFixtureKind) -> Vec<u8> {
             bytes.extend_from_slice(b"ASM BinaryFile8");
             bytes.extend_from_slice(&23200u32.to_le_bytes());
             bytes.extend_from_slice(&[0u8; 12]);
-            bytes.extend_from_slice(&2u64.to_le_bytes()); // entity count
-            bytes.extend_from_slice(&2u64.to_le_bytes()); // revision 1, no history
+            bytes.extend_from_slice(&2u64.to_le_bytes());
+            bytes.extend_from_slice(&2u64.to_le_bytes());
             8
         }
         BinaryFixtureKind::Acis

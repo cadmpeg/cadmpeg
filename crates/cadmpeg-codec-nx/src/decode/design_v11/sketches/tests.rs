@@ -154,7 +154,6 @@ fn a_sketch_of_no_read_entity_is_stated_and_charges_a_loss_naming_it() {
     );
 }
 
-/// An expression that a sketch operation consumes is an option of its sketch.
 #[test]
 fn the_uses_of_a_sketch_operation_are_options_of_its_sketch() {
     let mut operation = sketch(Vec::new());

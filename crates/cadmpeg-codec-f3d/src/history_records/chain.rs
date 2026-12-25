@@ -20,8 +20,6 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 mod membership;
 use membership::Memberships;
 
-/// Membership in one topology family. Replayed families are in slot order and
-/// are searched in place; any other family is hashed.
 pub(crate) enum FamilySlots<'a> {
     Sorted(&'a crate::history_records::PagedSlots),
     Hashed(HashSet<i64, cadmpeg_ir::index::FastBuildHasher>),
@@ -44,7 +42,6 @@ impl<'a> FamilySlots<'a> {
     }
 }
 
-/// One complete state as the diff reads it.
 pub(crate) type SortedStateSnapshot<'a> = (i64, &'a AsmHistoricalTopology, &'a [(i64, i64)]);
 
 #[cfg(test)]
@@ -62,8 +59,6 @@ pub(crate) struct AsmIdentityMemberships {
     pub(crate) all_states_available: bool,
 }
 
-/// Cached decoded ASM record archive and subtype table reused between
-/// historical topology binding and historical body extraction.
 pub(crate) struct CachedRecordArchive {
     pub(crate) archive: HistoricalRecordArchive,
     pub(crate) active_count: i64,
@@ -73,7 +68,6 @@ pub(crate) struct CachedRecordArchive {
 
 type TailRecords = FastMap<i64, TailRecord>;
 
-/// Derived state topologies. Clones start without materializations.
 #[derive(Default)]
 pub(crate) struct MaterializedTopologies {
     states: Mutex<StateCache>,
@@ -102,13 +96,8 @@ impl std::fmt::Debug for MaterializedTopologies {
     }
 }
 
-/// Materializations of a long history kept after every caller has dropped
-/// them, so that the next request can build on a recent state.
 const RECENT_TOPOLOGIES: usize = 8;
 
-/// A long history keeps every state it materializes whose position in the
-/// chain, counted from the oldest state, is a multiple of its adaptive spacing,
-/// up to [`MAX_CHECKPOINTS`] checkpoints.
 const CHECKPOINT_SPACING: usize = 16;
 const RETAINED_CHECKPOINTS: usize = 32;
 const RETAINED_ENVELOPE_CHECKPOINTS: usize = 8;
@@ -119,11 +108,6 @@ pub(crate) fn checkpoint_spacing(states_len: usize) -> usize {
         .clamp(CHECKPOINT_SPACING, 32)
 }
 
-/// The materialized member states. A state stays materialized while a caller
-/// holds it, while it is among the latest materializations, or while it is a
-/// checkpoint of a long history. A history of at most
-/// [`KEEP_MATERIALIZED_MAX_STATES`] states keeps every
-/// materialization.
 #[derive(Default)]
 struct StateCache {
     held: Vec<Weak<AsmHistoricalTopology>>,
@@ -206,9 +190,6 @@ impl StateCache {
             .insert(index, (rank, face.clone(), edge.clone()));
     }
 
-    /// Keep `topology` as the checkpoint at `index` (oldest-first `rank`),
-    /// bounding retained checkpoints to [`MAX_CHECKPOINTS`] by evicting the
-    /// interior checkpoint whose removal minimizes the maximum gap.
     fn checkpoint(&mut self, index: usize, rank: usize, topology: &Arc<AsmHistoricalTopology>) {
         if let Some(held) = self.held.get_mut(index) {
             *held = Arc::downgrade(topology);
@@ -235,7 +216,6 @@ impl StateCache {
         self.held.get(index)?.upgrade()
     }
 
-    /// Record `topology` as the latest materialization of `index`.
     fn keep(&mut self, index: usize, topology: &Arc<AsmHistoricalTopology>) {
         if let Some(held) = self.held.get_mut(index) {
             *held = Arc::downgrade(topology);
@@ -252,7 +232,6 @@ impl StateCache {
         }
     }
 
-    /// Stop keeping `index`; callers that hold it keep their handle.
     fn forget(&mut self, index: usize) {
         if let Some(held) = self.held.get_mut(index) {
             *held = Weak::new();
@@ -269,8 +248,6 @@ impl StateCache {
 
 type HeldStateCells = Vec<std::cell::OnceCell<Option<Arc<AsmHistoricalTopology>>>>;
 
-/// The topologies one pass reads, held until the pass ends. Caches keyed by
-/// topology address stay valid while the holder lives.
 pub(crate) struct HeldTopologies<'a> {
     histories: &'a [AsmHistory],
     held: Vec<std::cell::OnceCell<HeldStateCells>>,
@@ -287,7 +264,6 @@ impl<'a> HeldTopologies<'a> {
         }
     }
 
-    /// The topology of `state` in `history`, one of the holder's histories.
     pub(crate) fn topology(
         &self,
         history: &AsmHistory,
@@ -315,8 +291,6 @@ impl<'a> HeldTopologies<'a> {
     }
 }
 
-/// Two-state oldest-first sliding window over a history's transitions.
-/// Holds at most two materialized topologies without populating `StateCache`.
 pub(crate) struct SlidingTopologies<'h> {
     history: &'h AsmHistory,
     order: Vec<usize>,
@@ -357,8 +331,6 @@ impl<'h> SlidingTopologies<'h> {
         self.pos_of.get(&state_idx).copied()
     }
 
-    /// Materialize the adjacent `(before, after)` state pair, reusing the
-    /// sliding window when queries advance oldest-first.
     pub(crate) fn pair(
         &mut self,
         before: &AsmDeltaState,
@@ -532,13 +504,11 @@ fn ordered_keys<R: AsmHistoricalRow>(rows: &[R]) -> bool {
     }
 }
 
-/// Split the leading rows whose key is `key` from the rest.
 fn split_key<R: AsmHistoricalRow>(rows: &[R], key: i64) -> (&[R], &[R]) {
     rows.split_at(rows.iter().take_while(|row| row.key() == key).count())
 }
 
 impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
-    /// A changed key sets all of its rows.
     fn between(older: &[R], newer: &[R]) -> Option<Self> {
         if !ordered_keys(older) || !ordered_keys(newer) {
             return None;
@@ -641,9 +611,6 @@ pub(crate) fn gallop_partition_point<T>(slice: &[T], mut pred: impl FnMut(&T) ->
     lo + 1 + slice[lo + 1..].partition_point(pred)
 }
 
-/// Replace the run of rows with each set key by that key's rows and drop the
-/// run of each removed key, in a family sorted by key. Rows before the first
-/// run whose length changes stay in place.
 #[cfg(test)]
 fn replace_key_runs<'a, R: Clone + 'a>(
     family: &mut Vec<R>,
@@ -747,7 +714,6 @@ fn replace_key_runs<'a, R: Clone + 'a>(
     Ok(())
 }
 
-/// Replace sorted key runs directly from `source` into a newly built `Vec`.
 fn replace_key_runs_into<'a, R: Clone + 'a>(
     source: &[R],
     key: &impl Fn(&R) -> i64,
@@ -786,8 +752,6 @@ fn replace_key_runs_into<'a, R: Clone + 'a>(
     Ok(next)
 }
 
-/// Apply sorted edits to a single uniquely owned page buffer in place without
-/// double-`memmove`.
 fn replace_key_runs_edits_in_place<'a, R: Clone + 'a>(
     family: &mut Vec<R>,
     key: &impl Fn(&R) -> i64,
@@ -873,8 +837,6 @@ fn replace_key_runs_edits_in_place<'a, R: Clone + 'a>(
     Ok(())
 }
 
-/// Coalesce adjacent underfilled pages produced by edits when their combined
-/// length fits within `PAGE_TARGET`.
 fn coalesce_neighbor_pages<R: Clone>(pages: &mut Vec<Arc<Vec<R>>>) {
     let mut i = 0usize;
     while i + 1 < pages.len() {
@@ -903,8 +865,6 @@ fn coalesce_neighbor_pages<R: Clone>(pages: &mut Vec<Arc<Vec<R>>>) {
     }
 }
 
-/// Apply sorted key-run replacements to a block-chunked [`SharedVec`]. Only
-/// touched pages are mutated or rebuilt; untouched pages are shared by `Arc`.
 fn replace_key_runs_shared<'a, R: Clone + 'a>(
     family: &mut crate::history_records::SharedVec<R>,
     key: impl Fn(&R) -> i64,
@@ -1089,8 +1049,6 @@ fn rebuild_slots(
     Ok(next)
 }
 
-/// Apply `(slot, count)` edits to a paged slot family without allocating
-/// temporary repeated-slot slices.
 fn replace_slot_counts_paged(
     family: &mut crate::history_records::PagedSlots,
     edits: &[(i64, usize)],
@@ -1198,7 +1156,6 @@ fn replace_slot_counts_paged(
     Ok(())
 }
 
-/// 2-level paged cursor lookup for sorted `PagedSlots`.
 struct PagedSlotCursor<'a> {
     pages: &'a [Arc<Vec<i64>>],
     page: usize,
@@ -1214,7 +1171,6 @@ impl<'a> PagedSlotCursor<'a> {
         }
     }
 
-    /// Advance to the first slot `>= target` and return whether `target` is present.
     fn contains_from(&mut self, target: i64) -> bool {
         if self.page >= self.pages.len() {
             return false;
@@ -1243,7 +1199,6 @@ impl<'a> PagedSlotCursor<'a> {
         self.offset < page.len() && page[self.offset] == target
     }
 
-    /// Advance past all occurrences of `target`, returning how many matched.
     fn count_run(&mut self, target: i64) -> usize {
         if !self.contains_from(target) {
             return 0;
@@ -1524,8 +1479,6 @@ fn apply_slot_repeats_paged(
 }
 
 impl AsmHistoricalTransition {
-    /// Forward change from `older` (or empty before the tail) to `newer`, using
-    /// pre-sorted `(entity_ref, record_ref)` version slices with no map allocation.
     pub(crate) fn between_sorted(
         older: Option<SortedStateSnapshot<'_>>,
         (_newer_state_id, new, new_versions): SortedStateSnapshot<'_>,
@@ -1735,7 +1688,6 @@ impl AsmHistoricalTransition {
         })
     }
 
-    /// Forward change from `older`, or empty before the tail, to `newer`.
     #[cfg(test)]
     pub(crate) fn between(
         older: Option<AsmStateSnapshot<'_>>,
@@ -1810,9 +1762,6 @@ impl AsmHistoricalTransition {
         self.apply_topology_inner(topology, true, false)
     }
 
-    /// Applies only the membership and row tables read by body-closure walks
-    /// (and, when `include_retained_markers` is set, the additional marker
-    /// tables checked by `AsmHistoricalTopology::has_retained_rows`).
     pub(crate) fn apply_topology_for_body_closures(
         &self,
         topology: &mut AsmHistoricalTopology,
@@ -2323,7 +2272,6 @@ impl AsmHistoricalTopology {
             || !self.coedge_pcurves.is_empty()
             || !self.curve_axes.is_empty()
     }
-    /// The slot families, each sorted.
     pub(crate) fn families(&self) -> [&crate::history_records::PagedSlots; 12] {
         [
             &self.bodies,
@@ -2341,7 +2289,6 @@ impl AsmHistoricalTopology {
         ]
     }
 
-    /// Whether a family of this topology holds `slot`.
     pub(crate) fn has_slot(&self, slot: i64) -> bool {
         self.families()
             .into_iter()
@@ -2737,7 +2684,6 @@ impl AsmHistory {
         Ok(Some(order))
     }
 
-    /// Check chain links and all delta application invariants.
     pub(crate) fn check_transitions(&self) -> Result<(), AsmTransitionError> {
         let Some(order) = self.bound_chain()? else {
             return Ok(());
@@ -2795,8 +2741,6 @@ impl AsmHistory {
             .as_deref()
     }
 
-    /// State indexes of the bound chain, newest first, if the chain is valid
-    /// and every state holds a distinct `state_id`.
     pub(crate) fn validated_state_chain(&self) -> Option<&[usize]> {
         let order = self.bound_chain_newest_first()?;
         let unique = *self.materialized.unique_state_ids.get_or_init(|| {
@@ -2809,13 +2753,11 @@ impl AsmHistory {
         unique.then_some(order)
     }
 
-    /// State indexes of the bound chain, oldest first.
     pub(crate) fn states_oldest_first(&self) -> Option<Vec<usize>> {
         self.bound_chain_newest_first()
             .map(|order| order.iter().rev().copied().collect())
     }
 
-    /// Drop cached materializations except the state at `index`.
     pub(crate) fn retain_topology(&mut self, index: usize) {
         let cache = self
             .materialized
@@ -2844,9 +2786,6 @@ impl AsmHistory {
         cache.recent.retain(|&(ordinal, _)| ordinal == index);
     }
 
-    /// Materialize the member state at `index` by applying its transitions to
-    /// the nearest older materialization in place; that older state is no
-    /// longer kept.
     pub(crate) fn advance_topology(&mut self, index: usize) {
         let Ok(Some(order)) = self.materialized.order.get_or_init(|| self.bound_chain()) else {
             return;
@@ -2892,10 +2831,6 @@ impl AsmHistory {
         }
     }
 
-    /// Materialize this member state from the nearest older state that is
-    /// still materialized. The state stays materialized while a caller holds
-    /// it or while it is among the latest materializations, so a walk from
-    /// older to newer states applies each transition once.
     pub(crate) fn topology(&self, state: &AsmDeltaState) -> Option<Arc<AsmHistoricalTopology>> {
         let index = self
             .states
@@ -3016,8 +2951,6 @@ impl AsmHistory {
         self.in_scope(topology)
     }
 
-    /// Whether checkpoints covering `0..=max_rank` are already resident in
-    /// the cache so repeated chunked sweeps can skip cold warming.
     pub(crate) fn has_checkpoints_through(&self, max_rank: usize) -> bool {
         let history_len = self.states.len();
         if history_len <= KEEP_MATERIALIZED_MAX_STATES {
@@ -3046,10 +2979,6 @@ impl AsmHistory {
         }
     }
 
-    /// Walk oldest-first through `max_rank` once, storing checkpoints at every
-    /// multiple of [`checkpoint_spacing`] and signaling `on_bucket_ready(bucket)`
-    /// as soon as that bucket's checkpoint is published. Always signals
-    /// `usize::MAX` before returning so waiting workers cannot block.
     pub(crate) fn warm_checkpoints_streaming(
         &self,
         max_rank: usize,
@@ -3180,8 +3109,6 @@ impl AsmHistory {
             .then_some(topology)
     }
 
-    /// Return the sorted body slots present at `state` without materializing
-    /// full topology rows.
     pub(crate) fn body_slots(&self, state: &AsmDeltaState) -> Option<Vec<i64>> {
         let index = self
             .states
@@ -3216,9 +3143,6 @@ impl AsmHistory {
         Some(bodies.to_vec())
     }
 
-    /// Return the materialized topologies for adjacent `(before, after)` states
-    /// with envelope caches replayed from a bounded checkpoint cache and
-    /// advanced one step from `before` to `after`.
     pub(crate) fn topology_pair_with_envelopes(
         &self,
         before: &AsmDeltaState,
@@ -3338,8 +3262,6 @@ impl AsmHistory {
         Some((Arc::new(before_mat), Arc::new(after_mat)))
     }
 
-    /// Visit an oldest-first sequence of member state indices by cloning the
-    /// nearest older cached topology once and advancing it in place.
     pub(crate) fn visit_chunk_topologies(
         &self,
         state_indices: &[usize],
@@ -3460,9 +3382,6 @@ impl AsmHistory {
         }
     }
 
-    /// Visit, oldest first, what [`Self::topology`] gives for each member
-    /// state at an index in `wanted`, holding one materialization at a time
-    /// and caching none.
     #[cfg(test)]
     pub(crate) fn visit_topologies(
         &self,
@@ -3505,8 +3424,6 @@ impl AsmHistory {
         }
     }
 
-    /// Visit, oldest first, the 4 carrier tables needed to resolve face
-    /// ownership at each state index in `wanted`, caching nothing.
     pub(crate) fn visit_face_carriers(
         &self,
         wanted: &BTreeSet<usize>,
@@ -3547,7 +3464,6 @@ impl AsmHistory {
         }
     }
 
-    /// Requested revisions and entity kinds, in member-state order.
     pub(crate) fn identity_memberships(
         &self,
         requested: &std::collections::HashSet<i64>,
@@ -3677,7 +3593,6 @@ impl AsmHistory {
         result
     }
 
-    /// Revisions of topology slots.
     #[cfg(test)]
     pub(crate) fn entity_versions(&self, state: &AsmDeltaState) -> Vec<AsmEntityVersion> {
         let Some(topology) = self.topology(state) else {
@@ -3711,7 +3626,6 @@ impl AsmHistory {
         Vec::new()
     }
 
-    /// Number of member states whose topology is currently materialized.
     #[cfg(test)]
     pub(crate) fn materialized_state_count(&self) -> usize {
         let cache = self
@@ -3724,18 +3638,14 @@ impl AsmHistory {
             .count()
     }
 
-    /// Attach a decoded record archive and subtype table for reuse by late passes.
     pub(crate) fn cache_record_archive(&self, archive: CachedRecordArchive) {
         drop(self.materialized.record_archive.set(Box::new(archive)));
     }
 
-    /// Borrow the cached record archive and subtype table, when present.
     pub(crate) fn cached_record_archive(&self) -> Option<&CachedRecordArchive> {
         self.materialized.record_archive.get().map(Box::as_ref)
     }
 
-    /// After the last possible body extraction, only comparisons between
-    /// revisions of the same slot still need the decoded records.
     pub(crate) fn compact_record_archive(&mut self) {
         if let Some(cached) = self.materialized.record_archive.take() {
             self.materialized.tail_records = Some(compact(&cached.archive));
@@ -3746,13 +3656,11 @@ impl AsmHistory {
         self.materialized.tail_records.as_ref()
     }
 
-    /// Drop the cached record archive and subtype table.
     pub(crate) fn release_record_archive(&mut self) {
         self.materialized.record_archive = OnceLock::new();
         self.materialized.tail_records = None;
     }
 
-    /// The native ids of the states that hold a body.
     pub(crate) fn body_states(&self) -> Vec<&str> {
         let Some(order) = self
             .materialized
@@ -3783,14 +3691,11 @@ impl AsmHistory {
         held
     }
 
-    /// Drop all cached state topology materializations while retaining
-    /// immutable chain metadata and the cached record archive.
     #[cfg(test)]
     pub(crate) fn release_topologies(&mut self) {
         self.materialized.states = Mutex::default();
     }
 
-    /// Drop all derived caches (used when `states` itself is mutated).
     pub(crate) fn invalidate_all_caches(&mut self) {
         self.materialized = MaterializedTopologies::default();
     }
@@ -3876,7 +3781,6 @@ fn remove_carrier_owner(owners: &mut FastMap<i64, CarrierOwners>, key: i64, owne
     }
 }
 
-/// Incremental 4-table carrier index for resolving face ownership across a chain.
 #[derive(Default)]
 pub(crate) struct FaceCarrierIndex {
     face_to_surface: FastMap<i64, i64>,
@@ -4004,7 +3908,6 @@ impl FaceCarrierIndex {
         }
     }
 
-    /// Unique face owning `(kind, entity_ref)` in the current state.
     pub(crate) fn face_of(&self, kind: AsmHistoricalEntityKind, entity_ref: i64) -> Option<i64> {
         use AsmHistoricalEntityKind::{Coedge, Face, Loop, Pcurve, Surface};
         match kind {

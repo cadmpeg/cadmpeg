@@ -12,12 +12,10 @@
 use super::hsf::{Item, Stream};
 use crate::dialect::Grammar;
 
-/// The library path of body `index`.
 pub(crate) fn body_path(index: usize) -> String {
     format!("/include library/shared/body{index}")
 }
 
-/// A shell of a body: a plain item, or an instance of a shell in another body.
 #[derive(Debug, Clone)]
 pub(crate) enum SwItem {
     /// An item of the same kind as in the re-saved grammar.
@@ -34,25 +32,18 @@ pub(crate) enum SwItem {
     },
 }
 
-/// A sub-segment: a colour group of shells.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SwSub {
-    /// The shells.
     pub(crate) items: Vec<SwItem>,
-    /// The diffuse colour of the sub-segment material, `0..=1`.
     pub(crate) colour: Option<[f32; 3]>,
 }
 
-/// A library body.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SwBody {
-    /// The diffuse colour of the body material, `0..=1`.
     pub(crate) colour: Option<[f32; 3]>,
-    /// The sub-segments.
     pub(crate) subs: Vec<SwSub>,
 }
 
-/// A tree node.
 #[derive(Debug, Clone)]
 pub(crate) enum SwNode {
     /// A part placed in the assembly.
@@ -81,31 +72,21 @@ pub(crate) enum SwNode {
     },
 }
 
-/// A display state: its name and the `(segment, visible)` pairs it lists.
 #[derive(Debug, Clone)]
 pub(crate) struct SwState {
-    /// Segment name, such as `disp0`.
     pub(crate) name: String,
-    /// Listed nodes.
     pub(crate) components: Vec<(String, bool)>,
 }
 
-/// A whole `SolidWorks` model.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SolidWorksModel {
-    /// Document name.
     pub(crate) document: String,
-    /// Library bodies.
     pub(crate) bodies: Vec<SwBody>,
-    /// Top-level nodes.
     pub(crate) tree: Vec<SwNode>,
-    /// Display states.
     pub(crate) states: Vec<SwState>,
-    /// The name of the default display state.
     pub(crate) default_state: Option<String>,
 }
 
-/// The tree path prefix of the display state components.
 pub(crate) const TREE_PATH: &str = "config0/sheet0/view0/3dmodel/includes";
 
 fn rgb_text(rgb: [f32; 3]) -> String {
@@ -271,7 +252,6 @@ impl Writer<'_> {
 }
 
 impl SolidWorksModel {
-    /// The inflated model stream.
     pub(crate) fn stream(&self) -> Vec<u8> {
         let mut writer = Writer {
             spec: self,

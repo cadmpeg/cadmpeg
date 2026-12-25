@@ -289,7 +289,6 @@ fn macro_instance_ranges_are_admitted_in_all_fixed_ascii_dialects() {
     }
 }
 
-/// Asserts that envelope A admits the Type and Form from 5.0 and not in 4.0.
 #[track_caller]
 fn assert_admitted_from_v5_0(entity_type: i64, form: i64) {
     assert!(!crate::profile::envelope_a_admits(

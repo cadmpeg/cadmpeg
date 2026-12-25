@@ -4,7 +4,6 @@
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// A parameter-plane point `(u, v)`.
 pub(crate) type Uv = [f64; 2];
 
 pub(crate) fn cross2(origin: Uv, a: Uv, b: Uv) -> f64 {
@@ -54,7 +53,6 @@ pub(crate) fn scaled(a: Vector3, factor: f64) -> Vector3 {
     Vector3::new(a.x * factor, a.y * factor, a.z * factor)
 }
 
-/// `a` with unit length, or `None` when it has no direction.
 pub(crate) fn unit(a: Vector3) -> Option<Vector3> {
     let size = length(a);
     (size.is_finite() && size > 0.0).then(|| scaled(a, 1.0 / size))
@@ -76,7 +74,6 @@ pub(crate) fn centroid3(a: Point3, b: Point3, c: Point3) -> Point3 {
     )
 }
 
-/// The angle between two vectors, in radians.
 pub(crate) fn angle(a: Vector3, b: Vector3) -> f64 {
     let sin = length(cross(a, b));
     let cos = dot(a, b);

@@ -33,7 +33,6 @@ fn geometry_layout_error(message: impl Into<String>) -> GeometryLayoutError {
     GeometryLayoutError::Layout(message.into())
 }
 
-/// Admit a recorded chordal deviation that is finite and non-negative.
 fn admit_chordal_deflection(
     chordal_deflection: f64,
 ) -> Result<NonNegativeReal, GeometryLayoutError> {
@@ -41,7 +40,6 @@ fn admit_chordal_deflection(
         .ok_or_else(|| geometry_layout_error("chordal_deflection must be finite and non-negative"))
 }
 
-/// Admit a stated chordal deviation. `None` is a source that records none.
 fn admit_stated_deflection(
     value: Option<f64>,
 ) -> Result<Option<NonNegativeReal>, GeometryLayoutError> {
@@ -52,7 +50,6 @@ fn layout_error(message: &'static str) -> GeometryLayoutError {
     GeometryLayoutError::Layout(message.into())
 }
 
-/// Admit polygonal-surface vertices whose every coordinate is finite.
 fn admit_finite_vertices(vertices: Vec<Point3>) -> Result<Vec<FinitePoint3>, GeometryLayoutError> {
     vertices
         .into_iter()
@@ -521,7 +518,6 @@ impl PolylineCurve {
         Ok(())
     }
 
-    /// Check point finiteness before deflection and parameter admission.
     fn admit_sample_points(samples: &PolylineSamples) -> Result<(), GeometryLayoutError> {
         Self::require_sample_count(samples.count())?;
         for index in 0..samples.count() {
@@ -536,7 +532,6 @@ impl PolylineCurve {
         Ok(())
     }
 
-    /// Convert final sample rows once after all source points pass admission.
     fn admit_sample_parameters(
         samples: PolylineSamples,
     ) -> Result<PolylineSamples<FiniteReal, FinitePoint3>, GeometryLayoutError> {

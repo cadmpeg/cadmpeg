@@ -64,8 +64,6 @@ pub(crate) fn mark_supports(
     }
 }
 
-/// Read only entity-defined geometry pointer slots, including a readable prefix
-/// of a failed construction. Groups and presentation do not establish ownership.
 fn visit_support_fields(
     owner: &DirectoryEntry,
     record: &ParameterRecord,

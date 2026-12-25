@@ -15,8 +15,6 @@ fn smooth(t: f64) -> f64 {
     1.0 + 2.0 * t * t * (3.0 - 2.0 * t)
 }
 
-/// Places at each millimetre of the edge, up to `reach`, with the measure that
-/// `radius` gives for the fraction of the edge.
 fn places(reach: u8, radius: impl Fn(f64) -> f64) -> Vec<(f64, f64)> {
     (0..=reach)
         .map(|step| (f64::from(step), radius(f64::from(step) / LENGTH)))

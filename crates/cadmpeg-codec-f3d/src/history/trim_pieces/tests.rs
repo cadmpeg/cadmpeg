@@ -6,8 +6,6 @@ use crate::history_records::{AsmHistoricalPersistentSubentityTag, AsmHistoricalT
 use crate::records::feature::surface_ops::{DesignSurfaceTrimPartition, DesignSurfaceTrimPiece};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 
-/// A state whose faces, `(slot, token integer)`, carry the name `6` under
-/// Design reference 304. A face that occurs twice has two names.
 fn state(faces: &[(i64, u32)]) -> AsmHistoricalTopology {
     AsmHistoricalTopology {
         faces: faces.iter().map(|(slot, _)| *slot).collect(),
@@ -66,7 +64,6 @@ fn removed_and_remaining_numbers_give_the_piece_count() {
     );
 }
 
-/// The names of a second face, `7`, do not count for the face `6`.
 #[test]
 fn each_divided_face_has_its_own_piece_count() {
     let both = |six: &[(i64, u32)], seven: &[(i64, u32)]| {

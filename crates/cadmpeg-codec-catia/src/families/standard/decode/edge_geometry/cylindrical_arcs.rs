@@ -42,8 +42,6 @@ pub(in crate::families::standard::decode) struct CylindricalArcInputs<'a> {
     pub(in crate::families::standard::decode) supports: &'a [StandardCurveSupport],
     pub(in crate::families::standard::decode) face_bounds: &'a [Option<StandardFaceBounds>],
     pub(in crate::families::standard::decode) topology: &'a StandardTopology,
-    /// Rows whose stored display samples selected the interval. No pass or
-    /// repair replaces it.
     pub(in crate::families::standard::decode) sampled: &'a [bool],
 }
 
@@ -826,10 +824,6 @@ fn repair_revolution_single_wire_winding<'a>(
     Ok(())
 }
 
-/// Post-attachment winding repair on single-wire `Cylinder` and `Cone` faces in
-/// the assembled `CadIr`, after `bind_journal_standard_surfaces` and
-/// `weighted_edges::attach` have resolved freeform surfaces and `BSpline` edges.
-/// The interval of an edge in `sampled` stays.
 pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1464,26 +1458,21 @@ pub(super) fn circle_point_at(circle: &CircleCurve, angle: f64) -> Point3 {
     )
 }
 
-/// The sweep below which, and the distance from a whole turn below which, an
-/// arc between two points is not a part of its circle.
 const MIN_ARC_SWEEP: f64 = 1.0e-5;
 
 fn is_partial_turn(sweep: f64) -> bool {
     sweep > MIN_ARC_SWEEP && sweep < std::f64::consts::TAU - MIN_ARC_SWEEP
 }
 
-/// The arc from the angle `start` to the angle `end` in increasing angle.
 fn counterclockwise_arc(start: f64, end: f64) -> Option<[f64; 2]> {
     let sweep = (end - start).rem_euclid(std::f64::consts::TAU);
     is_partial_turn(sweep).then_some([start, start + sweep])
 }
 
-/// The rest of the circle of the arc `[lo, hi]`, in increasing angle.
 fn complement_from_end([lo, hi]: [f64; 2]) -> Option<[f64; 2]> {
     crate::nurbs::canonical_periodic_range([hi, hi + (std::f64::consts::TAU - (hi - lo))])
 }
 
-/// The shorter of the two directed arcs between two points, as an interval.
 fn shorter_arc((forward, backward): ([f64; 2], [f64; 2])) -> [f64; 2] {
     let forward = ordered_range(forward);
     let backward = ordered_range(backward);
@@ -1494,7 +1483,6 @@ fn shorter_arc((forward, backward): ([f64; 2], [f64; 2])) -> [f64; 2] {
     }
 }
 
-/// The directed arc that does not hold the middle of `range`.
 fn other_arc((forward, backward): ([f64; 2], [f64; 2]), [lo, hi]: [f64; 2]) -> [f64; 2] {
     if angle_strictly_in_periodic_arc(lo.midpoint(hi), forward) {
         backward
@@ -1503,9 +1491,6 @@ fn other_arc((forward, backward): ([f64; 2], [f64; 2]), [lo, hi]: [f64; 2]) -> [
     }
 }
 
-/// The interval that an edge takes where it closes a two-edge loop with the
-/// known edge but holds the same arc: the other arc of their circle. Each edge
-/// is its circle, its interval and its end points.
 fn overlapping_partner_range(
     (known, known_range, known_ends): (&CircleCurve, [f64; 2], [Point3; 2]),
     (target, target_range, target_ends): (&CircleCurve, [f64; 2], [Point3; 2]),
@@ -1630,7 +1615,6 @@ fn merge_proposal_with_excess(
         }));
 }
 
-/// A point of a boundary loop that constrains one arc of that loop.
 struct ArcWitness {
     point: Point3,
     /// The point belongs to another edge on the same circle, so the arc
@@ -1833,7 +1817,6 @@ fn same_distinct_unordered_pair(a: [Point3; 2], b: [Point3; 2]) -> bool {
         || (a[0].distance(b[1]) <= tol && a[1].distance(b[0]) <= tol)
 }
 
-/// The angle on `target` that faces the midpoint of `range` on `known`.
 fn facing_angle(known: &CircleCurve, range: [f64; 2], target: &CircleCurve) -> f64 {
     let mid_angle = range[0].midpoint(range[1]);
     let known_ref = *known.frame().reference().as_raw();
