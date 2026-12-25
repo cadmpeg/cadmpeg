@@ -2110,7 +2110,21 @@ pub(crate) fn rectangular_pattern_flags(payload: &[u8]) -> Option<[u8; 3]> {
     Some(flags)
 }
 
+/// Whether a pattern relation has no suppressed instance and no flag state
+/// that a neutral pattern cannot hold.
 pub(crate) fn sketch_pattern_neutral_state(relation: &SketchRelation) -> Option<bool> {
+    let (flags_supported, suppressed) = sketch_pattern_state(relation)?;
+    Some(flags_supported && suppressed.is_empty())
+}
+
+/// The suppressed full-pattern instance ordinals of a pattern relation whose
+/// flag state a neutral pattern can hold.
+pub(crate) fn sketch_pattern_suppressed_ordinals(relation: &SketchRelation) -> Option<Vec<u32>> {
+    let (flags_supported, suppressed) = sketch_pattern_state(relation)?;
+    flags_supported.then_some(suppressed)
+}
+
+fn sketch_pattern_state(relation: &SketchRelation) -> Option<(bool, Vec<u32>)> {
     use crate::records::sketch_relations::SketchPatternDefinition;
     let class = match relation.definition.pattern()? {
         SketchPatternDefinition::Circular { .. } => SketchRelationClass::CircularPattern,
@@ -2128,14 +2142,10 @@ pub(crate) fn sketch_pattern_neutral_state(relation: &SketchRelation) -> Option<
         return None;
     }
     match parsed.class_members {
-        RelationClassMembers::CircularPattern {
-            has_suppression, ..
-        } => Some(!has_suppression),
+        RelationClassMembers::CircularPattern { suppressed, .. } => Some((true, suppressed)),
         RelationClassMembers::Rectangular {
-            flags,
-            has_suppression,
-            ..
-        } => Some(!has_suppression && matches!(flags, [0 | 1, 0, 0])),
+            flags, suppressed, ..
+        } => Some((matches!(flags, [0 | 1, 0, 0]), suppressed)),
         _ => None,
     }
 }
@@ -5895,7 +5905,11 @@ fn take_auxiliary_relation_reference(
     Some(AuxiliaryRelationReference::Present(located))
 }
 
-fn skip_pattern_tables(payload: &[u8], cursor: &mut usize) -> Option<usize> {
+/// The suppressed instance ordinals in the second of the two tables that both
+/// pattern classes write after their own leading members: a u32-counted map
+/// whose entry is a u64 key, a u32 count, and that many u64 values; then a
+/// u32-counted run of u32.
+fn take_suppressed_ordinals(payload: &[u8], cursor: &mut usize) -> Option<Vec<u32>> {
     let entries = usize::try_from(View::u32_le_at(payload, *cursor)?).ok()?;
     if entries > MAX_RELATION_RUN {
         return None;
@@ -5912,8 +5926,13 @@ fn skip_pattern_tables(payload: &[u8], cursor: &mut usize) -> Option<usize> {
     if ordinals > MAX_RELATION_RUN {
         return None;
     }
-    *cursor += 4 + ordinals * 4;
-    (*cursor <= payload.len()).then_some(ordinals)
+    *cursor += 4;
+    let mut suppressed = Vec::new();
+    for _ in 0..ordinals {
+        suppressed.push(View::u32_le_at(payload, *cursor)?);
+        *cursor += 4;
+    }
+    Some(suppressed)
 }
 
 #[derive(Clone, Copy)]
@@ -5931,13 +5950,13 @@ enum RelationClassMembers {
         angle_parameter: Option<u32>,
         count_parameter: Option<u32>,
         evaluated_offset: usize,
-        has_suppression: bool,
+        suppressed: Vec<u32>,
     },
     Rectangular {
         flags: [u8; 3],
         reference_count: u32,
         clauses: [ParsedSketchPatternDirection; 2],
-        has_suppression: bool,
+        suppressed: Vec<u32>,
     },
     TextFrame {
         text_reference: Option<u32>,
@@ -5984,7 +6003,7 @@ fn parse_relation_class_members(
                 let count_parameter = take!()?.value();
                 let evaluated_offset = *cursor;
                 *cursor += 12;
-                let has_suppression = skip_pattern_tables(payload, cursor)? != 0;
+                let suppressed = take_suppressed_ordinals(payload, cursor)?;
                 if payload.get(*cursor)? != &0 {
                     return None;
                 }
@@ -5993,7 +6012,7 @@ fn parse_relation_class_members(
                     angle_parameter,
                     count_parameter,
                     evaluated_offset,
-                    has_suppression,
+                    suppressed,
                 }
             }
             SketchRelationClass::RectangularPattern => {
@@ -6011,7 +6030,7 @@ fn parse_relation_class_members(
                 for _ in 0..references {
                     take!()?;
                 }
-                let has_suppression = skip_pattern_tables(payload, cursor)? != 0;
+                let suppressed = take_suppressed_ordinals(payload, cursor)?;
                 let mut clauses = [ParsedSketchPatternDirection {
                     count_offset: 0,
                     count_parameter: None,
@@ -6030,7 +6049,7 @@ fn parse_relation_class_members(
                     flags,
                     reference_count,
                     clauses,
-                    has_suppression,
+                    suppressed,
                 }
             }
 

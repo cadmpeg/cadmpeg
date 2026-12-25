@@ -257,6 +257,16 @@ fn grid_point_entity(id: &str, u: f64, v: f64) -> crate::design::sketches::Sketc
 }
 
 fn rectangular_grid_relation(counts: [u32; 2], distances: [f64; 2]) -> SketchRelation {
+    suppressed_grid_relation(counts, distances, &[])
+}
+
+/// A [`rectangular_grid_relation`] that stores the suppressed instance
+/// ordinals `suppressed` and one member for each other instance.
+fn suppressed_grid_relation(
+    counts: [u32; 2],
+    distances: [f64; 2],
+    suppressed: &[u32],
+) -> SketchRelation {
     let direction = |count: u32, count_parameter, distance: f64, distance_parameter, axis| {
         crate::records::sketch_relations::SketchPatternDirection {
             count_parameter: Some(count_parameter),
@@ -267,7 +277,10 @@ fn rectangular_grid_relation(counts: [u32; 2], distances: [f64; 2]) -> SketchRel
             evaluated_distance: cadmpeg_ir::scalar::FiniteReal::new(distance).unwrap(),
         }
     };
-    let members = (1..=counts[0] * counts[1]).collect::<Vec<_>>();
+    let members = (0..counts[0] * counts[1])
+        .filter(|ordinal| !suppressed.contains(ordinal))
+        .map(|ordinal| ordinal + 1)
+        .collect::<Vec<_>>();
     SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
         id: "f3d:native:sketch-relation#rectangular".into(),
         record_index: 10,
@@ -321,11 +334,12 @@ fn rectangular_grid_relation(counts: [u32; 2], distances: [f64; 2]) -> SketchRel
             .collect::<Vec<_>>())
         .try_into()
         .expect("uniform member resolution"),
-        raw_bytes: crate::test_support::sketch_relations::rectangular_grid_pattern_record(
+        raw_bytes: crate::test_support::sketch_relations::suppressed_grid_pattern_record(
             counts,
             distances,
             [0, 0, 0],
             0,
+            suppressed,
         ),
     })
     .unwrap()
@@ -544,6 +558,14 @@ fn orbit_circle(id: &str, angle: f64) -> crate::design::sketches::SketchEntity {
 }
 
 fn circular_relation(angle: f64) -> SketchRelation {
+    suppressed_circular_relation(angle, 3, &[])
+}
+
+/// A circular pattern relation of `count` instances of one entity that stores
+/// `angle` and the suppressed instance ordinals `suppressed`. Member 1 is the
+/// center.
+fn suppressed_circular_relation(angle: f64, count: u32, suppressed: &[u32]) -> SketchRelation {
+    let last = count + 1 - u32::try_from(suppressed.len()).unwrap();
     SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
         id: "f3d:native:sketch-relation#circular".into(),
         record_index: 10,
@@ -559,12 +581,9 @@ fn circular_relation(angle: f64) -> SketchRelation {
                 .collect(),
         ),
         rectangular_counted_reference_count: None,
-        members: (vec![
-            SketchRelationMember::from_index(1),
-            SketchRelationMember::from_index(2),
-            SketchRelationMember::from_index(3),
-            SketchRelationMember::from_index(4),
-        ])
+        members: ((1..=last)
+            .map(SketchRelationMember::from_index)
+            .collect::<Vec<_>>())
         .try_into()
         .expect("uniform member resolution"),
         owner_reference_offset: 0,
@@ -576,21 +595,22 @@ fn circular_relation(angle: f64) -> SketchRelation {
                     count_parameter: Some(21),
                     evaluated_angle: cadmpeg_ir::scalar::FiniteReal::new(angle).unwrap(),
                     evaluated_count:
-                        crate::records::sketch_relations::SketchPatternCount::try_from(3).unwrap(),
+                        crate::records::sketch_relations::SketchPatternCount::try_from(count)
+                            .unwrap(),
                 },
             ),
         )
         .expect("valid relation definition"),
         entity_genesis: None,
-        return_members: (vec![
-            SketchRelationReturnMember::from_index(2),
-            SketchRelationReturnMember::from_index(3),
-            SketchRelationReturnMember::from_index(4),
-            SketchRelationReturnMember::from_index(1),
-        ])
+        return_members: ((2..=last)
+            .chain([1])
+            .map(SketchRelationReturnMember::from_index)
+            .collect::<Vec<_>>())
         .try_into()
         .expect("uniform member resolution"),
-        raw_bytes: crate::test_support::sketch_relations::circular_pattern_record(angle, 3, &[]),
+        raw_bytes: crate::test_support::sketch_relations::circular_pattern_record(
+            angle, count, suppressed,
+        ),
     })
     .unwrap()
 }
@@ -691,6 +711,108 @@ fn a_translated_arc_holds_within_the_document_tolerance() {
     assert!(matches(&near, 1.0e-5));
     // An arc end of radius 2 moves 2e-5 for an angle of 1e-5.
     assert!(!matches(&arc(10.0, 2.0, 1.000_01), 1.0e-5));
+}
+
+/// The entity count of each instance of the circular pattern that the
+/// relation of `count` instances over a whole turn states with `suppressed`,
+/// where `turns` holds the angle of each member after the center.
+fn suppressed_turn(
+    count: u32,
+    suppressed: &[u32],
+    turns: &[f64],
+    linear_tolerance: f64,
+) -> Option<Vec<usize>> {
+    let center = circular_center();
+    let circles = turns
+        .iter()
+        .enumerate()
+        .map(|(index, angle)| orbit_circle(&format!("generated:test:circle#{index}"), *angle))
+        .collect::<Vec<_>>();
+    let members = std::iter::once(&center).chain(&circles).collect::<Vec<_>>();
+    let returned = circles.iter().chain([&center]).collect::<Vec<_>>();
+    match exact_circular_pattern(
+        &suppressed_circular_relation(std::f64::consts::TAU, count, suppressed),
+        "native",
+        &[],
+        &members,
+        &returned,
+        linear_tolerance,
+    )? {
+        SketchConstraintDefinition::CircularPattern { pattern } => Some(
+            pattern
+                .instances
+                .iter()
+                .map(|instance| instance.entities.len())
+                .collect(),
+        ),
+        definition => panic!("a circular pattern: {definition:#?}"),
+    }
+}
+
+#[test]
+fn a_circular_pattern_keeps_the_place_of_a_suppressed_instance() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    assert_eq!(
+        suppressed_turn(4, &[3], &[0.0, FRAC_PI_2, PI], 0.0),
+        Some(vec![1, 1, 0])
+    );
+    assert_eq!(
+        suppressed_turn(4, &[1], &[0.0, PI, 3.0 * FRAC_PI_2], 0.0),
+        Some(vec![0, 1, 1])
+    );
+}
+
+#[test]
+fn a_circular_pattern_whose_suppressed_ordinals_contradict_its_geometry_stays_native() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let turns = [0.0, FRAC_PI_2, PI];
+    for suppressed in [&[1][..], &[0], &[4]] {
+        assert_eq!(suppressed_turn(4, suppressed, &turns, 0.0), None);
+    }
+    assert_eq!(suppressed_turn(5, &[3, 3], &turns, 0.0), None);
+    assert_eq!(suppressed_turn(2, &[1], &[0.0], 0.0), None);
+}
+
+#[test]
+fn a_circular_pattern_with_a_suppressed_instance_holds_within_the_document_tolerance() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let turns = [0.0, FRAC_PI_2 + 2.0e-7, PI];
+    assert_eq!(suppressed_turn(4, &[3], &turns, 0.0), None);
+    assert_eq!(
+        suppressed_turn(4, &[3], &turns, 1.0e-5),
+        Some(vec![1, 1, 0])
+    );
+    let apart = [0.0, FRAC_PI_2 + 2.0e-5, PI];
+    assert_eq!(suppressed_turn(4, &[3], &apart, 1.0e-5), None);
+}
+
+#[test]
+fn a_rectangular_pattern_keeps_the_place_of_a_suppressed_instance() {
+    let seed = grid_point_entity("generated:test:point#seed", 0.0, 0.0);
+    let second = grid_point_entity("generated:test:point#second", 0.0, 10.0);
+    let diagonal = grid_point_entity("generated:test:point#diagonal", 15.0, 10.0);
+    let parameters = rectangular_grid_parameters([2, 2], [1.5, 1.0]);
+    let rows = |suppressed: &[u32]| match exact_rectangular_pattern(
+        &suppressed_grid_relation([2, 2], [1.5, 1.0], suppressed),
+        "native",
+        &parameters,
+        &[&seed, &second, &diagonal],
+        0.0,
+    )
+    .unwrap()
+    {
+        Some(SketchConstraintDefinition::RectangularPattern { pattern }) => Some(pattern.rows),
+        None => None,
+        definition => panic!("a rectangular pattern: {definition:#?}"),
+    };
+    assert_eq!(
+        rows(&[1]),
+        Some(vec![
+            vec![vec![seed.id().clone()], vec![second.id().clone()]],
+            vec![Vec::new(), vec![diagonal.id().clone()]],
+        ])
+    );
+    assert_eq!(rows(&[2]), None);
 }
 
 #[test]

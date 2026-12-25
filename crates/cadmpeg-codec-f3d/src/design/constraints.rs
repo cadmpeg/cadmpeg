@@ -329,11 +329,15 @@ fn exact_rectangular_pattern(
     use crate::records::sketch_relations::SketchPatternDefinition;
 
     if crate::design::relation_kinds::sole_constraint_kind(relation).is_none()
-        || crate::design::decode::sketch::sketch_pattern_neutral_state(relation) != Some(true)
         || entities.len() != relation.return_members().len()
     {
         return Ok(None);
     }
+    let Some(suppressed) =
+        crate::design::decode::sketch::sketch_pattern_suppressed_ordinals(relation)
+    else {
+        return Ok(None);
+    };
     let distance_form =
         match crate::design::decode::sketch::rectangular_pattern_flags(relation.raw_bytes()) {
             Some([0, 0, 0]) => RectangularPatternDistanceForm::AdjacentSpacing,
@@ -407,9 +411,13 @@ fn exact_rectangular_pattern(
         return Ok(None);
     };
     let counts = source.each_ref().map(|direction| direction.count);
-    let Some(rows) =
-        exact_rectangular_pattern_instances(&directions, counts, entities, linear_tolerance)
-    else {
+    let Some(rows) = exact_rectangular_pattern_instances(
+        &directions,
+        counts,
+        entities,
+        &suppressed,
+        linear_tolerance,
+    ) else {
         return Ok(None);
     };
     Ok(Definition::RectangularPattern {
@@ -470,10 +478,46 @@ fn rectangular_pattern_directions(
     Ok(Some([first, second]))
 }
 
+/// The members of each full-pattern instance of a pattern of `count`
+/// instances, the seed first, where `entities` holds the instances whose
+/// ordinals `suppressed` does not name. A suppressed instance has no members.
+fn pattern_instances<'a, T>(
+    entities: &'a [T],
+    count: usize,
+    suppressed: &[u32],
+) -> Option<Vec<Option<&'a [T]>>> {
+    let mut ordinals = HashSet::new();
+    for ordinal in suppressed {
+        let ordinal = usize::try_from(*ordinal).ok()?;
+        if ordinal == 0 || ordinal >= count || !ordinals.insert(ordinal) {
+            return None;
+        }
+    }
+    let active = count - ordinals.len();
+    if entities.is_empty()
+        || active == 0
+        || active == 1 && !ordinals.is_empty()
+        || !entities.len().is_multiple_of(active)
+    {
+        return None;
+    }
+    let mut groups = entities.chunks_exact(entities.len() / active);
+    (0..count)
+        .map(|ordinal| {
+            if ordinals.contains(&ordinal) {
+                Some(None)
+            } else {
+                groups.next().map(Some)
+            }
+        })
+        .collect()
+}
+
 fn exact_rectangular_pattern_instances(
     directions: &[crate::design::sketches::SketchPatternDirection; 2],
     counts: [u32; 2],
     entities: &[&crate::design::sketches::SketchEntity],
+    suppressed: &[u32],
     linear_tolerance: f64,
 ) -> Option<Vec<Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>>> {
     let instance_count = usize::try_from(counts[0]).ok().and_then(|first| {
@@ -481,20 +525,17 @@ fn exact_rectangular_pattern_instances(
             .ok()
             .and_then(|second| first.checked_mul(second))
     });
-    let instance_count = instance_count?;
-    if instance_count == 0 || !entities.len().is_multiple_of(instance_count) {
-        return None;
-    }
-    let entity_count = entities.len() / instance_count;
-    let seed = entities.get(..entity_count)?;
-    if seed.is_empty() {
-        return None;
-    }
+    let slots = pattern_instances(entities, instance_count?, suppressed)?;
+    let seed = (*slots.first()?)?;
     let Ok(first_count) = usize::try_from(counts[0]) else {
         return None;
     };
     let mut instances = Vec::new();
-    for (position, instance) in entities.chunks_exact(entity_count).enumerate() {
+    for (position, instance) in slots.into_iter().enumerate() {
+        let Some(instance) = instance else {
+            instances.push(Vec::new());
+            continue;
+        };
         let expected = [
             match u32::try_from(position % first_count) {
                 Ok(value) => value,
@@ -683,12 +724,12 @@ fn exact_circular_pattern(
     use crate::records::sketch_relations::SketchPatternDefinition;
 
     if crate::design::relation_kinds::sole_constraint_kind(relation).is_none()
-        || crate::design::decode::sketch::sketch_pattern_neutral_state(relation) != Some(true)
         || members.len() != relation.members().len()
         || returned.len() != relation.return_members().len()
     {
         return None;
     }
+    let suppressed = crate::design::decode::sketch::sketch_pattern_suppressed_ordinals(relation)?;
     let pattern = relation.definition.pattern();
     let Some(SketchPatternDefinition::Circular {
         angle_parameter,
@@ -749,14 +790,12 @@ fn exact_circular_pattern(
         let Ok(count) = usize::try_from(evaluated_count.get()) else {
             return None;
         };
-        if patterned.is_empty() || !patterned.len().is_multiple_of(count) {
+        let Some(slots) = pattern_instances(&patterned, count, &suppressed) else {
             continue;
-        }
-        let arity = patterned.len() / count;
-        let seed = &patterned[..arity];
-        if seed.is_empty() {
+        };
+        let Some(Some(seed)) = slots.first().copied() else {
             continue;
-        }
+        };
         let first_divisor = f64::from(evaluated_count.get());
         let second_divisor = (evaluated_count.get() > 1)
             .then(|| f64::from(evaluated_count.get() - 1))
@@ -764,7 +803,8 @@ fn exact_circular_pattern(
         for divisor in [Some(first_divisor), second_divisor].into_iter().flatten() {
             let mut instances = Vec::new();
             let mut valid = true;
-            for (index, instance) in patterned.chunks_exact(arity).enumerate().skip(1) {
+            for (index, instance) in slots.iter().copied().enumerate().skip(1) {
+                let instance = instance.unwrap_or_default();
                 let index = f64_from_index(index)?;
                 let rotation = evaluated_angle.get() * index / divisor;
                 if !seed.iter().zip(instance).all(|(source, result)| {

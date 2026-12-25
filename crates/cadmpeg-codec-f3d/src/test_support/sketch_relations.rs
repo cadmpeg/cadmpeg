@@ -92,6 +92,16 @@ pub(crate) fn rectangular_grid_pattern_record(
     flags: [u8; 3],
     direction_reference_count: u32,
 ) -> Vec<u8> {
+    suppressed_grid_pattern_record(counts, distances, flags, direction_reference_count, &[])
+}
+
+pub(crate) fn suppressed_grid_pattern_record(
+    counts: [u32; 2],
+    distances: [f64; 2],
+    flags: [u8; 3],
+    direction_reference_count: u32,
+    suppressed: &[u32],
+) -> Vec<u8> {
     let mut bytes = Vec::new();
     super::lp_ascii(&mut bytes, "300");
     bytes.extend_from_slice(&10u64.to_le_bytes());
@@ -104,7 +114,11 @@ pub(crate) fn rectangular_grid_pattern_record(
     for index in 0..direction_reference_count {
         super::push_reference_u64(&mut bytes, u64::from(100 + index));
     }
-    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&u32::try_from(suppressed.len()).unwrap().to_le_bytes());
+    for ordinal in suppressed {
+        bytes.extend_from_slice(&ordinal.to_le_bytes());
+    }
     for (n, count_parameter, direction, value, distance_parameter) in [
         (counts[0], 20u64, [1.0f64, 0.0, 0.0], distances[0], 21u64),
         (counts[1], 22, [0.0, 1.0, 0.0], distances[1], 23),

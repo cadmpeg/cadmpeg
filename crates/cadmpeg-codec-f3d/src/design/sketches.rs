@@ -312,6 +312,8 @@ pub(crate) struct SketchPatternDirection {
     pub(crate) count_parameter: Option<ParameterId>,
 }
 
+/// A rectangular pattern: its rows of instances, the seed first. A suppressed
+/// instance holds no entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRectangularPattern {
     pub(crate) directions: [SketchPatternDirection; 2],
@@ -319,6 +321,8 @@ pub(crate) struct SketchRectangularPattern {
 }
 
 impl SketchRectangularPattern {
+    /// Whether the directions are perpendicular and each row holds as many
+    /// instances, each of as many entities or of none, every entity once.
     fn consistent(&self) -> bool {
         let Some(row) = self.rows.first() else {
             return false;
@@ -332,7 +336,10 @@ impl SketchRectangularPattern {
         arity != 0
             && (first[0] * second[0] + first[1] * second[1]).abs() <= EPS_FRAME_ORTHOGONALITY
             && self.rows.iter().all(|other| {
-                other.len() == row.len() && other.iter().all(|instance| instance.len() == arity)
+                other.len() == row.len()
+                    && other
+                        .iter()
+                        .all(|instance| instance.is_empty() || instance.len() == arity)
             })
             && self
                 .rows
@@ -343,6 +350,7 @@ impl SketchRectangularPattern {
     }
 }
 
+/// An instance of a circular pattern. A suppressed instance holds no entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchCircularPatternInstance {
     pub(crate) angle: NonZeroAngle,
@@ -360,14 +368,15 @@ pub(crate) struct SketchCircularPattern {
 }
 
 impl SketchCircularPattern {
+    /// Whether each instance holds as many entities as the seed or none, every
+    /// entity once and none the center.
     fn consistent(&self) -> bool {
         let mut entities = HashSet::from([&self.center]);
         !self.seed.is_empty()
             && !self.instances.is_empty()
-            && self
-                .instances
-                .iter()
-                .all(|instance| instance.entities.len() == self.seed.len())
+            && self.instances.iter().all(|instance| {
+                instance.entities.is_empty() || instance.entities.len() == self.seed.len()
+            })
             && self
                 .seed
                 .iter()
