@@ -205,12 +205,19 @@ pub(crate) fn scalar_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -
     }
     let target = cluster.object(id)?;
     match types.class_name(target.form, target.flags) {
-        Some(DOUBLE_CLASS) => {
-            View::f64_le_at(target.bytes, double_value::VALUE).filter(|value| value.is_finite())
-        }
+        Some(DOUBLE_CLASS) => double_object(cluster, types, id),
         Some(DIMENSION_CLASS) => crate::dimension::value(target.bytes),
         _ => None,
     }
+}
+
+/// Finite scalar value of a `Double Value Object`.
+pub(crate) fn double_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
+    cluster
+        .object(id)
+        .filter(|target| types.class_name(target.form, target.flags) == Some(DOUBLE_CLASS))
+        .and_then(|target| View::f64_le_at(target.bytes, double_value::VALUE))
+        .filter(|value| value.is_finite())
 }
 
 /// Three consecutive finite `f64` values starting at `at`.
