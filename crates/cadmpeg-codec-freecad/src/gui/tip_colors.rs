@@ -212,7 +212,6 @@ pub(super) fn bind(
             )?);
             faces.bind(
                 ir,
-                &request.lookups.topology,
                 plan,
                 faces.at(Spread::Each, index),
                 &appearance,

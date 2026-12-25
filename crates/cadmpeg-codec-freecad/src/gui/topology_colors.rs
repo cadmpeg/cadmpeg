@@ -124,7 +124,6 @@ pub(super) fn transfer_topology_colors(
                 .map_err(CodecError::malformed)?;
         let bound = subelements.bind(
             ir,
-            &lookups.topology,
             plan,
             subelements.at(spread, index),
             &appearance_id,

@@ -245,7 +245,7 @@ fn line(node: Node<'_, '_>, height: f64) -> Option<DrawingCurveGeometry> {
 fn numbers(text: &str) -> Option<Vec<f64>> {
     text.split(|c: char| c.is_ascii_whitespace() || c == ',')
         .filter(|part| !part.is_empty())
-        .map(|part| parse_finite(part))
+        .map(parse_finite)
         .collect()
 }
 

@@ -62,8 +62,9 @@ pub(super) enum Spread {
 }
 
 /// The subelements of one kind of the shape that an object displays.
-pub(super) struct Subelements<'s> {
+pub(super) struct Subelements<'l, 's, 'i> {
     kind: Subelement,
+    index: &'l IdIndex<'i>,
     /// The ids of the topology of each indexed subelement.
     groups: Vec<Vec<&'s str>>,
     /// The number of subelements of a shape whose bindings the model does not
@@ -72,14 +73,15 @@ pub(super) struct Subelements<'s> {
     holds_payload: bool,
 }
 
-impl<'s> Subelements<'s> {
+impl<'l, 's, 'i> Subelements<'l, 's, 'i> {
     pub(super) fn of(
         object_id: &str,
         kind: Subelement,
-        lookups: &GuiLookups<'s, '_>,
+        lookups: &'l GuiLookups<'s, 'i>,
     ) -> Result<Self, CodecError> {
         Ok(Self {
             kind,
+            index: kind.index(&lookups.topology),
             groups: displayed_shape_topology(object_id, &lookups.shapes, kind.name())?,
             unbound: lookups.unbound_count(object_id, kind.name()),
             holds_payload: lookups.shapes.holds_payload(object_id)?,
@@ -121,21 +123,19 @@ impl<'s> Subelements<'s> {
     pub(super) fn bind(
         &self,
         ir: &CadIr,
-        topology: &TopologyIndex<'_>,
         plan: &mut AppearancePlan,
         topology_ids: impl Iterator<Item = &'s str>,
         appearance: &AppearanceId,
         object_id: &str,
         mut id: impl FnMut(&AppearancePlan, &str) -> Result<AppearanceBindingId, CodecError>,
     ) -> Result<usize, CodecError> {
-        let index = self.kind.index(topology);
         let mut seen = HashSet::<_, FastBuildHasher>::default();
         let start = plan.bindings.len();
         for topology_id in topology_ids {
             if !seen.insert(topology_id) {
                 continue;
             }
-            let Some(position) = index.position(topology_id) else {
+            let Some(position) = self.index.position(topology_id) else {
                 continue;
             };
             let id = id(plan, topology_id)?;

@@ -116,7 +116,6 @@ pub(super) fn transfer_shape_appearances(
             } else {
                 faces.bind(
                     ir,
-                    &lookups.topology,
                     plan,
                     faces.at(Spread::Each, index),
                     &appearance_id,
