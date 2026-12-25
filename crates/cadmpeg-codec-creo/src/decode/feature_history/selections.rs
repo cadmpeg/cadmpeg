@@ -4,7 +4,7 @@
 use super::axes::model_feature_ids;
 use super::dependencies::{
     agreed_else_replay, agreed_feature_replay_edge_ids, agreed_feature_replay_geometry_ids,
-    AffectedSource,
+    has_named_ids, AffectedSource,
 };
 use super::outputs::CommaList;
 use crate::container::ContainerScan;
@@ -39,6 +39,12 @@ pub(in super::super) fn feature_edge_selection(
             AffectedSource::Replay => "creo:allfeatur:replay_edgs_affected",
         };
         (ids, namespace)
+    } else if has_named_ids(
+        &scan.features.affected_ids,
+        feature_id,
+        AffectedIdKind::Edges,
+    ) {
+        return Ok(None);
     } else {
         let Some(ids) = scan
             .features

@@ -258,6 +258,17 @@ pub(super) enum AffectedSource {
     Replay,
 }
 
+/// Whether a named row states the ids of `kind` that `feature_id` affects.
+pub(super) fn has_named_ids(
+    records: &[crate::feature::rows::FeatureAffectedIds],
+    feature_id: u32,
+    kind: crate::feature::rows::AffectedIdKind,
+) -> bool {
+    records
+        .iter()
+        .any(|record| record.feature_id == feature_id && record.kind == kind)
+}
+
 /// The ids of `kind` that the named rows of `feature_id` agree on, or `replay`
 /// where the feature has no such row.
 pub(super) fn agreed_else_replay<'a>(
@@ -266,10 +277,7 @@ pub(super) fn agreed_else_replay<'a>(
     kind: crate::feature::rows::AffectedIdKind,
     replay: impl FnOnce() -> Option<&'a [u32]>,
 ) -> Option<(&'a [u32], AffectedSource)> {
-    let named = records
-        .iter()
-        .any(|record| record.feature_id == feature_id && record.kind == kind);
-    if named {
+    if has_named_ids(records, feature_id, kind) {
         agreed_feature_affected_ids(records, feature_id, kind)
             .map(|ids| (ids, AffectedSource::Named))
     } else {

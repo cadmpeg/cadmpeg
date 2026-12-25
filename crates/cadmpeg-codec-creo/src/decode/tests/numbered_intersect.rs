@@ -1047,6 +1047,34 @@ fn conflicting_empty_and_nonempty_edge_selections_remain_unresolved() {
     );
 }
 
+#[test]
+fn conflicting_named_edge_rows_refuse_the_edges_of_a_legacy_round() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features
+        .legacy_rounds
+        .push(crate::legacy_feature::LegacyRoundFeature {
+            feature_id: 10,
+            radius: crate::feature::dimensions::RoundDimensionRadius::NotPresent,
+            edge_ids: Some(vec![45]),
+            offset: 0,
+        });
+    assert!(feature_edge_selection_with_service(&scan, &CadIr::empty(), 10).is_some());
+    for (offset, id) in [45, 46].into_iter().enumerate() {
+        scan.features
+            .affected_ids
+            .push(crate::feature::rows::FeatureAffectedIds {
+                feature_id: 10,
+                kind: crate::feature::rows::AffectedIdKind::Edges,
+                ids: vec![id],
+                offset,
+            });
+    }
+    assert_eq!(
+        feature_edge_selection_with_service(&scan, &CadIr::empty(), 10),
+        None
+    );
+}
+
 /// Feature 50's curve 59 between surfaces 61 and 62.
 fn generator_intersection_row() -> crate::curve::CurveTopologyRow {
     crate::curve::CurveTopologyRow {
