@@ -2612,7 +2612,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-### DR-4991A. Mirror plane recipe that names faces in several planes
+### DR-5002. Mirror plane recipe that names faces in several planes
 
 **Question.** Which face does the plane recipe of a Mirror select when no face of the preceding state repeats all its persistent names, and the faces that carry its names lie in several planes?
 
