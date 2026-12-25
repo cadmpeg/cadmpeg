@@ -907,6 +907,42 @@ fn bodies_b_face_operands_emit_face_seeds() {
 }
 
 #[test]
+fn a_face_seed_group_after_the_parameter_owners_gives_face_seeds() {
+    use crate::design_v11::body::tests::face_operand;
+
+    let circular = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        DesignFeatureKind::CPattern,
+        10,
+    );
+    for (pattern_scope, ordinal) in [
+        (circular.clone(), 1),
+        (circular, 4),
+        (scope([3, 1], [1.0, 0.0], 8, false), 5),
+    ] {
+        let mut document = Document::new([pattern_scope]).groups([group(
+            ordinal,
+            100,
+            &[101, 102],
+            DesignOperandRole::ROLE_0X10,
+        )]);
+        document
+            .records
+            .design_face_operands
+            .extend([face_operand(101, 5), face_operand(102, 6)]);
+        let stated = document.stated();
+        assert!(!stated.lost("the seeds"));
+        let FeatureOperation::Pattern(pattern) = stated.operation else {
+            panic!("typed pattern");
+        };
+        let PatternSeeds::Faces(faces) = &pattern.seeds else {
+            panic!("expected face seeds at ordinal {ordinal}");
+        };
+        assert_eq!(names(faces), [101, 102]);
+    }
+}
+
+#[test]
 fn the_optimized_compute_option_of_feature_seeds_is_read_as_adjust() {
     let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
     let construction = stored(&mut scope);

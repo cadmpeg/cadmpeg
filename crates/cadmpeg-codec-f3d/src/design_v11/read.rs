@@ -58,6 +58,7 @@ use crate::records::feature::derived_base::{
     derived_base_groups, derived_base_owner, partly_captured_owners,
 };
 use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
+use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
 use crate::records::feature::hole::DesignHoleFaceSelection;
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::owner::DesignScopeOwner;
@@ -281,6 +282,8 @@ pub(super) struct Read<'a> {
     scope: Scope<'a>,
     pub(super) unordered_sketches: BTreeSet<SketchId>,
     pub(super) unordered_profile_entities: BTreeSet<SketchEntityId>,
+    /// The component of the feature that owns each sketch, where it states one.
+    pub(super) sketch_components: HashMap<SketchId, ProductDefinitionId>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     planar_entities: &'a [SketchEntity<Planar>],
     sketch_planes: HashMap<&'a SketchId, Option<FrameValue>>,
@@ -303,6 +306,16 @@ pub(super) struct LimitReach {
     pub(super) placement: Option<Transform>,
     /// Whether the stored component of the Extrude is the one that it states.
     pub(super) own_confirmed: bool,
+}
+
+/// How an Extrude reaches the other component that holds its profile.
+pub(super) struct ProfileReach {
+    pub(super) context: PickContext,
+    /// The placement of that component in the component of the Extrude at the
+    /// pick, in millimetres.
+    pub(super) picked: Transform,
+    /// The current one, where it is finite.
+    pub(super) present: Option<Transform>,
 }
 
 /// The definitions that a design scope belongs to.
@@ -765,6 +778,7 @@ impl<'a> Read<'a> {
             scope,
             unordered_sketches: BTreeSet::new(),
             unordered_profile_entities: BTreeSet::new(),
+            sketch_components: HashMap::new(),
             sketch_entities: unique_index(planar.chain(spatial)),
             planar_entities: &sketches.entities,
             sketch_planes: sketches
@@ -1681,26 +1695,141 @@ impl<'a> Read<'a> {
             } else {
                 places.placement(home, definition).ok().flatten()
             };
-            let below = own
-                .as_ref()
-                .and_then(|own| target.path.0.strip_prefix(own.0.as_slice()))
-                .map(<[_]>::to_vec);
-            Some(match below {
-                Some(below) => PickContext::Occurrence(OccurrencePath(below)),
-                None => PickContext::InContext {
-                    assembly: DefinitionRef {
-                        definition: definition.clone(),
-                        configuration: None,
-                    },
-                    own,
-                    target: (!target.path.0.is_empty()).then_some(target.path),
-                },
-            })
+            Some(self.context_between(own, target.path))
         };
         Some(LimitReach {
             context,
             placement,
             own_confirmed,
+        })
+    }
+
+    /// The context of a pick from the component at `own` in the component at
+    /// `target`, two paths from the definition of the scope.
+    fn context_between(&self, own: Option<OccurrencePath>, target: OccurrencePath) -> PickContext {
+        let below = own
+            .as_ref()
+            .and_then(|own| target.0.strip_prefix(own.0.as_slice()))
+            .map(<[_]>::to_vec);
+        match below {
+            Some(below) => PickContext::Occurrence(OccurrencePath(below)),
+            None => PickContext::InContext {
+                assembly: DefinitionRef {
+                    definition: self.scope.definition.clone(),
+                    configuration: None,
+                },
+                own,
+                target: (!target.0.is_empty()).then_some(target),
+            },
+        }
+    }
+
+    /// The sketch that `pick` selects, whole or in part.
+    pub(super) fn picked_sketch<'p>(&self, pick: &'p Picked) -> Option<&'p SketchId>
+    where
+        'a: 'p,
+    {
+        match &pick.target {
+            PickTarget::Sketch(sketch)
+            | PickTarget::SketchRegion { sketch, .. }
+            | PickTarget::Native {
+                within: Some(NativeOwner::Sketch(sketch)),
+            } => Some(sketch),
+            PickTarget::SketchEntity(id) => self
+                .planar_entities
+                .iter()
+                .find(|entity| entity.id == *id)
+                .map(|entity| &entity.sketch),
+            _ => None,
+        }
+    }
+
+    /// Whether, by `agree`, each component that the Extrude and the sketches of
+    /// `picks` can lie in stands as one of `stored` holds it, and each of
+    /// `stored` holds a sketch of `picks`. `component` is that of the Extrude,
+    /// where it states one. A sketch of that component needs no placement, and
+    /// where every sketch of `picks` lies in it, `stored` alone decides.
+    pub(super) fn profiles_stand(
+        &self,
+        stored: &[DesignProfilePlaces],
+        component: Option<&ProductDefinitionId>,
+        picks: &[Picked],
+        agree: impl Fn(Transform, Transform) -> bool,
+    ) -> bool {
+        let Scope {
+            definition,
+            places: held,
+            ..
+        } = self.scope;
+        let stands = |places: &DesignProfilePlaces, sketch: Option<&ProductDefinitionId>| {
+            let (Some(picked), Some(own), Some(sources)) = (
+                places.source.placement_in(&places.own),
+                held.present_placements(&places.own.keys, component, definition),
+                held.present_placements(&places.source.keys, sketch, definition),
+            ) else {
+                return false;
+            };
+            own.iter().all(|own| {
+                own.try_inverse_affine().is_ok_and(|inverse| {
+                    sources.iter().all(|source| {
+                        inverse
+                            .compose(*source)
+                            .is_ok_and(|present| agree(present, picked))
+                    })
+                })
+            })
+        };
+        let elsewhere = picks
+            .iter()
+            .map(|pick| {
+                self.picked_sketch(pick)
+                    .and_then(|sketch| self.sketch_components.get(sketch))
+            })
+            .filter(|sketch| component.is_none() || *sketch != component)
+            .collect::<Vec<_>>();
+        if elsewhere.is_empty() {
+            return stored.iter().all(|places| stands(places, None));
+        }
+        stored
+            .iter()
+            .all(|places| elsewhere.iter().any(|sketch| stands(places, *sketch)))
+            && elsewhere
+                .iter()
+                .all(|sketch| stored.iter().any(|places| stands(places, *sketch)))
+    }
+
+    /// How an Extrude of `component`, or of the definition of the scope,
+    /// reaches the component of `places` that holds every sketch of `picks`.
+    /// `None` where the components of the design and `places` do not agree.
+    pub(super) fn profile_reach(
+        &self,
+        places: &DesignProfilePlaces,
+        component: Option<&ProductDefinitionId>,
+        picks: &[Picked],
+    ) -> Option<ProfileReach> {
+        let Scope {
+            definition,
+            places: held,
+            ..
+        } = self.scope;
+        let own = held.named_since(&places.own.keys, definition)?;
+        let source = held.named_since(&places.source.keys, definition)?;
+        let holds = |pick: &Picked| {
+            self.picked_sketch(pick).is_some_and(|sketch| {
+                self.sketch_components.get(sketch).unwrap_or(definition) == source.definition
+            })
+        };
+        if own.definition != component.unwrap_or(definition) || !picks.iter().all(holds) {
+            return None;
+        }
+        let present = own
+            .placement
+            .zip(source.placement)
+            .and_then(|(own, source)| own.try_inverse_affine().ok()?.compose(source).ok());
+        Some(ProfileReach {
+            context: self.context_between(Some(own.path), source.path),
+            picked: places.source.placement_in(&places.own)?,
+            present,
         })
     }
 
@@ -2768,7 +2897,7 @@ impl<'a> Read<'a> {
     }
 
     /// The geometry of the entity `slot` of `state`.
-    fn input(
+    pub(super) fn input(
         scope: &'a DesignParameterScope,
         state: i64,
         entity: DesignGroupEntity,
@@ -3086,6 +3215,18 @@ impl<'a> Read<'a> {
         })?;
         let key = (native_stream(&scope.id)?, profile.entity_id.suffix());
         *self.index.sketch_placements.get(&key)?
+    }
+
+    /// The unit normal of the sketch whose entity container is `sketch` in the
+    /// stream of `scope`.
+    pub(super) fn sketch_normal(
+        &self,
+        scope: &'a DesignParameterScope,
+        sketch: u64,
+    ) -> Option<Vector3> {
+        let key = (native_stream(&scope.id)?, sketch);
+        let rows = (*self.index.sketch_placements.get(&key)?)?.transform();
+        Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()
     }
 
     /// The profile that `group` selects: the sketch or its regions, where the

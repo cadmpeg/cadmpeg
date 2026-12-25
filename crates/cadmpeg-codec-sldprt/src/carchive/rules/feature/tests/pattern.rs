@@ -183,6 +183,24 @@ fn mirror_patterns_read_the_seed_list() {
 }
 
 #[test]
+fn a_mirror_pattern_keeps_what_its_plane_names() {
+    use crate::carchive::reader::WalkedEntity;
+
+    let mut bytes = pattern_head("moMirrorPattern_c");
+    // A pointer to an earlier plane component.
+    bytes.extend(15_u16.to_le_bytes());
+    read_pattern(&bytes, "moMirrorPattern_c", |reader| {
+        reader.positions.insert(15, 1);
+        reader.entities.insert(1, Some(WalkedEntity::Datum(5)));
+        super::super::pattern::featpattern(reader).unwrap();
+        let [mirror] = &reader.mirrors[..] else {
+            panic!("one mirror")
+        };
+        assert_eq!(mirror.plane, WalkedEntity::Datum(5));
+    });
+}
+
+#[test]
 fn stopped_circular_patterns_remove_only_their_seed_list() {
     for class in ["moLPattern_c", "moCirPattern_c", "moMirrorPattern_c"] {
         let bytes = pattern_head(class);

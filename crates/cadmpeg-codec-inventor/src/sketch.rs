@@ -15,11 +15,12 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 
-use crate::compact_matrix::CompactMatrix;
+use crate::compact_matrix::{CompactMatrix, TRANSFORM_PREFIX};
 use crate::pmdc::{
-    content_header, inventor_id, reference_list, state_content_header, Cursor, PmDcContentHeader,
+    content_header, inventor_id, reference_list, state_content_header, PmDcContentHeader,
     PmDcReference, PmDcReferenceList,
 };
+use crate::reader::Cursor;
 use crate::record_identity::{push_record, Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RseInventory, SegmentKind};
@@ -235,6 +236,7 @@ const CIRCLE_STATE_FULL: u8 = 1;
 
 pub(crate) mod member_curve;
 pub(crate) mod spline;
+pub(crate) mod stored_curve;
 
 pub(crate) const SKETCH_TYPE: [u8; 16] = inventor_id(0x9087_4d11);
 pub(crate) const TRANSFORM_TYPE: [u8; 16] = inventor_id(0x9087_4d18);
@@ -781,8 +783,6 @@ impl TryFrom<PointTailWire> for PointTail {
     }
 }
 
-const TRANSFORM_PREFIX: u32 = 0x203;
-
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "PmDcTransformPayloadWire")]
 pub(crate) struct PmDcTransformPayload {
@@ -1031,7 +1031,7 @@ pub(crate) fn inventory(
                     }
                 }
                 SketchRecordTag::EdgeItem => {
-                    match projection::parse_edge_item(ctx, record.payload, version) {
+                    match projection::parse_edge_item(record.payload, version) {
                         Ok(value) => push_record(
                             ctx,
                             &mut inventory.edge_items,
@@ -1338,23 +1338,8 @@ fn parse_entity(
     })
 }
 
-fn point2(cursor: &mut Cursor<'_>, field: &str) -> Result<[FiniteReal; 2], CodecError> {
-    Ok([
-        cursor.f64(&format!("{field} u"))?,
-        cursor.f64(&format!("{field} v"))?,
-    ])
-}
-
-fn point3(cursor: &mut Cursor<'_>, field: &str) -> Result<[FiniteReal; 3], CodecError> {
-    Ok([
-        cursor.f64(&format!("{field} x"))?,
-        cursor.f64(&format!("{field} y"))?,
-        cursor.f64(&format!("{field} z"))?,
-    ])
-}
-
 fn parse_point(cursor: &mut Cursor<'_>, version: u8) -> Result<PmDcSketchEntityKind, CodecError> {
-    let position = point2(cursor, "sketch point")?;
+    let position = cursor.f64_array("sketch point")?;
     let endpoint_of = reference_list(cursor, 2, "point endpoint-of list")?;
     let center_of = reference_list(cursor, 2, "point center-of list")?;
     let tail = point_tail::parse_tail(cursor, version)?;
@@ -1371,18 +1356,14 @@ fn edge_prefix(
     fixed_tail: usize,
     field: &str,
 ) -> Result<(PmDcReferenceList, Vec<PmDcReferenceList>), CodecError> {
-    let points = reference_list(cursor, 2, &format!("{field} point list"))?;
+    let points = reference_list(cursor, 2, "edge point list")?;
     let mut auxiliary = Vec::new();
     let tail8 = fixed_tail
         .checked_add(8)
         .ok_or_else(|| CodecError::malformed("Inventor edge tail size overflow"))?;
     if cursor.remaining() >= tail8 && cursor.peek_u32("edge auxiliary-list marker")? == 0x3000_0002
     {
-        auxiliary.push(reference_list(
-            cursor,
-            2,
-            &format!("{field} auxiliary list 0"),
-        )?);
+        auxiliary.push(reference_list(cursor, 2, "edge auxiliary list")?);
     } else if cursor.remaining() >= tail8 {
         let gate = [
             cursor.u32("edge list gate 0")?,
@@ -1398,19 +1379,11 @@ fn edge_prefix(
                 )));
             }
         }
-        auxiliary.push(reference_list(
-            cursor,
-            2,
-            &format!("{field} auxiliary list 0"),
-        )?);
+        auxiliary.push(reference_list(cursor, 2, "edge auxiliary list")?);
         if cursor.remaining() >= tail8
             && cursor.peek_u32("edge auxiliary-list marker")? == 0x3000_0002
         {
-            auxiliary.push(reference_list(
-                cursor,
-                2,
-                &format!("{field} auxiliary list 1"),
-            )?);
+            auxiliary.push(reference_list(cursor, 2, "edge auxiliary list")?);
         }
     }
     close_edge_prefix(cursor, fixed_tail, field, points, auxiliary)
@@ -1434,8 +1407,8 @@ fn close_edge_prefix(
 
 fn parse_line(cursor: &mut Cursor<'_>) -> Result<PmDcSketchEntityKind, CodecError> {
     let (points, auxiliary) = edge_prefix(cursor, 32, "line")?;
-    let origin = point2(cursor, "line origin")?;
-    let direction = point2(cursor, "line direction")?;
+    let origin = cursor.f64_array("line origin")?;
+    let direction = cursor.f64_array("line direction")?;
     Ok(PmDcSketchEntityKind::Line {
         points,
         auxiliary,
@@ -1464,7 +1437,7 @@ fn parse_circle(cursor: &mut Cursor<'_>) -> Result<PmDcSketchEntityKind, CodecEr
 fn parse_ellipse(cursor: &mut Cursor<'_>) -> Result<PmDcSketchEntityKind, CodecError> {
     let (points, auxiliary) = edge_prefix(cursor, 37, "ellipse")?;
     let center = cursor.reference("ellipse center reference")?;
-    let major_direction = point2(cursor, "ellipse major direction")?;
+    let major_direction = cursor.f64_array("ellipse major direction")?;
     let major_radius = cursor.f64("ellipse major radius")?;
     let minor_radius = cursor.f64("ellipse minor radius")?;
     let state = cursor.u8("ellipse state")?;
@@ -1488,15 +1461,7 @@ fn parse_ellipse(cursor: &mut Cursor<'_>) -> Result<PmDcSketchEntityKind, CodecE
 fn parse_transform(source: View<'_>, version: u8) -> Result<PmDcTransformPayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
-    let prefix_present = cursor.peek_u32("transform prefix")? == TRANSFORM_PREFIX;
-    if prefix_present {
-        cursor.u32("transform prefix")?;
-    }
-    let value_mask = cursor.u16("transform value mask")?;
-    let zero_mask = cursor.u16("transform zero mask")?;
-    let matrix = CompactMatrix::try_new(value_mask, zero_mask, |_| {
-        cursor.f64("transform explicit value")
-    })?;
+    let (prefix_present, matrix) = cursor.prefixed_matrix()?;
     cursor.finish("transform")?;
     Ok(PmDcTransformPayload {
         save_version_major: version,
@@ -1520,7 +1485,7 @@ fn parse_direction(source: View<'_>, version: u8) -> Result<PmDcDirectionPayload
             )));
         }
     };
-    let direction = point3(&mut cursor, "direction vector")?;
+    let direction = cursor.f64_array("direction vector")?;
     cursor.finish("direction")?;
     Ok(PmDcDirectionPayload {
         save_version_major: version,
@@ -1532,39 +1497,13 @@ fn parse_direction(source: View<'_>, version: u8) -> Result<PmDcDirectionPayload
     })
 }
 
-fn map_header(
-    cursor: &mut Cursor<'_>,
-    field: &str,
-) -> Result<(usize, Option<[u32; 2]>), CodecError> {
-    let marker = [
-        cursor.u16("constraint map marker 0")?,
-        cursor.u16("constraint map marker 1")?,
-    ];
-    if marker != [6, 0x3000] {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor PmDc {field} marker is {marker:?}"
-        )));
-    }
-    let count = usize::try_from(cursor.u32("constraint map count")?)
-        .map_err(|_| CodecError::Malformed("Inventor numeric value exceeds target range".into()))?;
-    let metadata = (count != 0)
-        .then(|| {
-            Ok::<_, CodecError>([
-                cursor.u32("constraint map metadata 0")?,
-                cursor.u32("constraint map metadata 1")?,
-            ])
-        })
-        .transpose()?;
-    Ok((count, metadata))
-}
-
 fn reference_scalar_map(cursor: &mut Cursor<'_>) -> Result<PmDcReferenceScalarMap, CodecError> {
-    let (count, metadata) = map_header(cursor, "constraint scalar map")?;
+    let (count, metadata) = cursor.list_head(6, 12, "constraint scalar map", Cursor::u32_array)?;
     let mut entries = Vec::new();
-    for index in 0..count {
+    for _ in 0..count {
         entries.push((
             cursor.reference("constraint scalar-map key")?,
-            cursor.f64(&format!("constraint scalar-map value {index}"))?,
+            cursor.f64("constraint scalar-map value")?,
         ));
     }
     PmDcReferenceScalarMap::new(metadata, entries).ok_or_else(|| {
@@ -1573,7 +1512,8 @@ fn reference_scalar_map(cursor: &mut Cursor<'_>) -> Result<PmDcReferenceScalarMa
 }
 
 fn reference_pair_map(cursor: &mut Cursor<'_>) -> Result<PmDcReferencePairMap, CodecError> {
-    let (count, metadata) = map_header(cursor, "constraint reference map")?;
+    let (count, metadata) =
+        cursor.list_head(6, 8, "constraint reference map", Cursor::u32_array)?;
     let mut entries = Vec::new();
     for _ in 0..count {
         entries.push((
@@ -1708,13 +1648,13 @@ fn parse_constraint(
             value: cursor.u32("distance dimension value")?,
             first: cursor.reference("distance dimension first reference")?,
             second: cursor.reference("distance dimension second reference")?,
-            values: f64_array(&mut cursor, "distance dimension values")?,
+            values: cursor.f64_array("distance dimension values")?,
         },
         SketchConstraintTag::Angle => PmDcSketchConstraintKind::Angle {
             value: cursor.u32("angle dimension value")?,
             first: cursor.reference("angle dimension first reference")?,
             second: cursor.reference("angle dimension second reference")?,
-            values: f64_array(&mut cursor, "angle dimension values")?,
+            values: cursor.f64_array("angle dimension values")?,
             flags: cursor.u16("angle dimension flags")?,
         },
         SketchConstraintTag::Midpoint => PmDcSketchConstraintKind::Midpoint {
@@ -1769,7 +1709,7 @@ fn parse_constraint(
                 value,
                 reference,
                 vertex,
-                position: f64_array(&mut cursor, "polygon control vertex position")?,
+                position: cursor.f64_array("polygon control vertex position")?,
                 flags: cadmpeg_ir::native::bytes::NativeBytes::new([
                     cursor.u8("polygon control first flag")?,
                     cursor.u8("polygon control second flag")?,
@@ -1794,17 +1734,6 @@ fn parse_constraint(
         header,
         kind,
     })
-}
-
-fn f64_array<const N: usize>(
-    cursor: &mut Cursor<'_>,
-    field: &str,
-) -> Result<[FiniteReal; N], CodecError> {
-    let mut values = [FiniteReal::ZERO; N];
-    for value in &mut values {
-        *value = cursor.f64(field)?;
-    }
-    Ok(values)
 }
 
 fn distance_constraint_fields(
@@ -2013,12 +1942,7 @@ pub(crate) fn project(
     let mut placed_by_sketch = HashMap::<_, Vec<usize>>::new();
     let mut definitions = HashMap::<_, Vec<_>>::new();
     for entity in &inventory.entities {
-        if matches!(
-            entity.kind,
-            PmDcSketchEntityKind::Line { .. }
-                | PmDcSketchEntityKind::Circle { .. }
-                | PmDcSketchEntityKind::Ellipse { .. }
-        ) {
+        if curve::is_curve(entity) {
             definitions
                 .entry((
                     entity.identity.segment_token.as_str(),
@@ -4493,12 +4417,7 @@ fn raw_block_definition_curves<'a>(
         .filter(|entity| {
             entity.identity.segment_token == instance.identity.segment_token
                 && entity.sketch.index() == definition.index()
-                && matches!(
-                    entity.kind,
-                    PmDcSketchEntityKind::Line { .. }
-                        | PmDcSketchEntityKind::Circle { .. }
-                        | PmDcSketchEntityKind::Ellipse { .. }
-                )
+                && curve::is_curve(entity)
         })
         .collect()
 }
@@ -4507,7 +4426,9 @@ fn raw_block_definition_curves<'a>(
 /// associative id that a block instance gives its placed geometry.
 ///
 /// Full circles come first, one id each. Each other curve then takes one id,
-/// followed by one id for each of its two end points that has none yet.
+/// followed by one id for each of its two end points that has none yet. The
+/// ids that an ellipse, a spline, or a member curve takes are not known, so a
+/// definition that holds one gives no offsets.
 pub(crate) fn block_curve_offsets(curves: &[&PmDcSketchEntity]) -> Option<Vec<u32>> {
     let full_circle = |entity: &PmDcSketchEntity| {
         matches!(
@@ -6625,6 +6546,7 @@ pub(crate) mod tests {
 
     mod amdc;
     mod axis_distance;
+    mod block_splines;
     mod box_member;
     mod carrier_conflict;
     mod circle_center;

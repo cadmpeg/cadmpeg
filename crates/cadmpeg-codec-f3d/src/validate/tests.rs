@@ -52,6 +52,7 @@ mod extrude_limit_faces;
 mod extrude_member;
 mod extrude_omitted_offset;
 mod extrude_operation_state;
+mod extrude_profile_places;
 mod extrude_prologue_offsets;
 mod face_boundary;
 mod face_group;

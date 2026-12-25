@@ -21,6 +21,7 @@ use crate::native::{
     ComponentInstanceRecord, DatabaseReferenceRecord, DesignViewRepresentationRecord,
     DesignViewVisibilityOffRecord,
 };
+use crate::reader::Cursor;
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::records::RseRecordTable;
 use crate::rse::{RecordReferenceTargets, RseInventory, SegmentDescriptor, SegmentKind};
@@ -926,7 +927,7 @@ fn component_instances(
 /// Reads a component reference record and returns its database-reference
 /// index.
 fn parse_component_reference(payload: View<'_>, version: u8) -> Result<u32, CodecError> {
-    let mut cursor = Cursor::new(payload);
+    let mut cursor = Cursor::scoped("Inventor", payload);
     cursor.u32("component reference header value")?;
     cursor.u16("component reference header id")?;
     cursor.version_word(
@@ -937,7 +938,7 @@ fn parse_component_reference(payload: View<'_>, version: u8) -> Result<u32, Code
     cursor.u8("component reference state")?;
     cursor.u32("component reference value")?;
     if !cursor
-        .remaining("component reference suffix")?
+        .rest("component reference suffix")?
         .window()
         .is_empty()
     {
@@ -953,7 +954,7 @@ fn parse_component_instance(
     payload: View<'_>,
     version: u8,
 ) -> Result<ComponentInstance, CodecError> {
-    let mut cursor = Cursor::new(payload);
+    let mut cursor = Cursor::scoped("Inventor", payload);
     cursor.u32("component instance header value")?;
     let header_id = cursor.u16("component instance header id")?;
     cursor.version_word(
@@ -962,7 +963,7 @@ fn parse_component_instance(
     )?;
     let component_reference = cursor.u32("component instance component reference")?;
     cursor.u32("component instance state")?;
-    cursor.transform()?;
+    cursor.prefixed_matrix()?;
     cursor.skip(
         COMPONENT_INSTANCE_STATE_LEN,
         "component instance state bytes",
@@ -975,7 +976,7 @@ fn parse_component_instance(
     cursor.u32("component instance state word")?;
     cursor.u32("component instance state word")?;
     if !cursor
-        .remaining("component instance suffix")?
+        .rest("component instance suffix")?
         .window()
         .is_empty()
     {
@@ -1001,7 +1002,7 @@ fn parse_occurrence<'a>(
     version: u8,
 ) -> Result<AssemblyOccurrence, CodecError> {
     let words = stores_version_words(version);
-    let mut cursor = Cursor::new(payload);
+    let mut cursor = Cursor::scoped("Inventor", payload);
     let header_value = cursor.u32("occurrence header value")?;
     let header_id = cursor.u16("occurrence header id")?;
     cursor.version_word(words, "occurrence header version word")?;
@@ -1022,32 +1023,14 @@ fn parse_occurrence<'a>(
     cursor.version_word(words, "occurrence state version word")?;
     cursor.version_word(words, "occurrence state version word")?;
     let state = [first_state, cursor.i32("occurrence state")?];
-    require(
-        cursor.u32("occurrence relation-list marker")?,
-        0x3000_0002,
-        "occurrence relation-list marker",
-    )?;
-    require(
-        cursor.u32("occurrence relation-list count")?,
-        0,
-        "occurrence relation-list count",
-    )?;
+    if !cursor.words("occurrence relation list")?.is_empty() {
+        return Err(CodecError::malformed(
+            "Inventor occurrence relation list has entries",
+        ));
+    }
     cursor.version_word(words, "occurrence ordinal-key version word")?;
     let ordinal_key = cursor.u32("occurrence ordinal key")?;
-    require(
-        cursor.u32("occurrence related-list marker")?,
-        0x3000_0002,
-        "occurrence related-list marker",
-    )?;
-    let related_count = cursor.count32("occurrence related-list count", 65_536)?;
-    let mut related_references = Vec::new();
-    if related_count != 0 {
-        cursor.u32("occurrence related-list metadata")?;
-        cursor.u32("occurrence related-list metadata")?;
-        for _ in 0..related_count {
-            related_references.push(cursor.u32("occurrence related reference")?);
-        }
-    }
+    let related_references = cursor.words("occurrence related list")?;
     let child_reference = cursor.u32("occurrence child reference")?;
     let identity_mode = cursor.u16("occurrence identity mode")?;
     let occurrence_id = cursor.u32("occurrence id")?;
@@ -1064,7 +1047,7 @@ fn parse_occurrence<'a>(
             u32::from(IDENTITY_MODE_LABEL),
             "occurrence identity mode",
         )?;
-        let label = cursor.utf16(ctx, "occurrence record label", 256)?;
+        let label = cursor.utf16_max(ctx, "occurrence record label", 256)?;
         if label != "DCx" {
             return Err(CodecError::malformed(format_args!(
                 "Inventor occurrence record label is {label:?}, expected \"DCx\""
@@ -1077,7 +1060,7 @@ fn parse_occurrence<'a>(
         )?;
         cursor.version_word(words, "occurrence trailer version word")?;
     }
-    if !cursor.remaining("occurrence suffix")?.window().is_empty() {
+    if !cursor.rest("occurrence suffix")?.window().is_empty() {
         return Err(CodecError::Malformed(
             "Inventor occurrence record has trailing bytes".into(),
         ));
@@ -1105,7 +1088,7 @@ fn parse_placement<'a>(
     version: u8,
 ) -> Result<AssemblyPlacement<'a>, CodecError> {
     let words = stores_version_words(version);
-    let mut cursor = Cursor::new(payload);
+    let mut cursor = Cursor::scoped("Inventor", payload);
     let _header_value = cursor.u32("placement header value")?;
     let header_id = cursor.u16("placement header id")?;
     cursor.version_word(words, "placement header version word")?;
@@ -1113,14 +1096,14 @@ fn parse_placement<'a>(
     let attribute_reference = cursor.u32("placement attribute reference")?;
     let state = cursor.u8("placement state")?;
     cursor.version_word(words, "placement transform version word")?;
-    let (transform_prefix, transform) = cursor.transform()?;
+    let (transform_prefix, transform) = cursor.prefixed_matrix()?;
     if stores_component_instances(version) {
         let graphics_index = cursor.u32("placement graphics index")?;
         cursor.u32("placement graphics value")?;
         cursor.u32("placement graphics value")?;
         let object_reference = cursor.u32("placement object reference")?;
         let occurrence_id = cursor.u32("placement occurrence id")?;
-        let suffix = cursor.remaining("placement suffix")?;
+        let suffix = cursor.rest("placement suffix")?;
         return Ok(AssemblyPlacement {
             segment_token: String::new(),
             record_ordinal: 0,
@@ -1142,13 +1125,13 @@ fn parse_placement<'a>(
     let graphics_state = cursor.u8("placement graphics state")?;
     let occurrence_id = cursor.u32("placement occurrence id")?;
     let reference_form = {
-        let mut peek = cursor.source;
+        let mut peek = cursor.view;
         matches!(peek.u32_le(), Some(word) if word & 0x8000_0000 != 0)
     };
     if reference_form {
         cursor.u32("placement identity reference")?;
     } else {
-        let label = cursor.utf16(ctx, "placement record label", 256)?;
+        let label = cursor.utf16_max(ctx, "placement record label", 256)?;
         if label != "GRx" {
             return Err(CodecError::malformed(format_args!(
                 "Inventor placement record label is {label:?}, expected \"GRx\""
@@ -1161,7 +1144,9 @@ fn parse_placement<'a>(
         )?;
         if words {
             cursor.version_word(words, "placement graphics version word")?;
-            let offset = cursor.payload_offset("placement graphics offset")?;
+            let offset = u32::try_from(cursor.position()).map_err(|_| {
+                CodecError::malformed("Inventor placement graphics offset is above 32 bits")
+            })?;
             require(
                 cursor.u32("placement graphics offset")?,
                 offset,
@@ -1177,7 +1162,7 @@ fn parse_placement<'a>(
         occurrence_id,
         "placement repeated occurrence id",
     )?;
-    let suffix = cursor.remaining("placement suffix")?;
+    let suffix = cursor.rest("placement suffix")?;
     Ok(AssemblyPlacement {
         segment_token: String::new(),
         record_ordinal: 0,
@@ -1210,35 +1195,16 @@ fn parse_design_view_representation<'a>(
     payload: View<'a>,
     version: u8,
 ) -> Result<DesignViewRepresentation<'a>, CodecError> {
-    let mut cursor = Cursor::new(payload);
+    let mut cursor = Cursor::scoped("Inventor", payload);
     let _header_value = cursor.u32("design-view representation header value")?;
     let _kind = cursor.u16("design-view representation kind")?;
     cursor.version_word(
         stores_version_words(version),
         "design-view representation version word",
     )?;
-    let name = cursor.utf16(ctx, "design-view representation name", 65_536)?;
-    require(
-        u32::from(cursor.u16("design-view representation member-list marker")?),
-        2,
-        "design-view representation member-list marker",
-    )?;
-    require(
-        u32::from(cursor.u16("design-view representation member-list signature")?),
-        0x3000,
-        "design-view representation member-list signature",
-    )?;
-    let member_count = cursor.count32("design-view representation member count", 65_536)?;
-    let mut member_references = Vec::new();
-    if member_count != 0 {
-        cursor.u32("design-view representation member-list metadata")?;
-        cursor.u32("design-view representation member-list metadata")?;
-        cursor.require_words(member_count, "design-view representation members")?;
-        for _ in 0..member_count {
-            member_references.push(cursor.u32("design-view representation member reference")?);
-        }
-    }
-    let suffix = cursor.remaining("design-view representation suffix")?;
+    let name = cursor.utf16_max(ctx, "design-view representation name", 65_536)?;
+    let member_references = cursor.words("design-view representation member list")?;
+    let suffix = cursor.rest("design-view representation suffix")?;
     Ok(DesignViewRepresentation {
         segment_token: String::new(),
         record_ordinal: 0,
@@ -1258,19 +1224,17 @@ fn parse_visibility_off<'a>(
     positions: Option<&RecordReferenceTargets>,
     token: &str,
 ) -> Result<DesignViewVisibilityOff<'a>, CodecError> {
-    let mut cursor = Cursor::new(payload);
+    let mut cursor = Cursor::scoped("Inventor", payload);
     let _header_value = cursor.u32("design-view visibility header value")?;
     let _kind = cursor.u16("design-view visibility kind")?;
     cursor.version_word(
         stores_version_words(version),
         "design-view visibility version word",
     )?;
-    let after_header = cursor.source;
-    let marker = cursor.u16("design-view visibility member-list marker")?;
-    if marker != 2 {
-        let mut cursor = Cursor::new(after_header);
+    let mut marker = cursor;
+    if marker.u16("design-view visibility member-list marker")? != 2 {
         let reference = cursor.u32("design-view visibility path reference")?;
-        let value = cursor.state_byte("design-view visibility value")?;
+        let value = u8::from(cursor.boolean("design-view visibility value")?);
         let ordinal = positions
             .and_then(|positions| positions.resolve(token, reference))
             .ok_or_else(|| {
@@ -1283,7 +1247,7 @@ fn parse_visibility_off<'a>(
                 "Inventor design-view visibility path reference {reference:#010x} selects no occurrence path"
             ))
         })?;
-        let suffix = cursor.remaining("design-view visibility suffix")?;
+        let suffix = cursor.rest("design-view visibility suffix")?;
         return Ok(DesignViewVisibilityOff {
             segment_token: String::new(),
             record_ordinal: 0,
@@ -1293,26 +1257,14 @@ fn parse_visibility_off<'a>(
             suffix,
         });
     }
-    require(
-        u32::from(cursor.u16("design-view visibility member-list signature")?),
-        0x3000,
-        "design-view visibility member-list signature",
-    )?;
-    let member_count = cursor.count32("design-view visibility member count", 65_536)?;
-    if member_count == 0 {
+    let occurrence_path = cursor.words("design-view visibility member list")?;
+    if occurrence_path.is_empty() {
         return Err(CodecError::malformed(
             "Inventor design-view visibility record names no occurrence",
         ));
     }
-    cursor.u32("design-view visibility member-list metadata")?;
-    cursor.u32("design-view visibility member-list metadata")?;
-    cursor.require_words(member_count, "design-view visibility occurrence path")?;
-    let mut occurrence_path = Vec::new();
-    for _ in 0..member_count {
-        occurrence_path.push(cursor.u32("design-view visibility occurrence key")?);
-    }
-    let value = cursor.state_byte("design-view visibility value")?;
-    let suffix = cursor.remaining("design-view visibility suffix")?;
+    let value = u8::from(cursor.boolean("design-view visibility value")?);
+    let suffix = cursor.rest("design-view visibility suffix")?;
     Ok(DesignViewVisibilityOff {
         segment_token: String::new(),
         record_ordinal: 0,
@@ -1328,52 +1280,35 @@ fn parse_occurrence_path(
     payload: View<'_>,
     version: u8,
 ) -> Result<(Vec<u32>, View<'_>), CodecError> {
-    let mut cursor = Cursor::new(payload);
+    let mut cursor = Cursor::scoped("Inventor", payload);
     cursor.u32("occurrence path header value")?;
     cursor.u16("occurrence path header id")?;
     cursor.version_word(
         stores_version_words(version),
         "occurrence path version word",
     )?;
-    require(
-        u32::from(cursor.u16("occurrence path list marker")?),
-        2,
-        "occurrence path list marker",
-    )?;
-    require(
-        u32::from(cursor.u16("occurrence path list signature")?),
-        0x3000,
-        "occurrence path list signature",
-    )?;
-    let key_count = cursor.count32("occurrence path key count", 65_536)?;
-    if key_count == 0 {
+    let keys = cursor.words("occurrence path list")?;
+    if keys.is_empty() {
         return Err(CodecError::malformed(
             "Inventor occurrence path record names no occurrence",
         ));
     }
-    cursor.u32("occurrence path list metadata")?;
-    cursor.u32("occurrence path list metadata")?;
-    cursor.require_words(key_count, "occurrence path keys")?;
-    let mut keys = Vec::new();
-    for _ in 0..key_count {
-        keys.push(cursor.u32("occurrence path key")?);
-    }
-    let tail = cursor.remaining("occurrence path tail")?;
+    let tail = cursor.rest("occurrence path tail")?;
     Ok((keys, tail))
 }
 
 fn parse_grounding(payload: View<'_>, version: u8) -> Result<OccurrenceGrounding<'_>, CodecError> {
     let words = stores_version_words(version);
-    let mut cursor = Cursor::new(payload);
+    let mut cursor = Cursor::scoped("Inventor", payload);
     let header_value = cursor.u32("occurrence grounding header value")?;
     let header_id = cursor.u16("occurrence grounding header id")?;
     cursor.version_word(words, "occurrence grounding header version word")?;
     let next_reference = cursor.u32("occurrence grounding next reference")?;
     let flags = cursor.u32("occurrence grounding flags")?;
     cursor.version_word(words, "occurrence grounding flags version word")?;
-    let suffix = cursor.remaining("occurrence grounding suffix")?;
+    let suffix = cursor.rest("occurrence grounding suffix")?;
     let placement_key = if version == 10 && suffix.remaining() >= 2 * std::mem::size_of::<u32>() {
-        let mut fields = Cursor::new(suffix);
+        let mut fields = Cursor::scoped("Inventor", suffix);
         fields.u32("component state value")?;
         Some(fields.u32("component placement key")?)
     } else {
@@ -1391,121 +1326,13 @@ fn parse_grounding(payload: View<'_>, version: u8) -> Result<OccurrenceGrounding
     })
 }
 
-struct Cursor<'a> {
-    source: View<'a>,
-}
-
-impl<'a> Cursor<'a> {
-    const fn new(source: View<'a>) -> Self {
-        Self { source }
-    }
-
-    fn u8(&mut self, field: &'static str) -> Result<u8, CodecError> {
-        crate::reader::u8(&mut self.source, field)
-    }
-
-    fn u16(&mut self, field: &'static str) -> Result<u16, CodecError> {
-        crate::reader::u16(&mut self.source, field)
-    }
-
-    fn u32(&mut self, field: &'static str) -> Result<u32, CodecError> {
-        crate::reader::u32(&mut self.source, field)
-    }
-
-    fn i32(&mut self, field: &'static str) -> Result<i32, CodecError> {
-        crate::reader::i32(&mut self.source, field)
-    }
-
+impl Cursor<'_> {
     /// Reads one u32 version word when the segment version stores it.
     fn version_word(&mut self, stored: bool, field: &'static str) -> Result<(), CodecError> {
         if stored {
             self.u32(field)?;
         }
         Ok(())
-    }
-
-    /// Skips `len` bytes.
-    fn skip(&mut self, len: usize, field: &'static str) -> Result<(), CodecError> {
-        self.source
-            .skip(len)
-            .ok_or_else(|| CodecError::malformed(format_args!("truncated Inventor {field}")))
-    }
-
-    /// The offset of the next unread byte from the start of the record payload.
-    fn payload_offset(&self, field: &'static str) -> Result<u32, CodecError> {
-        self.source
-            .position()
-            .checked_sub(self.source.start())
-            .and_then(|offset| u32::try_from(offset).ok())
-            .ok_or_else(|| CodecError::malformed(format_args!("Inventor {field} is out of range")))
-    }
-
-    /// Reads the state byte that a design-view record stores for an item.
-    fn state_byte(&mut self, field: &'static str) -> Result<u8, CodecError> {
-        let value = self.u8(field)?;
-        if value > 1 {
-            return Err(CodecError::malformed(format_args!(
-                "Inventor {field} is {value}, expected 0 or 1"
-            )));
-        }
-        Ok(value)
-    }
-
-    fn count32(&mut self, field: &'static str, maximum: usize) -> Result<usize, CodecError> {
-        let value = usize::try_from(self.u32(field)?)
-            .map_err(|_| CodecError::malformed(format_args!("Inventor {field} is too large")))?;
-        if value > maximum {
-            return Err(CodecError::malformed(format_args!(
-                "Inventor {field} value {value} exceeds {maximum}"
-            )));
-        }
-        Ok(value)
-    }
-
-    fn require_words(&self, count: usize, field: &'static str) -> Result<(), CodecError> {
-        self.source
-            .counted(cadmpeg_core::decode::u64_from_index(count), 4)
-            .ok_or_else(|| CodecError::malformed(format_args!("truncated Inventor {field}")))?;
-        Ok(())
-    }
-
-    fn utf16(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        field: &'static str,
-        maximum: usize,
-    ) -> Result<String, CodecError> {
-        let count = self.count32(field, maximum)?;
-        crate::reader::utf16_text(
-            ctx,
-            &mut self.source,
-            count,
-            field,
-            "retain Inventor assembly string",
-        )
-    }
-
-    fn transform(&mut self) -> Result<(bool, CompactMatrix), CodecError> {
-        let mut peek = self.source;
-        let prefixed = peek.u32_le() == Some(0x0000_0203);
-        if prefixed {
-            self.source.skip(4).ok_or_else(|| {
-                CodecError::Malformed("truncated Inventor placement transform prefix".into())
-            })?;
-        }
-        let set = self.u16("placement transform set mask")?;
-        let zero = self.u16("placement transform zero mask")?;
-        let matrix = CompactMatrix::try_new(set, zero, |index| {
-            let value = self.source.req_f64_le()?;
-            cadmpeg_ir::scalar::FiniteReal::new(value).ok_or_else(|| {
-                CodecError::malformed(format_args!("compact matrix[{index}] is not finite"))
-            })
-        })?;
-        Ok((prefixed, matrix))
-    }
-
-    fn remaining(&mut self, field: &'static str) -> Result<View<'a>, CodecError> {
-        crate::reader::take_rest(&mut self.source, field)
     }
 }
 
@@ -1552,12 +1379,14 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
             .expect("test root fits input admission");
-        let mut cursor = super::Cursor::new(root);
+        let mut cursor = super::Cursor::scoped("Inventor", root);
         assert_eq!(
-            cursor.utf16(&ctx, "label", 256).expect("one UTF-16 unit"),
+            cursor
+                .utf16_max(&ctx, "label", 256)
+                .expect("one UTF-16 unit"),
             "ࠀ"
         );
-        assert_eq!(cursor.source.position(), bytes.len());
+        assert_eq!(cursor.position(), bytes.len());
     }
 
     /// The document that the definition an occurrence places names.
