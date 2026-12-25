@@ -29,8 +29,7 @@ fn decode(bytes: Vec<u8>) -> DecodeResult {
 }
 
 fn recipe(name: &str) -> DecodeResult {
-    let path = fixtures().join("recipes").join(format!("{name}.FCStd"));
-    let decoded = decode(std::fs::read(path).expect("CC0 recipe"));
+    let decoded = decode(crate::test_support::recipe(name));
     assert_valid_document(decoded.ir());
     decoded
 }
@@ -72,14 +71,7 @@ fn neutral(ir: &CadIr, parameter: &DesignParameter) -> (String, Vec<String>) {
 }
 
 fn charged(decoded: &DecodeResult, code: FreecadLossCode) -> Vec<&str> {
-    let code = code.note("").code;
-    decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(&decoded.report().losses, &code.note("").code)
 }
 
 #[test]

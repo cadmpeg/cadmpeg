@@ -848,7 +848,7 @@ fn producer_topo_name(
     all_features_before(&name, feature_order, cutoff).then_some(name)
 }
 
-/// resolve the edge and face picks of every operation to structured `TopoName`
+/// Resolves the edge and face picks of every operation to structured names (`TopoName`).
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     names: &BodyNames,

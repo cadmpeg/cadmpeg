@@ -30,14 +30,19 @@ REGENERATE = ("UPDATE_LAYOUT_DOCS=1 UPDATE_LAYOUT_CODE=1 "
               "cargo test -p cadmpeg-layout-tables")
 
 
-def generated_code(context) -> dict[str, str]:
-    """Format name -> generated layout.rs path, from the layout test's own list."""
-    return dict(MAPPING.findall(context.read(GENERATOR) or ""))
+def generated_code(context) -> dict[str, tuple[str, ...]]:
+    """Format name -> generated layout.rs paths, from the layout test's own list."""
+    grouped: dict[str, list[str]] = {}
+    for name, path in MAPPING.findall(context.read(GENERATOR) or ""):
+        bucket = grouped.setdefault(name, [])
+        if path not in bucket:
+            bucket.append(path)
+    return {name: tuple(paths) for name, paths in grouped.items()}
 
 
 def run(context):
     code = generated_code(context)
-    owners = {path: name for name, path in code.items()}
+    owners = {path: name for name, paths in code.items() for path in paths}
     changed = context.changed_paths()
     tables, pages, sources = set(), set(), set()
     for path in changed:
@@ -52,8 +57,8 @@ def run(context):
         return context.passed("no layout table or derived file changed")
     conflicts = []
     for name in sorted(tables | pages | sources):
-        for path in (f"docs/layouts/{name}.toml", f"docs/layouts/{name}.md", code.get(name)):
-            if path and CONFLICT.search(context.read(path) or ""):
+        for path in (f"docs/layouts/{name}.toml", f"docs/layouts/{name}.md", *code.get(name, ())):
+            if CONFLICT.search(context.read(path) or ""):
                 conflicts.append(f"{path}: conflict markers")
     if conflicts:
         return context.failed("layout files contain conflict markers", *conflicts)
@@ -61,7 +66,7 @@ def run(context):
     for name in sorted(tables - pages):
         problems.append(f"docs/layouts/{name}.toml changed but docs/layouts/{name}.md did not")
     for name in sorted((pages | sources) - tables if GENERATOR not in changed else set()):
-        edited = [path for path in (f"docs/layouts/{name}.md", code.get(name))
+        edited = [path for path in (f"docs/layouts/{name}.md", *code.get(name, ()))
                   if path in changed]
         problems.append(f"{', '.join(edited)} changed without docs/layouts/{name}.toml; "
                         "derived files are never edited by hand")
@@ -82,7 +87,11 @@ def run(context):
         )
     if not context.worktree:
         return context.skipped("--run-layout needs the working tree, not --rev")
-    derived = [path for name in sorted(code) for path in (f"docs/layouts/{name}.md", code[name])]
+    derived = [
+        path
+        for name in sorted(code)
+        for path in (f"docs/layouts/{name}.md", *code[name])
+    ]
     before = context.git("diff", "--", *derived).stdout
     status, output = context.run(TEST, env={"UPDATE_LAYOUT_DOCS": "1", "UPDATE_LAYOUT_CODE": "1"})
     after = context.git("diff", "--", *derived).stdout

@@ -476,19 +476,7 @@ fn nurbs_pcurve_tangents_whose_derivative_quotient_overflows_report_the_tangent_
 }
 
 fn bilinear_nurbs(u_knots: [f64; 4], x: f64) -> NurbsSurface {
-    NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, u_knots.to_vec(), false),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, 0.0)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .expect("bilinear NURBS surface fixture")
+    crate::test_support::nurbs::bilinear_surface(u_knots, x, 1.0)
 }
 
 fn solved(surface: SolvedSurfaceGeometry) -> SurfaceGeometry {
