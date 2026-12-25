@@ -229,7 +229,7 @@ impl SketchPlaces<Planar> for Points<'_, '_> {
 }
 
 /// Two whole entities as a relation names them.
-fn whole<'a>(entities: [&'a SketchEntityId; 2]) -> [Place<'a, SketchEntityId>; 2] {
+fn whole(entities: [&SketchEntityId; 2]) -> [Place<'_, SketchEntityId>; 2] {
     entities.map(|entity| (entity, None))
 }
 
