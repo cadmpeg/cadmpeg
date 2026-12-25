@@ -1045,6 +1045,8 @@ pub(super) fn sketch_entity_contains_point(entity: &SketchEntity, point: Point2)
             let parameter = ((point.v - center.v).atan2(point.u - center.u) - start_angle.get())
                 .rem_euclid(std::f64::consts::TAU);
             parameter <= sweep + EPS_TYPED_RELATIONS_SKETCH_ENTITY_CONTAINS_POINT_E9
+                || parameter
+                    >= std::f64::consts::TAU - EPS_TYPED_RELATIONS_SKETCH_ENTITY_CONTAINS_POINT_E9
         }
         SketchGeometryDefinition::Ellipse {
             center,
@@ -1082,6 +1084,9 @@ pub(super) fn sketch_entity_contains_point(entity: &SketchEntity, point: Point2)
                         sweep = std::f64::consts::TAU;
                     }
                     parameter <= sweep + EPS_TYPED_RELATIONS_SKETCH_ENTITY_CONTAINS_POINT_E9
+                        || parameter
+                            >= std::f64::consts::TAU
+                                - EPS_TYPED_RELATIONS_SKETCH_ENTITY_CONTAINS_POINT_E9
                 }
                 None => true,
             }
