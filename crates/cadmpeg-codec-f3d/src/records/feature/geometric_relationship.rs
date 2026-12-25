@@ -132,11 +132,3 @@ impl DesignGeometricRelationship {
             })
     }
 }
-
-rewrite_native_record!(DesignGeometricSide, []; {
-    group, group_selection, point, point_selection, point_reference_type, position
-});
-rewrite_native_enum!(DesignGeometricForm, []; { Linear {code, flipped}, Angular });
-rewrite_native_record!(DesignGeometricConstraint, []; { relation, form, owner, sides });
-rewrite_native_record!(DesignGeometricOperand, []; { locator, table, occurrence_path, pose });
-rewrite_native_record!(DesignGeometricRelationship, []; { operands, constraints });

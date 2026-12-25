@@ -1909,3 +1909,28 @@ unknown_kind = "refused-residual"
 title = "Transmit file with an undeclared stream form"
 discriminants = { preamble_format = "none, and no PS stream signature" }
 witness = "spec:docs/formats/parasolid.md §3.1"
+
+# --------------------------------------------------------------------------
+# Shapr3D (.shapr)
+# --------------------------------------------------------------------------
+# A Shapr3D archive is a ZIP container whose `workspace` member is a SQLite 3
+# database, optionally paired with a `.metadata` JSON sidecar.
+[format.shapr3d]
+complete = false
+aliases = ["shapr"]
+
+[[dialect]]
+id = "shapr3d:workspace"
+title = "Shapr3D SQLite workspace archive"
+discriminants = { container = "ZIP", member = "workspace (SQLite format 3)" }
+witness = "spec:docs/formats/shapr3d.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `shapr3d:workspace`.
+id = "shapr3d:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Shapr3D workspace archive identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-shapr3d/src/container.rs"

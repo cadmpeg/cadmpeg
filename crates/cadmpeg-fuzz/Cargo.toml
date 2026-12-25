@@ -24,7 +24,7 @@ unreachable_pub = "forbid"
 [features]
 default = [
   "alibre", "solidedge", "ironcad", "f3d", "inventor", "freecad", "sldprt", "catia", "creo", "nx",
-  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "xt",
+  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "xt",
 ]
 alibre = ["dep:cadmpeg-codec-alibre"]
 f3d = ["dep:cadmpeg-codec-f3d"]
@@ -44,6 +44,7 @@ edrawings = ["dep:cadmpeg-codec-edrawings"]
 usd = ["dep:cadmpeg-codec-usd"]
 step = ["dep:cadmpeg-codec-step"]
 solidcraft = ["dep:cadmpeg-codec-solidcraft"]
+shapr3d = ["dep:cadmpeg-codec-shapr3d"]
 xt = ["dep:cadmpeg-codec-xt"]
 
 [dependencies]
@@ -72,6 +73,7 @@ cadmpeg-codec-usd = { path = "../cadmpeg-codec-usd", optional = true }
 cadmpeg-ir = { path = "../cadmpeg-ir" }
 cadmpeg-codec-step = { path = "../cadmpeg-codec-step", optional = true }
 cadmpeg-codec-solidcraft = { path = "../cadmpeg-codec-solidcraft", optional = true }
+cadmpeg-codec-shapr3d = { path = "../cadmpeg-codec-shapr3d", optional = true }
 cadmpeg-codec-xt = { path = "../cadmpeg-codec-xt", optional = true }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 flate2 = "1"
@@ -893,6 +895,14 @@ test = false
 doc = false
 bench = false
 required-features = ["solidedge"]
+
+[[bin]]
+name = "shapr3d_codec"
+path = "fuzz_targets/shapr3d_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["shapr3d"]
 
 [[bin]]
 name = "xt_codec"

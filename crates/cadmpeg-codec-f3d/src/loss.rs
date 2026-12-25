@@ -1176,6 +1176,13 @@ pub(crate) enum F3dLossCode {
     /// the plane, or states no travel direction for the offset of a start face, or
     /// starts at a face that does not have the frame of its profile sketch.
     FeatureExtrudeStartOffsetDirectionAssumed,
+    /// An Extrude whose stored profile normal is opposite to its Sketch runs to
+    /// the side of its stored caps, against its signed distance (DR-4697).
+    FeatureExtrudeDirectionByCapsAssumed,
+    /// An Extrude whose stored profile normal is opposite to its Sketch is read
+    /// along the Sketch: its caps decide no side, or the Sketch is not known to
+    /// belong to its component (DR-4697).
+    FeatureExtrudeOpposedNormalAssumed,
     /// An Extrude of a spatial Sketch is assumed to start at the plane of its
     /// curves, which is not the Sketch plane (DR-4750).
     FeatureExtrudeSpatialProfileStartAssumed,
@@ -1554,6 +1561,8 @@ pub(crate) enum F3dLossCode {
     MeshContainerUndecoded,
     /// A Design mesh body names a container that did not uniquely join.
     MeshContainerMissing,
+    /// A mesh names a texture file for which the archive has no single readable image.
+    MeshTextureUnresolved,
     /// A mesh body or collection of the current model does not join its records.
     MeshBodyUnjoined,
     /// A mesh Design record that the current mesh bodies do not use.
@@ -1858,6 +1867,8 @@ pub(crate) enum F3dLossCode {
     BodyDisplayNameAssumed,
     /// A body presentation owner's material envelope does not resolve to one model body.
     BodyPresentationOwnerUnresolved,
+    /// A body names a physical material that no Protein library of the document states, or several state.
+    BodyPhysicalMaterialUnresolved,
     /// Constructed planes assign conflicting display names to one `WorkPlane` scope.
     WorkPlaneDisplayNameAmbiguous,
     /// Constructed plane display names could not be decoded.
@@ -2554,6 +2565,10 @@ impl F3dLossCode {
             Self::FeatureExtrudeStartOffsetDirectionAssumed => {
                 "feature.extrude-start-offset-direction-assumed"
             }
+            Self::FeatureExtrudeDirectionByCapsAssumed => {
+                "feature.extrude-direction-by-caps-assumed"
+            }
+            Self::FeatureExtrudeOpposedNormalAssumed => "feature.extrude-opposed-normal-assumed",
             Self::FeatureExtrudeSpatialProfileStartAssumed => {
                 "feature.extrude-spatial-profile-start-assumed"
             }
@@ -2863,6 +2878,7 @@ impl F3dLossCode {
             Self::MeshContainerUnjoined => "mesh.container-unjoined",
             Self::MeshContainerUndecoded => "mesh.container-undecoded",
             Self::MeshContainerMissing => "mesh.container-missing",
+            Self::MeshTextureUnresolved => "mesh.texture-unresolved",
             Self::MeshBodyUnjoined => "mesh.body-unjoined",
             Self::MeshRecordUnjoined => "mesh.record-unjoined",
             Self::MeshInlineFrameAssumed => "mesh.inline-frame-assumed",
@@ -3025,6 +3041,7 @@ impl F3dLossCode {
             Self::BodyDisplayNameAmbiguous => "design.body-display-name-ambiguous",
             Self::BodyDisplayNameAssumed => "design.body-display-name-assumed",
             Self::BodyPresentationOwnerUnresolved => "design.body-presentation-owner-unresolved",
+            Self::BodyPhysicalMaterialUnresolved => "design.body-physical-material-unresolved",
             Self::WorkPlaneDisplayNameAmbiguous => "work-plane.display-name-ambiguous",
             Self::WorkPlaneDisplayNameUndecoded => "work-plane.display-name-undecoded",
         }
@@ -3336,6 +3353,7 @@ impl F3dLossCode {
             | Self::DrawingDocumentOmitted
             | Self::DesignBodyBindingUnresolved
             | Self::BodyPresentationOwnerUnresolved
+            | Self::BodyPhysicalMaterialUnresolved
             | Self::HistoryOnlyBodyOmitted
             | Self::ConsumedBodyEndAssumed
             | Self::FlaggedBaseFeatureBodySelected
@@ -3343,6 +3361,7 @@ impl F3dLossCode {
             | Self::DecalPlacementNormalAssumed
             | Self::DecalPlacementOrientationAssumed
             | Self::DecalImageUnresolved
+            | Self::MeshTextureUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
             | Self::FeatureEdgeGroupMembersLost
@@ -3578,6 +3597,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
+            | Self::FeatureExtrudeDirectionByCapsAssumed
+            | Self::FeatureExtrudeOpposedNormalAssumed
             | Self::FeatureExtrudeSpatialProfileStartAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeTargetDirectionAssumed
@@ -4320,6 +4341,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
+            | Self::FeatureExtrudeDirectionByCapsAssumed
+            | Self::FeatureExtrudeOpposedNormalAssumed
             | Self::FeatureExtrudeSpatialProfileStartAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeTargetDirectionAssumed
@@ -4622,6 +4645,7 @@ impl F3dLossCode {
             | Self::SketchGeometryGroupMemberUnbacklinked
             | Self::DesignBodyBindingUnresolved
             | Self::BodyPresentationOwnerUnresolved
+            | Self::BodyPhysicalMaterialUnresolved
             | Self::PcurveUndecoded => LossTaxonomy::ReferenceGraphNotClosed,
             Self::SketchNameComposedFromFeatureOrdinal
             | Self::FeatureConstructionNameComposed
@@ -4631,6 +4655,7 @@ impl F3dLossCode {
             | Self::DecalPlacementNormalAssumed
             | Self::DecalPlacementOrientationAssumed
             | Self::DecalImageUnresolved
+            | Self::MeshTextureUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
             | Self::FeatureEdgeGroupMembersLost
@@ -5280,6 +5305,8 @@ mod tests {
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
                 "feature.extrude-start-offset-direction-assumed",
+                "feature.extrude-direction-by-caps-assumed",
+                "feature.extrude-opposed-normal-assumed",
                 "feature.extrude-spatial-profile-start-assumed",
                 "feature.extrude-target-offset-assumed",
                 "feature.extrude-target-direction-assumed",
@@ -5476,6 +5503,7 @@ mod tests {
                 "mesh.container-unjoined",
                 "mesh.container-undecoded",
                 "mesh.container-missing",
+                "mesh.texture-unresolved",
                 "mesh.body-unjoined",
                 "mesh.record-unjoined",
                 "mesh.inline-frame-assumed",
@@ -5607,6 +5635,7 @@ mod tests {
                 "design.body-display-name-ambiguous",
                 "design.body-display-name-assumed",
                 "design.body-presentation-owner-unresolved",
+                "design.body-physical-material-unresolved",
                 "work-plane.display-name-ambiguous",
                 "work-plane.display-name-undecoded",
                 "writer.integer-as-real",

@@ -34,6 +34,7 @@ members = [
   "crates/cadmpeg-codec-usd",
   "crates/cadmpeg-codec-onshape",
   "crates/cadmpeg-codec-solidcraft",
+  "crates/cadmpeg-codec-shapr3d",
   "crates/cadmpeg-codec-xt",
 ]
 # cadmpeg-fuzz is intentionally excluded: cargo-fuzz targets link libFuzzer and
@@ -85,6 +86,7 @@ cadmpeg-codec-xt = { path = "crates/cadmpeg-codec-xt", version = "=0.7.16" }
 cadmpeg-codec-onshape = { path = "crates/cadmpeg-codec-onshape", version = "=0.7.16" }
 cadmpeg-codec-usd = { path = "crates/cadmpeg-codec-usd", version = "=0.7.16" }
 cadmpeg-codec-solidcraft = { path = "crates/cadmpeg-codec-solidcraft", version = "=0.7.16" }
+cadmpeg-codec-shapr3d = { path = "crates/cadmpeg-codec-shapr3d", version = "=0.7.16" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the
 # collected_deny_unknown_fields epilogue there, which is what makes
