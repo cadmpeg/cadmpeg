@@ -2,10 +2,44 @@
 //! The groups of the faces of a written sheet body that shared edges or
 //! vertices join.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ShellId;
-use cadmpeg_ir::topology::{Body, Face, FaceBoundary, Shell};
+use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceBoundary, Shell};
+
+/// The faces of `geometry` in their order, each face of a sheet body in the
+/// first shell of its region. Faces that connect are then in one group, also
+/// where the document states them in different shells.
+pub(super) fn one_shell_per_sheet(geometry: &Topology) -> Cow<'_, [Face]> {
+    let sheets = geometry
+        .bodies
+        .iter()
+        .filter(|body| body.kind == BodyKind::Sheet)
+        .map(|body| &body.id)
+        .collect::<BTreeSet<_>>();
+    let mut firsts = BTreeMap::<&ShellId, &ShellId>::new();
+    for region in &geometry.regions {
+        if !sheets.contains(&region.body) {
+            continue;
+        }
+        let mut shells = region.stated_shells();
+        if let Some(first) = shells.next() {
+            firsts.extend(shells.map(|shell| (shell, first)));
+        }
+    }
+    if firsts.is_empty() {
+        return Cow::Borrowed(&geometry.faces);
+    }
+    let mut faces = geometry.faces.clone();
+    for face in &mut faces {
+        if let Some(first) = firsts.get(&face.shell) {
+            face.shell = (*first).clone();
+        }
+    }
+    Cow::Owned(faces)
+}
 
 /// The faces of `shells`, the shells of one sheet body, in their connected
 /// groups, `groups` giving the group of each face of `faces`. A group can hold

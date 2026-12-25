@@ -2385,7 +2385,7 @@ fn brep_entities(
     body_ids.sort_by(Ord::cmp);
     let face_groups = if bodies.iter().any(|body| body.kind != BodyKind::Solid) {
         connected_faces(
-            &ir.geometry.faces,
+            &shell_groups::one_shell_per_sheet(&ir.geometry),
             &ir.geometry.loops,
             &ir.geometry.coedges,
             &ir.geometry.edges,
