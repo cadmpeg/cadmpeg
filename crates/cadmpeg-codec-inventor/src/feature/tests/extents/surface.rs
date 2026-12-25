@@ -497,8 +497,8 @@ enum Shape {
     Circle([f64; 2], f64),
     /// Centre and radius; the angles are 0 to pi/2.
     Arc([f64; 2], f64),
-    /// Centre, major radius and minor radius.
-    Ellipse([f64; 2], f64, f64),
+    /// A line through a point along the first axis of the plane.
+    InfiniteLine([f64; 2]),
 }
 
 /// A sketch entity of the fixture: a shape, whether it is a construction
@@ -582,11 +582,9 @@ fn from_to_over_sketch(
                         start: Angle::new(0.0).expect("angle"),
                         end: Angle::new(std::f64::consts::FRAC_PI_2).expect("angle"),
                     },
-                    Shape::Ellipse(c, major, minor) => Curve::Ellipse {
-                        center: point(c),
-                        major: UnitVector2::new([1.0, 0.0]).expect("unit direction"),
-                        radii: [length(major), length(minor)],
-                        range: None,
+                    Shape::InfiniteLine(p) => Curve::InfiniteLine {
+                        through: point(p),
+                        direction: UnitVector2::new([1.0, 0.0]).expect("unit direction"),
                     },
                 };
                 let id = SketchEntityId::mint(format!("test:design:entity#{ordinal}"))
@@ -677,15 +675,15 @@ fn ordered_over(shapes: &[Shape]) -> bool {
 }
 
 #[test]
-fn from_to_profile_corners_cover_points_circles_and_arcs() {
-    // The gap is positive at y up to 51.4 mm, so the highest corner decides.
+fn from_to_profile_bounds_cover_points_circles_and_arcs() {
+    // The gap is positive at y up to 51.4 mm, so the highest point decides.
     assert!(ordered_over(&[Shape::Point([0.0, 50.0])]));
     assert!(!ordered_over(&[Shape::Point([0.0, 52.0])]));
-    // A circle of centre (0, 40) reaches y = 40 + r in the box corners:
+    // A circle of centre (0, 40) reaches y = 40 + r:
     // r = 10 reaches 50, r = 12 reaches 52.
     assert!(ordered_over(&[Shape::Circle([0.0, 40.0], 10.0)]));
     assert!(!ordered_over(&[Shape::Circle([0.0, 40.0], 12.0)]));
-    // An arc is bounded by the box of its full circle.
+    // A quarter arc ends at the top of its circle.
     assert!(ordered_over(&[Shape::Arc([0.0, 40.0], 10.0)]));
     assert!(!ordered_over(&[Shape::Arc([0.0, 40.0], 12.0)]));
     // Every curve of the sketch bounds the profile.
@@ -696,7 +694,7 @@ fn from_to_profile_corners_cover_points_circles_and_arcs() {
 }
 
 #[test]
-fn from_to_profile_corners_exclude_construction_and_other_sketches() {
+fn from_to_profile_bounds_exclude_construction_and_other_sketches() {
     let near = Shape::Line([0.0, 0.0], [10.0, 0.0]);
     // A line at y = 100 puts the gap at 30 - 58.3 < 0 in the profile.
     let far = Shape::Line([0.0, 100.0], [10.0, 100.0]);
@@ -722,13 +720,13 @@ fn from_to_profile_corners_exclude_construction_and_other_sketches() {
 }
 
 #[test]
-fn from_to_unsupported_curves_keep_nonparallel_planes_native() {
+fn from_to_unbounded_curves_keep_nonparallel_planes_native() {
     let near = Shape::Line([0.0, 0.0], [10.0, 0.0]);
     assert!(ordered_over(&[near]));
-    // The box of an ellipse is not evaluated, so the order is not defined.
-    assert!(!ordered_over(&[near, Shape::Ellipse([0.0, 0.0], 2.0, 1.0)]));
+    // A line without ends has no bounds, so the order is not defined.
+    assert!(!ordered_over(&[near, Shape::InfiniteLine([0.0, 0.0])]));
     // Parallel planes have a point-independent gap and project without it.
-    let members = [Member::profile(Shape::Ellipse([0.0, 0.0], 2.0, 1.0))];
+    let members = [Member::profile(Shape::InfiniteLine([0.0, 0.0]))];
     assert!(from_to_over_sketch(
         plane_face_at(21, 1.0),
         plane_face_at(23, 4.0),

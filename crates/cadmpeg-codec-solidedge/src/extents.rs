@@ -603,47 +603,30 @@ fn between_planes(
     };
     let start = read_plane(slot(object, end, between_planes_slots::START_PLANE)?)?;
     let normal = Vector3::from(frame.z_axis);
-    let height = |plane: &Construction<kinds::Plane>| {
+    let height = |frame: &FrameValue, plane: &Construction<kinds::Plane>| {
         let value = plane
             .resolved
             .as_ref()
             .ok_or("the limiting plane has no position")?;
-        let n = Vector3::from(value.normal);
-        let denominator = n.dot(normal);
-        if denominator.abs() <= EPS_LIMIT_PARALLEL {
-            return Err("a limiting plane is perpendicular to the profile plane");
-        }
-        let gradient = Vector3::new(-n.x / denominator, -n.y / denominator, -n.z / denominator);
-        let origin = value.origin.get();
-        Ok((
-            n.dot(Vector3::new(origin.x, origin.y, origin.z)) / denominator,
-            gradient,
-        ))
+        let plane = (value.origin.get(), Vector3::from(value.normal));
+        LinearForm::along_to_plane(frame, normal, plane, EPS_LIMIT_PARALLEL)
+            .ok_or("a limiting plane is perpendicular to the profile plane")
     };
-    let first = height(&start)?;
-    let mut start = Limit::ToPlane(start);
+    let first = height(frame, &start)?;
     let (mut stop, swap, note) = if plane_id != 0 {
         let plane = read_plane(plane_id)?;
-        let second = height(&plane)?;
-        let gradient = Vector3::new(
-            second.1.x - first.1.x,
-            second.1.y - first.1.y,
-            second.1.z - first.1.z,
-        );
-        let constant = second.0 - first.0;
+        let gap = height(frame, &plane)? - first;
         let mut low = f64::INFINITY;
         let mut high = f64::NEG_INFINITY;
         let mut include = |[least, greatest]: [f64; 2]| {
             low = low.min(least);
             high = high.max(greatest);
         };
-        if gradient.norm() <= EPS_LIMIT_PARALLEL {
-            include([constant; 2]);
+        if gap.slope[0].hypot(gap.slope[1]) <= EPS_LIMIT_PARALLEL {
+            include([gap.constant; 2]);
         }
         for profile in run.geometry {
-            let origin = model_point(&profile.frame, 0.0, 0.0);
-            let gap =
-                LinearForm::on_plane(&profile.frame, constant + gradient.dot(origin), gradient);
+            let gap = height(&profile.frame, &plane)? - height(&profile.frame, &start)?;
             for range in profile.curves.iter().filter_map(|curve| gap.range(curve)) {
                 include(range);
             }
@@ -683,6 +666,7 @@ fn between_planes(
             note,
         )
     };
+    let mut start = Limit::ToPlane(start);
     if swap {
         std::mem::swap(&mut start, &mut stop);
     }

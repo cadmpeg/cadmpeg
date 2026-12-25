@@ -381,6 +381,35 @@ impl<'a> PlannedSketch<'a> {
         (!self.kept).then_some(self.owner)
     }
 
+    /// The curve at position `curve` in sketch coordinates, in cm.
+    pub(super) fn planar_curve(&self, curve: usize) -> Option<PlanarCurve> {
+        let at = |point: usize| {
+            let [u, v] = *self.points.get(point)?;
+            FinitePoint2::new(Point2::new(u, v))
+        };
+        Some(match self.curves.get(curve)?.geometry {
+            CurveGeometry::Line { start, end } => PlanarCurve::Line {
+                start: at(start)?,
+                end: at(end)?,
+            },
+            CurveGeometry::Arc {
+                center,
+                radius,
+                angles: [start, end],
+                ..
+            } => PlanarCurve::Arc {
+                center: at(center)?,
+                radius: PositiveLength::new(radius)?,
+                start: Angle::new(start)?,
+                end: Angle::new(end)?,
+            },
+            CurveGeometry::Circle { center, radius } => PlanarCurve::Circle {
+                center: at(center)?,
+                radius: PositiveLength::new(radius)?,
+            },
+        })
+    }
+
     /// The identity the failure of the item's records is requested by.
     #[cfg(test)]
     pub(super) fn failure_id(&self) -> &str {
