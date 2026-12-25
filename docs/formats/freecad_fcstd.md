@@ -715,6 +715,10 @@ takes `Suppressed`. Where the parameter has no place in the operation, such as `
 the feature keeps the stored value and emits `feature.operand-not-transferred` with the property,
 its expression, and the parameter.
 
+A formula can name a stored value that has no parameter of its own. CADIR decision: an
+`App::PropertyBool` of a design object, and a `Base` component of the `AttachmentOffset` of a sketch
+or a datum, then becomes a parameter whose expression is its stored value.
+
 A binding whose expression text is empty or blank
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
 its expression.
