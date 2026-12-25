@@ -267,7 +267,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
                 incident_curves: Vec::new(),
             },
             record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                50,
+                std::num::NonZeroU64::new(50).unwrap(),
                 crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
                 None,
                 0.0,

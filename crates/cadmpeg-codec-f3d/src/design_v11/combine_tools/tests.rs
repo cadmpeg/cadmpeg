@@ -115,7 +115,7 @@ fn scope(tools: &[Option<Tool>]) -> DesignParameterScope {
     };
     let mut selections = tools.iter().enumerate().map(selection);
     let first = selections.next().unwrap();
-    let mut scope = DesignParameterScope::empty(SCOPE, DesignFeatureKind::Combine, 10);
+    let mut scope = DesignParameterScope::try_empty(SCOPE, DesignFeatureKind::Combine, 10).unwrap();
     if let DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {
         slot.operation = Some(DesignCombineOperation {
             form: DesignCombineForm::ExtendedReference,
@@ -244,18 +244,14 @@ fn archive(
     ];
     let mut scopes = vec![scope(tools)];
     if timeline {
-        scopes.push(DesignParameterScope::empty(
-            MEMBER_SCOPE,
-            DesignFeatureKind::Extrude,
-            10,
-        ));
+        scopes.push(
+            DesignParameterScope::try_empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10).unwrap(),
+        );
     }
     let timelines = synthetic_feature_timelines(&scopes);
     crate::test_support::with_decode_context(|ctx| {
         let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-        namespace
-            .set_arena(ctx, "design_parameter_scopes", &scopes)
-            .unwrap();
+        crate::native::set_parameter_scopes_arena(ctx, namespace, &scopes).unwrap();
         namespace
             .set_arena(ctx, "design_feature_timelines", &timelines)
             .unwrap();
@@ -516,12 +512,15 @@ fn a_legacy_tool_beside_the_component_of_the_combine_is_named_in_context() {
         .push(Occurrence::new(occurrence, component.clone(), None));
     let mut host = scope(&[Some(TOOL)]);
     host.product_owner = Some(DesignScopeOwner::Component(component));
-    let member = DesignParameterScope::empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10);
+    let member =
+        DesignParameterScope::try_empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10).unwrap();
     crate::test_support::with_decode_context(|ctx| {
-        ir.native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-            .set_arena(ctx, "design_parameter_scopes", &[host, member])
-            .unwrap();
+        crate::native::set_parameter_scopes_arena(
+            ctx,
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+            &[host, member],
+        )
+        .unwrap();
     });
     let (picks, losses) = projected(ir);
     let [pick] = picks.as_slice() else {
@@ -562,12 +561,15 @@ fn a_modern_cross_document_tool_states_no_body_and_charges_a_loss() {
         tool.legacy_external_identity = None;
         tool.external_identity = Some(modern_identity());
     }
-    let member = DesignParameterScope::empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10);
+    let member =
+        DesignParameterScope::try_empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10).unwrap();
     crate::test_support::with_decode_context(|ctx| {
-        ir.native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-            .set_arena(ctx, "design_parameter_scopes", &[host, member])
-            .unwrap();
+        crate::native::set_parameter_scopes_arena(
+            ctx,
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+            &[host, member],
+        )
+        .unwrap();
     });
     let (picks, losses) = projected(ir);
     assert!(picks.iter().all(|pick| pick.context.is_none()));

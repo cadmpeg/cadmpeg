@@ -603,6 +603,8 @@ class ScopeTests(unittest.TestCase):
         self.assertFalse(scope['static'])
         self.assertFalse(scope['audit'])
         self.assertFalse(scope['inventor_cli'])
+        self.assertFalse(scope['package_check'])
+        self.assertFalse(scope['package_verify'])
         self.assertFalse(select(ROOT, ['Cargo.toml'], tested=True)['full'])
 
     def test_single_codec_gates_follow_their_build_inputs(self):
@@ -839,6 +841,47 @@ class ScopeTests(unittest.TestCase):
                 self.assertEqual(widened['codec_scope'], [])
                 self.assertEqual(widened['test_shards'], ['workspace'])
                 self.assertTrue(widened['fuzz'])
+
+    def test_package_checker_and_exclude_edits_scope_packaging_tiers(self):
+        checker = select(ROOT, ['scripts/check-crate-package.py'])
+        self.assertFalse(checker['full'])
+        self.assertFalse(checker['rust'])
+        self.assertTrue(checker['static'])
+        self.assertTrue(checker['package_check'])
+        self.assertTrue(checker['package_verify'])
+
+        checker_test = select(ROOT, ['scripts/test_check_crate_package.py'])
+        self.assertFalse(checker_test['full'])
+        self.assertFalse(checker_test['rust'])
+        self.assertTrue(checker_test['package_check'])
+        self.assertFalse(checker_test['package_verify'])
+
+        routine = select(ROOT, ['crates/cadmpeg-codec-f3d/src/lib.rs'])
+        self.assertTrue(routine['package_check'])
+        self.assertFalse(routine['package_verify'])
+
+        manifest_rel = 'crates/cadmpeg-codec-f3d/Cargo.toml'
+        head_text = (ROOT / manifest_rel).read_text()
+        unchanged_excl = select(ROOT, [manifest_rel], base_manifests={manifest_rel: head_text})
+        self.assertTrue(unchanged_excl['package_check'])
+        self.assertFalse(unchanged_excl['package_verify'])
+
+        changed_excl = select(
+            ROOT,
+            [manifest_rel],
+            base_manifests={manifest_rel: head_text.replace('tests/golden/**', 'tests/other/**')},
+        )
+        self.assertTrue(changed_excl['package_check'])
+        self.assertTrue(changed_excl['package_verify'])
+
+        no_base = select(ROOT, [manifest_rel])
+        self.assertTrue(no_base['package_verify'])
+
+        lint_body, lint_if = ci_job('lint')
+        self.assertIn("needs.changes.outputs.package_check == 'true' && github.event.pull_request.draft != true", lint_if)
+        self.assertIn("if: needs.changes.outputs.rust == 'true'", lint_body)
+        self.assertIn("python3 scripts/check-crate-package.py package --skip-fetch", lint_body)
+        self.assertIn("python3 scripts/check-crate-package.py check --skip-fetch --scope-non-golden-excludes", lint_body)
 
 
 if __name__ == '__main__':

@@ -126,16 +126,18 @@ fn binding_with_regions(
         angular_tolerance: 1.0e-9,
     };
     let scopes = [
-        DesignParameterScope::empty(
+        DesignParameterScope::try_empty(
             &format!("{STREAM}:scope#7"),
             DesignScopePayload::Loft(None),
             7,
-        ),
-        DesignParameterScope::empty(
+        )
+        .unwrap(),
+        DesignParameterScope::try_empty(
             &format!("{STREAM}:scope#8"),
             DesignScopePayload::Revolve(None),
             8,
-        ),
+        )
+        .unwrap(),
     ];
     let stored = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "operation": "new_body", "operation_offset": 1,

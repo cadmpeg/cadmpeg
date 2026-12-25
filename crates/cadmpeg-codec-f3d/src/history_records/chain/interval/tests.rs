@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::history_records::test_support::{delta_state, history};
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
-use crate::test_support::history::{delta_state, history};
 
 fn chain(ids: &[i64]) -> AsmHistory {
     let count = i64::try_from(ids.len()).unwrap();
