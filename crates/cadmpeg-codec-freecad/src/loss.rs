@@ -101,6 +101,8 @@ pub(crate) enum FreecadLossCode {
     /// A wall of the `SheetMetal` add-on whose shape is absent or does not
     /// follow from its properties, or whose options have no neutral form.
     FeatureSheetMetalWallNotTransferred,
+    /// A `Draft` clone that is not its one source at another place.
+    FeatureCloneNotTransferred,
     /// A corner relief of the `SheetMetal` add-on whose shape is absent or does
     /// not follow from its properties, or whose options have no neutral form.
     FeatureSheetMetalCornerReliefNotTransferred,
@@ -323,6 +325,7 @@ impl FreecadLossCode {
             Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureSheetMetalWallNotTransferred => "feature.sheet-metal-wall-not-transferred",
+            Self::FeatureCloneNotTransferred => "feature.clone-not-transferred",
             Self::FeatureSheetMetalCornerReliefNotTransferred => {
                 "feature.sheet-metal-corner-relief-not-transferred"
             }
@@ -409,6 +412,7 @@ impl FreecadLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
             | Self::FeatureSheetMetalWallNotTransferred
+            | Self::FeatureCloneNotTransferred
             | Self::FeatureSheetMetalCornerReliefNotTransferred
             | Self::FeatureSheetMetalFlatPatternNotTransferred
             | Self::FeatureRemovalWithoutBase
@@ -536,6 +540,7 @@ impl FreecadLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
             | Self::FeatureSheetMetalWallNotTransferred
+            | Self::FeatureCloneNotTransferred
             | Self::FeatureSheetMetalCornerReliefNotTransferred
             | Self::FeatureSheetMetalFlatPatternNotTransferred
             | Self::FeatureRemovalWithoutBase
@@ -691,6 +696,7 @@ mod tests {
                 "feature.output-not-stated",
                 "feature.revolution-not-transferred",
                 "feature.sheet-metal-wall-not-transferred",
+                "feature.clone-not-transferred",
                 "feature.sheet-metal-corner-relief-not-transferred",
                 "feature.sheet-metal-flat-pattern-not-transferred",
                 "feature.sheet-metal-unfold-derived",

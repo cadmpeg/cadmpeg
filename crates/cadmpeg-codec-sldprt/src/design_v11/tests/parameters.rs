@@ -353,6 +353,7 @@ fn parameters_with_scalars_and_records(
         stated: stated.iter().copied().collect(),
         named: std::collections::HashMap::new(),
         numbered: std::collections::HashSet::new(),
+        shown: std::collections::HashSet::new(),
     };
     let mut decoded = decoded;
     for (feature, name, scalar) in named {
@@ -1511,6 +1512,7 @@ mod literal_cache;
 mod outside_timeline;
 mod pmi_bounds;
 mod sheet_metal_thickness;
+mod shown;
 mod text;
 mod unclassed;
 mod unread;

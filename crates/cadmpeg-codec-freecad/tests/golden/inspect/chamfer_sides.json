@@ -1,0 +1,162 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "8386",
+        "crc32": "c1244611",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 31634,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 2787
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8444",
+        "crc32": "ac885d1a",
+        "data_offset": "2873",
+        "header_offset": "2829"
+      },
+      "expanded": 11448,
+      "kind": "deflate",
+      "name": "Body.Shape.brp",
+      "role": "brep",
+      "stored": 1280
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8504",
+        "crc32": "c55d43c9",
+        "data_offset": "4201",
+        "header_offset": "4153"
+      },
+      "expanded": 1270,
+      "kind": "deflate",
+      "name": "Body.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 355
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8568",
+        "crc32": "0dfb6b57",
+        "data_offset": "4605",
+        "header_offset": "4556"
+      },
+      "expanded": 8717,
+      "kind": "deflate",
+      "name": "Box.AddSubShape.brp",
+      "role": "brep",
+      "stored": 716
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8633",
+        "crc32": "1f77f8ae",
+        "data_offset": "5364",
+        "header_offset": "5321"
+      },
+      "expanded": 8938,
+      "kind": "deflate",
+      "name": "Box.Shape.brp",
+      "role": "brep",
+      "stored": 732
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8692",
+        "crc32": "00000000",
+        "data_offset": "6149",
+        "header_offset": "6096"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "Box.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8761",
+        "crc32": "00000000",
+        "data_offset": "6204",
+        "header_offset": "6151"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "Chamfer.AddSubShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8830",
+        "crc32": "1fe59c51",
+        "data_offset": "6253",
+        "header_offset": "6206"
+      },
+      "expanded": 17524,
+      "kind": "deflate",
+      "name": "Chamfer.Shape.brp",
+      "role": "brep",
+      "stored": 1715
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8893",
+        "crc32": "bee8a788",
+        "data_offset": "8019",
+        "header_offset": "7968"
+      },
+      "expanded": 1074,
+      "kind": "deflate",
+      "name": "Chamfer.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 308
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8960",
+        "crc32": "00000000",
+        "data_offset": "8384",
+        "header_offset": "8327"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "Chamfer.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part-design",
+    "object count=11",
+    "physical ledger spans=71 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

@@ -639,3 +639,52 @@ fn a_surface_extrude_takes_the_end_and_the_reversal_of_its_end_spec() {
     ));
     assert!(!unread(feature, &typed).contains("the side of a reversed cut"));
 }
+
+/// A hole cuts the bodies that its scope names. The identifiers beside them
+/// stay as native text, and give the bodies only where the scope names none.
+#[test]
+fn a_hole_cuts_the_bodies_that_its_scope_names() {
+    use cadmpeg_ir::design::options::Targets;
+    use cadmpeg_ir::design::selection::PickTarget;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Hole Name="Hole1" id="44"/></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("moHoleWzd_c", "Hole1", 44)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let mut records = native.feature_histories[0].features.iter();
+    let record = &records.find(|record| record.name == "Hole1").unwrap().id;
+    for named in [true, false] {
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.hole_bodies.insert(record.clone(), vec![102, 101]);
+        if named {
+            let bodies = vec![vec![74, 42, 7, 0, 1]];
+            objects.hole_targets.insert(record.clone(), bodies);
+        }
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let kept = crate::loss::SldprtLossCode::DesignHoleBodyIdentifiersNative.kind();
+        let kept = typed.operations.iter().filter(|note| note.code == kept);
+        assert_eq!(kept.count(), usize::from(named));
+        let feature = timeline_feature(&timeline, "Hole1");
+        let Operation::Hole(hole) = &feature.definition.operation else {
+            panic!("expected hole")
+        };
+        let Some(Targets::Selected(bodies)) = &hole.targets else {
+            panic!("the hole selects bodies")
+        };
+        let Picks::Named(picks) = &bodies.picks else {
+            panic!("the bodies are named")
+        };
+        assert_eq!(picks.as_slice().len(), if named { 1 } else { 2 });
+        let entity = matches!(picks.as_slice()[0].target, PickTarget::Entity(_));
+        assert_eq!(entity, named);
+        let ids = bodies.native.as_ref().map(|native| native.to_vec());
+        let text = "sldprt:feature-input:local-body-ids:102,101".to_owned();
+        assert_eq!(ids, named.then(|| vec![text]));
+    }
+}

@@ -1378,9 +1378,6 @@ pub(crate) enum F3dLossCode {
     /// A linked Reverse Normal scope takes no timeline position: several
     /// timeline items carry its link GUID.
     FeatureReverseNormalLinkShared,
-    /// A linked Reverse Normal scope takes its timeline position by record
-    /// order among the other linked scopes of its timeline item.
-    FeatureReverseNormalLinkOrderAssumed,
     /// A Combine tool in an inserted design is read as that design's final
     /// body in the frame of the inserting occurrence.
     FeatureCombineToolExternalFinalStateAssumed,
@@ -2707,9 +2704,6 @@ impl F3dLossCode {
             }
             Self::FeatureReverseNormalLinkUnplaced => "feature.reverse-normal-link-unplaced",
             Self::FeatureReverseNormalLinkShared => "feature.reverse-normal-link-shared",
-            Self::FeatureReverseNormalLinkOrderAssumed => {
-                "feature.reverse-normal-link-order-assumed"
-            }
             Self::FeatureCombineToolExternalFinalStateAssumed => {
                 "feature.combine-tool-external-final-state-assumed"
             }
@@ -3664,7 +3658,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeParticipantBodyUnverified
             | Self::FeatureReverseNormalLinkUnplaced
             | Self::FeatureReverseNormalLinkShared
-            | Self::FeatureReverseNormalLinkOrderAssumed
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
             | Self::FeatureRibWallFinishNative
@@ -4400,7 +4393,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeParticipantBodyUnverified
             | Self::FeatureReverseNormalLinkUnplaced
             | Self::FeatureReverseNormalLinkShared
-            | Self::FeatureReverseNormalLinkOrderAssumed
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
             | Self::FeatureRibWallFinishNative
@@ -5354,7 +5346,6 @@ mod tests {
                 "feature.extrude-participant-body-unverified",
                 "feature.reverse-normal-link-unplaced",
                 "feature.reverse-normal-link-shared",
-                "feature.reverse-normal-link-order-assumed",
                 "feature.combine-tool-external-final-state-assumed",
                 "feature.silhouette-split-prefix-unparsed",
                 "feature.rib-wall-finish-native",
