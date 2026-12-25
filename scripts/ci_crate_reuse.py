@@ -26,8 +26,20 @@ SHARED = ('.cargo/config.toml', '.gitattributes', 'Cargo.lock', 'Cargo.toml', 'c
           'crates/cadmpeg-registry/docs/dialects.toml', 'rust-toolchain.toml',
           # Cargo does not see what the rustc wrapper does to a unit's arguments.
           'scripts/ci_cargo.py', 'scripts/ci_crate_reuse.py', 'scripts/ci_rustc_lock.py')
-CODECS = ('f3d', 'sldprt')
-UNDER_TEST = {'cadmpeg', 'cadmpeg-registry', *(f'cadmpeg-codec-{codec}' for codec in CODECS)}
+CODECS = (
+    'alibre', 'catia', 'creo', 'edrawings', 'f3d', 'freecad', 'iges',
+    'inventor', 'ironcad', 'nx', 'onshape', 'pvz', 'rhino', 'sat',
+    'shapr3d', 'sldprt', 'solidcraft', 'solidedge', 'xt',
+)
+# Both build loops span every shared non-codec upstream crate with identical
+# features across all 19 CODECS.
+BUILD_CODECS = ('f3d', 'sldprt')
+# Include `cadmpeg-codec-usd` unconditionally so `freecad`'s dependency on it
+# does not enter `upstream()` and invalidate saves for unrelated codecs.
+UNDER_TEST = {
+    'cadmpeg', 'cadmpeg-registry', 'cadmpeg-codec-usd',
+    *(f'cadmpeg-codec-{codec}' for codec in CODECS),
+}
 DEBUG = Path('target/debug')
 OLD = 946684800  # 2000-01-01
 
@@ -45,7 +57,7 @@ def upstream() -> set[str]:
     """Return the directories of the workspace crates that the codecs' test jobs build and do not test."""
     tree = ''.join(output(*ci_cargo.command(
         ['tree', '--edges', 'normal,build,dev', '--prefix', 'none', '--format', '{p}'],
-        selection(codec), codecs=[codec])) for codec in CODECS)
+        selection(codec), codecs=[codec])) for codec in BUILD_CODECS)
     crates = re.findall(r'^(\S+) v\S+ (?:\(proc-macro\) )?\((/[^)]+)\)', tree, re.M)
     return {os.path.relpath(path) for name, path in crates if name not in UNDER_TEST}
 
@@ -57,9 +69,11 @@ def keyed() -> dict[str, str]:
 
 
 def key() -> None:
-    """Print the key as a step output, or nothing in the test job of a codec without a save."""
-    if not set(json.loads(os.environ.get('CI_CODEC_FEATURES', '[]'))) <= set(CODECS):
-        return
+    """Print the key as a step output, or nothing unless CI selects one eligible codec."""
+    if 'CI_CODEC_FEATURES' in os.environ:
+        selected = json.loads(os.environ['CI_CODEC_FEATURES'] or '[]')
+        if not (len(selected) == 1 and selected[0] in CODECS):
+            return
     environment = sorted((name, value) for name, value in os.environ.items()
                          if name == 'ImageOS' or name.startswith('CARGO_PROFILE_'))
     print('key=crates-' + hashlib.sha256(json.dumps([environment, keyed()]).encode()).hexdigest()[:32])
@@ -100,7 +114,7 @@ def prune() -> None:
 
 def build() -> None:
     isolate()
-    for codec in CODECS:
+    for codec in BUILD_CODECS:
         # The Cargo command of the CLI shard in ci_cargo.py, so that both build the same units.
         subprocess.run([sys.executable, 'scripts/ci_cargo.py', 'test', '--no-run', '--bins', '--tests'], check=True,
                        env={**os.environ, 'CI_PACKAGES': json.dumps(selection(codec)),

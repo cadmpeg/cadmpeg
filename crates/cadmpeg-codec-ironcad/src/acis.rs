@@ -3,8 +3,9 @@
 
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::ids::IdFormat;
-use cadmpeg_asm::kernel_header::BinaryHeader;
+use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily, KernelHeader};
 use cadmpeg_asm::sab::{frame_solved, PartitionEnd};
+use cadmpeg_asm::sat;
 use cadmpeg_asm::stream_error::{StreamError, StreamFailure, StreamFormat};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -30,6 +31,46 @@ pub(crate) struct DecodedAcis {
     pub(crate) brep: AsmBrep,
     pub(crate) extensions: Option<String>,
     pub(crate) unread: Option<usize>,
+}
+
+pub(crate) struct DecodedTextAcis {
+    pub(crate) brep: AsmBrep,
+    pub(crate) header: KernelHeader,
+    pub(crate) terminator: KernelFamily,
+    pub(crate) unread: Option<usize>,
+}
+
+pub(crate) fn decode_text(
+    ctx: &DecodeContext<'_>,
+    bytes: View<'_>,
+    stream: &str,
+) -> Result<DecodedTextAcis, AcisFailure> {
+    let bytes = bytes.window();
+    let parsed = sat::parse(ctx, bytes).map_err(|failure| {
+        AcisFailure::unreadable(failure.into_codec_error(ctx, |error| {
+            CodecError::malformed(format_args!("ACIS SAT framing failed: {error}"))
+        }))
+    })?;
+    let header = parsed.header.as_kernel_header();
+    let brep = decode_with_header(
+        ctx,
+        &parsed.records,
+        bytes,
+        Some(&header),
+        stream,
+        ID_FORMAT,
+        DecodePurpose::Model,
+    )
+    .map_err(|error| AcisFailure {
+        cause: Cause::Undecoded,
+        error,
+    })?;
+    Ok(DecodedTextAcis {
+        brep,
+        header,
+        terminator: parsed.terminator,
+        unread: parsed.unread.map(|span| span.start),
+    })
 }
 
 pub(crate) fn decode(

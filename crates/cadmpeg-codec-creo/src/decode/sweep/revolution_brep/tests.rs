@@ -8,8 +8,21 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::AnnotationBuilder;
 
+type OutlineLine = ([f64; 2], [f64; 2]);
+
 fn revolved_outline(
-    lines: &[([f64; 2], [f64; 2])],
+    lines: &[OutlineLine],
+) -> (
+    crate::container::ContainerScan<'static>,
+    CadIr,
+    SourceUnitCarriers,
+) {
+    revolved_outlines(&[lines])
+}
+
+/// Feature 40 revolving a section of `profiles` about the section axis.
+fn revolved_outlines(
+    profiles: &[&[OutlineLine]],
 ) -> (
     crate::container::ContainerScan<'static>,
     CadIr,
@@ -22,18 +35,23 @@ fn revolved_outline(
     crate::test_support::push_revolve_of_section_40(&mut scan);
     let sketch_id = SketchId::mint("creo:model:sketch#40".to_string()).expect("sketch id");
     let mut entities = Vec::new();
-    let mut uses = Vec::new();
-    for (index, &(start, end)) in lines.iter().enumerate() {
-        let id = SketchEntityId::mint(format!("creo:featdefs:sketch_entity#40:{index}"))
-            .expect("entity id");
-        entities.push(entity(
-            &id,
-            SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
-                .expect("line"),
-        ));
-        uses.push(forward(&id));
+    let mut rings = Vec::new();
+    for lines in profiles {
+        let mut uses = Vec::new();
+        for &(start, end) in *lines {
+            let index = entities.len();
+            let id = SketchEntityId::mint(format!("creo:featdefs:sketch_entity#40:{index}"))
+                .expect("entity id");
+            entities.push(entity(
+                &id,
+                SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
+                    .expect("line"),
+            ));
+            uses.push(forward(&id));
+        }
+        rings.push(uses);
     }
-    let carriers = carriers(section(&sketch_id, entities, vec![uses]));
+    let carriers = carriers(section(&sketch_id, entities, rings));
     (scan, CadIr::empty(), carriers)
 }
 
@@ -74,6 +92,20 @@ fn axis_endpoint_with_offset_neighbor_reports_boundary_rejection() {
         crate::loss::CreoLossCode::BrepTransferIncomplete.kind()
     );
     assert!(losses[0].message.contains("boundary pcurve"));
+}
+
+#[test]
+fn a_section_with_a_hole_reports_the_body_that_is_not_made() {
+    let square = |low: f64, high: f64| {
+        let corners = [[low, low], [high, low], [high, high], [low, high]];
+        [0, 1, 2, 3].map(|index| (corners[index], corners[(index + 1) % 4]))
+    };
+    let (scan, mut ir, mut carriers) = revolved_outlines(&[&square(1.0, 4.0), &square(2.0, 3.0)]);
+    let mut losses = Vec::new();
+    let count = transfer_breps(&scan, &mut ir, &mut losses, &mut carriers).expect("transfer");
+    assert_eq!(count, 0);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.contains("several closed profiles"));
 }
 
 #[test]

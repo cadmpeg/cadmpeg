@@ -17,6 +17,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, Carrier};
+use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::{
     blends::BlendCrossSection, blends::BlendRadiusLaw, intersection_curves::IntcurveSupportContext,
     pcurve::Pcurve, procedural_curves::ProceduralCurveDefinition,
@@ -67,7 +68,7 @@ use crate::xt::carrier::support_uv::{
     complete_ext11_support_uv_with_budget_and_workers,
     complete_parameterization_equivalent_support_uv,
     complete_support_uv_with_budget_and_endpoint_witnesses,
-    invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers, linear_knots,
+    invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers,
     support_uv_budget_exhausted, support_uv_completion_budget_limit,
     validate_serialized_support_uv_with_index, validated_support_uv_endpoint_witnesses,
     CompletionLedger, IntersectionCompletionSource, LaneAttemptLog, PendingExt11SupportUv,
@@ -1116,47 +1117,19 @@ fn blend_boundary_curve(
     geometry: &SurfaceGeometry,
     boundary: u16,
 ) -> Option<cadmpeg_ir::geometry::nurbs::NurbsCurve> {
-    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
-
     let SolvedSurfaceGeometry::Nurbs(surface) = geometry.solved()? else {
         return None;
     };
-    let v = match boundary {
-        0 => 0,
-        1 => surface.v_count().checked_sub(1)?,
+    let upper = match boundary {
+        0 => false,
+        1 => true,
         _ => return None,
     };
-    let multiplicity = usize::try_from(surface.v_degree()).ok()?.checked_add(1)?;
     let knots = surface.v_knots().as_slice();
-    if surface.v_periodic()
-        || !knots.get(..multiplicity)?.iter().all(|k| *k == 0.0)
-        || !knots
-            .get(knots.len().checked_sub(multiplicity)?..)?
-            .iter()
-            .all(|k| *k == 1.0)
-    {
+    if knots.first() != Some(&0.0) || knots.last() != Some(&1.0) {
         return None;
     }
-    let points = (0..surface.u_count())
-        .map(|u| surface.pole(u, v))
-        .collect::<Option<Vec<_>>>()?;
-    let weights = if surface.weight(0, v).is_some() {
-        Some(
-            (0..surface.u_count())
-                .map(|u| surface.weight(u, v))
-                .collect::<Option<Vec<_>>>()?,
-        )
-    } else {
-        None
-    };
-    let poles = NurbsPoles3::from_checked_lanes(points, weights).ok()?;
-    NurbsCurve::new(
-        surface.u_degree(),
-        surface.u_knots().clone(),
-        poles,
-        surface.u_periodic(),
-    )
-    .ok()
+    surface.clamped_border(SurfaceParameterAxis::V, upper)
 }
 
 /// Blend boundaries waiting for the host's solved-cache completion pass.
@@ -2289,7 +2262,7 @@ fn emit_intersections(
                 CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                     cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                         1,
-                        linear_knots(&charted.samples.parameters()),
+                        cadmpeg_ir::geometry::nurbs::linear_knots(charted.samples.parameters()),
                         charted.samples.points(),
                         None,
                         false,

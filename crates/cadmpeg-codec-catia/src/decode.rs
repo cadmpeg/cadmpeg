@@ -2458,6 +2458,7 @@ fn finish_decode(
     let mds = scan.main_data_stream();
     let scene = mds.and_then(container::scene_tree::SceneTree::read);
     let mut selected = crate::appearance::SelectedFaces::new();
+    let stale = crate::design_v11::stale_records(&named, &modeling_graph_scope);
     if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
         let symbols = scene
             .as_ref()
@@ -2486,6 +2487,7 @@ fn finish_decode(
                         table: formula_transfer.table.as_ref(),
                         constraints: &design_feature_transfer.constraints,
                         operations: &design_feature_transfer.operations,
+                        stale: &stale,
                     },
                     losses,
                 )
@@ -2582,6 +2584,7 @@ fn finish_decode(
             owners: &owners,
             producers: &producers,
         },
+        &stale,
     )?);
     let mut decoded = decode_result(
         ctx,
@@ -2769,6 +2772,44 @@ fn decode_result(
         }
     }
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
+    if !ctx.container_only() {
+        if let Some(preview) = &scan.preview {
+            match ctx.admit_optional(
+                u64_from_index(preview.data.len()),
+                1,
+                "admit CATIA preview asset",
+            ) {
+                Ok(()) => {
+                    if let Some(data) = cadmpeg_ir::assets::AssetData::new(preview.data.clone()) {
+                        let id = cadmpeg_ir::assets::AssetId::compose(
+                            &cadmpeg_ir::identity_namespace!("catia", "document", "asset"),
+                            cadmpeg_ir::identity_key!("preview"),
+                        );
+                        let native_ref = ctx
+                            .wants_native("catia")
+                            .then(|| cadmpeg_ir::ids::Identity::new("catia:outer:preview#0").ok())
+                            .flatten();
+                        let asset = cadmpeg_ir::assets::Asset::try_new(
+                            id,
+                            Some("document preview".to_owned()),
+                            Some("image/jpeg".to_owned()),
+                            cadmpeg_ir::assets::AssetContent::Embedded { data },
+                            native_ref,
+                        )
+                        .map_err(CodecError::Malformed)?;
+                        ir.model.assets.push(asset);
+                    }
+                }
+                Err(limit) => {
+                    body.losses
+                        .push(CatiaLossCode::PreviewAssetOmitted.note(format!(
+                            "the {} budget left by the document cannot hold the preview asset",
+                            limit.dimension.as_str()
+                        )));
+                }
+            }
+        }
+    }
     ir.source = Some(crate::assemble::source_meta(
         scan,
         matched,
