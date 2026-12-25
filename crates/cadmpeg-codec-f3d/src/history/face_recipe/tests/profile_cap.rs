@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
 use crate::test_support::history::cylinder_topology;
 use crate::test_support::history::four_face_bounded_operand;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
 fn cap_operand(cap: i64, wall: i64) -> DesignFaceOperand {
     let mut operand = four_face_bounded_operand();
     operand.recipe_references.truncate(2);
     for (reference, face) in operand.recipe_references.iter_mut().zip([cap, wall]) {
-        reference.candidate_faces = vec![crate::ids::brep_face_id(face)];
+        reference.candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(face)];
     }
-    operand.candidate_faces = vec![crate::ids::brep_face_id(wall)];
+    operand.candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(wall)];
     operand.preceding_candidate_faces = operand.candidate_faces.clone();
     operand.changed_candidate_faces = operand.candidate_faces.clone();
     let fields = [1, -1, 0, -1, 1, -1, 2, 1, -1, 0, -1, 0, 0, -1];
@@ -34,11 +34,11 @@ fn cap_operand(cap: i64, wall: i64) -> DesignFaceOperand {
 fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
     use crate::history::binding_histories::BindingHistories;
     use crate::history::face_operand_history::bind_face_operand_history_candidates;
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmDeltaState, AsmEntityVersion, AsmHistoricalPersistentSubentityTag,
     };
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
     use std::collections::HashMap;
 
     let mut operand = cap_operand(42, 9);
@@ -146,11 +146,11 @@ fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
     .unwrap();
     assert_eq!(
         operands[0].preceding_candidate_faces,
-        [crate::ids::brep_face_id(9)]
+        [cadmpeg_f3d_native::ids::brep_face_id(9)]
     );
     assert_eq!(
         operands[0].changed_candidate_faces,
-        [crate::ids::brep_face_id(9)]
+        [cadmpeg_f3d_native::ids::brep_face_id(9)]
     );
     assert_eq!(operands[0].resolved_face_slots, [42]);
 }

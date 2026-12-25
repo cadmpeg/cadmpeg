@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Own component paths of external occurrences.
 
-use crate::records::xref::XrefOwnedPose;
 use crate::test_support::{local_reference, typed_cross_document_reference};
+use cadmpeg_f3d_native::records::xref::XrefOwnedPose;
 
 const ROOT_COMPONENT: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 

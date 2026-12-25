@@ -4,9 +4,9 @@ use super::shared_frames::marked_record_reference;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::reverse_normal_prefix as compact;
 use crate::layout::shifted_reverse_normal_prefix as shifted;
-use crate::records::feature::body_ops::DesignReverseNormalOperation;
-use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::records::feature::body_ops::DesignReverseNormalOperation;
+use cadmpeg_f3d_native::records::identity::Located;
 
 const NULL_LINK_GUID: &str = "00000000-0000-0000-0000-000000000000";
 

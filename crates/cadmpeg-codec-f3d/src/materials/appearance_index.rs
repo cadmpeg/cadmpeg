@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use cadmpeg_ir::appearance::Appearance;
 use cadmpeg_ir::ids::{AppearanceId, BodyId};
 
-use crate::records::references::{DesignMaterialAssignment, DesignVisualToken};
+use cadmpeg_f3d_native::records::references::{DesignMaterialAssignment, DesignVisualToken};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Selection<'a> {

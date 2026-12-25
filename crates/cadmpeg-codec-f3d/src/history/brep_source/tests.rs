@@ -6,12 +6,16 @@ use super::{
     active_brep_face_matches_source, entity_brep_source, historical_brep_source,
     is_history_of_blob, output_history,
 };
-use crate::history_records::AsmHistory;
+use cadmpeg_f3d_native::history_records::AsmHistory;
 
 fn histories<const N: usize>(blobs: [&str; N]) -> [AsmHistory; N] {
     blobs.map(|blob| {
         AsmHistory::new(
-            crate::ids::native_scoped_id(&format!("Breps.BlobParts/BREP.{blob}"), "asm-history", 0),
+            cadmpeg_f3d_native::ids::native_scoped_id(
+                &format!("Breps.BlobParts/BREP.{blob}"),
+                "asm-history",
+                0,
+            ),
             0,
             None,
             false,

@@ -4,7 +4,6 @@
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference};
 use crate::container::ContainerScan;
 use crate::layout::body_reference_persistent_pair as persistent_pair;
 use crate::layout::body_reference_tail_prefix as fixed_prefix;
@@ -12,12 +11,15 @@ use crate::layout::recipe_selection_v2_prefix as recipe_v2;
 use crate::layout::recipe_selection_v3_prefix as recipe_v3;
 use crate::loss::named_records::NamedRecords;
 use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
-use crate::records::body_reference_tail::{
+use cadmpeg_f3d_native::bytes::{
+    is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference,
+};
+use cadmpeg_f3d_native::records::body_reference_tail::{
     BodyTailReference, DesignBodyReferenceTail, DesignBodyReferenceTailWire,
 };
-use crate::records::entity_header::SegmentTypeData;
-use crate::records::feature::combine::DesignCombineBodyNode;
-use crate::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 
 mod tail;
 
@@ -253,7 +255,7 @@ pub(crate) fn decode_stream_selection_nodes(
 ) -> Result<std::collections::HashMap<u64, SelectionNodes>, CodecError> {
     let frames = primary_record_frames(meta, bulk.len())?;
     let nodes = super::body_consumers::entities_of(meta, |guid| {
-        crate::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
+        cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
     let by_entity: std::collections::HashMap<_, _> = frames
         .into_iter()
@@ -320,7 +322,8 @@ pub(crate) fn decode(
         };
         let frames = primary_record_frames(&meta, root.remaining())?;
         let nodes = super::body_consumers::entities_of(&meta, |guid| {
-            crate::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID
+                .eq_ignore_ascii_case(guid)
         });
         let by_entity: std::collections::HashMap<_, _> = frames
             .into_iter()

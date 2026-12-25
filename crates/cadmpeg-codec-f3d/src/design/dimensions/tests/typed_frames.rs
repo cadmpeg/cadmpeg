@@ -14,12 +14,14 @@ use crate::design::sketches::SketchConstraint;
 use crate::design::sketches::{SketchConstraintDefinition, SketchEntity, SketchGeometry};
 use crate::design::test_support::{annotation_frame, AnnotationFrameSpec};
 use crate::record_ids::neutral_sketch_id;
-use crate::records::dimensions::DesignDimensionAnnotationFrame;
-use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
-use crate::records::sketch_geometry::{
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame;
+use cadmpeg_f3d_native::records::parameters::{
+    DesignParameter, DesignParameterCompanion, DesignParameterOwner,
+};
+use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchPoint, SketchPointClosure, SketchPointDraft, SketchPointRecordForm,
 };
-use crate::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 
 const CONTAINER: u32 = 30;
 const POINT: u32 = 40;

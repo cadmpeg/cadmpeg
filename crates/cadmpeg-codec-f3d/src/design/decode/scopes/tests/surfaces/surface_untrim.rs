@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::decode::scopes::surfaces::exact_surface_untrim_operation;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::feature::surface_ops::DesignSurfaceUntrimOperation;
 use crate::test_support::indexed_header;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceUntrimOperation;
 const SCOPE: u32 = 40;
 const OWNER: u32 = 41;
 const FACE_GROUP: u32 = 44;
@@ -144,7 +144,9 @@ impl UntrimFrame<'_> {
                     u64_from_index(reference_count_offset - self.truncate_prefix)
                         + self.scope_shift;
                 draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated(self.table.to_vec());
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                        self.table.to_vec(),
+                    );
                 draft.layout_fixture_in_frame();
             })
             .unwrap();

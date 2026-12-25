@@ -2,12 +2,14 @@
 //! The plane that a solid-body `SilhouetteSplit` cuts by.
 
 use super::topology_rows::plane_of_face;
-use crate::history_records::states::{histories_of_scope, scope_state_pair};
-use crate::history_records::{AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface};
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
+};
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;

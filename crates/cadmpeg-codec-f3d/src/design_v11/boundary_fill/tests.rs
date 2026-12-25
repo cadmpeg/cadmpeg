@@ -11,12 +11,12 @@ use crate::design_v11::body::tests::{
     datum, entity, group, names, noted_with, picks, scope, state, work_plane, Document, Stated,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::boundary_fill::{
+use cadmpeg_f3d_native::records::feature::boundary_fill::{
     DesignBoundaryFill, DesignBoundaryFillOperands, DesignBoundaryFillRemoval,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 fn filled(
     prefix: Option<DesignBoundaryFill>,

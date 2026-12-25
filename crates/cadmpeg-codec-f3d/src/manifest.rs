@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-use crate::bytes::utf16::Utf16View;
 use crate::layout::manifest_lineage_suffix as lineage_suffix;
 use cadmpeg_core::text::is_guid_hyphenated;
+use cadmpeg_f3d_native::bytes::utf16::Utf16View;
 
 // resource-cap: MAX_MANIFEST_STRING_UNITS = 2
 pub(crate) const MAX_MANIFEST_STRING_UNITS: usize = 4 * 1024;

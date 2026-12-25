@@ -2,18 +2,18 @@
 //! `SurfaceRuled` operation scopes.
 
 use super::point_direction::{point_direction_carrier_at, PointDirectionBoundary};
-use crate::bytes::local_reference_target;
 use crate::design::decode::operands::entity_selections::sole_identity_selection;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{surface_ruled_controls as controls, surface_ruled_scope_header as header};
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::surface_ops::{
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::local_reference_target;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignRuledSurfaceCorner, DesignRuledSurfaceDirection, DesignRuledSurfaceMethod,
     DesignRuledSurfaceOperation,
 };
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_core::CodecError;
 
 const LOCAL_REFERENCE_LEN: usize = 11;
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";

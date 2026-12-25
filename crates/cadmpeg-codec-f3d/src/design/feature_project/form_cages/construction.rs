@@ -1,6 +1,6 @@
-use crate::history_records::fast_map::FastSet;
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_ir::ids::{NativeId, SubdId};
 use cadmpeg_ir::members::NonEmptyMembers;
 use serde::Serialize;

@@ -4,7 +4,7 @@
 
 use cadmpeg_ir::design::feature::{OperationFamily, TimelineMarker};
 
-use crate::records::feature::scope::DesignFeatureKind as Kind;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Family {
@@ -20,7 +20,7 @@ const ITEM_TYPES: &[(&str, &str, Option<TimelineMarker>)] = &[
         Some(TimelineMarker::ComponentCreation),
     ),
     (
-        crate::records::entity_header::PIN_TYPE_GUID,
+        cadmpeg_f3d_native::records::entity_header::PIN_TYPE_GUID,
         "Ground",
         Some(TimelineMarker::Grounding),
     ),

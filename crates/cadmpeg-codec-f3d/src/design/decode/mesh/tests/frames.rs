@@ -4,8 +4,8 @@ use crate::design::decode::mesh::frames::is_component_aggregate;
 use crate::design::decode::mesh::{
     mesh_body_frame_losses, mesh_owner_frame_losses, mesh_word_losses,
 };
-use crate::records::mesh::{DesignMeshBodyWords, DesignMeshFeature};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::mesh::{DesignMeshBodyWords, DesignMeshFeature};
 
 const INSTANCE: &str = "11111111-2222-4333-8444-555555555555";
 const LIBRARY: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";

@@ -6,11 +6,11 @@ use cadmpeg_core::CodecError;
 
 pub(in crate::design::decode) fn class_tag_from_view(
     value: &str,
-) -> Result<crate::records::references::DesignClassTag, String> {
+) -> Result<cadmpeg_f3d_native::records::references::DesignClassTag, String> {
     if value.len() != 3 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err("class_tag must contain three ASCII digits".into());
     }
-    crate::records::references::DesignClassTag::try_from(value.to_owned())
+    cadmpeg_f3d_native::records::references::DesignClassTag::try_from(value.to_owned())
 }
 
 pub(in crate::design::decode) fn design_record_id(
@@ -18,7 +18,10 @@ pub(in crate::design::decode) fn design_record_id(
     suffix: &'static str,
     offset: u64,
 ) -> String {
-    format!("{}{suffix}{offset}", crate::ids::native_scope(stream))
+    format!(
+        "{}{suffix}{offset}",
+        cadmpeg_f3d_native::ids::native_scope(stream)
+    )
 }
 
 pub(in crate::design::decode) fn fixed_guid_ascii(
@@ -55,14 +58,20 @@ pub(in crate::design::decode) fn unbraced_guid(
 pub(in crate::design::decode) fn fixed_relaxed_guid_text(
     bytes: &[u8],
     count_at: usize,
-) -> Result<Option<(crate::records::mesh::DesignRelaxedGuidText, usize)>, CodecError> {
+) -> Result<
+    Option<(
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+        usize,
+    )>,
+    CodecError,
+> {
     let Some((guid, end)) = fixed_guid_ascii(bytes, count_at) else {
         return Ok(None);
     };
     let guid = std::str::from_utf8(&guid)
         .map_err(|_| CodecError::malformed("validated F3D relaxed GUID is not ASCII"))?;
     let text = guid.to_owned();
-    let value = crate::records::mesh::DesignRelaxedGuidText::try_from(text)
+    let value = cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(text)
         .map_err(CodecError::malformed)?;
     Ok(Some((value, end)))
 }
@@ -72,10 +81,16 @@ pub(in crate::design::decode) fn fixed_relaxed_guid_text(
 pub(in crate::design::decode) fn occurrence_key_text(
     bytes: &[u8],
     count_at: usize,
-) -> Result<Option<(crate::records::mesh::DesignOccurrenceKey, usize)>, CodecError> {
-    if let Some((key, end)) = crate::bytes::lp_utf16_bounded(bytes, count_at, 1..=9) {
-        if crate::records::mesh::DesignOccurrenceKey::is_decimal_key(&key) {
-            let key = crate::records::mesh::DesignOccurrenceKey::try_from(key)
+) -> Result<
+    Option<(
+        cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey,
+        usize,
+    )>,
+    CodecError,
+> {
+    if let Some((key, end)) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(bytes, count_at, 1..=9) {
+        if cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey::is_decimal_key(&key) {
+            let key = cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey::try_from(key)
                 .map_err(CodecError::malformed)?;
             return Ok(Some((key, end)));
         }
@@ -126,7 +141,7 @@ pub(in crate::design::decode) fn fixed_utf16_ascii_eq(
 #[cfg(test)]
 mod tests {
     use super::relaxed_guid_end;
-    use crate::bytes::lp_ascii_filtered_view;
+    use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 
     #[test]
     fn relaxed_guid_scan_matches_owned_validation_at_each_admitted_length() {
@@ -139,8 +154,9 @@ mod tests {
         ] {
             let mut bytes = Vec::new();
             crate::test_support::lp_utf16(&mut bytes, value);
-            let owned = crate::bytes::lp_utf16_bounded(&bytes, 0, 1..=256)
-                .and_then(|(value, end)| crate::bytes::is_guid_relaxed(&value).then_some(end));
+            let owned = cadmpeg_f3d_native::bytes::lp_utf16_bounded(&bytes, 0, 1..=256).and_then(
+                |(value, end)| cadmpeg_f3d_native::bytes::is_guid_relaxed(&value).then_some(end),
+            );
             assert_eq!(relaxed_guid_end(&bytes, 0), owned);
         }
     }
@@ -154,8 +170,9 @@ mod tests {
             for bounds in [0..=2000, 3..=3] {
                 let predicates: [fn(&u8) -> bool; 2] = [u8::is_ascii_graphic, u8::is_ascii_digit];
                 for allowed in predicates {
-                    let original = crate::bytes::lp_ascii_strict(&bytes, 0, bounds.clone())
-                        .filter(|(text, _)| text.as_bytes().iter().all(allowed));
+                    let original =
+                        cadmpeg_f3d_native::bytes::lp_ascii_strict(&bytes, 0, bounds.clone())
+                            .filter(|(text, _)| text.as_bytes().iter().all(allowed));
                     let borrowed = lp_ascii_filtered_view(&bytes, 0, bounds.clone(), allowed);
                     assert_eq!(borrowed, original);
                     bytes.pop();

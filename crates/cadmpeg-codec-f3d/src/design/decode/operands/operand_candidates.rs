@@ -3,18 +3,18 @@
 
 use super::face_sources::{indexed_operand_recipes, referenced_operand_faces};
 use crate::design::decode::dimension_frames::RecipeTags;
-use crate::ids::native_stream;
 use crate::layout::{
     indexed_design_record_header as indexed_header, sketch_profile_text_selection as text_selection,
 };
 use crate::metastream::{indexed_record_header_at, next_indexed_record_offset};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::recipes::ConstructionRecipe;
-use crate::records::sketch_links::PersistentSubentityTag;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::records::topology::face::DesignFaceOperand;
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn bind_face_operand_candidates(

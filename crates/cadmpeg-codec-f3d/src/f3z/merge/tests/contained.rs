@@ -8,11 +8,13 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::{
+use crate::test_support::{local_reference, typed_cross_document_reference};
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
-use crate::records::xref::{XrefContainedPose, XrefOwnedPose, XrefPlacementSource, XrefReference};
-use crate::test_support::{local_reference, typed_cross_document_reference};
+use cadmpeg_f3d_native::records::xref::{
+    XrefContainedPose, XrefOwnedPose, XrefPlacementSource, XrefReference,
+};
 
 mod owner_chain;
 
@@ -103,7 +105,7 @@ fn typed_owned(entity_id: u64, owners: &[u64], world: [[f64; 4]; 4]) -> XrefOwne
     let mut pose = owned(entity_id, owners, world);
     let mut bytes = pose.frame_bytes.to_vec();
     let mut at = 24;
-    crate::bytes::take_reference(&bytes, &mut at).unwrap();
+    cadmpeg_f3d_native::bytes::take_reference(&bytes, &mut at).unwrap();
     at += 4;
     for target in std::iter::once(8506).chain(owners.iter().copied()) {
         bytes.splice(at..at + 11, inline_local(target, PLACEMENT));
@@ -207,7 +209,10 @@ fn parented(rows: &[(&str, Option<&str>)]) -> Parents {
 fn local_carrier(id: &str, record_index: u32) -> DesignComponentOccurrence {
     DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
         id: id.to_owned(),
-        class_tag: crate::records::references::DesignClassTag::try_from("290".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "290".to_owned(),
+        )
+        .unwrap(),
         record_index,
         byte_offset: u64::from(record_index),
         component_record_index: 1,
@@ -215,9 +220,9 @@ fn local_carrier(id: &str, record_index: u32) -> DesignComponentOccurrence {
             .to_owned()
             .try_into()
             .unwrap(),
-        occurrence_guid: crate::records::mesh::DesignRelaxedGuidText::try_from(format!(
-            "00000000-0000-4000-8000-{record_index:012}"
-        ))
+        occurrence_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+            format!("00000000-0000-4000-8000-{record_index:012}"),
+        )
         .unwrap()
         .into(),
         placement: DesignComponentOccurrencePlacement::Base,
@@ -605,7 +610,7 @@ fn typed_contained_pose_without_an_own_carrier_composes_in_each_member_instance(
     let mut bytes = pose.frame_bytes.to_vec();
     let mut at = 24;
     for _ in 0..2 {
-        crate::bytes::take_reference(&bytes, &mut at).unwrap();
+        cadmpeg_f3d_native::bytes::take_reference(&bytes, &mut at).unwrap();
         at += 4;
     }
     bytes.splice(at..at + 11, inline_local(8506, PLACEMENT));
