@@ -1996,7 +1996,9 @@ Each keeps the identity of the stage's property and is named `<stage>.<property>
 (`LinearPatternY.Length`), so two stages with a property of one name have two parameters. The
 stage's layout names the parameters that its mode reads. A stage that two MultiTransforms list has
 one set of parameters, which the first in document order owns and both layouts name. A `Mirrored`
-stage stores no scalar value. In Extent mode the stored `Offset` is the gap that `Length` and
+stage stores no scalar value. An expression of another object that names a value of a stage, such as a
+CAM stock bound to `LinearPattern.Length`, names the same parameter. In Extent mode the stored
+`Offset` of a linear pattern is the gap that `Length` and
 `Occurrences` give: `core_operations.FCStd` stores a `Length` of 24, an `Occurrences` of 4, and an
 `Offset` of 8, and its authoring script sets only the first two. A second direction with
 `Occurrences2` equal to one stores a `Length2` of 100 and an `Offset2` of 10 there, so an inactive
@@ -3234,7 +3236,10 @@ PartDesign linear and polar patterns retain both uniform and explicitly spaced i
 sequences. Explicit sequences are cumulative transforms beginning at the unchanged seed; per-gap
 values override defaults, while multi-value spacing patterns repeat cyclically for unspecified
 gaps. A second linear direction is an ordered Cartesian-product stage with its own direction,
-reversal, mode, occurrence count, and spacing sequence. A `Spacings` list longer than the gaps is
+reversal, mode, occurrence count, and spacing sequence. CADIR decision: a list of gaps has no count,
+so where one gap differs and the count has a parameter, the native option `fcstd:Occurrences` or
+`fcstd:Occurrences2` of the pattern names it, `fcstd:<stage>.Occurrences` for a stage of a
+MultiTransform. A `Spacings` list longer than the gaps is
 cut, and a shorter one is padded with the value that selects the default. Invalid counts,
 directions, and non-positive intervals leave the operation attributable and native. Axis and plane
 references use one scalar `PropertyLink` or `PropertyLinkSub` carrier, including their scalar
