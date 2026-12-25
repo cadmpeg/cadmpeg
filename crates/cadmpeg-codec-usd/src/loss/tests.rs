@@ -10,6 +10,7 @@ fn code_strings_are_pinned() {
         codes,
         [
             "source.dialect-unverified",
+            "container.directory-recovered",
             "metadata.header-controls-omitted",
             "composition.sublayers-not-composed",
             "composition.external-arc",
@@ -112,6 +113,7 @@ fn strict_floors_are_the_listed_codes() {
     assert_eq!(
         floored,
         [
+            ("container.directory-recovered", Severity::Warning),
             ("composition.target-missing", Severity::Warning),
             ("attribute.value-malformed", Severity::Warning),
             ("xform.malformed", Severity::Warning),

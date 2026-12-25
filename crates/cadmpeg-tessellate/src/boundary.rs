@@ -14,6 +14,7 @@ use cadmpeg_ir::eval::edge_range::{
     conic_angle, forward_range, model_curve_period, seam_allowance, whole_range,
 };
 use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id};
+use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
@@ -977,10 +978,42 @@ fn pcurve_trace(
     let (Some(first), Some(last)) = (params.first(), params.last()) else {
         return Ok(None);
     };
-    let range = use_.parameter_range.map_or(
-        [*first, *last],
-        cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
-    );
+    let edge = [*first, *last];
+    if let Some(range) = use_.parameter_range {
+        return pcurve_image(sampler, carrier, pcurve, range.endpoints(), params, points);
+    }
+    if let Some(uv) = pcurve_image(sampler, carrier, pcurve, edge, params, points)? {
+        return Ok(Some(uv));
+    }
+    // The range of the pcurve does not state which way the coedge runs.
+    let Some([start, end]) = pcurve.stated_range_of(use_) else {
+        return Ok(None);
+    };
+    for range in [[start, end], [end, start]] {
+        if range == edge {
+            continue;
+        }
+        if let Some(uv) = pcurve_image(sampler, carrier, pcurve, range, params, points)? {
+            return Ok(Some(uv));
+        }
+    }
+    Ok(None)
+}
+
+/// The parameters of `pcurve` at the samples `points` of an edge with the
+/// parameters `params`, spread over `range`, or `None` where one of them does
+/// not lie at its sample.
+fn pcurve_image(
+    sampler: &Sampler<'_, '_>,
+    carrier: &Carrier<'_, '_>,
+    pcurve: &Pcurve,
+    range: [f64; 2],
+    params: &[f64],
+    points: &[Point3],
+) -> Result<Option<Vec<Uv>>, Refusal> {
+    let (Some(first), Some(last)) = (params.first(), params.last()) else {
+        return Ok(None);
+    };
     let span = last - first;
     let mut out = Vec::new();
     for (t, point) in params.iter().zip(points) {
