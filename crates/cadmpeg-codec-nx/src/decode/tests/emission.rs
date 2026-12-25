@@ -1119,3 +1119,21 @@ fn decode_reads_a_zero_partner_reference_as_null() {
     assert!(!result.ir().geometry.coedges.is_empty());
     assert!(!result.ir().geometry.loops.is_empty());
 }
+
+#[test]
+fn a_swept_surface_whose_scale_is_not_finite_is_refused() {
+    let mut stream = record(67, 53);
+    put_ref(&mut stream, 2, 11);
+    stream[18] = b'+';
+    put_ref(&mut stream, 19, 6);
+    put_vec3(&mut stream, 21, [0.0, 0.0, 1.0]);
+    let count = |stream: &[u8]| {
+        cadmpeg_parasolid::xt::topology::Graph::parse(stream, &ParasolidFixedLayout)
+            .swept_surfaces()
+            .len()
+    };
+    for (scale, surfaces) in [(0.5, 1), (f64::NAN, 0), (f64::INFINITY, 0)] {
+        put_f64(&mut stream, 45, scale);
+        assert_eq!(count(&stream), surfaces, "{scale}");
+    }
+}
