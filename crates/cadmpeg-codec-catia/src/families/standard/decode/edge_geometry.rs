@@ -2030,15 +2030,9 @@ pub(super) fn native_support_circle_param_range(
             return None;
         }
         let witness = first[1];
-        let transverse = axis.cross(ref_direction);
-        let angle = |point: Point3| {
-            let radial = point.vector_from(center);
-            let axial = radial.dot(axis);
-            let radial_length = radial.norm();
-            (axial.abs() <= GEOMETRY_TOLERANCE
-                && (radial_length - radius).abs() <= GEOMETRY_TOLERANCE)
-                .then(|| radial.dot(transverse).atan2(radial.dot(ref_direction)))
-        };
+        let circle = CircleCurve::try_new(center, axis, ref_direction, radius).ok()?;
+        let circle = SolvedCurveGeometry::Circle(circle);
+        let angle = |point| conic_angle_within(&circle, point, GEOMETRY_TOLERANCE);
         let start_angle = angle(start)?;
         let end_angle = unwrap_angle(angle(end)?, start_angle);
         let witness_angle = angle(witness)?;

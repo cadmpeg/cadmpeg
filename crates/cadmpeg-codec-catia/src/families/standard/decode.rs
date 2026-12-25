@@ -246,6 +246,9 @@ fn bind_consolidated_revolution_faces_and_seams(
         ))
     }
 
+    if revolutions.is_empty() || !has_unknown_surface(ir) {
+        return Ok((0, 0));
+    }
     let places = Places::new(ir);
     let mut votes = Vec::new();
     for UnknownFace { face, surface } in unknown_faces(ir, &places) {

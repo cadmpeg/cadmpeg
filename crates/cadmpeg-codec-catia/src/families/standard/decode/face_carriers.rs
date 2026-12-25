@@ -14,7 +14,8 @@ use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::{annotations::AnnotationStorage, AnnotationBuilder};
 
 use super::{
-    invariant_face_carrier_bindings, point_on_nurbs_surface, NURBS_SURFACE_MEMBERSHIP_TOLERANCE,
+    has_unknown_surface, invariant_face_carrier_bindings, point_on_nurbs_surface,
+    NURBS_SURFACE_MEMBERSHIP_TOLERANCE,
 };
 use crate::families::a5a8::records::FreeformSurface;
 use crate::families::standard::records::StandardFaceBounds;
@@ -144,6 +145,9 @@ pub(super) fn bind_owned_carriers(
     carriers: &[FreeformSurface],
     budget: &WorkBudget,
 ) -> Result<usize, CodecError> {
+    if !has_unknown_surface(ir) {
+        return Ok(0);
+    }
     let places = Places::new(ir);
     let faces: Vec<_> = unknown_faces(ir, &places)
         .into_iter()

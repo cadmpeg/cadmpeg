@@ -128,7 +128,7 @@ fn closed_shell<'a>(
     let mut volume = ShellVolume::default();
     let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
     for triangle in groups.iter().copied().flatten() {
-        let ring = triangle.map(|[x, y, z]| Point3::new(x, y, z)).to_vec();
+        let ring = triangle.map(|[x, y, z]| Point3::new(x, y, z));
         volume.add_face(&[ring], None)?;
         for corner in triangle {
             for axis in 0..3 {

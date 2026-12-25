@@ -2191,7 +2191,6 @@ fn stage_type126_entry(
                         normal.scale(1.0 / length),
                         tolerance,
                     )
-                    && !matches!(plane, ControlPointPlane::NonPlanar)
             })
     } else {
         !matches!(plane, ControlPointPlane::Unique(_))

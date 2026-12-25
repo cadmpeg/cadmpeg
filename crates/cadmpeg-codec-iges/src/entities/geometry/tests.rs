@@ -753,6 +753,31 @@ fn decode_recovers_inconsistent_type_126_planar_and_closed_flags() {
     }
 }
 
+/// The widest triangle of these control points tilts from the declared plane,
+/// so far that the last point lies off it by more than the resolution.
+#[test]
+fn decode_accepts_a_declared_plane_that_holds_every_control_point() {
+    let points = "0,0,0,50,40,-0.0009,100,0,0.0009,90,-39,0.0009";
+    for (normal, recovered) in [([0, 0, 1], false), ([1, 0, 0], true)] {
+        let parameters = format!(
+            "126,3,1,1,0,1,0,0,0,1,2,3,3,1,1,1,1,{points},0,3,{},{},{};",
+            normal[0], normal[1], normal[2]
+        );
+        let result = decode(polynomial_nurbs_curve_file(parameters.as_bytes()));
+        assert_eq!(result.ir().geometry.curves.len(), 1);
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == IgesLossCode::SplineClaimRecovered.kind()),
+            recovered,
+            "normal={normal:?}: {:?}",
+            result.report().losses
+        );
+    }
+}
+
 #[test]
 fn decode_uses_strict_global_resolution_for_type_126_closed_flag() {
     for (endpoint, prop2, decoded) in [

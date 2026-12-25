@@ -338,6 +338,11 @@ pub(super) fn transfer_closed_face_topology(
                             refusal,
                         );
                         if reversed_range.is_none() {
+                            // A construction must keep the curve that it
+                            // defines, so its loops stay wires.
+                            if construction.is_some() {
+                                return None;
+                            }
                             ir.geometry.curves[curve_index].geometry =
                                 CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
                                     record: None,
@@ -1685,6 +1690,41 @@ mod tests {
             .get();
             assert!((uv.u - u).abs() < 1.0e-12 && (uv.v - v).abs() < 1.0e-12);
         }
+    }
+
+    /// The radius of this helix is zero at its last angle, so the reversed
+    /// helix has no frame at the angle zero.
+    #[test]
+    fn a_construction_that_cannot_be_reversed_refuses_the_transfer() {
+        use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixFrame};
+        let turn = [0.0, std::f64::consts::TAU];
+        let construction = cadmpeg_ir::ids::ProceduralCurveId::mint("catia:test:construction#5")
+            .expect("identity grammar");
+        let carrier = CurveGeometry::Procedural {
+            construction: construction.clone(),
+            cache: None,
+        };
+        let (mut ir, runs) = against_coedge(&carrier, turn);
+        let helix = HelixCurveConstruction::try_new(
+            turn,
+            HelixFrame {
+                center: Point3::new(0.0, 0.0, 0.0),
+                major: Vector3::new(1.0, 0.0, 0.0),
+                minor: Vector3::new(0.0, 1.0, 0.0),
+                pitch: Vector3::new(0.0, 0.0, 1.0),
+                axis: Vector3::new(0.0, 0.0, 1.0),
+            },
+            -1.0,
+            None,
+        )
+        .expect("valid helix fixture");
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            construction,
+            ProceduralCurveDefinition::Helix(helix),
+        ));
+        let source = ir.clone();
+        assert_eq!(transfer(&mut ir, &runs, &allocation(&runs)), None);
+        assert_eq!(ir.geometry, source.geometry);
     }
 
     #[test]
