@@ -80,17 +80,32 @@ pub(crate) fn annotate(
     )
 }
 
-/// Removes the topology and the pcurves of a trial that the route does not
-/// keep. The carriers that the trial added differ by route.
-pub(crate) fn clear_trial_topology(ir: &mut CadIr) {
-    ir.geometry.bodies.clear();
-    ir.geometry.regions.clear();
-    ir.geometry.shells.clear();
-    ir.geometry.faces.clear();
-    ir.geometry.loops.clear();
-    ir.geometry.coedges.clear();
-    ir.geometry.edges.clear();
-    ir.geometry.pcurves.clear();
+/// Adds topology to a copy of the model, and keeps the copy when `transfer`
+/// completes and the result is admissible.
+///
+/// `None` leaves the model and its annotations as they were, so a route can
+/// read its source carriers for a simpler result.
+pub(crate) fn try_topology<T>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    pending_unknowns: &[UnknownRecord],
+    transfer: impl FnOnce(
+        &mut CadIr,
+        &mut AnnotationBuilder<cadmpeg_ir::annotations::TransactionStorage>,
+    ) -> Result<Option<T>, cadmpeg_core::CodecError>,
+) -> Result<Option<T>, cadmpeg_core::CodecError> {
+    let mut trial = ir.clone();
+    let mut trial_annotations = annotations.copy_transaction();
+    let Some(transferred) = transfer(&mut trial, &mut trial_annotations)? else {
+        return Ok(None);
+    };
+    if !neutral_model_is_admissible(ctx, &mut trial, pending_unknowns)? {
+        return Ok(None);
+    }
+    *ir = trial;
+    *annotations = trial_annotations.into_retained();
+    Ok(Some(transferred))
 }
 
 /// One give-up for each face, undecoded for `cause` under `code`.
