@@ -18,6 +18,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
@@ -38,6 +39,7 @@ use cadmpeg_parasolid::xt::identity::{
 };
 use cadmpeg_parasolid::xt::issue::{completion_losses, XtCompletionLoss};
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
+use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::policy::{
     EmittedProjectionHost, IdentityCandidate, ParasolidProjectionPolicy, XtExactness, XtKeySources,
     XtProjectionSite,
@@ -51,6 +53,7 @@ use rmp::decode;
 use rmp::Marker;
 
 use crate::dialect;
+use crate::items::BodySourceRef;
 use crate::loss::Shapr3dLossCode;
 use crate::sqlite::{ScanOutcome, SqliteDb};
 
@@ -62,6 +65,7 @@ const TRANSFORM_TOL: f64 = 1e-9;
 pub(crate) struct BodyDecodeOutcome {
     pub(crate) transferred: bool,
     pub(crate) scan_capped: bool,
+    pub(crate) body_sources: Vec<BodySourceRef>,
 }
 
 struct BodySource {
@@ -70,6 +74,16 @@ struct BodySource {
     bytes: Vec<u8>,
     visible: Option<bool>,
     transform: Option<Transform>,
+    partition_id: Option<i64>,
+    shape_id: Option<String>,
+    import_body_id: Option<i64>,
+}
+
+struct DecodeSink {
+    unknowns: Vec<UnknownRecord>,
+    given_up: Vec<GivenUpPart>,
+    body_sources: Vec<BodySourceRef>,
+    losses: Vec<LossNote>,
 }
 
 pub(crate) fn decode_bodies(
@@ -82,25 +96,27 @@ pub(crate) fn decode_bodies(
     let mut scan_capped = false;
     let sources = collect_body_sources(ctx, db, losses, &mut scan_capped)?;
 
-    let mut unknowns = Vec::new();
-    let mut given_up = Vec::new();
+    let mut sink = DecodeSink {
+        unknowns: Vec::new(),
+        given_up: Vec::new(),
+        body_sources: Vec::new(),
+        losses: std::mem::take(losses),
+    };
     for source in sources {
-        decode_one_body(
+        decode_one_body(ctx, &source, ir, source_fidelity, &mut sink)?;
+    }
+    *losses = sink.losses;
+
+    if !sink.unknowns.is_empty() {
+        source_fidelity.attach_native_unknown_records(ir, "shapr3d", sink.unknowns, ctx)?;
+    }
+    if !sink.given_up.is_empty() {
+        losses.extend(GivenUpPart::commit_all(
+            sink.given_up,
             ctx,
-            &source,
             ir,
             source_fidelity,
-            &mut unknowns,
-            &mut given_up,
-            losses,
-        )?;
-    }
-
-    if !unknowns.is_empty() {
-        source_fidelity.attach_native_unknown_records(ir, "shapr3d", unknowns, ctx)?;
-    }
-    if !given_up.is_empty() {
-        losses.extend(GivenUpPart::commit_all(given_up, ctx, ir, source_fidelity)?);
+        )?);
     }
 
     let transferred = !ir.geometry.bodies.is_empty()
@@ -110,6 +126,7 @@ pub(crate) fn decode_bodies(
     Ok(BodyDecodeOutcome {
         transferred,
         scan_capped,
+        body_sources: sink.body_sources,
     })
 }
 
@@ -241,6 +258,9 @@ fn collect_chunked_revisions(
             bytes,
             visible: None,
             transform: None,
+            partition_id: Some(pid),
+            shape_id: None,
+            import_body_id: None,
         });
     }
     Ok(sources)
@@ -373,6 +393,9 @@ fn collect_single_partitions(
             bytes: entry.block,
             visible: None,
             transform: None,
+            partition_id: Some(pid),
+            shape_id: None,
+            import_body_id: None,
         });
     }
     Ok(sources)
@@ -409,6 +432,9 @@ fn collect_shapes(
             bytes: bytes.to_vec(),
             visible,
             transform: None,
+            partition_id: None,
+            shape_id: Some(key),
+            import_body_id: None,
         });
         Ok(())
     })?;
@@ -493,6 +519,9 @@ fn collect_imported_bodies(
             bytes,
             visible: None,
             transform,
+            partition_id: None,
+            shape_id: None,
+            import_body_id: Some(import_id),
         });
         Ok(())
     })?;
@@ -500,7 +529,7 @@ fn collect_imported_bodies(
     Ok(sources)
 }
 
-fn shape_key(row: &crate::sqlite::Row<'_, '_>, fallback: usize) -> String {
+pub(crate) fn shape_key(row: &crate::sqlite::Row<'_, '_>, fallback: usize) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     if let Some(id) = row.get_i64("ShapeID") {
         return signed_scope('r', id);
@@ -731,8 +760,10 @@ impl EdgeAdmission for Admission<'_, '_> {
 
 struct BodyHost {
     name: StreamName,
+    scope: String,
     admitted_entities: u64,
     retained: bool,
+    face_node_ids: BTreeMap<String, i64>,
 }
 
 impl XtHostHooks for BodyHost {
@@ -761,8 +792,21 @@ impl XtHostHooks for BodyHost {
     fn extract_native(
         &mut self,
         _ctx: &DecodeContext<'_>,
-        _parsed: &mut ParsedStreams<'_>,
+        parsed: &mut ParsedStreams<'_>,
     ) -> Result<(), CodecError> {
+        if let Ok(scope) = XtIdScope::new("shapr3d", &self.scope) {
+            for node in parsed.stream(0).graph.nodes() {
+                if node.kind() == NodeKind::Face {
+                    if let (Some(node_id), Ok(face_id)) = (
+                        node.node_id(),
+                        scope.id_from_display_kind::<FaceId>("face", node.xmt()),
+                    ) {
+                        self.face_node_ids
+                            .insert(face_id.as_str().to_owned(), i64::from(node_id));
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -809,10 +853,12 @@ fn decode_one_body(
     source: &BodySource,
     ir: &mut CadIr,
     source_fidelity: &mut SourceFidelity,
-    unknowns: &mut Vec<UnknownRecord>,
-    given_up: &mut Vec<GivenUpPart>,
-    losses: &mut Vec<LossNote>,
+    sink: &mut DecodeSink,
 ) -> Result<(), CodecError> {
+    let unknowns = &mut sink.unknowns;
+    let given_up = &mut sink.given_up;
+    let body_sources = &mut sink.body_sources;
+    let losses = &mut sink.losses;
     let label = &source.label;
     let payload = if source.bytes.starts_with(b"PS") {
         source.bytes.as_slice()
@@ -909,8 +955,10 @@ fn decode_one_body(
     }];
     let mut host = BodyHost {
         name: name.clone(),
+        scope: source.scope.clone(),
         admitted_entities: 0,
         retained: false,
+        face_node_ids: BTreeMap::new(),
     };
     let mut xt_host = XtHost {
         profiles,
@@ -1000,6 +1048,39 @@ fn decode_one_body(
     let geometry = &mut decoded.ir.geometry;
     for body in &mut geometry.bodies {
         apply_source_overrides(body, source);
+    }
+    let body_by_region: BTreeMap<String, BodyId> = geometry
+        .regions
+        .iter()
+        .map(|region| (region.id.as_str().to_owned(), region.body.clone()))
+        .collect();
+    let body_by_shell: BTreeMap<String, BodyId> = geometry
+        .shells
+        .iter()
+        .filter_map(|shell| {
+            let body = body_by_region.get(shell.region.as_str())?.clone();
+            Some((shell.id.as_str().to_owned(), body))
+        })
+        .collect();
+    let mut faces_by_body: BTreeMap<String, Vec<(FaceId, Option<i64>)>> = BTreeMap::new();
+    for face in &geometry.faces {
+        let node_id = host.face_node_ids.get(face.id.as_str()).copied();
+        if let Some(body_id) = body_by_shell.get(face.shell.as_str()) {
+            faces_by_body
+                .entry(body_id.as_str().to_owned())
+                .or_default()
+                .push((face.id.clone(), node_id));
+        }
+    }
+    for body in &geometry.bodies {
+        let faces = faces_by_body.remove(body.id.as_str()).unwrap_or_default();
+        body_sources.push(BodySourceRef {
+            body_id: body.id.clone(),
+            partition_id: source.partition_id,
+            shape_id: source.shape_id.clone(),
+            import_body_id: source.import_body_id,
+            faces,
+        });
     }
     if geometry.bodies.is_empty()
         && geometry.surfaces.is_empty()
