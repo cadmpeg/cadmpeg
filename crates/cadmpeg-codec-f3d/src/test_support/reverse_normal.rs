@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Linked Reverse Normal scopes and Design timelines.
 
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::body_ops::DesignReverseNormalOperation;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::body_ops::DesignReverseNormalOperation;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::identity::Located;
 
 pub(crate) const STREAM: &str = "f3d:native/BulkStream.dat";
 const GROUP: u32 = 704;
@@ -25,8 +25,10 @@ pub(crate) fn linked(record_index: u32, link: Option<&str>) -> DesignParameterSc
                 offset: 26,
             },
             link: link.map(|guid| Located {
-                value: crate::records::mesh::DesignRelaxedGuidText::try_from(guid.to_owned())
-                    .unwrap(),
+                value: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                    guid.to_owned(),
+                )
+                .unwrap(),
                 offset: 40,
             }),
         });

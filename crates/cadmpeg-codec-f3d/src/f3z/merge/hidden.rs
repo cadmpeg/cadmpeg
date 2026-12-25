@@ -10,7 +10,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::Occurrence;
 
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 pub(super) fn hide_contained(
     ctx: &DecodeContext<'_>,
@@ -35,7 +35,7 @@ pub(super) fn hide_contained(
         })
         .collect::<BTreeSet<_>>();
     let mut hidden = BTreeSet::new();
-    for carrier in crate::native::iter_component_occurrences(ctx, namespace) {
+    for carrier in cadmpeg_f3d_native::native::iter_component_occurrences(ctx, namespace) {
         let carrier = carrier?;
         if own.contains(carrier.id.as_str())
             && reference

@@ -21,15 +21,15 @@ use crate::design::decode::parameters::decode_parameter_frame;
 use crate::design::decode::record::is_fatal;
 use crate::design_v11::configurations::agree;
 use crate::design_v11::configurations::rebase::{rebased, Rebased};
-use crate::ids::{native_scope_matches, native_stream};
 use crate::metastream::next_indexed_record_offset;
-use crate::native::F3dNative;
 use crate::record_ids::neutral_parameter_id;
-use crate::records::parameters::DesignParameter as Native;
 use crate::writer::generate::design::parameters::{
     database_value, printed_expression, reference_ids,
 };
 use crate::writer::generate::design::position;
+use cadmpeg_f3d_native::ids::{native_scope_matches, native_stream};
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::parameters::DesignParameter as Native;
 
 use super::design::Edit;
 
@@ -415,7 +415,7 @@ fn replacement(
         let at = usize::try_from(parsed.expression_offset()).ok()?;
         let end = at.checked_add(parsed.expression().encode_utf16().count().checked_mul(2)?)?;
         let range = at.checked_sub(size_of::<u32>())?..end;
-        let payload = crate::bytes::lp_utf16_bytes(&text).ok()?;
+        let payload = cadmpeg_f3d_native::bytes::lp_utf16_bytes(&text).ok()?;
         Some(Field {
             range,
             bytes: payload,

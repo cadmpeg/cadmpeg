@@ -7,12 +7,10 @@ use super::operand_candidates::{sketch_profile_other_selection, sketch_profile_t
 use super::tail_marker::{
     nested_record_delta, sketch_profile_selection_delta, NESTED_WITHOUT_MARKER,
 };
-use crate::bytes::{lp_ascii_filtered_view, lp_utf16_bounded, take_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::text::{design_record_id, relaxed_guid_end};
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::ids::native_stream;
 use crate::layout::{
     compact_reference_profile_chain_record as compact_profile_chain,
     compact_reference_profile_identity_record as compact_profile_identity,
@@ -30,19 +28,21 @@ use crate::layout::{
 use crate::metastream::{
     indexed_record_header_at, next_indexed_record_offset, IndexedRecordOffsets,
 };
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::DesignEntityHeader;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignExtrudeOperandRole;
-use crate::records::topology::sketch_profile::{
+use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::decode::View;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_utf16_bounded, take_reference};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeOperandRole;
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
     valid_member_form, DesignSketchProfileAtomicRegion, DesignSketchProfileOperand,
     DesignSketchProfileRegion, DesignSketchProfileRegionMember, DesignSketchProfileRegionSelection,
     ASSUMED_MEMBER_KIND, MEMBER_LENS,
 };
-use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -108,7 +108,8 @@ pub(crate) fn bind_sketch_profiles(
         design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Sweep)
             || scope.emboss_operand_construction().is_some()
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::BaseFlange
+            || scope.kind()
+                == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::BaseFlange
     }) {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
@@ -154,8 +155,9 @@ pub(crate) fn bind_sketch_profiles(
         if profiles.iter().any(|profile| profile.sketch_absent) {
             if is_extrude {
                 let feature = crate::record_ids::neutral_feature_id(scope);
-                if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
-                    scope.payload_mut()
+                if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Extrude(
+                    slot,
+                ) = scope.payload_mut()
                 {
                     let absent = profiles
                         .iter()
@@ -175,8 +177,9 @@ pub(crate) fn bind_sketch_profiles(
         if profiles.len() > 1 {
             let scope_id = scope.id.clone();
             let feature = crate::record_ids::neutral_feature_id(scope);
-            if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
-                scope.payload_mut()
+            if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Extrude(
+                slot,
+            ) = scope.payload_mut()
             {
                 match sketch_profile_text_picks(&profiles) {
                     Some(picks) => text_extrude_candidates.push(
@@ -217,30 +220,36 @@ pub(crate) fn bind_sketch_profiles(
         }
         losses.extend(profile_flags_assumption_loss(&profile));
         losses.extend(profile_member_kind_assumption_loss(&profile));
-        if scope.kind() == crate::records::feature::scope::DesignFeatureKind::BaseFlange {
-            if let crate::records::feature::scope::DesignScopePayloadMut::BaseFlange(slot) =
-                scope.payload_mut()
+        if scope.kind()
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::BaseFlange
+        {
+            if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::BaseFlange(
+                slot,
+            ) = scope.payload_mut()
             {
                 slot.get_or_insert_with(Default::default)
                     .base_flange_profile = Some(profile);
             }
-        } else if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Emboss {
+        } else if scope.kind()
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Emboss
+        {
             if profile.scope_reference_ordinal == 1 {
-                if let crate::records::feature::scope::DesignScopePayloadMut::Emboss(Some(
-                    construction,
-                )) = scope.payload_mut()
+                if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Emboss(
+                    Some(construction),
+                ) = scope.payload_mut()
                 {
                     construction.sketch_profile = Some(profile);
                 }
             }
         } else if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Sweep) {
-            if let crate::records::feature::scope::DesignScopePayloadMut::Sweep(slot) =
+            if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Sweep(slot) =
                 scope.payload_mut()
             {
                 slot.get_or_insert_with(Default::default).sweep_profile = Some(profile);
             }
-        } else if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
-            scope.payload_mut()
+        } else if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Extrude(
+            slot,
+        ) = scope.payload_mut()
         {
             slot.get_or_insert_with(Default::default).extrude_profile = Some(profile);
         }
@@ -431,7 +440,7 @@ fn parse_indexed_frame<'a>(
         sketch_profile_other_selection(bytes, header.record_index, paired_at, selection_delta)
     };
     DesignSketchProfileOperand::try_new(
-        crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
+        cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent,
             scope_reference_ordinal,
             record_index: header.record_index,
@@ -439,7 +448,10 @@ fn parse_indexed_frame<'a>(
             class_tag: header.class_tag.clone(),
             asset_id: asset_id.try_into().ok()?,
             asset_id_offset: u64::try_from(start + 40).ok()?,
-            entity_id: crate::records::identity::DesignEntityId::try_from(entity_id_text).ok()?,
+            entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+                entity_id_text,
+            )
+            .ok()?,
             entity_reference_offset: u64::try_from(after_asset_id + 4).ok()?,
             compact_tail_flags,
             region_selection,
@@ -672,11 +684,11 @@ pub(super) fn parse_sketch_profile_region_members(
             curve_secondary_id: std::num::NonZeroU32::new(curve_secondary_id),
             incidence_flag: incidence_words[3] == 1,
             incidence_values: [
-                crate::records::topology::sketch_profile::DesignRegionIncidence::try_from(
+                cadmpeg_f3d_native::records::topology::sketch_profile::DesignRegionIncidence::try_from(
                     incidence_words[4],
                 )
                 .ok()?,
-                crate::records::topology::sketch_profile::DesignRegionIncidence::try_from(
+                cadmpeg_f3d_native::records::topology::sketch_profile::DesignRegionIncidence::try_from(
                     incidence_words[5],
                 )
                 .ok()?,
@@ -703,8 +715,10 @@ pub(crate) fn decode_profile_curve_selections(
     scan: &ContainerScan,
     groups: &[DesignConstructionOperandGroup],
     headers: &[DesignRecordHeader],
-) -> Result<Vec<crate::records::topology::entity_selection::DesignProfileCurveSelection>, CodecError>
-{
+) -> Result<
+    Vec<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection>,
+    CodecError,
+> {
     let headers = indexed_operand_headers(headers);
     let mut records_by_stream = HashMap::new();
     let mut out = Vec::new();
@@ -764,7 +778,7 @@ const TYPED_ENTRY_KINDS: &[u32] = &[ASSUMED_ENTRY_KIND, 2];
 const COMPACT_ENTRY_KINDS: &[u32] = &[3];
 
 pub(crate) fn profile_entry_kind_losses(
-    selections: &[crate::records::topology::entity_selection::DesignProfileCurveSelection],
+    selections: &[cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection],
 ) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
     selections.iter().filter_map(|selection| {
         let kind = selection
@@ -786,12 +800,12 @@ pub(super) fn parse_profile_curve_selection_prefix(
     group_member_ordinal: u32,
     header: &DesignRecordHeader,
 ) -> Option<(
-    crate::records::topology::entity_selection::DesignProfileCurveSelection,
+    cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection,
     usize,
     usize,
     &'static [u32],
 )> {
-    use crate::records::topology::entity_selection::DesignProfileCurveSelection;
+    use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection;
     let Ok(start) = usize::try_from(header.byte_offset) else {
         return None;
     };
@@ -933,7 +947,7 @@ fn lost_profile_references(
     records: &IndexedRecordOffsets,
     status_at: usize,
 ) -> Vec<u32> {
-    use crate::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
+    use cadmpeg_f3d_native::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
     let mut lost = Vec::new();
     if bytes.get(status_at + typed_status::ZERO_RUN_9..status_at + typed_status::CONSTANT_ONE)
         != Some(&[0; 9][..])
@@ -984,7 +998,7 @@ fn lost_profile_reference_record(bytes: &[u8], record_at: usize) -> bool {
 }
 
 pub(super) fn typed_sketch_container_references(bytes: &[u8], record_at: usize) -> Vec<u32> {
-    use crate::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
+    use cadmpeg_f3d_native::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
     let mut containers = Vec::new();
     let Some(end) = next_indexed_record_offset(bytes, record_at + indexed_header::LEN) else {
         return containers;
@@ -1017,7 +1031,7 @@ pub(super) fn parse_profile_curve_selection(
     ordinal: u32,
     header: &DesignRecordHeader,
 ) -> Result<
-    Option<crate::records::topology::entity_selection::DesignProfileCurveSelection>,
+    Option<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection>,
     CodecError,
 > {
     let Some((mut selection, end, groups_start, entry_kinds)) =
@@ -1054,10 +1068,10 @@ pub(super) fn parse_profile_region(
     view: &mut View<'_>,
     entry_kinds: &[u32],
 ) -> Result<
-    Option<Vec<crate::records::topology::entity_selection::DesignProfileCurveLoop>>,
+    Option<Vec<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveLoop>>,
     CodecError,
 > {
-    use crate::records::topology::entity_selection::{
+    use cadmpeg_f3d_native::records::topology::entity_selection::{
         DesignProfileCurveEntry, DesignProfileCurveLoop,
     };
     macro_rules! field {
@@ -1126,10 +1140,10 @@ pub(super) fn parse_profile_region_groups(
     end: usize,
     entry_kinds: &[u32],
 ) -> Result<
-    Option<Vec<crate::records::topology::entity_selection::DesignProfileRegionGroup>>,
+    Option<Vec<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegionGroup>>,
     CodecError,
 > {
-    use crate::records::topology::entity_selection::DesignProfileRegionGroup;
+    use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegionGroup;
     macro_rules! field {
         ($value:expr) => {
             match $value {

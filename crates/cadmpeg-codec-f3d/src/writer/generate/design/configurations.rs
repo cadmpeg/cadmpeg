@@ -15,12 +15,12 @@ use super::parameters::ParameterPlan;
 use super::roster::Context;
 use crate::design_v11::configurations::rebase::Rebased;
 use crate::design_v11::configurations::ActiveRows;
-use crate::native::F3dNative;
-use crate::records::configuration::table::ColumnTarget;
-use crate::records::configuration::{DesignConfiguration, DesignConfigurationKind};
 use crate::writer::generate::configuration_table::columns::Columns;
 use crate::writer::generate::configuration_table::{self, read_back::Destination, Destinations};
 use crate::writer::generate::{configuration_entry_names, DESIGN_FOLDER};
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::configuration::table::ColumnTarget;
+use cadmpeg_f3d_native::records::configuration::{DesignConfiguration, DesignConfigurationKind};
 
 pub(super) const DESIGN_BULK: &str =
     "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
@@ -41,7 +41,7 @@ impl Source {
             return Ok(Self::default());
         };
         let documents: Vec<DesignConfiguration> =
-            crate::native::load_design_configurations(ctx, namespace)?;
+            cadmpeg_f3d_native::native::load_design_configurations(ctx, namespace)?;
         let translated = target
             .design
             .parameters
@@ -76,16 +76,16 @@ impl Source {
             }
         }
         let mut native = F3dNative {
-            design_parameters: crate::native::load_design_parameters(ctx, namespace)?,
+            design_parameters: cadmpeg_f3d_native::native::load_design_parameters(ctx, namespace)?,
             design_parameter_owners: if owned.is_empty() {
                 Vec::new()
             } else {
-                crate::native::load_design_parameter_owners(ctx, namespace)?
+                cadmpeg_f3d_native::native::load_design_parameter_owners(ctx, namespace)?
             },
             design_parameter_scopes: if scopes.is_empty() {
                 Vec::new()
             } else {
-                crate::native::load_design_parameter_scopes(ctx, namespace)?
+                cadmpeg_f3d_native::native::load_design_parameter_scopes(ctx, namespace)?
             },
             ..Default::default()
         };
@@ -223,8 +223,10 @@ pub(super) fn write(
     let mut rule_name = None;
     for document in &*destination.documents {
         let name = document.entry_name();
-        let bytes =
-            crate::records::configuration::encode_configuration_payload(name, document.payload())?;
+        let bytes = cadmpeg_f3d_native::records::configuration::encode_configuration_payload(
+            name,
+            document.payload(),
+        )?;
         let relative = name
             .strip_prefix(DESIGN_FOLDER)
             .and_then(|name| name.strip_prefix('/'))

@@ -7,7 +7,7 @@ use crate::history::binding::MAX_HISTORY_BINDING_WORK;
 use crate::history::{
     admit_history_binding, HistoryBindingAdmission, HISTORY_RETAINED_BYTES_PER_CHANGED_SLOT,
 };
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind, AsmHistoryRecord,
     AsmHistoryRecordFraming,
 };
@@ -187,7 +187,7 @@ fn decode_geometry_history(
     split: bool,
     stream: &str,
     remaining: &mut u64,
-) -> crate::history_records::AsmHistory {
+) -> cadmpeg_f3d_native::history_records::AsmHistory {
     super::super::decode(
         ctx,
         &geometry_history(split),
@@ -281,7 +281,7 @@ fn history_past_its_binding_work_keeps_its_records_without_topology() {
         assert!(!capped.records.is_empty());
         assert_eq!(
             *capped,
-            crate::history_records::AsmDeltaState {
+            cadmpeg_f3d_native::history_records::AsmDeltaState {
                 transition: None,
                 ..bound.clone()
             }
@@ -289,7 +289,7 @@ fn history_past_its_binding_work_keeps_its_records_without_topology() {
     }
 }
 
-fn bind_scaled_history(work: &WorkBudget) -> crate::history_records::AsmHistory {
+fn bind_scaled_history(work: &WorkBudget) -> cadmpeg_f3d_native::history_records::AsmHistory {
     let scale = crate::test_support::history_stream::DesignScale {
         states: 12,
         bodies: 12,

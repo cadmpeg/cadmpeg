@@ -35,7 +35,7 @@ impl InsertionFrames {
             else {
                 continue;
             };
-            let occurrence = crate::ids::neutral_xref_occurrence_id(
+            let occurrence = cadmpeg_f3d_native::ids::neutral_xref_occurrence_id(
                 reference.ordinal,
                 reference.occurrence_ordinal,
             );

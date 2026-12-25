@@ -34,19 +34,19 @@ use crate::design::feature_project::reverse_normal::{
 };
 use crate::design::feature_project::unstitch::known_unstitch_frame;
 use crate::loss::F3dLossCode;
-use crate::records::feature::body_ops::{
+use cadmpeg_f3d_native::records::feature::body_ops::{
     DesignCopyPasteBodiesOperation, DesignReverseNormalOperation,
 };
-use crate::records::feature::scope::DesignWorkPlaneInputSelection;
-use crate::records::feature::silhouette_split::DesignSilhouetteSplit;
-use crate::records::feature::surface_ops::{
+use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInputSelection;
+use cadmpeg_f3d_native::records::feature::silhouette_split::DesignSilhouetteSplit;
+use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignRuledSurfaceCorner, DesignRuledSurfaceMethod, DesignRuledSurfaceOperation,
     DesignSurfaceExtendOperation, DesignSurfaceStitchOperation, DesignSurfaceUntrimLoops,
     DesignSurfaceUntrimOperation, RuledInputDeviation,
 };
-use crate::records::feature::unstitch::DesignUnstitchOperation;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::unstitch::DesignUnstitchOperation;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 pub(super) fn stitch(
     stored: &DesignSurfaceStitchOperation,

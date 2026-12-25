@@ -94,7 +94,7 @@ pub(crate) fn resolved_bodies(selection: &Value) -> Vec<String> {
 }
 
 pub(crate) fn history_graph(
-    native: &crate::native::F3dNative,
+    native: &cadmpeg_f3d_native::native::F3dNative,
 ) -> crate::history::scope_graph::ScopeHistoryGraph<'_> {
     crate::history::scope_graph::ScopeHistoryGraph::new(
         &native.design_parameter_scopes,
@@ -111,7 +111,9 @@ pub(crate) fn history_graph(
     )
 }
 
-pub(crate) fn source_histories(bytes: &[u8]) -> Vec<crate::history_records::AsmHistory> {
+pub(crate) fn source_histories(
+    bytes: &[u8],
+) -> Vec<cadmpeg_f3d_native::history_records::AsmHistory> {
     crate::test_support::zip_fixture::with_scan(bytes, |scan| {
         crate::test_support::with_decode_context(|ctx| {
             let mut remaining = u64::MAX;

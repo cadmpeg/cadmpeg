@@ -6,15 +6,17 @@ use crate::design_v11::body::tests::{
     STREAM,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
-};
-use crate::records::feature::sheet_metal::{DesignBaseFlangeOperation, DesignHemParameterOwners};
-use crate::records::sheet_metal_settings::{
-    DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
-};
 use crate::test_support::real;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
+};
+use cadmpeg_f3d_native::records::feature::sheet_metal::{
+    DesignBaseFlangeOperation, DesignHemParameterOwners,
+};
+use cadmpeg_f3d_native::records::sheet_metal_settings::{
+    DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
+};
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::Exactness;
@@ -60,7 +62,7 @@ fn ruled(mut document: Document) -> Document {
 }
 
 fn rule_id() -> SheetMetalRuleId {
-    crate::ids::neutral_sheet_metal_rule_id(&crate::tree::file_root_id(), STREAM, 160)
+    cadmpeg_f3d_native::ids::neutral_sheet_metal_rule_id(&crate::tree::file_root_id(), STREAM, 160)
 }
 
 fn sheet(stated: &Stated) -> &SheetMetal {
@@ -321,10 +323,10 @@ fn face_document(members: &[u32]) -> Document {
 }
 
 fn face_over_a_sketch() -> (Document, cadmpeg_ir::design::ids::SketchId) {
-    use crate::records::sketch_placement::{
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
-    use crate::records::topology::sketch_profile::{
+    use cadmpeg_f3d_native::records::topology::sketch_profile::{
         DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
     };
     let mut document = face_document(&[101]);
@@ -1072,8 +1074,8 @@ fn a_refold_names_the_operations_of_its_group() {
 
 #[test]
 fn each_stored_side_selects_its_normal_side() {
-    use crate::records::feature::sheet_metal::DesignFlangeSide;
-    use crate::records::identity::Located;
+    use cadmpeg_f3d_native::records::feature::sheet_metal::DesignFlangeSide;
+    use cadmpeg_f3d_native::records::identity::Located;
     for (stored, expected) in [
         (DesignFlangeSide::SideOne, NormalSide::Along),
         (DesignFlangeSide::SideTwo, NormalSide::Against),
@@ -1180,7 +1182,7 @@ fn sketch_region_selection(
 
 fn sketch_profile_operand_for_region(
     record_index: u32,
-) -> crate::records::topology::sketch_profile::DesignSketchProfileOperand {
+) -> cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand {
     json::from_value(cadmpeg_core::json!({
         "scope_reference_ordinal": 0,
         "record_index": record_index,
@@ -1224,8 +1226,8 @@ fn with_sketch_and_curves(
     cadmpeg_ir::design::ids::SketchId,
     Vec<cadmpeg_ir::design::ids::SketchEntityId>,
 ) {
-    use crate::records::sketch_geometry::SketchCurveIdentity;
-    use crate::records::sketch_placement::{
+    use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
     use cadmpeg_ir::design::evaluation::EvaluationStatus;
@@ -1251,7 +1253,7 @@ fn with_sketch_and_curves(
     let mut entities = Vec::new();
     let mut entity_ids = Vec::new();
     for (ordinal, &curve_id) in curve_ids.iter().enumerate() {
-        let entity_id = crate::ids::neutral_sketch_curve_id(&sketch_id, curve_id, 0);
+        let entity_id = cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch_id, curve_id, 0);
         entity_ids.push(entity_id.clone());
         let x0 = f64::from(u32::try_from(ordinal).unwrap());
         let x1 = x0 + 1.0;
@@ -1314,7 +1316,9 @@ fn with_sketch_and_curves(
 
 #[test]
 fn a_base_flange_with_sketch_region_profile_projects_neutral_sketch_region() {
-    use crate::records::feature::swept_selection::{DesignProfileRegions, DesignSelectedRegions};
+    use cadmpeg_f3d_native::records::feature::swept_selection::{
+        DesignProfileRegions, DesignSelectedRegions,
+    };
     let (mut document, sketch_id, entity_ids) =
         with_sketch_and_curves(ruled(base_flange_document(true)), &[100]);
     let operand = sketch_profile_operand_for_region(101);
@@ -1383,7 +1387,9 @@ fn an_unresolved_base_flange_profile_stays_within_sketch_and_loses_regions() {
 
 #[test]
 fn a_face_deduplicates_repeated_resolved_sketch_regions() {
-    use crate::records::feature::swept_selection::{DesignProfileRegions, DesignSelectedRegions};
+    use cadmpeg_f3d_native::records::feature::swept_selection::{
+        DesignProfileRegions, DesignSelectedRegions,
+    };
     let (mut document, sketch_id, entity_ids) = with_sketch_and_curves(
         ruled(Document::new([scope_at(DesignScopePayload::Face, SCOPE)])),
         &[100, 101],
@@ -1471,8 +1477,8 @@ fn curve_selection(
     ordinal: u32,
     record: u32,
     curve_id: u64,
-) -> crate::records::topology::entity_selection::DesignEntitySelectionOperand {
-    use crate::records::topology::entity_selection::{
+) -> cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand {
+    use cadmpeg_f3d_native::records::topology::entity_selection::{
         DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
     };
     DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
@@ -1498,13 +1504,15 @@ fn curve_selection(
         identity_record_offset: u64::from(record) * 100 + 100,
         primary_identity: 42,
         primary_identity_offset: u64::from(record) * 100 + 129,
-        secondary: Some(crate::records::identity::DesignSecondaryIdentity {
-            identity: Located {
-                value: curve_id,
-                offset: u64::from(record) * 100 + 137,
+        secondary: Some(
+            cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
+                identity: Located {
+                    value: curve_id,
+                    offset: u64::from(record) * 100 + 137,
+                },
+                curve_identity: None,
             },
-            curve_identity: None,
-        }),
+        ),
         historical_edge_candidates: Vec::new(),
         historical_face_candidates: Vec::new(),
         resolved_edge_slot: None,

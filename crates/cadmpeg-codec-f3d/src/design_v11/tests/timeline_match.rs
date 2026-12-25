@@ -6,8 +6,8 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::ids::ProductDefinitionId;
 
 use super::{documents, scope, tail_flags, timeline, STREAM};
-use crate::records::entity_header::DesignTimelineItemTail;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::entity_header::DesignTimelineItemTail;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
 };
 
@@ -46,7 +46,8 @@ fn an_item_is_matched_to_the_feature_of_its_record() {
             .map(|feature| feature.id.as_str().to_owned())
             .collect::<Vec<_>>();
         let expected = [10, 20].map(|record| {
-            let alone = crate::ids::neutral_feature_id_parts(STREAM, "Extrude", 1, record);
+            let alone =
+                cadmpeg_f3d_native::ids::neutral_feature_id_parts(STREAM, "Extrude", 1, record);
             alone.as_str().replacen("f3d:", &format!("f3d:{key}"), 1)
         });
         assert_eq!(ids, expected, "{stream}");

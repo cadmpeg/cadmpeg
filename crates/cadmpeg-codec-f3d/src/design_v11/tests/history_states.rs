@@ -44,12 +44,12 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
         namespace
             .set_arena(ctx, "design_feature_timelines", &timelines)
             .unwrap();
-        crate::native::set_parameter_scopes_arena(ctx, namespace, &scopes).unwrap();
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(ctx, namespace, &scopes).unwrap();
         namespace
             .set_arena(
                 ctx,
                 crate::design_v11::records::HISTORIES,
-                &[crate::history_records::AsmHistory::new(
+                &[cadmpeg_f3d_native::history_records::AsmHistory::new(
                     "f3d:BREP.test:asm-history#0".into(),
                     0,
                     None,
@@ -107,12 +107,12 @@ fn the_timeline_of_a_flat_pattern_is_the_later_one() {
         namespace
             .set_arena(ctx, "design_feature_timelines", &timelines)
             .unwrap();
-        crate::native::set_parameter_scopes_arena(ctx, namespace, &scopes).unwrap();
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(ctx, namespace, &scopes).unwrap();
         namespace
             .set_arena(
                 ctx,
                 crate::design_v11::records::HISTORIES,
-                &[crate::history_records::AsmHistory::new(
+                &[cadmpeg_f3d_native::history_records::AsmHistory::new(
                     "f3d:BREP.test:asm-history#0".into(),
                     0,
                     None,
@@ -221,13 +221,13 @@ fn a_scope_whose_states_the_walk_does_not_reach_charges_a_loss() {
 #[test]
 fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_binds() {
     use crate::loss::F3dLossCode;
-    use crate::records::feature::combine::BooleanKind;
-    use crate::records::feature::combine::{
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_f3d_native::records::feature::combine::BooleanKind;
+    use cadmpeg_f3d_native::records::feature::combine::{
         DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
         DesignCombineOperation, DesignCombineTools,
     };
-    use crate::records::feature::scope::DesignScopePayloadMut;
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
     use cadmpeg_ir::design::options::BooleanOp;
 
     let mut combine = scope(STREAM, DesignFeatureKind::Combine, 30);
@@ -293,8 +293,12 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
                 &[timeline(STREAM, 0, &[30])],
             )
             .unwrap();
-        crate::native::set_parameter_scopes_arena(&ctx, namespace, std::slice::from_ref(&combine))
-            .unwrap();
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+            &ctx,
+            namespace,
+            std::slice::from_ref(&combine),
+        )
+        .unwrap();
         namespace
             .set_arena(
                 &ctx,
@@ -342,7 +346,7 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
 #[test]
 fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
     use crate::design::sketches::{Sketch, Sketches};
-    use crate::records::sketch_placement::{
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
     let member = "f3d:member.f3d@FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -413,7 +417,7 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
         .product_definitions
         .push(ProductDefinition::root(root, ExternalDocument::default()));
     ir.model.product_definitions.push(file_definition(
-        crate::ids::member_definition_id(None, "member.f3d")
+        cadmpeg_f3d_native::ids::member_definition_id(None, "member.f3d")
             .unwrap()
             .as_str(),
     ));
@@ -451,21 +455,21 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
 #[test]
 fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
     use crate::design_v11::body::tests::{face_operand, group, state as input_state};
-    use crate::records::feature::extrude::{
-        DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
-    };
-    use crate::records::feature::input_state::DesignInputEntity;
-    use crate::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
-    use crate::records::identity::ReferenceRun;
-    use crate::records::topology::construction::{
-        DesignConstructionOperandRole, DesignGroupEntity, DesignGroupSelection,
-    };
-    use crate::records::topology::extrude_selection::{
-        DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
-    };
     use crate::test_support::history_stream::DesignScale;
     use crate::test_support::zip_fixture::f3d_with_smbh;
     use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, DecodePolicy, Product};
+    use cadmpeg_f3d_native::records::feature::extrude::{
+        DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
+    };
+    use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
+    use cadmpeg_f3d_native::records::topology::construction::{
+        DesignConstructionOperandRole, DesignGroupEntity, DesignGroupSelection,
+    };
+    use cadmpeg_f3d_native::records::topology::extrude_selection::{
+        DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
+    };
     use cadmpeg_ir::design::refs::EntityRef;
     use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, Witness};
     use cadmpeg_ir::report::Severity;
@@ -641,7 +645,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
         let e2_id = crate::record_ids::neutral_feature_id(&e2);
         let e3_id = crate::record_ids::neutral_feature_id(&e3);
 
-        let asm_history = crate::history_records::AsmHistory::new(
+        let asm_history = cadmpeg_f3d_native::history_records::AsmHistory::new(
             history_id.clone(),
             0,
             None,
@@ -686,7 +690,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                 &records.design_feature_timelines,
             )
             .unwrap();
-        crate::native::set_parameter_scopes_arena(
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(
             &ctx,
             namespace,
             &records.design_parameter_scopes,

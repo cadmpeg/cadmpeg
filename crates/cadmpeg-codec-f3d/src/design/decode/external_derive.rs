@@ -2,17 +2,17 @@
 //! The `ExternalDerived` record that names the source document of a derive
 //! operation ([spec §1.5](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#15-multi-document-archives-f3z)).
 
-use crate::bytes::{lp_ascii_filtered_view, lp_utf16_bounded_view_no_control};
 use crate::container::ContainerScan;
 use crate::layout::{
     external_derive_element as element, external_derive_prefix as prefix,
     external_derive_result as result,
 };
-use crate::records::entity_header::DESIGN_MODULE_FUSION;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_utf16_bounded_view_no_control};
+use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION;
 
 use super::meta::metadata_for_bulk_stream;
 

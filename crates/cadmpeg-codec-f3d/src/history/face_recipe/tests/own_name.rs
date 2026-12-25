@@ -3,11 +3,11 @@
 //! operand names.
 
 use super::FaceRecipeIndex;
-use crate::history_records::AsmHistoricalTopology;
-use crate::ids::brep_face_id;
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::history::{changed_boundary_operand, face_name_tag, tetrahedron_topology};
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::ids::brep_face_id;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 fn own_name(operand: &DesignFaceOperand, topology: &AsmHistoricalTopology) -> Option<i64> {
     FaceRecipeIndex::new(topology)
         .resolve_own_name(operand, topology, &WorkBudget::new(10_000))

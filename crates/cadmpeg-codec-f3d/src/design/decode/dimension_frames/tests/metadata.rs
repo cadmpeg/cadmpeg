@@ -38,7 +38,9 @@ fn annotation_bytes(genesis: Option<u64>) -> (Vec<u8>, usize) {
     (bytes, paired)
 }
 
-fn parse(bytes: &[u8]) -> Option<crate::records::dimensions::DesignDimensionAnnotationFrame> {
+fn parse(
+    bytes: &[u8],
+) -> Option<cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame> {
     parse_dimension_annotation_frame(
         bytes,
         0,
@@ -70,7 +72,7 @@ fn a_dimension_annotation_reads_its_members_beside_another_property() {
         assert_eq!(frame.operands(), expected.operands());
         assert_eq!(frame.governing_owner_record_index, 390);
         let wire = cadmpeg_core::serde_erase::json::to_value(&frame).unwrap();
-        let read: crate::records::dimensions::DesignDimensionAnnotationFrame =
+        let read: cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame =
             cadmpeg_core::serde_erase::json::from_value(wire).unwrap();
         assert_eq!(read, frame);
     }

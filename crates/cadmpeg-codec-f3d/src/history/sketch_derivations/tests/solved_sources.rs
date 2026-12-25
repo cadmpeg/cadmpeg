@@ -94,7 +94,7 @@ fn hit(slot: i64) -> SourceHit {
 }
 
 fn sketch_placement() -> DesignSketchPlacement {
-    use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
+    use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
     DesignSketchPlacement {
         display_name: None,
         frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
@@ -109,7 +109,7 @@ fn sketch_placement() -> DesignSketchPlacement {
 }
 
 fn sketch_line(record_index: u32, height: f64) -> SketchCurveIdentity {
-    use crate::records::sketch_geometry::SketchCurveGeometry;
+    use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
     use cadmpeg_ir::math::Vector3;
     SketchCurveIdentity {
         id: format!("{STREAM}:curve#{record_index}"),
@@ -196,7 +196,7 @@ fn solved(
 
 #[test]
 fn a_placement_at_the_foot_of_the_origin_gives_results_from_that_foot() {
-    use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
+    use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
     let matrix = [
         [1.0, 0.0, 0.0, 7.0],
         [0.0, 1.0, 0.0, 0.0],

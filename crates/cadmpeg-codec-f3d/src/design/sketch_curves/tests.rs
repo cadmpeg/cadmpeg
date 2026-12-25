@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{CurveName, SketchCurveIndex};
-use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::test_support::region_selection::{fixture_with_pieces, line, sketch_placement};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -59,9 +59,9 @@ fn curves_that_share_both_numbers_give_entities_by_their_records() {
     assert_eq!(
         entities,
         [
-            crate::ids::neutral_sketch_record_id(&sketch, 1),
-            crate::ids::neutral_sketch_record_id(&sketch, 2),
-            crate::ids::neutral_sketch_curve_id(&sketch, 6, 2),
+            cadmpeg_f3d_native::ids::neutral_sketch_record_id(&sketch, 1),
+            cadmpeg_f3d_native::ids::neutral_sketch_record_id(&sketch, 2),
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch, 6, 2),
         ]
     );
 }

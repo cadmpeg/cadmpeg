@@ -19,7 +19,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 
 use crate::design::parameters::lex::{function, lex, Kind};
 use crate::design::parameters::{design_angle_unit, design_length_unit};
-use crate::ids::native_stream;
+use cadmpeg_f3d_native::ids::native_stream;
 
 // resource-cap: MAX_LEXEMES = N
 const MAX_LEXEMES: usize = 4096;
