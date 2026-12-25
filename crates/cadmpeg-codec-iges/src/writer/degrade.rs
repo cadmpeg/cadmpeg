@@ -114,18 +114,7 @@ pub(super) fn synthesize_dropping(
             Err(unwritten) if ends_the_write(&unwritten.error) => return Err(unwritten.error),
             Err(unwritten) => unwritten,
         };
-        let uses = Uses::new(&document);
-        let mut culprits = Culprits::named(&uses, &unwritten.records);
-        let mut notes = culprits.losses(&unwritten.error).collect::<Vec<_>>();
-        if !culprits.faces.is_empty() {
-            for other in &unwritten.also {
-                let mut others = Culprits::named(&uses, &other.records);
-                others.faces.retain(|face| !culprits.faces.contains(face));
-                others.bodies.clear();
-                notes.extend(others.losses(&other.error));
-                culprits.faces.append(&mut others.faces);
-            }
-        }
+        let (culprits, mut notes) = Culprits::of(&document, &unwritten);
         if culprits.faces.is_empty() && culprits.bodies.is_empty() {
             let Some((smaller, mut notes)) = without_free_carriers(&document, &unwritten) else {
                 return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
@@ -261,6 +250,25 @@ struct Culprits {
 }
 
 impl Culprits {
+    /// What the failures of `unwritten` ask to drop, with a loss for each
+    /// record. A face that two failures ask for goes with the reason of the
+    /// first.
+    fn of(ir: &CadIr, unwritten: &Unwritten) -> (Self, Vec<LossNote>) {
+        let uses = Uses::new(ir);
+        let mut culprits = Self::named(&uses, &unwritten.records);
+        let mut notes = culprits.losses(&unwritten.error).collect::<Vec<_>>();
+        if !culprits.faces.is_empty() {
+            for other in &unwritten.also {
+                let mut others = Self::named(&uses, &other.records);
+                others.faces.retain(|face| !culprits.faces.contains(face));
+                others.bodies.clear();
+                notes.extend(others.losses(&other.error));
+                culprits.faces.append(&mut others.faces);
+            }
+        }
+        (culprits, notes)
+    }
+
     /// The faces that use a named record, else the bodies that use one.
     fn named(uses: &Uses<'_>, records: &BTreeSet<String>) -> Self {
         let users = |map: &BTreeMap<&str, BTreeSet<&str>>| {

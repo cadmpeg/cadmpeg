@@ -99,9 +99,16 @@ fn one_pass_finds_every_face_it_refuses_and_each_keeps_its_own_reason() {
             .expect("an edge may state no curve");
     }
 
-    let refused = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3)
-        .err()
-        .expect("four faces are refused");
+    let refused = desktop(|ctx| {
+        crate::writer::synthesize(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+            &ir,
+            IgesVersion::V5_3,
+        )
+    })
+    .err()
+    .expect("four faces are refused");
     assert_eq!(1 + refused.also.len(), 4, "{refused:?}");
 
     let synthesis = dropping(&ir);
