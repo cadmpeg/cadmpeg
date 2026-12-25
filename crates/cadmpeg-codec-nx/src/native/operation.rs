@@ -19,7 +19,8 @@ use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
 
 use super::features::FeatureBooleanKind;
 use crate::om::feature_constructions::{
-    FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimits,
+    FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimits, ResolvedHole, ResolvedPattern,
+    ResolvedThicken,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +44,11 @@ pub(crate) struct ParameterUse {
 pub(crate) enum Definition {
     Block(Block),
     Sphere(Sphere),
+    ResolvedSphere {
+        center: FinitePoint3,
+        diameter_expression: String,
+        mode: Option<PrimitiveMode>,
+    },
     UnreadSphere {
         mode: Option<PrimitiveMode>,
     },
@@ -77,6 +83,7 @@ pub(crate) enum Definition {
         faces: FaceOperand,
         thickness: Option<PositiveLength>,
         side: Option<ThickenSide>,
+        resolved: Option<ResolvedThicken>,
     },
     Offset {
         faces: FaceOperand,
@@ -124,7 +131,10 @@ pub(crate) enum Definition {
     Shell(ShellRecord),
     ExtendSheet,
     Chamfer(ChamferRecord),
-    Pattern,
+    Pattern {
+        geometry: bool,
+        resolved: Option<ResolvedPattern>,
+    },
     Hole(Hole),
     Native {
         parameters: BTreeMap<NonBlankString, String>,
@@ -149,6 +159,8 @@ pub(crate) struct Block {
     pub(crate) size: Option<BlockSize>,
     pub(crate) placement: Option<Transform>,
     pub(crate) new_body: bool,
+    pub(crate) resolved_expressions: Option<[String; 3]>,
+    pub(crate) resolved_frame: Option<FrameValue>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -292,6 +304,7 @@ pub(crate) struct Hole {
     pub(crate) diameter: Option<PositiveLength>,
     pub(crate) extent: Option<HoleExtent>,
     pub(crate) positions: Vec<HolePosition>,
+    pub(crate) resolved: Option<ResolvedHole>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -435,6 +448,7 @@ pub(crate) struct SketchRecord {
     pub(crate) plane: Option<FrameValue>,
     pub(crate) native_ref: String,
     pub(crate) entities: Vec<SketchEntityRecord>,
+    pub(crate) entities_unprojected: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

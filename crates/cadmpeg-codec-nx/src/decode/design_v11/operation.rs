@@ -26,7 +26,10 @@ use cadmpeg_ir::design::ops::dressup::{
     FilletSection, FilletSet, FilletSize, Offset, OffsetResult, OffsetSet, ShellFeature, Thicken,
     Thread, ThreadSpec,
 };
-use cadmpeg_ir::design::ops::shared::{Limit, MirrorLayout, PatternLayout, RadialDimension, Span};
+use cadmpeg_ir::design::ops::shared::{
+    CircularLayout, Limit, LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun,
+    RadialDimension, RunSides, Spacing, Span,
+};
 use cadmpeg_ir::design::ops::sketch::TextContent;
 use cadmpeg_ir::design::ops::surface::{
     BridgeEnd, CombineOperand, CurveDefinition, CurveFeature, Extend, Patch, PatchBounds,
@@ -57,6 +60,7 @@ use crate::native::operation::{
 };
 use crate::om::feature_constructions::{
     FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimit, ResolvedExtrudeLimits,
+    ResolvedPattern, ResolvedThicken,
 };
 
 mod body;
@@ -120,12 +124,12 @@ impl<'a> ParameterIndex<'a> {
         Self { lengths, by_name }
     }
 
-    fn unique(&self, name: &str, quantity: Quantity) -> Option<&'a DesignParameter> {
+    pub(super) fn unique(&self, name: &str, quantity: Quantity) -> Option<&'a DesignParameter> {
         let param = (*self.by_name.get(name)?)?;
         (param.kind == Some(ValueKind::Quantity(quantity))).then_some(param)
     }
 
-    fn cached_number(param: &DesignParameter) -> Option<f64> {
+    pub(super) fn cached_number(param: &DesignParameter) -> Option<f64> {
         match param.value {
             Some(ParameterValue::Number(value)) => Some(value.get()),
             _ => None,
@@ -149,12 +153,24 @@ impl<'a> ParameterIndex<'a> {
         Some(Dimension::Parameter(param.id.clone()))
     }
 
-    fn positive_length_dim(&self, name: &str) -> Option<Dimension<PositiveLength>> {
+    pub(super) fn positive_length_dim(&self, name: &str) -> Option<Dimension<PositiveLength>> {
         let param = self.unique(name, Quantity::LENGTH)?;
         if Self::cached_number(param).is_some_and(|v| v <= 0.0) {
             return None;
         }
         Some(Dimension::Parameter(param.id.clone()))
+    }
+
+    fn positive_abs_length_dim(&self, name: &str) -> Option<(Dimension<PositiveLength>, bool)> {
+        let param = self.unique(name, Quantity::LENGTH)?;
+        let val = Self::cached_number(param)?;
+        if val > 0.0 {
+            Some((Dimension::Parameter(param.id.clone()), false))
+        } else if val < 0.0 {
+            Some((Dimension::Negated(param.id.clone()), true))
+        } else {
+            None
+        }
     }
 
     fn angle_dim(&self, name: &str, negated: bool) -> Option<Dimension<Angle>> {
@@ -166,7 +182,7 @@ impl<'a> ParameterIndex<'a> {
         })
     }
 
-    fn interior_angle_dim(&self, name: &str) -> Option<Dimension<InteriorAngle>> {
+    pub(super) fn interior_angle_dim(&self, name: &str) -> Option<Dimension<InteriorAngle>> {
         let param = self.unique(name, Quantity::ANGLE)?;
         if Self::cached_number(param).is_some_and(|v| v <= 0.0 || v >= std::f64::consts::PI) {
             return None;
@@ -192,8 +208,13 @@ pub(super) fn state(
     tolerances: &Tolerances,
 ) -> Result<Stated, CodecError> {
     Ok(match &operation.definition {
-        Definition::Block(value) => block(value, operation, &parameters.lengths, tolerances),
+        Definition::Block(value) => block(value, operation, parameters, tolerances),
         Definition::Sphere(value) => Stated::read(sphere(*value)),
+        Definition::ResolvedSphere {
+            center,
+            diameter_expression,
+            mode,
+        } => resolved_sphere(*center, diameter_expression, *mode, operation, parameters),
         Definition::UnreadSphere { mode } => primitive(
             PrimitiveShape::Sphere {
                 radius: None,
@@ -234,14 +255,15 @@ pub(super) fn state(
             faces,
             thickness,
             side,
-        } => Stated::partly_read(FeatureOperation::Thicken(Box::new(Thicken {
-            faces: faces_selection(faces),
-            thickness: thickness.map(|value| wall(value, *side)),
-            join: None,
-            boolean: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }))),
+            resolved,
+        } => thicken(
+            faces,
+            *thickness,
+            *side,
+            resolved.as_ref(),
+            operation,
+            parameters,
+        ),
         Definition::Offset { faces, distance } => {
             Stated::partly_read(FeatureOperation::Offset(Box::new(Offset {
                 sets: vec![OffsetSet {
@@ -489,14 +511,16 @@ pub(super) fn state(
             })))
         }
         Definition::Chamfer(value) => chamfer(value, operation, parameters),
-        Definition::Pattern => unresolved(OperationFamily::Pattern),
+        Definition::Pattern { geometry, resolved } => {
+            pattern(*geometry, resolved.as_ref(), operation, parameters)
+        }
         Definition::Revolve(value) => {
             revolve(value, operation, parameters, emitted_sketches, tolerances)
         }
         Definition::Sweep(value) => sweep(value, operation, parameters),
         Definition::RuledSurface => unresolved(OperationFamily::ImplicitSweep),
         Definition::BoundedPlane => unresolved(OperationFamily::Patch),
-        Definition::Hole(value) => Stated::partly_read(hole::state(value)),
+        Definition::Hole(value) => hole::state(value, operation, parameters),
         Definition::HistoryNode | Definition::TopologyOptimization | Definition::Native { .. } => {
             Stated::read(native(&operation.label)?)
         }
@@ -623,17 +647,16 @@ fn primitive(shape: PrimitiveShape, mode: Option<PrimitiveMode>) -> Stated {
 fn block(
     value: &Block,
     operation: &Operation,
-    lengths: &BTreeSet<&ParameterId>,
+    parameters: &ParameterIndex<'_>,
     tolerances: &Tolerances,
 ) -> Stated {
     let mut bound = BTreeSet::new();
     let size = match &value.size {
-        None => [None, None, None],
         Some(size) => {
             let mut dimensions = size.values.map(Dimension::Literal).map(Some);
             for (dimension, expression) in dimensions.iter_mut().zip(&size.expressions) {
-                let Some(id) =
-                    expression_parameter_id(expression).filter(|id| lengths.contains(id))
+                let Some(id) = expression_parameter_id(expression)
+                    .filter(|id| parameters.lengths.contains(id))
                 else {
                     continue;
                 };
@@ -648,13 +671,29 @@ fn block(
             }
             dimensions
         }
+        None => match &value.resolved_expressions {
+            Some(exps) => [
+                parameters
+                    .positive_length_dim(&exps[0])
+                    .inspect(|dim| mark_dim_bound(&mut bound, operation, dim)),
+                parameters
+                    .positive_length_dim(&exps[1])
+                    .inspect(|dim| mark_dim_bound(&mut bound, operation, dim)),
+                parameters
+                    .positive_length_dim(&exps[2])
+                    .inspect(|dim| mark_dim_bound(&mut bound, operation, dim)),
+            ],
+            None => [None, None, None],
+        },
     };
     let placement = value
         .placement
         .and_then(frame)
+        .or_else(|| value.resolved_frame.clone())
         .filter(|frame| frame.is_orthonormal(tolerances))
         .map(|frame| resolved_construction(Some(frame)));
-    let operands = if value.size.is_none() || placement.is_none() || !value.new_body {
+    let all_sizes = size.iter().all(Option::is_some);
+    let operands = if !all_sizes || placement.is_none() || !value.new_body {
         Operands::PartlyRead
     } else {
         Operands::Read
@@ -673,6 +712,204 @@ fn block(
         operands,
         bound,
     }
+}
+
+fn resolved_sphere(
+    center: cadmpeg_ir::units::FinitePoint3,
+    diameter_expression: &str,
+    mode: Option<PrimitiveMode>,
+    operation: &Operation,
+    parameters: &ParameterIndex<'_>,
+) -> Stated {
+    let mut bound = BTreeSet::new();
+    let radius = parameters
+        .positive_length_dim(diameter_expression)
+        .map(|dim| {
+            mark_dim_bound(&mut bound, operation, &dim);
+            RadialDimension::Diameter(dim)
+        });
+    let center_c = resolved_construction::<kinds::Point>(Some(center));
+    let mut stated = Stated::partly_read(FeatureOperation::Primitive(Box::new(Primitive {
+        shape: PrimitiveShape::Sphere {
+            radius,
+            latitudes: None,
+            longitude: None,
+        },
+        placement: Some(coincident(
+            Subject::Origin,
+            AnyConstruction::Point(center_c),
+        )),
+        output: SolidOutput {
+            body: None,
+            boolean: boolean(mode),
+        },
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })));
+    stated.bound = bound;
+    stated
+}
+
+fn thicken(
+    faces: &FaceOperand,
+    measured_thickness: Option<PositiveLength>,
+    measured_side: Option<ThickenSide>,
+    resolved: Option<&ResolvedThicken>,
+    operation: &Operation,
+    parameters: &ParameterIndex<'_>,
+) -> Stated {
+    let mut bound = BTreeSet::new();
+    let thickness = measured_thickness
+        .map(|value| wall(value, measured_side))
+        .or_else(|| {
+            let resolved = resolved?;
+            let first_val = parameters
+                .unique(&resolved.first_offset_expression, Quantity::LENGTH)
+                .and_then(ParameterIndex::cached_number)?;
+            let second_val = parameters
+                .unique(&resolved.second_offset_expression, Quantity::LENGTH)
+                .and_then(ParameterIndex::cached_number)?;
+            if second_val == 0.0 && first_val != 0.0 {
+                let (dim, negated) =
+                    parameters.positive_abs_length_dim(&resolved.first_offset_expression)?;
+                mark_dim_bound(&mut bound, operation, &dim);
+                Some(Thickness::OneSide {
+                    value: Some(dim),
+                    side: Some(if negated {
+                        WallSide::Inside
+                    } else {
+                        WallSide::Outside
+                    }),
+                })
+            } else if first_val == 0.0 && second_val != 0.0 {
+                let (dim, negated) =
+                    parameters.positive_abs_length_dim(&resolved.second_offset_expression)?;
+                mark_dim_bound(&mut bound, operation, &dim);
+                Some(Thickness::OneSide {
+                    value: Some(dim),
+                    side: Some(if negated {
+                        WallSide::Inside
+                    } else {
+                        WallSide::Outside
+                    }),
+                })
+            } else {
+                None
+            }
+        });
+    let mut stated = Stated::partly_read(FeatureOperation::Thicken(Box::new(Thicken {
+        faces: faces_selection(faces),
+        thickness,
+        join: None,
+        boolean: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })));
+    stated.bound = bound;
+    stated
+}
+
+fn pattern(
+    geometry: bool,
+    resolved: Option<&ResolvedPattern>,
+    operation: &Operation,
+    parameters: &ParameterIndex<'_>,
+) -> Stated {
+    let Some(resolved) = resolved else {
+        return unresolved(OperationFamily::Pattern);
+    };
+    let mut bound = BTreeSet::new();
+    let layout = match resolved {
+        ResolvedPattern::Linear { first, second } => {
+            let first_pitch = parameters
+                .nonzero_length_dim(&first.pitch_expression)
+                .inspect(|dim| mark_dim_bound(&mut bound, operation, dim));
+            let first_run = LinearRun {
+                direction: resolved_construction(first.direction),
+                run: PatternRun::new(
+                    Spacing::Pitch {
+                        count: Some(Dimension::Literal(first.count)),
+                        pitch: first_pitch,
+                    },
+                    Some(RunSides::One),
+                ),
+            };
+            let second_run = second.as_ref().map(|sec| {
+                let sec_pitch = parameters
+                    .nonzero_length_dim(&sec.pitch_expression)
+                    .inspect(|dim| mark_dim_bound(&mut bound, operation, dim));
+                LinearRun {
+                    direction: resolved_construction(sec.direction),
+                    run: PatternRun::new(
+                        Spacing::Pitch {
+                            count: Some(Dimension::Literal(sec.count)),
+                            pitch: sec_pitch,
+                        },
+                        Some(RunSides::One),
+                    ),
+                }
+            });
+            PatternLayout::Linear(LinearLayout {
+                first: first_run,
+                second: second_run,
+                seed_only: None,
+            })
+        }
+        ResolvedPattern::Circular {
+            axis,
+            count,
+            pitch_angle_expression,
+            radial,
+        } => {
+            let pitch = parameters
+                .angle_dim(pitch_angle_expression, false)
+                .inspect(|dim| mark_dim_bound(&mut bound, operation, dim));
+            let radial = radial.as_ref().map(|(rad_count, rad_pitch_exp)| {
+                let rad_pitch = parameters
+                    .nonzero_length_dim(rad_pitch_exp)
+                    .inspect(|dim| mark_dim_bound(&mut bound, operation, dim));
+                PatternRun::new(
+                    Spacing::Pitch {
+                        count: Some(Dimension::Literal(*rad_count)),
+                        pitch: rad_pitch,
+                    },
+                    Some(RunSides::One),
+                )
+            });
+            PatternLayout::Circular(CircularLayout {
+                axis: resolved_construction(Some(axis.clone())),
+                angular: PatternRun::new(
+                    Spacing::Pitch {
+                        count: Some(Dimension::Literal(*count)),
+                        pitch,
+                    },
+                    Some(RunSides::One),
+                ),
+                radial,
+                orientation: None,
+            })
+        }
+    };
+    let seeds = if geometry {
+        PatternSeeds::Bodies {
+            bodies: unread(),
+            join: None,
+        }
+    } else {
+        PatternSeeds::Features {
+            features: unread(),
+            method: None,
+        }
+    };
+    let mut stated = Stated::partly_read(FeatureOperation::Pattern(Box::new(Pattern {
+        seeds,
+        layout,
+        instances: PatternInstances::Implicit(Vec::new()),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })));
+    stated.bound = bound;
+    stated
 }
 
 fn frame(transform: Transform) -> Option<FrameValue> {
@@ -720,7 +957,11 @@ fn feature_boolean(mode: FeatureBooleanMode) -> Boolean {
     }
 }
 
-fn mark_dim_bound<Q>(bound: &mut BTreeSet<String>, operation: &Operation, dim: &Dimension<Q>) {
+pub(super) fn mark_dim_bound<Q>(
+    bound: &mut BTreeSet<String>,
+    operation: &Operation,
+    dim: &Dimension<Q>,
+) {
     let id = match dim {
         Dimension::Parameter(id) | Dimension::Negated(id) => id,
         Dimension::Literal(_) => return,
