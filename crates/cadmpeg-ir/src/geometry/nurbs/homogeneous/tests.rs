@@ -246,8 +246,6 @@ fn a_short_range_of_a_clamped_periodic_spline_keeps_its_points() {
     }
 }
 
-/// The B-spline basis function `index` of `degree` over `knots` at
-/// `parameter`, from its recursive definition.
 fn basis(knots: &[f64], index: usize, degree: usize, parameter: f64) -> f64 {
     if degree == 0 {
         return f64::from(knots[index] <= parameter && parameter < knots[index + 1]);

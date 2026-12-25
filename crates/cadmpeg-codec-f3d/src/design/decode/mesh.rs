@@ -119,19 +119,12 @@ const MESH_CUT_SCOPE_TYPE_GUID: &str = "E3EB3760-4362-48D6-ABF3-698B0C12C5A9";
 const MESH_CUT_SCOPE_BASE_TYPE_GUID: &str = "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF";
 const MESH_STATE_SCOPE_TYPES: [(&str, &[u32]); 8] = [
     (MESH_CUT_SCOPE_TYPE_GUID, &[1]),
-    // MeshCombine
     ("EE0E56E8-5894-4D65-BAF4-9DAAF811307F", &[1, 2]),
-    // MeshReduce
     ("BE693D4C-741E-4794-A93E-5BFED71E9E13", &[2]),
-    // MeshRepair
     ("68691143-5EE3-428E-9CD3-F728E4718559", &[4]),
-    // MeshRemesh
     ("828DDA62-2750-447D-8728-06C9B7C2B117", &[2]),
-    // MeshSmooth
     ("F84CD988-9696-458D-8AF3-795D12E6B9EF", &[2]),
-    // MeshShell
     ("1514CDB8-BB81-4895-A953-7B12F4504F99", &[2]),
-    // MeshReverseNormals
     ("4AB7A6BD-C40C-4C44-B7CA-0D415B6E4412", &[0]),
 ];
 pub(super) const MESH_OPERATION_GROUP_TYPE_GUID: &str = "22975A91-16AD-4CC9-A5E4-B4F8B4C27881";
@@ -175,43 +168,28 @@ fn mesh_body_transform(payload: &[u8], layout: MeshBodyLayout) -> Option<MeshAff
 }
 
 pub(crate) enum MeshContainerOutcome {
-    /// Geometry and its Design body record were decoded and joined.
     Joined(Box<MeshBody>),
-    /// The container decoded, but no complete Design join named it.
     Unjoined {
-        /// Native archive entry name.
         entry_name: String,
     },
-    /// Reading or parsing the container failed independently of other entries.
     Failed {
-        /// Native archive entry name.
         entry_name: String,
-        /// Exact read or parse failure.
         error: CodecError,
     },
-    /// The container decoded, but placing it through one joined Design body
-    /// record failed, so that mesh body is dropped.
     Unplaced {
-        /// Native archive entry name.
         entry_name: String,
-        /// Id of the dropped mesh body.
         body_id: String,
-        /// Exact placement failure.
         error: CodecError,
     },
-    /// A complete Design mesh body names no archive entry.
     Missing {
-        /// Entry basename stored by the Design record.
         entry_name: String,
     },
 }
 
 struct MeshGraph {
     features: Vec<DesignMeshFeature>,
-    /// Container entry names of the GUID records that no current body names.
     unnamed_entries: Vec<String>,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// Whether every mesh collection of the stream forms a feature.
     collections_joined: bool,
 }
 
@@ -239,7 +217,6 @@ struct MeshGuidRecord {
 struct MeshBodyRecord {
     placement: DesignMeshPlacement,
     words: DesignMeshBodyWords,
-    /// The place in its collection that a completely read frame states.
     received: Option<frames::ReceivedBody>,
     guid_record_index: u32,
     scope_record_index: Option<u32>,
@@ -374,10 +351,6 @@ impl MeshBody {
     }
 }
 
-/// The channel's codec-qualified kind: the registry role and element code.
-///
-/// The element code is the layout of the bytes, not a flag word, so it is
-/// part of the kind.
 fn mesh_attribute_kind(attribute: &MeshAttribute) -> Option<cadmpeg_ir::design::names::CodecName> {
     cadmpeg_ir::design::names::CodecName::new(
         &cadmpeg_ir::codec_id!("f3d"),
@@ -389,13 +362,6 @@ fn mesh_attribute_kind(attribute: &MeshAttribute) -> Option<cadmpeg_ir::design::
     )
 }
 
-/// Project channels with a settled element layout and count unresolved channels
-/// by domain.
-///
-/// An indexed channel stores one default value per vertex followed by values
-/// selected at the explicit corner positions in its index stream. The IR keeps
-/// the value table and expands those selections into one selector per triangle
-/// corner.
 fn mesh_attribute_channels(
     attributes: &[MeshAttribute],
     vertices: usize,
@@ -1718,9 +1684,6 @@ fn parse_mesh_texture_filename_record(
     Ok((identity, filename))
 }
 
-/// The name and the asset of the texture file `stored_name` that the archive
-/// does not hold. The folders of a stored path can name a person, so the name
-/// is the file name alone, and the asset tells two paths apart by a digest.
 fn external_texture(
     source_entry_name: &str,
     stored_name: &str,
@@ -1981,17 +1944,10 @@ fn mesh_operation_relation(
 
 #[derive(Default)]
 struct MeshStateScopes {
-    /// The operation scope that made the state.
     made: HashMap<u32, u32>,
-    /// The first scope that names the state and whose effect on it is not
-    /// settled.
     unsettled: HashMap<u32, u32>,
 }
 
-/// A scope of [`MESH_STATE_SCOPE_TYPES`] names the state that it makes, then
-/// the state that it takes. The effect of such a scope in another version, of a
-/// face-group scope, and of any other record that names two states, is not
-/// settled.
 fn mesh_state_scopes(
     bytes: &[u8],
     primary_frames: &[DesignPrimaryFrame<'_>],
@@ -2073,7 +2029,6 @@ struct MeshBodyParts<'a> {
     wrappers: HashMap<u32, MeshWrapperRecord>,
     scene_nodes: HashMap<u32, MeshSceneNodeRecord>,
     states: HashMap<u32, DesignMeshSceneState>,
-    /// Scene states that a mesh body names without a Scene node.
     body_states: HashMap<u32, DesignMeshSceneState>,
     scene_auxiliary_frames: HashMap<u32, TypedPrimaryFrame<'a>>,
     body_owner_frames: HashMap<u32, TypedPrimaryFrame<'a>>,
@@ -3424,7 +3379,7 @@ mod tests {
         bytes
     }
 
-    #[allow(clippy::too_many_arguments)] // One argument per serialized body-graph reference.
+    #[allow(clippy::too_many_arguments)]
     fn mesh_body_record(
         class_tag: u32,
         record_index: u32,
@@ -3490,7 +3445,6 @@ mod tests {
     #[derive(Clone, Copy)]
     enum CollectionForm {
         Plain,
-        /// Flag byte `01` at offset 20 and this u32 at offset 25.
         Flagged(u32),
     }
 

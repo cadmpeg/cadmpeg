@@ -1252,7 +1252,6 @@ mod tests {
         native
     }
 
-    /// Same record indented inside namespace and arena, as hashing sees it.
     #[test]
     fn pins_pretty_printed_native_arena_bytes() {
         let expected = r#"{

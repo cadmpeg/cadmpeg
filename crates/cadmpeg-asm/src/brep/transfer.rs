@@ -277,8 +277,6 @@ pub fn finalize_state_topology(
     attach_constructions(geometry, procedural_surfaces, procedural_curves)
 }
 
-/// Charge the records of one graph: its topology and geometry arenas, its
-/// procedural surfaces and curves, and its attributes.
 fn charge_graph(ctx: &DecodeContext<'_>, counts: [usize; 15]) -> Result<(), CodecError> {
     let total = counts.into_iter().try_fold(0_u64, |total, count| {
         total

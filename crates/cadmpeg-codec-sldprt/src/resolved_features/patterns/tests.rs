@@ -190,9 +190,6 @@ fn head(first: u8, second: u8) -> Vec<u8> {
     bytes
 }
 
-/// A line block with `handles` handle words and `lead` zero bytes before a
-/// tail whose segment of 0.02 m starts at (0, 0.01, 0) m and runs along
-/// `direction`.
 fn block(handles: usize, lead: usize, direction: [f64; 3]) -> Vec<u8> {
     let mut bytes = HANDLE.repeat(handles);
     bytes.extend(0_u32.to_le_bytes());

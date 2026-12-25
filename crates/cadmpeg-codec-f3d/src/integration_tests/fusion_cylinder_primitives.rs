@@ -21,7 +21,6 @@ struct Expected {
     diameter: f64,
     height: f64,
     operation: &'static str,
-    /// The bodies that the cylinder acts on.
     targets: usize,
     volume: f64,
 }

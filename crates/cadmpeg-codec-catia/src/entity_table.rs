@@ -761,13 +761,11 @@ pub(crate) struct EntityRecord {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum EntityBody {
-    /// Complete alternate inline body, including its lead byte.
     Inline(Vec<u8>),
     /// Nested `7C06` definition and `7C07` value frames.
     Nested {
         /// Exact definition prefix before the `0xEA` identity delimiter.
         prefix: Vec<u8>,
-        /// Exact definition bytes after the identity.
         suffix: Vec<u8>,
         /// Exact nested `7C07` payload.
         value_payload: Vec<u8>,

@@ -45,25 +45,14 @@ const EPS_PARALLEL_SINE: f64 = 1.0e-12;
 const EPS_RING_AREA_MM2: f64 = 1.0e-10;
 // resource-cap: MAX_SKETCH_CURVES = 4
 const MAX_SKETCH_CURVES: usize = 2048;
-/// Most Bezier pieces that the crossings of the splines and ellipses of one
-/// sketch are searched through. Each curve has an equal part of them, so that
-/// its cuts do not depend on which curves are cut before it.
 // resource-cap: MAX_CROSSING_WORK = 4
 const MAX_CROSSING_WORK: usize = 1 << 25;
 const UNREAD_CURVE: &str = "the sketch holds a curve whose crossings are not read";
 
 #[derive(Debug, Clone, Copy)]
 struct Nearness {
-    /// Between a point and a curve for the point to lie on it.
     cut: f64,
-    /// Between two points on one curve for them to be the same point: a cut
-    /// point and an end of the curve, two cut points, and the end of a stored
-    /// interval and the cut point or curve end it is matched to. A stored end
-    /// is a wire vertex within one tolerance of the curve, and a cut point is
-    /// within one tolerance of the same crossing.
     end: f64,
-    /// Between the end of one boundary use and the start of the next in a
-    /// ring: two matched ends and one cut point.
     gap: f64,
 }
 
@@ -146,7 +135,6 @@ enum Curve {
         start: f64,
         sweep: f64,
     },
-    /// Full ellipse.
     Ellipse {
         center: Point2,
         major: [f64; 2],
@@ -194,19 +182,11 @@ impl Bounds {
 
 enum Kind {
     Curve(Curve),
-    /// An isolated point bounds no region and cuts no curve.
     Point,
-    /// A line no longer than the tolerance, by its ends. It bounds no region.
-    /// Its ends cut a curve and join in an outline as the ends of any other
-    /// curve do.
     Short([Point2; 2]),
-    /// A curve that is not read as a [`Curve`], by a box that holds it where
-    /// one is known.
     Unread(Option<Bounds>),
 }
 
-/// The box of the poles of a spline. A spline of positive weight lies in their
-/// hull.
 fn spline_bounds(curve: &PcurveNurbs) -> Option<Bounds> {
     let weights = curve.pole_rows();
     (0..weights.count())
@@ -215,25 +195,19 @@ fn spline_bounds(curve: &PcurveNurbs) -> Option<Bounds> {
         .flatten()
 }
 
-/// Two curves that cross twice and stay within the tolerance of each other
-/// between the crossings. They make one cut, and a stored interval that ends
-/// at a crossing ends at that cut.
 #[derive(Debug, Clone, Copy)]
 struct Touch {
-    /// The cut.
     at: Point2,
     crossings: [Point2; 2],
 }
 
 impl Touch {
-    /// Whether `point` of one of the curves lies between the crossings.
     fn holds(&self, point: Point2, near: Nearness) -> bool {
         let [first, second] = self.crossings.map(|crossing| distance(self.at, crossing));
         distance(self.at, point) <= first.max(second) + near.end
     }
 }
 
-/// The points where the carriers of two curves meet.
 #[derive(Debug, Clone, Copy)]
 struct Met {
     points: [Option<Point2>; 2],
@@ -250,8 +224,6 @@ impl Met {
         }
     }
 
-    /// One cut at `at` for curves within the tolerance of each other between
-    /// `crossings`.
     fn touching(at: Point2, crossings: [Point2; 2]) -> Self {
         Self {
             points: [Some(at), None],
@@ -260,7 +232,6 @@ impl Met {
     }
 }
 
-/// Where the other curves of a sketch meet one curve.
 #[derive(Debug, Default)]
 struct Nodes {
     points: Vec<Point2>,
@@ -530,9 +501,6 @@ impl Curve {
         }
     }
 
-    /// Adds to `found` the points of `other` where it meets the carrier of
-    /// the curve, and returns whether they are all known. Curves that run
-    /// along each other meet at no point.
     fn meet(&self, other: &Self, near: Nearness, work: &mut usize, found: &mut Nodes) -> bool {
         let met = match (self, other) {
             (
@@ -645,8 +613,6 @@ impl Curve {
         true
     }
 
-    /// The points where the curve meets `other`, by their Bezier pieces. `None`
-    /// where they are not all found.
     fn meet_along_spans(
         &self,
         other: &Self,
@@ -857,32 +823,22 @@ fn circle_circle(first: Point2, radius: f64, second: Point2, other: f64, near: N
 
 #[derive(Debug)]
 enum Slot {
-    /// A non-construction curve, by position in the curve list.
     Curve(usize),
     Construction,
     Point,
-    /// A non-construction line no longer than the tolerance.
     Short,
-    /// A non-construction curve that is not read.
     Unread,
 }
 
 #[derive(Debug)]
 struct Cuts {
-    /// The parameters at which the curves that are read cut it, in ascending
-    /// order, without duplicates and without its own ends.
     read: Vec<f64>,
-    /// Whether a curve that is not read may cut it too: its box is not clear
-    /// of the curve's box.
     near_unread: bool,
-    /// Whether the crossings with a curve that is read are not all found.
     lost: bool,
-    /// Where the curve and another make one cut of two crossings.
     touches: Vec<Touch>,
 }
 
 impl Cuts {
-    /// Whether one touch of `curve` holds the points at both parameters.
     fn touch_holds(&self, curve: &Curve, parameters: [f64; 2], near: Nearness) -> bool {
         let points = parameters.map(|parameter| curve.point_at(parameter));
         self.touches
@@ -898,17 +854,12 @@ pub struct Arrangement {
     sketch: SketchId,
     near: Nearness,
     curves: Vec<Curve>,
-    /// The boxes of the non-construction curves that are not read.
     unread: Vec<Option<Bounds>>,
-    /// The ends of the non-construction lines no longer than the tolerance.
     short: Vec<[Point2; 2]>,
-    /// The entity of each curve.
     entities: Vec<SketchEntityId>,
     slots: BTreeMap<SketchEntityId, Slot>,
-    /// The cuts of each curve, found when the curve is first used.
     cuts: Vec<OnceLock<Cuts>>,
     intervals: Vec<(usize, Bounds, f64)>,
-    /// The faces, found when they are first asked for.
     faces: OnceLock<Projected<Faces>>,
 }
 
@@ -970,15 +921,12 @@ impl Arrangements {
 #[derive(Debug, Clone, PartialEq)]
 struct Covered {
     fragment: Option<Fragment>,
-    /// Parameters in ascending order; the end of a circle piece may exceed
-    /// one turn.
     from: f64,
     to: f64,
 }
 
 struct Run {
     curve: usize,
-    /// Parameters in ascending order.
     interval: [f64; 2],
     reversed: bool,
 }
@@ -996,7 +944,6 @@ impl Run {
 struct Step {
     curve: usize,
     fragment: Option<Fragment>,
-    /// Parameters of the traversal start and end.
     from: f64,
     to: f64,
 }
@@ -1178,9 +1125,6 @@ impl Arrangement {
             .collect())
     }
 
-    /// The pieces of one curve that a stored interval covers, in ascending
-    /// parameter order. An interval between two crossings that make one cut
-    /// covers none.
     fn cover(&self, index: usize, [low, high]: [f64; 2]) -> Projected<Vec<Covered>> {
         let curve = &self.curves[index];
         self.cuts(index)?;
@@ -1285,7 +1229,6 @@ impl Arrangement {
         Ok(runs)
     }
 
-    /// The start and the end of a run in its own direction.
     fn stored_ends(&self, run: &Run) -> [Point2; 2] {
         let [low, high] = run
             .interval
@@ -1322,8 +1265,6 @@ impl Arrangement {
                 });
             }
         }
-        // The stored ends meet before they are matched to cuts, each within one
-        // tolerance of its cut.
         for (run, next) in runs.iter().zip(runs.iter().cycle().skip(1)) {
             let [_, end] = self.stored_ends(run);
             let [start, _] = self.stored_ends(next);
@@ -1413,8 +1354,6 @@ fn admit(held: usize) -> Projected<()> {
     Ok(())
 }
 
-/// The pieces of a closed curve (circle or ellipse) that a stored interval
-/// covers.
 fn cover_closed(
     curve: &Curve,
     found: &Cuts,
@@ -1430,10 +1369,7 @@ fn cover_closed(
     if curve.full_turn(span, near) {
         return Ok(vec![turn(low)]);
     }
-    // The cut angles in `[0, TAU)`, in ascending order.
     let cuts = found.read.as_slice();
-    // The pieces of an interval from the cut `at` to itself: the whole curve,
-    // or none between two crossings that make the cut.
     let from_cut_to_itself = |at: f64| {
         (span <= TAU && found.touch_holds(curve, [low, high], near))
             .then(|| (span > PI).then(|| turn(at)).into_iter().collect())

@@ -14,7 +14,6 @@ const LIMIT_EXCESS_MM: f64 = 1.0e-6;
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families::freeform) struct LoopChart {
     loops: Vec<[ChartLimits; 2]>,
-    /// The part of the chart that an offset of the surface states.
     window: Option<[[f64; 2]; 2]>,
 }
 

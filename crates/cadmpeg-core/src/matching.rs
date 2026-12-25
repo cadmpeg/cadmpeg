@@ -108,10 +108,6 @@ impl<K: Copy + Ord> Matching<K> {
     /// For each item, the partners from `choices` that some matching gives it,
     /// in the order of `choices`, the choices that this matching was made from.
     pub fn possible<T: IntoIterator<Item = K>>(&self, choices: impl Fn(usize) -> T) -> Vec<Vec<K>> {
-        // An item can take a free partner, and the partner of another item that
-        // reaches a free partner or the first item over the choices. The node
-        // `free` stands for all free partners. Its edges to the items close
-        // each way to a free partner into a ring.
         let free = self.partners.len();
         let owner = |partner| self.owners.get(&partner).copied().unwrap_or(free);
         let rings = cycles(free + 1, |node| {

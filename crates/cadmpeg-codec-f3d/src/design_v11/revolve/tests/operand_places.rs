@@ -22,7 +22,6 @@ const STORED: &str = "the placement of the component of the profile at the pick"
 const PROFILE: u32 = 100;
 const AXIS: u32 = 110;
 
-/// The selection 111 of the axis group, which names a curve of the sketch 42.
 fn axis_selection() -> DesignEntitySelectionOperand {
     let mut draft = entity(111, 42, None).into_draft();
     draft.group_record_index = AXIS;
@@ -39,8 +38,6 @@ fn axis_selection() -> DesignEntitySelectionOperand {
     DesignEntitySelectionOperand::try_new(draft).unwrap()
 }
 
-/// The components of the operand group `group`: the occurrence 1, which was
-/// 10 mm above the root at the pick, and `source`.
 fn places(group: u32, source: DesignOccurrencePlace) -> DesignProfilePlaces {
     DesignProfilePlaces {
         group_record_index: group,
@@ -49,8 +46,6 @@ fn places(group: u32, source: DesignOccurrencePlace) -> DesignProfilePlaces {
     }
 }
 
-/// A Revolve in the component `n`, whose occurrence 1 is `z` above the root,
-/// of a profile and an axis of one sketch in the root component.
 fn of_root_sketch(z: f64) -> Document {
     let mut document = Document::new([revolution(&turn())])
         .groups(groups())
@@ -83,7 +78,6 @@ fn of_root_sketch(z: f64) -> Document {
     document
 }
 
-/// The contexts of the pick of the profile and of the pick of the axis.
 fn contexts(stated: &Stated) -> [Option<&PickContext>; 2] {
     let revolve = revolve(stated);
     let line = &revolve.axis.as_ref().unwrap().inputs[0];
@@ -103,8 +97,6 @@ fn option(stated: &Stated) -> Option<&NativeOption> {
         .map(|(_, option)| option)
 }
 
-/// Assert that `stated` states no other component, and charges that a selection
-/// can lie in one where `charged`.
 fn assert_charged_alone(stated: &Stated, charged: bool) {
     assert_eq!(contexts(stated), [None, None]);
     assert_eq!(option(stated), None);
@@ -131,7 +123,6 @@ fn a_component_that_moved_since_the_pick_places_the_profile_and_the_axis_alike()
     };
     assert_eq!(frame.origin.get(), Point3::new(0.0, 0.0, -10.0));
     assert!(stated.lost(STORED) && !stated.lost(HOLDER));
-    // The value of the axis stays in the component of its picks.
     let line = revolve(&stated).axis.as_ref().unwrap();
     assert_eq!(line.resolved, Some(axis()));
 }

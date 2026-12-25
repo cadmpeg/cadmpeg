@@ -49,8 +49,6 @@ fn cylinder_with_cap_pcurves(geometry: &PcurveGeometry, end: f64) -> CadIr {
     ir
 }
 
-/// The circle of the cylinder's edges in a cap's plane, counterclockwise
-/// or clockwise about the cap's normal.
 fn cap_circle(counterclockwise: bool) -> PcurveGeometry {
     PcurveGeometry::Circle(
         CirclePcurve::try_new(
@@ -63,8 +61,6 @@ fn cap_circle(counterclockwise: bool) -> PcurveGeometry {
     )
 }
 
-/// The same counterclockwise circle as four rational quadratic quarter
-/// arcs, three of them crowded into the first hundredth of `[0, 1]`.
 fn crowded_nurbs_circle() -> PcurveGeometry {
     let r = CYLINDER_RADIUS;
     let points = vec![

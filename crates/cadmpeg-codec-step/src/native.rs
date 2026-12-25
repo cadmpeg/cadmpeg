@@ -133,8 +133,6 @@ pub(crate) struct StepLengthUnitRecord {
 }
 
 impl StepLengthUnitRecord {
-    /// Whether this record states a declared SI millimetre unit that the STEP
-    /// writer regenerates directly as `SI_UNIT(.MILLI.,.METRE.)`.
     pub(crate) fn is_si_millimetre(&self) -> bool {
         fn unit_is_si_mm(decl: &StepLengthUnitDecl) -> bool {
             matches!(

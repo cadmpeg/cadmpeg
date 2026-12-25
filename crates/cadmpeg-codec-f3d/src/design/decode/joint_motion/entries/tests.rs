@@ -138,7 +138,6 @@ fn a_limited_rotation_and_a_driven_slide_are_both_read() {
     }
 }
 
-/// The bytes after the slots: suppression, the u32 ordinal, light bulb.
 fn state(bytes: &mut [u8], suppressed: u8, ordinal: u32, light_bulb: u8) {
     let at = bytes.len() - 6;
     bytes[at] = suppressed;
@@ -235,8 +234,6 @@ fn unparented(version: u32, occurrences: u32, joint: u32) -> Vec<u8> {
     out
 }
 
-/// A parent or the base level can name a joint of another document. Its record
-/// index names no joint of this one.
 #[test]
 fn a_joint_of_another_document_is_no_joint_of_the_record() {
     type Write = fn(&mut Vec<u8>, u32, &str);

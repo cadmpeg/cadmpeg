@@ -131,7 +131,6 @@ fn input(spatial: bool, circular: bool) -> Input {
     input_along(sketch(spatial), spatial, circular)
 }
 
-/// A sweep along the sketch of `lane`.
 fn input_along(mut lane: FeatureInputLane, spatial: bool, circular: bool) -> Input {
     let consumer = lane.native_payload.len();
     let mut bytes = lane.native_payload.to_vec();
@@ -214,8 +213,6 @@ fn apply(input: &mut Input) -> Vec<LossNote> {
     losses
 }
 
-/// Two stored wire contacts in one object do not state which one its path is:
-/// the sweep keeps the path native and says so.
 #[test]
 fn two_stored_wire_contacts_charge_the_retained_path() {
     let mut input = input(false, false);

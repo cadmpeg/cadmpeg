@@ -63,9 +63,6 @@ pub(crate) enum ActiveCarrierState<'a> {
     NotApplicable,
     Selected(ActiveCarrier<'a>),
     Unavailable(String),
-    /// The one typed kernel-carrier record, whose envelope does not parse:
-    /// the record `record_ordinal` of the segment `segment_token`, whose
-    /// `payload` starts at `payload_offset` in the expanded bulk stream.
     Unreadable {
         segment_token: cadmpeg_ir::ids::IdentityKey,
         record_ordinal: u32,
@@ -75,10 +72,6 @@ pub(crate) enum ActiveCarrierState<'a> {
     },
 }
 
-/// Why a kernel carrier does not decode: the cause of its give-up, and the
-/// error. A carrier whose record stream does not frame breaks the kernel
-/// format; a framed stream that the ACIS decode does not read is a form the
-/// decoder does not decode.
 #[derive(Debug)]
 pub(crate) struct CarrierFailure {
     pub(crate) cause: Cause,

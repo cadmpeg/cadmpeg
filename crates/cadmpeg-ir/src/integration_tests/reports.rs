@@ -6,7 +6,6 @@ use crate::report::{
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
-/// A report that names no dialect states its format inside its identity.
 #[test]
 fn unclassified_reports_serialize_empty_dialect_keys() {
     let decode = DecodeReport::unclassified(

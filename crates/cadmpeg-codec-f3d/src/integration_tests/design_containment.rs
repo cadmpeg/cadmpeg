@@ -24,7 +24,6 @@ fn malformed_design() -> CodecError {
     CodecError::malformed("injected design-intent failure")
 }
 
-/// Whether `loss` reports dropped design intent, for either cause.
 fn design_intent_dropped(loss: &cadmpeg_ir::report::loss::LossNote) -> bool {
     loss.code == F3dLossCode::DesignIntentUnreadable.kind()
         || loss.code == F3dLossCode::DesignIntentUndecoded.kind()
@@ -157,7 +156,6 @@ fn an_unedited_contained_document_replays_its_source_bytes() {
     assert_eq!(replayed, source);
 }
 
-/// The count of `record.unreadable` losses in `result`'s report.
 fn unreadable_records(result: &EditableDecodeResult) -> usize {
     result
         .report()
@@ -488,9 +486,6 @@ fn a_design_intent_failure_gives_up_the_design_streams() {
     assert_valid(&contained);
 }
 
-/// The sketch-constraints archive plus a secondary Design stream holding a
-/// failing `BodyReferenceTail` record (`record_index == 0`) that would abort
-/// phase-2 design-intent decoding unless converted to a per-record loss.
 fn with_failing_body_reference_tail_record() -> Vec<u8> {
     use std::io::Write;
     let source = SKETCH_CONSTRAINTS.to_vec();

@@ -246,7 +246,6 @@ fn repeated_pcurve_endpoints_leave_both_vertices_ambiguous() {
     assert_eq!(result.diagnostics.pcurve_ambiguous_endpoint_vertices, 2);
 }
 
-/// Whether two finite fixture points agree.
 fn agree(first: [f64; 3], second: [f64; 3]) -> bool {
     model_points_agree(
         finite_model_point(first).expect("finite fixture point"),

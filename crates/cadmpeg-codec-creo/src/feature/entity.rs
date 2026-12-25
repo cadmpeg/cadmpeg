@@ -14,7 +14,6 @@ pub(crate) struct FeatureEntityTable {
     pub(crate) feature_id: u32,
     pub(crate) table_class_id: u32,
     pub(crate) entries: Vec<FeatureEntityTableEntry>,
-    /// Materialized `srf_array` identifiers among this table's entity ids.
     surface_ids: BTreeSet<u32>,
     pub(crate) offset: usize,
 }
@@ -167,17 +166,10 @@ const LOOP_HEAD_USE_CLASS: u32 = 2006;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntryPayload {
-    /// Class `200` source-section identifier, present when the compact id parsed.
     Source { entity: Option<u32> },
-    /// Related entity carried by class `210`, related-form `214`, `219`, or `2017`.
     Related(RelatedPayload),
-    /// Class `212` loop-history head and its trailing identifier.
     LoopHead { head: u32, tail: u32 },
-    /// Any other class, or a related class whose pair did not parse.
-    Plain {
-        /// The positional entry class.
-        class: PlainClass,
-    },
+    Plain { class: PlainClass },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

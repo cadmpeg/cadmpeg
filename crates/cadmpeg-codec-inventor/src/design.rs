@@ -153,14 +153,9 @@ fn angle_display_unit(code: i64) -> Option<DisplayUnit> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DisplayUse {
-    /// The document states the unit and no unit record states another.
     Document,
-    /// The document states a settled unit against a unit record that states
-    /// another.
     Conflict,
-    /// No settled document statement gives the unit.
     Assumed,
-    /// The dimension takes no display unit.
     Native,
 }
 
@@ -777,20 +772,13 @@ pub(crate) enum ParameterValue {
     Real(FiniteReal),
 }
 
-/// The formula of a parameter.
 #[derive(Clone, Default)]
 pub(crate) struct Formula {
     pub(crate) text: String,
-    /// The parameters that the text names, with their byte ranges in it.
     pub(crate) references: Vec<(Range<usize>, ParameterId)>,
-    /// The same formula as a neutral tree, where the neutral form has its
-    /// units.
     pub(crate) tree: Option<Node<ParameterRef>>,
 }
 
-/// One parameter read from its `PmDc` record, its unit, and its formula.
-///
-/// The design parameter is filled from this read.
 #[derive(Clone)]
 pub(crate) struct ReadParameter {
     pub(crate) id: ParameterId,
@@ -1101,8 +1089,6 @@ struct ResolvedUnit<'a> {
     dimension: PmDcUnitDimension,
     symbol: &'a str,
     scale_to_internal: FiniteReal,
-    /// Whether the base-unit record states a display unit rather than only
-    /// the dimension of the value.
     states_display: bool,
 }
 
@@ -1165,11 +1151,8 @@ pub(crate) const MAX_EXPRESSION_TEXT_BYTES: usize = 1 << 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExpressionShape {
-    /// The expression renders to this many bytes.
     Text(usize),
-    /// A node it reaches does not resolve.
     Open,
-    /// Its text would pass [`MAX_EXPRESSION_TEXT_BYTES`].
     Bounded,
 }
 
@@ -1204,7 +1187,6 @@ impl MeasuredExpression {
 enum ExpressionPiece {
     Node(u32),
     Literal(&'static str),
-    /// Joins the operands that the pieces before it left.
     Apply(ExpressionOperator),
 }
 
@@ -1214,9 +1196,6 @@ enum ExpressionOperator {
     Function(Function),
 }
 
-/// The value of a node in internal units, and its neutral tree. Internal units
-/// are centimetres, radians and plain numbers. The unit record of a node sets
-/// its text only, so the value does not use it.
 struct ExpressionOperand {
     value: f64,
     tree: Option<Node<ParameterRef>>,
@@ -1293,10 +1272,7 @@ struct ExpressionRenderer<'a, 'b> {
     display: &'b DocumentDisplayUnits,
     measured: HashMap<(&'a str, u32), MeasuredExpression>,
     visiting: HashSet<(&'a str, u32)>,
-    /// Literal uses rendered in the document's unit against a record that
-    /// states another.
     literal_conflicts: std::cell::Cell<usize>,
-    /// Literal uses rendered in a unit no settled document statement gives.
     literal_assumed: std::cell::Cell<usize>,
 }
 
@@ -1433,8 +1409,6 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
         })
     }
 
-    /// The formula whose text was measured at `length` bytes, charged as
-    /// retained output, and its value in internal units.
     fn emit(
         &self,
         token: &'a str,
@@ -1566,8 +1540,6 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
     }
 }
 
-/// Whether an evaluated formula, in internal units, reproduces the stored
-/// value, in canonical units, within the document's tolerances.
 fn formula_reproduces(
     evaluated: f64,
     dimension: PmDcUnitDimension,
@@ -1584,9 +1556,6 @@ fn formula_reproduces(
         .is_some_and(|evaluated| value(evaluated).agrees(&value(stored), tolerances, false))
 }
 
-/// The literal of a value expression, or `None` when its unit or its value in
-/// that unit does not resolve. With the literal, how its displayed unit was
-/// chosen.
 fn displayed_literal<'a>(
     token: &str,
     expression: &PmDcExpression,
@@ -1618,14 +1587,12 @@ fn literal_display<'a>(
     choose_display(own, display)
 }
 
-/// A number in the unit that `symbol` names.
 struct DisplayedLiteral<'a> {
     number: f64,
     symbol: &'a str,
 }
 
 impl<'a> DisplayedLiteral<'a> {
-    /// An internal value in a unit of `scale_to_internal` internal units.
     fn of(value: f64, symbol: &'a str, scale_to_internal: f64) -> Option<Self> {
         Some(Self {
             number: displayed_value(value, scale_to_internal)?,
@@ -1633,7 +1600,6 @@ impl<'a> DisplayedLiteral<'a> {
         })
     }
 
-    /// The number as a decimal without an exponent, and the unit symbol.
     fn text(&self) -> String {
         if self.symbol.is_empty() {
             self.number.to_string()
@@ -1647,7 +1613,6 @@ impl<'a> DisplayedLiteral<'a> {
     }
 }
 
-/// The neutral unit of a displayed unit symbol. `ul` marks a plain number.
 pub(crate) fn neutral_unit(symbol: &str) -> Option<Unit> {
     if symbol.is_empty() || symbol == "ul" {
         return Some(Unit::default());
@@ -1656,7 +1621,6 @@ pub(crate) fn neutral_unit(symbol: &str) -> Option<Unit> {
     one.as_literal().map(|(_, unit)| unit.clone())
 }
 
-/// The value in its display unit.
 fn displayed_value(value: f64, scale: f64) -> Option<f64> {
     let shown = FiniteReal::new(value / scale)?.get();
     if shown == 0.0 {
@@ -1806,7 +1770,6 @@ fn parse_function_expression(
     })
 }
 
-/// The display name of a one-argument function code.
 const fn formula_function(function: u32) -> Option<Function> {
     match function {
         1 => Some(Function::Cos),
@@ -1893,9 +1856,7 @@ fn parse_base_unit(
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum BaseUnitScale {
-    /// The record type states the symbol and the scale.
     TypeId(&'static str, f64),
-    /// The record's `magnitude` states its size in metres.
     Magnitude,
 }
 
@@ -2673,7 +2634,6 @@ mod tests {
         assert!(note.message.contains("record layout only"));
     }
 
-    /// The one-based reference of the fixture document parameter table.
     const DOCUMENT_TABLE_INDEX: u32 = 9;
 
     fn document_scopes(parameters: &[(&str, u32)]) -> super::ParameterScopes {
@@ -2906,9 +2866,6 @@ mod tests {
         reference(3 + index, false)
     }
 
-    /// The value each expression of `kinds` works out to in internal units,
-    /// worked out like the decoder does; `None` where a node does not
-    /// resolve. Expression `n` sits at record ordinal `n + 2`.
     fn expression_values(kinds: &[PmDcExpressionKind]) -> Vec<Option<f64>> {
         fn resolve(
             kinds: &[PmDcExpressionKind],

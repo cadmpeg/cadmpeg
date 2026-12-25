@@ -252,9 +252,6 @@ fn a_held_state_binds_through_the_previous_state_its_histories_link() {
     );
 }
 
-/// A derived base group produces the state of its last scope from the
-/// previous state of its first scope, read by the same rule. The charge
-/// names the first scope and its state.
 #[test]
 fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
     use crate::records::feature::derived_base::DesignDerivedBaseOwner;

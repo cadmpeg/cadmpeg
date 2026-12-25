@@ -60,9 +60,7 @@ fn every_give_up_names_a_record_the_document_does_not_hold() {
 
 #[derive(Debug, PartialEq, Eq)]
 struct Charge<'a> {
-    /// The record id of a record give-up, or the stub of a part give-up.
     named: &'a str,
-    /// Whether `named` is a part's stub, which the document holds.
     part: bool,
     dropped: Vec<&'a str>,
 }

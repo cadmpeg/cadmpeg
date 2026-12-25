@@ -169,7 +169,6 @@ struct Frame {
 #[derive(Clone, Copy)]
 struct Axes {
     origin: [f64; 2],
-    /// The turn from the listed coordinates to the frame.
     turn: f64,
 }
 

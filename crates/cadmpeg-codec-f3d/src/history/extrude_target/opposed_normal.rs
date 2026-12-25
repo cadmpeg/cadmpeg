@@ -31,7 +31,6 @@ use crate::records::sketch_placement::{DesignSketchPlacement, SketchPlacementMat
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
-/// Largest sum of 1 and the cosine between two opposite unit vectors.
 const EPS_OPPOSITE: f64 = 1.0e-9;
 
 pub(crate) struct Inputs<'a> {
@@ -44,21 +43,15 @@ pub(crate) struct Inputs<'a> {
     pub(crate) angular_tolerance: f64,
 }
 
-/// The normals that point against the Sketch, each with the id of its Extrude
-/// scope.
 pub(crate) type OpposedNormals = Vec<(String, DesignExtrudeOpposedNormal)>;
 
-/// The placement of each Sketch, by its stream and entity suffix.
 type Placements<'a> = HashMap<(&'a str, u64), Option<&'a DesignSketchPlacement>>;
 
-/// The bytes of a Design stream and its records.
 struct DesignStream<'a> {
     bytes: &'a [u8],
     records: Arc<IndexedRecordOffsets>,
 }
 
-/// The stored profile normal of each of `extrusions` that is opposite to the z
-/// axis of the Sketch that holds the profile, also in the root component.
 pub(crate) fn read(
     scan: &ContainerScan<'_>,
     extrusions: &[Extrusion<'_>],
@@ -102,7 +95,6 @@ fn opposite(left: Vector3, right: Vector3) -> bool {
     1.0 + left.dot(right) <= EPS_OPPOSITE
 }
 
-/// State `normals` on their scopes.
 pub(crate) fn state(scopes: &mut [DesignParameterScope], normals: OpposedNormals) {
     for (id, opposed) in normals {
         let Some(scope) = scopes.iter_mut().find(|scope| scope.id == id) else {
@@ -114,7 +106,6 @@ pub(crate) fn state(scopes: &mut [DesignParameterScope], normals: OpposedNormals
     }
 }
 
-/// `axis` turned by `placement`.
 fn turned(placement: SketchPlacementMatrix, axis: Vector3) -> Vector3 {
     let rows = placement.rows();
     let [x, y, z] =
@@ -130,9 +121,6 @@ impl<'a> Inputs<'a> {
         }))
     }
 
-    /// The normal of `extrusion` in `design`, where it is opposite to the z
-    /// axis of the Sketch in the component of the Sketch and does not equal it
-    /// in the root component. The direction reversal allows both vectors.
     fn opposed(
         &self,
         design: &DesignStream<'_>,
@@ -166,7 +154,6 @@ impl<'a> Inputs<'a> {
         })
     }
 
-    /// The placement of the Sketch that holds the profile of `scope`.
     fn placement<'b>(
         &self,
         scope: &'b DesignParameterScope,
@@ -186,10 +173,6 @@ impl<'a> Inputs<'a> {
         *placements.get(&(stream, profile.entity_id.suffix()))?
     }
 
-    /// The side of the start plane on which the caps of a one-sided distance
-    /// lie, in the state that the extrusion makes. The Extrude changes a face
-    /// in its start plane and inserts a face at its distance on one side only,
-    /// which faces away from the travel, or toward it for a Cut.
     fn caps(&self, extrusion: &Extrusion<'_>, frame: &SketchFrame) -> Option<DesignExtrudeCapSide> {
         let Extrusion { scope, travel, .. } = extrusion;
         if scope.extrude_prologue()?.extent() != Some(DesignExtrudeExtent::OneSidedDistance) {

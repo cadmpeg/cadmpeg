@@ -6,9 +6,6 @@ use std::collections::HashMap;
 use super::DesignBodyBinding;
 use crate::ids::native_stream;
 
-/// The body-map row of each `(stream, entity suffix)`. Rows of one entity that
-/// name one B-rep body are one row, the first of them. An entity whose rows
-/// name several bodies has `None`.
 pub(crate) struct BodyRows<'a>(HashMap<(&'a str, u64), Option<&'a DesignBodyBinding>>);
 
 impl<'a> BodyRows<'a> {
@@ -27,12 +24,10 @@ impl<'a> BodyRows<'a> {
         Self(rows)
     }
 
-    /// The row of the entity `suffix` of `stream`.
     pub(crate) fn row(&self, stream: &str, suffix: u64) -> Option<&'a DesignBodyBinding> {
         self.0.get(&(stream, suffix)).copied().flatten()
     }
 
-    /// Whether the rows of the entity `suffix` of `stream` name several bodies.
     pub(crate) fn is_ambiguous(&self, stream: &str, suffix: u64) -> bool {
         self.0.get(&(stream, suffix)).is_some_and(Option::is_none)
     }

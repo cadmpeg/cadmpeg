@@ -234,7 +234,6 @@ fn design_findings(ir: &CadIr) -> Vec<String> {
         .collect()
 }
 
-/// A Boolean whose target is `target`.
 fn combine_of(target: BodyOperand) -> Operation {
     operation(
         "combine",
@@ -441,8 +440,6 @@ fn an_operation_binds_each_consumed_expression_and_charges_the_rest() {
     assert_eq!(design_findings(&ir), Vec::<String>::new());
 }
 
-/// A block size that a length expression gives is that expression's
-/// parameter, and the use is no option of the operation.
 #[test]
 fn a_block_size_is_the_parameter_its_expression_states() {
     use cadmpeg_ir::design::ops::swept::PrimitiveShape;
@@ -600,7 +597,6 @@ fn arrangements_are_positional_and_the_active_one_is_in_force() {
     assert_eq!(design_findings(&ir), Vec::<String>::new());
 }
 
-/// The operation that states `source`, and whether the feature is marked.
 fn operation_of(source: Operation) -> (FeatureOperation, bool) {
     let ir = stated(source);
     let [feature] = ir.design.features.as_slice() else {
@@ -612,9 +608,6 @@ fn operation_of(source: Operation) -> (FeatureOperation, bool) {
     )
 }
 
-/// A Boolean that a later operation follows picks its bodies in the state
-/// that enters it, also where the decoder finds them in the current geometry.
-/// The current body holds the name that the pick holds.
 #[test]
 fn a_body_operand_is_of_the_state_that_enters_its_operation() {
     let target = body("1");

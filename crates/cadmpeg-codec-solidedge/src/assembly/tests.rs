@@ -436,7 +436,6 @@ fn family_without_a_member_record_keeps_every_occurrence() {
     assert_eq!(count(&result, "family.member-unread"), 1);
 }
 
-/// Occurrence identifiers of a family of four, in insertion order.
 const FOUR: [u32; 4] = [20, 21, 22, 23];
 
 fn suppression(word: u32, excluded: &[u32]) -> Vec<Option<bool>> {
@@ -486,7 +485,6 @@ fn visible_states(result: &DecodeResult) -> Vec<Option<bool>> {
         .collect()
 }
 
-/// Occurrences 20 to 22 of the site with the visibility stream `words`.
 fn three_with_visibility_words(words: &[u32]) -> DecodeResult {
     let specs = [20, 21, 22].map(|id| OccurrenceSpec::at_identity(id, SITE));
     decode(assembly_document_with_table(

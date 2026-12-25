@@ -8,12 +8,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 
 pub(crate) enum BindingHistories<'a> {
-    /// Keep only the visited state materialized between visits, advancing the
-    /// previous visit's materialization to it. A visit reads the visited
-    /// state or newer ones.
     Release(&'a mut [AsmHistory]),
-    /// Leave materializations in place for a caller that holds the histories
-    /// shared.
     Shared(&'a [AsmHistory]),
 }
 
@@ -65,23 +60,15 @@ pub(super) fn scope_index(
     index
 }
 
-/// The jobs of near states of one history, oldest state first.
 struct TopologyChunk<J> {
     history: usize,
-    /// The checkpoint of the history that the states of the chunk follow.
     checkpoint: usize,
-    /// State index and job.
     jobs: Vec<(usize, J)>,
 }
 
-/// The threads that visit chunks, and the checkpoints they need first.
 struct ChunkPlan {
     workers: usize,
-    /// History index and newest state rank of each history that has not all
-    /// the checkpoints that its chunks start from.
     missing: Vec<(usize, usize)>,
-    /// The first chunks of the one history in `missing` run while a thread
-    /// stores the checkpoints of the others.
     streamed: bool,
 }
 
@@ -166,13 +153,10 @@ fn plan_topology_chunks<J>(
 }
 
 impl ChunkPlan {
-    /// The threads that visit chunks beside the one that stores checkpoints.
     fn visitors(&self) -> usize {
         self.workers - usize::from(self.streamed)
     }
 
-    /// Run `visit_chunks` with a function that blocks until a chunk of a
-    /// history can start from a checkpoint.
     fn run<T>(
         &self,
         all: &[AsmHistory],
@@ -199,7 +183,6 @@ impl ChunkPlan {
     }
 }
 
-/// Visit the states of a chunk, each with its topology and its jobs.
 fn visit_chunk<J>(
     history: Option<&AsmHistory>,
     jobs: impl IntoIterator<Item = (usize, J)>,
@@ -224,8 +207,6 @@ fn visit_chunk<J>(
     });
 }
 
-/// Visit `(history_index, state_index, job)` groups oldest-first within each
-/// chunk, advancing one cloned topology in place per shared chunk.
 pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
     histories: BindingHistories<'_>,
     jobs: Vec<(usize, usize, J)>,
@@ -284,10 +265,6 @@ fn unplanned<J>(chunks: Vec<TopologyChunk<J>>) -> Vec<(usize, usize, J)> {
         .collect()
 }
 
-/// Visit `(history_index, state_index, job)` groups oldest-first within each
-/// chunk with a forked [`DecodeContext`] per chunk. Forks commit in
-/// deterministic chunk order, falling back serially for any chunk whose fork is
-/// refused.
 pub(super) fn visit_histories_with_topology_ctx<J: Sync, R: Send + Default>(
     ctx: &DecodeContext<'_>,
     histories: &[AsmHistory],
@@ -336,7 +313,6 @@ fn visit_histories_with_topology_ctx_workers<J: Sync, R: Send + Default>(
                 result
             };
             let forks = plan.run(histories, |wait| {
-                // Fewer than two threads make no fork.
                 ctx.fork_each(plan.workers, &chunks, |local_ctx, chunk| {
                     wait(chunk.history, chunk.checkpoint);
                     let result = run_chunk(local_ctx, chunk);
@@ -374,8 +350,6 @@ fn visit_histories_with_topology_ctx_workers<J: Sync, R: Send + Default>(
     vec![result]
 }
 
-/// [`visit_state_groups_oldest_first`] with the topology of each state that has
-/// one.
 fn visit_state_topologies<J>(
     histories: BindingHistories<'_>,
     jobs: Vec<(usize, usize, J)>,
@@ -392,8 +366,6 @@ fn visit_state_topologies<J>(
     });
 }
 
-/// Visit the jobs of each `(history index, state index)` group, oldest state
-/// first within each history. Jobs keep their relative order within a group.
 pub(super) fn visit_state_groups_oldest_first<J>(
     mut histories: BindingHistories<'_>,
     mut jobs: Vec<(usize, usize, J)>,
@@ -768,10 +740,6 @@ pub(crate) struct PostRelatedHistoryOutputs {
     pub(crate) sketch_derivations: Result<(), cadmpeg_core::CodecError>,
 }
 
-/// Run shell-wall selections, vertex-recipe history (`WorkPoint` + `WorkPlane`),
-/// datum-input selection, mirror face-operand planes, and sketch derivation
-/// primary resolution in one shared [`visit_histories_with_topology_ctx`] sweep,
-/// reusing materialized topologies and stepped transitions across consumers.
 pub(crate) fn bind_post_related_history_sweep(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     inputs: PostRelatedHistoryInputs<'_>,
@@ -1063,9 +1031,6 @@ pub(crate) struct TailHistoryInputs<'a> {
     pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
 }
 
-/// Run surface-trim partitions, direct hole start faces, silhouette cuts,
-/// hole placement faces, and input-state entity sampling in one shared
-/// [`visit_histories_with_topology`] sweep.
 pub(crate) fn bind_tail_history_sweep(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     inputs: TailHistoryInputs<'_>,

@@ -65,9 +65,6 @@ fn decoded_settings_rule(
     (matching.next().is_none()).then_some((rule, settings.mask_order_assumed))
 }
 
-/// The rule link of a settings record, and whether it is assumed. A decoded
-/// settings record gives the exact index; a frame that is not decoded falls
-/// back to the frame scan.
 pub(super) fn linked_settings_rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

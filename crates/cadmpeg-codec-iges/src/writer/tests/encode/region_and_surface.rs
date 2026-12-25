@@ -497,13 +497,8 @@ fn type_126_claims_follow_the_written_minimum_resolution() {
 
 #[derive(Clone, Copy)]
 enum Type128ReadBack {
-    /// No loss on write or read.
     Clean,
-    /// No spline claim loss on write or read.
     Agrees,
-    /// The writer states a closure flag that the boundary controls do not
-    /// decide, with a message that holds each of these texts, and the reader
-    /// reports only unchecked claims.
     Unchecked(&'static [&'static str]),
 }
 

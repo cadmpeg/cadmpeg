@@ -109,7 +109,6 @@ fn point_of(pole: &[f64; 4]) -> Point3 {
     Point3::new(pole[0] / pole[3], pole[1] / pole[3], pole[2] / pole[3])
 }
 
-/// Raises a Bezier polygon from `degree` to `target` in place.
 fn raise(poles: &mut Vec<[f64; 4]>, degree: u32, target: u32) {
     for current in degree..target {
         let last = poles.last().copied();

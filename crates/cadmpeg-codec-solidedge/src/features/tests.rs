@@ -10,7 +10,6 @@ use crate::test_support::{
     Feature, Object,
 };
 
-/// The PSM streams of a document built by `feature_document`.
 fn streams(file: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     use cadmpeg_container::compound::CompoundSnapshot;
     let arena = DecodeArena::new();
@@ -407,8 +406,6 @@ fn predecessor_chain_reports_the_failed_rule() {
     }
 }
 
-/// Build a single-section navigator with explicit `(link, object_id)` pairs
-/// after the three base planes, `last`, and trailing bytes after `final`.
 fn single_nav(pairs: &[(u32, u32)], last: u32, tail: &[u8]) -> Vec<u8> {
     let mut entries: Vec<u32> = vec![1, 2, 3];
     entries.extend(pairs.iter().map(|&(_, id)| id));

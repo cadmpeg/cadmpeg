@@ -109,7 +109,6 @@ fn chain(inner_loop: bool) -> Vec<u8> {
     bytes
 }
 
-/// The header of the selection record, at the start of the stream.
 fn selection_header() -> DesignRecordHeader {
     DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:design-record-header#0".into(),
@@ -302,9 +301,6 @@ fn compact_profile_selection_requires_its_entry_kind_and_complete_counts() {
     assert!(parse(&wrong_flag).is_none());
 }
 
-/// The `compact_chain` records with owner text `owner` and a compact
-/// sketchless chain record 101 whose reference to selection record 100 has
-/// the compact spelling, or the typed spelling when `typed_reference_back`.
 fn compact_sketchless_chain(owner: &str, typed_reference_back: bool) -> Vec<u8> {
     let plain = compact_chain();
     let owner_at = plain

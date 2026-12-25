@@ -127,145 +127,67 @@ impl<'a> IntoIterator for &'a Diagnostics {
 cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum RhinoLossCode {
-    /// Container or table scan surfaced a structural diagnostic.
     ContainerScanDiagnostic,
-    /// A stored checksum does not match the protected bytes.
     IntegrityFailure,
-    /// A framed presentation record could not be transferred.
     PresentationRecordDropped,
-    /// A hidden carrier that no topology uses has no display colour, so no
-    /// appearance binding states its visibility.
     FreeGeometryVisibilityNotStated,
-    /// A source attribute leaves out the control characters that its text holds.
     HeaderControlsOmitted,
-    /// A recognized annotation userdata payload could not be typed.
     AnnotationUserdataDropped,
-    /// Viewport userdata has no typed CADIR owner.
     ViewportUserdataDropped,
-    /// Mesh n-gon grouping is not represented in neutral tessellation.
     MeshNgonGroupingDropped,
-    /// A stored enumeration value was retained but could not select a neutral value.
     EnumerationValueDegraded,
-    /// A redundant count or size was inconsistent; dependent data was dropped.
     RedundantFieldRepaired,
-    /// A Brep display-mesh cache slot was wrong-class or unreadable.
     BrepMeshCacheDegraded,
-    /// A duplicate source record was resolved by the format's ownership rule.
     DuplicateRecordResolved,
-    /// A stored quad was converted to neutral triangles.
     MeshQuadTopologyTriangulated,
-    /// A history value of a type with no grammar is not stated.
     HistoryValueNotTransferred,
-    /// Embedded history geometry could not be decoded.
     HistoryEmbeddedGeometryDropped,
-    /// A dimension-style override object was not applied.
     DimensionOverrideDropped,
-    /// A history dependency names an object several records produce.
     HistoryDependencyDropped,
-    /// Instance-definition records were malformed, ambiguous, or checksum-degraded.
     ContainerInstanceDefinitionDegraded,
-    /// Census of object records framed against object records transferred.
     ObjectRecordCensus,
-    /// An object class is not decoded; its records carry only retained bytes.
     ObjectFamilyNotTransferred,
-    /// Object attributes (name, layer, color, visibility) did not transfer whole.
     ObjectAttributesDegraded,
-    /// A decode phase surfaced a per-record diagnostic.
     ObjectDecodeDiagnostic,
-    /// A discontinuous polycurve join moved both source endpoints to their midpoint.
     PolycurveJoinGap,
-    /// One B-rep trim lost its parameter-space curve while its topology remained.
     TrimPcurveDropped,
-    /// B-rep topology fell back to a carrier-only transfer.
     TopologyBrepFallback,
-    /// Hatch fill pattern is retained as a native pattern index, not a filled region.
     HatchFillNotTransferred,
-    /// Polyedge segment references are retained without resolved edge identities.
     PolyedgeReferencesNotResolved,
-    /// A fact of a page, a detail view, or an annotation has no home.
     DrawingFactUnstated,
-    /// Space-morph deformation is retained as native parameters, not applied.
     MorphDeformationNotApplied,
-    /// An insert of a native object states only some of the object's values.
     ReferenceNativeValuesNotStated,
-    /// Curve-on-surface trim binding is retained as native parameters.
     CurveOnSurfaceBindingNotTransferred,
-    /// A dimension style reference does not resolve to a decoded style record.
     DimensionStyleUnresolved,
-    /// A dimension detail-view reference does not resolve to a decoded view.
     DimensionDetailReferenceUnresolved,
-    /// A definition member or captive object UUID does not resolve to one record.
     ReferenceMemberUnresolved,
-    /// A definition member or captive object UUID resolves to several records.
     ReferenceMemberAmbiguous,
-    /// History-record geometry is retained without a neutral carrier.
     HistoryGeometryNotTransferred,
-    /// Standalone mesh vertices are written at reduced (f32) precision.
     MeshVertexPrecisionReduced,
-    /// Mesh normals are written at reduced (f32) precision.
     MeshNormalPrecisionReduced,
-    /// Standalone support points, curves and surfaces cannot keep their
-    /// dependency.
     WriterSupportGeometryWithheld,
-    /// A mesh that displays a body was omitted.
     WriterBodyMeshWithheld,
-    /// A display or PMI mesh was omitted.
     WriterDisplayMeshWithheld,
-    /// An unresolved mesh was written as geometry.
     WriterUnresolvedMesh,
-    /// A written record's source-object association is not written.
     WriterSourceAssociationOmitted,
-    /// A record the writer has no 3DM form for is not written, with the
-    /// records only it uses.
     WriterRecordOmitted,
-    /// A mesh is written without values 3DM has no place for.
     WriterMeshDataOmitted,
-    /// One body is written as several Brep objects.
     WriterBodySplit,
-    /// An edge whose uses are not one pair that runs opposite ways, each the
-    /// other's radial next, is written as one edge for each use.
     WriterEdgeUnjoined,
-    /// A joined curve is written as a curve object for each of its pieces.
     WriterCurveSplit,
-    /// The curve pieces of an edge are joined at the midpoint of ends that
-    /// meet within the edge tolerance.
     WriterEdgeGapJoined,
-    /// An edge whose curve pieces meet farther apart than the edge tolerance
-    /// is written as one edge for each run of pieces that meet within it.
     WriterEdgeSplit,
-    /// A band face on a cylinder or a cone gets a seam edge on the generator
-    /// between its two ring vertices, and its two loops are written as one.
     WriterSeamEdgeAdded,
-    /// A cone face whose loop meets at the apex at two angles gets a
-    /// singular trim at the apex vertex that closes the loop in the
-    /// parameters of its surface.
     WriterApexTrimAdded,
-    /// An open edge that states no parameter range, on a curve that joins its
-    /// vertices on two arcs, is written over the shortest arc that the writer
-    /// can state, one that passes neither vertex between its ends.
     WriterEdgeRangeAssumed,
-    /// A torus face of two rings whose side of a ring is not decided is
-    /// written on the band between the stated `v` values of its rings.
     WriterTorusBandAssumed,
-    /// A vertex is written with its tolerance raised to its distance from
-    /// the end of the range the writer states for an open edge.
     VertexToleranceWidened,
-    /// A subdivision cage is written as a mesh of its control net, without
-    /// the subdivision rule.
     WriterSubdControlMesh,
-    /// A T-spline cage is written as a Catmull-Clark `ON_SubD`, without its
-    /// knot intervals.
     WriterTsplineReduced,
-    /// A written cage is written without content its `ON_SubD` does not hold.
     WriterSubdContentOmitted,
-    /// A written record is written without a value 3DM has no place for.
     WriterValueOmitted,
-    /// A written record is written without a name or color 3DM has no place
-    /// for, or with its name cut.
     WriterAttributesOmitted,
-    /// Different coedge pcurves were compared at discrete parameters.
     EdgePcurveAgreementSampled,
-    /// A recovered edge was fitted at sampled parameters.
     EdgePcurveSampledToBspline,
     /// A field was read under the legacy reading because the archive carries no
     /// openNURBS writer-version stamp to verify that record against.
@@ -279,18 +201,7 @@ pub(crate) enum RhinoLossCode {
     /// joining loss code to admission state must be able to tell them apart.
     /// The taxonomy family below is still the right one.
     SourceWriterStampUnverified,
-    /// The archive-version word is outside the declared set, so the document
-    /// was read by the residual chunk-width route without a declared identity.
-    ///
-    /// Document level, and the counterpart of the per-record code above:
-    /// charged exactly when the primary-layer `crate::dialect` match is
-    /// `Admission::Residual`, from the same predicate that decides
-    /// the admission. A word no row claims still selects its own chunk width
-    /// and checksum mechanics. No declared archive row is substituted, and
-    /// nothing verified that the observed word means those mechanics.
     SourceDialectUnverified,
-    /// Body kind came from the closed-shell gauge or from an unverified stored
-    /// solid flag rather than from a flag the writer stamp vouches for.
     TopologyBodyKindGaugeSubstituted,
 }
 }

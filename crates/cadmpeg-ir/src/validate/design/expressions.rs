@@ -178,8 +178,6 @@ fn check_kindless(site: Site<'_>, expression: &Expression, findings: &mut Vec<Fi
     }
 }
 
-/// Every rule of part 10 on one expression: its references, its tokens, its
-/// type, and its measures.
 pub(super) fn check_expression(
     index: &DesignRecords<'_>,
     site: Site<'_>,
@@ -585,8 +583,6 @@ fn check_feature_expressions(
     Ok(())
 }
 
-/// The kind of the value an expression's place takes: a law's quantity, and
-/// the quantity a bend equation's `yields` states (part 10).
 fn place_kind(place: ExpressionPlace<'_>) -> Option<ValueKind> {
     match place {
         ExpressionPlace::Law(quantity) | ExpressionPlace::BendAllowance(quantity) => {

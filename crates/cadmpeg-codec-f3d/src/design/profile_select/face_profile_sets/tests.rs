@@ -126,7 +126,6 @@ fn caps_given(
     })
 }
 
-/// Polygonal planar faces normal to z with straight edges.
 struct Faces {
     topology: AsmHistoricalTopology,
     next: i64,
@@ -500,8 +499,6 @@ fn an_unreadable_face_around_a_cap_in_its_hole_does_not_reach_it() {
     );
 }
 
-/// Faces 1 and 2 over the unit square on the plane z = 0, as two bodies meet
-/// there: the outward normal of face 1 is +z and that of face 2 is -z.
 fn meeting_faces() -> AsmHistoricalTopology {
     let mut topology = Faces::new()
         .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)

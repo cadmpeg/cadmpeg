@@ -359,8 +359,6 @@ fn a_band_with_a_hole_is_written() {
     assert_round_trip("band with a hole", &ir);
 }
 
-/// The shared solid cylinder, a side face bounded by two closed circles and
-/// a seam used twice, with each circle edge stating its one turn.
 #[test]
 fn a_full_cylinder_without_pcurves_is_written() {
     let mut ir = cadmpeg_test_support::solids::solid_cylinder();
@@ -384,9 +382,6 @@ fn a_face_with_a_chord_keeps_its_loss() {
     );
 }
 
-/// A cone tip bounded by one closed circle and a seam to the apex has no
-/// loop that closes in the parameter plane without a trim along the apex,
-/// so it keeps its loss.
 #[test]
 fn a_cone_tip_keeps_its_loss() {
     let support = Support::cone();
@@ -1260,7 +1255,6 @@ fn a_cylinder_band_is_written_with_a_seam_edge() {
     );
 }
 
-/// A reversed band, as a bore states it, is written with its seam.
 #[test]
 fn a_reversed_band_is_written_with_a_seam_edge() {
     for (label, support) in [
@@ -1357,8 +1351,6 @@ fn a_band_whose_seam_identity_is_taken_keeps_its_loss() {
     }
 }
 
-/// A ring loop that states a use of its vertex keeps the band's loss: the
-/// joined loop would not state it.
 #[test]
 fn a_band_whose_ring_states_a_vertex_use_keeps_its_loss() {
     let mut ir = band(Support::CYLINDER, 0.0);

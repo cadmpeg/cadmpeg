@@ -286,7 +286,6 @@ fn an_edge_with_no_curve_whose_pcurve_leaves_its_side_between_samples_is_refused
     assert_no_curve(&brep);
 }
 
-/// A line pcurve between two record-parameter points.
 pub(super) fn line_pcurve(from: [f64; 2], to: [f64; 2]) -> NurbsCurveRecord<2> {
     NurbsCurveRecord {
         order: 2,
@@ -758,7 +757,6 @@ fn project_recovers_from_singular_boundary_partial() {
     assert!(super::dot(err, err).sqrt() < 1e-9, "got {got:?}, uv={uv:?}");
 }
 
-/// The two arcs share a control polygon and part by 1.25 at their middles.
 #[test]
 fn two_sides_with_one_polygon_and_other_weights_are_not_one_seam() {
     let side = |weights: [f64; 3]| NurbsCurveRecord {

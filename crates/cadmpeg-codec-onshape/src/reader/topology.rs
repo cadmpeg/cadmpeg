@@ -87,7 +87,6 @@ pub(crate) enum OperandKind {
     Edge,
 }
 
-/// The sampled geometry of one edge of a stored state, in millimetres.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) struct EdgeSample {
     pub(in crate::reader) edge: String,
@@ -124,14 +123,11 @@ pub(in crate::reader) struct InputState {
 pub(crate) struct State {
     pub(in crate::reader) input: InputState,
     faces: BTreeMap<String, Value>,
-    /// Faces of bodies that no composite consumes.
     live_faces: BTreeSet<String>,
     edges: BTreeMap<String, Value>,
     absent_edges: BTreeMap<String, String>,
     complete_vertices: bool,
-    /// The vertices of the bodies, each with its point in millimetres where it states one.
     vertices: BTreeMap<String, Option<[f64; 3]>>,
-    /// The body of each vertex and edge, where the state gives it.
     owners: BTreeMap<String, String>,
 }
 pub(crate) struct Inputs<'a> {
@@ -153,7 +149,6 @@ pub(crate) struct Inputs<'a> {
     pub(super) sampling_report: std::cell::RefCell<super::Report>,
     assumed_states: std::cell::RefCell<BTreeSet<usize>>,
     pub(super) sketches: std::cell::RefCell<Vec<super::sketch::SolvedSketch>>,
-    /// The stored states before the edge blends, by their positions.
     blend_states: std::cell::RefCell<BTreeMap<usize, Rc<InputState>>>,
 }
 
@@ -1556,8 +1551,6 @@ impl State {
         Ok(())
     }
 
-    /// The bodies that can hold the vertex or edge `id`: the one that the state
-    /// gives, or else every body.
     pub(in crate::reader) fn holders(&self, id: &str) -> &[String] {
         match self.owners.get(id) {
             Some(body) => std::slice::from_ref(body),
@@ -1568,12 +1561,10 @@ impl State {
         }
     }
 
-    /// The point of the vertex `id`, in millimetres.
     pub(in crate::reader) fn vertex(&self, id: &str) -> Option<[f64; 3]> {
         *self.vertices.get(id)?
     }
 
-    /// The straight edge `id`; its interior point is its middle.
     pub(in crate::reader) fn straight_edge(&self, id: &str) -> Option<&EdgeSample> {
         let edge = self.edges.get(id)?;
         if edge.pointer("/curve/type").and_then(Value::as_str) != Some("LINE") {

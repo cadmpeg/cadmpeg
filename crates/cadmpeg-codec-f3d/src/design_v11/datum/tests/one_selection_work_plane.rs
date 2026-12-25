@@ -38,7 +38,6 @@ enum Selection {
 enum Table {
     PlacementFirst,
     SelectionFirst,
-    /// The selection, the placement, and the `ExtraOffset` owner.
     Extra,
 }
 
@@ -267,8 +266,6 @@ fn a_one_selection_work_plane_states_its_selection_and_its_angle() {
     }
 }
 
-/// Add an earlier planar sketch at `origin` with `x_axis` and `y_axis` whose
-/// curve `CURVE` is `curve`, and return the entity.
 fn add_sketch(
     document: &mut Document,
     origin: [f64; 3],
@@ -429,7 +426,6 @@ fn a_line_angle_work_plane_names_the_sketch_line_that_its_solved_frame_holds() {
         start: point(3.0, 0.0),
         end: point(end.0, end.1),
     };
-    // The solved plane is z = 40 mm.
     for (label, origin, axes, curve, times, held, note) in [
         (
             "held",
@@ -600,9 +596,6 @@ fn add_origin_types(document: &mut Document) {
     }
 }
 
-/// Add the `WorkAxis` scope at the record after `identity`, whose line runs
-/// along `displacement` from `origin` in centimeters, list `identity` as an
-/// axis entity, and return the pick of the scope.
 fn add_work_axis(
     document: &mut Document,
     identity: u32,
@@ -667,7 +660,6 @@ fn add_work_axis(
 fn a_line_angle_work_plane_names_the_construction_axis_that_its_solved_frame_holds() {
     const AXIS: u32 = 900;
     let native = PickTarget::Native { within: None };
-    // The solved plane is z = 40 mm; the axis origin is in centimeters.
     for (label, identity, origin, held, note) in [
         ("held", u64::from(AXIS), [1.0, 2.0, 4.0], true, HELD_NOTE),
         ("apart", u64::from(AXIS), [1.0, 2.0, 5.0], false, APART_NOTE),

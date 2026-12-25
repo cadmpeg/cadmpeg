@@ -406,9 +406,6 @@ fn faces_that_share_an_arc_are_sewn_at_its_farthest_point() {
     assert_eq!(shared, 4, "each half of the arc has two uses");
 }
 
-/// The first piece of a joined spline takes most of the parameters for a very
-/// short way back to the start of the arc, and the second piece runs over the
-/// arc. A search along the first piece leads away from the arc.
 #[test]
 fn an_arc_is_sewn_to_a_spline_whose_pieces_run_at_different_speeds() {
     let joint = 0.888;

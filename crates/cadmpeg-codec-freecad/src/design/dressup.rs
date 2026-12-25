@@ -38,10 +38,6 @@ pub(crate) struct ReadChamfer {
     pub(super) edges: ReadEdges,
     pub(super) size: ReadChamferSize,
     pub(super) flip: bool,
-    /// Whether the first face of each edge, in the order of its shape, goes
-    /// along the edge against the edge's own direction. The first size is on
-    /// that face. `None` where the shape does not show it, or where the sizes
-    /// are equal.
     pub(super) against: Option<Vec<bool>>,
 }
 
@@ -92,9 +88,7 @@ impl ReadThickness {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadPullSource {
-    /// Along the normal of the neutral plane.
     NeutralPlane,
-    /// Along the line the `PullDirection` property links.
     Link(ReadSelection),
 }
 
@@ -235,8 +229,6 @@ fn design_edges(
     }))
 }
 
-/// The edges of a Part treatment, which `Edges` numbers, and the sizes it
-/// gives them.
 pub(super) fn part_edges(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],

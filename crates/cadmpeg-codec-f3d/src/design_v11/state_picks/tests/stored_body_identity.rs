@@ -6,13 +6,9 @@ use crate::records::feature::combine::DesignCombineBodyNode;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TargetPair {
-    /// The pair names a current body.
     Current,
-    /// The pair is history-only, and the read history head holds its body.
     Consumed,
-    /// The pair is history-only, and no history head is read.
     Unread,
-    /// As `Unread`, and the only read history is of another blob.
     OtherBlob,
 }
 

@@ -9,18 +9,11 @@ use crate::roots::crate_of;
 type ScopedName = (String, Vec<String>, String);
 
 pub(super) struct Lookups {
-    /// The symbol, import, and macro-type counts the tables were built from.
     sizes: (usize, usize, usize),
-    /// Positions of non-glob imports, by file, scope, and alias.
     explicit: BTreeMap<ScopedName, Vec<usize>>,
-    /// Positions of glob imports, by file and scope.
     globs: BTreeMap<(String, Vec<String>), Vec<usize>>,
-    /// Distinct symbols, by crate, scope, and name.
     symbols: BTreeMap<ScopedName, Vec<SymbolKey>>,
-    /// Macro declarations as type symbols, by crate, scope, and name.
     macro_types: BTreeMap<ScopedName, Vec<SymbolKey>>,
-    /// The least (scope length, file) of the symbols and imports under each
-    /// crate and scope prefix.
     module_sources: BTreeMap<(String, Vec<String>), (usize, String)>,
 }
 
@@ -149,13 +142,8 @@ impl Lookups {
 
 #[derive(Debug, Clone)]
 pub(super) enum ResolvedPath {
-    /// A standard or external path. Only the exact canonical paths below are
-    /// granted a keyless/value contract; an arbitrary qualified basename is
-    /// never enough.
     External(Vec<String>),
-    /// A declaration in one of the scanned source modules.
     Local(SymbolKey),
-    /// The syntax did not resolve uniquely in the lexical source index.
     Unknown,
 }
 

@@ -21,9 +21,7 @@ const EPS_ON_AXIS: f64 = 8.0 * f64::EPSILON;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Nappe {
-    /// The half on which the signed radius is positive.
     Positive,
-    /// The half past the apex, on which the signed radius is negative.
     Negative,
 }
 
@@ -141,7 +139,6 @@ impl SolvedSurfaceGeometry {
 
 struct MeridianFoot {
     distance: f64,
-    /// The distance of the nearest point from the axis.
     across: f64,
     height: f64,
 }
@@ -635,7 +632,6 @@ mod tests {
         );
     }
 
-    /// The points of `form` on a grid of its parameters.
     fn samples(form: &RevolvedForm) -> Vec<Point3> {
         let step = |index: u32, count: u32| f64::from(index) / f64::from(count);
         let mut samples = Vec::new();

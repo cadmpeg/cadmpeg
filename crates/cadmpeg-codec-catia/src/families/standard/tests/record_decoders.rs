@@ -366,7 +366,6 @@ fn fbb_only_spine_has_counted_rows_and_vertices() {
     assert_eq!(spine.tables.rows.len(), 4);
 }
 
-/// One face row, two edge tables with one-byte handles, and four vertices.
 fn u8_fbb_face_and_tables() -> Vec<u8> {
     let mut bytes = vec![0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2];
     for (kind, rows) in [

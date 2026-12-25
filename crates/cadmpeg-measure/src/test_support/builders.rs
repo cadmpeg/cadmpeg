@@ -374,9 +374,6 @@ impl Builder {
         ))
     }
 
-    /// A closed edge on the degree-1 B-spline through `corners` and back to
-    /// the first, on `[0, corners.len()]` with one knot per corner, whose
-    /// one vertex is `vertex`. It stores no parameter range.
     pub(crate) fn closed_polyline(&mut self, corners: &[[f64; 3]], vertex: &VertexId) -> EdgeId {
         let curve = self.polyline_curve(corners.iter().chain(corners.first()));
         self.edge(
@@ -386,8 +383,6 @@ impl Builder {
         )
     }
 
-    /// An edge from `start` to `end` on the degree-1 B-spline through
-    /// `corners`, on `[0, corners.len() − 1]` with one knot per corner.
     pub(crate) fn polyline(
         &mut self,
         corners: &[[f64; 3]],
@@ -404,9 +399,6 @@ impl Builder {
         )
     }
 
-    /// An open edge from `start` to `end` on the degree-1 B-spline through
-    /// `corners`, on `[0, corners.len() - 1]` with one knot per corner. It
-    /// stores no parameter range.
     pub(crate) fn open_polyline(
         &mut self,
         corners: &[[f64; 3]],
@@ -443,8 +435,6 @@ impl Builder {
         self.pcurve_use(face, at, PcurveGeometry::Nurbs { nurbs }, range);
     }
 
-    /// An edge with no 3D curve.
-    /// A closed edge whose curve is the degenerate point at `vertex`.
     pub(crate) fn degenerate_edge(&mut self, vertex: &VertexId) -> EdgeId {
         let point = self.position(vertex);
         let curve = self.curve(SolvedCurveGeometry::Degenerate(
@@ -457,8 +447,6 @@ impl Builder {
         )
     }
 
-    /// An edge between two vertices whose curve is the degenerate point at
-    /// `start`.
     pub(crate) fn degenerate_open_edge(&mut self, start: &VertexId, end: &VertexId) -> EdgeId {
         let point = self.position(start);
         let curve = self.curve(SolvedCurveGeometry::Degenerate(

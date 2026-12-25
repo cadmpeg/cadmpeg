@@ -265,9 +265,6 @@ fn the_state_before_is_the_next_older_state() {
     });
 }
 
-/// A state that does not list the sum-spline definition still resolves
-/// `{ref 1}` against that definition. The face keeps the sum and the
-/// definition's bilinear patch as its cache.
 #[test]
 fn a_state_that_omits_a_definition_resolves_its_subtype_ref() {
     let arena = DecodeArena::new();

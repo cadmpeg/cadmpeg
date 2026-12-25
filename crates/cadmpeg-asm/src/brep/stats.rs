@@ -77,12 +77,10 @@ impl Stats {
         self.other_record_kinds.values().sum()
     }
 
-    /// Each plain count and each count by kind, with the same one of `other`.
     fn counts<'a>(
         &'a mut self,
         other: &'a Self,
     ) -> ([(&'a mut usize, usize); 5], [KindCounts<'a>; 5]) {
-        // The pattern names every field, so that no new count is left out.
         let Self {
             missing_face_surface_kinds,
             unknown_surface_kinds,
@@ -119,7 +117,6 @@ impl Stats {
         )
     }
 
-    /// Add the counts of `other`.
     pub(super) fn merge(&mut self, other: &Self) {
         let (plain, by_kind) = self.counts(other);
         for (total, count) in plain {
@@ -132,8 +129,6 @@ impl Stats {
         }
     }
 
-    /// Take away the counts of `other`, which were added before. A kind with
-    /// no count left has no entry.
     pub(super) fn remove(&mut self, other: &Self) {
         let (plain, by_kind) = self.counts(other);
         for (total, count) in plain {
@@ -153,7 +148,6 @@ impl Stats {
     }
 }
 
-/// One count by kind, and the same count of the statistics that change it.
 type KindCounts<'a> = (&'a mut BTreeMap<String, usize>, &'a BTreeMap<String, usize>);
 
 /// Counts used to construct the B-rep loss report.

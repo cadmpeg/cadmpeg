@@ -12,7 +12,6 @@ fn thickness(flag: u8) -> Vec<u8> {
     frame
 }
 
-/// The same parameter in the wide form, with the eleven-byte trailer.
 fn wide_thickness(flag: u8) -> Vec<u8> {
     let mut frame = thickness(flag);
     frame.splice(22..22, [0; 4]);

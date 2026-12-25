@@ -10,7 +10,6 @@ use crate::records::feature::scope::DesignFeatureKind as Kind;
 pub(super) enum Family {
     /// The §6 family of the operation.
     Typed(OperationFamily),
-    /// The source kind of an operation with no established family.
     Native(String, Option<TimelineMarker>),
 }
 

@@ -14,12 +14,8 @@ use crate::design::refs::{Member, Position};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum StateRead {
-    /// A fixed state: a `Pinned` anchor, or another stated position.
     At(Position),
-    /// The state entering the feature that holds the record (`Input`).
     Input,
-    /// The current geometry of the scope (`Current`, or a measure of the
-    /// whole `Model`).
     Current,
 }
 

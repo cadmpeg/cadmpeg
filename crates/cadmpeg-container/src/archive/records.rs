@@ -19,9 +19,7 @@ const ZIP64_EXTRA: u16 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExtraFault {
-    /// A field passes the end of the extra data.
     Truncated,
-    /// Two fields have the ZIP64 number.
     Duplicate,
 }
 
@@ -45,11 +43,8 @@ pub(crate) struct CentralHeader {
     pub(crate) flags: u16,
     pub(crate) method: u16,
     pub(crate) crc32: u32,
-    /// The stated compressed size, without a ZIP64 value.
     compressed: u32,
-    /// The stated expanded size, without a ZIP64 value.
     expanded: u32,
-    /// The stated local-header position, without a ZIP64 value.
     local: u32,
     name_length: u16,
     extra_length: u16,

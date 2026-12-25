@@ -420,10 +420,6 @@ fn offset_cylinder_model(
     (ir, offset)
 }
 
-/// Refine from `u = -1.2` toward the offset point at `u = 0.3` on an offset
-/// cylinder of total radius 1e307 whose axis lies at x = 1.701e308. The
-/// first Gauss-Newton step lands near `u = -0.2`, where x exceeds the
-/// finite range; the search halves it and converges.
 fn refine_across_the_overflowing_step(ir: &CadIr, offset: &SurfaceId) -> Option<Point2> {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let axis_x = 1.701e308;
@@ -466,7 +462,6 @@ fn the_offset_refinement_halves_a_step_whose_offset_point_overflows() {
     assert!((refined.u - 0.3).abs() <= 1.0e-9, "{refined:?}");
 }
 
-/// Tolerance of a revolved millimetre point evaluated in binary64.
 const REVOLVED_POINT_TOLERANCE: f64 = 1.0e-12;
 
 fn axis_revolution_on(
@@ -643,7 +638,6 @@ fn a_serialized_lane_on_an_offset_cylinder_continues_across_the_seam() {
     }
 }
 
-/// A derived lane of `surface` in `ir` after periodic continuation.
 fn continued_lane(ir: &CadIr, surface: &SurfaceId, mut uv: Vec<Point2>) -> Vec<Point2> {
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     cadmpeg_ir::geometry::periods::unwrap_lane(
@@ -661,8 +655,6 @@ fn assert_lane_near(actual: &[Point2], expected: &[Point2]) {
     }
 }
 
-/// The degree-one prism over a square ring of five poles, periodic in U on
-/// `u_knots`, from `z = 0` to `z = 1`.
 fn periodic_prism(u_knots: Vec<f64>) -> NurbsSurface {
     let poles = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (1.0, 0.0)]
         .into_iter()

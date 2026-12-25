@@ -7,14 +7,9 @@ use cadmpeg_asm::{kernel_header::RefWidth, sab};
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 
 struct Branch {
-    /// The history preamble record that ends the solved records.
     preamble: &'static str,
-    /// The name of the history-section wrapper record.
     section: &'static str,
-    /// The stored name chain of the history-section wrapper, which wraps the
-    /// first retained snapshot record.
     wrapper: &'static [u8],
-    /// The record that ends the archive.
     end: &'static str,
 }
 
@@ -59,9 +54,6 @@ fn embedded_name(record: &sab::Record) -> bool {
     false
 }
 
-/// The offset after the `delta_state` records that start at `start`, where the
-/// record before them ends. The records of a chain have the constant values
-/// that the format states.
 fn snapshot_start(bytes: &[u8], mut start: usize, width: RefWidth) -> Result<usize, CodecError> {
     let state_marker = |start: usize| {
         start.checked_sub(1).filter(|&marker| {
@@ -191,9 +183,6 @@ mod tests {
         bytes
     }
 
-    /// A synthetic record window: one solved record, the history preamble of
-    /// `preamble`, an empty state, an edge snapshot wrapped by the section
-    /// chain of `section`, and the end record of `section`.
     fn window(preamble: &Branch, section: &Branch) -> Vec<u8> {
         let kernel = |branch: &Branch| {
             if branch.end == ACIS.end {
@@ -257,7 +246,6 @@ mod tests {
         }
     }
 
-    /// The terminator of the record before the chain, and one empty state.
     fn empty_chain() -> Vec<u8> {
         let mut bytes = vec![17];
         bytes.extend_from_slice(&empty_state());
@@ -278,8 +266,6 @@ mod tests {
         );
     }
 
-    /// The archive names edges only for a chain with the constant values of
-    /// the format.
     #[test]
     fn a_state_with_another_constant_starts_no_archive() {
         let constant = |field: usize| 1 + 13 + field * 5 + 1;

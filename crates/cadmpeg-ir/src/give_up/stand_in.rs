@@ -17,8 +17,6 @@ use crate::design::refs::Member;
 
 pub(crate) enum Stated {
     Absent,
-    /// A value that does not read, or that the record states twice with
-    /// different values.
     Unread,
     Value(Value),
 }

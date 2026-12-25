@@ -39,11 +39,8 @@ const PERSON_ASSIGNMENTS: [&str; 2] = [
 ];
 const PRODUCT_CATEGORIES: [&str; 2] = ["PRODUCT_RELATED_PRODUCT_CATEGORY", "PRODUCT_TYPE"];
 
-/// A product definition that a management record applies to, and the security
-/// classification through which it applies, if any.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Target {
-    /// The record that the product definition stands for.
     step: u64,
     definition: ProductDefinitionId,
     classification: Option<u64>,
@@ -51,8 +48,6 @@ struct Target {
 
 type Targets = BTreeSet<Target>;
 
-/// What a management record states: the values of one attribute, the list
-/// attributes that hold each more than one value, and the records read.
 #[derive(Default)]
 struct Statement {
     values: Vec<Option<AttributeValue>>,
@@ -69,7 +64,6 @@ impl Statement {
     }
 }
 
-/// An attribute whose value the reader does not hold.
 struct Unread;
 
 struct Reader<'a, 'ctx> {
@@ -80,9 +74,6 @@ struct Reader<'a, 'ctx> {
     claims: Claims,
 }
 
-/// Reads the management data of the product definitions in `product` into
-/// source attributes of them. A record with an attribute that does not read,
-/// or with an item that is no such product definition, is not claimed.
 pub(super) fn decode(
     exchange: &Exchange,
     product: &ProductData,
@@ -177,8 +168,6 @@ pub(super) fn decode(
     Ok(claims)
 }
 
-/// The parameters of `record` when it is a simple instance of `name` with `N`
-/// parameters.
 fn simple<'a, const N: usize>(record: &'a RawRecord, name: &str) -> Option<&'a [Value; N]> {
     simple_any(record, &[name])
 }
@@ -190,8 +179,6 @@ fn simple_any<'a, const N: usize>(record: &'a RawRecord, names: &[&str]) -> Opti
         .and_then(|_| record.parameters().try_into().ok())
 }
 
-/// The product definitions that each `PRODUCT`, formation and
-/// `PRODUCT_DEFINITION` record stands for.
 fn product_targets(exchange: &Exchange, product: &ProductData) -> BTreeMap<u64, Targets> {
     let mut targets = BTreeMap::<u64, Targets>::new();
     let mut products = BTreeMap::new();
@@ -245,7 +232,6 @@ fn product_targets(exchange: &Exchange, product: &ProductData) -> BTreeMap<u64, 
     targets
 }
 
-/// The targets of the items in set `items`, or `None` when an item has none.
 fn listed_targets(items: &Value, targets: &BTreeMap<u64, Targets>) -> Option<Targets> {
     let mut found = Targets::new();
     for item in items.list()? {
@@ -255,7 +241,6 @@ fn listed_targets(items: &Value, targets: &BTreeMap<u64, Targets>) -> Option<Tar
 }
 
 impl Reader<'_, '_> {
-    /// States attribute `name` of record `source` on each target.
     fn state(
         &mut self,
         name: &str,
@@ -298,9 +283,6 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
-    /// The assigned records of the assignments `names`, each with its
-    /// assignments and their targets. An assignment with an item that has no
-    /// target is left out.
     fn assigned(
         &self,
         names: &[&str],
@@ -322,12 +304,10 @@ impl Reader<'_, '_> {
         assigned
     }
 
-    /// The parameters of record `id`, a simple instance of `name`.
     fn parameters<const N: usize>(&self, id: u64, name: &str) -> Option<&[Value; N]> {
         simple(self.exchange.records().get(id)?, name)
     }
 
-    /// A label or text attribute, `None` where the record omits it.
     fn text(&self, id: u64, value: &Value) -> Result<Option<AttributeValue>, Unread> {
         match value {
             Value::Omitted => Ok(None),
@@ -355,15 +335,11 @@ impl Reader<'_, '_> {
         self.statement(id, std::slice::from_ref(value))
     }
 
-    /// The one text of the `name` record that `value` references.
     fn role(&self, value: &Value, name: &str) -> Option<Statement> {
         let id = value.reference()?;
         self.statement(id, self.parameters::<1>(id, name)?)
     }
 
-    /// The contexts that a subtype restricts to a discipline: a
-    /// `MECHANICAL_CONTEXT` of products and a `DESIGN_CONTEXT` of product
-    /// definitions.
     fn contexts(&mut self, targets: &BTreeMap<u64, Targets>) -> Result<(), CodecError> {
         let products = self.exchange.entities("PRODUCT").map(|(step, record)| {
             let contexts = super::named_parameter(record, "PRODUCT", 3).and_then(ValueExt::list);
@@ -449,7 +425,6 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
-    /// The level, name and purpose of a `SECURITY_CLASSIFICATION`.
     fn security_classification(&self, id: u64) -> Option<Statement> {
         let [name, purpose, level] = self.parameters::<3>(id, "SECURITY_CLASSIFICATION")?;
         Some(
@@ -459,7 +434,6 @@ impl Reader<'_, '_> {
         )
     }
 
-    /// The status and level of an `APPROVAL`.
     fn approval(&self, id: u64) -> Option<Statement> {
         let [status, level] = self.parameters::<2>(id, "APPROVAL")?;
         Some(
@@ -468,9 +442,6 @@ impl Reader<'_, '_> {
         )
     }
 
-    /// The identifier, last name and first name of the person, and the
-    /// identifier, name and description of the organization, of a
-    /// `PERSON_AND_ORGANIZATION`.
     fn person_and_organization(&self, id: u64) -> Option<Statement> {
         let [person, organization] = self.parameters::<2>(id, "PERSON_AND_ORGANIZATION")?;
         let person = person.reference()?;
@@ -515,8 +486,6 @@ impl Reader<'_, '_> {
         })
     }
 
-    /// `DATE` gives a `CALENDAR_DATE` its year; its own attributes are the day
-    /// and then the month.
     fn calendar_date(&self, id: u64) -> Option<String> {
         let [year, day, month] = self.parameters::<3>(id, "CALENDAR_DATE")?;
         let year = year.integer().filter(|year| (0..=9999).contains(year))?;
@@ -531,8 +500,6 @@ impl Reader<'_, '_> {
         Some(format!("{year:04}-{month:02}-{day:02}"))
     }
 
-    /// An omitted minute or second is absent from the text. A zone ahead of
-    /// coordinated universal time has a positive offset.
     fn local_time(&self, id: u64) -> Option<String> {
         let [hour, minute, second, zone] = self.parameters::<4>(id, "LOCAL_TIME")?;
         let hour = hour.integer().filter(|hour| (0..24).contains(hour))?;
@@ -566,7 +533,6 @@ impl Reader<'_, '_> {
     }
 }
 
-/// A minute component, `None` where it is omitted.
 fn optional_minute(value: &Value) -> Result<Option<i64>, Unread> {
     match value {
         Value::Omitted => Ok(None),

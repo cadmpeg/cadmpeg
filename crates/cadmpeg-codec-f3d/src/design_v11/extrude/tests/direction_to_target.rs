@@ -141,10 +141,6 @@ fn turn_plane(document: &mut Document, z: f64) {
     );
 }
 
-/// A start plane at z 5 with the offset 2 along its normal, which is +Z or, where
-/// it is turned, -Z. The target face at `z` gives the direction, and the start is
-/// the moved plane for both directions. A plane of another component has no known
-/// normal in the frame of the profile, and its offset is charged.
 #[test]
 fn a_start_plane_keeps_its_offset_when_the_target_turns_the_direction() {
     let form = Form {
@@ -187,8 +183,6 @@ fn a_start_plane_keeps_its_offset_when_the_target_turns_the_direction() {
     }
 }
 
-/// A start plane and a target plane with offsets along their normals are read
-/// against the normal of a body face that is the profile.
 #[test]
 fn the_offsets_of_planes_take_the_normal_of_a_face_profile() {
     let form = Form {
@@ -241,9 +235,6 @@ fn a_target_that_gives_no_direction_keeps_the_stored_reversal() {
     }
 }
 
-/// A sketch without a known scope has the component of the extrusion where the
-/// document has one component. In a document of several, the target gives no
-/// direction.
 #[test]
 fn a_target_gives_no_direction_to_a_sketch_of_an_unknown_component() {
     for (components, sketch, known) in [
@@ -412,8 +403,6 @@ fn the_wall_of_a_side_follows_its_target() {
     }
 }
 
-/// Two targets that are not both read as planes parallel to the profile plane
-/// keep the stored direction reversal.
 #[test]
 fn two_targets_without_a_place_keep_the_stored_reversal() {
     let inclined = Vector3::new(0.8, 0.0, 0.6);
@@ -473,8 +462,6 @@ fn an_inclined_target_gives_the_direction_where_the_whole_profile_meets_it() {
     }
 }
 
-/// The offset 1 of an inclined target face counts along the direction that the
-/// place of the face gives.
 #[test]
 fn the_offset_of_an_inclined_target_counts_along_its_direction() {
     let inclined = Vector3::new(0.6, 0.0, 0.8);
@@ -498,10 +485,6 @@ fn the_offset_of_an_inclined_target_counts_along_its_direction() {
     }
 }
 
-/// A target on one side and another extent on the other: the target of the first
-/// side lies ahead of the start and the target of the second side behind it, or
-/// the direction is charged. The sign of a first-side distance gives the
-/// direction.
 #[test]
 fn one_target_that_does_not_lie_on_its_side_is_charged() {
     use DesignExtrudeExtent as Extent;

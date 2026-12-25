@@ -98,8 +98,6 @@ fn a_chained_pose_is_placed_below_the_operation_pose_of_its_owner() {
     assert!((x_of(ir.model.occurrences[3].transform.unwrap()) - 120.0).abs() < 1e-9);
 }
 
-/// Occurrence 9300 places component 51 in the root component 50, and
-/// occurrence 9222 places component 52, which holds the placement, in 51.
 #[test]
 fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
     use crate::design::decode::components::{ComponentDefinition, StreamComponents};

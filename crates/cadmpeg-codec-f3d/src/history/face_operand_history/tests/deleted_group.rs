@@ -15,8 +15,6 @@ use crate::test_support::history::{
     face_name_tag, standard_prefix_operand, two_tetrahedra_topology,
 };
 use std::collections::HashMap;
-/// The faces of the one member of a `DeleteFace` for an operation that turns
-/// `previous` into `result`, and the loss codes.
 fn bind_between(
     operand: DesignFaceOperand,
     previous: AsmHistoricalTopology,
@@ -29,8 +27,6 @@ fn bind_between(
         &[],
     )
 }
-/// [`bind_between`] for an operation of `kind` that also gives each entity of
-/// `updated` another record.
 fn bind_operation(
     kind: DesignFeatureKind,
     operand: DesignFaceOperand,
@@ -84,10 +80,6 @@ fn bind_operation(
         losses.into_iter().map(|loss| loss.code).collect(),
     )
 }
-/// Two equal bodies of faces 100 to 103 and 104 to 107. A face of the first
-/// body carries the names of Design references `n` and 9, and its copy in the
-/// second body carries the name of `n`. The recipe names face 100 in full, and
-/// its nodes bind a unique complete boundary on the copy, face 104, alone.
 fn copied_body() -> (DesignFaceOperand, AsmHistoricalTopology) {
     let mut topology = two_tetrahedra_topology();
     let names = (0..4).map(|face| face_name_tag(100 + face, "copied", &[face, 9]));
