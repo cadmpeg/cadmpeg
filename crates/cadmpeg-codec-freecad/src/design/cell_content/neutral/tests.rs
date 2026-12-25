@@ -152,6 +152,13 @@ fn exponentials_logarithms_and_hyperbolic_functions_take_a_real() {
 }
 
 #[test]
+fn a_cube_root_of_a_volume_is_a_length() {
+    check("cbrt(len ^ 3)", 12.5, Quantity::LENGTH);
+    check("cbrt(-(len ^ 3))", -12.5, Quantity::LENGTH);
+    check("cbrt(len * len * len) / 2", 6.25, Quantity::LENGTH);
+}
+
+#[test]
 fn a_rounding_of_a_quantity_rounds_its_number_in_the_internal_unit() {
     for (formula, expected) in [
         ("round(len)", 13.0),
@@ -257,7 +264,8 @@ fn a_construct_with_no_proved_neutral_value_has_no_neutral_text() {
         "len ^ num",
         "len ^ 0.5",
         "sqrt(len)",
-        "cbrt(len ^ 3)",
+        "cbrt(len)",
+        "cbrt(len ^ 2)",
         "sin(len)",
         "asin(ang)",
         "exp(len)",

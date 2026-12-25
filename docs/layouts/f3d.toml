@@ -4047,6 +4047,29 @@ source = "spec"
 anchor = "the counted input-reference count at offset `118`"
 
 [[record]]
+name = "point_direction_frame_references"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/point_direction.rs"
+kind = "byte"
+section = "3.1"
+anchor = "After the counted input run, a version-4 point-direction record stores two nullable references."
+size = 22
+note = "Offsets are relative to the end of the counted input run, when both references are present."
+
+[[record.field]]
+name = "owner_locator"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "the first starts at the end of the run"
+
+[[record.field]]
+name = "source_locator"
+offset = 11
+type = "bytes[11]"
+source = "spec"
+anchor = "the second eleven bytes later"
+
+[[record]]
 name = "design_hole_direct_selection_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes.rs"
 kind = "byte"
@@ -30549,7 +30572,7 @@ name = "two_sided_revolve_prologue"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_feature.rs"
 kind = "byte"
 section = "3.1"
-anchor = "A Symmetric or Two Sides fixed-angle `Revolve` scope has a 372-byte token-independent frame and seven ordered references"
+anchor = "A marked Symmetric or Two Sides fixed-angle `Revolve` scope has a 372-byte token-independent frame and seven ordered references"
 size = 60
 note = "Offsets are relative to the Revolve primary indexed header. The marked opposite-angle reference occupies offsets 38 through 48 and the marked angle-owner reference occupies offsets 49 through 59."
 
@@ -30644,6 +30667,94 @@ anchor = "The marked angle-owner reference starts at offset 49"
 offset = 50
 size = 10
 note = "The marked reference stores the u32 angle-owner record index followed by six zero bytes."
+
+[[record]]
+name = "unmarked_symmetric_revolve_prologue"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_feature.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A Symmetric scope of a join, cut, or intersect operation can have the unmarked prologue [`unmarked_symmetric_revolve_prologue`]"
+size = 56
+note = "Offsets are relative to the Revolve primary indexed header."
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "The indexed Design record header (indexed_design_record_header)."
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "Offsets 11 through 20 of that prologue are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 stores direction kind `0`"
+
+[[record.field]]
+name = "operation"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "Offsets 11 through 20 of that prologue are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 stores direction kind `0`"
+
+[[record.field]]
+name = "extent_kind"
+offset = 25
+type = "u32"
+value = 2
+source = "spec"
+anchor = "Offsets 11 through 20 of that prologue are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 stores direction kind `0`"
+
+[[record.field]]
+name = "direction_kind"
+offset = 29
+type = "u8"
+value = 0
+source = "spec"
+anchor = "Offsets 11 through 20 of that prologue are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 stores direction kind `0`"
+
+[[record.field]]
+name = "project_axis"
+offset = 30
+type = "u8"
+source = "spec"
+anchor = "Offset 30 of that prologue stores the Project Axis flag, offset 31 the solid flag, offset 32 the Symmetric flag `1`, and offset 33 the Two Sides flag `0`"
+
+[[record.field]]
+name = "solid"
+offset = 31
+type = "u8"
+source = "spec"
+anchor = "Offset 30 of that prologue stores the Project Axis flag, offset 31 the solid flag, offset 32 the Symmetric flag `1`, and offset 33 the Two Sides flag `0`"
+
+[[record.field]]
+name = "symmetric"
+offset = 32
+type = "u8"
+value = 1
+source = "spec"
+anchor = "Offset 30 of that prologue stores the Project Axis flag, offset 31 the solid flag, offset 32 the Symmetric flag `1`, and offset 33 the Two Sides flag `0`"
+
+[[record.field]]
+name = "two_sides"
+offset = 33
+type = "u8"
+value = 0
+source = "spec"
+anchor = "Offset 30 of that prologue stores the Project Axis flag, offset 31 the solid flag, offset 32 the Symmetric flag `1`, and offset 33 the Two Sides flag `0`"
+
+[[record.field]]
+name = "opposite_angle_reference"
+offset = 34
+type = "bytes[11]"
+source = "spec"
+anchor = "The marked opposite-angle reference of that prologue starts at offset 34, and its marked angle-owner reference starts at offset 45"
+
+[[record.field]]
+name = "angle_reference"
+offset = 45
+type = "bytes[11]"
+source = "spec"
+anchor = "The marked opposite-angle reference of that prologue starts at offset 34, and its marked angle-owner reference starts at offset 45"
 
 [[record]]
 name = "typed_reference_parameter_scope_tail"
@@ -48835,6 +48946,118 @@ source = "spec"
 anchor = "references at offsets 26, 77, and 128"
 
 [[record]]
+name = "torus_compact_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "A `TorusPrimitive` scope stores four prefix references"
+size = 74
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/torus.rs"
+
+[[record.gap]]
+offset = 0
+size = 25
+note = "Indexed header and inherited prefix."
+
+[[record.field]]
+name = "operation"
+offset = 25
+type = "u32"
+source = "spec"
+anchor = "compact torus prefix has operation offset 25 and marker offset 29"
+
+[[record.field]]
+name = "marker"
+offset = 29
+type = "u8"
+source = "spec"
+anchor = "compact torus prefix has operation offset 25 and marker offset 29"
+value = 1
+
+[[record.field]]
+name = "major_diameter_owner"
+offset = 30
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 30, 41, 52, and 63"
+
+[[record.field]]
+name = "placement"
+offset = 41
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 30, 41, 52, and 63"
+
+[[record.field]]
+name = "minor_diameter_owner"
+offset = 52
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 30, 41, 52, and 63"
+
+[[record.field]]
+name = "result"
+offset = 63
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 30, 41, 52, and 63"
+
+[[record]]
+name = "torus_shifted_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "A `TorusPrimitive` scope stores four prefix references"
+size = 70
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/torus.rs"
+
+[[record.gap]]
+offset = 0
+size = 21
+note = "Indexed header and inherited prefix."
+
+[[record.field]]
+name = "operation"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "shifted torus prefix has operation offset 21 and marker offset 25"
+
+[[record.field]]
+name = "marker"
+offset = 25
+type = "u8"
+source = "spec"
+anchor = "shifted torus prefix has operation offset 21 and marker offset 25"
+value = 1
+
+[[record.field]]
+name = "major_diameter_owner"
+offset = 26
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 26, 37, 48, and 59"
+
+[[record.field]]
+name = "placement"
+offset = 37
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 26, 37, 48, and 59"
+
+[[record.field]]
+name = "minor_diameter_owner"
+offset = 48
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 26, 37, 48, and 59"
+
+[[record.field]]
+name = "result"
+offset = 59
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 26, 37, 48, and 59"
+
+[[record]]
 name = "captured_position_prefix"
 note = "Offsets are relative to the scope primary indexed header. The form without joints that has one zero word."
 kind = "byte"
@@ -49235,6 +49458,65 @@ offset = 20
 type = "u8"
 source = "spec"
 anchor = "Their fold-scope prefix contains the indexed header"
+
+[[record]]
+name = "sheet_metal_corner_closure_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "A `Corner Closure` scope closes the corner between two walls"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/corner_closure.rs"
+note = "Offsets are relative to the primary indexed header of a scope whose extension byte is 0. Extension byte 1 inserts a zero u32 after it."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "is the fold-scope prefix, a u32 that is `0` for the default alignment"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "is the fold-scope prefix, a u32 that is `0` for the default alignment"
+
+[[record.field]]
+name = "extension"
+offset = 20
+type = "u8"
+value = 0
+source = "spec"
+anchor = "is the fold-scope prefix, a u32 that is `0` for the default alignment"
+
+[[record.field]]
+name = "alignment"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "is the fold-scope prefix, a u32 that is `0` for the default alignment"
+
+[[record.field]]
+name = "bend_transition"
+offset = 25
+type = "u32"
+source = "spec"
+anchor = "the u32 bend transition"
+
+[[record.field]]
+name = "closure_type"
+offset = 29
+type = "u32"
+source = "spec"
+anchor = "the u32 closure type and a reference to the common"
+
+[[record.field]]
+name = "settings"
+offset = 33
+type = "u8"
+source = "spec"
+anchor = "the u32 closure type and a reference to the common"
+note = "Presence byte of the settings reference. A complete local reference occupies 11 or 51 bytes."
 
 [[record]]
 name = "sheet_metal_bend_line"
