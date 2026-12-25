@@ -2,6 +2,7 @@
 //! The records of a unitless count: its parameter and its owner.
 
 use super::*;
+use crate::test_support::typed_reference_scopes::typed_reference;
 
 /// f3d.md: the compact `00 + u32` envelope occurs with and without a variant.
 #[test]
@@ -17,6 +18,31 @@ fn a_compact_count_owner_can_store_a_variant() {
             .expect("compact count owner record");
         assert_eq!(owner.evaluated_value_offset(), 240);
         assert_eq!(owner.evaluated_value().get(), 6.0);
+    }
+}
+
+/// f3d.md: one flag byte can follow the variant, with plain and with typed
+/// references.
+#[test]
+fn a_flag_byte_can_follow_the_variant_of_a_compact_count_owner() {
+    for (variant, flag) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let mut plain = compact_counted_parameter_owner_frame();
+        plain.splice(74..76, [1, variant, flag]);
+        let mut typed = plain.clone();
+        for (marker, target) in [(89, 12), (77, 46), (63, 12), (44, 45), (24, 12)] {
+            let mut reference = Vec::new();
+            typed_reference(&mut reference, target);
+            typed.splice(marker..marker + 11, reference);
+        }
+        for (frame, length, value_offset) in [(plain, 100, 240), (typed, 300, 280)] {
+            let owner = parse_parameter_owner(&frame)
+                .expect("flagged count owner")
+                .into_record("Design/BulkStream.dat", 200)
+                .expect("flagged count owner record");
+            assert_eq!(owner.frame_length(), length);
+            assert_eq!(owner.evaluated_value_offset(), value_offset);
+            assert_eq!(owner.evaluated_value().get(), 6.0);
+        }
     }
 }
 
