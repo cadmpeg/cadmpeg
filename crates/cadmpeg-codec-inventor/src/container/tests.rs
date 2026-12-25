@@ -55,6 +55,19 @@ fn detects_only_structurally_corroborated_inventor_cfb() {
 }
 
 #[test]
+fn a_compound_file_without_the_rse_storage_has_the_wrong_format() {
+    let bytes = cadmpeg_test_support::compound::compound_fixture();
+    let refused = InventorCodec.inspect(
+        &mut std::io::Cursor::new(bytes),
+        &cadmpeg_core::decode::InspectOptions::default(),
+    );
+    assert!(matches!(
+        refused,
+        Err(cadmpeg_core::CodecError::WrongFormat(_))
+    ));
+}
+
+#[test]
 fn inspects_the_complete_synthetic_hierarchy() {
     let mut input = std::io::Cursor::new(fixture(true));
     let summary = InventorCodec
