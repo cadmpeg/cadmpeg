@@ -21,18 +21,35 @@ use crate::loss::IgesLossCode;
 pub(super) struct Unwritten {
     pub(super) error: CodecError,
     pub(super) records: BTreeSet<String>,
+    /// The failures of further faces that the same step found. Each stands
+    /// whether or not the records of the others go.
+    pub(super) also: Vec<Self>,
 }
 
 impl From<CodecError> for Unwritten {
     fn from(error: CodecError) -> Self {
-        Self {
-            error,
-            records: BTreeSet::new(),
-        }
+        Self::of(error, BTreeSet::new())
     }
 }
 
 impl Unwritten {
+    /// The one failure `error`, which asks for the removal of `records`.
+    pub(super) fn of(error: CodecError, records: BTreeSet<String>) -> Self {
+        Self {
+            error,
+            records,
+            also: Vec::new(),
+        }
+    }
+
+    /// The first of `failures` with the others; `None` where there is none.
+    pub(super) fn together(failures: Vec<Self>) -> Option<Self> {
+        let mut failures = failures.into_iter();
+        let mut first = failures.next()?;
+        first.also.extend(failures);
+        Some(first)
+    }
+
     /// Names `id` when no inner step named a record.
     pub(super) fn or_naming(mut self, id: &str) -> Self {
         if self.records.is_empty() {
@@ -68,7 +85,8 @@ pub(super) fn ends_the_write(error: &CodecError) -> bool {
 /// written as unjoined trimmed surfaces. Each time the write fails, drops the
 /// faces, else the bodies, that use a record the failure names, else the
 /// curves and surfaces it names that no face or body uses, and synthesizes
-/// again; when the failure names none, writes the empty file.
+/// again; when the failure names none, writes the empty file. The faces that
+/// one step refuses go together, each with its own reason.
 pub(super) fn synthesize_dropping(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -96,7 +114,18 @@ pub(super) fn synthesize_dropping(
             Err(unwritten) if ends_the_write(&unwritten.error) => return Err(unwritten.error),
             Err(unwritten) => unwritten,
         };
-        let culprits = Culprits::named(&Uses::new(&document), &unwritten.records);
+        let uses = Uses::new(&document);
+        let mut culprits = Culprits::named(&uses, &unwritten.records);
+        let mut notes = culprits.losses(&unwritten.error).collect::<Vec<_>>();
+        if !culprits.faces.is_empty() {
+            for other in &unwritten.also {
+                let mut others = Culprits::named(&uses, &other.records);
+                others.faces.retain(|face| !culprits.faces.contains(face));
+                others.bodies.clear();
+                notes.extend(others.losses(&other.error));
+                culprits.faces.append(&mut others.faces);
+            }
+        }
         if culprits.faces.is_empty() && culprits.bodies.is_empty() {
             let Some((smaller, mut notes)) = without_free_carriers(&document, &unwritten) else {
                 return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
@@ -115,7 +144,7 @@ pub(super) fn synthesize_dropping(
         {
             return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
         }
-        dropped.extend(culprits.losses(&unwritten.error));
+        dropped.append(&mut notes);
         document = Cow::Owned(smaller);
     }
 }

@@ -1725,7 +1725,7 @@ fn unsolved_carriers(
             .filter(|curve| !restated.contains(*curve))
             .map(str::to_owned),
     );
-    Unwritten { error, records }
+    Unwritten::of(error, records)
 }
 
 fn is_native_surface_construction(
@@ -1816,9 +1816,13 @@ fn validate_brep_topology<'a>(
     let mut used_vertices = std::collections::BTreeSet::new();
     let mut edge_bodies = BTreeMap::<String, (String, BodyKind)>::new();
     let mut edge_coedges = BTreeMap::<String, Vec<String>>::new();
+    let mut refused_faces = Vec::<Unwritten>::new();
+    // A record used twice is a fault only while both of its users stay, so
+    // the check ends there.
+    let used_twice = std::cell::Cell::new(false);
 
     for body in &bodies {
-        named(body.id.as_str(), || {
+        let checked = named(body.id.as_str(), || {
             if !matches!(body.kind, BodyKind::Solid | BodyKind::Sheet) {
                 return Err(CodecError::NotImplemented(format!(
                     "IGES B-rep writer does not encode body kind {:?} ({})",
@@ -1898,7 +1902,7 @@ fn validate_brep_topology<'a>(
                     .into());
                 }
                 for face in shell_faces {
-                    named(face.id.as_str(), || {
+                    let checked = named(face.id.as_str(), || {
                         let boundary = face_boundary(face)?;
                         if boundary.is_empty() {
                             return Err(CodecError::malformed(format_args!(
@@ -1930,6 +1934,7 @@ fn validate_brep_topology<'a>(
                     )).into());
                         }
                         if !owned_faces.insert(face.id.as_str().to_owned()) {
+                            used_twice.set(true);
                             return Err(CodecError::malformed(format_args!(
                                 "IGES face {} is owned more than once",
                                 face.id
@@ -1990,6 +1995,7 @@ fn validate_brep_topology<'a>(
                                 .into());
                             }
                             if !used_loops.insert(loop_.id.as_str().to_owned()) {
+                                used_twice.set(true);
                                 return Err(CodecError::malformed(format_args!(
                                     "IGES loop {} is used more than once",
                                     loop_.id
@@ -2014,6 +2020,7 @@ fn validate_brep_topology<'a>(
                                     .into());
                                 }
                                 if !used_coedges.insert(coedge.id.as_str().to_owned()) {
+                                    used_twice.set(true);
                                     return Err(CodecError::malformed(format_args!(
                                         "IGES coedge {} is used more than once",
                                         coedge.id
@@ -2031,6 +2038,7 @@ fn validate_brep_topology<'a>(
                                     )?;
                                 if let Some((owner, _)) = edge_bodies.get(edge.id.as_str()) {
                                     if owner != body.id.as_str() {
+                                        used_twice.set(true);
                                         return Err(CodecError::malformed(format_args!(
                                             "IGES edge {} is used by multiple bodies",
                                             edge.id
@@ -2133,11 +2141,26 @@ fn validate_brep_topology<'a>(
                             }
                         }
                         Ok(())
-                    })?;
+                    });
+                    if let Err(unwritten) = checked {
+                        if used_twice.get() || degrade::ends_the_write(&unwritten.error) {
+                            return Err(unwritten);
+                        }
+                        refused_faces.push(unwritten);
+                    }
                 }
             }
             Ok(())
-        })?;
+        });
+        if let Err(unwritten) = checked {
+            if refused_faces.is_empty() || degrade::ends_the_write(&unwritten.error) {
+                return Err(unwritten);
+            }
+            break;
+        }
+    }
+    if let Some(unwritten) = Unwritten::together(refused_faces) {
+        return Err(unwritten);
     }
 
     let mut admitted_edges = used_edges.clone();
@@ -2165,16 +2188,15 @@ fn validate_brep_topology<'a>(
         || owned_shells.len() != supported_shell_count
         || owned_faces.len() != ir.geometry.faces.len()
     {
-        return Err(Unwritten {
-            records: ir
-                .geometry
+        return Err(Unwritten::of(
+            CodecError::NotImplemented("IGES B-rep topology ownership is incomplete".into()),
+            ir.geometry
                 .faces
                 .iter()
                 .filter(|face| !owned_faces.contains(face.id.as_str()))
                 .map(|face| face.id.as_str().to_owned())
                 .collect(),
-            error: CodecError::NotImplemented("IGES B-rep topology ownership is incomplete".into()),
-        });
+        ));
     }
     let used_pcurves = used_brep_pcurve_ids(ir, &used_loops, &used_coedges);
     report_unowned_topology(
@@ -2815,16 +2837,16 @@ fn brep_entities(
                     .collect()
             } else {
                 if !version.defines_open_shells() {
-                    return Err(Unwritten {
-                        error: CodecError::NotImplemented(format!(
+                    return Err(Unwritten::of(
+                        CodecError::NotImplemented(format!(
                             "IGES {} does not define emitted entity Type 514 Form 2",
                             version.name()
                         )),
-                        records: body_face_ids
+                        body_face_ids
                             .iter()
                             .map(|face| face.as_str().to_owned())
                             .collect(),
-                    });
+                    ));
                 }
                 let groups = shell_groups::joined_groups(&ir.geometry.faces, &face_groups, &shells);
                 if let Some(note) = shell_groups::regrouped(body, &shells, groups.len()) {
@@ -3801,12 +3823,12 @@ fn validate_trimmed_sheet_topology<'a>(
             )
             .map(str::to_owned)
             .collect();
-        return Err(Unwritten {
-            records,
-            error: CodecError::NotImplemented(
+        return Err(Unwritten::of(
+            CodecError::NotImplemented(
                 "IGES semantic writer currently encodes one trimmed sheet face per body".into(),
             ),
-        });
+            records,
+        ));
     }
     let mut owned_faces = std::collections::BTreeSet::new();
     for body in &ir.geometry.bodies {
