@@ -1625,7 +1625,7 @@ The PSM_MESH record (189) has this effective scalar field list:
 | `normal_indices` | pointer, class 191 |
 | `combs` | variable pointer array, class 1042 |
 
-`precision` is 1 for double-precision positions. `position_pool` names a VECTOR_COMB record (193) and `position_indices` an INTEGER_COMB record (191). `normal_type` is 1 for no normals, 2 for per-vertex normals, and 3 for per-facet normals; `normal_pool` and `normal_indices` name the same comb kinds when normals are stored. When `normal_type` is 2, `normal_indices` equals `position_indices`, and `normal_pool` holds as many vectors as `position_pool`, normal `k` belongs to position `k`. The MESH `transform` places a normal `n` as `sign(scale) · R · n`.
+`precision` is 1 for double-precision positions. `position_pool` names a VECTOR_COMB record (193) and `position_indices` an INTEGER_COMB record (191). `normal_type` is 1 for no normals, 2 for per-vertex normals, and 3 for per-facet normals; `normal_pool` and `normal_indices` name the same comb kinds when normals are stored. When `normal_type` is 2, `normal_indices` equals `position_indices`, and `normal_pool` holds as many vectors as `position_pool`, normal `k` belongs to position `k`. The MESH `transform` places a normal `n` as `sign(scale) · R · n`. Where `sign(scale) · det(R)` is negative, the placed corners of a triangle in stored order wind against its placed normal, so the placed triangle has its last two corners exchanged.
 
 The tooth and comb records have these effective field lists:
 

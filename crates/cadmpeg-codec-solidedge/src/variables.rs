@@ -12,12 +12,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{number_length, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{
-    AddOp, Expression, ExpressionDialect, MulOp, Neutral, Node, UnaryOp,
-};
+use cadmpeg_ir::design::edit::parameter_expression_matches;
+use cadmpeg_ir::design::expr::{CanonicalText, Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, RadialMeasure, SketchConstraint, SketchRelation};
 use cadmpeg_ir::design::parameter::{
@@ -94,8 +93,9 @@ const MAX_ASSOC_SIG_BYTES: usize = 256;
 const MAX_ASSOC_TEXT_UNITS: usize = 4096;
 // resource-cap: MAX_JDIM_STR_UNITS = 1
 const MAX_JDIM_STR_UNITS: usize = 128;
-// resource-cap: MAX_EXPR_DEPTH = 1
-const MAX_EXPR_DEPTH: usize = 64;
+
+/// The tolerance within which two stored numbers are one value.
+const SAME_VALUE_TOLERANCE: f64 = 1e-9;
 
 /// Ownership tag of a `Name Manager object` entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,8 +134,23 @@ struct ReadValue {
 /// linking.
 pub(super) struct BoundParam {
     pub(super) id: ParameterId,
-    pub(super) quantity: Option<Quantity>,
+    pub(super) kind: Option<ValueKind>,
     pub(super) value: Option<f64>,
+}
+
+impl BoundParam {
+    fn reference(&self) -> ParameterRef {
+        ParameterRef {
+            target: RefTarget::Parameter(self.id.clone()),
+            through: None,
+        }
+    }
+
+    /// Whether the parameter holds the stored value `stored` of `quantity`.
+    fn holds(&self, stored: f64, quantity: Quantity) -> bool {
+        self.kind == Some(ValueKind::Quantity(quantity))
+            && self.value.is_some_and(|value| same_value(stored, value))
+    }
 }
 
 /// A variable entry retained for projection into `ir.design.parameters`.
@@ -206,25 +221,15 @@ pub(crate) fn project(
     let by_oid: BTreeMap<u32, BoundParam> = kept
         .iter()
         .map(|item| {
-            let (quantity, value) = match &item.read {
-                Some(read) => {
-                    let qty = match &read.kind {
-                        Some(ValueKind::Quantity(q)) => Some(*q),
-                        _ => None,
-                    };
-                    let val = FiniteReal::new(read.value).map(FiniteReal::get);
-                    (qty, val)
-                }
-                None => (None, None),
+            let read = item.read.as_ref();
+            let parameter = BoundParam {
+                id: item.id.clone(),
+                kind: read.and_then(|read| read.kind.clone()),
+                value: read
+                    .map(|read| read.value)
+                    .filter(|value| value.is_finite()),
             };
-            (
-                item.entry.object_id,
-                BoundParam {
-                    id: item.id.clone(),
-                    quantity,
-                    value,
-                },
-            )
+            (item.entry.object_id, parameter)
         })
         .collect();
 
@@ -243,10 +248,6 @@ pub(crate) fn project(
             ),
             None => (None, None),
         };
-        let target_quantity = match &kind {
-            Some(ValueKind::Quantity(q)) => Some(*q),
-            _ => None,
-        };
         if let Some(&rel_id) = external_links.get(&item.entry.object_id) {
             losses.push(SolidEdgeLossCode::ParameterExpressionUnread.note(format!(
                 "variable object {:#x} is driven by relation object {:#x} with a 0M external link; \
@@ -256,7 +257,7 @@ pub(crate) fn project(
         }
         let expression = match formulas.get(&item.entry.object_id) {
             Some(formula) => {
-                build_formula_expression(formula, &by_oid, target_quantity, &dialect, losses)
+                build_formula_expression(formula, &by_oid, kind.as_ref(), &dialect, losses)
             }
             None => build_literal_expression(item.read.as_ref(), def_units.as_ref(), &dialect),
         };
@@ -947,16 +948,14 @@ fn build_literal_expression(
 fn build_formula_expression(
     formula: &RelationFormula,
     by_oid: &BTreeMap<u32, BoundParam>,
-    target_quantity: Option<Quantity>,
+    kind: Option<&ValueKind>,
     dialect: &ExpressionDialect,
     losses: &mut Vec<LossNote>,
 ) -> Expression {
-    if let (Some(body), Some(target_q)) = (formula.text.strip_prefix("0E"), target_quantity) {
+    if let (Some(body), Some(kind)) = (formula.text.strip_prefix("0E"), kind) {
         let trimmed = body.trim().strip_prefix('=').unwrap_or(body).trim();
-        if let Some((node, q)) = parse_arithmetic(trimmed, &formula.inputs, by_oid) {
-            if q == target_q {
-                return Expression::Neutral(Neutral(node));
-            }
+        if let Some(node) = arithmetic(trimmed, &formula.inputs, by_oid, kind) {
+            return Expression::Neutral(Neutral(node));
         }
     }
     losses.push(SolidEdgeLossCode::ParameterExpressionUnread.note(format!(
@@ -967,8 +966,20 @@ fn build_formula_expression(
     Expression::source(dialect.clone(), &formula.text, placed, [])
 }
 
-/// The parameters that `text` names as `$n`, the n-th input from 1, each with
-/// its byte range.
+/// The input port, from 0, that `text` names as `$n` at its start, with the
+/// length of the name.
+fn port_name(text: &str) -> Option<(usize, usize)> {
+    let digits = text.strip_prefix('$')?;
+    let end = digits
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(digits.len());
+    Some((
+        digits[..end].parse::<usize>().ok()?.checked_sub(1)?,
+        1 + end,
+    ))
+}
+
+/// The parameters that `text` names as input ports, each with its byte range.
 fn placed_references(
     text: &str,
     inputs: &[u32],
@@ -976,264 +987,68 @@ fn placed_references(
 ) -> Vec<(Range<usize>, ParameterRef)> {
     text.match_indices('$')
         .filter_map(|(at, _)| {
-            let from = at + 1;
-            let digits = text[from..].bytes().take_while(u8::is_ascii_digit);
-            let end = from + digits.count();
-            let index = text[from..end].parse::<usize>().ok()?.checked_sub(1)?;
-            let parameter = by_oid.get(inputs.get(index)?)?;
-            let reference = ParameterRef {
-                target: RefTarget::Parameter(parameter.id.clone()),
-                through: None,
-            };
-            Some((at..end, reference))
+            let (port, length) = port_name(&text[at..])?;
+            let parameter = by_oid.get(inputs.get(port)?)?;
+            Some((at..at + length, parameter.reference()))
         })
         .collect()
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum Tok {
-    Plus,
-    Minus,
-    Star,
-    Slash,
-    LParen,
-    RParen,
-    Ref(usize),
-    Num(f64),
-}
-
-fn tokenize(text: &str) -> Option<Vec<Tok>> {
-    let mut out = Vec::new();
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b' ' | b'\t' => i += 1,
-            b'+' => {
-                out.push(Tok::Plus);
-                i += 1;
-            }
-            b'-' => {
-                out.push(Tok::Minus);
-                i += 1;
-            }
-            b'*' => {
-                out.push(Tok::Star);
-                i += 1;
-            }
-            b'/' => {
-                out.push(Tok::Slash);
-                i += 1;
-            }
-            b'(' => {
-                out.push(Tok::LParen);
-                i += 1;
-            }
-            b')' => {
-                out.push(Tok::RParen);
-                i += 1;
-            }
-            b'$' => {
-                let start = i + 1;
-                let mut j = start;
-                while j < bytes.len() && bytes[j].is_ascii_digit() {
-                    j += 1;
-                }
-                if j == start {
-                    return None;
-                }
-                let index = text[start..j].parse::<usize>().ok()?;
-                if index == 0 {
-                    return None;
-                }
-                out.push(Tok::Ref(index));
-                i = j;
-            }
-            b'0'..=b'9' | b'.' => {
-                let start = i;
-                let mut has_digit = false;
-                while i < bytes.len() && bytes[i].is_ascii_digit() {
-                    has_digit = true;
-                    i += 1;
-                }
-                if i < bytes.len() && bytes[i] == b'.' {
-                    i += 1;
-                    while i < bytes.len() && bytes[i].is_ascii_digit() {
-                        has_digit = true;
-                        i += 1;
-                    }
-                }
-                if !has_digit {
-                    return None;
-                }
-                if i < bytes.len() && matches!(bytes[i], b'e' | b'E') {
-                    i += 1;
-                    if i < bytes.len() && matches!(bytes[i], b'+' | b'-') {
-                        i += 1;
-                    }
-                    let exp_start = i;
-                    while i < bytes.len() && bytes[i].is_ascii_digit() {
-                        i += 1;
-                    }
-                    if i == exp_start {
-                        return None;
-                    }
-                }
-                let value = text[start..i].parse::<f64>().ok()?;
-                if !value.is_finite() || value < 0.0 {
-                    return None;
-                }
-                out.push(Tok::Num(value));
-            }
-            _ => return None,
-        }
-    }
-    (!out.is_empty()).then_some(out)
-}
-
-fn parse_arithmetic(
+/// The tree of `text` as arithmetic of numbers and input ports, where its
+/// operands and its result have the quantities that a value of `kind` takes.
+/// A number has no unit.
+fn arithmetic(
     text: &str,
     inputs: &[u32],
     by_oid: &BTreeMap<u32, BoundParam>,
-) -> Option<(Node<ParameterRef>, Quantity)> {
-    let tokens = tokenize(text)?;
-    let mut parser = Parser {
-        tokens: &tokens,
-        pos: 0,
-        inputs,
-        by_oid,
-    };
-    let result = parser.expr(0)?;
-    (parser.pos == tokens.len()).then_some(result)
-}
-
-struct Parser<'a> {
-    tokens: &'a [Tok],
-    pos: usize,
-    inputs: &'a [u32],
-    by_oid: &'a BTreeMap<u32, BoundParam>,
-}
-
-impl Parser<'_> {
-    fn peek(&self) -> Option<&Tok> {
-        self.tokens.get(self.pos)
+    kind: &ValueKind,
+) -> Option<Node<ParameterRef>> {
+    let mut canonical = CanonicalText::default();
+    let mut kinds = BTreeMap::new();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let length = match first {
+            ' ' | '\t' => 1,
+            '+' | '-' | '*' | '/' | '(' | ')' => {
+                canonical.mark(first);
+                1
+            }
+            '$' => {
+                let (port, length) = port_name(rest)?;
+                let parameter = by_oid.get(inputs.get(port)?)?;
+                kinds.insert(&parameter.id, parameter.kind.as_ref()?);
+                canonical.reference(parameter.reference());
+                length
+            }
+            _ => {
+                let length = number_length(rest.as_bytes())?;
+                canonical.number(rest[..length].parse().ok()?, None).ok()?;
+                length
+            }
+        };
+        rest = &rest[length..];
     }
-
-    fn expr(&mut self, depth: usize) -> Option<(Node<ParameterRef>, Quantity)> {
-        if depth > MAX_EXPR_DEPTH {
-            return None;
-        }
-        let (mut node, qty) = self.term(depth + 1)?;
-        while let Some(op) = match self.peek() {
-            Some(Tok::Plus) => Some(AddOp::Add),
-            Some(Tok::Minus) => Some(AddOp::Subtract),
-            _ => None,
-        } {
-            self.pos += 1;
-            let (rhs, rhs_q) = self.term(depth + 1)?;
-            if rhs_q != qty {
-                return None;
-            }
-            node = Node::add(node, op, rhs);
-        }
-        Some((node, qty))
-    }
-
-    fn term(&mut self, depth: usize) -> Option<(Node<ParameterRef>, Quantity)> {
-        if depth > MAX_EXPR_DEPTH {
-            return None;
-        }
-        let (mut node, mut qty) = self.unary(depth + 1)?;
-        while let Some((op, sign)) = match self.peek() {
-            Some(Tok::Star) => Some((MulOp::Multiply, 1_i8)),
-            Some(Tok::Slash) => Some((MulOp::Divide, -1_i8)),
-            _ => None,
-        } {
-            self.pos += 1;
-            let (rhs, rhs_q) = self.unary(depth + 1)?;
-            qty = qty.combined(rhs_q, sign)?;
-            node = Node::mul(node, op, rhs);
-        }
-        Some((node, qty))
-    }
-
-    fn unary(&mut self, depth: usize) -> Option<(Node<ParameterRef>, Quantity)> {
-        if depth > MAX_EXPR_DEPTH {
-            return None;
-        }
-        match self.peek() {
-            Some(Tok::Plus) => {
-                self.pos += 1;
-                self.unary(depth + 1)
-            }
-            Some(Tok::Minus) => {
-                self.pos += 1;
-                let (operand, qty) = self.unary(depth + 1)?;
-                Some((
-                    Node::Unary {
-                        op: UnaryOp::Negate,
-                        operand: Box::new(operand),
-                    },
-                    qty,
-                ))
-            }
-            _ => self.primary(depth + 1),
-        }
-    }
-
-    fn primary(&mut self, depth: usize) -> Option<(Node<ParameterRef>, Quantity)> {
-        if depth > MAX_EXPR_DEPTH {
-            return None;
-        }
-        match self.peek()?.clone() {
-            Tok::Num(value) => {
-                self.pos += 1;
-                Some((Node::literal(value, Unit::default())?, Quantity::REAL))
-            }
-            Tok::Ref(one_based) => {
-                self.pos += 1;
-                let oid = *self.inputs.get(one_based.checked_sub(1)?)?;
-                let param = self.by_oid.get(&oid)?;
-                Some((
-                    Node::Reference(ParameterRef {
-                        target: RefTarget::Parameter(param.id.clone()),
-                        through: None,
-                    }),
-                    param.quantity?,
-                ))
-            }
-            Tok::LParen => {
-                self.pos += 1;
-                let inner = self.expr(depth + 1)?;
-                if !matches!(self.peek(), Some(Tok::RParen)) {
-                    return None;
-                }
-                self.pos += 1;
-                Some(inner)
-            }
-            _ => None,
-        }
-    }
+    let tree = canonical.tree().ok()?;
+    parameter_expression_matches(&tree, kind, &|reference| {
+        kinds.get(reference.local()?).copied()
+    })
+    .then_some(tree)
 }
 
 mod links;
 
-fn single_ref_index(text: &str) -> Option<usize> {
+/// The input port, from 0, that a formula of one port name states.
+fn single_port(text: &str) -> Option<usize> {
     let body = text.strip_prefix("0E")?.trim();
-    let trimmed = body.strip_prefix('=').unwrap_or(body).trim();
-    let digits = trimmed.strip_prefix('$')?;
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse::<usize>().ok()?.checked_sub(1)
+    let name = body.strip_prefix('=').unwrap_or(body).trim();
+    let (port, length) = port_name(name)?;
+    (length == name.len()).then_some(port)
 }
 
-fn within_rel_tol(stored: f64, evaluated: f64) -> bool {
-    if !stored.is_finite() || !evaluated.is_finite() {
-        return false;
-    }
-    let scale = stored.abs().max(evaluated.abs());
-    (stored - evaluated).abs() <= links::EPS_LINK * scale
+/// Whether two stored numbers are one value: within a relative tolerance
+/// above a magnitude of 1, and within the same absolute one below it.
+fn same_value(left: f64, right: f64) -> bool {
+    (left - right).abs() <= SAME_VALUE_TOLERANCE * left.abs().max(right.abs()).max(1.0)
 }
 
 fn apply_formula_to_dim<T>(
@@ -1244,13 +1059,10 @@ fn apply_formula_to_dim<T>(
     by_oid: &BTreeMap<u32, BoundParam>,
     unread_formula_dims: &mut usize,
 ) {
-    let matched = single_ref_index(&formula.text)
-        .and_then(|idx| formula.inputs.get(idx))
+    let matched = single_port(&formula.text)
+        .and_then(|port| formula.inputs.get(port))
         .and_then(|oid| by_oid.get(oid))
-        .filter(|param| {
-            param.quantity == Some(qty)
-                && param.value.is_some_and(|val| within_rel_tol(literal, val))
-        })
+        .filter(|param| param.holds(literal, qty))
         .map(|param| param.id.clone());
     if let Some(param_id) = matched {
         *value = Dimension::Parameter(param_id);
@@ -1321,7 +1133,7 @@ fn sketch_diameters(
 ///
 /// For an emitted literal sketch dimension whose member object is not in the
 /// `Name Manager object`, binds a direct `0E$1` reference to a kept parameter
-/// when quantity and value agree within relative tolerance `1e-9`; reports
+/// when quantity and value agree; reports
 /// other formulas and `0M` external links with one grouped
 /// `parameters.expression-unread` loss per kind.
 fn link_sketch_dimensions(
@@ -1349,7 +1161,6 @@ fn link_sketch_dimensions(
             continue;
         };
         if let Some((param_id, qty, param_val)) = dim_links.get(&member) {
-            let tol = links::EPS_LINK * param_val.abs().max(1.0);
             match (&mut constraint.relation, *qty) {
                 (
                     SketchRelation::Distance {
@@ -1363,7 +1174,7 @@ fn link_sketch_dimensions(
                     Quantity::LENGTH,
                 ) => {
                     if let Dimension::Literal(len) = *value {
-                        if (len.get() - param_val).abs() <= tol {
+                        if same_value(len.get(), *param_val) {
                             *value = Dimension::Parameter(param_id.clone());
                         }
                     }
@@ -1376,7 +1187,7 @@ fn link_sketch_dimensions(
                     Quantity::ANGLE,
                 ) => {
                     if let Dimension::Literal(ang) = *value {
-                        if (ang.get() - param_val).abs() <= tol {
+                        if same_value(ang.get(), *param_val) {
                             *value = Dimension::Parameter(param_id.clone());
                         }
                     }
