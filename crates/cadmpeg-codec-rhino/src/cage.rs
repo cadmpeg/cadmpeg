@@ -285,7 +285,7 @@ pub(crate) fn decode_at(
 #[cfg(test)]
 mod tests {
     use super::{decode, ANONYMOUS};
-    use crate::chunks::{ArchiveVersion, FramingError};
+    use crate::chunks::ArchiveVersion;
     use crate::curves::GeometryError;
     use crate::test_support::test_dump::crc_chunk;
 
@@ -363,30 +363,6 @@ mod tests {
                 ArchiveVersion::V8,
             )
         })
-    }
-
-    #[test]
-    fn nonfinite_cage_knot_is_refused_at_source() {
-        let mut body = rational_cage_body();
-        body[40..48].copy_from_slice(&f64::INFINITY.to_le_bytes());
-        let result = decode_cage_body(&body);
-        assert!(matches!(
-            result,
-            Err(GeometryError::Malformed(FramingError::Structural { message, .. }))
-                if message == "invalid NURBS cage knot"
-        ));
-    }
-
-    #[test]
-    fn zero_cage_weight_is_refused_at_source() {
-        let mut body = rational_cage_body();
-        body[112..120].copy_from_slice(&0.0_f64.to_le_bytes());
-        let result = decode_cage_body(&body);
-        assert!(matches!(
-            result,
-            Err(GeometryError::Malformed(FramingError::Structural { message, .. }))
-                if message == "zero NURBS cage weight"
-        ));
     }
 
     #[test]

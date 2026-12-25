@@ -21,7 +21,7 @@ fn a_resolved_state_holds_one_record_per_id() {
     face.id = body(&ir).as_str().to_owned().try_into().unwrap();
     let delta = &mut ir.design.evaluations[0].content.as_mut().unwrap().delta;
     delta.records.faces.push(face);
-    assert_finding(&ir, "two records of the resolved state share id");
+    assert_finding(&ir, "design.two-records-resolved-state-share-id");
 }
 
 #[test]
@@ -41,9 +41,9 @@ fn resolved_state_entries_name_what_the_state_holds() {
     delta
         .members
         .insert(id("occurrence", "missing"), Some(id("definition", "part")));
-    assert_finding(&ir, "name entry names");
-    assert_finding(&ir, "owner entry names");
-    assert_finding(&ir, "member entry names");
+    assert_finding(&ir, "design.name-entry-names-no-record-resolved");
+    assert_finding(&ir, "design.owner-entry-names-no-body-resolved");
+    assert_finding(&ir, "design.member-entry-names-no-occurrence-model");
     let mut ir = document();
     let body = body(&ir);
     let delta = &mut ir.design.evaluations[0].content.as_mut().unwrap().delta;
@@ -51,7 +51,7 @@ fn resolved_state_entries_name_what_the_state_holds() {
         .removed
         .push(crate::design::refs::RecordRef::Body(body.clone()));
     delta.owners.insert(body, Some(id("definition", "part")));
-    assert_finding(&ir, "which is no body of the resolved state");
+    assert_finding(&ir, "design.owner-entry-names-no-body-resolved");
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn a_resolved_state_is_closed() {
     let content = ir.design.evaluations[0].content.as_mut().unwrap();
     content.base = StateBase::Empty;
     content.delta.records.faces.push(face);
-    assert_finding(&ir, "which the state does not hold");
+    assert_finding(&ir, "design.record-resolved-state-references-state-does");
 }
 
 #[test]
@@ -72,10 +72,7 @@ fn a_resolved_state_is_closed_over_ids_in_no_topology() {
     let content = ir.design.evaluations[0].content.as_mut().unwrap();
     content.base = StateBase::Empty;
     content.delta.records.vertices.push(vertex);
-    assert_finding(
-        &ir,
-        "references test:design:point#ghost, which the state does not hold",
-    );
+    assert_finding(&ir, "design.record-resolved-state-references-state-does");
 }
 
 fn stored_override(configuration: usize, bodies: Vec<BodyId>) -> CadIr {
@@ -108,15 +105,9 @@ fn stored_override(configuration: usize, bodies: Vec<BodyId>) -> CadIr {
 fn a_stored_definition_override_names_bodies_of_the_state_after_it() {
     let mut ir = stored_override(1, vec![id("body", "missing")]);
     set_base(&mut ir, 1, StateBase::Empty);
-    assert_finding(
-        &ir,
-        "names test:design:body#missing, which is no body of the state after it",
-    );
+    assert_finding(&ir, "design.stored-feature-names-no-body-state");
     let ir = stored_override(0, vec![id("body", "missing")]);
-    assert_finding(
-        &ir,
-        "names test:design:body#missing, which is no body of the current state after it",
-    );
+    assert_finding(&ir, "design.stored-feature-names-no-body-current");
 
     let body = body(&document());
     let mut ir = stored_override(1, vec![body.clone()]);
@@ -137,7 +128,7 @@ fn the_current_geometry_names_its_own_entities() {
         },
     )])
     .into();
-    assert_finding(&ir, "which is no record of the current geometry's edges");
+    assert_finding(&ir, "design.name-entry-names-no-record-current");
 }
 
 fn owner_chain() -> CadIr {
@@ -168,9 +159,8 @@ fn with_owner_entry(ir: &CadIr) -> BTreeSet<String> {
     design_findings(ir)
         .into_iter()
         .filter(|finding| {
-            finding
-                .message
-                .contains("owner entry names test:design:body#missing, which is no body")
+            finding.rule.as_str() == "design.owner-entry-names-no-body-resolved"
+                && finding.message.contains("test:design:body#missing")
         })
         .filter_map(|finding| finding.entity)
         .collect()

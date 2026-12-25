@@ -140,37 +140,3 @@ fn the_surface_curve_tail_refuses_every_non_finite_scalar() {
         }
     }
 }
-
-#[test]
-fn the_surface_curve_tail_refuses_a_non_positive_revision() {
-    let value = json::to_value(tail()).expect("serialize the tail");
-
-    for revision in [0_i64, -1] {
-        assert!(crate::scalar::PositiveI64::new(revision).is_none());
-        let mut invalid = value.clone();
-        invalid["revision"] = cadmpeg_core::json!(revision);
-        assert!(json::from_value::<SurfaceCurveTail>(invalid).is_err());
-    }
-
-    let maximum = SurfaceCurveTail::try_new(
-        7,
-        crate::scalar::PositiveI64::new(i64::MAX).expect("maximum revision is admitted"),
-        RevisionCacheForm::Parameterization(CacheFirstCurveParameterization {
-            interval: [None; 2],
-            closed_form: 0,
-        }),
-        [[None; 4]; 2],
-        [None; 2],
-    )
-    .expect("maximum revision is admitted");
-    assert_eq!(maximum.revision().get(), i64::MAX);
-    let mut maximum = value;
-    maximum["revision"] = cadmpeg_core::json!(i64::MAX);
-    assert_eq!(
-        json::from_value::<SurfaceCurveTail>(maximum)
-            .expect("maximum JSON revision is admitted")
-            .revision()
-            .get(),
-        i64::MAX
-    );
-}

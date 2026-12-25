@@ -253,6 +253,84 @@ fn native_features_name_each_value_no_option_holds() {
         r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="bnVsbA==" encoded="yes" module="Gear" class="Spur"/></Property>"#,
     ]);
     assert_eq!(named, "");
+
+    // `ShapeMaterial` states its UUID as text; an image keeps it omitted.
+    let (options, named) = native_values(&[
+        r#"<Property name="ShapeMaterial" type="Materials::PropertyMaterial"><PropertyMaterial uuid="7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"/></Property>"#,
+    ]);
+    assert_eq!(named, "");
+    assert_eq!(
+        options["fcstd:ShapeMaterial"],
+        cadmpeg_ir::design::options::NativeOption::text("7f9fd73b-50c9-41d8-b7b2-575a030c1eeb")
+    );
+    let (_, named) = native_values(&[
+        r#"<Property name="ShapeMaterial" type="Materials::PropertyMaterial"><PropertyMaterial uuid="7f9fd73b-50c9-41d8-b7b2-575a030c1eeb" image="tex.png"/></Property>"#,
+    ]);
+    assert!(named.contains("ShapeMaterial"));
+}
+
+#[test]
+fn empty_link_part_compound_projects_as_stored_and_body_pad_accepts_part2d_profile() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::{Codec, DecodeOptions};
+
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4">
+ <Object type="Part::Compound" name="EmptyCompound" id="1"/>
+ <Object type="PartDesign::Body" name="Body" id="2"/>
+ <Object type="Part::Part2DObjectPython" name="Sprocket" id="3"/>
+ <Object type="PartDesign::Pad" name="Pad" id="4"/>
+</Objects>
+<ObjectData Count="4">
+ <Object name="EmptyCompound"><Properties Count="2">
+  <Property name="Links" type="App::PropertyLinkList"><LinkList count="0"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"/>
+ </Properties></Object>
+ <Object name="Body"><Properties Count="2">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="Sprocket"/><Link value="Pad"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="Pad"/></Property>
+ </Properties></Object>
+ <Object name="Sprocket"><Properties Count="1">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+ <Object name="Pad"><Properties Count="3">
+  <Property name="Profile" type="App::PropertyLinkSub"><LinkSub value="Sprocket" count="0"/></Property>
+  <Property name="Length" type="App::PropertyLength"><Float value="6"/></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded = crate::FcstdCodec
+        .decode(
+            &mut std::io::Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let ir = decoded.ir();
+    crate::test_support::test_archive::assert_valid_document(ir);
+    let compound = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#EmptyCompound"))
+        .unwrap();
+    assert!(matches!(
+        compound.definition.operation,
+        FeatureOperation::Stored { .. }
+    ));
+    let pad = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#Pad"))
+        .unwrap();
+    assert!(matches!(
+        pad.definition.operation,
+        FeatureOperation::Extrude(_)
+    ));
+    assert!(decoded.report().losses.iter().all(|loss| {
+        !(loss.code.local_code() == "feature.native-kind-retained"
+            && (loss.message.contains("EmptyCompound") || loss.message.contains("#Pad")))
+    }));
 }
 
 #[test]

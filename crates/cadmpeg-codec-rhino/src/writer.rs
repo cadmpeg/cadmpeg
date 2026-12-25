@@ -47,7 +47,6 @@ use crate::loss::RhinoLossCode;
 use crate::RhinoArchiveVersion;
 
 const EPS_WRITE_DEGENERATE: f64 = 1.0e-10;
-const STRETCH_ITERATIONS: usize = 64;
 
 fn stated_write_tolerance(stated: Option<cadmpeg_ir::scalar::PositiveLength>, ir: &CadIr) -> f64 {
     stated
@@ -992,36 +991,15 @@ fn brep_record(
     Ok((record, model.losses, model.trim_misses, bbox))
 }
 
-fn largest_stretch(rows: [[f64; 4]; 3]) -> f64 {
-    let gram: [[f64; 3]; 3] = std::array::from_fn(|i| {
-        std::array::from_fn(|j| (0..3).map(|k| rows[k][i] * rows[k][j]).sum())
-    });
-    let norm = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    let mut vector = gram
-        .iter()
-        .copied()
-        .max_by(|left, right| norm(*left).total_cmp(&norm(*right)))
-        .unwrap_or([1.0, 0.0, 0.0]);
-    let mut value = norm(vector);
-    for _ in 0..STRETCH_ITERATIONS {
-        if !(value > 0.0 && value.is_finite()) {
-            return value;
-        }
-        let unit = vector.map(|lane| lane / value);
-        vector = std::array::from_fn(|i| (0..3).map(|j| gram[i][j] * unit[j]).sum());
-        value = norm(vector);
-    }
-    value.sqrt()
-}
-
 fn placed_brep(
     ir: &CadIr,
     transform: cadmpeg_ir::transform::Transform,
 ) -> Result<(CadIr, Option<LossNote>), CodecError> {
-    use cadmpeg_ir::geometry::placement::placed_plane;
+    use cadmpeg_ir::geometry::placement::{placed_curve, placed_plane, placed_surface};
     use cadmpeg_ir::geometry::{
         CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
     };
+    use cadmpeg_ir::topology::body_placement::stretch_tolerances;
 
     let orientation = transform
         .orientation()
@@ -1037,11 +1015,6 @@ fn placed_brep(
     let point = |point: cadmpeg_ir::units::FinitePoint3| {
         transform.apply_point(point.get()).ok_or_else(unplaceable)
     };
-    let direction = |direction: cadmpeg_ir::units::UnitVector3| {
-        transform
-            .apply_unit_normal(direction)
-            .ok_or_else(unplaceable)
-    };
     let mut placed = ir.clone();
     placed.geometry.bodies[0].transform = None;
     let geometry = &mut placed.geometry;
@@ -1050,14 +1023,11 @@ fn placed_brep(
     }
     for curve in &mut geometry.curves {
         match &mut curve.geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) if rigid => {
-                *line = cadmpeg_ir::geometry::analytic::LineCurve::new(
-                    point(line.origin())?,
-                    direction(line.direction())?,
-                );
-            }
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
                 nurbs.try_map_control_points(|_, pole| point(pole))?;
+            }
+            CurveGeometry::Solved(solved @ SolvedCurveGeometry::Line(_)) if rigid => {
+                *solved = placed_curve(transform, solved).ok_or_else(unplaceable)?;
             }
             _ => {}
         }
@@ -1113,20 +1083,12 @@ fn placed_brep(
     let mut reframed = BTreeSet::new();
     for surface in &mut geometry.surfaces {
         match &mut surface.geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) if rigid => {
-                let frame = cadmpeg_ir::units::OrthonormalFrame3::from_units(
-                    direction(*plane.frame().axis())?,
-                    direction(*plane.frame().reference())?,
-                )
-                .ok_or_else(unplaceable)?;
-                *plane = cadmpeg_ir::geometry::analytic::PlaneSurface::new(
-                    point(plane.origin())?,
-                    frame,
-                );
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) => {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) if !rigid => {
                 (*plane, _) = placed_plane(transform, plane).ok_or_else(unplaceable)?;
                 reframed.insert(surface.id.as_str().to_owned());
+            }
+            SurfaceGeometry::Solved(solved @ SolvedSurfaceGeometry::Plane(_)) => {
+                *solved = placed_surface(transform, solved).ok_or_else(unplaceable)?;
             }
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
                 nurbs.try_map_control_points(|_, pole| point(pole))?;
@@ -1165,27 +1127,7 @@ fn placed_brep(
             .pcurves
             .retain(|pcurve| used.contains(pcurve.id.as_str()));
     }
-    let mut unwritable = Vec::new();
-    if !rigid {
-        let stretch = largest_stretch(transform.affine_rows());
-        let mut grow = |id: &str, tolerance: &mut Option<cadmpeg_ir::scalar::PositiveLength>| {
-            if let Some(value) = *tolerance {
-                *tolerance = cadmpeg_ir::scalar::PositiveLength::new(value.get() * stretch);
-                if tolerance.is_none() {
-                    unwritable.push(id.to_owned());
-                }
-            }
-        };
-        for edge in &mut geometry.edges {
-            grow(edge.id.as_str(), &mut edge.tolerance);
-        }
-        for vertex in &mut geometry.vertices {
-            grow(vertex.id.as_str(), &mut vertex.tolerance);
-        }
-        for face in &mut geometry.faces {
-            grow(face.id.as_str(), &mut face.tolerance);
-        }
-    }
+    let unwritable = stretch_tolerances(geometry, |_| Some(transform));
     if orientation < 0.0 {
         for face in &mut geometry.faces {
             face.sense = face.sense.reversed();

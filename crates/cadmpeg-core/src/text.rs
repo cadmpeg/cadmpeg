@@ -23,6 +23,98 @@ pub fn write_separated<I: IntoIterator>(
     Ok(())
 }
 
+/// The names of the records that one message covers. The message writes the
+/// first of them and counts the rest, so a damaged file does not make it
+/// longer. The names past the bound are not formatted.
+#[derive(Debug, Clone)]
+pub struct NamedCount {
+    shown: usize,
+    count: usize,
+    named: Vec<String>,
+}
+
+impl NamedCount {
+    /// No name yet, with the first `shown` names to be written.
+    pub fn showing(shown: usize) -> Self {
+        Self {
+            shown,
+            count: 0,
+            named: Vec::new(),
+        }
+    }
+
+    /// `names`, with the first eight written.
+    pub fn of(names: impl IntoIterator<Item = impl std::fmt::Display>) -> Self {
+        Self::default().with(names)
+    }
+
+    /// This list with `names` after its own.
+    #[must_use]
+    pub fn with(mut self, names: impl IntoIterator<Item = impl std::fmt::Display>) -> Self {
+        for name in names {
+            self.push(name);
+        }
+        self
+    }
+
+    /// Adds one name.
+    pub fn push(&mut self, name: impl std::fmt::Display) {
+        self.count += 1;
+        if self.named.len() < self.shown {
+            self.named.push(name.to_string());
+        }
+    }
+
+    /// Moves the names of `other` after the names of this list.
+    pub fn append(&mut self, other: &mut Self) {
+        self.count += std::mem::take(&mut other.count);
+        let room = self.shown - self.named.len().min(self.shown);
+        self.named.extend(other.named.drain(..).take(room));
+    }
+
+    /// How many names there are, written or not.
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    /// Whether there is no name.
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// The text of the list with `separator` between its parts.
+    pub fn separated<'a>(&'a self, separator: &'a str) -> impl std::fmt::Display + 'a {
+        struct Separated<'a>(&'a NamedCount, &'a str);
+        impl std::fmt::Display for Separated<'_> {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                let Self(list, separator) = self;
+                write_separated(formatter, &list.named, separator, |formatter, name| {
+                    formatter.write_str(name)
+                })?;
+                match list.count - list.named.len() {
+                    0 => Ok(()),
+                    rest if list.named.is_empty() => write!(formatter, "{rest}"),
+                    rest => write!(formatter, "{separator}and {rest} more"),
+                }
+            }
+        }
+        Separated(self, separator)
+    }
+}
+
+impl Default for NamedCount {
+    /// An empty list that writes its first eight names.
+    fn default() -> Self {
+        Self::showing(8)
+    }
+}
+
+impl std::fmt::Display for NamedCount {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.separated(", ").fmt(formatter)
+    }
+}
+
 /// Whether `value` is 32 hexadecimal digits in the 8-4-4-4-12 GUID form.
 pub fn is_guid_hyphenated(value: &str) -> bool {
     value.len() == 36
@@ -698,9 +790,27 @@ mod tests {
 
     use super::{
         attribute_text_checked, guid_bytes, guid_text, is_guid_hyphenated, named_entries,
-        named_entries_reporting, number_length, percent_decoded, stored_guid_text, NamedEntryError,
-        NonBlankString, NonWhitespaceChar,
+        named_entries_reporting, number_length, percent_decoded, stored_guid_text, NamedCount,
+        NamedEntryError, NonBlankString, NonWhitespaceChar,
     };
+
+    #[test]
+    fn a_named_count_writes_the_first_names_and_counts_the_rest() {
+        let list = NamedCount::of(0..8);
+        assert_eq!(list.to_string(), "0, 1, 2, 3, 4, 5, 6, 7");
+        let list = list.with(["a", "b"]);
+        assert_eq!(list.count(), 10);
+        assert_eq!(list.to_string(), "0, 1, 2, 3, 4, 5, 6, 7, and 2 more");
+        let list = NamedCount::showing(1).with(["a", "b"]);
+        assert_eq!(list.separated("; ").to_string(), "a; and 1 more");
+        let (mut all, mut more) = (NamedCount::of(0..7), NamedCount::of(7..10));
+        all.append(&mut more);
+        assert_eq!(all.to_string(), "0, 1, 2, 3, 4, 5, 6, 7, and 2 more");
+        assert!(more.is_empty());
+        assert_eq!(NamedCount::showing(0).with(["a", "b"]).to_string(), "2");
+        assert!(NamedCount::default().is_empty());
+        assert_eq!(NamedCount::default().to_string(), "");
+    }
 
     #[test]
     fn a_number_ends_before_an_exponent_without_digits() {

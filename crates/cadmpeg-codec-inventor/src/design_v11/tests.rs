@@ -67,7 +67,7 @@ fn project_part(ir: &mut Fixture) {
         ..Reads::EMPTY
     };
     project_history(&ctx, &mut ir.ir, reads, false, &mut Vec::new()).expect("projection");
-    place_current_bodies(&mut ir.ir).expect("placement");
+    place_current_bodies(&mut ir.ir);
 }
 
 fn timeline(ir: &CadIr) -> (&Vec<Member>, Option<&Rollback>) {

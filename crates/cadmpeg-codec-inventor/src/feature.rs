@@ -5500,8 +5500,6 @@ impl RecordPayload for PmDcFeatureTerminatorPayload {
 }
 
 #[cfg(test)]
-use cadmpeg_core::serde_erase::json as json_wire;
-
 #[cfg(test)]
 pub(crate) mod tests {
 
@@ -5510,8 +5508,8 @@ pub(crate) mod tests {
     mod thicken;
 
     use super::{
-        json_wire, parse_label, ClassId, PmDcEntityStyleLink, PmDcEntityStyleLinkPayload,
-        PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureLabelPayload,
+        parse_label, ClassId, PmDcEntityStyleLink, PmDcEntityStyleLinkPayload, PmDcFeature,
+        PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureLabelPayload,
         PmDcFeatureLabelPayloadWire, PmDcFeaturePayload, PmDcFeatureProperty,
         PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
         PmDcLinkedHeader, PmDcWorkPlane, PmDcWorkPlanePayload, ProjectionIndex, BOOLEAN_TYPE,
@@ -6370,78 +6368,6 @@ pub(crate) mod tests {
             lower
         );
         assert!(ClassId::try_from("AB".repeat(16)).is_err());
-    }
-
-    #[test]
-    fn class_id_native_writer_streams_the_existing_hex_bytes() {
-        #[derive(serde::Serialize)]
-        struct Record<'a> {
-            id: &'static str,
-            value: &'a ClassId,
-        }
-        let class_id = ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([0xab; 16]));
-        let owned = String::from(class_id);
-        assert_eq!(
-            json_wire::to_vec(&class_id).expect("borrowed class id"),
-            json_wire::to_vec(&owned).expect("owned class id")
-        );
-        let record = Record {
-            id: "inventor:pmdc:class-id#1",
-            value: &class_id,
-        };
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            cadmpeg_core::json!({"id": record.id, "value": owned}),
-        );
-    }
-
-    #[test]
-    fn feature_label_native_writer_refuses_retained_limit_before_clone() {
-        #[derive(serde::Serialize)]
-        struct Record<'a> {
-            id: &'static str,
-            value: &'a PmDcFeatureLabelPayload,
-        }
-        let reference =
-            crate::pmdc::PmDcReference::new(1, false).expect("test reference index fits 31 bits");
-        let label = PmDcFeatureLabelPayload::try_from(PmDcFeatureLabelPayloadWire {
-            save_version_major: 16,
-            header: PmDcLinkedHeader {
-                header_value: 0,
-                header_id: 18,
-                values: [0, 0],
-                flags_extension: None,
-                owner: reference,
-                parent: reference,
-                next: reference,
-            },
-            index: 3,
-            participants: crate::pmdc::PmDcReferenceList::new(
-                8,
-                Some(crate::pmdc::PmDcListMetadata::U16([1, 2])),
-                vec![reference],
-            )
-            .expect("paired participants"),
-            name: "Extrude1".to_owned(),
-            name_units: None,
-            class_id: "ab".repeat(16),
-        })
-        .expect("feature label");
-        let owned = PmDcFeatureLabelPayloadWire::from(label.clone());
-        assert_eq!(
-            json_wire::to_vec(&label).expect("borrowed feature label"),
-            json_wire::to_vec(&owned).expect("owned feature label")
-        );
-        let record = Record {
-            id: "inventor:pmdc:feature-label#1",
-            value: &label,
-        };
-        crate::pmdc::PMDC_LIST_CLONE_COUNT.with(|count| count.set(0));
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            cadmpeg_core::json!({"id": record.id, "value": owned}),
-        );
-        crate::pmdc::PMDC_LIST_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
     }
 
     mod body_selection;

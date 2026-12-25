@@ -344,37 +344,29 @@ fn retain_source<'a>(
     extents: impl IntoIterator<Item = (&'a str, std::ops::Range<usize>)>,
 ) -> Result<(), CodecError> {
     let mut retained = Vec::new();
-    let mut untyped = Vec::new();
     for (id, span) in extents {
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(span.len()),
-            "SAT recovered source bytes",
-        )?;
-        if !matches!(
+        let read = matches!(
             id,
             "sat:source:header#0" | "sat:source:concatenated-streams#0"
-        ) {
-            untyped.push(id);
-        }
-        retained.push(cadmpeg_ir::UnknownRecord::retained(
+        );
+        let record = cadmpeg_ir::UnknownRecord::retained(
             cadmpeg_ir::ids::UnknownId::mint(id.to_owned()).map_err(CodecError::malformed)?,
             cadmpeg_core::decode::u64_from_index(span.start),
-            bytes[span].to_vec(),
+            ctx.retained_copy(&bytes[span], "SAT recovered source bytes")?,
             Vec::new(),
-        ));
+        );
+        retained.push(if read {
+            record
+        } else {
+            record.with_untyped([ArenaClass::Model])
+        });
     }
     if retained.is_empty() {
         return Ok(());
     }
     result
         .source_fidelity
-        .attach_native_unknown_records(&mut result.ir, FORMAT, retained, ctx)?;
-    for id in untyped {
-        result
-            .source_fidelity
-            .mark_untyped(id, [ArenaClass::Model])?;
-    }
-    Ok(())
+        .attach_native_unknown_records(&mut result.ir, FORMAT, retained, ctx)
 }
 
 fn unsupported_unframed(evidence: &StreamEvidence<'_>, message: impl Into<String>) -> CodecError {

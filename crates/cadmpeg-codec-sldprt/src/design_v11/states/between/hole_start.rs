@@ -18,8 +18,10 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{MemberOrder, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
-use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
+use cadmpeg_ir::ids::{BodyId, FaceId, SurfaceId};
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::owners::BodyOwners;
 use cadmpeg_ir::topology::{Face, Region, Shell};
 
 use crate::brep::attrib::NativeIdentity;
@@ -126,7 +128,7 @@ pub(super) fn apply_plane_starts(
 struct Indexes<'a> {
     surfaces: HashMap<&'a FaceId, &'a SurfaceId>,
     planes: HashMap<&'a SurfaceId, PlaneSurface>,
-    bodies: HashMap<&'a FaceId, &'a BodyId>,
+    bodies: HashMap<&'a FaceId, &'a BodyId, FastBuildHasher>,
     sketches: HashMap<&'a SketchEntityId, &'a SketchId>,
     frames: HashMap<&'a SketchId, &'a FrameValue>,
 }
@@ -137,16 +139,6 @@ impl<'a> Indexes<'a> {
         sketches: &'a [Sketch],
         entities: &'a [SketchEntity<Planar>],
     ) -> Self {
-        let regions: HashMap<&RegionId, &BodyId> = current
-            .regions
-            .iter()
-            .map(|region| (&region.id, &region.body))
-            .collect();
-        let shells: HashMap<&ShellId, &RegionId> = current
-            .shells
-            .iter()
-            .map(|shell| (&shell.id, &shell.region))
-            .collect();
         Self {
             surfaces: current
                 .faces
@@ -161,14 +153,7 @@ impl<'a> Indexes<'a> {
                     _ => None,
                 })
                 .collect(),
-            bodies: current
-                .faces
-                .iter()
-                .filter_map(|face| {
-                    let region = shells.get(&face.shell)?;
-                    Some((&face.id, *regions.get(*region)?))
-                })
-                .collect(),
+            bodies: BodyOwners::new(current.regions, current.shells).of_faces(current.faces),
             sketches: entities
                 .iter()
                 .map(|entity| (&entity.id, &entity.sketch))

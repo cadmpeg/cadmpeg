@@ -66,19 +66,9 @@ fn parameter() -> DesignParameter {
 
 fn owner() -> DesignParameterOwner {
     DesignParameterOwner::try_from(DesignParameterOwnerWire {
-        id: format!("{STREAM}:design-parameter-owner#21"),
-        byte_offset: 0,
-        frame_length: 104,
-        class_tag: class_tag("292"),
-        record_index: 21,
-        scope_record_index: 10,
-        local_ordinal: 0,
-        evaluated_value: 0.2,
-        evaluated_value_offset: 40,
         parameter_record_index: 20,
-        owned_ordinal: 0,
-        variant: Some(0),
         companion_record_index: COMPANION,
+        ..crate::design::test_support::parameter_owner_wire(STREAM, 10, 21)
     })
     .unwrap()
 }

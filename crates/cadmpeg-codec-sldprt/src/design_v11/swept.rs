@@ -36,6 +36,9 @@ pub(super) struct Context<'a> {
     pub(super) entities: &'a [SketchEntity<Planar>],
     pub(super) merged: &'a [(SketchEntity<Planar>, SketchEntityId)],
     pub(super) helper_points: &'a HashMap<SketchEntityId, crate::design_read::sketches::Helper>,
+    /// Each point that a record of a planar sketch states, with its helper kind.
+    pub(super) point_records:
+        &'a HashMap<SketchEntityId, Option<crate::design_read::sketches::Helper>>,
     pub(super) helper_curves: &'a HashSet<SketchEntityId>,
     pub(super) stored: &'a HashMap<SketchId, Stored>,
     pub(super) surfaces: &'a [Surface],

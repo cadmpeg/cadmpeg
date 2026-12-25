@@ -172,13 +172,13 @@ fn findings(ir: &CadIr) -> Vec<Finding> {
 }
 
 #[track_caller]
-fn assert_finding(ir: &CadIr, check: Check, severity: Severity, text: &str) {
+fn assert_finding(ir: &CadIr, check: Check, severity: Severity, rule: &str) {
     let findings = findings(ir);
     assert!(
         findings.iter().any(|finding| finding.check == check
             && finding.severity == severity
-            && finding.message.contains(text)),
-        "no {check} {severity:?} finding containing {text:?}: {findings:#?}"
+            && finding.rule.as_str() == rule),
+        "no {check} {severity:?} finding with rule {rule:?}: {findings:#?}"
     );
 }
 
@@ -202,7 +202,12 @@ fn an_input_anchor_outside_an_ordered_container_is_an_error() {
             ]
         }
     }));
-    assert_finding(&ir, Check::Design, Severity::Error, "anchored Input");
+    assert_finding(
+        &ir,
+        Check::Design,
+        Severity::Error,
+        "design.selection-anchored-input-not-definition-sketch",
+    );
 }
 
 #[test]
@@ -225,7 +230,7 @@ fn a_pick_of_a_later_feature_is_an_error_and_a_cycle_back_edge_a_warning() {
         &ir,
         Check::Design,
         Severity::Error,
-        "does not depend-order before its anchor",
+        "design.pick-names-feature-does-not-depend",
     );
 
     let back = feature(
@@ -245,11 +250,11 @@ fn a_pick_of_a_later_feature_is_an_error_and_a_cycle_back_edge_a_warning() {
         &cycle,
         Check::Design,
         Severity::Warning,
-        "depend on each other in a cycle",
+        "design.features-depend-each-other-cycle",
     );
     let reported: Vec<_> = findings(&cycle)
         .into_iter()
-        .filter(|finding| finding.message.contains("depend"))
+        .filter(|finding| finding.rule.as_str() == "design.features-depend-each-other-cycle")
         .collect();
     assert_eq!(reported.len(), 1, "{reported:#?}");
 }
@@ -280,7 +285,7 @@ fn a_cycle_that_no_order_breaks_is_a_warning() {
     }));
     let cycles: Vec<_> = findings(&ir)
         .into_iter()
-        .filter(|finding| finding.message.contains("depend on each other in a cycle"))
+        .filter(|finding| finding.rule.as_str() == "design.features-depend-each-other-cycle")
         .collect();
     assert_eq!(cycles.len(), 1, "{cycles:#?}");
     assert_eq!(cycles[0].severity, Severity::Warning);
@@ -294,7 +299,7 @@ fn a_pick_of_a_missing_record_is_an_error() {
         &timeline(features),
         Check::Design,
         Severity::Error,
-        "does not exist",
+        "design.pick-names-does-not-exist",
     );
 }
 
@@ -309,7 +314,7 @@ fn a_native_pick_without_a_native_name_or_witness_is_an_error() {
         &timeline(features),
         Check::Design,
         Severity::Error,
-        "neither a native name nor a witness",
+        "design.native-pick-carries-neither-native-name",
     );
 }
 
@@ -327,7 +332,7 @@ fn a_datum_part_the_datum_lacks_is_an_error() {
         &timeline(features),
         Check::Design,
         Severity::Error,
-        "does not have",
+        "design.pick-names-part-datum-feature-does",
     );
 }
 
@@ -337,14 +342,22 @@ fn rule_terms_are_checked() {
     let explicit = json!({"rule": {"kind": "explicit"}, "seeds": [datum_pick("a")]});
     let seeded_all =
         json!({"rule": {"kind": "all", "value": {"kind": "face"}}, "seeds": [datum_pick("a")]});
-    for (terms, check, text) in [
-        (vec![explicit.clone()], Check::Design, "is Named"),
+    for (terms, check, expected_rule) in [
+        (
+            vec![explicit.clone()],
+            Check::Design,
+            "design.rule-selection-only-term-explicit-no",
+        ),
         (
             vec![explicit.clone(), explicit],
             Check::Design,
-            "equal propagation",
+            "design.two-explicit-terms-one-selection-equal",
         ),
-        (vec![seeded_all], Check::Design, "All rule term has seeds"),
+        (
+            vec![seeded_all],
+            Check::Design,
+            "design.all-rule-term-seeds",
+        ),
     ] {
         let mut features = planes();
         features[1] = feature(
@@ -355,7 +368,7 @@ fn rule_terms_are_checked() {
                 Some(length(10.0)),
             )])),
         );
-        assert_finding(&timeline(features), check, Severity::Error, text);
+        assert_finding(&timeline(features), check, Severity::Error, expected_rule);
     }
 }
 
@@ -373,11 +386,11 @@ fn construction_inputs_are_checked_against_their_kind_and_relation() {
     origin["role"]["subject"] = json!("origin");
     let mut reversed = input("offset", at_a(), Some(length(1.0)));
     reversed["reversed"] = json!(true);
-    for (operation, text) in [
-        (point(vec![origin]), "has a Origin subject"),
+    for (operation, rule) in [
+        (point(vec![origin]), "design.construction-subject"),
         (
             plane_datum(construction(vec![input("offset", at_a(), None)])),
-            "has a value it does not take",
+            "design.input-construction-value-does-not-take",
         ),
         (
             plane_datum(construction(vec![input(
@@ -385,21 +398,24 @@ fn construction_inputs_are_checked_against_their_kind_and_relation() {
                 at_a(),
                 Some(length(1.0)),
             )])),
-            "occurs on a plane construction",
+            "design.input-occurs-construction",
         ),
-        (plane_datum(construction(vec![reversed])), "states reversed"),
+        (
+            plane_datum(construction(vec![reversed])),
+            "design.input-states-reversed",
+        ),
         (
             plane_datum(construction(Vec::new())),
-            "no input, no step, and no resolved value",
+            "design.construction-no-input-no-step-no",
         ),
         (
             plane_datum(construction(vec![json!({})])),
-            "an input with neither a reference nor a value",
+            "design.construction-input-neither-reference-nor-value",
         ),
     ] {
         let mut features = planes();
         features[1] = feature("b", operation);
-        assert_finding(&timeline(features), Check::Design, Severity::Error, text);
+        assert_finding(&timeline(features), Check::Design, Severity::Error, rule);
     }
     let mut features = planes();
     let mut flipped = construction(vec![input("offset", at_a(), Some(length(1.0)))]);
@@ -407,8 +423,18 @@ fn construction_inputs_are_checked_against_their_kind_and_relation() {
     flipped["solution"] = json!(0);
     features[1] = feature("b", plane_datum(flipped));
     let ir = timeline(features);
-    assert_finding(&ir, Check::Design, Severity::Error, "literal false");
-    assert_finding(&ir, Check::Design, Severity::Error, "solution is 0");
+    assert_finding(
+        &ir,
+        Check::Design,
+        Severity::Error,
+        "design.flip-step-literal-false-absent",
+    );
+    assert_finding(
+        &ir,
+        Check::Design,
+        Severity::Error,
+        "design.construction-solution-0-counts-1",
+    );
 }
 
 #[test]
@@ -440,7 +466,7 @@ fn a_built_centroid_reference_is_admitted() {
     assert!(
         !findings
             .iter()
-            .any(|finding| finding.message.contains("nested construction")),
+            .any(|finding| finding.rule.as_str() == "design.nested-construction-reference-input"),
         "{findings:#?}"
     );
 }
@@ -463,7 +489,7 @@ fn a_resolved_plane_whose_axes_are_not_perpendicular_is_an_error() {
         &timeline(features),
         Check::Design,
         Severity::Error,
-        "not perpendicular",
+        "design.construction-resolved-values",
     );
 }
 
@@ -487,7 +513,7 @@ fn a_container_result_is_the_result_of_an_ordered_container() {
         &timeline(vec![combine(&key("container", "missing"))]),
         Check::Design,
         Severity::Error,
-        "a pick names a result's container that does not exist",
+        "design.pick-names-does-not-exist",
     );
     let mut unordered = ir;
     let Container::Ordered { id, members, .. } = unordered.design.containers[0].clone() else {
@@ -503,7 +529,7 @@ fn a_container_result_is_the_result_of_an_ordered_container() {
         &unordered,
         Check::Design,
         Severity::Error,
-        "which is not an ordered container",
+        "design.principal-pick-names-container-not-ordered",
     );
 }
 
@@ -522,7 +548,7 @@ fn a_principal_entity_a_datum_restates_is_picked_through_the_datum() {
         &timeline(features.clone()),
         Check::Design,
         Severity::Error,
-        "picks that feature as Datum",
+        "design.pick-names-principal-datum-feature-restates",
     );
     features[2] = feature(
         "c",
@@ -536,7 +562,7 @@ fn a_principal_entity_a_datum_restates_is_picked_through_the_datum() {
         &timeline(features),
         Check::Design,
         Severity::Error,
-        "already restates",
+        "design.datum-feature-restates-principal-datum-feature",
     );
 }
 
@@ -586,7 +612,7 @@ fn a_principal_container_is_of_the_scope_that_spans_the_picks_definition() {
         &ir,
         Check::Design,
         Severity::Error,
-        "not an ordered container of the scope that spans its definition",
+        "design.principal-pick-names-container-not-ordered",
     );
 }
 
@@ -613,7 +639,7 @@ fn a_coordinates_reference_picks_a_frame_first() {
         &timeline(features),
         Check::Design,
         Severity::Error,
-        "does not pick a frame first",
+        "design.coordinates-reference-does-not-pick-frame",
     );
 }
 
@@ -628,7 +654,7 @@ fn a_pinned_position_that_does_not_resolve_is_an_error() {
         &timeline(features),
         Check::Design,
         Severity::Error,
-        "does not resolve",
+        "design.selection-pinned-position-does-not-resolve",
     );
 }
 
@@ -674,7 +700,7 @@ fn a_group_member_is_pinned_only_after_a_member_with_a_result_of_its_own() {
         &grouped(pinned_after("feature", &key("feature", "a"))),
         Check::Design,
         Severity::Error,
-        "with no result of its own in any configuration",
+        "design.position-after-member-without-result",
     );
     let mut ir = grouped(pinned_after("feature", &key("feature", "a")));
     ir.design.features[0].definition.operation =
@@ -720,13 +746,11 @@ fn a_group_member_attached_to_a_stateless_member_orders_it_before_its_picks() {
         &cycle,
         Check::Design,
         Severity::Warning,
-        "depend on each other in a cycle",
+        "design.features-depend-each-other-cycle",
     );
     assert!(!findings(&cycle).iter().any(|finding| {
         finding.severity == Severity::Error
-            && finding
-                .message
-                .contains("does not depend-order before its anchor")
+            && finding.rule.as_str() == "design.pick-names-feature-does-not-depend"
     }));
 }
 
@@ -796,13 +820,13 @@ fn a_group_member_is_not_pinned_after_a_container() {
         &ir,
         Check::Design,
         Severity::Error,
-        "is pinned to a state other than another member's result",
+        "design.selection-member-unordered-container-pinned-state",
     );
     assert_finding(
         &grouped(pinned_after("container", &key("container", "timeline"))),
         Check::Design,
         Severity::Error,
-        "pinned to a position that does not resolve",
+        "design.selection-pinned-position-does-not-resolve",
     );
 }
 
@@ -819,7 +843,7 @@ fn a_linked_datum_states_no_link_source() {
         &timeline(features),
         Check::Design,
         Severity::Error,
-        "states a source",
+        "design.linked-datum-link-states-source-construction",
     );
 }
 
@@ -840,7 +864,7 @@ fn an_occurrence_path_with_an_occurrence_after_a_native_step_is_an_error() {
         &timeline(features),
         Check::Design,
         Severity::Error,
-        "after a Native step",
+        "design.occurrence-path-names-occurrence-after-native",
     );
 }
 
@@ -895,7 +919,12 @@ fn name_tables_are_checked_in_their_states() {
     let entry = entries.values_mut().next().unwrap();
     entry.name = Some(generated("edge", "a"));
     ir.design.names = entries.into();
-    assert_finding(&ir, Check::Design, Severity::Error, "not the entity's kind");
+    assert_finding(
+        &ir,
+        Check::Design,
+        Severity::Error,
+        "design.name-derives-kind-not-entity-kind",
+    );
 
     let mut ir = named_cube();
     let mut entries = ir.design.names.entries().clone();
@@ -907,12 +936,17 @@ fn name_tables_are_checked_in_their_states() {
         },
     );
     ir.design.names = entries.into();
-    assert_finding(&ir, Check::Design, Severity::Error, "does not hold");
     assert_finding(
         &ir,
         Check::Design,
         Severity::Error,
-        "neither a name nor a native name",
+        "design.name-entry-names-entity-does-not",
+    );
+    assert_finding(
+        &ir,
+        Check::Design,
+        Severity::Error,
+        "design.name-entry-holds-neither-name-nor",
     );
 
     let mut ir = named_cube();
@@ -922,7 +956,12 @@ fn name_tables_are_checked_in_their_states() {
     let entry = entries.values_mut().next().unwrap();
     entry.name = Some(generated("face", "b"));
     ir.design.names = entries.into();
-    assert_finding(&ir, Check::Design, Severity::Error, "does not depend on");
+    assert_finding(
+        &ir,
+        Check::Design,
+        Severity::Error,
+        "design.name-mentions-feature-named-state-does",
+    );
 }
 
 #[test]
@@ -940,7 +979,7 @@ fn instance_names_and_hole_roles_name_the_features_that_make_them() {
         &ir,
         Check::Design,
         Severity::Error,
-        "names no implicit copy",
+        "design.instance-name-feature-names-no-implicit",
     );
 
     let mut ir = named_cube();
@@ -952,7 +991,12 @@ fn instance_names_and_hole_roles_name_the_features_that_make_them() {
         "role": {"kind": "hole", "value": "bore_wall"}
     }})));
     ir.design.names = entries.into();
-    assert_finding(&ir, Check::Design, Severity::Error, "not a hole's face");
+    assert_finding(
+        &ir,
+        Check::Design,
+        Severity::Error,
+        "design.hole-role-name-feature-not-hole",
+    );
 }
 
 fn current_pick(target: PickTarget) -> Picked {
@@ -998,7 +1042,7 @@ fn a_publication_states_a_pick_or_no_target() {
         &publishing(Some(current_pick(PickTarget::Native { within: None }))),
         Check::Design,
         Severity::Error,
-        "neither a native name nor a witness",
+        "design.native-pick-carries-neither-native-name",
     );
 }
 
@@ -1023,7 +1067,7 @@ fn a_limit_of_a_publication_target_is_a_pick_of_the_design() {
         }),
         Check::Design,
         Severity::Error,
-        "a SketchRegion's outer boundary is empty",
+        "design.sketchregion-outer-boundary-empty",
     );
     let bore = from(json!({"kind": "generated", "value": {
         "kind": "face",
@@ -1034,7 +1078,7 @@ fn a_limit_of_a_publication_target_is_a_pick_of_the_design() {
         &limited(PickTarget::Entity(bore)),
         Check::Design,
         Severity::Error,
-        "not a hole's face",
+        "design.hole-role-name-feature-not-hole",
     );
 }
 
@@ -1063,7 +1107,12 @@ fn an_entity_pick_matches_a_name_of_its_anchored_state() {
         &mut ir,
         current_pick(PickTarget::Entity(generated("face", "b"))),
     );
-    assert_finding(&ir, Check::Design, Severity::Warning, "matches no entity");
+    assert_finding(
+        &ir,
+        Check::Design,
+        Severity::Warning,
+        "design.entity-pick-name-matches-no-entity",
+    );
 
     for name in [
         TopoName::Generated {
@@ -1086,7 +1135,12 @@ fn an_entity_pick_matches_a_name_of_its_anchored_state() {
             .filter(|finding| finding.severity == Severity::Error)
             .collect();
         assert!(errors.is_empty(), "a lost operand is no Error: {errors:#?}");
-        assert_finding(&ir, Check::Design, Severity::Warning, "lost operand");
+        assert_finding(
+            &ir,
+            Check::Design,
+            Severity::Warning,
+            "design.entity-pick-name-matches-no-entity",
+        );
     }
 
     let mut ir = named_cube();
@@ -1097,13 +1151,12 @@ fn an_entity_pick_matches_a_name_of_its_anchored_state() {
         &ir,
         Check::Design,
         Severity::Error,
-        "not a record of its anchored state",
+        "design.pick-resolved-entity-not-record-anchored",
     );
 }
 
 #[test]
 fn a_current_pick_resolves_in_the_unproduced_bodies_of_its_scope() {
-    let text = "not a record of its anchored state";
     for unproduced in [false, true] {
         let mut ir = named_cube();
         let body = ir.geometry.bodies[0].id.clone();
@@ -1118,9 +1171,9 @@ fn a_current_pick_resolves_in_the_unproduced_bodies_of_its_scope() {
         if unproduced {
             scope.unproduced.insert(body);
         }
-        let refused = findings(&ir)
-            .iter()
-            .any(|finding| finding.message.contains(text));
+        let refused = findings(&ir).iter().any(|finding| {
+            finding.rule.as_str() == "design.pick-resolved-entity-not-record-anchored"
+        });
         assert_eq!(refused, !unproduced);
     }
 }
@@ -1185,11 +1238,8 @@ fn a_witness_body_meets_the_rules_of_one_topology() {
         found
             .iter()
             .any(|finding| finding.severity == Severity::Error
-                && finding.message
-                    == format!(
-                        "witness body: record {}: radial ring crosses edges",
-                        first.id.as_str()
-                    )),
+                && finding.rule.as_str() == "topology.radial-ring-crosses-edges"
+                && finding.message.contains(first.id.as_str())),
         "{found:#?}"
     );
 }
@@ -1311,7 +1361,7 @@ fn a_pick_of_a_component_without_a_scope_and_no_stored_state_is_an_error() {
         &ir,
         Check::Design,
         Severity::Error,
-        "stores no state at its anchor",
+        "design.resolved-without-stored-state",
     );
 }
 
@@ -1397,7 +1447,7 @@ fn an_input_pick_after_a_stateless_feature_resolves_in_the_prior_evaluation() {
         &wrong,
         Check::Design,
         Severity::Error,
-        "not a record of its anchored state",
+        "design.pick-resolved-entity-not-record-anchored",
     );
 
     let mut unstored = ir;
@@ -1406,7 +1456,7 @@ fn an_input_pick_after_a_stateless_feature_resolves_in_the_prior_evaluation() {
         &unstored,
         Check::Design,
         Severity::Error,
-        "stores no state at its anchor",
+        "design.resolved-without-stored-state",
     );
 }
 
@@ -1443,6 +1493,6 @@ fn an_input_pick_before_trailing_stateless_features_matches_current_state() {
         &ir,
         Check::Design,
         Severity::Error,
-        "not a record of its anchored state",
+        "design.pick-resolved-entity-not-record-anchored",
     );
 }
