@@ -353,4 +353,31 @@ mod tests {
             crate::test_support::OTHER
         ));
     }
+
+    #[test]
+    fn a_resource_limit_of_the_second_directory_read_ends_detection() {
+        use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+
+        let bytes = cadmpeg_test_support::compound::compound_fixture();
+        let mut refused = 0;
+        for limit in 0.. {
+            let mut policy = DecodePolicy::default();
+            policy.limits.max_retained_bytes = limit;
+            let read = |detecting: bool| {
+                let arena = DecodeArena::new();
+                let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy)?;
+                if detecting {
+                    detect(&ctx, root).map(|_| ())
+                } else {
+                    CompoundSnapshot::new(&ctx, root).map(|_| ())
+                }
+            };
+            if read(false).is_ok() {
+                break;
+            }
+            assert!(matches!(read(true), Err(CodecError::ResourceLimit(_))));
+            refused += 1;
+        }
+        assert!(refused > 0);
+    }
 }

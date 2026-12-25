@@ -17,7 +17,9 @@ use crate::entities::surfaces::surface_boundary_is_closed;
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edge_ranges::{edges_with_directed_uses, state_edge_ranges};
+use cadmpeg_ir::codec::write::edge_ranges::{
+    edges_with_directed_uses, state_edge_ranges, EdgeRangeNotes,
+};
 use cadmpeg_ir::codec::write::required_edge_ends;
 use cadmpeg_ir::codec::write::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
 use cadmpeg_ir::codec::write::{
@@ -717,10 +719,10 @@ fn synthesize(
         ir,
         |edge| directed.contains(&edge.id),
         " model length units",
-        [
-            |text| IgesLossCode::VertexToleranceWidened.note(text),
-            |text| IgesLossCode::WriterEdgeRangeAssumed.note(text),
-        ],
+        &EdgeRangeNotes {
+            widened: |text| IgesLossCode::VertexToleranceWidened.note(text),
+            assumed: |text| IgesLossCode::WriterEdgeRangeAssumed.note(text),
+        },
         &mut range_losses,
     )?;
     let lowering =

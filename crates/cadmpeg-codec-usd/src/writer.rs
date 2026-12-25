@@ -38,8 +38,10 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::{
-    edge_ranges::state_edge_ranges, target::ResolvedWrite, ArenaCoverage, ArenaDisposition,
-    ArenaDispositions, Consumption, EncodeInput, ExportBody, NativeDispositions, WritePath,
+    edge_ranges::{state_edge_ranges, EdgeRangeNotes},
+    target::ResolvedWrite,
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption, EncodeInput, ExportBody,
+    NativeDispositions, WritePath,
 };
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
@@ -230,10 +232,10 @@ pub(crate) fn plan(
         cageless.as_ref().unwrap_or(input.ir),
         |_| false,
         " mm",
-        [
-            |text| UsdLossCode::ExportVertexToleranceWidened.note(text),
-            |text| UsdLossCode::ExportEdgeRangeAssumed.note(text),
-        ],
+        &EdgeRangeNotes {
+            widened: |text| UsdLossCode::ExportVertexToleranceWidened.note(text),
+            assumed: |text| UsdLossCode::ExportEdgeRangeAssumed.note(text),
+        },
         &mut range_losses,
     )?;
     let written = ranged.as_ref();

@@ -29,6 +29,6 @@ pub fn crate_layer(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<(), CodecE
 
 /// Exercise package admission and the root layer reader.
 pub fn package(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<(), CodecError> {
-    let mut source = crate::usdz::source::source(ctx, root)?;
+    let mut source = crate::usdz::source::source(ctx, root, None)?;
     crate::usdz::source::parse(ctx, &mut source).map(|_| ())
 }

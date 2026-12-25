@@ -152,10 +152,17 @@ impl EdgeRangePlan {
     }
 }
 
+/// How a writer reports what stating the edge ranges changed.
+pub struct EdgeRangeNotes {
+    /// The entry of a vertex whose tolerance was raised.
+    pub widened: fn(String) -> LossNote,
+    /// The entry of an edge whose arc was chosen.
+    pub assumed: fn(String) -> LossNote,
+}
+
 /// `ir` with a range stated for each edge whose curve and vertices fix one
 /// (CADIR §3.4), for a writer that stores the range each edge's curve runs
-/// over. `losses` receives the report entries of the plan: `widened` makes the
-/// one of a raised vertex tolerance and `assumed` the one of a chosen arc.
+/// over. `losses` receives the report entries of the plan, which `notes` makes.
 /// `unit` follows each distance, with its leading space.
 ///
 /// # Errors
@@ -166,7 +173,7 @@ pub fn state_edge_ranges<'ir>(
     ir: &'ir CadIr,
     names_edge_uses: impl Fn(&Edge) -> bool,
     unit: &str,
-    [widened, assumed]: [fn(String) -> LossNote; 2],
+    notes: &EdgeRangeNotes,
     losses: &mut Vec<LossNote>,
 ) -> Result<Cow<'ir, CadIr>, CodecError> {
     let index = ModelIndex::new_model_only(ir);
@@ -175,11 +182,11 @@ pub fn state_edge_ranges<'ir>(
     };
     losses.extend(
         plan.widened_texts(unit)
-            .map(|(vertex, text)| widened(format!("vertex {vertex}: {text}"))),
+            .map(|(vertex, text)| (notes.widened)(format!("vertex {vertex}: {text}"))),
     );
     losses.extend(
         plan.assumed_arc_texts()
-            .map(|(edge, text)| assumed(format!("edge {edge}: {text}"))),
+            .map(|(edge, text)| (notes.assumed)(format!("edge {edge}: {text}"))),
     );
     losses.extend(plan.off_curve_loss(unit));
     let mut ranged = ir.clone();

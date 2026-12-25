@@ -197,7 +197,7 @@ fn ambiguity(
 
 /// The first [`SHOWN`] of `items` as `text` writes them, and the count of the
 /// rest.
-fn listed<T>(items: &[T], text: impl Fn(&T) -> String) -> String {
+pub(crate) fn listed<T>(items: &[T], text: impl Fn(&T) -> String) -> String {
     let mut shown: Vec<String> = items.iter().take(SHOWN).map(text).collect();
     if items.len() > SHOWN {
         shown.push(format!("and {} more", items.len() - SHOWN));

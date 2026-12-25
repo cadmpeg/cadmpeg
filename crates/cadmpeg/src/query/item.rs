@@ -195,7 +195,6 @@ fn did_you_mean(requested: &str, addressable: &[String]) -> Option<String> {
         .iter()
         .map(String::as_str)
         .filter(|candidate| last_segment(candidate).to_ascii_lowercase() == needle)
-        .take(crate::selection::SHOWN)
         .collect();
     let matches = if !exact.is_empty() || needle.len() < 3 {
         exact
@@ -207,14 +206,12 @@ fn did_you_mean(requested: &str, addressable: &[String]) -> Option<String> {
                 let cand = last_segment(candidate).to_ascii_lowercase();
                 cand.contains(&needle) || (cand.len() >= 3 && needle.contains(&cand))
             })
-            .take(crate::selection::SHOWN)
             .collect()
     };
-    if matches.is_empty() {
-        None
-    } else {
-        Some(format!("did you mean: {}?", matches.join(", ")))
-    }
+    (!matches.is_empty()).then(|| {
+        let shown = crate::selection::listed(&matches, |name| (*name).to_owned());
+        format!("did you mean: {shown}?")
+    })
 }
 
 /// One `PATH=VALUE` equality predicate.

@@ -335,7 +335,7 @@ pub(crate) fn load<'a>(
                 resolved.insert(asset, *index);
                 continue;
             }
-            let mut source = match crate::usdz::source::source(ctx, named.view) {
+            let mut source = match crate::usdz::source::source(ctx, named.view, Some(&asset)) {
                 Ok(source) => source,
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {

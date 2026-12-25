@@ -334,7 +334,7 @@ Detection reads the byte prefix only. A bare stream that opens with a valid `;; 
 | Code | Meaning |
 | ---- | ------- |
 | `edrawings/source.dialect-unverified` | The stream version is none of `18.00`, `19.00`, `19.10`, and `20.90`. |
-| `edrawings/container.directory-recovered` | The ZIP central directory was unreadable. |
+| `edrawings/container.directory-recovered` | The ZIP central directory of the package or of `Attachments.zip` was unreadable. The members come from their local headers. |
 | `edrawings/container.duplicate-member` | Repeated ZIP central entry names carry differing metadata or payloads; the first declaration was kept. |
 | `edrawings/stream.trailing-bytes` | Bytes other than one zero byte follow the zlib stream, a trailing `[` user-data block failed framing checks and ended the walk, or a revision 44 or later header block fell back after tail framing failed (§3.4). |
 | `edrawings/model.no-geometry` | The model stream has no instance with a body that the decoder could build. |
