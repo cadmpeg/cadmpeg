@@ -1805,19 +1805,6 @@ fn append_legacy_brep(
             }
         }
     }
-    for (index, root) in roots.iter().copied().enumerate() {
-        let (_, loop_index, trim_index) = trim_paths[index];
-        let trim = &brep.faces[trim_paths[index].0].loops[loop_index].trims[trim_index];
-        for endpoint in 0..2 {
-            let slot = if trim.reversed {
-                1 - endpoint
-            } else {
-                endpoint
-            };
-            disjoint_set::union(&mut endpoint_parents, index * 2 + endpoint, root * 2 + slot);
-        }
-    }
-
     let mut class_samples = BTreeMap::<usize, Vec<(Point3, f64)>>::new();
     for root in &group_roots {
         let points = group_points[root];
@@ -4372,6 +4359,43 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(edge_endpoints[0].0, edge_endpoints[3].1);
         assert_ne!(edge_endpoints[0].0, edge_endpoints[2].0);
+    }
+
+    #[test]
+    fn v1_edge_against_its_trim_keeps_its_two_ends_apart() {
+        let corners = [
+            [0.0_f64, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let trims = [
+            legacy_trim(corners[0], corners[1], 1),
+            legacy_trim_with(
+                1,
+                true,
+                &legacy_line(corners[1], corners[2], 2),
+                Some(&legacy_line(corners[2], corners[1], 3)),
+            ),
+            legacy_trim(corners[2], corners[3], 1),
+            legacy_trim(corners[3], corners[0], 1),
+        ];
+        let result = sealed_v1(
+            &legacy_face_archive_of(&trims, &[]),
+            "a V1 face with an edge that runs against its trim",
+        );
+        let geometry = &result.ir().geometry;
+        assert_eq!(geometry.edges.len(), 4);
+        let mut points = geometry
+            .points
+            .iter()
+            .map(|point| {
+                let point = point.position().get();
+                [point.x, point.y, point.z]
+            })
+            .collect::<Vec<_>>();
+        points.sort_by(|left, right| left.partial_cmp(right).expect("finite points"));
+        assert_eq!(points, [corners[0], corners[3], corners[1], corners[2]]);
     }
 
     #[test]
