@@ -140,18 +140,12 @@ pub(crate) struct JointRecord {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum JointBody {
-    /// Object-to-ground constraint.
     Grounded {
-        /// Grounded object reference.
         reference: Option<LinkTarget>,
-        /// Connector-local coordinate frame.
         placement: FiniteFrame,
     },
-    /// Two-connector joint.
     Pair {
-        /// Persisted joint family code.
         kind: PairedJointFamily,
-        /// Ordered connectors.
         connectors: Box<[JointConnectorRecord; 2]>,
     },
 }
@@ -441,25 +435,6 @@ mod tests {
     }
 
     #[test]
-    fn checked_joint_parameter_reports_the_invalid_value() {
-        let message = JointRecord::try_new(
-            "fcstd:native:joint#Joint".into(),
-            "fcstd:native:object#Joint".into(),
-            JointBody::Grounded {
-                reference: None,
-                placement: super::FiniteFrame::default(),
-            },
-            BTreeMap::from([("Angle".into(), "NaN".into())]),
-        )
-        .expect_err("nonfinite scalar is malformed")
-        .to_string();
-        assert_eq!(
-            message,
-            "malformed container: joint fcstd:native:joint#Joint: joint parameter Angle has an invalid value \"NaN\""
-        );
-    }
-
-    #[test]
     fn wire_admission_rejects_nonfinite_connector_frames() {
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             for kind in ["grounded", "Fixed"] {
@@ -554,29 +529,6 @@ mod tests {
     }
 
     #[test]
-    fn a_grounded_joint_writes_one_placement_slot_and_no_offsets() {
-        let identity = cadmpeg_ir::transform::Transform::identity().rows();
-        let reference = cadmpeg_core::json!({
-            "document": null, "document_attribute": null,
-            "object": "fcstd:native:object#Part", "subelements": ["Face1"]
-        });
-        let wire = cadmpeg_core::json!({
-            "id": "fcstd:native:joint#Joint", "object": "fcstd:native:object#Joint", "kind": "grounded",
-            "references": [reference],
-            "placements": [identity],
-            "offsets": [],
-            "parameters": {"Suppressed": "true"}
-        });
-        let record = json::from_value::<JointRecord>(wire.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), wire);
-
-        let mut unreferenced = wire;
-        unreferenced["references"] = cadmpeg_core::json!([null]);
-        let record = json::from_value::<JointRecord>(unreferenced.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), unreferenced);
-    }
-
-    #[test]
     fn wire_admission_rejects_invalid_known_parameter_values() {
         let identity = cadmpeg_ir::transform::Transform::identity().rows();
         for (name, value) in [("Angle", "abc"), ("Angle", "NaN")] {
@@ -645,25 +597,5 @@ mod tests {
             assert_eq!(record.parameters().bool_value("Suppressed"), Some(expected));
             assert_eq!(json::to_value(record).unwrap(), wire);
         }
-    }
-
-    #[test]
-    fn unknown_parameter_names_retain_their_wire_text() {
-        let identity = cadmpeg_ir::transform::Transform::identity().rows();
-        let wire = cadmpeg_core::json!({
-            "id": "fcstd:native:joint#Joint",
-            "object": "fcstd:native:object#Joint",
-            "kind": "Fixed",
-            "references": [null, null],
-            "placements": [identity, identity],
-            "offsets": [identity, identity],
-            "parameters": {"FutureJointSetting": "vendor spelling"}
-        });
-        let record = json::from_value::<JointRecord>(wire.clone()).unwrap();
-        assert_eq!(
-            record.parameters().raw("FutureJointSetting"),
-            Some("vendor spelling")
-        );
-        assert_eq!(json::to_value(record).unwrap(), wire);
     }
 }

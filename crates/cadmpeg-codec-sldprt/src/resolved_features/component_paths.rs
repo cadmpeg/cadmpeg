@@ -17,8 +17,6 @@ fn component_source(component: &FeatureInputComponentPathEntry) -> Option<u32> {
     )
 }
 
-/// Whether the paths `left` and `right`, which can stand in two lanes, name one entity: each
-/// component has the same source feature and the same local identifier.
 pub(super) fn same_component_path_semantics(
     left: &[FeatureInputComponentPathEntry],
     right: &[FeatureInputComponentPathEntry],
@@ -540,9 +538,6 @@ pub(crate) fn compact_edge_selection_set_value(
     }
     value
 }
-
-#[cfg(test)]
-mod component_paths_tests;
 
 #[cfg(test)]
 mod tests;

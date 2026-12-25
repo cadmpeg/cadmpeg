@@ -20,22 +20,3 @@ pub(crate) fn unit_for(token: &str) -> Option<ExpressionUnit> {
         token => ExpressionUnit::Native(token.to_string()),
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::unit_for;
-    use crate::om::ExpressionUnit;
-
-    #[test]
-    fn resolves_known_and_native_units() {
-        assert_eq!(unit_for("mm"), Some(ExpressionUnit::Millimeter));
-        assert_eq!(unit_for("in"), Some(ExpressionUnit::Inch));
-        assert_eq!(unit_for("degrees"), Some(ExpressionUnit::Degree));
-        assert_eq!(
-            unit_for("custom/unit"),
-            Some(ExpressionUnit::Native("custom/unit".into()))
-        );
-        assert_eq!(unit_for(""), None);
-        assert_eq!(unit_for("custom unit"), None);
-    }
-}

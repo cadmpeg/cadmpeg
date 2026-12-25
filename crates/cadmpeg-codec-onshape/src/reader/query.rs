@@ -184,9 +184,7 @@ pub(crate) fn resolved(query: &Value) -> Reading<Value> {
 #[derive(Clone)]
 struct Expanded {
     value: Value,
-    /// The length of the compact JSON form.
     bytes: usize,
-    /// The container levels under the value's own.
     height: usize,
 }
 

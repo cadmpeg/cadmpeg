@@ -17,9 +17,7 @@ const MINOR: f64 = 2.0;
 
 #[derive(Clone, Copy)]
 enum Place {
-    /// The circle about the axis at tube angle `v`; its parameter is `u`.
     Parallel(f64),
-    /// The tube circle at angle `u` about the axis; its parameter is `−v`.
     Meridian(f64),
 }
 

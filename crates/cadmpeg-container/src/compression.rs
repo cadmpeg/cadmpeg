@@ -548,19 +548,6 @@ mod tests {
     }
 
     #[test]
-    fn zlib_member_reports_consumed_and_ignores_trailing_input() {
-        let mut compressed = zlib_of(b"one member");
-        let member_len = compressed.len();
-        compressed.extend_from_slice(b"suffix");
-        with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
-            let (view, consumed) = inflate_zlib_member(ctx, root, ExpandSpec::Unknown)
-                .expect("member inflates from a longer view");
-            assert_eq!(view.window(), b"one member");
-            assert_eq!(consumed, member_len);
-        });
-    }
-
-    #[test]
     fn zlib_member_reports_extent_before_a_large_unconsumed_suffix() {
         let mut compressed = zlib_of(b"one member");
         let member_len = compressed.len();

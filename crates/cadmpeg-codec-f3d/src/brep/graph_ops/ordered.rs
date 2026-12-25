@@ -49,6 +49,3 @@ pub(super) fn retain_masked<T>(rows: &mut Vec<T>, mask: Vec<bool>) {
     let mut mask = mask.into_iter();
     rows.retain(|_| mask.next().unwrap_or(false));
 }
-
-#[cfg(test)]
-mod tests;

@@ -175,9 +175,7 @@ impl Drop for Probing {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Floats {
-    /// Refused, as canonical JSON refuses it.
     Refused,
-    /// Written as `null`, as `serde_json` writes it.
     Null,
 }
 
@@ -254,13 +252,11 @@ pub(crate) fn probe_with_workers(
 
 #[derive(Debug)]
 struct Open {
-    /// The admission levels the compound holds while open.
     guards: usize,
     /// The compound is a variant, which `serde_json` writes inside an object
     /// that holds the variant's name.
     variant: bool,
     body: Body,
-    /// The elements or members written so far.
     written: usize,
 }
 
@@ -268,7 +264,6 @@ struct Open {
 enum Body {
     Array,
     Object,
-    /// Stored JSON text written as it is.
     Raw,
 }
 
@@ -277,7 +272,6 @@ struct Probe<'c, 'i> {
     floats: Floats,
     headroom: Option<u64>,
     local_depth: u64,
-    /// The JSON containers open at this point.
     depth: usize,
     places: Places,
     open: Vec<Open>,

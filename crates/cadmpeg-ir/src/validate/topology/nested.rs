@@ -13,25 +13,10 @@ use crate::validate::referential_integrity::check_typed_references;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::validate) enum NestRules {
-    /// The rules a decoder's reading of one body passes: coedge pairing, shell
-    /// connectivity, wire topology, and edge ends, after the identity,
-    /// reference, and typed reference checks of a closed nest.
     Admission,
-    /// Every rule of part 10 on one topology. With `caches`, each procedural
-    /// curve is also compared with its solved carrier (Caches, K2).
-    All {
-        /// Whether procedural curves are compared with their solved carriers.
-        caches: bool,
-    },
+    All { caches: bool },
 }
 
-/// The findings of `rules` on one `Topology` that `document` holds outside
-/// its current geometry: a resolved state or a witness body, or that a
-/// decoder reads. The topology is checked as the geometry of a document of
-/// its own, at `document`'s tolerances (part 10, Coincidence). A nest
-/// `closed` over its own references, with the keys of the `File` definitions
-/// of `document`, also has its identities, their order, and every reference
-/// of its records checked.
 pub(in crate::validate) fn check(
     ctx: &DecodeContext<'_>,
     document: NativeView<'_>,

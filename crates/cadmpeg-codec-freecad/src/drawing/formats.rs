@@ -21,9 +21,7 @@ enum Form {
     Real,
     Bool,
     Text,
-    /// The attributes `X`, `Y`, and `Z`.
     Vector,
-    /// One child element for each text.
     Texts,
 }
 

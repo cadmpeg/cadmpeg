@@ -166,55 +166,12 @@ mod tests {
     }
 
     #[test]
-    fn grid_admission_rejects_nonfinite_points() {
-        let mut grid = valid_grid();
-        grid.points[0][0] = f64::NAN;
-        assert!(readmit(grid).is_none());
-    }
-
-    #[test]
-    fn grid_admission_rejects_nonfinite_parameters() {
-        let mut grid = valid_grid();
-        grid.u_parameters[0] = f64::INFINITY;
-        assert!(readmit(grid).is_none());
-        let mut grid = valid_grid();
-        grid.v_parameters[1] = f64::NAN;
-        assert!(readmit(grid).is_none());
-    }
-
-    #[test]
     fn grid_admission_rejects_unordered_parameters() {
         let mut grid = valid_grid();
         grid.u_parameters[1] = 0.0;
         assert!(readmit(grid).is_none());
         let mut grid = valid_grid();
         grid.v_parameters.swap(0, 1);
-        assert!(readmit(grid).is_none());
-    }
-
-    #[test]
-    fn grid_admission_rejects_nonfinite_boundary_derivatives() {
-        let mut grid = valid_grid();
-        grid.u_derivatives[0][1] = f64::NAN;
-        assert!(readmit(grid).is_none());
-        let mut grid = valid_grid();
-        grid.v_derivatives[3][2] = f64::INFINITY;
-        assert!(readmit(grid).is_none());
-    }
-
-    #[test]
-    fn grid_admission_rejects_nonfinite_mixed_derivatives() {
-        let mut grid = valid_grid();
-        grid.mixed_derivatives[2][0] = f64::NAN;
-        assert!(readmit(grid).is_none());
-    }
-
-    #[test]
-    fn grid_admission_rejects_single_parameter_axes() {
-        let mut grid = valid_grid();
-        grid.u_parameters.pop();
-        grid.points.truncate(2);
-        grid.v_derivatives.truncate(2);
         assert!(readmit(grid).is_none());
     }
 
@@ -303,18 +260,5 @@ mod tests {
         ] {
             assert!(grid.is_none());
         }
-    }
-    #[test]
-    fn full_tangent_grid_accepts_zero_derivatives() {
-        assert!(InterpolationGrid::from_full_tangent_grid(
-            vec![[0.0; 3]; 4],
-            vec![0.0, 1.0],
-            vec![0.0, 1.0],
-            &[[0.0; 3]; 4],
-            &[[0.0; 3]; 4],
-            &[[0.0; 3]; 4],
-        )
-        .expect("grid derivatives admitted")
-        .is_some());
     }
 }

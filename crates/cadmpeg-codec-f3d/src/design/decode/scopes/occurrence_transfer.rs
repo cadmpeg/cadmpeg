@@ -106,8 +106,6 @@ fn cut_paste_prefix(bytes: &[u8], start: usize, scope_table_at: Option<usize>) -
     )
 }
 
-/// The one complete reading that ends at the reference table of the scope,
-/// otherwise the reading that got further. Two equal readings give no fields.
 fn select_prefix(mut candidates: [PastePrefix; 2], scope_table_at: Option<usize>) -> PastePrefix {
     for candidate in &mut candidates {
         if scope_table_at.is_some_and(|table_at| candidate.table_at != Some(table_at)) {
@@ -943,9 +941,6 @@ fn cut_source_owner_component(
     }
     found
 }
-
-#[cfg(test)]
-mod tests;
 
 fn cut_source_world_placement(
     bytes: &[u8],

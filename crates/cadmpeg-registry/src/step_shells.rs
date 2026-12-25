@@ -95,12 +95,9 @@ fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
         .collect()
 }
 
-/// A shell without a role of its own.
 #[derive(Debug, Clone)]
 struct UncertainShell {
     reason: String,
-    /// The box of the shell, `min` and `max`, where the shell is closed and
-    /// only the volume of a member is missing.
     bounds: Option<[Point3; 2]>,
 }
 
@@ -113,10 +110,8 @@ impl From<String> for UncertainShell {
     }
 }
 
-/// A closed shell whose volume has a certain sign.
 #[derive(Debug, Clone, Copy)]
 struct MeasuredShell {
-    /// Whether the shell bounds material, and not a cavity.
     positive: bool,
     min: Point3,
     max: Point3,
@@ -322,9 +317,6 @@ fn roles(
     })
 }
 
-/// The one uncertain shell of `shells` and then every other shell, where each
-/// other shell has a negative volume and lies in its box. A cavity lies in a
-/// solid, so the uncertain shell is the outer one.
 fn around_every_void(
     shells: &[ShellId],
     measured: &BTreeMap<&ShellId, Result<MeasuredShell, UncertainShell>>,
@@ -357,9 +349,6 @@ fn around_every_void(
     })
 }
 
-/// A shell of positive volume in the box of another one with no cavity shell
-/// between them, and that other shell. The inner one can be a cavity whose
-/// faces are stated outward.
 fn unseparated<'a>(
     outer: &'a [(&MeasuredShell, Vec<ShellId>)],
     voids: &[(&ShellId, &MeasuredShell)],

@@ -22,9 +22,7 @@ pub(super) struct Points<'a> {
     /// The points by the names that the records give them: an arc that runs
     /// clockwise starts at its start angle.
     stored: CurvePoints<'a>,
-    /// The one entity that each record states.
     records: HashMap<&'a str, Option<&'a Stored>>,
-    /// The stored sketch origin points.
     origins: HashSet<&'a SketchEntityId>,
 }
 

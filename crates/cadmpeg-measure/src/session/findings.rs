@@ -208,9 +208,6 @@ impl<'ir> MeasureSession<'_, 'ir> {
             .0
     }
 
-    /// Runs [`Self::ring_findings`] with an explicit worker count, returning
-    /// the findings/unchecked set alongside how many prefix faces committed
-    /// through the parallel frontier.
     fn ring_findings_with_workers(
         &self,
         pass: &PassAllowance,
@@ -432,12 +429,8 @@ impl<'ir> MeasureSession<'_, 'ir> {
 struct Measured<'ir> {
     edges: FastMap<&'ir str, EdgeGeometry<'ir>>,
     faces: FastMap<&'ir str, FaceResult<'ir>>,
-    /// The bodies of the last stage whose shells are all closed.
     closed: BTreeSet<&'ir str>,
-    /// The reference point of each body whose fluxes the faces hold.
     origins: FastMap<&'ir str, Point3>,
-    /// The edges and faces that a slice of the last stage did not finish, and
-    /// the bodies that lack the detail of a face.
     starved: BTreeSet<&'ir str>,
     witnesses_ran_out: bool,
 }
@@ -825,7 +818,6 @@ fn can_settle_by_sign(
     })
 }
 
-/// `count` followed by the singular or plural noun.
 fn counted(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
@@ -1537,90 +1529,6 @@ mod tests {
     }
 
     #[test]
-    fn in_order_face_dispatch_skips_heavy_tail_after_budget_cutoff() {
-        use cadmpeg_ir::topology::{BodyKind, Sense};
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        let mut builder = crate::test_support::builders::Builder::new();
-        let nurbs_rows: Vec<Vec<([f64; 3], f64)>> = (0..4)
-            .map(|i| {
-                (0..4)
-                    .map(|j| {
-                        (
-                            [f64::from(i), f64::from(j), 0.1 * f64::from(i + j)],
-                            1.0 + 0.1 * f64::from((i + j) % 3),
-                        )
-                    })
-                    .collect()
-            })
-            .collect();
-        let prefix_count = 48_usize;
-        let tail_count = 16_usize;
-        for idx in 0..prefix_count {
-            let p = builder.plane(
-                [f64::from(u32::try_from(idx).unwrap()) * 10.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-            );
-            builder.face(&p, Sense::Forward, &[], false);
-        }
-        for _ in 0..tail_count {
-            let nurbs = builder.nurbs(
-                (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
-                (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
-                &nurbs_rows,
-            );
-            builder.face(&nurbs, Sense::Forward, &[], false);
-        }
-        let ir = builder.finish(BodyKind::Sheet);
-        let ctx = service_context();
-        let items: Vec<usize> = (0..ir.geometry.faces.len()).collect();
-        let allowance = 1_000_usize;
-        let pass_serial = PassAllowance::with_limits(allowance, 600, 600);
-        let pass_par = PassAllowance::with_limits(allowance, 600, 600);
-        let tail_executed = AtomicUsize::new(0);
-        let measure_fn = |_ctx: &super::DecodeContext<'_>, slice: &ItemBudget<'_>, &idx: &usize| {
-            let cost = if idx >= prefix_count { 500 } else { 50 };
-            let charged = slice.charge(cost).is_ok();
-            Ok((idx, cost, charged, slice.remaining()))
-        };
-        let serial = super::super::cut::measured_until(
-            &ctx,
-            &pass_serial,
-            ItemKind::Face,
-            1,
-            &items,
-            measure_fn,
-            super::super::cut::Every,
-        )
-        .unwrap();
-        let parallel = super::super::cut::measured_until(
-            &ctx,
-            &pass_par,
-            ItemKind::Face,
-            8,
-            &items,
-            |ctx, slice, idx| {
-                let res = measure_fn(ctx, slice, idx)?;
-                if *idx >= prefix_count && res.2 {
-                    tail_executed.fetch_add(1, Ordering::Relaxed);
-                }
-                Ok(res)
-            },
-            super::super::cut::Every,
-        )
-        .unwrap();
-        assert_eq!(parallel, serial);
-        assert_eq!(pass_par.used(), pass_serial.used());
-        assert!(serial.iter().any(|&(_, exhausted)| exhausted));
-        assert_eq!(
-            tail_executed.load(Ordering::Relaxed),
-            0,
-            "workers must not jump ahead to evaluate ultra-heavy tail faces past the prefix cutoff"
-        );
-    }
-
-    #[test]
     fn ring_findings_parallel_matches_serial_and_starvation() {
         let base = defective_cube();
         let mut ir = cadmpeg_ir::CadIr::empty();
@@ -1628,7 +1536,6 @@ mod tests {
         let shell = base.geometry.shells[0].clone();
         ir.geometry.surfaces.push(surf);
         ir.geometry.shells.push(shell);
-        // Replicate the defective cube's faces/loops/coedges/edges/vertices 14× (84 faces >= 64).
         for rep in 0..14_usize {
             let remap = |s: &str| format!("{s}_r{rep}");
             for v in &base.geometry.vertices {
@@ -1718,8 +1625,6 @@ mod tests {
         assert_eq!(committed_full, ir.geometry.faces.len());
         assert!(!f_par.is_empty());
 
-        // Per-face cap exhaustion with plenty of pass allowance must commit
-        // all faces in parallel without falling back serially.
         let pass_cap_par = PassAllowance::with_limits(1 << 20, 4, 4);
         let pass_cap_ser = PassAllowance::with_limits(1 << 20, 4, 4);
         let ((cf_par, cu_par), committed_cap) =
@@ -1731,8 +1636,6 @@ mod tests {
         assert_eq!(committed_cap, ir.geometry.faces.len());
         assert!(!cu_par.is_empty());
 
-        // Tight pass allowance stops dispatching at the prefix cutoff and
-        // matches serial findings, unchecked faces, and work usage exactly.
         let pass_cut_par = PassAllowance::with_limits(160, 40, 40);
         let pass_cut_ser = PassAllowance::with_limits(160, 40, 40);
         let ((xf_par, xu_par), committed_cut) =

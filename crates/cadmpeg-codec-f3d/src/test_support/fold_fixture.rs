@@ -20,11 +20,8 @@ pub(crate) struct Line {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Links {
-    /// Each names the angle owner after its line group.
     Agreeing,
-    /// The scope names none.
     Missing,
-    /// Each names the angle owner of the next line, the last that of the first.
     Shifted,
 }
 

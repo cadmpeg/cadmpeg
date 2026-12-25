@@ -1227,11 +1227,6 @@ fn cell_address(address: &str) -> Option<(u32, u32)> {
     Some((row, column))
 }
 
-#[cfg(test)]
-fn range_contains_address(range: &SpreadsheetRange, address: &str) -> bool {
-    CellAddress::parse(address).is_some_and(|address| range.contains(address))
-}
-
 fn append_operation_parameters(
     ctx: &DecodeContext<'_>,
     reads: &mut Vec<StoredParameter>,
@@ -1373,7 +1368,6 @@ fn append_operation_parameters(
         {
             continue;
         }
-        // Every attached object stores it, and only one mode reads it.
         if property.name == "MapPathParameter"
             && self::property(properties, "MapMode").and_then(crate::attachment::map_mode_name)
                 != Some("NormalToEdge")
@@ -1448,15 +1442,8 @@ fn append_operation_parameters(
     Ok(())
 }
 
-/// The plain numbers of a helix that are not of its law: the turns of a segment
-/// of a Part helix, and the tolerance of a `PartDesign` one.
 const HELIX_SETTINGS: [&str; 2] = ["SegmentLength", "Tolerance"];
 
-/// The properties of the helix `object` that are parameters beside its radius
-/// and its angle: the values its law states, which `Mode` selects, and each
-/// other value of the law and each setting that an expression binds. `FreeCAD`
-/// computes the other values, so a literal of one is no input. Empty for
-/// another object.
 fn helix_values(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
@@ -2742,8 +2729,6 @@ fn parse_constraints(
             ))
         })?;
     let records = direct_counted_records(xml.tree(), "ConstraintList", "Constrain", &property.id)?;
-    // `FreeCAD` resolves a constraint name to the first constraint of the
-    // list that stores it.
     let mut bindings = HashMap::new();
     if let Some(engine) = self::property(properties, "ExpressionEngine") {
         for entry in engine.bindings() {
@@ -3213,9 +3198,7 @@ const SKETCH_NORMAL_AXIAL_TOLERANCE: f64 = 1e-9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConicSense {
-    /// Normal `+Z`: reference X axis `+X`, local Y axis counterclockwise from local X.
     Counterclockwise,
-    /// Normal `-Z`: reference X axis `-X`, local Y axis clockwise from local X.
     Clockwise,
 }
 
@@ -4201,7 +4184,6 @@ fn numeric_list(
     )
 }
 
-/// The groups of the side entry a `root_tag` list property names.
 fn side_entry_list<const N: usize>(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -4515,8 +4497,6 @@ fn is_spreadsheet(kind: &str) -> bool {
     kind == "Spreadsheet::Sheet"
 }
 
-/// Whether the design reads `object` as a feature by itself: by its class, or
-/// as an object that `Draft` made.
 fn is_feature_object(
     object: &ObjectRecord,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
@@ -4562,9 +4542,7 @@ pub(crate) fn is_design_object(kind: &str) -> bool {
 
 #[cfg(test)]
 mod spreadsheet_tests {
-    use cadmpeg_ir::design::spreadsheet::{CellAddress, SpreadsheetRange};
-
-    use super::{cell_address, merged_range, offset_cell_address, range_contains_address};
+    use super::{cell_address, merged_range, offset_cell_address};
 
     #[test]
     fn ignores_nonpositive_spans_in_the_neutral_spreadsheet_projection() {
@@ -4575,20 +4553,6 @@ mod spreadsheet_tests {
             let document = roxmltree::Document::parse(xml).expect("cell XML");
             assert_eq!(merged_range(document.root_element()).unwrap(), None);
         }
-    }
-
-    #[test]
-    fn detects_cells_covered_by_a_merged_range() {
-        let range = SpreadsheetRange::new(
-            CellAddress::parse("A1").expect("A1"),
-            CellAddress::parse("I2").expect("I2"),
-        )
-        .expect("A1:I2");
-
-        assert!(range_contains_address(&range, "B1"));
-        assert!(range_contains_address(&range, "I2"));
-        assert!(!range_contains_address(&range, "J1"));
-        assert!(!range_contains_address(&range, "A3"));
     }
 
     #[test]

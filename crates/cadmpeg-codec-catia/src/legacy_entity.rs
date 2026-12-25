@@ -90,9 +90,7 @@ pub(crate) struct LegacySchemaProgram {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LegacySchemaProgramBoundary {
-    /// Fixed vendor footer preceded by the terminal `FE`.
     VendorFooter,
-    /// Validated outer stream directory preceded by the terminal `FE`.
     StreamDirectory,
 }
 
@@ -104,13 +102,10 @@ pub(crate) struct LegacySchemaIdentifier {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LegacyEntityRun {
-    /// Offset of the opening record head's class, when a stream header states
-    /// the run's form.
     opening: Option<usize>,
     pub(crate) catalog_offset: usize,
     pub(crate) schema_program: Option<LegacySchemaProgram>,
     pub(crate) first_identity: LegacyEntityIdentity,
-    /// Remaining identities in source order.
     following_identities: Vec<LegacyEntityIdentity>,
 }
 
@@ -122,10 +117,8 @@ impl LegacyEntityRun {
 
 pub(crate) struct RunStreams<'a> {
     data: &'a [u8],
-    /// The catalog openers of the file, in file order.
     openers: Vec<usize>,
     directory_offset: Option<usize>,
-    /// The streams with an opener whose extents do not abut.
     fragmented: Vec<FragmentedStream>,
 }
 
@@ -179,8 +172,6 @@ impl<'a> RunStreams<'a> {
 
 pub(crate) struct StoredRun<'a> {
     bytes: &'a [u8],
-    /// The stream of a run whose extents do not abut. The offsets of `run`
-    /// count in it.
     stream: Option<&'a FragmentedStream>,
     run: LegacyEntityRun,
     records: OnceCell<Option<DesignRecords<'a>>>,

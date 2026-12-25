@@ -150,26 +150,18 @@ impl<'a> NamedCarriers<'a> {
 }
 
 pub(super) enum SurfaceRecord<'a> {
-    /// A `BLEND_SURF`: a rolling ball of constant radius and circular
-    /// cross-section on two supports about a spine.
     Blend {
         supports: [&'a BlendSupport; 2],
         spine: &'a CurveId,
         signed_radius: f64,
     },
-    /// A `SWEPT_SURF`.
     Swept(&'a LinearSweepSurfaceConstruction),
-    /// A `SPUN_SURF`.
     Spun(&'a AxisRevolutionSurfaceConstruction),
-    /// An `OFFSET_SURF`. It offsets along the support's sense-oriented normal
-    /// with the support's parameterization.
     Offset(&'a OffsetSurfaceConstruction),
 }
 
 pub(super) enum NoRecord {
-    /// XT has no record family for the construction kind.
     Kind,
-    /// The record family `record` has no field for a part of the construction.
     Form {
         record: &'static str,
         reason: &'static str,

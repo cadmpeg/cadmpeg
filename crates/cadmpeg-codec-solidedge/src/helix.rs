@@ -391,13 +391,9 @@ fn helix(
 }
 
 enum TaperSide {
-    /// The field names no object.
     Absent,
-    /// The taper side is retained and resolved.
     Kept,
-    /// The taper side is a native option and the taper applies without it.
     Assumed,
-    /// The field names no `Double Value Object` with a finite value.
     Unread(String),
 }
 

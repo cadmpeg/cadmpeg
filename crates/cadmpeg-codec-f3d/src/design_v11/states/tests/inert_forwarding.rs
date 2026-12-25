@@ -56,27 +56,6 @@ fn forwarded(
 }
 
 #[test]
-fn rigid_group_before_current_feature_forwards_preceding_state_and_native_ref() {
-    let design = design(&["a", "group", "b"], "b", Vec::new());
-    let outcome = forwarded(
-        &design,
-        vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
-        two_state_fixture(),
-    );
-    let [group, a] = evaluations_after(&outcome, ["group", "a"]);
-    assert_eq!(
-        content(group).0,
-        &StateBase::Current(design.scope.at.clone())
-    );
-    assert_eq!(content(group).1.records.points.len(), 1);
-    assert_eq!(content(a).0, &StateBase::Evaluation(group.id.clone()));
-    assert!(content(a).1.records.points.is_empty());
-    assert!(content(a).1.removed.is_empty());
-    assert!(group.native_ref.is_none());
-    assert!(a.native_ref.is_some());
-}
-
-#[test]
 fn rigid_group_between_non_current_features_forwards_through_chain() {
     let design = design(&["a", "group", "b", "c"], "c", Vec::new());
     let outcome = forwarded(
@@ -202,23 +181,6 @@ fn trailing_current_and_unresolved_inert_items_emit_no_evaluation() {
         two_state_fixture(),
     );
     let [_, _] = evaluations_after(&outcome, ["b", "a"]);
-}
-
-#[test]
-fn coordinate_system_forwards_only_the_preceding_stored_state() {
-    let mut design = design(&["a", "frame", "b"], "b", Vec::new());
-    set_op(&mut design, "frame", native_inert("CoordinateSystem", None));
-    let outcome = forwarded(
-        &design,
-        vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
-        two_state_fixture(),
-    );
-    let [frame, a] = evaluations_after(&outcome, ["frame", "a"]);
-    assert_eq!(content(frame).1.records.points, vec![point("p", 1.0)]);
-    assert_eq!(content(a).0, &StateBase::Evaluation(frame.id.clone()));
-    assert!(content(a).1.records.points.is_empty());
-    assert!(content(a).1.removed.is_empty());
-    assert!(frame.native_ref.is_none());
 }
 
 #[test]

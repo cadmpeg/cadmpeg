@@ -21,7 +21,6 @@ const OPERATION_SCOPE: u32 = 105;
 const INLINE_SCOPE_RECORD: u32 = 106;
 const INLINE_MESH_RECORD: u32 = 107;
 const TEXTURE_FILENAME_RECORD: u32 = 108;
-/// The body at list position `n` holds the records from `BODIES + 20 * n`.
 const BODIES: u32 = 200;
 const RECORDS_PER_BODY: u32 = 20;
 
@@ -46,8 +45,6 @@ const INLINE_SCOPE: usize = 17;
 const INLINE_MESH: usize = 18;
 const TEXTURE_FILENAME: usize = 19;
 
-/// Type GUID, base-type GUID, version and add-in of each record type, in the
-/// order of the indices above.
 const TYPES: [(&str, &str, u32, &str); 20] = [
     (
         "A1BAA3F6-4B67-4A0D-BACC-75F38A2230F3",
@@ -173,17 +170,13 @@ const TYPES: [(&str, &str, u32, &str); 20] = [
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BodyScope {
-    /// The import scope, which lists the body.
     Import,
-    /// The scope of an operation that makes the body.
     Operation,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BodyScene {
-    /// The Scene node, which names the Scene state.
     Node,
-    /// The Scene state itself.
     State,
 }
 
@@ -481,8 +474,6 @@ pub(crate) fn f3d_with_mesh_bodies_and_inline_mesh(cases: &[MeshBodyCase]) -> Ve
     archive(cases, true, None)
 }
 
-/// An archive with one mesh body whose texture table names the file
-/// `filename`. The archive holds `image` as that file, where stated.
 pub(crate) fn f3d_with_textured_mesh(filename: &str, image: Option<&[u8]>) -> Vec<u8> {
     archive(
         &[MeshBodyCase::imported(1.0)],

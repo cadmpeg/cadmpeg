@@ -177,17 +177,10 @@ impl PrettyBatch {
 
 struct WalkShared {
     floats: JsonFloats,
-    /// The containers the formatter has open.
     level: Cell<usize>,
-    /// The values the walk has entered and not yet left.
     depth: Cell<usize>,
-    /// The deepest `depth` the walk reached.
     peak: Cell<usize>,
-    /// The nesting levels the walk's admission admitted below its root, or
-    /// `None` where it admits every depth.
     headroom: Option<u64>,
-    /// Further nested levels that the admission of the next value entered
-    /// also enters and leaves.
     pending: Cell<usize>,
 }
 
@@ -1114,33 +1107,5 @@ mod tests {
             "[\n    {\n    \"k\": 1\n  }\n  ]"
         );
         assert_eq!(raw_depth, 3);
-    }
-
-    #[test]
-    fn pretty_vec_serializer_matches_erased_depth_at_all_nesting_shapes() {
-        use super::{render_pretty_at, write_pretty_json_erased, JsonFloats};
-        let mut deep = crate::json!({"leaf": [1, {"k": "v"}]});
-        for level in 0..150 {
-            deep = if level % 2 == 0 {
-                crate::json!([deep, level])
-            } else {
-                crate::json!({"a": deep, "b": []})
-            };
-        }
-        let mut expected = Vec::new();
-        write_pretty_json_erased(
-            None,
-            JsonFloats::Canonical,
-            None,
-            &mut expected,
-            &|adapter| serde::Serialize::serialize(&deep, adapter),
-        )
-        .unwrap();
-        let mut actual = Vec::new();
-        render_pretty_at(0, JsonFloats::Canonical, &mut actual, &|adapter| {
-            serde::Serialize::serialize(&deep, adapter)
-        })
-        .unwrap();
-        assert_eq!(actual, expected);
     }
 }

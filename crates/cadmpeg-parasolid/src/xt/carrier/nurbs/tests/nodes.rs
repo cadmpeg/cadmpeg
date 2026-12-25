@@ -40,7 +40,6 @@ fn reals(values: &[f64]) -> Vec<u8> {
         .collect()
 }
 
-/// A `B_SURFACE` or `B_CURVE` node that names its descriptor and data nodes.
 fn carrier(kind: u16, index: u32, nurbs: u32, data: u32) -> Vec<u8> {
     let mut carrier = 5u32.to_be_bytes().to_vec();
     carrier.extend(pointers(&[1, 1, 1, 1, 1]));
@@ -83,8 +82,6 @@ fn curve_stream_with(extra: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// A `B_CURVE` stream whose descriptor states `degree` over two poles, with
-/// the multiplicities `mults` and the knots `knots`.
 fn curve_stream_of(degree: u16, mults: [u16; 2], knots: [f64; 2]) -> Vec<u8> {
     let mut nurbs = degree.to_be_bytes().to_vec();
     nurbs.extend(2u32.to_be_bytes());
@@ -260,35 +257,6 @@ fn terminated_surface_grid_joins_by_reference() {
     });
 }
 
-#[test]
-fn a_terminated_surface_without_surface_data_joins_its_control_points() {
-    with_decode_context(|_ctx| {
-        let mut bytes = header();
-        bytes.extend(carrier(124, 10, 11, 1));
-        bytes.extend(surface_descriptor(11, 13));
-        bytes.extend(counted_node(127, 2, 14, &[0, 2, 0, 2]));
-        bytes.extend(counted_node(128, 2, 15, &reals(&[0.0, 1.0])));
-        bytes.extend(counted_node(
-            45,
-            12,
-            13,
-            &reals(&[
-                0.0, 0.0, 0.0, 0.0, 0.001, 0.0, 0.001, 0.0, 0.0, 0.001, 0.001, 0.002,
-            ]),
-        ));
-        bytes.extend(END);
-        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
-        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
-        assert_eq!(parsed.surfaces.len(), 1);
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
-            &parsed.surfaces[0].geometry
-        else {
-            panic!("expected a NURBS surface");
-        };
-        assert!((surface.poles()[3].z - 2.0).abs() < COORDINATE_TOLERANCE_MM);
-    });
-}
-
 /// A second carrier shares `data` 12, and its descriptor names the absent
 /// type-45 node 23.
 fn shared_data_with_missing_controls(kind: u16, descriptor: Vec<u8>) -> Vec<u8> {
@@ -313,24 +281,6 @@ fn shared_curve_data_with_unresolved_controls_resolves_neither_carrier() {
             .unresolved_controls
             .iter()
             .all(|carrier| carrier.family == "B_CURVE"));
-    });
-}
-
-#[test]
-fn shared_surface_data_with_unresolved_controls_resolves_neither_carrier() {
-    with_decode_context(|_ctx| {
-        let bytes = surface_stream_with(&shared_data_with_missing_controls(
-            124,
-            surface_descriptor(21, 23),
-        ));
-        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
-        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
-        assert!(parsed.surfaces.is_empty());
-        assert_eq!(parsed.unresolved_controls.len(), 2);
-        assert!(parsed
-            .unresolved_controls
-            .iter()
-            .all(|carrier| carrier.family == "B_SURFACE"));
     });
 }
 

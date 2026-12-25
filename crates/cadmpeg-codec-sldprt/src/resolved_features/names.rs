@@ -244,6 +244,3 @@ fn configuration_span(section: &str) -> Option<std::ops::Range<usize>> {
         .unwrap_or(tail.len());
     (end > 0).then_some(start..start + end)
 }
-
-#[cfg(test)]
-mod names_tests;

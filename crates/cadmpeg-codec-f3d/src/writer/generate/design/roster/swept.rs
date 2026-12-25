@@ -249,21 +249,16 @@ impl Classes {
 
 pub(super) struct Swept<'a> {
     ctx: &'a Context<'a>,
-    /// The feature-family name of the item.
     family: &'a str,
     classes: Classes,
     scope: &'a ScopeRecords,
-    /// The position of the profile's sketch in [`Context::sketches`].
     sketch_index: usize,
     pub(super) sketch: &'a PlannedSketch<'a>,
     pub(super) sketch_records: &'a SketchRecords,
     pub(super) node: u32,
     node_guid: String,
-    /// The scope's first persistent identity `E`.
     identity: u64,
-    /// The item's ordinal among the items of its family, from `1`.
     ordinal: u32,
-    /// The state of an item before the timeline marker.
     state: Option<ItemState>,
     pub(super) stamp: u64,
     pub(super) asset: &'a str,

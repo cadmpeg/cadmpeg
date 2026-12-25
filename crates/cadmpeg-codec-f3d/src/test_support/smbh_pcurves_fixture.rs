@@ -49,38 +49,6 @@ pub(crate) fn synthetic_geometry_with_wrapped_ref_pcurve_smbh() -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn synthetic_geometry_with_inline_pcurve_on_nurbs_surface_smbh() -> Vec<u8> {
-    replace_generated_face_with_nurbs_surface(synthetic_geometry_with_pcurve_smbh())
-}
-
-pub(crate) fn synthetic_inline_pcurve_with_referenced_support_smbh() -> Vec<u8> {
-    let mut bytes = synthetic_geometry_with_inline_pcurve_on_nurbs_surface_smbh();
-    let records = solved_records(&bytes);
-    let asmheader_end = records[0].offset + records[0].len - 1;
-
-    let mut target = vec![0x0f];
-    t_ident(&mut target, "int_int_cur");
-    target.extend_from_slice(&generated_pcurve_block());
-    target.push(0x10);
-    bytes.splice(asmheader_end..asmheader_end, target);
-
-    let opener = bytes
-        .windows(b"\x0f\x0d\x0bexp_par_cur".len())
-        .position(|window| window == b"\x0f\x0d\x0bexp_par_cur")
-        .expect("inline pcurve scope");
-    let close = bytes[opener..]
-        .windows([0x10, 0x0a, 0x0b, 0x0a, 0x0b].len())
-        .position(|window| window == [0x10, 0x0a, 0x0b, 0x0a, 0x0b])
-        .map(|offset| opener + offset)
-        .expect("inline pcurve scope close");
-    let mut reference = vec![0x0f];
-    t_ident(&mut reference, "ref");
-    t_long(&mut reference, 0);
-    reference.push(0x10);
-    bytes.splice(close..close, reference);
-    bytes
-}
-
 fn replace_generated_face_with_nurbs_surface(mut bytes: Vec<u8>) -> Vec<u8> {
     let planar_pcurve = generated_planar_pcurve_block();
     if let Some(offset) = bytes

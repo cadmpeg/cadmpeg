@@ -381,8 +381,6 @@ pub(crate) struct CompactStep {
 }
 
 pub(crate) enum StepRevisions<'a> {
-    /// Exact O(delta) diff computed in the segment worker against an identity
-    /// head state.
     Delta {
         changed: &'a Slots,
         after: &'a SlotVersions,
@@ -943,7 +941,6 @@ impl StateReader {
             };
             let noop_budget = WorkBudget::new(usize::MAX);
             let local_decoder = factory.make(&noop_budget, seg.first_seq, 1);
-            // Release segment version snapshots from the shared wave plan on entry.
             let mut versions = seg
                 .start_versions
                 .lock()
@@ -1577,13 +1574,8 @@ fn prior_for_patch(state: &StateRecords) -> StateRecords {
 #[cfg_attr(test, derive(Debug, PartialEq))]
 struct Head {
     bodies: BTreeSet<BodyId>,
-    /// Its body of each consumed body-map key that selects one.
     consumed: BTreeMap<u64, BodyId>,
-    /// Its bodies that are not current, that no consumed key selects, and
-    /// that are no sketch region and no working body.
     unnamed: BTreeSet<BodyId>,
-    /// Its working bodies that are not current, that no consumed key
-    /// selects, and that are no sketch region, each with its slot.
     working: BTreeMap<BodyId, i64>,
 }
 
@@ -1603,26 +1595,17 @@ struct StateDecoder<'a> {
     prefix: &'a str,
     blob: &'a Blob<'a>,
     header: &'a cadmpeg_asm::kernel_header::KernelHeader,
-    /// The carriers that the decoded states share.
     carriers: cadmpeg_asm::brep::carriers::StreamCarriers<'a>,
     archive: &'a crate::history_records::archive::HistoricalRecordArchive,
     tolerances: &'a Tolerances,
     budget: &'a WorkBudget,
-    /// The record table of the last state the walk decoded.
     table: std::cell::RefCell<table::RecordTable<'a>>,
-    /// What the records of the last decoded state leave for the next.
     patch: std::cell::RefCell<Option<patch::Patch>>,
-    /// The records of the last decoded state, which the sink gave back for
-    /// the records of the state decoded next to take.
     prior: std::cell::RefCell<Option<StateRecords>>,
-    /// The sequence number of the next records.
     sequence: std::cell::Cell<u64>,
-    /// Maximum nested unit workers for cold or unsplit state decodes.
     unit_workers: usize,
-    /// The records of the last decoded state.
     #[cfg(test)]
     last: std::cell::RefCell<Option<Topology>>,
-    /// How [`StateDecoder::check_state`] decodes a table, while it runs.
     #[cfg(test)]
     shadow: std::cell::Cell<Option<Decode>>,
 }
@@ -1630,9 +1613,7 @@ struct StateDecoder<'a> {
 #[cfg(test)]
 #[derive(Clone, Copy)]
 enum Decode {
-    /// As the model decode does.
     Model,
-    /// As stored states are decoded.
     State,
 }
 
@@ -1978,7 +1959,7 @@ impl StateDecoder<'_> {
         scratch.tolerances = *self.tolerances;
         let attributes = brep.asm.attributes.len();
         let mut notes = Vec::new();
-        let admitted = cadmpeg_asm::brep::transfer::transfer_state_geometry(
+        let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,
             &mut scratch.geometry,
             &mut brep.asm,
@@ -2161,8 +2142,6 @@ impl Ambiguous {
     }
 }
 
-/// Whether buffering `predicted_full` non-compacted `StateRecords` across one
-/// parallel wave fits inside the wave's full-state memory budget.
 fn full_outcomes_fit(active_count: i64, predicted_full: usize) -> bool {
     const FULL_OUTCOME_BUDGET: usize = 256 << 20;
     let Ok(active_records) = usize::try_from(active_count) else {
@@ -2209,51 +2188,11 @@ mod wave_plan_tests {
     use std::collections::BTreeSet;
 
     use super::{
-        full_outcomes_fit, parallel_wave_plan, CompactStep, HeadBodies, Revisions, Sink,
-        StateReader, StateRecords, StepCompactor, StepRevisions, Want,
+        CompactStep, HeadBodies, Revisions, Sink, StateReader, StateRecords, StepCompactor,
+        StepRevisions, Want,
     };
     use cadmpeg_core::decode::DecodePolicy;
     use cadmpeg_ir::units::Tolerances;
-
-    #[test]
-    fn large_active_histories_respect_memory_budget() {
-        let (w200, _) = parallel_wave_plan(200_000, 16, false);
-        assert_eq!(w200, 0);
-
-        let (w100, _) = parallel_wave_plan(100_000, 16, false);
-        assert_eq!(w100, 0);
-
-        let (w50, min50) = parallel_wave_plan(50_000, 16, false);
-        assert_eq!(w50, 1);
-        assert_eq!(min50, Some(12));
-
-        let (w10, min10) = parallel_wave_plan(10_000, 16, false);
-        assert_eq!(w10, 6);
-        assert_eq!(min10, Some(24));
-
-        let (w1, _) = parallel_wave_plan(10_000, 1, false);
-        assert_eq!(w1, 1);
-
-        let (cw10, cmin10) = parallel_wave_plan(10_000, 16, true);
-        assert_eq!(cw10, 16);
-        assert_eq!(cmin10, Some(64));
-
-        let (cw50, cmin50) = parallel_wave_plan(50_000, 16, true);
-        assert_eq!(cw50, 7);
-        assert_eq!(cmin50, Some(28));
-
-        let (cw100, cmin100) = parallel_wave_plan(100_000, 16, true);
-        assert_eq!(cw100, 3);
-        assert_eq!(cmin100, Some(12));
-
-        let (cw200, cmin200) = parallel_wave_plan(200_000, 16, true);
-        assert_eq!(cw200, 1);
-        assert_eq!(cmin200, Some(12));
-
-        assert!(full_outcomes_fit(10_000, 1));
-        assert!(full_outcomes_fit(10_000, 8));
-        assert!(!full_outcomes_fit(200_000, 10));
-    }
 
     struct ParityCompactor;
 

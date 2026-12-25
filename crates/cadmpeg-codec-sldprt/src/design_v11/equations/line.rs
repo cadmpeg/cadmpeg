@@ -16,7 +16,6 @@ pub(super) struct Line {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Segment {
     Text(String),
-    /// A quoted name, unquoted.
     Name(String),
 }
 

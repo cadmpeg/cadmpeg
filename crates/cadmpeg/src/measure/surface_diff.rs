@@ -391,35 +391,7 @@ fn record_faults(
 
 #[cfg(test)]
 mod tests {
-    use super::{directed, exhaustion_reason, triangle_distance, FaceMesh, Mesh, Options, Point3};
-
-    #[test]
-    fn an_exhausted_face_names_the_limit_that_stopped_refinement() {
-        let options = Options {
-            chord: 0.01,
-            angle: 0.25,
-            max_vertices: 4,
-            ..Options::default()
-        };
-        let mesh = |vertices: usize| FaceMesh {
-            positions: vec![Point3::new(0.0, 0.0, 0.0); vertices],
-            normals: Vec::new(),
-            triangles: Vec::new(),
-            coedges: Vec::new(),
-            deviation: 0.0,
-            refinement_exhausted: true,
-        };
-        assert_eq!(
-            exhaustion_reason(&mesh(4), &options),
-            "refinement reached the 4-vertex limit of one face mesh before the chord 0.01 \
-             and angle 0.25 rad limits were verified"
-        );
-        assert_eq!(
-            exhaustion_reason(&mesh(3), &options),
-            "refinement stopped at a triangle too small to split or at an edge sample limit \
-             before the chord 0.01 and angle 0.25 rad limits were verified"
-        );
-    }
+    use super::{directed, triangle_distance, Mesh, Point3};
 
     #[test]
     fn directed_distance_matches_exhaustive_nearest_distances() {

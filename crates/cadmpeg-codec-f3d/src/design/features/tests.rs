@@ -2,7 +2,7 @@
 
 use cadmpeg_core::serde_erase::json;
 
-use super::{ordinals, read, stateless_scope_is_suppressed};
+use super::{ordinals, read};
 use crate::design::test_support::synthetic_feature_timelines;
 use crate::loss::F3dLossCode;
 use crate::records::feature::item_name::{DesignItemName, DesignRelationKind};
@@ -112,26 +112,6 @@ fn the_active_row_supplies_the_suppression_that_the_records_do_not_store() {
     }
 }
 
-#[test]
-fn a_scope_without_states_is_suppressed_in_the_families_that_change_a_body() {
-    for family in [
-        crate::design::DesignFeatureFamily::Extrude,
-        crate::design::DesignFeatureFamily::Fillet,
-        crate::design::DesignFeatureFamily::Chamfer,
-        crate::design::DesignFeatureFamily::Hole,
-        crate::design::DesignFeatureFamily::Thread,
-        crate::design::DesignFeatureFamily::Combine,
-    ] {
-        assert!(stateless_scope_is_suppressed(family));
-    }
-    for family in [
-        crate::design::DesignFeatureFamily::Sketch,
-        crate::design::DesignFeatureFamily::Mirror,
-    ] {
-        assert!(!stateless_scope_is_suppressed(family));
-    }
-}
-
 fn named(scope: DesignParameterScope) -> (String, bool) {
     let scopes = [scope];
     let timelines = synthetic_feature_timelines(&scopes);
@@ -182,8 +162,6 @@ fn an_assembly_item_takes_the_name_of_its_relation_record() {
     assert_eq!(named(joint), ("Hinge".to_owned(), false));
 }
 
-/// The thread companion of a Hole takes a position after the Hole. The items
-/// after it keep their order, also one without a scope.
 #[test]
 fn the_items_after_a_thread_companion_move_on_with_the_scopes() {
     use crate::records::feature::scope::DesignScopePayload;

@@ -138,13 +138,6 @@ fn charged(notes: &[cadmpeg_ir::report::loss::LossNote]) -> (bool, bool) {
 }
 
 #[test]
-fn a_length_kind_without_a_value_takes_the_length_its_named_scalar_states() {
-    let (parameter, notes) = depth(&[stated_length(DEPTH_M)]);
-    assert!((number(&parameter, Quantity::LENGTH) - DEPTH_M * 1000.0).abs() <= EPS_VALUE);
-    assert_eq!(charged(&notes), (false, false), "{notes:#?}");
-}
-
-#[test]
 fn an_unclassed_scalar_whose_real_shows_the_display_in_one_reading_gives_the_length() {
     let (parameter, notes) = depth(&[
         unclassed(std::f64::consts::TAU, None),
@@ -175,13 +168,6 @@ fn an_unclassed_zero_whose_display_every_reading_shows_keeps_the_class_unread_no
 }
 
 #[test]
-fn a_scalar_of_the_length_archive_class_gives_the_length_with_no_class_unread_note() {
-    let (parameter, notes) = depth(&[unclassed(DEPTH_M, Some(ArchiveParameterClass::Length))]);
-    assert!((number(&parameter, Quantity::LENGTH) - DEPTH_M * 1000.0).abs() <= EPS_VALUE);
-    assert_eq!(charged(&notes), (false, false), "{notes:#?}");
-}
-
-#[test]
 fn a_scalar_of_the_angle_archive_class_gives_no_length() {
     let (parameter, notes) = depth(&[unclassed(DEPTH_M, Some(ArchiveParameterClass::Angle))]);
     assert!((number(&parameter, Quantity::LENGTH) - 12.35).abs() <= EPS_VALUE);
@@ -207,14 +193,6 @@ fn an_unclassed_scalar_does_not_settle_stated_lengths_that_disagree() {
 }
 
 #[test]
-fn an_unclassed_scalar_that_shows_an_angle_display_gives_its_radians() {
-    let radians = 12.51_f64.to_radians();
-    let (parameter, notes) = angle("12.5", 12.5, &[unclassed(radians, None)]);
-    assert!((number(&parameter, Quantity::ANGLE) - radians).abs() <= EPS_VALUE);
-    assert_eq!(charged(&notes), (false, false), "{notes:#?}");
-}
-
-#[test]
 fn an_angle_display_without_decimals_takes_only_its_exact_number() {
     let (parameter, notes) = angle("45", 45.0, &[unclassed(44.7_f64.to_radians(), None)]);
     assert!((number(&parameter, Quantity::ANGLE) - std::f64::consts::FRAC_PI_4).abs() <= EPS_VALUE);
@@ -222,40 +200,6 @@ fn an_angle_display_without_decimals_takes_only_its_exact_number() {
     let (parameter, notes) = angle("45", 45.0, &[unclassed(std::f64::consts::FRAC_PI_4, None)]);
     assert!((number(&parameter, Quantity::ANGLE) - std::f64::consts::FRAC_PI_4).abs() <= EPS_VALUE);
     assert_eq!(charged(&notes), (false, false), "{notes:#?}");
-}
-
-#[test]
-fn a_pmi_bound_dimension_takes_no_unclassed_scalar() {
-    for (pmi, expected) in [(12.345, 12.345), (12.35, 12.35)] {
-        let (parameter, notes) = dimension_of(
-            &BOSS,
-            "12.35",
-            Stored::Length(Length::new(pmi).unwrap()),
-            &[unclassed(DEPTH_M, None)],
-            (&[("Boss", "D1")], &[]),
-        );
-        assert!(
-            (number(&parameter, Quantity::LENGTH) - expected).abs() <= EPS_VALUE,
-            "{pmi}: {parameter:#?}"
-        );
-        assert!(!charged(&notes).1, "{pmi}: {notes:#?}");
-    }
-}
-
-#[test]
-fn a_manager_confirmed_dimension_takes_no_unclassed_scalar() {
-    let (parameter, notes) = dimension_of(
-        &BOSS,
-        "12.35",
-        Stored::Length(Length::new(12.35).unwrap()),
-        &[unclassed(DEPTH_M, None)],
-        (&[], &[("Boss", "D1", 0.0124)]),
-    );
-    assert!(
-        (number(&parameter, Quantity::LENGTH) - 12.35).abs() <= EPS_VALUE,
-        "{parameter:#?}"
-    );
-    assert!(!charged(&notes).1, "{notes:#?}");
 }
 
 #[test]

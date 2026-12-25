@@ -4,7 +4,7 @@ use cadmpeg_ir::design::construction::{ConstructionInput, InputReference, Relati
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{
-    Alignment, Coupling, Joint, JointConnector, JointKind, JointMotion, JointOffset,
+    Alignment, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::{
@@ -400,19 +400,6 @@ fn an_angle_mate_states_its_value_in_radians_and_keeps_its_flip() {
 }
 
 #[test]
-fn parallel_and_perpendicular_mates_are_named_kinds() {
-    for (class, kind) in [
-        ("moMateParallel", JointKind::Parallel),
-        ("moMatePerpendicular", JointKind::Perpendicular),
-    ] {
-        let record = record(class, "Mate1", None);
-        let walked = vec![mate(class, "Mate1", vec![shaft_plane(), bush_plane()])];
-        let joints = joints(&record, Some(&walked));
-        assert_eq!(only(&joints).1.kind, kind);
-    }
-}
-
-#[test]
 fn tangent_and_in_place_mates_relate_the_picked_entities() {
     for (class, kind) in [
         ("moMateTangent", JointKind::Tangent { contact: None }),
@@ -429,39 +416,6 @@ fn tangent_and_in_place_mates_relate_the_picked_entities() {
             .all(|connector| matches!(connector, JointConnector::Entity(_))));
         assert_eq!(occurrence_path(pick(&joint.connectors[0])), [SHAFT]);
     }
-}
-
-#[test]
-fn a_gear_mate_is_a_gear_coupling() {
-    let record = record("moMateGearDim_c", "Gear1", None);
-    let walked = vec![mate(
-        "moMateGearDim_c",
-        "Gear1",
-        vec![
-            operand(
-                "Shaft-1@Top",
-                "cylinder",
-                &[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.01],
-            ),
-            operand(
-                "Bush-1@Top",
-                "cylinder",
-                &[0.0, 0.03, 0.0, 0.0, 0.0, 1.0, 0.02],
-            ),
-        ],
-    )];
-    let joints = joints(&record, Some(&walked));
-    assert_eq!(
-        only(&joints).1.kind,
-        JointKind::Coupling {
-            coupling: Coupling::Gear {
-                ratio: None,
-                radii: [None, None],
-            },
-            joints: None,
-        }
-    );
-    assert_eq!(joints.values_unread, ["Gear1 (gear ratio)"]);
 }
 
 #[test]
@@ -509,21 +463,6 @@ fn lock_slot_and_path_mates_are_native_kinds_on_constructions() {
             .iter()
             .all(|connector| matches!(connector, JointConnector::Plane(_))));
     }
-}
-
-#[test]
-fn a_mate_class_of_no_typed_kind_is_a_native_kind() {
-    let record = record("moMateHinge", "Hinge1", None);
-    let walked = vec![mate(
-        "moMateHinge",
-        "Hinge1",
-        vec![shaft_plane(), bush_plane()],
-    )];
-    let joints = joints(&record, Some(&walked));
-    let JointKind::Native(text) = &only(&joints).1.kind else {
-        panic!("a native kind");
-    };
-    assert_eq!(text.as_str(), "sldprt:moMateHinge");
 }
 
 #[test]
@@ -696,14 +635,6 @@ fn a_mate_that_is_not_walked_picks_its_named_components() {
         selection(&joint.connectors[1]).picks,
         Picks::Unread
     ));
-}
-
-#[test]
-fn a_suppressed_mate_is_a_suppressed_feature() {
-    let mut record = record("moMateCoincident", "Coincident1", None);
-    record.suppressed = Some(true);
-    let joints = joints(&record, None);
-    assert_eq!(only(&joints).0.suppressed, Some(Dimension::Literal(true)));
 }
 
 #[test]

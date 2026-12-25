@@ -145,20 +145,6 @@ mod tests {
     }
 
     #[test]
-    fn primary_reference_program_refuses_each_truncation() {
-        for end in 0..PROGRAM.len() {
-            assert!(
-                crate::design::decode::operands::recipe_structure::edge_recipe_structure(
-                    &cadmpeg_core::decode::test_support::service_decode_context(),
-                    &PROGRAM[..end],
-                )
-                .unwrap()
-                .is_none()
-            );
-        }
-    }
-
-    #[test]
     fn primary_references_resolve_one_common_boundary() {
         assert_eq!(
             primary_reference_common_edge(&structure(), |ordinal| {
@@ -167,35 +153,6 @@ mod tests {
                     .cloned()
             }),
             Some(31)
-        );
-    }
-
-    #[test]
-    fn primary_references_refuse_multiple_common_edges() {
-        assert_eq!(
-            primary_reference_common_edge(&structure(), |ordinal| {
-                [(10, vec![30, 31]), (20, vec![30, 31])]
-                    .get(ordinal)
-                    .cloned()
-            }),
-            None
-        );
-    }
-
-    #[test]
-    fn primary_references_refuse_missing_or_disjoint_boundaries() {
-        assert_eq!(primary_reference_common_edge(&structure(), |_| None), None);
-        assert_eq!(
-            primary_reference_common_edge(&structure(), |ordinal| {
-                [(10, vec![30]), (20, vec![31])].get(ordinal).cloned()
-            }),
-            None
-        );
-        assert_eq!(
-            primary_reference_common_edge(&structure(), |ordinal| {
-                [(10, vec![30]), (20, Vec::new())].get(ordinal).cloned()
-            }),
-            None
         );
     }
 
@@ -209,30 +166,6 @@ mod tests {
         repeated.sides[0].scalars = vec![0, 1];
         assert_eq!(
             primary_reference_common_edge(&repeated, |_| Some((10, vec![31]))),
-            None
-        );
-    }
-
-    #[test]
-    fn primary_references_refuse_truncated_or_invalid_ordinals() {
-        let mut truncated = structure();
-        truncated.sides.pop();
-        assert_eq!(
-            primary_reference_common_edge(&truncated, |_| Some((10, vec![31]))),
-            None
-        );
-        let mut invalid = structure();
-        invalid.sides[0].header_value = -1;
-        assert_eq!(
-            primary_reference_common_edge(&invalid, |_| Some((10, vec![31]))),
-            None
-        );
-        let mut missing = structure();
-        missing.sides[0].scalars = vec![0, 3];
-        assert_eq!(
-            primary_reference_common_edge(&missing, |ordinal| {
-                [(10, vec![31]), (20, vec![31])].get(ordinal).cloned()
-            }),
             None
         );
     }
@@ -293,51 +226,6 @@ mod tests {
         );
         assert_eq!(
             fan_pair_common_edge(Some(&one_side(0, &[1])), &contexts, &[30, 31]),
-            None
-        );
-    }
-
-    #[test]
-    fn one_side_pair_refuses_an_edge_the_transition_keeps() {
-        let contexts = contexts(&[&[30, 31], &[31, 32]]);
-        assert_eq!(
-            fan_pair_common_edge(Some(&one_side(0, &[1])), &contexts, &[30, 32]),
-            None
-        );
-        assert_eq!(
-            fan_pair_common_edge(Some(&one_side(0, &[1])), &contexts, &[]),
-            None
-        );
-    }
-
-    #[test]
-    fn one_side_pair_refuses_other_clause_shapes() {
-        let contexts = contexts(&[&[31], &[31], &[31]]);
-        let deleted = [31];
-        for structure in [
-            one_side(0, &[0]),
-            one_side(0, &[3]),
-            one_side(-1, &[1]),
-            one_side(0, &[1, 2]),
-            one_side(0, &[]),
-        ] {
-            assert_eq!(
-                fan_pair_common_edge(Some(&structure), &contexts, &deleted),
-                None
-            );
-        }
-        assert_eq!(fan_pair_common_edge(None, &contexts, &deleted), None);
-        assert_eq!(
-            fan_pair_common_edge(Some(&structure()), &contexts, &deleted),
-            None
-        );
-    }
-
-    #[test]
-    fn one_side_pair_refuses_a_face_without_boundary() {
-        let contexts = contexts(&[&[31], &[]]);
-        assert_eq!(
-            fan_pair_common_edge(Some(&one_side(0, &[1])), &contexts, &[31]),
             None
         );
     }

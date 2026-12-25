@@ -488,9 +488,6 @@ fn support_uv_lane_matches_surface_with_budget(
     )
 }
 
-/// Whether each pair of `lane`, in model parameters, evaluates on `surface`
-/// within `tolerance` of its chart point. False from the first pair that has
-/// no value.
 fn lane_lies_on_chart(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     (surface, geometry): (&SurfaceId, &SurfaceGeometry),
@@ -804,10 +801,7 @@ fn serialized_support_uv_seed_candidates(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SeedOrigin {
-    /// A serialized support-UV value of the record, or the point of the
-    /// completed opposite lane in place of a serialized opposite value.
     Serialized,
-    /// A retained pcurve, the preceding lane sample, or no seed.
     Decoded,
 }
 
@@ -2081,16 +2075,13 @@ impl<'g> LaneGrids<'g> {
 }
 
 enum LaneSolution {
-    /// The lane reproduces its chart.
     Solved {
         pcurve: PcurveGeometry,
         fit_tolerance: cadmpeg_ir::geometry::legacy_cache::FitTolerance,
         off_edge_boundary: bool,
         witness: Option<[Point3; 2]>,
     },
-    /// The attempt stopped before it solved every sample.
     Stopped(LaneAttemptStop),
-    /// The solved lane does not reproduce its chart.
     Route,
 }
 
@@ -2385,17 +2376,6 @@ pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send>(
     )
 }
 
-/// Evaluate `tasks` on up to `workers` threads into one value for each, in
-/// task order. `blend_supports` names the blend surfaces an evaluation reads
-/// frames of.
-///
-/// A value from a fork stands only where the tasks before it left the fork's
-/// reads and allowance valid, so the values and the charges to `budget` do not
-/// depend on `workers`.
-///
-/// # Errors
-///
-/// Propagates the first refusal of an evaluation on `budget`.
 pub(super) fn evaluate_in_order<'t, T: Sync, R: Send>(
     (tasks, workers): (&'t [T], usize),
     budget: &GeometryWorkBudget<'_>,
@@ -3496,11 +3476,7 @@ struct FailedLaneAttempt {
 
 struct SolvedLane {
     uv: Vec<Point2>,
-    /// A solver certified every sample.
     certified: bool,
-    /// The ordinals, in increasing order, of the samples outside every edge
-    /// of the lane's curve that take the section boundary of the opposite
-    /// support at the nearest blend-spine parameter.
     off_edge_boundaries: Vec<usize>,
 }
 
@@ -3568,9 +3544,7 @@ pub(super) fn blend_spine_cache_fit_tolerance_with_index(
 
 #[derive(Clone, Copy)]
 enum SpineTolerance {
-    /// The effective tolerance of the construction.
     Effective,
-    /// The tolerance that the source record states.
     Stated,
 }
 
@@ -5034,7 +5008,6 @@ const EDGE_INTERVAL_RELATIVE_NOISE: f64 = 1.0e-6;
 const COMPLETED_PCURVE_STATEMENT_WORK: usize = 1_000_000;
 const COMPLETED_PCURVE_SAMPLES: usize = 32;
 const COMPLETED_PCURVE_FOOT_STEPS: usize = 16;
-/// The full step and its halvings that the search tries.
 const COMPLETED_PCURVE_FOOT_TRIALS: usize = 13;
 /// Central-difference step of the edge curve's derivative, as a share of the
 /// lane's parameter range.

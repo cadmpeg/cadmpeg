@@ -45,7 +45,6 @@ pub(crate) fn f3d_with_act_component_links(links: &[(u32, usize)]) -> Vec<u8> {
     f3d_with_act_streams(&bulk, &generated_act_metastream(&records))
 }
 
-/// An archive whose ACT segment indexes a record with no indexed header.
 pub(crate) fn f3d_with_damaged_act_record() -> Vec<u8> {
     let (mut bulk, records) = generated_act_with_component_links(&[(3, 0)]);
     bulk[usize::try_from(records[0].1).unwrap()] = 0xff;
