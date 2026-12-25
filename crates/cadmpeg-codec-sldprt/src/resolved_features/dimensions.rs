@@ -3,9 +3,7 @@
 use super::grid::GridCoordinate;
 use cadmpeg_core::decode::unique_index;
 
-use super::endpoints::{
-    compact_indexed_curve_record_end, marker_profile_curve_role, minor_arc_angles,
-};
+use super::endpoints::{compact_indexed_curve_record_end, marker_profile_curve_role, minor_arc};
 use super::grid::quantize;
 use super::markers::{
     current_geometry_locus_arc_handle_point, inline_arc_coordinates, marker_native_code,
@@ -24,9 +22,7 @@ use super::transforms::{
     marker_transforms_with_frame_fallback,
 };
 use super::typed_relations::marker_curve_endpoint_markers;
-use super::{
-    LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, MINUS_TWO_QUAD, SKETCH_ANGLE_TOLERANCE,
-};
+use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, MINUS_TWO_QUAD};
 use crate::design_read::nodes::Node;
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
@@ -40,7 +36,7 @@ use cadmpeg_core::decode::id_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::Length;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
@@ -710,33 +706,11 @@ fn transformed_dimensioned_arc(
             ))
         };
         let center = transform_point(arc.center)?;
-        let mut start = transform_point(arc.start)?;
-        let mut end = transform_point(arc.end)?;
+        let start = transform_point(arc.start)?;
+        let end = transform_point(arc.end)?;
         let radius = (start.u - center.u).hypot(start.v - center.v);
-        let end_radius = (end.u - center.u).hypot(end.v - center.v);
-        let start_angle = (start.v - center.v).atan2(start.u - center.u);
-        let end_angle = (end.v - center.v).atan2(end.u - center.u);
-        let (start_angle, end_angle, reversed) = minor_arc_angles(start_angle, end_angle);
-        if reversed {
-            std::mem::swap(&mut start, &mut end);
-        }
-        let sweep = (end_angle - start_angle).rem_euclid(std::f64::consts::TAU);
-        (radius.is_finite()
-            && radius > quantum
-            && same_dimension_length(radius, end_radius)
-            && sweep > SKETCH_ANGLE_TOLERANCE
-            && sweep <= std::f64::consts::PI + SKETCH_ANGLE_TOLERANCE)
-            .then_some((
-                SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                    center,
-                    radius: Length::new(radius)?,
-                    start_angle: Angle::new(start_angle)?,
-                    end_angle: Angle::new(end_angle)?,
-                })
-                .ok()?,
-                radius,
-                reversed,
-            ))
+        let (geometry, reversed) = minor_arc(start, end, center, quantum, same_dimension_length)?;
+        Some((geometry, radius, reversed))
     })();
     let (geometry, radius, reversed) = geometry?;
     let mut endpoint_refs = Vec::new();
