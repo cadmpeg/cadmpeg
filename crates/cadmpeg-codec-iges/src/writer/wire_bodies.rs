@@ -17,14 +17,14 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Edge, Face, IncreasingParameterInterval, Point, ShellMember,
 };
+use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
 use super::records::TopologyIndex;
 use super::{
-    close_point_with_tolerance, closed_edge_full_period, complete_regions, complete_shells,
-    curve_reference_span, degrade, edge_span, edge_topology_tolerance, finite_or_refusal,
-    flatten_curve, is_decoder_free_geometry_body, ownership, point_position, same_range,
-    solved_curve, vertex_point_id,
+    close_point_with_tolerance, complete_regions, complete_shells, curve_reference_span, degrade,
+    edge_span, finite_or_refusal, flatten_curve, is_decoder_free_geometry_body, ownership,
+    point_position, same_range, solved_curve, topology_edge_explicit_tolerance, vertex_point_id,
 };
 use crate::loss::IgesLossCode;
 
@@ -282,12 +282,16 @@ fn trimmed_carrier(
     let range = if edge.ends.is_some() {
         edge_span(ctx, index, edge, &geometry)?.range
     } else {
-        let whole = closed_edge_full_period(edge, &geometry)?.ok_or_else(|| {
-            CodecError::NotImplemented(format!(
-                "edge {} has no vertex and its curve is not closed",
-                edge.id
-            ))
-        })?;
+        let whole = geometry
+            .solved()
+            .and_then(SolvedCurveGeometry::closed_traversal_range)
+            .and_then(|range| FiniteVector::new(range.endpoints()))
+            .ok_or_else(|| {
+                CodecError::NotImplemented(format!(
+                    "edge {} has no vertex and its curve is not closed",
+                    edge.id
+                ))
+            })?;
         if edge.param_range().is_some_and(|range| {
             !same_range([0.0, range[1] - range[0]], [0.0, whole[1] - whole[0]])
         }) {
@@ -306,7 +310,7 @@ fn trimmed_carrier(
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
     ) {
         if let Some(ends) = &edge.ends {
-            let tolerance = edge_topology_tolerance(index, edge)?;
+            let tolerance = topology_edge_explicit_tolerance(index, edge);
             for (vertex, parameter) in [(&ends.start, range[0]), (&ends.end, range[1])] {
                 let stated = point_position(index, &vertex_point_id(index, vertex)?)?.get();
                 let reached = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
