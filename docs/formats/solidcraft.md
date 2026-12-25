@@ -260,7 +260,9 @@ millimetres or radians and, when it drives one, the `param` that holds it:
 `line_angle` (from sketch +X), `angle` (counterclockwise from `a` to `b`,
 plus a half turn when `flip`), `radius`, `diameter`, and the circle,
 slot, arc, and offset dimensions. A `driven` dimension measures and does
-not constrain. Two curves that index one point share it.
+not constrain. Two curves that index one point share it, and
+two points at one place are not joined: only a `coincident` constraint keeps
+them together.
 
 ### 3.7 Components and joints
 

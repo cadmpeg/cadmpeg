@@ -29,18 +29,16 @@ fn position(point: cadmpeg_ir::units::FinitePoint2) -> [f64; 2] {
     [p.u, p.v]
 }
 
+/// The points of a sketch record. Two curves that index one point share it, so
+/// a point of one curve has its own index. Only a point entity with a role on
+/// each of two curves, or a relation that joins them, makes them share one.
 #[derive(Default)]
-struct Points(Vec<[f64; 2]>, BTreeMap<[u64; 2], usize>);
+struct Points(Vec<[f64; 2]>);
 
 impl Points {
-    fn add(&mut self, point: [f64; 2]) -> usize {
-        // Finite coordinates compare equal across the two signed zero encodings.
-        let key = point.map(|v| if v == 0.0 { 0 } else { v.to_bits() });
-        *self.1.entry(key).or_insert_with(|| {
-            let index = self.0.len();
-            self.0.push(point);
-            index
-        })
+    fn push(&mut self, point: [f64; 2]) -> usize {
+        self.0.push(point);
+        self.0.len() - 1
     }
 
     fn weld(
@@ -49,14 +47,58 @@ impl Points {
         entities: &mut SketchEntityMap,
         curves: &mut [Value],
     ) {
-        if welds.is_empty() {
-            return;
+        if !welds.is_empty() {
+            self.reindex(entities, curves, |index, indices| {
+                welds.get(&index).map(|&earlier| indices[earlier])
+            });
         }
+    }
+
+    /// Drops the points that no curve and no point entity has. The origin
+    /// stays.
+    fn drop_unused(&mut self, entities: &mut SketchEntityMap, curves: &mut [Value]) {
+        let mut used = BTreeSet::from([0]);
+        for entity in entities.0.values() {
+            used.extend(
+                [entity.point, entity.start, entity.end, entity.center]
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+        for curve in curves.iter() {
+            used.extend(
+                ["a", "b", "c", "m"]
+                    .iter()
+                    .filter_map(|key| indexed_point(&curve[key])),
+            );
+            used.extend(
+                curve["pts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(indexed_point),
+            );
+        }
+        if used.len() < self.0.len() {
+            self.reindex(entities, curves, |index, _| {
+                (!used.contains(&index)).then_some(0)
+            });
+        }
+    }
+
+    /// Removes each point that `replaced` gives a new index for. It takes the
+    /// index of the point and the new indices of the points before it.
+    fn reindex(
+        &mut self,
+        entities: &mut SketchEntityMap,
+        curves: &mut [Value],
+        replaced: impl Fn(usize, &[usize]) -> Option<usize>,
+    ) {
         let mut indices = Vec::with_capacity(self.0.len());
         let mut kept = 0;
         self.0.retain(|_| {
-            if let Some(&earlier) = welds.get(&indices.len()) {
-                indices.push(indices[earlier]);
+            if let Some(index) = replaced(indices.len(), &indices) {
+                indices.push(index);
                 false
             } else {
                 indices.push(kept);
@@ -111,7 +153,7 @@ pub(super) fn line_points(geometry: &PlanarCurve) -> Option<[[f64; 2]; 2]> {
 
 fn curve(geometry: &PlanarCurve, points: &mut Points) -> Result<Value, CodecError> {
     if let Some(ends) = line_points(geometry) {
-        let [a, b] = ends.map(|end| points.add(end));
+        let [a, b] = ends.map(|end| points.push(end));
         let mut line = json!({"type": "line", "a": a, "b": b});
         if matches!(geometry, PlanarCurve::InfiniteLine { .. }) {
             line["infinite"] = json!(true);
@@ -119,15 +161,15 @@ fn curve(geometry: &PlanarCurve, points: &mut Points) -> Result<Value, CodecErro
         return Ok(line);
     }
     Ok(match geometry {
-        PlanarCurve::Point(p) => json!({"point": points.add(position(*p))}),
+        PlanarCurve::Point(p) => json!({"point": points.push(position(*p))}),
         PlanarCurve::Circle { center, radius } => {
-            json!({"type": "circle", "c": points.add(position(*center)), "r": radius.get()})
+            json!({"type": "circle", "c": points.push(position(*center)), "r": radius.get()})
         }
         PlanarCurve::Arc { center, .. } => {
             let [start, end] = geometry
                 .ends()
                 .ok_or_else(|| refuse("has an arc without finite ends"))?;
-            json!({"type": "arc", "c": points.add(position(*center)), "a": points.add(position(start)), "b": points.add(position(end))})
+            json!({"type": "arc", "c": points.push(position(*center)), "a": points.push(position(start)), "b": points.push(position(end))})
         }
         PlanarCurve::Ellipse {
             center,
@@ -137,7 +179,7 @@ fn curve(geometry: &PlanarCurve, points: &mut Points) -> Result<Value, CodecErro
         } => {
             let c = position(*center);
             let axis = major.get();
-            json!({"type": "ellipse", "c": points.add(c), "m": points.add([c[0] + axis[0] * radii[0].get(), c[1] + axis[1] * radii[0].get()]), "r": radii[1].get()})
+            json!({"type": "ellipse", "c": points.push(c), "m": points.push([c[0] + axis[0] * radii[0].get(), c[1] + axis[1] * radii[0].get()]), "r": radii[1].get()})
         }
         PlanarCurve::Nurbs(spline) => {
             let degree = usize::try_from(spline.degree())
@@ -182,9 +224,16 @@ fn curve(geometry: &PlanarCurve, points: &mut Points) -> Result<Value, CodecErro
             {
                 return Err(refuse("has unsupported spline knots or weights"));
             }
+            // Equal poles of one spline are one point: a closed spline stays closed.
+            let mut poles = BTreeMap::new();
             let pts: Vec<_> = controls
                 .into_iter()
-                .map(|p| points.add(position(p)))
+                .map(|p| {
+                    let pole = position(p);
+                    // The two signed zeros are one coordinate.
+                    let key = pole.map(|v| if v == 0.0 { 0 } else { v.to_bits() });
+                    *poles.entry(key).or_insert_with(|| points.push(pole))
+                })
                 .collect();
             json!({"type": "spline", "pts": pts, "control": true, "degree": degree, "nurbs": {"knots": knots, "weights": weights}})
         }
@@ -1595,7 +1644,7 @@ pub(super) fn record(
         plane_ref =
             Some(principal_origin_plane(plane).ok_or_else(|| refuse("has an unresolved plane"))?);
     }
-    let mut points = Points(vec![[0.0, 0.0]], BTreeMap::new());
+    let mut points = Points(vec![[0.0, 0.0]]);
     let mut curves = Vec::new();
     let mut entities = SketchEntityMap::default();
     let mut text = OmittedText::default();
@@ -1691,11 +1740,7 @@ pub(super) fn record(
             .first()
             .map(|(_, _, i)| *i)
             .filter(|i| !claimed.contains(i))
-            .unwrap_or_else(|| {
-                let i = points.0.len();
-                points.0.push(coords);
-                i
-            });
+            .unwrap_or_else(|| points.push(coords));
         claimed.insert(point);
         for (curve_id, field, _) in role_indices {
             let target = entities
@@ -1722,6 +1767,7 @@ pub(super) fn record(
             },
         );
     }
+    points.drop_unused(&mut entities, &mut curves);
     let origin_index = 0;
     let mut fixed_points = BTreeSet::new();
     let mut offsets = Vec::new();
@@ -1943,7 +1989,6 @@ mod tests {
     use super::*;
     use cadmpeg_ir::design::ops::sketch::{Derivation, DerivationMode, SketchLoop};
     use cadmpeg_ir::design::selection::BoundaryUse;
-    use cadmpeg_ir::units::FinitePoint2;
     use std::f64::consts::{FRAC_PI_2, TAU};
 
     #[test]
@@ -1953,15 +1998,63 @@ mod tests {
         assert_eq!(ccw_sweep(0.0, FRAC_PI_2), FRAC_PI_2);
     }
 
+    /// Two lines that meet at (1, 0).
+    fn corner() -> CadIr {
+        use cadmpeg_test_support::design::line;
+        line_sketch(vec![
+            line([0.0, 0.0], [1.0, 0.0]),
+            line([1.0, 0.0], [1.0, 1.0]),
+        ])
+    }
+
     #[test]
-    fn shared_line_endpoints_use_one_point() {
+    fn curve_ends_at_one_place_are_two_points_unless_a_point_joins_them() {
+        use cadmpeg_test_support::design;
+        let mut ir = corner();
+        let apart = write_sketch(&ir, "Sketch").unwrap();
+        let curves = &apart["sketch"]["curves"];
+        assert_ne!(curves[0]["b"], curves[1]["a"]);
+        for (curve, field) in [(0, "b"), (1, "a")] {
+            let at = point_xy(&apart, point_index(&curves[curve][field]));
+            assert_eq!(at, [1.0, 0.0]);
+        }
+        design::push_defining_point(
+            &mut ir,
+            "Sketch",
+            "joint",
+            [1.0, 0.0],
+            &[
+                ("Sketch-0", DefiningRole::End),
+                ("Sketch-1", DefiningRole::Start),
+            ],
+        );
+        let joined = write_sketch(&ir, "Sketch").unwrap();
+        let curves = &joined["sketch"]["curves"];
+        assert_eq!(curves[0]["b"], curves[1]["a"]);
+        // The origin, the joint and the two free ends.
+        assert_eq!(joined["sketch"]["points"].as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn equal_poles_of_one_spline_are_one_point() {
+        use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+        use cadmpeg_ir::math::Point2;
+        let spline = PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+            vec![
+                Point2 { u: 0.0, v: 0.0 },
+                Point2 { u: 1.0, v: 1.0 },
+                Point2 { u: 1.0, v: -1.0 },
+                Point2 { u: -0.0, v: 0.0 },
+            ],
+            None,
+            false,
+        )
+        .unwrap();
         let mut points = Points::default();
-        let a = FinitePoint2::new(cadmpeg_ir::math::Point2 { u: 0.0, v: 0.0 }).unwrap();
-        let b = FinitePoint2::new(cadmpeg_ir::math::Point2 { u: 1.0, v: 0.0 }).unwrap();
-        let first = curve(&PlanarCurve::Line { start: a, end: b }, &mut points).unwrap();
-        let second = curve(&PlanarCurve::Line { start: b, end: a }, &mut points).unwrap();
-        assert_eq!(first["b"], second["a"]);
-        assert_eq!(points.0.len(), 2);
+        let record = curve(&PlanarCurve::Nurbs(spline), &mut points).unwrap();
+        assert_eq!(record["pts"], json!([0, 1, 2, 0]));
     }
 
     #[test]
@@ -2946,6 +3039,17 @@ mod tests {
             "external",
             line([9.0, 1.0], [8.0, 5.0]),
         ));
+        write_sketch(&ir, "Sketch").unwrap();
+        ir.design
+            .sketch_entities
+            .iter_mut()
+            .find(|entity| entity.id == entity_id("p1"))
+            .unwrap()
+            .roles
+            .push(EntityRole {
+                of: entity_id("external"),
+                role: DefiningRole::Start,
+            });
         refused(&ir);
     }
 

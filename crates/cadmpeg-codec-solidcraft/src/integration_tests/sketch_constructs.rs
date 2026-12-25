@@ -562,6 +562,17 @@ fn pattern_copies_cannot_be_fixed_or_share_points_with_unrelated_curves() {
         "extra",
         design::circle([22.0, 0.0], 1.0),
     ));
+    assert!(write(&shared).is_ok());
+    design::push_defining_point(
+        &mut shared,
+        "Sketch",
+        "center",
+        [22.0, 0.0],
+        &[
+            ("Sketch-1", DefiningRole::Center),
+            ("extra", DefiningRole::Center),
+        ],
+    );
     assert!(matches!(write(&shared), Err(EncodeError::Failed(_))));
 }
 
