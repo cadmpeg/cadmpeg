@@ -163,6 +163,18 @@ impl SegmentType {
     pub(crate) fn table_position(&self) -> (&str, u64) {
         (self.id.stream(), self.data.byte_offset)
     }
+    /// Puts the version, the GUIDs and the entity ids of `before` back at the
+    /// locations that this entry states.
+    pub(crate) fn restore_values(&mut self, before: &Self) {
+        self.data.version = before.version;
+        self.data.type_guid.clone_from(&before.type_guid);
+        if self.base_type_guid.offset() == before.base_type_guid.offset() {
+            self.data.base_type_guid.clone_from(&before.base_type_guid);
+        }
+        if self.entities.offsets().eq(before.entities.offsets()) {
+            self.data.entities.clone_from(&before.entities);
+        }
+    }
     #[cfg(test)]
     pub(crate) fn set_module(&mut self, module: String) {
         self.data.module = module;
