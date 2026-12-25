@@ -13,6 +13,7 @@ use crate::design::extrusions::Extrusion;
 use crate::design::sketches::Sketch;
 use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
 use crate::loss::F3dLossCode;
+use crate::records::feature::scope_layout::sole;
 use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::geometry::parallel;
@@ -267,8 +268,7 @@ fn bind_limit(
     input: &mut Inputs<'_>,
     kept: &mut Vec<BoundFace>,
 ) {
-    let mut groups = input.groups.iter().filter(|group| group.id == limit.group);
-    let (Some(group), None) = (groups.next(), groups.next()) else {
+    let Some(group) = sole(input.groups.iter().filter(|group| group.id == limit.group)) else {
         return;
     };
     let stream = crate::ids::native_stream(&group.id);

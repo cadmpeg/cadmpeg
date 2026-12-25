@@ -3352,6 +3352,18 @@ pub(crate) mod sketch_profile_region_member {
     pub(crate) const ZERO_WORD_AFTER_SECONDARY: usize = 16;
 }
 
+/// Byte offsets for the `sketch_profile_short_region_member` record.
+///
+/// Spec §3.1. Record length 32 B.
+///
+/// ```text
+/// The fields have the offsets of the 40-byte member. The kind is `0`.
+/// ```
+pub(crate) mod sketch_profile_short_region_member {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 32;
+}
+
 /// Byte offsets for the `base_feature_class_377_prefix` record.
 ///
 /// Spec §3.1. Record length 363 B.

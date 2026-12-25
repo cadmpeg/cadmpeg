@@ -4028,16 +4028,20 @@ The semantic writer runs each trim the way of its coedge, so that the trims of
 a loop meet end to start. Where the uses of a coedge state an interval, the
 trim runs as the interval does. A pcurve whose uses state no interval runs from
 its coedge's start, whatever interval its record states: such a use takes that
-interval in either direction. On an edge whose ends are two different vertices,
-it takes the direction in which the sum of the distances from the end images to
-the coedge's start and end vertices is less than half the sum in the other
-direction. On another edge, it takes the direction in which the image of the
-point an eighth of the pcurve's domain from its start lies at less than half
-the distance from the edge curve point an eighth of the edge's range from the
-end that the coedge leaves as from the point an eighth from the other end.
-Where neither direction is so decided, the trim runs as the pcurve does. A
-pcurve on a plane that runs against its coedge gives way to the projection of
-its edge.
+interval in either direction. A use whose record states none either takes the
+interval over which its image reaches the ends of the edge. The pcurves of a
+coedge with several uses run one after the other, each over the interval of its
+record or its knot domain, and take one direction together: the direction comes
+from the start of the first and the end of the last, and pcurves that run
+against the coedge are written in the opposite order. On an edge whose ends are
+two different vertices, the uses take the direction in which these end images
+lie nearer the coedge's start and end vertices. On another edge, they take the
+direction in which their image turns as the coedge does. An edge between two
+vertices that lie within the tolerance of each other counts as such another edge
+where its middle lies farther away. Where neither direction is so decided, as
+along a joined edge curve that has no points of its own, the trim runs as the
+pcurves do. A pcurve on a plane that runs against its coedge gives way to the
+projection of its edge.
 
 The semantic writer writes the trims of a face on a cylinder, cone, sphere,
 torus, or NURBS surface periodic in a direction, also under a placement, in

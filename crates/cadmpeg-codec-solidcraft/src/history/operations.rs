@@ -43,7 +43,7 @@ use cadmpeg_ir::design::options::{
     Hand, LoopNesting, NativeOptions, SymmetricMeasure, Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, NativeOwner, Ordered, PickTarget, PrincipalEntity, Selection, Unordered,
+    Anchor, NativeOwner, Ordered, PickTarget, Picked, PrincipalEntity, Selection, Unordered,
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Vector3;
@@ -1138,7 +1138,7 @@ pub(super) fn profile(record: &Value, sketch: u64) -> Option<Selection<Ordered>>
     let Some(chosen) = chosen else {
         return make::named(vec![PickTarget::Sketch(id)]);
     };
-    let mut pick = make::picked(PickTarget::Native {
+    let mut pick = Picked::new(PickTarget::Native {
         within: Some(NativeOwner::Sketch(id)),
     });
     pick.native = make::native_name(&chosen.to_string());

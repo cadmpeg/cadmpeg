@@ -15,14 +15,14 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::shared::Locus;
 use cadmpeg_ir::design::options::{BooleanOp, NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
-    MemberOrder, Members, NativeOwner, PickTarget, Picks, PrincipalEntity, Selection, SetSelection,
+    MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, PrincipalEntity, Selection,
+    SetSelection,
 };
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroReal};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::names::body_copies;
 use super::super::operation::principal;
-use super::super::sketch::pick;
 use super::picks::{coincident, named, text};
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
@@ -52,7 +52,7 @@ impl Reader<'_> {
                         self.context.name(dependency, &self.feature.id);
                     }
                 }
-                let mut picked = pick(PickTarget::Entity(TopoName::Generated {
+                let mut picked = Picked::new(PickTarget::Entity(TopoName::Generated {
                     kind: NameKind::Body,
                     feature: producer,
                     role: None,
@@ -109,7 +109,7 @@ impl Reader<'_> {
                 .local_body_ids
                 .iter()
                 .map(|id| {
-                    let mut picked = pick(PickTarget::Native { within: None });
+                    let mut picked = Picked::new(PickTarget::Native { within: None });
                     picked.native = Some(super::super::names::native(&[*id]));
                     picked
                 })

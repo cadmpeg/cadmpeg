@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 
@@ -55,14 +56,7 @@ pub(in crate::design::decode::scopes) fn joint_claims(
     for scope in scopes {
         let mut claim = |joint: u32| {
             if is_joint(types, joint) {
-                claims
-                    .entry(joint)
-                    .and_modify(|held| {
-                        if *held != Some(scope) {
-                            *held = None;
-                        }
-                    })
-                    .or_insert(Some(scope));
+                insert_consistent(&mut claims, joint, scope);
             }
         };
         if let Some(previous) = scope.checked_sub(1) {
