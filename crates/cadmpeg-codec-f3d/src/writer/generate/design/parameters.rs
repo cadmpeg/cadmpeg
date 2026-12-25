@@ -43,11 +43,6 @@ use crate::design::configurations::CellValue;
 use crate::design::parameters::lex::reserved;
 use crate::design_v11::parameters::formula::{self, Vocabulary};
 use crate::loss::F3dLossCode;
-use crate::native::F3dNative;
-use crate::records::identity::{Located, RecordedValue};
-use crate::records::parameters::{
-    DesignParameterDiscriminator, DesignParameterDraft, DesignParameterSource,
-};
 use crate::writer::generate::configuration_table::columns::linked;
 use crate::writer::generate::configuration_table::{DestinationParameter, DestinationParameters};
 use crate::writer::generate::presentation::GeneratedDesignRegistry;
@@ -56,6 +51,11 @@ use crate::writer::generate::records::{
 };
 use crate::writer::generate::reduce::{named_loss, Failure};
 use crate::writer::generate::renames::Renames;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::identity::{Located, RecordedValue};
+use cadmpeg_f3d_native::records::parameters::{
+    DesignParameterDiscriminator, DesignParameterDraft, DesignParameterSource,
+};
 
 const NATIVE_PARAMETER_COLLECTION: u32 = 19;
 /// The name stem of a new owned parameter (f3d.md §3.1, "Owned
@@ -761,7 +761,7 @@ pub(in crate::writer::generate) fn native_or_neutral(
             if root.is_some()
                 && matches!(record.source(), DesignParameterSource::User { .. })
                 && !record.name().trim().is_empty()
-                && crate::ids::member_key(&record.id).is_none()
+                && cadmpeg_f3d_native::ids::member_key(&record.id).is_none()
             {
                 removed.push(record.id.clone());
             }
@@ -1069,7 +1069,7 @@ impl ParameterPlan {
 
     pub(in crate::writer::generate) fn roster_records(
         &self,
-        class_tag: &crate::records::references::DesignClassTag,
+        class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
         indices: &[u32],
         collection: u32,
         discriminator: DesignParameterDiscriminator,
@@ -1305,12 +1305,12 @@ impl ParameterPlan {
 impl PlannedParameter {
     fn record(
         &self,
-        class_tag: crate::records::references::DesignClassTag,
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
         record_index: u32,
         source_ordinal: u32,
         discriminator: DesignParameterDiscriminator,
-    ) -> Result<crate::records::parameters::DesignParameter, CodecError> {
-        crate::records::parameters::DesignParameter::try_from(DesignParameterDraft {
+    ) -> Result<cadmpeg_f3d_native::records::parameters::DesignParameter, CodecError> {
+        cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(DesignParameterDraft {
             id: format!("f3d:generated:design-parameter#{record_index}"),
             byte_offset: 0,
             class_tag,

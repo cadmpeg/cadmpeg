@@ -2,9 +2,13 @@
 //! The numbers of the pieces of a trimmed face.
 
 use super::partition;
-use crate::history_records::{AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology};
-use crate::records::feature::surface_ops::{DesignSurfaceTrimPartition, DesignSurfaceTrimPiece};
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::surface_ops::{
+    DesignSurfaceTrimPartition, DesignSurfaceTrimPiece,
+};
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
 fn state(faces: &[(i64, u32)]) -> AsmHistoricalTopology {
     AsmHistoricalTopology {

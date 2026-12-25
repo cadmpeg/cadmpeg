@@ -5,11 +5,11 @@ use crate::layout::{
     assembly_typed_rigid_group_matrix_locator as matrix_locator,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
-use crate::records::feature::extrude::limit_face::DesignOccurrencePlace;
-use crate::records::feature::geometric_relationship::{LOCATOR_TYPE, SELECTION_TYPE};
-use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::test_support::lp_utf16;
+use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
+use cadmpeg_f3d_native::records::feature::geometric_relationship::{LOCATOR_TYPE, SELECTION_TYPE};
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const NIL: &str = "00000000-0000-0000-0000-000000000000";
 const ASSET: &str = "11111111-1111-1111-1111-111111111111";

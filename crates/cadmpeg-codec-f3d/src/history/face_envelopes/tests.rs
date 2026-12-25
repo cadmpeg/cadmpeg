@@ -8,7 +8,7 @@ const TOLERANCE: f64 = 1.0e-12;
 fn rational_edge_bound(
     weight: f64,
     range: Option<[f64; 2]>,
-) -> Option<crate::history_records::AsmHistoricalEnvelope> {
+) -> Option<cadmpeg_f3d_native::history_records::AsmHistoricalEnvelope> {
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, WeightedPole3};
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, EdgeId};

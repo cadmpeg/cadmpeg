@@ -12,14 +12,14 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use serde_json::Value;
 
 use crate::integration_tests::configuration_wire as wire;
-use crate::records::configuration::table::{set_cell, CellData};
-use crate::records::configuration::{DesignConfiguration, DesignConfigurationKind};
 use crate::test_support::configuration_table::{
     bool_cell, expression_cell, object_target, property_target, string_cell, table_document,
     ROOT_RECORD,
 };
 use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::configuration::table::{set_cell, CellData};
+use cadmpeg_f3d_native::records::configuration::{DesignConfiguration, DesignConfigurationKind};
 
 mod renames;
 
@@ -123,7 +123,7 @@ fn patch_readback_detects_an_archive_cell_changed_after_planning() {
     );
 }
 
-fn native_width(name: &str) -> crate::records::parameters::DesignParameter {
+fn native_width(name: &str) -> cadmpeg_f3d_native::records::parameters::DesignParameter {
     native_length(name, 700, 0.2, "2 mm")
 }
 
@@ -132,12 +132,12 @@ fn native_length(
     index: u32,
     cache: f64,
     expression: &str,
-) -> crate::records::parameters::DesignParameter {
-    use crate::records::identity::{Located, RecordedValue};
-    use crate::records::parameters::{
+) -> cadmpeg_f3d_native::records::parameters::DesignParameter {
+    use cadmpeg_f3d_native::records::identity::{Located, RecordedValue};
+    use cadmpeg_f3d_native::records::parameters::{
         DesignParameterDiscriminator, DesignParameterDraft, DesignParameterSource,
     };
-    use crate::records::references::DesignClassTag;
+    use cadmpeg_f3d_native::records::references::DesignClassTag;
 
     DesignParameterDraft {
         id: format!(
@@ -172,7 +172,7 @@ fn native_length(
 }
 
 fn seed(active_cell: bool) -> CadIr {
-    use crate::records::configuration::DesignConfigurationActiveRow;
+    use cadmpeg_f3d_native::records::configuration::DesignConfigurationActiveRow;
 
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let mut payload = table_document(
@@ -339,7 +339,7 @@ fn generator_uses_the_rebased_native_parameter_in_the_configuration_table() {
 
 #[test]
 fn generator_keeps_an_unresolved_feature_value_when_the_active_row_moves() {
-    use crate::records::configuration::DesignConfigurationActiveRow;
+    use cadmpeg_f3d_native::records::configuration::DesignConfigurationActiveRow;
     for computed in [false, true] {
         let mut ir = seed(computed);
         update_f3d_native(&mut ir, |native| {
@@ -550,13 +550,15 @@ fn generator_spells_references_to_renamed_parameters_in_configuration_cells() {
         native.design_parameters.push(record);
         let table = &mut native.design_configurations[0];
         let mut payload = table.payload().clone();
-        assert!(crate::records::configuration::table::push_column(
-            &mut payload,
-            0,
-            "H",
-            "Height",
-            &crate::records::configuration::table::ColumnTarget::Parameter(701),
-        ));
+        assert!(
+            cadmpeg_f3d_native::records::configuration::table::push_column(
+                &mut payload,
+                0,
+                "H",
+                "Height",
+                &cadmpeg_f3d_native::records::configuration::table::ColumnTarget::Parameter(701),
+            )
+        );
         *table = table.with_payload(payload).unwrap();
     });
     let width = authored_width(&mut ir, false);
@@ -920,6 +922,6 @@ fn patch_grows_a_feature_column_for_an_inactive_override() {
         .unwrap();
     assert!(table.tables()[0].columns.iter().any(|column| matches!(
         column.target,
-        crate::records::configuration::table::ColumnTarget::Feature(_)
+        cadmpeg_f3d_native::records::configuration::table::ColumnTarget::Feature(_)
     )));
 }

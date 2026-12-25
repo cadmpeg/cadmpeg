@@ -7,11 +7,11 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::records::feature::extrude::DesignExtrudeTargetWords;
-use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::design_facts::{feature, operation, picks, scalar, wire};
 use crate::test_support::native_fixture::f3d_native;
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeTargetWords;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 fn decoded() -> serde_json::Value {
     let bytes = include_bytes!("../../../../corpus/f3d/extrude_two_sided_signs.f3d");

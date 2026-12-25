@@ -6,11 +6,11 @@ use crate::history::fillet_blends::FastSet;
 use crate::history::fillet_blends::{
     consumption_conflicts, transition_blends, Blend, Found, SharedEdge,
 };
-use crate::history_records::{
+use crate::test_support::history::face_edge_transition;
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalEdge,
     AsmHistoricalEdgeSample, AsmHistoricalPoint, AsmHistoricalTopology,
 };
-use crate::test_support::history::face_edge_transition;
 use cadmpeg_ir::math::Point3;
 fn ends(topology: &mut AsmHistoricalTopology, edge: i64, [start, end]: [f64; 2]) {
     let (start_vertex, end_vertex) = (1_000 * edge + 1, 1_000 * edge + 2);

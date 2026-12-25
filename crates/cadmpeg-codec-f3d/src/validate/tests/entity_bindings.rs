@@ -3,20 +3,23 @@
 use cadmpeg_core::serde_erase::json;
 
 fn validation_entity_header(
-    references: Vec<crate::records::identity::Located<u32>>,
-) -> crate::records::entity_header::DesignEntityHeader {
-    use crate::records::entity_header::{
+    references: Vec<cadmpeg_f3d_native::records::identity::Located<u32>>,
+) -> cadmpeg_f3d_native::records::entity_header::DesignEntityHeader {
+    use cadmpeg_f3d_native::records::entity_header::{
         DesignEntityHeader, DesignEntityRegistration, SketchHeaderReferences,
     };
-    use crate::records::identity::{DesignEntityId, ReferenceRun};
+    use cadmpeg_f3d_native::records::identity::{DesignEntityId, ReferenceRun};
     DesignEntityHeader {
         id: "f3d:Design/BulkStream.dat:entity-header#1".into(),
         byte_offset: 10,
         entity_id: DesignEntityId::from_parts("sketch", 1),
-        class_tag: crate::records::references::DesignClassTag::try_from("112".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "112".to_owned(),
+        )
+        .unwrap(),
         optional_slot_present: false,
         registration: DesignEntityRegistration::new(
-            Some(crate::records::entity_header::DESIGN_MODULE_SKETCH.into()),
+            Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH.into()),
             (!references.is_empty()).then_some(SketchHeaderReferences {
                 record_reference: None,
                 record_reference_offset: 10,
@@ -32,14 +35,14 @@ fn validation_placement(
     scope_record_index: Option<u32>,
     ordinal: Option<u32>,
     member: bool,
-) -> crate::records::sketch_placement::DesignSketchPlacement {
-    use crate::records::sketch_placement::{
+) -> cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement {
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement, DesignSketchVisibility,
     };
     DesignSketchPlacement {
         id: "f3d:Design/BulkStream.dat:sketch-placement#1".into(),
         scope_record_index,
-        entity_id: crate::records::identity::DesignEntityId::from_parts("sketch", 1),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts("sketch", 1),
         visibility: ordinal.map(|ordinal| {
             let mut visibility =
                 DesignSketchVisibility::new(std::num::NonZeroU32::new(ordinal).unwrap(), 100, true)
@@ -48,10 +51,15 @@ fn validation_placement(
             visibility
         }),
         display_name: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("112".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "112".to_owned(),
+        )
+        .unwrap(),
         record_index: 1,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("112".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "112".to_owned(),
+        )
+        .unwrap(),
         frame: DesignSketchFrame::new(
             10,
             if member {
@@ -67,9 +75,9 @@ fn validation_placement(
 }
 
 fn placement_native(
-    placement: crate::records::sketch_placement::DesignSketchPlacement,
-) -> crate::native::F3dNative {
-    let mut native = crate::native::F3dNative::default();
+    placement: cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement,
+) -> cadmpeg_f3d_native::native::F3dNative {
+    let mut native = cadmpeg_f3d_native::native::F3dNative::default();
     if placement.visibility.is_some() {
         add_ordinal_collection_types(&mut native);
         native
@@ -80,8 +88,8 @@ fn placement_native(
     native
 }
 
-fn add_ordinal_collection_types(native: &mut crate::native::F3dNative) {
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+fn add_ordinal_collection_types(native: &mut cadmpeg_f3d_native::native::F3dNative) {
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
     native.design_types.push(
         SegmentType::try_new(
             "f3d:Design/MetaStream.dat:design-type#0".into(),
@@ -102,7 +110,9 @@ fn add_ordinal_collection_types(native: &mut crate::native::F3dNative) {
                 version: 4,
                 version_offset: 80,
                 module: "Geometry".into(),
-                entities: crate::records::identity::ReferenceRun::unlocated(vec![100, 200]),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    100, 200,
+                ]),
             },
         )
         .unwrap(),
@@ -111,7 +121,7 @@ fn add_ordinal_collection_types(native: &mut crate::native::F3dNative) {
 
 #[test]
 fn null_reference_compact_placement_validator_and_wire_admission_agree() {
-    use crate::records::sketch_placement::{
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
     let mut placement = validation_placement(None, None, true);
@@ -145,7 +155,7 @@ fn null_reference_compact_placement_validator_and_wire_admission_agree() {
 
 #[test]
 fn typed_profile_compact_placement_validator_and_wire_admission_agree() {
-    use crate::records::sketch_placement::{
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
     let mut placement = validation_placement(None, None, true);

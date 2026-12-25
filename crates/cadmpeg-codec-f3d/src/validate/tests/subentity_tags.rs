@@ -2,8 +2,8 @@
 
 use cadmpeg_ir::attributes::AttributeTarget;
 
-use crate::records::sketch_links::PersistentSubentityTag;
 use crate::test_support::native_fixture::f3d_native_mut;
+use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
 
 fn order_findings(groups: &[(&str, u32)]) -> usize {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");

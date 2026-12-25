@@ -174,9 +174,10 @@ fn parses_widths_short_long_and_bounds() {
     ));
     assert!(matches!(
         chunk_at(&[9, 0, 0], 0, 3, ArchiveVersion::V4, false),
-        Err(FramingError::Truncated {
+        Err(FramingError::OutOfBounds {
             offset: 0,
-            needed: 4
+            end: 4,
+            bound: 3
         })
     ));
 }

@@ -8,15 +8,15 @@ use super::shared_frames::zeros;
 use super::sheet_metal_rule::{local, typed};
 use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::geometric_relationship::OWNER_TYPE;
-use crate::records::feature::scope::{
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::geometric_relationship::OWNER_TYPE;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::sheet_metal::seam::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::seam::{
     DesignCornerClosureOperation, DesignCornerRelief,
 };
-use crate::records::sheet_metal_settings::{CORNER_GUID, SETTINGS_GUID};
-use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::sheet_metal_settings::{CORNER_GUID, SETTINGS_GUID};
 
 const CORNER_CLOSURE_GUID: &str = "25C0150F-1326-46F3-8F4F-BAA52D09251E";
 const RESULT_LEN: usize = REFERENCE_LEN + 4;

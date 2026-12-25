@@ -7,13 +7,13 @@ use crate::design::decode::operands::construction_groups::parse_construction_ope
 use crate::design::decode::operands::construction_groups::parse_construction_operand_transform;
 use crate::design::decode::operands::construction_groups::parse_construction_tracking_path;
 
-use crate::records::decal::DesignRecordHeader;
 use crate::test_support::indexed_header;
 use crate::test_support::push_marked_reference;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 
 #[test]
 fn source_trailing_transforms_preserve_nonconsecutive_following_records() {
-    use crate::records::topology::construction::DesignConstructionOperandTransform;
+    use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandTransform;
     use cadmpeg_ir::native::bytes::NativeBytes;
 
     for fixture in [
@@ -88,7 +88,10 @@ fn construction_operand_trailing_transform_has_exact_affine_frame() {
     let header = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:record#300".into(),
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("339".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "339".to_owned(),
+        )
+        .unwrap(),
         record_index,
     };
 
@@ -132,7 +135,7 @@ fn construction_operand_trailing_transform_has_exact_affine_frame() {
 
 #[test]
 fn construction_operand_auxiliary_paths_decode_the_extended_prefix() {
-    use crate::records::topology::construction::{
+    use cadmpeg_f3d_native::records::topology::construction::{
         DesignConstructionOperandPath, DesignConstructionPathPlacement,
     };
     fn extended_path(placement: &[u8], prefix_value: u32) -> Vec<u8> {
@@ -153,7 +156,10 @@ fn construction_operand_auxiliary_paths_decode_the_extended_prefix() {
     let header = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:record#3349".into(),
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("390".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "390".to_owned(),
+        )
+        .unwrap(),
         record_index: 3349,
     };
     let compact = parse_construction_operand_path(&extended_path(&[0, 0, 1, 0], 3), 2339, &header)
@@ -238,7 +244,8 @@ fn construction_tracking_path_decodes_absent_and_present_related_identities() {
             &bytes,
             0,
             300,
-            &crate::records::references::DesignClassTag::try_from("361".to_owned()).unwrap(),
+            &cadmpeg_f3d_native::records::references::DesignClassTag::try_from("361".to_owned())
+                .unwrap(),
         )
         .is_none());
     }
@@ -248,7 +255,8 @@ fn construction_tracking_path_decodes_absent_and_present_related_identities() {
         &wide_predecessor,
         0,
         300,
-        &crate::records::references::DesignClassTag::try_from("361".to_owned()).unwrap(),
+        &cadmpeg_f3d_native::records::references::DesignClassTag::try_from("361".to_owned())
+            .unwrap(),
     )
     .is_none());
 
@@ -257,7 +265,8 @@ fn construction_tracking_path_decodes_absent_and_present_related_identities() {
         &absent,
         0,
         300,
-        &crate::records::references::DesignClassTag::try_from("361".to_owned()).unwrap(),
+        &cadmpeg_f3d_native::records::references::DesignClassTag::try_from("361".to_owned())
+            .unwrap(),
     )
     .expect("tracking path without related identities");
     assert_eq!(absent.carrier_record_index(), 301);
@@ -276,7 +285,8 @@ fn construction_tracking_path_decodes_absent_and_present_related_identities() {
         &present,
         0,
         300,
-        &crate::records::references::DesignClassTag::try_from("361".to_owned()).unwrap(),
+        &cadmpeg_f3d_native::records::references::DesignClassTag::try_from("361".to_owned())
+            .unwrap(),
     )
     .expect("tracking path with related identities");
     assert_eq!(
@@ -308,7 +318,7 @@ fn construction_tracking_path_decodes_absent_and_present_related_identities() {
 
 #[test]
 fn tracking_path_headers_are_named_by_the_path_after_unrelated_wrappers() {
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         references::DesignClassTag,
         topology::construction::{
             DesignConstructionOperandIdentity, DesignConstructionOperandIdentityDraft,

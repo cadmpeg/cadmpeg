@@ -5,10 +5,12 @@ use super::*;
 fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
     use crate::design::decode::placement_construction::work_planes::bind;
     use crate::design_v11::parameters::OwnerPlace;
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::feature::path_features::pipe::{RECIPE_GUID, SELECTION_BASE};
-    use crate::records::feature::scope::{DesignWorkPlaneInput, DesignWorkPlaneInputSelection};
-    use crate::records::placement_construction::PlacementReference;
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::feature::path_features::pipe::{RECIPE_GUID, SELECTION_BASE};
+    use cadmpeg_f3d_native::records::feature::scope::{
+        DesignWorkPlaneInput, DesignWorkPlaneInputSelection,
+    };
+    use cadmpeg_f3d_native::records::placement_construction::PlacementReference;
     use cadmpeg_ir::design::construction::{InputRole, Relation, ScalarDimension, Subject};
     use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::selection::PrincipalEntity;
@@ -245,7 +247,9 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
         };
         scopes[0].work_plane_frame_mut().unwrap().input_selections = selections;
         let list = (
-            crate::ids::native_stream(&scopes[0].id).unwrap().to_owned(),
+            cadmpeg_f3d_native::ids::native_stream(&scopes[0].id)
+                .unwrap()
+                .to_owned(),
             scopes[0].record_index,
         );
         let mut document = Document::new(scopes);
@@ -275,7 +279,9 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
                     version,
                     version_offset: 0,
                     module: module.into(),
-                    entities: crate::records::identity::ReferenceRun::unlocated(entities),
+                    entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                        entities,
+                    ),
                 },
             )
             .unwrap()
@@ -419,10 +425,12 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
 fn a_three_member_offset_work_plane_proves_its_origin_or_parent_work_plane() {
     use crate::design::decode::placement_construction::work_planes::bind;
     use crate::design_v11::parameters::OwnerPlace;
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::feature::path_features::pipe::SELECTION_BASE;
-    use crate::records::feature::scope::{DesignWorkPlaneInput, DesignWorkPlaneInputSelection};
-    use crate::records::placement_construction::PlacementReference;
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::feature::path_features::pipe::SELECTION_BASE;
+    use cadmpeg_f3d_native::records::feature::scope::{
+        DesignWorkPlaneInput, DesignWorkPlaneInputSelection,
+    };
+    use cadmpeg_f3d_native::records::placement_construction::PlacementReference;
     use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::selection::PrincipalEntity;
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -482,7 +490,7 @@ fn a_three_member_offset_work_plane_proves_its_origin_or_parent_work_plane() {
                 version,
                 version_offset: 0,
                 module: module.into(),
-                entities: crate::records::identity::ReferenceRun::unlocated(entities),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(entities),
             },
         )
         .unwrap()
@@ -592,7 +600,9 @@ fn a_three_member_offset_work_plane_proves_its_origin_or_parent_work_plane() {
             None
         };
         let list = (
-            crate::ids::native_stream(&scopes[0].id).unwrap().to_owned(),
+            cadmpeg_f3d_native::ids::native_stream(&scopes[0].id)
+                .unwrap()
+                .to_owned(),
             scopes[0].record_index,
         );
         let mut document = Document::new(scopes);
@@ -724,10 +734,12 @@ fn a_three_member_offset_work_plane_proves_its_origin_or_parent_work_plane() {
 fn an_offset_work_plane_resolves_a_matching_sketch_profile_parent_and_rejects_mismatches() {
     use crate::design::decode::placement_construction::work_planes::bind;
     use crate::design_v11::parameters::OwnerPlace;
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::feature::scope::{DesignWorkPlaneInput, DesignWorkPlaneSketchProfileInput};
-    use crate::records::placement_construction::PlacementReference;
-    use crate::records::sketch_placement::{
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::feature::scope::{
+        DesignWorkPlaneInput, DesignWorkPlaneSketchProfileInput,
+    };
+    use cadmpeg_f3d_native::records::placement_construction::PlacementReference;
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
     use cadmpeg_ir::design::construction::FrameValue;
@@ -796,7 +808,9 @@ fn an_offset_work_plane_resolves_a_matching_sketch_profile_parent_and_rejects_mi
         .unwrap();
         let sketch_feature_id = crate::record_ids::neutral_feature_id(&sketch_scope);
         let list = (
-            crate::ids::native_stream(&wp_scope.id).unwrap().to_owned(),
+            cadmpeg_f3d_native::ids::native_stream(&wp_scope.id)
+                .unwrap()
+                .to_owned(),
             wp_scope.record_index,
         );
         let mut document = Document::new([wp_scope, sketch_scope]);
@@ -820,9 +834,9 @@ fn an_offset_work_plane_resolves_a_matching_sketch_profile_parent_and_rejects_mi
                     version: 0,
                     version_offset: 0,
                     module: "Fusion".into(),
-                    entities: crate::records::identity::ReferenceRun::unlocated(vec![u64::from(
-                        PROFILE,
-                    )]),
+                    entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                        u64::from(PROFILE),
+                    ]),
                 },
             )
             .unwrap(),
