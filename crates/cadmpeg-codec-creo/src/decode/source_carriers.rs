@@ -28,6 +28,7 @@ use super::sketch_transfer::constraints::reconcile_constraint_parameter_referenc
 use super::uniqueness::exactly_one;
 
 /// The stored record that gives a model surface.
+#[derive(Clone, Copy)]
 pub(super) struct SurfaceRecord<'a> {
     /// The section that holds the record.
     pub(super) section: &'a str,

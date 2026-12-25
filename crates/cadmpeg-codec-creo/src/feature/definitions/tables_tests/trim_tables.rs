@@ -820,7 +820,7 @@ fn an_entity_separator_ends_the_last_order_row() {
     ] {
         for table in reference_order_tables(None, rows) {
             assert_eq!(table.rows.len(), count);
-            assert_eq!(table.internal_id(10), Some(2));
+            assert_eq!(table.rows[0].external_id, 10);
             assert_eq!(table.is_complete(), count == 2);
         }
     }
