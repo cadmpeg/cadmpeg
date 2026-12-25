@@ -17,7 +17,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::PositiveReal;
 
 use super::geometry::{assigned_units_of, context_unit_scales, unit_scale_mm};
 use super::{RecordExt, ValueExt};
@@ -268,7 +267,8 @@ fn shape_contexts(exchange: &Exchange) -> BTreeMap<u64, Option<u64>> {
     contexts
 }
 
-/// The length unit a context assigns and its scale in millimetres.
+/// The length unit a context assigns, the first one with a scale, and that
+/// scale in millimetres.
 fn context_length_unit(
     exchange: &Exchange,
     context: u64,
@@ -277,7 +277,13 @@ fn context_length_unit(
     let Some(record) = exchange.records().get(context) else {
         return Ok(None);
     };
-    let unit = assigned_units_of(record, "LENGTH_UNIT", exchange).next();
-    let (scale, _) = context_unit_scales(context, exchange, ctx)?;
-    Ok(unit.zip(scale.map(PositiveReal::get)))
+    let (Some(scale), _) = context_unit_scales(context, exchange, ctx)? else {
+        return Ok(None);
+    };
+    for unit in assigned_units_of(record, "LENGTH_UNIT", exchange) {
+        if unit_scale_mm(unit, exchange, &mut BTreeSet::new(), ctx)?.is_some() {
+            return Ok(Some((unit, scale.get())));
+        }
+    }
+    Ok(None)
 }

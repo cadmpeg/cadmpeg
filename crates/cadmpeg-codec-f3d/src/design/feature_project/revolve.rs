@@ -229,6 +229,23 @@ fn curve_side(
             };
             form.side(&part, tolerance)
         }
+        (
+            PlanarCurve::Ellipse {
+                center,
+                major,
+                radii,
+                ..
+            },
+            Some([start, end]),
+        ) => {
+            let part = PlanarCurve::Ellipse {
+                center: *center,
+                major: *major,
+                radii: *radii,
+                range: Some([Angle::new(start.min(end))?, Angle::new(start.max(end))?]),
+            };
+            form.side(&part, tolerance)
+        }
         _ => form.side(curve, tolerance),
     }
 }
