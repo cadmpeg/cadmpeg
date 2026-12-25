@@ -928,8 +928,6 @@ fn native_namespace_retains_exact_consolidated_sphere_charts() {
 
     crate::test_support::assert_native_round_trip(&native);
 
-    // A sphere holds its admitted increasing latitude range, so a reversed
-    // range is refused before a native record can hold it.
     let [lower, upper] = native.consolidated_spheres[0].latitude_range.endpoints();
     assert!(cadmpeg_ir::topology::IncreasingParameterInterval::new([upper, lower]).is_none());
 }
@@ -1053,7 +1051,6 @@ fn native_namespace_retains_boundary_face_node_for_checked_cycle_prelude() {
     let [packet] = native.consolidated_owner_packets.as_slice() else {
         panic!("one consolidated owner packet")
     };
-    // A boundary prelude is separated from the owner by its four edge records.
     assert!(packet.face_node.is_none());
     let cycle = packet
         .boundary_cycle()
@@ -1471,8 +1468,6 @@ fn compact_owner_does_not_type_unresolved_edge_references_as_vertices() {
     );
 }
 
-/// Two edge nodes whose endpoints are `records`, in that order, name the same
-/// two vertex identities.
 #[track_caller]
 fn assert_edge_pair_shares_vertex_identities(
     native: &crate::native::CatiaNative,

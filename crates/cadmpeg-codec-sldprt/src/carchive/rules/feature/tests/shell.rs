@@ -4,7 +4,6 @@ use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 
-/// The classes a synthetic shell stream refers to by tag: `0x8001` to `0x8004`.
 fn shell_classes() -> HashMap<u32, std::sync::Arc<str>> {
     [
         (1, "moNodeName_c"),
@@ -28,7 +27,6 @@ fn shell_stream(selection: &[u8], thickness: bool) -> Vec<u8> {
     )
 }
 
-/// As `shell_stream`, with `lead` between the second placement block and the second list.
 fn shell_stream_led(selection: &[u8], lead: &[u8], thickness: bool) -> Vec<u8> {
     let mut bytes = solid_body_folder_feature();
     bytes.truncate(bytes.len() - 8);

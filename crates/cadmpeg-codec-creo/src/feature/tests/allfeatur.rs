@@ -35,9 +35,8 @@ fn scan_binds_allfeatur_mixed_entity_table_to_known_feature() {
         [0xeb, 0x04],
         917,
         &[
-            0xf8, 2, 0xf7, 0x1d, 0xfb, 0xe3, // two mixed entity references
-            7, 0x80, 0xc8, 1, 0, 0xe3, // a materialized surface id
-            0xf7, 0x1e, 9, 0x80, 0xc8, 2, 0, 0xe3, // a prefixed non-surface entity id
+            0xf8, 2, 0xf7, 0x1d, 0xfb, 0xe3, 7, 0x80, 0xc8, 1, 0, 0xe3, 0xf7, 0x1e, 9, 0x80, 0xc8,
+            2, 0, 0xe3,
         ],
     );
     let data = build_prt(
@@ -159,7 +158,6 @@ fn scan_rejects_feature_entity_table_that_crosses_the_next_feature_row() {
         917,
         &[0xf8, 2, 0xf7, 0x1d, 0xfb, 0xe3, 7, 0x80, 0xc8, 1, 0, 0xe3],
     );
-    // The second declared entry is absent before feature 9 starts.
     allfeatur.extend(allfeatur_row(9, [0x90, 0x01], 913, &[8, 0xe3]));
     let scan = container::scan_bytes_ok(build_prt(
         "c",

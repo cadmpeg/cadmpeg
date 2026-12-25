@@ -19,8 +19,6 @@ pub(super) fn recover(
     root: View<'_>,
     error: CodecError,
 ) -> Result<ArchiveSnapshot<'_>, CodecError> {
-    // There is no directory to establish an embedded archive's base. Do not
-    // search arbitrary payload bytes for a replacement namespace.
     if !root.window().starts_with(&LocalHeader::SIGNATURE) {
         return Err(error);
     }
@@ -42,8 +40,6 @@ pub(super) fn recover(
     });
     Ok(ArchiveSnapshot {
         root,
-        // Uninterpreted tail bytes are partitioned as padding. No footer or
-        // damaged central declaration is admitted by the recovery walk.
         central_start: end,
         entries,
         by_name,
@@ -51,8 +47,6 @@ pub(super) fn recover(
     })
 }
 
-/// Reads the member at the cursor of `walk` and steps over it, or over the
-/// rest of the archive where its frame is not readable.
 fn read(walk: &mut View<'_>) -> Option<EntryRecord> {
     let bytes = walk.unread();
     let local = LocalHeader::read(bytes)?;
@@ -92,8 +86,6 @@ fn read(walk: &mut View<'_>) -> Option<EntryRecord> {
     Some(record)
 }
 
-/// Completes `record` from the frame of the member at the start of `bytes`,
-/// the rest of `archive`, and gives the length of that frame.
 fn frame(
     archive: &[u8],
     bytes: &[u8],
@@ -114,7 +106,6 @@ fn frame(
     if local.has_descriptor() && record.compressed_size == 0 {
         return Err("ZIP data descriptor has no local sizes");
     }
-    // Encrypted stored bytes also include encryption framing.
     if record.compression == ZipCompression::Stored
         && (record.compressed_size < record.uncompressed_size
             || (!record.encrypted && record.compressed_size > record.uncompressed_size))

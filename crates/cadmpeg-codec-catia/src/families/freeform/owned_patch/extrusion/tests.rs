@@ -227,23 +227,22 @@ fn direct_extrusion_compact_tail_and_3d_curve_with_explicit_multiplicities() {
     for value in [0.0_f64, 0.0, 1.0, 0.0, 12.0, 1.0, 0.0, 0.0, 4.0] {
         ext_bytes.extend(value.to_le_bytes());
     }
-    ext_bytes.extend([0x05, 0x09]); // compact first_arc=1, last_arc=2
+    ext_bytes.extend([0x05, 0x09]);
     let ext = DirectExtrusion::read(&ext_bytes).expect("compact direct extrusion");
 
-    // Degree-5 3D curve with 3 distinct knots [10.0, 12.0, 14.0] and explicit mults [6, 2, 6] => 8 poles.
     let mut curve_bytes = vec![0x15, 0x0d, 0x04];
     for knot in [10.0_f64, 12.0, 14.0] {
         curve_bytes.extend(knot.to_le_bytes());
     }
     curve_bytes.extend([0x19, 0x09, 0x19]);
-    curve_bytes.push(0x01); // polynomial
+    curve_bytes.push(0x01);
     for i in 0..8_u32 {
         let x = f64::from(i);
         for coord in [x, 2.0, 0.0] {
             curve_bytes.extend(coord.to_le_bytes());
         }
     }
-    curve_bytes.extend([0x05, 0x09]); // spans 1..=2
+    curve_bytes.extend([0x05, 0x09]);
     for value in [0.0_f64, 2.0, 1.0, 0.0] {
         curve_bytes.extend(value.to_le_bytes());
     }

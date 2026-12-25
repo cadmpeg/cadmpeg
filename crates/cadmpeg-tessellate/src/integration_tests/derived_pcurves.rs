@@ -16,7 +16,6 @@ use cadmpeg_test_support::model::push_vertex;
 use super::face_records::{push_face, push_loop, push_side, push_surface};
 use crate::{DerivedPcurve, Options, Tessellator};
 
-/// Points checked on each span of a derived pcurve.
 const SPAN_CHECKS: u32 = 32;
 
 /// The point at `s` of the clamped B-spline of degree
@@ -45,7 +44,6 @@ fn spline_point(curve: &DerivedPcurve, s: f64) -> [f64; 2] {
     points[degree]
 }
 
-/// What [`derived_gap`] finds on the derived pcurves of one face.
 struct Derived {
     /// The largest distance between a derived pcurve mapped onto the
     /// surface and its edge curve.
@@ -56,10 +54,6 @@ struct Derived {
     count: usize,
 }
 
-/// The largest distance, over `SPAN_CHECKS` points of each knot span of
-/// each derived pcurve of `face`, between the pcurve mapped onto the
-/// surface and the edge curve at the edge parameter in the same proportion
-/// of the coedge's directed range.
 fn derived_gap(ir: &CadIr, face: &FaceId, tolerance: f64) -> Derived {
     let options = Options {
         pcurve_tolerance: Some(tolerance),
@@ -112,17 +106,10 @@ fn derived_gap(ir: &CadIr, face: &FaceId, tolerance: f64) -> Derived {
 }
 
 const CAP_RADIUS: f64 = 3.0;
-/// Angle between the axis of the cap and `z`.
 const CAP_TILT: f64 = std::f64::consts::FRAC_PI_4;
-/// Angle between the axis of the cap and its rim, seen from the center.
 const CAP_HALF_ANGLE: f64 = 0.5;
-/// Angle between the rim of a cap near the pole and the pole.
 const POLE_CLEARANCE: f64 = 0.05;
 
-/// The cap of the sphere of radius `CAP_RADIUS` about the origin bounded by
-/// the circle of half angle `CAP_HALF_ANGLE` about an axis tilted by `tilt`
-/// from `z`. The rim crosses no pole, and its parameter trace is no line of
-/// constant parameter.
 fn tilted_sphere_cap(tilt: f64) -> (CadIr, FaceId) {
     let r = CAP_RADIUS;
     let axis = Vector3::new(tilt.sin(), 0.0, tilt.cos());
@@ -154,10 +141,6 @@ fn tilted_sphere_cap(tilt: f64) -> (CadIr, FaceId) {
     (ir, face)
 }
 
-/// A quadrilateral with no side along a parameter line, on the plane `z = 0`
-/// as a NURBS patch of degree two in `u` whose interior pole row is off the
-/// middle, so that `u` is not proportional to `x` and each side's parameter
-/// trace bends.
 fn skewed_quad_on_graded_patch() -> (CadIr, FaceId) {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use cadmpeg_ir::geometry::SurfaceGeometry;
@@ -194,12 +177,6 @@ fn skewed_quad_on_graded_patch() -> (CadIr, FaceId) {
     (ir, face)
 }
 
-/// The derived pcurves of a cap rim, of a rim that passes close to a pole,
-/// of meridians that run into the poles of a sphere, and of lines on a
-/// patch whose parameters are graded follow their edges within the pcurve
-/// tolerance at every checked point of every span, not only at the points
-/// the derivation checked. The meridians are lines of constant parameter,
-/// so their traces need no derived pcurve.
 #[test]
 fn derived_pcurves_follow_their_edges_within_the_pcurve_tolerance() {
     let near_pole = std::f64::consts::FRAC_PI_2 - CAP_HALF_ANGLE - POLE_CLEARANCE;
@@ -219,12 +196,6 @@ fn derived_pcurves_follow_their_edges_within_the_pcurve_tolerance() {
     }
 }
 
-/// A cubic Hermite span between two points of a circle of radius `r` that
-/// subtend the angle `h` deviates by about `r h^4 / 384`; at the tolerance
-/// `ε`, the rim of the cap takes about `2π (384 ε / r)^(-1/4)` spans of two
-/// or three control points each. A chain of straight spans deviates by
-/// `r h^2 / 8` and takes about `2π (8 ε / r)^(-1/2)`, which is over one
-/// thousand points at the tolerance of this test.
 #[test]
 fn a_derived_rim_takes_far_fewer_control_points_than_a_polyline() {
     let tolerance = 1e-7;
@@ -238,9 +209,6 @@ fn a_derived_rim_takes_far_fewer_control_points_than_a_polyline() {
     assert!(most * 10.0 < straight_spans, "{most} control points");
 }
 
-/// A trace whose chords follow its edge within the tolerance is its own
-/// pcurve: a loop of lines on a bilinear patch, whose parameters are
-/// proportional to its coordinates, derives none.
 #[test]
 fn chords_within_the_tolerance_derive_no_pcurve() {
     let (ir, face) = super::square_on_patch(Sense::Forward);

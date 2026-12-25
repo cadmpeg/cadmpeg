@@ -43,8 +43,6 @@ fn delayed_step_archive_root_inspects_and_loads_with_step() {
     let summary: serde_json::Value =
         json::from_slice(&inspected.stdout).expect("parse inspect JSON");
     assert_eq!(summary["selection"]["kind"], "detected");
-    // The leading window holds only a generic ZIP signal; the seekable
-    // central directory then names the exact Part 21 root member.
     assert_eq!(summary["selection"]["confidence"], "medium");
     assert!(
         summary["summary"]["identity"]["dialects"]["primary"]["dialect"]

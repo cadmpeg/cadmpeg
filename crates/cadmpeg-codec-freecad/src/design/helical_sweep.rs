@@ -12,7 +12,6 @@ use super::operand::{
 };
 use super::{DesignReferenceGraph, PropertyRecord};
 
-/// The values `Mode` drives; the others follow from them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadHelixMode {
     PitchHeightAngle,
@@ -21,26 +20,20 @@ pub(super) enum ReadHelixMode {
     HeightTurnsGrowth,
 }
 
-/// One additive or subtractive helix.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadHelicalSweep {
-    /// Never `Unresolved`.
     pub(super) profile: ReadProfile,
     pub(super) axis_origin: FinitePoint3,
-    /// The axis direction before `Reversed`.
     pub(super) axis_direction: UnitVector3,
-    /// The `ReferenceAxis` selection, where it links an object.
     pub(super) reference: Option<ReadSelection>,
     pub(super) mode: ReadHelixMode,
     pub(super) pitch: NonNegativeLength,
-    /// `Height` and `Growth` are not both zero.
     pub(super) height: Length,
     pub(super) growth: Length,
     pub(super) turns: PositiveReal,
     pub(super) angle: Angle,
     pub(super) left_handed: bool,
     pub(super) reversed: bool,
-    /// `None` where `Tolerance` is not stored.
     pub(super) tolerance: Option<PositiveReal>,
     pub(super) allow_multi: ReadMultiFace,
     pub(super) boolean: ReadBoolean,
@@ -112,7 +105,6 @@ pub(super) fn read(
     let angle = required!(Angle::new(required!(scalar("Angle")?).get().to_radians()));
     let left_handed = required!(flag("LeftHanded")?);
     let reversed = required!(flag("Reversed")?);
-    // A helix with no rise and no growth is no curve.
     if height.get() == 0.0 && growth.get() == 0.0 {
         return Ok(None);
     }

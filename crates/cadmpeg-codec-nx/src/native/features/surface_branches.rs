@@ -135,7 +135,6 @@ impl TryFrom<SurfaceBranchWire> for FeatureSurfaceConstructionBranch {
     }
 }
 
-/// Resolve branch references without assigning section or guide semantics.
 pub(in crate::native) fn feature_surface_construction_branches(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,

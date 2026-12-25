@@ -24,7 +24,6 @@ const TCODE_INSTANCE_DEFINITION_RECORD: u32 = 0x2000_8076;
 const INSTANCE_REFERENCE_OBJECT_TYPE: i64 = 0x1000;
 const EMPTY_BOX: [f64; 6] = [1.0, 0.0, 0.0, -1.0, 0.0, 0.0];
 
-/// Axis-aligned bounding box accumulator in millimetres.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct BBox {
     min: [f64; 3],
@@ -108,7 +107,6 @@ impl BBox {
     }
 }
 
-/// Planned `ProductDefinition` (`IDef`) and `Occurrence` (`IRef`) layout.
 pub(super) struct ProductPlan<'a> {
     top_level_defs: BTreeSet<&'a str>,
     idef_defs: Vec<&'a ProductDefinition>,
@@ -193,7 +191,6 @@ impl<'a> ProductPlan<'a> {
             if top_level_defs.contains(id) {
                 continue;
             }
-            // Skip external definitions that carry no local bodies, meshes, or occurrences.
             let has_local_mesh = local_meshes.contains(id);
             if matches!(def.storage, Storage::External(_))
                 && def.bodies.is_empty()
@@ -290,7 +287,6 @@ impl<'a> ProductPlan<'a> {
         self.record_member(self.mesh_owner(mesh_id), object_id, bbox);
     }
 
-    /// Adds an object that `def_id` owns to that instance definition.
     fn record_member(
         &mut self,
         def_id: Option<&ProductDefinitionId>,
@@ -339,8 +335,6 @@ impl<'a> ProductPlan<'a> {
         let (post_order, cyclic_occs) = self.post_order_idefs();
         let mut visited_occurrences = BTreeSet::new();
 
-        // Emit child IRefs owned by IDefs in bottom-up topological order so
-        // nested IDefs know their prototype bounding boxes before parent IRefs run.
         for def in &post_order {
             self.emit_definition_occurrences(
                 def,
@@ -352,7 +346,6 @@ impl<'a> ProductPlan<'a> {
             )?;
         }
 
-        // Emit top-level IRefs owned by root / top-level definitions.
         let top_defs: Vec<&ProductDefinition> = ir
             .model
             .product_definitions
@@ -454,7 +447,6 @@ impl<'a> ProductPlan<'a> {
             )?);
         }
 
-        // Check top-level definition metadata losses as well.
         for def in &ir.model.product_definitions {
             if !self.top_level_defs.contains(def.id.as_str()) {
                 continue;
@@ -703,7 +695,7 @@ fn encode_instance_definition(
     let unit_detail = {
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(0_i32.to_le_bytes());
-        body.extend(2_u32.to_le_bytes()); // Millimeters
+        body.extend(2_u32.to_le_bytes());
         body.extend(0.001_f64.to_le_bytes());
         body.extend(super::utf16("")?);
         super::crc_chunk(TCODE_ANONYMOUS, &body)?
@@ -714,7 +706,7 @@ fn encode_instance_definition(
     )?;
 
     let (class_data, class_direct) = if archive_version == RhinoArchiveVersion::V5 {
-        let mut payload = vec![0x16]; // packed 1.6
+        let mut payload = vec![0x16];
         payload.extend(id);
         payload.extend(member_count.to_le_bytes());
         for member in members {
@@ -722,17 +714,17 @@ fn encode_instance_definition(
         }
         payload.extend(super::utf16(name)?);
         payload.extend(super::utf16(description)?);
-        payload.extend(super::utf16("")?); // url
-        payload.extend(super::utf16("")?); // url_tag
+        payload.extend(super::utf16("")?);
+        payload.extend(super::utf16("")?);
         for value in bbox.to_array() {
             payload.extend(value.to_le_bytes());
         }
-        payload.extend(1_u32.to_le_bytes()); // Static
-        payload.extend(super::utf16("")?); // legacy linked path
-        payload.extend([0_u8; 48]); // legacy checksum placeholder
-        payload.extend(2_u32.to_le_bytes()); // legacy unit system: Millimeters
+        payload.extend(1_u32.to_le_bytes());
+        payload.extend(super::utf16("")?);
+        payload.extend([0_u8; 48]);
+        payload.extend(2_u32.to_le_bytes());
         payload.extend(0.001_f64.to_le_bytes());
-        payload.push(0); // legacy relative_path: false
+        payload.push(0);
         let mut direct = payload.clone();
         payload.extend(&unit_detail);
         let tail = [
@@ -748,23 +740,23 @@ fn encode_instance_definition(
         outer.extend(0_i32.to_le_bytes());
         let mut direct = outer.clone();
         outer.extend(model_component_attributes(id, Some(index), name)?);
-        let def_type = 1_u32.to_le_bytes(); // Static
+        let def_type = 1_u32.to_le_bytes();
         outer.extend(def_type);
         direct.extend(def_type);
         outer.extend(&unit_detail);
         let mut middle = Vec::new();
         middle.extend(super::utf16(description)?);
-        middle.extend(super::utf16("")?); // url
-        middle.extend(super::utf16("")?); // url_tag
+        middle.extend(super::utf16("")?);
+        middle.extend(super::utf16("")?);
         for value in bbox.to_array() {
             middle.extend(value.to_le_bytes());
         }
-        middle.push(1); // member UUID list present
+        middle.push(1);
         middle.extend(member_count.to_le_bytes());
         for member in members {
             middle.extend(member);
         }
-        middle.push(0); // linked_type: false
+        middle.push(0);
         outer.extend(&middle);
         direct.extend(&middle);
         let anon = super::crc_chunk_with_direct(TCODE_ANONYMOUS, &outer, &direct)?;

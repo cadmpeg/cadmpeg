@@ -29,8 +29,6 @@ use crate::test_support::records::input_class;
 use crate::test_support::records::input_name;
 use std::collections::BTreeMap;
 
-/// Writes at `marker` a compact edge vector whose one entry has the token
-/// `token`, a signature of `fill` bytes and the identifier `local_id`.
 fn put_edge_vector(payload: &mut [u8], marker: usize, token: u8, fill: u8, local_id: u32) {
     payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
     payload[marker + 18..marker + 22].copy_from_slice(&[token, 0x80, 0, 0]);
@@ -38,9 +36,6 @@ fn put_edge_vector(payload: &mut [u8], marker: usize, token: u8, fill: u8, local
     payload[marker + 34..marker + 38].copy_from_slice(&local_id.to_le_bytes());
 }
 
-/// The histories of an extrusion, a child of `input_class` named `child`, and
-/// a chamfer, after termination enrichment over one lane whose through-all end
-/// spec follows the name of the child.
 fn terminations_past_a_child(child: &str, input_class: &str) -> Vec<FeatureHistory> {
     let mut payload = vec![0; 600];
     let anchor = 350;
@@ -421,9 +416,6 @@ fn compact_extrusion_to_face_prefers_a_modern_marker_over_a_legacy_body_alias() 
     payload[child..child + face_ref.len()].copy_from_slice(face_ref);
     let body = child + face_ref.len();
 
-    // This is a valid legacy body path. A modern marker follows it in the
-    // same declared child, so accepting both anchors would make the
-    // termination ambiguous.
     payload[body..body + 19].copy_from_slice(&[
         0xe5, 0x83, 0x8b, 0x80, 2, 0, 0, 0, 0x40, 0, 0, 17, 0, 0, 0, 17, 0, 0, 0,
     ]);
@@ -965,7 +957,6 @@ fn compact_extrusion_two_direction_blind_returns_the_second_code() {
     assert_eq!(compact_extrusion_two_direction_blind_at(&payload, 0), None);
 }
 
-/// One extrusion record named `extrusion` and one lane that holds `native_payload`.
 fn extrusion_lane(native_payload: Vec<u8>) -> (Vec<FeatureHistory>, FeatureInputLane) {
     let histories = vec![history(vec![Feature {
         source_id: FeatureSource::from_value(10),
@@ -1036,8 +1027,6 @@ fn two_direction_blind_end_spec_sets_the_second_termination() {
     }
 }
 
-/// The Boolean word at anchor +8 states whether a cut removes the outside of
-/// its profile.
 #[test]
 fn the_boolean_word_states_a_cut_of_the_outside() {
     let anchor = 100;
@@ -1097,7 +1086,6 @@ fn compact_extrusion_blind_requires_code_zero_and_the_dimension_child() {
 
 #[test]
 fn compact_extrusion_through_all_both_accepts_both_carriers() {
-    // Traversal carrier: first-direction code 1 with second-direction 1.
     let mut payload = vec![0; 104];
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);
     payload[18] = 1;
@@ -1121,7 +1109,6 @@ fn compact_extrusion_through_all_both_accepts_both_carriers() {
     payload[18] = 2;
     assert!(!compact_extrusion_through_all_both_at(&payload, 0));
 
-    // Dedicated code 9 carrier with the retained dimension child.
     let mut payload = vec![0; 26];
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);
     payload[18] = 9;
@@ -1168,8 +1155,6 @@ fn end_spec_headers_require_the_anchor_class_identity() {
     payload[18] = 1;
     payload[30..34].copy_from_slice(&[1, 0, 0, 1]);
     payload[92] = 1;
-    // Header-shaped run without a class token or declaration at the anchor
-    // is a fillet edge-set impostor, not an end spec.
     assert!(!compact_extrusion_through_all_at(&payload, 0));
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);
     assert!(compact_extrusion_through_all_at(&payload, 0));
@@ -1238,7 +1223,6 @@ fn legacy_single_face_reference_requires_a_unique_counted_path() {
 fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
     let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
-    // Variant A, repeated-token form.
     let mut payload = vec![0; 30];
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);
     payload[4] = 1;
@@ -1257,7 +1241,6 @@ fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
         .expect("required invariant");
     assert_eq!(path.last().expect("required invariant").local_id, Some(7));
 
-    // A to-face selector byte is not a point reference.
     payload[38] = 0x40;
     assert_eq!(
         compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
@@ -1273,8 +1256,6 @@ fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
     );
     payload[18] = 3;
 
-    // The second-direction word can hold any defined termination code, which
-    // has no effect; an undefined word is not an end spec.
     payload[22] = 3;
     assert_eq!(
         compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
@@ -1300,7 +1281,6 @@ fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
     payload[4] = 1;
     payload[22..26].copy_from_slice(&0_u32.to_le_bytes());
 
-    // Variant B, edge endpoint reference.
     let mut payload = vec![0; 30];
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);
     payload[4] = 1;
@@ -1405,7 +1385,6 @@ fn compact_extrusion_offset_from_face_requires_the_late_face_reference() {
         None
     );
 
-    // Wrong code or a missing face-reference anchor yields no detection.
     payload[18] = 6;
     assert_eq!(
         compact_extrusion_offset_from_face_at(&path_ctx, &payload, 0, end)

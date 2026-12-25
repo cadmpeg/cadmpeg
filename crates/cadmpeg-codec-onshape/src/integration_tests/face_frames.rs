@@ -18,10 +18,8 @@ fn contradictory_or_off_plane_stored_frames_refuse_the_attachment() {
             }
             let plane = &mut response["features"][2]["plane"];
             if datum == "contradictory" {
-                // The stored x axis lies along the stored normal.
                 plane["x"] = json!({"x":0.0,"y":0.0,"z":1.0});
             } else {
-                // The stored origin leaves the face plane.
                 plane["origin"]["z"] = json!(0.006);
             }
         });

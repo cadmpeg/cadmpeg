@@ -60,12 +60,10 @@ fn tag(slot: i64, token: &str, reference: i64) -> AsmHistoricalPersistentSubenti
     }
 }
 
-/// A history whose state 4 tags face `slot` with `token` and [`REFERENCE`].
 fn history(slot: i64, token: &str) -> AsmHistory {
     tagged_history("f3d:history", vec![tag(slot, token, i64::from(REFERENCE))])
 }
 
-/// The history `id` whose state 4 holds `tags`.
 fn tagged_history(id: &str, tags: Vec<AsmHistoricalPersistentSubentityTag>) -> AsmHistory {
     let topology = AsmHistoricalTopology {
         faces: vec![10, 11].into(),
@@ -100,8 +98,6 @@ fn tagged_history(id: &str, tags: Vec<AsmHistoricalPersistentSubentityTag>) -> A
     )
 }
 
-/// A simple face recipe operand of the scope at record 200 whose final face is
-/// slot 99.
 fn operand() -> DesignFaceOperand {
     let mut operand = DesignFaceOperand::try_new(DesignFaceOperandDraft {
         id: format!("{STREAM}:face-operand#201"),
@@ -222,7 +218,6 @@ fn only_an_input_state_that_names_one_face_drops_the_faces_of_past_bodies() {
 
 #[test]
 fn a_datum_face_recipe_keeps_its_faces_where_the_input_state_names_none() {
-    // Another recipe's token.
     let other = bind(
         operand(),
         DesignFeatureKind::WorkPlane,
@@ -231,7 +226,6 @@ fn a_datum_face_recipe_keeps_its_faces_where_the_input_state_names_none() {
         history(10, "6"),
     );
     assert_eq!(other.candidate_faces, [face(99)]);
-    // No feature before the datum.
     let first = bind(
         operand(),
         DesignFeatureKind::WorkPlane,
@@ -244,7 +238,6 @@ fn a_datum_face_recipe_keeps_its_faces_where_the_input_state_names_none() {
 
 #[test]
 fn a_datum_face_recipe_keeps_its_faces_where_the_input_state_names_two() {
-    // A later operation removed one of the two faces, so the final B-rep tags one.
     let tags = [10, 11].map(|slot| tag(slot, "4", i64::from(REFERENCE)));
     let bound = bind(
         operand(),
@@ -293,7 +286,6 @@ fn a_face_that_only_a_reference_of_another_record_matches_is_not_selected() {
     reference.token = "6".into();
     reference.design_reference = other;
     operand.recipe_references.push(reference);
-    // Face 11 carries the recipe's record under a token of no reference.
     let tags = vec![tag(11, "5", i64::from(REFERENCE)), tag(11, "6", other)];
     let bound = bind(
         operand,

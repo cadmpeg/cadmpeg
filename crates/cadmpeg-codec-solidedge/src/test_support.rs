@@ -17,14 +17,12 @@ const END_OF_CHAIN: u32 = 0xffff_fffe;
 const FAT_SECTOR: u32 = 0xffff_fffd;
 const FREE: u32 = 0xffff_ffff;
 
-/// A compound document node of [`document`].
 struct Node {
     name: String,
     stream: Option<Vec<u8>>,
     parent: usize,
 }
 
-/// The sort key of a compound directory name: length, then upper case.
 fn name_key(name: &str) -> (usize, String) {
     (name.encode_utf16().count(), name.to_uppercase())
 }
@@ -33,7 +31,6 @@ fn chunks(len: usize, size: usize) -> usize {
     len.div_ceil(size)
 }
 
-/// The four sides of the square of side 10 mm at the sketch origin.
 pub(crate) fn square() -> Vec<Member2d> {
     vec![
         Member2d::Line([0.0, 0.0, 0.01, 0.0]),
@@ -43,7 +40,6 @@ pub(crate) fn square() -> Vec<Member2d> {
     ]
 }
 
-/// The one target that `selection` picks.
 #[track_caller]
 pub(crate) fn picked_sketch(selection: &OrderedSelection) -> PickTarget {
     let Picks::Named(members) = &selection.picks else {
@@ -55,7 +51,6 @@ pub(crate) fn picked_sketch(selection: &OrderedSelection) -> PickTarget {
     pick.target.clone()
 }
 
-/// Decodes the Solid Edge document `bytes`.
 pub(crate) fn decode(bytes: Vec<u8>) -> DecodeResult {
     SolidEdgeCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -74,8 +69,6 @@ pub(crate) fn document(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
     )
 }
 
-/// As [`document`], with the root class `class` and the root streams `root`
-/// in place of the two that identify an ordinary document.
 pub(crate) fn document_with_root(
     class: CompoundClassId,
     root: &[(&str, Vec<u8>)],
@@ -121,7 +114,6 @@ pub(crate) fn document_with_root(
         }
     }
 
-    // Sector plan: directory, mini FAT, mini stream, regular streams, FAT.
     let directory_sectors = chunks(nodes.len(), 4);
     let mut mini = Vec::new();
     let mut mini_start = vec![END_OF_CHAIN; nodes.len()];
@@ -198,8 +190,6 @@ pub(crate) fn document_with_root(
         }
     }
 
-    // Directory entries; every sibling run is a sorted right-linked chain of
-    // black nodes.
     let mut directory = vec![0_u8; directory_sectors * SECTOR];
     for entry in directory.chunks_exact_mut(128) {
         entry[68..80].fill(0xff);
@@ -308,20 +298,15 @@ pub(crate) fn document_with_root(
     file
 }
 
-/// One object of a synthetic PSM cluster.
 pub(crate) struct Object {
     pub(crate) id: u32,
     pub(crate) form: u16,
     pub(crate) flags: u16,
-    /// The bytes after the 8-byte frame.
     pub(crate) body: Vec<u8>,
 }
 
-/// The form of an [`Object`] that the document deleted: the space map lists
-/// its serial as free and the cluster does not hold it.
 const DELETED_FORM: u16 = u16::MAX;
 
-/// The cluster stream and the space-map stream of `objects`, in order.
 pub(crate) fn cluster_and_map(objects: &[Object]) -> (Vec<u8>, Vec<u8>) {
     let (deleted, objects): (Vec<&Object>, Vec<&Object>) = objects
         .iter()
@@ -364,8 +349,6 @@ fn section_header(count: usize) -> Vec<u8> {
     header
 }
 
-/// A type table whose named declarations are `names` in order and whose
-/// compact records carry the values `links`.
 pub(crate) fn type_table(names: &[&str], links: &[u16]) -> Vec<u8> {
     type_table_with_declaration_words(names, links, &vec![0xffff; names.len()])
 }
@@ -398,7 +381,6 @@ pub(crate) fn type_table_with_declaration_words(
     table
 }
 
-/// One feature of [`feature_document`].
 pub(crate) enum Feature<'a> {
     /// A `CLSID_JMPart` with this function name.
     Part(&'a str),
@@ -424,21 +406,14 @@ pub(crate) enum Feature<'a> {
     Other(&'a str),
 }
 
-/// A document whose cluster 0 holds the three base planes, the given
-/// features and a navigator that lists them in order. Every object's form is
-/// its declaration index, since the compact table is empty.
 pub(crate) fn feature_document(features: &[Feature<'_>]) -> Vec<u8> {
     feature_document_last(features, None)
 }
 
-/// As [`feature_document`], with the navigator's last-feature identifier
-/// `last` when given.
 pub(crate) fn feature_document_last(features: &[Feature<'_>], last: Option<u32>) -> Vec<u8> {
     feature_document_named(features, last, &[])
 }
 
-/// As [`feature_document_last`], with a `PartsLiteData` stream of `names`
-/// when it is not empty.
 pub(crate) fn feature_document_named(
     features: &[Feature<'_>],
     last: Option<u32>,
@@ -614,7 +589,6 @@ pub(crate) fn feature_document_streams(
     document(&streams)
 }
 
-/// A member of a synthetic profile.
 #[derive(Clone, Copy)]
 pub(crate) enum Member2d {
     /// A line from (x0, y0) to (x1, y1).
@@ -648,9 +622,6 @@ pub(crate) enum Member2d {
     Spline(&'static [[f64; 2]], &'static [(u32, f64)]),
 }
 
-/// The cluster objects of a profile group `set`, `set + 1`, `set + 2`, with the
-/// member objects `first_member`, `first_member + 1`, ... Forms are declaration
-/// indices of [`SKETCH_CLASSES`].
 pub(crate) fn profile_group(
     set: u32,
     frame: &ProfileFrame,
@@ -777,7 +748,6 @@ fn elliptical_arc_body(values: &[f64; 7], direction: u8) -> Vec<u8> {
     body
 }
 
-/// The class names of [`sketch_document`], by form.
 pub(crate) const SKETCH_CLASSES: [&str; 15] = [
     "ReferencePlaneObject",
     "CLSID_JMPart",
@@ -796,9 +766,6 @@ pub(crate) const SKETCH_CLASSES: [&str; 15] = [
     "CLSID_JBspCurve2d",
 ];
 
-/// A document with one base-plane triple, one feature of `function` whose
-/// function block names the object `named` as its profile, and the profile
-/// groups `groups`. The feature is object 10 and the navigator lists it.
 pub(crate) fn sketch_document(
     function: &str,
     after: usize,
@@ -808,7 +775,6 @@ pub(crate) fn sketch_document(
     sketch_document_with_classes(function, after, named, groups, &SKETCH_CLASSES)
 }
 
-/// [`sketch_document`] whose type table names its forms `classes`.
 pub(crate) fn sketch_document_with_classes(
     function: &str,
     after: usize,
@@ -823,13 +789,10 @@ pub(crate) fn sketch_document_with_classes(
     )
 }
 
-/// A document with one base-plane triple, the feature object 10 with body
-/// `body`, the objects `extra` and a navigator that lists the feature.
 pub(crate) fn feature_with_groups(body: Vec<u8>, extra: Vec<Object>, classes: &[&str]) -> Vec<u8> {
     feature_with_streams(body, extra, classes, &[])
 }
 
-/// [`feature_with_groups`] with the streams `streams` beside the cluster.
 fn feature_with_streams(
     body: Vec<u8>,
     extra: Vec<Object>,
@@ -882,7 +845,6 @@ fn feature_with_streams(
     document(&all)
 }
 
-/// The class names of [`extent_document`], by form.
 pub(crate) const EXTENT_CLASSES: [&str; 20] = [
     "ReferencePlaneObject",
     "CLSID_JMPart",
@@ -906,7 +868,6 @@ pub(crate) const EXTENT_CLASSES: [&str; 20] = [
     "CLSID_JExtRefObject",
 ];
 
-/// An object a feature's parameter slot names.
 #[derive(Clone, Copy)]
 pub(crate) enum Slot {
     /// A key-point extent that names a vertex proxy with a model point in metres.
@@ -947,14 +908,11 @@ pub(crate) enum Slot {
 pub(crate) struct Slots {
     pub(crate) kind: Slot,
     pub(crate) side: Slot,
-    /// The depth or the axis.
     pub(crate) third: Slot,
     pub(crate) angle: Slot,
 }
 
-/// The first identifier of the slot objects of [`extent_document`].
 const SLOT_OBJECT: u32 = 400;
-/// The profile set of [`extent_document`].
 pub(crate) const EXTENT_SET: u32 = 100;
 
 /// The bytes after the frame of a `CLSID_JDim` with `p`, the target and its
@@ -1011,8 +969,6 @@ pub(crate) fn slot_object(id: u32, slot: Slot) -> Option<Object> {
     })
 }
 
-/// [`extent_document`] of an extent between two planes, each a point in
-/// metres and a normal.
 pub(crate) fn limit_plane_document(
     function: &str,
     frame: &ProfileFrame,
@@ -1022,11 +978,8 @@ pub(crate) fn limit_plane_document(
     limit_extent_document(function, frame, members, planes, EndLimits::PLANE, 1)
 }
 
-/// The side and the end operands of [`limit_extent_document`]. `face` holds the
-/// end-face topology proxy object, frame included.
 #[derive(Clone, Copy)]
 pub(crate) struct EndLimits<'a> {
-    /// The side value, or `None` for an empty side slot.
     pub(crate) side: Option<f64>,
     pub(crate) plane: bool,
     pub(crate) face: Option<&'a [u8]>,
@@ -1046,9 +999,6 @@ pub(crate) fn topology_proxy(entity_kind: u8, key: u32, count: u32, records: &[u
     bytes
 }
 
-/// A planar (`14`) or cylindrical (`23`) face record with its geometry class
-/// identifier. Its point is `origin` in metres, its axis is +Z and its radius
-/// vector is `radius` along +X.
 pub(crate) fn face_record(kind: u8, origin: [f64; 3], radius: f64) -> Vec<u8> {
     let class: [u8; 6] = if kind == 14 {
         [0x76, 0xe3, 0xfe, 0x7c, 0x16, 0x3a]
@@ -1136,9 +1086,6 @@ pub(crate) fn limit_extent_document(
     feature_with_groups(body, extra, &classes)
 }
 
-/// A document with one feature of `function` whose profile is a group of
-/// `members` on `frame` and whose slots hold `slots`. The feature is object
-/// 10.
 pub(crate) fn extent_document(
     function: &str,
     frame: &ProfileFrame,
@@ -1148,7 +1095,6 @@ pub(crate) fn extent_document(
     extent_document_with_streams(function, frame, members, slots, &[])
 }
 
-/// [`extent_document`] with the streams `streams` beside the cluster.
 pub(crate) fn extent_document_with_streams(
     function: &str,
     frame: &ProfileFrame,
@@ -1159,8 +1105,6 @@ pub(crate) fn extent_document_with_streams(
     extent_document_with_profile_side(function, frame, 200, members, slots, Slot::Empty, streams)
 }
 
-/// Adds to `classes` the classes that a profile group numbers by another class
-/// list than [`EXTENT_CLASSES`], and renumbers their `objects`.
 fn number_profile_classes(objects: &mut [Object], classes: &mut Vec<&str>) {
     for (code, class) in [
         (14, "CLSID_JBspCurve2d"),
@@ -1179,7 +1123,6 @@ fn number_profile_classes(objects: &mut [Object], classes: &mut Vec<&str>) {
     }
 }
 
-/// How [`extent_document_in_form`] stores its profile and its classes.
 struct ExtentForm<'a> {
     first_member: u32,
     profile_side: Slot,
@@ -1302,8 +1245,6 @@ fn extent_document_in_form(
     feature_with_streams(body, extra, &classes, streams)
 }
 
-/// A feature of `count` profiles. Profile `broken` has a frame without a
-/// normal, which does not read.
 pub(crate) fn multi_profile_extent_document(
     function: &str,
     count: usize,
@@ -1323,8 +1264,6 @@ pub(crate) fn multi_profile_extent_document(
     )
 }
 
-/// The document of [`multi_profile_extent_document`] with the slots
-/// `[profile side, depth]`, where profile `n` holds `member` at `n` centimetres.
 pub(crate) fn multi_profile_document_of(
     function: &str,
     count: usize,
@@ -1351,13 +1290,10 @@ pub(crate) fn multi_profile_document_of(
     profile_run_document(function, &profiles, duplicate, profile_side, depth)
 }
 
-/// The profile object of the profile at `index` of [`profile_run_document`].
 pub(crate) fn run_profile(index: usize) -> u32 {
     101 + u32::try_from(index).unwrap() * 1000
 }
 
-/// A finite feature with the given profiles, each a frame and its members.
-/// With `duplicate`, the last entry names the first profile again.
 pub(crate) fn profile_run_document(
     function: &str,
     profiles: &[(ProfileFrame, Vec<Member2d>)],
@@ -1427,8 +1363,6 @@ pub(crate) fn variable_table(count: u32, records: &[(u32, f64)]) -> Vec<u8> {
     bytes
 }
 
-/// A feature of `count` readable profiles whose profile-side slot stores
-/// `profile_side`.
 pub(crate) fn multi_profile_extent_with_side(
     function: &str,
     count: usize,
@@ -1439,7 +1373,6 @@ pub(crate) fn multi_profile_extent_with_side(
     multi_profile_extent_document(function, count, duplicate, None, profile_side, depth)
 }
 
-/// The class names of [`dressup_document`], by form.
 pub(crate) const DRESSUP_CLASSES: [&str; 20] = [
     "ReferencePlaneObject",
     "CLSID_JMPart",
@@ -1480,7 +1413,6 @@ pub(crate) struct HoleProps {
     pub(crate) thread: Option<(f64, f64, &'static str)>,
 }
 
-/// An object a hole, round or chamfer slot names.
 #[derive(Clone, Copy)]
 pub(crate) enum Dress {
     /// A slot object of [`Slot`].
@@ -1510,21 +1442,14 @@ pub(crate) enum Dress {
     Proxied(fn() -> Vec<u8>),
 }
 
-/// The body of a synthetic topology proxy up to its geometry record: leading
-/// bytes and the end of the geometry class identifier.
 fn proxy_geometry_prefix() -> Vec<u8> {
     let mut bytes = vec![0_u8; 16];
     bytes.extend_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
     bytes
 }
 
-/// Bytes after the function name that every synthetic hole, round or chamfer
-/// block holds, so that an empty slot reads as `0`.
 const MIN_BLOCK: usize = 264;
 
-/// A document with one feature of `function` whose slots hold `slots`, each
-/// by its byte count after the function name. A `profile` is stored 68 bytes
-/// after the name, as a hole stores it. The feature is object 10.
 pub(crate) fn dressup_document(
     function: &str,
     profile: Option<(&ProfileFrame, &[Member2d])>,
@@ -1540,8 +1465,6 @@ pub(crate) fn dressup_document(
     slotted_document(function, &words, extra, slots, &DRESSUP_CLASSES)
 }
 
-/// A document with one feature of `function` that stores each word of `words`
-/// at its byte count after the function name, and whose slots hold `slots`.
 fn slotted_document(
     function: &str,
     words: &[(usize, u32)],
@@ -1807,8 +1730,6 @@ fn entry(
     bytes[120..128].copy_from_slice(&(if sector.is_some() { 4096u64 } else { 0 }).to_le_bytes());
 }
 
-/// Point the directory entry `value` at a sector that no chain holds, so the
-/// stream does not open.
 pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
     let mut key: Vec<u8> = value.encode_utf16().flat_map(u16::to_le_bytes).collect();
     key.extend_from_slice(&[0, 0]);
@@ -1970,8 +1891,6 @@ pub(crate) fn older_owner_without_records() -> Vec<u8> {
     bytes
 }
 
-/// The messages of the validation errors on the model `result` decodes,
-/// checked without its source.
 pub(crate) fn design_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     let mut ir = result.ir().clone();
     ir.source = None;
@@ -1984,7 +1903,6 @@ pub(crate) fn design_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<Str
         .collect()
 }
 
-/// The messages of the losses of `result` whose `family.detail` code is `code`.
 pub(crate) fn messages(result: &cadmpeg_ir::codec::DecodeResult, code: &str) -> Vec<String> {
     cadmpeg_test_support::losses::charged_local(&result.report().losses, code)
         .into_iter()

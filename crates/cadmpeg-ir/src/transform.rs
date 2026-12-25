@@ -89,11 +89,8 @@ impl Transform2 {
     /// Applies this affine transform to a two-dimensional point.
     pub fn apply_point(self, point: Point2) -> Point2 {
         let components = [point.u, point.v, 1.0];
-        let apply = |row: [f64; 3]| {
-            // A coordinate that is not finite is the plain
-            // `row[0] * u + row[1] * v + row[2]`.
-            finite_dot(row, components).map_or_else(|plain| plain, FiniteReal::get)
-        };
+        let apply =
+            |row: [f64; 3]| finite_dot(row, components).map_or_else(|plain| plain, FiniteReal::get);
         Point2::new(apply(self.rows[0]), apply(self.rows[1]))
     }
 
@@ -101,8 +98,6 @@ impl Transform2 {
     pub fn apply_vector(self, vector: Point2) -> Point2 {
         let components = [vector.u, vector.v];
         let apply = |row: [f64; 3]| {
-            // A component that is not finite is the plain
-            // `row[0] * u + row[1] * v`.
             finite_dot([row[0], row[1]], components).map_or_else(|plain| plain, FiniteReal::get)
         };
         Point2::new(apply(self.rows[0]), apply(self.rows[1]))
@@ -135,8 +130,6 @@ impl Transform2 {
     }
 }
 
-/// Add one cyclic cofactor multiplied by a finite scalar. Cyclic row and
-/// column order includes the alternating cofactor sign.
 fn add_cofactor_product(
     sum: &mut ExactSignedSum,
     matrix: &[[f64; 3]; 3],
@@ -324,9 +317,6 @@ impl Transform {
         self.apply_point_reaching(point).ok()
     }
 
-    /// Applies this affine transform to a point, or gives the point it
-    /// reaches when a coordinate is not finite. Such a coordinate is the
-    /// plain sum of its row's products.
     pub(crate) fn apply_point_reaching(self, point: Point3) -> Result<FinitePoint3, Point3> {
         let components = [point.x, point.y, point.z, 1.0];
         match self.rows.map(|row| finite_dot(row, components)) {
@@ -376,7 +366,6 @@ impl Transform {
         self.apply_finite_normal(*normal.as_raw())
     }
 
-    /// The inverse-transpose map of a normal with finite components.
     fn apply_finite_normal(self, normal: Vector3) -> Option<UnitVector3> {
         let matrix = self.rows.map(|row| [row[0], row[1], row[2]]);
         let determinant = linear_determinant(&matrix)?;
@@ -619,8 +608,6 @@ mod tests {
         nonfinite[0][0] = f64::NAN;
         assert!(Transform::affine(nonfinite).is_none());
 
-        // The wire is the affine rows. A fourth row has no spelling, so there
-        // is no bottom row to compare and no "is not affine" refusal.
         assert!(serde_json::from_str::<Transform>(
             "[[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]]"
         )

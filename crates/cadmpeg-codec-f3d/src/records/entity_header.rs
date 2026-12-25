@@ -28,22 +28,16 @@ cadmpeg_core::named_optional_field!(
     u64,
     "record_reference_offset"
 );
-/// Add-in module that registers the Design sketch types.
 pub(crate) const DESIGN_MODULE_SKETCH: &str = "MSketch";
 
-/// Add-in module that registers the Design body types.
 pub(crate) const DESIGN_MODULE_BODY: &str = "Body";
 
-/// Add-in module that registers the Design geometry types.
 pub(crate) const DESIGN_MODULE_GEOMETRY: &str = "Geometry";
 
-/// Add-in module that registers the Design component types.
 pub(crate) const DESIGN_MODULE_COMPONENT: &str = "Component";
 
-/// Add-in module that registers the root Fusion document types.
 pub(crate) const DESIGN_MODULE_FUSION: &str = "Fusion";
 
-/// The base-type-GUID field of a type-table entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BaseTypeGuid {
     /// The entry stores no base-type-GUID field.
@@ -63,7 +57,6 @@ pub(crate) enum BaseTypeGuid {
 }
 
 impl BaseTypeGuid {
-    /// The named base type, when the entry names one.
     pub(crate) fn value(&self) -> Option<&DesignRelaxedGuidText> {
         match self {
             Self::Absent | Self::EmptyRoot { .. } => None,
@@ -103,28 +96,18 @@ impl BaseTypeGuid {
     }
 }
 
-/// One framed type registration before it receives an archive-scoped identity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SegmentTypeData {
-    /// Byte offset of this type-table entry in its `MetaStream`.
     pub(crate) byte_offset: u64,
     /// GUID naming this entry's record type. Class tags are segment-local, so
     /// this GUID is the only discriminator that is stable across files.
     pub(crate) type_guid: DesignRelaxedGuidText,
     /// Byte offset of the type-GUID bytes in the `MetaStream`.
     pub(crate) type_guid_offset: u64,
-    /// Base-type-GUID field and location.
     pub(crate) base_type_guid: BaseTypeGuid,
-    /// Record version of this type.
     pub(crate) version: u32,
-    /// Byte offset of `version` in the Design `MetaStream`.
     pub(crate) version_offset: u64,
-    /// Add-in module that registers this type, e.g. `Fusion`, `MSketch`, or
-    /// `Body`. Every type a module registers repeats the module name, so it
-    /// classifies a type but does not identify one. Some types record no module.
     pub(crate) module: String,
-    /// Entity ids whose records carry this type, in source `MetaStream` order;
-    /// a count rather than a fixed-arity list, so length varies per entry.
     pub(crate) entities: ReferenceRun<u64>,
 }
 
@@ -158,8 +141,6 @@ impl SegmentType {
     pub(crate) fn id(&self) -> &String {
         self.id.text()
     }
-    /// The `MetaStream` and byte offset of the entry. A dynamic class tag
-    /// names a type by its position in this order.
     pub(crate) fn table_position(&self) -> (&str, u64) {
         (self.id.stream(), self.data.byte_offset)
     }
@@ -372,7 +353,6 @@ impl From<SegmentType> for SegmentTypeWire {
     }
 }
 
-/// Source timeline frame with bounded, ordered reference locations.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignTimelineFrame {
     byte_offset: u64,
@@ -426,7 +406,6 @@ impl DesignTimelineFrame {
         {
             return Err("timeline.item_record_index_offsets overlap or exceed the frame".into());
         }
-        // The offset check above leaves `items` in ascending offset order.
         let mut seen = std::collections::BTreeMap::new();
         for item in &items {
             let repeated = seen.insert(item.value, true).is_some();
@@ -502,7 +481,6 @@ pub(crate) struct DesignFeatureTimeline {
     pastes: Vec<DesignTimelinePaste>,
 }
 
-/// The type of a timeline item that pins one occurrence in place.
 pub(crate) const PIN_TYPE_GUID: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
 
 /// The occurrence path of one pin.
@@ -568,19 +546,15 @@ impl Clone for DesignFeatureTimeline {
 }
 
 impl DesignFeatureTimeline {
-    /// Returns the admitted native identity.
     pub(crate) fn id(&self) -> &String {
         self.id.text()
     }
-    /// Returns the timeline source frame.
     pub(crate) fn frame(&self) -> &DesignTimelineFrame {
         &self.frame
     }
-    /// Returns the Design segment encoded in the identity.
     pub(crate) fn segment(&self) -> &str {
         &self.id.text()[..self.segment_end]
     }
-    /// Admits a record whose identity matches its source location.
     pub(crate) fn try_new(
         id: String,
         frame: DesignTimelineFrame,
@@ -637,7 +611,6 @@ impl DesignFeatureTimeline {
         Ok(self)
     }
 
-    /// This timeline with the occurrence paths of some of its pins.
     pub(crate) fn with_pins(mut self, pins: Vec<DesignTimelinePin>) -> Result<Self, String> {
         self.admit_items("pins", pins.iter().map(|pin| pin.record_index))?;
         if pins.iter().any(|pin| pin.occurrence_keys.is_empty()) {
@@ -647,31 +620,24 @@ impl DesignFeatureTimeline {
         Ok(self)
     }
 
-    /// This timeline with the linked scopes of some of its paste objects.
     pub(crate) fn with_pastes(mut self, pastes: Vec<DesignTimelinePaste>) -> Result<Self, String> {
         self.admit_items("pastes", pastes.iter().map(|paste| paste.record_index))?;
         self.pastes = pastes;
         Ok(self)
     }
 
-    /// Each paste object whose tail links one `Base Feature` scope, in item
-    /// order.
     pub(crate) fn pastes(&self) -> &[DesignTimelinePaste] {
         &self.pastes
     }
 
-    /// Each pin whose occurrence path reads, in item order.
     pub(crate) fn pins(&self) -> &[DesignTimelinePin] {
         &self.pins
     }
 
-    /// Drop the stored state of each item that `stated` names.
     pub(crate) fn drop_item_tails(&mut self, stated: impl Fn(u64) -> bool) {
         self.item_tails.retain(|tail| !stated(tail.record_index));
     }
 
-    /// The item record and the owner record of each parameter owner that an
-    /// item without a parameter scope names.
     pub(crate) fn item_parameter_owners(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
         self.item_tails.iter().flat_map(|tail| {
             tail.parameter_owner_record_indices
@@ -680,7 +646,6 @@ impl DesignFeatureTimeline {
         })
     }
 
-    /// The derive contexts that link no scope, in item order.
     pub(crate) fn unlinked_derives(&self) -> impl Iterator<Item = u64> + '_ {
         self.item_tails
             .iter()
@@ -688,8 +653,6 @@ impl DesignFeatureTimeline {
             .map(|tail| tail.record_index)
     }
 
-    /// The stored state of the item `record`, where its parameter scope
-    /// states none.
     pub(crate) fn item_tail(&self, record: u64) -> Option<&DesignScopeTailFlags> {
         self.item_tails
             .iter()
@@ -698,7 +661,6 @@ impl DesignFeatureTimeline {
     }
 }
 
-/// Counted Design timeline-item list that carries authored feature order.
 struct TimelineValues<'a>(&'a [Located<u64>]);
 
 impl Serialize for TimelineValues<'_> {
@@ -897,18 +859,14 @@ impl Clone for DesignEntityHeader {
     }
 }
 
-/// A sketch header's located reference-list slot.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchHeaderReferences {
     /// Owning record, absent for the no-base-record sentinel.
     pub(crate) record_reference: Option<u32>,
-    /// Byte offset of the owning-record slot.
     pub(crate) record_reference_offset: u64,
-    /// Located references in the counted list.
     pub(crate) references: Vec<Located<u32>>,
 }
 
-/// Module registration with data owned only by sketch headers.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignEntityRegistration(DesignEntityRegistrationKind);
 
@@ -922,7 +880,6 @@ enum DesignEntityRegistrationKind {
 }
 
 impl DesignEntityRegistration {
-    /// Construct a module registration and its sketch data.
     pub(crate) fn new(
         module: Option<String>,
         references: Option<SketchHeaderReferences>,
@@ -942,12 +899,10 @@ impl DesignEntityRegistration {
 }
 
 impl DesignEntityHeader {
-    /// Declared reference count for a present sketch reference list.
     pub(crate) fn declared_reference_count(&self) -> Option<usize> {
         self.sketch_references().map(|list| list.references.len())
     }
 
-    /// Registered module name.
     pub(crate) fn module(&self) -> Option<&str> {
         match &self.registration.0 {
             DesignEntityRegistrationKind::Other(module) => module.as_deref(),
@@ -955,7 +910,6 @@ impl DesignEntityHeader {
         }
     }
 
-    /// Located sketch reference-list slot.
     pub(crate) fn sketch_references(&self) -> Option<&SketchHeaderReferences> {
         match &self.registration.0 {
             DesignEntityRegistrationKind::Sketch { references, .. } => references.as_ref(),
@@ -963,7 +917,6 @@ impl DesignEntityHeader {
         }
     }
 
-    /// Mutable located sketch reference-list slot.
     pub(crate) fn sketch_references_mut(&mut self) -> Option<&mut SketchHeaderReferences> {
         match &mut self.registration.0 {
             DesignEntityRegistrationKind::Sketch { references, .. } => references.as_mut(),
@@ -971,14 +924,12 @@ impl DesignEntityHeader {
         }
     }
 
-    /// Referenced record indices.
     pub(crate) fn reference_values(&self) -> impl Iterator<Item = &u32> {
         self.sketch_references()
             .into_iter()
             .flat_map(|list| list.references.iter().map(|row| &row.value))
     }
 
-    /// Member record indices.
     pub(crate) fn member_values(&self) -> impl Iterator<Item = &u32> {
         match &self.registration.0 {
             DesignEntityRegistrationKind::Sketch { members, .. } => Some(members),
@@ -988,7 +939,6 @@ impl DesignEntityHeader {
         .flat_map(ReferenceRun::values)
     }
 
-    /// Whether the entity belongs to the sketch module.
     pub(crate) fn in_sketch_module(&self) -> bool {
         matches!(
             self.registration.0,
@@ -997,7 +947,6 @@ impl DesignEntityHeader {
     }
 }
 
-/// Self-validating entity-bound header in the Design `BulkStream`.
 struct HeaderReferenceValues<'a>(Option<&'a SketchHeaderReferences>);
 
 impl Serialize for HeaderReferenceValues<'_> {

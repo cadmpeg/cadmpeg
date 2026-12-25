@@ -190,7 +190,6 @@ fn split_cylinder_outline_requires_the_exact_terminal_layout() {
     assert!(split_cylinder_outline_bounds(&wrong_separator, &slots).is_none());
 }
 
-/// Appends the tabulated-cylinder replay row 9 and its four separated lanes.
 fn push_tabulated_cylinder_replay(payload: &mut Vec<u8>) {
     payload.extend_from_slice(&[
         9, 0x13, 0xe2, 0x01, 0x00, 0x03, 0x18, 0xe6, 0x0f, 0xe6, 0xf8, 0x04, 0xf7, 32, 0xfb, 0xe2,
@@ -1211,11 +1210,8 @@ fn push_arc_z_record(out: &mut Vec<u8>, arc: &TestArcZ<'_>) {
 #[test]
 fn decodes_positional_0x2a_ruled_srf_arc_z_pair_and_preserves_linear_extrusion() {
     let mut payload = vec![7, 0x2a, 4, 0x01, 0, 0];
-    // Identity local_sys (compact unit matrix + [0, 0, 0] origin)
     payload.extend_from_slice(&[0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5]);
-    // height = 10.0
     payload.extend_from_slice(&[0x2f, 0x24, 0x00]);
-    // curve_1: radius 5 centered at (0,0,0) from (5,0,0) to (0,5,0), t in [0, pi/2], z = +Z
     push_arc_z_record(
         &mut payload,
         &TestArcZ {
@@ -1229,7 +1225,6 @@ fn decodes_positional_0x2a_ruled_srf_arc_z_pair_and_preserves_linear_extrusion()
         },
     );
     payload.push(0xe3);
-    // curve_2: radius 5 centered at (0,0,10) from (5,0,10) to (0,5,10), t in [0, pi/2], z = +Z
     push_arc_z_record(
         &mut payload,
         &TestArcZ {
@@ -1275,12 +1270,8 @@ fn decodes_positional_0x2a_ruled_srf_arc_z_pair_and_preserves_linear_extrusion()
         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
     );
 
-    // Leading envelope + non-identity local_sys (+1, -1, 0) rotated and translated to (1, 2, 3)
     let mut placed_payload = vec![8, 0x2a, 4, 0x01, 0, 0];
-    // dummy envelope closed by 0xe3
     placed_payload.extend_from_slice(&[0x18, 0x0f, 0x12, 0x18, 0x0f, 0xe3]);
-    // rotated local_sys: x=(0,1,0), y=(-1,0,0), z=(0,0,1), origin=(1,2,3) -> columns stored in explicit 12 slots:
-    // row0=[0, -1, 0], row1=[1, 0, 0], row2=[0, 0, 1], origin=[1, 2, 3]
     placed_payload.extend_from_slice(&[0x18, 0x10, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x18, 0x0f]);
     placed_payload.push(0xed);
     placed_payload.extend_from_slice(&1.0_f64.to_be_bytes());
@@ -1288,7 +1279,6 @@ fn decodes_positional_0x2a_ruled_srf_arc_z_pair_and_preserves_linear_extrusion()
     placed_payload.extend_from_slice(&2.0_f64.to_be_bytes());
     placed_payload.push(0xed);
     placed_payload.extend_from_slice(&3.0_f64.to_be_bytes());
-    // height = 0.0 followed by e3
     placed_payload.extend_from_slice(&[0x18, 0xe3]);
     push_arc_z_record(
         &mut placed_payload,
@@ -1334,12 +1324,10 @@ fn decodes_positional_0x2a_ruled_srf_arc_z_pair_and_preserves_linear_extrusion()
         cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
     );
 
-    // Linear extrusion 0x2a row (0x00 0x0c 0x9a directrix frame) remains Tabulated
     let mut linear_payload = vec![9, 0x2a, 4, 0x01, 0, 0];
     linear_payload.extend_from_slice(&[
         0x0f, 0x0f, 0xe4, // direction [0, 0, 1]
-        0x00, 0x0c, 0x9a, // tabulated directrix marker
-        0x4a, 0x00, 0, 0, 0, 0, 0, 0x0f, 0x0f, // directrix start [2, 0, 0]
+        0x00, 0x0c, 0x9a, 0x4a, 0x00, 0, 0, 0, 0, 0, 0x0f, 0x0f, // directrix start [2, 0, 0]
         0x4a, 0x10, 0, 0, 0, 0, 0, 0x0f, 0x0f, // directrix end [4, 0, 0]
         0xe3,
     ]);

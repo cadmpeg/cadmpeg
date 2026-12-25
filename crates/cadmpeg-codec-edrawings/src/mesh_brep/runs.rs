@@ -6,30 +6,18 @@ use super::loops::Loops;
 use super::mesh::Mesh;
 use super::MeshBrepError;
 
-/// One coedge: a chain of boundary half-edges of one face loop.
 pub(super) struct Run {
     pub(super) start: u32,
     pub(super) end: u32,
-    /// The run on the other side of the same edge, or the run itself when the
-    /// edge has only one coedge.
     pub(super) partner: u32,
-    /// Cleared when the face that owned the run was removed.
     pub(super) live: bool,
 }
 
-/// All runs, plus each face loop as a ring of run indices.
 pub(super) struct RunSet {
     pub(super) runs: Vec<Run>,
-    /// Per region, per loop, the runs in ring order.
     pub(super) rings: Vec<Vec<Vec<u32>>>,
 }
 
-/// Split every loop at the kept vertices and pair the runs across edges.
-///
-/// Returns `None` when the kept set does not give a consistent B-rep: a loop
-/// without a kept vertex, a run that starts and ends at one vertex, or two
-/// sides of an edge that do not agree on their extent. The caller then
-/// retries with every boundary vertex kept, where each run is one half-edge.
 pub(super) fn build(
     mesh: &Mesh,
     twin: &[u32],
@@ -38,7 +26,6 @@ pub(super) fn build(
 ) -> Result<Option<RunSet>, MeshBrepError> {
     let half_edges = mesh.tris.len() * 3;
     let mut run_of: Vec<u32> = (0..half_edges).map(|_| NONE).collect();
-    // Flat CSR storage for each run's half-edges avoids one heap allocation per run.
     let mut member_hes: Vec<u32> = Vec::new();
     let mut member_starts: Vec<u32> = Vec::new();
     let mut rings = Vec::with_capacity(loops.regions.len());
@@ -150,16 +137,6 @@ pub(super) fn build(
 }
 
 impl RunSet {
-    /// Remove every face whose only loop has two runs and join the faces on
-    /// both sides of it.
-    ///
-    /// Such a face has no area: its two coedges run between the same two
-    /// vertices in opposite directions, so the face is a sliver that the
-    /// collinear merge reduced to a digon. The coedge across each of its two
-    /// edges becomes the partner of the other one, which makes the neighbours
-    /// share one edge. A coedge whose partner was the digon's own other coedge
-    /// disappears with the face; a coedge that had no partner stays unpaired.
-    /// Returns the number of faces removed.
     pub(super) fn collapse_digons(&mut self) -> Result<usize, MeshBrepError> {
         let mut collapsed = 0;
         for region in 0..self.rings.len() {
@@ -195,8 +172,6 @@ impl RunSet {
         Ok(collapsed)
     }
 
-    /// Whether any closed shell has fewer than four faces (and therefore
-    /// cannot enclose a solid volume).
     pub(super) fn has_flat_closed_shell(
         &self,
         component_of_region: &[u32],

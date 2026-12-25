@@ -33,17 +33,12 @@ pub(super) mod definitions;
 pub(super) mod suppression;
 pub(super) mod values;
 
-/// The configurations of a scope and the active one.
 #[derive(Default)]
 pub(super) struct Configurations {
     pub(super) records: Vec<DesignConfiguration>,
     pub(super) active: Option<ConfigurationId>,
 }
 
-/// The configurations of the histories, or none where the document's active
-/// configuration does not resolve to one of them: a scope with
-/// configurations names its active one (part 10), and a loss in `losses`
-/// names them.
 pub(super) fn configurations(
     histories: &[FeatureHistory],
     source: Option<&SourceMeta>,
@@ -138,7 +133,6 @@ pub(super) fn unplaced(geometry: &[Body], current: &[BodyId]) -> Option<LossNote
     })
 }
 
-/// Bodies outside the current state whose configuration evaluation is unresolved.
 pub(super) fn unassigned_bodies(
     geometry: &[Body],
     current: &[BodyId],

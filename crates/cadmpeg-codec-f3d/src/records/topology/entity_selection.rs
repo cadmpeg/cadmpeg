@@ -359,8 +359,6 @@ impl DesignEntitySelectionOperand {
     pub(crate) fn primary_identity_offset(&self) -> u64 {
         self.identity_record_offset + self.selection.primary_delta()
     }
-    /// The single u64 identity of a compact 29-byte identity record, or
-    /// `None` for a frame that stores an identity pair.
     pub(crate) fn compact_identity(&self) -> Option<u64> {
         matches!(
             self.selection,
@@ -368,16 +366,12 @@ impl DesignEntitySelectionOperand {
         )
         .then_some(self.primary_identity)
     }
-    /// Whether this operand uses the three-record compact identity frame
-    /// (`record_index`, `record_index + 1`, `record_index + 2`).
     pub(crate) fn is_compact_three_record(&self) -> bool {
         matches!(self.selection, EntitySelectionFrame::CompactPrimary { .. })
     }
     pub(crate) fn secondary(&self) -> Option<DesignSecondaryIdentity<Located<u64>>> {
         self.selection.secondary(self.identity_record_offset)
     }
-    /// The owning Sketch record index and sketch-point persistent id of a
-    /// compact sketch-point identity.
     pub(crate) fn sketch_point(&self) -> Option<(u64, u64)> {
         match self.selection {
             EntitySelectionFrame::SketchPoint { secondary, .. } => {
@@ -386,9 +380,6 @@ impl DesignEntitySelectionOperand {
             _ => None,
         }
     }
-    /// The primary and secondary identities that history normalization
-    /// resolves. Every frame form except the compact sketch-point identity
-    /// supplies them; that identity names a Sketch record and a sketch point.
     pub(crate) fn topology_identities(&self) -> Option<(u64, Option<u64>)> {
         self.sketch_point().is_none().then(|| {
             (
@@ -415,52 +406,29 @@ impl DesignEntitySelectionOperand {
     }
 }
 
-/// Unadmitted `DesignEntitySelectionOperand` fields.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignEntitySelectionOperandDraft {
-    /// Globally unique deterministic identifier for this native operand.
     pub(crate) id: String,
-    /// Owning feature scope record.
     pub(crate) scope_record_index: u32,
-    /// Owning construction-operand group record.
     pub(crate) group_record_index: u32,
-    /// Zero-based position in the group's ordered member run.
     pub(crate) group_member_ordinal: u32,
-    /// Primary indexed-record identity.
     pub(crate) record_index: u32,
-    /// Primary indexed-header byte offset.
     pub(crate) byte_offset: u64,
-    /// Source per-file dynamic primary class tag.
     pub(crate) class_tag: DesignClassTag,
-    /// Asset UUID qualifying the selection namespace.
     pub(crate) asset_id: DesignRelaxedGuidText,
-    /// Byte offset of the asset identifier's UTF-16LE code units.
     pub(crate) asset_id_offset: u64,
-    /// UUID of the selection context.
     pub(crate) context_id: DesignRelaxedGuidText,
-    /// Byte offset of the context UUID's UTF-16LE code units.
     pub(crate) context_id_offset: u64,
     pub(crate) serialization_form: SelectionSerializationForm,
-    /// Nested indexed record that carries the persistent entity identity.
     pub(crate) identity_record_index: u32,
-    /// Byte offset of the nested identity record.
     pub(crate) identity_record_offset: u64,
-    /// Primary entity identity in the nested identity pair; for a Sketch
-    /// curve selection, this is the owning Sketch entity suffix.
     pub(crate) primary_identity: u64,
-    /// Byte offset of `primary_identity`.
     pub(crate) primary_identity_offset: u64,
-    /// Secondary identity and any dependent curve identity, with their source locations.
     pub(crate) secondary: Option<DesignSecondaryIdentity<Located<u64>>>,
-    /// Input-state edge proofs derived from the two serialized identities.
     pub(crate) historical_edge_candidates: Vec<DesignEntitySelectionEdgeCandidate>,
-    /// History-qualified face proofs derived from the primary identity.
     pub(crate) historical_face_candidates: Vec<DesignEntitySelectionFaceCandidate>,
-    /// Unique input-state edge selected by every available identity proof.
     pub(crate) resolved_edge_slot: Option<i64>,
-    /// Identity of the indexed record immediately following the identity record.
     pub(crate) next_record_index: u32,
-    /// Byte offset of the indexed record immediately following the identity record.
     pub(crate) next_byte_offset: u64,
 }
 
@@ -1216,7 +1184,6 @@ impl DesignProfileCurveSelection {
         })
     }
 
-    /// Whether the status record references a lost profile-reference record.
     pub(crate) fn reference_lost(&self) -> bool {
         !self.lost_reference_records.is_empty()
     }
@@ -1225,8 +1192,6 @@ impl DesignProfileCurveSelection {
         self.lists_end() == Some(self.identity_end_offset)
     }
 
-    /// Every region in stored order: each group's first region, then its
-    /// further regions.
     pub(crate) fn regions(&self) -> impl Iterator<Item = &Vec<DesignProfileCurveLoop>> {
         self.groups
             .iter()

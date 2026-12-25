@@ -7,8 +7,6 @@ use crate::sketch::SketchProjection as Projected;
 use crate::sketch::{PmDcSketchConstraint, PERPENDICULAR_TYPE};
 use crate::test_support::sketch_relations::rewired;
 
-/// The same record read as a perpendicular relation whose second operand is
-/// the reference `second`.
 fn as_perpendicular(relation: &PmDcSketchConstraint, second: u32) -> PmDcSketchConstraint {
     rewired(relation, "perpendicular wire", |wire| {
         wire["kind"] = cadmpeg_core::json!({
@@ -20,7 +18,6 @@ fn as_perpendicular(relation: &PmDcSketchConstraint, second: u32) -> PmDcSketchC
     })
 }
 
-/// The same record read as a horizontal alignment.
 fn as_horizontal_alignment(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
     rewired(relation, "alignment wire", |wire| {
         wire["kind"] = cadmpeg_core::json!({
@@ -37,12 +34,9 @@ fn a_perpendicular_hint_can_name_a_curve_end() {
         assert!(solver_hint(&as_perpendicular(&hinted_relation(code), 4)));
     }
     assert!(!solver_hint(&as_perpendicular(&hinted_relation(3), 4)));
-    // The relation kinds that state no hint keep their maps native.
     assert!(!solver_hint(&as_horizontal_alignment(&hinted_relation(0))));
 }
 
-/// Projects the closed square with the hinted relation, read as a
-/// perpendicular relation between lines 8 and 9, listed by the sketch.
 fn project_square_with_hinted_perpendicular(code: u32) -> Projected {
     let mut relation = as_perpendicular(&hinted_relation(code), 9);
     relation.identity.type_id =
@@ -72,7 +66,6 @@ fn a_perpendicular_relation_with_an_unknown_hint_code_transfers_as_a_native_rela
     assert_eq!(kind.as_str(), "inventor:perpendicular");
 }
 
-/// The same record read as a perpendicular relation with the same operands.
 fn with_perpendicular_kind(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
     rewired(relation, "perpendicular wire", |wire| {
         wire["kind"] = cadmpeg_core::json!({

@@ -13,8 +13,6 @@ use cadmpeg_core::decode::u64_from_index;
 
 const SCOPE: u32 = 10;
 
-/// 104-byte fixed scalar frames owned by [`SCOPE`], one per `(record, ordinal,
-/// value)` lane, each followed by its paired header.
 fn scalar_lanes(lanes: &[(u32, u8, f64)]) -> (Vec<u8>, Vec<u64>) {
     let mut bytes = Vec::new();
     let mut value_offsets = Vec::new();
@@ -111,9 +109,6 @@ fn distance_lane(
     }
 }
 
-/// A two-sided distance Extrude without indexed parameters stores its first
-/// distance, first taper, second distance, and second taper in lanes zero
-/// through three.
 #[test]
 fn two_sided_distance_extrude_decodes_four_fixed_lanes() {
     let (bytes, offsets) = scalar_lanes(&[(11, 0, 4.3), (14, 1, 0.0), (17, 2, 0.2), (20, 3, 0.0)]);
@@ -136,10 +131,8 @@ fn two_sided_distance_extrude_decodes_four_fixed_lanes() {
         })
     );
 
-    // A two-sided Extrude needs both distance lanes.
     let scope = distance_extrude(DesignExtrudeExtent::TwoSidedDistance, vec![11, 14, 30]);
     assert_eq!(decoded(&bytes, &scope), None);
-    // A one-sided Extrude has no second-side lanes.
     let scope = distance_extrude(
         DesignExtrudeExtent::OneSidedDistance,
         vec![11, 14, 17, 20, 30],
@@ -147,8 +140,6 @@ fn two_sided_distance_extrude_decodes_four_fixed_lanes() {
     assert_eq!(decoded(&bytes, &scope), None);
 }
 
-/// A symmetric distance Extrude without indexed parameters stores its distance
-/// and taper in lanes zero and one.
 #[test]
 fn symmetric_distance_extrude_decodes_two_fixed_lanes() {
     let (bytes, offsets) = scalar_lanes(&[(11, 0, 1.2), (14, 1, 0.0)]);
@@ -169,9 +160,6 @@ fn symmetric_distance_extrude_decodes_two_fixed_lanes() {
     );
 }
 
-/// A reference-aware prologue at offset zero whose seven nullable slots
-/// start at offset 70, followed by `lanes`. Returns the bytes, the lane value
-/// offsets, and the offset of the first-side extent value.
 fn slotted_prologue(
     slots: [Option<u32>; 7],
     payload_reference: Option<u32>,
@@ -237,9 +225,6 @@ fn slotted_extrude(
     scope
 }
 
-/// A face-start one-sided distance Extrude stores its start offset, distance,
-/// and taper in the lanes that nullable slots zero, two, and five name; their
-/// lane ordinals do not follow the distance-lane order.
 #[test]
 fn face_start_extrude_assigns_lanes_by_prologue_slot() {
     let (bytes, offsets, extent_at) = slotted_prologue(
@@ -268,7 +253,6 @@ fn face_start_extrude_assigns_lanes_by_prologue_slot() {
         })
     );
 
-    // A lane that no slot names is not assigned.
     let (bytes, _, extent_at) = slotted_prologue(
         [None, None, Some(14), Some(30), None, Some(17), None],
         None,
@@ -283,8 +267,6 @@ fn face_start_extrude_assigns_lanes_by_prologue_slot() {
     assert_eq!(decoded(&bytes, &scope), None);
 }
 
-/// A to-face Extrude names its termination offset by the first reference of
-/// the extent target payload and its taper by nullable slot five.
 #[test]
 fn to_face_extrude_assigns_offset_and_taper_lanes() {
     let (bytes, offsets, extent_at) = slotted_prologue(
@@ -312,8 +294,6 @@ fn to_face_extrude_assigns_offset_and_taper_lanes() {
     );
 }
 
-/// An Extrude with two fixed lanes [0.0, nonzero] decodes lane zero as `TaperAngle`
-/// and lane one as `AlongDistance`, regardless of table order.
 #[test]
 fn swapped_two_lane_extrude_decodes_taper_and_distance() {
     let (bytes, offsets) = scalar_lanes(&[(11, 0, 0.0), (14, 1, 3.5)]);
@@ -333,7 +313,6 @@ fn swapped_two_lane_extrude_decodes_taper_and_distance() {
         })
     );
 
-    // Reversed table order
     let (bytes_rev, offsets_rev) = scalar_lanes(&[(14, 1, 3.5), (11, 0, 0.0)]);
     let scope_rev = distance_extrude(DesignExtrudeExtent::OneSidedDistance, vec![14, 11, 30]);
     assert_eq!(

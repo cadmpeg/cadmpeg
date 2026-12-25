@@ -7,15 +7,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationKey, Annotations};
 use cadmpeg_ir::{AnnotationBuilder, Exactness, StreamName};
 
-/// The annotation key of the native record `id`.
 pub(crate) fn native_key(id: &str) -> Result<AnnotationKey, CodecError> {
     cadmpeg_ir::ids::Identity::new(id)
         .map(AnnotationKey::from)
         .map_err(CodecError::malformed)
 }
 
-/// Note the provenance of the retained record of `member`: its stream, its
-/// source offset and its payload family.
 pub(crate) fn note_member_record(
     annotations: &mut Annotations,
     member: crate::container::Section<'_>,
@@ -50,7 +47,6 @@ pub(crate) fn note(
     result
 }
 
-/// Mark `key` as a record the decoder derived, which has no provenance.
 pub(crate) fn derived(annotations: &mut Annotations, key: impl Into<AnnotationKey>) {
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
     builder.exactness(key, Exactness::Derived);

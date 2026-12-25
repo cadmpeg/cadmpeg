@@ -141,8 +141,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// `toleranced_shape_aspect` and its shape, or why nothing in the file can
-    /// stand for it.
     fn tolerance_target(
         &mut self,
         annotation: &'a PmiAnnotation,
@@ -219,7 +217,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// Writes a projection whose boundaries and end all have items.
     fn projection(&mut self, projection: &'a ToleranceProjection, zone: Ref, shape: Ref) -> bool {
         let boundaries = projection
             .boundaries
@@ -260,7 +257,6 @@ impl<'a> Writer<'_, 'a> {
         true
     }
 
-    /// Joins a lower segment of a composite tolerance to its upper segment.
     pub(super) fn composite(&mut self, annotation: &'a PmiAnnotation) {
         let PmiDefinition::GeometricTolerance {
             composite_of: Some(upper),
@@ -286,9 +282,6 @@ impl<'a> Writer<'_, 'a> {
     }
 }
 
-/// Whether the entity of `kind` is a subtype of
-/// `geometric_tolerance_with_datum_reference`, whose `datum_system` is a set of
-/// one or more.
 fn needs_datums(kind: &GeometricToleranceKind) -> bool {
     match kind {
         GeometricToleranceKind::Coaxiality

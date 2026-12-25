@@ -22,7 +22,6 @@ use cadmpeg_test_support::model::id;
 
 use crate::test_support::decode_bytes;
 
-/// The coedge that runs along the first edge of the cube.
 fn first_coedge(ir: &mut CadIr) -> &mut Coedge {
     let edge = &ir.geometry.edges[0].id;
     let mut coedges = ir.geometry.coedges.iter_mut();
@@ -31,8 +30,6 @@ fn first_coedge(ir: &mut CadIr) -> &mut Coedge {
         .expect("each edge has a forward coedge")
 }
 
-/// Gives the first coedge its own constructed curve, with its solved line
-/// where `solved`.
 fn own_curve(ir: &mut CadIr, solved: bool) {
     let construction = id(ProceduralCurveId::mint, "procedural-curve", "own");
     let mut curve = ir.geometry.curves[0].clone();
@@ -55,7 +52,6 @@ fn own_curve(ir: &mut CadIr, solved: bool) {
     });
 }
 
-/// Gives the first coedge a parameter curve whose support has no shape.
 fn unknown_support(ir: &mut CadIr) {
     let mut support = ir.geometry.surfaces[0].clone();
     support.id = id(SurfaceId::mint, "surface", "support");
@@ -77,7 +73,6 @@ fn unknown_support(ir: &mut CadIr) {
     });
 }
 
-/// States the plane of the first face by a construction that fits it.
 fn constructed_face(ir: &mut CadIr) {
     let construction = id(ProceduralSurfaceId::mint, "procedural-surface", "face");
     let face = ir.geometry.faces[0].surface.clone();
@@ -101,8 +96,6 @@ fn constructed_face(ir: &mut CadIr) {
     ir.geometry.procedural_surfaces.push(procedural);
 }
 
-/// The losses of a write of `ir`, and the corners of the bodies that the file
-/// holds in x, with the number of its faces.
 fn written(ir: &CadIr) -> (Vec<LossNote>, [f64; 2], usize) {
     let mut encoded = Vec::new();
     let report = crate::test_support::plan_fixture_with_native_envelope(
@@ -124,7 +117,6 @@ fn written(ir: &CadIr) -> (Vec<LossNote>, [f64; 2], usize) {
     )
 }
 
-/// `ir` with its body moved by 30 mm along x.
 fn placed(mut ir: CadIr) -> CadIr {
     ir.geometry.bodies[0].transform = Some(
         Transform::affine([
@@ -137,9 +129,6 @@ fn placed(mut ir: CadIr) -> CadIr {
     ir
 }
 
-/// A placement moves the solved form of a constructed carrier, and a support
-/// that only a parameter curve states keeps no body out. The write of the
-/// placed body reports what the write of the same body in place does.
 #[test]
 fn a_placed_body_on_constructed_carriers_is_written_with_the_losses_of_one_in_place() {
     type Change = fn(&mut CadIr);

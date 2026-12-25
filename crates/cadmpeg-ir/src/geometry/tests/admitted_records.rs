@@ -54,7 +54,6 @@ fn procedural_surface_stores_hold_their_admitted_construction_records() {
     let TaperSurfaceKind::Ruled { draft, .. } = &taper else {
         panic!("unexpected branch")
     };
-    // The tail refusal precedes the parameter refusal, as before.
     assert_eq!(
         TaperSurfaceConstruction::try_new(
             surface(),
@@ -78,7 +77,6 @@ fn procedural_surface_stores_hold_their_admitted_construction_records() {
         refusal("Taper.parameter is not finite")
     );
 
-    // Admission tests finiteness; the store tests the range order.
     let ranges = [[0.0, 1.0], [-2.0, 2.0]];
     let exact = ExactSurfacePayload::try_new(Some(ranges), None).unwrap();
     assert_eq!(
@@ -137,8 +135,6 @@ fn procedural_curve_stores_hold_their_admitted_construction_records() {
         offset.range().as_ref().map(CurveOffsetRange::to_raw),
         Some(range.clone())
     );
-    // A non-unit normal, a zero law scale and a non-finite law value share
-    // one refusal, which precedes the distance refusal.
     let CurveOffsetRange::Variable {
         parameter_range, ..
     } = &range
