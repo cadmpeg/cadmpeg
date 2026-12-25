@@ -401,7 +401,8 @@ current levels require those matrices and representative fixtures.
   of the roster transfers one coincident, collinear, concentric, tangent,
   parallel, perpendicular, symmetric, equal-distance, horizontal, vertical,
   or midpoint constraint, or one distance, length, angle, or radius with its
-  stored value. `catia.md` §7.3 states the types and their operands. The
+  stored value, whether `ftype` uses an entity name or the stated prefixed
+  name. `catia.md` §7.3 states the types and their operands. The
   operands are transferred points, lines, circles, and arcs of the roster and
   of its projected elements,
   and the axes that the `SketchSupport` lists. Any other compact constraint

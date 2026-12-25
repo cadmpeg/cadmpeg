@@ -18,7 +18,14 @@ use crate::test_support::test_container::outer_container_catpart;
 use crate::test_support::test_feature_tree::{
     compact, escaped, part, stream_with_catalog_values, ValuedEntity, CATALOG, FTR_LIST, SKETCH,
 };
-use crate::test_support::test_product::linked_identity;
+use crate::test_support::test_product::{linked_identity, prefixed_identity};
+
+const CONSTRAINT_DOCUMENT: [u8; 16] = [
+    0x09, 0xdc, 0x64, 0x11, 0x00, 0x00, 0x01, 0x1e, 0x35, 0xdc, 0x47, 0xa1, 0x00, 0x00, 0x00, 0x01,
+];
+const CONSTRAINT_TYPE_PREFIX: [u8; 12] = [
+    0x09, 0xdc, 0x64, 0x11, 0x00, 0x00, 0x01, 0x1e, 0x35, 0xdc, 0x47, 0xa9,
+];
 
 const CLASSES: [&str; 14] = [
     "2DPoint",
@@ -73,9 +80,9 @@ fn list_field(tag: u8, entities: &[u8]) -> Vec<u8> {
     field
 }
 
-fn constraint_payload(kind: u32, operands: &[u8], value: Option<u8>) -> Vec<u8> {
+fn constraint_payload(ftype: Vec<u8>, operands: &[u8], value: Option<u8>) -> Vec<u8> {
     let mut payload = vec![FTYPE];
-    payload.extend(linked_identity([7; 16], kind, 0));
+    payload.extend(ftype);
     payload.extend(list_field(ELTS, operands));
     if let Some(value) = value {
         payload.extend([VALUES, 0x82, 0x81, 0x81 + value]);
@@ -134,7 +141,7 @@ fn record(entity_id: u8, tag: u8, payload: Vec<u8>) -> ValuedEntity {
 fn decode_with_axes(
     axes: &[u8],
     curves: Vec<Curve>,
-    kind: u32,
+    ftype: Vec<u8>,
     operands: &[u8],
     value: Option<f64>,
 ) -> EditableDecodeResult {
@@ -182,7 +189,7 @@ fn decode_with_axes(
     records.push(record(
         next,
         CONSTRAINT,
-        constraint_payload(kind, operands, value),
+        constraint_payload(ftype, operands, value),
     ));
     roster.push(next);
     records[3].prefix = vec![0x00, 0x08, SKETCH, SKETCH + 1];
@@ -199,7 +206,29 @@ fn decode_constraint(
     operands: &[u8],
     value: Option<f64>,
 ) -> EditableDecodeResult {
-    decode_with_axes(&[ORIGIN, H, V], curves, kind, operands, value)
+    decode_with_axes(
+        &[ORIGIN, H, V],
+        curves,
+        linked_identity([7; 16], kind, 0),
+        operands,
+        value,
+    )
+}
+
+fn decode_prefixed_constraint(
+    curves: Vec<Curve>,
+    prefix: [u8; 12],
+    number: u32,
+    operands: &[u8],
+    value: Option<f64>,
+) -> EditableDecodeResult {
+    decode_with_axes(
+        &[ORIGIN, H, V],
+        curves,
+        prefixed_identity(CONSTRAINT_DOCUMENT, prefix, number, 0),
+        operands,
+        value,
+    )
 }
 
 fn unstated(result: &EditableDecodeResult) -> bool {
@@ -301,7 +330,7 @@ fn an_axis_that_the_support_does_not_list_is_no_operand() {
     native(&decode_with_axes(
         &[ORIGIN, V],
         vec![line([0.0, 0.0], [1.0, 0.0], 3.0)],
-        49,
+        linked_identity([7; 16], 49, 0),
         &[A, H],
         None,
     ));
@@ -529,4 +558,48 @@ fn a_constraint_without_a_stated_production_stays_unstated() {
     let lines = || vec![line([0.0, 0.0], [1.0, 0.0], 3.0)];
     native(&decode_constraint(lines(), 32, &[A], None));
     native(&decode_constraint(lines(), 34, &[A, SUPPORT_ID], None));
+}
+
+#[test]
+fn prefixed_ftype_constraints_transfer_through_public_decode() {
+    let distance = decode_prefixed_constraint(
+        vec![point(1.0, 5.0), line([0.0, 1.0], [1.0, 0.0], 3.0)],
+        CONSTRAINT_TYPE_PREFIX,
+        36,
+        &[A, B],
+        Some(4.0),
+    );
+    assert!(matches!(
+        stated(&distance),
+        SketchRelation::Distance {
+            value: Dimension::Literal(value),
+            ..
+        } if value.get() == 4.0
+    ));
+
+    let parallel = decode_prefixed_constraint(
+        vec![
+            line([0.0, 0.0], [1.0, 0.0], 3.0),
+            line([0.0, 2.0], [1.0, 0.0], 1.0),
+        ],
+        CONSTRAINT_TYPE_PREFIX,
+        43,
+        &[A, B],
+        None,
+    );
+    assert!(matches!(stated(&parallel), SketchRelation::Parallel { .. }));
+
+    let unknown_prefix = [
+        0xac, 0x96, 0x17, 0xe5, 0x00, 0x00, 0x00, 0xdb, 0x38, 0x3b, 0xe9, 0xd3,
+    ];
+    native(&decode_prefixed_constraint(
+        vec![
+            line([0.0, 0.0], [1.0, 0.0], 3.0),
+            line([0.0, 2.0], [1.0, 0.0], 1.0),
+        ],
+        unknown_prefix,
+        20,
+        &[A, B],
+        Some(2.0),
+    ));
 }
