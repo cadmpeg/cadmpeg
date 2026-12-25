@@ -13,6 +13,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::container::{self, insert_attribute, WORKSPACE_MEMBER};
 use crate::dialect;
+use crate::history;
 use crate::loss::Shapr3dLossCode;
 use crate::sqlite::{BodyStorageKind, SqliteDb, WorkspaceSummary};
 
@@ -61,9 +62,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     }
 
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+    let mut ir = CadIr::empty();
 
     if !ctx.container_only() {
-        let workspace_summary = open_and_read_workspace(ctx, &opened.snapshot, &mut losses)?;
+        let workspace_summary =
+            open_and_read_workspace(ctx, &opened.snapshot, &mut ir, &mut body, &mut losses)?;
         if let Some(summary) = workspace_summary {
             record_workspace_metadata(&summary, &mut attributes, &mut declared);
             if summary.scan_capped {
@@ -76,16 +79,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     "Shapr3D Parasolid body decoding ({}) is pending",
                     summary.body_storage.as_str()
                 )));
-            }
-            if summary.has_history_tables {
-                if ctx.depth().scope().holds(ArenaClass::Design) {
-                    losses.push(
-                        Shapr3dLossCode::HistoryPending
-                            .note("Shapr3D parametric history decoding is pending"),
-                    );
-                } else {
-                    body.source_holds(ArenaClass::Design);
-                }
             }
             if summary.has_sketch_tables {
                 if ctx.depth().scope().holds(ArenaClass::Design) {
@@ -100,7 +93,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }
     }
 
-    let mut ir = CadIr::empty();
     ir.source = Some(SourceMeta::classified(
         dialect::layers(declared),
         attributes,
@@ -116,6 +108,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 fn open_and_read_workspace(
     ctx: &DecodeContext<'_>,
     snapshot: &cadmpeg_container::ArchiveSnapshot<'_>,
+    ir: &mut CadIr,
+    body: &mut DecodeBody,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<WorkspaceSummary>, CodecError> {
     let Some(entry) = snapshot.entry(WORKSPACE_MEMBER) else {
@@ -139,16 +133,40 @@ fn open_and_read_workspace(
             return Ok(None);
         }
     };
-    match SqliteDb::open(workspace, ctx).and_then(|db| db.summarize()) {
-        Ok(summary) => Ok(Some(summary)),
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
+    let db = match SqliteDb::open(workspace, ctx) {
+        Ok(db) => db,
+        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
         Err(error) => {
             losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
                 "`workspace` SQLite catalog could not be read: {error}"
             )));
-            Ok(None)
+            return Ok(None);
+        }
+    };
+    let summary = match db.summarize() {
+        Ok(summary) => summary,
+        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
+        Err(error) => {
+            losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
+                "`workspace` SQLite catalog could not be read: {error}"
+            )));
+            return Ok(None);
+        }
+    };
+    if summary.has_history_tables {
+        if ctx.depth().scope().holds(ArenaClass::Design) {
+            let loaded = history::decode_into(&db, &summary.settings, ir, losses)?;
+            if !loaded {
+                losses.push(
+                    Shapr3dLossCode::HistoryTreeIncomplete
+                        .note("workspace carries history tables without a HistoryTreeNodes table"),
+                );
+            }
+        } else {
+            body.source_holds(ArenaClass::Design);
         }
     }
+    Ok(Some(summary))
 }
 
 fn record_workspace_metadata(
