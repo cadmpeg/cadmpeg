@@ -7,7 +7,6 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 
 use super::{PasteNodes, TimelineBodyOwner};
-use crate::bytes::take_reference;
 use crate::design::decode::body_consumers::{
     entities_of, node_references, OPERAND_GROUP_TYPE_GUID,
 };
@@ -16,8 +15,9 @@ use crate::design::decode::scopes::parameter_scope::payload_prologue;
 use crate::layout::body_consumer_browser_node_prefix as node_prefix;
 use crate::layout::timeline_body_owner_marked_prefix as header;
 use crate::metastream::{primary_record_frames, MetaStream, PrimaryRecordFrame};
-use crate::records::feature::base_feature::DesignPasteSource;
-use crate::records::presentation::BROWSER_NODE_TYPE_GUID;
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::feature::base_feature::DesignPasteSource;
+use cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID;
 
 pub(in crate::design::decode::scopes) fn group_sources(
     root: View<'_>,

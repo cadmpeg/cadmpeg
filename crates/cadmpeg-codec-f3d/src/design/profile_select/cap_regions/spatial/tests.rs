@@ -8,8 +8,8 @@ use cadmpeg_ir::design::ids::SpatialSketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{profiles_agree, profiles_lie_apart};
-use crate::history_records::{AsmHistoricalTopology, AsmHistory};
-use crate::ids::neutral_spatial_sketch_curve_id;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id;
 
 use crate::test_support::history::{history_of_topologies, plane_faces, PlaneFace};
 

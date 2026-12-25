@@ -53,9 +53,9 @@ const TYPES: [(&str, &str, u32, &str); 20] = [
         "ParaMesh",
     ),
     (
-        crate::records::mesh::MESH_GUID_TYPE_GUID,
-        crate::records::mesh::MESH_GUID_BASE_TYPE_GUID,
-        crate::records::mesh::MESH_GUID_TYPE_VERSION,
+        cadmpeg_f3d_native::records::mesh::MESH_GUID_TYPE_GUID,
+        cadmpeg_f3d_native::records::mesh::MESH_GUID_BASE_TYPE_GUID,
+        cadmpeg_f3d_native::records::mesh::MESH_GUID_TYPE_VERSION,
         "ParaMesh",
     ),
     (

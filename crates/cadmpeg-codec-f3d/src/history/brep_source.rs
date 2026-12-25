@@ -8,10 +8,12 @@
 use cadmpeg_ir::ids::{BodyId, FaceId};
 
 use crate::brep::brep_identity_namespace;
-use crate::history_records::states::history_state_pair;
-use crate::history_records::{AsmDeltaState, AsmHistory};
-use crate::ids::{document_prefix, encoded_identity_key_component_matches, SCHEME_PREFIX};
-use crate::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::history_records::states::history_state_pair;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistory};
+use cadmpeg_f3d_native::ids::{
+    document_prefix, encoded_identity_key_component_matches, SCHEME_PREFIX,
+};
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 
 pub(crate) fn historical_brep_source(state_id: &str) -> Option<&str> {
     state_id

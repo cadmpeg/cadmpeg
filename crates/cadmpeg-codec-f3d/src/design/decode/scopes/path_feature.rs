@@ -34,15 +34,15 @@ use crate::layout::unmarked_symmetric_revolve_prologue as unmarked_symmetric;
 use crate::layout::unmarked_to_object_revolve_prologue as unmarked_to_object;
 use crate::layout::unmarked_u32_one_revolve_scope_frame as unmarked_u32_one;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features;
-use crate::records::feature::path_features::{
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features;
+use cadmpeg_f3d_native::records::feature::path_features::{
     DesignPathFeatureConstruction, DesignSweepBodyForm as SweepForm,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use crate::records::parameters::DesignParameterOwner;
-use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
 const MARKED_REFERENCE_LEN: usize = 11;
 
@@ -553,7 +553,7 @@ fn typed_unmarked_u32_one_revolve_construction(
     {
         return None;
     }
-    let angle_record_index = crate::bytes::typed_local_reference_target(
+    let angle_record_index = cadmpeg_f3d_native::bytes::typed_local_reference_target(
         bytes,
         start + typed_unmarked_u32_one::ANGLE_REFERENCE,
     )?;
@@ -841,7 +841,7 @@ fn loft_end_condition(
             *at += 1;
             return Some(None);
         }
-        let target = crate::bytes::take_reference(bytes, at)?
+        let target = cadmpeg_f3d_native::bytes::take_reference(bytes, at)?
             .local()
             .and_then(|(target, _)| u32::try_from(target).ok())
             .filter(|target| members.contains(&target));
@@ -883,7 +883,7 @@ fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> O
         *at += 4;
         let mut targets = Vec::new();
         for _ in 0..count {
-            let (target, _) = crate::bytes::take_reference(bytes, at)?.local()?;
+            let (target, _) = cadmpeg_f3d_native::bytes::take_reference(bytes, at)?.local()?;
             targets.push(u32::try_from(target).ok()?);
         }
         Some(targets)
@@ -894,7 +894,7 @@ fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> O
         let rails = counted(&mut at)?;
         let trailer = at;
         at = at.checked_add(loft_trailer::LEN)?;
-        crate::bytes::take_reference(bytes, &mut at)?;
+        cadmpeg_f3d_native::bytes::take_reference(bytes, &mut at)?;
         let sections = counted(&mut at)?;
         let in_table =
             |record: Option<u32>| record.is_some_and(|record| members.contains(&&record));
@@ -1012,7 +1012,7 @@ pub(super) fn exact_path_feature_construction(
                     angle_record_index,
                     angle_offset: angle.value_offset,
                     second_side: None,
-                    opposite_angle: Some(crate::records::identity::Located {
+                    opposite_angle: Some(cadmpeg_f3d_native::records::identity::Located {
                         value: opposite_angle_record_index,
                         offset: opposite.value_offset,
                     }),
@@ -1346,7 +1346,7 @@ fn is_short_sweep(bytes: &[u8], operation: usize) -> Option<bool> {
     let byte = |field: usize| bytes.get(operation.checked_add(field)?).copied();
     let names = |field: usize| {
         let at = operation.checked_add(field)?;
-        Some(crate::bytes::local_reference_target(bytes, at, false).is_some())
+        Some(cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, false).is_some())
     };
     let growth = |present: bool| usize::from(present) * path_features::GUIDE_REFERENCE_GROWTH;
     let faces = names(short_sweep::GUIDE_FACE_REFERENCE)?;
@@ -1381,9 +1381,9 @@ fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize, form: SweepForm) -> O
 
 fn sweep_names_rail(bytes: &[u8], operation: usize, form: SweepForm) -> bool {
     let names = |field: usize| {
-        operation
-            .checked_add(field)
-            .is_some_and(|at| crate::bytes::local_reference_target(bytes, at, false).is_some())
+        operation.checked_add(field).is_some_and(|at| {
+            cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, false).is_some()
+        })
     };
     match form {
         SweepForm::Two => false,

@@ -3,14 +3,14 @@
 
 use super::deleted_group::{bind_operation, named_by_references, named_in_part};
 use super::prior_feature::deletion_topologies;
-use crate::history_records::{AsmHistoricalPickTags, AsmHistoricalTopology};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::history::{
     changed_boundary_operand, face_operand_21, four_face_bounded_operand, tetrahedron_topology,
 };
+use cadmpeg_f3d_native::history_records::{AsmHistoricalPickTags, AsmHistoricalTopology};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::report::loss::LossKind;
 
 type Tags<'a> = &'a [(AsmHistoricalEntityKind, i64, &'a [u32])];

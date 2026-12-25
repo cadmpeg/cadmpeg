@@ -3,9 +3,10 @@
 //! document.
 
 use super::native_edge_recipe_faces;
-use crate::history_records::AsmHistory;
-use crate::ids::document_prefix;
-use crate::{history, native};
+use crate::history;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::document_prefix;
+use cadmpeg_f3d_native::native;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -111,10 +112,10 @@ impl<'a> DocumentHistories<'a> {
 mod tests {
     use super::*;
     use crate::history::edge_operand_history::bind_edge_operand_history_candidates;
-    use crate::history_records::{AsmHistoricalPickTags, AsmHistoricalTopology};
-    use crate::records::feature::scope::DesignFeatureKind;
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
     use crate::test_support::history::{edge_operand, history, history_scope, linked_state};
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalPickTags, AsmHistoricalTopology};
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     #[test]
     fn a_pick_takes_the_tagged_edge_of_its_own_document() {

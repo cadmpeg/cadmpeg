@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{last_state_in, last_states, FeatureStates, LeftState};
-use crate::history_records::AsmHistory;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::test_support::history::{delta_state, history};
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";

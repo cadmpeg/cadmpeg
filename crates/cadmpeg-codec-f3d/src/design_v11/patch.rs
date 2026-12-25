@@ -14,7 +14,7 @@ use cadmpeg_ir::design::selection::Picks;
 
 use super::body::Source;
 use crate::design::patch::{self, Bounds, Condition};
-use crate::records::feature::surface_ops::DesignSurfacePatchNormalState;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfacePatchNormalState;
 
 pub(super) fn patch(
     ctx: &DecodeContext<'_>,

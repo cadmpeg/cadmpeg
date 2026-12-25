@@ -2,8 +2,8 @@
 //! Stable type identities of parameter-scope families.
 
 use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
-use crate::records::feature::derived_base;
-use crate::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::feature::derived_base;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
 const FAMILIES: &[(&str, DesignFeatureKind)] = &[
     (
@@ -217,11 +217,11 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::SilhouetteSplit,
     ),
     (
-        crate::records::feature::motion_link::SCOPE_TYPE,
+        cadmpeg_f3d_native::records::feature::motion_link::SCOPE_TYPE,
         DesignFeatureKind::MotionLink,
     ),
     (
-        crate::records::feature::geometric_relationship::SCOPE_TYPE,
+        cadmpeg_f3d_native::records::feature::geometric_relationship::SCOPE_TYPE,
         DesignFeatureKind::GeometricRelationship,
     ),
     (
@@ -352,7 +352,7 @@ pub(crate) fn from_type_guid(guid: &str) -> Option<DesignFeatureKind> {
         .find(|(registered, _)| registered.eq_ignore_ascii_case(guid))
         .map(|(_, kind)| kind.clone())
         .or_else(|| {
-            crate::records::feature::mesh_face_groups::SCOPE_TYPES
+            cadmpeg_f3d_native::records::feature::mesh_face_groups::SCOPE_TYPES
                 .iter()
                 .find(|(registered, _, _)| registered.eq_ignore_ascii_case(guid))
                 .map(|(_, _, kind)| kind.clone())

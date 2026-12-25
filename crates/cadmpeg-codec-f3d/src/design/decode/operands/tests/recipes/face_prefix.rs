@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::records::{
+use crate::test_support::indexed_header;
+use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
     feature::scope::{DesignFeatureKind, DesignParameterScope},
     recipes::{ConstructionRecipe, ConstructionRecipeKind},
 };
-use crate::test_support::indexed_header;
 
 #[test]
 fn face_recipe_prefix_type_entry_does_not_terminate_the_operand() {
@@ -65,7 +65,8 @@ fn face_recipe_prefix_type_entry_does_not_terminate_the_operand() {
 
 #[test]
 fn topology_operand_ids_repeat_the_scope_of_an_escaped_stream() {
-    let stream = crate::ids::native_scope("Fusion Asset: 100%[Active]/Design1/BulkStream.dat");
+    let stream =
+        cadmpeg_f3d_native::ids::native_scope("Fusion Asset: 100%[Active]/Design1/BulkStream.dat");
     let indexed = |name: &str, kind, program: &[i32]| {
         let mut bytes = Vec::new();
         for index in [700, 700, 701, 702, 703] {

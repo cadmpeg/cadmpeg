@@ -4,11 +4,13 @@
 
 use super::native_stream;
 use crate::design::sketches::SketchEntityUse;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::entity_selection::{
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignProfileCurveLoop, DesignProfileCurveSelection, DesignProfileRegionGroup,
 };
-use crate::records::topology::sketch_profile::{DesignSelectedRegion, DesignSketchProfileRegion};
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
+    DesignSelectedRegion, DesignSketchProfileRegion,
+};
 use cadmpeg_ir::design::ids::SketchEntityId;
 use std::collections::HashSet;
 

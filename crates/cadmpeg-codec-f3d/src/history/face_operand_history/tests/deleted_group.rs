@@ -6,17 +6,17 @@ use super::own_name::change_boundary;
 use super::prior_feature::{deletion_topologies, without_face};
 use crate::history::binding_histories::BindingHistories;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
-use crate::history_records::{
-    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPersistentSubentityTag,
-    AsmHistoricalTopology,
-};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::history::{
     face_name_tag, face_operand_21, four_face_bounded_operand, standard_prefix_operand,
     tetrahedron_topology, two_tetrahedra_topology,
 };
+use cadmpeg_f3d_native::history_records::{
+    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPersistentSubentityTag,
+    AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use std::collections::HashMap;
 
 fn bind_between(

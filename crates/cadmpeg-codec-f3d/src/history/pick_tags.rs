@@ -2,9 +2,9 @@
 //! The faces and edges of one historical state by the Design pick whose record
 //! index their tracking attributes store.
 
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
 /// The tagged faces and edges of one state. The index holds one entry for each
 /// stored tag, so its work is that of reading the rows once.
@@ -45,7 +45,7 @@ impl PickTagIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history_records::AsmHistoricalPickTags;
+    use cadmpeg_f3d_native::history_records::AsmHistoricalPickTags;
 
     #[test]
     fn a_pick_gives_its_entities_by_kind() {

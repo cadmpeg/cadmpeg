@@ -365,25 +365,25 @@ fn commented_document_parameter_keeps_its_comment_through_a_rewrite() {
     }
 
     let mut source = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let parameter = crate::records::parameters::DesignParameter::try_from(
-        crate::records::parameters::DesignParameterDraft {
+    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#0".into(),
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                 .unwrap(),
             record_index: 700,
             source_ordinal: 0,
-            source: crate::records::parameters::DesignParameterSource::User {
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::User {
                 source_kind: cadmpeg_core::nonblank_literal!("User Parameter"),
-                family_discriminator: Some(crate::records::identity::Located {
-                    value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                family_discriminator: Some(cadmpeg_f3d_native::records::identity::Located {
+                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                     offset: 22,
                 }),
             },
             expression: "12 mm".into(),
             expression_offset: 36,
             source_kind_offset: 70,
-            unit: Some(crate::records::identity::RecordedValue {
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: "mm".into(),
                 offset: 110,
             }),
@@ -394,7 +394,7 @@ fn commented_document_parameter_keeps_its_comment_through_a_rewrite() {
         },
     )
     .unwrap()
-    .with_comment(Some(crate::records::identity::RecordedValue {
+    .with_comment(Some(cadmpeg_f3d_native::records::identity::RecordedValue {
         value: COMMENT.into(),
         offset: 30,
     }))

@@ -3,9 +3,9 @@
 use super::blend_spine::{BlendSpine, EdgeRows};
 use super::topology_cache::BoundaryEdges;
 use super::treatment_candidates::treatment_face_supports;
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::keyed_rows::KeyedRows;
-use crate::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use std::cell::OnceCell;
 use std::sync::Arc;
 

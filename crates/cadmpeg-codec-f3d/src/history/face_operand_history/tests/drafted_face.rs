@@ -4,15 +4,15 @@
 use super::deleted_group::named_by_references;
 use super::own_name::change_boundary;
 use super::prior_feature::{transition_between, transition_case};
-use crate::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
-};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::history::{
     standard_prefix_operand, tetrahedron_topology, two_tetrahedra_topology,
 };
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossKind;
 

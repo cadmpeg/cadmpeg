@@ -2,10 +2,10 @@
 //! The edge that the input state tags with the record index of an operand.
 
 use crate::history::edge_operand_history::bind_edge_operand_history_candidates;
-use crate::history_records::{AsmHistoricalPickTags, AsmHistoricalTopology};
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::test_support::history::{edge_operand, history, history_scope, linked_state};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalPickTags, AsmHistoricalTopology};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use std::collections::HashMap;
 
 /// The edge slot of the operand with record index 20 of a `Fillet` that deletes
