@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride};
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -31,7 +32,7 @@ use super::alternatives::{self, Held};
 use super::Configurations;
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::DesignRead;
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 
 pub(in crate::design_v11) struct Stated {
     pub(in crate::design_v11) configuration: ConfigurationId,
@@ -73,7 +74,7 @@ pub(in crate::design_v11) fn project(
     for (own, feature) in current.iter().zip(&*features) {
         let unread = base.is_some_and(|base| base.holds_unread(feature));
         if let (Some(active), true) = (active, unread || !same(own, feature)) {
-            unstated.push(&format!("{} in {}", own.id.as_str(), active.as_str()));
+            unstated.push(format!("{} in {}", own.id.as_str(), active.as_str()));
         }
     }
     for record in &mut configurations.records {
@@ -83,7 +84,7 @@ pub(in crate::design_v11) fn project(
         let mut named = HashSet::new();
         let mut differs = |feature: &FeatureId| {
             if named.insert(feature.clone()) {
-                unstated.push(&format!("{} in {}", feature.as_str(), record.id.as_str()));
+                unstated.push(format!("{} in {}", feature.as_str(), record.id.as_str()));
             }
         };
         let lane = of(&record.id);

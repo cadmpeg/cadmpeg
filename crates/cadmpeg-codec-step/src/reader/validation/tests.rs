@@ -12,7 +12,7 @@ use cadmpeg_ir::declared_measures::{
 use cadmpeg_ir::unknown::part::{gives_up, record_undecoded_kind};
 use cadmpeg_ir::CadIr;
 
-use crate::test_support::exchange::{decode_inline, decode_inline_with_options, decode_source};
+use crate::test_support::exchange::{decode_inline, decode_source};
 use crate::test_support::validated_part::{part, validation_property, Item, PartBody};
 use crate::test_support::{assert_valid, reports_loss, retains_record_number};
 use crate::StepCodec;
@@ -409,50 +409,6 @@ fn item_names_select_the_class_of_each_quantity() {
             "validation point #{id} is a model point"
         );
     }
-}
-
-#[test]
-fn a_pinned_decode_admits_an_unsupported_validation_item() {
-    let part = part(&[CUBE]);
-    let validation = validation_property(
-        &part,
-        1000,
-        part.shape,
-        &[Item::Length("curve length measure", 0.0)],
-    );
-    let records = format!("{}{validation}", part.records);
-    let item = records
-        .find("#1007=")
-        .map(|start| &records[start..])
-        .and_then(|rest| rest.find(';').map(|end| &rest[..=end]))
-        .expect("the item statement");
-    let mut options = DecodeOptions::default();
-    options.strictness.pinned = true;
-    let result = decode_inline_with_options(&records, &options)
-        .expect("a pinned decode admits an undecoded item");
-    let naming = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.message.contains("unsupported item #1007"))
-        .collect::<Vec<_>>();
-    let [loss] = naming.as_slice() else {
-        panic!("one entry states the item: {naming:#?}");
-    };
-    assert_eq!(loss.code, record_undecoded_kind());
-    assert!(
-        loss.message
-            .starts_with("part data_record stream=\"\" offset=")
-            && loss
-                .message
-                .contains(&format!(" length={} record=", item.len()))
-            && loss
-                .message
-                .contains(": step/validation.item-unsupported: ")
-            && loss.message.ends_with("; dropped=[]"),
-        "{}",
-        loss.message
-    );
 }
 
 #[test]

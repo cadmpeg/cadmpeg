@@ -422,6 +422,26 @@ fn reconciles_equivalent_plane_frames_and_rejects_conflicts() {
 }
 
 #[test]
+fn planes_agree_across_a_rounding_error_in_the_leading_normal_component() {
+    let stored = PlaneEquation {
+        origin: [0.0, 300.0, 0.0],
+        normal: [0.0, -1.0, 0.0],
+    };
+    let rounded = PlaneEquation {
+        normal: [2.0e-12, -1.0, 0.0],
+        ..stored
+    };
+    assert!(agreed_plane(&[stored, rounded]).is_some());
+    assert!(agreed_plane(&[rounded, stored]).is_some());
+
+    let beside = PlaneEquation {
+        origin: [0.0, 300.1, 0.0],
+        ..rounded
+    };
+    assert!(agreed_plane(&[stored, beside]).is_none());
+}
+
+#[test]
 fn plane_surface_reconciliation_requires_one_chart_direction() {
     let plane = PlaneEquation {
         origin: [0.0, 0.0, 3.0],

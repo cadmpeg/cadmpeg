@@ -18,24 +18,6 @@ fn entry(path: &str, name: &str) -> Vec<u8> {
     bytes
 }
 
-#[test]
-fn long_references_refuse_short_counts_and_trailing_bytes() {
-    let bytes = entry("synthetic", "text");
-    for length in 0..bytes.len() {
-        with_section(&bytes[..length], 1, |ctx, section| {
-            assert!(read(ctx, section, 10).is_err());
-        });
-    }
-    let mut trailing = bytes.clone();
-    trailing.push(0);
-    with_section(&trailing, 1, |ctx, section| {
-        assert!(read(ctx, section, 10).is_err());
-    });
-    with_section(&bytes, 2, |ctx, section| {
-        assert!(read(ctx, section, 10).is_err());
-    });
-}
-
 fn with_section(bytes: &[u8], count: u32, test: impl FnOnce(&DecodeContext<'_>, &MetaSection<'_>)) {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();

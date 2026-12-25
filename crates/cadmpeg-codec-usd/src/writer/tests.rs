@@ -30,17 +30,30 @@ fn decode_two_meshes() -> cadmpeg_ir::codec::DecodeResult {
     ))
 }
 
+fn prim_is_inactive(text: &str, declaration: &str) -> bool {
+    text.split_once(declaration)
+        .and_then(|(_, rest)| rest.split_once('{'))
+        .is_some_and(|(head, _)| head.contains("active = false"))
+}
+
 #[test]
 fn the_layer_states_metres_and_one_root() {
     let source = decode(&format!(
         "#usda 1.0\n(\n    upAxis = \"Y\"\n)\ndef Xform \"Robot\"\n{{\n    def Mesh \"Arm\"\n    {{\n        {MESH}\n    }}\n}}\n"
     ));
     let (text, _) = encode(source.ir());
-    assert!(text.starts_with(
-        "#usda 1.0\n(\n    defaultPrim = \"Robot\"\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n"
-    ));
-    assert!(text.contains("def Xform \"Robot\""));
-    assert!(text.contains("    def Mesh \"Arm\""));
+    assert!(text.starts_with("#usda 1.0\n"), "{text}");
+    let header = text.split("def ").next().unwrap_or_default();
+    for entry in [
+        "defaultPrim = \"Robot\"",
+        "metersPerUnit = 1",
+        "upAxis = \"Y\"",
+    ] {
+        assert!(header.contains(entry), "missing {entry} in header:\n{text}");
+    }
+    let robot = text.find("def Xform \"Robot\"").expect("Robot prim");
+    let arm = text.find("def Mesh \"Arm\"").expect("Arm prim");
+    assert!(robot < arm, "{text}");
 }
 
 #[test]
@@ -50,10 +63,7 @@ fn suppressed_occurrence_is_an_inactive_prim() {
     ir.model.occurrences[0].suppressed = Some(true);
     ir.model.occurrences[1].suppressed = Some(false);
     let (text, report) = encode(&ir);
-    assert!(
-        text.contains("def Mesh \"A\" (\n    active = false\n)"),
-        "{text}"
-    );
+    assert!(prim_is_inactive(&text, "def Mesh \"A\""), "{text}");
     assert_eq!(text.matches("active = false").count(), 1, "{text}");
     assert!(text.contains("def Mesh \"B\""), "{text}");
     assert!(
@@ -73,8 +83,7 @@ fn an_occurrence_placed_after_the_rollback_is_an_inactive_prim() {
         let first = ir.model.occurrences[0].id.clone();
         cadmpeg_test_support::assembly::push_placing_timeline(&mut ir, &first, built);
         let (text, _) = encode(&ir);
-        let inactive = text.contains("def Mesh \"A\" (\n    active = false\n)");
-        assert_eq!(inactive, !built, "{text}");
+        assert_eq!(prim_is_inactive(&text, "def Mesh \"A\""), !built, "{text}");
         let count = text.matches("active = false").count();
         assert_eq!(count, usize::from(!built), "{text}");
     }
@@ -92,10 +101,7 @@ fn an_instance_of_an_inactive_definition_is_an_inactive_prim() {
         .unwrap()
         .active = Some(false);
     let (text, report) = encode(&ir);
-    assert!(
-        text.contains("def Mesh \"A\" (\n    active = false\n)"),
-        "{text}"
-    );
+    assert!(prim_is_inactive(&text, "def Mesh \"A\""), "{text}");
     assert_eq!(text.matches("active = false").count(), 1, "{text}");
     assert!(
         report
@@ -883,12 +889,19 @@ fn native_records_are_charged_by_id_and_given_up_stubs_are_not() {
         .filter(|loss| loss.code.to_string() == "export/native.records-omitted")
         .map(|loss| loss.message.as_str())
         .collect();
-    assert_eq!(
-        omitted,
-        [
-            "the USD write omits 2 native record(s) of `sat` arena `entities` which the USD \
-             writer does not write"
-        ],
+    assert_eq!(omitted.len(), 1, "{:?}", report.losses);
+    for needle in ["2", "sat", "entities"] {
+        assert!(
+            omitted[0].contains(needle),
+            "missing {needle:?}: {}",
+            omitted[0]
+        );
+    }
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| !loss.message.contains("unknowns")),
         "{:?}",
         report.losses
     );

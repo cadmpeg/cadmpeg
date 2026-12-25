@@ -51,15 +51,15 @@ fn datum(element: &str, inputs: &[Value]) -> CadIr {
     ir
 }
 
-fn errors(ir: &CadIr, fragment: &str) -> bool {
+fn errors(ir: &CadIr, rule: &str) -> bool {
     design_findings(ir)
         .iter()
-        .any(|finding| finding.severity == Severity::Error && finding.message.contains(fragment))
+        .any(|finding| finding.severity == Severity::Error && finding.rule.as_str() == rule)
 }
 
 #[test]
 fn a_nested_construction_fits_its_relation() {
-    let refused = "which does not take one";
+    let refused = "design.nested-construction-reference-input-does-not";
     assert!(errors(
         &datum("plane", &[input("parallel", &built("point"), None)]),
         refused
@@ -124,7 +124,7 @@ fn a_nested_construction_fits_its_relation() {
 #[test]
 fn a_measuring_origin_is_a_point() {
     let ratio = json!({"kind": "ratio", "value": {"kind": "literal", "value": 0.5}});
-    let origin = "the measuring origin";
+    let origin = "design.measuring-origin-second-pick-reference-not";
     let on_axis = |second: Value| {
         datum(
             "points",
@@ -172,7 +172,7 @@ fn a_fold_reference_picks_straight_edges() {
     let body = json!({"target": {"kind": "entity", "value": {"kind": "generated", "value": {
         "kind": "body", "feature": "test:design:feature#extrude"
     }}}});
-    let refused = "other than a straight edge";
+    let refused = "design.fold-reference-picks-something-other-straight";
     assert!(errors(&fold(principal("xy_plane")), refused));
     assert!(!errors(&fold(edge), refused));
     assert!(!errors(&fold(sketch), refused));
@@ -182,7 +182,7 @@ fn a_fold_reference_picks_straight_edges() {
 
 #[test]
 fn a_pick_fits_its_relation() {
-    let refused = "cannot supply what it reads";
+    let refused = "design.reference-picks-target-cannot-supply-what";
     let sketch = json!({"target": {"kind": "sketch", "value": "test:design:sketch#s"}});
     let feature = json!({"target": {"kind": "feature", "value": "test:design:feature#extrude"}});
     let body = json!({"target": {"kind": "entity", "value": {"kind": "generated", "value": {

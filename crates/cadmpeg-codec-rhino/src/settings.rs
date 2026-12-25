@@ -424,7 +424,8 @@ impl UnitSystem {
 
     fn millimeters_per_unit(&self) -> Option<f64> {
         match self {
-            Self::None | Self::Unset => None,
+            Self::Unset => None,
+            Self::None => Some(MillimeterScale::IDENTITY.value()),
             Self::Standard(unit) => Some(unit.millimeters_per_unit()),
             Self::Custom(unit) => Some(unit.millimeters_per_unit.value()),
         }
@@ -486,10 +487,14 @@ impl MillimeterScale {
     }
 }
 
+/// The coordinate-unit fact carried by a scanned document.
+///
+/// The format scales unit system `None` to every other unit by 1, so its
+/// coordinates bind as millimetres and the decode charges that assumption.
+/// `Unset` and a missing units record provide no coordinate scale.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum UnitBinding {
     Millimeters(MillimeterScale),
-    Native,
     Unavailable,
 }
 
@@ -500,7 +505,7 @@ impl UnitBinding {
 
     fn from_unit(unit: &UnitSystem) -> Self {
         match unit {
-            UnitSystem::None => Self::Native,
+            UnitSystem::None => Self::Millimeters(MillimeterScale::IDENTITY),
             UnitSystem::Unset => Self::Unavailable,
             UnitSystem::Standard(unit) => Self::Millimeters((*unit).into()),
             UnitSystem::Custom(unit) => Self::Millimeters(unit.millimeters_per_unit),
@@ -510,14 +515,13 @@ impl UnitBinding {
     pub(crate) fn neutral_scale(self) -> Option<MillimeterScale> {
         match self {
             Self::Millimeters(scale) => Some(scale),
-            Self::Native | Self::Unavailable => None,
+            Self::Unavailable => None,
         }
     }
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Millimeters(_) => "millimeters",
-            Self::Native => "native",
             Self::Unavailable => "unavailable",
         }
     }

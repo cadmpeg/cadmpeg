@@ -1173,8 +1173,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         let tails_res = crate::design::decode::body_reference_tails::decode(ctx, scan);
         let forms_res = (|| -> Result<_, CodecError> {
             let mut forms = crate::design::feature_project::form_cages::FormProjection::new(scan);
-            let mut form_cages = std::collections::HashMap::new();
-            let mut form_evidence = std::collections::HashMap::new();
+            let mut form_cages = crate::history_records::fast_map::FastMap::default();
+            let mut form_evidence = crate::history_records::fast_map::FastMap::default();
             let mut form_losses = Vec::new();
             for scope in scopes {
                 if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Form
@@ -1685,43 +1685,21 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
     };
-    let mut bound_profiles = HashMap::new();
-    let mut bound_loft_sections = HashMap::new();
-    for bound in [
-        crate::design::profile_select::bind_loft_and_revolve_sketch_selections(
-            ctx,
-            &profile_work,
-            scan,
+    let bound = crate::design::profile_select::bind_sketch_selections_parallel(
+        ctx,
+        &profile_work,
+        scan,
+        (
             &mut design.design_construction_operand_groups,
             &design.design_record_headers,
-            &sketch_resolution,
-            (&design.design_parameter_scopes, &mut revolutions),
-        )?,
-        crate::design::profile_select::bind_face_source_profiles(
-            ctx,
-            &profile_work,
             &design.design_face_source_groups,
-            &sketch_resolution,
-        )?,
-        crate::design::profile_select::bind_sheet_metal_sketch_profiles(
-            ctx,
-            &profile_work,
-            &design.design_parameter_scopes,
-            &design.design_construction_operand_groups,
-            &sketch_resolution,
-        )?,
-        crate::design::profile_select::bind_sweep_sketch_profiles(
-            ctx,
-            &profile_work,
-            &design.design_parameter_scopes,
-            &design.design_construction_operand_groups,
-            &sketch_resolution,
-        )?,
-    ] {
-        losses.extend(bound.losses);
-        bound_profiles.extend(bound.profiles);
-        bound_loft_sections.extend(bound.loft_sections);
-    }
+        ),
+        &sketch_resolution,
+        (&design.design_parameter_scopes, &mut revolutions),
+    )?;
+    losses.extend(bound.losses);
+    let bound_profiles = bound.profiles;
+    let bound_loft_sections = bound.loft_sections;
     crate::design::revolutions::bind_face_profiles(
         &mut revolutions,
         &design.design_construction_operand_groups,
@@ -2055,15 +2033,15 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let mut sources = mesh_records
         .sources
         .into_iter()
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
     let mut tessellations = mesh_records
         .tessellations
         .into_iter()
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
     let mut operations = mesh_records
         .operations
         .into_iter()
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
     for scope in &mut design.design_parameter_scopes {
         scope.mesh_operation = operations.remove(&scope.id);
         scope.mesh_sources = sources.remove(&scope.id).unwrap_or_default();
@@ -2688,7 +2666,8 @@ fn extend_related_design_records(
         crate::design::decode::operands::face_operand_frames::construction_operand_group_is_retained(
             scope,
             identified_groups.contains(&(stream, group.record_index))
-                || identity_member_groups.contains(&(stream, group.record_index)),
+                || identity_member_groups.contains(&(stream, group.record_index))
+                || scope.is_some_and(|scope| scope.full_rounds().is_some()),
         )
     });
     design.design_fillet_radius_groups =
@@ -3225,7 +3204,7 @@ fn extend_related_design_records(
     profile_losses.extend(placement_losses);
     post_swept.sketch_derivations?;
     let given_up = crate::design::decode::record::give_up_frames(ctx, scan, placement_given_up)?;
-    let mut stream_lengths = std::collections::HashMap::new();
+    let mut stream_lengths = crate::history_records::fast_map::FastMap::default();
     for entry in scan
         .entries
         .iter()

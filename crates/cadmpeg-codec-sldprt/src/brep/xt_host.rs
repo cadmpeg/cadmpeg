@@ -457,7 +457,6 @@ fn empty_decode() -> cadmpeg_parasolid::xt::XtDecode {
         ir: CadIr::empty(),
         annotations: cadmpeg_ir::Annotations::default(),
         unknowns: Vec::new(),
-        untyped: Vec::new(),
         remainder: Vec::new(),
         projection_issues: Vec::new(),
         losses: cadmpeg_parasolid::xt::driver::XtLossFacts::default(),
@@ -807,10 +806,6 @@ impl XtHostHooks for SldprtXtHost {
         Ok(())
     }
 
-    fn retained_stream_classes(&self) -> &'static [cadmpeg_core::decode::ArenaClass] {
-        &[cadmpeg_core::decode::ArenaClass::Model]
-    }
-
     fn retain_stream_data(
         &mut self,
         _ctx: &DecodeContext<'_>,
@@ -873,7 +868,6 @@ fn release_retained_streams(decode: &mut cadmpeg_parasolid::xt::XtDecode) {
             }
         });
     }
-    decode.untyped.clear();
     decode
         .annotations
         .retain_provenance(|id| !retained.contains(id));

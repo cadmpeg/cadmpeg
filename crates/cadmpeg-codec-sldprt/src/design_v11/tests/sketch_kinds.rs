@@ -316,6 +316,20 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
         feature.definition.operation,
         FeatureOperation::SpatialSketch(sketch.id.clone())
     );
+    // The extrusion takes the whole sketch as its profile.
+    let extrusions =
+        ir.design
+            .features
+            .iter()
+            .filter_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Extrude(extrude) => Some(&extrude.profile.picks),
+                _ => None,
+            });
+    let [Picks::Named(profile)] = extrusions.collect::<Vec<_>>()[..] else {
+        panic!("one extrusion with a named profile")
+    };
+    let whole = PickTarget::FeatureResult(owner.clone());
+    assert!(matches!(profile.as_slice(), [pick] if pick.target == whole));
     assert!(in_timeline(&ir, &owner));
     assert!(!has_group(&ir), "{:#?}", ir.design.containers);
     assert_eq!(ir.design.spatial_sketch_entities.len(), 6);

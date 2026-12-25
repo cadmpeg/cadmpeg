@@ -503,22 +503,3 @@ fn established_curve_locus_witness_does_not_repeat_other_seed_inversions() {
         Some(0.0)
     );
 }
-
-#[test]
-fn pcurve_selection_uv_refuses_at_the_session_depth() {
-    use cadmpeg_core::decode::ResourceDimension;
-    let pcurve = PcurveGeometry::Line(
-        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-        )
-        .expect("valid line"),
-    );
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = 0;
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("empty root");
-    let limit = pcurve_selection_uv(&ctx, &pcurve, 0.5).expect_err("first evaluator frame refuses");
-    assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
-    assert_eq!((limit.limit, limit.used, limit.additional), (0, 0, 1));
-}

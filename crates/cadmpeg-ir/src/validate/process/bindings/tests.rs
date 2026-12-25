@@ -17,20 +17,14 @@ fn every_choice_parameter_resolves_and_a_choice_without_one_has_a_value() {
         value: None,
         parameters: BTreeSet::from([id("parameter", "missing")]),
     });
-    assert_error(
-        &ir,
-        "`Choice` at /job names test:process:parameter#missing, which is no process parameter",
-    );
+    assert_error(&ir, "process.choice-names-no-process-parameter");
 
     let mut ir = document();
     ir.process.setups[0].job = Some(Choice::<JobKind> {
         value: None,
         parameters: BTreeSet::new(),
     });
-    assert_error(
-        &ir,
-        "`Choice` at /job names no parameter and states no value",
-    );
+    assert_error(&ir, "process.choice-names-no-parameter-states-no");
 }
 
 #[test]
@@ -39,10 +33,7 @@ fn every_param_ref_resolves() {
     ir.process.operations[2].technology.stepdown = Some(Dimension::Parameter(ParamRef::Process(
         id("parameter", "missing"),
     )));
-    assert_error(
-        &ir,
-        "reference at /technology/stepdown/value names test:process:parameter#missing",
-    );
+    assert_error(&ir, "process.reference-names-no-process-parameter");
 
     let mut ir = document();
     ir.process.operations[2].technology.stepover =
@@ -50,7 +41,7 @@ fn every_param_ref_resolves() {
             target: RefTarget::Parameter(id("parameter", "missing")),
             through: None,
         })));
-    assert_error(&ir, "which is no design parameter");
+    assert_error(&ir, "process.reference-names-no-design-parameter");
 }
 
 #[test]
@@ -62,7 +53,7 @@ fn a_parameter_dependency_cycle_is_a_warning() {
     assert_finding(
         &ir,
         Severity::Warning,
-        "process parameter depends on itself through its expression",
+        "process.process-parameter-depends-itself-through-expression",
     );
 }
 
@@ -79,7 +70,9 @@ fn a_parameter_expressions_missing_reference_is_reported_once() {
             .unwrap()
             .findings
             .into_iter()
-            .filter(|finding| finding.message.contains("parameter#missing"))
+            .filter(|finding| {
+                finding.rule.as_str() == "design.expression-references-no-process-parameter"
+            })
             .collect();
         assert_eq!(findings.len(), 1, "{findings:#?}");
     }

@@ -8632,7 +8632,7 @@
         "offset": 68,
         "stream": "",
         "untyped": [
-          "model"
+          "design"
         ]
       },
       "ironcad:source:kernel-record#2": {
@@ -8643,7 +8643,7 @@
         "offset": 16609,
         "stream": "",
         "untyped": [
-          "model"
+          "design"
         ]
       },
       "ironcad:source:kernel-record#4": {
@@ -8654,12 +8654,13 @@
         "offset": 33142,
         "stream": "",
         "untyped": [
-          "model"
+          "design"
         ]
       }
     },
     "unrepresented": [
-      "model"
+      "model",
+      "design"
     ]
   }
 }
