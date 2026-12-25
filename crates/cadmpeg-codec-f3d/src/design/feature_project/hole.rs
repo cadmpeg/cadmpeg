@@ -15,7 +15,6 @@ pub(crate) fn hole_start_faces_only(
     face_operands: &[DesignFaceOperand],
     skipped: Option<u32>,
 ) -> Option<bool> {
-    use crate::records::recipes::ConstructionRecipeKind;
     let stream = native_stream(&scope.id)?;
     if scope.hole_construction().is_some_and(|construction| {
         construction.face_selection.is_some() && !construction.placed_by_sketch_points()
@@ -31,6 +30,13 @@ pub(crate) fn hole_start_faces_only(
         })
         .collect();
     faces.sort_by_key(|operand| operand.scope_reference_ordinal);
+    Some(start_face_form(scope, &faces))
+}
+
+/// Whether `faces`, face operands of the Hole `scope` in scope-reference order,
+/// have a form of its start-face operands.
+pub(crate) fn start_face_form(scope: &DesignParameterScope, faces: &[&DesignFaceOperand]) -> bool {
+    use crate::records::recipes::ConstructionRecipeKind;
     let bound = |operand: &DesignFaceOperand| {
         operand.group_record_index().is_none()
             && usize::try_from(operand.scope_reference_ordinal)
@@ -48,10 +54,10 @@ pub(crate) fn hole_start_faces_only(
                 .all(|operand| operand.recipe_kind == ConstructionRecipeKind::BoundedFace)
         }) && faces.iter().all(|operand| bound(operand))
     };
-    Some(match faces.as_slice() {
+    match faces {
         [] => true,
         [first, second] => {
-            first.scope_reference_ordinal < second.scope_reference_ordinal && start_run(&faces)
+            first.scope_reference_ordinal < second.scope_reference_ordinal && start_run(faces)
         }
         [first, .., last] if faces.len() == 4 => {
             scope.hole_construction().is_some_and(
@@ -60,8 +66,8 @@ pub(crate) fn hole_start_faces_only(
                 .scope_reference_ordinal
                 .checked_sub(first.scope_reference_ordinal)
                 == Some(3)
-                && start_run(&faces)
+                && start_run(faces)
         }
         _ => false,
-    })
+    }
 }

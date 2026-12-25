@@ -28,7 +28,7 @@ use super::body::{input, names_bodies, Source, MM_PER_CM, TARGET_BODIES};
 use super::pattern::has_role;
 use super::{extrude, read, selections};
 use crate::design::feature_project::hole::{
-    hole_start_faces_only, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
+    hole_start_faces_only, start_face_form, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
 };
 use crate::design::feature_project::reverse_normal::{foreign_bodies, unverified_bodies};
 use crate::history::body_closures::stable_ref;
@@ -440,7 +440,7 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
     let record = face.or_else(|| Some(point?.face_selection.as_ref()?.record_index));
     match record {
         Some(record) => {
-            first_start_face(point, source);
+            first_start_face(source);
             if source
                 .read
                 .hole_start_face(source.scope, record)
@@ -453,43 +453,33 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
             }
             Some(source.records([record], "the start face"))
         }
-        None if point.is_some_and(|point| {
-            point.placed_by_sketch_points() && point.plane_selection.is_none()
-        }) =>
-        {
-            None
-        }
+        None if point.is_some_and(DesignHoleConstruction::placed_by_sketch_points) => None,
         None => Some(source.unread("the start face")),
     }
 }
 
-/// Charge the direct face operands behind the first one, which gives the start
-/// face, where their form does not show that they belong to it: one
-/// `bounded_face` recipe, or three on a face-point carrier. The operand that
-/// follows the role-0x5 body has a role of its own.
-fn first_start_face(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) {
+/// Charge the reading of the first direct face operand as the start face where
+/// the operands do not have a form of start-face operands. The operand that
+/// follows the role-0x5 body is no start-face operand, and a sole operand
+/// leaves no choice.
+fn first_start_face(source: &mut Source<'_>) {
     let follower = body_follower(source).map(|follower| follower.record);
-    let others = source
-        .read
-        .direct_faces(source.scope)
+    let faces = source.read.direct_faces(source.scope);
+    let starts = faces
         .iter()
-        .skip(1)
+        .copied()
         .filter(|operand| Some(operand.record_index()) != follower)
         .collect::<Vec<_>>();
-    let bounded = others
-        .iter()
-        .all(|operand| operand.recipe_kind == ConstructionRecipeKind::BoundedFace);
-    let known = match others.len() {
-        0 | 1 => bounded,
-        3 => bounded && point.is_some_and(DesignHoleConstruction::placed_at_face_point),
-        _ => false,
-    };
+    let first_starts = faces.first().map(|operand| operand.record_index())
+        == starts.first().map(|operand| operand.record_index());
+    let known = start_face_form(source.scope, faces)
+        || first_starts && (starts.len() < 2 || start_face_form(source.scope, &starts));
+    let count = faces.len();
     if !known {
-        let count = others.len();
         source.assume(
             F3dLossCode::HoleStartFaceAssumed,
             format_args!(
-                "its start face is the first of its direct face operands; the {count} operand(s) behind it have no known role"
+                "its start face is the first of its {count} direct face operand(s), which do not have a known form of start-face operands"
             ),
         );
     }

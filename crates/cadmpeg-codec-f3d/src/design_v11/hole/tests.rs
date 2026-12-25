@@ -1605,15 +1605,52 @@ fn a_hole_whose_sketch_point_resolves_to_no_entity_keeps_its_position_with_a_los
 }
 
 #[test]
-fn a_direct_face_behind_the_start_face_is_charged() {
-    use crate::records::recipes::ConstructionRecipeKind::Face;
-    let mut document = document(extent());
-    assert!(!document.stated().noted(F3dLossCode::HoleStartFaceAssumed));
-    document
-        .records
-        .design_face_operands
-        .push(face_at(75, 1, Face));
-    let stated = document.stated();
-    assert!(stated.noted(F3dLossCode::HoleStartFaceAssumed));
-    assert_eq!(names(hole(&stated).start.as_ref().unwrap()), [70]);
+fn a_start_face_among_operands_without_a_start_face_form_is_charged() {
+    use crate::records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
+    let references = [20, 21, 22, 23, 24, 25, 28, 29, 33];
+    let assumed = |references: &[u32], faces: Vec<DesignFaceOperand>| {
+        let scope = crate::design_v11::body::tests::referring(hole_scope(extent()), references);
+        let mut document =
+            Document::new([scope]).groups([group(6, 28, &[29], DesignOperandRole::ROLE_0X5)]);
+        document.records.design_face_operands.extend(faces);
+        document
+            .records
+            .design_body_recipe_operands
+            .push(body_recipe(29, 7, &[]));
+        document.stated().noted(F3dLossCode::HoleStartFaceAssumed)
+    };
+    let four = || {
+        vec![
+            face_at(20, 0, Face),
+            face_at(21, 1, BoundedFace),
+            face_at(22, 2, BoundedFace),
+            face_at(23, 3, BoundedFace),
+        ]
+    };
+    let follower = || face_at(33, 8, BoundedFace);
+    let pair = |second| vec![face_at(20, 0, BoundedFace), second];
+
+    assert!(!assumed(&references, four()));
+    let mut followed = four();
+    followed.push(follower());
+    assert!(!assumed(&references, followed));
+    assert!(!assumed(&references, pair(face_at(21, 1, BoundedFace))));
+    assert!(!assumed(&references, pair(follower())));
+    assert!(!assumed(&references, vec![face_at(20, 0, Face)]));
+    assert!(!assumed(
+        &[20, 21, 22, 23, 24, 28, 29, 33, 34],
+        vec![face_at(33, 7, BoundedFace), face_at(34, 8, BoundedFace)]
+    ));
+
+    let mut gap = four();
+    gap[3] = face_at(25, 5, BoundedFace);
+    assert!(assumed(&references, gap));
+    assert!(assumed(&references, pair(face_at(21, 1, Face))));
+    assert!(assumed(&references, pair(face_at(21, 0, BoundedFace))));
+    assert!(assumed(&references, pair(face_at(75, 1, BoundedFace))));
+    let swapped = [33, 21, 22, 23, 24, 25, 28, 29, 20];
+    assert!(assumed(
+        &swapped,
+        vec![face_at(33, 0, BoundedFace), face_at(20, 8, Face)]
+    ));
 }

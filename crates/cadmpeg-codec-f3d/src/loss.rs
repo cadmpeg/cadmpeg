@@ -377,9 +377,6 @@ pub(crate) enum F3dLossCode {
     HoleParticipantBodyUnverified,
     HoleThroughAllAssumed,
     HoleTerminationUnresolved,
-    /// positions and faces against its drilling direction. Also: the first of
-    /// the direct face operands of a Hole is read as its start face, and the
-    /// operands behind it have no known role.
     HoleStartFaceAssumed,
     HoleEdgeFractionAssumed,
     HoleTappedDiameterStored,
