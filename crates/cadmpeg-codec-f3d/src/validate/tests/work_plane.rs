@@ -141,7 +141,6 @@ fn work_plane_validator_admits_input_selections_only_on_an_angle_or_offset_place
     const IDENTITY: &str = "90055C05-546C-4EE7-B3C9-3DD922AD0C9C";
     const FIRST: u32 = 410;
     const SECOND: u32 = 415;
-    /// A `refType` whose placement names no input selection.
     const FOOT_ORIGIN_REF_TYPE: u32 = 5;
     let selection = |record_index: u32, primary_identity_offset: u64| {
         DesignWorkPlaneInput::Entity(DesignWorkPlaneInputSelection {
@@ -557,9 +556,6 @@ fn work_plane_validator_refuses_an_unresolved_construction_on_a_typed_frame() {
     });
 }
 
-/// A resolved three-point construction on a typed frame is valid only when its
-/// placement is the scope's first reference, has `refType` 12, and has empty
-/// plane, edge, and value lists.
 #[test]
 fn work_plane_validator_admits_a_typed_three_point_construction_only_under_its_placement_guards() {
     use crate::design::decode::operands::work_constructions::placement_reference;

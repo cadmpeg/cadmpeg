@@ -156,7 +156,6 @@ fn a_cycle_without_a_stop_answers_none() {
     assert_eq!(stop(0), Some(0));
 }
 
-/// What a walk of `graph` from `roots` does with each edge, in its order.
 fn descended(
     graph: &[&[usize]],
     roots: &[usize],
@@ -231,7 +230,6 @@ fn an_order_puts_each_node_after_its_targets_and_takes_the_lowest_place_first() 
     let targets: [&[usize]; 6] = [&[3], &[], &[1, 1], &[9], &[2], &[]];
     let place = [0, 5, 1, 4, 0, 3];
     let order = dependency_order(6, |node| targets[node].iter().copied(), |node| place[node]);
-    // 5 (3), then 3 (4), which frees 0, then 1 (5), which frees 2 and then 4.
     assert_eq!(order, [5, 3, 0, 1, 2, 4]);
 }
 
@@ -263,7 +261,6 @@ fn closing(targets: &[&[usize]], place: &[usize]) -> Vec<(usize, usize)> {
 
 #[test]
 fn the_lowest_node_of_a_cycle_loses_its_edges_into_it() {
-    // 0 leads to the cycle of 1, 2, 3, and 2 leads out of it.
     let targets: [&[usize]; 5] = [&[2], &[2, 3, 4], &[3, 4], &[1], &[]];
     assert_eq!(closing(&targets, &[0, 1, 2, 3, 4]), [(1, 2), (1, 3)]);
     assert_eq!(closing(&targets, &[0, 3, 2, 1, 4]), [(3, 1)]);

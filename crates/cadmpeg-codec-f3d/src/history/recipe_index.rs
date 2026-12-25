@@ -10,7 +10,6 @@ pub(super) struct ReferenceLaneFaces {
     pub(super) disjoint_names: bool,
 }
 
-/// How the Design references of one persistent name combine into its faces.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum NameReferences {
     /// Every face that one of the name's references joins.
@@ -20,8 +19,6 @@ pub(super) enum NameReferences {
     Common,
 }
 
-/// The faces of one lane with the Design references of each name joined by
-/// [`NameReferences::Union`].
 pub(super) fn reference_lane_faces(
     lane: &[crate::records::dimensions::DesignRecipeReference],
 ) -> ReferenceLaneFaces {
@@ -60,8 +57,6 @@ pub(super) fn reference_lane_faces_by(
     }
 }
 
-/// The faces of one persistent name from the candidate faces of each of its
-/// Design references.
 fn name_faces(
     references: &[&[cadmpeg_ir::ids::FaceId]],
     combine: NameReferences,
@@ -87,13 +82,9 @@ fn name_faces(
     }
 }
 
-/// The token integer of a persistent name and its discriminator.
 type NameWords = (u32, u32);
 type TokenReferences<'a> = FastMap<&'a str, FastMap<NameWords, FastMap<i64, Vec<usize>>>>;
 
-/// The faces that a join by a Design reference alone takes. It compares no
-/// discriminator, so the groups of an attribute that holds a nonzero one count
-/// apart.
 #[derive(Clone, Copy)]
 pub(super) enum ReferenceJoin<'r> {
     /// The faces of every group.
@@ -105,9 +96,6 @@ pub(super) enum ReferenceJoin<'r> {
     Named(&'r [crate::records::dimensions::DesignRecipeReference]),
 }
 
-/// The positions in `tags` of the groups of each attribute that holds a
-/// nonzero discriminator. The groups of one attribute follow each other, and
-/// the first has the ordinal zero.
 fn discriminated_groups(
     tags: &crate::history_records::SharedVec<
         crate::history_records::AsmHistoricalPersistentSubentityTag,
@@ -135,7 +123,6 @@ fn discriminated_groups(
 pub(super) struct RecipeTopologyIndex<'a> {
     pub(super) topology: &'a AsmHistoricalTopology,
     tokens: TokenReferences<'a>,
-    /// The groups of the attributes that hold a nonzero discriminator.
     pub(super) discriminated: FastSet<usize>,
     faces: Option<FastMap<i64, Vec<usize>>>,
 }
@@ -161,8 +148,6 @@ impl<'a> RecipeTopologyIndex<'a> {
                 .or_default();
             for reference in tag.design_references.as_ref() {
                 let rows = references.entry(*reference).or_default();
-                // One tag can repeat its Design reference; the old membership query
-                // selected that tag once, so retain one row in each reference group.
                 if rows.last() != Some(&index) {
                     rows.push(index);
                 }
@@ -437,8 +422,6 @@ mod tests {
             alternate_selector_edges: Vec::new(),
             operand_offset: Some(0),
         };
-        // One name with two Design references: the reference that every
-        // fragment of the token carries does not widen the name.
         let name = [reference(0, 920, &[10]), reference(0, 934, &[10, 20, 30])];
         let lane = crate::history::recipe_index::reference_lane_faces_by(
             &name,
@@ -450,7 +433,6 @@ mod tests {
             crate::history::recipe_index::reference_lane_faces(&name).faces,
             [face(10), face(20), face(30)]
         );
-        // A second name of the same operand intersects the first name's faces.
         let operand = [
             name[0].clone(),
             name[1].clone(),
@@ -465,7 +447,6 @@ mod tests {
             .faces,
             [face(10)]
         );
-        // No face carries both references: the name keeps their union.
         let split = [reference(0, 920, &[10]), reference(0, 934, &[20, 30])];
         assert_eq!(
             crate::history::recipe_index::reference_lane_faces_by(
@@ -590,8 +571,6 @@ mod tests {
             design_references: vec![309].into(),
             ordinal,
         };
-        // Face 20 carries one attribute with a zero and a nonzero group, and
-        // face 30 a nonzero attribute beside a zero one.
         let topology = AsmHistoricalTopology {
             faces: vec![10, 20, 30].into(),
             persistent_subentity_tags: vec![

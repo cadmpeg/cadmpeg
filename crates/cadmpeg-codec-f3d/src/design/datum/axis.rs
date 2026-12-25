@@ -68,9 +68,6 @@ fn native_name(reference: &AxisReference) -> Option<NativeNameValue> {
     Some(NativeNameValue::Bytes(Base64Bytes(reference.encoded()?)))
 }
 
-/// An input whose reference the decoder could not resolve: a `Native` pick
-/// named by the stored reference, with the point the source stores for it
-/// as its witness.
 fn native_input(
     name: NativeNameValue,
     position: Option<FinitePoint3>,
@@ -107,8 +104,6 @@ fn native_input(
     })
 }
 
-/// The input standing for the references the source stores and the decoder
-/// did not read in full, however many there are.
 fn unread_input() -> ConstructionInput {
     ConstructionInput {
         role: None,
@@ -172,7 +167,6 @@ fn inputs(
     (inputs, points)
 }
 
-/// Charges the null references of `run`, which state no input.
 fn note_null(scope: &DesignParameterScope, run: &AxisReferenceRun, losses: &mut Vec<LossNote>) {
     let null = run
         .references
@@ -239,7 +233,6 @@ fn integer_option(
     }
 }
 
-/// The line of a work axis and the references that construct it.
 #[derive(Default)]
 pub(crate) struct Axis {
     pub(crate) inputs: Vec<ConstructionInput>,
@@ -284,7 +277,6 @@ fn holds_line(source: Option<&DesignWorkAxisSource>) -> bool {
     }
 }
 
-/// The unit direction of a stored nonzero `displacement`.
 fn unit(displacement: [f64; 3]) -> Option<UnitVector3> {
     let [x, y, z] = displacement;
     (x.hypot(y).hypot(z) > f64::EPSILON)
@@ -292,8 +284,6 @@ fn unit(displacement: [f64; 3]) -> Option<UnitVector3> {
         .flatten()
 }
 
-/// The solved line of the one reading that `scope` stores, the line that
-/// [`read`] states.
 pub(crate) fn solved_line(scope: &DesignParameterScope) -> Option<AxisValue> {
     let [candidate] = scope.work_axis_construction()?.candidates.as_slice() else {
         return None;
@@ -306,7 +296,6 @@ pub(crate) fn solved_line(scope: &DesignParameterScope) -> Option<AxisValue> {
     Some(AxisValue { origin, direction })
 }
 
-/// The axis that `scope` stores, empty where it stores no one reading.
 pub(crate) fn read(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: &DesignParameterScope,
@@ -568,7 +557,6 @@ pub(crate) fn read(
             .zip(line_direction)
             .map(|(origin, direction)| AxisValue { origin, direction });
     }
-    // The line and the input roles then state all that the carrier says.
     if roles_from_rule && parameters_zero && tangent_zero && axis.line.is_some() {
         axis.native_options = NativeOptions::new();
     }
@@ -578,9 +566,6 @@ pub(crate) fn read(
     Ok(axis)
 }
 
-/// Whether each input of `run` selects the one entity that agrees with the
-/// stored line of `scope`. A ranked entity does not count: the names alone can
-/// select another entity before it.
 fn inputs_agree_with_line(scope: &DesignParameterScope, run: &AxisReferenceRun) -> bool {
     run.references.iter().all(|reference| {
         reference.local().is_some_and(|(target, _)| {

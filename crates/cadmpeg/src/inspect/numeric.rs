@@ -3,11 +3,6 @@
 
 use clap::ValueEnum;
 
-/// Parses a byte count or file offset written in hexadecimal or decimal.
-///
-/// `0x`/`0X` selects hexadecimal, anything else is decimal. Underscores
-/// separate digit groups and are ignored. The value is unsigned; a leading
-/// sign is rejected so that a mistyped offset never silently wraps.
 pub(super) fn parse_offset(text: &str) -> Result<u64, String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -35,7 +30,6 @@ pub(super) fn parse_offset(text: &str) -> Result<u64, String> {
     u64::from_str_radix(&cleaned, radix).map_err(|_| format!("{trimmed}: does not fit in 64 bits"))
 }
 
-/// Byte order applied to a multi-byte scalar read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(super) enum Endian {
     /// Least significant byte first.
@@ -45,7 +39,6 @@ pub(super) enum Endian {
 }
 
 impl Endian {
-    /// Returns the two-letter suffix used in output and in layout specs.
     const fn suffix(self) -> &'static str {
         match self {
             Self::Le => "le",
@@ -54,11 +47,6 @@ impl Endian {
     }
 }
 
-/// Parses `--type`, teaching the right tool for non-scalar guesses.
-///
-/// Delegates to the `ScalarType` value enum — including its possible-values
-/// help list — but catches the recurring text and hex-dump guesses with an
-/// error that names the tool that does that job.
 #[derive(Clone)]
 pub(super) struct ScalarTypeParser;
 
@@ -102,7 +90,6 @@ impl clap::builder::TypedValueParser for ScalarTypeParser {
     }
 }
 
-/// A fixed-width scalar that a decoder reads out of a record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(super) enum ScalarType {
     /// Unsigned 8-bit.
@@ -128,11 +115,9 @@ pub(super) enum ScalarType {
 }
 
 impl ScalarType {
-    /// The widest encoding any variant uses.
     // resource-cap: MAX_WIDTH = N
     pub(super) const MAX_WIDTH: usize = 8;
 
-    /// Returns the encoded width in bytes.
     pub(super) const fn width(self) -> usize {
         match self {
             Self::U8 | Self::I8 => 1,
@@ -142,12 +127,10 @@ impl ScalarType {
         }
     }
 
-    /// Returns true when the encoding is one byte wide and byte order is moot.
     pub(super) const fn is_single_byte(self) -> bool {
         self.width() == 1
     }
 
-    /// Returns the spec name without a byte-order suffix.
     const fn base_name(self) -> &'static str {
         match self {
             Self::U8 => "u8",
@@ -163,7 +146,6 @@ impl ScalarType {
         }
     }
 
-    /// Returns the display name, with a byte-order suffix for wide types.
     pub(super) fn display_name(self, endian: Endian) -> String {
         if self.is_single_byte() {
             self.base_name().to_string()
@@ -172,7 +154,6 @@ impl ScalarType {
         }
     }
 
-    /// Parses a base type name with no byte-order suffix.
     pub(super) fn from_base_name(name: &str) -> Option<Self> {
         [
             Self::U8,
@@ -190,7 +171,6 @@ impl ScalarType {
         .find(|candidate| candidate.base_name() == name)
     }
 
-    /// Returns a window over the leading [`ScalarType::width`] bytes of a maximum-width buffer.
     pub(super) fn window_of(self, buffer: &[u8; ScalarType::MAX_WIDTH]) -> ScalarWindow<'_> {
         ScalarWindow {
             ty: self,
@@ -199,7 +179,6 @@ impl ScalarType {
     }
 }
 
-/// A byte window of exactly the width of the scalar type that minted it.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::inspect) struct ScalarWindow<'a> {
     ty: ScalarType,
@@ -207,7 +186,6 @@ pub(in crate::inspect) struct ScalarWindow<'a> {
 }
 
 impl ScalarWindow<'_> {
-    /// Decodes the window in the stated byte order.
     pub(super) fn read(self, endian: Endian) -> ScalarValue {
         let bytes = self.bytes;
         let mut raw = [0u8; ScalarType::MAX_WIDTH];
@@ -245,7 +223,6 @@ impl ScalarWindow<'_> {
     }
 }
 
-/// A decoded scalar whose variant retains its exact encoded type.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ScalarValue {
     U8(u8),
@@ -261,7 +238,6 @@ pub(super) enum ScalarValue {
 }
 
 impl ScalarValue {
-    /// Returns the encoded type the value was decoded from.
     pub(super) const fn ty(self) -> ScalarType {
         match self {
             Self::U8(_) => ScalarType::U8,
@@ -277,7 +253,6 @@ impl ScalarValue {
         }
     }
 
-    /// Renders the value the way a human reads it.
     pub(super) fn decimal(self) -> String {
         match self {
             Self::U8(value) => value.to_string(),
@@ -356,7 +331,6 @@ mod tests {
 
     #[test]
     fn unsigned_reads_follow_byte_order() {
-        // 0x0102 big-endian is 258; the same bytes little-endian are 0x0201.
         let bytes = [0x01, 0x02];
         assert_eq!(
             read(ScalarType::U16, &bytes, Endian::Be),
@@ -390,13 +364,11 @@ mod tests {
 
     #[test]
     fn float_reads_match_hand_built_bit_patterns() {
-        // 1.5f64 is sign 0, exponent 0x3ff, mantissa 0x8000000000000.
         let one_point_five = 0x3ff8_0000_0000_0000u64.to_le_bytes();
         assert_eq!(
             read(ScalarType::F64, &one_point_five, Endian::Le),
             ScalarValue::F64(1.5)
         );
-        // -2.0f32 is sign 1, exponent 0x80, mantissa 0.
         let minus_two = 0xc000_0000u32.to_be_bytes();
         assert_eq!(
             read(ScalarType::F32, &minus_two, Endian::Be),

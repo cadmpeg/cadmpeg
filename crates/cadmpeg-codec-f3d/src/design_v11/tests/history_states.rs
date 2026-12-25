@@ -489,9 +489,6 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
         faces_per_body: 1,
         updates_per_state: 1,
     };
-    // `DesignScale` pushes 1 edge snapshot in states 4, 3, and 2 (3 archived records)
-    // before inserting the 1-face tool body for state 1 (deleted in state 2).
-    // Its face record lies at offset +3 within that tool body (`+6` past `active_records`).
     let historical_face_slot = i64::try_from(scale.active_records()).unwrap() + 6;
     let history_id = "f3d:BREP.Body1:asm-history#1".to_owned();
 
@@ -746,8 +743,6 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
         (ir, losses, validation, e1_id, e2_id, e3_id)
     };
 
-    // 1. With captured historical state: pick anchors after feature 1, resolves against
-    //    the emitted anchor evaluation (even absent from final geometry), and validates cleanly.
     let (ir_with, losses_with, val_with, e1_id, e2_id, e3_id) = run(scale.history_smbh(), true);
     for earlier in [&e1_id, &e2_id] {
         assert!(ir_with.design.features.iter().any(|f| &f.id == earlier));
@@ -810,9 +805,6 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
             )
     }));
 
-    // 2. Without captured historical state: native anchor/unresolved pick is emitted
-    //    (never resolved without stored anchor state), earlier recipes remain, and
-    //    neutral validation passes cleanly.
     let (ir_without, _losses_without, val_without, e1_id, e2_id, e3_id) =
         run(scale.snapshot_smbh(), false);
     let errors_without: Vec<_> = val_without

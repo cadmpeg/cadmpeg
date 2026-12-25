@@ -22,22 +22,16 @@ use crate::layout::pm_dc_pattern_suppression_prefix as suppression;
 use crate::pmdc::{content_header, PmDcReference};
 use crate::reader::Cursor;
 
-/// Slot of the reference that lists the copies a pattern leaves out.
 pub(crate) const SUPPRESSION_SLOT: usize = 1;
 
-/// Number of lead references of a pattern record before its tail.
 const HEAD_SLOTS: usize = 6;
 
-/// Internal centimetres to model millimetres.
 const CENTIMETRE_TO_MILLIMETRE: f64 = 10.0;
 
-/// The tail references of a pattern record, in stored order.
 fn tail(source: &PmDcPatternFeature) -> &[PmDcReference] {
     source.property_slots.get(HEAD_SLOTS..).unwrap_or_default()
 }
 
-/// The property slot words of a pattern record that name records. An
-/// unqualified word in the tail of a circular pattern is a value.
 pub(crate) fn record_words(
     source: &super::PmDcPatternFeaturePayload,
 ) -> impl Iterator<Item = PmDcReference> + '_ {
@@ -50,7 +44,6 @@ pub(crate) fn record_words(
         .map(|(_, word)| *word)
 }
 
-/// Slot indices of the tail references of a circular-pattern record.
 pub(crate) fn tail_slots(source: &PmDcPatternFeature) -> impl Iterator<Item = usize> + '_ {
     (HEAD_SLOTS..source.property_slots.len())
         .filter(|slot| source.property_slots[*slot].qualified())
@@ -63,7 +56,6 @@ fn count_copies_match(source: &PmDcPatternFeature, count: u32) -> bool {
         .all(|reference| reference.index() == count)
 }
 
-/// The left-out copies that a suppression record lists.
 pub(super) fn read_suppression(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
@@ -110,7 +102,6 @@ pub(super) fn read_suppression(
     Ok(pairs)
 }
 
-/// The angle parameter of a circular pattern, in radians.
 fn angle_at(
     source: &PmDcPatternFeature,
     ordinal: u32,
@@ -122,7 +113,6 @@ fn angle_at(
     }
 }
 
-/// The line of a work-axis property, in model millimetres.
 fn axis_line(
     origin: &[cadmpeg_ir::scalar::FiniteReal; 3],
     span: &[cadmpeg_ir::scalar::FiniteReal; 3],
@@ -137,7 +127,6 @@ fn axis_line(
     Some((point, NonzeroVector3::from(direction)))
 }
 
-/// The left-out copies of a circular pattern, counted from zero along the ring.
 fn omitted(
     source: &PmDcPatternFeature,
     count: u32,
@@ -173,8 +162,6 @@ pub(super) fn project(
     if !placement.model_history {
         return None;
     }
-    // The record's control byte states no field layout, and a pattern whose
-    // lead list holds operands states no fields of this form.
     if source.control != 0 || !source.properties.references().is_empty() {
         return None;
     }
@@ -220,8 +207,6 @@ pub(super) fn project(
                     }
                 }
                 PmDcFeaturePropertyKind::CircularPatternMode { .. } => modes += 1,
-                // Any flag whose meaning is not established may change the
-                // construction, so the pattern stays native.
                 PmDcFeaturePropertyKind::Boolean { value: false, .. } => {}
                 _ => return None,
             }
@@ -233,7 +218,6 @@ pub(super) fn project(
             }
             continue;
         }
-        // A tail reference of a kind this decoder does not read.
         return None;
     }
     if modes > 1 {
@@ -278,7 +262,6 @@ pub(super) fn project(
     Some(Ok(result))
 }
 
-/// The Boolean that slot `slot` names, when it states one.
 fn boolean_at<'a>(
     source: &PmDcPatternFeature,
     slot: usize,
@@ -338,8 +321,6 @@ fn native_reason<'a>(
     "construction operands are unresolved"
 }
 
-/// One loss per circular pattern that stays native, and one per assumption the
-/// projected patterns rest on.
 pub(crate) fn losses<'a>(
     sources: impl Iterator<Item = &'a PmDcPatternFeature>,
     nodes: super::node::Nodes<'_>,

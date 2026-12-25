@@ -23,7 +23,6 @@ impl<'a> Reader<'a> {
     pub(super) fn fixed(&mut self, expected: &[u8]) -> Option<()> {
         (self.take(expected.len())? == expected).then_some(())
     }
-    /// Skip one atom: a single zero byte or an eight-byte shifted binary64.
     pub(super) fn zero_or_binary64(&mut self) -> Option<()> {
         if self.bytes.get(self.at) == Some(&0) {
             self.byte()?;
@@ -56,8 +55,6 @@ impl<'a> Reader<'a> {
         self.fixed(b"\x01")?;
         Some((class, image, offset))
     }
-    /// The block that an operation inherits, with the two control bytes that
-    /// end it.
     pub(super) fn inherited_prefix(&mut self, control: [u8; 2]) -> Option<()> {
         self.fixed(b"\x0d\x01\x02\x01\0\0\0")?;
         self.feature()?;
@@ -69,13 +66,10 @@ impl<'a> Reader<'a> {
         self.fixed(b"\xc0\x1f\xff\xff\x01")?;
         self.fixed(&control)
     }
-    /// An ordinal that is stored twice.
     pub(super) fn repeated_ordinal(&mut self) -> Option<()> {
         let ordinal = self.feature()?;
         (self.feature()?.raw() == ordinal.raw()).then_some(())
     }
-    /// The end of a complete record: the ordinal pair, the last reference and
-    /// a zero byte, with no bytes after them.
     pub(super) fn record_end(&mut self) -> Option<()> {
         self.repeated_ordinal()?;
         self.feature()?;

@@ -566,7 +566,6 @@ fn adjacent_face_pcurves_must_select_the_same_circle_arc() {
 
 #[test]
 fn analytic_nurbs_endpoints_of_a_degree_sixteen_spline() {
-    // Degree 16 needs a heap basis; lower degrees evaluate inline.
     let mut knots = vec![0.0; 17];
     knots.extend(vec![1.0; 17]);
     let nurbs = NurbsCurve::from_lanes(

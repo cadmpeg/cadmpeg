@@ -149,7 +149,6 @@ fn a_face_without_a_bound_node_needs_a_complete_name() {
     let mut tag = face_name_tag(100, "face0", &[0]);
     topology.persistent_subentity_tags = vec![tag.clone()].into();
     assert_eq!(own_name(&operand, &topology), Some(100));
-    // A group with another discriminator does not repeat the name.
     tag.discriminator = 0x0400_0200;
     topology.persistent_subentity_tags = vec![tag].into();
     assert_eq!(own_name(&operand, &topology), None);

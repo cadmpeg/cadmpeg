@@ -10,7 +10,6 @@ use super::{B5Profile, B5Record, B5Surface};
 use crate::checked::ExactUnitVector3;
 use crate::families::b5::vecmath::{add, components, coordinates, scale};
 
-/// A source surface, its chart bounds, and the rigid motion that places it.
 pub(super) struct SurfacePlacement {
     pub(super) source: u32,
     /// Lower and upper bounds of the first, then of the second, parameter.
@@ -39,7 +38,6 @@ fn orthonormal_axes(stored: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
 impl SurfacePlacement {
     pub(super) fn parse(record: &B5Record) -> Option<Self> {
         let copy = CopyRecord::read(record)?;
-        // An analytic chart has no knots, so its ordinals are one.
         (copy.ordinals == [[1; 2]; 2]).then_some(())?;
         let [u, v] = copy.bounds.map(IncreasingParameterInterval::new);
         Some(Self {
@@ -66,8 +64,6 @@ impl SurfacePlacement {
         UnitVector3::new(Vector3::from(self.rotate(components(direction))))
     }
 
-    /// Place a cylinder or a revolution whose chart has the stored bounds.
-    /// `profile` is the identity of the placed profile of a revolution.
     pub(super) fn surface(&self, source: &B5Surface, profile: u32) -> Option<B5Surface> {
         match source {
             B5Surface::Cylinder {

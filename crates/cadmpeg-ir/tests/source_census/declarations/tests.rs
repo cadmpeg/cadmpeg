@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use crate::writers::HandWrittenKey;
 use crate::{optional_absence_census, optional_absence_census_checked, WriteSpelling};
 
-/// A source tree holding the three wire crates, removed when dropped.
 struct Fixture {
     root: PathBuf,
 }
@@ -56,8 +55,6 @@ impl Fixture {
     }
 }
 
-/// The workspace a fixture's crates belong to: each wire crate a reader path
-/// can name, and the registry crates its paths spell.
 const WORKSPACE_MANIFEST: &str = r#"[workspace]
 [workspace.dependencies]
 cadmpeg-ir = { path = "crates/cadmpeg-ir" }
@@ -68,7 +65,6 @@ serde_json = "1"
 serde_bytes = "0.11"
 "#;
 
-/// A wire crate's manifest, depending on every other crate the workspace states.
 fn crate_manifest(package: &str) -> String {
     [
         "cadmpeg-ir",
@@ -132,9 +128,6 @@ fn same_named_types_in_two_modules_are_each_their_own_writer() {
     );
 }
 
-/// A field reader named by `cadmpeg_core::` is that crate's reader only
-/// where nothing in the reading crate binds the root otherwise. A
-/// `named_optional_field!` shim's macro path is resolved the same way.
 #[test]
 fn a_helper_whose_root_binds_another_item_states_no_spelling() {
     let local = "mod other { pub mod absent_key { pub fn nullable<'de, D, T>(_: D) -> Result<Option<T>, D::Error> where D: serde::Deserializer<'de> { Ok(None) } } }\n";
@@ -407,8 +400,6 @@ fn a_macro_call_naming_the_trait_leaves_its_impls_unread() {
     );
 }
 
-/// A macro that states a generic impl of a trait it names, for a call whose
-/// bound names `Space`.
 const WALK: &str = r"
     pub trait Walk { fn walk(&self) {} }
     macro_rules! walk {
@@ -433,16 +424,11 @@ fn a_macro_call_whose_expansion_the_caller_can_choose_leaves_the_impls_unread() 
     let plain = SPACE.replace("PLANAR", "u16");
     let walk = |helper: &str| WALK.replace("HELPER", helper);
     for source in [
-        // The helper macro implements the trait its caller names.
         walk("implement!($bound, $param);")
             + "macro_rules! implement { ($t:path, $n:ident) => { impl $t for $n {} }; }",
-        // No wire crate defines the helper macro.
         walk("external::implement!($bound);"),
-        // The caller names the macro that expands.
         walk("$param!($bound);"),
-        // A derive can implement the trait.
         walk("") + "macro_rules! walk { ($d:path) => { #[derive($d)] struct Derived; }; }",
-        // The body repeats an impl that the call spells.
         walk("")
             + "macro_rules! repeat { ($($t:tt)*) => { $($t)* }; } repeat!(impl Space for u8 {});",
     ] {
@@ -701,7 +687,6 @@ fn a_bare_parameter_the_census_cannot_enumerate_is_an_offender() {
     }
 }
 
-/// `Slot<T>` beside one safe instantiation, `Plain { nested: Slot<u16> }`.
 const SLOT_BESIDE_A_SAFE_USE: &str =
     "#[derive(Serialize, Deserialize)] pub struct Slot<T> { pub value: T }
     #[derive(Serialize, Deserialize)] pub struct Plain { pub nested: Slot<u16> }
@@ -1148,9 +1133,6 @@ fn an_impl_on_the_line_of_a_test_module_is_unread() {
     );
 }
 
-/// A fixture whose `crates/cadmpeg-ir/src/features/<module>.rs` holds
-/// `source`: the module in which the repository declares the shim the
-/// fixture reads through.
 fn feature_module(name: &str, module: &str, source: &str) -> Fixture {
     let path = format!("crates/cadmpeg-ir/src/features/{module}.rs");
     let parent = format!("mod {module};");

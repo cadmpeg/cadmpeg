@@ -70,8 +70,6 @@ fn recipe(file: &str) -> Vec<u8> {
     std::fs::read(path).expect("CC0 recipe")
 }
 
-/// The recipe `file` with the value of property `name` changed from `from` to
-/// `to`, and its shapes as they are.
 fn with_value(file: &str, name: &str, from: &str, to: &str) -> Vec<u8> {
     rewrite_entry(&recipe(file), "Document.xml", |data| {
         let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
@@ -108,7 +106,6 @@ fn is_relief(kind: &SheetMetalKind) -> bool {
     matches!(kind, SheetMetalKind::CornerRelief { .. })
 }
 
-/// Whether `selection` names one entity of a stored state.
 fn is_one_resolved(selection: &SetSelection) -> bool {
     let Picks::Named(picked) = &selection.picks else {
         return false;
@@ -202,8 +199,6 @@ fn an_object_whose_shape_does_not_agree_stays_native_in_its_body() {
     }
 }
 
-/// The recipe `file` with a pocket after its flat pattern, which the pocket
-/// names in the property `base`.
 fn with_pocket_on_flat(file: &str, base: &str) -> Vec<u8> {
     rewrite_entry(&recipe(file), "Document.xml", |data| {
         let mut text = std::str::from_utf8(data)
@@ -237,7 +232,6 @@ fn with_pocket_on_flat(file: &str, base: &str) -> Vec<u8> {
             assert_eq!(text.matches(from).count(), 1, "{from}");
             text = text.replace(from, &to);
         }
-        // The dependency records precede the objects and have their order.
         let first = text.find("<Object type=").expect("Object");
         text.insert_str(
             first,

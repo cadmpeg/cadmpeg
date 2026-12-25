@@ -26,13 +26,9 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossKind;
 use cadmpeg_ir::scalar::FiniteReal;
 
-/// The Design reference that faces 100, 101 and 103 share. It is also the
-/// record index of the recipe.
 const SHARED: i32 = 7;
 
 /// The faces that a simple face recipe of a feature of kind `feature` selects when the
-/// operation deletes `deleted` and changes face 101. The one operand of the
-/// recipe carries the shared name, and the own name of `own`.
 fn simple_recipe_faces<P>(
     feature: P,
     deleted: &[i64],
@@ -139,7 +135,6 @@ where
         &mut withdrawals,
     )
     .unwrap();
-    // A member whose recipe names kept faces only stops the count of its group.
     assert_eq!(
         withdrawals.kept_readings.contains(&operand.id),
         scope.kind() == DesignFeatureKind::DeleteFace && operand.resolved_face_slots.is_empty()
@@ -156,10 +151,8 @@ fn a_delete_face_selects_the_deleted_faces_before_the_faces_that_carry_every_nam
     assert_eq!(case(&[101], Some(101)), (vec![101], vec![]));
     assert_eq!(case(&[100, 101], Some(101)), (vec![101], vec![]));
     assert_eq!(case(&[100, 101, 103], None), (vec![100, 101, 103], vec![]));
-    // The names of the recipe do not exclude the kept faces.
     assert_eq!(case(&[100], None), (vec![100], dropped()));
     assert_eq!(case(&[100, 101], None), (vec![100, 101], dropped()));
-    // The one face that carries every name is kept.
     assert_eq!(case(&[100], Some(101)), (vec![100], dropped()));
     assert_eq!(case(&[100, 103], Some(101)), (vec![100, 103], dropped()));
     assert_eq!(case(&[102], None), (vec![], vec![]));
@@ -187,7 +180,6 @@ fn the_plane_of_a_mirror_selects_the_faces_that_repeat_every_name() {
 #[test]
 fn an_offset_selects_the_one_changed_face_that_carries_every_name() {
     let case = |own| simple_recipe_faces(DesignFeatureKind::OffsetFaces, &[100], own);
-    // Each case also changes face 101.
     assert_eq!(case(Some(101)), (vec![101], vec![]));
     assert_eq!(case(Some(100)), (vec![100], vec![]));
     assert_eq!(case(Some(103)), (vec![], vec![]));
@@ -198,17 +190,11 @@ fn an_offset_charges_changed_faces_that_the_names_do_not_single_out() {
     let case =
         |deleted: &[i64], own| simple_recipe_faces(DesignFeatureKind::OffsetFaces, deleted, own);
     let assumed = || vec![F3dLossCode::FeatureOffsetFacesCandidatesAssumed.kind()];
-    // Two changed faces carry every name.
     assert_eq!(case(&[100], None), (vec![100, 101], assumed()));
-    // No live face carries the second name.
     assert_eq!(case(&[102], Some(104)), (vec![101], assumed()));
     assert_eq!(case(&[100], Some(104)), (vec![100, 101], assumed()));
 }
 
-/// The faces that a member with the partly named `candidates` selects in an
-/// `OffsetFaces` group of two members, and the losses of the member. The
-/// operation changes three plane faces and moves faces 10 and 20 by its
-/// distance.
 fn member_of_a_moved_pair(candidates: &[i64]) -> (Vec<i64>, Vec<LossKind>) {
     let topology = |carrier: i64, heights: [f64; 3]| {
         let faces = [10, 20, 30];

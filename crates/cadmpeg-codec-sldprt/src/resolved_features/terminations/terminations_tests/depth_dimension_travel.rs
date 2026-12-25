@@ -15,8 +15,6 @@ fn put(payload: &mut [u8], field: usize, values: &[f64]) {
     }
 }
 
-/// A 5 mm depth dimension at `VALUE` whose points run from the profile
-/// plane at (10, 10, 0) mm to `end`, with the unit `direction`.
 fn stored(end: [f64; 3], direction: [f64; 3]) -> Vec<u8> {
     let mut payload = Vec::new();
     payload.resize(VALUE, 0xaa);
@@ -39,7 +37,6 @@ fn a_depth_dimension_stores_the_unit_travel_from_its_start_point_to_its_end_poin
     assert_eq!(depth_dimension_travel(&payload, VALUE), Some(UP));
 }
 
-/// An edit of the depth writes the value and keeps the points.
 #[test]
 fn an_edited_depth_keeps_the_stored_travel() {
     let mut payload = stored([0.01, 0.01, -0.005], DOWN);
@@ -75,8 +72,6 @@ fn lanes_that_store_a_travel_must_agree() {
     assert_eq!(common_travel(&[None, None]), None);
 }
 
-/// Seventeen zero bytes can stand before the points; the record layout
-/// `extrusion_depth_dimension_travel_extra_zero` gives the later fields.
 #[test]
 fn a_depth_dimension_can_write_one_more_zero_before_its_points() {
     let mut payload = Vec::new();
@@ -90,7 +85,6 @@ fn a_depth_dimension_can_write_one_more_zero_before_its_points() {
     payload[marker..marker + 2].copy_from_slice(&1_u16.to_le_bytes());
     put(&mut payload, extra::DIRECTION, &DOWN);
     assert_eq!(depth_dimension_travel(&payload, VALUE), Some(DOWN));
-    // Eighteen zero bytes before the points are not a stated layout.
     payload.insert(VALUE + extra::ZERO_BEFORE_POINTS, 0);
     assert_eq!(depth_dimension_travel(&payload, VALUE), None);
 }

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The offset surface definitions the transmit tests write.
 
-/// An offset of `support` by `distance`, with an ASM record that states
-/// `u_sense` where it is given.
 pub(super) fn offset(
     support: cadmpeg_ir::ids::SurfaceId,
     distance: f64,

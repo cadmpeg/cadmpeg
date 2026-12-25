@@ -6,16 +6,12 @@ use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The bytes between the end of the flange's feature-object block and the first display object in a hem's bend.
 const HEM_GAP: usize = 130;
 
-/// The bytes between the end of the flange's feature-object block and the first display object in other bends.
 const BEND_GAP: usize = 142;
 
-/// The bytes that the flange's feature-object block holds after its +55 string: the block end.
 const BLOCK_END: usize = 64;
 
-/// The class map: a node name and a display class.
 fn known() -> HashMap<u32, Arc<str>> {
     HashMap::from([
         (4, Arc::from("moNodeName_c")),
@@ -23,8 +19,6 @@ fn known() -> HashMap<u32, Arc<str>> {
     ])
 }
 
-/// Runs `read` on a reader over `bytes` at the depth of a display object inside a bend: the result, the map counter and
-/// the position after the read.
 fn with_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> (T, u32, usize) {
     read_with_classes(bytes, known(), 0x30, None, |reader| {
         reader.depth = 2;
@@ -33,8 +27,6 @@ fn with_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> (T, 
     })
 }
 
-/// A bend's block of `length` bytes whose head holds `word` after its first u32 `0`, the flange's feature-object block
-/// and `gap` filler bytes. Returns the bytes and the start of the display objects.
 fn block_with_gap(length: usize, word: u8, gap: usize) -> (Vec<u8>, usize) {
     let (mut bytes, string_end) = bend_block_and_flange_block(length, 0);
     bytes[4] = word;
@@ -44,7 +36,6 @@ fn block_with_gap(length: usize, word: u8, gap: usize) -> (Vec<u8>, usize) {
     (bytes, displays)
 }
 
-/// A named object that opens with a class declaration and has the identifier 93.
 fn named_object() -> Vec<u8> {
     let mut bytes = declaration("moTemplateFlatPattern_c");
     bytes.extend([0x04, 0x80]);
@@ -83,7 +74,6 @@ fn the_first_display_object_of_a_bend_begins_130_or_142_bytes_after_the_flange_b
         let (at, _, _) = with_reader(&bytes, |r| bend_displays_at(r, 0));
         assert_eq!(at, Ok(Some((displays - gap, displays))), "{gap}");
     }
-    // No display object at either distance: the first distance stands.
     let (bytes, _) = block_with_gap(215, 8, 100);
     let (at, _, _) = with_reader(&bytes, |r| bend_displays_at(r, 0));
     let string_end = bend_block_and_flange_block(215, 0).1;
@@ -96,9 +86,6 @@ fn the_first_display_object_of_a_bend_begins_130_or_142_bytes_after_the_flange_b
     );
 }
 
-/// A hem's bend after its second display objects: the block, the flange's feature-object block, a display object,
-/// `between` filler bytes that hold `declared`, a display object, 90 filler bytes and a named object. Returns the
-/// bytes and the start of the named object.
 fn hem_flange(between: usize, declared: &[u8]) -> (Vec<u8>, usize) {
     let (mut bytes, _) = block_with_gap(287, 9, HEM_GAP);
     bytes.extend(flange_display());

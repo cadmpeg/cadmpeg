@@ -30,7 +30,6 @@ fn classed(source: u32, input_class: &str) -> Feature {
     }
 }
 
-/// A lane that names each feature of `history`, at offsets 100 apart.
 fn naming_lane(history: &FeatureHistory) -> FeatureInputLane {
     let names = history
         .features
@@ -51,7 +50,6 @@ fn naming_lane(history: &FeatureHistory) -> FeatureInputLane {
     }
 }
 
-/// Walked inputs that put `Feature20` in the block of `Feature30`.
 fn feature20_in_feature30() -> HashMap<String, Vec<(String, String)>> {
     HashMap::from([(
         "lane".into(),

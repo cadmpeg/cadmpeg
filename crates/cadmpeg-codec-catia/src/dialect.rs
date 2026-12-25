@@ -40,19 +40,13 @@ use self::registry_ids::{
     CATIA_NO_GEOMETRY_STORE, CATIA_STANDARD_NESTED, CATIA_UNKNOWN, CATIA_ZERO_ENTITY,
 };
 
-/// Key of the `LastSaveVersion` generation number in [`DialectMatch::declared`].
 const DECLARED_VERSION: &str = "last_save_version";
-/// Key of the `LastSaveVersion` release number in [`DialectMatch::declared`].
 const DECLARED_RELEASE: &str = "last_save_release";
-/// Key of the `LastSaveVersion` service-pack number in [`DialectMatch::declared`].
 const DECLARED_SERVICE_PACK: &str = "last_save_service_pack";
-/// Key of the `LastSaveVersion` hot-fix number in [`DialectMatch::declared`].
 const DECLARED_HOT_FIX: &str = "last_save_hot_fix";
-/// Key of the `LastSaveVersion` build-date string in [`DialectMatch::declared`].
 const DECLARED_BUILD_DATE: &str = "last_save_build_date";
 
 impl Variant {
-    /// Every dialect identity this enum can name.
     #[cfg(test)]
     const ALL: [Self; 8] = [
         Self::StandardNested,
@@ -65,11 +59,6 @@ impl Variant {
         Self::Unknown,
     ];
 
-    /// The registry-generated id for this variant.
-    ///
-    /// This is the sole serialized spelling of the storage family. Human
-    /// descriptions remain prose; source metadata and annotations do not carry
-    /// a second bare variant token.
     pub(crate) const fn id(self) -> DialectId {
         match self {
             Self::StandardNested => CATIA_STANDARD_NESTED,
@@ -84,25 +73,6 @@ impl Variant {
     }
 }
 
-/// How this codec admitted a document identified as `variant`.
-///
-/// The one admission predicate in this crate. Both [`classify`] and
-/// [`dialect_loss`] read it, so a report's `admission` and its recorded loss
-/// cannot disagree.
-///
-/// Each of the six decoding families has at least one applicable route in
-/// [`crate::families::ROUTES`], and that route is the strategy the registry
-/// declares for its row: [`Admission::Admitted`]. Whether the route then yields
-/// a transferable model is content-conditioned. A route returning `None` is a
-/// loss within an admitted dialect, and the existing geometry and topology
-/// losses already say so.
-///
-/// [`Variant::NoGeometryStore`] is a complete identification: the containers
-/// are declared, none of them stores geometry, and the metadata fallback reads
-/// all that the layout defines.
-///
-/// [`Variant::Unknown`] matches no route at all, so no declared strategy was
-/// applied to it: [`Admission::Residual`].
 fn matched(variant: Variant) -> DialectMatch {
     let id = variant.id();
     match variant {
@@ -117,18 +87,6 @@ fn matched(variant: Variant) -> DialectMatch {
     }
 }
 
-/// The dialect-unverified loss, recorded exactly on [`Admission::Residual`].
-///
-/// `None` exactly when the classified match is [`Admission::Admitted`]. The
-/// loss reads the admission already built by [`classify`] and does not
-/// recompute it from the variant.
-///
-/// This is a *dialect* loss and is disjoint from
-/// [`CatiaLossCode::GeometryBrepNotTransferred`],
-/// [`CatiaLossCode::GeometryBrepAbsent`], and
-/// [`CatiaLossCode::TopologyGraphNotBuilt`], which state what the file stores
-/// and what was not transferred. This one states that the layout was never
-/// identified.
 pub(crate) fn dialect_loss(matched: &DialectMatch) -> Option<LossNote> {
     if !matches!(matched.admission(), Admission::Residual) {
         return None;
@@ -144,14 +102,6 @@ pub(crate) fn dialect_loss(matched: &DialectMatch) -> Option<LossNote> {
     Some(CatiaLossCode::SourceDialectUnverified.note(message))
 }
 
-/// The `LastSaveVersion` tuple the summary-information record declared.
-///
-/// Recorded verbatim in the sense the source allows: `<Version>`, `<Release>`,
-/// `<ServicePack>`, and `<HotFix>` are decimal ASCII that
-/// `container::parse_last_save_version` resolves to integers — the whole tuple
-/// is absent unless all four read — and `<BuildDate>` is carried through as the
-/// string it is. Nothing here branches on the tuple; it is provenance recorded
-/// as evidence.
 fn declared(
     scan: &ContainerScan,
 ) -> Result<BTreeMap<cadmpeg_core::text::NonBlankString, String>, cadmpeg_core::CodecError> {
@@ -186,12 +136,6 @@ fn declared(
     Ok(declared)
 }
 
-/// Classifies one scanned container. The single construction path for a
-/// [`DialectMatch`] in this codec, so a classification bug and the report can
-/// never disagree.
-///
-/// Identity and admission both come from [`ContainerScan::variant`], the
-/// structural family the scan resolved, through [`matched`].
 pub(crate) fn classify(scan: &ContainerScan) -> Result<DialectMatch, cadmpeg_core::CodecError> {
     Ok(matched(scan.variant).with_declared(declared(scan)?))
 }

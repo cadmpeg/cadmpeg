@@ -57,14 +57,10 @@ impl BendPart {
     }
 }
 
-/// Count of property slots of the admitted form.
 const SLOT_COUNT: usize = 10;
 
-/// The first segment major version with the slot roles of section 13.13.
-/// Versions 10 and 13 store a body-reference record in slot 8 and a null slot 3.
 const FIRST_MAJOR: u8 = 14;
 
-/// The form of the property vector, when it is not the admitted ten-slot form.
 fn refused_form(source: &PmDcFeature) -> Option<String> {
     let marker = source.properties.marker();
     let slots = source.properties.references().len();
@@ -76,15 +72,12 @@ fn refused_form(source: &PmDcFeature) -> Option<String> {
     })
 }
 
-/// The loss of a solid Bend Part whose property vector is not the admitted form.
 pub(super) fn refusal_note(reason: &str) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::InventorLossCode::FeatureBendPartOperandsNative.note(format!(
         "Retained a solid Bend Part natively without option records: {reason}."
     ))
 }
 
-/// The native options of a solid Bend Part, or the reason that its property
-/// vector is not the admitted form.
 pub(super) fn options(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,

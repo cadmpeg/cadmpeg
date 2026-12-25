@@ -8,7 +8,6 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::layout::{scene_object_header, scene_record_matrix, scene_record_matrix_short};
 
-/// Bytes after a record name that open a feature record.
 pub(crate) const FEATURE: [u8; 6] = [0, 0, 0, 0, 1, 0];
 
 /// The last 12 bytes of every scene object class GUID.
@@ -16,114 +15,77 @@ pub(crate) const CLASS_TAIL: [u8; 12] = [
     0x2d, 0x92, 0xcf, 0x11, 0xac, 0x2e, 0x00, 0xa0, 0x24, 0x58, 0x1e, 0x5c,
 ];
 
-/// Class of a part or assembly record.
 pub(crate) const PART_CLASS: u32 = 0x3de1_004a;
 
-/// Class of a part copy record.
 pub(crate) const PART_COPY_CLASS: u32 = 0x3de1_004b;
 
-/// Version of a part copy record that stores a part.
 pub(crate) const PART_COPY_VERSION: u32 = 2;
 
-/// Version of a part copy record that places one more occurrence.
 pub(crate) const COPY_VERSION: u32 = 1;
 
-/// Bytes before the identifier of a scene object.
 pub(crate) const OBJECT_MARKER: [u8; 6] = [0xff, 0xff, 0xff, 0xff, 0xe1, 0xff];
 
-/// Zero bytes before a copy path.
 const PATH_LEAD: usize = 12;
 
-/// The word that opens a copy path.
 const PATH_OPEN: u32 = 1;
 
-/// Most copy paths kept for one record.
 // resource-cap: MAX_PATHS = 1
 const MAX_PATHS: usize = 4;
 
-/// Most identifiers in one copy path.
 // resource-cap: MAX_PATH_DEPTH = 1
 const MAX_PATH_DEPTH: usize = 32;
 
-/// Versions of a part or assembly record.
 pub(crate) const PART_VERSIONS: [u32; 2] = [2, 3];
 
-/// Class of the body property set that a version 3 part record holds.
 pub(crate) const BODY_SET_CLASS: u32 = 0x3de5_0020;
 
 /// Marker before a record name: `ff ff fe` and a UTF-16 code-unit count.
 pub(crate) const NAME_MARKER: [u8; 3] = [0xff, 0xff, 0xfe];
 
-/// Marker before a property name.
 pub(crate) const PROPERTY_MARKER: [u8; 2] = [0xf4, 0xff];
 
-/// Value type tag of an f64 property.
 pub(crate) const REAL_PROPERTY: u16 = 5;
 
-/// Value type tag of a string property.
 pub(crate) const STRING_PROPERTY: u16 = 8;
 
-/// Value type tag of an i32 property.
 pub(crate) const INTEGER_PROPERTY: u16 = 3;
 
-/// Value type tag of a property without a value.
 pub(crate) const EMPTY_PROPERTY: u16 = 0;
 
-/// Bytes in a stored matrix.
 const MATRIX_BYTES: usize = 128;
 
-/// Largest deviation of a searched matrix from a rotation or a reflection
-/// ([`Transform::rigid_deviation`]).
 const ORTHONORMAL_TOLERANCE: f64 = 1.0e-9;
 
-/// The value of a real property that the source leaves unset.
 const UNSET_REAL: f64 = -1.0e300;
 
-/// The longest property name, in bytes.
 // resource-cap: MAX_PROPERTY_NAME = 1
 const MAX_PROPERTY_NAME: u32 = 256;
 
-/// Metres to millimetres.
 const M_TO_MM: f64 = 1000.0;
 
-/// One part or assembly record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SceneRecord {
     pub(crate) name: String,
     pub(crate) role: Role,
-    /// The identifier after the first object marker after the previous
-    /// record.
     pub(crate) id: Option<u32>,
-    /// A version 1 part copy record.
     pub(crate) copy: bool,
-    /// The copy paths of a copy record in stored order: each lists the
-    /// identifiers of a scene object and its ancestors from the root down.
     pub(crate) paths: Vec<Vec<u32>>,
-    /// The stored matrix as an IR transform in millimetres.
     pub(crate) transform: Option<Transform>,
-    /// The matrix lies at no fixed offset and was found by a search.
     pub(crate) matrix_searched: bool,
     /// A class `0x3de1004a` record stores a version outside
     /// [`PART_VERSIONS`].
     pub(crate) version_unrecognized: bool,
-    /// The class and the properties of a property set that a part or
-    /// assembly record holds between its `ModelGUID` text and its matrix.
     pub(crate) embedded: Option<(u32, Vec<(String, PropertyValue)>)>,
-    /// The set properties, in stored order.
     pub(crate) properties: Vec<(String, PropertyValue)>,
-    /// The name of a property whose value type the reader does not read; the
-    /// properties after it are not read.
     pub(crate) unread_property: Option<String>,
 }
 
-/// What a scene record places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
     Part,
     Assembly,
 }
 
-/// The value of one property.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PropertyValue {
     Real(f64),
@@ -132,7 +94,6 @@ pub(crate) enum PropertyValue {
 }
 
 impl SceneRecord {
-    /// The value of the property `name`.
     pub(crate) fn property(&self, name: &str) -> Option<&PropertyValue> {
         self.properties
             .iter()
@@ -147,8 +108,6 @@ impl SceneRecord {
     }
 }
 
-/// Reads the part and assembly records of a `Public Access` payload in
-/// stored order.
 pub(crate) fn records(payload: &[u8]) -> Vec<SceneRecord> {
     let markers = object_markers(payload);
     let mut out = Vec::new();
@@ -211,7 +170,6 @@ fn record_name(payload: &[u8], at: usize) -> Option<String> {
     name_at(payload, at)
 }
 
-/// The position and identifier of every object marker, in stored order.
 fn object_markers(payload: &[u8]) -> Vec<(usize, u32)> {
     let mut out = Vec::new();
     let mut at = 0;
@@ -224,7 +182,6 @@ fn object_markers(payload: &[u8]) -> Vec<(usize, u32)> {
     out
 }
 
-/// The first object marker at or after `from` and before `to`.
 fn first_marker(markers: &[(usize, u32)], from: usize, to: usize) -> Option<(usize, u32)> {
     let start = markers.partition_point(|(position, _)| *position < from);
     markers
@@ -233,8 +190,6 @@ fn first_marker(markers: &[(usize, u32)], from: usize, to: usize) -> Option<(usi
         .filter(|(position, _)| *position < to)
 }
 
-/// The copy paths of `bytes`: twelve zero bytes, the word `1`, and the
-/// identifiers, each greater than `1`, up to a word of `0` or `1`.
 fn copy_paths(bytes: &[u8]) -> Vec<Vec<u32>> {
     let mut out = Vec::new();
     let mut at = PATH_LEAD;
@@ -257,7 +212,6 @@ fn copy_paths(bytes: &[u8]) -> Vec<Vec<u32>> {
     out
 }
 
-/// The version and class of the scene object header at `at`.
 fn object_header(payload: &[u8], at: usize) -> Option<(u32, u32)> {
     let tail = at + scene_object_header::CLASS_TAIL;
     let tail_matches = payload.get(tail..tail + CLASS_TAIL.len()) == Some(CLASS_TAIL.as_slice());
@@ -268,12 +222,6 @@ fn object_header(payload: &[u8], at: usize) -> Option<(u32, u32)> {
     ))
 }
 
-/// Reads the properties and the matrix of the scene record of `class` whose
-/// bytes after the name are `record`.
-///
-/// A part copy record stores its `ModelGUID` first, then a part property set
-/// that ends at the matrix flag. A part or assembly record can hold a
-/// property set of another class in the same place.
 fn scene_record(name: String, role: Role, class: u32, record: &[u8]) -> SceneRecord {
     let (mut parsed, mut unread_property) = properties(record);
     let guid_end = parsed
@@ -320,7 +268,6 @@ fn embedded_set(bytes: &[u8]) -> Option<(u32, &[u8])> {
     Some((class, bytes.get(tail + CLASS_TAIL.len()..)?))
 }
 
-/// The set properties of `parsed` as name and value pairs.
 fn kept(parsed: Vec<Property>) -> Vec<(String, PropertyValue)> {
     parsed
         .into_iter()
@@ -330,11 +277,6 @@ fn kept(parsed: Vec<Property>) -> Vec<(String, PropertyValue)> {
         .collect()
 }
 
-/// The offset of the matrix of `record`, the matrix, and whether a search
-/// found it, given the end of the `ModelGUID` text at `guid_end`.
-///
-/// The short and long forms place the matrix at a fixed offset. Otherwise
-/// the matrix is the first rigid matrix after a flag byte.
 fn locate_matrix(record: &[u8], guid_end: usize) -> Option<(usize, Transform, bool)> {
     let flag = |offset: usize, value: u8| record.get(guid_end + offset) == Some(&value);
     let fixed = if flag(
@@ -361,7 +303,6 @@ fn locate_matrix(record: &[u8], guid_end: usize) -> Option<(usize, Transform, bo
         })
 }
 
-/// The offset of the next marker at or after `from` that opens a record.
 fn next_name(payload: &[u8], mut from: usize) -> Option<usize> {
     loop {
         let found = find_from(payload, &NAME_MARKER, from)?;
@@ -372,7 +313,6 @@ fn next_name(payload: &[u8], mut from: usize) -> Option<usize> {
     }
 }
 
-/// The printable UTF-16LE name after the marker at `at`.
 pub(crate) fn name_at(payload: &[u8], at: usize) -> Option<String> {
     let count = usize::from(*payload.get(at + NAME_MARKER.len())?);
     if count == 0 {
@@ -386,19 +326,12 @@ pub(crate) fn name_at(payload: &[u8], at: usize) -> Option<String> {
     (name.chars().all(|c| !c.is_control())).then_some(name)
 }
 
-/// One stored property and the offset after its value.
 struct Property {
     name: String,
     value: PropertyValue,
     end: usize,
 }
 
-/// Reads the properties of one property set.
-///
-/// A property is `f4 ff`, a `u32` name length in bytes, the NUL-terminated
-/// UTF-16LE name, a `u16` value type, and the value. `ModelGUID` is the last
-/// property read. The name of the first property of another value type is
-/// returned, and the read continues at the next property marker.
 fn properties(record: &[u8]) -> (Vec<Property>, Option<String>) {
     let mut out = Vec::new();
     let mut unread = None;
@@ -465,8 +398,6 @@ fn properties(record: &[u8]) -> (Vec<Property>, Option<String>) {
     (out, unread)
 }
 
-/// The NUL-terminated UTF-16LE text of `length` bytes at `at`, without its
-/// NUL.
 fn utf16(bytes: &[u8], at: usize, length: u32) -> Option<String> {
     let units = usize::try_from(length).ok()? / 2;
     let units: Vec<u16> = (0..units)
@@ -478,10 +409,6 @@ fn utf16(bytes: &[u8], at: usize, length: u32) -> Option<String> {
     text.chars().all(|c| !c.is_control()).then_some(text)
 }
 
-/// The row-vector 4 × 4 matrix at `at` as a column-vector IR transform.
-///
-/// A point maps as `p · R + t`, where rows 1 to 3 hold `R` and row 4 holds
-/// `t` in metres.
 fn matrix(payload: &[u8], at: usize) -> Option<Transform> {
     let m = View::finite_f64s_le_at::<16>(payload, at)?;
     Transform::from_matrix(std::array::from_fn(|row| {

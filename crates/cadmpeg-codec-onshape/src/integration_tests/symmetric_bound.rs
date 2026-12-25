@@ -25,7 +25,6 @@ fn symmetric_bound_refuses_a_second_direction_by_name() {
         .contains("SYMMETRIC endBound with hasSecondDirection is not proved")));
 }
 
-/// The extrude is symmetric in total depth, and one loss states the assumption.
 #[track_caller]
 fn assert_assumed_total_depth(result: cadmpeg_ir::codec::DecodeResult) {
     let operation = review::design_operation(result.ir(), "raised-plate");
@@ -56,7 +55,6 @@ fn symmetric_bound_assumes_total_depth_without_caps() {
     assert_assumed_total_depth(result);
 }
 
-/// Turns the solid extrude of the sample into a SYMMETRIC surface extrude.
 fn as_symmetric_surface(feature: &mut serde_json::Value) {
     let parameters = feature["parameters"].as_array_mut().unwrap();
     parameters.retain(|row| row["parameterId"] != "bodyType");

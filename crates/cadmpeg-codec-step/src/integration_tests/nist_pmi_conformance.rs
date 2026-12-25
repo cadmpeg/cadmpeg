@@ -38,7 +38,6 @@ const SPECIMENS: [&str; 9] = [
     "nist_ftc_09_asme1_rd.stp",
 ];
 
-/// Each specimen's decode, made once for every test in the binary.
 static DECODED: [OnceLock<DecodeResult>; SPECIMENS.len()] =
     [const { OnceLock::new() }; SPECIMENS.len()];
 
@@ -306,8 +305,6 @@ fn datums(ir: &CadIr) -> Vec<String> {
     datums
 }
 
-/// Matches each expected item to a distinct decoded item and returns the
-/// decoded items that no expectation uses.
 fn assert_each_present<T: std::fmt::Debug + Clone>(
     expected: &[T],
     decoded: &[T],
@@ -338,31 +335,22 @@ fn nist_ctc_01_semantic_pmi_matches_the_nist_definition() {
     assert_eq!(datums(ir), ["A", "B", "C"]);
 
     let expected_dimensions = [
-        // Row 5: ⌀20 +0.05/-0.10 & ⌀20 +0.10/-0.05.
         Dimension::new(Diameter, Some(20.0), Some((-0.10, 0.05))),
         Dimension::new(Diameter, Some(20.0), Some((-0.05, 0.10))),
-        // Row 6: ⌀25 ±0.15.
         Dimension::new(Diameter, Some(25.0), Some((-0.15, 0.15))),
-        // Row 7: ⌀34.8 - 35.2 & ⌀35.2/34.8. NIST states no nominal; the
-        // specimen's `nominal value` item is 35.
         Dimension::limits(Diameter, Some(35.0), 34.8, 35.2),
         Dimension::limits(Diameter, Some(35.0), 34.8, 35.2),
-        // Row 8: ⌀35 0/-0.2 & ⌀35 +0.2/0.
         Dimension::new(Diameter, Some(35.0), Some((-0.2, 0.0))),
         Dimension::new(Diameter, Some(35.0), Some((0.0, 0.2))),
-        // Row 9: 60° ±0.5°.
         Dimension::new(
             AngularLocation,
             Some(60.0_f64.to_radians()),
             Some(((-0.5_f64).to_radians(), 0.5_f64.to_radians())),
         ),
-        // Row 10: two dimensions without a dimension value.
         Dimension::new(Diameter, None, None),
         Dimension::new(Diameter, None, None),
     ];
     let unmatched = assert_each_present(&expected_dimensions, &dimensions(ir), Dimension::agrees);
-    // The specimen adds two valueless `DIMENSIONAL_LOCATION` records that no
-    // NIST row defines.
     assert!(
         unmatched
             .iter()
@@ -371,16 +359,11 @@ fn nist_ctc_01_semantic_pmi_matches_the_nist_definition() {
     );
 
     let expected_tolerances = [
-        // Row 3: ⌓ | 1.25 | A | B | C, applied between A and B.
         Tolerance::new(SurfaceProfile, 1.25, &["A", "B", "C"]),
-        // Row 4: ⌓ | 0.5 | A, applied all around.
         Tolerance::new(SurfaceProfile, 0.5, &["A"]).modified(&[ToleranceModifier::AllAround]),
-        // Row 10: ⌖ | 0.75 | A | B | C, two examples.
         Tolerance::new(Position, 0.75, &["A", "B", "C"]),
         Tolerance::new(Position, 0.75, &["A", "B", "C"]),
-        // Row 11: ▱ | 0.2.
         Tolerance::new(Flatness, 0.2, &[]),
-        // Row 12: ⏊ | 1.5 | A.
         Tolerance::new(Perpendicularity, 1.5, &["A"]),
     ];
     let unmatched = assert_each_present(&expected_tolerances, &tolerances(ir), Tolerance::agrees);
@@ -441,7 +424,6 @@ fn nist_ctc_04_semantic_pmi_matches_the_nist_definition() {
     assert!(projection.offset.is_none());
     assert!(projection.boundaries.is_empty());
 
-    // Row 34 adds D-H to the A, B, and C that the frames reference.
     assert_eq!(datums(ir), ["A", "B", "C", "D", "E", "F", "G", "H"]);
 
     let expected_dimensions = [
@@ -449,35 +431,25 @@ fn nist_ctc_04_semantic_pmi_matches_the_nist_definition() {
         Dimension::new(Location, Some(20.0), Some((-0.2, 0.2))),
         Dimension::new(Location, Some(25.0), Some((-0.25, 0.25))),
         Dimension::new(Diameter, Some(12.0), None),
-        // Row 33: ⌀10 basic.
         Dimension::new(Diameter, Some(10.0), None).modified(&["theoretical"]),
-        // Row 36: 30X ⌵∅20 ±0.3 X 90° ±1°.
         Dimension::new(Diameter, Some(20.0), Some((-0.3, 0.3))),
         Dimension::new(
             AngularSize,
             Some(90.0_f64.to_radians()),
             Some(((-1.0_f64).to_radians(), 1.0_f64.to_radians())),
         ),
-        // Row 37: 30X ⌀14 ±0.1.
         Dimension::new(Diameter, Some(14.0), Some((-0.1, 0.1))),
-        // Row 38: 4X ⌴⌀20 ±0.2.
         Dimension::new(Diameter, Some(20.0), Some((-0.2, 0.2))),
-        // Row 42: 6X ⌀6.65 ±0.12.
         Dimension::new(Diameter, Some(6.65), Some((-0.12, 0.12))),
     ];
     assert_each_present(&expected_dimensions, &dimensions(ir), Dimension::agrees);
 
     let expected_tolerances = [
-        // Row 35: ⌓ | 0.5 | A | B | C.
         Tolerance::new(SurfaceProfile, 0.5, &["A", "B", "C"]),
-        // Row 39: composite ⌓ | 2 | D | G | H over 0.2 | D.
         Tolerance::new(SurfaceProfile, 2.0, &["D", "G", "H"]),
         Tolerance::new(SurfaceProfile, 0.2, &["D"]),
-        // Row 40: ⌖ | ⌀ 0.35 | A | B | C.
         Tolerance::new(Position, 0.35, &["A", "B", "C"]),
-        // Row 41: ⌖ | ⌀0.75Ⓟ50 | A | B | C.
         Tolerance::new(Position, 0.75, &["A", "B", "C"]),
-        // Row 42: composite ⌖ | ⌀1.5 | D | E | F over ⌀0.3 | D | E.
         Tolerance::new(Position, 1.5, &["D", "E", "F"]),
         Tolerance::new(Position, 0.3, &["D", "E"]),
     ];
@@ -522,18 +494,13 @@ fn nist_ctc_05_semantic_pmi_matches_the_nist_definition() {
         Dimension::agrees,
     );
 
-    // Rows 43-46: A, A-B, B, and the datum targets C1 and D1.
     assert_eq!(datums(ir), ["A", "B", "C", "D"]);
 
     let expected_tolerances = [
-        // Row 48: − | .005.
         Tolerance::new(Straightness, 0.005 * MM_PER_INCH, &[]),
-        // Row 49: ⌰ | .002 | A and ⌰ | .015 | B.
         Tolerance::new(TotalRunout, 0.002 * MM_PER_INCH, &["A"]),
         Tolerance::new(TotalRunout, 0.015 * MM_PER_INCH, &["B"]),
-        // Row 50: ○ | .002.
         Tolerance::new(Roundness, 0.002 * MM_PER_INCH, &[]),
-        // Row 52: ↗ | .035 | A-B and ↗ | .025 | A-B.
         Tolerance::new(CircularRunout, 0.035 * MM_PER_INCH, &["A-B"]),
         Tolerance::new(CircularRunout, 0.025 * MM_PER_INCH, &["A-B"]),
     ];
@@ -609,8 +576,6 @@ fn nist_ctc_02_datum_material_conditions_preserve_the_serialized_pmi() {
             &["G", "H", "J(least_material_requirement)"],
         ),
         Tolerance::new(SurfaceProfile, 0.8, &["G", "H", "J"]),
-        // Workbook row 21 specifies 1.2; source #184 references #355,
-        // whose MEASURE_WITH_UNIT stores LENGTH_MEASURE(1.).
         Tolerance::new(Position, 1.0, &["A", "B", "C"])
             .modified(&[ToleranceModifier::LeastMaterialRequirement]),
         Tolerance::new(Position, 1.5, &["A", "B", "C"])

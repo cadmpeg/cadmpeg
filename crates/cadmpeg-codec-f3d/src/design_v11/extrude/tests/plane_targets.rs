@@ -3,8 +3,6 @@
 use super::*;
 use cadmpeg_ir::design::construction::ScalarDimension;
 
-/// An extrusion of the sketch on the xy plane to `offset` mm past the work
-/// plane at (5, 0, 0) whose z axis is `normal` and whose y axis is +Y.
 fn past_work_plane(normal: [f64; 3], offset: f64) -> Stated {
     let [x, _, z] = normal;
     let mut plane = work_plane(40);
@@ -25,8 +23,6 @@ fn past_work_plane(normal: [f64; 3], offset: f64) -> Stated {
     length(document, "Side1Offset", offset).stated()
 }
 
-/// The stored offset runs along the normal of the work plane. Where the plane
-/// does not face along the profile normal, the reading is an assumption.
 #[test]
 fn the_offset_of_a_work_plane_target_runs_along_its_normal() {
     for (normal, assumed) in [
@@ -77,8 +73,6 @@ fn a_work_plane_target_without_an_offset_coincides_with_the_plane() {
     );
 }
 
-/// A target or start work plane that no plane entity references keeps its
-/// plane as an assumption.
 #[test]
 fn a_work_plane_that_no_plane_entity_references_is_charged() {
     let form = || Form {
@@ -155,8 +149,6 @@ fn a_target_names_the_work_plane_that_its_entity_references() {
     assert!(!matches!(limits(&stated(39)).1, Limit::ToPlane(_)));
 }
 
-/// An extrusion of the sketch on the xy plane by `distance` mm from `offset` mm
-/// past the work plane at (5, 0, 0) with the normal (0, -`sin`, `cos`).
 fn from_work_plane([sin, cos]: [f64; 2], distance: f64, offset: f64) -> Stated {
     let form = Form {
         start: DesignExtrudeStart::FromFace,
@@ -181,9 +173,6 @@ fn from_work_plane([sin, cos]: [f64; 2], distance: f64, offset: f64) -> Stated {
     length(document, "AlongDistance", distance).stated()
 }
 
-/// The stored offset moves the start plane along its own normal, whichever way
-/// the extrusion travels. For a plane inclined to the travel, the reading is an
-/// assumption.
 #[test]
 fn the_offset_of_a_work_plane_start_runs_along_its_normal() {
     for ([sin, cos], distance, assumed) in [

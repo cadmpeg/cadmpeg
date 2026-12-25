@@ -21,9 +21,6 @@ use crate::equation::{self, stored_value, value_kind};
 use crate::history::{Parameter, ParameterKind};
 use crate::units::{self, DisplayUnits};
 
-/// The design parameter `id` of the record `parameter`. `expression` is the
-/// one of its equation; a parameter without an equation has the literal of
-/// its value.
 pub(crate) fn design_parameter(
     parameter: &Parameter,
     id: ParameterId,
@@ -65,7 +62,6 @@ pub(crate) fn design_parameter(
     })
 }
 
-/// The id of the assembly parameter of the record `record`.
 fn assembly_id(record: u32) -> ParameterId {
     ParameterId::compose(
         &cadmpeg_ir::identity_namespace!("alibre", "design", "parameter"),
@@ -73,9 +69,6 @@ fn assembly_id(record: u32) -> ParameterId {
     )
 }
 
-/// The parameter that holds the value of `constraint`, where it reads as the
-/// quantity of the constraint: a length for a distance, and an angle for an
-/// angle.
 pub(crate) fn driver(model: &Assembly, constraint: &Constraint) -> Option<ParameterId> {
     let kind = match constraint.kind {
         MateKind::Distance => ParameterKind::Length,
@@ -90,11 +83,6 @@ pub(crate) fn driver(model: &Assembly, constraint: &Constraint) -> Option<Parame
         .then(|| assembly_id(record))
 }
 
-/// The parameters of the assembly `model` in the scope `scope`. `joint` gives
-/// the joint of a constraint that states one, which owns the parameter of the
-/// constraint. A scope holds one parameter of each name without an owner, and
-/// each parameter has a name. A repeated or blank name takes the record number
-/// after a `#`, and the setting `alibre:parameter-name` holds the stored name.
 pub(crate) fn of_assembly(
     model: &Assembly,
     scope: &ProductDefinitionId,

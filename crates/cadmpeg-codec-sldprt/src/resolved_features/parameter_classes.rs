@@ -24,18 +24,14 @@ use crate::records::{
 /// marker and the u16 name length.
 pub(super) const DECLARATION_PREFIX: u64 = 6;
 
-/// The bytes of a count's i32 cell.
 const COUNT_LEN: usize = 4;
 
 /// The offset of the scalar object identifier in a scalar's trailer, after
 /// three zero bytes.
 const TRAILER_OBJECT_ID: usize = 3;
 
-/// The bound below which a count trailer's scalar object identifier lies.
 const COUNT_OBJECT_ID_BOUND: u32 = 1 << 24;
 
-/// A parameter a scalar's record states: its class, and its value in that
-/// class's unit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum StatedParameter {
     /// `moLengthParameter_c`: metres.
@@ -49,7 +45,6 @@ pub(crate) enum StatedParameter {
 }
 
 impl StatedParameter {
-    /// The parameter's class.
     pub(crate) fn class(self) -> ArchiveParameterClass {
         match self {
             Self::Length(_) => ArchiveParameterClass::Length,
@@ -60,7 +55,6 @@ impl StatedParameter {
     }
 }
 
-/// What a scalar's own record states of its parameter.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Statement {
     /// The parameter, in the class its record states.
@@ -76,7 +70,6 @@ pub(crate) enum Statement {
 }
 
 impl Statement {
-    /// The parameter the record states, in a class read or assumed.
     pub(crate) fn parameter(self) -> Option<StatedParameter> {
         match self {
             Self::Parameter(parameter) | Self::Assumed(parameter) => Some(parameter),
@@ -100,8 +93,6 @@ pub(crate) struct ConfigurationMap {
 }
 
 impl ConfigurationMap {
-    /// The classes below the count `end` of `classes`, the map of a walk of
-    /// `Config-N` that reconciles with `end`.
     pub(crate) fn reconciled(end: u32, classes: &BTreeMap<u32, String>) -> Self {
         Self {
             classes: classes
@@ -118,7 +109,6 @@ impl ConfigurationMap {
     }
 }
 
-/// The class a class token names, from the sources that name it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum TokenClass {
     Parameter(ArchiveParameterClass),
@@ -127,21 +117,12 @@ enum TokenClass {
     Contested,
 }
 
-/// What a scalar's parameter-class slot holds.
 #[derive(Debug, Clone, Copy)]
 enum Slot<'a> {
     Declared(&'a str),
     Token(u16),
 }
 
-/// What each scalar of `lane` states of its parameter, by scalar id. A
-/// scalar whose slot holds a class token states the class its sources give
-/// that token (see [`token_classes`]): `configuration`, the classes of the
-/// `Config-N` map the lane continues; the lane's declarations; and the
-/// relation class declared beside the token. It is contested where they
-/// name different classes, and assumed where only the declarations of a
-/// compound-file lane name it. An unresolved token can also state a nonzero
-/// count when its own cell framing establishes the four-byte value.
 pub(crate) fn stated_parameters<'l>(
     lane: &'l FeatureInputLane,
     configuration: Option<&ConfigurationMap>,
@@ -152,8 +133,6 @@ pub(crate) fn stated_parameters<'l>(
         .iter()
         .map(|name| (name.id.as_str(), name))
         .collect::<HashMap<_, _>>();
-    // A fully framed real witnesses the compact header unless another
-    // scalar establishes a different width.
     let compact_header = 'header: {
         let mut compact = false;
         for scalar in &lane.scalars {
@@ -286,10 +265,6 @@ pub(crate) fn stated_parameters<'l>(
         .collect()
 }
 
-/// A count with a directly framed cell, or a compact-header cell
-/// where another scalar establishes that header. A zero prefix alone can
-/// also be the low half of a real cell, so a zero count needs the class that
-/// the walk of the lane gives its object.
 fn framed_count(
     payload: &[u8],
     scalar: &FeatureInputScalar,
@@ -312,9 +287,6 @@ fn framed_count(
     (count != 0 || classed).then_some(StatedParameter::Count(count))
 }
 
-/// Recover real cells only when their class is proved by this lane alone.
-/// A counted lane can depend on the separate configuration map, which a
-/// retained native lane cannot replay on its own.
 pub(crate) fn recover_lane_real_cells(lane: &mut FeatureInputLane) {
     if crate::archive::resolved_count(&lane.native_payload).is_some()
         || lane.scalars.iter().all(|scalar| scalar.value.is_some())
@@ -568,7 +540,6 @@ enum ClassSlot {
     Parameter,
 }
 
-/// The offset at which the class declaration `class` ends.
 pub(super) fn declaration_end(class: &FeatureInputClass) -> Option<u64> {
     class
         .offset
@@ -576,7 +547,6 @@ pub(super) fn declaration_end(class: &FeatureInputClass) -> Option<u64> {
         .checked_add(u64::try_from(class.name.len()).ok()?)
 }
 
-/// Whether an order-preserving assignment admits every token.
 pub(super) fn has_assignment(
     tokens: usize,
     declarations: usize,
@@ -593,17 +563,11 @@ pub(super) fn has_assignment(
     true
 }
 
-/// For each of `tokens` class tokens, ascending by index, the one of
-/// `declarations` declarations, in stream order, that every order-preserving
-/// assignment gives it, where `fits` admits each token and its declaration;
-/// `None` where the assignments differ or none exists.
 pub(super) fn only_assignments(
     tokens: usize,
     declarations: usize,
     fits: impl Fn(usize, usize) -> bool,
 ) -> Vec<Option<usize>> {
-    // `forward[t][d]`: the tokens up to `t` have an assignment that gives
-    // `t` the declaration `d`; `backward[t][d]`: the tokens from `t` on.
     let mut forward = Vec::<Vec<bool>>::new();
     for token in 0..tokens {
         let previous = forward.last();
@@ -666,8 +630,6 @@ pub(super) fn only_assignments(
         .collect()
 }
 
-/// The parameter-class slot before the name record at `name`: a declaration
-/// that ends there, else the class token in the slot.
 fn slot<'a>(payload: &[u8], declarations: &HashMap<u64, &'a str>, name: u64) -> Option<Slot<'a>> {
     if let Some(declared) = declarations.get(&name) {
         return Some(Slot::Declared(declared));
@@ -679,7 +641,6 @@ fn slot<'a>(payload: &[u8], declarations: &HashMap<u64, &'a str>, name: u64) -> 
     is_class_token(token).then_some(Slot::Token(token & 0x7fff))
 }
 
-/// The value of `scalar` in the cell of `class`.
 fn stated(
     payload: &[u8],
     scalar: &FeatureInputScalar,
@@ -737,8 +698,6 @@ pub(super) fn count_cell(payload: &[u8], value: usize) -> Option<usize> {
     .then_some(cell)
 }
 
-/// A zero prefix can frame a short count and also a later count and trailer.
-/// Neither candidate owns the scalar without further evidence.
 pub(super) fn ambiguous_count_cell(payload: &[u8], value: usize) -> bool {
     let Some(later) = value.checked_add(8) else {
         return false;
@@ -761,23 +720,6 @@ pub(super) fn count_trailer(payload: &[u8], at: usize) -> bool {
         && View::u32_le_at(payload, id_at).is_some_and(|id| id != 0 && id < COUNT_OBJECT_ID_BOUND)
 }
 
-/// The class each class-token index of the lane's parameter slots names,
-/// from three sources, none of which outranks another:
-///
-/// - for a token below the stream's opening map count `stated`, a class
-///   `Config-N` holds, the class the reconciled walk of `Config-N` places at
-///   that index, where `configuration` holds one (see [`ConfigurationMap`]);
-/// - for the lane's other tokens, its declarations (see
-///   [`declared_token_classes`]);
-/// - for any token, the relation class declared beside it, `related`.
-///
-/// A token that every source naming it gives one parameter class has that
-/// class. A token at which the walk places a class that is no parameter
-/// class, and that no other source names, names none. A token the sources
-/// give different classes is contested. A `compound` lane, a compound-file
-/// lane, continues the `Config-N` map without stating its count, so every
-/// token joins the order rule over its declarations as the lane's own; a
-/// token only that rule names has its class by that assumption.
 fn token_classes(
     configuration: Option<&ConfigurationMap>,
     stated: Option<u32>,
@@ -834,14 +776,6 @@ fn token_classes(
         .collect()
 }
 
-/// The parameter class the lane's declarations give each class-token index
-/// of `slots`. Declarations take ascending indices in stream order, and a
-/// token follows its class's declaration. The tokens of driving and display
-/// scalars, ascending, are given the lane's parameter-class declarations, in
-/// stream order, such that both orders agree and each token is first used
-/// after its declaration. A token to which every such assignment gives one
-/// class has that class; a token the assignments disagree on, or that no
-/// assignment exists for, is not named.
 fn declared_token_classes(
     classes: &[FeatureInputClass],
     slots: &[(&FeatureInputScalar, u64, Slot<'_>)],

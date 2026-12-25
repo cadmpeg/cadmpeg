@@ -19,7 +19,6 @@ use crate::loss::SolidcraftLossCode;
 use crate::package::Package;
 use crate::points::base64;
 
-/// The media type of a canvas format.
 fn media_type(format: &str) -> Option<&'static str> {
     match format {
         "png" => Some("image/png"),
@@ -28,7 +27,6 @@ fn media_type(format: &str) -> Option<&'static str> {
     }
 }
 
-/// The image bytes of the canvas `record`.
 fn image<'a>(
     ctx: &DecodeContext<'a>,
     package: Option<&Package<'a>>,
@@ -44,7 +42,6 @@ fn image<'a>(
     Ok(record.get("data").and_then(Value::as_str).and_then(base64))
 }
 
-/// The canvas images of `document`, as embedded assets.
 pub(crate) fn canvases<'a>(
     ctx: &DecodeContext<'a>,
     package: Option<&Package<'a>>,

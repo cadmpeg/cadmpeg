@@ -24,15 +24,11 @@ use crate::dialect::{dialect_loss, layers, RecordStreamStart, StreamEvidence, Te
 use crate::loss::SatLossCode;
 use crate::registry_ids::FORMAT;
 
-/// The part kind of a text stream's bytes from the point where reading
-/// stops to the end of the source.
 pub(crate) const UNREAD_PART: &str = "stream-remainder";
 
 const GEOMETRY_NATIVE_NOTE: &str =
     "a geometry-depth decode omits the sat native record arenas; the source stream holds their records";
 
-/// What the ASM decode materializes: at `Geometry` depth, the neutral model
-/// without the native records that only the design-depth document holds.
 fn purpose(ctx: &DecodeContext<'_>) -> DecodePurpose {
     if ctx.depth() == DecodeDepth::Geometry {
         DecodePurpose::Neutral
@@ -55,8 +51,6 @@ pub(crate) fn decode(
     }
 }
 
-/// The solved records of a binary stream, without the integers that its
-/// extended entity base adds.
 fn frame_binary(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -77,7 +71,6 @@ fn frame_binary(
         })
 }
 
-/// Decode one binary stream.
 fn decode_binary(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -114,9 +107,6 @@ fn decode_binary(
     };
     let mut attributes = BTreeMap::new();
     source_header_attributes(&header.metadata, header.family, &mut attributes);
-    // Every band frames and decodes the same way. Classification states
-    // whether the grammar applied is the one the framed stream declares; it
-    // gates nothing. Build the admitted evidence only after framing succeeds.
     let evidence = StreamEvidence::Binary {
         header,
         stream: Some(stream),
@@ -193,9 +183,6 @@ fn decode_text(
     if let sat::TextUnits::Declared(scale) = text_header.units() {
         attributes.insert("scale".to_owned(), scale.get().to_string());
     }
-    // The ACIS branch carries the same save-format band as the ACIS binary
-    // stream, so it takes the same admission — literally the same code path,
-    // through `classify`. Neither branch gates the record decode on it.
     let evidence = StreamEvidence::Text(Some(TextEvidence {
         branch,
         header: &header,
@@ -250,7 +237,6 @@ fn decode_text(
         None => None,
     };
     let extensions = !ctx.container_only() && header.has_extended_records();
-    // A record that holds the whole stream already keeps each part's bytes.
     let whole_stream =
         extensions || concatenated_streams || legacy_context || body_wire || standalone_faces;
     let mut result = build_result(
@@ -296,8 +282,6 @@ fn decode_text(
         ));
     }
     let wire_span = body_wire.then_some(("sat:source:body-wire#0", 0..bytes.len()));
-    // A dropped standalone face can own loops, trims and carriers that no
-    // emitted topology reaches. Retain their complete source with the face.
     let standalone_span = (standalone_faces
         && !(extensions || concatenated_streams || legacy_context || body_wire))
         .then_some(("sat:source:standalone-faces#0", 0..bytes.len()));
@@ -349,7 +333,6 @@ fn decode_text(
     Ok(result)
 }
 
-/// Retain recovered source extents that no framed record carries.
 fn retain_source<'a>(
     ctx: &DecodeContext<'_>,
     result: &mut Decoded,
@@ -390,8 +373,6 @@ fn retain_source<'a>(
     Ok(())
 }
 
-/// Refusal for bytes whose SAT discriminant matched but whose stream did not
-/// frame. Inspection reports the same primary match.
 fn unsupported_unframed(evidence: &StreamEvidence<'_>, message: impl Into<String>) -> CodecError {
     let (matched, kernel) = layers(evidence);
     let dialects = match DialectLayers::of(matched).with(kernel) {
@@ -558,8 +539,6 @@ fn build_result(
     })
 }
 
-/// The loss that the report states for `loss`, if the format has a code for
-/// it.
 fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
     let code = match loss {
         AsmLoss::RecordRetained(RetainedKind::Vertex) => SatLossCode::VertexToleranceUnresolved,
@@ -575,11 +554,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         AsmLoss::PcurveUndecoded { .. } => SatLossCode::GeometryPcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => SatLossCode::GeometryUseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => SatLossCode::GeometryHelixAxisAssumed,
-        // Each shell is given up as a part, and the loss of a carrier names the
-        // faces, edges, or coedges that rest on it.
         AsmLoss::RecordRetained(RetainedKind::Shell | RetainedKind::Carrier) => return None,
-        // The solved surface of each blend and the interval of each coedge are
-        // in the document. No code of this format counts unread record kinds.
         AsmLoss::SurfaceFieldsUnprojected { .. }
         | AsmLoss::BlendSupportPartial { .. }
         | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
@@ -589,8 +564,6 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
     Some(code.note(loss.to_string()))
 }
 
-/// Gives up `part`, a source record that no neutral topology holds. A stream
-/// that a retained record holds whole keeps the part's bytes already.
 fn give_up_record(
     ctx: &DecodeContext<'_>,
     part: Part<'_>,
@@ -619,8 +592,6 @@ fn unmapped_support_chart_losses(ir: &CadIr) -> Vec<LossNote> {
     losses
 }
 
-/// The kernel header facts a decoded document keeps; the declared entity
-/// count is a count of source records.
 fn source_header_attributes(
     header: &KernelHeader,
     family: KernelFamily,

@@ -12,160 +12,139 @@ use crate::test_support::tokens_fixture::{
     t_vec,
 };
 
-/// Assemble the active slice: header prefix + records + `delta_state` boundary.
-/// `RecordTable` indices are the order below, starting at 0 (`asmheader`).
 pub(crate) fn synthetic_geometry_smbh() -> Vec<u8> {
     synthetic_geometry_smbh_with_points([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
 }
 
-/// The geometry of [`synthetic_geometry_smbh`] with the three vertex points
-/// (records 16, 17, 18) at `points`, in cm. The face's plane is the plane of
-/// the points: its root is the first point, its UV reference direction runs
-/// to the second, and its normal follows the loop's order.
 pub(crate) fn synthetic_geometry_smbh_with_points(points: [[f64; 3]; 3]) -> Vec<u8> {
     let [first, second, third] = points;
     let to_second = difference(second, first);
     let normal = unit(cross(to_second, difference(third, first)));
     let reference = unit(to_second);
-    // Indices: 0 asmheader, 1 body, 2 region, 3 shell, 4 face, 5 loop,
-    // 6 plane, 7/8/9 coedges, 10/11/12 edges, 13/14/15 vertices,
-    // 16/17/18 points.
     let mut r = Vec::new();
 
-    // 0: asmheader
     t_ident(&mut r, "asmheader");
     push_u8_string(&mut r, "231.6.3.65535");
     t_end(&mut r);
 
-    // 1: body  (chunk3 = first_region)
     t_ident(&mut r, "body");
-    t_ref(&mut r, -1); // 0 attrib
-    t_long(&mut r, 42); // 1 native ASM body key
-    t_ref(&mut r, -1); // 2 null
-    t_ref(&mut r, 2); // 3 first_region
-    t_ref(&mut r, -1); // 4 wire
-    t_ref(&mut r, -1); // 5 transform
+    t_ref(&mut r, -1);
+    t_long(&mut r, 42);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, 2);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, -1);
     t_end(&mut r);
 
-    // 2: region  (chunk4 = first_shell, chunk5 = owner_body)
     t_ident(&mut r, "region");
-    t_ref(&mut r, -1); // 0 next
-    t_long(&mut r, -1); // 1 history
-    t_ref(&mut r, -1); // 2 null
-    t_ref(&mut r, -1); // 3 null
-    t_ref(&mut r, 3); // 4 first_shell
-    t_ref(&mut r, 1); // 5 owner_body
+    t_ref(&mut r, -1);
+    t_long(&mut r, -1);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, 3);
+    t_ref(&mut r, 1);
     t_end(&mut r);
 
-    // 3: shell  (chunk5 = first_face, chunk7 = owner_region)
     t_ident(&mut r, "shell");
-    t_ref(&mut r, -1); // 0 next
-    t_long(&mut r, -1); // 1 history
-    t_ref(&mut r, -1); // 2 null
-    t_ref(&mut r, -1); // 3 null
-    t_ref(&mut r, -1); // 4 null
-    t_ref(&mut r, 4); // 5 first_face
-    t_ref(&mut r, -1); // 6 wire
-    t_ref(&mut r, 2); // 7 owner_region
+    t_ref(&mut r, -1);
+    t_long(&mut r, -1);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, 4);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, 2);
     t_end(&mut r);
 
-    // 4: face  (chunk4 first_loop, chunk5 owner_shell, chunk7 surface, chunk8 sense)
     t_ident(&mut r, "face");
-    t_ref(&mut r, -1); // 0 attrib
-    t_long(&mut r, -1); // 1 history
-    t_ref(&mut r, -1); // 2 null
-    t_ref(&mut r, -1); // 3 next_face
-    t_ref(&mut r, 5); // 4 first_loop
-    t_ref(&mut r, 3); // 5 owner_shell
-    t_ref(&mut r, -1); // 6 null
-    t_ref(&mut r, 6); // 7 surface
-    r.push(0x0b); // 8 sense = forward
-    r.push(0x0b); // 9 sides = single
+    t_ref(&mut r, -1);
+    t_long(&mut r, -1);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, 5);
+    t_ref(&mut r, 3);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, 6);
+    r.push(0x0b);
+    r.push(0x0b);
     t_end(&mut r);
 
-    // 5: loop  (chunk4 first_coedge, chunk5 owner_face)
     t_ident(&mut r, "loop");
-    t_ref(&mut r, -1); // 0 attrib
-    t_long(&mut r, -1); // 1 history
-    t_ref(&mut r, -1); // 2 null
-    t_ref(&mut r, -1); // 3 next_loop
-    t_ref(&mut r, 7); // 4 first_coedge
-    t_ref(&mut r, 4); // 5 owner_face
+    t_ref(&mut r, -1);
+    t_long(&mut r, -1);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, 7);
+    t_ref(&mut r, 4);
     t_end(&mut r);
 
-    // 6: plane-surface  (origin, normal, uv-origin)
     t_subident(&mut r, "plane");
     t_ident(&mut r, "surface");
-    t_ref(&mut r, -1); // attrib
-    t_long(&mut r, -1); // history
-    t_ref(&mut r, -1); // null
-    t_pos(&mut r, first); // root
-    t_vec(&mut r, normal); // normal
-    t_vec(&mut r, reference); // UV reference direction
-    r.push(0x0b); // sense
+    t_ref(&mut r, -1);
+    t_long(&mut r, -1);
+    t_ref(&mut r, -1);
+    t_pos(&mut r, first);
+    t_vec(&mut r, normal);
+    t_vec(&mut r, reference);
+    r.push(0x0b);
     t_end(&mut r);
 
-    // 7/8/9: coedges forming the ring 7 -> 8 -> 9 -> 7
     let coedges = [(7i64, 8, 9, 10), (8, 9, 7, 11), (9, 7, 8, 12)];
     for (_id, next, prev, edge) in coedges {
         t_ident(&mut r, "coedge");
-        t_ref(&mut r, -1); // 0 attrib
-        t_long(&mut r, -1); // 1 history
-        t_ref(&mut r, -1); // 2 null
-        t_ref(&mut r, next); // 3 next
-        t_ref(&mut r, prev); // 4 prev
-        t_ref(&mut r, -1); // 5 partner (open loop, none)
-        t_ref(&mut r, edge); // 6 edge
-        r.push(0x0b); // 7 sense = forward
-        t_ref(&mut r, 5); // 8 owner_loop
-        t_long(&mut r, 0); // 9 reserved
-        t_ref(&mut r, -1); // 10 pcurve
+        t_ref(&mut r, -1);
+        t_long(&mut r, -1);
+        t_ref(&mut r, -1);
+        t_ref(&mut r, next);
+        t_ref(&mut r, prev);
+        t_ref(&mut r, -1);
+        t_ref(&mut r, edge);
+        r.push(0x0b);
+        t_ref(&mut r, 5);
+        t_long(&mut r, 0);
+        t_ref(&mut r, -1);
         t_end(&mut r);
     }
 
-    // 10/11/12: edges  (start, end vertices), curve = null
     let edges = [(10i64, 13, 14), (11, 14, 15), (12, 15, 13)];
     for (_id, start, end) in edges {
         t_ident(&mut r, "edge");
-        t_ref(&mut r, -1); // 0 attrib
-        t_long(&mut r, -1); // 1 history
-        t_ref(&mut r, -1); // 2 null
-        t_ref(&mut r, start); // 3 start_vertex
-        t_dbl(&mut r, 0.0); // 4 t_start
-        t_ref(&mut r, end); // 5 end_vertex
-        t_dbl(&mut r, 1.0); // 6 t_end
-        t_ref(&mut r, -1); // 7 owner_coedge
-        t_ref(&mut r, -1); // 8 curve (degenerate: none)
-        r.push(0x0b); // 9 sense
-        push_u8_string(&mut r, "unknown"); // 10 continuity text
+        t_ref(&mut r, -1);
+        t_long(&mut r, -1);
+        t_ref(&mut r, -1);
+        t_ref(&mut r, start);
+        t_dbl(&mut r, 0.0);
+        t_ref(&mut r, end);
+        t_dbl(&mut r, 1.0);
+        t_ref(&mut r, -1);
+        t_ref(&mut r, -1);
+        r.push(0x0b);
+        push_u8_string(&mut r, "unknown");
         t_end(&mut r);
     }
 
-    // 13/14/15: vertices (owning_edge, index_flag, point)
     let verts = [(13i64, 10, 0, 16), (14, 10, 1, 17), (15, 12, 0, 18)];
     for (_id, edge, index_flag, point) in verts {
         t_ident(&mut r, "vertex");
-        t_ref(&mut r, -1); // 0 attrib
-        t_long(&mut r, -1); // 1 history
-        t_ref(&mut r, -1); // 2 null
-        t_ref(&mut r, edge); // 3 owning_edge
-        t_long(&mut r, index_flag); // 4 index_flag
-        t_ref(&mut r, point); // 5 point
+        t_ref(&mut r, -1);
+        t_long(&mut r, -1);
+        t_ref(&mut r, -1);
+        t_ref(&mut r, edge);
+        t_long(&mut r, index_flag);
+        t_ref(&mut r, point);
         t_end(&mut r);
     }
 
-    // 16/17/18: points  (coordinates in cm; ×10 = mm)
     for p in points {
         t_ident(&mut r, "point");
-        t_ref(&mut r, -1); // attrib
-        t_long(&mut r, -1); // history
-        t_ref(&mut r, -1); // null
+        t_ref(&mut r, -1);
+        t_long(&mut r, -1);
+        t_ref(&mut r, -1);
         t_pos(&mut r, p);
         t_end(&mut r);
     }
 
-    // History boundary: previous record's 0x11 + 0x0d 0x0b 'delta_state'.
-    t_ident(&mut r, "delta_state"); // 0x0d 0x0b 'delta_state'
+    t_ident(&mut r, "delta_state");
 
     let mut out = smbh_header_prefix();
     out.extend_from_slice(&r);
@@ -245,17 +224,17 @@ pub(crate) fn synthetic_geometry_with_history_smbh() -> Vec<u8> {
         t_ref(&mut tail, reference);
     }
     tail.push(0x0b);
-    t_long(&mut tail, 1); // board present
-    t_ref(&mut tail, 0); // board owner
-    t_long(&mut tail, 2); // board number
-    t_long(&mut tail, 1); // change present
-    t_ref(&mut tail, 1830); // old
-    t_ref(&mut tail, 1); // new: update
-    t_long(&mut tail, 1); // change present
-    t_ref(&mut tail, -1); // old null
-    t_ref(&mut tail, 8); // new: insert
-    t_long(&mut tail, 0); // end changes
-    t_long(&mut tail, 0); // end boards
+    t_long(&mut tail, 1);
+    t_ref(&mut tail, 0);
+    t_long(&mut tail, 2);
+    t_long(&mut tail, 1);
+    t_ref(&mut tail, 1830);
+    t_ref(&mut tail, 1);
+    t_long(&mut tail, 1);
+    t_ref(&mut tail, -1);
+    t_ref(&mut tail, 8);
+    t_long(&mut tail, 0);
+    t_long(&mut tail, 0);
     t_end(&mut tail);
     t_ident(&mut tail, "history_payload");
     t_long(&mut tail, 37);
@@ -313,8 +292,6 @@ pub(crate) fn synthetic_geometry_with_insert_history_smbh() -> Vec<u8> {
     bytes
 }
 
-/// [`synthetic_geometry_smbh`] with `records` added from record 19 and the
-/// reference at `slot` pointed at the first of them.
 pub(super) fn synthetic_geometry_with_added_records(
     slot: (usize, usize),
     records: Vec<u8>,
@@ -325,8 +302,6 @@ pub(super) fn synthetic_geometry_with_added_records(
     bytes
 }
 
-/// An `rgb_color` attribute of record `owner`, chained between the records
-/// `previous` and `next`.
 fn push_rgb_color(bytes: &mut Vec<u8>, next: i64, previous: i64, owner: i64, channels: [f64; 4]) {
     t_subident(bytes, "rgb_color");
     t_subident(bytes, "st");
@@ -394,7 +369,6 @@ pub(crate) fn synthetic_geometry_with_face_color_smbh() -> Vec<u8> {
     synthetic_geometry_with_added_records(FACE_ATTRIBUTE, attribute)
 }
 
-/// The generated geometry whose face carries the material GUID `guid`.
 pub(crate) fn synthetic_geometry_with_face_material_smbh(guid: &str) -> Vec<u8> {
     let mut attribute = Vec::new();
     t_subident(&mut attribute, "ATTRIB_CUSTOM");
@@ -478,8 +452,6 @@ fn synthetic_geometry_with_attribute_at(owner_record_index: usize) -> Vec<u8> {
     synthetic_geometry_with_added_records((owner_record_index, 0), attribute)
 }
 
-/// One `sketch_attrib_def` payload form: the form selector the third header
-/// integer carries and the members that follow it.
 pub(crate) enum SketchLinkForm<'a> {
     /// Form `3`: the members as one tagged ASCII field.
     Tagged(&'a str),
@@ -512,8 +484,6 @@ pub(crate) fn synthetic_geometry_with_sketch_link_smbh(form: SketchLinkForm<'_>)
     synthetic_geometry_with_added_records(COEDGE_ATTRIBUTE, attribute)
 }
 
-/// Append one wire with its edge from `z` = `height`, numbered from its
-/// coedge record; the wire record precedes the coedge and belongs to shell 3.
 fn push_wire_edge(records: &mut Vec<u8>, coedge: i64, height: f64) {
     t_ident(records, "wire");
     t_ref(records, -1);
@@ -719,8 +689,6 @@ pub(crate) fn synthetic_geometry_with_degenerate_curve_smbh() -> Vec<u8> {
     bytes
 }
 
-/// Two disjoint one-triangle bodies with the given native body keys. The second
-/// triangle lies one centimetre above the first.
 pub(crate) fn synthetic_two_body_smbh(keys: [i64; 2]) -> Vec<u8> {
     let mut r = Vec::new();
     t_ident(&mut r, "asmheader");
@@ -840,83 +808,72 @@ pub(crate) fn synthetic_two_body_smbh(keys: [i64; 2]) -> Vec<u8> {
     out
 }
 
-/// Two triangular faces sharing one edge: face 4 rests on a plane (analytic),
-/// face 5 on a `spline-surface` (undecoded → unknown-geometry carrier). The
-/// shared edge 16 is used by coedge 10 (face 4, forward) and coedge 13 (face 5,
-/// reversed), which must decode as mutually-referencing partners.
 pub(crate) fn synthetic_mixed_smbh() -> Vec<u8> {
     let mut r = Vec::new();
 
-    // 0: asmheader
     t_ident(&mut r, "asmheader");
     push_u8_string(&mut r, "231.6.3.65535");
     t_end(&mut r);
 
-    // 1: body
     t_ident(&mut r, "body");
-    t_ref(&mut r, -1); // 0 attrib
-    t_long(&mut r, -1); // 1 history
-    t_ref(&mut r, -1); // 2 null
-    t_ref(&mut r, 2); // 3 first_region
-    t_ref(&mut r, -1); // 4 wire
-    t_ref(&mut r, -1); // 5 transform
+    t_ref(&mut r, -1);
+    t_long(&mut r, -1);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, 2);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, -1);
     t_end(&mut r);
 
-    // 2: region
     t_ident(&mut r, "region");
     t_ref(&mut r, -1);
     t_long(&mut r, -1);
     t_ref(&mut r, -1);
     t_ref(&mut r, -1);
-    t_ref(&mut r, 3); // first_shell
-    t_ref(&mut r, 1); // owner_body
+    t_ref(&mut r, 3);
+    t_ref(&mut r, 1);
     t_end(&mut r);
 
-    // 3: shell (first_face = 4)
     t_ident(&mut r, "shell");
     t_ref(&mut r, -1);
     t_long(&mut r, -1);
     t_ref(&mut r, -1);
     t_ref(&mut r, -1);
     t_ref(&mut r, -1);
-    t_ref(&mut r, 4); // first_face
+    t_ref(&mut r, 4);
     t_ref(&mut r, -1);
-    t_ref(&mut r, 2); // owner_region
+    t_ref(&mut r, 2);
     t_end(&mut r);
 
-    // Face builder: next_face, first_loop, surface.
     let face = |r: &mut Vec<u8>, next: i64, first_loop: i64, surface: i64| {
         t_ident(r, "face");
-        t_ref(r, -1); // 0 attrib
-        t_long(r, -1); // 1 history
-        t_ref(r, -1); // 2 null
-        t_ref(r, next); // 3 next_face
-        t_ref(r, first_loop); // 4 first_loop
-        t_ref(r, 3); // 5 owner_shell
-        t_ref(r, -1); // 6 null
-        t_ref(r, surface); // 7 surface
-        r.push(0x0b); // 8 sense forward
-        r.push(0x0b); // 9 sides single
+        t_ref(r, -1);
+        t_long(r, -1);
+        t_ref(r, -1);
+        t_ref(r, next);
+        t_ref(r, first_loop);
+        t_ref(r, 3);
+        t_ref(r, -1);
+        t_ref(r, surface);
+        r.push(0x0b);
+        r.push(0x0b);
         t_end(r);
     };
-    face(&mut r, 5, 6, 8); // 4: plane face
-    face(&mut r, -1, 7, 9); // 5: spline face
+    face(&mut r, 5, 6, 8);
+    face(&mut r, -1, 7, 9);
 
-    // Loop builder: first_coedge, owner_face.
     let lp = |r: &mut Vec<u8>, first_coedge: i64, owner_face: i64| {
         t_ident(r, "loop");
         t_ref(r, -1);
         t_long(r, -1);
         t_ref(r, -1);
-        t_ref(r, -1); // next_loop
+        t_ref(r, -1);
         t_ref(r, first_coedge);
         t_ref(r, owner_face);
         t_end(r);
     };
-    lp(&mut r, 10, 4); // 6: loop of face 4
-    lp(&mut r, 13, 5); // 7: loop of face 5
+    lp(&mut r, 10, 4);
+    lp(&mut r, 13, 5);
 
-    // 8: plane-surface
     t_subident(&mut r, "plane");
     t_ident(&mut r, "surface");
     t_ref(&mut r, -1);
@@ -928,7 +885,6 @@ pub(crate) fn synthetic_mixed_smbh() -> Vec<u8> {
     r.push(0x0b);
     t_end(&mut r);
 
-    // 9: spline-surface (undecoded carrier; only needs to frame cleanly)
     t_subident(&mut r, "spline");
     t_ident(&mut r, "surface");
     t_ref(&mut r, -1);
@@ -938,55 +894,50 @@ pub(crate) fn synthetic_mixed_smbh() -> Vec<u8> {
     r.push(0x0b);
     t_end(&mut r);
 
-    // Coedge builder: next, prev, partner, edge, sense_reversed, owner_loop.
     let ce =
         |r: &mut Vec<u8>, next: i64, prev: i64, partner: i64, edge: i64, rev: bool, owner: i64| {
             t_ident(r, "coedge");
-            t_ref(r, -1); // 0 attrib
-            t_long(r, -1); // 1 history
-            t_ref(r, -1); // 2 null
-            t_ref(r, next); // 3 next
-            t_ref(r, prev); // 4 prev
-            t_ref(r, partner); // 5 partner
-            t_ref(r, edge); // 6 edge
-            r.push(if rev { 0x0a } else { 0x0b }); // 7 sense
-            t_ref(r, owner); // 8 owner_loop
-            t_long(r, 0); // 9 reserved
-            t_ref(r, -1); // 10 pcurve
+            t_ref(r, -1);
+            t_long(r, -1);
+            t_ref(r, -1);
+            t_ref(r, next);
+            t_ref(r, prev);
+            t_ref(r, partner);
+            t_ref(r, edge);
+            r.push(if rev { 0x0a } else { 0x0b });
+            t_ref(r, owner);
+            t_long(r, 0);
+            t_ref(r, -1);
             t_end(r);
         };
-    // Loop of face 4: 10 -> 11 -> 12 -> 10; coedge 10 partners coedge 13.
-    ce(&mut r, 11, 12, 13, 16, false, 6); // 10 (shared edge, forward)
-    ce(&mut r, 12, 10, -1, 17, false, 6); // 11
-    ce(&mut r, 10, 11, -1, 18, false, 6); // 12
-                                          // Loop of face 5: 13 -> 14 -> 15 -> 13; coedge 13 partners coedge 10.
-    ce(&mut r, 14, 15, 10, 16, true, 7); // 13 (shared edge, reversed)
-    ce(&mut r, 15, 13, -1, 19, false, 7); // 14
-    ce(&mut r, 13, 14, -1, 20, false, 7); // 15
+    ce(&mut r, 11, 12, 13, 16, false, 6);
+    ce(&mut r, 12, 10, -1, 17, false, 6);
+    ce(&mut r, 10, 11, -1, 18, false, 6);
+    ce(&mut r, 14, 15, 10, 16, true, 7);
+    ce(&mut r, 15, 13, -1, 19, false, 7);
+    ce(&mut r, 13, 14, -1, 20, false, 7);
 
-    // Edge builder: start_vertex, end_vertex.
     let edge = |r: &mut Vec<u8>, start: i64, end: i64| {
         t_ident(r, "edge");
-        t_ref(r, -1); // 0 attrib
-        t_long(r, -1); // 1 history
-        t_ref(r, -1); // 2 null
-        t_ref(r, start); // 3 start_vertex
-        t_dbl(r, 0.0); // 4 t_start
-        t_ref(r, end); // 5 end_vertex
-        t_dbl(r, 1.0); // 6 t_end
-        t_ref(r, -1); // 7 owner_coedge
-        t_ref(r, -1); // 8 curve (none)
-        r.push(0x0b); // 9 sense
-        push_u8_string(r, "unknown"); // 10 continuity
+        t_ref(r, -1);
+        t_long(r, -1);
+        t_ref(r, -1);
+        t_ref(r, start);
+        t_dbl(r, 0.0);
+        t_ref(r, end);
+        t_dbl(r, 1.0);
+        t_ref(r, -1);
+        t_ref(r, -1);
+        r.push(0x0b);
+        push_u8_string(r, "unknown");
         t_end(r);
     };
-    edge(&mut r, 21, 22); // 16 A->B (shared)
-    edge(&mut r, 22, 23); // 17 B->C
-    edge(&mut r, 23, 21); // 18 C->A
-    edge(&mut r, 21, 24); // 19 A->D
-    edge(&mut r, 24, 22); // 20 D->B
+    edge(&mut r, 21, 22);
+    edge(&mut r, 22, 23);
+    edge(&mut r, 23, 21);
+    edge(&mut r, 21, 24);
+    edge(&mut r, 24, 22);
 
-    // Vertex builder: owning_edge, point.
     let vert = |r: &mut Vec<u8>, owning_edge: i64, index_flag: i64, point: i64| {
         t_ident(r, "vertex");
         t_ref(r, -1);
@@ -997,12 +948,11 @@ pub(crate) fn synthetic_mixed_smbh() -> Vec<u8> {
         t_ref(r, point);
         t_end(r);
     };
-    vert(&mut r, 16, 0, 25); // 21 A
-    vert(&mut r, 16, 1, 26); // 22 B
-    vert(&mut r, 17, 1, 27); // 23 C
-    vert(&mut r, 19, 1, 28); // 24 D
+    vert(&mut r, 16, 0, 25);
+    vert(&mut r, 16, 1, 26);
+    vert(&mut r, 17, 1, 27);
+    vert(&mut r, 19, 1, 28);
 
-    // Points.
     for p in [
         [0.0, 0.0, 0.0],
         [1.0, 0.0, 0.0],
@@ -1017,7 +967,6 @@ pub(crate) fn synthetic_mixed_smbh() -> Vec<u8> {
         t_end(&mut r);
     }
 
-    // History boundary.
     t_ident(&mut r, "delta_state");
 
     let mut out = smbh_header_prefix();
@@ -1034,8 +983,6 @@ fn unit(v: [f64; 3]) -> [f64; 3] {
     v.map(|component| component / length)
 }
 
-/// Point the last record reference of record `index` at record 999, which
-/// `smbh` does not hold.
 pub(crate) fn dangle_last_reference(smbh: &mut [u8], index: usize) {
     let records = solved_records(smbh);
     let framed = &records[index];
@@ -1044,8 +991,6 @@ pub(crate) fn dangle_last_reference(smbh: &mut [u8], index: usize) {
     record[reference + 1..reference + 9].copy_from_slice(&999i64.to_le_bytes());
 }
 
-/// [`synthetic_mixed_smbh`] with record 9 replaced by a `spline` surface record
-/// of `subtype`, whose subtype body `body` writes.
 pub(crate) fn mixed_smbh_with_spline_surface(
     subtype: &str,
     body: impl FnOnce(&mut Vec<u8>),

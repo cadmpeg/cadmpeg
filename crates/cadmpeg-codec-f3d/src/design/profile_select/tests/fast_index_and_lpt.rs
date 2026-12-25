@@ -100,13 +100,13 @@ fn extrude_fast_index_matches_linear_scan_including_duplicate_rejection() {
         };
 
         let cases = [
-            (5, 10, None),    // unique match -> Some(&e_unique)
-            (5, 20, None),    // duplicate entity id -> None
-            (5, 30, Some(7)), // secondary disambiguates -> Some(&e_sec)
-            (5, 30, None),    // multiple curves with no secondary -> None
-            (5, 40, None),    // multiple curves with primary 40 -> None
-            (5, 99, None),    // missing curve -> None
-            (9, 10, None),    // wrong owner_reference -> None
+            (5, 10, None),
+            (5, 20, None),
+            (5, 30, Some(7)),
+            (5, 30, None),
+            (5, 40, None),
+            (5, 99, None),
+            (9, 10, None),
         ];
         for (owner_ref, primary, secondary) in cases {
             let member = mk_member(primary, secondary);
@@ -147,8 +147,6 @@ fn bind_extrude_profile_selections_lpt_matches_single_thread_order() {
         let mut scopes = Vec::new();
         let mut extrusions = Vec::new();
 
-        // Varying entity counts per sketch force LPT reordering relative to input order,
-        // plus two intentionally unresolved items to assert deterministic loss commit order.
         for sketch_idx in 0..8_u32 {
             let sketch_id = SketchId::mint(format!("f3d:model:sketch#lpt_{sketch_idx}")).unwrap();
             let mut profile_uses = Vec::new();

@@ -20,7 +20,6 @@ use crate::binary_support::{
 #[cfg(feature = "fcstd")]
 use crate::support::minimal_fcstd;
 
-/// Writes `bytes` to `name` inside `dir` and returns the path.
 fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     let path = dir.join(name);
     fs::write(&path, bytes).unwrap();
@@ -34,7 +33,6 @@ fn record_fixture() -> Vec<u8> {
     bytes.extend_from_slice(b"RECS");
     bytes.extend_from_slice(&2u32.to_le_bytes());
     bytes.extend_from_slice(&[0xaa; 4]);
-    // 1.5 is 0x3ff8_0000_0000_0000; -0.5 is 0xbfe0_0000_0000_0000.
     bytes.extend_from_slice(&0x3ff8_0000_0000_0000u64.to_be_bytes());
     bytes.extend_from_slice(&0xbfe0_0000_0000_0000u64.to_be_bytes());
     bytes.extend_from_slice(b"widget00");
@@ -48,7 +46,6 @@ fn hex_dumps_an_absolute_window_and_accepts_hex_arguments() {
     let bytes: Vec<u8> = (0u8..64).collect();
     let file = write(dir.path(), "counter.bin", &bytes);
 
-    // Offsets 0x10..0x20 hold the bytes 16..32.
     cadmpeg()
         .args([
             "inspect",
@@ -66,7 +63,6 @@ fn hex_dumps_an_absolute_window_and_accepts_hex_arguments() {
              |................|\n",
         );
 
-    // The same window written in decimal must produce the same dump.
     cadmpeg()
         .args([
             "inspect",
@@ -102,7 +98,6 @@ fn hex_stops_at_end_of_file_and_rejects_an_offset_past_it() {
 #[test]
 fn read_walks_a_record_array_with_an_explicit_stride() {
     let dir = tempdir().unwrap();
-    // Three u16be counts at offsets 0, 6 and 12, with four filler bytes between.
     let mut bytes = Vec::new();
     for count in [7u16, 8, 9] {
         bytes.extend_from_slice(&count.to_be_bytes());
@@ -136,7 +131,6 @@ fn read_walks_a_record_array_with_an_explicit_stride() {
 #[test]
 fn read_defaults_to_little_endian_and_reports_a_read_past_the_end() {
     let dir = tempdir().unwrap();
-    // 0x0102 little-endian is 513; the same bytes big-endian are 258.
     let file = write(dir.path(), "pair.bin", &[0x01, 0x02]);
 
     cadmpeg()
@@ -160,8 +154,6 @@ fn find_reports_pattern_string_and_wildcard_hits() {
     for unit in "Part".encode_utf16() {
         bytes.extend_from_slice(&unit.to_le_bytes());
     }
-    // "prefix" is 6 bytes, so the two 4-byte stubs sit at 6 and 10 and the
-    // UTF-16LE text starts at 14.
     let file = write(dir.path(), "hits.bin", &bytes);
 
     cadmpeg()
@@ -248,7 +240,6 @@ fn find_only_reports_truncation_when_another_match_exists() {
 #[test]
 fn find_notes_truncation_after_the_last_hit() {
     let dir = tempdir().unwrap();
-    // Four single-byte hits at offsets 0..4, of which `--max 2` reports two.
     let file = write(dir.path(), "many.bin", b"aaaa");
 
     cadmpeg()
@@ -291,7 +282,6 @@ fn guessed_flag_spellings_reach_the_same_arguments() {
     let counter = write(dir.path(), "counter.bin", &bytes);
     let text = write(dir.path(), "text.bin", b"\x00document\x00");
 
-    // `--length` and `--start` are aliases of `--len` and `--offset`.
     let expected = "00000010  10 11 12 13 14 15 16 17  18 19 1a 1b 1c 1d 1e 1f  \
                     |................|\n";
     for flags in [["--offset", "--len"], ["--start", "--length"]] {
@@ -310,7 +300,6 @@ fn guessed_flag_spellings_reach_the_same_arguments() {
             .stdout(expected);
     }
 
-    // `--min-len` and `--min-length` are aliases of `--min`.
     for flag in ["--min", "--min-len", "--min-length"] {
         cadmpeg()
             .args(["inspect", "strings", text.to_str().unwrap(), flag, "8"])
@@ -319,7 +308,6 @@ fn guessed_flag_spellings_reach_the_same_arguments() {
             .stdout("0x00000001  ascii     \"document\"\n");
     }
 
-    // `-n` is the short form of `--count` on both `read` and `struct`.
     cadmpeg()
         .args([
             "inspect",
@@ -362,7 +350,6 @@ fn the_bytes_group_prefix_reaches_the_tool_and_its_help() {
                 .and(predicate::str::contains("--width <WIDTH>")),
         );
 
-    // The grouped form runs the same tool as the direct form.
     let expected = "00000000  00 01 02 03 04 05 06 07  08 09 0a 0b 0c 0d 0e 0f  \
                     |................|\n";
     cadmpeg()
@@ -411,8 +398,6 @@ fn strings_honours_the_minimum_length_and_the_encoding() {
     for unit in "sketch".encode_utf16() {
         bytes.extend_from_slice(&unit.to_le_bytes());
     }
-    // "body" is at 1; "no" is at 6 and is below the minimum; the UTF-16LE run
-    // starts at 9.
     let file = write(dir.path(), "text.bin", &bytes);
 
     cadmpeg()
@@ -516,7 +501,6 @@ fn container_lists_zip_entries_with_shell_safe_names() {
         .stdout(
             predicate::str::contains("'FusionAssetName[Active]/Design.dat'")
                 .and(predicate::str::contains("stored"))
-                // "payload" is 7 stored bytes, so packed and unpacked agree.
                 .and(predicate::str::contains("7             7")),
         );
 }
@@ -550,7 +534,6 @@ fn cmp_reports_identity_length_and_the_first_difference() {
         .success()
         .stdout(predicate::str::contains("identical"));
 
-    // Change byte 5 and byte 20, then append two bytes.
     let mut variant = base.clone();
     variant[5] = 0xff;
     variant[20] = 0xff;
@@ -582,7 +565,6 @@ fn cmp_coalesces_runs_at_the_requested_gap() {
     let dir = tempdir().unwrap();
     let base = vec![0u8; 16];
     let mut variant = base.clone();
-    // Differ at 2 and 6, leaving three equal bytes between the two spans.
     variant[2] = 1;
     variant[6] = 1;
     let a = write(dir.path(), "a.bin", &base);
@@ -664,7 +646,6 @@ fn inspect_help_lists_every_byte_subcommand() {
         .stdout(expected);
 }
 
-/// Builds a ZIP with a bracketed Fusion-style name and a deflated member.
 fn extract_fixture(dir: &Path) -> PathBuf {
     let path = dir.join("model.f3d");
     let file = fs::File::create(&path).unwrap();
@@ -804,7 +785,6 @@ fn input_flag_reaches_the_same_file_as_the_positional() {
     let counter = write(dir.path(), "counter.bin", &bytes);
     let path = counter.to_str().unwrap();
 
-    // Byte-identical stdout under either spelling, per single-input tool.
     for args in [
         vec!["inspect", "hex", "--len", "0x10"],
         vec!["inspect", "read", "--type", "u8", "-n", "2"],
@@ -877,13 +857,11 @@ fn inspect_input_flag_positional_and_subcommand_interplay() {
         &["cannot be used with"],
     );
 
-    // Both spellings at once conflict.
     assert_refused(
         &["inspect", path, "--input", path],
         &["cannot be used with"],
     );
 
-    // Bare `inspect` still demands an input.
     assert_refused(&["inspect"], &["required arguments"]);
 }
 
@@ -899,7 +877,6 @@ fn container_json_lists_entries_under_the_envelope() {
     assert_eq!(value["container_kind"], "zip");
     let entries = value["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 2);
-    // Raw names in JSON: no shell quoting.
     assert_eq!(entries[0]["name"], "Body[Active].brp");
     assert_eq!(entries[0]["compression"], "stored");
     assert_eq!(entries[0]["uncompressed_size"], 17);
@@ -963,7 +940,6 @@ fn read_type_text_and_hex_guesses_teach_the_right_tool() {
         assert_refused(&["inspect", "read", path, "--type", guess], &[expected]);
     }
 
-    // The scalar list still renders in help.
     cadmpeg()
         .args(["inspect", "read", "-h"])
         .assert()
@@ -1001,7 +977,6 @@ fn find_context_prints_a_window_around_each_hit() {
              0x00000004  4\n",
         );
 
-    // --context 4 appends a dump spanning 4 bytes before and after the hit.
     cadmpeg()
         .args([
             "inspect",

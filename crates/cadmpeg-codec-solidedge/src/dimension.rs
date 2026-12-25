@@ -9,8 +9,6 @@ use crate::layout::{
     dimension_older_450,
 };
 
-/// The offsets of one dimension layout: marker, target, repeated target and
-/// value.
 struct Form {
     marker: usize,
     marker_value: u32,
@@ -19,7 +17,6 @@ struct Form {
     value: usize,
 }
 
-/// The layouts, in the order they are tried: `p` = 148, 144, 128, 124, 116.
 const FORMS: [Form; 5] = [
     Form {
         marker: dimension::MARKER,
@@ -69,7 +66,6 @@ fn read(bytes: &[u8], form: &Form) -> Option<f64> {
     View::f64_le_at(bytes, form.value).filter(|value| value.is_finite())
 }
 
-/// The value of a dimension object's bytes, or `None` where no layout holds.
 pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
     FORMS.iter().find_map(|form| read(bytes, form)).or_else(|| {
         let form = match bytes.len() {

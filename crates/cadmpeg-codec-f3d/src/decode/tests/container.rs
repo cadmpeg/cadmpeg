@@ -28,9 +28,6 @@ use crate::test_support::smbh_header_fixture::synthetic_smbh;
 use crate::F3dCodec;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
-/// A document with no ASM BREP stream has no selected stream, so the geometry
-/// and topology losses must not name a decode failure of one. Stating a cause
-/// that was never reached misreports which carrier is missing.
 #[test]
 fn brep_less_part_reports_an_absent_stream_not_a_failed_decode() {
     let archive = f3d_without_brep("part-design", "part.f3d", &[]);
@@ -68,7 +65,6 @@ fn brep_less_part_reports_an_absent_stream_not_a_failed_decode() {
         "no ASM BREP stream (.smb/.smbh) was found in the container"
     );
 
-    // The decode ran; advising the reader to run it is container-only advice.
     assert!(
         !decoded
             .report()
@@ -80,11 +76,6 @@ fn brep_less_part_reports_an_absent_stream_not_a_failed_decode() {
     );
 }
 
-/// A document whose only geometry carrier uses the text encoding does declare a
-/// carrier. Reporting an absent stream names the wrong gap: the geometry is in
-/// the archive and its encoding is not read. The two statements send a reader to
-/// A geometry-less text carrier is reported as a carrier whose decode
-/// produced nothing, not as an absent stream.
 #[test]
 fn a_text_only_carrier_without_geometry_is_reported_as_empty_not_absent() {
     let archive = f3d_with_text_brep(&[
@@ -138,9 +129,6 @@ fn a_text_only_carrier_without_geometry_is_reported_as_empty_not_absent() {
     );
 }
 
-/// A text carrier with a complete solid decodes through the shared B-rep
-/// path: the loopless closed sphere face reaches the model arenas with its
-/// radius in millimetres per the stream's unit rule.
 #[test]
 fn a_text_carrier_with_geometry_decodes_through_the_shared_brep_path() {
     let mut text = String::new();
@@ -196,13 +184,9 @@ fn a_text_carrier_with_geometry_decodes_through_the_shared_brep_path() {
         panic!("sphere carrier expected, got {:?}", surface.geometry);
     };
     let radius = sphere_surface.radius().get();
-    // 25 stream units at scale 1 (millimetres per unit) are 25 mm.
     assert!((radius - 25.0).abs() < 1.0e-9);
 }
 
-/// Several BREP streams with no Design body map leave the selection ambiguous.
-/// The streams are present, so a note claiming none was found is false; the
-/// finding is that none of them is identified as the document's geometry.
 #[test]
 fn ambiguous_brep_selection_reports_the_streams_that_are_present() {
     let archive = synthetic_ambiguous_multi_brep_f3d();
@@ -308,10 +292,6 @@ fn corrupt_kernel_carrier_is_reported_beside_valid_kernel_layer() {
     assert!(loss.message.contains(corrupt_path), "{}", loss.message);
 }
 
-/// The text encoding of an ASM stream carries the same entity model as the
-/// binary one, so its archive members are geometry carriers and must classify as
-/// such. Leaving them unclassified is what let the report state that a document
-/// holding one declares no carrier at all.
 #[test]
 fn text_encoded_asm_members_classify_as_geometry_carriers() {
     for name in [
@@ -522,28 +502,22 @@ fn a_zero_pair_body_map_classifies_the_blob_it_names_and_selects_no_body() {
     let unclassified = "do not classify every binary BREP entry exactly once";
     let other: &[u8] = &[0; 16];
 
-    // The archive holds the named blob: the carrier classifies it.
     assert_eq!(
         selected(&blobs, "BREP.other.smbh", &[("BREP.other.smbh", other)]),
         model_only
     );
-    // The archive holds no blob of that basename.
     assert_eq!(selected(&blobs, "BREP.other.smbh", &[]), model_only);
-    // The carrier names the blob a populated map names.
     assert_eq!(selected(&blobs, "BREP.model.smbh", &[]), model_only);
-    // A blob no carrier names stays unclassified.
     assert!(
         selected(&blobs, "BREP.other.smbh", &[("BREP.third.smbh", other)])
             .unwrap_err()
             .contains(unclassified)
     );
-    // A zero-pair carrier names a `.smbh` basename: a `.smb` name is no carrier.
     assert!(
         selected(&blobs, "BREP.other.smb", &[("BREP.other.smb", other)])
             .unwrap_err()
             .contains(unclassified)
     );
-    // Zero-pair carriers alone state no map: every archive blob is a model blob.
     assert_eq!(
         selected(&[], "BREP.other.smbh", &[("BREP.other.smbh", other)]),
         Ok((vec!["BREP.other.smbh".to_string()], false))
@@ -616,9 +590,6 @@ fn model_brep_reports_distinguish_failed_and_successful_empty_decodes() {
     }
 }
 
-/// A Design stream whose only records are a parameter scope of a native
-/// feature name, an owned parameter, its owner and its companion, under
-/// explicitly empty model-body maps, is an empty design.
 #[test]
 fn a_parameter_only_design_stream_decodes_as_an_empty_design() {
     let snapshot = crate::test_support::smbh_geometry_fixture::synthetic_wire_body_smbh();
@@ -764,8 +735,6 @@ fn the_file_definition_is_the_root_occurrence_prototype_or_the_one_unplaced_defi
         super::super::file_definition(model).map(|id| id.as_str().to_owned())
     };
 
-    // The decoder's expanded tree: the file root lists the top level, and a
-    // definition the occurrences its placement holds.
     let place = |model: &mut cadmpeg_ir::document::Model, parents: &[(&str, Option<&str>)]| {
         model
             .product_definitions

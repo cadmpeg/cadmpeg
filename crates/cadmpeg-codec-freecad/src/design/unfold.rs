@@ -20,25 +20,20 @@ use super::feature::ReadFeature;
 use super::operand::{Links, ReadSelection, ReadTarget};
 use super::{property, ObjectRecord, PropertyRecord};
 
-/// A flat pattern, or why it stays native.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadUnfold {
-    /// The scalar properties of the object, by name.
     pub(super) parameters: BTreeMap<NonBlankString, String>,
     pub(super) flat: Result<ReadFlat, &'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadFlat {
-    /// The `baseObject` property: the face that stays in place.
     pub(super) face: ReadSelection,
     pub(super) k_factor: FiniteReal,
-    /// Whether the object draws the flat pattern in sketches of the document.
     pub(super) sketches: bool,
 }
 
 impl ReadFlat {
-    /// The feature whose result the flat pattern unfolds.
     pub(super) fn folded(&self) -> Option<&FeatureId> {
         match self.face.links.first()?.as_ref()?.target.as_ref()? {
             ReadTarget::Feature(feature) => Some(feature),
@@ -47,7 +42,6 @@ impl ReadFlat {
     }
 }
 
-/// Whether `object` is a flat pattern of the `SheetMetal` add-on.
 pub(super) fn is_unfold(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     bend_wall::is_command(object, properties, "SheetMetalUnfoldCmd", "SMUnfold")
 }
@@ -107,9 +101,6 @@ fn read_flat(
     }))
 }
 
-/// Each feature that builds on the result of another object, with that object.
-/// A `PartDesign` feature names it in `BaseFeature`, and a feature of the
-/// `SheetMetal` add-on in `baseObject` too.
 pub(super) fn bases<'a>(
     properties: &'a [PropertyRecord],
     features: &[ReadFeature],
@@ -135,9 +126,6 @@ pub(super) fn bases<'a>(
     bases
 }
 
-/// Whether the flat pattern `feature` of `object` is beside the folded history
-/// of a Body of `bodies`, which holds the feature it unfolds. It is a step of
-/// that history where another feature of the Body builds on it (`bases`).
 pub(super) fn placed(
     feature: &FeatureId,
     object: &str,
@@ -309,14 +297,10 @@ impl<'a> StoredShapes<'a> {
             .ok_or(NO_MATCH)
     }
 
-    /// The faces that edge `edge` bounds.
     fn neighbours(&self, edge: &str) -> impl Iterator<Item = &'a str> + '_ {
         self.edge_faces.get(edge).into_iter().flatten().copied()
     }
 
-    /// The vertices of planar face `face` that are on no curved face. The flat
-    /// state joins the planes on both sides of a bend, so a vertex on a bend is
-    /// no vertex of it.
     fn flat_vertices(&self, face: &str) -> Vec<Point3> {
         let curved = self
             .face_edges
@@ -336,10 +320,6 @@ impl<'a> StoredShapes<'a> {
             .collect()
     }
 
-    /// Whether a bend starts at edge `edge` of a planar face with `normal`. A
-    /// closed edge and an edge of a face perpendicular to the planar face, a
-    /// side or the wall of a hole, start none. `None` where another surface
-    /// joins the edge.
     fn starts_bend(&self, edge: &str, normal: Vector3) -> Option<bool> {
         let Some([start, end]) = self.ends(edge) else {
             return Some(false);

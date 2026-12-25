@@ -16,18 +16,13 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) const POINT_DIRECTION_TYPE_GUID: &str = "F2A7590D-6654-4674-B393-A2AEF4FEC48A";
 
-/// The members of a point-direction record that depend on the version of its
-/// type [`POINT_DIRECTION_TYPE_GUID`], whichever scope names the record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PointDirectionVersion {
-    /// Whether the byte before the tangent point data is stored.
     pub(crate) tangent_prefix: bool,
-    /// Whether the tangent point data is stored.
     pub(crate) tangent: bool,
 }
 
 impl PointDirectionVersion {
-    /// `None` for a version whose members are not known.
     pub(crate) fn new(version: u32) -> Option<Self> {
         let (tangent_prefix, tangent) = match version {
             1 => (false, false),
@@ -158,7 +153,6 @@ impl From<DesignWorkPointInput> for DesignWorkPointInputWire {
     }
 }
 
-/// Exact source carrier selected by one `WorkPoint` construction input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DesignWorkPointInputCarrier {
     /// Persistent edge recipe retained in the native edge-operand arena.
@@ -250,10 +244,8 @@ impl DesignWorkPointInputCarrier {
     }
 }
 
-/// Historical state and a nonnegative stable vertex slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DesignVertexResolution {
-    /// Historical topology state against which the vertex recipe was evaluated.
     pub(crate) state_id: i64,
     vertex_slot: i64,
 }
@@ -398,40 +390,23 @@ impl DesignVertexRecipe {
     }
 }
 
-/// Unadmitted `DesignVertexRecipe` fields.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignVertexRecipeDraft {
-    /// Indexed record that owns the vertex-recipe envelope.
     pub(crate) record_index: u32,
-    /// Byte offset of the owning indexed-record header.
     pub(crate) byte_offset: u64,
-    /// Source per-file dynamic primary class tag.
     pub(crate) class_tag: DesignClassTag,
-    /// Byte offset of the same-index paired header.
     pub(crate) paired_byte_offset: u64,
-    /// Source per-file dynamic paired class tag.
     pub(crate) paired_class_tag: DesignClassTag,
-    /// Indexed record containing the vertex recipe.
     pub(crate) recipe_record_index: u32,
-    /// Byte offset of the vertex-recipe record header.
     pub(crate) recipe_record_byte_offset: u64,
-    /// Native construction-recipe arena id.
     pub(crate) recipe_id: String,
-    /// Byte offset of the recipe-specific prefix after the indexed header.
     pub(crate) recipe_prefix_offset: u64,
-    /// Complete prefix before the length-prefixed recipe-family name.
     pub(crate) recipe_prefix_bytes: Vec<u8>,
-    /// Persistent selector/reference entries decoded from the prefix.
     pub(crate) recipe_references: Vec<DesignRecipeReference>,
-    /// Byte offset of the first post-name i32.
     pub(crate) recipe_program_offset: u64,
-    /// Complete post-name i32 program.
     pub(crate) recipe_program: Vec<i32>,
-    /// Historical state and proven stable vertex slot.
     pub(crate) resolution: Option<DesignVertexResolution>,
-    /// Identity of the indexed record closing the envelope.
     pub(crate) next_record_index: u32,
-    /// Byte offset of the indexed record closing the envelope.
     pub(crate) next_byte_offset: u64,
 }
 
@@ -575,7 +550,6 @@ pub(crate) struct DesignWorkPlaneConstruction {
 }
 
 impl DesignWorkPlaneConstruction {
-    /// Admit an unresolved triple or three distinct vertices from one history state.
     pub(crate) fn try_new(
         placement_record_index: u32,
         inputs: Box<[DesignVertexRecipe; 3]>,
@@ -589,12 +563,10 @@ impl DesignWorkPlaneConstruction {
         })
     }
 
-    /// Persistent vertex recipes in source order.
     pub(crate) fn inputs(&self) -> &[DesignVertexRecipe; 3] {
         &self.inputs
     }
 
-    /// Candidate references without mutable access to vertex resolutions.
     pub(crate) fn recipe_references_mut(
         &mut self,
     ) -> impl Iterator<Item = &mut DesignRecipeReference> {
@@ -603,14 +575,12 @@ impl DesignWorkPlaneConstruction {
             .flat_map(|recipe| recipe.recipe_references.iter_mut())
     }
 
-    /// Remove resolution for the complete vertex triple.
     pub(crate) fn clear_resolution(&mut self) {
         for input in self.inputs.iter_mut() {
             input.resolution = None;
         }
     }
 
-    /// Commit three distinct vertices from one state, preserving the old value on failure.
     pub(crate) fn try_set_resolution(
         &mut self,
         resolution: [DesignVertexResolution; 3],
@@ -682,8 +652,6 @@ impl TryFrom<DesignWorkPlaneConstructionWire> for DesignWorkPlaneConstruction {
     }
 }
 
-/// The asset id, context id and identity record of a work-point selection follow
-/// each other, and the identity record of `identity_len` bytes is addressable.
 fn validate_selection_offsets(
     [asset_id_offset, context_id_offset, identity_record_offset]: [u64; 3],
     identity_len: u64,
@@ -699,10 +667,8 @@ fn validate_selection_offsets(
     Ok(())
 }
 
-/// Exact persistent entity selection naming one `WorkPlane` scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignWorkPointPlaneSelection {
-    /// Source per-file dynamic primary class tag.
     pub(crate) class_tag: DesignClassTag,
     /// Asset UUID qualifying the selection namespace.
     asset_id: DesignRelaxedGuidText,
@@ -717,7 +683,6 @@ pub(crate) struct DesignWorkPointPlaneSelection {
     identity_record_offset: u64,
     /// Serialized primary identity that names the `WorkPlane` scope.
     pub(crate) primary_identity: u64,
-    /// Selected `WorkPlane` scope record index.
     pub(crate) work_plane_scope_record_index: u32,
 }
 
@@ -820,7 +785,6 @@ pub(crate) struct DesignWorkPointPlaneSelectionDraft {
     pub(crate) next_byte_offset: u64,
 }
 
-/// Exact persistent entity selection naming one origin plane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignWorkPointOriginPlaneSelection {
     /// Source per-file dynamic primary class tag.
@@ -994,10 +958,8 @@ impl DesignWorkPointSketchPointIdentityForm {
     }
 }
 
-/// Exact persistent entity selection naming one sketch point.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignWorkPointSketchPointSelection {
-    /// Source per-file dynamic primary class tag.
     pub(crate) class_tag: DesignClassTag,
     /// Asset UUID qualifying the selection namespace.
     asset_id: DesignRelaxedGuidText,
@@ -1012,11 +974,8 @@ pub(crate) struct DesignWorkPointSketchPointSelection {
     identity_record_offset: u64,
     /// Layout of the nested identity record.
     identity_form: DesignWorkPointSketchPointIdentityForm,
-    /// Record identity of the owning Sketch entity.
     pub(crate) sketch_record_index: u32,
-    /// Persistent identity of the selected sketch point.
     pub(crate) point_persistent_id: u64,
-    /// Native id of the decoded sketch-point record selected by this frame.
     pub(crate) point_native_id: String,
 }
 
@@ -1321,7 +1280,6 @@ pub(crate) enum DesignWorkPointRuleForm {
 }
 
 impl DesignWorkPointRuleForm {
-    /// Return the serialized `refType` value.
     fn reference_type(&self) -> u32 {
         match self {
             Self::CircleCenter { .. } => 5,
@@ -1334,7 +1292,6 @@ impl DesignWorkPointRuleForm {
         }
     }
 
-    /// Return the source input references in serialized order.
     fn inputs(&self) -> &[DesignWorkPointInput] {
         match self {
             Self::CircleCenter { input }

@@ -68,8 +68,6 @@ fn a_proxy_states_its_point_without_an_element() {
     }
 }
 
-/// The bytes of a second proxy in an attached stream are no record of the
-/// graph that names the proxy class.
 #[test]
 fn a_proxy_outside_the_graph_of_the_proxy_class_is_not_read() {
     let families = [

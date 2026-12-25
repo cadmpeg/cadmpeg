@@ -44,7 +44,6 @@ const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 const SHEETS: DesignOperandRole = DesignOperandRole::ROLE_0X5;
 const SUPPORT: DesignOperandRole = DesignOperandRole::ROLE_0X21;
 
-/// The scope of `kind` whose payload `set` fills.
 fn holding(
     kind: DesignFeatureKind,
     set: impl FnOnce(DesignScopePayloadMut<'_>),
@@ -54,8 +53,6 @@ fn holding(
     scope
 }
 
-/// The record names of the seeds of a chained selection, and whether the chain
-/// is on.
 fn seeds<O: MemberOrder + Clone>(selection: &Selection<O>) -> (Vec<i64>, bool) {
     let Picks::Rule { terms, .. } = &selection.picks else {
         panic!("expected a rule")
@@ -143,7 +140,6 @@ fn a_thicken_states_the_corner_law_of_its_stored_corner_type() {
     }
 }
 
-/// A one-sided thicken whose parameter holds `value` and owns the thickness.
 fn bound_thicken(signed: f64, value: f64) -> Stated {
     use crate::design_v11::body::tests::{SCOPE, STREAM};
     use cadmpeg_ir::design::parameter::ParameterValue;
@@ -191,7 +187,6 @@ fn a_one_sided_thicken_binds_its_parameter_on_the_side_of_its_sign() {
     assert_eq!(outside.get(), 0.0);
 }
 
-/// The stored set of `selection`, whose tangent chain states no seed.
 fn expanded<O: MemberOrder + Clone>(selection: &Selection<O>, options: &NativeOptions) -> Vec<i64> {
     let Picks::Rule {
         terms,
@@ -309,7 +304,6 @@ fn a_listed_group_that_is_not_read_is_named_by_its_record() {
     );
 }
 
-/// A translation by 10, 20 and 30 millimetres.
 fn motion() -> DesignMoveOperation {
     DesignMoveOperation {
         transform: moved(1.0),

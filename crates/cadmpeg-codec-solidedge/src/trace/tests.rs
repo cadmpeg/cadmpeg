@@ -33,9 +33,6 @@ fn cylinder() -> SolvedSurfaceGeometry {
     )
 }
 
-/// A chart polygon of three quarters of the circle section. Interior
-/// points lie `offset` outside the cylinder and above the plane, end
-/// points `end_offset`.
 fn chart(count: u32, offset: f64, end_offset: f64) -> NurbsCurve {
     let mut points = Vec::new();
     for step in 0..=count {
@@ -120,7 +117,6 @@ fn end_points_keep_their_positions_and_state_their_distance() {
     assert!(interior
         .iter()
         .all(|point| point.get().z.abs() < EPS_ON_SURFACE_MM));
-    // An end point 2e-3 above the plane and outside the cylinder.
     assert!(traced.departure >= 2.0e-3);
     assert!(traced.departure <= 3.0e-3);
     ctx.finish_session().expect("session");
@@ -135,7 +131,6 @@ fn chart_stopping_short_of_its_vertices_continues_to_them() {
     let arc = 0.75 * std::f64::consts::TAU;
     let at = |angle: f64| Point3::new(RADIUS_MM * angle.cos(), RADIUS_MM * angle.sin(), 0.0);
     let (first, second) = (at(-0.01), at(arc + 0.01));
-    // The vertices arrive in the order opposite to the chart.
     let traced = refine(
         &ctx,
         [&plane, &cylinder],
@@ -212,8 +207,6 @@ fn parallel_supports_do_not_trace() {
     ctx.finish_session().expect("session");
 }
 
-/// Two planes through the origin whose normals differ by `angle` radians, and
-/// a straight chart of three segments `offset` from their intersection line.
 fn tilted_planes(angle: f64) -> [SolvedSurfaceGeometry; 2] {
     let tilted = SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(
@@ -242,8 +235,6 @@ fn a_chart_reaches_supports_at_a_small_angle() {
         let traced = refine(&ctx, [&lower, &upper], &chart, None, TARGET_MM, REACH_MM)
             .expect("evaluation")
             .expect("refined");
-        // The interior points reach both planes; the end points keep their
-        // stated positions.
         let points = traced.curve.control_points();
         assert!(points.len() >= 4);
         assert!(points[1..points.len() - 1]
@@ -289,8 +280,6 @@ fn chart_already_at_the_point_limit_is_not_subdivided() {
     let arena = DecodeArena::new();
     let ctx = context(&arena);
     let (plane, cylinder) = (plane(0.0), cylinder());
-    // The chord midpoints of this many segments lie about 1.7e-8 mm off the
-    // supports, which the tight target rejects.
     let count = u32::try_from(MAX_TRACE_POINTS + 1_000).expect("count");
     let dense = chart(count, 0.0, 0.0);
     let target = 1.0e-9;
@@ -311,7 +300,6 @@ fn refinement_stops_at_the_point_limit_and_states_the_departure() {
     let ctx = context(&arena);
     let (plane, cylinder) = (plane(0.0), cylinder());
     let coarse = chart(8, 0.0, 0.0);
-    // The target needs millions of points.
     let target = 1.0e-12;
     let traced = refine(&ctx, [&plane, &cylinder], &coarse, None, target, REACH_MM)
         .expect("evaluation")

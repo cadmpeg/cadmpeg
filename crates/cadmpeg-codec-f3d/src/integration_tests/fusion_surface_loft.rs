@@ -47,7 +47,6 @@ fn a_new_body_loft_with_a_sheet_output_is_a_surface_loft() {
     ));
 }
 
-/// The solid flag stores neither `0` nor `1`, so that it states no form.
 #[test]
 fn a_loft_without_a_stored_form_states_the_kind_of_the_body_that_it_inserts() {
     use crate::records::feature::scope::DesignScopePayload;
@@ -115,7 +114,6 @@ fn a_stored_state_needs_entity_room_only_while_the_decode_reads_it() {
     };
     assert!(!required.ir.design.containers.is_empty());
     let mut policy = DecodePolicy::default();
-    // The largest stored state holds fewer entities than the decode keeps.
     policy.limits.max_entities = 2 * limit.used;
     let (bounded, root) =
         DecodeContext::from_root_bytes_at(bytes, &arena, &policy, DecodeDepth::Design)

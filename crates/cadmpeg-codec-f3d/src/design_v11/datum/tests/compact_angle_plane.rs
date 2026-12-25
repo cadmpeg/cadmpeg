@@ -25,9 +25,6 @@ const CURVE_RECORD: u32 = 21;
 const CURVE_ID: u64 = 11;
 const SELECTION_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 
-/// The target of the axis input of a compact angle plane whose reference table
-/// is its `RotateAngle` owner, the selection `AXIS` and the placement, where
-/// the frame records `selections` and the design holds one sketch line.
 fn axis_target(selections: Vec<DesignWorkPlaneInput>) -> PickTarget {
     let mut placement = crate::test_support::work_plane::placements().remove(0);
     placement.fields.ref_type.value = ANGLE_REF_TYPE;
