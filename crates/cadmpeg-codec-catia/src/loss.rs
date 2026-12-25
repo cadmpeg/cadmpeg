@@ -27,31 +27,12 @@ use cadmpeg_ir::report::{
     Severity,
 };
 
-pub(crate) fn identity_statement<T: std::fmt::Display>(ids: &[T]) -> impl std::fmt::Display + '_ {
-    struct Statement<'a, T>(&'a [T]);
-    impl<T: std::fmt::Display> std::fmt::Display for Statement<'_, T> {
-        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            const LISTED: usize = 8;
-            for (index, id) in self.0.iter().take(LISTED).enumerate() {
-                if index != 0 {
-                    formatter.write_str(", ")?;
-                }
-                write!(formatter, "{id}")?;
-            }
-            if let Some(rest) = self.0.len().checked_sub(LISTED).filter(|rest| *rest > 0) {
-                write!(formatter, " and {rest} more")?;
-            }
-            Ok(())
-        }
-    }
-    Statement(ids)
-}
-
 cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum CatiaLossCode {
     SourceDialectUnverified,
     HeaderControlsOmitted,
+    PreviewAssetOmitted,
     SourceNonPartDocumentKind,
     SourceRouteFellThrough,
     SourceAnnotationCollision,
@@ -211,10 +192,12 @@ pub(crate) enum CatiaLossCode {
     DesignRollbackUnread,
     DesignSketchEntitiesUnread,
     DesignSketchSplineConditionsUnread,
-    DesignProfileContoursAssumed,
     DesignProfileUnread,
     DesignProfileIdentityMismatch,
+    DesignSuppressionAssumed,
+    DesignStateStale,
     DesignSketchConstraintsUnstated,
+    DesignSketchFixedAssumed,
     DesignLimitKindAssumed,
     DesignLimitUnread,
     DesignBlendSizeUnread,
@@ -223,8 +206,7 @@ pub(crate) enum CatiaLossCode {
     DesignThicknessSideAssumed,
     DesignHoleRecessAssumed,
     DesignHoleRecessUnread,
-    /// A thread has an assumed right-hand sense, and a thread feature starts at
-    /// its limit face. Open item DI-4565L.
+    /// A thread has an assumed right-hand sense. Open item DI-4565L.
     DesignThreadReadingAssumed,
     DesignSheetMetalReadingAssumed,
     DesignPickLimitsUnread,
@@ -459,6 +441,7 @@ impl CatiaLossCode {
             Self::TopologyPlanarBoundaryBounded => "topology.planar-boundary-bounded",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
+            Self::PreviewAssetOmitted => "metadata.preview-asset-omitted",
             Self::SourceNonPartDocumentKind => "source.non-part-document-kind",
             Self::AssemblyPlacementsNotTransferred => "assembly.placements-not-transferred",
             Self::AssemblyInstancesNotTransferred => "assembly.instances-not-transferred",
@@ -658,10 +641,12 @@ impl CatiaLossCode {
             Self::DesignRollbackUnread => "design.rollback-unread",
             Self::DesignSketchEntitiesUnread => "design.sketch-entities-unread",
             Self::DesignSketchSplineConditionsUnread => "design.sketch-spline-conditions-unread",
-            Self::DesignProfileContoursAssumed => "design.profile-contours-assumed",
             Self::DesignProfileUnread => "design.profile-unread",
             Self::DesignProfileIdentityMismatch => "design.profile-identity-mismatch",
+            Self::DesignSuppressionAssumed => "design.suppression-assumed",
+            Self::DesignStateStale => "design.state-stale",
             Self::DesignSketchConstraintsUnstated => "design.sketch-constraints-unstated",
+            Self::DesignSketchFixedAssumed => "design.sketch-fixed-assumed",
             Self::DesignLimitKindAssumed => "design.limit-kind-assumed",
             Self::DesignLimitUnread => "design.limit-unread",
             Self::DesignBlendSizeUnread => "design.blend-size-unread",
@@ -761,6 +746,7 @@ impl CatiaLossCode {
         match self {
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
             Self::HeaderControlsOmitted => LossTaxonomy::MetadataNotTransferred,
+            Self::PreviewAssetOmitted => LossTaxonomy::AssetNotTransferred,
             Self::SourceRouteFellThrough
             | Self::SourceAnnotationCollision
             | Self::SourceCatalogScanBounded
@@ -777,7 +763,6 @@ impl CatiaLossCode {
             | Self::HistoryObjectListEndAssumed
             | Self::HistoryObjectListOpenerAssumed
             | Self::HistoryLegacyInlineQuantityUnread
-            | Self::DesignProfileContoursAssumed
             | Self::GeometryRollingResultWindowInferred
             | Self::GeometryRollingTailFlagInferred
             | Self::GeometryRollingConstructionReadingInferred
@@ -958,7 +943,10 @@ impl CatiaLossCode {
             | Self::DesignRollbackUnread
             | Self::DesignSketchEntitiesUnread
             | Self::DesignSketchSplineConditionsUnread
+            | Self::DesignSuppressionAssumed
+            | Self::DesignStateStale
             | Self::DesignSketchConstraintsUnstated
+            | Self::DesignSketchFixedAssumed
             | Self::DesignLimitKindAssumed
             | Self::DesignLimitUnread
             | Self::DesignProfileUnread
@@ -1011,6 +999,7 @@ mod tests {
             [
                 "source.dialect-unverified",
                 "metadata.header-controls-omitted",
+                "metadata.preview-asset-omitted",
                 "source.non-part-document-kind",
                 "source.route-fell-through",
                 "source.annotation-identity-collision",
@@ -1153,10 +1142,12 @@ mod tests {
                 "design.rollback-unread",
                 "design.sketch-entities-unread",
                 "design.sketch-spline-conditions-unread",
-                "design.profile-contours-assumed",
                 "design.profile-unread",
                 "design.profile-identity-mismatch",
+                "design.suppression-assumed",
+                "design.state-stale",
                 "design.sketch-constraints-unstated",
+                "design.sketch-fixed-assumed",
                 "design.limit-kind-assumed",
                 "design.limit-unread",
                 "design.blend-size-unread",

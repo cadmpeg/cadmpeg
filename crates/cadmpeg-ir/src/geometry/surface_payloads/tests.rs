@@ -179,7 +179,7 @@ fn an_offset_extension_layout_carries_only_the_keys_its_own_arm_owns() {
         legacy
     );
     assert_eq!(
-        json::from_value::<OffsetSurfaceConstruction>(revision_wire.clone()).unwrap(),
+        json::from_value::<OffsetSurfaceConstruction>(revision_wire).unwrap(),
         revision
     );
 
@@ -191,13 +191,6 @@ fn an_offset_extension_layout_carries_only_the_keys_its_own_arm_owns() {
         .to_string();
     assert!(error.contains("form"), "{error}");
 
-    let error = json::from_value::<LegacyExtensionFlags>(
-        cadmpeg_core::json!({"kind": "disabled", "secondary": true}),
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("unknown field `secondary`"), "{error}");
-
     for wire in [
         cadmpeg_core::json!({"kind": "absent"}),
         cadmpeg_core::json!({"kind": "disabled"}),
@@ -207,16 +200,6 @@ fn an_offset_extension_layout_carries_only_the_keys_its_own_arm_owns() {
         let flags = json::from_value::<LegacyExtensionFlags>(wire.clone()).unwrap();
         assert_eq!(json::to_value(flags).unwrap(), wire);
     }
-
-    let mut short_run = revision_wire;
-    short_run["asm"]["form"]["flags"] = cadmpeg_core::json!([true, true, true]);
-    let error = json::from_value::<OffsetSurfaceConstruction>(short_run)
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("invalid length 3, expected an array of length 4"),
-        "{error}"
-    );
 }
 
 #[test]

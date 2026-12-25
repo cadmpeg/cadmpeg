@@ -10,7 +10,7 @@ use std::cell::OnceCell;
 
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
 use cadmpeg_ir::design::edit::state_view::CurrentResult;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, TopoName};
@@ -204,7 +204,19 @@ impl Typed<'_> {
 
 fn typed<'a>(target: &'a CadIr, feature: &FeatureId) -> Option<Typed<'a>> {
     let record = target.design.features.iter().find(|f| &f.id == feature)?;
-    if record.unstated.is_some() {
+    let admitted = record
+        .beside_operation(&record.definition)
+        .all(|beside| match beside {
+            BesideOperation::Unstated | BesideOperation::Placement | BesideOperation::Assembly => {
+                false
+            }
+            // The document's report names the driving feature, and a loss the
+            // other two.
+            BesideOperation::DrivenBy
+            | BesideOperation::Refine(_)
+            | BesideOperation::FuzzyTolerance(_) => true,
+        });
+    if !admitted {
         return None;
     }
     match &record.definition.operation {

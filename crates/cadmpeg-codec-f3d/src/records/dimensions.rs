@@ -181,8 +181,7 @@ impl DesignRecipeReference {
 /// One frame shape covers both source forms: the two-locus form, which carries
 /// the opaque index that precedes its loci, and the null-locus form, whose
 /// first locus is the fixed zero reference and which carries no opaque index.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
 #[serde(try_from = "DesignDimensionLocusPairWire")]
 pub(crate) struct DesignDimensionLocusPair {
     /// Globally unique deterministic identifier for this native record.
@@ -203,32 +202,6 @@ pub(crate) struct DesignDimensionLocusPair {
     kind_mask: Option<u64>,
     /// Per-file paired class tag.
     pub(crate) paired_class_tag: DesignClassTag,
-}
-
-#[cfg(test)]
-thread_local! {
-    static DIMENSION_LOCUS_PAIR_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignDimensionLocusPair {
-    fn clone(&self) -> Self {
-        DIMENSION_LOCUS_PAIR_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            companion_record_index: self.companion_record_index,
-            governing_companion_record_index: self.governing_companion_record_index,
-            byte_offset: self.byte_offset,
-            class_tag: self.class_tag.clone(),
-            record_index: self.record_index,
-            frame_length: self.frame_length,
-            first: self.first,
-            second_geometry_record_index: self.second_geometry_record_index,
-            roles: self.roles,
-            kind_mask: self.kind_mask,
-            paired_class_tag: self.paired_class_tag.clone(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -624,7 +597,7 @@ fn deserialize_presentation_geometry_index<'de, D: Deserializer<'de>>(
 }
 
 /// Paired `EntityGenesis` dimension frame carrying annotation geometry.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "DesignDimensionAnnotationFrameWire")]
 pub(crate) struct DesignDimensionAnnotationFrame {
     /// Globally unique deterministic identifier for this native record.
@@ -663,37 +636,6 @@ pub(crate) struct DesignDimensionAnnotationFrame {
     /// The byte after the paired `f32 1.0` of a frame whose references are
     /// typed local references; absent for eleven-byte references.
     typed_paired_flag: Option<u8>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static DIMENSION_ANNOTATION_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignDimensionAnnotationFrame {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        DIMENSION_ANNOTATION_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            companion_record_index: self.companion_record_index,
-            governing_companion_record_index: self.governing_companion_record_index,
-            byte_offset: self.byte_offset,
-            class_tag: self.class_tag.clone(),
-            record_index: self.record_index,
-            frame_length: self.frame_length,
-            operands: self.operands.clone(),
-            entity_genesis: self.entity_genesis,
-            metadata_absent: self.metadata_absent,
-            other_properties_length: self.other_properties_length,
-            annotation_bytes: (self.annotation_bytes.clone()),
-            governing_owner_record_index: self.governing_owner_record_index,
-            return_members: self.return_members.clone(),
-            paired_class_tag: self.paired_class_tag.clone(),
-            owner_reference: self.owner_reference,
-            typed_paired_flag: self.typed_paired_flag,
-        }
-    }
 }
 
 fn annotation_metadata_length(entity_genesis: Option<u64>, metadata_absent: bool) -> u64 {
@@ -1298,7 +1240,7 @@ pub(crate) struct DesignDimensionLocus {
 }
 
 /// Counted-locus frame nested under a dimensional parameter companion.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignDimensionLocusGroupWire")]
 pub(crate) struct DesignDimensionLocusGroup {
     /// Globally unique deterministic identifier for this native record.
@@ -1333,36 +1275,6 @@ pub(crate) struct DesignDimensionLocusGroup {
     pub(crate) next_record_index: u32,
     /// Byte offset of the immediately following indexed record.
     pub(crate) next_byte_offset: u64,
-}
-
-#[cfg(test)]
-thread_local! {
-    static DIMENSION_LOCUS_GROUP_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignDimensionLocusGroup {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        DIMENSION_LOCUS_GROUP_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            companion_record_index: self.companion_record_index,
-            byte_offset: self.byte_offset,
-            class_tag: self.class_tag.clone(),
-            record_index: self.record_index,
-            frame_length: self.frame_length,
-            loci: self.loci.clone(),
-            owner_reference: self.owner_reference,
-            owner_reference_offset: self.owner_reference_offset,
-            owner_role: self.owner_role,
-            owner_role_offset: self.owner_role_offset,
-            state: self.state,
-            state_offset: self.state_offset,
-            next_class_tag: self.next_class_tag.clone(),
-            next_record_index: self.next_record_index,
-            next_byte_offset: self.next_byte_offset,
-        }
-    }
 }
 
 /// One typed geometry locus and its dimension-role code.
@@ -1602,6 +1514,3 @@ impl From<DesignDimensionLocusGroup> for DesignDimensionLocusGroupWire {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

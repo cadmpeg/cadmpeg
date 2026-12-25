@@ -9,6 +9,7 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, OccurrenceId, ProductDefinitionId, VertexId};
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::tessellation::{Meshed, TessellationId};
 
 use super::super::{named_parameter, RecordExt, ValueExt};
@@ -22,7 +23,7 @@ pub(super) struct OccurrenceGraph<'a> {
     owners: HashMap<&'a OccurrenceId, &'a ProductDefinitionId>,
     children: HashMap<&'a ProductDefinitionId, Vec<&'a OccurrenceId>>,
     body_owners: HashMap<&'a BodyId, BTreeSet<&'a ProductDefinitionId>>,
-    face_bodies: HashMap<&'a FaceId, &'a BodyId>,
+    face_bodies: HashMap<&'a FaceId, &'a BodyId, FastBuildHasher>,
     edge_bodies: HashMap<&'a EdgeId, &'a BodyId>,
     vertex_bodies: HashMap<&'a VertexId, &'a BodyId>,
     mesh_owners: HashMap<&'a TessellationId, BTreeSet<&'a ProductDefinitionId>>,
@@ -51,29 +52,15 @@ impl<'a> OccurrenceGraph<'a> {
             }
         }
 
-        let mut region_bodies = HashMap::with_capacity(ir.geometry.regions.len());
-        for region in &ir.geometry.regions {
-            region_bodies.insert(&region.id, &region.body);
-        }
-        let mut shell_bodies = HashMap::with_capacity(ir.geometry.shells.len());
-        for shell in &ir.geometry.shells {
-            if let Some(&body) = region_bodies.get(&shell.region) {
-                shell_bodies.insert(&shell.id, body);
-            }
-        }
-        let mut face_bodies = HashMap::with_capacity(ir.geometry.faces.len());
-        for face in &ir.geometry.faces {
-            if let Some(&body) = shell_bodies.get(&face.shell) {
-                face_bodies.insert(&face.id, body);
-            }
-        }
+        let holders = ir.geometry.body_owners();
+        let face_bodies = holders.of_faces(&ir.geometry.faces);
         let mut loop_faces = HashMap::with_capacity(ir.geometry.loops.len());
         for loop_record in &ir.geometry.loops {
             loop_faces.insert(&loop_record.id, &loop_record.face);
         }
         let mut edge_bodies = HashMap::with_capacity(ir.geometry.edges.len());
         for shell in &ir.geometry.shells {
-            if let Some(&body) = shell_bodies.get(&shell.id) {
+            if let Some(body) = holders.of_shell(&shell.id) {
                 for edge in shell.wire_edges() {
                     edge_bodies.entry(edge).or_insert(body);
                 }
@@ -89,7 +76,7 @@ impl<'a> OccurrenceGraph<'a> {
         }
         let mut vertex_bodies = HashMap::with_capacity(ir.geometry.vertices.len());
         for shell in &ir.geometry.shells {
-            if let Some(&body) = shell_bodies.get(&shell.id) {
+            if let Some(body) = holders.of_shell(&shell.id) {
                 for vertex in shell.free_vertices() {
                     vertex_bodies.entry(vertex).or_insert(body);
                 }

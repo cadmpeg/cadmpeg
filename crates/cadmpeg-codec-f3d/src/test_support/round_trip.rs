@@ -118,7 +118,12 @@ pub(crate) fn set_line(
 }
 
 #[track_caller]
-pub(crate) fn assert_linear_curve(ir: &CadIr, id: &CurveId, [start, end]: [f64; 2]) {
+pub(crate) fn assert_linear_curve_named(
+    ir: &CadIr,
+    id: &CurveId,
+    [start, end]: [f64; 2],
+    label: &str,
+) {
     assert!(
         matches!(
             ir.geometry
@@ -129,6 +134,11 @@ pub(crate) fn assert_linear_curve(ir: &CadIr, id: &CurveId, [start, end]: [f64; 
             Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
                 if curve.degree() == 1 && curve.knots().as_slice() == [start, start, end, end]
         ),
-        "{id:?}"
+        "{label}: {id:?}"
     );
+}
+
+#[track_caller]
+pub(crate) fn assert_linear_curve(ir: &CadIr, id: &CurveId, range: [f64; 2]) {
+    assert_linear_curve_named(ir, id, range, "linear curve");
 }

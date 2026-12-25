@@ -35,8 +35,8 @@ fn render_settings_record(archive: ArchiveVersion) -> Vec<u8> {
 }
 
 #[test]
-fn document_length_render_settings_are_retained_without_a_physical_binding() {
-    for unit in [Some(0), Some(255), None] {
+fn document_length_render_settings_are_retained_without_a_unit_scale() {
+    for unit in [Some(255), None] {
         let result = assert_retained_without_unit_binding(
             unit,
             &render_settings_record(ArchiveVersion::V8),

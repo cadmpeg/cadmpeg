@@ -19,8 +19,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::edge_balance::EdgeBalance;
-use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Sense};
+use cadmpeg_ir::topology::edge_balance::Boundaries;
+use cadmpeg_ir::topology::{EdgeCarrier, Sense};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
@@ -1138,106 +1138,26 @@ pub(super) fn attach_point_edge_carriers_dense(
 }
 
 pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>) {
-    if out.bodies.is_empty() {
-        return;
-    }
-    let body_count = out.bodies.len();
-    let mut body_ordinals = FastMap::with_capacity_and_hasher(
-        body_count,
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
-    for (ord, body) in out.bodies.iter().enumerate() {
-        body_ordinals.insert(&body.id, ord);
-    }
-    let mut shell_bodies = FastMap::with_capacity_and_hasher(
-        out.shells.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
-    for region in &out.regions {
-        if let Some(&body_ord) = body_ordinals.get(&region.body) {
-            for shell in region.stated_shells() {
-                shell_bodies.insert(shell, body_ord);
-            }
-        }
-    }
-    let mut body_has_faces = vec![false; out.bodies.len()];
-    let mut body_has_wires = vec![false; out.bodies.len()];
-    let mut body_has_bounded_faces = vec![false; out.bodies.len()];
-    let mut body_uses = vec![EdgeBalance::<&EdgeId>::default(); out.bodies.len()];
-
-    for shell in &out.shells {
-        if let Some(&body_ord) = shell_bodies.get(&shell.id) {
-            if !shell.members.is_empty() {
-                body_has_wires[body_ord] = true;
-            }
-        }
-    }
-    let mut face_bodies = FastMap::with_capacity_and_hasher(
-        out.faces.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
-    for face in &out.faces {
-        if let Some(&body_ord) = shell_bodies.get(&face.shell) {
-            body_has_faces[body_ord] = true;
-            face_bodies.insert(&face.id, body_ord);
-        }
-    }
     let double_sided = out
         .face_sidedness
         .iter()
         .filter(|sidedness| sidedness.containment.is_some())
         .map(|sidedness| &sidedness.face)
         .collect::<FastSet<_>>();
-    let mut loop_bodies = FastMap::with_capacity_and_hasher(
-        out.loops.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+    let kinds = Boundaries {
+        bodies: &out.bodies,
+        regions: &out.regions,
+        shells: &out.shells,
+        faces: &out.faces,
+        loops: &out.loops,
+        coedges: &out.coedges,
+    }
+    .kinds(
+        |face| double_sided.contains(face),
+        |edge| collapsed.contains(edge),
     );
-    for face in &out.faces {
-        let Some(&body_ord) = face_bodies.get(&face.id) else {
-            continue;
-        };
-        let loopless = face.loops.stated().next().is_none();
-        if !loopless || double_sided.contains(&face.id) {
-            body_has_bounded_faces[body_ord] = true;
-        }
-        for loop_id in face.loops.stated() {
-            loop_bodies.insert(loop_id, body_ord);
-        }
-    }
-    let mut coedge_bodies = FastMap::with_capacity_and_hasher(
-        out.coedges.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
-    for loop_ in &out.loops {
-        let Some(&body_ord) = loop_bodies.get(&loop_.id) else {
-            continue;
-        };
-        for coedge in loop_.coedges() {
-            coedge_bodies.insert(coedge, body_ord);
-        }
-    }
-    for coedge in &out.coedges {
-        if collapsed.contains(&coedge.edge) {
-            continue;
-        }
-        if let Some(&body_ord) = coedge_bodies.get(&coedge.id) {
-            body_uses[body_ord].add(&coedge.edge, coedge.sense);
-        }
-    }
-    for (ord, body) in out.bodies.iter_mut().enumerate() {
-        if !body_has_faces[ord] {
-            body.kind = BodyKind::Wire;
-            continue;
-        }
-        if body_has_wires[ord] {
-            body.kind = BodyKind::General;
-            continue;
-        }
-        body.kind = if !body_has_bounded_faces[ord] || body_uses[ord].closes() == Some(true) {
-            BodyKind::Solid
-        } else {
-            BodyKind::Sheet
-        };
+    for (body, kind) in out.bodies.iter_mut().zip(kinds) {
+        body.kind = kind;
     }
 }
 

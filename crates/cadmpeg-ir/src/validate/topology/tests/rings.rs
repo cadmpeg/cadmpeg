@@ -14,13 +14,13 @@ fn coedge_use_curve_requires_a_resolved_carrier() {
     });
     let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.findings.iter().any(|finding| {
-        finding.check == Check::ReferentialIntegrity && finding.message.contains("coedge use curve")
+        finding.check == Check::ReferentialIntegrity
+            && finding.rule.as_str() == "topology.references-missing"
+            && finding.message.contains("coedge use curve")
     }));
     assert!(report.findings.iter().any(|finding| {
         finding.check == Check::ParameterDomain
-            && finding
-                .message
-                .contains("coedge use-curve names no curve carrier")
+            && finding.rule.as_str() == "carriers_parameterization.coedge-use-curve-names-no-curve"
     }));
 }
 
@@ -36,18 +36,18 @@ fn new_topology_references_are_validated() {
         CoedgeId::mint("test:model:entity#missing-radial").expect("valid identity");
 
     let report = validate_neutral(&ir).expect("validate the neutral model");
-    let messages = report
-        .findings
-        .iter()
-        .map(|finding| finding.message.as_str())
-        .collect::<Vec<_>>();
-    assert!(messages.iter().any(|message| message.contains("wire edge")));
-    assert!(messages
-        .iter()
-        .any(|message| message.contains("free vertex")));
-    assert!(messages
-        .iter()
-        .any(|message| message.contains("coedge(radial_next)")));
+    assert!(report.findings.iter().any(|finding| {
+        finding.rule.as_str() == "topology.references-missing"
+            && finding.message.contains("wire edge")
+    }));
+    assert!(report.findings.iter().any(|finding| {
+        finding.rule.as_str() == "topology.references-missing"
+            && finding.message.contains("free vertex")
+    }));
+    assert!(report.findings.iter().any(|finding| {
+        finding.rule.as_str() == "topology.references-missing"
+            && finding.message.contains("coedge(radial_next)")
+    }));
 }
 
 #[test]
@@ -233,13 +233,13 @@ fn spring_support_reference_findings_name_the_construction() {
 
 #[test]
 fn a_solid_uses_each_curved_edge_at_least_twice() {
-    const FRAGMENT: &str = "is used once by the faces of solid body";
+    const RULE: &str = "topology.edge-used-once-faces-solid-body";
     let warnings = |ir: &crate::CadIr| {
         validate_neutral(ir)
             .expect("validate the neutral model")
             .findings
             .into_iter()
-            .filter(|finding| finding.message.contains(FRAGMENT))
+            .filter(|finding| finding.rule.as_str() == RULE)
             .map(|finding| (finding.severity, finding.entity))
             .collect::<Vec<_>>()
     };

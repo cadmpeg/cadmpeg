@@ -1137,3 +1137,115 @@ fn uses_first_matrix_per_segment_and_reports_extra_in_dim_annot() {
         "expected 2 ignored extra matrices, got: {losses:?}"
     );
 }
+
+/// The row-vector turn by 30 degrees about X after 45 degrees about Z, with
+/// its rows times `scale`, in single precision.
+fn turned_matrix(scale: f64) -> [f32; 12] {
+    let (sz, cz) = std::f64::consts::FRAC_PI_4.sin_cos();
+    let (sx, cx) = std::f64::consts::FRAC_PI_6.sin_cos();
+    [
+        cz * scale,
+        sz * cx * scale,
+        sz * sx * scale,
+        -sz * scale,
+        cz * cx * scale,
+        cz * sx * scale,
+        0.0,
+        -sx * scale,
+        cx * scale,
+        0.05,
+        0.0,
+        0.0,
+    ]
+    .map(|value| cadmpeg_core::convert::f32_from_f64(value).unwrap())
+}
+
+fn only_presentation(ir: &CadIr) -> &cadmpeg_ir::pmi::Presentation {
+    ir.model
+        .pmi
+        .iter()
+        .find_map(|ann| match &ann.definition {
+            PmiDefinition::Presentation(presentation) => Some(presentation),
+            _ => None,
+        })
+        .expect("presentation")
+}
+
+#[test]
+fn text_with_a_rounded_rotation_keeps_its_plane() {
+    let mut s = Stream::new();
+    s.header(2)
+        .open("dim_annot")
+        .open("annot1")
+        .open("textseg0")
+        .modelling_matrix(&turned_matrix(1.0))
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .close()
+        .separator();
+    side_text_at(&mut s, 0, [0.0; 3], "NOTE");
+    s.separator().trailer_and_end();
+
+    let (ir, losses) = run_annotations(s, true);
+    let Some(Placement::Plane { plane, .. }) = &only_presentation(&ir).placement else {
+        panic!("the text has no plane");
+    };
+    assert!(plane.is_proper_rigid());
+    assert!((plane.affine_rows()[2][1] - 0.5 * std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+    assert!((plane.affine_rows()[0][3] - 50.0).abs() < 1e-4);
+    assert!(!losses
+        .iter()
+        .any(|l| l.code == EdrawingsLossCode::AnnotationNotTransferred.kind()));
+}
+
+#[test]
+fn sketch_picture_keeps_the_plane_of_a_rounded_rotation_and_reports_another_matrix() {
+    let mut not_finite = turned_matrix(1.0);
+    not_finite[0] = f32::NAN;
+    for (matrix, rigid) in [
+        (turned_matrix(1.0), true),
+        (turned_matrix(2.0), false),
+        (not_finite, false),
+    ] {
+        let mut s = Stream::new();
+        s.header(2)
+            .open("config0")
+            .open("sheet0")
+            .open("view0")
+            .open("sketchbitmaps")
+            .open("sketchbitmap0")
+            .modelling_matrix(&matrix)
+            .open("")
+            .raw(&[b'V', 0x40, 0x00, b't']);
+        push_pstr(&mut s, "tex_sketch");
+        push_pstr(&mut s, "img_sketch");
+        s.raw(&[0x02, 0x40, 0x11])
+            .close()
+            .close()
+            .close()
+            .close()
+            .close()
+            .close()
+            .separator();
+        side_image_jpeg(&mut s, 0, "img_sketch", b"\xff\xd8\xff\xe0jpeg");
+        s.separator().trailer_and_end();
+
+        let (ir, losses) = run_annotations(s, true);
+        match &only_presentation(&ir).placement {
+            Some(Placement::Plane { plane, .. }) => assert!(rigid && plane.is_proper_rigid()),
+            Some(Placement::Point(point)) => {
+                assert!(!rigid);
+                assert!((point.get().x - 50.0).abs() < 1e-4);
+            }
+            other => panic!("unexpected placement: {other:?}"),
+        }
+        assert_eq!(
+            losses
+                .iter()
+                .any(|l| l.code == EdrawingsLossCode::AnnotationNotTransferred.kind()),
+            !rigid
+        );
+    }
+}

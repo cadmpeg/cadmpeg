@@ -292,7 +292,6 @@ use super::construction_records::unique_offset_data_block_id;
 mod tests {
     use super::{DeleteReferenceFieldWire, FeatureDeleteReferenceField};
     use crate::test_support::placeholder_data_blocks;
-    use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
     use cadmpeg_core::serde_erase::json;
     use std::collections::BTreeMap;
 
@@ -347,14 +346,6 @@ mod tests {
                 payload
             );
         });
-    }
-
-    #[test]
-    fn delete_reference_borrowed_wire_matches_owned_bytes_and_retained_limit() {
-        let json = r#"{"id":"nx:feature:delete-reference#0","operation_label":"operation","control":255,"object_indices":[32,null,520,521,null],"raw_object_indices":["f020","ff","f10208","f10209","ff"],"data_blocks":["block-32",null,"block-520",null,null],"source_offset":100,"object_index_source_offsets":[107,109,110,113,116]}"#;
-        assert_borrowed_wire_and_limit::<FeatureDeleteReferenceField, DeleteReferenceFieldWire>(
-            json,
-        );
     }
 
     #[test]

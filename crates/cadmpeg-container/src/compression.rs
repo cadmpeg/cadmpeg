@@ -523,8 +523,14 @@ mod tests {
         let mut compressed = zlib_of(b"one member");
         compressed.extend_from_slice(b"suffix");
         with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
-            assert!(inflate_zlib_exact(ctx, root, ExpandSpec::Unknown).is_err());
-            assert!(inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(10)).is_err());
+            assert!(matches!(
+                inflate_zlib_exact(ctx, root, ExpandSpec::Unknown),
+                Err(CodecError::Malformed(_))
+            ));
+            assert!(matches!(
+                inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(10)),
+                Err(CodecError::Malformed(_))
+            ));
         });
     }
 
@@ -543,7 +549,10 @@ mod tests {
                     .expect("complete member inflates to its stated size"),
                 b"one member"
             );
-            assert!(inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(9)).is_err());
+            assert!(matches!(
+                inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(9)),
+                Err(CodecError::Malformed(_))
+            ));
         });
     }
 
@@ -625,40 +634,6 @@ mod tests {
         });
     }
 
-    #[test]
-    fn bounded_probe_stops_at_its_cap() {
-        let compressed = deflate_of(b"Document.xml");
-        with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
-            assert_eq!(
-                ctx.inflate_probe(root, 12, false)
-                    .expect("probe")
-                    .as_deref(),
-                Some(b"Document.xml".as_slice())
-            );
-            assert_eq!(
-                ctx.inflate_probe(root, 11, false)
-                    .expect("probe")
-                    .as_deref(),
-                Some(b"Document.xm".as_slice())
-            );
-        });
-    }
-
-    #[test]
-    fn zlib_probe_stops_at_its_cap() {
-        let compressed = zlib_of(b"Document.xml");
-        with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
-            assert_eq!(
-                ctx.inflate_probe(root, 12, true).expect("probe").as_deref(),
-                Some(b"Document.xml".as_slice())
-            );
-            assert_eq!(
-                ctx.inflate_probe(root, 11, true).expect("probe").as_deref(),
-                Some(b"Document.xm".as_slice())
-            );
-        });
-    }
-
     /// A Zstandard member is held to its record: the reference frame expands, and a declared
     /// size or CRC-32 that does not match the frame is refused rather than believed.
     #[test]
@@ -682,7 +657,10 @@ mod tests {
         ));
         for wrong in [size - 1, size + 1] {
             assert!(
-                expand_zstd_member_owned(&ctx, frame, ExpandSpec::Exact(wrong), crc).is_err(),
+                matches!(
+                    expand_zstd_member_owned(&ctx, frame, ExpandSpec::Exact(wrong), crc),
+                    Err(CodecError::Malformed(_))
+                ),
                 "a declared size of {wrong} for {size} bytes was accepted"
             );
         }

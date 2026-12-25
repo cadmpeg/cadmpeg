@@ -314,7 +314,23 @@ fn transfers_feature_control_frames_and_datums(result: &DecodeResult) {
             assert_eq!(order, expected, "{}", annotation.id.as_str());
         }
     }
-    assert_eq!(pmi.len(), 24);
+    assert_eq!(pmi.len(), 27);
+    let leaders: Vec<_> = pmi
+        .iter()
+        .filter_map(|annotation| match &annotation.definition {
+            PmiDefinition::Presentation(presentation) => Some((annotation, presentation)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(leaders.len(), 3);
+    assert!(leaders
+        .iter()
+        .all(|(annotation, presentation)| !annotation.targets.is_empty()
+            && presentation.text.is_some()));
+    assert!(leaders.iter().any(
+        |(_, presentation)| presentation.text.as_deref() == Some("A<->B")
+            && presentation.semantics.len() == 1
+    ));
     let datum_count = |system: &cadmpeg_ir::ids::PmiId| {
         pmi.iter()
             .find(|annotation| annotation.id == *system)
@@ -374,5 +390,5 @@ fn states_its_annotations_at_geometry_depth(bytes: &[u8], full: &DecodeResult) {
         geometry.report().depth(),
         cadmpeg_core::decode::DecodeDepth::Geometry
     );
-    assert_eq!(geometry.ir().model.pmi.len(), 24);
+    assert_eq!(geometry.ir().model.pmi.len(), 27);
 }

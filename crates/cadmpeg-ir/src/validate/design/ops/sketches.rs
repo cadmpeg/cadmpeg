@@ -17,13 +17,13 @@ use crate::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DerivationMode, DistanceAxis,
     EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
     SketchConstraint, SketchEntity, SketchLoop, SketchPatternDirection, SketchPatternLayout,
-    SketchPlane, SketchRelation, SketchSpace, Spatial, SpatialCurve, TextAlign, TextLayout,
-    TextVerticalBox,
+    SketchPlane, SketchRelation, Spatial, SpatialCurve, TextAlign, TextLayout, TextVerticalBox,
 };
 use crate::design::selection::{BoundaryUse, PickTarget, PrincipalEntity, SketchRegion};
 use crate::math::Vector3;
 use crate::report::check::Finding;
 
+use super::super::names::sketch_layout_coordinates;
 use super::super::records::{DesignRecords, MemberKey};
 use super::super::sketch_shape::{stated_shape, Shape, Shaped};
 
@@ -1451,14 +1451,15 @@ fn check_pattern<S: Space>(
                 );
             }
             for axis in directions {
-                body::check_spacing(
+                body::check_sided_spacing(
                     site,
                     "a sketch pattern direction",
-                    &axis.spacing,
+                    (&axis.spacing, axis.sides.as_ref()),
                     RunKind {
                         fit: false,
                         up_to: false,
                     },
+                    false,
                     findings,
                 );
                 match &axis.direction {
@@ -1471,45 +1472,33 @@ fn check_pattern<S: Space>(
             }
         }
         SketchPatternLayout::Circular {
-            center, spacing, ..
+            center,
+            spacing,
+            sides,
         } => {
             ops.operand(center, findings);
-            body::check_spacing(
+            body::check_sided_spacing(
                 site,
                 "a circular sketch pattern",
-                spacing,
+                (spacing, sides.as_ref()),
                 RunKind {
                     fit: true,
                     up_to: false,
                 },
+                false,
                 findings,
             );
         }
         SketchPatternLayout::Native(_) => {}
     }
+    body::check_indices(
+        site,
+        sketch_layout_coordinates(&pattern.layout).as_ref(),
+        pattern.instances.iter().map(|instance| &instance.index),
+        findings,
+    );
     let mut placed = BTreeSet::new();
-    let mut indices = BTreeSet::new();
     for instance in &pattern.instances {
-        if !indices.insert(&instance.index.0) {
-            ops.refuse(
-                findings,
-                crate::rule!(
-                    "design.sketch-pattern-instance-index-repeats",
-                    "sketch pattern instance index {:?} repeats",
-                    instance.index.0
-                ),
-            );
-        }
-        if instance_in_counts(&pattern.layout, &instance.index) == Some(false) {
-            ops.refuse(
-                findings,
-                crate::rule!(
-                    "design.sketch-pattern-instance-index-lies-outside",
-                    "sketch pattern instance index {:?} lies outside its layout's runs",
-                    instance.index.0
-                ),
-            );
-        }
         let suppressed = instance.suppressed == Some(true);
         if !suppressed && instance.entities.len() != pattern.seeds.len() {
             ops.refuse(
@@ -1535,32 +1524,6 @@ fn check_pattern<S: Space>(
                 );
             }
         }
-    }
-}
-
-/// Whether a sketch pattern instance index has one coordinate per run of the
-/// layout, each in its run's coordinate range (§6.5, Coordinate range), the
-/// seed first. `None` for a `Native` layout, which states no runs.
-fn instance_in_counts<S: SketchSpace>(
-    layout: &SketchPatternLayout<S>,
-    index: &crate::design::names::InstanceIndex,
-) -> Option<bool> {
-    use super::super::names::seed_first_run_admits;
-    let coordinates = &index.0;
-    match layout {
-        SketchPatternLayout::Linear { directions } => Some(
-            coordinates.len() == directions.len()
-                && coordinates.iter().zip(directions).all(|(value, axis)| {
-                    seed_first_run_admits(&axis.spacing, axis.sides.as_ref(), i64::from(*value))
-                }),
-        ),
-        SketchPatternLayout::Circular { spacing, sides, .. } => {
-            Some(match coordinates.as_slice() {
-                [value] => seed_first_run_admits(spacing, sides.as_ref(), i64::from(*value)),
-                _ => false,
-            })
-        }
-        SketchPatternLayout::Native(_) => None,
     }
 }
 

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use cadmpeg_core::convert::f32_from_f64;
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     lowering::lowering_report, output_empty, stale_current_geometry, without_faces_and_bodies,
@@ -15,6 +16,7 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::products::{Absence, Occurrence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::ProperRigidTransform;
 
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::loss::FreecadLossCode;
@@ -88,51 +90,14 @@ pub(super) fn placement(
     property: &str,
     transform: Transform,
 ) -> Result<(), CodecError> {
-    if !transform.is_proper_rigid() {
-        return Err(CodecError::NotImplemented(
-            "FCStd placement requires a proper rigid transform".to_owned(),
-        ));
-    }
-    let rows = transform.affine_rows();
-    let trace = rows[0][0] + rows[1][1] + rows[2][2];
-    let quaternion = if trace > 0.0 {
-        let scale = (trace + 1.0).sqrt() * 2.0;
-        [
-            (rows[2][1] - rows[1][2]) / scale,
-            (rows[0][2] - rows[2][0]) / scale,
-            (rows[1][0] - rows[0][1]) / scale,
-            scale / 4.0,
-        ]
-    } else {
-        let dominant = if rows[0][0] > rows[1][1] && rows[0][0] > rows[2][2] {
-            0
-        } else if rows[1][1] > rows[2][2] {
-            1
-        } else {
-            2
-        };
-        let next = (dominant + 1) % 3;
-        let last = (dominant + 2) % 3;
-        let scale =
-            (1.0 + rows[dominant][dominant] - rows[next][next] - rows[last][last]).sqrt() * 2.0;
-        let mut quaternion = [0.0; 4];
-        quaternion[dominant] = scale / 4.0;
-        quaternion[next] = (rows[next][dominant] + rows[dominant][next]) / scale;
-        quaternion[last] = (rows[last][dominant] + rows[dominant][last]) / scale;
-        quaternion[3] = (rows[last][next] - rows[next][last]) / scale;
-        quaternion
-    };
+    let rigid = ProperRigidTransform::new(transform).ok_or_else(|| {
+        CodecError::NotImplemented("FCStd placement requires a proper rigid transform".to_owned())
+    })?;
+    let [[.., px], [.., py], [.., pz]] = transform.affine_rows();
+    let [real, i, j, k] = rigid.quaternion();
     let attributes = ["Px", "Py", "Pz", "Q0", "Q1", "Q2", "Q3"]
         .into_iter()
-        .zip([
-            rows[0][3],
-            rows[1][3],
-            rows[2][3],
-            quaternion[0],
-            quaternion[1],
-            quaternion[2],
-            quaternion[3],
-        ])
+        .zip([px, py, pz, i, j, k, real])
         .map(|(key, number)| (key, number.to_string()))
         .collect::<Vec<_>>();
     builder.add_property(
@@ -144,13 +109,19 @@ pub(super) fn placement(
     Ok(())
 }
 
-pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
-    synthesize(input).map(|written| written.body)
+pub(super) fn plan(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+) -> Result<ExportBody, CodecError> {
+    synthesize(ctx, input).map(|written| written.body)
 }
 
 /// Writes a document of which `FreeCAD` can hold each body with all its faces.
-pub(super) fn plan_every_body(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
-    let written = synthesize(input)?;
+pub(super) fn plan_every_body(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+) -> Result<ExportBody, CodecError> {
+    let written = synthesize(ctx, input)?;
     match written.first_refused {
         Some(refused) => Err(CodecError::NotImplemented(refused)),
         None => Ok(written.body),
@@ -160,11 +131,12 @@ pub(super) fn plan_every_body(input: EncodeInput<'_>) -> Result<ExportBody, Code
 /// Writes the evaluated bodies and the product structure of a design whose
 /// history has no `FreeCAD` form for `reason`, and reports the history as lost.
 pub(super) fn plan_without_history(
+    ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     reason: &str,
 ) -> Result<ExportBody, CodecError> {
     let ir = input.ir;
-    let mut body = plan(input)?;
+    let mut body = plan(ctx, input)?;
     let mut losses = vec![FreecadLossCode::WriterHistoryOmitted.note(format!(
         "FCStd export leaves out the design history: {reason}"
     ))];
@@ -187,7 +159,7 @@ struct Synthesis {
 
 const OUT_OF_PRODUCT: &str = "every component that places it is out of the product";
 
-fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
+fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
     let ir = input.ir;
     let display = cadmpeg_ir::display::DisplayIndex::of(ir);
     let presence = Presence::new(ir);
@@ -197,6 +169,7 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         Cow::Borrowed(ir)
     } else {
         Cow::Owned(without_faces_and_bodies(
+            ctx,
             ir,
             &BTreeSet::new(),
             &absent_bodies,
@@ -204,6 +177,7 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         )?)
     };
     let (complete, mut losses) = match without_partial_topology(
+        ctx,
         &present,
         "FCStd",
         "its shells are written as a compound",

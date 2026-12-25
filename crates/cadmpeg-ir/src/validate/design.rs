@@ -159,6 +159,7 @@ pub(super) fn check_design<'a>(
     sheet_metal::check(&index, findings);
     selections::check_dependency_cycles(&index, findings);
     let states = matchers.states();
+    states.check_read()?;
     membership::check(&index, states, findings);
     joins::check(&index, states, findings);
     names::check(ctx, &index, states, &held, findings)?;

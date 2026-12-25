@@ -4,8 +4,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use super::super::names::derived_kinds;
-use crate::design::names::{NameKind, TopoName};
+use crate::design::names::NameKind;
 use crate::design::selection::{
     Keyed, MemberOrder, PickTarget, Picked, Picks, PrincipalEntity, Selection, SelectionRule,
 };
@@ -58,19 +57,9 @@ const fn name_kind(kind: NameKind) -> &'static str {
     }
 }
 
-/// The derived kind of a name (§5.7). `None` for a `Merged` name with no
-/// members or with members of several kinds.
-fn kind_of(name: &TopoName) -> Option<NameKind> {
-    let kinds = derived_kinds(name);
-    match kinds.first() {
-        Some(kind) if kinds.len() == 1 => Some(*kind),
-        _ => None,
-    }
-}
-
 pub(in crate::validate) fn class(pick: &Picked) -> Class {
     match &pick.target {
-        PickTarget::Entity(name) => kind_of(name).map_or(Class::Unknown, Class::Name),
+        PickTarget::Entity(name) => name.kind().map_or(Class::Unknown, Class::Name),
         PickTarget::Sketch(_) => Class::Sketch,
         PickTarget::SketchEntity(_) => Class::SketchEntity,
         PickTarget::SpatialSketchEntity(_) => Class::SpatialSketchEntity,

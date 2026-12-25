@@ -14,7 +14,7 @@ use std::num::NonZeroU32;
 
 use crate::curve::CurveTopologyRow;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Side {
     /// The `F0`/`E0` suffix side.
     Zero,
@@ -53,7 +53,7 @@ impl serde::Serialize for Side {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct HalfEdgeId {
     pub(crate) curve_id: u32,
     pub(crate) side: Side,
