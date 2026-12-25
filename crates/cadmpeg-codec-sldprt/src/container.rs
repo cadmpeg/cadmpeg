@@ -113,11 +113,6 @@ fn nibble_swap_name(raw: &[u8]) -> Option<String> {
     String::from_utf8(raw.iter().map(|byte| byte.rotate_left(4)).collect()).ok()
 }
 
-/// The admitted name of one compressed block.
-///
-/// Anonymous blocks retain a generated source owner while keeping their
-/// section classification absent. Named and anonymous blocks therefore share
-/// one owning value instead of carrying two writable copies of the name.
 #[derive(Debug, Clone)]
 pub(crate) enum BlockName {
     Named(cadmpeg_ir::StreamName),
@@ -176,7 +171,6 @@ pub(crate) struct CacheCell {
     pub(crate) name: String,
 }
 
-/// One named stream in a Compound File Binary container.
 #[derive(Debug, Clone)]
 pub(crate) struct CompoundStream {
     pub(crate) path: cadmpeg_ir::StreamName,
@@ -200,7 +194,6 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) blocks: Vec<Block>,
     pub(crate) directory: Vec<DirectoryEntry>,
     pub(crate) cache_cells: Vec<CacheCell>,
-    /// Named streams when the source uses the Compound File Binary envelope.
     pub(crate) compound_streams: Vec<CompoundStream>,
     pub(crate) solidworks: SolidWorksEnvelopeScan,
     /// Parts the scan could not read (spec §3.3), in file order.
@@ -1468,12 +1461,6 @@ pub(crate) fn is_site_body_stream(
             && crate::parasolid::stream_kind(header) != DescriptionKind::Mesh)
 }
 
-/// Select the unique Parasolid partition stream for the active configuration.
-///
-/// The selector is shared by native and Compound File Binary envelopes. A
-/// body stream is admissible only when its source name and header identify it
-/// as a non-ghost, non-deltas partition. A manifest or explicit source index
-/// narrows the candidates; with no index exactly one candidate is required.
 pub(crate) fn select_active_parasolid_site<'a>(
     scan: &'a ContainerScan<'_>,
 ) -> Option<ActiveParasolidSite<'a>> {

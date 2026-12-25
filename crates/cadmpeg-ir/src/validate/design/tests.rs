@@ -141,7 +141,6 @@ fn timeline(features: Vec<Feature>) -> CadIr {
     ir
 }
 
-/// The plane b, offset 10 mm from `picks` at `anchor`.
 fn offset_plane(anchor: Value, picks: Vec<Value>) -> Feature {
     feature(
         "b",

@@ -43,7 +43,6 @@ pub(super) enum SketchCurve {
         major_radius: Length,
         minor_radius: Length,
         bounds: Option<[Angle; 2]>,
-        /// The element stores the smaller radius as its major radius.
         turned: bool,
     },
     Hyperbola {
@@ -62,7 +61,6 @@ pub(super) enum SketchCurve {
     Nurbs {
         curve: PcurveNurbs,
     },
-    /// The element's class, where it stores no curve the decoder reads.
     Native {
         native_kind: NonBlankString,
     },

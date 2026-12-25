@@ -165,21 +165,17 @@ pub(crate) fn skip_lp_u32_bytes(bytes: &[u8], at: &mut usize) -> Option<()> {
 /// "**References.**").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Reference<G, L> {
-    /// The null reference.
     Null,
-    /// A target in the current segment.
     Local {
         target: u64,
         inline_type_guid: Option<G>,
     },
-    /// A target in another segment.
     CrossSegment {
         target: u64,
         inline_type_guid: Option<G>,
         segment: u32,
         asset_guid: Option<L>,
     },
-    /// A named target in another document.
     CrossDocument {
         target: u64,
         inline_type_guid: Option<G>,
@@ -334,7 +330,6 @@ pub(crate) fn take_reference_lossless<'a>(
     Some(reference)
 }
 
-/// Byte width of a same-segment reference that carries an inline type GUID.
 pub(crate) const TYPED_LOCAL_REFERENCE_LEN: usize = 51;
 
 /// The u32 target and type GUID of the typed local reference that occupies

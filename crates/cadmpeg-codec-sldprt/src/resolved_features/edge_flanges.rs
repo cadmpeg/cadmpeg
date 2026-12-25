@@ -42,17 +42,13 @@ const REFERENCE_MARK: [u8; 16] = [
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Position {
-    /// The material of the flange lies inside the plane of the picked edge.
     MaterialInside,
-    /// The material of the flange lies outside that plane.
     MaterialOutside,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Datum {
-    /// The intersection of the outer faces of the sheet and the flange.
     OuterSharp,
-    /// The intersection of their inner faces.
     InnerSharp,
 }
 

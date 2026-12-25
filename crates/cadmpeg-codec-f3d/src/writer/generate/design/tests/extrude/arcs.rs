@@ -42,7 +42,6 @@ use super::{
 #[derive(Clone, Copy)]
 enum Draw {
     Line([f64; 2], [f64; 2]),
-    /// Counterclockwise from `angles[0]` to `angles[1]`.
     Arc {
         center: [f64; 2],
         radius: f64,
@@ -237,8 +236,6 @@ fn a_square_hole_runs_clockwise_from_the_hole_start() {
     );
 }
 
-/// Loops that hold arcs meet where the arcs, not their whole circles, come
-/// within the tolerance of another loop.
 #[test]
 fn loops_with_arcs_that_cross_or_touch_are_refused() {
     let id = feature_id("arcmeet");
@@ -296,8 +293,6 @@ fn loops_with_arcs_that_cross_or_touch_are_refused() {
     );
 }
 
-/// Each case at `gap` from an arc of the other loop: within the tolerance
-/// the loops meet, at twice the tolerance the profile has a hole.
 fn meets_by_gap(name: &str, case: impl Fn(f64) -> Vec<Draw>) {
     let id = feature_id(name);
     let sketch = sketch_id(name);
@@ -357,8 +352,6 @@ fn a_line_beside_an_arc_meets_it() {
     });
 }
 
-/// The corner where the two arcs of a lens hole meet lies beside the
-/// exterior circle.
 #[test]
 fn an_arc_end_beside_an_arc_meets_it() {
     meets_by_gap("arcarc", |gap| {
@@ -712,7 +705,6 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
 #[derive(Clone, Copy)]
 pub(super) enum Stroke {
     Line([f64; 2], [f64; 2]),
-    /// Counterclockwise from the first angle to the second, in radians.
     Arc([f64; 2], f64, [f64; 2]),
 }
 

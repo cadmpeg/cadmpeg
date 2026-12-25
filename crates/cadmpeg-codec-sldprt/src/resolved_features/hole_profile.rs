@@ -48,7 +48,6 @@ pub(crate) enum HoleHead<L = PositiveLength, A = InteriorAngle> {
         diameter: L,
         angle: A,
     },
-    /// A cylindrical recess that a cone enters.
     Counterdrill {
         diameter: L,
         depth: L,
@@ -60,7 +59,6 @@ pub(crate) enum HoleHead<L = PositiveLength, A = InteriorAngle> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum HoleTip<A = InteriorAngle> {
     Flat,
-    /// A drill point of this included angle.
     Point(A),
 }
 
@@ -149,7 +147,6 @@ pub(crate) fn display_length(_: &str, text: &str) -> Option<PositiveLength> {
     parse_positive_dimension_length_mm(text)
 }
 
-/// The kind of value that a dimension of a hole profile shows.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum SizeKind {
     Diameter,
@@ -157,26 +154,17 @@ enum SizeKind {
     Angle,
 }
 
-/// The sizes that the dimensions of the profile sketch of a hole show, each value once.
 #[derive(Default)]
 pub(crate) struct ProfileSizes<'a> {
-    /// What each size is, in the order of the dimensions.
     order: Vec<SizeKind>,
-    /// The diameters in increasing order.
     pub(super) diameters: Vec<Shown<'a, PositiveLength>>,
-    /// The lengths in increasing order.
     pub(super) lengths: Vec<Shown<'a, PositiveLength>>,
-    /// The angles below a half turn in increasing order.
     pub(super) angles: Vec<Shown<'a, InteriorAngle>>,
-    /// Whether a drill point angle of a half turn makes the bottom flat.
     pub(super) flat_bottom: bool,
 }
 
-/// The largest difference of two lengths, in millimetres, that are one size.
 const SAME_LENGTH_MM: f64 = 1.0e-9;
-/// The largest difference of two angles, in radians, that are one size.
 const SAME_ANGLE_RAD: f64 = 1.0e-12;
-/// The most sizes of one kind that a hole form has.
 const KIND_SIZES: usize = 3;
 
 /// Adds the value `shown` to `sizes`. A size that is there already within `tolerance` then names no
@@ -199,9 +187,6 @@ fn add_size<'a, Q: Copy + Into<f64>>(
 }
 
 impl<'a> ProfileSizes<'a> {
-    /// The sizes that `profile` shows in its listed dimensions, or in all its parameters where it
-    /// lists none. `length` reads the length that a dimension shows, by its name and its text.
-    /// `None` where a length is not read or no hole form has so many sizes.
     pub(crate) fn of(
         profile: &'a Feature,
         length: &impl Fn(&str, &str) -> Option<PositiveLength>,
@@ -262,7 +247,6 @@ impl<'a> ProfileSizes<'a> {
         Some(())
     }
 
-    /// The hole that the sizes alone state.
     pub(crate) fn drawn_hole(&self) -> Option<DrawnHole<'a>> {
         use SizeKind::{Angle, Diameter, Length};
         match (&self.diameters[..], &self.lengths[..], &self.angles[..]) {

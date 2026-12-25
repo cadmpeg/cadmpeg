@@ -330,8 +330,6 @@ fn chamfer(parameters: &Value) -> Vec<u8> {
     })
 }
 
-/// The flip and the side assumption of the first set of a chamfer with the
-/// parameters `parameters`.
 fn chamfer_side(parameters: &Value) -> (Value, bool) {
     let result = decode(&chamfer(parameters));
     let operation = design_operation(result.ir(), "Corner round");
@@ -424,7 +422,6 @@ fn tangent_propagation_is_a_rule_on_the_selected_edges() {
     }
 }
 
-/// The design parameter `native` of the decode of `bytes`, and the decode.
 fn design_parameter(bytes: &[u8], native: &str) -> (Value, cadmpeg_ir::codec::DecodeResult) {
     let result = decode(bytes);
     let parameter = wire(&result)["design"]["parameters"]

@@ -44,9 +44,7 @@ pub(crate) fn hole_point_data_frame(index: u32) -> Vec<u8> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum PointDataRow {
-    /// In the type table of the scope's own Design stream.
     InStream,
-    /// In the type table of another Design stream.
     OtherStream,
 }
 

@@ -40,15 +40,11 @@ fn circular(slots: Vec<crate::pmdc::PmDcReference>) -> PmDcPatternFeature {
     )
 }
 
-/// A circular pattern of three instances whose last tail word is the
-/// unqualified `word`, projected with the losses of the result.
 fn project_with_count_word(word: u32) -> (bool, Vec<String>) {
     let (operation, losses) = project_with(word, &pattern::Operands::default());
     (operation.is_some(), losses)
 }
 
-/// The operation and the losses of that pattern. Record 60 holds a
-/// dimensionless parameter of value 3.
 fn project_with(word: u32, operands: &pattern::Operands) -> (Option<Operation>, Vec<String>) {
     let mut slots = vec![reference(0); 6];
     slots.extend([87, 71, 72, 86].map(reference));

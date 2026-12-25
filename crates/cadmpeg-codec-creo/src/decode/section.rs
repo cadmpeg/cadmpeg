@@ -54,13 +54,11 @@ pub(super) enum SectionGeometry {
     Nurbs {
         curve: PcurveNurbs,
     },
-    /// A curve whose record the decoder frames and does not solve.
     Native {
         native_kind: NonBlankString,
     },
 }
 
-/// A line direction longer than machine epsilon.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct LineDirection(FinitePoint2);
 

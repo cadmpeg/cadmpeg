@@ -23,9 +23,7 @@ pub(crate) struct Size {
 }
 
 pub(crate) enum Shape {
-    /// The sizes along the axes of the frame.
     Box([Size; 3]),
-    /// A cylinder along the z axis of the frame.
     Cylinder {
         diameter: Size,
         height: Size,
@@ -33,8 +31,6 @@ pub(crate) enum Shape {
     Sphere {
         diameter: Size,
     },
-    /// A torus about the z axis of the frame. The record of `major` measures
-    /// the circle that `position` names.
     Torus {
         major: Size,
         minor: Size,
@@ -157,7 +153,6 @@ pub(crate) fn read(
     })
 }
 
-/// The frame of a torus in model space.
 fn torus_frame(
     scope: &DesignParameterScope,
     stored: &DesignTorusPrimitive,
@@ -203,15 +198,12 @@ fn torus_frame(
 const FLAGS_ASSUMED: &str = "uses its stored support frame despite unresolved placement flags";
 const IDENTITY_ASSUMED: &str = "applies an identity support frame because its placement construction has no unique usable frame";
 
-/// What a primitive's support frame rests on.
 enum Support {
     Settled,
     FlagsAssumed,
-    /// No usable frame: the identity stands in for it.
     Identity,
 }
 
-/// `local` in the support frame of the placement construction at `record`.
 fn supported(
     scope: &DesignParameterScope,
     record: Option<u32>,
@@ -231,9 +223,6 @@ fn supported(
         })
 }
 
-/// The frame of a box in model space and the record of its support. The frame
-/// that the box stores lies in its support frame, and the planar offsets move
-/// the corner along the axes of the stored frame.
 fn box_frame(
     scope: &DesignParameterScope,
     stored: &DesignBoxPrimitive,

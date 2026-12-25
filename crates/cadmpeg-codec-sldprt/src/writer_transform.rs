@@ -39,18 +39,11 @@ struct Moves {
 
 #[derive(Debug, Default)]
 pub(crate) struct Restated {
-    /// The fit tolerance of each carrier that had a construction and is the
-    /// solved form of it now, where the construction states one.
     pub(crate) fit_tolerances: HashMap<String, FitTolerance>,
     pub(crate) coedges: Vec<String>,
 }
 
 impl Moves {
-    /// Moves the records of `geometry`. A constructed carrier becomes its
-    /// solved form, because its construction names carriers that stay in
-    /// place. Also returns the identities of the constructions and the curves
-    /// that a carrier or a coedge gave up. The error comes with the identity
-    /// of the record that has no placed form.
     fn apply(
         self,
         geometry: &mut Topology,

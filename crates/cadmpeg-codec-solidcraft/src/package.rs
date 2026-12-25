@@ -32,19 +32,12 @@ const BLOB_DIGEST_LEN: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum BlobKind {
-    /// STEP Part 21 text of an import feature.
     Step,
-    /// `SCMESH` triangle mesh of a mesh import.
     Mesh,
-    /// PNG canvas image.
     Png,
-    /// JPEG canvas image.
     Jpeg,
-    /// `SCPNTS` point cloud.
     Points,
-    /// Radiance HDR environment image.
     Hdr,
-    /// Opaque render texture.
     Texture,
 }
 
@@ -106,31 +99,18 @@ impl BlobName {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MemberRole {
-    /// `container.json`.
     Marker,
-    /// `document.json`.
     Document,
-    /// `drawing.json`.
     Drawing,
-    /// A well-formed blob name.
     Blob(BlobName),
-    /// `cache/model.json`.
     ModelManifest,
-    /// `cache/bodies.bin`.
     ModelBodies,
-    /// `cache/preview.json` or `cache/preview.bin`.
     Preview,
-    /// `cache/thumbnail.png`.
     Thumbnail,
-    /// `cache/thumbnail.json`.
     ThumbnailKey,
-    /// Another `cache/` member.
     Cache,
-    /// A `plugins/` member.
     Plugin,
-    /// A `provenance/` member.
     Provenance,
-    /// Any other member.
     Other,
 }
 
@@ -180,15 +160,10 @@ impl MemberRole {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Marker {
-    /// Exactly `{"format":"solidcraft-container/1"}`.
     Design,
-    /// Exactly `{"format":"solvecraft-container/1"}`.
     DraftDesign,
-    /// A version 1 marker with `"content":"drawing"`.
     Drawing,
-    /// Any other marker, or a marker that does not parse, as its text.
     Other(String),
-    /// The package has no marker member.
     Absent,
 }
 
@@ -290,8 +265,6 @@ impl<'a> Package<'a> {
         self.archive.open(ctx, name)
     }
 
-    /// The bytes of the member `name` names, `None`
-    /// when the archive holds no such member or its content does not expand.
     pub(crate) fn readable_member(
         &self,
         ctx: &DecodeContext<'a>,
@@ -307,7 +280,6 @@ impl<'a> Package<'a> {
         }
     }
 
-    /// The stored bytes of member `name`, at their offsets in the package.
     pub(crate) fn stored(&self, name: &str) -> Result<View<'a>, CodecError> {
         self.archive.stored_member(self.root, name)
     }

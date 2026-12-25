@@ -101,8 +101,6 @@ fn an_attempt_that_does_not_fit_leaves_the_reader_where_it_was() {
     assert_eq!(reader.p, 2);
 }
 
-/// A feature's block points back to its child features or holds them. Another object in it is no
-/// child.
 #[test]
 fn a_feature_keeps_the_numbers_of_its_children() {
     crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
@@ -124,8 +122,6 @@ fn a_feature_keeps_the_numbers_of_its_children() {
     });
 }
 
-/// The mark record of a fillet or a chamfer writes the first of its object lists. The lists of
-/// another class are not kept.
 #[test]
 fn a_fillet_keeps_what_the_members_of_its_lists_name() {
     let ctx = service_decode_context();
@@ -160,8 +156,6 @@ fn a_fillet_keeps_what_the_members_of_its_lists_name() {
     assert_eq!(read(&["Fillet_c", "edgeRadiusObject_c"]), []);
 }
 
-/// An edge radius object names its length parameter and its edge. An object with two length
-/// parameters is not kept.
 #[test]
 fn an_edge_radius_object_names_its_dimension_and_its_edge() {
     let ctx = service_decode_context();

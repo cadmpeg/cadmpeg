@@ -337,9 +337,6 @@ fn a_one_clause_recipe_whose_fan_the_edge_does_not_match_stays_assumed() {
     }
 }
 
-/// The axis recipe of a circular pattern names an edge that the pattern keeps.
-/// Its first prefix reference is the edge, and its clause names the two faces
-/// after it.
 #[test]
 fn the_axis_recipe_of_a_circular_pattern_binds_the_closed_edge_that_the_pattern_keeps() {
     let program = [

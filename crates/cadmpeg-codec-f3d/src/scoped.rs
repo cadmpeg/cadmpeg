@@ -52,7 +52,6 @@ mod sequential {
             F: FnOnce() -> T + Send + 'scope,
             T: Send + 'scope,
         {
-            // `&self` is `std::thread::scope`'s own signature.
             let Self { scope: _, env: _ } = self;
             ScopedJoinHandle {
                 result: Ok(work()),

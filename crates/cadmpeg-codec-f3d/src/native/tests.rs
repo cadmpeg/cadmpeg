@@ -1049,8 +1049,6 @@ fn generated_parameterized_revision_loft_surface_round_trips() {
 
 #[test]
 fn revision_loft_member_omits_the_asm_integer_in_an_early_save_format_stream() {
-    // Save format 22600: the constraint subdata follows the first flag with no
-    // ASM integer between them.
     let smbh = with_save_format(
         synthetic_revision_surface_smbh("loft_spl_sur", |surface| {
             push_revision_loft_body(surface, 1, None, push_revision_surface_tail);

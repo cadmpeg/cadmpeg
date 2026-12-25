@@ -128,7 +128,6 @@ pub fn surface_values(
                     "{label} compact torus carriers require major > minor > 0"
                 )));
             }
-            // A negative major radius states the reversed parameter frame.
             let stated_major = if torus_surface.parameter_frame_reversed() {
                 -major_radius
             } else {

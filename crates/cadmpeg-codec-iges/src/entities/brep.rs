@@ -240,24 +240,10 @@ type ResolvedPcurveUses = Vec<(PcurveGeometry, [f64; 2])>;
 
 #[derive(Clone)]
 struct ResolvedPcurve {
-    /// The geometry and the parameter range it covers.
     use_: (PcurveGeometry, [f64; 2]),
     ends: (FinitePoint3, FinitePoint3),
 }
 
-/// Pcurves one body resolved, keyed by (pcurve sequence, support surface
-/// sequence).
-///
-/// While one body projects, the source model is not mutated and the length
-/// factor and global resolution are fixed, so a resolution depends only on
-/// the key, and a pcurve that many uses share pays its [`MAX_BEZIER_BLENDS`]
-/// elevation and its end-point evaluation at most twice. A key first records
-/// that it was resolved and keeps the result from its second resolution on,
-/// so a pcurve with one use is not retained. Only resolved pcurves are kept:
-/// one without a carrier or finite end points abandons the body, so that
-/// answer is never asked for twice.
-///
-/// [`MAX_BEZIER_BLENDS`]: super::nurbs_controls::MAX_BEZIER_BLENDS
 type BodyPcurves = BTreeMap<(u32, u32), Option<ResolvedPcurve>>;
 
 struct BodyPcurveIndexes<'a> {

@@ -16,7 +16,6 @@ use cadmpeg_ir::design::selection::Picks;
 struct Projection {
     scope: DesignParameterScope,
     operation: FeatureOperation,
-    /// The members of the decoded face group the motion marks.
     group_members: Option<Vec<i64>>,
     losses: Vec<cadmpeg_ir::report::loss::LossKind>,
 }

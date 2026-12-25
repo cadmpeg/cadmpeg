@@ -32,13 +32,10 @@ pub(crate) struct FeaturesArgs {
     pub(super) file: FileArg,
     #[arg(long)]
     pub(super) json: bool,
-    /// Resource-limit profile of the read and of the scan.
     #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
     limits: LimitProfile,
-    /// Override the profile's maximum number of physical input bytes.
     #[arg(long)]
     max_input_bytes: Option<u64>,
-    /// Treat the input as this native format.
     #[arg(long, visible_alias = "from", value_parser = crate::input_format::native_input_parser())]
     input_format: Option<&'static cadmpeg_registry::NativeDescriptor>,
 }

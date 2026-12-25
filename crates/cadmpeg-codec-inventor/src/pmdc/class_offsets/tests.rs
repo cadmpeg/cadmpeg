@@ -23,7 +23,6 @@ fn enumeration_v15() -> Vec<u8> {
     bytes
 }
 
-/// The same record with its class-offset words at 6, 18, 30, 34, 38, and 46.
 fn enumeration_marked() -> Vec<u8> {
     let plain = enumeration_v15();
     let mut bytes = Vec::new();
@@ -66,8 +65,6 @@ fn a_position_without_its_own_offset_keeps_the_stored_bytes() {
     assert!(retained_ranges(type_id(EXTENT), 13, &marked).is_none());
 }
 
-/// Inserts a class-offset word at each of `positions`, given in the marked
-/// record, into `plain`.
 fn mark(plain: &[u8], positions: &[usize]) -> Vec<u8> {
     let mut marked = Vec::new();
     let mut source = plain.iter().copied();
@@ -81,8 +78,6 @@ fn mark(plain: &[u8], positions: &[usize]) -> Vec<u8> {
     marked
 }
 
-/// A segment-major-10 planar sketch with its class-offset words: the count
-/// value is a u16.
 #[test]
 fn a_segment_major_10_sketch_without_its_words_stores_a_u16_count_value() {
     let mut plain = enumeration_v15()[..22].to_vec();

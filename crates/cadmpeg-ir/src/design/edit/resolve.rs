@@ -63,17 +63,6 @@ impl Design {
         }
     }
 
-    /// The arrangements in force in a configuration of a scope, at most one
-    /// of each kind: per kind, the one the configuration names, else its
-    /// parent's resolved one, else the one the scope's base names. `None` in
-    /// `configuration` reads the base.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EditError::UnknownConfiguration`] for a configuration the
-    /// design does not hold, [`EditError::ConfigurationCycle`] where the
-    /// configuration's parents form a cycle, and [`EditError::Unstated`] where
-    /// one of them, the scope, or an arrangement in force is marked.
     pub(super) fn arrangements_in_force(
         &self,
         scope: &ProductDefinitionId,

@@ -159,9 +159,6 @@ fn prefixed_legacy_placements_keep_their_owner_key_and_insertion_frame() {
     }
 }
 
-/// The number of occurrences of each external reference, after the target of
-/// the reference. An occurrence names the id of the native record of its
-/// reference.
 fn occurrences_by_reference(decoded: &DecodeResult) -> Vec<String> {
     let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
     let external = decoded
@@ -395,11 +392,8 @@ fn an_own_path_that_repeats_the_insertion_frame_places_its_instance() {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ContainedPath {
-    /// The path states no inline type.
     Untagged,
-    /// The local element states its type inline.
     Inline,
-    /// The root component is that of the design that the placement inserts.
     Nested,
 }
 
@@ -583,8 +577,6 @@ fn deriving_document() -> Vec<u8> {
     )
 }
 
-/// The unreadable scalar of a work axis is a part that the scope of the axis
-/// contains, not the document.
 #[test]
 fn a_derive_source_with_a_given_up_part_of_a_scope_is_merged_with_its_losses() {
     let source =

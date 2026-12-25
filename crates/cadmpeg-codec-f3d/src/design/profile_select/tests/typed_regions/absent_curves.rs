@@ -74,34 +74,22 @@ fn grown() -> Vec<TrackedCurve> {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Form {
-    /// A nested region selection of the sketch-profile operand.
     Nested,
-    /// A profile curve selection of the profile group.
     CurveSelection,
 }
 
 struct Case<'a> {
     form: Form,
     segments: &'a [Segment],
-    /// The loops of one region, each with whether it is the exterior loop.
     loops: &'a [(bool, &'a [Stored])],
-    /// The curves of the exterior loop of a second region.
     second: &'a [Stored],
-    /// Whether the region has itself as its one further region.
     further: bool,
-    /// The curves of the exterior loop of each further region.
     parts: &'a [&'a [Stored]],
     tracked: Vec<TrackedCurve>,
-    /// The curves of the one Sketch loop. Empty when no loop is found.
     profile: &'a [u64],
-    /// The curves that are construction geometry.
     construction: &'a [u64],
-    /// The ends along the X axis of a cap, 3 high, of the state after the
-    /// Extrude. The state before the Extrude is absent.
     cap: Option<(f64, f64)>,
-    /// Whether the scope has a selection group whose members name no curve.
     group: bool,
-    /// Whether another curve of the Sketch has the primary identity of `LEFT`.
     twin: bool,
 }
 
@@ -559,9 +547,6 @@ fn a_run_of_lost_curves_takes_the_run_of_tracked_curves() {
     bound.assert_native();
 }
 
-/// Bind a polygon that lost every second side. The table names both held
-/// neighbours of each replacing side at each of its ends, so each side has two
-/// directions.
 fn bind_two_way_runs(work: &ProfileGeometryWork, runs: u32) -> (Bound, Vec<(u64, bool)>) {
     let sides = 2 * runs;
     let side = |index: u32| 1000 + u64::from(index % sides);
@@ -609,8 +594,6 @@ fn separate_runs_with_two_directions_have_one_reading() {
     assert!(work.losses().is_empty(), "{:?}", work.losses());
 }
 
-/// The readings of one profile share a budget. A reading that the budget does
-/// not cover leaves the profile native, also when another reading closes it.
 #[test]
 fn a_capped_reading_leaves_no_unique_reading() {
     let with_limit = |limit| {
@@ -676,8 +659,6 @@ fn a_lost_curve_without_one_tracked_reading_keeps_the_native_profile() {
     }
 }
 
-/// The ends of a tracked curve name primary identities. Two curves of the
-/// Sketch have the one that the lost curve meets.
 #[test]
 fn a_neighbour_that_shares_its_primary_identity_is_an_assumed_reading() {
     let stored: [Stored; 4] = [
@@ -771,8 +752,6 @@ fn a_cap_of_the_picked_parts_comes_before_their_outline() {
     }
 }
 
-/// A lost curve that only one part lists, or lists with another piece or in the
-/// same direction, can bound the area.
 #[test]
 fn a_lost_curve_that_two_parts_do_not_share_keeps_the_native_profile() {
     let same_way = right_part((DIVIDER, false, [1, 1]));

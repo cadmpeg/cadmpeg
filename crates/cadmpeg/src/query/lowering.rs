@@ -21,12 +21,9 @@ const PRODUCE: &str =
 
 #[derive(Debug, Args)]
 pub(crate) struct LoweringArgs {
-    /// JSON file, or `-` for standard input.
     file: PathBuf,
-    /// Print one row per freeze boundary instead of one row per source feature.
     #[arg(long, conflicts_with = "json")]
     freeze_boundaries: bool,
-    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
 }
@@ -91,7 +88,6 @@ struct OperationProbe {
 }
 
 impl OperationProbe {
-    /// The family name of a typed or unresolved operation, else the kind.
     fn label(&self) -> &str {
         self.value.as_deref().unwrap_or(&self.kind)
     }

@@ -57,8 +57,6 @@ pub(crate) fn integer_parameter_body(value: u32) -> Vec<u8> {
     body
 }
 
-/// `moPart_c` and `moNodeName_c` declared, then one more name object whose
-/// tag names `name_index`.
 pub(crate) fn part_named_at(name_index: u16) -> Vec<u8> {
     let mut stream = declaration("moPart_c");
     stream.extend_from_slice(&[0, 0]);
@@ -173,7 +171,6 @@ pub(crate) fn sldprt_with_version(resolved: &[u8], version: Option<u32>) -> Vec<
     file
 }
 
-/// A part whose `Config-0` class map types its lane scalar's archive class.
 pub(crate) fn sldprt_with_archive_parameter() -> Vec<u8> {
     sldprt_with_resolved_features(&resolved_features_stream())
 }
@@ -223,7 +220,6 @@ pub(crate) fn read_with<T>(
     read_with_classes(bytes, HashMap::new(), 0, version, read)
 }
 
-/// [`read_with`] with the class map `known` and the map counter at `counter`.
 pub(crate) fn read_with_classes<T>(
     bytes: &[u8],
     known: HashMap<u32, Arc<str>>,
@@ -245,12 +241,10 @@ pub(crate) fn reader_over<'a>(
     crate::carchive::reader::Reader::new(ctx, bytes, 0, std::collections::HashMap::new(), 0, None)
 }
 
-/// Appends a little-endian u32.
 pub(crate) fn put_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-/// Appends an empty `CString`.
 pub(crate) fn put_empty_cstring(bytes: &mut Vec<u8>) {
     bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0]);
 }

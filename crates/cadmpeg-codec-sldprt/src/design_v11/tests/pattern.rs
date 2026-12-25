@@ -40,39 +40,27 @@ mod sketch_lines;
 
 #[derive(Clone, Copy, PartialEq)]
 enum SeedOperand {
-    /// The copy identities of a linear or mirror pattern.
     Copies,
 }
 
 #[derive(Default)]
 struct Stored<'a> {
     property_seeds: Option<&'a str>,
-    /// Which operand of the pattern names the sketch as its seed.
     operand_seed: Option<SeedOperand>,
     operands: PatternOperands<'a>,
-    /// The names of its seed list.
     seeds: Vec<Option<&'a str>>,
-    /// The tail of its axis: a length, a point in metres and a direction.
     axis: Option<[f64; 7]>,
-    /// Whether its axis reference is an `moLineRef_w`.
     axis_line: bool,
     plane_source: bool,
     body_sources: Option<(usize, usize)>,
     body_carrier: Option<PatternBodyCarrier>,
     axis_reference: Option<usize>,
-    /// What the axis reference names.
     axis_entity: Option<WalkedEntity>,
-    /// What its direction references name.
     directions: [Option<WalkedEntity>; 2],
-    /// One face the pattern's object stores.
     face: bool,
-    /// The reverse flags that the walk reads.
     reverse: Option<[bool; 2]>,
-    /// What the plane reference of a body mirror names.
     mirror: Option<WalkedEntity>,
-    /// The sketch lines that its references hold.
     lines: Vec<[f64; 7]>,
-    /// The numbers of the features whose bodies its body list names.
     bodies: Vec<u32>,
 }
 
@@ -424,8 +412,6 @@ fn a_circular_pattern_of_two_directions_has_a_reverse_arm() {
     }
 }
 
-/// A pattern of two directions can also hold the whole angle of each, the count times the step. A
-/// dimension of another angle is none.
 #[test]
 fn a_circular_pattern_of_two_directions_keeps_its_whole_angles() {
     for (whole, kept) in [("60deg", 2), ("70deg", 1)] {
@@ -600,8 +586,6 @@ fn the_seed_list_keeps_an_entry_that_names_no_earlier_feature() {
     });
 }
 
-/// The plane reference of a mirror names a face. A face of an unknown feature
-/// leaves the plane unread.
 #[test]
 fn a_mirror_takes_the_face_that_its_plane_reference_names() {
     let classes = ["moMirrorSolid_c", "moMirrorPattern_c"];

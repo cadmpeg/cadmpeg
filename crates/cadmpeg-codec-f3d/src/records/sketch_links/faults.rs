@@ -9,16 +9,12 @@ use cadmpeg_ir::document::Topology;
 
 use super::{PersistentDesignLink, PersistentSubentityTag};
 
-/// A rule that persistent links or tags break, with the ids of the records.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum LinkFault<'a> {
-    /// The record names no entity of the model that its kind can name.
     Target(&'a str),
-    /// The groups of one owner do not have the numbers 0, 1, 2 in turn.
     Ordinals(Vec<&'a str>),
 }
 
-/// The faults of the persistent links of the bodies of `geometry`.
 pub(crate) fn design_link_faults<'a>(
     geometry: &Topology,
     links: &'a [PersistentDesignLink],
@@ -34,8 +30,6 @@ pub(crate) fn design_link_faults<'a>(
     }))
 }
 
-/// The faults of the tag groups of the faces and edges of `geometry`. A group
-/// on a body outside the current model can name an entity that is not there.
 pub(crate) fn subentity_tag_faults<'a>(
     geometry: &Topology,
     tags: &'a [PersistentSubentityTag],
@@ -59,8 +53,6 @@ pub(crate) fn subentity_tag_faults<'a>(
         if tag.is_past() && held == Some(false) {
             return None;
         }
-        // A target can carry several tag attributes, and each numbers its own
-        // groups.
         Some((
             tag.id.as_str(),
             (held == Some(true)).then_some((&tag.target, tag.attribute_id())),

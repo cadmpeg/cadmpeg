@@ -417,9 +417,6 @@ fn empty_model_maps_do_not_decode_or_blame_a_sketch_snapshot() {
             && loss.code != F3dLossCode::MissingGeometryStream.kind()));
 }
 
-/// A Design stream whose only records are a parameter scope of a native
-/// feature name, an owned parameter, its owner and its companion, under
-/// explicitly empty model-body maps, is an empty design.
 #[test]
 fn a_parameter_only_design_stream_decodes_as_an_empty_design() {
     let snapshot = crate::test_support::smbh_geometry_fixture::synthetic_wire_body_smbh();
@@ -458,8 +455,6 @@ fn a_parameter_only_design_stream_decodes_as_an_empty_design() {
     assert!(decoded.report().geometry_transferred());
 }
 
-/// The final byte of the compact owner trailer has no known meaning. The owner
-/// still binds its parameter, companion and scope.
 #[test]
 fn a_flagged_parameter_owner_binds_its_parameter_with_a_loss() {
     let snapshot = crate::test_support::smbh_geometry_fixture::synthetic_wire_body_smbh();

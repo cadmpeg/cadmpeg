@@ -992,8 +992,6 @@ fn every_sketch_type_round_trips() {
     assert!(report.failures.is_empty(), "{:#?}", report.failures);
 }
 
-/// A planar direction writes `[x, y]` and reads only a unit vector of two
-/// components.
 #[test]
 fn a_planar_direction_is_a_unit_pair() {
     let line = PlanarCurve::InfiniteLine {
@@ -1024,7 +1022,6 @@ fn spline_handles_are_sorted_pairs() {
     assert!(message.contains("stated twice"), "{message}");
 }
 
-/// The keys of the design root's sketch arenas, in the order it writes them.
 const SKETCH_ARENAS: [&str; 6] = [
     "sketches",
     "sketch_entities",

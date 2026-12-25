@@ -42,9 +42,7 @@ pub(super) use swept::{BOOLEAN_FIELD, UNREAD_BOOLEAN};
 #[derive(Default)]
 pub(super) struct Foreign {
     pub(super) definitions: BTreeMap<ProductDefinitionId, ProductDefinition>,
-    /// The feature of each such pick.
     picked: Vec<FeatureId>,
-    /// The features of the picks that name a configuration.
     configured: Vec<FeatureId>,
 }
 
@@ -54,89 +52,45 @@ pub(super) struct Out {
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
     lofts: swept::LoftLosses,
-    /// The sweeps of a generated circle that join the bodies, though no
-    /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
-    /// The body splits taken to keep every piece.
     split_pieces: Vec<FeatureId>,
-    /// The thin extrusions whose corner radius is a native option.
     thin_corners: Vec<FeatureId>,
     body_deletions: Vec<FeatureId>,
-    /// The sweeps whose path runs against some of its curves.
     sweep_paths: Vec<FeatureId>,
     sweep_laws: Vec<FeatureId>,
-    /// The sweeps whose options, which state a thin wall, were not read.
     sweep_walls: Vec<FeatureId>,
-    /// The addressed Drafts whose operand roles come from the wrapper order.
     draft_roles: Vec<FeatureId>,
-    /// The chamfers whose two distances come from the record order.
     chamfer_orders: Vec<FeatureId>,
-    /// The chamfers of several edges whose reference faces follow that of one.
     chamfer_references: Vec<FeatureId>,
-    /// The chamfers whose reference face rests on the flag byte of their edge.
     chamfer_flags: Vec<FeatureId>,
-    /// The chamfers whose edges are the edge references of their mark
-    /// records.
     chamfer_record_edges: Vec<FeatureId>,
     pub(super) configuration_conflicts: std::collections::HashSet<String>,
     pub(super) bound: Vec<(ParameterId, ValueKind)>,
     pub(super) conic_ratio: Vec<ParameterId>,
-    /// The fillets that name no `D1` among several dimensions.
     fillet_radii: Vec<FeatureId>,
-    /// The operands that a feature's record states and the operation does
-    /// not.
     unread: Vec<(FeatureId, &'static str)>,
-    /// The features that pick what the decoder does not resolve.
     native: Vec<FeatureId>,
     pub(super) foreign: Foreign,
-    /// The holes whose start face a face reference of the placement sketch
-    /// names, where the decoder cannot measure that face against the
-    /// placement.
     unmeasured_hole_starts: Vec<FeatureId>,
-    /// The holes whose start face the datum plane that the placement sketch
-    /// names supplies.
     datum_hole_starts: Vec<FeatureId>,
-    /// The holes whose start face the plane of the placement sketch supplies.
     plane_starts: Vec<FeatureId>,
-    /// The holes whose start face the one face of the stored body that holds
-    /// every point of a 3D position sketch supplies.
     point_starts: Vec<FeatureId>,
-    /// The holes that store body identifiers beside the bodies that they name.
     hole_body_ids: Vec<FeatureId>,
-    /// The holes whose bodies the chains of their identifiers give.
     hole_chains: Vec<FeatureId>,
-    /// The holes whose own faces in the stored solid pass through some but
-    /// not all of their position-sketch points.
     hole_positions: Vec<FeatureId>,
-    /// The holes whose own faces pass through every point of their position
-    /// sketch that no curve uses, and through no other point.
     free_positions: Vec<FeatureId>,
-    /// The patterns whose seeds the hops of their copy faces name.
     face_named_seeds: Vec<FeatureId>,
-    /// The linear and mirror patterns whose seeds no copy face names, so the
-    /// copy identities name them.
     copied_seeds: Vec<FeatureId>,
-    /// The features whose object names their bodies beside the stored
-    /// identifiers or paths of bodies.
     named_bodies: Vec<FeatureId>,
-    /// The patterns whose copy faces name a producer that no single earlier
-    /// history record carries, so the roster omits that entry.
     partly_named_seeds: Vec<FeatureId>,
-    /// The circular patterns whose stored copies contradict the axis that
-    /// their objects state.
     contradicted_axes: Vec<FeatureId>,
     placed_axes: Vec<FeatureId>,
     unstated_axes: Vec<FeatureId>,
-    /// The scales whose center word `0` is read as the centroid.
     centroid_centers: Vec<FeatureId>,
-    /// The scales whose center word `1` is read as the model origin.
     origin_centers: Vec<FeatureId>,
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
-    /// The planar surfaces whose boundary the two defining component paths of
-    /// their interval supply.
     planar_boundaries: Vec<FeatureId>,
-    /// The surface extensions whose method rests on whether they make faces.
     extension_methods: Vec<FeatureId>,
 }
 
@@ -553,7 +507,6 @@ pub(super) struct Reader<'a> {
     record: &'a records::Feature,
     context: &'a Context<'a>,
     geometry_hole_profiles: &'a std::collections::HashMap<String, &'a records::Feature>,
-    /// Whether an earlier unsuppressed member makes or changes a body.
     body: bool,
     out: &'a mut Out,
 }
@@ -646,7 +599,6 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         if let Some(operation) = operation {
             feature.definition.operation = operation;
             let offset = context.read.datums.offsets.contains_key(&record.id);
-            // A feature without dimensions of its own shows those of its sketch.
             let shown = !record.parameters.is_empty()
                 && context.read.children(record).iter().any(|sketch| {
                     let mut own = record.parameters.iter();

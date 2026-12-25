@@ -1145,11 +1145,6 @@ struct NativeUnitsData {
     owners: Vec<String>,
 }
 
-/// The product-occurrence record and the one route that builds it.
-///
-/// The fields are private to this module, so `role` and `instance_path` cannot
-/// be set independently: [`NativeProductOccurrence::new`] derives both from the
-/// instance path and the optional member, and the id from the same path.
 mod occurrence {
     use cadmpeg_core::text::write_separated;
     use serde::{Serialize, Serializer};
@@ -5159,8 +5154,6 @@ pub(crate) fn store(
         global.global_table(),
     )?;
     let fem_entities = fem::build(directory, &by_directory, &parameter_resolver)?;
-    // Scan every definition for root-inference diagnostics, then restrict the
-    // map consumed by expansion to definitions admitted by structure.
     let occurrence_matrices = global
         .length_context()
         .map(|context| context.matrix_context());

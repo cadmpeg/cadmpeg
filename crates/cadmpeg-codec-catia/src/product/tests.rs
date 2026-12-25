@@ -335,7 +335,6 @@ fn a_stored_filename_with_the_part_number_stem_is_the_path() {
     assert_eq!(path(Some("Bolt.CATPart")), None);
 }
 
-/// The component of a part never takes the path of a product.
 #[test]
 fn of_two_filenames_with_one_stem_the_stated_kind_selects_the_path() {
     let component = |representation| {
@@ -370,8 +369,6 @@ fn of_two_filenames_with_one_stem_the_stated_kind_selects_the_path() {
     );
 }
 
-/// Without a stated kind, a model file precedes a file of its shapes, and the
-/// first of two model files is an assumption.
 #[test]
 fn a_component_without_a_kind_takes_a_model_file_and_charges_a_tie() {
     let component = |targets: &[&str]| {
@@ -418,7 +415,6 @@ fn a_component_without_a_kind_takes_a_model_file_and_charges_a_tie() {
     }
 }
 
-/// Only the representation of a part names shapes.
 #[test]
 fn the_representation_gives_the_kind_of_an_external_component() {
     let ir = transfer(

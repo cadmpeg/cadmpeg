@@ -7,7 +7,6 @@ use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use super::super::{part_with_history, timeline_feature, typed_timeline};
 use crate::loss::SldprtLossCode;
 
-/// A thin cut subtracts by its class where nothing else states its operation.
 #[test]
 fn a_thin_cut_subtracts_by_its_class() {
     for (class, cuts) in [("moCutThin_c", true), ("moBossThin_c", false)] {

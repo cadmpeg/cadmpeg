@@ -170,11 +170,6 @@ impl StemPieces {
     }
 }
 
-/// An identity key built only from decoded numbers and [`Word`]s.
-///
-/// A key rooted at a Directory sequence carries that sequence as its origin,
-/// and every derivation keeps it, so a reader that needs the entry a record
-/// came from asks the stem instead of parsing the minted text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stem {
     pieces: StemPieces,

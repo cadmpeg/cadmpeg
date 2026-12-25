@@ -224,7 +224,6 @@ impl Turn {
         (reflection.get() != 0.0).then_some(Self { cos, sin })
     }
 
-    /// The terms of `cos t` and `sin t` that give `a cos(c - t) + b sin(c - t)`.
     fn values(&self, a: f64, b: f64) -> (f64, f64) {
         (self.cos * a + self.sin * b, self.sin * a - self.cos * b)
     }
@@ -236,8 +235,6 @@ impl Turn {
     }
 }
 
-/// The terms of `cosh t` and `sinh t` that give
-/// `cosine cosh(c - t) + sine sinh(c - t)`, where `c` is the reflection.
 fn reflected_hyperbolic(
     cosine: FinitePoint2,
     sine: FinitePoint2,
@@ -258,7 +255,6 @@ fn reflected_hyperbolic(
     Some((Point2::new(cosine_u, cosine_v), Point2::new(sine_u, sine_v)))
 }
 
-/// The parabola on `[start, end]` in the opposite order, as its Bezier form.
 fn reversed_parabola(
     parabola: &ParabolaPcurve,
     start: FiniteReal,

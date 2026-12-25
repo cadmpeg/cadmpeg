@@ -82,8 +82,6 @@ impl<'ir> Named<'ir> {
 pub(crate) struct Removed {
     entities: BTreeSet<String>,
     deltas: BTreeSet<(String, String)>,
-    /// The records the removal stated in their stand-ins, which the document
-    /// names and whose annotations it does not.
     stood_in: BTreeSet<String>,
 }
 

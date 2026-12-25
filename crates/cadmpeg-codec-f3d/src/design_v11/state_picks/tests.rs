@@ -874,14 +874,11 @@ mod tail_bodies {
         nodes: Vec<(u32, u32)>,
         pairs: Vec<DesignBodyBinding>,
         held: Vec<&'static str>,
-        /// An item with no stored state lies between the creating scope and
-        /// the Remove Body.
         gap: bool,
     }
 
     struct Outcome {
         at: Anchor,
-        /// The rules of the errors that the validator finds in the picks.
         pick_errors: Vec<String>,
         resolved: Vec<Option<Vec<EntityRef>>>,
         losses: Vec<crate::loss::F3dLossCode>,

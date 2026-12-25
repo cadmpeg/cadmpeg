@@ -799,8 +799,6 @@ pub(super) fn combine_recipe_family_tool_slots(
     Some(selected.into_iter().collect::<Vec<_>>())
 }
 
-/// The one body of the preceding state that a transition from it to `state`
-/// updates or deletes.
 pub(super) fn singleton_revised_input_body_across_state_chain(
     history: &AsmHistory,
     state: &AsmDeltaState,
@@ -825,8 +823,6 @@ pub(super) fn singleton_revised_input_body_across_state_chain(
     candidates.next().is_none().then_some(body)
 }
 
-/// The one body that the transitions from the preceding state to `state`
-/// revise, where they change no topology.
 pub(super) fn singleton_body_revision_across_state_chain(
     history: &AsmHistory,
     state: &AsmDeltaState,

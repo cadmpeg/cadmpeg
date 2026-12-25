@@ -155,8 +155,6 @@ fn a_coupling_without_joints_picks_its_members() {
     assert_no_finding_containing(&with(picking), FRAGMENT);
 }
 
-/// A hole whose one series stage picks the parts `parts` and makes the part
-/// feature `fillet`, in a context whose participants are `participants`.
 fn series(parts: &[&str], participants: &[&str]) -> CadIr {
     let mut operation = hole(None, true);
     if let FeatureOperation::Hole(hole) = &mut operation {
@@ -195,8 +193,6 @@ fn a_part_feature_stage_names_a_hole_of_a_part_placed_once_among_the_participant
     assert_finding(&ir, OTHER);
 }
 
-/// The fixture's extrude driven by the cut of a second scope, `assembly`,
-/// whose `Definitions` participant is `a`, an occurrence of `prototype`.
 fn driven(prototype: &str) -> CadIr {
     let mut ir = fixture::document();
     add_definition(&mut ir, "assembly");

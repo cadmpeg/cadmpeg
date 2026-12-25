@@ -99,8 +99,6 @@ pub(crate) struct IdentifiedRecord<'a, T> {
     pub(crate) value: &'a T,
 }
 
-/// Asserts that storing `record` as the only entry of `arena_name` retains
-/// exactly its JSON length: that limit admits it and one byte less refuses it.
 #[track_caller]
 pub(crate) fn assert_retained_limit_is_json_length<T: serde::Serialize>(
     arena_name: &str,
@@ -112,8 +110,6 @@ pub(crate) fn assert_retained_limit_is_json_length<T: serde::Serialize>(
     assert_retained_limit_is(arena_name, record, json_len);
 }
 
-/// Asserts that storing `record` as the only entry of `arena_name` retains
-/// `json_len` bytes: that limit admits it and one byte less refuses it.
 #[track_caller]
 pub(crate) fn assert_retained_limit_is<T: serde::Serialize>(
     arena_name: &str,

@@ -140,7 +140,6 @@ fn an_unknown_record_between_two_lines_is_skipped_and_counted() {
     assert_eq!(unread, [Some(1)]);
 }
 
-/// A quarter circle of radius 10 mm as a rational quadratic spline.
 fn quarter_circle(selector: u8) -> Vec<u8> {
     let mut raw = vec![0x7f];
     raw.extend(3_u32.to_le_bytes());

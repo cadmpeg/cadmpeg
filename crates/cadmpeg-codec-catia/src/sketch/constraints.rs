@@ -101,7 +101,6 @@ struct SketchConstraints<'n, 'a> {
     sketch: SketchId,
     points: CurvePoints<'n>,
     members: Vec<&'n NamedRecord<'a>>,
-    /// The operand of each member entity identity.
     operands: HashMap<u32, Member<'n>>,
 }
 
@@ -287,7 +286,6 @@ impl StoredConstraint {
     }
 }
 
-/// The length of a line, as the distance of its ends.
 fn line_length<'n>(
     ctx: &DecodeContext<'_>,
     points: &mut CurvePoints<'n>,

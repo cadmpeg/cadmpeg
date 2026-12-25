@@ -51,9 +51,7 @@ fn member(record: u32, ordinal: u32) -> DesignFaceOperand {
 struct Case {
     preceding: AsmHistoricalTopology,
     current: AsmHistoricalTopology,
-    /// The faces of both topologies whose records the operation replaces.
     updated: Vec<i64>,
-    /// Whether the transition states another face set.
     contradicted: bool,
     operation: DesignExtrudeOperation,
     start: TravelStart,

@@ -12,7 +12,6 @@ use crate::history_records::{
 };
 use crate::test_support::history::face_edge_transition;
 use cadmpeg_ir::math::Point3;
-/// Give edge `edge` end points at heights `start` and `end` on the z axis.
 fn ends(topology: &mut AsmHistoricalTopology, edge: i64, [start, end]: [f64; 2]) {
     let (start_vertex, end_vertex) = (1_000 * edge + 1, 1_000 * edge + 2);
     topology.edge_vertices.push(AsmHistoricalEdge {
@@ -31,8 +30,6 @@ fn ends(topology: &mut AsmHistoricalTopology, edge: i64, [start, end]: [f64; 2])
         });
     }
 }
-/// `input(z())` with edge 18, which faces 10 and 12 share, also along z, and
-/// the end points of edges 17 and 18 at the heights `span_17` and `span_18`.
 fn two_along(span_17: [f64; 2], span_18: [f64; 2]) -> AsmHistoricalTopology {
     let mut two = input(z());
     two.edge_samples.retain(|sample| sample.edge != 18);
@@ -51,8 +48,6 @@ fn two_along(span_17: [f64; 2], span_18: [f64; 2]) -> AsmHistoricalTopology {
     ends(&mut two, 18, span_18);
     two
 }
-/// `output()` whose blend boundary edges 30, 31, and 32 have interior points
-/// at heights 0, 4, and 2: the blend's axial extent spans heights 0 to 4.
 fn spanned_output() -> AsmHistoricalTopology {
     let mut output = output();
     for (edge, height) in [(30, 0.0), (31, 4.0), (32, 2.0)] {
@@ -64,8 +59,6 @@ fn spanned_output() -> AsmHistoricalTopology {
     }
     output
 }
-/// The blend of `spanned_output()` that reads edge 17 from the shared edges
-/// 17, which covers the extent, and 18, each with its deletion status.
 fn covering_reading(deleted_17: bool, deleted_18: bool) -> Vec<Blend> {
     vec![Blend {
         radius: 3.0,
@@ -165,7 +158,6 @@ fn a_blend_whose_shared_edges_along_its_spine_do_not_name_one_covering_edge_stat
         "the transition keeps covering edge 17"
     );
 }
-/// A covering blend of `edge` that consumes the deleted edge `consumed`.
 fn consuming(edge: i64, consumed: i64) -> Blend {
     Blend {
         radius: 3.0,

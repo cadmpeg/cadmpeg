@@ -39,11 +39,8 @@ const EVALUATION_ROUNDING: f64 = 5.684_341_886_080_802e-14;
 struct Candidate {
     coedge: usize,
     pcurve: usize,
-    /// The stated values with the wrapper sign, in coedge order.
     stated: [f64; 2],
-    /// The interval the use holds.
     held: [f64; 2],
-    /// Whether the stated interval leaves the knot span.
     outside: bool,
 }
 

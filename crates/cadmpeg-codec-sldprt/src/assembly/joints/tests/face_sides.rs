@@ -27,7 +27,6 @@ fn record(class: &str) -> MateRecord {
     }
 }
 
-/// The occurrence path and the native name of a connector's pick.
 fn picked(connector: &JointConnector) -> (Vec<String>, String) {
     let pick = pick(connector);
     let name = pick.native.as_ref().expect("a native name");

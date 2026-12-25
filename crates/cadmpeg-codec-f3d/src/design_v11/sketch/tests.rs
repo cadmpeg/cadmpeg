@@ -640,7 +640,6 @@ fn a_sketch_states_its_entities_and_binds_its_dimensions_to_parameters_of_its_sc
     ));
 }
 
-/// The design parameters of the scope of `model` whose ids are `keys`.
 fn in_scope(keys: &[&str]) -> Vec<cadmpeg_ir::design::parameter::DesignParameter> {
     in_scope_of(&stated(), keys)
 }
@@ -818,8 +817,6 @@ fn a_spatial_sketch_is_the_operation_of_its_feature_and_construction_joins_its_g
     ));
 }
 
-/// A spatial sketch with a line of 7 mm between two points whose records
-/// name the record of the line, and a dimension of its length bound to `gap`.
 fn spatial_length(driving: Option<bool>) -> (Sketches, super::Incidence) {
     let mut model = model();
     model.planar.clear();
@@ -920,10 +917,6 @@ fn the_length_of_a_spatial_line_is_the_distance_of_the_points_at_its_ends() {
     ));
 }
 
-/// The point records of [`model`] with native records, a construction arc
-/// about `p0` from `p1`, a point `stray` at `p0` whose record names no
-/// curve, and a coincidence of the line's start and the arc's center. The
-/// points `p0` and `p1` name the curves `incident` gives them.
 fn stored_points_model(incident: [&[u32]; 2]) -> (Sketches, super::Incidence) {
     let mut model = model();
     for (entity, record) in model
@@ -972,8 +965,6 @@ fn stored_points_model(incident: [&[u32]; 2]) -> (Sketches, super::Incidence) {
     (model, incidence)
 }
 
-/// A native relation's operand of `kind` in `field` at `index` that names
-/// the record `native`.
 fn native_operand(
     kind: &str,
     field: &str,
@@ -992,7 +983,6 @@ fn native_operand(
     }
 }
 
-/// The sketch of `model` restated with `incidence`, and its losses.
 fn restated(model: &Sketches, incidence: &super::Incidence) -> (super::Sketches, Vec<LossNote>) {
     let mut features = [unresolved_sketch(OWNER)];
     let mut out = super::Sketches::default();

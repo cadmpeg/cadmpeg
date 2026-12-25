@@ -406,8 +406,6 @@ fn a_pole_that_overflows_gives_up_only_its_surface() {
     crate::test_support::assert_gives_up(result.report(), &[("entity", 3)]);
 }
 
-/// The placement moves the plane origin, the revolution poles and the
-/// revolution axis past the largest finite coordinate.
 #[test]
 fn a_placement_that_overflows_gives_up_only_its_surface() {
     let result = decode(owned_test_file_with_fields(

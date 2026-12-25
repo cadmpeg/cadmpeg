@@ -53,7 +53,6 @@ const EPS_HOLE_PLACEMENT_AXIS: f64 = 1.0e-9;
 
 type Requests = BTreeMap<i64, BTreeSet<(DesignGroupEntity, i64)>>;
 
-/// State the geometry of the entities that the operands of each scope select.
 #[cfg(test)]
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
@@ -547,7 +546,6 @@ pub(super) fn visit_placement_plane_job(
     if updated {
         found.retain(|face| changed.updated.contains(face));
     } else if !found.is_empty() {
-        // Slot numbers are those of one history.
         if job.result_history_index != history_index {
             return None;
         }
@@ -622,7 +620,6 @@ pub(super) fn finish_direct_hole_start_faces(
     }
 }
 
-/// The number of values that the copy of `entity` holds.
 fn copied(entity: &DesignInputEntity) -> u64 {
     match &entity.witness.surface {
         Some(InlineSurface::Nurbs(surface)) => {
@@ -646,12 +643,6 @@ fn joins_bodies(kind: &DesignFeatureKind) -> bool {
     ) || crate::design::is_solid_primitive(kind)
 }
 
-/// The one plane face of the state before `scope` that holds every entry point
-/// of its Hole, faces against the drilling direction and is updated by the
-/// transition that drills the Hole. Where that transition updates no such face,
-/// the one such face that it replaces: it deletes the face and inserts a plane
-/// face that holds the entry points on the same surface slot. Entry points are
-/// in centimetres and history geometry is in millimetres.
 #[cfg(test)]
 fn placement_plane(
     scope: &DesignParameterScope,
@@ -729,7 +720,6 @@ fn placement_plane(
     })
 }
 
-/// Whether `plane`, in millimetres, holds each of `points`, in centimetres.
 fn holds(plane: &PlaneSurface, points: &[[FiniteReal; 3]]) -> bool {
     let origin = plane.origin().get();
     let normal = *plane.frame().axis().as_raw();
@@ -748,10 +738,6 @@ fn surface_slot(topology: &AsmHistoricalTopology, face: i64) -> Option<i64> {
         .map(|binding| binding.carrier)
 }
 
-/// Whether `topology`, the state after a Hole, has the holes of `points` in the
-/// plane `face`: the plane is normal to the hole axis, each cylinder or cone on
-/// an inserted face is about the axis of a point, and for each point such a
-/// face shares an edge with `face`. That edge is on a circle about the point.
 fn drilled_with_direction(
     direction: [FiniteReal; 3],
     points: &[[FiniteReal; 3]],

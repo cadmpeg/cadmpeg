@@ -185,7 +185,6 @@ struct Synthesis {
     first_refused: Option<String>,
 }
 
-/// Why a component that no occurrence places in the product is omitted.
 const OUT_OF_PRODUCT: &str = "every component that places it is out of the product";
 
 fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {

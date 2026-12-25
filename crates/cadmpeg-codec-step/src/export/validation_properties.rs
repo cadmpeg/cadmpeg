@@ -15,10 +15,7 @@ use crate::writer::{refs, string, Emitter, Ref};
 use crate::StepSchema;
 
 enum Validated {
-    /// A product definition shape.
     Shape(Ref),
-    /// A shape aspect of `shape` to write, identifying each item of the
-    /// representation that holds it.
     Aspect { shape: Ref, items: Vec<(Ref, Ref)> },
 }
 
