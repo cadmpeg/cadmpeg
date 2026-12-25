@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-
 use super::{LimitPlace, LimitPlaces, Reader, PATH_WRAPPER_TYPE_GUID};
 use crate::layout::{
     assembly_typed_rigid_group_identity_locator as identity_locator,
@@ -58,7 +57,7 @@ fn versioned_reference(bytes: &mut Vec<u8>, version: u32, index: u32, guid: &str
     bytes.extend([0; 2]);
 }
 
-/// The locator 100 of type version 2, 3 or 5, its wrapper 102 and its path 101
+/// The locator 100 of type version 2, 3 or 5, its wrapper 102 and its path 101.
 fn locator(version: u32, z: Option<f64>, keys: &[&str]) -> Vec<u8> {
     locator_at(100, version, z, keys)
 }
@@ -133,12 +132,17 @@ fn reader(bytes: &[u8]) -> Reader<'_> {
 }
 
 #[test]
-fn a_locator_of_version_two_stores_no_zero_byte_before_its_scope_reference() {
+fn a_locator_of_version_two_names_its_component_without_a_zero_byte_before_its_scope_reference() {
     for (z, scope_reference) in [
         (None, identity_locator::SCOPE_BACKLINK),
         (Some(0.7), matrix_locator::SCOPE_BACKLINK),
     ] {
         let mut bytes = locator(2, z, &KEYS);
+        let place = reader(&bytes).place(SCOPE, 100).unwrap();
+        assert_eq!(place.context.as_str(), COMPONENT);
+        assert_eq!(place.place.keys.len(), KEYS.len());
+        let height = place.place.placement.rows()[2][3];
+        assert_eq!(height.to_bits(), z.unwrap_or(0.0).to_bits());
         assert_eq!(
             bytes[scope_reference..scope_reference + 5],
             [1, 40, 0, 0, 0]
