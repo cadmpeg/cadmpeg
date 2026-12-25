@@ -22,15 +22,9 @@ pub(crate) const MIN_SECTIONS: u16 = 2;
 
 #[derive(Debug, Clone, PartialEq)]
 struct Operands {
-    /// Section source IDs in stored order.
     sections: Vec<u32>,
-    /// Each guide curve. `None` is an entity-group child. `Some` is the source
-    /// ID of a component-profile child. `Err` is why the guide records do not read.
     guides: Result<Vec<Option<u32>>, &'static str>,
-    /// Whether a section or a guide reads through a component-source form no
-    /// stored surface confirms.
     short_form: bool,
-    /// Whether every section uses the header-word source placement.
     all_reference: bool,
 }
 
@@ -108,10 +102,7 @@ fn section_tail_end(payload: &[u8], start: usize) -> Option<(usize, SectionTail)
 }
 
 enum GuideChild {
-    /// A `moCompEntGroup_c` child with no component source record.
     EntityGroup,
-    /// A `moCompProfile_c` child, the source it names, and whether that child
-    /// reads through an unconfirmed component-source form.
     Profile { source: u32, short_form: bool },
 }
 
@@ -172,7 +163,6 @@ fn guide_count(payload: &[u8], count: usize) -> Option<(Vec<Option<u32>>, bool)>
     Some((guides, short_form))
 }
 
-/// Whether a non-zero u32 and a u16 of the same value end at `at`.
 fn counts_before(payload: &[u8], at: usize) -> bool {
     let (Some(wide), Some(count)) = (
         at.checked_sub(SECTION_COUNT)
@@ -242,9 +232,7 @@ fn next_name(lane: &FeatureInputLane, offset: usize, ends: impl Fn(Option<u32>) 
 }
 
 enum Unread {
-    /// No lane holds the loft record.
     Absent,
-    /// Why the loft keeps no sections.
     Reason(&'static str),
 }
 

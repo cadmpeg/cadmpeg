@@ -22,30 +22,18 @@ use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use std::f64::consts::TAU;
 
-/// Which traversal flags a loop accepts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::design) enum Flags {
-    /// Each edge has an entry that runs with the loop.
     WithLoop,
-    /// The entries of fewer than half of the edges can run against the loop,
-    /// when these edges are lines.
     FewLinesAgainst,
 }
 
-/// The loops around one region.
 pub(in crate::design) struct RegionLoops {
     pub(in crate::design) outer: Vec<SketchProfileBoundaryUse>,
     pub(in crate::design) holes: Vec<Vec<SketchProfileBoundaryUse>>,
     pub(in crate::design) coincident: bool,
 }
 
-/// The loops that `rings` make, the exterior ring first. A hole ring can make
-/// several loops, and each one is a hole.
-///
-/// `None` when a curve has another number of pieces than its entries count,
-/// when the named pieces do not close the rings in the directions that `flags`
-/// accepts, when a hole does not lie apart from the other holes inside the
-/// exterior loop, or for a curve other than a line, an arc, or a circle.
 pub(in crate::design) fn loops_of_rings(
     rings: &[CountedMembers],
     sketch: &Sketch,
@@ -322,18 +310,12 @@ enum RingEdges<'a> {
 
 struct Edge<'a> {
     curve: &'a SketchEntity,
-    /// The parameters of the piece, low end first.
     range: [f64; 2],
-    /// Whether the walk runs from the high parameter to the low one.
     reversed: bool,
-    /// The points where the walk enters and leaves the edge.
     ends: [Point2; 2],
     middle: Point2,
-    /// The edge is a full circle.
     closed: bool,
-    /// Whether an entry runs with the walk, and whether one runs against it.
     entries: [bool; 2],
-    /// Pieces of several curves make the edge.
     coincident: bool,
 }
 
@@ -648,7 +630,6 @@ fn directed_loops(
 ) -> Option<Vec<Vec<Edge<'_>>>> {
     edges.reverse();
     let mut nodes = PointGrid::<Point2, 2>::new(2.0 * tolerance);
-    // A node on a whole circle does not divide it, so its ends meet no other.
     let ends = edges
         .iter()
         .enumerate()

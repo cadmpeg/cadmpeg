@@ -514,7 +514,6 @@ fn spatial_framed_lines(
         {
             continue;
         }
-        // A listed point of this sketch, with its place.
         let point = |index: usize| {
             let at = sketch.point(index)?;
             let owner = owner_by_offset.get(&at).copied().flatten();
@@ -1321,7 +1320,6 @@ pub(super) fn sketch_marker_prefix_at(payload: &[u8], offset: usize) -> bool {
         || marker == Some(LEGACY_EXTENDED_SKETCH_MARKER)
 }
 
-/// Whether another sketch marker opens `stride` bytes after `offset`.
 pub(super) fn sketch_marker_follows(payload: &[u8], offset: usize, stride: usize) -> bool {
     offset
         .checked_add(stride)

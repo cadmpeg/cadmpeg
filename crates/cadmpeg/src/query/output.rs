@@ -3,6 +3,7 @@
 
 use clap::Args;
 
+/// Shared output arguments for record-oriented queries.
 #[derive(Debug, Args)]
 pub(super) struct OutputArgs {
     /// Comma-separated dotted field paths relative to each result; project as TSV.

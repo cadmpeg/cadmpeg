@@ -205,7 +205,6 @@ fn a_closed_ring_comes_before_the_cap_of_the_state_after_it() {
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
 }
 
-/// The flag of the divider runs against the ring.
 #[test]
 fn a_ring_against_the_flag_of_a_line_comes_after_the_cap_with_a_loss() {
     let shapes = SEGMENTS.map(|(id, start, end)| (id, line(start, end)));

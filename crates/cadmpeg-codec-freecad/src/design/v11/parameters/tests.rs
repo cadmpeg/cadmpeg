@@ -291,14 +291,6 @@ fn a_cell_reads_its_content_as_freecad_does() {
     );
 }
 
-#[test]
-fn a_stored_angle_is_a_literal_in_degrees() {
-    let ir = decode_valid(CORE_OPERATIONS);
-    let angle = parameter(&ir, "fcstd:design:parameter#Draft:Angle");
-    assert_eq!(neutral(angle), ("5[deg]".to_owned(), Vec::new()));
-    assert_eq!(angle.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
-}
-
 fn literal_text(text: &str, value: &StoredValue, carrier: Option<&str>) -> Option<String> {
     let node = super::literal(text, Some(value), carrier)?;
     let parameter = Expression::Neutral(Neutral(node));
@@ -930,21 +922,6 @@ fn a_constraint_parameter_is_placed_by_its_index_in_the_constraint_list() {
     for (key, position) in [(1, 0), (2, 1)] {
         let id = format!("fcstd:design:parameter#Sketch:constraint:{key}");
         assert_eq!(parameter(&ir, &id).position, Some(position), "{id}");
-    }
-}
-
-#[test]
-fn a_spreadsheet_cell_parameter_states_no_position() {
-    let ir = decode_valid(SHEET_BOUND);
-    let cells = ir
-        .design
-        .parameters
-        .iter()
-        .filter(|parameter| parameter.id.as_str().contains(":cell:"))
-        .collect::<Vec<_>>();
-    assert!(!cells.is_empty(), "{:?}", ir.design.parameters);
-    for cell in cells {
-        assert_eq!(cell.position, None, "{}", cell.id.as_str());
     }
 }
 

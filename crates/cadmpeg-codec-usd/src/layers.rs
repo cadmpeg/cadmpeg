@@ -14,17 +14,12 @@ use crate::usdz::Package;
 
 #[derive(Debug)]
 pub(crate) enum Resource<'l, 'a> {
-    /// A package member: its identity, and the package and member name that
-    /// hold it.
     Embedded {
         id: String,
         package: &'l Package<'a>,
         name: String,
     },
-    /// A companion file, by identity. The identity can hold a path of this
-    /// machine, so no document states it.
     Located(String),
-    /// Neither.
     Unlocated,
 }
 
@@ -33,19 +28,14 @@ pub(crate) struct Loaded {
     pub(crate) id: Option<String>,
     pub(crate) layer: Layer,
     pub(crate) assets: BTreeMap<String, usize>,
-    /// The companion identity of the file that holds the layer, or `None`
-    /// for the input.
     file: Option<String>,
-    /// The path of `file` from the input, as the layers state it.
     path: Option<String>,
-    /// The package and member name of a layer inside a package.
     member: Option<(usize, String)>,
 }
 
 #[derive(Debug)]
 pub(crate) struct Layers<'a> {
     pub(crate) all: Vec<Loaded>,
-    /// The packages that hold layers.
     packages: Vec<Package<'a>>,
     pub(crate) unavailable: BTreeMap<String, String>,
     pub(crate) losses: Vec<LossNote>,

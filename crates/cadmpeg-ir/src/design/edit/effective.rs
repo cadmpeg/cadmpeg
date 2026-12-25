@@ -75,16 +75,8 @@ pub(crate) struct PathResolver<'a> {
     design: &'a Design,
     occurrences: &'a [Occurrence],
     definitions: &'a [ProductDefinition],
-    /// Whether resolution passed over a selection it cannot apply: a
-    /// configuration or an arrangement named by name, or one of another
-    /// scope, or a configuration selected for a prototype that has no scope
-    /// of its own.
     passed_over: Cell<bool>,
-    /// The configuration that applies in place of every other one of its
-    /// scope.
     requested: Option<&'a ConfigurationId>,
-    /// The scope that spans the definition a path starts in, where that
-    /// definition has no scope of its own.
     outer: Option<&'a DesignScope>,
 }
 
@@ -952,9 +944,6 @@ impl PathResolver<'_> {
         })
     }
 
-    /// The configuration that [`PathResolver::selected_reference`] gives;
-    /// `None` where the occurrence selects none, or a configuration by name,
-    /// which the document does not hold.
     fn selected_configuration(
         &self,
         level: &Level<'_>,

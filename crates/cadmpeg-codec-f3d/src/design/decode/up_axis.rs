@@ -46,27 +46,23 @@ pub(crate) fn stored_pair(axis: Option<UpAxis>) -> ([f64; 3], [f64; 3]) {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum UpAxisRead {
-    /// No design stream holds a settings record: neither the record that
-    /// the type table registers as `AssetSettings` nor, without a registered
-    /// record other than 0, a record 0.
     Absent,
     /// A design stream holds a record 0 that closes no `AssetSettings` form
     /// and holds no agreeing stored pairs at the offsets of the 494-byte
     /// form, or that holds another key.
     RecordUnreadable,
-    /// The type table registers `AssetSettings` as `record`, the stream
-    /// holds no readable `AssetSettings` record at that index, and record 0
-    /// states no form either.
-    RegisteredRecordUnreadable { record: u32 },
-    /// The type table registers `AssetSettings` as `record`, the stream holds
-    /// no readable `AssetSettings` record at that index, and record 0 states
-    /// `axis`.
-    RecordZeroAssumed { axis: UpAxis, record: u32 },
-    /// Both stored pairs agree and are one of the two stored forms.
+    RegisteredRecordUnreadable {
+        record: u32,
+    },
+    RecordZeroAssumed {
+        axis: UpAxis,
+        record: u32,
+    },
     Stated(UpAxis),
-    /// A recognised pair supplies the axis when the stored pairs differ.
-    Assumed { axis: UpAxis, copy: u8 },
-    /// Neither stored pair is a recognised form. The first pair is named.
+    Assumed {
+        axis: UpAxis,
+        copy: u8,
+    },
     Unrecognized {
         front: [f64; 3],
         up: [f64; 3],
@@ -89,8 +85,6 @@ fn pair_at(record: &[u8], at: usize) -> Option<Pair> {
     ))
 }
 
-/// The width of each reference form that fits at `at`: a plain reference, a
-/// typed reference, and, where `nullable`, a null reference of one zero byte.
 fn reference_widths(record: &[u8], at: usize, nullable: bool) -> impl Iterator<Item = usize> {
     [
         (nullable && record.get(at) == Some(&0)).then_some(1),
@@ -270,13 +264,6 @@ fn holds_settings_key(bytes: &[u8], at: usize) -> bool {
     bytes.get(key_at..key_end) == Some(settings::KEY_VALUE.as_slice())
 }
 
-/// What one stream states for `registration`. A registered record other
-/// than 0 is read at its own index. Where that record is missing or
-/// unreadable, the record-0 rule of `read_stream` still supplies a stated
-/// axis as `RecordZeroAssumed`, a recognised copy as `Assumed`, or a pair that
-/// is neither form; otherwise the
-/// stream states `RegisteredRecordUnreadable`. Record 0 and an unregistered
-/// stream take the record-0 rule.
 fn read_registered_stream(
     bytes: &[u8],
     registration: AssetSettingsRegistration,
@@ -304,11 +291,6 @@ fn read_stream(bytes: &[u8]) -> Option<UpAxisRead> {
     read_stream_record(bytes, RECORD_INDEX)
 }
 
-/// What one stream states at `record`: `None` where no candidate of that
-/// index is the settings record, and `RecordUnreadable` where one is and
-/// `pairs` cannot read it. A candidate is the settings record when it is the
-/// stream's first indexed record or holds the `AssetSettings` key; a word that
-/// the index scan reads inside another record's payload is neither.
 fn read_stream_record(bytes: &[u8], record: u32) -> Option<UpAxisRead> {
     let offsets = IndexedRecordOffsets::build(bytes);
     let first = offsets
@@ -345,10 +327,6 @@ fn read_stream_record(bytes: &[u8], record: u32) -> Option<UpAxisRead> {
     ))
 }
 
-/// The document up axis, read from the first design `BulkStream` that holds
-/// a readable `AssetSettings` record. An entry whose bytes cannot be read is
-/// skipped. Where streams hold settings records and none is readable, the
-/// result is the first unreadable read.
 pub(crate) fn decode_document_up_axis(scan: &ContainerScan) -> UpAxisRead {
     let mut unreadable = None;
     for entry in scan

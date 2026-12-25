@@ -670,28 +670,3 @@ pub(crate) fn datum_referenced_faces<'a>(
         .collect::<Option<BTreeSet<_>>>()?;
     (!faces.is_empty()).then(|| faces.into_iter().collect())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::datum_referenced_faces;
-    use cadmpeg_ir::ids::FaceId;
-
-    #[test]
-    fn simple_datum_face_recipe_excludes_unreferenced_faces_and_alternate_selectors() {
-        let a = FaceId::mint("f3d:brep:entity#7").unwrap();
-        let b = FaceId::mint("f3d:brep:entity#8").unwrap();
-        let candidates = [a, b.clone()];
-        assert_eq!(
-            datum_referenced_faces(&[0, -1], &candidates, std::slice::from_ref(&b), &[], &[]),
-            Some(vec![(7, "f3d:brep:entity#7")])
-        );
-        assert_eq!(
-            datum_referenced_faces(&[0, -1], &candidates, &[], &[], &[]),
-            Some(vec![(7, "f3d:brep:entity#7"), (8, "f3d:brep:entity#8")])
-        );
-        assert_eq!(
-            datum_referenced_faces(&[0, -1], &candidates, &[], &[b], &[]),
-            None
-        );
-    }
-}

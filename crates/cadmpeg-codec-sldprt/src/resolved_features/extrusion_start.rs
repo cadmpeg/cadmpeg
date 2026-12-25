@@ -43,12 +43,8 @@ const OFFSET: &str = "Offset";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StartCondition {
-    /// The profile plane.
     ProfilePlane,
-    /// A plane offset from the profile plane by the dimension that follows
-    /// the start object.
     Offset,
-    /// A start with no supported reading.
     Unresolved,
 }
 

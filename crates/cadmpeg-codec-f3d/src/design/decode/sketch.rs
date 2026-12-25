@@ -67,8 +67,6 @@ use super::meta::{
     stream_types_by_class_tag,
 };
 
-#[cfg(test)]
-use crate::metastream::indexed_record_offsets;
 use crate::metastream::{
     indexed_record_header_at, next_indexed_record_offset, IndexedRecordHeader, IndexedRecordOffsets,
 };
@@ -80,11 +78,6 @@ fn entity_meta_scope(bulk_scope: &str) -> Option<String> {
     Some(format!("{prefix}MetaStream.dat"))
 }
 
-/// Decode the unique local-to-model placement frame referenced by every
-/// parameter-owning sketch scope, and every member-run head placement. A
-/// localized Sketch scope follows its entity container within the same
-/// stream interval even though its generic reference table does not repeat
-/// the entity suffix.
 pub(crate) fn decode_sketch_placements(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -355,9 +348,6 @@ fn sketch_container_row(
     Ok(Some((entity_suffix, visibility, display_name)))
 }
 
-/// Decode the direct display flag in every current sketch container's typed
-/// Geometry member. Other sketch-container versions do not expose this member
-/// layout and therefore leave neutral visibility unknown.
 #[cfg(test)]
 fn decode_sketch_visibilities_in_stream(
     bytes: &[u8],
@@ -772,8 +762,6 @@ pub(super) fn decode_sketch_member_display_name(bytes: &[u8], member_at: usize) 
     (!name.trim().is_empty() && !name.chars().any(char::is_control)).then_some(name)
 }
 
-/// The LP-UTF16 display name of a sketch Geometry member and the offset after
-/// it. The name follows the direct-container reference.
 fn sketch_member_display_name_field(
     bytes: &[u8],
     member_at: usize,
@@ -1098,10 +1086,6 @@ fn parse_sketch_placement_candidates(
     out
 }
 
-/// Decode the persistent u64 point and curve identity references
-/// (`pt_tag`, `crv_primary_id`, `crv_secondary_id`, each typed
-/// `IntrinsicMetaTypeuint64`) from every design `BulkStream` entry in `scan`,
-/// sorted by stream offset.
 pub(crate) fn decode_persistent_references(
     scan: &ContainerScan,
 ) -> Result<Vec<PersistentReference>, CodecError> {
@@ -1296,9 +1280,6 @@ fn decode_lost_edge_references_from_stream(
     Ok(())
 }
 
-/// Parse the fixed entity-header layout at `start`: a u64 entity suffix, five
-/// zero bytes, an optional slot, and the UTF-16LE entity id whose numeric
-/// suffix equals the header's entity suffix.
 pub(super) fn parse_settled_entity_header(bytes: &[u8], start: usize) -> Option<NamedEntityHeader> {
     let entity_suffix = View::u64_le_at(bytes, start + 7)?;
     if entity_suffix == 0 || bytes.get(start + 15..start + 20) != Some(&[0u8; 5]) {
@@ -1328,11 +1309,6 @@ pub(super) struct NamedEntityHeader {
     pub(super) end: usize,
 }
 
-/// Parse the `EntityGenesis` entity-header layout at `start`: the u32 record
-/// index doubles as the entity suffix and is followed by a zero run, a present
-/// property block, and the UTF-16LE entity id whose numeric suffix equals the
-/// record index. Exactly one property has the key `EntityGenesis`, and its
-/// value is a u64.
 pub(super) fn parse_genesis_entity_header(bytes: &[u8], start: usize) -> Option<NamedEntityHeader> {
     let entity_suffix = View::u32_le_at(bytes, start + 7).map(u64::from)?;
     if entity_suffix == 0 {
@@ -1435,8 +1411,6 @@ fn parse_sketch_member_run(
 const TYPED_RUN_ORDINAL: usize = 19 + crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
 const TYPED_RUN_NAME_LENGTH: usize = TYPED_RUN_ORDINAL + 6;
 const TYPED_RUN_NAME: usize = TYPED_RUN_NAME_LENGTH + 4;
-/// Largest sketch name, in UTF-16 code units, that a typed member-run record
-/// stores.
 const TYPED_RUN_NAME_LIMIT: usize = 1024;
 
 /// Parse the counted member-reference run of a typed-reference sketch
@@ -1561,9 +1535,6 @@ fn parse_legacy_sketch_member_run_with(
     Some(members)
 }
 
-/// Recognize either legacy sketch-container tail. A counted container owns
-/// its complete member run. A localized container omits that run and is
-/// accepted only when its paired record names an exact placement-head frame.
 fn parse_legacy_sketch_container_members(
     bytes: &[u8],
     primary_at: usize,
@@ -1925,39 +1896,6 @@ fn decode_headers_for_indices(
     Ok(out)
 }
 
-#[cfg(test)]
-fn decode_headers_for_indices_from_stream(
-    stream_name: &str,
-    scope: &str,
-    bytes: &[u8],
-    wanted: &std::collections::HashSet<(&str, u32)>,
-    out: &mut Vec<DesignRecordHeader>,
-) {
-    let mut emitted = std::collections::HashSet::new();
-    for header in indexed_record_offsets(bytes) {
-        let position = header.offset;
-        let record_index = header.record_index;
-        if wanted.contains(&(scope, record_index)) && !emitted.contains(&record_index) {
-            emitted.insert(record_index);
-
-            out.push(DesignRecordHeader {
-                id: design_record_id(
-                    stream_name,
-                    ":design-record-header#",
-                    u64_from_index(position),
-                ),
-                record_index,
-                class_tag: header.class_tag,
-                byte_offset: u64_from_index(position),
-            });
-        }
-    }
-}
-
-/// Decode the sketch-relation body at each `records` entry's offset: the
-/// owning sketch relation's member reference list, owner reference, state,
-/// and return-member list. `records` supplies the byte offsets and class tags
-/// (typically from [`decode_related_record_headers`]).
 pub(crate) fn decode_sketch_relations(
     scan: &ContainerScan,
     records: &[DesignRecordHeader],
@@ -2266,13 +2204,6 @@ fn admit_sketch_relation(
     Ok(())
 }
 
-/// Decode the pattern definition a relation's class members carry, reading them
-/// beside the auxiliary references the parse recorded. Circular patterns store
-/// optional angle- and count-parameter references, the evaluated f64 total
-/// angle, and the evaluated u32 instance count. Rectangular direction clauses
-/// store an evaluated count, optional count reference, unit direction, evaluated
-/// signed distance, and optional distance reference. Text-frame relations retain
-/// the second class reference as the text entity.
 fn decode_pattern_definition(
     payload: &[u8],
     parsed: &mut ParsedSketchRelation,
@@ -2534,8 +2465,6 @@ const SKETCH_TEXT_TYPE_GUIDS: [&str; 2] = [
     "F0B1AFA3-3BAF-42D0-B2F3-94B95662F2A9",
 ];
 
-/// Decode sketch-text records carrying persistent identities, font metrics,
-/// UTF-16 content, and an owning-sketch reference.
 #[cfg(test)]
 fn decode_sketch_texts_from_stream(
     bytes: &[u8],
@@ -2602,8 +2531,6 @@ fn decode_sketch_texts_with_frames(
     Ok(out)
 }
 
-/// Decode sketch-text records carrying persistent identities, font metrics,
-/// UTF-16 content, and an owning-sketch reference.
 pub(crate) fn decode_sketch_texts(
     scan: &ContainerScan,
     given_up: &mut Vec<GivenUpFrame>,
@@ -2613,10 +2540,6 @@ pub(crate) fn decode_sketch_texts(
     })
 }
 
-/// Whether a sketch-text record carries one of the two parameter-reference
-/// members. A record either writes the member, whose own presence byte then
-/// says whether it targets a parameter, or omits the member entirely; nothing
-/// ahead of the slot distinguishes the two.
 #[derive(Clone, Copy)]
 enum TextReferenceSlot {
     Omitted,
@@ -2626,19 +2549,11 @@ enum TextReferenceSlot {
 const TEXT_REFERENCE_SLOTS: [TextReferenceSlot; 2] =
     [TextReferenceSlot::Omitted, TextReferenceSlot::Written];
 
-/// Bytes between a sketch-text record's last class member and its
-/// owning-sketch reference, in either identity form.
 const SKETCH_TEXT_TRAILING_RUN: usize = 30;
 const TEXTEX_OWNER_PADDING: usize = 4;
 
-/// How far a placement-transform element may sit from the constant a planar
-/// rigid placement writes there. The transform is composed in floating point,
-/// so its constants arrive rounded; the bound is far tighter than a run of
-/// misframed bytes would meet.
 const TEXT_PLACEMENT_TOLERANCE: f64 = 1.0e-9;
 
-/// Bytes between the end of the stored `txt_tag` rotation and the four f32 RGBA
-/// components: one style byte and four residual bytes.
 const TXT_TAG_POST_ROTATION_RUN: usize = 5;
 
 /// Bytes between the text-anchor coordinates and the u32 text count in the
@@ -2649,10 +2564,6 @@ const TXT_TAG_ANCHOR_RUN: usize = 11;
 
 const TXT_TAG_ANCHOR_MEMBER_VERSION: u32 = 4;
 
-/// The `txt_tag` class version from which a record writes its persistent
-/// identity as a property-block key. A property block carrying neither identity
-/// key belongs to a `txt_tag` record below this version, which stores no
-/// persistent identity at all.
 const TXT_TAG_IDENTITY_KEY_VERSION: u32 = 4;
 
 /// The `txt_tag` class version that stores the glyph outline of the text
@@ -2670,18 +2581,12 @@ const TXT_TAG_OUTLINE_CURVE_TAIL: usize = 26;
 
 const TXT_TAG_OUTLINE_LINE: usize = 48;
 
-/// Three unknown bytes, one i32 font weight, and eight further bytes between
-/// the `txt_tag` form's counted reference run and the thirty-byte class tail.
 const TXT_TAG_MEMBER_RUN: usize = 15;
 const TXT_TAG_FONT_WEIGHT_AT: usize = 3;
 
 #[derive(Clone, Copy, PartialEq)]
 enum SketchTextIdentity {
-    /// `textex_tag`: a `1` byte, the width factor, a zero byte between the font
-    /// family and the height, and the anchor inside a placement transform.
     TextexTag { width_factor: NonNegativeReal },
-    /// `txt_tag`: a `0` byte, no width factor, the height directly after the
-    /// font family, and the anchor stored on its own.
     TxtTag { rotation: Angle },
 }
 
@@ -2717,7 +2622,6 @@ fn read_sketch_text_color(payload: &[u8], cursor: &mut usize) -> Option<Color> {
 enum FrameTextPlacement {
     /// A planar rigid placement: an anchor in millimetres and a rotation.
     Planar(TextPlacement<FinitePoint2>),
-    /// The sketch plane turned over: the text is mirrored in the sketch.
     Mirrored,
 }
 
@@ -2788,9 +2692,6 @@ struct SketchTextTail {
     neutral_orientation: bool,
 }
 
-/// Read the class-defined leading block: the presence byte, and when it is
-/// `01`, a u32 count and that many `(reference, u32)` pairs. The `txt_tag` form
-/// writes such a block; the `textex_tag` form writes the `00` byte alone.
 fn read_sketch_text_leading_block(payload: &[u8], cursor: &mut usize) -> Option<()> {
     match payload.get(*cursor)? {
         0 => *cursor += 1,
@@ -2946,10 +2847,6 @@ fn decode_indexed_sketch_text_head(
     .transpose()
 }
 
-/// Read the `textex_tag` class tail at `cursor`: the text-type enum, the flag
-/// byte that repeats it, the placement transform of frame text, the trailing
-/// run, and the owning-sketch reference, which ends the record. Returns the
-/// placement, whether the transform mirrors the text, and the owner.
 fn textex_class_tail(
     payload: &[u8],
     mut cursor: usize,
@@ -3168,11 +3065,6 @@ fn decode_txt_tag_sketch_text_tail(
     .transpose()
 }
 
-/// Read the indexed `textex_tag` class tail: a text-type u32, the frame (`0`)
-/// or path (`1`) discriminator of the legacy class tail, and then the fixed
-/// suffix of [`indexed_text_suffix`]. Frame text can instead close with the rest
-/// of the legacy class tail ([`textex_class_tail`]). A record that closes with
-/// the fixed suffix carries no neutral anchor or rotation.
 fn indexed_textex_class_tail(
     payload: &[u8],
     cursor: usize,
@@ -3188,9 +3080,6 @@ fn indexed_textex_class_tail(
     }
 }
 
-/// Read the suffix of an indexed `textex_tag` record at `at`: u32 values `1,
-/// 256, 0, 0`, two zero bytes, two positive f32 scales, five zero bytes, and
-/// the owning-sketch reference, which ends the record. Returns the owner.
 fn indexed_text_suffix(payload: &[u8], at: usize) -> Option<u32> {
     if View::u32_le_at(payload, at)? != 1
         || View::u32_le_at(payload, at.checked_add(4)?)? != 256
@@ -3221,8 +3110,6 @@ fn indexed_text_suffix(payload: &[u8], at: usize) -> Option<u32> {
     reference_index(&owner)
 }
 
-/// Reads the tail under each pair of slot forms. Returns it only when exactly
-/// one pair closes the record.
 fn decode_closed_sketch_text_tail(
     payload: &[u8],
     cursor: usize,
@@ -3566,9 +3453,6 @@ fn decode_sketch_point_record(payload: &[u8], class_version: u32) -> Option<Deco
     decode_sketch_point_members(payload, class_version, None)
 }
 
-/// Decode one sketch-point member sequence. `inherited` is the property block
-/// of a derived point's primary frame; the member sequence then stores eight
-/// zero bytes and no property block.
 fn decode_sketch_point_members(
     payload: &[u8],
     class_version: u32,
@@ -3922,8 +3806,6 @@ fn parse_sketch_geometry_group(payload: &[u8]) -> Option<ParsedSketchGeometryGro
 struct SketchGeometryGroups {
     records: HashMap<u32, SketchGeometryGroup>,
     unread: HashSet<u64>,
-    /// The frames of the groups the reader gives up. Exactly one caller gives
-    /// them up, so three readers of one stream do not repeat them.
     given_up: Vec<GivenUpFrame>,
 }
 
@@ -4897,8 +4779,6 @@ fn decode_sketch_curve_identity(payload: &[u8]) -> Option<(u64, u64, usize, Opti
 const CURVE_IDENTITY_PROPERTIES_END: usize = 133;
 const PLANAR_ANALYTIC_PAYLOAD_LEN: usize = 96;
 const ELLIPTICAL_ANALYTIC_PAYLOAD_LEN: usize = 104;
-/// Bytes between the control points and the reference slot of a sketch NURBS:
-/// an f64, two Boolean bytes, and the start and end parameters.
 const NURBS_CURVE_TRAILER_LEN: usize = 26;
 
 #[derive(Clone, Copy, Debug)]
@@ -4918,7 +4798,6 @@ enum CurveConstruction {
 struct SketchCurveMembers {
     construction: CurveConstruction,
     fixed: bool,
-    /// Whether the display colour is that of a fixed curve.
     fixed_colour: bool,
 }
 
@@ -4940,7 +4819,6 @@ struct CurveMembersHead {
     len: usize,
     construction: usize,
     fixed: usize,
-    /// Boolean bytes that carry no reading.
     flags: &'static [usize],
     zeros: &'static [usize],
 }
@@ -5057,9 +4935,6 @@ fn take_curve_reference(payload: &[u8], at: &mut usize) -> Option<bool> {
     }
 }
 
-/// Read the base members of the conic in `frame`. They follow the indexed
-/// header with the conic's record index and eight zero bytes of a nested
-/// sequence of the sketch-curve base type.
 fn conic_curve_members(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -5095,7 +4970,6 @@ fn conic_curve_members(
 struct DecodedSketchCurveGeometry {
     geometry: SketchCurveGeometry,
     geometry_offset: usize,
-    /// `None` for a conic, whose base members lie in a nested sequence.
     slots: Option<CurveSlots>,
     planar_z_noise: Option<[f64; 3]>,
 }
@@ -5693,7 +5567,6 @@ fn decode_line(
     decode_line_values(payload, 133, record_at)
 }
 
-/// Value count that `decode_line_family` reports for the compact line.
 const COMPACT_LINE_VALUES: usize = 9;
 
 fn decode_compact_line(
@@ -5719,9 +5592,6 @@ fn decode_compact_line(
         }
         Vector3::new(0.0, 0.0, 1.0)
     } else {
-        // A line out of the sketch plane states no normal. Its third triple is
-        // the direction of its displacement, which is the check on the form. A
-        // normal parallel to the line selects the perpendicular basis vector.
         let direction = Vector3::new(values[6], values[7], values[8]);
         let Some(displaced) =
             UnitVector3::normalized(Vector3::new(values[3], values[4], values[5]))
@@ -5734,8 +5604,6 @@ fn decode_compact_line(
         }
         direction
     };
-    // The values are followed by one reference: the plain eleven-byte
-    // spelling or the 51-byte typed spelling.
     let reference_at = values_at + 9 * 8;
     let plain = marked_u32(payload, reference_at).is_some_and(|(_, reference_end)| {
         payload.get(reference_end..reference_end + 6) == Some(&[0; 6])
@@ -5903,32 +5771,17 @@ const RECTANGULAR_PATTERN_RELATION_TYPE_GUID: &str = "40800FB9-C2BE-494E-A047-7D
 const TEXT_FRAME_RELATION_TYPE_GUID: &str = "8B369926-123F-4F9D-878E-6D4C076128D3";
 const TEXT_PATH_RELATION_TYPE_GUID: &str = "9D30FCDC-EA07-4141-93E2-918B1A59E962";
 
-/// A sketch-relation record class, named by the type GUID its segment's type
-/// table carries for the record's entity. The class fixes the members written
-/// between the property block and the base class's `ParentNode`. A class tag
-/// cannot name it: a tag is `256` plus an index into the segment's own type
-/// table, so one tag names different relation classes in different segments.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SketchRelationClass {
-    /// A class whose most-derived level adds no member: the shared relation
-    /// class, the offset class, and the spline-group class.
     Plain,
-    /// Three `u8` flags, each `0` or `1`.
     Tangent,
-    /// The angle-parameter reference, the count-parameter reference, the
-    /// evaluated f64 total angle in radians, the evaluated u32 instance count,
-    /// the pattern tables, and one `u8`.
     CircularPattern,
-    /// Three `u8` flags, a u32-counted run of references, the pattern tables,
-    /// and two direction clauses.
     RectangularPattern,
-    /// Two references.
     TextFrame,
     /// The text-entity reference, a u32 character count, and that many glyph
     /// blocks. `leading_flag` is the `u8` the class writes before the
     /// reference, which it does from class version 1.
     TextPath {
-        /// Whether the class version writes the leading `u8`.
         leading_flag: bool,
     },
 }
@@ -6022,9 +5875,6 @@ impl AuxiliaryRelationReference {
     }
 }
 
-/// Take one reference member that the class may leave absent, recording it in
-/// the auxiliary run when it is present. An absent reference is one zero byte
-/// and names nothing, so it contributes no entry.
 fn take_auxiliary_relation_reference(
     payload: &[u8],
     cursor: &mut usize,
@@ -6045,9 +5895,6 @@ fn take_auxiliary_relation_reference(
     Some(AuxiliaryRelationReference::Present(located))
 }
 
-/// Skip the two tables both pattern classes write after their own leading
-/// members: a u32-counted map whose entry is a u64 key, a u32 count, and that
-/// many u64 values; then a u32-counted run of u32.
 fn skip_pattern_tables(payload: &[u8], cursor: &mut usize) -> Option<usize> {
     let entries = usize::try_from(View::u32_le_at(payload, *cursor)?).ok()?;
     if entries > MAX_RELATION_RUN {

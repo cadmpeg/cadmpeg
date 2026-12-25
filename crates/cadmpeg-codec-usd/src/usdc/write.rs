@@ -52,7 +52,6 @@ pub(super) struct Crate {
     out: Vec<u8>,
     tokens: Vec<String>,
     token_index: FastMap<String, u32>,
-    /// The token index of each string.
     strings: Vec<u32>,
     string_index: FastMap<String, u32>,
     paths: Vec<PathNode>,
@@ -62,10 +61,7 @@ pub(super) struct Crate {
     field_sets: Vec<u32>,
     field_set_index: FastMap<Vec<u32>, u32>,
     specs: Vec<(u32, u32, u32)>,
-    /// A token or string table outgrew 32-bit indices.
     overflowed: bool,
-    /// The fields left out because their value has no USDC 0.8.0 form in
-    /// this writer, each as its spec path and field.
     left_out: Vec<String>,
 }
 

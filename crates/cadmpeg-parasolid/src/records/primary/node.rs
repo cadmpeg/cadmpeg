@@ -119,8 +119,6 @@ impl<'a> PrimaryRecords<'a> {
         })
     }
 
-    /// Keep every descriptor, array and wrapper used by the NURBS joins.
-    /// A duplicate or an absent field must still reach the lane reader.
     pub(crate) fn nurbs_records(&self) -> Self {
         use crate::records::node_type::{
             BSPLINE_VERTICES, B_CURVE, B_SURFACE, KNOT_MULT, KNOT_SET, NURBS_CURVE, NURBS_SURF,

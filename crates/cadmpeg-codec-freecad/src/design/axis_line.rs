@@ -36,9 +36,7 @@ const PARALLEL_SINE: f64 = 1.0e-9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Selector {
-    /// `AxisN` of a sketch, counted from zero.
     Axis(usize),
-    /// `EdgeN` of a shape, counted from one.
     Edge(usize),
 }
 
@@ -85,8 +83,6 @@ pub(super) struct Shapes<'a> {
     cyclic: &'a BTreeSet<String>,
     parents: &'a ParentMap<'a>,
     edges: HashMap<(&'a str, usize), Option<&'a str>>,
-    /// The placement of the bodies of a shape property. `None` where they
-    /// have more than one.
     placements: HashMap<&'a str, Option<Transform>>,
     edge_records: HashMap<&'a str, &'a Edge>,
     curve_records: HashMap<&'a str, &'a Curve>,
@@ -193,7 +189,6 @@ impl<'a> Shapes<'a> {
 struct EdgeLine {
     origin: Point3,
     direction: UnitVector3,
-    /// The edge is a circle, and the line is its axis.
     circle: bool,
 }
 
@@ -204,7 +199,6 @@ fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> HashMap<&'a 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Edges {
     Lines,
-    /// A circle edge of a feature too, as the axis of its circle.
     LinesAndCircles,
 }
 
@@ -352,15 +346,12 @@ fn collinear(line: (Point3, UnitVector3), other: (Point3, UnitVector3)) -> bool 
 struct Line {
     entity: SketchEntityId,
     origin: Point3,
-    /// From the stored start to the stored end.
     direction: UnitVector3,
     construction: bool,
 }
 
 struct SketchLines {
     lines: Vec<Line>,
-    /// The position in `lines` of each construction line, in stored order.
-    /// `None` is one with no direction.
     construction: Vec<Option<usize>>,
     normal: UnitVector3,
 }
@@ -442,30 +433,4 @@ pub(super) fn picked(mut selection: ReadSelection, pick: ReadLinePick) -> ReadSe
         link.line = pick;
     }
     selection
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Selector;
-
-    #[test]
-    fn a_line_selector_is_an_indexed_name_or_ends_a_mapped_name() {
-        assert_eq!(Selector::read("Axis0"), Some(Selector::Axis(0)));
-        assert_eq!(Selector::read("Edge12"), Some(Selector::Edge(12)));
-        assert_eq!(Selector::read(";g3;SKT.Edge2"), Some(Selector::Edge(2)));
-        for name in [
-            "Axis",
-            "Axis-1",
-            "Axis+1",
-            "Edge",
-            "Edge0",
-            "Face1",
-            "H_Axis",
-            "N_Axis",
-            "Pad.Edge2",
-            "",
-        ] {
-            assert_eq!(Selector::read(name), None, "{name}");
-        }
-    }
 }

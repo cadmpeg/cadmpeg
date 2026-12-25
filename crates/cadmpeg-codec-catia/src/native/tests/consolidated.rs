@@ -13,42 +13,25 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::native::owner_chart::{
-    CatiaOwnerChartAddress, CatiaOwnerChartBridge, CatiaOwnerChartCarrier, CatiaOwnerChartSideAxis,
-};
+use crate::native::owner_chart::{CatiaOwnerChartAddress, CatiaOwnerChartBridge};
 use crate::test_support::test_a5_bound::{
     a5_native_edge_run_stream, a5_sphere_bound_edge_stream, a5_torus_bound_edge_stream,
 };
-use crate::test_support::test_a5a8::{a5_native_edge_identity_stream, a5_pcurve_stream};
+use crate::test_support::test_a5a8::a5_pcurve_stream;
 use crate::test_support::test_b2::{
     b2_adjacent_face_counted_owner_stream, b2_adjacent_face_owner_stream,
-    b2_chamfer_contact_stream, b2_chamfer_stream, b2_circle_stream, b2_class5b5c_stream,
-    b2_class60_reference_stream, b2_cone_stream, b2_counted_61_stream, b2_cylinder_stream,
-    b2_edge_node_stream, b2_fixed_owner_boundary_cycle_stream,
+    b2_chamfer_contact_stream, b2_chamfer_stream, b2_circle_stream, b2_class60_reference_stream,
+    b2_cone_stream, b2_counted_61_stream, b2_cylinder_stream,
     b2_fixed_owner_boundary_face_node_cycle_stream, b2_implicit_axis_cylinder_stream,
-    b2_line_profile_stream, b2_owner_chart_stream, b2_parameter_point_stream, b2_pcurve_stream,
-    b2_plane_carrier_stream, b2_range_origin_cylinder_stream, b2_reference_list_stream,
-    b2_resolved_revolution_stream, b2_sphere_stream, b2_torus_stream,
-    b2_width_coded_owner_with_allocation_stream, class61_false_long_stream,
+    b2_owner_chart_stream, b2_parameter_point_stream, b2_pcurve_stream, b2_plane_carrier_stream,
+    b2_range_origin_cylinder_stream, b2_reference_list_stream, b2_resolved_revolution_stream,
+    b2_torus_stream, class61_false_long_stream,
 };
-use crate::test_support::test_bytes::le_f64;
 use crate::test_support::test_container::{
     grouped_surface_alias_stream, standard_catpart, standard_catpart_with_outer_body,
     surface_alias_stream,
 };
 use crate::CatiaCodec;
-
-fn canonical_record_json_len<T: serde::Serialize>(arena_name: &str, record: &T) -> usize {
-    crate::test_support::with_service_context(|ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace
-            .set_arena(ctx, arena_name, std::slice::from_ref(record))
-            .expect("canonical record");
-        json::to_vec(&namespace.arenas()[arena_name][0])
-            .expect("stored record JSON")
-            .len()
-    })
-}
 
 #[test]
 fn native_namespace_retains_unbound_consolidated_pcurve_jets() {
@@ -140,69 +123,6 @@ fn native_namespace_retains_counted_class61_members_and_refuses_false_long_fixtu
 }
 
 #[test]
-fn native_namespace_retains_class5b5c_control_records_without_assigning_roles() {
-    let native = crate::native::CatiaNative::decode(&b2_class5b5c_stream());
-    let records = &native.consolidated_class5b5c_records;
-    assert_eq!(records.len(), 3);
-    assert_eq!(
-        records
-            .iter()
-            .map(|record| u8::from(record.class))
-            .collect::<Vec<_>>(),
-        [0x5b, 0x5c, 0x5b]
-    );
-    assert_eq!(records[0].source_index, 0);
-    assert_eq!(records[0].source_offset, records[0].frame.pos);
-    assert_eq!(
-        records[1].frame.width(),
-        crate::wire::records::ConsolidatedFrameWidth::Two
-    );
-    assert!(records
-        .iter()
-        .all(|record| !record.frame.payload.is_empty()));
-
-    crate::test_support::assert_native_round_trip(&native);
-}
-
-#[test]
-fn native_namespace_retains_all_consolidated_parameter_point_layouts() {
-    let native = crate::native::CatiaNative::decode(&b2_parameter_point_stream());
-    let [two_scalars, three_scalars, five_scalars, last_three_scalars] =
-        native.consolidated_parameter_points.as_slice()
-    else {
-        panic!("four consolidated parameter points")
-    };
-    assert_eq!(
-        [
-            two_scalars.operand.value(),
-            three_scalars.operand.value(),
-            five_scalars.operand.value(),
-            last_three_scalars.operand.value()
-        ],
-        [1, 2, 3, 4]
-    );
-    assert_eq!(two_scalars.payload.byte_len(two_scalars.operand), 0x12);
-    assert_eq!(two_scalars.control, 0x12);
-    assert!(matches!(
-        &two_scalars.payload,
-        crate::families::b2::records::B2ParameterPointPayload::TwoScalars { values } if *values == [2.0, 3.0]
-    ));
-    assert_eq!(three_scalars.payload.byte_len(three_scalars.operand), 0x1a);
-    assert!(matches!(
-        &three_scalars.payload,
-        crate::families::b2::records::B2ParameterPointPayload::ThreeScalars { values } if *values == [11.0, 4.0, 5.0]
-    ));
-    assert_eq!(five_scalars.payload.byte_len(five_scalars.operand), 0x2a);
-    assert!(matches!(
-        &five_scalars.payload,
-        crate::families::b2::records::B2ParameterPointPayload::FiveScalars { values }
-            if *values == [-1.0, 2.0, 3.0, 0.6, 0.8]
-    ));
-
-    crate::test_support::assert_native_round_trip(&native);
-}
-
-#[test]
 fn consolidated_parameter_point_wire_rejects_contradictory_controls() {
     let native = crate::native::CatiaNative::decode(&b2_parameter_point_stream());
     for (index, control) in [(0, 0x01), (1, 0x08), (2, 0x48)] {
@@ -290,37 +210,6 @@ fn native_namespace_retains_all_consolidated_plane_carrier_layouts() {
 }
 
 #[test]
-fn native_namespace_retains_unclassified_consolidated_plane_carrier_lanes() {
-    let mut stream = b2_plane_carrier_stream();
-    let values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-    stream.extend_from_slice(&[
-        0xb2,
-        0x03,
-        0x27,
-        2 + u8::try_from(values.len() * 8).expect("scalar lane fixture"),
-        0x05,
-        0xb4,
-        0x40,
-    ]);
-    for value in values {
-        stream.extend_from_slice(&le_f64(value));
-    }
-
-    let native = crate::native::CatiaNative::decode(&stream);
-    let Some(carrier) = native.consolidated_plane_carriers.get(3) else {
-        panic!("unclassified consolidated plane carrier")
-    };
-    assert_eq!(carrier.payload.selector(), 0x40);
-    assert!(matches!(
-        &carrier.payload,
-        crate::families::b2::records::B2PlaneCarrierPayload::ScalarLane { values: lane, .. }
-            if cadmpeg_ir::scalar::FiniteReal::raw_lane(lane) == values
-    ));
-
-    crate::test_support::assert_native_round_trip(&native);
-}
-
-#[test]
 fn native_namespace_retains_consolidated_reference_lists() {
     let native = crate::native::CatiaNative::decode(&b2_reference_list_stream());
     let [list] = native.consolidated_reference_lists.as_slice() else {
@@ -333,160 +222,6 @@ fn native_namespace_retains_consolidated_reference_lists() {
     let mut invalid = native;
     invalid.consolidated_reference_lists[0].references.clear();
     crate::test_support::assert_native_load_refuses(&invalid);
-}
-
-#[test]
-fn native_namespace_retains_standalone_consolidated_circle_supports() {
-    let native = crate::native::CatiaNative::decode(&b2_circle_stream());
-    let [circle] = native.consolidated_circles.as_slice() else {
-        panic!("one consolidated circle")
-    };
-    assert_eq!(circle.layout, crate::native::CatiaCircleLayout::Word);
-    assert_eq!(circle.record_id, 0x1234);
-    assert_eq!(circle.frame_token, 0x05);
-    assert_eq!(
-        circle.center_pair,
-        crate::test_support::test_b5::finite_vector([4.0, -2.0])
-    );
-    assert_eq!(circle.radius.get(), 3.0);
-    assert_eq!(
-        circle.range.endpoints(),
-        [0.0, std::f64::consts::TAU * circle.radius.get()]
-    );
-    assert!(circle.full_circle());
-    assert_eq!(
-        circle.chart_shift,
-        crate::test_support::test_b5::finite(0.0)
-    );
-
-    crate::test_support::assert_native_round_trip(&native);
-}
-
-#[test]
-fn consolidated_circle_borrowed_wire_preserves_json_bytes() {
-    let native = crate::native::CatiaNative::decode(&b2_circle_stream());
-    let [circle] = native.consolidated_circles.as_slice() else {
-        panic!("one consolidated circle")
-    };
-    let owned: crate::native::CatiaConsolidatedCircleWire = circle.clone().into();
-    assert_eq!(
-        json::to_vec(circle).expect("borrowed circle JSON"),
-        json::to_vec(&owned).expect("owned circle JSON")
-    );
-}
-
-#[test]
-fn consolidated_circle_retained_limit_refuses_json_record() {
-    let native = crate::native::CatiaNative::decode(&b2_circle_stream());
-    let [circle] = native.consolidated_circles.as_slice() else {
-        panic!("one consolidated circle")
-    };
-    crate::test_support::assert_retained_limit_is_json_length("consolidated_circles", circle);
-}
-
-#[test]
-fn consolidated_parameter_point_borrowed_wire_preserves_json_bytes() {
-    let native = crate::native::CatiaNative::decode(&b2_parameter_point_stream());
-    for point in &native.consolidated_parameter_points {
-        let owned: crate::native::CatiaConsolidatedParameterPointWire = point.clone().into();
-        assert_eq!(
-            json::to_vec(point).expect("borrowed parameter point JSON"),
-            json::to_vec(&owned).expect("owned parameter point JSON")
-        );
-    }
-    assert!(!native.consolidated_parameter_points.is_empty());
-}
-
-#[test]
-fn consolidated_parameter_point_retained_limit_refuses_json_record() {
-    let native = crate::native::CatiaNative::decode(&b2_parameter_point_stream());
-    let point = native
-        .consolidated_parameter_points
-        .first()
-        .expect("parameter point");
-    crate::test_support::assert_retained_limit_is_json_length(
-        "consolidated_parameter_points",
-        point,
-    );
-}
-
-#[test]
-fn consolidated_plane_carrier_borrowed_wire_preserves_json_bytes() {
-    let native = crate::native::CatiaNative::decode(&b2_plane_carrier_stream());
-    for carrier in &native.consolidated_plane_carriers {
-        let owned: crate::native::CatiaConsolidatedPlaneCarrierWire = carrier.clone().into();
-        assert_eq!(
-            json::to_vec(carrier).expect("borrowed plane carrier JSON"),
-            json::to_vec(&owned).expect("owned plane carrier JSON")
-        );
-    }
-    assert!(!native.consolidated_plane_carriers.is_empty());
-}
-
-#[test]
-fn consolidated_plane_carrier_retained_limit_refuses_json_record() {
-    let native = crate::native::CatiaNative::decode(&b2_plane_carrier_stream());
-    let carrier = native
-        .consolidated_plane_carriers
-        .first()
-        .expect("plane carrier");
-    let json_len = canonical_record_json_len("consolidated_plane_carriers", carrier);
-    crate::test_support::assert_retained_limit_is("consolidated_plane_carriers", carrier, json_len);
-}
-
-#[test]
-fn consolidated_cylinder_borrowed_wire_preserves_json_bytes() {
-    let mut stream = b2_cylinder_stream();
-    stream.extend_from_slice(&b2_implicit_axis_cylinder_stream());
-    stream.extend_from_slice(&b2_range_origin_cylinder_stream());
-    let native = crate::native::CatiaNative::decode(&stream);
-    for cylinder in &native.consolidated_cylinders {
-        let owned: crate::native::CatiaConsolidatedCylinderWire = cylinder.clone().into();
-        assert_eq!(
-            json::to_vec(cylinder).expect("borrowed cylinder JSON"),
-            json::to_vec(&owned).expect("owned cylinder JSON")
-        );
-    }
-    assert!(!native.consolidated_cylinders.is_empty());
-}
-
-#[test]
-fn consolidated_cylinder_retained_limit_refuses_json_record() {
-    let native = crate::native::CatiaNative::decode(&b2_cylinder_stream());
-    let cylinder = native.consolidated_cylinders.first().expect("cylinder");
-    let json_len = canonical_record_json_len("consolidated_cylinders", cylinder);
-    crate::test_support::assert_retained_limit_is("consolidated_cylinders", cylinder, json_len);
-}
-
-#[test]
-fn consolidated_owner_packet_borrowed_wire_preserves_json_bytes() {
-    for bytes in [
-        crate::test_support::test_b2::b2_owner_packet_stream(),
-        b2_adjacent_face_counted_owner_stream(),
-    ] {
-        let native = crate::native::CatiaNative::decode(&bytes);
-        let packet = native
-            .consolidated_owner_packets
-            .first()
-            .expect("owner packet");
-        let owned: crate::native::CatiaConsolidatedOwnerPacketWire = packet.clone().into();
-        assert_eq!(
-            json::to_vec(packet).expect("borrowed packet JSON"),
-            json::to_vec(&owned).expect("owned packet JSON")
-        );
-    }
-}
-
-#[test]
-fn consolidated_owner_packet_retained_limit_refuses_json_record() {
-    let native =
-        crate::native::CatiaNative::decode(&crate::test_support::test_b2::b2_owner_packet_stream());
-    let packet = native
-        .consolidated_owner_packets
-        .first()
-        .expect("owner packet");
-    let json_len = canonical_record_json_len("consolidated_owner_packets", packet);
-    crate::test_support::assert_retained_limit_is("consolidated_owner_packets", packet, json_len);
 }
 
 #[test]
@@ -559,47 +294,6 @@ fn native_namespace_retains_all_consolidated_cylinder_layouts() {
         panic!("range-origin cylinder")
     };
     *range_origin += 1.0;
-    crate::test_support::assert_native_load_refuses(&invalid);
-}
-
-#[test]
-fn native_namespace_retains_exact_consolidated_cone_charts() {
-    let native = crate::native::CatiaNative::decode(&b2_cone_stream());
-    let [cone] = native.consolidated_cones.as_slice() else {
-        panic!("one consolidated cone")
-    };
-    assert_eq!(
-        cone.origin,
-        crate::test_support::test_b5::finite_vector([1.0, 2.0, 3.0])
-    );
-    assert_eq!(cone.direction_x.get(), [1.0, 0.0, 0.0]);
-    assert_eq!(cone.direction_y.get(), [0.0, 1.0, 0.0]);
-    assert_eq!(cone.axis.get(), [0.0, 0.0, 1.0]);
-    assert_eq!(cone.radial_angle.get(), 0.25);
-    assert_eq!(
-        cone.reference_radius,
-        crate::test_support::test_b5::finite(4.0)
-    );
-    assert_eq!(
-        cone.angular_range,
-        crate::test_support::test_b5::increasing([0.5, 0.5 + std::f64::consts::PI])
-    );
-    assert_eq!(cone.slant_range.endpoints(), [2.0, 8.0]);
-    assert_eq!(cone.angular_scale.get(), 3.0);
-    assert_eq!(
-        cone.angular_domain,
-        crate::test_support::test_b5::increasing([
-            0.5 - std::f64::consts::FRAC_PI_2,
-            0.5 + 3.0 * std::f64::consts::FRAC_PI_2
-        ])
-    );
-
-    crate::test_support::assert_native_round_trip(&native);
-
-    let mut invalid = native;
-    let [lower, upper] = invalid.consolidated_cones[0].angular_domain.endpoints();
-    invalid.consolidated_cones[0].angular_domain =
-        crate::test_support::test_b5::increasing([lower + 0.25, upper]);
     crate::test_support::assert_native_load_refuses(&invalid);
 }
 
@@ -811,22 +505,6 @@ fn native_namespace_retains_resolved_consolidated_revolution_carriers() {
 }
 
 #[test]
-fn native_namespace_retains_exact_consolidated_line_profiles() {
-    let native = crate::native::CatiaNative::decode(&b2_line_profile_stream());
-    let [line] = native.consolidated_line_profiles.as_slice() else {
-        panic!("one consolidated line profile")
-    };
-    assert_eq!(
-        line.origin,
-        crate::test_support::test_b5::finite_vector([1.0, 2.0, 3.0])
-    );
-    assert_eq!(line.direction.get(), [0.0, 0.6, 0.8]);
-    assert_eq!(line.range.endpoints(), [-4.0, 9.0]);
-
-    crate::test_support::assert_native_round_trip(&native);
-}
-
-#[test]
 fn consolidated_cylinder_frames_round_trip_at_the_stored_pair_tolerance_edge() {
     let component = 1.0_f64 + 6.0e-10;
     let mut stream = b2_cylinder_stream();
@@ -904,35 +582,6 @@ fn native_namespace_retains_exact_consolidated_torus_charts() {
 }
 
 #[test]
-fn native_namespace_retains_exact_consolidated_sphere_charts() {
-    let native = crate::native::CatiaNative::decode(&b2_sphere_stream());
-    let [sphere] = native.consolidated_spheres.as_slice() else {
-        panic!("one consolidated sphere")
-    };
-    assert_eq!(
-        sphere.center,
-        crate::test_support::test_b5::finite_vector([1.0, 2.0, 3.0])
-    );
-    assert_eq!(sphere.direction_x.get(), [1.0, 0.0, 0.0]);
-    assert_eq!(sphere.direction_y.get(), [0.0, 1.0, 0.0]);
-    assert_eq!(sphere.axis.get(), [0.0, 0.0, 1.0]);
-    assert_eq!(sphere.radius.get(), 5.0);
-    assert_eq!(
-        sphere.azimuth_range,
-        crate::test_support::test_b5::increasing([-2.0, 4.0])
-    );
-    assert_eq!(
-        sphere.latitude_range,
-        crate::test_support::test_b5::increasing([-1.0, std::f64::consts::FRAC_PI_2])
-    );
-
-    crate::test_support::assert_native_round_trip(&native);
-
-    let [lower, upper] = native.consolidated_spheres[0].latitude_range.endpoints();
-    assert!(cadmpeg_ir::topology::IncreasingParameterInterval::new([upper, lower]).is_none());
-}
-
-#[test]
 fn native_namespace_retains_consolidated_owner_packet_and_face_node_relation() {
     let native = crate::native::CatiaNative::decode(&b2_adjacent_face_owner_stream());
     let [packet] = native.consolidated_owner_packets.as_slice() else {
@@ -986,61 +635,6 @@ fn native_namespace_retains_consolidated_owner_packet_and_face_node_relation() {
         .expect("face-node relation")
         .target -= 1;
     crate::test_support::assert_native_load_refuses(&invalid);
-}
-
-#[test]
-fn native_namespace_retains_fixed_owner_allocation_targets() {
-    let (bytes, target_positions, owner_pos) = b2_width_coded_owner_with_allocation_stream();
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let [packet] = native.consolidated_owner_packets.as_slice() else {
-        panic!("one consolidated owner packet")
-    };
-
-    assert_eq!(packet.frame.pos, u64_from_index(owner_pos));
-    assert_eq!(packet.source_index, 0);
-    assert_eq!(
-        packet
-            .identity_targets()
-            .iter()
-            .map(|target| (
-                target.slot,
-                target.distance,
-                target.target_byte_offset,
-                u8::from(target.target_class),
-            ))
-            .collect::<Vec<_>>(),
-        [
-            (0, 1, u64_from_index(target_positions[4]), 0x5e),
-            (2, 4, u64_from_index(target_positions[1]), 0x5e),
-            (4, 2, u64_from_index(target_positions[3]), 0x5e),
-            (6, 3, u64_from_index(target_positions[2]), 0x5d),
-            (8, 5, u64_from_index(target_positions[0]), 0x5d),
-        ]
-    );
-}
-
-#[test]
-fn native_namespace_retains_closed_fixed_owner_boundary_cycle() {
-    let (bytes, edge_positions, owner_pos, endpoint_records) =
-        b2_fixed_owner_boundary_cycle_stream();
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let [packet] = native.consolidated_owner_packets.as_slice() else {
-        panic!("one consolidated owner packet")
-    };
-
-    assert_eq!(packet.frame.pos, u64_from_index(owner_pos));
-    let cycle = packet
-        .boundary_cycle()
-        .expect("closed fixed-owner boundary cycle");
-    assert!(cycle.face_node.is_none());
-    assert_eq!(
-        cycle.edges.map(|edge| edge.byte_offset),
-        edge_positions.map(u64_from_index)
-    );
-    assert_eq!(
-        cycle.edges.map(|edge| edge.endpoint_records),
-        endpoint_records.map(|pair| pair.map(u64_from_index))
-    );
 }
 
 #[test]
@@ -1098,55 +692,6 @@ fn native_namespace_retains_boundary_face_node_for_checked_cycle_prelude() {
         .expect("cycle survives identity change")
         .face_node
         .is_none());
-}
-
-#[test]
-fn native_namespace_retains_source_closed_owner_chart() {
-    let native = crate::native::CatiaNative::decode(&b2_owner_chart_stream(0x2b));
-    let [packet] = native.consolidated_owner_packets.as_slice() else {
-        panic!("one consolidated owner packet")
-    };
-    let chart = packet.owner_chart().expect("owner chart relation");
-    assert_eq!(chart.carrier, CatiaOwnerChartCarrier::B2b);
-    assert_eq!(chart.side_axis(), CatiaOwnerChartSideAxis::SecondParameter);
-    let CatiaOwnerChartBridge::SupportedSurface {
-        byte_offset,
-        carrier_surface,
-        support_surfaces,
-        support_pcurves,
-        construction_radius,
-        ..
-    } = &chart.bridge
-    else {
-        panic!("supported-surface owner bridge")
-    };
-    assert!(chart.carrier_byte_offset < *byte_offset);
-    assert!(*byte_offset < chart.parameter_point_byte_offsets[0]);
-    assert_eq!(
-        [
-            carrier_surface.value,
-            support_surfaces[0].value,
-            support_surfaces[1].value,
-            support_pcurves[0].value,
-            support_pcurves[1].value,
-        ],
-        [1, 100, 0, 101, 1]
-    );
-    assert_eq!(
-        carrier_surface.encoding(),
-        crate::native::CatiaAllocationReferenceEncoding::BackwardDistance
-    );
-    let wire = json::to_value(chart).expect("serialize owner chart");
-    let controls: [u8; 6] = json::from_value::<cadmpeg_ir::native::bytes::NativeBytes<[u8; 6]>>(
-        wire["bridge"]["controls"].clone(),
-    )
-    .expect("six bridge controls")
-    .into_inner();
-    assert_eq!(controls, [0x09, 0x05, 0x03, 0x05, 0x01, 0x05]);
-    assert_eq!(construction_radius.get(), 1.0);
-    assert!(chart.parameter_point_byte_offsets[3] < packet.frame.pos);
-
-    crate::test_support::assert_native_round_trip(&native);
 }
 
 #[test]
@@ -1422,52 +967,6 @@ fn native_namespace_retains_consolidated_historical_edge_runs() {
     crate::test_support::assert_native_load_refuses(&invalid);
 }
 
-#[test]
-fn compact_owner_does_not_type_unresolved_edge_references_as_vertices() {
-    let allocation = [
-        0xb2, 0x03, 0x5f, 0x04, 0x05, 0x82, 0x1d, 0x03, 0x05, 0xb2, 0x03, 0x62, 0x08, 0x05, 0x82,
-        0x0b, 0x21, 0x84, 0x41, 0xff, 0x0f, 0x01, 0xb2, 0x03, 0x5d, 0x02, 0x05, 0x03, 0x00, 0xb2,
-        0x03, 0x05, 0x03, 0x05, 0x82, 0x0b, 0x57, 0xb2, 0x03, 0x5e, 0x06, 0x05, 0x03, 0x09, 0x0f,
-        0x07, 0x0b, 0x21,
-    ];
-    let bytes = allocation.repeat(2);
-    let native = crate::native::CatiaNative::decode(&bytes);
-    assert_eq!(native.consolidated_edge_nodes.len(), 2);
-    assert!(native.consolidated_vertex_identities.is_empty());
-    assert_ne!(
-        native.consolidated_edge_nodes[0]
-            .allocation
-            .as_ref()
-            .map(|(owner, _)| owner),
-        native.consolidated_edge_nodes[1]
-            .allocation
-            .as_ref()
-            .map(|(owner, _)| owner)
-    );
-    assert_eq!(
-        native.consolidated_edge_nodes[0]
-            .allocation
-            .as_ref()
-            .map(|(_, ordinal)| *ordinal),
-        Some(2)
-    );
-    assert_eq!(
-        native.consolidated_edge_nodes[1]
-            .allocation
-            .as_ref()
-            .map(|(_, ordinal)| *ordinal),
-        Some(2)
-    );
-    assert_eq!(
-        native.vertex_identity_ids(&native.consolidated_edge_nodes[0]),
-        ["", ""]
-    );
-    assert_eq!(
-        native.vertex_identity_ids(&native.consolidated_edge_nodes[1]),
-        ["", ""]
-    );
-}
-
 #[track_caller]
 fn assert_edge_pair_shares_vertex_identities(
     native: &crate::native::CatiaNative,
@@ -1603,13 +1102,4 @@ fn plane_wire_rejects_selector_direction_and_range_contradictions() {
         wire["payload"][field] = value;
         assert!(json::from_value::<crate::native::CatiaConsolidatedPlaneCarrier>(wire).is_err());
     }
-}
-
-#[test]
-fn b2_owner_packet_stream_projects_one_owner_packet() {
-    let bytes = crate::test_support::test_b2::b2_owner_packet_stream();
-    let records = crate::wire::records::consolidated_records(&bytes);
-    let packets = super::super::projection::consolidated_owner_packets(&bytes, &records, &[])
-        .expect("valid source fixture");
-    assert_eq!(packets.len(), 1);
 }

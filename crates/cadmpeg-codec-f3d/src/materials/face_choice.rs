@@ -11,13 +11,8 @@ use crate::records::references::DesignVisualToken;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChoiceOrigin {
-    /// Every entry with the GUID of the face.
     Stated,
-    /// The entries in the record of the body of the face, beside others.
     OwnBody,
-    /// Entries of other records, or some of several that differ in the record of
-    /// the body of the face. Other entries also hold when the own one states no
-    /// colour and its visual token selects no decoded appearance.
     Assumed,
 }
 

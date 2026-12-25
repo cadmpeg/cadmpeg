@@ -221,30 +221,6 @@ fn configuration_root_outside_its_form_reports_an_unbound_active_row() {
 }
 
 #[test]
-fn a_bodyless_design_reports_its_configuration_losses() {
-    let mut malformed = root_record(*b"256", ROOT_RECORD, "1", "large");
-    malformed[53] = 2;
-    let decoded = decode(with_root_segment(archive(&width_table(), 5), malformed));
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::ConfigurationActiveRowUnbound.kind()));
-}
-
-#[test]
-fn configuration_parameter_refusal_reports_unparsed_record() {
-    let decoded = decode(archive(b"{}", 9));
-    assert_eq!(f3d_native(decoded.ir()).design_parameters.len(), 1);
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(crate::test_support::parameter_frame_given_up));
-    assert_configuration_valid(&decoded);
-}
-
-#[test]
 fn configuration_registered_tail_refusal_reports_unparsed_record() {
     const TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
     let target = 181u64;

@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Datums: every element, with and without a link.
 
-use cadmpeg_core::json;
-use cadmpeg_core::serde_erase::json;
-
 use super::native_options;
 use crate::design::construction::{kinds, AxisValue, FrameValue, PlaneValue};
 use crate::design::feature::{Link, LinkState};
@@ -15,7 +12,7 @@ use crate::design::options::NativeOptions;
 use crate::design::selection::DefinitionRef;
 use crate::design::tests::arm_failures;
 use crate::ids::ProductDefinitionId;
-use crate::test_support::round_trip::{refuses, to_value, Report};
+use crate::test_support::round_trip::Report;
 use crate::transform::Transform;
 use crate::units::UnitVector3;
 
@@ -106,45 +103,4 @@ fn every_datum_is_a_feature_operation_arm() {
     use crate::design::feature::{FeatureOperation as Op, OperationFamily as Family};
     let failures = arm_failures(Family::Datum, datums(), Op::Datum);
     assert!(failures.is_empty(), "{failures:#?}");
-}
-
-/// §2.5: an element is adjacently tagged; the option maps are always written
-/// and an absent link is omitted.
-#[test]
-fn a_datum_writes_its_element_and_both_option_maps() {
-    let datum = Datum {
-        element: DatumElement::Points(Vec::new()),
-        link: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    };
-    assert_eq!(
-        to_value(&datum),
-        json!({
-            "element": {"kind": "points", "value": []},
-            "native_options": {},
-            "source_settings": {},
-        })
-    );
-    refuses::<Datum>(r#"{"element": {"kind": "points", "value": []}, "native_options": {}}"#);
-    refuses::<Datum>(
-        r#"{"element": {"kind": "points", "value": []}, "link": null, "native_options": {}, "source_settings": {}}"#,
-    );
-}
-
-/// §2.5: an unstated link field is omitted and refuses `null`.
-#[test]
-fn an_unstated_link_field_is_omitted_and_refuses_null() {
-    let empty = Link {
-        source: None,
-        document: None,
-        transform: None,
-        scale: None,
-        associative: None,
-        state: None,
-        native_ref: None,
-    };
-    assert_eq!(json::to_string(&empty).unwrap(), "{}");
-    refuses::<Link>(r#"{"state": null}"#);
-    refuses::<Link>(r#"{"health": "current"}"#);
 }

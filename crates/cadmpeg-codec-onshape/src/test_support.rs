@@ -66,12 +66,8 @@ pub(crate) fn fixture(name: &str) -> Vec<u8> {
 }
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Charge {
-    /// A note of the code.
     Note,
-    /// A give-up of this cause whose text carries the code.
     GivenUp(cadmpeg_ir::unknown::part::Cause),
-    /// A note or a give-up of either cause: for an assertion that no loss
-    /// states the code.
     Any,
 }
 pub(crate) fn states(code: &str, charge: Charge, kind: &str, message: &str) -> bool {

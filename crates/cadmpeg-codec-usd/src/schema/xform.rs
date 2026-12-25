@@ -32,7 +32,6 @@ pub(crate) struct LocalTransform {
 pub(crate) enum XformError {
     /// The stack breaks the op rules of §11.4.
     Malformed(String),
-    /// The stack has no affine map that the decoder transfers.
     Unread(String),
 }
 

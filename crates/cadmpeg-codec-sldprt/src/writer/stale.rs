@@ -21,12 +21,7 @@ use crate::design_read::configurations::Configuration;
 #[derive(Default)]
 pub(super) struct StaleStates {
     pub(super) configurations: BTreeSet<String>,
-    /// The records whose written edit the stored state of a configuration
-    /// does not show, by the name of that configuration; `None` for those of
-    /// no named configuration.
     edited: BTreeMap<Option<String>, BTreeSet<String>>,
-    /// The evaluations the document states `Stale` or `Failed`, by the name
-    /// of their configuration; `None` for those of no named configuration.
     evaluations: BTreeMap<Option<String>, Vec<String>>,
 }
 

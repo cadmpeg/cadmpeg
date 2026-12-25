@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::ids::mint;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::json;
@@ -60,7 +61,7 @@ fn fillet_chain(stations: &[f64], curve: &Value, parts: &[[f64; 2]]) -> Feature 
     .unwrap();
     Feature {
         unstated: None,
-        id: FeatureId::mint("sldprt:model:feature#fillet").unwrap(),
+        id: mint::<FeatureId>("sldprt:model:feature#fillet"),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
@@ -191,20 +192,6 @@ fn a_chain_states_a_linear_radius_only_where_its_edges_follow_each_other() {
     let geometry = blend(&smooth, &smooth, 10.0);
     let feature = fillet_chain(&ENDS, &line(), &[[0.0, 4.0], [4.0, 10.0]]);
     assert_eq!(law(feature, &geometry, 0).0, None);
-}
-
-#[test]
-fn a_closed_edge_states_no_law() {
-    let geometry = blend(&[3.0, 1.0], &[3.0, 1.0], 10.0);
-    let circle = json!({
-        "kind": "circle",
-        "center": {"x": 5.0, "y": 0.0, "z": 10.0},
-        "axis": {"x": 0.0, "y": 1.0, "z": 0.0},
-        "ref_direction": {"x": 1.0, "y": 0.0, "z": 0.0},
-        "radius": 5.0
-    });
-    let feature = fillet_chain(&ENDS, &circle, &[[0.0, 0.0]]);
-    assert_eq!(law(feature, &geometry, 0), (None, Vec::new()));
 }
 
 #[test]

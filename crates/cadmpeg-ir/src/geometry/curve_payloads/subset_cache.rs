@@ -96,9 +96,6 @@ fn local_geometry(
     }
 }
 
-/// An ellipse whose angle 0 lies at `angle` is not in major-axis form: it is
-/// `center + cos(s) * point(angle) + sin(s) * tangent(angle)`, the unit circle
-/// placed by the affine map with those conjugate semi-diameters as columns.
 fn phased_ellipse(ellipse: &EllipseCurve, angle: f64, sense: bool) -> Option<SolvedCurveGeometry> {
     let x = *ellipse.frame().reference().as_raw();
     let y = *ellipse.frame().binormal().as_raw();
@@ -163,9 +160,6 @@ fn phased_parabola(
     )
 }
 
-/// A hyperbola whose parameter 0 lies at `origin` is not in vertex form: it is
-/// `center + cosh(s) * point(origin) + sinh(s) * tangent(origin)`, the unit
-/// hyperbola placed by the affine map with those vectors as columns.
 fn phased_hyperbola(
     hyperbola: &HyperbolaCurve,
     origin: f64,

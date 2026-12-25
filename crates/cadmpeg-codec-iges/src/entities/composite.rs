@@ -308,7 +308,6 @@ impl CompositeIndex {
             .and_then(|position| ir.geometry.curves.get(*position))
     }
 
-    /// Adds an edge that enters the model with its curve at `curve_index`.
     pub(super) fn add_edge(
         &mut self,
         curve: &CurveId,
@@ -353,8 +352,6 @@ fn point_for_vertex(
         .map(Point::position)
 }
 
-/// The edge that gives the range of a curve, where the edges on it agree. The
-/// ends of an edge on a line must lie at its vertices.
 fn select_composite_edge<'edges>(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -379,8 +376,6 @@ fn select_composite_edge<'edges>(
 }
 
 impl CompositeIndex {
-    /// The range on which the edges on the curve `curve_id` agree whose ends
-    /// the curve meets at their vertices.
     pub(super) fn vertex_checked_range(
         &self,
         ctx: &DecodeContext<'_>,
@@ -429,11 +424,6 @@ impl<T> ConcatenatedSegments<T> {
     }
 }
 
-/// Reflects a child about its own parameter domain.
-///
-/// Every answer here is either the reversed child or a named cause: the values
-/// read are the child's own stated degree, knots and interval, so a reader that
-/// cannot reflect them states which of them it refused.
 fn reverse_nurbs(
     mut curve: NurbsCurve,
     interval: [f64; 2],
@@ -497,14 +487,8 @@ fn trim_nurbs_to_interval(
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum DegreeElevationError {
-    /// The composite degree is above the supported bound.
     #[error("the composite degree {degree} is above the supported bound {bound}")]
-    TargetDegree {
-        /// Degree the composite stated.
-        degree: u32,
-        /// Highest degree this reader raises a child to.
-        bound: usize,
-    },
+    TargetDegree { degree: u32, bound: usize },
     /// The child's poles and weights do not state a usable homogeneous net.
     #[error("the child states no usable homogeneous control net")]
     HomogeneousControlNet,
@@ -512,129 +496,60 @@ pub(super) enum DegreeElevationError {
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum CompositeCurveError {
-    /// A carrier the IR refuses.
     #[error(transparent)]
     Carrier(#[from] cadmpeg_ir::geometry::nurbs::NurbsError),
-    /// A child that does not raise to the composite degree.
     #[error("{0}")]
     Elevation(#[from] DegreeElevationError),
-    /// The composite states no child at all.
     #[error("the composite states no child curve")]
     EmptyChildList,
-    /// A child's knot vector is not clamped at the ends of its interval.
     #[error(
         "child {child} states the interval [{start}, {end}], and its knot vector [{first}, {last}] does not span its declared interval"
     )]
     ChildKnots {
-        /// Position of the child in the composite.
         child: usize,
-        /// Stated interval start.
         start: f64,
-        /// Stated interval end.
         end: f64,
-        /// First knot of the child.
         first: f64,
-        /// Last knot of the child.
         last: f64,
     },
-    /// The composite nests deeper than the flattening limit.
     #[error("the composite nests deeper than {limit} levels")]
-    NestingLimit {
-        /// The nesting depth the flattening admits.
-        limit: usize,
-    },
-    /// The children of the composite hold more poles than [`MAX_COMPOSITE_POLES`].
+    NestingLimit { limit: usize },
     #[error("the composite holds more than {limit} child poles")]
-    PoleLimit {
-        /// The child poles that one composite admits.
-        limit: usize,
-    },
-    /// The boundary composes more parameter curves than one boundary admits.
+    PoleLimit { limit: usize },
     #[error("the boundary composes more than {limit} parameter curves")]
-    PcurvePieceLimit {
-        /// The parameter curves that one boundary admits.
-        limit: usize,
-    },
+    PcurvePieceLimit { limit: usize },
     /// Raising the children's Bézier spans to the composite degree exceeds
     /// [`MAX_BEZIER_BLENDS`].
     #[error("raising the children to the composite degree {degree} exceeds MAX_BEZIER_BLENDS")]
-    ElevationBlendLimit {
-        /// Degree the composite states.
-        degree: u32,
-    },
-    /// A decode resource refusal.
+    ElevationBlendLimit { degree: u32 },
     #[error(transparent)]
     Resource(#[from] cadmpeg_core::CodecError),
-    /// A child's degree does not fit the platform's index width.
     #[error("a reversed child states the degree {degree}, which is not a usize")]
-    ReversedChildDegree {
-        /// Degree the child states.
-        degree: u32,
-    },
+    ReversedChildDegree { degree: u32 },
     /// A reversed child's stated interval is non-finite or decreasing.
     #[error("a reversed child states the interval [{start}, {end}]")]
-    ReversedChildInterval {
-        /// Stated interval start.
-        start: f64,
-        /// Stated interval end.
-        end: f64,
-    },
-    /// A reversed child's stated interval leaves its own knot domain.
+    ReversedChildInterval { start: f64, end: f64 },
     #[error(
         "a reversed child states the interval [{start}, {end}], which is outside its domain [{domain_start}, {domain_end}]"
     )]
     ReversedChildIntervalOutsideDomain {
-        /// Stated interval start.
         start: f64,
-        /// Stated interval end.
         end: f64,
-        /// First domain knot of the child.
         domain_start: f64,
-        /// Last domain knot of the child.
         domain_end: f64,
     },
-    /// Reflecting a child's domain does not stay finite.
     #[error("reflecting a child about its domain [{domain_start}, {domain_end}] is not finite")]
-    ReversedChildReflectionNonFinite {
-        /// First domain knot of the child.
-        domain_start: f64,
-        /// Last domain knot of the child.
-        domain_end: f64,
-    },
-    /// A child's stated interval does not increase.
+    ReversedChildReflectionNonFinite { domain_start: f64, domain_end: f64 },
     #[error("child {child} states the reversed interval [{start}, {end}]")]
-    ChildIntervalReversed {
-        /// Position of the child in the composite.
-        child: usize,
-        /// Stated interval start.
-        start: f64,
-        /// Stated interval end.
-        end: f64,
-    },
-    /// A child states a weight the rational lane cannot carry.
+    ChildIntervalReversed { child: usize, start: f64, end: f64 },
     #[error("a child states the non-positive or non-finite weight {weight}")]
-    ChildWeight {
-        /// The refused weight.
-        weight: f64,
-    },
-    /// A child's end parameter is not finite once shifted onto the composite.
+    ChildWeight { weight: f64 },
     #[error("a child states the non-finite end parameter {end}")]
-    ChildEndParameter {
-        /// The refused end parameter.
-        end: f64,
-    },
-    /// The weight scale that joins two children is not usable.
+    ChildEndParameter { end: f64 },
     #[error("two children join on the non-positive or non-finite weight scale {scale}")]
-    JoinWeightScale {
-        /// The refused scale.
-        scale: f64,
-    },
-    /// The joined carrier states no point at one of its own endpoints.
+    JoinWeightScale { scale: f64 },
     #[error("the joined carrier states no point at the endpoint parameter {t}")]
-    EndpointEvaluation {
-        /// The endpoint parameter the carrier does not evaluate at.
-        t: f64,
-    },
+    EndpointEvaluation { t: f64 },
 }
 
 impl From<cadmpeg_core::decode::ResourceLimit> for CompositeCurveError {
@@ -1232,7 +1147,6 @@ struct CompositeCarrier<'a> {
     entry: &'a DirectoryEntry,
     child_curves: &'a [CurveId],
     join_tolerance: f64,
-    /// The child whose curve has no projected record.
     missing_child: Option<u32>,
 }
 

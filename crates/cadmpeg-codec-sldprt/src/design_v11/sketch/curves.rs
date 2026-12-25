@@ -5,7 +5,6 @@ use cadmpeg_ir::design::construction::FrameValue;
 
 use crate::design_read::sketches::{SketchGeometry, SketchPlacement};
 
-/// The frame of `placement`, right-handed and of unit axes.
 pub(super) fn frame(placement: SketchPlacement) -> Option<FrameValue> {
     let (origin, normal, u_axis) = placement.resolved()?;
     FrameValue::from_normal_and_u_axis(origin, normal, u_axis)

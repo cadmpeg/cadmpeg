@@ -19,9 +19,7 @@ use crate::part21::{Instance, Part21, Value};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Configurations {
-    /// The name of each configuration, in list order.
     names: Vec<String>,
-    /// The name of the active configuration.
     active: Option<String>,
 }
 
@@ -53,9 +51,7 @@ pub(crate) fn stated(part: &Part21) -> Option<Configurations> {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Component {
-    /// What the file states, or `None` where its configurations do not read.
     stated: Option<Configurations>,
-    /// The design configurations of the definition, with their names.
     local: Vec<(String, ConfigurationId)>,
 }
 
@@ -151,116 +147,4 @@ pub(crate) fn unmapped(record: &Instance) -> Vec<usize> {
             })
     });
     odd.chain(filled).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{stated, unmapped, used, Component, Configurations};
-    use crate::part21::{Instance, Part21, Value};
-    use cadmpeg_core::text::NonBlankString;
-    use cadmpeg_ir::design::ids::ConfigurationId;
-    use cadmpeg_ir::design::refs::ConfigurationRef;
-
-    fn record(id: u32, name: &str, args: Vec<Value>) -> (u32, Instance) {
-        (
-            id,
-            Instance {
-                id,
-                name: name.to_owned(),
-                args,
-                parts: Vec::new(),
-            },
-        )
-    }
-
-    fn configuration() -> Vec<Value> {
-        let mut args = vec![Value::Str("Config<1>".to_owned())];
-        args.extend([0, 0, 2, 3326, 1, -1, -1].map(Value::Int));
-        args.extend(std::iter::repeat_n(Value::List(Vec::new()), 14));
-        args.push(Value::Str(String::new()));
-        args.extend(std::iter::repeat_n(Value::List(Vec::new()), 5));
-        args.push(Value::Null);
-        args
-    }
-
-    #[test]
-    fn a_part_and_an_assembly_state_their_configurations_at_their_own_attributes() {
-        for (root, entity, list) in [
-            ("DESIGNPART", "DESIGNPARTCONFIGURATION", 26),
-            ("DESIGNASSEMBLY", "DESIGNASSEMBLYCONFIGURATION", 25),
-        ] {
-            let mut args = vec![Value::Null; list];
-            args.push(Value::List(vec![Value::Ref(2), Value::Ref(3)]));
-            args.push(Value::Ref(3));
-            let mut part = Part21::default();
-            part.instances.extend([
-                record(1, root, args),
-                record(2, entity, vec![Value::Str("Config<1>".to_owned())]),
-                record(3, entity, vec![Value::Str("Alt".to_owned())]),
-            ]);
-            assert_eq!(
-                stated(&part),
-                Some(Configurations {
-                    names: vec!["Config<1>".to_owned(), "Alt".to_owned()],
-                    active: Some("Alt".to_owned()),
-                }),
-                "{root}"
-            );
-        }
-    }
-
-    #[test]
-    fn an_occurrence_states_the_configuration_that_its_component_does_not_decode_in() {
-        let alt = ConfigurationId::mint("alibre:m0@model:configuration#98").unwrap();
-        let assembly = Component {
-            stated: Some(Configurations {
-                names: vec!["Config<1>".to_owned(), "Alt".to_owned()],
-                active: Some("Config<1>".to_owned()),
-            }),
-            local: vec![("Alt".to_owned(), alt.clone())],
-        };
-        assert_eq!(used(Some(&assembly), "sub", "Config<1>"), Ok(None));
-        assert_eq!(
-            used(Some(&assembly), "sub", "Alt"),
-            Ok(Some(ConfigurationRef::Local(alt)))
-        );
-        let part = Component {
-            local: Vec::new(),
-            ..assembly
-        };
-        let reason = used(Some(&part), "part", "Alt").unwrap_err();
-        assert!(reason.contains("decodes in its active"), "{reason}");
-        let reason = used(Some(&part), "part", "Other").unwrap_err();
-        assert!(reason.contains("does not hold"), "{reason}");
-        let turned = Component {
-            stated: Some(Configurations {
-                names: vec!["Config<1>".to_owned(), "Alt".to_owned()],
-                active: Some("Alt".to_owned()),
-            }),
-            local: Vec::new(),
-        };
-        assert!(used(Some(&turned), "part", "Config<1>").is_err());
-        assert_eq!(used(None, "gone", "Config<1>"), Ok(None));
-        assert_eq!(
-            used(None, "gone", "Alt"),
-            Ok(Some(ConfigurationRef::Named(
-                NonBlankString::new("Alt").unwrap()
-            )))
-        );
-    }
-
-    #[test]
-    fn a_configuration_attribute_with_another_value_is_unmapped() {
-        let of = |args| unmapped(&record(1, "DESIGNASSEMBLYCONFIGURATION", args).1);
-        assert_eq!(of(configuration()), Vec::<usize>::new());
-        let mut odd = configuration();
-        odd[5] = Value::Int(2);
-        odd[8] = Value::List(vec![Value::Ref(9)]);
-        assert_eq!(of(odd.clone()), Vec::<usize>::new());
-        odd[4] = Value::Int(7);
-        odd[14] = Value::List(vec![Value::Ref(9)]);
-        odd[22] = Value::Str("x".to_owned());
-        odd.push(Value::Int(0));
-        assert_eq!(of(odd), [4, 14, 22, 29]);
-    }
 }

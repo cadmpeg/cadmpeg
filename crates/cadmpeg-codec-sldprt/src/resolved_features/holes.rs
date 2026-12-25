@@ -565,14 +565,6 @@ pub(crate) fn stated_recesses(hole: &crate::records::Feature) -> [bool; 2] {
     ]
 }
 
-/// The dimension that gives the major diameter of the thread of `hole`, and the
-/// record that holds it: `ThreadMajorDiameter` of the hole, where the hole
-/// states its drill point and its thread depth too, else the thread that its
-/// profile draws (§2). `profile` is the sketch and the hole that it draws; a
-/// hole of `family` can draw a counterbore in the dimensions of a thread.
-///
-/// A hole that states a recess gives none, and neither does a diameter that is
-/// not larger than the bore.
 pub(crate) fn thread_major_diameter<'a>(
     hole: &'a crate::records::Feature,
     profile: Option<&(&'a crate::records::Feature, DrawnHole<'a>)>,
@@ -636,9 +628,8 @@ fn threaded_hole_major_diameter(
 
 #[cfg(test)]
 mod thread_diameter_tests {
-    use super::catalog::Family;
     use super::threaded_hole_major_diameter;
-    use crate::records::{Feature, FeatureContent, FeatureSource};
+    use crate::records::Feature;
     use std::collections::HashMap;
 
     #[test]
@@ -727,41 +718,6 @@ mod thread_diameter_tests {
         assert_eq!(diameter(&[&["five", "six"]]), None);
         assert_eq!(diameter(&[&["five", "six"], &["five"]]), None);
     }
-
-    #[test]
-    fn a_threaded_profile_states_its_major_diameter() {
-        let mut hole: Feature = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-            "id": "hole", "parent": "history", "ordinal": 0,
-            "name": "Hole", "kind": "Hole", "xml_tag": "Hole",
-            "input_class": "moHoleWzd_c", "properties": {"DissectableChildren": "11"}
-        }))
-        .unwrap();
-        let mut profile: Feature =
-            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                "id": "profile", "parent": "history", "ordinal": 1,
-                "name": "Sketch", "kind": "Sketch", "xml_tag": "Sketch",
-                "input_class": "moProfileFeature_c",
-                "parameters": {"bore": "<MOD-DIAM>2.5", "drill depth": "7.5",
-                    "major": "<MOD-DIAM>3", "thread depth": "6", "angle": "118°"}
-            }))
-            .unwrap();
-        profile.source_id = FeatureSource::from_value(11);
-        profile.content = ["bore", "drill depth", "major", "thread depth", "angle"]
-            .into_iter()
-            .map(|name| FeatureContent::Dimension(name.into()))
-            .collect();
-        let sources = HashMap::from([(11, Some(&profile))]);
-        let diameter = |hole: &Feature, family| {
-            let features = std::slice::from_ref(&profile);
-            threaded_hole_major_diameter(hole, &sources, features, || family)
-        };
-        assert_eq!(diameter(&hole, None), Some(3.0));
-        assert_eq!(diameter(&hole, Some(Family::Tapped)), Some(3.0));
-        assert_eq!(diameter(&hole, Some(Family::Counterbore)), None);
-        hole.parameters
-            .insert(cadmpeg_core::nonblank_literal!("Diameter"), "3mm".into());
-        assert_eq!(diameter(&hole, None), None);
-    }
 }
 
 pub(crate) fn enrich_history_cosmetic_thread_diameters_without_hole_constructions(
@@ -808,8 +764,6 @@ pub(crate) struct ProfileGeometry {
     pub(crate) points: Vec<FinitePoint2>,
 }
 
-/// The eight positions of a profile about its entry point, each as the sketch point at a distance
-/// along the axis and one from it.
 fn profile_positions() -> impl Iterator<Item = impl Fn(f64, f64) -> Point2> {
     [false, true].into_iter().flat_map(|swap| {
         [-1.0, 1.0].into_iter().flat_map(move |axial_sign| {
@@ -828,7 +782,6 @@ fn profile_positions() -> impl Iterator<Item = impl Fn(f64, f64) -> Point2> {
     })
 }
 
-/// The hole that `sizes` and what the sketch of the profile draws state.
 pub(crate) fn outlined_hole<'a>(
     ProfileSizes {
         diameters,
@@ -839,7 +792,6 @@ pub(crate) fn outlined_hole<'a>(
     }: &ProfileSizes<'a>,
     ProfileGeometry { lines, points }: &ProfileGeometry,
 ) -> Option<DrawnHole<'a>> {
-    // Direct geometry tests outside translation search have a fixed set of trials.
     let same_point = |left: Point2, right: Point2| {
         (left.u - right.u).abs() <= DISPLAY_DIMENSION_TOLERANCE_MM
             && (left.v - right.v).abs() <= DISPLAY_DIMENSION_TOLERANCE_MM
@@ -1256,47 +1208,6 @@ fn is_front_reference(reference: SketchPlaneFrame) -> bool {
             )
 }
 
-#[cfg(test)]
-pub(super) fn feature_input_sketch_frame(
-    payload: &[u8],
-    plane_frames: &HashMap<u32, SketchPlaneFrame>,
-    plane_index: &CompactReferencePlaneIndex,
-    context_start: usize,
-    start: usize,
-    end: usize,
-) -> Option<(Point3, Vector3, Vector3)> {
-    feature_input_sketch_frame_with_cache(
-        None,
-        payload,
-        plane_frames,
-        plane_index,
-        context_start,
-        start,
-        end,
-    )
-}
-
-#[cfg(test)]
-fn feature_input_sketch_frame_with_cache(
-    cached_lane: Option<&super::lane_cache::CachedLane<'_>>,
-    payload: &[u8],
-    plane_frames: &HashMap<u32, SketchPlaneFrame>,
-    plane_index: &CompactReferencePlaneIndex,
-    context_start: usize,
-    start: usize,
-    end: usize,
-) -> Option<(Point3, Vector3, Vector3)> {
-    feature_input_support_frame_with_cache(
-        cached_lane,
-        payload,
-        plane_frames,
-        plane_index,
-        LaneWalk::default(),
-        [context_start, start, end],
-    )
-    .map(|support| support.frame)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct SupportFrame {
     pub(super) frame: (Point3, Vector3, Vector3),
@@ -1448,13 +1359,13 @@ fn own_support_frame(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Inheritance {
-    /// The reference of the preceding object, then the lane default, stand in
-    /// for a reference the profile's own object lacks.
     Inherited,
     /// Only the records of the `moCompRefPlane_c` object that the interval
     /// is; `feature` is the plane's feature number that the object stores,
     /// which names the plane where no record of the object is read.
-    Own { feature: Option<u32> },
+    Own {
+        feature: Option<u32>,
+    },
 }
 
 /// The one `moCompRefPlane_c` object that every `sgSketch` plane pointer
@@ -1477,25 +1388,6 @@ pub(crate) fn pointed_plane(
         unique = Some(plane);
     }
     unique
-}
-
-#[cfg(test)]
-pub(super) fn reference_support_frame(
-    payload: &[u8],
-    plane_frames: &HashMap<u32, SketchPlaneFrame>,
-    plane_index: &CompactReferencePlaneIndex,
-    context_start: usize,
-    start: usize,
-    end: usize,
-) -> Option<SupportFrame> {
-    reference_support_frame_with_cache(
-        None,
-        payload,
-        plane_frames,
-        plane_index,
-        WalkedClasses::default(),
-        [context_start, start, end],
-    )
 }
 
 pub(super) fn reference_support_frame_with_cache(

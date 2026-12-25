@@ -577,10 +577,6 @@ pub(crate) struct AliasGroupMembership {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceAlias {
     pub(crate) pos: usize,
-    /// Byte offset of the row frame. The marker sits at
-    /// `outer_alias_row::MARKER` inside the row, and a row is admitted only
-    /// when that many bytes precede the marker, so this offset is inside the
-    /// image and never aliases the file head.
     row_pos: usize,
     pub(crate) lead_raw: u32,
     pub(crate) tag_raw: u32,
@@ -656,9 +652,6 @@ pub(crate) fn surface_aliases(
     aliases
 }
 
-/// The surface tag that each alias row stands for. `rows` gives the lead, the
-/// group and the tag of each row. A surface row stands for its own tag. A
-/// non-surface row stands for the one surface row of its group.
 pub(crate) fn canonical_surface_tags<'a>(
     rows: impl Iterator<Item = (AliasLead, Option<&'a AliasGroupMembership>, u32)> + Clone,
 ) -> Vec<Option<u32>> {
@@ -682,11 +675,6 @@ pub(crate) fn canonical_surface_tags<'a>(
     .collect()
 }
 
-/// Resolve the outer persistent-surface alias closure for geometry routes.
-///
-/// The returned map contains only alias cores outside complete object graphs,
-/// value blocks, and catalogs. A `None` value means that the raw tag exists but
-/// its canonical target is not unique.
 pub(crate) fn surface_alias_tag_map(
     data: &[u8],
     segments: &[crate::container::FinjplSegment],
@@ -1167,8 +1155,6 @@ enum HeadReading {
         marked: Vec<HeadToken>,
         class_lead: Vec<HeadToken>,
     },
-    /// The bytes of a head outside both grammars stay literal, because no slot
-    /// of it is assigned.
     Neither(Vec<HeadToken>),
 }
 

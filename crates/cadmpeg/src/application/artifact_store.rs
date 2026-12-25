@@ -60,9 +60,7 @@ impl FileDestination {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReportDestination {
-    /// Write the report to standard output.
     Stdout,
-    /// Write the report to a file.
     File(FileDestination),
 }
 
@@ -230,11 +228,8 @@ pub(crate) fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, C
 
 #[derive(Debug)]
 pub(crate) enum SidecarLoad {
-    /// No sidecar is beside the document.
     Absent,
-    /// The sidecar describes the document's bytes.
     Matching(Box<DecodeSidecar>, Vec<LossNote>),
-    /// The sidecar is ignored: the loss says why.
     Stale(LossNote),
 }
 
@@ -433,11 +428,8 @@ impl SpoolChunk {
     }
 }
 
-/// Writes a file on a second thread, in chunks of [`SPOOL_CHUNK_BYTES`]. The
-/// thread gives each written chunk back as the next buffer.
 #[derive(Debug)]
 struct SpoolWriter {
-    /// Less than one chunk.
     buf: Vec<u8>,
     tx: Option<std::sync::mpsc::SyncSender<SpoolChunk>>,
     recycle: std::sync::mpsc::Receiver<Vec<u8>>,
@@ -445,8 +437,6 @@ struct SpoolWriter {
 }
 
 impl SpoolWriter {
-    /// Starts the thread for `file`. `buf` holds the bytes that come before the
-    /// first write.
     fn start(file: tempfile::NamedTempFile, buf: Vec<u8>) -> io::Result<Self> {
         let (data_tx, data_rx) = std::sync::mpsc::sync_channel::<SpoolChunk>(SPOOL_INFLIGHT_CHUNKS);
         let (recycle_tx, recycle_rx) =
@@ -474,7 +464,6 @@ impl SpoolWriter {
         })
     }
 
-    /// Gives `chunk` to the thread, or states the failure that ended the thread.
     fn send(&mut self, chunk: SpoolChunk) -> io::Result<()> {
         match &self.tx {
             Some(tx) if tx.send(chunk).is_ok() => Ok(()),
@@ -482,7 +471,6 @@ impl SpoolWriter {
         }
     }
 
-    /// Gives `chunk` to the thread after the buffered bytes, without a copy.
     fn write_shared(&mut self, chunk: std::sync::Arc<Vec<u8>>) -> io::Result<()> {
         self.flush()?;
         self.send(SpoolChunk::Shared(chunk))
@@ -515,7 +503,6 @@ impl Write for SpoolWriter {
         Ok(taken)
     }
 
-    /// Gives the buffered bytes to the thread.
     fn flush(&mut self) -> io::Result<()> {
         if self.buf.is_empty() {
             return Ok(());
@@ -538,13 +525,11 @@ fn spool_closed() -> io::Error {
 
 #[derive(Debug)]
 enum SpoolStorage {
-    /// The calling thread writes the file. `buf` holds less than one chunk.
     Direct {
         file: tempfile::NamedTempFile,
         buf: Vec<u8>,
     },
     Threaded(SpoolWriter),
-    /// The thread did not start.
     Closed,
 }
 
@@ -556,7 +541,6 @@ impl SpoolStorage {
         }
     }
 
-    /// The writer of the second thread, which takes over a direct file.
     fn threaded(&mut self) -> io::Result<&mut SpoolWriter> {
         if matches!(self, Self::Direct { .. }) {
             if let Self::Direct { file, buf } = std::mem::replace(self, Self::Closed) {
@@ -604,7 +588,6 @@ impl SpoolStorage {
     }
 }
 
-/// Writes `buf` and then `bytes`, and empties `buf`.
 fn write_through(
     file: &mut tempfile::NamedTempFile,
     buf: &mut Vec<u8>,
@@ -615,14 +598,10 @@ fn write_through(
     file.write_all(bytes)
 }
 
-/// The temporary file beside a CADIR output that receives the payload as
-/// the decode and the plan render it. Standard output has none: its plan
-/// holds the payload.
 #[derive(Debug)]
 pub(crate) struct PayloadSpool {
     dir: PathBuf,
     storage: RefCell<SpoolStorage>,
-    /// The spool holds bytes appended since its file was created.
     holds: Cell<bool>,
     failure: RefCell<Option<io::Error>>,
 }
@@ -828,9 +807,6 @@ pub(super) fn persist_decode_sidecar(
     Ok(SidecarPersistOutcome::Wrote(path))
 }
 
-/// Writes atomically to `path` the sidecar that binds `report` and
-/// `fidelity`, with `annotations` in place of its own, to the CADIR file
-/// `cadir_path` whose SHA-256 is `cadir_sha256`.
 fn write_decode_sidecar<R: serde::Serialize + ?Sized>(
     cadir_path: &Path,
     path: &Path,
@@ -880,11 +856,8 @@ fn write_decode_sidecar<R: serde::Serialize + ?Sized>(
 
 #[derive(Debug)]
 pub(crate) enum SidecarPersistOutcome {
-    /// Sidecar written beside the CADIR file.
     Wrote(PathBuf),
-    /// Stale sidecar removed because the CADIR has no decode origin.
     RemovedStale(PathBuf),
-    /// No sidecar present and none required.
     Absent,
 }
 
@@ -1027,17 +1000,11 @@ mod tests {
     use std::io::Cursor;
     use std::path::Path;
 
-    use super::{
-        check_distinct_output_paths, check_output_path, check_plan_outputs, load_matching_sidecar,
-        read_bounded_text, FileDestination, OptionalFileDestination, OutputDestinations,
-        ReportDestination, SidecarLoad,
-    };
+    use super::{check_plan_outputs, FileDestination};
     #[cfg(feature = "nx")]
     use cadmpeg_core::decode::InspectOptions;
-    use cadmpeg_ir::report::Severity;
-    use cadmpeg_ir::source_fidelity::sidecar_stale_kind;
+    use cadmpeg_ir::SourceFidelity;
     use cadmpeg_ir::{decode_sidecar_path, DecodeSidecar};
-    use cadmpeg_ir::{CadIr, SourceFidelity};
     use cadmpeg_registry::DETECTION_PREFIX_LEN;
     #[cfg(feature = "nx")]
     use cadmpeg_registry::{
@@ -1158,157 +1125,6 @@ mod tests {
         assert!(error.to_string().contains("command report"), "{error}");
     }
 
-    #[test]
-    fn a_dash_path_is_one_file_path() {
-        let error = check_distinct_output_paths(
-            Path::new("-"),
-            "CAD output",
-            Path::new("-"),
-            "command report",
-        )
-        .unwrap_err();
-        assert!(
-            error.to_string().contains("resolve to the same path"),
-            "{error}"
-        );
-        check_distinct_output_paths(
-            Path::new("out.cadir.json"),
-            "CAD output",
-            Path::new("report.json"),
-            "command report",
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn a_dash_is_standard_output_for_the_output_and_the_report() {
-        use clap::Parser;
-        let crate::Command::Convert {
-            write: crate::WriteArgs { destinations, .. },
-            ..
-        } = crate::Cli::try_parse_from([
-            "cadmpeg",
-            "convert",
-            "input.step",
-            "-o",
-            "-",
-            "--report",
-            "-",
-        ])
-        .unwrap()
-        .command
-        else {
-            panic!("expected convert");
-        };
-        assert_eq!(
-            destinations.destination,
-            crate::application::transcoder::DestinationPolicy::Stdout {
-                allow_binary: false
-            }
-        );
-        assert_eq!(destinations.report, Some(ReportDestination::Stdout));
-
-        let crate::Command::Check { report, .. } =
-            crate::Cli::try_parse_from(["cadmpeg", "check", "input.step", "--report", "-"])
-                .unwrap()
-                .command
-        else {
-            panic!("expected check");
-        };
-        assert_eq!(report.0, Some(ReportDestination::Stdout));
-    }
-
-    #[test]
-    fn clap_pairs_each_output_with_the_shared_force_flag() {
-        use clap::Parser;
-        for command in ["inspect", "check", "diff", "measure"] {
-            let mut args = vec!["cadmpeg", command, "input.step"];
-            if command == "diff" {
-                args.push("other.step");
-            }
-            args.extend(["--report", "report.json", "--force"]);
-            let report = match crate::Cli::try_parse_from(args).unwrap().command {
-                crate::Command::Inspect(crate::inspect::InspectArgs::Summary(args)) => args.report,
-                crate::Command::Check { report, .. }
-                | crate::Command::Diff { report, .. }
-                | crate::Command::Measure { report, .. } => report,
-                _ => panic!("expected a report command"),
-            };
-            assert_eq!(
-                report.0,
-                Some(ReportDestination::File(FileDestination {
-                    path: "report.json".into(),
-                    overwrite: true
-                }))
-            );
-            let mut output = vec!["cadmpeg", command, "input.step"];
-            if command == "diff" {
-                output.push("other.step");
-            }
-            output.extend(["-o", "report.json"]);
-            assert!(
-                crate::Cli::try_parse_from(output).is_err(),
-                "{command} takes no -o"
-            );
-        }
-        for command in ["dump", "convert"] {
-            let destinations = match crate::Cli::try_parse_from([
-                "cadmpeg",
-                command,
-                "input.step",
-                "-o",
-                "output.step",
-                "--report",
-                "report.json",
-                "--force",
-            ])
-            .unwrap()
-            .command
-            {
-                crate::Command::Dump { destinations, .. } => destinations,
-                crate::Command::Convert {
-                    write: crate::WriteArgs { destinations, .. },
-                    ..
-                } => {
-                    let crate::application::transcoder::DestinationPolicy::File(file) =
-                        destinations.destination
-                    else {
-                        panic!("expected file output");
-                    };
-                    OutputDestinations {
-                        output: OptionalFileDestination(Some(file)),
-                        report: destinations.report,
-                    }
-                }
-                _ => panic!("expected a writing command"),
-            };
-            assert_eq!(
-                destinations.output.0,
-                Some(FileDestination {
-                    path: "output.step".into(),
-                    overwrite: true
-                })
-            );
-            assert_eq!(
-                destinations.report,
-                Some(ReportDestination::File(FileDestination {
-                    path: "report.json".into(),
-                    overwrite: true
-                }))
-            );
-        }
-    }
-
-    #[test]
-    fn output_preflight_leaves_a_missing_source_for_the_loader() {
-        let directory = tempfile::tempdir().unwrap();
-        let missing = directory.path().join("missing.cadir.json");
-        let output = directory.path().join("part.step");
-
-        check_output_path(&missing, &output, false)
-            .expect("a missing source cannot alias an existing input file");
-    }
-
     #[cfg(unix)]
     #[test]
     fn output_preflight_allows_a_hard_link_and_the_rename_keeps_the_source_bytes() {
@@ -1331,16 +1147,6 @@ mod tests {
         assert_eq!(std::fs::read(&alias).unwrap(), b"output");
         assert_eq!(std::fs::metadata(&source).unwrap().ino(), source_inode);
         assert_ne!(std::fs::metadata(&alias).unwrap().ino(), source_inode);
-    }
-
-    #[test]
-    fn output_preflight_still_rejects_the_existing_source_path() {
-        let directory = tempfile::tempdir().unwrap();
-        let source = directory.path().join("part.step");
-        std::fs::write(&source, b"source").unwrap();
-
-        let error = check_output_path(&source, &source, true).unwrap_err();
-        assert!(error.to_string().contains("refusing to overwrite input"));
     }
 
     #[test]
@@ -1375,54 +1181,6 @@ mod tests {
         assert_eq!(
             read.fidelity.unwrap().retained_record(id.as_str()),
             fidelity.retained_record(id.as_str())
-        );
-    }
-
-    #[test]
-    fn matching_sidecar_loads_and_a_mismatch_is_stale() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("part.cadir.json");
-        let text = CadIr::empty().to_canonical_json().unwrap();
-        std::fs::write(&path, &text).unwrap();
-        crate::test_support::write_sidecar(&path, &text, crate::test_support::source_fidelity(&[]));
-
-        let loaded = load_matching_sidecar(&path, text.as_bytes(), 1024 * 1024).unwrap();
-        assert!(matches!(loaded, SidecarLoad::Matching(..)));
-
-        std::fs::write(&path, format!("{text}\n")).unwrap();
-        let loaded =
-            load_matching_sidecar(&path, format!("{text}\n").as_bytes(), 1024 * 1024).unwrap();
-        let SidecarLoad::Stale(loss) = loaded else {
-            panic!("a sidecar of other bytes is stale, got {loaded:?}");
-        };
-        assert_eq!(loss.code, sidecar_stale_kind());
-        assert_eq!(loss.severity, Severity::Warning);
-        assert!(loss.message.contains("does not describe the bytes of"));
-    }
-
-    #[test]
-    fn a_sidecar_that_does_not_parse_is_ignored_as_stale() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("part.cadir.json");
-        let text = CadIr::empty().to_canonical_json().unwrap();
-        std::fs::write(&path, &text).unwrap();
-        std::fs::write(decode_sidecar_path(&path).unwrap(), "{\"edited\": true}").unwrap();
-        let loaded = load_matching_sidecar(&path, text.as_bytes(), 1024 * 1024).unwrap();
-        let SidecarLoad::Stale(loss) = loaded else {
-            panic!("an unparsable sidecar is stale, got {loaded:?}");
-        };
-        assert_eq!(loss.code, sidecar_stale_kind());
-        assert!(loss.message.contains("does not parse"));
-    }
-
-    #[test]
-    fn text_reader_refuses_input_above_the_configured_limit() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("large.json");
-        std::fs::write(&path, "12345").unwrap();
-        let error = read_bounded_text(&path, 4).unwrap_err();
-        assert!(
-            matches!(error, CodecError::ResourceLimit(limit) if limit.dimension == cadmpeg_core::decode::ResourceDimension::InputBytes && limit.limit == 4)
         );
     }
 

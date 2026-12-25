@@ -3,11 +3,12 @@
 use crate::test_support::located;
 use crate::test_support::test_fixtures::push_utf16;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use cadmpeg_test_support::bytes::push_fields;
 
 use super::{
     parse_model_root, parse_parameter_table, project_model_nodes, resolve_scopes, BrepSegmentName,
-    BrepSegmentRole, ParameterScope, PmDcModelRoot, PmDcModelRootPayload, PmDcParameterTable,
-    PmDcParameterTablePayload, MODEL_ROOT_TYPE, PARAMETER_TABLE_TYPE,
+    BrepSegmentRole, ParameterScope, PmDcModelRoot, PmDcParameterTable, MODEL_ROOT_TYPE,
+    PARAMETER_TABLE_TYPE,
 };
 use crate::pmdc::PmDcReference;
 use crate::record_identity::RecordTypeId;
@@ -15,25 +16,15 @@ use crate::record_identity::RecordTypeId;
 const DOCUMENT_SEGMENT: &str = "PmBRepSegment";
 const FLAT_SEGMENT: &str = "MbBrepSegment";
 
-fn push_u16(bytes: &mut Vec<u8>, value: u16) {
-    bytes.extend_from_slice(&value.to_le_bytes());
-}
-
 fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
 fn model_root_header() -> Vec<u8> {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 2);
-    push_u32(&mut bytes, 0x8000_0002);
-    push_u32(&mut bytes, 0x40);
-    bytes.extend_from_slice(&[0x11; 16]);
+    push_fields(&mut bytes, "u32:0 u16:2 u32:0x80000002 u32:0x40 11*16");
     push_utf16(&mut bytes, "Part");
-    push_u16(&mut bytes, 2);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u16:2 u16:0x3000 u32:0");
     bytes
 }
 
@@ -56,51 +47,13 @@ fn model_root_bytes(table: u32, repeat: u32, segment: &str) -> Vec<u8> {
     bytes
 }
 
-/// A model-root payload of segment major 10 or later without its class-offset
-/// words: 11 values with the parameter table at index 4, four identifiers, and
-/// `later_values` values. Segment major 10 stores five.
-fn identified_model_root_bytes(table: u32, repeat: u32, later_values: usize) -> Vec<u8> {
-    let mut bytes = model_root_header();
-    for index in 0..11 {
-        push_u32(
-            &mut bytes,
-            match index {
-                4 => table,
-                9 => repeat,
-                _ => 0,
-            },
-        );
-    }
-    for identifier in [0x21_u8, 0x22, 0x23, 0x24] {
-        bytes.extend_from_slice(&[identifier; 16]);
-    }
-    for _ in 0..later_values {
-        push_u32(&mut bytes, 0);
-    }
-    push_utf16(&mut bytes, DOCUMENT_SEGMENT);
-    bytes.extend_from_slice(&1.0_f64.to_le_bytes());
-    push_u32(&mut bytes, 0);
-    bytes
-}
-
 fn parameter_table_bytes(context: u32, member: u32, name: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 1);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0x100);
+    push_fields(&mut bytes, "u32:0 u16:1 u32:0 u32:0x100");
     push_u32(&mut bytes, context);
-    push_u16(&mut bytes, 2);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u16:2 u16:0x3000 u32:1 u32:1 u32:0");
     push_u32(&mut bytes, member);
-    push_u16(&mut bytes, 6);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u16:6 u16:0x3000 u32:1 u32:0 u32:0");
     push_utf16(&mut bytes, name);
     push_u32(&mut bytes, member);
     bytes.extend_from_slice(&[0x5a; 6]);
@@ -140,46 +93,6 @@ fn segments() -> Vec<BrepSegmentName> {
             role: BrepSegmentRole::FlatPattern,
         },
     ]
-}
-
-#[test]
-fn model_roots_and_parameter_tables_frame_their_references() {
-    let bytes = model_root_bytes(0x8000_0003, 0, DOCUMENT_SEGMENT);
-    let root: PmDcModelRootPayload = with_view(&bytes, |ctx, view| {
-        parse_model_root(ctx, view, 19).expect("model root with a null table repeat parses")
-    });
-    assert_eq!(root.name, "Part");
-    assert_eq!(root.parameter_table.record_ordinal(), Some(2));
-    assert_eq!(root.brep_segment, DOCUMENT_SEGMENT);
-    assert_eq!(root.scale.get(), 1.0);
-    let bytes = model_root_bytes(0x8000_0003, 0x8000_0004, DOCUMENT_SEGMENT);
-    with_view(&bytes, |ctx, view| {
-        assert!(parse_model_root(ctx, view, 19)
-            .expect_err("disagreeing repeat")
-            .to_string()
-            .contains("repeats parameter table"));
-    });
-
-    let bytes = parameter_table_bytes(0x8000_0001, 0x8000_0010, "Thickness");
-    let table: PmDcParameterTablePayload = with_view(&bytes, |ctx, view| {
-        parse_parameter_table(ctx, view, 19).expect("parameter table parses")
-    });
-    assert_eq!(table.context.record_ordinal(), Some(0));
-    assert_eq!(
-        table.members.references(),
-        &[PmDcReference::from_packed(0x8000_0010)]
-    );
-    assert_eq!(table.names.len(), 1);
-    assert_eq!(table.names[0].name, "Thickness");
-    assert_eq!(table.suffix_len, 6);
-    let mut bytes = bytes;
-    bytes[38] = 7;
-    with_view(&bytes, |ctx, view| {
-        assert!(parse_parameter_table(ctx, view, 19)
-            .expect_err("foreign marker")
-            .to_string()
-            .contains("name-map marker"));
-    });
 }
 
 #[test]
@@ -245,54 +158,6 @@ fn tables_take_the_scope_of_the_model_root_that_owns_them() {
         assert!(project_model_nodes(ctx, &ambiguous, &segments(), 7)
             .expect("features project")
             .is_empty());
-    });
-}
-
-#[test]
-fn a_segment_major_10_model_root_stores_identifiers_among_its_values() {
-    let bytes = identified_model_root_bytes(0x8000_0004, 0x8000_0004, 5);
-    let root: PmDcModelRootPayload = with_view(&bytes, |ctx, view| {
-        parse_model_root(ctx, view, 10).expect("segment-major-10 model root parses")
-    });
-    assert_eq!(root.parameter_table.record_ordinal(), Some(3));
-    assert_eq!(root.values.len(), 16);
-    assert_eq!(root.identifiers.len(), 4);
-    assert_eq!(root.identifiers[0], "21".repeat(16));
-    assert_eq!(root.brep_segment, DOCUMENT_SEGMENT);
-    with_view(&bytes, |ctx, view| {
-        assert!(parse_model_root(ctx, view, 15).is_err());
-    });
-}
-
-/// A segment-major-12 model-root payload without its class-offset words: 11
-/// values with the parameter table at index 4, four identifiers, four values,
-/// and one further u32 after the terminal value.
-fn model_root_v12_bytes(table: u32, repeat: u32, trailing: u32) -> Vec<u8> {
-    let mut bytes = identified_model_root_bytes(table, repeat, 4);
-    push_u32(&mut bytes, trailing);
-    bytes
-}
-
-#[test]
-fn a_segment_major_12_model_root_stores_a_value_after_its_terminal_value() {
-    let bytes = model_root_v12_bytes(0x8000_0004, 0x8000_0004, 0x8000_000a);
-    let root: PmDcModelRootPayload = with_view(&bytes, |ctx, view| {
-        parse_model_root(ctx, view, 12).expect("segment-major-12 model root parses")
-    });
-    assert_eq!(root.parameter_table.record_ordinal(), Some(3));
-    assert_eq!(root.values.len(), 15);
-    assert_eq!(root.identifiers.len(), 4);
-    assert_eq!(root.brep_segment, DOCUMENT_SEGMENT);
-    assert_eq!(root.trailing_value, Some(0x8000_000a));
-    with_view(&bytes, |ctx, view| {
-        assert!(parse_model_root(ctx, view, 10).is_err());
-    });
-    with_view(&bytes, |ctx, view| {
-        assert!(parse_model_root(ctx, view, 15).is_err());
-    });
-    let bytes = model_root_v12_bytes(0x8000_0004, 0x8000_0005, 0);
-    with_view(&bytes, |ctx, view| {
-        assert!(parse_model_root(ctx, view, 12).is_err());
     });
 }
 

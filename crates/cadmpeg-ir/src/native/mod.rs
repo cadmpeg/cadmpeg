@@ -326,15 +326,8 @@ impl NativeField {
 /// arrays, so a reader parses the members it needs on demand.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NativeRecord {
-    /// Globally unique record identity, serialized as the leading `id` member.
     id: crate::ids::Identity,
-    /// Canonical compact JSON object text of the codec-owned fields in key
-    /// order. The leading `id` member is left out when it is the identity
-    /// written without escapes, which [`Self::full_text`] writes back; an
-    /// identity that needs escapes stays in the text as stored.
     text: Box<str>,
-    /// The read depth and two measured depths fit in one word even on
-    /// 32-bit targets. Preformatted records supply their own read depth.
     depth: usize,
 }
 
@@ -426,12 +419,6 @@ impl NativeRecord {
         Self::stored(id, text, 1 + usize::from(has_list), nesting)
     }
 
-    /// Build a record by serializing one codec-owned typed record.
-    ///
-    /// The canonical serializer admits what the plain value serializer does
-    /// not: a NaN or infinite number is refused by its member path, object
-    /// keys must be distinct, and a `RawValue` payload is read through
-    /// one-container replay rather than a recursion-limited parse.
     #[cfg(test)]
     pub(crate) fn from_typed<T: Serialize>(record: &T) -> Result<Self, NativeConvertError> {
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -625,8 +612,6 @@ impl NativeRecord {
         replay::value(replay::member(&self.text, name)?).ok()
     }
 
-    /// Cheap text check before parsing `self.text` for `name`: canonical
-    /// compact JSON renders any unescaped ASCII key literally as `"name":`.
     fn may_hold_field(&self, name: &str) -> bool {
         let plain_ascii = name
             .bytes()
@@ -1473,7 +1458,6 @@ impl Native {
         self.0.is_empty()
     }
 
-    /// Whether every namespace arena is in increasing order of id.
     pub(crate) fn is_finalized(&self) -> bool {
         self.0.values().all(|namespace| {
             namespace
@@ -1483,7 +1467,6 @@ impl Native {
         })
     }
 
-    /// Borrow every namespace arena in canonical identity order.
     pub(crate) fn sorted(&self) -> SortedNative<'_> {
         SortedNative(
             self.0
@@ -1506,8 +1489,6 @@ impl Native {
         )
     }
 
-    /// The first arena, as `<codec>.<arena>`, whose records do not state
-    /// their ids in strictly increasing order.
     pub(crate) fn unordered_arena(&self) -> Option<String> {
         self.0.iter().find_map(|(format, namespace)| {
             namespace.arenas.iter().find_map(|(arena, records)| {
@@ -1517,9 +1498,6 @@ impl Native {
         })
     }
 
-    /// States one record of each id in each sorted namespace arena whose
-    /// copies hold one value, and returns each id whose copies differ, whose
-    /// copies `differing` keeps.
     pub(crate) fn repeated_ids(
         &mut self,
         differing: crate::document::DifferingCopies,
@@ -1542,14 +1520,11 @@ impl Native {
         repeated
     }
 
-    /// The id of the record at `index` of `codec`'s arena `arena`.
     pub(crate) fn id_at(&self, codec: &str, arena: &str, index: usize) -> Option<String> {
         let records = self.0.get(codec)?.arenas.get(arena)?;
         records.get(index).map(|record| record.id().to_owned())
     }
 
-    /// The canonical JSON text of the records of `id` in `codec`'s arena
-    /// `arena`, or `None` where the arena holds none.
     pub(crate) fn record_text(&self, codec: &str, arena: &str, id: &str) -> Option<String> {
         let records = self.0.get(codec)?.arenas.get(arena)?;
         let start = records.partition_point(|record| record.id() < id);
@@ -1560,8 +1535,6 @@ impl Native {
         (!copies.is_empty()).then(|| crate::give_up::record_text(&copies))
     }
 
-    /// Removes every record of `id` from `codec`'s arena `arena`, which is in
-    /// identity order, returning the number removed.
     pub(crate) fn remove_records(&mut self, codec: &str, arena: &str, id: &str) -> usize {
         let Some(records) = self
             .0
@@ -1579,7 +1552,6 @@ impl Native {
         count
     }
 
-    /// Counts each namespace record in `references`.
     pub(crate) fn hold_ids(&self, references: &mut crate::give_up::References) {
         for record in self
             .0
@@ -1609,8 +1581,6 @@ impl Native {
         }
     }
 
-    /// The records of `id` in the native arena `arena`, which is in identity
-    /// order.
     fn records(&self, arena: &crate::give_up::Arena, id: &str) -> &[NativeRecord] {
         let crate::give_up::Arena::Native { codec, arena } = arena else {
             return &[];
@@ -1630,8 +1600,6 @@ impl Native {
         &records[start..start + length]
     }
 
-    /// The holder the records of `id` in the native arena `arena` are, where
-    /// they name an id of `gone`.
     pub(crate) fn holder(
         &self,
         arena: &crate::give_up::Arena,
@@ -1655,8 +1623,6 @@ impl Native {
         })
     }
 
-    /// Removes every record of the native arena `arena` whose id is in
-    /// `ids`, returning the number removed of each id.
     pub(crate) fn remove_ids(
         &mut self,
         arena: &crate::give_up::Arena,
@@ -1684,7 +1650,6 @@ impl Native {
         removed
     }
 
-    /// Sort every arena into canonical identity order.
     pub(crate) fn finalize(&mut self) {
         for namespace in self.0.values_mut() {
             for records in namespace.arenas.values_mut() {

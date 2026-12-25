@@ -5,6 +5,7 @@ use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::test_support::carrier::{
     put_fields, put_header, put_int, put_name, put_plain, put_sphere_solid, put_state, INT, REF,
 };
+use cadmpeg_test_support::bytes::push_fields;
 
 pub(crate) const SPHERE_BODY_KEY: i64 = 9;
 pub(crate) const CURRENT_BODY_KEY: i64 = 7;
@@ -252,8 +253,6 @@ pub(crate) fn lofted_carrier_bytes(width: RefWidth, name: &str) -> Vec<u8> {
     out
 }
 
-/// Naming tag that lists one source index, in the class chain of the
-/// schema-38, -40 and -42 tags with the stored schema `schema`.
 pub(crate) fn put_naming_tag(out: &mut Vec<u8>, width: RefWidth, schema: i64, source: i64) {
     put_plain(
         out,
@@ -299,10 +298,7 @@ pub(crate) fn introducing_carrier_bytes(
 
 pub(crate) fn framed_carrier(bytes: &[u8]) -> Vec<u8> {
     let mut payload = Vec::new();
-    payload.extend_from_slice(&1_u32.to_le_bytes());
-    payload.extend_from_slice(&2_u16.to_le_bytes());
-    payload.extend_from_slice(&3_u32.to_le_bytes());
-    payload.extend_from_slice(&4_u32.to_le_bytes());
+    push_fields(&mut payload, "u32:1 u16:2 u32:3 u32:4");
     payload.extend_from_slice(bytes);
     payload.extend_from_slice(&5_u32.to_le_bytes());
     payload.push(1);

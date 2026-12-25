@@ -46,14 +46,14 @@ use restate::{names, Restate, Schema};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Arena {
-    /// The arena `field` of the home `home` (`geometry`, `model`, `design`,
-    /// or `process`).
     Home {
         home: &'static str,
         field: &'static str,
     },
-    /// The arena `arena` of the native namespace `codec`.
-    Native { codec: String, arena: String },
+    Native {
+        codec: String,
+        arena: String,
+    },
 }
 
 impl Arena {
@@ -325,25 +325,16 @@ pub(crate) enum NativeLinks {
     /// (`dropped_with`).
     #[default]
     Unread,
-    /// A native record, and a record of an arena the CADIR schema does not
-    /// hold, names each id its values state: the drop of a write, which
-    /// omits a native record that holds a reference the write does not
-    /// resolve (Rule W1).
     Read,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct References {
     pub(crate) native_links: NativeLinks,
-    /// The index of each id that a record holds or that a removal names.
     ids: HashMap<String, usize, FastBuildHasher>,
-    /// The number of records that hold each id, by its index.
     held: Vec<usize>,
-    /// The holders that name each id, by its index, as slots of `holders`.
     named_by: Vec<Vec<usize>>,
     holders: Vec<(Arena, String)>,
-    /// Whether every record is read through its JSON, so that a test can
-    /// compare the typed walk with it.
     #[cfg(test)]
     json_walk: bool,
 }
@@ -541,13 +532,8 @@ impl References {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Walk {
-    /// The record's JSON, by [`Holder::named`].
     Json,
-    /// The record's typed references and its `native_ref` values: the
-    /// names its JSON, typed by the CADIR schema, states.
     Typed,
-    /// No walk: the CADIR schema holds no record of the arena, so a record
-    /// of it names nothing.
     Skip,
 }
 
@@ -719,13 +705,6 @@ pub(crate) fn drop_records(
     release_records(ctx, ir, seeds, remove)
 }
 
-/// States each seed in its stand-in, and removes each seed that has none, as
-/// [`drop_records`] does.
-///
-/// # Errors
-///
-/// A resource refusal for a rewritten `unknowns` arena or for the walk of
-/// the carriers.
 pub(crate) fn unstate_records(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -753,19 +732,6 @@ fn release_records(
     Ok(released_seeds)
 }
 
-/// Removes from `ir` each seed as [`drop_records`] does, and each record of
-/// `unnamed` that no record outside `seeds` and `unnamed` names, directly or
-/// through records of `unnamed` it keeps; then each record that needs an id
-/// of `gone`, which `ir` no longer holds, and each record that needs one of
-/// those, transitively, as [`drop_records`] removes the records that need a
-/// seed; then each carrier that the removals left with no user. Returns what
-/// the removals released together. The seeds go first, so that a record that
-/// needs a seed names the seed among its needs.
-///
-/// # Errors
-///
-/// A resource refusal for a rewritten `unknowns` arena or for the walk of
-/// the carriers.
 pub(crate) fn drop_records_needing(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -838,24 +804,14 @@ struct Cascade {
     references: References,
     lazy: Lazy,
     unreached: BTreeSet<String>,
-    /// The listed bodies that the definitions that list them hold, or `None`
-    /// where no representation lists a body.
     listed: Option<ListedBodies>,
 }
 
 #[derive(Default)]
 struct Lazy {
-    /// The stored states whose delta names each id, by id.
     stated: OnceCell<HashMap<String, BTreeSet<String>>>,
-    /// The ids that the stored states name as their deltas stand, or `None`
-    /// where a delta can have changed since they were read.
     stated_now: RefCell<Option<HashSet<String>>>,
-    /// The entries of the name table whose entity or name holds each id, by
-    /// id.
     names: OnceCell<HashMap<String, BTreeSet<EntityRef>>>,
-    /// The ids the `unknowns` stubs of each codec link, or `None` for a
-    /// codec whose stubs do not read. A removal only takes links from a
-    /// stub, so each id a stub links later is among these.
     stub_links: OnceCell<Vec<(String, Option<HashSet<String>>)>>,
 }
 
@@ -1288,10 +1244,6 @@ fn orphans(
         .collect())
 }
 
-/// Each surface, curve, pcurve, and point of `ir` that no record reaches
-/// (part 10, carrier reachability), each edge that no coedge and no shell
-/// holds, and each vertex that no edge, loop, or shell holds. A fragment
-/// states none, since what it holds may be reached from outside it.
 fn unreached(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<BTreeSet<String>, CodecError> {
     let mut unreached = crate::validate::carriers_parameterization::unreached_carriers(ctx, ir)?;
     if ir.fragment {
@@ -1774,16 +1726,10 @@ pub(crate) fn drop_state_records(
 /// What a stored state withdraws because an owner entry of its delta names
 /// a gone definition: the state holds no body without its owner (§8.1).
 struct Withdrawn {
-    /// The gone ids with the withdrawn ids.
     gone: BTreeSet<String>,
-    /// The withdrawn ids: the bodies and the records only they reach.
     ids: BTreeSet<String>,
-    /// The withdrawn records that the document geometry or another stored
-    /// state holds, which the delta lists as removed.
     removed: Vec<RecordRef>,
-    /// The name entries of withdrawn entities that a base can hold.
     names: Vec<EntityRef>,
-    /// The owner entries of withdrawn bodies that a base can hold.
     owners: Vec<BodyId>,
 }
 

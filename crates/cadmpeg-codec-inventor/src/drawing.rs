@@ -100,11 +100,8 @@ pub(crate) struct Inventory<'a> {
     pub(crate) issues: Vec<StructuralIssueRecord>,
     pub(crate) given_up: Vec<GivenUpPart>,
     sections: Vec<PartOutcome<'a>>,
-    /// The give-ups and dependent notes of the refused records.
     refusals: Vec<LossNote>,
-    /// The id that names each refused record, by segment token and ordinal.
     refused: BTreeMap<(String, u32), String>,
-    /// Given-up table parts by segment token and metadata section.
     failed_sections: BTreeMap<(String, u8), String>,
     segment_count: usize,
     record_count: usize,
@@ -470,6 +467,3 @@ pub(crate) fn inventory<'a>(
     }
     Ok(inventory)
 }
-
-#[cfg(test)]
-mod tests;

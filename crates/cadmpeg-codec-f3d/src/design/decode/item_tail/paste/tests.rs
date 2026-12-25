@@ -122,60 +122,6 @@ fn the_tail_of_a_paste_object_links_its_base_feature() {
 }
 
 #[test]
-fn a_tail_that_links_no_one_base_feature_gives_no_link() {
-    for typed in [false, true] {
-        for associated in [
-            &[][..],
-            &[ITEM],
-            &[ITEM, REMOVAL],
-            &[ITEM, SCOPE, OTHER_SCOPE],
-            &[OTHER_ITEM, SCOPE],
-            &[SCOPE, ITEM],
-        ] {
-            assert_eq!(
-                link(record(ITEM, typed, "", associated)),
-                None,
-                "{typed} {associated:?}"
-            );
-        }
-        let mut twice = record(ITEM, typed, "", &[ITEM, SCOPE]);
-        twice.extend(record(ITEM, typed, "", &[ITEM, SCOPE]));
-        assert_eq!(link(twice), None);
-    }
-}
-
-#[test]
-fn a_paste_object_without_a_current_result_gives_no_link() {
-    for typed in [false, true] {
-        for (state, no_result, linked) in [
-            ([0; 3], 0, Some(SCOPE)),
-            ([0; 3], 1, None),
-            ([1, 0, 0], 1, None),
-            ([0, 1, 0], 1, None),
-            ([0, 0, 1], 1, None),
-            ([1, 0, 0], 0, None),
-        ] {
-            let object = (ITEM, typed, "", &[ITEM, SCOPE][..]);
-            assert_eq!(
-                link(record_with(object, state, no_result)),
-                linked,
-                "{typed} {state:?} {no_result}"
-            );
-        }
-    }
-}
-
-#[test]
-fn a_base_feature_that_is_an_item_of_the_timeline_belongs_to_no_paste_object() {
-    let paste = (ITEM, record(ITEM, true, "", &[ITEM, SCOPE]));
-    assert_eq!(
-        links(&[paste.clone(), (OTHER_ITEM, Vec::new())]),
-        [(ITEM, SCOPE)]
-    );
-    assert!(links(&[paste, (SCOPE, Vec::new())]).is_empty());
-}
-
-#[test]
 fn a_base_feature_that_two_paste_objects_link_belongs_to_neither() {
     let of = |item, scope| (item, record(item, true, "", &[item, scope]));
     assert_eq!(

@@ -31,29 +31,26 @@ struct MixedSide {
 
 #[derive(Clone)]
 enum MixedNode {
-    /// `[-1, -1, 2, f0, -1, f1, -1, side_count, -1, sides...]`
     Pair {
         structure: DesignFaceRecipeStructure,
         side_edges: Vec<Vec<i32>>,
     },
-    /// `[edge_ord, -1, 2, f0, -1, f1, -1, side_count, -1, sides...]`
     EdgePair {
         edge_ordinal: i32,
         structure: DesignFaceRecipeStructure,
         side_edges: Vec<Vec<i32>>,
     },
-    /// `[edge_ord, -1, 1, f0, -1, side_count, -1, sides...]`
     EdgeFace {
         edge_ordinal: i32,
         face_ordinal: i32,
         sides: Vec<MixedSide>,
     },
-    /// `[edge_ord, -1, 0, 0, -1]`
-    EdgeOnly { edge_ordinal: i32 },
+    EdgeOnly {
+        edge_ordinal: i32,
+    },
 }
 
 impl MixedNode {
-    /// The prefix operand that names the boundary edge itself.
     fn edge_ordinal(&self) -> Option<i32> {
         match self {
             Self::Pair { .. } => None,
@@ -479,9 +476,6 @@ fn vertex_matches_mixed_side(
     ))
 }
 
-/// Whether `ordinals` name the faces around `vertex`, an end of the open
-/// `edge`: in a closed fan from `first_face`, else in an open row of faces,
-/// else in a walk past an edge with four face uses.
 fn end_faces_match(
     index: &FaceRecipeIndex,
     edge: i64,
@@ -499,8 +493,6 @@ fn end_faces_match(
     }
 }
 
-/// Whether the endpoint clauses of `structure` hold at the ends of `edge`,
-/// whose faces it names, and the edges of `side_edges` meet there.
 fn pair_node_matches(
     index: &FaceRecipeIndex,
     structure: &DesignFaceRecipeStructure,
@@ -534,7 +526,6 @@ fn pair_node_matches(
     })
 }
 
-/// Whether `node` names `edge` and the faces that it bounds in `face`.
 fn mixed_node_incident_matches(
     index: &FaceRecipeIndex,
     face: i64,
@@ -559,8 +550,6 @@ fn mixed_node_incident_matches(
         }
 }
 
-/// Whether the endpoint clauses of `node` hold at the ends of `edge`, which
-/// `node` names.
 fn mixed_node_matches(
     index: &FaceRecipeIndex,
     face: i64,

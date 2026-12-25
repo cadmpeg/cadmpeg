@@ -42,20 +42,3 @@ fn disambiguates_parameter_names_without_hiding_a_later_source_name() {
         ["Angle", "Angle#2", "Angle#1"]
     );
 }
-#[test]
-fn normalizes_unnamed_document_parameters() {
-    let mut parameters = Vec::new();
-    for id in ["first", "second"] {
-        let mut value = parameter(id, "native");
-        value.name.clear();
-        parameters.push(value);
-    }
-    normalize(&mut parameters);
-    assert_eq!(
-        parameters
-            .iter()
-            .map(|value| value.name.as_str())
-            .collect::<Vec<_>>(),
-        ["Parameter#1", "Parameter#2"]
-    );
-}

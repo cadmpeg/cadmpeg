@@ -17,7 +17,6 @@ pub(super) enum ReadOrientation {
     Fixed,
     Frenet,
     Auxiliary {
-        /// The `AuxiliarySpine` property.
         path: ReadPath,
         tangent: bool,
         curvilinear: bool,
@@ -43,9 +42,7 @@ pub(super) enum ReadTransformation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PipeFamily {
-    /// `Part::Sweep`. Absent `Frenet` is Frenet; absent `Transition` is a right corner.
     Part,
-    /// `PartDesign` pipe. Absent `Mode` is corrected Frenet; absent `Transition` is transformed.
     PartDesign,
 }
 
