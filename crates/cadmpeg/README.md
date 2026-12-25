@@ -237,7 +237,7 @@ Any field except `padN` accepts `:name`; unnamed fields default to `f<index>`. `
 
 ### Containers and byte comparison
 
-- `inspect container` lists ZIP (`header/data/packed/unpacked/method/crc32/name`) and CFB (`id/kind/size/alloc/path`) members, single-quoting names so brackets in `.f3d` paths remain shell-safe. Other container formats are summarized by `cadmpeg inspect FILE`.
+- `inspect container` lists ZIP (`header/data/packed/unpacked/method/crc32/name`) and CFB (`id/kind/size/alloc/path`) members, single-quoting names so brackets in `.f3d` paths remain shell-safe. Other container formats are summarized by `cadmpeg inspect FILE`. When the ZIP central directory does not read, the members come from their local headers: a note on standard error, or `directory_recovered` in `--json`, gives the reason.
 - `inspect extract FILE MEMBER` writes one decompressed, CRC-checked ZIP entry or CFB stream to `-o FILE` or stdout using exact member-name matching.
 - `inspect cmp A B` compares the members of two ZIP files or two CFB files when both inputs are the same container kind, and the raw bytes otherwise. `--bytes` forces the byte comparison.
   - Byte mode reports the first differing offset, the total differing bytes, and the differing spans.
