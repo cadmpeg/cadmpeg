@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Match the signed left offset to the stored result before linking the chain.
 
-use super::{push_named, refuse, scalar, Construct, Driver, EntityIndices};
+use super::{push_named, refuse, scalar, weld, Construct, Driver, EntityIndices};
 use cadmpeg_core::graph::dependency_order;
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -105,6 +105,27 @@ enum Support {
     Circle { center: Point2, radius: f64 },
 }
 
+/// Makes the centers of a source and its offset one point, which the offset
+/// states, and gives that point.
+fn join_centers(
+    ctx: &Construct<'_>,
+    centers: [Option<usize>; 2],
+    welds: &mut BTreeMap<usize, usize>,
+) -> Result<Point2, CodecError> {
+    let [Some(a), Some(b)] = centers else {
+        return Err(refuse("offset needs a center"));
+    };
+    let [first, second] = [a, b].map(|index| {
+        let [x, y] = ctx.points[index];
+        Point2 { x, y }
+    });
+    if first.distance(second) > OFFSET_AGREEMENT_MM {
+        return Err(refuse("offset needs concentric curves"));
+    }
+    weld(welds, a, b);
+    Ok(first)
+}
+
 struct Piece {
     source: usize,
     output: usize,
@@ -122,6 +143,7 @@ fn piece(
     source: &EntityIndices,
     output: &EntityIndices,
     distance: f64,
+    welds: &mut BTreeMap<usize, usize>,
 ) -> Result<Piece, CodecError> {
     let missing = || refuse("offset needs a line or arc");
     let point = |index: usize| {
@@ -135,6 +157,7 @@ fn piece(
         output.end.ok_or_else(missing)?,
     ];
     let actual = endpoints.map(point);
+    let [source_center, output_center] = [source.center, output.center];
     let source = source
         .curve
         .ok_or_else(|| refuse("offset needs a source curve"))?;
@@ -160,8 +183,8 @@ fn piece(
             let (start, end) = (from.add(normal), to.add(normal));
             (start, end, Support::Line { start, end })
         }
-        Some("arc") if a["c"] == b["c"] => {
-            let center = point(super::indexed_point(&a["c"]).ok_or_else(missing)?);
+        Some("arc") => {
+            let center = join_centers(ctx, [source_center, output_center], welds)?;
             let r = from.distance(center);
             let radius = r - distance;
             if r <= MIN_OFFSET_MM
@@ -180,7 +203,7 @@ fn piece(
                 Support::Circle { center, radius },
             )
         }
-        _ => return Err(refuse("offset needs lines or concentric arcs")),
+        _ => return Err(refuse("offset needs lines or arcs")),
     };
     Ok(Piece {
         source,
@@ -261,9 +284,7 @@ fn joint(
     if first.actual[1].distance(second.actual[0]) > OFFSET_AGREEMENT_MM {
         return Err(refuse("offset output endpoints do not meet"));
     }
-    if a != b {
-        welds.insert(a.max(b), a.min(b));
-    }
+    weld(welds, a, b);
     if first.end.distance(second.start) < JOIN_COINCIDENCE_MM {
         return Ok(first.end);
     }
@@ -408,7 +429,6 @@ fn lower(
                     .ok_or_else(|| refuse("missing source radius"))?
                     - distance;
                 if b["type"] != "circle"
-                    || src.center != dst.center
                     || r <= MIN_OFFSET_MM
                     || b["r"]
                         .as_f64()
@@ -418,12 +438,13 @@ fn lower(
                         "offset circle disagrees with its source or distance",
                     ));
                 }
+                join_centers(ctx, [src.center, dst.center], welds)?;
                 sources.push(json!([a["id"], true]));
                 outputs.push(&b["id"]);
                 break;
             }
         }
-        pieces.push(piece(ctx, src, dst, distance)?);
+        pieces.push(piece(ctx, src, dst, distance, welds)?);
     }
     let mut closed = true;
     if !pieces.is_empty() {

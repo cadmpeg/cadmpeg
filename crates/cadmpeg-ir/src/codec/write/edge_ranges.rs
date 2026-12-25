@@ -16,8 +16,7 @@ use super::record_invalid;
 use crate::document::{CadIr, Topology};
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::edge_range::{
-    forward_arc, forward_range, is_full_turn, model_curve_period, seam_allowance, seed_domain,
-    whole_range,
+    directed_range, forward_arc, is_full_turn, model_curve_period, seed_domain, whole_range,
 };
 use crate::eval::EvaluationFailure;
 use crate::geometry::legacy_cache::FitTolerance;
@@ -28,7 +27,7 @@ use crate::math::Point3;
 use crate::report::loss::LossNote;
 use crate::scalar::PositiveLength;
 use crate::schema::EntityKind;
-use crate::topology::{Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval};
+use crate::topology::{Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval, Sense};
 use crate::units::binding_allowance;
 
 /// The ranges [`unstated_edge_ranges`] states, and what a writer reports for them.
@@ -468,28 +467,22 @@ pub fn unstated_edge_ranges(
                 (&ends.start, start, start_tolerance, first),
                 (&ends.end, end, end_tolerance, last),
             ];
-            let mut range = [first, last];
-            if let Some(period) = period.filter(|_| conic || last < first) {
-                let Some(arc) = forward_range(range, period, seam_allowance(period)) else {
-                    continue;
-                };
-                range = arc;
-            }
-            let exchange = one_way && last < first;
+            // A range on a periodic spline that runs forward stays as inverted.
+            let period = period.filter(|_| conic || last < first);
+            let Some((range, sense)) = directed_range([first, last], period) else {
+                continue;
+            };
+            let exchange = sense == Sense::Reversed;
             if exchange {
-                if names_edge_uses(edge) {
+                if !one_way || names_edge_uses(edge) {
                     continue;
                 }
-                range = [last, first];
                 // Across the closure the curve runs from the start to the end.
                 if let (None, Some(whole)) = (&assumed, whole_range(index, carrier)) {
                     if closes(whole)? {
                         assumed = Some((edge.id.clone(), [first, last]));
                     }
                 }
-            }
-            if range[1] <= range[0] {
-                continue;
             }
             let Ok(carrier) = EdgeCarrier::new(Some(curve.clone()), Some(range)) else {
                 continue;

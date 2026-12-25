@@ -36,6 +36,8 @@ pub(crate) enum FreecadLossCode {
     WriterIntervalAssumed,
     /// A sketch with unread support uses the origin XY plane.
     WriterPlaneAssumed,
+    /// An infinite sketch line has a length that the source does not state.
+    WriterLineLengthAssumed,
     /// The stored horizontal view axis has no nonzero neutral direction.
     DrawingViewAxisNotTransferred,
     /// Projected model-view edges have no persisted curve collection.
@@ -291,6 +293,7 @@ impl FreecadLossCode {
             Self::WriterHistoryOmitted => "writer.history-omitted",
             Self::WriterIntervalAssumed => "writer.interval-assumed",
             Self::WriterPlaneAssumed => "writer.plane-assumed",
+            Self::WriterLineLengthAssumed => "writer.line-length-assumed",
             Self::TemplateNotTransferred => "drawing.template-not-transferred",
             Self::ViewGeometryNotStored => "drawing.view-geometry-not-stored",
             Self::ViewGeometryNotTransferred => "drawing.view-geometry-not-transferred",
@@ -439,6 +442,7 @@ impl FreecadLossCode {
             | Self::WriterHistoryOmitted
             | Self::WriterIntervalAssumed
             | Self::WriterPlaneAssumed
+            | Self::WriterLineLengthAssumed
             | Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
@@ -531,7 +535,9 @@ impl FreecadLossCode {
             }
             Self::WriterPlaneAssumed => LossTaxonomy::CarrierAxisInferred,
             Self::WriterHistoryOmitted => LossTaxonomy::ParametricRecordOmitted,
-            Self::WriterRecordOmitted | Self::WriterIntervalAssumed => LossTaxonomy::RecordNotTyped,
+            Self::WriterRecordOmitted
+            | Self::WriterIntervalAssumed
+            | Self::WriterLineLengthAssumed => LossTaxonomy::RecordNotTyped,
             Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
@@ -684,6 +690,7 @@ mod tests {
                 "writer.history-omitted",
                 "writer.interval-assumed",
                 "writer.plane-assumed",
+                "writer.line-length-assumed",
                 "drawing.view-axis-not-transferred",
                 "drawing.view-geometry-not-stored",
                 "drawing.view-geometry-not-transferred",
