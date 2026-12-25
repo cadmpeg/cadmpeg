@@ -3,7 +3,7 @@
 
 pub(super) mod absent_limit;
 mod at_target;
-mod chain;
+pub(super) mod chain;
 mod other_component;
 mod target_side;
 

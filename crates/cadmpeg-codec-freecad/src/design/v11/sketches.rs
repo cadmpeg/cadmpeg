@@ -1783,10 +1783,10 @@ fn unlinked(targets: &Targets, holder: &FeatureId) -> Anchor {
 
 /// The links of the support of `object`, one per subelement, as
 /// `FreeCAD` reads each subelement of a link as one reference.
-fn support_links(scope: &Scope<'_>, object: &str) -> Vec<(String, Vec<String>)> {
+pub(super) fn support_links(source: &Source<'_>, object: &str) -> Vec<(String, Vec<String>)> {
     crate::attachment::SUPPORT_NAMES
         .iter()
-        .find_map(|name| scope.source.property(object, name))
+        .find_map(|name| source.property(object, name))
         .map(|support| {
             support
                 .links()
@@ -1865,7 +1865,7 @@ impl Attached<'_> {
 
 /// Whether an attachment mode and a support place `object`.
 pub(super) fn is_attached(scope: &Scope<'_>, object: &str) -> bool {
-    attachment_mode(scope, object).is_some() && !support_links(scope, object).is_empty()
+    attachment_mode(scope, object).is_some() && !support_links(scope.source, object).is_empty()
 }
 
 fn attachment_mode<'a>(scope: &Scope<'a>, object: &str) -> Option<&'a str> {
@@ -1901,7 +1901,7 @@ pub(super) fn attachment(
         return construction;
     };
     let property = |name| scope.source.property(object, name);
-    let links = support_links(scope, object);
+    let links = support_links(scope.source, object);
     let Some(mode) = attachment_mode(scope, object) else {
         return construction;
     };

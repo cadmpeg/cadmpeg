@@ -884,16 +884,20 @@ and vertex are placed by the `Placement` of the object that stores the shape.
 
 | Mode | References | Roles of the whole plane |
 |---|---|---|
-| `NormalToEdge` | one edge on a line or a circle | `AtParameter` the edge, with ratio `MapPathParameter`; `Perpendicular` to the edge |
+| `NormalToEdge` | one edge on a line, a circle, an ellipse, a parabola, a hyperbola, or a B-spline | `AtParameter` the edge, with ratio `MapPathParameter`; `Perpendicular` to the edge |
 | `TangentPlane` | a cylindrical face, then a vertex on the face | `Tangent` to the face; `Coincident` with the vertex |
 
 `F16h`, saved by FreeCAD 0.21.2, 1.0.2, and 1.1.4, shows `NormalToEdge`. `Edge5` of its `Pad` is the
 line from (10, 15, 0) to (10, 15, 10), `MapPathParameter` is 0.5, and the plane has origin
-(10, 15, 5) and normal (0, 0, −1). `MapPathParameter` is thus a fraction of the edge, and the plane
-normal is parallel to the edge. The normal is against the stored direction of the edge there, so the
-`Perpendicular` input is reversed; the decoder reads this sense from each stored frame. The fraction
-0.5 does not show the end that it is measured from. The decoder accepts a frame at the fraction from
-the start of the stored edge, and leaves the end unstated where both ends give the same point.
+(10, 15, 5) and normal (0, 0, −1). `normal_planes.FCStd`, saved by FreeCAD 1.1.4, has planes at 0.3
+and 0.6 on an arc of a circle, of an ellipse, of a parabola, and of a hyperbola, and on a B-spline,
+and at 0.3 on two edges of a box, one of which is reversed. Each plane is at the point of the curve
+at the parameter `first + MapPathParameter × (last − first)`, where `first` and `last` are the
+parameter range of the edge. `MapPathParameter` is thus a fraction of the parameter range, always
+from the start of the curve and whatever the orientation of the edge. The value is a `Ratio` on a
+line or a circle, where the parameter is proportional to the arc length, and a `ParameterRatio` on
+the other curves. The normal of the attached frame is against the direction of the curve there, so
+the `Perpendicular` input is reversed; the decoder reads this sense from each stored frame.
 
 `F16f`, saved by the same versions, shows `TangentPlane`. `Face1` of its `Pad` is a cylinder of radius
 10 about Z, the vertex is at (0, −10, 0), and the plane has that origin and normal (0, −1, 0). The
@@ -1581,7 +1585,8 @@ and a plane connector its origin, z axis as normal, and x axis.
 An element is unread where its object is in another document, or where a face or edge that the
 order reads has no decoded surface or curve. An assembly of linked files stores three facts about
 such an element, and no shape: `recipes/1.0.2-A02a.FCStd`, `recipes/1.0.2-A02b.FCStd`,
-`recipes/1.1.4-A02a.FCStd`, and `recipes/1.1.4-A02b.FCStd` are examples.
+`recipes/1.1.4-A02a.FCStd`, `recipes/1.1.4-A02b.FCStd`, `recipes/1.1.4-A03b.FCStd`,
+`recipes/1.0.2-A06a.FCStd`, `recipes/1.0.2-A06b.FCStd`, and `recipes/1.1.4-A06b.FCStd` are examples.
 
 - The sub-name gives the element type and index, such as `Pad.Face6`.
 - The `shadow` attribute of the `Sub` or `XLink` gives the mapped name of the element, such as
@@ -1598,14 +1603,29 @@ the element maps of `recipe_1.0.2_N04a.FCStd`, `recipe_1.1.4_N04a.FCStd`,
 The side faces in the N04a files do not. The decoder reads such an unread face as
 a plane.
 
+A mapped name whose operation is `:G;XTR`, followed only by object tags, names a side face of an
+extrusion: the face that an edge sweeps along a line. In `design_history.FCStd` these faces are
+planes and a cylinder, and in the N04a files they are extruded surfaces. No edge that moves along a
+line sweeps a cone, a sphere, or a torus. The decoder reads such an unread face as a plane, a
+cylinder, or another surface.
+
 The decoder gives each other unread face and edge every type in turn, with any radius greater than
 `1e-7` mm for a cylinder, a sphere, or a circle, and compares the joint of each pair with the
 saved frames. A joint is ruled out where the frames miss its distance by more than `1e-5` mm, or its
 axis direction by more than `1e-5` as the sine of the angle. The joint is the one that is left where:
 
 - exactly one is left, and it holds within `1e-7`;
-- it adds no unread radius, because such a radius fits any larger gap;
+- it adds no unread radius, because such a radius fits any larger gap, with the exception below;
 - it does not need an exchange of the references that only an unread type implies.
+
+A plane and an unread cylinder are the exception. The joint is stated where the saved axis directions
+alone rule out the joint of each other pair of types, the plane is the first element, and the gap
+between the plane and the axis is larger than `d` by more than `1e-5` mm. The offset `d + r2` is then
+the saved gap. No stored value confirms the radius, so the joint depends on solved positions. In
+`recipes/1.0.2-A06a.FCStd` and `recipes/1.1.4-A06b.FCStd` the first face is an end face, the second is
+a side face, the z axes are perpendicular, `Distance` is zero, and the saved gap is 2.5 mm. In
+`recipes/1.0.2-A06b.FCStd` the mapped name of the second face, `;#c:1;:H359,F`, has no operation. A
+sphere also fits, and the joint is unresolved.
 
 Two planar joints that differ only in the order of the references are one joint where both slots
 have the same detach flag, and the same offset or detached connectors. The decoder reads the pair

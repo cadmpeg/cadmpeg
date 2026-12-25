@@ -80,6 +80,8 @@ pub(crate) struct Walk {
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
     /// What each component of a reference names, with the position after it, in stream order.
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
+    /// What the components of each object list of a fillet name, by the tag position of the list.
+    pub(crate) fillet_lists: Vec<reader::WalkedList>,
     /// The edge references whose every entry has a list, by the place of their marker.
     pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     /// Every `moEndSpec_c` object read, in stream order.
@@ -488,6 +490,7 @@ fn read<'b>(
         edge_refs: r.edge_refs,
         entities: r.entity_reads,
         contexts: r.contexts,
+        fillet_lists: r.fillet_lists,
         threads: r.threads,
         flat_faces: r.flat_faces,
         lines: r.lines,
