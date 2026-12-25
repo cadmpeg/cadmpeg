@@ -552,6 +552,98 @@ fn a_plane_binds_a_preceding_plane_by_the_frame_which_that_plane_stores() {
     assert_eq!(datums.offsets["second"], offset_from("first", 6.0));
 }
 
+/// No chain places the earlier plane at 20 mm, but its frame lies as far from
+/// the last plane as the Front plane does.
+#[test]
+fn a_plane_between_a_placed_plane_and_one_with_only_a_stored_frame_binds_neither() {
+    let datums = read(
+        vec![
+            plane_record("front", 2, 0, None),
+            plane_record("earlier", 30, 1, Some("3mm")),
+            plane_record("offset", 31, 2, Some("10mm")),
+        ],
+        [("earlier", at(20.0)), ("offset", at(10.0))],
+    );
+    assert_eq!(datums.offsets["offset"].reference, None);
+}
+
+/// The source at 20 mm stands by its own frame alone. Another plane shows it by
+/// the support frame, or names it.
+#[test]
+fn a_plane_on_one_with_only_a_stored_frame_takes_the_side_its_own_frame_states() {
+    let support = Some(frame([0.0, 0.0, 20.0], Z, X));
+    let shifted = || storing(frame([5.0, 0.0, 10.0], Z, X));
+    for plane in [
+        Plane {
+            support,
+            ..shifted()
+        },
+        Plane {
+            source: Some("earlier".into()),
+            ..shifted()
+        },
+    ] {
+        let datums = read(
+            vec![
+                plane_record("earlier", 30, 0, Some("3mm")),
+                plane_record("offset", 31, 1, Some("10mm")),
+            ],
+            [("earlier", at(20.0)), ("offset", plane)],
+        );
+        assert_eq!(datums.offsets["offset"], offset_from("earlier", -10.0));
+        assert!(datums.offset_sides.unstated.is_empty());
+    }
+}
+
+#[test]
+fn a_plane_on_one_with_only_a_stored_frame_reports_a_side_that_nothing_states() {
+    let datums = read(
+        vec![
+            plane_record("earlier", 30, 0, Some("3mm")),
+            plane_record("offset", 31, 1, Some("6mm")),
+        ],
+        [
+            ("earlier", at(20.0)),
+            (
+                "offset",
+                Plane {
+                    support: Some(frame([0.0, 0.0, 20.0], Z, X)),
+                    ..Plane::default()
+                },
+            ),
+        ],
+    );
+    assert_eq!(datums.offsets["offset"], offset_from("earlier", 6.0));
+    assert!(!datums.offset_sides.unstated.is_empty());
+}
+
+/// The second plane is the first one again, so the last plane has one source,
+/// in each listing order.
+#[test]
+fn a_zero_offset_from_a_plane_with_only_a_stored_frame_is_that_plane() {
+    let again = || Plane {
+        support: Some(frame([0.0, 0.0, 20.0], Z, X)),
+        ..at(20.0)
+    };
+    let records = [
+        plane_record("first", 30, 0, Some("3mm")),
+        plane_record("again", 31, 1, Some("0mm")),
+        plane_record("offset", 32, 2, Some("6mm")),
+    ];
+    for order in [[0, 1, 2], [0, 2, 1]] {
+        let datums = read(
+            order.map(|index: usize| records[index].clone()).to_vec(),
+            [
+                ("first", at(20.0)),
+                ("again", again()),
+                ("offset", at(26.0)),
+            ],
+        );
+        assert_eq!(datums.offsets["again"], offset_from("first", 0.0));
+        assert_eq!(datums.offsets["offset"], offset_from("first", 6.0));
+    }
+}
+
 /// The records of three planes and of the three axes in which they meet, with
 /// the consecutive source ids from 40.
 fn triad(tree: &str) -> Vec<Feature> {
