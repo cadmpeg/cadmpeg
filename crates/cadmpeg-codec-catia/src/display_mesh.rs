@@ -13,20 +13,21 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::tessellation::{
-    Meshed, Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
-};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 
 use crate::face_family::{FaceFamilies, FaceFamily, FaceGroup};
 use crate::families::standard::fbb::{parse_edge_tables, parse_trim_chain, parse_vertex_table};
 use crate::families::standard::point_run::{self, parse_count, Plane};
 use crate::families::standard::topology::{EdgeRow, TrimRecord};
 use crate::families::standard::trim_packet::{handle_width, read_handle};
+use crate::grouped_mesh::{grouped_mesh, GroupedMesh, MeshPacket};
 use crate::layout::fbb_face_row;
 use crate::loss::CatiaLossCode;
-use crate::visualization_table::{CoordinateTables, VisualizationTable, VisualizationTables};
+use crate::places::first_by_id;
+use crate::visualization_table::{
+    coordinate, CoordinateTables, VisualizationTable, VisualizationTables,
+};
 
-/// The trim triangles and edge rows of one face run.
 struct FaceRun {
     /// Start of the face rows.
     face_start: usize,
@@ -37,14 +38,12 @@ struct FaceRun {
     sag: Option<f32>,
 }
 
-/// A face run whose edge and vertex tables close.
 struct ParsedRun {
     run: FaceRun,
     vertices: Vec<[f64; 3]>,
     vertex_at: usize,
 }
 
-/// A face run with the coordinate table its handles select.
 type PairedRun<'a> = (&'a FaceRun, Option<&'a [[f32; 3]]>);
 
 struct EmittedFace {
@@ -66,11 +65,6 @@ struct Coordinates<'a> {
     table: &'a [[f32; 3]],
 }
 
-/// Emit one display tessellation per addressed body of each complete face run.
-///
-/// `main` is the reconstructed main data stream that holds the face runs.
-/// Returns whether several tables store different points and the face runs
-/// select none.
 pub(crate) fn attach(
     tables: &VisualizationTables,
     main: &[u8],
@@ -125,7 +119,6 @@ pub(crate) fn attach(
         }
     }
     if let Some(spine) = point_run::display_spine(main) {
-        // A point-run store that transfers no solid leaves its run unread here.
         if !has_point_run(ir, families) {
             for (run, table) in &mut paired {
                 if run.packets.len() == spine.face_count {
@@ -225,7 +218,6 @@ fn charge_delimiter(report: &mut DecodeBody) {
     );
 }
 
-/// Emit the paired runs, and state whether a delimiter-assumed run emitted.
 fn emit_runs(
     ir: &mut CadIr,
     report: &mut DecodeBody,
@@ -473,10 +465,7 @@ fn addressed_faces(
 
 impl Coordinates<'_> {
     fn lookup(&self, handle: u32) -> Option<[f64; 3]> {
-        let Ok(index) = usize::try_from(handle) else {
-            return None;
-        };
-        self.table.get(index).map(|point| point.map(f64::from))
+        coordinate(self.table, handle)
     }
 }
 
@@ -517,7 +506,6 @@ impl<'a> TopologyIndex<'a> {
         }
     }
 
-    /// The body that owns the shell of `face`.
     pub(crate) fn body(&self, face: &cadmpeg_ir::topology::Face) -> Option<&'a BodyId> {
         let region = &self.shells.get(&face.shell)?.region;
         self.regions.get(region).map(|region| &region.body)
@@ -552,14 +540,11 @@ impl<'a> TopologyIndex<'a> {
             .map(|construction| construction.definition())
     }
 
-    /// Edge end points of every ring of `face`, or `None` when one is absent.
     pub(crate) fn loop_vertices(&self, face: &cadmpeg_ir::topology::Face) -> Option<Vec<Point3>> {
         let found = self.toleranced_loop_vertices(face)?;
         Some(found.into_iter().map(|(point, _)| point).collect())
     }
 
-    /// Edge end points of every ring of `face` with the tolerance that each
-    /// vertex states, or `None` when one is absent.
     pub(crate) fn toleranced_loop_vertices(
         &self,
         face: &cadmpeg_ir::topology::Face,
@@ -581,17 +566,6 @@ impl<'a> TopologyIndex<'a> {
         }
         Some(found)
     }
-}
-
-fn first_by_id<'a, K, V>(items: impl Iterator<Item = (&'a K, &'a V)>) -> HashMap<&'a K, &'a V>
-where
-    K: Eq + std::hash::Hash,
-{
-    let mut index = HashMap::new();
-    for (id, item) in items {
-        index.entry(id).or_insert(item);
-    }
-    index
 }
 
 fn face_owners(
@@ -772,7 +746,6 @@ fn triangles_on_plane(
     })
 }
 
-/// Whether every triangle vertex lies on the carrier of `owner`.
 fn triangles_on_carrier(
     triangles: &[[u32; 3]],
     owner: &FaceOwner,
@@ -792,8 +765,6 @@ fn triangles_on_carrier(
         })
 }
 
-/// Whether every triangle vertex lies on the carrier and in the loop box of
-/// `owner`, which is not a plane.
 fn triangles_on_owner(
     triangles: &[[u32; 3]],
     owner: &FaceOwner,
@@ -993,123 +964,46 @@ fn tessellation_from_faces(
     run: &FaceRun,
     coordinates: &Coordinates<'_>,
 ) -> Option<Tessellation> {
-    let mut handles = BTreeSet::new();
-    for face in faces {
-        for triangle in &face.triangles {
-            if distinct_handles(triangle) {
-                handles.extend(triangle.iter().copied());
-            }
-        }
-    }
+    let packets: Vec<_> = faces
+        .iter()
+        .map(|face| MeshPacket {
+            ordinal: face.ordinal,
+            face: face.face.clone(),
+            triangles: &face.triangles,
+        })
+        .collect();
     // An edge row that touches this piece keeps its interior samples, which
     // no triangle need use.
-    let mut samples = Vec::new();
-    for row in &run.edges {
-        if row.iter().any(|handle| handles.contains(handle)) {
-            samples.extend(
-                row.iter()
-                    .copied()
-                    .filter(|handle| coordinates.lookup(*handle).is_some()),
-            );
-        }
-    }
-    handles.extend(samples);
-    let mut index_of = BTreeMap::new();
-    let mut order = Vec::new();
-    for handle in handles {
-        let Ok(index) = u32::try_from(order.len()) else {
-            return None;
-        };
-        index_of.insert(handle, index);
-        order.push(handle);
-    }
-    if order.is_empty() {
-        return None;
-    }
-    let mut positions = Vec::new();
-    for handle in &order {
-        let point = coordinates.lookup(*handle)?;
-        if !point.iter().copied().all(f64::is_finite) {
-            return None;
-        }
-        positions.push(Point3::new(point[0], point[1], point[2]));
-    }
-    let mut triangles = Vec::new();
-    let mut groups = Vec::new();
-    for face in faces {
-        let start = triangles.len();
-        for triple in &face.triangles {
-            if !distinct_handles(triple) {
-                continue;
-            }
-            triangles.push([
-                *index_of.get(&triple[0])?,
-                *index_of.get(&triple[1])?,
-                *index_of.get(&triple[2])?,
-            ]);
-        }
-        if triangles.len() == start {
-            continue;
-        }
-        let mut ordinals = Vec::new();
-        for index in start..triangles.len() {
-            let Ok(ordinal) = u32::try_from(index) else {
-                return None;
-            };
-            ordinals.push(ordinal);
-        }
-        let mut group = TessellationTriangleGroup::new(Some(face.ordinal.to_string()), ordinals);
-        if let Some(face_id) = &face.face {
-            group = group.with_face(face_id.clone());
-        }
-        groups.push(group);
-    }
-    if triangles.is_empty() {
-        return None;
-    }
-    let body = shared_body(faces);
-    let keyed = body.is_some() && groups.iter().all(|group| group.face.is_some());
-    if !keyed {
+    let samples = |handles: &BTreeSet<u32>| {
+        let touching = run.edges.iter();
+        touching
+            .filter(|row| row.iter().any(|handle| handles.contains(handle)))
+            .flat_map(|row| row.iter().copied())
+            .filter(|handle| coordinates.lookup(*handle).is_some())
+            .collect()
+    };
+    let GroupedMesh {
+        mut tessellation,
+        vertex_of,
+    } = grouped_mesh(
+        format!("catia:standard:tessellation#{label}"),
+        &packets,
+        samples,
+        |handle| coordinates.lookup(handle),
+        run.sag,
+    )?;
+    let mut groups = tessellation.triangle_groups().to_vec();
+    let covered = groups.iter().map(|group| group.face.clone());
+    if let Some((body, faces)) = shared_body(faces).zip(covered.collect()) {
+        tessellation = tessellation.with_of(Meshed::Body { body, faces });
+    } else {
         for group in &mut groups {
             group.face = None;
         }
+        tessellation = tessellation.with_triangle_groups(groups).ok()?;
     }
-    let of = if keyed {
-        let body = body?;
-        let covered = groups
-            .iter()
-            .filter_map(|group| group.face.clone())
-            .collect();
-        Meshed::Body {
-            body,
-            faces: covered,
-        }
-    } else {
-        Meshed::Unresolved
-    };
-    let feature = feature_edges(&run.edges, &index_of);
-    let Ok(mesh) = TessellationMesh::from_list_lanes(positions, triangles, None) else {
-        return None;
-    };
-    let Ok(id) = TessellationId::mint(format!("catia:standard:tessellation#{label}")) else {
-        return None;
-    };
-    let Ok(tessellation) = Tessellation::new(id, mesh, Vec::new()) else {
-        return None;
-    };
-    let Ok(tessellation) = tessellation.with_of(of).with_triangle_groups(groups) else {
-        return None;
-    };
-    let Ok(tessellation) = tessellation.with_feature_edges(feature) else {
-        return None;
-    };
-    tessellation
-        .with_chordal_deflection(run.sag.map(f64::from))
-        .ok()
-}
-
-const fn distinct_handles(triangle: &[u32; 3]) -> bool {
-    triangle[0] != triangle[1] && triangle[1] != triangle[2] && triangle[0] != triangle[2]
+    let feature = feature_edges(&run.edges, &vertex_of);
+    tessellation.with_feature_edges(feature).ok()
 }
 
 fn shared_body(faces: &[EmittedFace]) -> Option<BodyId> {
@@ -1232,6 +1126,21 @@ mod tests {
         ))
     }
 
+    /// The model and report after attaching the display mesh of the stream
+    /// `main`, and whether its tables stay unread.
+    fn attached(main: &[u8]) -> (CadIr, DecodeBody, bool) {
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        let unread = attach(
+            &VisualizationTables::select(main, Some(main)),
+            main,
+            &mut ir,
+            &mut report,
+            &crate::face_family::FaceFamilies::default(),
+        );
+        (ir, report, unread)
+    }
+
     fn f32s(values: &[f32]) -> Vec<u8> {
         let mut bytes = Vec::new();
         for value in values {
@@ -1313,7 +1222,6 @@ mod tests {
         bytes.push(0xff);
         bytes.extend_from_slice(&2u32.to_le_bytes());
         bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
-        // code 0, then code 1: read XYZ and repeat it.
         bytes.push(0x04);
         bytes.push(0xff);
         bytes.extend_from_slice(&3u32.to_le_bytes());
@@ -1328,7 +1236,6 @@ mod tests {
     fn a_one_byte_scalar_count_reconstructs_the_same_rows() {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&[0xff, 0xff, 0x02, 0x00, 0x01, 2, 2, 0x00, 0x00, 0x00, 0x00]);
-        // code 0, then code 1. The scalar count is the one-byte form of `count()`.
         bytes.push(0x04);
         bytes.push(3);
         bytes.extend_from_slice(&f32s(&[1.0, 2.0, 3.0]));
@@ -1388,15 +1295,7 @@ mod tests {
         bytes.push(0x00);
         bytes.push(9);
         bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach(
-            &VisualizationTables::select(&bytes, Some(&bytes)),
-            &bytes,
-            &mut ir,
-            &mut report,
-            &crate::face_family::FaceFamilies::default(),
-        );
+        let (ir, report, _) = attached(&bytes);
         assert_eq!(ir.model.tessellations.len(), 1);
         assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
         assert!(report.losses.iter().any(|loss| {
@@ -1413,15 +1312,7 @@ mod tests {
         bytes.push(0x00);
         bytes.push(9);
         bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach(
-            &VisualizationTables::select(&bytes, Some(&bytes)),
-            &bytes,
-            &mut ir,
-            &mut report,
-            &crate::face_family::FaceFamilies::default(),
-        );
+        let (ir, report, _) = attached(&bytes);
         assert_eq!(ir.model.tessellations.len(), 1);
         assert!(report.losses.iter().all(|loss| {
             loss.code != CatiaLossCode::GeometryDisplayMeshDelimiterAssumed.kind()
@@ -1436,15 +1327,7 @@ mod tests {
         bytes.push(0x00);
         bytes.push(9);
         bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach(
-            &VisualizationTables::select(&bytes, Some(&bytes)),
-            &bytes,
-            &mut ir,
-            &mut report,
-            &crate::face_family::FaceFamilies::default(),
-        );
+        let (ir, report, _) = attached(&bytes);
         assert!(report.losses.is_empty());
         assert_eq!(ir.model.tessellations.len(), 1);
         assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
@@ -1457,15 +1340,7 @@ mod tests {
         bytes.extend_from_slice(&[0xff, 0xff, 0x02, 0x00, 0x01, 2, 2, 0x00, 0x00, 0x00, 0x00]);
         bytes.push(0x00);
         bytes.push(3);
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach(
-            &VisualizationTables::select(&bytes, Some(&bytes)),
-            &bytes,
-            &mut ir,
-            &mut report,
-            &crate::face_family::FaceFamilies::default(),
-        );
+        let (ir, report, _) = attached(&bytes);
         assert!(ir.model.tessellations.is_empty());
         assert!(report.losses.is_empty());
     }
@@ -1485,15 +1360,7 @@ mod tests {
         let mut bytes = spine(&[triangle([0, 1, 2])], None, &points);
         bytes.extend_from_slice(&mode1(&points));
         bytes.extend_from_slice(&mode1(&[[4.0, 5.0, 6.0], [7.0, 8.0, 9.0], [1.0, 1.0, 1.0]]));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach(
-            &VisualizationTables::select(&bytes, Some(&bytes)),
-            &bytes,
-            &mut ir,
-            &mut report,
-            &crate::face_family::FaceFamilies::default(),
-        );
+        let (ir, report, _) = attached(&bytes);
         assert!(report.losses.is_empty());
         assert_eq!(ir.model.tessellations.len(), 1);
         assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
@@ -1505,15 +1372,7 @@ mod tests {
         let mut bytes = spine(&[triangle([0, 1, 2])], None, &points);
         bytes.extend_from_slice(&mode1(&[[4.0, 5.0, 6.0], [7.0, 8.0, 9.0], [1.0, 1.0, 1.0]]));
         bytes.extend_from_slice(&mode1(&[[2.0, 2.0, 2.0], [3.0, 3.0, 3.0], [4.0, 4.0, 4.0]]));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        let unread = attach(
-            &VisualizationTables::select(&bytes, Some(&bytes)),
-            &bytes,
-            &mut ir,
-            &mut report,
-            &crate::face_family::FaceFamilies::default(),
-        );
+        let (ir, _, unread) = attached(&bytes);
         assert!(ir.model.tessellations.is_empty());
         assert!(unread);
     }
@@ -1536,15 +1395,7 @@ mod tests {
         let mut bytes = mode1(&first);
         bytes.extend_from_slice(&spine(&[triangle([0, 1, 2])], Some(&[0, 3, 1]), &vertices));
         bytes.extend_from_slice(&mode1(&second));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach(
-            &VisualizationTables::select(&bytes, Some(&bytes)),
-            &bytes,
-            &mut ir,
-            &mut report,
-            &crate::face_family::FaceFamilies::default(),
-        );
+        let (ir, report, _) = attached(&bytes);
         assert!(report.losses.is_empty());
         assert_eq!(ir.model.tessellations.len(), 1);
         assert!(ir.model.tessellations[0]
@@ -1614,15 +1465,7 @@ mod tests {
         bytes.extend_from_slice(&run);
         bytes.extend_from_slice(&mode1(&second));
         bytes.extend_from_slice(&run);
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach(
-            &VisualizationTables::select(&bytes, Some(&bytes)),
-            &bytes,
-            &mut ir,
-            &mut report,
-            &crate::face_family::FaceFamilies::default(),
-        );
+        let (ir, report, _) = attached(&bytes);
         assert!(report.losses.is_empty());
         assert_eq!(ir.model.tessellations.len(), 2);
         assert!(ir.model.tessellations[0]
@@ -1649,15 +1492,7 @@ mod tests {
             None,
             &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
         );
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach(
-            &VisualizationTables::select(&bytes, Some(&bytes)),
-            &bytes,
-            &mut ir,
-            &mut report,
-            &crate::face_family::FaceFamilies::default(),
-        );
+        let (ir, report, _) = attached(&bytes);
         assert!(ir.model.tessellations.is_empty());
         assert!(report.losses.is_empty());
     }
@@ -1671,15 +1506,7 @@ mod tests {
             &points,
         );
         bytes.extend_from_slice(&mode1(&points));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach(
-            &VisualizationTables::select(&bytes, Some(&bytes)),
-            &bytes,
-            &mut ir,
-            &mut report,
-            &crate::face_family::FaceFamilies::default(),
-        );
+        let (ir, report, _) = attached(&bytes);
         assert!(report.losses.is_empty());
         assert_eq!(ir.model.tessellations.len(), 1);
         let mesh = &ir.model.tessellations[0];
@@ -1707,15 +1534,7 @@ mod tests {
         ];
         let mut bytes = spine(&[triangle([0, 1, 2])], Some(&[0, 3, 1]), &points);
         bytes.extend_from_slice(&mode1(&points));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach(
-            &VisualizationTables::select(&bytes, Some(&bytes)),
-            &bytes,
-            &mut ir,
-            &mut report,
-            &crate::face_family::FaceFamilies::default(),
-        );
+        let (ir, _, _) = attached(&bytes);
         let mesh = &ir.model.tessellations[0];
         assert_eq!(mesh.vertices().len(), 4);
         assert_eq!(mesh.feature_edges(), &[[0, 3], [1, 3]]);
@@ -1726,15 +1545,7 @@ mod tests {
         let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         let mut bytes = spine(&[triangle([0, 1, 2]), triangle([0, 1, 9])], None, &points);
         bytes.extend_from_slice(&mode1(&points));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach(
-            &VisualizationTables::select(&bytes, Some(&bytes)),
-            &bytes,
-            &mut ir,
-            &mut report,
-            &crate::face_family::FaceFamilies::default(),
-        );
+        let (ir, report, _) = attached(&bytes);
         assert_eq!(ir.model.tessellations.len(), 1);
         assert_eq!(ir.model.tessellations[0].triangle_count(), 1);
         assert_eq!(report.losses.len(), 1);
@@ -1760,15 +1571,7 @@ mod tests {
         ];
         let mut bytes = spine(&[packet], None, &points);
         bytes.extend_from_slice(&mode1(&points));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach(
-            &VisualizationTables::select(&bytes, Some(&bytes)),
-            &bytes,
-            &mut ir,
-            &mut report,
-            &crate::face_family::FaceFamilies::default(),
-        );
+        let (ir, report, _) = attached(&bytes);
         assert!(report.losses.is_empty());
         assert_eq!(
             ir.model.tessellations[0].triangles(),
@@ -1790,20 +1593,11 @@ mod tests {
         }
         let vertices: Vec<[f32; 3]> = (0..8u8).map(|index| [f32::from(index), 0.0, 0.0]).collect();
         let bytes = spine(&packets, None, &vertices);
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach(
-            &VisualizationTables::select(&bytes, Some(&bytes)),
-            &bytes,
-            &mut ir,
-            &mut report,
-            &crate::face_family::FaceFamilies::default(),
-        );
+        let (ir, report, _) = attached(&bytes);
         assert!(report.losses.is_empty());
         assert!(ir.model.tessellations.is_empty());
     }
 
-    /// One standard body whose faces are the ordinals below `count`.
     fn standard_faces(count: usize) -> (CadIr, crate::face_family::FaceFamilies) {
         let mut ir = CadIr::empty();
         let body = cadmpeg_ir::ids::BodyId::mint("catia:standard:body#0").expect("id");
@@ -1877,8 +1671,6 @@ mod tests {
         );
     }
 
-    /// A table, its declared chain, the face rows, and an inline point-run
-    /// edge table that is not a handle row.
     fn declared_run(packets: &[Vec<u8>], face_rows: usize) -> Vec<u8> {
         let points: Vec<[f32; 3]> = (0..256u16)
             .map(|index| match index {

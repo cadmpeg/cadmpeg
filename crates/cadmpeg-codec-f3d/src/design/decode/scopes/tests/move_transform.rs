@@ -91,7 +91,6 @@ fn move_transform_added_classes_decode_exact_matrix() {
     }
 }
 
-/// Places the reference table, kind, and paired header of a `MoveFace` frame.
 fn lay_out_move_face(
     scope: &mut DesignParameterScope,
     start: usize,
@@ -114,8 +113,6 @@ fn lay_out_move_face(
         .unwrap();
 }
 
-/// A class-433 transform record 71, then a `MoveFace` scope frame that names
-/// group 50, member 60, and that transform.
 fn move_face_fixture(marker_one: bool) -> (Vec<u8>, DesignParameterScope, usize) {
     move_face_fixture_with("433", 253, DesignFeatureKind::MoveFace, marker_one)
 }
@@ -361,8 +358,6 @@ fn move_transform_refuses_wrong_length_controls_and_matrix() {
     }
 }
 
-/// A transform record of `class` and `length`, then a `Move` scope frame
-/// whose prologue marks that record and the body group 50.
 fn marked_move_fixture(class: &str, length: usize) -> (Vec<u8>, DesignParameterScope) {
     let mut bytes = fixture(class, length).0;
     let start = bytes.len();
@@ -392,6 +387,36 @@ fn decoded_move(
         scope,
         &class_types,
     )
+}
+
+#[test]
+fn a_marked_move_takes_the_registered_frame_of_two_readable_frames() {
+    let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
+    let class_types = super::move_transform_types(&row, &[452]);
+    let decoded = |first: &str, second: &str| {
+        let mut bytes = fixture(first, 253).0;
+        let second_at = bytes.len();
+        bytes.extend_from_slice(&fixture(second, 253).0);
+        let (tail, mut scope) = marked_move_fixture("452", 253);
+        let start = bytes.len();
+        bytes.extend_from_slice(&tail[second_at..]);
+        lay_out_move_face(&mut scope, start, 126, vec![50, 60, 71]);
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        exact_move_operation(&bytes, &records, &scope, &class_types).map(|operation| {
+            let loss =
+                marked_move_transform_loss(&bytes, &records, &scope, &operation, &class_types);
+            assert!(loss
+                .unwrap()
+                .message
+                .contains("another readable frame of the same index"));
+            (operation.form_offset, u64::try_from(second_at).unwrap())
+        })
+    };
+    assert_eq!(decoded("452", "999").unwrap().0, 43);
+    let (form_offset, second_at) = decoded("999", "452").unwrap();
+    assert_eq!(form_offset, second_at + 43);
+    assert!(decoded("452", "452").is_none());
+    assert!(decoded("999", "999").is_none());
 }
 
 #[test]
@@ -610,6 +635,7 @@ fn decoded_modify(
         bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(bytes),
         scope,
+        &std::collections::HashMap::new(),
     )
 }
 

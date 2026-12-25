@@ -291,8 +291,6 @@ fn a8_logical_source_reconstruction_retains_physical_offsets() {
     .is_empty());
 }
 
-/// A frame the pool path refuses leaves the document; the decode gives up
-/// the frame's bytes at the frame's offset in the `CATPart` image.
 #[test]
 fn a8_pool_refusal_gives_up_the_frame_at_its_image_offset() {
     use crate::wire::records::SourceExtent;
@@ -693,8 +691,6 @@ fn object_stream_pcurve_parser_accepts_each_object_frame_flag() {
     let a8 = a8_pcurve_stream();
     let payload = &a8[11..];
     for flag in [0x03, 0x13, 0x83, 0x93] {
-        // Unframed gap scanning intentionally omits 0x93 and b7 0b to avoid
-        // matching random bytes and swallowing valid runs; test them joined.
         let mut stream = if flag == 0x93 {
             vec![0xb5, 0x03, 0x27, 0x00, 0x01, 0x00, 0x00, 0x00]
         } else {
@@ -1306,14 +1302,6 @@ fn a5_weight_program_does_not_cross_frame_boundary() {
 }
 
 #[test]
-fn a5_cubic_two_site_knots_are_clamped() {
-    assert_eq!(
-        crate::families::a5a8::records::a5_knots(&[0.0, 4.0], 3),
-        Some((vec![0.0, 0.0, 0.0, 0.0, 4.0, 4.0, 4.0, 4.0], 4))
-    );
-}
-
-#[test]
 fn a5_curve_parser_reads_degree5_rolling_ball_jet() {
     let expected =
         crate::families::a5a8::records::a5_freeform_curves(&a5_freeform_curve_stream()).remove(0);
@@ -1565,7 +1553,6 @@ fn a5_surface_interior_knot_span_tail_charges_surface_parameters_not_transferred
         bytes.extend_from_slice(&0u32.to_le_bytes());
         bytes.push(0x05);
         for _ in 0..2 {
-            // degree=1, 3 distinct knots [0.0, 1.0, 3.0] => 3 control points per axis
             bytes.extend_from_slice(&[0x05, 0x0d, 0x0c]);
             bytes.extend([0.0_f64, 1.0, 3.0].into_iter().flat_map(le_f64));
         }
@@ -1583,8 +1570,6 @@ fn a5_surface_interior_knot_span_tail_charges_surface_parameters_not_transferred
         bytes
     };
 
-    // Fixed-suffix tail with interior-span limits [0, 1] on knots [0, 1, 3]
-    // must NOT be treated as an identity chart; it still charges parameters-not-transferred.
     let mut fixed_tail = a5_surface_tail();
     fixed_tail[layout::PARAMETERS..layout::PARAMETERS + 8].copy_from_slice(&le_f64(0.0));
     fixed_tail[layout::PARAMETERS + 8..layout::PARAMETERS + 16].copy_from_slice(&le_f64(1.0));
@@ -1602,8 +1587,6 @@ fn a5_surface_interior_knot_span_tail_charges_surface_parameters_not_transferred
         "expected surface-parameters-not-transferred for interior-span fixed tail: {fixed_notes:?}"
     );
 
-    // Non-fixed-suffix tail with interior-span limits [0, 1] on knots [0, 1, 3]
-    // is admitted with the same parameters-not-transferred loss note.
     let mut non_fixed_tail = a5_surface_extrapolated_tail();
     non_fixed_tail[layout::PARAMETERS..layout::PARAMETERS + 8].copy_from_slice(&le_f64(0.0));
     non_fixed_tail[layout::PARAMETERS + 8..layout::PARAMETERS + 16].copy_from_slice(&le_f64(1.0));

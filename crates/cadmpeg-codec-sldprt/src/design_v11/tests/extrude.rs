@@ -44,8 +44,6 @@ use crate::resolved_features::terminations::{
 
 const EPS_VALUE: f64 = 1.0e-12;
 
-/// `Boss` of a part, with its state, its notes, its dimensions by name, and
-/// the quantity of each dimension bound.
 struct Boss {
     extrude: Extrude,
     unstated: Option<Unstated>,
@@ -61,12 +59,10 @@ impl Boss {
                 .is_some_and(|note| note.message.contains(operand))
     }
 
-    /// Whether `amount` is the dimension `name`.
     fn is<T: PartialEq + Clone>(&self, amount: &Dimension<T>, name: &str) -> bool {
         *amount == Dimension::Parameter(self.dimensions[name].clone())
     }
 
-    /// Whether `limit` is the amount that the dimension `name` holds.
     fn holds(&self, limit: &Limit<Length>, name: &str) -> bool {
         matches!(limit, Limit::Amount(amount) if self.is(amount, name))
     }
@@ -76,15 +72,11 @@ impl Boss {
     }
 }
 
-/// A solid of which `Boss` is a part: a cube of side 10 along the normal of
-/// its profile, a square of side 6, which lies `start` above the cube's base.
-/// `faces` says how the cube's faces stand.
 struct Solid {
     start: f64,
     faces: Faces,
 }
 
-/// How the faces of the cube of a [`Solid`] stand.
 #[derive(Clone, Copy, Debug)]
 enum Faces {
     /// Every face whole and facing out of the cube.
@@ -139,7 +131,7 @@ impl Solid {
     }
 }
 
-fn fixture(keywords: &[u8]) -> (CadIr, crate::native::SldprtNative, DesignRead) {
+fn fixture_of(class: &str, keywords: &[u8]) -> (CadIr, crate::native::SldprtNative, DesignRead) {
     let ir = part_with_history(
         keywords,
         &[
@@ -148,12 +140,16 @@ fn fixture(keywords: &[u8]) -> (CadIr, crate::native::SldprtNative, DesignRead) 
             ("moRefPlane_c", "Right", 4),
             ("moOriginProfileFeature_c", "Origin", 106),
             ("moProfileFeature_c", "Sketch1", 8),
-            ("moExtrusion_c", "Boss", 7),
+            (class, "Boss", 7),
         ],
     );
     let (ir, read) = super::state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::sldprt_native(&ir);
     (ir, native, read)
+}
+
+fn fixture(keywords: &[u8]) -> (CadIr, crate::native::SldprtNative, DesignRead) {
+    fixture_of("moExtrusion_c", keywords)
 }
 
 /// `Boss`, whose record holds `dimensions`, which is a part of `solid`, and
@@ -176,24 +172,35 @@ fn boss_with_read(
     boss_with_faces(dimensions, solid, change, |_| Vec::new())
 }
 
-/// [`boss_with_read`], where `name` changes the solid and gives the stored
-/// lists of its faces.
 fn boss_with_faces(
     dimensions: &[(&'static str, &str)],
     solid: Option<Solid>,
     change: impl FnOnce(&mut Objects<'_>, &str, &mut DesignRead),
     name: impl FnOnce(&mut Topology) -> Vec<NativeIdentity<cadmpeg_ir::ids::FaceId>>,
 ) -> Boss {
+    boss_of("moExtrusion_c", dimensions, solid, change, name)
+}
+
+/// The history of `Boss`, whose record holds `dimensions`.
+fn boss_keywords(dimensions: &[(&'static str, &str)]) -> String {
     let mut listed = String::new();
     for (name, value) in dimensions {
         write!(listed, r#"<Dimension Name="{name}">{value}</Dimension>"#).unwrap();
     }
-    let (mut ir, native, mut stated) = fixture(
-        format!(
-            r#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><Extrusion Name="Boss" Type="BossExtrude" id="7">{listed}</Extrusion></Keywords>"#
-        )
-        .as_bytes(),
-    );
+    format!(
+        r#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><Extrusion Name="Boss" Type="BossExtrude" id="7">{listed}</Extrusion></Keywords>"#
+    )
+}
+
+/// [`boss_with_faces`] for an extrude of the class `class`.
+fn boss_of(
+    class: &str,
+    dimensions: &[(&'static str, &str)],
+    solid: Option<Solid>,
+    change: impl FnOnce(&mut Objects<'_>, &str, &mut DesignRead),
+    name: impl FnOnce(&mut Topology) -> Vec<NativeIdentity<cadmpeg_ir::ids::FaceId>>,
+) -> Boss {
+    let (mut ir, native, mut stated) = fixture_of(class, boss_keywords(dimensions).as_bytes());
     let record = native
         .feature_histories
         .iter()
@@ -228,8 +235,6 @@ fn boss_with_faces(
     }
 }
 
-/// An end spec of `termination`, the reversal word `reversed` and the stored
-/// travel `travel`, with no start condition and `outside` unset.
 fn end_spec(
     termination: Option<Termination>,
     reversed: Option<bool>,
@@ -249,7 +254,6 @@ fn end_spec(
     }
 }
 
-/// `Boss` with `dimensions`, whose end spec states `termination`.
 fn ended(dimensions: &[(&'static str, &str)], termination: Option<Termination>) -> Boss {
     boss(dimensions, None, |objects, record| {
         objects
@@ -319,8 +323,6 @@ fn ends(boss: &Boss) -> (&Limit<Length>, &Limit<Length>) {
     (start, end)
 }
 
-/// An end at a body picks the body of the feature that its list names. A body
-/// of an unknown feature leaves the end unread.
 #[test]
 fn an_extrude_ends_at_the_body_that_its_end_names() {
     use cadmpeg_ir::design::names::{NameKind, TopoName};
@@ -343,8 +345,6 @@ fn an_extrude_ends_at_the_body_that_its_end_names() {
     }
 }
 
-/// The end spec of an end at a body can hold a depth dimension, which the end
-/// does not use: a native option keeps it.
 #[test]
 fn an_end_at_a_body_keeps_the_depth_that_it_does_not_use() {
     let body = Termination::Body {
@@ -443,8 +443,6 @@ fn an_extrude_that_starts_off_its_profile_plane_states_no_origin() {
     }
 }
 
-/// An offset start lies on the side of the profile plane that the span of
-/// its dimension takes relative to the travel of the first direction.
 #[test]
 fn an_offset_start_takes_the_side_of_its_dimension_span() {
     for (span, along) in [([0.0, 0.0, 0.005], true), ([0.0, 0.0, -0.005], false)] {
@@ -554,8 +552,6 @@ fn an_offset_start_without_a_span_states_no_origin() {
     assert!(!zero.unread(side));
 }
 
-/// A start of type 1 takes the face that its reference names as the origin,
-/// and states no origin where the face is unread.
 #[test]
 fn a_face_start_takes_its_face_as_the_origin() {
     use crate::carchive::reader::{ComponentPath, ForeignEntity};
@@ -619,8 +615,6 @@ fn a_face_start_takes_its_face_as_the_origin() {
     assert!(unread.unread("where an extrude starts"));
 }
 
-/// A blind second direction with no dimension ends on the start plane, also
-/// where the first direction takes the one dimension of the feature.
 #[test]
 fn a_blind_second_direction_without_a_dimension_ends_on_the_start_plane() {
     let two = |first: Termination, dimensions: &[(&'static str, &str)]| {
@@ -719,7 +713,6 @@ fn each_termination_states_its_limit() {
     assert!(boss.noted(SldprtLossCode::DesignOperandNative));
     assert_eq!(boss.unstated, None);
 
-    // The vertex the end spec stores, in metres, is where the point resolves.
     let boss = ended(
         &[],
         Some(Termination::ToVertex {
@@ -802,7 +795,6 @@ fn an_extrude_to_a_face_that_no_vector_names_keeps_the_reference_of_its_lane() {
     assert!(boss.unread("the offset of an extrude from its face"));
 }
 
-/// The lanes of an extrude can agree on its second end alone.
 #[test]
 fn a_second_end_without_a_first_one_charges_its_unread_offset_sense() {
     let boss = boss(&[("D2", "3mm")], None, |objects, record| {
@@ -822,8 +814,6 @@ fn a_second_end_without_a_first_one_charges_its_unread_offset_sense() {
     assert!(boss.unread("the sense of an extrude's offset from its face"));
 }
 
-/// A face of another document of the assembly is a pick in the context of that assembly, by the
-/// identity that the document gives it. It is not looked up in this part.
 #[test]
 fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly() {
     use crate::carchive::reader::{ComponentPath, ForeignEntity};
@@ -893,7 +883,6 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
     assert!(boss.noted(SldprtLossCode::DesignInContextConfigurationAssumed));
     assert!(!boss.noted(SldprtLossCode::DesignOperandNative));
 
-    // With no place of the entity, the face is unread.
     let boss = to_face(None);
     assert!(boss.unread("the face an extrude ends at"));
 }
@@ -989,14 +978,11 @@ fn a_draft_whose_text_is_no_angle_is_unread_unless_it_holds_the_depth() {
     assert!(boss.unread("the draft of an extrude"));
 }
 
-/// The solid can show the draft of the second direction where the text of the
-/// first one is no angle. That one stays unread.
 #[test]
 fn a_first_draft_that_is_no_angle_is_unread_beside_a_second_one() {
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
-    // The cube lies below the profile, on the side of the second direction.
     let solid = Solid {
         start: 10.0,
         faces: Faces::Whole,
@@ -1043,7 +1029,6 @@ fn a_first_draft_that_is_no_angle_is_unread_beside_a_second_one() {
     assert!(boss.unread("the draft of an extrude"));
 }
 
-/// A cut whose sketch is unread takes its side from its reversal flag.
 #[test]
 fn a_cut_without_a_sketch_keeps_the_side_of_its_flag() {
     let boss = boss_with_read(&[("D1", "10")], None, |objects, record, stated| {
@@ -1066,10 +1051,6 @@ fn a_cut_without_a_sketch_keeps_the_side_of_its_flag() {
     );
 }
 
-/// The solid takes a reversal back where it contradicts it, the end caps of
-/// a two-direction join add one where they show it, and otherwise the
-/// reversal of a join, with one direction or two, is stated. A solid that
-/// overrules the record is charged.
 #[test]
 fn an_extrude_travels_as_its_record_and_its_solid_state() {
     let reversed = Some(Dimension::Literal(true));
@@ -1168,10 +1149,6 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
     }
 }
 
-/// A two-direction cut without a stored travel or a solid takes the side of
-/// its first depth from its reversal flag, as a one-direction cut does: flag
-/// `0` travels against the profile normal, as an assumed reversal, and flag
-/// `1` along it, with the side of the reversed cut unread.
 #[test]
 fn the_flag_sets_the_first_side_of_a_two_direction_cut() {
     let two = Termination::BlindTwoDirections {
@@ -1201,9 +1178,6 @@ fn the_flag_sets_the_first_side_of_a_two_direction_cut() {
     }
 }
 
-/// A cut through all in both directions, or split evenly about the profile
-/// plane, has no side to read: it keeps the profile normal and charges no
-/// unread side, whatever its reversal flag.
 #[test]
 fn a_cut_with_no_side_reads_no_side() {
     for (name, termination) in [
@@ -1225,9 +1199,6 @@ fn a_cut_with_no_side_reads_no_side() {
     }
 }
 
-/// The travel that the depth dimension stores sets the side of a cut over
-/// its reversal flag, where the travel lies on the profile normal; a travel
-/// off the normal leaves the side to the flag.
 #[test]
 fn the_stored_travel_sets_the_side_of_a_cut() {
     let normal = |reversed| Some(ExtrudeDirection::ProfileNormal { reversed });
@@ -1269,11 +1240,6 @@ fn the_stored_travel_sets_the_side_of_a_cut() {
     assert!(!boss.unread("the side of a reversed cut"));
 }
 
-/// The side of a one-direction cut: the stored face around its opening,
-/// then the end caps, then the stored travel, then the flag (`0` against the
-/// normal, `1` along it). The solid that overrules a witness is charged
-/// with that witness; a cut of the outside takes no face; a flag that no
-/// lane states leaves the side unread.
 #[test]
 fn a_cut_travels_by_its_face_its_caps_its_travel_and_its_flag() {
     let against = Some(ExtrudeDirection::ProfileNormal {
@@ -1413,8 +1379,6 @@ fn a_cut_travels_by_its_face_its_caps_its_travel_and_its_flag() {
     }
 }
 
-/// On a sketch whose record marks its normal as pointing into the face it
-/// lies on, the reversal flag of a cut states the side the other way.
 #[test]
 fn the_flag_of_a_cut_on_an_inward_sketch_states_the_other_side() {
     for (reversed, expected) in [(false, None), (true, Some(Dimension::Literal(true)))] {
@@ -1445,8 +1409,6 @@ fn the_flag_of_a_cut_on_an_inward_sketch_states_the_other_side() {
     }
 }
 
-/// A cut whose end spec states the outside removes the material outside its
-/// profile; an extrude that adds material does not take the word.
 #[test]
 fn the_end_spec_states_a_cut_of_the_outside() {
     for (op, outside, expected) in [
@@ -1475,8 +1437,6 @@ fn the_end_spec_states_a_cut_of_the_outside() {
     }
 }
 
-/// The travel that the depth dimension stores sets which side of a
-/// two-direction extrude takes the first depth.
 #[test]
 fn the_stored_travel_sets_the_first_side_of_a_two_direction_extrude() {
     let two = Termination::BlindTwoDirections {
@@ -1513,20 +1473,12 @@ fn the_stored_travel_sets_the_first_side_of_a_two_direction_extrude() {
     }
 }
 
-/// The travel that the depth dimension stores of a one-direction join is a
-/// witness beside the solid, not a replacement of it: where the solid
-/// contradicts a travel against the normal, the side the solid shows holds and
-/// the contradiction is charged. Where the solid neither holds nor contradicts it,
-/// the stored travel stands, and a travel that states the side opposite to the
-/// reversal flag is charged.
 #[test]
 fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
     let one = Termination::Blind { depth_m: None };
     for (reversal, travel, start, expected, contradicted, assumed, differs) in [
-        // The solid lies along the normal, against the stored travel.
         (false, [0.0, 0.0, -1.0], Some(0.0), None, true, false, true),
         (true, [0.0, 0.0, -1.0], Some(0.0), None, true, false, false),
-        // The solid shows the side against the normal, over a stored travel along it.
         (
             false,
             [0.0, 0.0, 1.0],
@@ -1536,7 +1488,6 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
             false,
             false,
         ),
-        // The solid agrees with the stored travel.
         (
             false,
             [0.0, 0.0, -1.0],
@@ -1546,7 +1497,6 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
             false,
             true,
         ),
-        // The stored travel along the normal wins over flag 1 where the solid is silent.
         (true, [0.0, 0.0, 1.0], Some(5.0), None, false, false, true),
     ] {
         let boss = boss(
@@ -1588,8 +1538,6 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
     }
 }
 
-/// The end caps of a two-direction join still confirm the first direction
-/// against the normal where the stored travel lies along it.
 #[test]
 fn the_caps_still_confirm_the_first_side_over_a_stored_travel() {
     let two = Termination::BlindTwoDirections {
@@ -1621,8 +1569,6 @@ fn the_caps_still_confirm_the_first_side_over_a_stored_travel() {
     assert!(!boss.noted(SldprtLossCode::FeatureExtrudeReversalAssumed));
 }
 
-/// The `Profile` of an extrude names a feature object. The index of a layer
-/// is no such name; the same id on a second object leaves it unresolved.
 #[test]
 fn a_layer_index_does_not_hide_the_profile_that_an_extrude_names() {
     let profile = |beside: &str| {
@@ -1650,8 +1596,6 @@ fn a_layer_index_does_not_hide_the_profile_that_an_extrude_names() {
     assert_eq!(profile("Feature"), None);
 }
 
-/// The solid is the active configuration's: the direction of an extrude in
-/// another is the one that its lane states.
 #[test]
 fn the_solid_settles_no_direction_of_a_configuration() {
     let (mut ir, native, mut stated) = fixture(
@@ -1734,8 +1678,6 @@ fn the_solid_settles_no_direction_of_a_configuration() {
     );
 }
 
-/// The wall of a thin extrude whose record has no class, and the offset of a
-/// start that its lane does not state.
 #[test]
 fn a_dimension_that_no_operand_holds_leaves_an_extrude_marked() {
     let free = "a dimension that no operand holds";
@@ -1770,4 +1712,107 @@ fn a_picture_before_a_base_extrude_does_not_supply_a_boolean_target() {
         extrude.output.boolean,
         Some(cadmpeg_ir::design::options::Boolean::NewBody)
     );
+}
+
+/// A wall with a thickness on each side of an open profile takes the sides
+/// that the faces of the solid show. The first line of the profile runs along
+/// x at y = 2 of a cube whose faces lie at y = 0 and y = 10.
+#[test]
+fn a_wall_on_both_sides_of_an_open_profile_takes_its_sides_from_the_solid() {
+    use cadmpeg_ir::design::options::{Thickness, ThinWall};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+
+    let headed = |first: &'static str, second: &'static str, named: [u32; 2], unsolved: bool| {
+        let dimensions = [("D1", "10"), ("D5", first), ("D6", second), ("D7", "0.5mm")];
+        let solid = Solid {
+            start: 0.0,
+            faces: Faces::Whole,
+        };
+        let keywords = boss_keywords(&dimensions);
+        let (_, native, _) = fixture_of("moBossThin_c", keywords.as_bytes());
+        let lane = &native.feature_input_lanes[0];
+        let name = lane.names.iter().find(|name| name.value == "Boss");
+        let at = usize::try_from(name.unwrap().offset).unwrap();
+        let walls = |objects: &mut Objects<'_>, record: &str, stated: &mut DesignRead| {
+            // The profile is the first side of the square alone.
+            stated.sketch_entities.truncate(1);
+            if unsolved {
+                // Its first curve is one that the design does not solve.
+                let id = "sldprt:model:sketch-entity#test:native";
+                let entity = SketchEntity::new(
+                    SketchEntityId::mint(id).unwrap(),
+                    stated.sketches[0].id.clone(),
+                    SketchGeometry::native(cadmpeg_core::nonblank_literal!("curve")),
+                );
+                stated.sketch_entities.insert(0, entity);
+            }
+            stated.sketches[0].profiles = crate::design_read::sketches::SketchProfiles::default();
+            let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+            exact.insert_thin_walls(&lane.id, vec![(at, 3)]);
+            objects.witnessed.exact_profiles = Box::leak(Box::new(exact));
+            let spec = end_spec(
+                Some(Termination::Blind { depth_m: None }),
+                Some(false),
+                None,
+            );
+            objects.end_specs.insert(record.to_owned(), spec);
+        };
+        let names = |geometry: &mut Topology| {
+            let mut identities = Vec::new();
+            for face in &geometry.faces {
+                let mut surfaces = geometry.surfaces.iter();
+                let surface = surfaces.find(|row| row.id == face.surface).unwrap();
+                let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) =
+                    &surface.geometry
+                else {
+                    panic!("a cube has planes")
+                };
+                if plane.frame().axis().as_raw().y.abs() < 0.5 {
+                    continue;
+                }
+                let far = plane.origin().get().y > 5.0;
+                identities.push(NativeIdentity {
+                    target: face.id.clone(),
+                    values: vec![named[usize::from(far)], 7, 100, 0, 1],
+                });
+            }
+            identities
+        };
+        boss_of("moBossThin_c", &dimensions, Some(solid), walls, names)
+    };
+    let sized = |first, second, named| headed(first, second, named, false);
+    let sides = |boss: &Boss| match &boss.extrude.output.body {
+        Some(BodyForm::Thin(ThinWall {
+            thickness:
+                Thickness::Offsets {
+                    outside: Some(Dimension::Parameter(outside)),
+                    inside: Some(Dimension::Parameter(inside)),
+                },
+            ..
+        })) => {
+            let named = |id: &ParameterId| {
+                let mut dimensions = boss.dimensions.iter();
+                let (name, _) = dimensions.find(|(_, own)| *own == id).unwrap();
+                (*name).to_owned()
+            };
+            Some([named(outside), named(inside)])
+        }
+        _ => None,
+    };
+    // The far face, on the left of the line, bounds the first thickness.
+    let left = sized("8mm", "2mm", [74, 78]);
+    assert_eq!(sides(&left), Some(["D5", "D6"].map(str::to_owned)));
+    let radius = cadmpeg_ir::codec_name!("sldprt:thin_fillet_radius");
+    assert!(left.extrude.native_options.contains_key(&radius));
+    assert!(!left.unread("a dimension that no operand holds"));
+    assert!(left.noted(SldprtLossCode::FeatureThinCornerRadiusRetained));
+    assert_eq!(sides(&headed("8mm", "2mm", [74, 78], true)), None);
+    assert_eq!(
+        sides(&sized("2mm", "8mm", [78, 74])),
+        Some(["D6", "D5"].map(str::to_owned))
+    );
+    // No face lies at either thickness.
+    let unshown = sized("4mm", "3mm", [74, 78]);
+    assert_eq!(sides(&unshown), None);
+    assert!(unshown.unread("the wall of a thin feature"));
 }

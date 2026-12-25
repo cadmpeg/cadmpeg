@@ -19,11 +19,8 @@ use crate::schema::shading::{TextureSlot, TEXTURE_SLOTS};
 use crate::schema::texture::SlotKind;
 use crate::usdz;
 
-/// The package directory of the images the writer embeds.
 const TEXTURE_DIRECTORY: &str = "textures";
 
-/// One texture to write: its slot, the channel a scalar slot reads, and
-/// the asset path to write.
 pub(super) struct Planned<'ir> {
     pub(super) slot: &'static TextureSlot,
     pub(super) channel: char,
@@ -32,7 +29,6 @@ pub(super) struct Planned<'ir> {
 }
 
 impl Planned<'_> {
-    /// The preview-surface input name.
     fn input(&self) -> &'static str {
         self.slot.names[0]
     }
@@ -60,29 +56,47 @@ impl Planned<'_> {
         Some(rotation.get().to_degrees())
     }
 
-    /// Whether the mapping scales or moves the coordinates.
-    fn tiled(&self) -> bool {
+    fn transformed(&self) -> bool {
         self.scale().is_some_and(|scale| scale != [1.0, 1.0])
+            || self.rotation().is_some_and(|rotation| rotation != 0.0)
             || self
                 .translation()
                 .is_some_and(|translation| translation != [0.0, 0.0])
     }
 
-    fn transformed(&self) -> bool {
-        self.tiled() || self.rotation().is_some_and(|rotation| rotation != 0.0)
+    /// The `MaterialX` nodes that apply the mapping in order: the name and
+    /// the node of each, its input for the coordinates, and its other input.
+    /// `rotate2d` turns a vector clockwise by a positive amount.
+    fn materialx_transform(
+        &self,
+    ) -> [Option<(&'static str, &'static str, &'static str, String)>; 3] {
+        [
+            self.scale()
+                .filter(|scale| *scale != [1.0, 1.0])
+                .map(|scale| {
+                    let value = format!("float2 inputs:in2 = {}", floats(&scale));
+                    ("Scale", "multiply", "in1", value)
+                }),
+            self.rotation()
+                .filter(|rotation| *rotation != 0.0)
+                .map(|rotation| {
+                    let value = format!("float inputs:amount = {}", float(-rotation));
+                    ("Rotate", "rotate2d", "in", value)
+                }),
+            self.translation()
+                .filter(|translation| *translation != [0.0, 0.0])
+                .map(|translation| {
+                    let value = format!("float2 inputs:in2 = {}", floats(&translation));
+                    ("Translate", "add", "in1", value)
+                }),
+        ]
     }
 }
 
-/// The pair that an input states, with the input's unauthored value for the
-/// member that the mapping does not state.
 fn stated(pair: [Option<FiniteReal>; 2], unauthored: f64) -> Option<[f64; 2]> {
     pair.iter()
         .any(Option::is_some)
         .then(|| pair.map(|value| value.map_or(unauthored, FiniteReal::get)))
-}
-
-fn float2(values: [f64; 2]) -> String {
-    floats(&values)
 }
 
 fn wrap(repeat: bool) -> &'static str {
@@ -102,8 +116,6 @@ fn address(repeat: bool) -> &'static str {
 }
 
 impl<'ir> Writer<'ir, '_> {
-    /// The textures of `appearance` to write, each slot once, in slot
-    /// order.
     pub(super) fn planned_textures(&mut self, appearance: &'ir Appearance) -> Vec<Planned<'ir>> {
         let mut out: Vec<Planned<'ir>> = Vec::new();
         for texture in &appearance.textures {
@@ -137,8 +149,6 @@ impl<'ir> Writer<'ir, '_> {
         out
     }
 
-    /// The asset path of the image of `texture`: a package member for an
-    /// image that a package holds, and otherwise the image's location.
     fn texture_file(&mut self, texture: &TextureRef) -> Option<String> {
         let TextureAssetId::Asset(id) = &texture.asset_guid else {
             return None;
@@ -199,8 +209,6 @@ impl<'ir> Writer<'ir, '_> {
         }
     }
 
-    /// The package member that holds `bytes`, added under the base name of
-    /// `name` when no member holds them.
     fn member(&mut self, name: &str, bytes: Vec<u8>) -> Option<String> {
         let members = self.package.as_mut()?;
         let hash = std::hash::BuildHasher::hash_one(self.member_indices.hasher(), &bytes);
@@ -227,9 +235,6 @@ impl<'ir> Writer<'ir, '_> {
         Some(name)
     }
 
-    /// Writes the coordinate readers and the `UsdUVTexture` shaders of
-    /// `planned` under the material at `path`, and returns the connection
-    /// of each preview input.
     pub(super) fn preview_textures(
         &mut self,
         planned: &[Planned<'_>],
@@ -260,7 +265,7 @@ impl<'ir> Writer<'ir, '_> {
                 self.out.line(&format!("float2 inputs:in.connect = <{st}>"));
                 if let Some(scale) = texture.scale() {
                     self.out
-                        .line(&format!("float2 inputs:scale = {}", float2(scale)));
+                        .line(&format!("float2 inputs:scale = {}", floats(&scale)));
                 }
                 if let Some(rotation) = texture.rotation() {
                     self.out
@@ -269,7 +274,7 @@ impl<'ir> Writer<'ir, '_> {
                 if let Some(translation) = texture.translation() {
                     self.out.line(&format!(
                         "float2 inputs:translation = {}",
-                        float2(translation)
+                        floats(&translation)
                     ));
                 }
                 self.out.line("float2 outputs:result");
@@ -316,9 +321,6 @@ impl<'ir> Writer<'ir, '_> {
         connections
     }
 
-    /// Writes the `MaterialX` image nodes of `planned` under the material at
-    /// `path` for a surface of family `column`, and returns the connection
-    /// of each surface input.
     pub(super) fn materialx_textures(
         &mut self,
         planned: &[Planned<'_>],
@@ -353,40 +355,40 @@ impl<'ir> Writer<'ir, '_> {
                 (SlotKind::Scalar, _) => ("color4", "color4f"),
             };
             let mapping = &texture.texture.mapping;
-            let tiled = texture.tiled();
             let preview = texture.input();
+            let mut texcoord = format!("{path}/{reader}.outputs:out");
+            for (step, node, input, value) in texture.materialx_transform().into_iter().flatten() {
+                let name = format!("{step}_{preview}");
+                self.prim_head("def Shader", &name, &[]);
+                self.out.open();
+                self.out
+                    .line(&format!("uniform token info:id = \"ND_{node}_vector2\""));
+                self.out
+                    .line(&format!("float2 inputs:{input}.connect = <{texcoord}>"));
+                self.out.line(&value);
+                self.out.line("float2 outputs:out");
+                self.out.close();
+                texcoord = format!("{path}/{name}.outputs:out");
+            }
             let image = format!("Image_{preview}");
             self.prim_head("def Shader", &image, &[]);
             self.out.open();
-            let node = if tiled { "tiledimage" } else { "image" };
             self.out.line(&format!(
-                "uniform token info:id = \"ND_{node}_{image_type}\""
+                "uniform token info:id = \"ND_image_{image_type}\""
             ));
             self.out
                 .line(&format!("asset inputs:file = {}", asset(&texture.file)));
-            self.out.line(&format!(
-                "float2 inputs:texcoord.connect = <{path}/{reader}.outputs:out>"
-            ));
-            if tiled {
-                if let Some(scale) = texture.scale() {
-                    self.out
-                        .line(&format!("float2 inputs:uvtiling = {}", float2(scale)));
-                }
-                if let Some(translation) = texture.translation() {
-                    self.out
-                        .line(&format!("float2 inputs:uvoffset = {}", float2(translation)));
-                }
-            } else {
-                for (input, repeat) in [
-                    ("uaddressmode", mapping.repeat_u),
-                    ("vaddressmode", mapping.repeat_v),
-                ] {
-                    if let Some(repeat) = repeat {
-                        self.out.line(&format!(
-                            "string inputs:{input} = {}",
-                            quoted(address(repeat))
-                        ));
-                    }
+            self.out
+                .line(&format!("float2 inputs:texcoord.connect = <{texcoord}>"));
+            for (input, repeat) in [
+                ("uaddressmode", mapping.repeat_u),
+                ("vaddressmode", mapping.repeat_v),
+            ] {
+                if let Some(repeat) = repeat {
+                    self.out.line(&format!(
+                        "string inputs:{input} = {}",
+                        quoted(address(repeat))
+                    ));
                 }
             }
             self.out.line(&format!("{out_type} outputs:out"));
@@ -438,8 +440,6 @@ impl<'ir> Writer<'ir, '_> {
         connections
     }
 
-    /// The `OmniPBR` texture inputs of `planned`, with the transform of the
-    /// first transformed texture.
     pub(super) fn omni_pbr_textures(planned: &[Planned<'_>]) -> Vec<(String, String, String)> {
         let mut out = Vec::new();
         for texture in planned {
@@ -453,10 +453,10 @@ impl<'ir> Writer<'ir, '_> {
                 [
                     texture
                         .scale()
-                        .map(|scale| ("float2", "texture_scale", float2(scale))),
+                        .map(|scale| ("float2", "texture_scale", floats(&scale))),
                     texture
                         .translation()
-                        .map(|translation| ("float2", "texture_translate", float2(translation))),
+                        .map(|translation| ("float2", "texture_translate", floats(&translation))),
                     texture
                         .rotation()
                         .map(|rotation| ("float", "texture_rotate", float(rotation))),

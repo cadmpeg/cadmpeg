@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the transmit-file preamble reader.
 
-use super::{has_banner, read, write, PreambleEntry, PreambleError, TransmitFileForm};
+use super::{
+    after_header, has_banner, read, write, PreambleEntry, PreambleError, TransmitFileForm,
+};
 use crate::test_support::transmit::transmit_file_preamble;
 
-/// The preamble followed by the first stream bytes.
 fn file(format: &str, newline: &str) -> Vec<u8> {
     let mut bytes = transmit_file_preamble(format, newline);
     bytes.extend_from_slice(b"PS\0\0");
@@ -27,6 +28,19 @@ fn an_lf_preamble_states_the_binary_stream_start() {
     };
     assert_eq!(value(b"SCH"), Some(b"SCH_999_999".as_slice()));
     assert_eq!(value(b"USFLD_SIZE"), Some(b"0".as_slice()));
+}
+
+#[test]
+fn a_header_without_banner_lines_ends_after_its_end_of_header_line() {
+    for (filling, newline) in [("***", "\n"), ("***", "\r\n"), ("", "\n"), (" text", "\n")] {
+        let header = format!("**PART3;\n**END_OF_HEADER{filling}{newline}");
+        let bytes = [header.as_bytes(), b"PS\0\0"].concat();
+        assert_eq!(
+            after_header(&bytes),
+            Some((header.len(), filling.as_bytes()))
+        );
+    }
+    assert_eq!(after_header(b"**PART3;\n**END_OF_HEADER***"), None);
 }
 
 #[test]

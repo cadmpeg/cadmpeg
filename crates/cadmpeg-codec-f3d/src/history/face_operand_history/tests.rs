@@ -75,8 +75,6 @@ mod own_name;
 mod prior_feature;
 mod simple_recipe;
 
-/// The first lane names the faces 100 and 104 of two bodies, and the other
-/// lanes name the feature 7 that made all faces of both.
 #[test]
 fn faces_with_a_discriminator_do_not_dispute_a_feature_side_profile() {
     use crate::history_records::AsmHistoricalPersistentSubentityTag;
@@ -120,6 +118,33 @@ fn faces_with_a_discriminator_do_not_dispute_a_feature_side_profile() {
     assert_eq!(select(0, false), Ok(None));
     assert_eq!(select(0x0400_0200, false), Ok(Some(100)));
     assert_eq!(select(0x0400_0200, true), Ok(None));
+}
+
+#[test]
+fn a_stale_reference_selection_charges_its_assumption() {
+    let mut operand = crate::test_support::history::four_face_bounded_operand();
+    let mut withdrawals = crate::history::fallback_face::Withdrawals::default();
+    super::select_recipe_face(
+        &mut operand,
+        100,
+        super::RecipeReading::StaleReference,
+        &mut withdrawals,
+    );
+    assert_eq!(operand.resolved_face_slots, vec![100]);
+    let [loss] = withdrawals.losses.as_slice() else {
+        panic!("one loss: {:?}", withdrawals.losses)
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::FeatureFaceRecipeDesignReferenceStaleAssumed.kind()
+    );
+    assert!(
+        loss.message.contains(&operand.id)
+            && loss.message.contains("preceding face 100")
+            && loss.message.contains("references are stale"),
+        "{}",
+        loss.message
+    );
 }
 
 #[test]

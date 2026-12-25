@@ -7,7 +7,8 @@ use crate::test_support::test_a5a8::{
 };
 use crate::test_support::test_b2::{
     b2_circle_stream, b2_cone_stream, b2_cylinder_stream, b2_edge_node_stream,
-    b2_edge_parameter_stream_for, b2_sphere_stream, b2_torus_stream,
+    b2_edge_parameter_stream_for, b2_sphere_stream, b2_sphere_stream_with_chart_radius,
+    b2_torus_stream,
 };
 
 pub(crate) fn a5_circle_bound_edge_stream() -> Vec<u8> {
@@ -29,7 +30,6 @@ pub(crate) fn a5_cone_bound_edge_stream() -> Vec<u8> {
     bytes.extend_from_slice(&b2_cone_stream());
     for (u, v) in u.into_iter().zip(v) {
         let phi = u / 3.0;
-        // The rulings climb at 0.25 from a circle of radius 4.
         let radius = 4.0 + v * 0.25f64.cos();
         let point = [
             1.0 + radius * phi.cos(),
@@ -68,16 +68,23 @@ pub(crate) fn a5_torus_bound_edge_stream() -> Vec<u8> {
     bytes
 }
 
-/// Two sphere-bound jets on the radius-5 `b2_sphere_stream` carrier. Jet
-/// coordinates are azimuth and latitude multiplied by the sphere radius.
 pub(crate) fn a5_sphere_bound_edge_stream() -> Vec<u8> {
     const SPHERE_RADIUS: f64 = 5.0;
     let u = [0.0, SPHERE_RADIUS * std::f64::consts::FRAC_PI_2];
-    sphere_bound_edge_stream(u, [[6.0, 2.0, 3.0], [1.0, 7.0, 3.0]])
+    sphere_bound_edge_stream(u, [[6.0, 2.0, 3.0], [1.0, 7.0, 3.0]], &b2_sphere_stream())
 }
 
-/// The same carrier with an equatorial arc of a sixth of a turn, whose end
-/// azimuth differs from the stored coordinate modulo a full turn.
+/// The quarter turn of `a5_sphere_bound_edge_stream` on an offset sphere, whose
+/// angles are stored times `chart_radius`.
+pub(crate) fn a5_offset_sphere_bound_edge_stream(chart_radius: f64) -> Vec<u8> {
+    let u = [0.0, chart_radius * std::f64::consts::FRAC_PI_2];
+    sphere_bound_edge_stream(
+        u,
+        [[6.0, 2.0, 3.0], [1.0, 7.0, 3.0]],
+        &b2_sphere_stream_with_chart_radius(chart_radius),
+    )
+}
+
 pub(crate) fn a5_sphere_bound_sixth_turn_stream() -> Vec<u8> {
     const SPHERE_RADIUS: f32 = 5.0;
     let azimuth = std::f32::consts::FRAC_PI_3;
@@ -92,16 +99,17 @@ pub(crate) fn a5_sphere_bound_sixth_turn_stream() -> Vec<u8> {
                 3.0,
             ],
         ],
+        &b2_sphere_stream(),
     )
 }
 
-fn sphere_bound_edge_stream(u: [f64; 2], vertices: [[f32; 3]; 2]) -> Vec<u8> {
+fn sphere_bound_edge_stream(u: [f64; 2], vertices: [[f32; 3]; 2], sphere: &[u8]) -> Vec<u8> {
     let v = [0.0, 0.0];
     let mut bytes = a5_pcurve_stream_with_uv(u, v);
     bytes.extend_from_slice(&a5_pcurve_stream_with_uv(u, v));
     bytes.extend_from_slice(&b2_edge_parameter_stream_for(0.0, 1.0));
     bytes.extend_from_slice(&a5_native_edge_identity_stream(6, 139, 142));
-    bytes.extend_from_slice(&b2_sphere_stream());
+    bytes.extend_from_slice(sphere);
     for point in vertices {
         bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
         for value in point {
@@ -233,8 +241,6 @@ pub(crate) fn a5_nurbs_pair_bound_edge_stream(duplicate_first_surface: bool) -> 
     bytes
 }
 
-/// The pcurve pair of [`a5_nurbs_pair_bound_edge_stream`], then one bilinear
-/// A5 surface for each pole set.
 pub(crate) fn a5_nurbs_edge_stream_with_surfaces(surfaces: &[[[f64; 3]; 4]]) -> Vec<u8> {
     let mut bytes = a5_pcurve_stream_with_uv([0.0, 1.0], [0.0, 0.0]);
     bytes.extend_from_slice(&a5_pcurve_stream_with_uv([0.0, 0.0], [0.0, 1.0]));

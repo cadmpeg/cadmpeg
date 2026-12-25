@@ -348,53 +348,28 @@ impl Serialize for DesignBodyRecipeOperand {
     }
 }
 
-/// Unadmitted `DesignBodyRecipeOperand` fields.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignBodyRecipeOperandDraft {
-    /// Globally unique deterministic identifier for this native operand.
     pub(crate) id: String,
-    /// Owning feature scope record.
     pub(crate) scope_record_index: u32,
-    /// Exact feature-scope ownership form.
     pub(crate) owner: DesignOperandOwner,
-    /// Primary indexed-record identity.
     pub(crate) record_index: u32,
-    /// Primary indexed-header byte offset.
     pub(crate) byte_offset: u64,
-    /// Source per-file dynamic primary class tag.
     pub(crate) class_tag: DesignClassTag,
-    /// Asset UUID qualifying the persistent selection namespace.
     pub(crate) asset_id: DesignRelaxedGuidText,
-    /// Byte offset of the asset UUID's UTF-16LE code units.
     pub(crate) asset_id_offset: u64,
-    /// UUID of the selection context.
     pub(crate) context_id: DesignRelaxedGuidText,
-    /// Byte offset of the context UUID's UTF-16LE code units.
     pub(crate) context_id_offset: u64,
-    /// Raw four-byte selector-tail member after the fixed `u32 2`.
-    ///
-    /// Class `365` varies this member without a settled neutral meaning;
-    /// class `367` stores `01 00 00 00`.
     pub(crate) selector_tail: Option<Located<[u8; 4]>>,
-    /// Counted persistent Design references carried by this operand.
     pub(crate) references: Vec<DesignBodyRecipeReference>,
-    /// Tagged nested record reference following the Design reference.
     pub(crate) nested_record_index: u64,
-    /// Byte offset of `nested_record_index`.
     pub(crate) nested_record_index_offset: u64,
-    /// Body construction recipe contained by this operand record.
     pub(crate) recipe_id: String,
-    /// Unique input-state face selected by this operand.
     pub(crate) resolved_face_slot: Option<i64>,
-    /// Exact ASM input state containing the resolved body.
     pub(crate) resolved_body_state_id: Option<i64>,
-    /// Unique input-state body containing every reference's candidate faces.
     pub(crate) resolved_body_slot: Option<i64>,
-    /// Complete boundary-face set of the resolved body in its input state.
     pub(crate) resolved_body_face_slots: Vec<i64>,
-    /// Identity of the indexed record immediately following this operand.
     pub(crate) next_record_index: u32,
-    /// Byte offset of the indexed record immediately following this operand.
     pub(crate) next_byte_offset: u64,
 }
 
@@ -601,7 +576,6 @@ pub(crate) enum DesignOperandOwner {
 }
 
 impl DesignOperandOwner {
-    /// Return the construction-group record and member position, when grouped.
     pub(crate) const fn group(self) -> Option<(u32, u32)> {
         match self {
             Self::Group {
@@ -665,7 +639,6 @@ pub(crate) enum AsmHistoricalEntityKind {
     Pcurve,
 }
 
-/// Mutable binding evidence for one fixed body-recipe reference.
 pub(crate) struct DesignBodyRecipeReferenceBindings<'a> {
     pub(crate) design_reference: u64,
     pub(crate) form: u32,
@@ -722,5 +695,3 @@ cadmpeg_core::named_optional_field!(
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

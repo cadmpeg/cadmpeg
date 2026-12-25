@@ -492,7 +492,6 @@ pub struct GeometryWorkLimits {
     pub adaptive: usize,
     /// Pcurve completion geometry limit.
     pub pcurve_completion: usize,
-    /// Completed pcurve attachment geometry limit.
     pub(crate) pcurve_attachment: usize,
     /// Serialized support-UV geometry limit.
     pub serialized_support_uv: usize,
@@ -602,15 +601,11 @@ pub struct XtStreamCensus {
     pub partition: usize,
     /// Deltas edit overlays.
     pub deltas: usize,
-    /// Plain bodies, including a retained payload whose description is
-    /// unresolved.
     pub(crate) plain: usize,
-    /// Payloads that are not Parasolid bodies.
     pub(crate) preview: usize,
 }
 
 impl XtStreamCensus {
-    /// Count one classified stream list by declared form.
     #[must_use]
     pub(crate) fn from_kinds(kinds: impl IntoIterator<Item = XtKind>) -> Self {
         let mut census = Self::default();
@@ -626,8 +621,6 @@ impl XtStreamCensus {
     }
 }
 
-/// The support surface class of an intersection pcurve lane that stays
-/// incomplete.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LaneSupportClass {
     /// A rolling-ball, variable, or vertex blend.
@@ -651,7 +644,6 @@ pub(crate) enum LaneSupportClass {
 }
 
 impl LaneSupportClass {
-    /// The report label of the class.
     #[must_use]
     pub(crate) const fn label(self) -> &'static str {
         match self {
@@ -687,7 +679,6 @@ pub enum LaneGeometryFailure {
 }
 
 impl LaneGeometryFailure {
-    /// The report label of the failure.
     #[must_use]
     pub(crate) const fn label(self) -> &'static str {
         match self {
@@ -703,7 +694,6 @@ impl LaneGeometryFailure {
     }
 }
 
-/// The report label of the opposite-chart transfer phase.
 const OPPOSITE_SUPPORT_TRANSFER: &str =
     "transfer of parameter curves from the opposite support surface";
 
@@ -714,8 +704,6 @@ const OPPOSITE_SUPPORT_TRANSFER: &str =
 pub struct XtCompletionBoundFacts {
     /// Incomplete lanes whose last completion attempt stopped at a work bound.
     pub budget_stopped_lanes: usize,
-    /// Incomplete lanes whose completion ended without a certified pcurve, by
-    /// support class and failure, in class order.
     pub(crate) geometry_unresolved_lanes: Vec<(LaneSupportClass, LaneGeometryFailure, usize)>,
     /// Phase labels that stopped at a bound, in report order.
     pub bounded_phases: Vec<&'static str>,
@@ -791,7 +779,6 @@ impl XtCompletionBoundFacts {
     }
 }
 
-/// The support class of `surface` in `ir`.
 fn lane_support_class(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: Option<&cadmpeg_ir::ids::SurfaceId>,
@@ -842,8 +829,6 @@ fn lane_support_class(
     }
 }
 
-/// The intersection lanes of `ir` without a pcurve, as the procedural curve,
-/// the side, and the support of that side.
 pub(crate) fn open_intersection_lanes(
     ir: &CadIr,
 ) -> impl Iterator<
@@ -966,7 +951,6 @@ pub fn completion_bound_facts(ir: &CadIr, stats: &XtStats) -> XtCompletionBoundF
     }
 }
 
-/// The Parasolid node name of one node type, with its numeric type.
 fn node_family_name(kind: u16) -> String {
     crate::records::node_type::name(kind).map_or_else(
         || format!("node type {kind}"),
@@ -1376,6 +1360,33 @@ impl std::fmt::Display for XtProjectIssue {
             }
         }
     }
+}
+
+/// What the geometric completion of a decode leaves undone, with its report
+/// text. A host maps each kind to its own loss code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum XtCompletionLoss {
+    /// Geometry phases stopped at a work limit.
+    PhasesBounded(String),
+    /// Intersection lanes have no certified pcurve.
+    LanesUnresolved(String),
+    /// Surface-intersection constructions are not transferred.
+    IntersectionsRejected(String),
+}
+
+/// Each loss of the geometric completion of one decode, in report order.
+pub fn completion_losses(ir: &CadIr, stats: &XtStats) -> impl Iterator<Item = XtCompletionLoss> {
+    let facts = completion_bound_facts(ir, stats);
+    let rejected = intersection_rejection_message(stats.counts.intersection_rejections);
+    [
+        facts.bounded_message().map(XtCompletionLoss::PhasesBounded),
+        facts
+            .unresolved_message()
+            .map(XtCompletionLoss::LanesUnresolved),
+        rejected.map(XtCompletionLoss::IntersectionsRejected),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// The loss text of the surface-intersection constructions that did not

@@ -13,7 +13,6 @@ use crate::SolidEdgeCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use view_tables::{table_body, table_curve_indices, table_curves, TABLE_COUNT, TABLE_PREFIX};
 
-/// The sheet, which the transfer records first.
 #[track_caller]
 fn first_sheet(ir: &CadIr) -> &cadmpeg_ir::drawings::Sheet {
     let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[0].definition else {
@@ -22,7 +21,6 @@ fn first_sheet(ir: &CadIr) -> &cadmpeg_ir::drawings::Sheet {
     sheet
 }
 
-/// The view, which the transfer records after its sheet.
 #[track_caller]
 fn listed_view(ir: &CadIr) -> &cadmpeg_ir::drawings::View {
     let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
@@ -606,8 +604,6 @@ fn edge_broker(identifiers: &[u32]) -> Vec<u8> {
     body
 }
 
-/// An angular dimension 20 whose header member 11 and entry member 13 are
-/// listed by view member association 10, which each view in `views` lists.
 fn transfer_attached_dimension(views: &[u32]) -> (CadIr, Vec<LossNote>) {
     transfer_attached_dimension_kind(views, 259)
 }
@@ -940,19 +936,6 @@ fn curve_owners_pair_counts_and_keep_direct_route() {
             usize::from(!direct && view_count == 1)
         );
     }
-}
-
-#[test]
-fn curve_owner_orientation_must_match_when_decoded() {
-    use crate::layout::drawing_curve_table as ct;
-    let body = vec![0; ct::LEN];
-    let mut view = DrawingView::default();
-    assert!(table_orientation_matches(&body, &view));
-    view.direction = cadmpeg_ir::units::NonzeroVector::new([0., 0., 1.]);
-    assert!(!table_orientation_matches(&body, &view));
-    let mut body = body;
-    body[ct::DIRECTION_Z..ct::DIRECTION_Z + 8].copy_from_slice(&1f64.to_le_bytes());
-    assert!(table_orientation_matches(&body, &view));
 }
 
 #[test]

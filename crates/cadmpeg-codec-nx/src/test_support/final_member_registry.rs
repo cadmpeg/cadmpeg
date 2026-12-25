@@ -26,7 +26,6 @@ pub(crate) fn prt() -> Vec<u8> {
         );
         section.push(0x02);
         append(&mut section, b"m_final", tail);
-        // This complete-looking plain declaration has no independent lane bound.
         append(&mut section, b"first_record_area", &[0x80, 0xcf, 0x02]);
         let length = u32::try_from(section.len() - 16).expect("small registry fixture");
         section[8..12].copy_from_slice(&length.to_be_bytes());

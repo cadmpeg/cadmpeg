@@ -42,7 +42,6 @@ const EPS_AXES_PROFILE_ROSTER_ORIGIN_AXIS_ENDPOINTS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_ROSTER_PRINCIPAL_AXIS_ENDPOINTS_E9: f64 = 1e-9;
 const EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9: f64 = 1e-9;
 
-/// `direction` without the components that rounding leaves.
 pub(super) fn without_rounding(direction: UnitVector3) -> UnitVector3 {
     const EPS_ROUNDED_COMPONENT: f64 = 1.0e-12;
     let component = |value: f64| {
@@ -62,7 +61,6 @@ fn square_sum_unit_direction(values: [f64; 3]) -> Option<UnitVector3> {
     SumSquaresUnitVector3::new(Vector3::new(x, y, z)).map(SumSquaresUnitVector3::normalized)
 }
 
-/// A direction stored with unit length.
 fn stored_unit_direction(values: [f64; 3]) -> Option<UnitVector3> {
     const UNIT_TOLERANCE: f64 = 1e-9;
     let [x, y, z] = values;
@@ -76,17 +74,11 @@ fn stored_unit_direction(values: [f64; 3]) -> Option<UnitVector3> {
 /// (sldprt.md §2).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct LineTail {
-    /// The start of the segment, in millimetres.
     pub(super) origin: cadmpeg_ir::units::FinitePoint3,
-    /// The unit direction from the start to the end of the segment.
     pub(super) direction: UnitVector3,
-    /// The end of the segment, in millimetres.
     pub(super) end: cadmpeg_ir::units::FinitePoint3,
 }
 
-/// The start and the end of the segment of a line that starts at `origin`,
-/// in millimetres, runs along `direction` and is `length` metres long: a
-/// positive length of at most 1e6 m.
 pub(super) fn line_segment(
     origin: cadmpeg_ir::units::FinitePoint3,
     direction: UnitVector3,
@@ -110,8 +102,6 @@ pub(super) fn line_segment(
     Some((origin, end))
 }
 
-/// The segment an `moLineRef_w` record tail states: its length is positive
-/// and in metres, its start is in metres and its direction has unit length.
 fn line_reference_tail(payload: &[u8], tail: usize) -> Option<LineTail> {
     const NATIVE_TO_IR: f64 = 1000.0;
     let value = |offset: usize| {
@@ -142,16 +132,9 @@ fn line_reference_tail(payload: &[u8], tail: usize) -> Option<LineTail> {
 /// handle words that another handle word does not precede, a zero u32, a
 /// version number, zero bytes or the versioned prefix, and the record tail.
 pub(super) struct LineBlock {
-    /// The offset of the first handle word.
     pub(super) start: usize,
-    /// The segment of the line that the tail states.
     pub(super) line: LineTail,
-    /// Whether a class declaration or an instance token follows the tail's
-    /// zero byte.
     pub(super) terminated: bool,
-    /// Whether a boolean flag byte and zero padding precede the class
-    /// declaration or instance token that follows the tail's zero byte
-    /// (a circular pattern's tail).
     pub(super) flagged: bool,
 }
 
@@ -245,8 +228,6 @@ pub(super) fn line_blocks(
                     || View::u16_le_at(payload, at).is_some_and(is_class_token)
             };
             let terminated = boundary(after);
-            // A circular pattern's tail may hold a boolean flag and zero
-            // padding before the boundary.
             let flagged = !terminated
                 && payload.get(after).is_some_and(|flag| *flag <= 1)
                 && payload.get(after + 1..).is_some_and(|bytes| {
@@ -284,8 +265,6 @@ fn line_reference_tail_axes(
     axes
 }
 
-/// The axes of a circular pattern: the line blocks of the interval whose tail
-/// a boundary follows directly or after a boolean flag and zero padding.
 pub(super) fn circular_pattern_axes(
     payload: &[u8],
     start: usize,
@@ -356,8 +335,6 @@ pub(super) fn linear_pattern_display_directions(
         .collect()
 }
 
-/// The run of a linear pattern whose count and spacing its typed dimension
-/// objects name: each the name of a dimension and its value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TypedRun<'a> {
     pub(crate) count: (&'a str, u32),
@@ -400,18 +377,12 @@ pub(super) fn typed_linear_pattern_dimensions<'a>(
     Some(TypedRun { count, spacing })
 }
 
-/// What a revolution's `moLineRef_w` record states.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct LineReference {
-    /// The source id of the profile.
     pub(super) source: u32,
-    /// The position of the axis line among the line records of the profile
-    /// sketch, counted from `0`.
     pub(super) line: Option<u16>,
     pub(super) origin: cadmpeg_ir::units::FinitePoint3,
     pub(super) direction: UnitVector3,
-    /// The end of the axis line, whose start is `origin`, where every record
-    /// that states the axis states it.
     pub(super) end: Option<cadmpeg_ir::units::FinitePoint3>,
 }
 
@@ -822,25 +793,14 @@ pub(super) fn temporary_axis_reference(
         .then_some(first)
 }
 
-/// What the objects of a revolution record state, where every lane that
-/// holds it agrees.
 #[derive(Clone, Default)]
 pub(crate) struct RevolutionInput {
-    /// The source id of the profile.
     pub(crate) profile: Option<u32>,
-    /// The axis, whose direction is the one the record stores.
     pub(crate) axis: Option<AxisValue>,
-    /// The turn sense of a revolution whose axis is read.
     pub(crate) sense: Option<TurnSense>,
-    /// The position of the axis line among the line records of the profile
-    /// sketch, counted from `0`, where the axis reference names it.
     pub(crate) line: Option<u16>,
-    /// The end of the axis line, whose start is the axis origin, where the
-    /// axis reference states it.
     pub(crate) axis_end: Option<cadmpeg_ir::units::FinitePoint3>,
     tails: Tails,
-    /// The axis is the first of several different sketch lines that the
-    /// references in the object of the revolution name.
     pub(crate) first_of_several: bool,
 }
 
@@ -857,7 +817,6 @@ enum Tails {
 }
 
 impl RevolutionInput {
-    /// State the profile and the axis of `base` where this input states none.
     pub(crate) fn inherit(&mut self, base: &Self) {
         self.profile = self.profile.or(base.profile);
         if self.axis.is_none() {
@@ -869,7 +828,6 @@ impl RevolutionInput {
         }
     }
 
-    /// The axis, about whose direction the revolution turns.
     pub(crate) fn turned_axis(&self) -> Option<AxisValue> {
         let AxisValue { origin, direction } = self.axis.as_ref()?;
         let turned = |value: f64| match self.sense {
@@ -889,11 +847,8 @@ impl RevolutionInput {
     }
 }
 
-/// What the lanes state of the revolutions of `histories`.
 pub(crate) struct RevolutionInputs<'a> {
-    /// The source id of each profile whose record states none, by record id.
     pub(crate) sources: HashMap<&'a str, u32>,
-    /// What the objects of each revolution state, by record id.
     pub(crate) inputs: HashMap<String, RevolutionInput>,
 }
 
@@ -1065,9 +1020,6 @@ pub(crate) fn revolution_inputs<'a>(
 }
 
 impl RevolutionInputs<'_> {
-    /// State the axis of each revolution whose records hold none that a branch
-    /// reads, from the first sketch line that a reference in its object names:
-    /// `exact` holds the lines that the archive walk read.
     pub(crate) fn add_walked_axes(
         &mut self,
         histories: &[crate::records::FeatureHistory],
@@ -1101,9 +1053,12 @@ impl RevolutionInputs<'_> {
                         .filter(|offset| *offset > start)
                         .min();
                     let end = next.unwrap_or(lane.native_payload.len());
-                    let (line, others) = exact.lines(&lane.id, &(start..end)).split_first()?;
+                    let span = start..end;
+                    let (line, others) = exact.lines(&lane.id, &span).split_first()?;
                     several |= others.iter().any(|other| other.held != line.held);
-                    Some((*line, turn_sense(&lane.native_payload, start, end)))
+                    let sense = turn_sense(&lane.native_payload, start, end)
+                        .or_else(|| exact.surface_turn(&lane.id, &span));
+                    Some((*line, sense))
                 });
                 if let Some(input) = walked_input(votes) {
                     let input = RevolutionInput {
@@ -1118,7 +1073,6 @@ impl RevolutionInputs<'_> {
     }
 }
 
-/// The input of a revolution about the line that every one of `votes` holds.
 fn walked_input(
     votes: impl Iterator<Item = (crate::carchive::reader::WalkedLine, Option<TurnSense>)>,
 ) -> Option<RevolutionInput> {
@@ -1234,15 +1188,12 @@ pub(crate) fn enrich_history_revolution_inputs(
     notes
 }
 
-/// The profile of a revolution, as its sketch is placed.
 pub(crate) struct PlacedProfile<'a> {
-    /// The id of its history record.
     pub(crate) record: &'a str,
     pub(crate) sketch: &'a SketchId,
     pub(crate) frame: Frame,
 }
 
-/// Where the axis of a profile sketch comes from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum AxisSource {
     /// The chord of the one construction line of the sketch that its markers
@@ -1255,9 +1206,6 @@ pub(crate) enum AxisSource {
     Derived,
 }
 
-/// The axis that the records of `profile` in `lanes` give, or that `surfaces`
-/// share, where every lane that gives one gives the same, and where it comes
-/// from.
 pub(crate) fn profile_axis<'a>(
     lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
     profile: &PlacedProfile<'_>,

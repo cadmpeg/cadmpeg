@@ -6,7 +6,6 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
-const EPS_WIDE_NURBS_AREA: f64 = 1.0e-12;
 const EPS_QUARTER_CIRCLE_SEAM: f64 = 1.0e-12;
 
 fn line_entity(id: &SketchEntityId, end: [f64; 2]) -> SectionEntity {
@@ -17,7 +16,6 @@ fn line_entity(id: &SketchEntityId, end: [f64; 2]) -> SectionEntity {
     )
 }
 
-/// A degree-1 NURBS section curve through `points`, with one unit span per side.
 pub(super) fn polyline_geometry(points: &[[f64; 2]]) -> SectionGeometry {
     let mut knots = vec![0.0, 0.0];
     for index in 1..points.len() - 1 {
@@ -60,7 +58,6 @@ fn linear_profile_polyline_with_policy(
     super::nurbs_profile_polyline(&ctx, &curve, 0.01)
 }
 
-/// Resolves the profiles of sketch `n`, whose only entity holds `geometry`.
 #[track_caller]
 fn single_entity_profiles(n: u32, geometry: SectionGeometry) -> Vec<super::ExtrusionProfile> {
     let sketch_id = SketchId::mint(format!("creo:model:sketch#{n}")).expect("identity grammar");
@@ -78,7 +75,6 @@ fn single_entity_profiles(n: u32, geometry: SectionGeometry) -> Vec<super::Extru
     .expect("closed source profile")
 }
 
-/// A closed quadratic section curve that returns to the origin.
 fn closed_quadratic(weights: Option<Vec<f64>>) -> PcurveNurbs {
     PcurveNurbs::from_lanes(
         2,
@@ -94,7 +90,6 @@ fn closed_quadratic(weights: Option<Vec<f64>>) -> PcurveNurbs {
     .expect("closed source NURBS")
 }
 
-/// Neither profile join accepts `sketch_id`.
 #[track_caller]
 fn assert_profile_joins_reject(
     carriers: &crate::decode::source_carriers::SourceUnitCarriers,
@@ -289,26 +284,6 @@ fn forward_arc_sweep_reduces_a_wide_finite_angle_interval() {
 }
 
 #[test]
-fn nurbs_profile_area_uses_finite_gauss_samples_on_a_wide_domain() {
-    let geometry = SectionGeometry::Nurbs {
-        curve: PcurveNurbs::from_lanes(
-            1,
-            vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
-            vec![Point2::new(1.0, 0.0), Point2::new(1.0, 1.0)],
-            None,
-            false,
-        )
-        .expect("wide finite sketch NURBS"),
-    };
-    let area = crate::decode::with_service_context(|ctx| {
-        super::nurbs_profile_signed_area_twice(ctx, &geometry, false)
-    })
-    .expect("compute the NURBS profile signed area twice")
-    .expect("finite wide-domain area");
-    assert!((area - 1.0).abs() <= EPS_WIDE_NURBS_AREA);
-}
-
-#[test]
 fn profile_joins_reject_duplicate_sketch_ids() {
     let sketch_id = SketchId::mint("creo:model:sketch#7".to_string()).expect("valid test fixture");
     let entity_id = SketchEntityId::mint("creo:featdefs:sketch_entity#7:1".to_string())
@@ -396,7 +371,6 @@ fn extrusion_cap_pcurve_wraps_an_arc_stored_beyond_one_turn() {
             &mut crate::lane_refusal::LaneRefusals::new(),
         )
         .expect("quarter-turn cap geometry");
-        // One quarter turn: the curve midpoint is the angular midpoint.
         for (parameter, expected) in [
             (0.0, start),
             (0.5, [FRAC_1_SQRT_2, FRAC_1_SQRT_2]),
@@ -524,9 +498,7 @@ fn overflowing_profile_area_is_not_validated() {
     let upper = [0.0, 1.0e154];
     let circuit = [edge(origin, right), edge(right, upper), edge(upper, origin)];
     let profile: Vec<_> = circuit.clone().into_iter().chain(circuit).collect();
-    assert!(super::extrusion_profile_signed_area(&ctx, &profile)
-        .expect("compute the extrusion profile signed area")
-        .is_none());
+    assert!(super::extrusion_profile_signed_area(&profile).is_none());
     assert!(super::ValidatedProfile::new(
         &ctx,
         profile,

@@ -8,26 +8,18 @@ use cadmpeg_ir::topology::IncreasingParameterInterval;
 use super::spline_record::ChartSplineHead;
 use crate::wire::bytes::{allocation_reference, compact_int, compact_uint};
 
-/// Excess over the knot range at which a limit still counts as its end.
 const LIMIT_TOLERANCE: f64 = 1.0e-6;
 
-/// Bytes of a chart pole, the smallest pole that a spline axis can count.
 const LEAST_POLE_BYTES: usize = 16;
 
-/// Largest degree of a stored spline.
 const LARGEST_DEGREE: u32 = 64;
 
-/// The distinct knots of a stored spline and the ordinal of the first knot of
-/// its active range. The knots before that ordinal belong to a leading
-/// extension.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct KnotLane {
     pub(in crate::families) knots: Vec<f64>,
     pub(in crate::families) first_active: usize,
 }
 
-/// Index of the distinct knot that starts the arc `ordinal`. Arc one starts at
-/// the first active knot.
 pub(in crate::families) fn arc_start(first_active: usize, ordinal: u32) -> Option<usize> {
     first_active
         .checked_add(usize::try_from(ordinal).ok()?)?
@@ -35,9 +27,6 @@ pub(in crate::families) fn arc_start(first_active: usize, ordinal: u32) -> Optio
 }
 
 impl KnotLane {
-    /// Resolve a limit pair. Each limit is an offset from the knot that its
-    /// ordinal selects, and lies in the knot range. Ordinal one selects the
-    /// first active knot.
     pub(in crate::families) fn limits(
         &self,
         ordinals: [u32; 2],
@@ -80,7 +69,6 @@ impl KnotLane {
     }
 }
 
-/// Integer width of the header of a spline or a jet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::families) enum HeaderWidth {
     Compact,
@@ -107,7 +95,6 @@ impl HeaderWidth {
     }
 }
 
-/// The degree, the marker, and the knots that start a spline axis or a jet.
 struct LaneHeader {
     degree: u32,
     marker: u8,
@@ -148,28 +135,20 @@ impl LaneHeader {
 pub(in crate::families) struct SplineAxis {
     pub(in crate::families) degree: u32,
     pub(in crate::families) lane: KnotLane,
-    /// Each knot of the lane, repeated by its multiplicity.
     pub(in crate::families) knots: Vec<f64>,
     pub(in crate::families) pole_count: usize,
-    /// The header of a degree-4 axis has interior knots and no multiplicities.
-    /// The axis then repeats these knots twice.
-    pub(in crate::families) degree4_inferred: bool,
+    /// The degree, when the header has interior knots and no multiplicities and
+    /// the degree gives them by an assumption.
+    pub(in crate::families) inferred_degree: Option<u32>,
 }
 
 impl SplineAxis {
-    /// Read the axis at `view`. The poles that it counts must fit the bytes
-    /// after it.
     pub(in crate::families) fn read(view: &mut View<'_>, width: HeaderWidth) -> Option<Self> {
         let LaneHeader {
             degree,
             marker,
             lane,
         } = LaneHeader::read(view, width)?;
-        if !(1..=LARGEST_DEGREE).contains(&degree) {
-            return None;
-        }
-        let order = degree + 1;
-        let count = lane.knots.len();
         let stored = match width {
             HeaderWidth::Compact => marker & 0x08 == 0,
             HeaderWidth::U32 => match view.u8()? {
@@ -178,26 +157,45 @@ impl SplineAxis {
                 _ => return None,
             },
         };
-        let mut multiplicities = Vec::with_capacity(count);
-        if stored {
-            for _ in 0..count {
-                let multiplicity = width.integer(view)?;
-                if !(1..=order).contains(&multiplicity) {
-                    return None;
-                }
-                multiplicities.push(multiplicity);
+        let axis = if stored {
+            let mut multiplicities = Vec::with_capacity(lane.knots.len());
+            for _ in 0..lane.knots.len() {
+                multiplicities.push(width.integer(view)?);
             }
+            Self::new(degree, lane, &multiplicities)?
         } else {
-            let interior = match degree {
-                _ if count == 2 => 1,
-                1..=3 => 1,
-                4 => 2,
-                5 => 3,
-                _ => return None,
-            };
-            multiplicities.resize(count, interior);
-            multiplicities[0] = order;
-            multiplicities[count - 1] = order;
+            Self::with_implied_multiplicities(degree, lane)?
+        };
+        view.counted(u64_from_index(axis.pole_count), LEAST_POLE_BYTES)?;
+        Some(axis)
+    }
+
+    /// The axis of a lane that states no multiplicities. The end knots are
+    /// clamped, and the curve has two continuous derivatives at the interior
+    /// knots of a degree above two. This is an assumption for the degree 4 and
+    /// for the degrees above 5.
+    pub(in crate::families) fn with_implied_multiplicities(
+        degree: u32,
+        lane: KnotLane,
+    ) -> Option<Self> {
+        let interior = degree.checked_sub(2).map_or(1, |smooth| smooth.max(1));
+        let mut multiplicities = lane.knots.iter().map(|_| interior).collect::<Vec<_>>();
+        *multiplicities.first_mut()? = degree.checked_add(1)?;
+        *multiplicities.last_mut()? = degree + 1;
+        let inferred = lane.knots.len() > 2 && (degree == 4 || degree > 5);
+        Some(Self {
+            inferred_degree: inferred.then_some(degree),
+            ..Self::new(degree, lane, &multiplicities)?
+        })
+    }
+
+    fn new(degree: u32, lane: KnotLane, multiplicities: &[u32]) -> Option<Self> {
+        if !(1..=LARGEST_DEGREE).contains(&degree) {
+            return None;
+        }
+        let order = degree + 1;
+        if multiplicities.iter().any(|m| !(1..=order).contains(m)) {
+            return None;
         }
         let knot_count = multiplicities
             .iter()
@@ -206,21 +204,19 @@ impl SplineAxis {
         if pole_count < index_from_u32(order) {
             return None;
         }
-        view.counted(u64_from_index(pole_count), LEAST_POLE_BYTES)?;
         let mut knots = Vec::with_capacity(knot_count);
-        for (&knot, multiplicity) in lane.knots.iter().zip(multiplicities) {
+        for (&knot, &multiplicity) in lane.knots.iter().zip(multiplicities) {
             knots.extend(std::iter::repeat_n(knot, index_from_u32(multiplicity)));
         }
         Some(Self {
             degree,
-            degree4_inferred: degree == 4 && count > 2 && !stored,
+            inferred_degree: None,
             lane,
             knots,
             pole_count,
         })
     }
 
-    /// Whether each end knot has the multiplicity `degree + 1`.
     pub(in crate::families) fn is_clamped(&self) -> bool {
         let degree = index_from_u32(self.degree);
         let last = self.knots.len() - 1;
@@ -265,6 +261,30 @@ mod tests {
             ..lane
         };
         assert_eq!(clamped.limits([0, 1], [0.0, 1.0]), None);
+    }
+
+    #[test]
+    fn the_degree_implies_the_multiplicities_that_a_lane_omits() {
+        let axis = |degree, knots: &[f64]| {
+            SplineAxis::with_implied_multiplicities(
+                degree,
+                KnotLane {
+                    knots: knots.to_vec(),
+                    first_active: 0,
+                },
+            )
+        };
+        let span = axis(3, &[0.0, 4.0]).expect("one span");
+        assert_eq!(span.knots, [0.0, 0.0, 0.0, 0.0, 4.0, 4.0, 4.0, 4.0]);
+        assert_eq!(span.pole_count, 4);
+        for (degree, interior) in [(1, 1), (2, 1), (3, 1), (4, 2), (5, 3), (6, 4), (7, 5)] {
+            let axis = axis(degree, &[0.0, 1.0, 4.0]).expect("two spans");
+            assert_eq!(axis.pole_count, index_from_u32(degree) + 1 + interior);
+            let inferred = matches!(degree, 4 | 6 | 7);
+            assert_eq!(axis.inferred_degree, inferred.then_some(degree));
+        }
+        let span = axis(6, &[0.0, 4.0]).expect("one span");
+        assert_eq!((span.pole_count, span.inferred_degree), (7, None));
     }
 
     #[test]

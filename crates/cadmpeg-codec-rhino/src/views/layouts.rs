@@ -22,17 +22,12 @@ use crate::objects::AttributeState;
 use crate::settings::{MillimeterScale, Plane};
 use crate::wire::Uuid;
 
-/// `ON::page_view_type`.
 const PAGE_VIEW: i32 = 1;
 const PARALLEL: i32 = 1;
 const PERSPECTIVE: i32 = 2;
-/// The largest deviation of a unit axis from the axis it is taken for.
 const ALIGNED: f64 = 1.0e-9;
-/// The largest relative difference of the two ratios of a detail's border and
-/// its frustum that one scale explains.
 const SAME_ASPECT: f64 = 1.0e-6;
 
-/// The space the coordinates of an object lie in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Space {
     Model,
@@ -63,7 +58,6 @@ struct Page {
     items: Vec<Placed>,
 }
 
-/// A detail view that the document holds.
 #[derive(Debug, Clone)]
 pub(crate) struct DetailView {
     pub(crate) id: DrawingId,
@@ -71,7 +65,6 @@ pub(crate) struct DetailView {
     axes: Option<[[f64; 3]; 2]>,
 }
 
-/// The pages and the detail views of a file.
 pub(crate) struct Layouts {
     page_scale: Option<MillimeterScale>,
     pages: Vec<Page>,
@@ -110,7 +103,7 @@ impl Layouts {
         }
     }
 
-    #[cfg(test)]
+    /// The layouts of a file in millimetres that has model space only.
     pub(crate) fn without_pages() -> Self {
         Self {
             page_scale: Some(MillimeterScale::IDENTITY),
@@ -121,7 +114,6 @@ impl Layouts {
         }
     }
 
-    /// The scale to millimetres of the coordinates that lie in `space`.
     pub(crate) fn scale(
         &self,
         space: Space,
@@ -130,17 +122,14 @@ impl Layouts {
         match space {
             Space::Model => model,
             Space::Page(_) => self.page_scale,
-            // A length whose unit is not known has no millimetre value.
             Space::Unknown => model.filter(|_| self.one_unit(model)),
         }
     }
 
-    /// Whether page lengths and model lengths have one unit.
     pub(crate) fn one_unit(&self, model: Option<MillimeterScale>) -> bool {
         self.page_scale == model
     }
 
-    /// The one page whose viewport is `viewport`.
     fn page(&self, viewport: Uuid) -> Option<usize> {
         if viewport.is_nil() {
             return None;
@@ -148,7 +137,6 @@ impl Layouts {
         *self.viewports.get(&format!("{viewport}"))?
     }
 
-    /// The detail view that object `source_order` states.
     pub(crate) fn detail(&self, source_order: usize) -> Option<&DetailView> {
         self.details.get(&source_order)
     }
@@ -173,7 +161,6 @@ impl Layouts {
         }
     }
 
-    /// The point `at` on the page whose viewport is `viewport`.
     pub(crate) fn on_page(&self, viewport: Uuid, at: [f64; 2]) -> Option<Placement> {
         Some(Placement::Drawing {
             on: self.pages[self.page(viewport)?].id.clone(),
@@ -182,19 +169,15 @@ impl Layouts {
         })
     }
 
-    /// Forgets a page whose sheet the document does not hold.
     pub(crate) fn remove_page(&mut self, sheet: &DrawingId) {
         self.pages.retain(|page| page.id != *sheet);
         self.index_pages();
     }
 
-    /// Starts to state the sheets and the views. `false` where they are
-    /// stated.
     pub(crate) fn begin_stating(&mut self) -> bool {
         !std::mem::replace(&mut self.stated, true)
     }
 
-    /// The sheets, each with the views it lists.
     pub(crate) fn sheets(&self, ctx: &DecodeContext<'_>) -> Result<Vec<Drawing>, CodecError> {
         let mut sheets = Vec::new();
         for page in &self.pages {
@@ -218,7 +201,6 @@ impl Layouts {
         Ok(sheets)
     }
 
-    /// The frame that the points of `plane` lie in, where it is stated.
     pub(crate) fn frame(&self, space: Space, plane: &Plane) -> Option<Frame> {
         let origin = plane.origin.get();
         let [x, y, z] = [plane.xaxis.get(), plane.yaxis.get(), plane.zaxis.get()];
@@ -244,7 +226,6 @@ impl Layouts {
     }
 }
 
-/// Where the points of an annotation's plane lie.
 #[derive(Debug, Clone)]
 pub(crate) enum Frame {
     /// In a plane of model space.
@@ -258,7 +239,6 @@ pub(crate) enum Frame {
 }
 
 impl Frame {
-    /// The point that has the coordinates `point` in the annotation's plane.
     pub(crate) fn point(&self, point: [f64; 2]) -> Option<FiniteVector<2>> {
         match self {
             Self::Plane(_) => FiniteVector::new(point),
@@ -268,8 +248,6 @@ impl Frame {
         }
     }
 
-    /// The annotation's placement, at `at` of its plane and turned by
-    /// `rotation` in it.
     pub(crate) fn placement(
         &self,
         at: Option<[f64; 2]>,
@@ -296,8 +274,6 @@ impl Frame {
         }
     }
 
-    /// The direction that a length along `axis` of the annotation's plane is
-    /// measured along, in the view `detail` where the plane lies on a page.
     pub(crate) fn along(
         &self,
         axis: [f64; 2],
@@ -338,7 +314,6 @@ fn native_ref(record: &str) -> Result<Identity, CodecError> {
     Identity::try_from(record).map_err(|error| CodecError::malformed(error.to_string()))
 }
 
-/// The sheet of a page view.
 fn page(view: &ViewRecord) -> Result<Option<Page>, CodecError> {
     let Some(attributes) = view
         .attributes
@@ -380,29 +355,23 @@ fn page(view: &ViewRecord) -> Result<Option<Page>, CodecError> {
     }))
 }
 
-/// A detail object, as its record reads.
 pub(crate) struct DetailObject<'a> {
     pub(crate) key: IdentityKey,
     pub(crate) name: &'a str,
     pub(crate) visible: Option<bool>,
     pub(crate) space: Space,
-    /// The border on the page, in millimetres.
     pub(crate) boundary: &'a NurbsCurve,
     pub(crate) page_per_model_ratio: Option<PositiveReal>,
 }
 
-/// The view a detail object states.
 pub(crate) struct StatedDetail {
     pub(crate) drawing: Drawing,
     position: Option<FiniteVector<2>>,
     axes: Option<[[f64; 3]; 2]>,
-    /// The scale follows from the border and the frustum.
     pub(crate) derived_scale: bool,
-    /// What the view does not state.
     pub(crate) unstated: Vec<&'static str>,
 }
 
-/// The camera of a viewport.
 struct Camera {
     origin: Option<FinitePoint3>,
     direction: Option<NonzeroVector<3>>,
@@ -433,8 +402,6 @@ impl Camera {
             viewport.camera_z_axis,
         ]
         .map(|axis| axis.map(FiniteReal::get));
-        // The view plane of a perspective camera is the near plane, on which
-        // the frustum is given.
         let depth = if parallel { 0.0 } else { near };
         let origin: [f64; 3] = std::array::from_fn(|index| {
             location[index] + x[index] * centre[0] + y[index] * centre[1] - z[index] * depth
@@ -456,7 +423,6 @@ impl Camera {
         })
     }
 
-    /// The model directions of the sheet's axes.
     fn axes(&self) -> Option<[[f64; 3]; 2]> {
         let (z, x) = (self.direction?, self.x_direction?);
         let (z, x) = (Vector3::from(*z.as_raw()), Vector3::from(*x.as_raw()));
@@ -464,8 +430,6 @@ impl Camera {
     }
 }
 
-/// The least and the greatest coordinates of the border's poles, which hold
-/// the border.
 fn border(boundary: &NurbsCurve) -> Option<[[f64; 2]; 2]> {
     let mut points = boundary
         .control_points()
@@ -480,7 +444,6 @@ fn border(boundary: &NurbsCurve) -> Option<[[f64; 2]; 2]> {
     }))
 }
 
-/// The view that a detail object and its view record state.
 pub(crate) fn detail(
     ctx: &DecodeContext<'_>,
     object: &DetailObject<'_>,
@@ -564,8 +527,6 @@ pub(crate) fn detail(
     })
 }
 
-/// The sheet length per view length that takes the frustum's window to the
-/// border, where one does.
 fn scale([low, high]: [[f64; 2]; 2], window: [f64; 2]) -> Option<PositiveReal> {
     let [x, y]: [f64; 2] = std::array::from_fn(|axis| (high[axis] - low[axis]) / window[axis]);
     ((x - y).abs() <= SAME_ASPECT * x.abs())

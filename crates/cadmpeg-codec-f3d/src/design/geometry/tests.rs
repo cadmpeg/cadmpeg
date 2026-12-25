@@ -65,7 +65,6 @@ fn positive_radius(value: f64) -> PositiveLength {
     PositiveLength::try_from(value).unwrap()
 }
 
-/// The linear NURBS from `(0, 0)` to `(1, 0)` over `[low, high]`.
 fn unit_segment_nurbs(low: f64, high: f64) -> PcurveNurbs {
     PcurveNurbs::from_lanes(
         1,
@@ -77,7 +76,6 @@ fn unit_segment_nurbs(low: f64, high: f64) -> PcurveNurbs {
     .unwrap()
 }
 
-/// The profile polyline of the whole of [`unit_segment_nurbs`].
 fn unit_segment_polyline(name: &str, low: f64, high: f64) -> Vec<Point2> {
     let entity = SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{name}-curve")).unwrap(),
@@ -1037,44 +1035,6 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
 }
 
 #[test]
-fn a_point_past_the_end_of_a_long_line_is_off_it_by_its_distance() {
-    let line = SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(100.0, 0.0)).unwrap();
-    let on = |u| point_on_sketch_curve(Point2::new(u, 0.0), &line, EPS_CONTAINMENT_LINEAR);
-    for past in [0.5, 1.5, 50.0].map(|factor| factor * EPS_CONTAINMENT_LINEAR) {
-        let within = past <= EPS_CONTAINMENT_LINEAR;
-        assert_eq!(on(-past), within, "{past}");
-        assert_eq!(on(100.0 + past), within, "{past}");
-    }
-}
-
-#[test]
-fn both_ends_of_an_arc_take_the_same_tolerance() {
-    use std::f64::consts::{FRAC_PI_2, PI};
-    let radius = 2.0;
-    let at = |angle: f64| Point2::new(radius * angle.cos(), radius * angle.sin());
-    for [start, end] in [[0.0, FRAC_PI_2], [FRAC_PI_2, 0.0], [-FRAC_PI_2, PI]] {
-        let arc = SketchGeometry::arc(
-            Point2::new(0.0, 0.0),
-            Length::new(radius).unwrap(),
-            cadmpeg_ir::scalar::Angle::new(start).unwrap(),
-            cadmpeg_ir::scalar::Angle::new(end).unwrap(),
-        )
-        .unwrap();
-        let outward = if end > start { 1.0 } else { -1.0 };
-        for (angle, outward) in [(start, -outward), (end, outward)] {
-            for (factor, within) in [(-50.0, true), (0.5, true), (1.5, false)] {
-                let beyond = outward * factor * EPS_CONTAINMENT_LINEAR / radius;
-                assert_eq!(
-                    point_on_sketch_curve(at(angle + beyond), &arc, EPS_CONTAINMENT_LINEAR),
-                    within,
-                    "[{start}, {end}] at {angle}, {factor}"
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn unbranched_closed_sketch_components_project_as_ordered_profiles() {
     let sketch = SketchId::mint("f3d:model:sketch#profile").unwrap();
     let line = |id: &str, start: Point2, end: Point2| {
@@ -1269,8 +1229,6 @@ fn an_arc_shorter_than_twice_the_tolerance_has_no_strict_interior() {
 
     let tolerance = 0.1;
 
-    // A unit quarter arc is much longer than twice the tolerance, so its
-    // midpoint lies strictly inside it and both endpoints do not.
     assert!(angle_strictly_inside_arc(
         FRAC_PI_2 / 2.0,
         0.0,
@@ -1285,9 +1243,6 @@ fn an_arc_shorter_than_twice_the_tolerance_has_no_strict_interior() {
         FRAC_PI_2, 0.0, FRAC_PI_2, 1.0, tolerance
     ));
 
-    // Exactly twice the tolerance: the interval closes and its own midpoint is
-    // outside. The boundary answers false; it does not answer with a capped
-    // fraction of the span.
     let end = 2.0 * tolerance;
     assert!(!angle_strictly_inside_arc(
         end / 2.0,
@@ -1296,7 +1251,6 @@ fn an_arc_shorter_than_twice_the_tolerance_has_no_strict_interior() {
         1.0,
         tolerance
     ));
-    // A hair longer, and the midpoint is strictly inside again.
     let end = 2.0 * tolerance * (1.0 + 1e-9);
     assert!(angle_strictly_inside_arc(
         end / 2.0,
@@ -1306,11 +1260,8 @@ fn an_arc_shorter_than_twice_the_tolerance_has_no_strict_interior() {
         tolerance
     ));
 
-    // A tiny radius shortens the arc the same way a tiny angular span does.
     assert!(!angle_strictly_inside_arc(PI, 0.0, TAU, 1e-9, tolerance));
 
-    // A zero tolerance leaves every interior angle strictly inside, and the
-    // endpoints outside, with no division by a capped span.
     assert!(angle_strictly_inside_arc(FRAC_PI_2, 0.0, PI, 1.0, 0.0));
     assert!(!angle_strictly_inside_arc(0.0, 0.0, PI, 1.0, 0.0));
 }
@@ -1484,7 +1435,6 @@ fn sketch_arrangement_faces_within_local_work_reports_no_loss() {
     assert!(work.losses().is_empty());
 }
 
-/// `count` edges of one entity that close into a ring.
 fn ring_edges(count: usize) -> Vec<super::SketchArrangementEdge> {
     let entity = SketchEntityId::mint("synthetic:test:id#ring").unwrap();
     let boundary = forward_boundary_use(entity, [0.0, 1.0]);
@@ -1503,7 +1453,6 @@ fn ring_edges(count: usize) -> Vec<super::SketchArrangementEdge> {
 fn arrangement_cycle_scan_skips_when_its_work_count_overflows() {
     let mut edges = ring_edges(3);
     assert_eq!(super::arrangement_cycle_work(edges.len(), usize::MAX), None);
-    // An unlimited counter shows the overflow, not the limit, ends the scan.
     let budget = WorkBudget::new(usize::MAX);
     crate::test_support::with_decode_context(|ctx| {
         super::arrangement_retain_cycle_edges(&mut edges, usize::MAX, &budget, ctx).unwrap();
@@ -1559,7 +1508,6 @@ fn arrangement_focus_keeps_only_curves_with_connected_boxes() {
     assert_eq!(far_entities.len(), 1);
     assert_eq!(far.profiles.len(), 1);
 
-    // A focus in both groups keeps the whole arrangement.
     let focus =
         std::collections::HashSet::from([entities[0].id().clone(), entities[3].id().clone()]);
     assert!(super::arrangement_focus(&sketch, &entities, &focus, 1.0e-7).is_none());
@@ -1644,7 +1592,6 @@ fn coincident_circle_boundary_checks_center_radius_and_arc_length() {
     }
 }
 
-/// A call reports its own assumption, and the open selection keeps both.
 #[test]
 fn a_call_reports_the_assumption_that_it_makes() {
     let work = ProfileGeometryWork::new();
@@ -1782,7 +1729,6 @@ fn closed_nonperiodic_nurbs_loop_resolves_its_region() {
         vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
         vec![(10.0, 0.0), (12.0, 0.0), (12.0, 2.0), (10.0, 0.0)],
     );
-    // Construction control-frame chord sitting inside loop-a must not split it.
     let frame_chord = line("synthetic:test:id#frame", (0.0, 0.0), (2.0, 0.0), true);
     let sketch = Sketch {
         id: sketch_id.clone(),
@@ -1825,7 +1771,6 @@ fn closed_nonperiodic_nurbs_loop_resolves_its_region() {
         assert!(outer_boundary
             .iter()
             .all(|use_| use_.entity == *closed_a.id()));
-        // Open NURBS curve alone bounds no region.
         let open = nurbs(
             "synthetic:test:id#open",
             2,
@@ -1842,7 +1787,6 @@ fn closed_nonperiodic_nurbs_loop_resolves_its_region() {
         )
         .unwrap()
         .is_none());
-        // Multi-curve NURBS + line loop with a control-frame construction chord.
         let cap = line("synthetic:test:id#cap", (2.0, 0.0), (0.0, 0.0), false);
         let frame = line("synthetic:test:id#ctrl", (0.0, 0.0), (1.0, 2.0), true);
         let mixed = vec![open.clone(), cap.clone(), frame];
@@ -1865,7 +1809,6 @@ fn closed_nonperiodic_nurbs_loop_resolves_its_region() {
         };
         assert!(mixed_holes.is_empty());
         assert_eq!(mixed_outer.len(), 2);
-        // Selecting only one curve of a two-curve loop matches no region.
         assert!(arrangement_region_matching_curve_program(
             &sketch,
             &mixed,

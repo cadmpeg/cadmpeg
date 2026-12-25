@@ -20,6 +20,7 @@ use crate::test_support::sketch_records::marker_links;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::HashMap;
@@ -400,6 +401,40 @@ fn locus_relations_require_matching_evaluated_geometry() {
             second: symmetry_axis.id().clone(),
         })
     );
+    for (lift, crosses) in [(0.0, true), (0.5, false)] {
+        let mut spline = symmetry_axis.clone();
+        spline.geometry = SketchGeometry::nurbs(
+            PcurveNurbs::new(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                PcurveNurbsPoles::Polynomial {
+                    points: vec![
+                        Point2::new(-1.0, 1.0 + lift),
+                        Point2::new(0.0, -1.0 + lift),
+                        Point2::new(1.0, 1.0 + lift),
+                    ],
+                },
+                false,
+            )
+            .unwrap(),
+        );
+        let definition = typed_marker_relation_definition_in_sketch(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &at_intersection,
+            &sketch,
+            &[first.clone(), line.clone(), spline],
+            &markers,
+            &loci,
+        )
+        .unwrap();
+        assert_eq!(
+            matches!(
+                definition,
+                Some(SketchConstraintDefinitionInput::AtIntersection { .. })
+            ),
+            crosses
+        );
+    }
 
     second.geometry = SketchGeometry::try_from(SketchGeometryDefinition::Point {
         position: Point2::new(1.0, 0.0),
@@ -499,13 +534,11 @@ fn five_millimetres() -> Parameter {
     }
 }
 
-/// `entity` as operand `index` of the relation states it.
 fn operand_point(entity: &SketchEntity, index: usize) -> SketchEntity {
     let geometry_ref = format!("relation:operand:{index}");
     entity.clone().with_geometry_ref(Some(geometry_ref))
 }
 
-/// `entity` as the solver line `index` of the feature.
 fn solver_line(entity: &SketchEntity, index: u16) -> SketchEntity {
     let geometry_ref = format!("feature:solver-line:{index}");
     entity.clone().with_geometry_ref(Some(geometry_ref))
@@ -999,9 +1032,6 @@ fn point_handle_does_not_inherit_a_constraint_sibling_locus() {
     assert_eq!(resolved_marker_locus(point.id(), &markers, &loci,), None);
 }
 
-/// The locus of the first marker of 40 layers of two markers, where each
-/// marker links to both markers of the next layer, and also to the first
-/// marker when `cyclic`. The markers of the last layer have the loci `last`.
 fn layered_locus(cyclic: bool, last: [SketchLocus; 2]) -> Option<SketchLocus> {
     const LAYERS: usize = 40;
     let id = |layer: usize, side: usize| format!("marker-{layer}-{side}");

@@ -16,6 +16,7 @@ use cadmpeg_ir::math::planar::{
     circle_intersections, circle_touch, line_circle_intersections, line_circle_touch, line_crossing,
 };
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::{
@@ -24,22 +25,10 @@ use super::{
 };
 use crate::sketch::read::{CurveUse, ReadSketch};
 
-/// Most profile-table loops that a face split compares pairwise.
 const SPLIT_LOOP_LIMIT: usize = 128;
-/// Largest sine of the angle between two lines that still counts as parallel.
 const EPS_PARALLEL_SINE: f64 = 1.0e-12;
 
 impl ProfileIndex<'_> {
-    /// The faces of the selected material, when an unselected loop lies in it
-    /// and the faces are exact.
-    ///
-    /// `selected[ring]` is the profile-table index of each selected ring, and
-    /// `nested` pairs each exterior ring with its hole rings, by ring. The
-    /// result is `None` when no unselected loop lies in the material, so the
-    /// selected rings state it completely. It is also `None` when the faces
-    /// are not exact: the table holds a loop without loop geometry or more
-    /// loops than a split compares, an unused curve affects the involved
-    /// loops, or loops meet.
     pub(super) fn material_faces(
         &self,
         sketch: &ReadSketch,
@@ -124,11 +113,9 @@ fn affects_loops(
         .any(|index| loops_meet(&[curve], &loops[*index]))
         || nested
             .iter()
-            .any(|(outer, _)| encloses(&loops[selected[*outer]], curve.middle()) != Some(false))
+            .any(|(outer, _)| encloses(&loops[selected[*outer]], curve.middle()))
 }
 
-/// The faces of one material: the exterior, then each free loop, each with the
-/// loops next inside it as holes: the selected `holes` before the `free` loops.
 fn faces_of(
     nesting: &Nesting,
     outer: usize,
@@ -152,7 +139,6 @@ fn faces_of(
         .collect()
 }
 
-/// Whether two closed loops share a point.
 fn loops_meet(left: &[LoopCurve], right: &[LoopCurve]) -> bool {
     left.iter()
         .any(|a| right.iter().any(|b| curves_meet(*a, *b)))
@@ -176,28 +162,25 @@ fn curves_meet(left: LoopCurve, right: LoopCurve) -> bool {
         .any(|point| left.touches(point) && right.touches(point))
 }
 
-/// The points where a line meets the circle of `round`.
 fn line_circle((start, end): (Point2, Point2), round: LoopCurve) -> Vec<Point2> {
     let (LoopCurve::Arc { center, radius, .. } | LoopCurve::Circle { center, radius }) = round
     else {
         return Vec::new();
     };
-    line_circle_intersections(start, end, center, radius)
+    line_circle_intersections(start, end, center, radius.get())
         .into_iter()
         .flatten()
         .chain(line_circle_touch(
             start,
             end,
             center,
-            radius,
+            radius.get(),
             EPS_PROFILE_WIRE_POINT_MM,
         ))
         .map(|(_, point)| point.get())
         .collect()
 }
 
-/// The meeting points of two circles. Concentric circles of equal radius
-/// meet along their whole length, and the first circle's start stands for it.
 fn circle_circle(left: LoopCurve, right: LoopCurve) -> Vec<Point2> {
     let (
         LoopCurve::Arc {
@@ -224,12 +207,13 @@ fn circle_circle(left: LoopCurve, right: LoopCurve) -> Vec<Point2> {
     };
     let between = distance(a, b);
     if between <= EPS_PROFILE_WIRE_POINT_MM {
-        return if (ra - rb).abs() <= EPS_PROFILE_WIRE_POINT_MM {
+        return if (ra.get() - rb.get()).abs() <= EPS_PROFILE_WIRE_POINT_MM {
             vec![polar(a, ra, 0.0), left.middle(), right.middle()]
         } else {
             Vec::new()
         };
     }
+    let [ra, rb] = [ra, rb].map(PositiveLength::get);
     circle_intersections(a, ra, b, rb)
         .into_iter()
         .flatten()

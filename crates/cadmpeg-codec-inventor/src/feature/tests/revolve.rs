@@ -31,8 +31,6 @@ fn revolve_signature(
     (profile, *origin, *direction, *angle, *op)
 }
 
-/// A revolve of one profile selection about a work axis through
-/// (0.5, 0, 0) cm along the sketch v axis, with extent value `extent`.
 fn generated_revolve(extent: u16) -> Option<Result<(Operation, FeatureResult), CodecError>> {
     generated_revolve_with(extent, |_, _, _, _| {})
 }
@@ -62,8 +60,6 @@ fn generated_revolve_with_losses(
     generated_revolve_projection(extent, configure, losses, false)
 }
 
-/// `generated_revolve_with_losses`, also charging the operand refusal of an
-/// unprojected revolve.
 fn generated_revolve_with_refusal(
     extent: u16,
     configure: impl FnOnce(
@@ -739,7 +735,6 @@ fn a_quarter_turn_reaches_the_side_that_the_work_axis_span_selects() {
             direction: cadmpeg_ir::units::UnitVector3::normalized(direction.get())
                 .expect("a nonzero axis direction"),
         };
-        // A profile on the +X side of the axis, which passes through x = 5 mm.
         let profile = [Point3::new(15.0, 0.0, 0.0), Point3::new(25.0, 3.0, 0.0)];
         let (low, high) = swept_box(&profile, &axis, 0.0..=angle.get());
         assert!((low[2] - low_z).abs() <= EPS_SWEEP_MM, "{low:?}");

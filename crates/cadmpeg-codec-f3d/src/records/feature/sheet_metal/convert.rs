@@ -71,5 +71,3 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_k_factor, Located<FiniteReal>, "k_factor");
 cadmpeg_core::named_optional_field!(deserialize_reliefs, DesignRuleReliefs, "reliefs");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
-
-rewrite_native_scalar!(DesignConvertOperation);

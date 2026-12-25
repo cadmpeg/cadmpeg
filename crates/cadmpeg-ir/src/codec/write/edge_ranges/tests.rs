@@ -16,11 +16,8 @@ use crate::units::FinitePoint3;
 use crate::CadIr;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
-/// Distance within which a stated parameter equals the expected one.
 const EPS_PARAMETER: f64 = 1.0e-12;
 
-/// A document whose one edge lies on `curve`, states no range, and runs from
-/// the first of `vertices` to the last.
 fn unranged(curve: SolvedCurveGeometry, vertices: &[Point3]) -> CadIr {
     let mut ir = CadIr::empty();
     let vertex = |key: usize| VertexId::mint(format!("test:model:vertex#{key}")).expect("id");
@@ -53,8 +50,6 @@ fn unranged(curve: SolvedCurveGeometry, vertices: &[Point3]) -> CadIr {
     ir
 }
 
-/// [`unranged`] on the part `range` of `source`, run against it where `sense`
-/// is false.
 fn unranged_on_trim(
     source: SolvedCurveGeometry,
     range: [f64; 2],
@@ -82,8 +77,6 @@ fn unranged_on_trim(
     ir
 }
 
-/// The plan for the edge of `ir`, whose direction a use fixes where
-/// `directed` is true.
 fn plan(ir: &CadIr, directed: bool) -> Option<EdgeRangePlan> {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
@@ -91,8 +84,6 @@ fn plan(ir: &CadIr, directed: bool) -> Option<EdgeRangePlan> {
     unstated_edge_ranges(&ctx, &index, &ir.geometry, |_| directed).expect("no resource limit")
 }
 
-/// The range that the plan states for the edge of `ir`, and whether the plan
-/// exchanges its ends.
 fn planned_range(mut ir: CadIr, directed: bool) -> Option<([f64; 2], bool)> {
     let plan = plan(&ir, directed)?;
     let start = ir.geometry.edges[0].start().cloned();
@@ -102,7 +93,6 @@ fn planned_range(mut ir: CadIr, directed: bool) -> Option<([f64; 2], bool)> {
     edge.param_range().map(|range| (range.get(), exchanged))
 }
 
-/// [`planned_range`] of the edge of [`unranged`].
 fn stated_range(
     curve: SolvedCurveGeometry,
     vertices: &[Point3],
@@ -111,7 +101,6 @@ fn stated_range(
     planned_range(unranged(curve, vertices), directed)
 }
 
-/// The point of [`unit_circle`] at `angle`.
 fn on_circle(angle: f64) -> Point3 {
     Point3::new(angle.cos(), angle.sin(), 0.0)
 }
@@ -128,7 +117,6 @@ fn unit_circle() -> SolvedCurveGeometry {
     )
 }
 
-/// The degree-1 curve through `poles` with a knot at each whole parameter.
 fn path(poles: &[[f64; 2]], periodic: bool) -> SolvedCurveGeometry {
     let last = u32::try_from(poles.len() - 1).expect("few poles");
     let mut knots = vec![0.0];
@@ -179,7 +167,6 @@ fn a_closed_circle_edge_states_the_turn_from_its_vertex() {
         let range = stated_range(unit_circle(), &[on_circle(angle)], true);
         assert_range(range, [angle, angle + TAU], false);
     }
-    // The interval of the circle starts at its bottom point.
     let mut ir = unranged(unit_circle(), &[on_circle(-FRAC_PI_2)]);
     let interval = [-FRAC_PI_2, 1.5 * PI];
     ir.geometry.curves[0].parameter_range = IncreasingParameterInterval::new(interval);
@@ -188,6 +175,10 @@ fn a_closed_circle_edge_states_the_turn_from_its_vertex() {
     ir.geometry.curves[0].parameter_range = IncreasingParameterInterval::new(interval);
     let from_the_top = [FRAC_PI_2, FRAC_PI_2 + TAU];
     assert_range(planned_range(ir, true), from_the_top, false);
+    // The circle states half a turn, so no whole turn lies on it.
+    let mut ir = unranged(unit_circle(), &[on_circle(0.0)]);
+    ir.geometry.curves[0].parameter_range = IncreasingParameterInterval::new([0.0, PI]);
+    assert_eq!(planned_range(ir, true), None);
 }
 
 #[test]
@@ -201,7 +192,6 @@ fn a_closed_edge_states_the_whole_of_a_curve_that_closes_at_its_vertex() {
         assert_eq!(stated_range(path(&square, periodic), &middle, true), None);
     }
     assert_eq!(stated_range(path(&square[..3], false), &corner, true), None);
-    // A whole turn trimmed from the top of the circle.
     let turn = [FRAC_PI_2, FRAC_PI_2 + TAU];
     let top = unranged_on_trim(unit_circle(), turn, true, &[on_circle(FRAC_PI_2)]);
     assert_range(planned_range(top, true), [0.0, TAU], false);
@@ -209,8 +199,6 @@ fn a_closed_edge_states_the_whole_of_a_curve_that_closes_at_its_vertex() {
     assert_eq!(planned_range(bottom, true), None);
 }
 
-/// Sweeps of a circle: the angle of the end of a third of a turn is past the
-/// sweep by one rounding step.
 const SWEEPS: [f64; 6] = [FRAC_PI_2, TAU / 3.0, PI, 3.2, 1.5 * PI, 6.0];
 
 #[test]
@@ -225,7 +213,6 @@ fn an_edge_over_a_trimmed_circle_spans_the_trim() {
             let whole = [0.0, sweep];
             assert_range(planned_range(trimmed(true, &ends), true), whole, false);
             assert_range(planned_range(trimmed(false, &back), true), whole, false);
-            // An edge that runs against the trimmed curve.
             assert_range(planned_range(trimmed(true, &back), false), whole, true);
             assert_range(planned_range(trimmed(false, &ends), false), whole, true);
             assert_eq!(planned_range(trimmed(true, &back), true), None);
@@ -239,7 +226,6 @@ fn an_edge_within_a_trimmed_circle_stays_in_the_trim() {
     let ends = [on_circle(1.5), on_circle(5.0)];
     let forward = unranged_on_trim(unit_circle(), trim, true, &ends);
     assert_range(planned_range(forward, true), [0.5, 4.0], false);
-    // The trimmed curve holds no arc from the angle 5 on to the angle 1.5.
     let back = [ends[1], ends[0]];
     let against = unranged_on_trim(unit_circle(), trim, true, &back);
     assert_range(planned_range(against, false), [0.5, 4.0], true);
@@ -253,7 +239,6 @@ fn an_edge_over_a_trim_across_the_seam_of_a_periodic_spline_spans_the_trim() {
     assert_range(planned_range(trimmed, true), [0.0, 1.0], false);
 }
 
-/// The distances from the curve that the plan reports for the edge of `ir`.
 fn off_curve(ir: &CadIr) -> Vec<f64> {
     let plan = plan(ir, true).expect("a plan");
     plan.off_curve
@@ -291,7 +276,6 @@ fn an_edge_with_a_vertex_off_its_conic_runs_to_the_foot_of_the_vertex() {
         assert_eq!(off_curve(&trimmed).len(), 1);
         assert_range(planned_range(trimmed, true), [0.0, sweep], false);
     }
-    // The foot of the second vertex lies past the end of the trim.
     let past = [on_circle(0.0), on_circle(FRAC_PI_2 + 0.2)];
     let trimmed = unranged_on_trim(unit_circle(), [0.0, FRAC_PI_2], true, &past);
     assert_eq!(off_curve(&trimmed).len(), 1);
@@ -309,7 +293,6 @@ fn a_parabola_edge_runs_between_its_vertices_in_each_direction() {
         )
         .expect("parabola"),
     );
-    // The point at the parameter `t` is `(t² / 2, t)`.
     let at = |t: f64| Point3::new(0.5 * t * t, t, 0.0);
     let ends = [at(1.0), at(3.0)];
     let back = [ends[1], ends[0]];

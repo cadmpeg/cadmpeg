@@ -47,7 +47,6 @@ const V5_TEXT_EXTRA: Uuid = Uuid::from_canonical([
     0xd9, 0x04, 0x90, 0xa5, 0xdb, 0x86, 0x49, 0xf8, 0xbd, 0xa1, 0x90, 0x80, 0xb1, 0xf4, 0xe9, 0x76,
 ]);
 
-/// The supported source grammars, before coordinate-unit admission.
 enum AnnotationClass {
     Modern { leader: bool },
     Legacy { leader: bool },
@@ -202,7 +201,6 @@ impl From<FontSlant> for bool {
     }
 }
 
-/// The display word a V4 text dot carries, one bit per display property.
 #[derive(Debug, Clone, Copy)]
 struct DotDisplay(i32);
 
@@ -414,19 +412,96 @@ fn decode_legacy_annotation(
     Ok(value)
 }
 
-struct V2AnnotationPayload {
-    base: crate::dimensions::V2Annotation,
-    text: Option<V2Text>,
+pub(crate) struct V2AnnotationPayload {
+    pub(crate) base: crate::dimensions::V2Annotation,
+    pub(crate) text: Option<V2Text>,
 }
 
 #[derive(Debug, Serialize)]
-struct V2Text {
+pub(crate) struct V2Text {
     #[serde(rename = "v2_face_name")]
-    face_name: String,
+    pub(crate) face_name: String,
     #[serde(rename = "v2_font_weight")]
-    font_weight: i32,
+    pub(crate) font_weight: i32,
     #[serde(rename = "v2_text_height")]
-    text_height: FiniteReal,
+    pub(crate) text_height: FiniteReal,
+}
+
+/// The record `id` of an annotation of the V2 `class`, without the identity of
+/// its object.
+fn v2_record(
+    id: String,
+    source_offset: u64,
+    class: Uuid,
+    V2AnnotationPayload { base, text }: V2AnnotationPayload,
+) -> AnnotationRecord {
+    let general = class == crate::dimensions::V2_ANNOTATION;
+    let kind = if class == crate::dimensions::V2_LEADER || (general && base.kind == 6) {
+        AnnotationKind::Leader
+    } else if class == crate::dimensions::V2_TEXT_OBJECT || (general && base.kind == 7) {
+        AnnotationKind::Text
+    } else {
+        AnnotationKind::Annotation
+    };
+    let rich_text = crate::dimensions::v2_effective_text(&base);
+    let mut leader_points = Vec::new();
+    if matches!(kind, AnnotationKind::Leader) {
+        leader_points.extend(
+            base.points
+                .into_iter()
+                .map(cadmpeg_ir::units::FiniteVector::finite_components),
+        );
+    }
+    AnnotationRecord {
+        id,
+        source_offset,
+        source_uuid: String::new(),
+        kind,
+        rich_text,
+        plane_origin: base.plane.origin,
+        plane_x_axis: base.plane.xaxis,
+        plane_y_axis: base.plane.yaxis,
+        plane_z_axis: base.plane.zaxis,
+        plane_equation: base.plane.equation,
+        dimstyle_uuid: None,
+        annotation_type: base.kind,
+        text_rectangle_width: FiniteReal::ZERO,
+        text_rotation_radians: FiniteReal::ZERO,
+        horizontal_alignment: 0,
+        vertical_alignment: 0,
+        wrapped: false,
+        horizontal_direction: plane_horizontal_direction(base.plane),
+        allow_text_scaling: false,
+        legacy_text_display_mode: None,
+        legacy_user_text: Some(base.user_text),
+        legacy_user_positioned_text: Some(base.user_positioned_text),
+        legacy_style_index: None,
+        legacy_text_height: None,
+        legacy_justification: None,
+        v2_default_text: Some(base.default_text),
+        v2_text: text,
+        v5_text_extra: None,
+        leader_points,
+        links: Vec::new(),
+    }
+}
+
+/// The presentation of a text or a leader that the V1 record `id` states in the
+/// fields of the V2 `class`.
+pub(crate) fn v1_note(
+    id: String,
+    source_offset: u64,
+    class: Uuid,
+    payload: V2AnnotationPayload,
+) -> Result<pmi::Note, CodecError> {
+    pmi::Source {
+        order: 0,
+        name: "",
+        visible: None,
+        space: Space::Model,
+        layouts: &Layouts::without_pages(),
+    }
+    .annotation(&v2_record(id, source_offset, class, payload))
 }
 
 fn decode_v2_annotation(
@@ -597,27 +672,15 @@ fn decode_v2_annotation_arrow(
     Ok((tail, head))
 }
 
-fn source_key(identity: &crate::objects::SourceIdentity, source_order: usize) -> String {
-    let Some((_, key)) = identity.source_id.rsplit_once('#') else {
-        return format!("record-{source_order:06}");
-    };
-    key.to_owned()
+/// The links, the key, and the object UUID of the record of an annotation.
+fn record_identity(identity: &crate::objects::SourceIdentity) -> (Vec<String>, &str, String) {
+    (
+        vec![identity.record_id().to_string()],
+        &identity.key,
+        format!("{}", identity.object_id),
+    )
 }
 
-fn record_identity(
-    identity: &crate::objects::SourceIdentity,
-    source_order: usize,
-    admitted_key: Option<String>,
-) -> (Vec<String>, String, String) {
-    let key = match admitted_key {
-        Some(key) => key,
-        None => source_key(identity, source_order),
-    };
-    let links = vec![format!("rhino:object:record#{source_order:06}")];
-    (links, key, format!("{}", identity.object_id))
-}
-
-/// Gives up the annotation object `object` at `source_order` for `error`.
 fn annotation_record_dropped(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -626,7 +689,7 @@ fn annotation_record_dropped(
     cause: Cause,
     error: impl std::fmt::Display,
 ) -> Result<GivenUpPart, CodecError> {
-    let source_id = &object.identity.source_id;
+    let record = object.identity.record_id();
     let class_uuid = object.class_uuid;
     let source_offset = object.range.start;
     crate::container::give_up_object_record(
@@ -636,20 +699,17 @@ fn annotation_record_dropped(
         object.range.clone(),
         cause,
         format_args!(
-            "annotation object {source_id} at offset {source_offset} (class {class_uuid}) could not be transferred: {error}"
+            "annotation object {record} at offset {source_offset} (class {class_uuid}) could not be transferred: {error}"
         ),
     )
 }
 
-/// What the annotation objects of a file state, and what reading them cost.
 pub(crate) struct Installed {
     pub(crate) losses: Vec<LossNote>,
     pub(crate) given_up: Vec<GivenUpPart>,
     pub(crate) notes: Vec<pmi::Note>,
 }
 
-/// Projects every supported general annotation into stable native records and
-/// into the presentation it states.
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -675,7 +735,8 @@ pub(crate) fn install(
         let space = Space::of(&object.attributes);
         let source = pmi::Source {
             order: source_order,
-            identity,
+            name: &identity.name,
+            visible: identity.shown(),
             space,
             layouts,
         };
@@ -689,11 +750,6 @@ pub(crate) fn install(
                 format_args!("no physical millimetre binding ({})", binding.label()),
             )?);
             continue;
-        };
-        let mut v2_key = if matches!(&class, AnnotationClass::V2) {
-            Some(source_key(identity, source_order))
-        } else {
-            None
         };
         let mut v5_text_extra = None;
         if matches!(
@@ -749,8 +805,7 @@ pub(crate) fn install(
                     }
                 };
 
-                let (links, key, source_uuid) =
-                    record_identity(identity, source_order, v2_key.take());
+                let (links, key, source_uuid) = record_identity(identity);
                 let record = AnnotationRecord {
                     id: format!("rhino:document:annotation#{key}"),
                     source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
@@ -823,8 +878,7 @@ pub(crate) fn install(
                         .map(cadmpeg_ir::units::FiniteVector::finite_components),
                 );
 
-                let (links, key, source_uuid) =
-                    record_identity(identity, source_order, v2_key.take());
+                let (links, key, source_uuid) = record_identity(identity);
                 let record = AnnotationRecord {
                     id: format!("rhino:document:annotation#{key}"),
                     source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
@@ -888,68 +942,15 @@ pub(crate) fn install(
                         continue;
                     }
                 };
-                let is_leader = object.class_uuid == crate::dimensions::V2_LEADER
-                    || (object.class_uuid == crate::dimensions::V2_ANNOTATION
-                        && value.base.kind == 6);
-                let is_text = object.class_uuid == crate::dimensions::V2_TEXT_OBJECT
-                    || (object.class_uuid == crate::dimensions::V2_ANNOTATION
-                        && value.base.kind == 7);
-                let kind = if is_leader {
-                    AnnotationKind::Leader
-                } else if is_text {
-                    AnnotationKind::Text
-                } else {
-                    AnnotationKind::Annotation
-                };
-                let rich_text = crate::dimensions::v2_effective_text(&value.base);
-                let leader_points = if is_leader {
-                    let mut points = Vec::new();
-                    points.extend(
-                        value
-                            .base
-                            .points
-                            .into_iter()
-                            .map(cadmpeg_ir::units::FiniteVector::finite_components),
-                    );
-                    points
-                } else {
-                    Vec::new()
-                };
-
-                let (links, key, source_uuid) =
-                    record_identity(identity, source_order, v2_key.take());
-                let record = AnnotationRecord {
-                    id: format!("rhino:document:annotation#{key}"),
-                    source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
-                    source_uuid,
-                    kind,
-                    rich_text,
-                    plane_origin: value.base.plane.origin,
-                    plane_x_axis: value.base.plane.xaxis,
-                    plane_y_axis: value.base.plane.yaxis,
-                    plane_z_axis: value.base.plane.zaxis,
-                    plane_equation: value.base.plane.equation,
-                    dimstyle_uuid: None,
-                    annotation_type: value.base.kind,
-                    text_rectangle_width: FiniteReal::ZERO,
-                    text_rotation_radians: FiniteReal::ZERO,
-                    horizontal_alignment: 0,
-                    vertical_alignment: 0,
-                    wrapped: false,
-                    horizontal_direction: plane_horizontal_direction(value.base.plane),
-                    allow_text_scaling: false,
-                    legacy_text_display_mode: None,
-                    legacy_user_text: Some(value.base.user_text),
-                    legacy_user_positioned_text: Some(value.base.user_positioned_text),
-                    legacy_style_index: None,
-                    legacy_text_height: None,
-                    legacy_justification: None,
-                    v2_default_text: Some(value.base.default_text),
-                    v2_text: value.text,
-                    v5_text_extra: None,
-                    leader_points,
-                    links,
-                };
+                let (links, key, source_uuid) = record_identity(identity);
+                let mut record = v2_record(
+                    format!("rhino:document:annotation#{key}"),
+                    cadmpeg_core::decode::u64_from_index(object.range.start),
+                    object.class_uuid,
+                    value,
+                );
+                record.source_uuid = source_uuid;
+                record.links = links;
                 notes.push(source.annotation(&record)?);
                 annotations.push(record);
             }
@@ -977,8 +978,7 @@ pub(crate) fn install(
                     }
                 };
 
-                let (links, key, source_uuid) =
-                    record_identity(identity, source_order, v2_key.take());
+                let (links, key, source_uuid) = record_identity(identity);
                 let record = TextDotRecord {
                     id: format!("rhino:document:text_dot#{key}"),
                     source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
@@ -1009,8 +1009,7 @@ pub(crate) fn install(
                     }
                 };
 
-                let (links, key, source_uuid) =
-                    record_identity(identity, source_order, v2_key.take());
+                let (links, key, source_uuid) = record_identity(identity);
                 arrows.push(AnnotationArrowRecord {
                     id: format!("rhino:document:annotation_arrow#{key}"),
                     source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
@@ -1072,11 +1071,7 @@ mod tests {
 
     fn plane() -> Vec<u8> {
         [
-            1.0, 2.0, 3.0, // origin
-            1.0, 0.0, 0.0, // x axis
-            0.0, 1.0, 0.0, // y axis
-            0.0, 0.0, 1.0, // z axis
-            0.0, 0.0, 1.0, -3.0, // equation
+            1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, -3.0,
         ]
         .into_iter()
         .flat_map(f64::to_le_bytes)
@@ -1225,7 +1220,6 @@ mod tests {
         for coordinate in [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0] {
             arrow.extend(coordinate.to_le_bytes());
         }
-        // Enumerate source UUIDs independently of AnnotationClass::from_uuid.
         let fixtures = [
             (
                 super::TEXT,
@@ -1364,7 +1358,7 @@ mod tests {
                         "rhino:object:record#000000",
                         cadmpeg_ir::unknown::part::Cause::Undecoded,
                     );
-                    assert!(loss.message.contains(&source.identity.source_id));
+                    assert!(loss.message.contains(source.identity.record_id().as_str()));
                     assert!(loss
                         .message
                         .contains(&format!("no physical millimetre binding ({binding_label})")));
@@ -1552,7 +1546,6 @@ mod tests {
             ("one line", 2, Some((Center, Baseline))),
             ("one line", 1 << 16 | 4, Some((Right, Baseline))),
             ("one line", 1 << 17, Some((Left, Middle))),
-            // No justification is top left.
             ("one line", 0, Some((Left, Top))),
             ("two\nlines", 1 << 18 | 1, Some((Left, Top))),
             ("two\nlines", 1 << 16 | 1, None),
@@ -1616,11 +1609,6 @@ mod tests {
             &[],
         )]);
         let source_offset = scan.objects[0].range().start;
-        let source_id = scan.objects[0]
-            .identity()
-            .expect("test object identity")
-            .source_id
-            .clone();
         let mut ir = CadIr::empty();
         let installed = install(
             &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -1640,7 +1628,9 @@ mod tests {
             cadmpeg_ir::unknown::part::record_unreadable_kind()
         );
         assert!(loss.message.contains(&format!("offset {source_offset}")));
-        assert!(loss.message.contains(&source_id));
+        assert!(loss
+            .message
+            .contains("annotation object rhino:object:record#000000 at"));
         assert!(loss
             .message
             .contains("(class 5de6b210-486b-11d4-8014-0010830122f0)"));
@@ -1939,7 +1929,6 @@ mod tests {
         ));
     }
 
-    /// Decodes a legacy annotation whose file unit is ten millimeters.
     #[track_caller]
     fn decode_legacy(
         bytes: &[u8],

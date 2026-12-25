@@ -16,8 +16,6 @@ use crate::pmdc::PmDcReference;
 
 const EPS_PLATE_DIRECTION: f64 = 1.0e-10;
 const EPS_ATTACHMENT_DIRECTION: f64 = 1.0e-10;
-/// Smallest V component of an oblique second attachment direction; a smaller
-/// component leaves the plate plane parallel to the attached face.
 const EPS_OBLIQUE_SECOND_DIRECTION: f64 = 1.0e-6;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,10 +27,6 @@ pub(crate) struct PlateOperands {
     pub(crate) transition: NonNegativeLength,
 }
 
-/// The property layout of an attached plate.
-///
-/// The form fixes the plate property count, the slot that holds the result,
-/// and the paired bend layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlateForm {
     /// 15 properties; slot 6 holds the result surface body.
@@ -43,7 +37,6 @@ pub(crate) enum PlateForm {
 }
 
 impl PlateForm {
-    /// The form with `count` plate properties.
     pub(crate) const fn of_count(count: usize) -> Option<Self> {
         match count {
             15 => Some(Self::Body),
@@ -52,12 +45,10 @@ impl PlateForm {
         }
     }
 
-    /// The form of an attached plate record.
     pub(crate) fn of(source: &PmDcFeature) -> Option<Self> {
         Self::of_count(source.properties.references().len())
     }
 
-    /// The plate slot that holds the result.
     pub(crate) const fn result_slot(self) -> usize {
         match self {
             Self::Body => 6,
@@ -65,7 +56,6 @@ impl PlateForm {
         }
     }
 
-    /// The paired bend slot that holds the result.
     pub(crate) const fn bend_result_slot(self) -> usize {
         match self {
             Self::Body => 5,
@@ -73,7 +63,6 @@ impl PlateForm {
         }
     }
 
-    /// The paired bend property count.
     pub(crate) const fn bend_count(self) -> usize {
         match self {
             Self::Body => 9,
@@ -319,12 +308,6 @@ pub(crate) fn plate<'a>(
     let first_along_u = along_u.abs() >= 1.0 - EPS_ATTACHMENT_DIRECTION;
     let first_along_v = along_v_axis.abs() >= 1.0 - EPS_ATTACHMENT_DIRECTION;
     require(first_along_u || first_along_v, PlateRefusal::FirstDirection)?;
-    // The second direction is perpendicular to the first direction. When the
-    // first direction follows U, the second direction has a positive component
-    // along V (or is antiparallel to V when the first direction reverses U).
-    // When the first direction follows V, the second direction has a positive
-    // component along `normal x first_direction` (in the sketch plane, orthogonal
-    // to the bend line).
     let along_v = second_direction.as_raw().dot(*v_axis.as_raw());
     let first_reversed = along_u < 0.0;
     let along_in_plane = second_direction
@@ -494,8 +477,6 @@ fn corner<'a>(
     else {
         return false;
     };
-    // The corner child feature owns these values; the plate only requires the
-    // shared control to be well formed.
     [*control, *option]
         .iter()
         .all(|reference| property(*reference).and_then(boolean).is_some())
@@ -507,11 +488,6 @@ fn corner<'a>(
             .all(|reference| length(*reference).is_some_and(|value| value.get() >= 0.0))
 }
 
-/// The attachment control that `plate` and `bend` share, where the plate
-/// stores no attachment selection and the bend joins its wall to the sheet:
-/// plate slots 5 and 9 to 14, and slot 6 of the 17-property form, are null, and
-/// the bend repeats the edge collection, thickness, attachment control, and
-/// result of the plate and the radius of that control.
 pub(crate) fn unattached_bend<'a>(
     plate: &PmDcFeature,
     bend: &PmDcFeature,
@@ -553,8 +529,6 @@ pub(crate) fn unattached_bend<'a>(
     }
 }
 
-/// The relief and transition records of a bend whose plate has none. Their
-/// width and minimum remnant repeat the attachment control of the bend.
 pub(crate) fn bend_controls<'a>(
     bend: &PmDcFeature,
     style: Option<&Style>,
@@ -584,8 +558,6 @@ pub(crate) fn bend_controls<'a>(
     })
 }
 
-/// The save-version major whose 11-property bend stores scalar 0 without a
-/// state in slot 8.
 const COLLECTION_BEND_UNSTATED_CONTROL_VERSION: u8 = 20;
 
 pub(crate) fn bend<'a>(
@@ -624,8 +596,6 @@ pub(crate) fn bend<'a>(
     }
 }
 
-/// Whether the 11-property bend repeats the operands of a 17-property plate
-/// and names `radius` in slot 1 and `thickness` in slot 2.
 pub(crate) fn collection_bend<'a>(
     plate: &PmDcFeature,
     bend: &PmDcFeature,
@@ -661,14 +631,9 @@ pub(crate) fn collection_bend<'a>(
 #[cfg(test)]
 mod tests;
 
-/// The slot of the 17-property plate that holds the joined-edge collection of
-/// a plate-and-bend face record.
 pub(crate) const JOINED_EDGE_SLOT: usize = 5;
-/// The slot of the attachment selection list.
 pub(crate) const SELECTION_LIST_SLOT: usize = 12;
 
-/// The plate slot that holds the attachment selection: the slot-12 list, or
-/// the slot-5 joined-edge collection of a 17-property plate with a null slot 12.
 pub(crate) fn selection_slot(source: &PmDcFeature) -> usize {
     let slots = source.properties.references();
     if PlateForm::of(source) == Some(PlateForm::Collection)

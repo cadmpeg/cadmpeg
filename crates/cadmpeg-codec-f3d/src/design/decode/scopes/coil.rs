@@ -41,11 +41,12 @@ use crate::records::recipes::ConstructionRecipe;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
+mod slotted;
+
 /// Frame length of the ten-reference `CoilPrimitive` form with compact
 /// discriminator lanes.
 const TEN_REFERENCE_COMPACT_FRAME: usize = 466;
 
-/// Ordered reference counts of the compact `CoilPrimitive` form.
 const COMPACT_COIL_REFERENCE_COUNTS: [usize; 2] = [7, 8];
 
 /// Decode the fixed discriminator block of the closed Coil scope forms.
@@ -502,6 +503,19 @@ pub(super) fn exact_coil_discriminators(
     kind: &scope::DesignFeatureKind,
     reference_members: &[u32],
 ) -> Option<CoilDiscriminators> {
+    fixed_lane_discriminators(bytes, start, paired_at, kind, reference_members).or_else(|| {
+        slotted::read(bytes, start, paired_at, kind, reference_members)
+            .map(|coil| coil.discriminators)
+    })
+}
+
+fn fixed_lane_discriminators(
+    bytes: &[u8],
+    start: usize,
+    paired_at: usize,
+    kind: &scope::DesignFeatureKind,
+    reference_members: &[u32],
+) -> Option<CoilDiscriminators> {
     if let Some((frame_length, shift)) =
         long_coil_frame(bytes, start, paired_at, kind, reference_members)
     {
@@ -676,8 +690,6 @@ fn exact_ten_reference_compact_coil(
     .unwrap_or(false)
 }
 
-/// The distance of the fields of a long Coil prologue from those of the
-/// unprefixed form: zero for the unprefixed prologue, four for the prefixed one.
 fn long_coil_shift(bytes: &[u8], start: usize) -> Option<usize> {
     let at = |offset: usize| start.checked_add(offset);
     let boolean = |offset: usize| {
@@ -697,8 +709,6 @@ fn long_coil_shift(bytes: &[u8], start: usize) -> Option<usize> {
     .then_some(coil_prefixed_long::OPERATION - coil_long::OPERATION)
 }
 
-/// The frame length and prologue shift of a scope that has the ten-reference
-/// long Coil envelope.
 fn long_coil_frame(
     bytes: &[u8],
     start: usize,
@@ -718,8 +728,6 @@ fn long_coil_frame(
         marked_record_reference(bytes, at(coil_long::FIFTH_REFERENCE)?)?,
         marked_record_reference(bytes, at(coil_long::NINTH_REFERENCE)?)?,
     ];
-    // The body-target group and its member precede or follow the other eight
-    // ordered references, or the table holds no target group.
     let orders: &[[usize; 2]] = if reference_members.len() == 10 {
         &[[4, 8], [2, 6]]
     } else {
@@ -811,8 +819,6 @@ fn exact_long_coil_discriminators(
     Some(CoilDiscriminators {
         operation,
         operation_offset: u64::try_from(operation_at).ok()?,
-        // The long form has no extent selector. Its exact owned parameter set
-        // supplies the mode after the scope is parsed.
         extent: None,
         section,
         section_offset,
@@ -835,7 +841,19 @@ fn exact_long_coil_matrix(bytes: &[u8], start: usize) -> bool {
         && values[15] == 1.0
 }
 
-pub(super) fn exact_long_coil_transform(
+/// The matrix that a Coil scope stores itself.
+pub(super) fn exact_scope_coil_transform(
+    bytes: &[u8],
+    start: usize,
+    paired_at: usize,
+    kind: &scope::DesignFeatureKind,
+    reference_members: &[u32],
+) -> Option<coil::DesignCoilTransform> {
+    exact_long_coil_transform(bytes, start, paired_at, kind, reference_members)
+        .or_else(|| slotted::read(bytes, start, paired_at, kind, reference_members)?.transform)
+}
+
+fn exact_long_coil_transform(
     bytes: &[u8],
     start: usize,
     paired_at: usize,

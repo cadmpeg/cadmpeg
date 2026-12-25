@@ -18,10 +18,6 @@ use cadmpeg_ir::report::{
 };
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one `.sldprt` transfer loss.
-///
-/// Variants are grouped by the record family whose transfer degraded. The
-/// string form (via [`SldprtLossCode::code`]) is the stable contract.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum SldprtLossCode {
@@ -323,6 +319,8 @@ pub(crate) enum SldprtLossCode {
     SplitBodySourceValueKept,
     /// Thin revolve dimensions use the wall-length reading; wall controls remain native.
     FeatureThinRevolveRetained,
+    /// The length that a thin extrusion gives for the corners of its wall is a native option.
+    FeatureThinCornerRadiusRetained,
     /// Native feature-input operation object does not bind uniquely to a feature.
     FeatureInputObjectUnbound,
     /// A solid-body transmit remains in its native feature-input or stock-body section.
@@ -1209,7 +1207,6 @@ pub(crate) enum SldprtLossCode {
 }
 
 impl SldprtLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
@@ -1332,6 +1329,7 @@ impl SldprtLossCode {
             Self::SplitBodyDocumentsInferred => "feature.split-body-documents-inferred",
             Self::SplitBodySourceValueKept => "feature.split-body-source-value-kept",
             Self::FeatureThinRevolveRetained => "feature.thin-revolve-retained",
+            Self::FeatureThinCornerRadiusRetained => "feature.thin-corner-radius-retained",
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
             Self::FeatureInputSupportFaceRetained => "feature.input-support-face-retained",
@@ -1663,7 +1661,6 @@ impl SldprtLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -1819,6 +1816,7 @@ impl SldprtLossCode {
             | Self::SplitBodyDocumentsInferred
             | Self::SplitBodySourceValueKept
             | Self::FeatureThinRevolveRetained
+            | Self::FeatureThinCornerRadiusRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputSupportFaceRetained
             | Self::FeatureInputObjectUnbound
@@ -2440,6 +2438,7 @@ impl SldprtLossCode {
             | Self::SplitBodyDocumentsInferred
             | Self::SplitBodySourceValueKept
             | Self::FeatureThinRevolveRetained
+            | Self::FeatureThinCornerRadiusRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputSupportFaceRetained
             | Self::FeatureInputObjectUnbound
@@ -2493,7 +2492,6 @@ impl SldprtLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(
@@ -2513,21 +2511,14 @@ impl SldprtLossCode {
         }
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `sldprt/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
 }
 
-/// Instances an aggregated loss note names before it only counts the rest.
 pub(crate) const NAMED_INSTANCES_PER_NOTE: usize = 8;
 
-/// A count of affected instances that keeps the first
-/// [`NAMED_INSTANCES_PER_NOTE`] names for one aggregated loss note.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct NamedCount {
     count: usize,
@@ -2568,12 +2559,6 @@ impl std::fmt::Display for NamedCount {
     }
 }
 
-/// One refused spline lane, named by the record that stated it.
-///
-/// `record` names the instance: the attribute id, coedge id, edge id or face
-/// attribute of the record whose lanes do not pair, followed by the pairing's
-/// own refusal. The B-rep model carries the absence of one carrier, so the
-/// refusal is a loss and the decode continues.
 pub(crate) fn spline_lane_refusal(record: impl std::fmt::Display) -> LossNote {
     let message = format!(
         "{record}; the carrier is not emitted and the entities that reference it fall back \
@@ -2582,10 +2567,8 @@ pub(crate) fn spline_lane_refusal(record: impl std::fmt::Display) -> LossNote {
     SldprtLossCode::GeometrySplineLanesUnpaired.note(message)
 }
 
-/// Number of names that one loss message lists before it counts the rest.
 const NAMED_PER_NOTE: usize = 8;
 
-/// The first [`NAMED_PER_NOTE`] of `names`, then the count of the rest.
 pub(crate) fn named<S: AsRef<str>>(names: &[S]) -> String {
     let mut text = names
         .iter()
@@ -2632,7 +2615,6 @@ mod tests {
         );
     }
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = SldprtLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -2759,6 +2741,7 @@ mod tests {
                 "feature.split-body-documents-inferred",
                 "feature.split-body-source-value-kept",
                 "feature.thin-revolve-retained",
+                "feature.thin-corner-radius-retained",
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
                 "feature.input-support-face-retained",
@@ -3049,7 +3032,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
@@ -3067,7 +3049,6 @@ mod tests {
         }
     }
 
-    /// The note builder fixes severity from the codec-specific code.
     #[test]
     fn note_takes_severity_from_the_code() {
         for code in SldprtLossCode::ALL {

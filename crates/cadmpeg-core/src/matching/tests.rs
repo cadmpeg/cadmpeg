@@ -13,7 +13,6 @@ fn only(choices: &[Vec<i64>]) -> Option<Vec<i64>> {
         .map(Matching::into_partners)
 }
 
-/// Each way to give the items distinct partners, by trial of all of them.
 fn all(choices: &[Vec<i64>], taken: &mut Vec<i64>, ways: &mut Vec<Vec<i64>>) {
     let Some(partners) = choices.get(taken.len()) else {
         ways.push(taken.clone());
@@ -66,8 +65,6 @@ fn one_free_partner_or_one_ring_is_another_matching() {
 
 #[test]
 fn every_small_choice_agrees_with_a_trial_of_all_ways() {
-    // Four items, and for each the subset of five partners that three bits
-    // and the item number select.
     for code in 0..4096_usize {
         let choices = (0..4)
             .map(|item| {
@@ -81,7 +78,15 @@ fn every_small_choice_agrees_with_a_trial_of_all_ways() {
         let mut ways = Vec::new();
         all(&choices, &mut Vec::new(), &mut ways);
         match found(&choices) {
-            Some(matching) => assert!(ways.contains(&matching.into_partners()), "{choices:?}"),
+            Some(matching) => {
+                let possible = matching.possible(|item| choices[item].iter().copied());
+                for (item, partners) in choices.iter().enumerate() {
+                    let mut taken = partners.clone();
+                    taken.retain(|partner| ways.iter().any(|way| way[item] == *partner));
+                    assert_eq!(possible[item], taken, "{choices:?}");
+                }
+                assert!(ways.contains(&matching.into_partners()), "{choices:?}");
+            }
             None => assert!(ways.is_empty(), "{choices:?}"),
         }
         let single = if let [way] = ways.as_slice() {
@@ -95,7 +100,6 @@ fn every_small_choice_agrees_with_a_trial_of_all_ways() {
 
 #[test]
 fn a_long_chain_of_exchanges_needs_no_recursion() {
-    // Item `n` can take partners `n` and `n + 1`, and the last item only 0.
     let count = 20_000_i64;
     let mut choices = (0..count)
         .map(|item| vec![item, item + 1])

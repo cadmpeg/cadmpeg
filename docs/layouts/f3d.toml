@@ -27796,7 +27796,7 @@ name = "local_component_occurrence_identity_tail"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/components.rs"
 kind = "byte"
 section = "3.1"
-anchor = "The identity frame has flag `1`, ordinal one, and no matrix"
+anchor = "The identity frame has flag `1` and no matrix"
 size = 20
 note = "Offsets are relative to the end of the 209-byte prefix; the identity frame is 229 bytes."
 
@@ -38675,6 +38675,44 @@ anchor = "The indexed record named by the first Align prefix reference is its co
 value = [0, 0, 0, 0, 0, 0, 0, 0]
 
 [[record]]
+name = "sketch_null_compact_member_head"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The null-reference compact head record is 24 bytes"
+size = 24
+note = "Offsets are relative to the indexed head-placement header."
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "The indexed header precedes the placement fields."
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "It stores ten zero bytes after its indexed header"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "flags"
+offset = 21
+type = "bytes[2]"
+source = "spec"
+anchor = "`01 00` at offsets 21 and 22"
+value = [1, 0]
+
+[[record.field]]
+name = "closing_reference"
+offset = 23
+type = "u8"
+source = "spec"
+anchor = "a one-byte null closing reference at offset 23"
+value = 0
+
+[[record]]
 name = "sketch_null_explicit_member_head"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
 kind = "byte"
@@ -46722,6 +46760,95 @@ source = "spec"
 anchor = "the source-placement count follows that reference at offset 36"
 
 [[record]]
+name = "component_pattern_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The prologue of a rectangular or circular component-pattern scope"
+size = 26
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "Eleven zero bytes follow the indexed header"
+
+[[record.gap]]
+offset = 11
+size = 11
+note = "Eleven zero bytes follow the indexed header."
+
+[[record.field]]
+name = "step_count"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "the u32 step count is at offset 22"
+
+[[record]]
+name = "component_pattern_prefix_flagged"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The prologue of a rectangular or circular component-pattern scope"
+size = 30
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "nine zero bytes follow the header"
+
+[[record.gap]]
+offset = 11
+size = 9
+note = "Nine zero bytes follow the indexed header."
+
+[[record.field]]
+name = "extension_flag"
+offset = 20
+type = "u8"
+value = 1
+source = "spec"
+anchor = "`u8 1` is at offset 20 and five zero bytes follow it"
+
+[[record.gap]]
+offset = 21
+size = 5
+note = "Five zero bytes follow the extension flag."
+
+[[record.field]]
+name = "step_count"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "the u32 step count is at offset 26"
+
+[[record]]
+name = "component_pattern_copy_entry"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A u32 entry count and the entries follow the component-pattern steps"
+size = 12
+
+[[record.field]]
+name = "key"
+offset = 0
+type = "u64"
+source = "spec"
+anchor = "stores the u64 instance key at offset 0"
+
+[[record.field]]
+name = "pair_count"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "a u32 pair count at offset 8"
+
+[[record]]
 name = "derived_instance_source_entry_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/derived_instance.rs"
 kind = "byte"
@@ -51730,7 +51857,7 @@ kind = "byte"
 section = "Records of a Sketch item"
 anchor = "the u32 sketch word"
 size = 15
-note = "Offsets are relative to the end of the dimension-frame run. The `X` references follow. The offsets hold when every reference is the eleven-byte same-segment form or the one-byte null reference; a fifteen-byte cross-segment reference moves every later offset by four bytes."
+note = "The form with the identity marker `1`. Offsets are relative to the end of the dimension-frame run. The `X` references follow. The offsets hold when every reference is the eleven-byte same-segment form or the one-byte null reference; a fifteen-byte cross-segment reference moves every later offset by four bytes."
 
 [[record.field]]
 name = "zero_byte"
@@ -51759,14 +51886,14 @@ name = "flag"
 offset = 9
 type = "u8"
 source = "spec"
-anchor = "a u8 `0` or `1`, `u8 1`, the u32 count `X`"
+anchor = "a u8 `0` or `1`, the component placement, the u32 count `X`"
 
 [[record.field]]
 name = "marker"
 offset = 10
 type = "u8"
 source = "spec"
-anchor = "a u8 `0` or `1`, `u8 1`, the u32 count `X`"
+anchor = "Marker `u8 1` states the identity"
 value = 1
 
 [[record.field]]
@@ -51774,7 +51901,66 @@ name = "x_count"
 offset = 11
 type = "u32"
 source = "spec"
-anchor = "a u8 `0` or `1`, `u8 1`, the u32 count `X`"
+anchor = "a u8 `0` or `1`, the component placement, the u32 count `X`"
+
+[[record]]
+name = "sketch_item_container_placed_words"
+kind = "byte"
+section = "Records of a Sketch item"
+anchor = "Marker `u8 0` is followed by the row-major 4×4 f64 matrix"
+size = 143
+note = "The form with the identity marker `0`. Offsets are relative to the end of the dimension-frame run. The `X` references follow. The offsets hold when every reference is the eleven-byte same-segment form or the one-byte null reference; a fifteen-byte cross-segment reference moves every later offset by four bytes."
+
+[[record.field]]
+name = "zero_byte"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "Then follow a zero byte, a u32 `0` or `1`, the u32 sketch word"
+value = 0
+
+[[record.field]]
+name = "word"
+offset = 1
+type = "u32"
+source = "spec"
+anchor = "Then follow a zero byte, a u32 `0` or `1`, the u32 sketch word"
+
+[[record.field]]
+name = "sketch_word"
+offset = 5
+type = "u32"
+source = "spec"
+anchor = "The sketch word is `6` or `7` in the `EntityGenesis` form"
+
+[[record.field]]
+name = "flag"
+offset = 9
+type = "u8"
+source = "spec"
+anchor = "a u8 `0` or `1`, the component placement, the u32 count `X`"
+
+[[record.field]]
+name = "identity_marker"
+offset = 10
+type = "u8"
+source = "spec"
+anchor = "Marker `u8 0` is followed by the row-major 4×4 f64 matrix"
+value = 0
+
+[[record.field]]
+name = "component_placement"
+offset = 11
+type = "f64[16]"
+source = "spec"
+anchor = "Marker `u8 0` is followed by the row-major 4×4 f64 matrix"
+
+[[record.field]]
+name = "x_count"
+offset = 139
+type = "u32"
+source = "spec"
+anchor = "a u8 `0` or `1`, the component placement, the u32 count `X`"
 
 [[record]]
 name = "sketch_item_container_close_null"

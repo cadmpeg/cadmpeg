@@ -340,6 +340,12 @@ continues to fail the boundary-order check. Native records retain the non-bounda
 A synthetic text BRep test covers a face with no wire on a plane. The face is partial with no
 loop, and `topology.face-boundary-unstated` names it.
 
+## Faces with no surface and no triangulation
+
+A synthetic text BRep test covers a shell with one face on a plane and two faces that state neither
+a surface nor a triangulation. The first face transfers, the shells of the others are marked, and
+`topology.face-surface-unstated` names each face.
+
 ## Faces that enclose no area
 
 A synthetic text BRep test covers a cylinder face whose one wire uses a seam edge forward and

@@ -31,6 +31,8 @@ pub(super) struct ReferenceError {
 }
 
 struct TableEntry {
+    /// The position of the row in the table.
+    row: usize,
     name: String,
     dimension: Dimension,
     value: f64,
@@ -43,6 +45,16 @@ struct TableEntry {
 struct ParsedTable {
     entries: Vec<TableEntry>,
     ambiguous: BTreeSet<String>,
+    unread: Vec<UnreadRow>,
+}
+
+/// A table row that states no variable the reader admits.
+struct UnreadRow {
+    /// The position of the row in the table.
+    row: usize,
+    /// The name the row states.
+    name: Option<String>,
+    reason: String,
 }
 
 pub(super) fn is_reference(feature: &Value) -> bool {
@@ -53,7 +65,6 @@ pub(super) fn is_reference(feature: &Value) -> bool {
             .is_some_and(|bt| bt.starts_with("BTMVariableStudioReference"))
 }
 
-/// Each name the features bind, with the number of unsuppressed features that bind it.
 pub(super) fn timeline_defined_names(
     bundle: &Bundle<'_>,
     manifest: &Value,
@@ -73,20 +84,14 @@ pub(super) fn timeline_defined_names(
             let spec = reference_spec(feature);
             if let Some(vars) = &spec.variable_names {
                 for name in vars {
-                    let bound = match &spec.namespace {
-                        Some(ns) => format!("{ns}.{name}"),
-                        None => name.clone(),
-                    };
-                    *names.entry(bound).or_default() += active;
+                    *names.entry(spec.bound(name)).or_default() += active;
                 }
             } else if let Ok(resolved) = find_table(bundle, manifest, folder, prefix, &spec) {
                 if let Ok(table) = parse_table(resolved.table) {
-                    for entry in table.entries {
-                        let bound = match &spec.namespace {
-                            Some(ns) => format!("{ns}.{}", entry.name),
-                            None => entry.name,
-                        };
-                        *names.entry(bound).or_default() += active;
+                    let read = table.entries.into_iter().map(|entry| entry.name);
+                    let unread = table.unread.into_iter().filter_map(|row| row.name);
+                    for name in read.chain(unread) {
+                        *names.entry(spec.bound(&name)).or_default() += active;
                     }
                 }
             }
@@ -119,10 +124,7 @@ pub(super) fn load_local_table(
     for dup in &parsed.ambiguous {
         if !timeline_names.contains_key(dup) {
             history.unresolved.insert(dup.clone());
-            sources
-                .ambiguous_variables
-                .entry(dup.clone())
-                .or_insert(None);
+            sources.unbound_variables.entry(dup.clone()).or_insert(None);
             report.push_coded(
                 dup,
                 OnshapeLossCode::VariableAmbiguous,
@@ -130,7 +132,25 @@ pub(super) fn load_local_table(
             );
         }
     }
-    for (index, entry) in parsed.entries.into_iter().enumerate() {
+    for UnreadRow { row, name, reason } in parsed.unread {
+        report.push_coded(
+            name.as_deref().unwrap_or(&path),
+            OnshapeLossCode::RecordMalformed,
+            format!("{path}: {reason}; omitted the row"),
+        );
+        let Some(name) = name else {
+            continue;
+        };
+        if !parsed.ambiguous.contains(&name) {
+            sources.variable_rows.insert(name.clone(), row);
+        }
+        if !timeline_names.contains_key(&name) {
+            history.unresolved.insert(name.clone());
+            sources.unbound_variables.entry(name).or_insert(None);
+        }
+    }
+    for entry in parsed.entries {
+        let index = entry.row;
         if parsed.ambiguous.contains(&entry.name) {
             continue;
         }
@@ -191,7 +211,7 @@ pub(super) struct ReferenceContext<'a> {
 pub(super) struct ReferenceState<'a> {
     pub(super) history: &'a mut History,
     pub(super) staged: &'a mut super::history::Staged,
-    pub(super) ambiguous: &'a mut BTreeMap<String, Option<usize>>,
+    pub(super) unbound: &'a mut BTreeMap<String, Option<usize>>,
     pub(super) report: &'a mut Report,
 }
 
@@ -212,7 +232,7 @@ pub(super) fn map_reference(
     } = ctx;
     let history = &mut *state.history;
     let staged = &mut *state.staged;
-    let ambiguous = &mut *state.ambiguous;
+    let unbound = &mut *state.unbound;
     let report = &mut *state.report;
     let spec = reference_spec(feature);
     account_reference_usage(feature, usage);
@@ -221,37 +241,78 @@ pub(super) fn map_reference(
         code: OnshapeLossCode::RecordMalformed,
         reason,
     })?;
-    let mut ambiguous_here = Vec::new();
     let owner = parameter::owner(feature_native).map_err(|reason| ReferenceError {
         code: OnshapeLossCode::RecordMalformed,
         reason,
     })?;
-    let mut batch_seen = BTreeSet::new();
-    let timeline = Some(ordinal);
-    for (index, entry) in parsed.entries.into_iter().enumerate() {
-        if let Some(filter) = &spec.variable_names {
-            if !filter.iter().any(|name| name == &entry.name) {
-                continue;
-            }
+    for row in &parsed.unread {
+        if row.name.is_none() && spec.variable_names.is_none() {
+            report.push_coded(
+                feature_native,
+                OnshapeLossCode::RecordMalformed,
+                format!("{}; omitted from the variable studio reference", row.reason),
+            );
         }
-        let bound_name = match &spec.namespace {
-            Some(ns) => format!("{ns}.{}", entry.name),
-            None => entry.name.clone(),
+    }
+    let mut batch_seen = BTreeSet::new();
+    let mut refused = Vec::new();
+    let mut refuse = |history: &mut History, bound_name: String, code, reason: String| {
+        report.push_coded(&bound_name, code, reason);
+        if !suppressed {
+            history.unresolved.insert(bound_name.clone());
+            unbound.entry(bound_name.clone()).or_insert(Some(ordinal));
+            refused.push((code, bound_name));
+        }
+    };
+    let listed: BTreeSet<&str> = parsed
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .chain(parsed.unread.iter().filter_map(|row| row.name.as_deref()))
+        .collect();
+    let named: BTreeSet<&str> = spec
+        .variable_names
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    for name in named.difference(&listed) {
+        refuse(
+            history,
+            spec.bound(name),
+            OnshapeLossCode::ExternalMemberMissing,
+            format!("variable studio reference {feature_native} names variable {name:?}, which the captured table does not list"),
+        );
+    }
+    for UnreadRow { name, reason, .. } in &parsed.unread {
+        let Some(name) = name.as_deref().filter(|name| spec.selects(name)) else {
+            continue;
         };
+        refuse(
+            history,
+            spec.bound(name),
+            OnshapeLossCode::RecordMalformed,
+            format!("{reason}; omitted from variable studio reference {feature_native}"),
+        );
+    }
+    for entry in parsed.entries {
+        if !spec.selects(&entry.name) {
+            continue;
+        }
+        let bound_name = spec.bound(&entry.name);
         if parsed.ambiguous.contains(&entry.name)
             || !batch_seen.insert(bound_name.clone())
             || (!suppressed && history.variables().any(|p| p.name == bound_name))
         {
             if !suppressed {
-                history.unresolved.insert(bound_name.clone());
-                ambiguous.entry(bound_name.clone()).or_insert(timeline);
-                ambiguous_here.push(bound_name.clone());
-                report.push_coded(
-                    &bound_name,
+                let reason = format!(
+                    "variable {bound_name:?} is ambiguous in variable studio reference {feature_native}; left unresolved"
+                );
+                refuse(
+                    history,
+                    bound_name,
                     OnshapeLossCode::VariableAmbiguous,
-                    format!(
-                        "variable {bound_name:?} is ambiguous in variable studio reference {feature_native}; left unresolved"
-                    ),
+                    reason,
                 );
             }
             continue;
@@ -259,6 +320,9 @@ pub(super) fn map_reference(
         let Ok(param_id) = parameter::mint(&format!("{feature_native}:{bound_name}")) else {
             continue;
         };
+        if !suppressed {
+            history.unresolved.remove(&bound_name);
+        }
         let parameter = Parameter {
             id: param_id,
             owner: Some(owner.clone()),
@@ -279,17 +343,18 @@ pub(super) fn map_reference(
                     source_name: entry.name,
                 }),
             },
-            row: Row::new(&entry.raw_row, entry.dimension, ordinal, index)
+            row: Row::new(&entry.raw_row, entry.dimension, ordinal, entry.row)
                 .with_value(Some(entry.value)),
         };
         staged.parameters.push(parameter);
     }
-    if !ambiguous_here.is_empty() && staged.parameters.is_empty() {
+    if let Some(&(code, _)) = refused.first().filter(|_| staged.parameters.is_empty()) {
+        let names: Vec<_> = refused.into_iter().map(|(_, name)| name).collect();
         return Err(ReferenceError {
-            code: OnshapeLossCode::VariableAmbiguous,
+            code,
             reason: format!(
-                "variable studio reference {feature_native} introduces ambiguous variables: {}",
-                ambiguous_here.join(", ")
+                "variable studio reference {feature_native} binds none of its variables: {}",
+                names.join(", ")
             ),
         });
     }
@@ -316,6 +381,23 @@ struct ReferenceSpec {
     element_id: Option<String>,
     namespace: Option<String>,
     variable_names: Option<Vec<String>>,
+}
+
+impl ReferenceSpec {
+    /// Whether the reference takes the variable `name` of its table.
+    fn selects(&self, name: &str) -> bool {
+        self.variable_names
+            .as_ref()
+            .is_none_or(|names| names.iter().any(|selected| selected == name))
+    }
+
+    /// The name that the variable `name` of the table has in this studio.
+    fn bound(&self, name: &str) -> String {
+        match &self.namespace {
+            Some(namespace) => format!("{namespace}.{name}"),
+            None => name.to_owned(),
+        }
+    }
 }
 
 struct ResolvedTable<'a> {
@@ -506,7 +588,6 @@ fn find_table<'a>(
             table,
         });
     }
-    // Empty document/reference fields or matching root document -> local or same-document.
     let Some(elem) = spec.element_id.as_deref() else {
         let local_path = format!("{prefix}/variables.json");
         let table = bundle.json(&local_path).map_err(|_| ReferenceError {
@@ -565,6 +646,8 @@ fn find_table<'a>(
     })
 }
 
+/// The rows of a captured variable table. A row that does not read costs only
+/// itself.
 fn parse_table(response: &Value) -> Result<ParsedTable, String> {
     let rows_list: Vec<&Value> = if let Some(items) = response.as_array() {
         let mut out = Vec::new();
@@ -581,29 +664,45 @@ fn parse_table(response: &Value) -> Result<ParsedTable, String> {
     } else {
         return Err("the variable table response has no variables array".into());
     };
-    let mut by_name: BTreeMap<String, usize> = BTreeMap::new();
+    let mut names = BTreeSet::new();
     let mut ambiguous = BTreeSet::new();
     let mut entries = Vec::new();
-    for row in rows_list {
+    let mut unread = Vec::new();
+    for (index, row) in rows_list.into_iter().enumerate() {
         let name = row
             .get("name")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or("a variable table row has no name")?
-            .to_owned();
-        if by_name.contains_key(&name) {
-            ambiguous.insert(name);
+            .filter(|s| !s.is_empty());
+        let Some(name) = name else {
+            unread.push(UnreadRow {
+                row: index,
+                name: None,
+                reason: format!("variable table row {index} has no name"),
+            });
+            continue;
+        };
+        if !names.insert(name) {
+            ambiguous.insert(name.to_owned());
             continue;
         }
-        by_name.insert(name.clone(), entries.len());
-        let entry = parse_entry(name, row)?;
-        entries.push(entry);
+        match parse_entry(name.to_owned(), index, row) {
+            Ok(entry) => entries.push(entry),
+            Err(reason) => unread.push(UnreadRow {
+                row: index,
+                name: Some(name.to_owned()),
+                reason,
+            }),
+        }
     }
-    Ok(ParsedTable { entries, ambiguous })
+    Ok(ParsedTable {
+        entries,
+        ambiguous,
+        unread,
+    })
 }
 
-fn parse_entry(name: String, row: &Value) -> Result<TableEntry, String> {
+fn parse_entry(name: String, index: usize, row: &Value) -> Result<TableEntry, String> {
     let kind_str = row
         .get("type")
         .or_else(|| row.get("variableType"))
@@ -724,6 +823,7 @@ fn parse_entry(name: String, row: &Value) -> Result<TableEntry, String> {
         serde_json::Number::from_f64(stored_scalar).map_or(Value::Null, Value::Number),
     );
     Ok(TableEntry {
+        row: index,
         name,
         dimension,
         value,

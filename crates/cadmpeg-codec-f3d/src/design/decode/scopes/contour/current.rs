@@ -5,6 +5,7 @@ use super::{
     distance_owner, linked_rule, local, typed, unit_vector, CARRIER_GUID, OWNER_GUID, SETTINGS_GUID,
 };
 use crate::design::decode::meta::StreamTypes;
+use crate::design::decode::scopes::as_built_joint_code::flag;
 use crate::design::decode::scopes::parameter_scope::ParameterScopeSources;
 use crate::design::decode::scopes::shared_frames::zeros;
 use crate::layout::sheet_metal_contour_v7_prefix as prefix;
@@ -20,9 +21,7 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
 
-/// The version of the scope type whose frame this module reads.
 pub(super) const VERSION: u32 = 7;
-/// The type of the record that binds a bend radius of the feature's own.
 const BEND_RADIUS_OVERRIDE_GUID: &str = "9C4242C5-68AE-4C93-B839-AA1989258D06";
 const GROUP_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 /// The zero run, the LP-UTF16 UUID and the three zero bytes between the last
@@ -30,21 +29,11 @@ const GROUP_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 const CLOSING_ZERO_RUN: usize = 8;
 const UUID_UNITS: u32 = 36;
 const CLOSING_ZERO_BYTES: usize = 3;
-/// The flip byte, five owner slots and the form word, which are zero in a
-/// contour flange.
 const EDGE_CONTROLS_LEN: usize = 10;
 const DIRECTION_LEN: usize = 24;
 
 fn word(view: &mut View<'_>, expected: u32) -> Option<()> {
     (view.u32_le()? == expected).then_some(())
-}
-
-fn flag(view: &mut View<'_>) -> Option<bool> {
-    match view.u8()? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    }
 }
 
 /// The member of the profile group, the record that lists its curves, and the
@@ -114,8 +103,6 @@ fn profile_curves(
     view.is_empty().then_some(curves)
 }
 
-/// Read the operation of `scope` from its indexed header to its reference
-/// count. Every byte of the frame has one place in the grammar.
 pub(super) fn operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -193,7 +180,6 @@ pub(super) fn operation(
         value: PositiveReal::new(view.f64_le()?)?,
     };
     word(&mut view, 2)?;
-    // A zero word, two null references and an empty result run.
     zeros(&mut view, 10)?;
     word(&mut view, 1)?;
     let profile_group = local(&mut view, types, Some(GROUP_GUID)).filter(member)?;

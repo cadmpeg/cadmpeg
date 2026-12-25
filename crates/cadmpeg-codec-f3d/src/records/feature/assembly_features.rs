@@ -14,20 +14,14 @@ use std::num::NonZeroU32;
 
 pub(crate) const OCCURRENCE_PLACEMENT_TYPE_GUID: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 pub(crate) const DERIVED_INSTANCE_RELATION_TYPE_GUID: &str = "2D6E13A1-BBEF-4FB3-9277-00D99F634136";
-/// Whether a 261-byte `Component Insert` scope of this primary class can be
-/// the identity frame that stores the 272-byte prefix. The class-keyed compact
-/// identity generations own the other 261-byte frames.
 pub(crate) fn legacy_identity_insert_class(class_tag: &str) -> bool {
     !matches!(class_tag, "296" | "410" | "414" | "426" | "434")
 }
 
-/// Frame length of the typed-reference `Component Insert` scope.
 pub(crate) const TYPED_COMPONENT_INSERT_FRAME_LENGTH: u64 = 584;
 
-/// The scope tail of the typed `Component Insert` frame.
 const TYPED_INSERT_SCOPE_TAIL: u64 = 196;
 
-/// The bytes of a `Component Insert` prologue before the occurrence identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InsertPrologueHead {
     /// Ten zero bytes.
@@ -38,9 +32,6 @@ pub(crate) enum InsertPrologueHead {
     MarkedShifted,
 }
 
-/// The fields of a `Component Insert` prologue that select its frames: the
-/// head, the plain or typed relation reference, and the matrix or identity
-/// placement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct InsertPrologueForm {
     pub(crate) head: InsertPrologueHead,
@@ -83,35 +74,24 @@ impl InsertPrologueForm {
     }
 }
 
-/// The bytes by which the marked head moves the fields after it, against
-/// the ten-zero head.
 pub(crate) const MARKED_HEAD_SHIFT: usize =
     crate::layout::component_insert_identity_scope_compact::OCCURRENCE_IDENTITY
         - crate::layout::component_insert_identity_scope_shifted_prefix::OCCURRENCE_IDENTITY;
 
-/// The byte length of a plain marked reference: `01`, u32 target, six zero
-/// bytes.
 pub(crate) const PLAIN_LOCAL_REFERENCE_LEN: usize =
     crate::layout::component_insert_identity_scope_272_prefix::IDENTITY_MARKERS
         - crate::layout::component_insert_identity_scope_272_prefix::RELATION_REFERENCE;
 
-/// A `Component Insert` frame outside the generation map that the decoder
-/// reads as the frame of the map `read_as`: its stored frame length, its
-/// scope tail and its prologue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct InsertTailForm {
     pub(crate) frame_length: u64,
     pub(crate) tail: u64,
     pub(crate) prologue: InsertPrologueForm,
     pub(crate) read_as: u64,
-    /// The offset of the scope transform in a matrix prologue.
     pub(crate) transform: Option<usize>,
 }
 
 impl InsertTailForm {
-    /// Whether a construction of `scope` fits the frame of the map that this
-    /// form reads it as: the scope matrix at its offset and the carrier
-    /// placement on that frame's side of the role.
     pub(crate) fn admits(
         &self,
         scope: &super::scope::DesignParameterScope,
@@ -137,8 +117,6 @@ impl InsertTailForm {
     }
 }
 
-/// The `Component Insert` frames outside the generation map that the decoder
-/// reads as a frame of the map.
 pub(crate) const INSERT_TAIL_FORMS: [InsertTailForm; 7] = {
     use crate::layout::component_insert_matrix_scope_404_prefix as shifted_matrix;
     use crate::layout::component_insert_scope_283_262_385 as ten_zero_matrix;
@@ -212,8 +190,6 @@ pub(crate) const INSERT_TAIL_FORMS: [InsertTailForm; 7] = {
     ]
 };
 
-/// The entry of [`INSERT_TAIL_FORMS`] that an unlabeled one-reference scope
-/// matches by its stored frame length, scope tail and prologue length.
 pub(crate) fn component_insert_tail_form(
     scope: &super::scope::DesignParameterScope,
 ) -> Option<&'static InsertTailForm> {
@@ -342,7 +318,6 @@ impl Clone for DesignComponentInsertConstruction {
     }
 }
 
-/// Scope-local matrix with an optional equal matrix in the grouped carrier.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignComponentInsertMatrix {
     pub(crate) scope: Located<SketchPlacementMatrix>,
@@ -350,10 +325,6 @@ pub(crate) struct DesignComponentInsertMatrix {
 }
 
 impl DesignComponentInsertConstruction {
-    /// Whether the occurrence moved after the insertion: the scope keeps its
-    /// insertion matrix while the attributed carrier it names keeps another,
-    /// current one (a joint or move placed the occurrence later). The carrier
-    /// then holds the occurrence's pose and the scope matrix is history.
     #[must_use]
     pub(crate) fn carrier_moved(&self) -> bool {
         self.occurrence_key.is_some()
@@ -577,7 +548,6 @@ pub(crate) struct DesignDerivedInstanceConstruction {
 }
 
 impl DesignDerivedInstanceConstruction {
-    /// Whether the source placement run is empty.
     pub(crate) fn places_no_source(&self) -> bool {
         self.placements.is_empty()
     }
@@ -709,11 +679,8 @@ impl DesignDerivedInstanceReference {
     }
 }
 
-/// Owner-entity offset in the identity-placement frame.
 const BASE_OWNER_OFFSET: u64 = 219;
-/// Owner-entity offset in the matrix-placement frame.
 const PLACED_OWNER_OFFSET: u64 = 347;
-/// Bytes of one row-major 4 x 4 f64 matrix.
 const MATRIX_BYTES: u64 = 128;
 /// UTF-16 code units of a hyphenated GUID occurrence key.
 const GUID_KEY_UNITS: usize = 36;
@@ -754,10 +721,8 @@ pub(crate) struct DesignComponentOccurrence {
 }
 
 pub(crate) const OCCURRENCE_OWNER_TYPE_GUID: &str = "904F885E-D859-4755-A7EF-6EBED8732FAD";
-/// Registered type of the record an attributed occurrence's source reference names.
 pub(crate) const OCCURRENCE_SOURCE_TYPE_GUID: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6982";
 
-/// The frame form of a local component-occurrence carrier.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DesignComponentOccurrenceFrame {
     /// The 229-byte identity frame or the 357-byte matrix frame.
@@ -892,30 +857,19 @@ impl Clone for DesignComponentOccurrence {
     }
 }
 
-/// Local occurrence payload before checked frame admission.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignComponentOccurrenceDraft {
-    /// Stable native record identity.
     pub(crate) id: String,
-    /// Indexed-record class carrying this occurrence.
     pub(crate) class_tag: DesignClassTag,
-    /// Indexed carrier record.
     pub(crate) record_index: u32,
-    /// Byte offset of the indexed header.
     pub(crate) byte_offset: u64,
-    /// Referenced component-definition record.
     pub(crate) component_record_index: u64,
-    /// Carrier GUID.
     pub(crate) component_guid: DesignRelaxedGuidText,
-    /// Stable placed-occurrence identity: a GUID or a decimal key.
     pub(crate) occurrence_guid: DesignOccurrenceKey,
-    /// Base occurrence or a placed occurrence with its ordinal and matrix.
     pub(crate) placement: DesignComponentOccurrencePlacement,
-    /// Root entity of the component naming space that contains this occurrence.
     pub(crate) owner_entity: u64,
 }
 
-/// Placement envelope of a local component occurrence.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DesignComponentOccurrencePlacement {
     /// Identity placement of the first occurrence; the frame stores no matrix.
@@ -930,7 +884,6 @@ pub(crate) enum DesignComponentOccurrencePlacement {
 }
 
 impl DesignComponentOccurrence {
-    /// Admit a local occurrence with representable GUID and placement offsets.
     pub(crate) fn try_new(draft: DesignComponentOccurrenceDraft) -> Result<Self, String> {
         if matches!(draft.placement, DesignComponentOccurrencePlacement::Identity { ordinal } if ordinal.get() == 1)
         {
@@ -964,28 +917,12 @@ impl DesignComponentOccurrence {
         })
     }
 
-    /// Whether a class-256 carrier stores this matrix frame at ordinal one. A
-    /// class-256 carrier places a matrix only after its first occurrence;
-    /// every other carrier class can place ordinal one.
     pub(crate) fn is_class_256_first_matrix(&self) -> bool {
         self.class_tag.as_str() == "256"
             && matches!(
                 self.placement,
                 DesignComponentOccurrencePlacement::Explicit { ordinal, .. } if ordinal.get() == 1
             )
-    }
-
-    pub(crate) fn has_unresolved_identity_ordinal(&self) -> bool {
-        matches!(
-            self.frame,
-            DesignComponentOccurrenceFrame::Fixed
-                | DesignComponentOccurrenceFrame::EmptyAttributes
-                | DesignComponentOccurrenceFrame::FixedTyped { .. }
-                | DesignComponentOccurrenceFrame::LeadingFlag(_)
-        ) && matches!(
-            self.placement,
-            DesignComponentOccurrencePlacement::Identity { .. }
-        )
     }
 
     pub(crate) fn with_empty_attributes(mut self) -> Result<Self, String> {
@@ -1021,7 +958,6 @@ impl DesignComponentOccurrence {
         })
     }
 
-    /// The instance name a fixed frame stores, when it is nonempty.
     pub(crate) fn instance_name(&self) -> Option<&str> {
         self.instance_name.as_deref()
     }
@@ -1068,8 +1004,6 @@ impl DesignComponentOccurrence {
         Ok(record)
     }
 
-    /// Frame offset of the owner reference's target. The role is an LP-UTF16
-    /// string, so each of its code units adds two bytes to the empty frame.
     fn typed_owner_offset(
         placement: &DesignComponentOccurrencePlacement,
         separated: bool,
@@ -1096,9 +1030,6 @@ impl DesignComponentOccurrence {
         )
     }
 
-    /// Admit a local occurrence read from an attributed frame. Its field
-    /// offsets strictly increase after the indexed header, and a placed
-    /// occurrence stores its matrix offset.
     pub(crate) fn try_new_attributed(
         draft: DesignComponentOccurrenceDraft,
         frame: DesignAttributedOccurrenceFrame,
@@ -1154,7 +1085,6 @@ impl DesignComponentOccurrence {
         Ok(record)
     }
 
-    /// Admit a local occurrence read from a leading-flag frame.
     pub(crate) fn try_new_leading_flag(
         draft: DesignComponentOccurrenceDraft,
         frame: DesignLeadingFlagOccurrenceFrame,
@@ -1168,7 +1098,6 @@ impl DesignComponentOccurrence {
         Ok(record)
     }
 
-    /// Width of an explicit placement matrix.
     fn leading_flag_matrix_bytes(placement: &DesignComponentOccurrencePlacement) -> u64 {
         match placement {
             DesignComponentOccurrencePlacement::Explicit { .. } => MATRIX_BYTES,
@@ -1177,7 +1106,6 @@ impl DesignComponentOccurrence {
         }
     }
 
-    /// Offset of the leading-flag body after the prefix and the first matrix.
     fn leading_flag_body_offset(
         placement: &DesignComponentOccurrencePlacement,
         frame: &DesignLeadingFlagOccurrenceFrame,
@@ -1207,7 +1135,6 @@ impl DesignComponentOccurrence {
             + Self::leading_flag_matrix_bytes(placement)
     }
 
-    /// Source design record that an attributed frame references.
     #[must_use]
     pub(crate) fn source_record_index(&self) -> Option<u64> {
         match &self.frame {
@@ -1216,13 +1143,10 @@ impl DesignComponentOccurrence {
         }
     }
 
-    /// Whether the stored body frame needs an independent current pose.
     pub(crate) fn needs_object_pose_proof(&self) -> bool {
         matches!(&self.frame, DesignComponentOccurrenceFrame::Attributed(frame) if !frame.property_names.is_empty() && frame.guid_marker.is_none())
     }
 
-    /// Whether this occurrence was read from an untyped attributed frame that
-    /// stores the path terminator in place of the attribute run.
     pub(crate) fn lacks_attribute_run(&self) -> bool {
         matches!(&self.frame, DesignComponentOccurrenceFrame::Attributed(frame)
         if frame.component_guid_offset.checked_sub(self.byte_offset)
@@ -1231,8 +1155,6 @@ impl DesignComponentOccurrence {
             )))
     }
 
-    /// Whether the occurrence is grounded to its parent: the first byte of the
-    /// two-byte ordinal prefix. `None` in a frame with another prefix.
     pub(crate) fn grounded_to_parent(&self) -> Option<bool> {
         let prefix = match &self.frame {
             DesignComponentOccurrenceFrame::Attributed(frame)
@@ -1250,19 +1172,14 @@ impl DesignComponentOccurrence {
         }
     }
 
-    /// Whether the stored frame has the one-byte ordinal prefix value `1`,
-    /// read with the placement rules of value `0`.
     pub(crate) fn has_one_byte_ordinal_prefix_one(&self) -> bool {
         matches!(&self.frame, DesignComponentOccurrenceFrame::Attributed(frame) if frame.ordinal_prefix_bytes == 1 && frame.ordinal_prefix == 1)
     }
 
-    /// Whether the stored body frame follows an object prelude and a source
-    /// marker, a form placed from its closing matrix without a proof.
     pub(crate) fn has_marked_object_prelude(&self) -> bool {
         matches!(&self.frame, DesignComponentOccurrenceFrame::Attributed(frame) if !frame.property_names.is_empty() && frame.guid_marker.is_some())
     }
 
-    /// Attributed-frame members on the wire, for an attributed frame.
     fn attributed_wire(&self) -> Option<DesignAttributedOccurrenceWire> {
         match &self.frame {
             DesignComponentOccurrenceFrame::Fixed
@@ -1288,12 +1205,10 @@ impl DesignComponentOccurrence {
         }
     }
 
-    /// Whether this occurrence was read from a leading-flag frame.
     pub(crate) fn is_leading_flag(&self) -> bool {
         self.leading_flag_frame().is_some()
     }
 
-    /// Leading-flag members, for a leading-flag frame.
     fn leading_flag_frame(&self) -> Option<&DesignLeadingFlagOccurrenceFrame> {
         match &self.frame {
             DesignComponentOccurrenceFrame::LeadingFlag(frame) => Some(frame),
@@ -1304,8 +1219,6 @@ impl DesignComponentOccurrence {
         }
     }
 
-    /// The non-empty role string that a typed frame stores before its owner
-    /// reference.
     pub(crate) fn typed_role(&self) -> Option<&str> {
         match &self.frame {
             DesignComponentOccurrenceFrame::FixedTyped { role, .. } => role.as_deref(),
@@ -1313,7 +1226,6 @@ impl DesignComponentOccurrence {
         }
     }
 
-    /// Indexed header byte offset.
     pub(crate) fn byte_offset(&self) -> u64 {
         self.byte_offset
     }
@@ -1367,7 +1279,6 @@ impl DesignComponentOccurrence {
         }
     }
 
-    /// Owner-entity byte offset.
     fn owner_entity_offset(&self) -> u64 {
         match &self.frame {
             DesignComponentOccurrenceFrame::Fixed
@@ -1398,7 +1309,6 @@ impl DesignComponentOccurrence {
         }
     }
 
-    /// Base or explicit local placement.
     pub(crate) fn placement(&self) -> &DesignComponentOccurrencePlacement {
         &self.placement
     }
@@ -1873,9 +1783,6 @@ impl TryFrom<DesignComponentOccurrenceWire> for DesignComponentOccurrence {
         if let Some(name) = value.instance_name {
             record = record.with_instance_name(name)?;
         }
-        if record.has_unresolved_identity_ordinal() {
-            return Err("occurrence_ordinal must be 1 when transform is absent".into());
-        }
         if value.component_guid_offset != record.component_guid_offset() {
             return Err("component_guid_offset disagrees with byte_offset".into());
         }
@@ -1925,5 +1832,3 @@ pub(crate) struct DesignCopyPasteComponentOperation {
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

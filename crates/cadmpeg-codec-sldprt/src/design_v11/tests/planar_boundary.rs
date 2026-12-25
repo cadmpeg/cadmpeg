@@ -17,8 +17,6 @@ use crate::records::{
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::test_support::hops::EdgeLane;
 
-/// The two defining component paths of a planar surface, on the entities 4 and
-/// 9.
 fn defining_paths(lane: &mut FeatureInputLane, record: &str) {
     for (ordinal, local_id) in [(0u32, 4u32), (1, 9)] {
         lane.surface_selections.push(FeatureInputSurfaceSelection {
@@ -41,7 +39,6 @@ fn defining_paths(lane: &mut FeatureInputLane, record: &str) {
     }
 }
 
-/// The edge selection of a planar surface, on the edge 4.
 fn stored_edge(lane: &mut FeatureInputLane, record: &str) {
     lane.edge_selections.push(FeatureInputEdgeSelection {
         id: "edge-0".into(),
@@ -59,8 +56,6 @@ fn stored_edge(lane: &mut FeatureInputLane, record: &str) {
     });
 }
 
-/// The boundary of the patch `feature` names, each pick by the last segment of
-/// its native path.
 fn boundary(feature: &Feature) -> Vec<String> {
     let Operation::Patch(patch) = &feature.definition.operation else {
         panic!("expected patch")
@@ -233,6 +228,40 @@ fn a_planar_surface_takes_the_edges_that_its_object_names() {
     assert_eq!(picks.map(|picks| picks.len()), Some(1));
     let face = identity("moExtensionSurfIdRep_c");
     assert_eq!(walked_boundary(Vec::new(), vec![face]), None);
+}
+
+/// The faces of an edge have a list where its class has a code. A hop that ends with a word that
+/// its list does not hold has none, and the edge keeps its name by the class of the hop.
+#[test]
+fn an_edge_beside_a_derived_face_is_named_with_and_without_a_list() {
+    use crate::carchive::reader::WalkedFaceHop;
+    use cadmpeg_ir::design::names::TopoName;
+    let hop = |local: u32| WalkedFaceHop {
+        class: "moFromSktEntSurfIdRep_c".to_owned(),
+        fid: 7,
+        ts: 1,
+        own: local.to_le_bytes().to_vec(),
+        wraps: None,
+    };
+    let edge = |last: u32| {
+        let derived = WalkedFaceHop {
+            class: "moDerivedSurfIdRep2_c".to_owned(),
+            fid: 7,
+            ts: 1,
+            own: Vec::new(),
+            wraps: Some((Box::new(hop(3)), vec![2, last])),
+        };
+        Some(WalkedEntity::Beside(vec![derived, hop(4)]))
+    };
+    for last in [0, 1] {
+        let picks = walked_boundary(Vec::new(), vec![edge(last)]).expect("the boundary");
+        let [PickTarget::Entity(TopoName::Bounded { faces, .. })] = &picks[..] else {
+            panic!("one edge between faces")
+        };
+        assert_eq!(faces.len(), 2);
+        let unlisted = format!("{faces:?}").contains("moDerivedSurfIdRep2_c");
+        assert_eq!(unlisted, last == 1);
+    }
 }
 
 /// The history record of a feature without dimensions of its own lists those of its sketch. A

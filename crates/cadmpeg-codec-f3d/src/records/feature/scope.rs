@@ -27,6 +27,7 @@ use super::direct_face::{
 };
 use super::emboss::DesignEmbossConstruction;
 use super::extrude::limit_face::DesignExtrudeLimitFace;
+use super::extrude::opposed_normal::DesignExtrudeOpposedNormal;
 use super::extrude::profile_places::DesignProfilePlaces;
 use super::extrude::{
     DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
@@ -84,6 +85,12 @@ cadmpeg_core::named_optional_field!(
     deserialize_occurrence_transfer_intent,
     super::occurrence_transfer::DesignOccurrenceTransferIntent,
     "occurrence_transfer_intent"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_component_pattern,
+    super::patterns::DesignComponentPatternRun,
+    "component_pattern"
 );
 
 cadmpeg_core::named_optional_field!(
@@ -363,6 +370,11 @@ cadmpeg_core::named_optional_field!(
     "extrude_target_words"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_extrude_opposed_normal,
+    DesignExtrudeOpposedNormal,
+    "extrude_opposed_normal"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_fixed_chamfer_parameters,
     DesignFixedChamferParameters,
     "fixed_chamfer_parameters"
@@ -617,12 +629,10 @@ impl From<DesignFaceRecipeKind> for ConstructionRecipeKind {
     }
 }
 
-/// Nonempty source spelling outside the specialized feature-family names.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct DesignNativeFeatureName(std::sync::Arc<str>);
 
 impl DesignFeatureKind {
-    /// Native kind carrying a stored family name.
     pub(crate) fn native(name: &str) -> Self {
         Self::Native(DesignNativeFeatureName(name.into()))
     }
@@ -659,8 +669,6 @@ cadmpeg_core::named_optional_field!(
 pub(crate) struct DesignSplitScope {
     pub(crate) extend_tool: Option<crate::records::identity::Located<bool>>,
 }
-
-rewrite_native_record!(DesignSplitScope, []; {extend_tool});
 
 impl ScopePayloadCompleteness for DesignSplitScope {
     fn is_uninterpreted(&self) -> bool {
@@ -912,7 +920,6 @@ impl DesignNamedScopeReferences {
                 }
                 cursor = cursor.checked_add(following)?;
             }
-            // A tail that omits the byte before its flags is one byte shorter.
             let short = self.only_middle() && cursor.checked_sub(1) == Some(paired_at);
             (cursor == paired_at || short).then_some(())
         })()
@@ -983,7 +990,6 @@ macro_rules! design_feature_kinds {
         }
 
         impl DesignFeatureKind {
-            /// Family token or native source spelling.
             pub(crate) fn as_str(&self) -> &str {
                 match self {
                     $(Self::$variant => $lit,)+
@@ -1021,8 +1027,6 @@ macro_rules! design_feature_kinds {
             }
         }
 
-        /// Feature family and its construction carrier. An independently decoded
-        /// scope envelope can lack specialized construction data.
         #[derive(Debug, Clone, PartialEq)]
         pub(crate) enum DesignScopePayload {
             $($variant($payload),)+
@@ -1033,33 +1037,6 @@ macro_rules! design_feature_kinds {
             Native(DesignNativeFeatureName),
         }
 
-        impl cadmpeg_ir::schema::rewrite::typed::RewriteIdentities for DesignScopePayload {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("walk native typed references")?;
-                match self {
-                    $(Self::$variant(value) => value.visit_identity_references(ctx, visitor),)+
-                    $(Self::$fixed(value) => value.visit_identity_references(ctx, visitor),)+
-                    $(Self::$required(value) => value.visit_identity_references(ctx, visitor),)+
-                    $(Self::$unit => Ok(()),)+
-                    Self::Native(name) => name.visit_identity_references(ctx, visitor),
-                }
-            }
-            fn rewrite_identities(
-                self,
-                ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-                map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>,
-            ) -> Result<Self, cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("rewrite native scope payload")?;
-                match self {
-                    $(Self::$variant(value) => Ok(Self::$variant(value.rewrite_identities(ctx, map)?)),)+
-                    $(Self::$fixed(value) => Ok(Self::$fixed(value.rewrite_identities(ctx, map)?)),)+
-                    $(Self::$required(value) => Ok(Self::$required(value.rewrite_identities(ctx, map)?)),)+
-                    $(Self::$unit => Ok(Self::$unit),)+
-                    Self::Native(name) => Ok(Self::Native(name)),
-                }
-            }
-        }
-
         /// Mutable construction fields with a fixed feature family.
         pub(crate) enum DesignScopePayloadMut<'a> {
             $($variant(&'a mut $payload),)+
@@ -1068,7 +1045,6 @@ macro_rules! design_feature_kinds {
         }
 
         impl DesignScopePayload {
-            /// The source envelope is decoded, but its optional family-specific data is not.
             pub(crate) fn is_uninterpreted(&self) -> bool {
                 if let Self::WorkAxis(value) = self {return value.as_ref().is_none_or(|axis| axis.candidates.iter().all(|candidate| candidate.source.is_none() && candidate.origin.iter().chain(&candidate.displacement).all(|field| field.value().is_none())));}
                 if matches!(self, Self::Emboss(_)) {
@@ -1229,7 +1205,6 @@ design_feature_kinds! {
     }
 }
 
-/// Rejected CADIR payload that names more than one family or disagrees with `kind`.
 #[derive(Debug)]
 pub(crate) struct DesignParameterScopePayloadError(String);
 
@@ -1241,8 +1216,6 @@ impl std::fmt::Display for DesignParameterScopePayloadError {
 
 impl std::error::Error for DesignParameterScopePayloadError {}
 
-/// Distance in bytes from the state word to the length-prefixed kind name of a
-/// parameter scope.
 const HISTORY_STATE_ID_BACK_OFFSET: u64 = 8;
 
 #[cfg(test)]
@@ -1330,6 +1303,9 @@ pub(crate) struct DesignParameterScope {
     /// The occurrences that an insert, a paste or a derived instance places.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) placed_occurrences: Option<super::assembly_features::DesignPlacedOccurrences>,
+    /// The seeds and the copies of a component pattern.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) component_pattern: Option<super::patterns::DesignComponentPatternRun>,
     /// What an extrusion or a revolution selects as its profile and its axis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) swept_selection: Option<super::swept_selection::DesignSweptSelection>,
@@ -1388,6 +1364,10 @@ pub(crate) struct DesignParameterScope {
     /// Resolved profile selections for construction operand groups (e.g. Loft sections).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
+    /// The components of each operand group that selects in another component,
+    /// on a scope that sweeps a profile and is no Extrude.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) operand_places: Vec<DesignProfilePlaces>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) captured_positions: Option<Box<super::position::DesignCapturedPositions>>,
     /// Family-specific construction records.
@@ -1422,7 +1402,6 @@ pub(crate) struct DesignParameterScope {
     paired_byte_offset: u64,
 }
 
-/// Unadmitted parameter-scope fields.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignParameterScopeDraft {
     /// Globally unique deterministic identifier for this native record.
@@ -1498,6 +1477,12 @@ struct DesignParameterScopeSerde {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_component_pattern"
+    )]
+    component_pattern: Option<super::patterns::DesignComponentPatternRun>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_swept_selection"
     )]
     swept_selection: Option<super::swept_selection::DesignSweptSelection>,
@@ -1567,6 +1552,8 @@ struct DesignParameterScopeSerde {
     profile_regions: Vec<super::swept_selection::DesignProfileRegions>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    operand_places: Vec<DesignProfilePlaces>,
     /// Globally unique deterministic identifier for this native record.
     id: String,
     /// Byte offset of the primary indexed record header.
@@ -2157,7 +2144,6 @@ where
 }
 
 #[derive(Deserialize)]
-// Field names are the native record serialized keys.
 struct WorkPlaneFrameWire {
     #[serde(default, deserialize_with = "deserialize_work_plane_transform")]
     #[serde(rename = "work_plane_transform")]
@@ -2232,7 +2218,6 @@ impl<'de> Deserialize<'de> for DesignWorkPlaneTransform {
 }
 
 #[derive(Deserialize)]
-// Field names are the native record serialized keys.
 struct JointOriginFrameWire {
     #[serde(default, deserialize_with = "deserialize_joint_origin_carrier")]
     #[serde(rename = "joint_origin_carrier")]
@@ -2298,7 +2283,6 @@ impl<'de> Deserialize<'de> for DesignJointOriginTransform {
 }
 
 #[derive(Deserialize)]
-// Field names are the native record serialized keys.
 struct SketchEntityWire {
     #[serde(default, deserialize_with = "deserialize_entity_id")]
     #[serde(rename = "entity_id")]
@@ -2371,6 +2355,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.extrude_native_profiles.is_none()
                 && extrude.join_consumed_bodies.is_none()
                 && extrude.extrude_limit_faces.is_empty()
+                && extrude.extrude_opposed_normal.is_none()
                 && extrude.extrude_profile_places.is_empty()
         }
     }
@@ -2467,6 +2452,13 @@ pub(crate) struct DesignExtrudeScope {
     /// The faces of other components that end sides of the Extrude.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) extrude_limit_faces: Vec<DesignExtrudeLimitFace>,
+    /// The stored profile normal, where the Sketch has the opposite z axis.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_extrude_opposed_normal"
+    )]
+    pub(crate) extrude_opposed_normal: Option<DesignExtrudeOpposedNormal>,
     /// The components of each profile group that selects in another component.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) extrude_profile_places: Vec<DesignProfilePlaces>,
@@ -2540,7 +2532,6 @@ impl Clone for DesignSketchEntityBinding {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-// Field names are the native record serialized keys.
 struct DesignSketchEntityBindingWire {
     /// Full Design entity id of a sketch scope.
     #[serde(rename = "entity_id")]
@@ -2644,7 +2635,6 @@ pub(crate) enum DesignWorkPlaneInput {
 }
 
 impl DesignWorkPlaneInput {
-    /// Record index of the input in the scope's reference table.
     pub(crate) fn record_index(&self) -> u32 {
         match self {
             Self::Entity(selection) => selection.record_index,
@@ -2903,8 +2893,6 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         if wire.fillet_sets.is_some() {
             present.push("fillet_sets");
         }
-        // A chamfer scope keeps its fixed lanes beside its set list or its
-        // specification, so the three fields are one payload family.
         if wire.fixed_chamfer_parameters.is_some()
             || wire.chamfer_sets.is_some()
             || wire.chamfer_specification.is_some()
@@ -3404,6 +3392,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let occurrence_transfer = wire.occurrence_transfer.take();
         let occurrence_transfer_intent = wire.occurrence_transfer_intent.take();
         let placed_occurrences = wire.placed_occurrences.take();
+        let component_pattern = wire.component_pattern.take();
         let swept_selection = wire.swept_selection.take();
         let mesh_sources = std::mem::take(&mut wire.mesh_sources);
         let mesh_tessellation = wire.mesh_tessellation.take();
@@ -3422,6 +3411,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let identity_history = wire.identity_history.take();
         let profile_regions = std::mem::take(&mut wire.profile_regions);
         let group_profiles = std::mem::take(&mut wire.group_profiles);
+        let operand_places = std::mem::take(&mut wire.operand_places);
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
             id: wire.id,
             byte_offset: wire.byte_offset,
@@ -3495,6 +3485,20 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         {
             return Err(DesignParameterScopePayloadError(
                 "occurrence_transfer_intent disagrees with scope".into(),
+            ));
+        }
+        if component_pattern.as_ref().is_some_and(|run| {
+            !run.is_consistent()
+                || !matches!(
+                    admitted.kind(),
+                    DesignFeatureKind::RPattern
+                        | DesignFeatureKind::RectangularPattern
+                        | DesignFeatureKind::CPattern
+                        | DesignFeatureKind::CircularPattern
+                )
+        }) {
+            return Err(DesignParameterScopePayloadError(
+                "component_pattern disagrees with scope".into(),
             ));
         }
         if let Some(name) = wire.display_name.as_deref() {
@@ -3585,6 +3589,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.occurrence_transfer = occurrence_transfer;
         admitted.occurrence_transfer_intent = occurrence_transfer_intent;
         admitted.placed_occurrences = placed_occurrences;
+        admitted.component_pattern = component_pattern;
         admitted.swept_selection = swept_selection;
         if mesh_tessellation.as_ref().is_some_and(|tessellation| {
             admitted.kind_name() != "MeshTessellate"
@@ -3653,6 +3658,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.identity_history = identity_history;
         admitted.profile_regions = profile_regions;
         admitted.group_profiles = group_profiles;
+        admitted.operand_places = operand_places;
         if wire.derived_base_owner.is_some_and(|owner| {
             !super::derived_base::is_derived_base(&admitted)
                 || !owner.frame_holds(admitted.byte_offset(), admitted.paired_byte_offset())
@@ -3710,6 +3716,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             occurrence_transfer: scope.occurrence_transfer,
             occurrence_transfer_intent: scope.occurrence_transfer_intent,
             placed_occurrences: scope.placed_occurrences,
+            component_pattern: scope.component_pattern,
             swept_selection: scope.swept_selection,
             mesh_sources: scope.mesh_sources,
             mesh_tessellation: scope.mesh_tessellation,
@@ -3728,6 +3735,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             identity_history: scope.identity_history,
             profile_regions: scope.profile_regions,
             group_profiles: scope.group_profiles,
+            operand_places: scope.operand_places,
             id: scope.id,
             byte_offset: scope.byte_offset,
             class_tag: scope.class_tag.into(),
@@ -4022,9 +4030,6 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
     }
 }
 
-/// Reference-table entry width of a scope draft: 11 for plain references or
-/// 51 for typed references. The last entry's target is followed by the rest
-/// of its reference, the u32 history-state identity, and the kind length.
 fn reference_table_stride(draft: &DesignParameterScopeDraft) -> Option<usize> {
     let last = draft.reference_members.offsets().next_back()?;
     let count = u64_from_index(draft.reference_members.len());
@@ -4282,8 +4287,6 @@ impl DesignParameterScope {
                 if relatives.is_empty() {
                     return Err(fail("previous_history_state_id_offset"));
                 }
-                // A scope that commits no state of its own can still record
-                // the state it follows.
                 if !relatives.iter().any(|relative| {
                     draft
                         .feature_ordinal_offset
@@ -4354,8 +4357,6 @@ impl DesignParameterScope {
                 .checked_add(u64_from_index(stride))
                 .ok_or_else(|| fail("reference_member_offsets"))?;
         }
-        // An empty table is its count, then the history state and the kind's
-        // length prefix.
         let table_end = match draft.reference_members.offsets().next_back() {
             Some(offset) => offset.checked_add(u64_from_index(stride) + 7),
             None => draft.reference_count_offset.checked_add(12),
@@ -4405,6 +4406,7 @@ impl DesignParameterScope {
             occurrence_transfer: None,
             occurrence_transfer_intent: None,
             placed_occurrences: None,
+            component_pattern: None,
             swept_selection: None,
             mesh_sources: Vec::new(),
             mesh_tessellation: None,
@@ -4423,6 +4425,7 @@ impl DesignParameterScope {
             identity_history: None,
             profile_regions: Vec::new(),
             group_profiles: Vec::new(),
+            operand_places: Vec::new(),
             payload: draft.payload,
             unclosed_construction_operand_groups: draft.unclosed_construction_operand_groups,
             deleted_members: draft.deleted_members,
@@ -4499,9 +4502,6 @@ impl DesignParameterScope {
     pub(crate) fn history_state_id(&self) -> Option<i64> {
         self.history_state_id
     }
-    /// The start of a reciprocal Hole tail, after the feature ordinal and the
-    /// label of a named tail, with its member count and the number of marker
-    /// bytes before its second flag.
     fn reciprocal_hole_tail_start(&self) -> Option<(u64, usize, u64)> {
         if self.kind() != DesignFeatureKind::Hole {
             return None;
@@ -4521,19 +4521,14 @@ impl DesignParameterScope {
         };
         Some((start, member_count, marker))
     }
-    /// Whether a reciprocal Hole tail is the marked two-member form.
     pub(crate) fn reciprocal_hole_marked(&self) -> bool {
         self.reciprocal_hole_tail_start()
             .is_some_and(|(_, _, marker)| marker == 1)
     }
-    /// The number of members of a reciprocal Hole tail, one for the Hole alone
-    /// and two when its Thread is a member.
     pub(crate) fn reciprocal_hole_member_count(&self) -> Option<usize> {
         self.reciprocal_hole_tail_start()
             .map(|(_, member_count, _)| member_count)
     }
-    /// The byte position of the marked Thread member reference of a reciprocal
-    /// Hole tail with two members.
     pub(crate) fn reciprocal_hole_thread_reference_offset(&self) -> Option<u64> {
         use crate::layout::reciprocal_hole_tail as tail;
         let (start, member_count, _) = self.reciprocal_hole_tail_start()?;
@@ -4541,7 +4536,6 @@ impl DesignParameterScope {
             .then(|| start.checked_add(u64_from_index(tail::SELF_REFERENCE + 11)))
             .flatten()
     }
-    /// The byte positions of the two suppression flags of a reciprocal Hole.
     pub(crate) fn reciprocal_hole_suppression_offsets(&self) -> Option<[u64; 2]> {
         use crate::layout::reciprocal_hole_tail as tail;
         let (start, member_count, marker) = self.reciprocal_hole_tail_start()?;
@@ -4552,8 +4546,6 @@ impl DesignParameterScope {
             .checked_add(20 + 11 + marker)?;
         Some([first, second])
     }
-    /// The byte positions of the suppression flags that a reciprocal Hole
-    /// stores for itself: both flags, or only the first with a Thread member.
     pub(crate) fn reciprocal_hole_own_suppression_offsets(&self) -> Option<Vec<u64>> {
         let offsets = self.reciprocal_hole_suppression_offsets()?;
         Some(if self.reciprocal_hole_member_count()? == 2 {
@@ -4563,7 +4555,6 @@ impl DesignParameterScope {
         })
     }
 
-    /// Whether the scope is a `Sketch` or a `Form` that names no history state.
     pub(crate) fn commits_no_history_state(&self) -> bool {
         matches!(
             self.kind(),
@@ -4572,8 +4563,6 @@ impl DesignParameterScope {
             && self.previous_history_state_id.is_none()
     }
 
-    /// The suppression that the scope tail stores. A Hole flag at the Thread
-    /// member's position states no Hole suppression.
     pub(crate) fn stored_suppression(&self) -> Option<bool> {
         self.tail_flags.map(|flags| flags.suppressed()).or(self
             .companion_suppressed
@@ -4612,16 +4601,12 @@ impl DesignParameterScope {
         &self.reference_members
     }
 
-    /// Whether the reference table names a construction-operand group whose
-    /// frame does not close before its reference at `ordinal`.
     pub(crate) fn unclosed_group_precedes(&self, ordinal: u32) -> bool {
         self.reference_members
             .values()
             .take(index_from_u32(ordinal))
             .any(|record| self.unclosed_construction_operand_groups.contains(record))
     }
-    /// Whether the ordered reference table names `owner`, so that the
-    /// parameter owner belongs to this scope.
     pub(crate) fn names_owner(
         &self,
         owner: &crate::records::parameters::DesignParameterOwner,
@@ -4632,8 +4617,6 @@ impl DesignParameterScope {
                 .values()
                 .any(|record_index| *record_index == owner.record_index())
     }
-    /// The parameter owners of this scope that `owners` holds at record
-    /// `record_index`.
     pub(crate) fn owners_at<'s, 'a: 's>(
         &'s self,
         record_index: u32,
@@ -4647,7 +4630,6 @@ impl DesignParameterScope {
                 && crate::ids::native_stream(owner.id()) == stream
         })
     }
-    /// The one parameter owner of this scope at record `record_index`.
     pub(crate) fn sole_owner_at<'a>(
         &self,
         record_index: u32,
@@ -4664,19 +4646,14 @@ impl DesignParameterScope {
 }
 
 impl DesignParameterScope {
-    /// Byte offset of the state word before the length-prefixed kind name.
     fn history_state_id_offset(&self) -> u64 {
         self.history_state_id_offset
     }
 
-    /// Source feature-family name, derived from its construction variant.
     pub(crate) fn kind(&self) -> DesignFeatureKind {
         self.payload.kind()
     }
 
-    /// Stored display spelling of the family name.
-    /// The frame length the scope has when it stores its canonical
-    /// feature-family name in place of the stored one.
     pub(crate) fn canonical_name_frame_length(&self) -> Option<u64> {
         let units = |name: &str| {
             cadmpeg_core::decode::u64_from_index(name.encode_utf16().count()).checked_mul(2)
@@ -4692,7 +4669,6 @@ impl DesignParameterScope {
             .unwrap_or_else(|| self.kind_name())
     }
 
-    /// Selected family name without allocating a kind tag.
     pub(crate) fn kind_name(&self) -> &str {
         self.payload.kind_name()
     }
@@ -4937,7 +4913,6 @@ impl DesignParameterScope {
         }
     }
 
-    /// Mutable operation of a `SurfaceRuled` scope.
     pub(crate) fn ruled_surface_operation_mut(
         &mut self,
     ) -> Option<&mut DesignRuledSurfaceOperation> {
@@ -5254,8 +5229,6 @@ impl DesignParameterScope {
         self.extrude().and_then(|extrude| extrude.extrude_prologue)
     }
 
-    /// Whether the scope stores 51-byte typed reference-table entries: the last
-    /// entry's target is followed by the 7-byte entry tail and the kind string.
     pub(crate) fn has_typed_references(&self) -> bool {
         self.reference_members()
             .offsets()
@@ -5278,6 +5251,11 @@ impl DesignParameterScope {
     pub(crate) fn extrude_limit_faces(&self) -> &[DesignExtrudeLimitFace] {
         self.extrude()
             .map_or(&[], |extrude| extrude.extrude_limit_faces.as_slice())
+    }
+
+    pub(crate) fn extrude_opposed_normal(&self) -> Option<DesignExtrudeOpposedNormal> {
+        self.extrude()
+            .and_then(|extrude| extrude.extrude_opposed_normal)
     }
 
     /// The components of each profile group that selects in another component.
@@ -5337,7 +5315,6 @@ impl DesignParameterScope {
             .and_then(|extrude| extrude.extrude_profile.as_ref())
     }
 
-    /// The sketch profile operands that the scope holds outside its groups.
     pub(crate) fn sketch_profiles(&self) -> impl Iterator<Item = &DesignSketchProfileOperand> {
         let emboss = self.emboss_construction();
         [
@@ -5386,7 +5363,6 @@ impl DesignParameterScope {
             .and_then(|coil| coil.operation.map(|field| field.offset))
     }
 
-    /// Whether this scope is a ten-reference `CoilPrimitive` form.
     pub(crate) fn coil_has_ten_reference_target(&self) -> bool {
         self.kind() == DesignFeatureKind::CoilPrimitive
             && self.reference_members().len() == 10
@@ -5394,13 +5370,10 @@ impl DesignParameterScope {
                 || self.coil_has_ten_reference_compact_prologue())
     }
 
-    /// Whether the feature starts from a state with no body.
     pub(crate) fn enters_empty_state(&self) -> bool {
         self.input_states.iter().any(|state| state.empty)
     }
 
-    /// Whether `role` at `scope_reference_ordinal` is the Boolean target group
-    /// role of this `CoilPrimitive` or `SpirePrimitive` scope.
     pub(crate) fn coil_target_group_admits(
         &self,
         role: crate::records::topology::extrude_selection::DesignOperandRole,
@@ -5564,7 +5537,6 @@ impl DesignParameterScope {
 
 #[cfg(test)]
 impl DesignParameterScope {
-    /// Build a scope carrying only its identity, kind, and record index.
     pub(crate) fn with_work_plane_transform(&mut self, transform: SketchPlacementMatrix) {
         let work_plane_entity = self
             .work_plane_frame()
@@ -5634,8 +5606,6 @@ impl DesignParameterScope {
 mod tests;
 
 mod serialize;
-
-mod identity_rewrite;
 
 cadmpeg_core::named_optional_field!(
     deserialize_bend_operation,

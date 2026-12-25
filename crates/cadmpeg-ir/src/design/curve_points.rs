@@ -18,7 +18,6 @@ use crate::math::point_grid::PointGrid;
 use crate::math::Point2;
 use crate::units::FinitePoint2;
 
-/// A point of a curve.
 type At<'a> = (&'a SketchEntityId, CurvePoint);
 
 /// The entities of one planar sketch and the points of its curves.
@@ -42,9 +41,11 @@ pub struct CurvePoints<'a> {
     located: HashMap<At<'a>, Option<Located<'a>>>,
     /// The minted points, in the order in which relations name them.
     minted: Vec<At<'a>>,
+    /// What stands between the id of a curve and the name of its point in the
+    /// id of a minted point.
+    separator: char,
 }
 
-/// The entity that states a point of a curve.
 #[derive(Debug, Clone)]
 struct Located<'a> {
     entity: Cow<'a, SketchEntityId>,
@@ -83,7 +84,16 @@ impl<'a> CurvePoints<'a> {
             stands: HashMap::new(),
             located: HashMap::new(),
             minted: Vec::new(),
+            separator: ':',
         }
+    }
+
+    /// Mints ids that have `separator` between the id of the curve and the
+    /// name of its point, not a colon.
+    #[must_use]
+    pub fn separated_by(mut self, separator: char) -> Self {
+        self.separator = separator;
+        self
     }
 
     /// Finds the point entity that stands at each point of each curve: of
@@ -215,7 +225,7 @@ impl<'a> CurvePoints<'a> {
         let position = geometry
             .evaluated_point(ctx, point)?
             .or_else(|| named.map(|(position, _)| *position));
-        let entity = SketchEntityId::mint(format!("{curve}:{}", point.name()))
+        let entity = SketchEntityId::mint(format!("{curve}{}{}", self.separator, point.name()))
             .ok()
             .filter(|id| !self.contains(id));
         Ok(position.zip(entity).map(|(position, entity)| Located {

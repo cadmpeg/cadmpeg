@@ -27,7 +27,7 @@ use super::super::vecmath::{add, components, coordinates, scale};
 use super::edges::ordered_subrange;
 use super::{dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan, POINT_TOLERANCE};
 use crate::analytic::azimuth_sense;
-use crate::families::freeform::rolling_ball_patch::fit_refusable_edge;
+use crate::families::freeform::rolling_ball_patch::{fit_profile, PROFILE_FIT_TOLERANCE_MM};
 use crate::math::{distance, unit_vector};
 use crate::nurbs::reverse_nurbs_curve;
 
@@ -275,8 +275,6 @@ fn isoparametric_angle_coordinate(
     }
 }
 
-/// Run a lifted NURBS curve from the first to the second vertex of an edge.
-/// The range is absent when a vertex is off the curve.
 pub(super) fn oriented_nurbs_range(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &CurveGeometry,
@@ -431,7 +429,6 @@ pub(super) fn neutral_pcurve_point(
     }
 }
 
-/// Lift in the pcurve's parameter gauge, as required by an extrusion directrix.
 pub(super) fn parameterized_lift(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &B5Pcurve,
@@ -445,7 +442,6 @@ pub(super) fn parameterized_lift(
         return Ok(None);
     };
     if let B5Surface::Nurbs(surface) = surface {
-        // Only a clamped polynomial line states an affine coordinate map.
         if pcurve.degree == 1
             && pcurve.weights.is_none()
             && pcurve.control_points.len() == 2
@@ -506,33 +502,10 @@ pub(super) fn parameterized_lift(
             )?;
             Ok(point.map(|point| point.get().into()))
         };
-        let fit = |tolerance| fit_refusable_edge(range, &[], eval_3d, tolerance);
-        let fitted = match fit(0.00015)? {
-            Some(curve) => Some(curve),
-            None => fit(0.001)?,
-        };
-        let Some(curve) = fitted else {
+        let Some((curve, max_err_mm)) = fit_profile(range, eval_3d, PROFILE_FIT_TOLERANCE_MM)?
+        else {
             return Ok(None);
         };
-        let mut max_err_mm = 0.0_f64;
-        for step in 0..=64 {
-            let f = f64::from(step) / 64.0;
-            let t = (range[1] - range[0]).mul_add(f, range[0]);
-            let Some(target) = eval_3d(t)? else {
-                return Ok(None);
-            };
-            let Some(fitted_point) = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, &curve, t),
-            )?
-            else {
-                return Ok(None);
-            };
-            let p = fitted_point.get();
-            let d = (p.x - target[0])
-                .hypot(p.y - target[1])
-                .hypot(p.z - target[2]);
-            max_err_mm = max_err_mm.max(d);
-        }
         refusal.push_directrix_curve_fitted(
             "pcurve lift",
             "object id",
@@ -569,8 +542,6 @@ pub(super) fn parameterized_lift(
     }))
 }
 
-/// The pcurve of the record with each pole mapped by `map`. The record states
-/// clamped knots.
 pub(super) fn record_spline(
     pcurve: &B5Pcurve,
     map: impl Fn([f64; 2]) -> Point2,
@@ -595,20 +566,12 @@ pub(super) fn record_spline(
     ))
 }
 
-/// The model curve of the record on a surface that `lift` states, where `lift`
-/// is affine over the poles.
 fn lifted_spline(pcurve: &B5Pcurve, lift: impl Fn([f64; 2]) -> [f64; 3]) -> Option<CurveGeometry> {
     let nurbs = record_spline(pcurve, |[u, v]| Point2::new(u, v))?.ok()?;
     let nurbs = nurbs.lift(|uv| point3(lift([uv.u, uv.v]))).ok()?;
     Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)))
 }
 
-/// The model curve of a pcurve that lies in a plane or keeps one parameter of a
-/// cylinder, a cone, a torus or a spline surface constant.
-///
-/// A pcurve on a sphere has none: the great circles of that surface have their
-/// own route, and a circle beside another carrier of the same edge would drop
-/// both.
 pub(super) fn lifted_curve_geometry(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &B5Pcurve,
@@ -637,8 +600,6 @@ pub(super) fn lifted_curve_geometry(
     Ok(revolved_isocurve(pcurve, surface).map(CurveGeometry::Solved))
 }
 
-/// The line or circle of a pcurve that keeps one parameter of a cylinder, a cone
-/// or a torus constant.
 fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCurveGeometry> {
     let first = pcurve.control_points.first()?.get();
     let fixed = if constant_coordinate(&pcurve.control_points, 0).is_some() {
@@ -648,8 +609,6 @@ fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCur
         SurfaceParameterAxis::V
     };
     let Point2 { u, v } = neutral_pcurve_point(first, surface, None);
-    // A line of a cylinder starts at the first pole, and a line of a cone at the
-    // section that states its radius.
     let (form, v, line_start) = match surface {
         B5Surface::Cylinder {
             origin,
@@ -661,8 +620,6 @@ fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCur
             v,
             v,
         ),
-        // The neutral carrier of a cone starts at the active interval and can
-        // be absent. The section that states the radius always exists.
         B5Surface::Cone {
             origin,
             frame,
@@ -847,12 +804,8 @@ pub(super) fn cylinder_helix(
     }))
 }
 
-/// Emitted pcurve carriers and intervals indexed by native loop and member.
 pub(super) type PcurveUses = HashMap<(u32, usize), (PcurveId, [FiniteReal; 2])>;
 
-/// Emit distinct pcurve occurrences grouped by native parameter range,
-/// returning each emitted carrier and its forward interval by
-/// `(loop_id, member_index)`.
 pub(super) fn emit_pcurves(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,

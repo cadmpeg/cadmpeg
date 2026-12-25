@@ -58,15 +58,10 @@ pub(crate) fn test_ctx() -> DecodeContext<'static> {
 // resource-cap: MAX_NATIVE_NESTING_DEPTH = 1
 const MAX_NATIVE_NESTING_DEPTH: usize = 256;
 
-/// The text every refusal of [`MAX_NATIVE_NESTING_DEPTH`] carries.
-///
-/// The write path, the replay path and the constructor all answer to one
-/// number, so they say the same thing when they refuse.
 fn nests_too_deep_message() -> String {
     format!("native value nests deeper than {MAX_NATIVE_NESTING_DEPTH} containers")
 }
 
-/// Maximum container depth and value depth of a JSON record.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Nesting {
     pub(crate) containers: usize,
@@ -123,7 +118,6 @@ fn hold_one_zero(value: &mut Value) {
     }
 }
 
-/// Records `value` at `depth` when it is a container.
 fn push_container<'a>(pending: &mut Vec<(&'a Value, usize)>, value: &'a Value, depth: usize) {
     if matches!(value, Value::Array(_) | Value::Object(_)) {
         pending.push((value, depth));
@@ -229,7 +223,6 @@ pub enum NativeConvertError {
     NamespaceNotCodecId(String),
 }
 
-/// The codec id that names the native namespace `format`.
 pub(crate) fn namespace_codec(format: &str) -> Result<CodecId, NativeConvertError> {
     CodecId::new(format).ok_or_else(|| NativeConvertError::NamespaceNotCodecId(format.to_owned()))
 }
@@ -308,7 +301,6 @@ pub enum NativeField {
 }
 
 impl NativeField {
-    /// This field as the value a record stores.
     fn into_value(self) -> Value {
         match self {
             Self::Text(text) => Value::String(text),
@@ -351,8 +343,6 @@ impl NativeRecord {
     const DEPTH_MASK: usize = (1 << Self::DEPTH_BITS) - 1;
 
     fn stored(id: crate::ids::Identity, text: Box<str>, depth: usize, nesting: Nesting) -> Self {
-        // Only preformatted text outside its declared bound can exceed
-        // the cache. Keep its original read depth and walk it on demand.
         let depth = if nesting.levels <= Self::DEPTH_MASK {
             depth
                 | (nesting.containers << Self::DEPTH_BITS)
@@ -446,13 +436,11 @@ impl NativeRecord {
     pub(crate) fn from_typed<T: Serialize>(record: &T) -> Result<Self, NativeConvertError> {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let mut policy = cadmpeg_core::decode::DecodePolicy::default();
-        // Format-boundary fixtures admit the record root and every allowed field container.
         policy.limits.max_recursion_depth = u64_from_index(MAX_NATIVE_NESTING_DEPTH + 1);
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
         Self::from_typed_for_decode(&ctx, record)
     }
 
-    /// Build a record the decoded document keeps, retaining its text.
     fn from_typed_for_decode<T: Serialize>(
         ctx: &DecodeContext<'_>,
         record: &T,
@@ -462,7 +450,6 @@ impl NativeRecord {
         Ok(record)
     }
 
-    /// Build a record under the caller's depth account without retaining it.
     fn canonical<T: Serialize>(
         ctx: &DecodeContext<'_>,
         record: &T,
@@ -563,7 +550,6 @@ impl NativeRecord {
         self.id.as_str()
     }
 
-    /// Length of the canonical record text [`Self::full_text`] writes.
     pub(crate) fn text_len(&self) -> usize {
         match self.text.strip_prefix('{') {
             Some(fields) if !self.text.starts_with(ID_MEMBER) => {
@@ -577,9 +563,6 @@ impl NativeRecord {
         }
     }
 
-    /// The parts of [`Self::full_text`] without a copy: the identity where
-    /// the stored text leaves out the `id` member, and the stored text after
-    /// its opening brace; otherwise no identity and the whole stored text.
     pub(crate) fn format_parts(&self) -> (Option<&str>, &str) {
         match self.text.strip_prefix('{') {
             Some(fields) if !self.text.starts_with(ID_MEMBER) => (Some(self.id.as_str()), fields),
@@ -587,8 +570,6 @@ impl NativeRecord {
         }
     }
 
-    /// The canonical compact JSON object text: `id` first, then the
-    /// codec-owned fields in key order.
     pub(crate) fn full_text(&self) -> Cow<'_, str> {
         match self.text.strip_prefix('{') {
             Some(fields) if !self.text.starts_with(ID_MEMBER) => {
@@ -630,31 +611,6 @@ impl NativeRecord {
         ctx: &DecodeContext<'_>,
     ) -> Result<Map<String, Value>, NativeConvertError> {
         Ok(copy::fields(ctx, &self.fields()?)?)
-    }
-
-    /// Rewrite native identity fields through their typed owner's field walk.
-    pub fn rewrite_fields<T, F>(
-        &self,
-        ctx: &DecodeContext<'_>,
-        map: F,
-    ) -> Result<Map<String, Value>, NativeConvertError>
-    where
-        T: crate::schema::rewrite::typed::RewriteIdentities,
-        F: FnMut(&str) -> Result<String, cadmpeg_core::CodecError>,
-    {
-        let mut fields = self.fields()?;
-        fields.insert("id".to_owned(), Value::String(self.id.as_str().to_owned()));
-        let mut value = Value::Object(fields);
-        let mut identities = crate::schema::rewrite::typed::IdentityMap::new(map);
-        T::rewrite_native_value(ctx, &mut value, &mut identities)?;
-        identities.finish()?;
-        let Value::Object(mut fields) = value else {
-            return Err(
-                cadmpeg_core::CodecError::malformed("native record must be an object").into(),
-            );
-        };
-        fields.remove("id");
-        Ok(fields)
     }
 
     /// Parse one codec-owned field.
@@ -731,11 +687,6 @@ impl NativeRecord {
         Ok(Self::stored(id, json.into_boxed_str(), depth, nesting))
     }
 
-    /// Deserialize the codec-owned record straight from its stored text.
-    ///
-    /// The read holds one frame of the caller's depth account per container
-    /// level of the stored text, the record's own object included. A refused
-    /// field states the message without the text position the parser appends.
     fn to_typed<T: DeserializeOwned>(
         &self,
         ctx: &DecodeContext<'_>,
@@ -784,8 +735,6 @@ struct DigestUnknown<'a> {
     links: &'a [Value],
 }
 
-/// Enter and release `depth` nesting frames on `ctx` without heap allocation
-/// for common shallow records.
 #[inline]
 fn check_depth(ctx: &DecodeContext<'_>, depth: usize) -> Result<(), NativeConvertError> {
     match depth {
@@ -870,7 +819,6 @@ fn push_json_str_escaped(out: &mut String, text: &str) {
     out.push('"');
 }
 
-/// Names `arena` in the error of a record read, except a resource limit.
 fn in_arena<T>(arena: &str, read: Result<T, NativeConvertError>) -> Result<T, NativeConvertError> {
     read.map_err(|source| {
         if source.resource_limit().is_some() {
@@ -883,7 +831,6 @@ fn in_arena<T>(arena: &str, read: Result<T, NativeConvertError>) -> Result<T, Na
     })
 }
 
-/// Adds an arena name to a semantic typed-record refusal.
 fn read_record<T: DeserializeOwned>(
     ctx: &DecodeContext<'_>,
     arena: &str,
@@ -893,25 +840,17 @@ fn read_record<T: DeserializeOwned>(
 }
 
 impl Serialize for NativeRecord {
-    /// Writes the record member for member through `serializer`, so it honours
-    /// the caller's formatting: `to_string_pretty` must indent a native record
-    /// the same way it indents every other document entity. It writes the
-    /// constructors' order: `id` first, then the codec-owned fields by key.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         replay::transcode(&self.full_text(), serializer)
     }
 }
 
-/// The leading `id` member of a canonical record text, up to its value.
 const ID_MEMBER: &str = "{\"id\":";
 
-/// Whether JSON writes `text` with escapes.
 fn needs_escape(text: &str) -> bool {
     text.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\')
 }
 
-/// The byte offset in canonical record text `json` just past its leading
-/// `id` member, when that member is `id` written without escapes.
 fn plain_id_end(id: &crate::ids::Identity, json: &str) -> Option<usize> {
     let id = id.as_str();
     if needs_escape(id) {
@@ -925,8 +864,6 @@ fn plain_id_end(id: &crate::ids::Identity, json: &str) -> Option<usize> {
     matches!(rest.as_bytes().first(), Some(b',' | b'}')).then(|| json.len() - rest.len())
 }
 
-/// Canonical record text `json` without its leading `id` member, which ends
-/// at byte `end`.
 fn fields_text(json: &str, end: usize) -> String {
     let rest = &json[end..];
     let rest = rest.strip_prefix(',').unwrap_or(rest);
@@ -936,9 +873,6 @@ fn fields_text(json: &str, end: usize) -> String {
     text
 }
 
-/// Stored text of one record: its fields by key, after an `id` member only
-/// when the identity needs escapes.
-/// JSON values render into strings without a fallible serializer or writer.
 fn render(id: &crate::ids::Identity, fields: &Map<String, Value>) -> Box<str> {
     let mut json = String::with_capacity(64 + fields.len() * 24);
     json.push('{');
@@ -1036,18 +970,14 @@ where
         };
         converted.push(record);
     }
-    // A stable sort keeps equal identities in input order.
     converted.sort_by(|left, right| left.id().cmp(right.id()));
     Ok(converted)
 }
 
-/// The arena key `name` spells, refused when it is blank.
 fn arena_name(name: &str) -> Result<NonBlankString, NativeConvertError> {
     NonBlankString::new(name).ok_or_else(|| NativeConvertError::BlankArena(name.to_owned()))
 }
 
-/// The error of storing the arena `name` that `source` stopped. A refusal of
-/// the session stays as it is.
 fn stopped_arena(name: &NonBlankString, source: NativeConvertError) -> NativeConvertError {
     if source.resource_limit().is_some() {
         return source;
@@ -1080,7 +1010,6 @@ impl Serialize for ParallelNativeRefArena<'_> {
     }
 }
 
-/// Serializes one arena, weighted by record size where its text is large.
 fn native_records<R, S>(arena: &[R], serializer: S) -> Result<S::Ok, S::Error>
 where
     R: std::borrow::Borrow<NativeRecord>
@@ -1193,8 +1122,6 @@ impl NativeNamespace {
                 })
             })
             .map_err(|source| stopped_arena(&name, source))?;
-        // A stable sort of the sorted chunks in order gives the order of a
-        // stable sort of all records.
         let mut arena = Vec::with_capacity(records.len());
         arena.extend(converted.into_iter().flatten());
         sort_records(&mut arena);
@@ -1426,7 +1353,6 @@ impl NativeNamespace {
     }
 }
 
-/// Source-format native records borrowed in canonical identity order.
 pub(crate) struct SortedNative<'a>(
     BTreeMap<&'a CodecId, BTreeMap<&'a NonBlankString, Vec<&'a NativeRecord>>>,
 );

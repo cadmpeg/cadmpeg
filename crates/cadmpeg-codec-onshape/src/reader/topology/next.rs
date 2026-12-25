@@ -2,7 +2,9 @@
 //! Exact `UP_TO_NEXT` target proof: the first stored planar input face that every
 //! ray of a closed convex line profile meets. Face footprints are line boundaries;
 //! no sample, area or bounding box decides coverage.
+use cadmpeg_ir::design::regions::chains::{chains, Chain, Link};
 use cadmpeg_ir::math::planar::encloses;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use serde_json::Value;
 
 use super::super::selection::{Picked, Profile as Selected};
@@ -16,7 +18,6 @@ const WORK_LIMIT: usize = 1_000_000;
 type Point = [f64; 2];
 type Segment = (Point, Point);
 
-/// Takes `cost` units from the one work budget of a proof.
 fn charge(work: &mut usize, cost: Option<usize>) -> Mapping<()> {
     let cost = cost.ok_or("the exact extent work count exceeds the limit")?;
     *work = work
@@ -25,7 +26,6 @@ fn charge(work: &mut usize, cost: Option<usize>) -> Mapping<()> {
     Ok(())
 }
 
-/// Work of the quadratic profile checks: chain ordering and convexity.
 fn profile_cost(corners: usize) -> Option<usize> {
     corners.checked_mul(corners)?.checked_mul(2)
 }
@@ -70,7 +70,6 @@ fn distance_to(point: Point, (a, b): Segment) -> f64 {
     gap(point, [a[0] + t * edge[0], a[1] + t * edge[1]])
 }
 
-/// True when the segments intersect or lie within `tolerance` of each other.
 fn touches(first: Segment, second: Segment, tolerance: f64) -> bool {
     let (a, b) = first;
     let (c, d) = second;
@@ -86,7 +85,6 @@ fn touches(first: Segment, second: Segment, tolerance: f64) -> bool {
             .any(|p| distance_to(p, second) <= tolerance)
 }
 
-/// Lower and upper bound of each coordinate: `[min x, max x, min y, max y]`.
 fn bounds<'a>(points: impl IntoIterator<Item = &'a Point>) -> [f64; 4] {
     points.into_iter().fold(
         [
@@ -110,60 +108,38 @@ fn scale(segments: &[Segment]) -> f64 {
             .fold(1.0, f64::max)
 }
 
-/// Orders segments into one closed chain: each member's start meets the previous end.
-/// Returns each member's index and whether it runs against its stored direction.
-fn chain(segments: &[Segment]) -> Mapping<Vec<(usize, bool)>> {
-    let tolerance = scale(segments);
-    let mut remaining: Vec<usize> = (0..segments.len()).collect();
-    let first = remaining.pop().ok_or("a stored boundary has no curves")?;
-    let (start, mut end) = segments
-        .get(first)
-        .copied()
-        .ok_or("a stored boundary curve is missing")?;
-    let mut members = vec![(first, false)];
-    while gap(start, end) > tolerance {
-        let mut matches = Vec::new();
-        for (position, &index) in remaining.iter().enumerate() {
-            let (a, b) = segments
-                .get(index)
-                .copied()
-                .ok_or("a stored boundary curve is missing")?;
-            if gap(end, a) <= tolerance {
-                matches.push((position, false));
-            }
-            if gap(end, b) <= tolerance {
-                matches.push((position, true));
-            }
-        }
-        let [(position, reversed)] = matches.as_slice() else {
-            return Err("the stored boundary is open or contradictory".into());
-        };
-        let index = remaining.remove(*position);
-        let (a, b) = segments
-            .get(index)
-            .copied()
-            .ok_or("a stored boundary curve is missing")?;
-        end = if *reversed { a } else { b };
-        members.push((index, *reversed));
+/// The segments as one closed chain, in which the end of each one meets the start of the next.
+fn chain(segments: &[Segment]) -> Mapping<Vec<Link>> {
+    let mut joints = PointGrid::<Point, 2>::new(scale(segments));
+    let ends: Vec<_> = segments
+        .iter()
+        .map(|&(start, end)| [joints.weld(start), joints.weld(end)])
+        .collect();
+    let mut chains = chains(&ends);
+    if chains
+        .iter()
+        .any(|chain| !matches!(chain, Chain::Closed(_)))
+    {
+        return Err("the stored boundary is open or contradictory".into());
     }
-    if !remaining.is_empty() {
-        return Err("a stored boundary has disconnected curves".into());
+    match (chains.pop(), chains.is_empty()) {
+        (Some(Chain::Closed(links)), true) => Ok(links),
+        (None, _) => Err("a stored boundary has no curves".into()),
+        _ => Err("a stored boundary has disconnected curves".into()),
     }
-    Ok(members)
 }
 
-/// A closed polygon in chain order.
 #[derive(Debug)]
 struct Ring(Vec<Point>);
 
 impl Ring {
-    fn new(segments: &[Segment], order: &[(usize, bool)]) -> Mapping<Self> {
+    fn new(segments: &[Segment], order: &[Link]) -> Mapping<Self> {
         order
             .iter()
-            .map(|&(index, reversed)| {
+            .map(|link| {
                 segments
-                    .get(index)
-                    .map(|&(a, b)| if reversed { b } else { a })
+                    .get(link.curve)
+                    .map(|&(a, b)| if link.reversed { b } else { a })
                     .ok_or_else(|| "a stored boundary curve is missing".to_owned())
             })
             .collect::<Mapping<Vec<_>>>()
@@ -183,7 +159,6 @@ impl Ring {
             * self.0.iter().flatten().map(|v| v.abs()).fold(1.0, f64::max)
     }
 
-    /// Even-odd containment; callers apply it only to points off every boundary.
     fn contains(&self, point: Point) -> bool {
         encloses(self.0.iter().copied(), point)
     }
@@ -201,8 +176,6 @@ impl Ring {
             .any(|a| other.edges().any(|b| touches(a, b, tolerance)))
     }
 
-    /// A simple polygon: at least three nondegenerate edges, none meeting another
-    /// except at a shared vertex.
     fn admit(&self) -> Mapping<()> {
         let tolerance = self.tolerance();
         let edges: Vec<Segment> = self.edges().collect();
@@ -232,7 +205,6 @@ impl Ring {
     }
 }
 
-/// A face's outer boundary and holes, each admitted as a simple polygon.
 #[derive(Debug)]
 struct Outline {
     outer: Ring,
@@ -270,7 +242,6 @@ impl Outline {
         Ok(Self { outer, holes })
     }
 
-    /// Closed-region overlap with a profile. A touch counts as overlap.
     fn overlaps(&self, profile: &Ring) -> Mapping<bool> {
         if std::iter::once(&self.outer)
             .chain(&self.holes)
@@ -283,8 +254,6 @@ impl Outline {
         Ok(self.outer.contains(point) && !self.holes.iter().any(|hole| hole.contains(point)))
     }
 
-    /// Whether a profile lies on the face's material, given the least and greatest value of
-    /// `point . normal - offset` over the profile. `None` when the outer boundary is not convex.
     fn convex_cover(
         &self,
         tolerance: f64,
@@ -313,7 +282,6 @@ impl Outline {
         Some(covered)
     }
 
-    /// Whether the closed convex profile lies on the face's material.
     fn covers(&self, profile: &Ring) -> Mapping<bool> {
         let tolerance = self.outer.tolerance().max(profile.tolerance());
         let extent = |normal: Point, offset: f64| ring_extent(profile, normal, offset);
@@ -337,7 +305,6 @@ impl Outline {
         Ok(true)
     }
 
-    /// Closed-region overlap with a disk. A touch counts as overlap.
     fn overlaps_disk(&self, center: Point, radius: f64) -> bool {
         let tolerance = self.outer.tolerance().max(disk_tolerance(center, radius));
         let reaches = |ring: &Ring| {
@@ -349,7 +316,6 @@ impl Outline {
             || self.outer.contains(center) && !self.holes.iter().any(|hole| hole.contains(center))
     }
 
-    /// Whether the closed disk lies on the face's material.
     fn covers_disk(&self, center: Point, radius: f64) -> bool {
         let tolerance = self.outer.tolerance().max(disk_tolerance(center, radius));
         let extent = |normal: Point, offset: f64| {
@@ -376,7 +342,6 @@ impl Outline {
     }
 }
 
-/// Least and greatest value of `point . normal - offset` over the corners of a ring.
 fn ring_extent(ring: &Ring, normal: Point, offset: f64) -> [f64; 2] {
     ring.0
         .iter()
@@ -390,7 +355,6 @@ fn disk_tolerance([x, y]: Point, radius: f64) -> f64 {
     ROUNDOFF_FACTOR * f64::EPSILON * [x.abs(), y.abs(), radius].into_iter().fold(1.0, f64::max)
 }
 
-/// The footprint of a profile in its sketch frame.
 #[derive(Debug)]
 enum Shape {
     /// A closed line boundary.
@@ -400,7 +364,6 @@ enum Shape {
 }
 
 impl Shape {
-    /// Lower and upper bound of each coordinate: `[min x, max x, min y, max y]`.
     fn bounds(&self) -> [f64; 4] {
         match self {
             Self::Polygon(ring) => bounds(&ring.0),
@@ -411,7 +374,6 @@ impl Shape {
         }
     }
 
-    /// Corner count, for the work budget.
     fn size(&self) -> usize {
         match self {
             Self::Polygon(ring) => ring.0.len(),
@@ -434,7 +396,6 @@ impl Shape {
     }
 }
 
-/// Signed travel to a plane as an affine function of a profile point.
 #[derive(Clone, Copy)]
 struct Affine {
     constant: f64,
@@ -442,7 +403,6 @@ struct Affine {
 }
 
 impl Affine {
-    /// The least and greatest value over the profile.
     fn range(self, profile: &Ring) -> [f64; 2] {
         profile
             .0
@@ -453,7 +413,6 @@ impl Affine {
             })
     }
 
-    /// The least and greatest value over a profile shape.
     fn range_over(self, shape: &Shape) -> [f64; 2] {
         match shape {
             Shape::Polygon(ring) => self.range(ring),
@@ -485,7 +444,6 @@ struct Face {
     bounds: [f64; 4],
 }
 
-/// The sketch frame of the profile: origin, axes and travel direction.
 struct Frame {
     origin: [f64; 3],
     x: [f64; 3],
@@ -509,11 +467,8 @@ struct Profile {
     normal: [f64; 3],
 }
 
-/// One source curve of a profile and its used parameter interval; `None` is the whole range.
 type SourceCurve<'a> = (&'a SolvedEntity, Option<[f64; 2]>);
 
-/// The source curves of the profile with the interval of each: the whole parameter range for
-/// a whole-sketch profile, the trimmed interval of each boundary use for one hole-free region.
 fn source_curves<'a>(
     profile: &'a Selected,
     sketches: &'a [SolvedSketch],
@@ -550,7 +505,6 @@ fn source_curves<'a>(
     Ok((sketch, curves))
 }
 
-/// The point of a stored line at parameter `t`, where the stored ends are 0 and 1.
 fn along_line((a, b): Segment, t: f64) -> Point {
     [a[0] * (1.0 - t) + b[0] * t, a[1] * (1.0 - t) + b[1] * t]
 }
@@ -622,12 +576,12 @@ fn read_profile(
     let lift = |[u, v]: Point| along(along(origin, u, x), v, y);
     let mut corners = Vec::new();
     let mut ends = Vec::new();
-    for &(index, flipped) in &order {
+    for link in &order {
         let (a, b) = segments
-            .get(index)
+            .get(link.curve)
             .copied()
             .ok_or("a source curve is missing")?;
-        let (a, b) = if flipped { (b, a) } else { (a, b) };
+        let (a, b) = if link.reversed { (b, a) } else { (a, b) };
         corners.push(lift(a));
         ends.push(lift(b));
     }
@@ -640,7 +594,6 @@ fn read_profile(
     })
 }
 
-/// A closed boundary of stored endpoints that bends one way only.
 fn convex(points: &[[f64; 3]], ends: &[[f64; 3]], normal: [f64; 3]) -> Mapping<()> {
     if points.len() < 3 {
         return Err("needs a bounded closed convex boundary".into());
@@ -676,7 +629,6 @@ fn convex(points: &[[f64; 3]], ends: &[[f64; 3]], normal: [f64; 3]) -> Mapping<(
     Ok(())
 }
 
-/// One stored input face as a plane, its travel function and its line outline.
 fn read_face(
     id: &str,
     face: &Value,
@@ -715,7 +667,6 @@ fn read_face(
         constant: signed.constant / denominator,
         axis: signed.axis.map(|a| a / denominator),
     });
-    // An algebraic chart for the stored loops; never a sketch attachment frame.
     let reference = if normal[0].abs() < normal[1].abs() {
         [1.0, 0.0, 0.0]
     } else {
@@ -824,7 +775,6 @@ fn read_face(
     let outline = if time.is_some() {
         Some(Outline::new(footprint)?)
     } else {
-        // The face chart admits the loops of a plane parallel to the travel direction.
         Outline::new(charted)?;
         None
     };
@@ -854,7 +804,6 @@ pub(super) fn prove(
     let mut faces = Vec::new();
     for (id, face) in &state.faces {
         if !state.live_faces.contains(id) {
-            // The body is consumed by a composite and is not a live part.
             continue;
         }
         let face = read_face(id, face, state, &profile, &mut work)?;

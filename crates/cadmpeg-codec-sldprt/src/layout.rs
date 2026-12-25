@@ -3740,34 +3740,6 @@ pub(crate) mod display_lists_extended_metadata {
     pub(crate) const FACE_KEY: usize = 100;
 }
 
-/// Byte offsets for the `parasolid_nurbs_curve_short` record.
-///
-/// Spec §2. Record length 25 B.
-///
-/// ```text
-/// Offsets begin after the type and optional first-of-type schema marker. This layout uses short XMT/pointer fields; extended indices shift subsequent fields.
-/// ```
-pub(crate) mod parasolid_nurbs_curve_short {
-    /// Record length in bytes. Spec §2.
-    pub(crate) const LEN: usize = 25;
-}
-
-/// Byte offsets for the `parasolid_construction_prefix` record.
-///
-/// Spec §2. Record length 8 B.
-///
-/// ```text
-/// Relative to the end of the schema token. Zero user-field width and a first BODY define this supported construction-stream prefix.
-/// ```
-pub(crate) mod parasolid_construction_prefix {
-    /// Record length in bytes. Spec §2.
-    pub(crate) const LEN: usize = 8;
-    /// Stated value of `user_field_width` (`u32`). Spec §2.
-    pub(crate) const USER_FIELD_WIDTH_VALUE: u32 = 0x0000_0000;
-    /// Stated value of `first_node_type` (`u16`). Spec §2.
-    pub(crate) const FIRST_NODE_TYPE_VALUE: u16 = 0x000c;
-}
-
 /// Byte offsets for the `visual_component_body_prefix` record.
 ///
 /// Spec §8. Record length 17 B.

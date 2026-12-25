@@ -35,10 +35,8 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputGeneratedSurfaceIdentity, FeatureInputLane,
 };
 
-/// How far the cosine of two parallel directions may lie from one.
 const EPS_PATTERN_PARALLEL: f64 = 1e-12;
 
-/// How far the norm of a mirror-plane `moCompRefPlane_c` unit normal may lie from one.
 const EPS_MIRROR_PLANE_NORMAL: f64 = 1e-9;
 
 /// The u16 before the u32 class index of an instance token in a class map
@@ -48,22 +46,14 @@ const LONG_TOKEN: u16 = 0x7fff;
 /// End-of-header sentinel in an embedded `moCompRefPlane_c` mirror-plane block.
 const MIRROR_PLANE_SENTINEL: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
 
-/// A direction of a linear pattern.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PatternDirection {
-    /// The direction of the line that the lane stores.
     pub(crate) line: UnitVector3,
-    /// The reverse flag of the direction; `None` where the lane stores no
-    /// reverse flag.
     pub(crate) reversed: Option<bool>,
-    /// The start and the end of the segment of the line, in millimetres;
-    /// `None` where the lane stores no line block.
     pub(crate) segment: Option<(FinitePoint3, FinitePoint3)>,
 }
 
 impl PatternDirection {
-    /// The direction along the sketch line that a reference holds, with the
-    /// segment of that line and no reverse flag.
     pub(crate) fn of_line(line: &WalkedLine) -> Option<Self> {
         const NATIVE_TO_IR: f64 = 1000.0;
         let [length, x, y, z, along @ ..] = line.held;
@@ -78,16 +68,11 @@ impl PatternDirection {
     }
 }
 
-/// The operands that the lane objects of a pattern store, each with the
-/// values that the lanes give it.
 #[derive(Debug, Default)]
 pub(crate) struct PatternOperands<'a> {
-    /// The count and the spacing that its typed dimension objects name.
     pub(crate) run: Option<TypedRun<'a>>,
-    /// The directions of its runs, in order.
     pub(crate) directions: Vec<PatternDirection>,
     pub(crate) axes: Vec<AxisValue>,
-    /// The frames of its mirror plane.
     pub(crate) planes: Vec<PlaneFrame>,
     pub(crate) plane_sources: Vec<&'a Feature>,
     pub(crate) seeds: Vec<&'a Feature>,
@@ -95,7 +80,6 @@ pub(crate) struct PatternOperands<'a> {
     /// name, in stream order. The design reader uses them when no copy face
     /// names a seed (DI-41).
     pub(crate) copied_seeds: Vec<&'a Feature>,
-    /// The sketches of its path.
     pub(crate) paths: Vec<&'a Feature>,
     pub(crate) point_layouts: Vec<SketchPattern<'a>>,
 }
@@ -108,9 +92,6 @@ pub(crate) struct SketchPattern<'a> {
     pub(crate) stored_instances: Option<usize>,
 }
 
-/// The patterns of `histories` with what `lanes` store of each, by record id.
-/// `nodes` place the planes that a mirror plane record names, and
-/// `part_version` selects the line-block form (`line_blocks`).
 pub(crate) fn pattern_operands<'a>(
     nodes: &[Node],
     histories: &'a [FeatureHistory],
@@ -229,10 +210,6 @@ pub(crate) fn pattern_operands<'a>(
     Ok(patterns)
 }
 
-/// Add the directions that one lane gives to those of the other lanes. Lanes
-/// whose directions lie on the same lines in the same order give one set of
-/// directions, whose sense and segment are unread where the lanes disagree on
-/// them.
 fn merge_directions(known: &mut Vec<PatternDirection>, lane: Vec<PatternDirection>) {
     let same_lines = known.len() == lane.len()
         && known
@@ -259,7 +236,6 @@ fn merge_directions(known: &mut Vec<PatternDirection>, lane: Vec<PatternDirectio
     }
 }
 
-/// Add each of `values` that `known` does not hold.
 fn extend<T: PartialEq>(known: &mut Vec<T>, values: impl IntoIterator<Item = T>) {
     for value in values {
         if !known.contains(&value) {
@@ -268,8 +244,6 @@ fn extend<T: PartialEq>(known: &mut Vec<T>, values: impl IntoIterator<Item = T>)
     }
 }
 
-/// The source identifier of the one feature that the embedded mirror-plane
-/// blocks of `payload` name, and the offset where the last of them ends.
 fn mirror_plane_block(payload: &[u8]) -> Option<(u32, usize)> {
     let mut blocks = Vec::<(u32, usize)>::new();
     for m3 in memchr::memmem::find_iter(payload, &MIRROR_PLANE_SENTINEL) {
@@ -359,8 +333,6 @@ fn finite_f64s(bytes: &[u8], offset: usize, count: usize) -> bool {
     })
 }
 
-/// The offset in `tail` where a mirror-plane block that `tail` starts ends,
-/// after its 21 closing zero bytes.
 fn mirror_plane_tail_end(tail: &[u8]) -> Option<usize> {
     let word = View::u32_le_at(tail, 0)?;
     if word > 2 || View::u32_le_at(tail, 4).is_none() {
@@ -399,7 +371,6 @@ fn mirror_plane_tail_end(tail: &[u8]) -> Option<usize> {
     })
 }
 
-/// The object of a pattern in a lane.
 struct Object<'a> {
     record: &'a Feature,
     lane: &'a FeatureInputLane,
@@ -409,7 +380,6 @@ struct Object<'a> {
 }
 
 impl<'a> Object<'a> {
-    /// The source features named by generated identities in the pattern interval.
     fn seeds(
         &self,
         identities: &[FeatureInputGeneratedSurfaceIdentity],
@@ -543,10 +513,6 @@ impl<'a> Object<'a> {
         heads.next().is_none().then_some(flags)
     }
 
-    /// The one or two directions of the linear pattern. Each line block of the
-    /// interval gives a line and its segment, and one or two of them have the
-    /// reverse flags. Without the flags, parallel lines are one direction. An
-    /// interval without a line block has the lines of the display dimensions.
     fn directions(&self) -> Vec<PatternDirection> {
         let payload = &self.lane.native_payload;
         let blocks = line_blocks(payload, self.start, self.end, self.part_version);
@@ -603,7 +569,6 @@ impl<'a> Object<'a> {
     }
 }
 
-/// The line that `block` states, with its sense unread.
 fn block_direction(block: &LineBlock) -> PatternDirection {
     PatternDirection {
         line: without_rounding(block.line.direction),
@@ -627,8 +592,6 @@ fn flag_word(payload: &[u8], word: usize) -> Option<[bool; 2]> {
     Some([flag(reverse_flags::FIRST)?, flag(reverse_flags::SECOND)?])
 }
 
-/// The reverse flags of a flag word at `word` that the head of an
-/// `moLineRef_w` instance follows and that ends before `block`.
 fn reference_head(payload: &[u8], word: usize, block: usize) -> Option<[bool; 2]> {
     let flags = flag_word(payload, word)?;
     let token = |offset: usize| match View::u16_le_at(payload, offset)? {

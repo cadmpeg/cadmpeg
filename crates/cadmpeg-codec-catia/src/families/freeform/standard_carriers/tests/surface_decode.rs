@@ -7,27 +7,6 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
 #[test]
-fn bitmask_plane_decodes_canonical_and_omitted_origin_layouts() {
-    const TEST_TOLERANCE: f64 = 1.0e-12;
-    let xy = decode_bitmask_plane(&[0x08, 0xef, 0x1d]).expect("canonical XY plane");
-    assert!((xy.origin().get().distance(Point3::new(0.0, 0.0, 0.0))) < TEST_TOLERANCE);
-    assert!((xy.frame().axis().as_raw().z - 1.0).abs() < TEST_TOLERANCE);
-
-    let yz = decode_bitmask_plane(&[0x08, 0xdf, 0x1b]).expect("canonical YZ plane");
-    assert!((yz.frame().axis().as_raw().x - 1.0).abs() < TEST_TOLERANCE);
-
-    let mut bounded = vec![0xe4, 0x31];
-    for value in [10.0_f64, 20.0, 1.0, 1.0, -5.0, 5.0, -10.0, 10.0] {
-        bounded.extend_from_slice(&value.to_le_bytes());
-    }
-    let plane = decode_bitmask_plane(&bounded).expect("bounded omitted-x plane");
-    assert!((plane.origin().get().x).abs() < TEST_TOLERANCE);
-    assert!((plane.origin().get().y - 10.0).abs() < TEST_TOLERANCE);
-    assert!((plane.origin().get().z - 20.0).abs() < TEST_TOLERANCE);
-    assert!((plane.frame().axis().as_raw().y - 1.0).abs() < TEST_TOLERANCE);
-}
-
-#[test]
 fn a_range_trims_a_plane_curve_exactly() {
     let half = std::f64::consts::FRAC_1_SQRT_2;
     let quarter = |scale: f64| {
@@ -53,7 +32,6 @@ fn a_range_trims_a_plane_curve_exactly() {
         .expect("evaluate")
         .get()
     };
-    // A refit of a circle this large leaves an error that the test can see.
     let curve = quarter(1.0e4);
     let trimmed = apply_explicit_range_to_3d_curve(curve.clone(), Some([0.2, 0.7])).expect("trim");
     assert_eq!(trimmed.degree(), 2);
@@ -68,13 +46,8 @@ fn a_range_trims_a_plane_curve_exactly() {
 
 #[test]
 fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
-    // Build contiguous journal:
-    // [0] addr 1: b2 03 27 unbounded XY plane (08 ef 1d)
-    // [1] addr 2: b2 03 31 offset cache of addr 1 (backward dist 1 -> 0x05) with d=5.0
-    // [2] addr 3: b2 03 30 offset wrapper: result=0x05 (unresolved or addr+1), support=backward 2 (0x09)
-    // Test 1: result=0x05 is unresolved -> falls back to support=0x09 (addr 1), applies d=5.0 ONCE (z=5.0).
     let mut stream_no_cache = vec![0xb2, 0x03, 0x27, 3, 0x05, 0x08, 0xef, 0x1d];
-    let mut p30 = vec![0x05, 0x05]; // result=0x05 (unresolved), support=0x05 (backward 1 -> addr 1)
+    let mut p30 = vec![0x05, 0x05];
     p30.extend_from_slice(&5.0_f64.to_le_bytes());
     p30.push(0x01);
     for v in [0.0_f64, 1.0, 0.0, 1.0] {
@@ -84,17 +57,12 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
     stream_no_cache.extend_from_slice(&p30);
     let recs1 = crate::wire::records::consolidated_records(&stream_no_cache);
     let journal1 = AllocationJournal::new(&recs1);
-    let b2_planes1: HashMap<_, _> = b2_plane_carriers_from_records(&stream_no_cache, &recs1)
-        .into_iter()
-        .map(|c| (c.pos, c))
-        .collect();
-    let plane1 = resolve_b2_plane(&stream_no_cache, &[], &journal1, &recs1[1], &b2_planes1, 0)
+    let plane1 = resolve_b2_plane(&stream_no_cache, &[], &journal1, &recs1[1], 0)
         .expect("b2 03 30 resolves plane skipping 0x05");
     assert!((plane1.origin().get().z - 5.0).abs() < 1.0e-9);
 
-    // Test 2: b2 03 30 followed by b2 03 31 cache (result=0x03 -> addr 3) must NOT double-offset to 10.0.
     let mut stream_with_cache = vec![0xb2, 0x03, 0x27, 3, 0x05, 0x08, 0xef, 0x1d];
-    let mut p30_with_cache = vec![0x03, 0x05]; // result=0x03 (owned child 0 -> addr 3), support=0x05 (addr 1)
+    let mut p30_with_cache = vec![0x03, 0x05];
     p30_with_cache.extend_from_slice(&5.0_f64.to_le_bytes());
     p30_with_cache.push(0x01);
     for v in [0.0_f64, 1.0, 0.0, 1.0] {
@@ -108,7 +76,7 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
         0x05,
     ]);
     stream_with_cache.extend_from_slice(&p30_with_cache);
-    let mut p31 = vec![0x09]; // base=backward 2 (addr 1)
+    let mut p31 = vec![0x09];
     p31.extend_from_slice(&5.0_f64.to_le_bytes());
     for v in [0.0_f64, 0.0, 1.0, 1.0] {
         p31.extend_from_slice(&v.to_le_bytes());
@@ -117,19 +85,8 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
     stream_with_cache.extend_from_slice(&p31);
     let recs2 = crate::wire::records::consolidated_records(&stream_with_cache);
     let journal2 = AllocationJournal::new(&recs2);
-    let b2_planes2: HashMap<_, _> = b2_plane_carriers_from_records(&stream_with_cache, &recs2)
-        .into_iter()
-        .map(|c| (c.pos, c))
-        .collect();
-    let plane2 = resolve_b2_plane(
-        &stream_with_cache,
-        &[],
-        &journal2,
-        &recs2[1],
-        &b2_planes2,
-        0,
-    )
-    .expect("b2 03 30 with 0x31 cache");
+    let plane2 = resolve_b2_plane(&stream_with_cache, &[], &journal2, &recs2[1], 0)
+        .expect("b2 03 30 with 0x31 cache");
     assert!((plane2.origin().get().z - 5.0).abs() < 1.0e-9);
 }
 
@@ -143,7 +100,6 @@ fn analytic_cylinder_directrix_recharts_arc_length_u_by_radius() {
         radius,
     )
     .expect("cylinder");
-    // Native arc-length U goes from 0 to 10 (= 1.0 radian on R=10) at V=0.
     let pcurve = PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::from_lanes(
             1,
@@ -175,7 +131,6 @@ fn analytic_cylinder_directrix_recharts_arc_length_u_by_radius() {
     )
     .expect("end point")
     .get();
-    // 1.0 radian on R=10 is (10*cos(1), 10*sin(1), 0)
     assert!((p_end.x - 10.0 * 1.0_f64.cos()).abs() < 1.0e-3);
     assert!((p_end.y - 10.0 * 1.0_f64.sin()).abs() < 1.0e-3);
 }
@@ -183,11 +138,7 @@ fn analytic_cylinder_directrix_recharts_arc_length_u_by_radius() {
 #[test]
 fn recover_missing_plane_normals_marks_zero_thickness_fallback_inferred() {
     let mut brep = Vec::new();
-    // One 00 33 32 plane record with target=7 at +14, 10 f32 bounds, sign=+1:
-    // tag=7 (3B), 0x00, 0x00, len=0x0002 (2B BE), 00 33 32 (3B) -> marker_pos=5, +3 = 8: 10 f32s + 1B sign
     let mut rec = vec![7, 0, 0, 0, 2, 0x00, 0x33, 0x32];
-    // Wait: standard_face_bounds reads marker + 3 for plane; let's verify with StandardSurfaceRecord::Analytic directly
-    // by crafting bounds for a pocket floor at z=5 (part center z=5 -> sign +1):
     for v in [0.0_f32, 0.0, 5.0, 2.0, 2.0, 0.0, 0.0, 0.0, 5.0, 3.0] {
         rec.extend_from_slice(&v.to_le_bytes());
     }
@@ -206,7 +157,6 @@ fn recover_missing_plane_normals_marks_zero_thickness_fallback_inferred() {
     recover_missing_plane_normals(
         &[],
         &[],
-        &[],
         &empty_journal,
         &unique_5f_carriers(&[], &[], &[], &empty_journal),
         (&brep, &surface_records),
@@ -217,60 +167,8 @@ fn recover_missing_plane_normals_marks_zero_thickness_fallback_inferred() {
 }
 
 #[test]
-fn uncompressed_axis_mask_plane_decodes_full_and_elided_zero_axes() {
-    const TOL: f64 = 1.0e-12;
-    // Full 73-byte plane (mask 0xc0): u=(1,0,0), v=(0,1,0) -> normal +Z.
-    let mut full = Vec::new();
-    for v in [10.0_f64, 20.0, 30.0] {
-        full.extend_from_slice(&v.to_le_bytes());
-    }
-    full.push(0xc0);
-    for v in [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0] {
-        full.extend_from_slice(&v.to_le_bytes());
-    }
-    let plane = super::super::decode_uncompressed_axis_mask_plane(&full).expect("73-byte plane");
-    assert!(plane.origin().get().distance(Point3::new(10.0, 20.0, 30.0)) < TOL);
-    assert!((plane.frame().axis().as_raw().z - 1.0).abs() < TOL);
-
-    // Elided 49-byte plane (mask 0xf1: ux, vy, vz omitted): u=(0, 0.6, -0.8), v=(-1, 0, 0).
-    let mut elided = Vec::new();
-    for v in [1.0_f64, 2.0, 3.0] {
-        elided.extend_from_slice(&v.to_le_bytes());
-    }
-    elided.push(0xf1);
-    for v in [0.6_f64, -0.8, -1.0] {
-        elided.extend_from_slice(&v.to_le_bytes());
-    }
-    let plane2 = super::super::decode_uncompressed_axis_mask_plane(&elided).expect("49-byte plane");
-    let n = plane2.frame().axis().as_raw();
-    assert!(n.x.abs() < TOL);
-    assert!((n.y - 0.8).abs() < TOL);
-    assert!((n.z - 0.6).abs() < TOL);
-
-    // Bounded 105-byte plane (mask 0x40: all 6 axis components + 4 UV bounds).
-    let mut bounded = full.clone();
-    bounded[24] = 0x40;
-    for b in [0.0_f64, 100.0, 0.0, 50.0] {
-        bounded.extend_from_slice(&b.to_le_bytes());
-    }
-    assert_eq!(bounded.len(), 105);
-    let plane3 =
-        super::super::decode_uncompressed_axis_mask_plane(&bounded).expect("105-byte plane");
-    assert!(
-        plane3
-            .origin()
-            .get()
-            .distance(Point3::new(10.0, 20.0, 30.0))
-            < TOL
-    );
-    assert!((plane3.frame().axis().as_raw().z - 1.0).abs() < TOL);
-}
-
-#[test]
 fn u32_a34_decodes_polynomial_rational_and_explicit_multiplicity_surfaces() {
-    // Build a degree (1, 1) rational 2x2 u32le A_34 surface with explicit V multiplicities.
     let mut payload = Vec::new();
-    // U axis: deg=1, distinct=2, marker=0x04, knots=[0.0, 10.0], mult_mode=0x01
     payload.extend_from_slice(&1_u32.to_le_bytes());
     payload.extend_from_slice(&2_u32.to_le_bytes());
     payload.push(0x04);
@@ -278,7 +176,6 @@ fn u32_a34_decodes_polynomial_rational_and_explicit_multiplicity_surfaces() {
         payload.extend_from_slice(&k.to_le_bytes());
     }
     payload.push(0x01);
-    // V axis: deg=1, distinct=2, marker=0x00 + first active knot 0, knots=[0.0, 5.0], mult_mode=0x00, mults=[2, 2]
     payload.extend_from_slice(&1_u32.to_le_bytes());
     payload.extend_from_slice(&2_u32.to_le_bytes());
     payload.push(0x00);
@@ -289,7 +186,6 @@ fn u32_a34_decodes_polynomial_rational_and_explicit_multiplicity_surfaces() {
     payload.push(0x00);
     payload.extend_from_slice(&2_u32.to_le_bytes());
     payload.extend_from_slice(&2_u32.to_le_bytes());
-    // Mode: rational [1, 0]
     payload.extend_from_slice(&[0x01, 0x00]);
     for p in [
         [0.0_f64, 0.0, 0.0],
@@ -304,7 +200,6 @@ fn u32_a34_decodes_polynomial_rational_and_explicit_multiplicity_surfaces() {
     for w in [1.0_f64, 1.0, 1.0, 1.0] {
         payload.extend_from_slice(&w.to_le_bytes());
     }
-    // 152-byte tail: [1,1,1,1] u16 + [0,10,0,5,1,0,1,0] f64 + 76 zero bytes + fe ff fe ff
     for h in [1_u16, 1, 1, 1] {
         payload.extend_from_slice(&h.to_le_bytes());
     }
@@ -335,6 +230,15 @@ fn u32_a34_decodes_polynomial_rational_and_explicit_multiplicity_surfaces() {
     assert_eq!(surf.v_degree(), 1);
     assert_eq!(surf.u_count(), 2);
     assert_eq!(surf.v_count(), 2);
+    assert!(refusal.take_notes().is_empty());
+
+    let mut closed = payload.clone();
+    let terminals = closed.len() - 4;
+    closed[terminals..terminals + 2].copy_from_slice(&[0x00, 0x00]);
+    let closed = super::super::u32_nurbs_surface(&ctx, &closed, 0, &mut refusal)
+        .expect("no resource error")
+        .expect("surface with a closed U axis");
+    assert_eq!(closed, surf);
     assert!(refusal.take_notes().is_empty());
 
     // Sub-domain parameters [2, 8, 0, 5] on [0, 10] x [0, 5] knots keep the surface and emit loss.
@@ -377,8 +281,21 @@ fn u32_a34_decodes_polynomial_rational_and_explicit_multiplicity_surfaces() {
 }
 
 #[test]
-fn u32_a34_degree4_multispan_uses_interior_two_and_charges_a_loss() {
-    fn frame(v_knots: &[f64], v_poles: usize, explicit: Option<&[u32]>) -> Vec<u8> {
+fn u32_a34_refuses_a_knot_count_beyond_the_payload() {
+    let mut bytes = Vec::new();
+    bytes.extend(3_u32.to_le_bytes());
+    bytes.extend(0x4000_0000_u32.to_le_bytes());
+    bytes.push(0x04);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let surface = crate::test_support::with_service_context(|ctx| {
+        super::super::u32_nurbs_surface(ctx, &bytes, 0, &mut refusal)
+    });
+    assert!(surface.expect("no resource error").is_none());
+}
+
+#[test]
+fn u32_a34_implied_interiors_above_degree3_charge_a_loss_except_degree5() {
+    fn frame(v_degree: u32, v_knots: &[f64], v_poles: usize, explicit: Option<&[u32]>) -> Vec<u8> {
         let mut payload = Vec::new();
         payload.extend_from_slice(&5_u32.to_le_bytes());
         payload.extend_from_slice(&2_u32.to_le_bytes());
@@ -387,7 +304,7 @@ fn u32_a34_degree4_multispan_uses_interior_two_and_charges_a_loss() {
             payload.extend_from_slice(&knot.to_le_bytes());
         }
         payload.push(0x01);
-        payload.extend_from_slice(&4_u32.to_le_bytes());
+        payload.extend_from_slice(&v_degree.to_le_bytes());
         payload.extend_from_slice(
             &u32::try_from(v_knots.len())
                 .expect("knot count")
@@ -447,7 +364,7 @@ fn u32_a34_degree4_multispan_uses_interior_two_and_charges_a_loss() {
         (surface, refusal)
     }
 
-    let (surface, mut refusal) = decode(&frame(&[0.0, 1.0, 3.0], 7, None));
+    let (surface, mut refusal) = decode(&frame(4, &[0.0, 1.0, 3.0], 7, None));
     let surface = surface.expect("degree-4 multi-span surface");
     assert_eq!(surface.u_degree(), 5);
     assert_eq!(surface.v_degree(), 4);
@@ -463,25 +380,39 @@ fn u32_a34_degree4_multispan_uses_interior_two_and_charges_a_loss() {
     assert!(notes.iter().any(|note| note.code == code));
     assert_eq!(notes.len(), 1);
 
-    let (single, mut single_refusal) = decode(&frame(&[0.0, 3.0], 5, None));
+    let (single, mut single_refusal) = decode(&frame(4, &[0.0, 3.0], 5, None));
     let single = single.expect("single-span degree-4 surface");
     assert_eq!(single.v_count(), 5);
     assert!(single_refusal.take_notes().is_empty());
 
-    let (clamped, mut clamped_refusal) = decode(&frame(&[0.0, 1.0, 3.0], 6, None));
+    let (clamped, mut clamped_refusal) = decode(&frame(4, &[0.0, 1.0, 3.0], 6, None));
     assert!(clamped.is_none());
     assert!(clamped_refusal.take_notes().is_empty());
 
-    let (explicit, mut explicit_refusal) = decode(&frame(&[0.0, 1.0, 3.0], 7, Some(&[5, 2, 5])));
+    let (explicit, mut explicit_refusal) = decode(&frame(4, &[0.0, 1.0, 3.0], 7, Some(&[5, 2, 5])));
     let explicit = explicit.expect("explicit degree-4 multiplicities");
     assert_eq!(explicit.v_count(), 7);
     assert!(explicit_refusal.take_notes().is_empty());
+
+    // Degree 7 repeats an interior knot 5 times: 8 + 5 + 8 - 8 poles.
+    let (high, mut high_refusal) = decode(&frame(7, &[0.0, 1.0, 3.0], 13, None));
+    let high = high.expect("degree-7 multi-span surface");
+    assert_eq!((high.v_degree(), high.v_count()), (7, 13));
+    let codes = high_refusal
+        .take_notes()
+        .into_iter()
+        .map(|note| note.code)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        codes,
+        [crate::loss::CatiaLossCode::GeometryNurbsInteriorMultiplicityInferred.kind()]
+    );
 }
 
 #[test]
 fn u32_jet_pcurve_decodes_quintic_lanes_with_second_derivative_marker() {
     const TOL: f64 = 1.0e-12;
-    let mut payload = vec![0x05]; // support_ref = BackwardDistance(1)
+    let mut payload = vec![0x05];
     payload.extend_from_slice(&5_u32.to_le_bytes());
     payload.extend_from_slice(&2_u32.to_le_bytes());
     payload.push(0x04);
@@ -490,16 +421,13 @@ fn u32_jet_pcurve_decodes_quintic_lanes_with_second_derivative_marker() {
     }
     payload.push(0x01);
     payload.extend_from_slice(&2_u32.to_le_bytes());
-    // 4 lanes: u, v, du, dv
     for v in [0.0_f64, 10.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0] {
         payload.extend_from_slice(&v.to_le_bytes());
     }
-    // Second-derivative flag [0x01, 0x00] + 2 lanes: d2u, d2v
     payload.extend_from_slice(&[0x01, 0x00]);
     for v in [0.0_f64, 0.0, 0.0, 0.0] {
         payload.extend_from_slice(&v.to_le_bytes());
     }
-    // Active range [0.0, 10.0] + fe ff
     for v in [0.0_f64, 10.0] {
         payload.extend_from_slice(&v.to_le_bytes());
     }
@@ -538,7 +466,6 @@ fn unproven_0x25_dual_carrier_0x82_is_refused() {
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
         .expect("test context");
     let empty_a5 = HashMap::new();
-    let empty_planes = HashMap::new();
     let empty_cyl = HashMap::new();
     let empty_cone = HashMap::new();
     let empty_sph = HashMap::new();
@@ -551,7 +478,6 @@ fn unproven_0x25_dual_carrier_0x82_is_refused() {
         journal: &journal,
         a5_by_pos: &empty_a5,
         a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-        b2_planes: &empty_planes,
         b2_cylinders: &empty_cyl,
         b2_cones: &empty_cone,
         b2_spheres: &empty_sph,
@@ -568,7 +494,6 @@ fn unproven_0x25_dual_carrier_0x82_is_refused() {
 #[test]
 fn an_axis_mask_cylinder_expands_its_stored_components() {
     const TOL: f64 = 1.0e-12;
-    // Axis-mask cylinder: mask 0x2e (stored bits 0, 4 => u=(1,0,0), v=(0,1,0), axis=+Z)
     let mut cyl = Vec::new();
     for v in [10.0_f64, 20.0, 30.0] {
         cyl.extend_from_slice(&v.to_le_bytes());
@@ -593,7 +518,6 @@ fn an_axis_mask_cylinder_expands_its_stored_components() {
 
 #[test]
 fn compact_0x16_explicit_multiplicities_and_owned_0x20_jets() {
-    // Degree-5 A_16 with marker 0x04, 4 knots [10, 20, 35, 43], mults [6, 2, 3, 6] -> 11 poles
     let mut payload = vec![0x15, 0x11, 0x04];
     for k in [10.0_f64, 20.0, 35.0, 43.0] {
         payload.extend_from_slice(&k.to_le_bytes());
@@ -618,7 +542,6 @@ fn compact_0x16_explicit_multiplicities_and_owned_0x20_jets() {
     assert_eq!(curve.control_points().len(), 11);
     assert_eq!(curve.knots().len(), 17);
 
-    // Owned A_20 jet with 4-byte [0x07, 0x01, 0x01, 0x00] trailer
     let mut owned_jet = crate::test_support::test_a5a8::a5_pcurve_stream();
     owned_jet.extend([0x01, 0x01, 0x00]);
     let length = u32::try_from(owned_jet.len() - 8).expect("small frame");
@@ -629,8 +552,6 @@ fn compact_0x16_explicit_multiplicities_and_owned_0x20_jets() {
     let jet = collected.get(&0).expect("owned A_20 jet collected");
     assert_eq!(jet.tail, vec![0x07, 0x01, 0x01, 0x00]);
 
-    // Wide owned A_20 jet with 260 sites (0x0104), extrap 0x08 0x11, and recorded
-    // `owned_pcurve_wide_channel_header` (`14 <K:u16le>` = `[0x14, 0x04, 0x01]`).
     let count = 260usize;
     let mut wide_pl = vec![0x05, 0x15, 0x08, 0x04, 0x01, 0x08, 0x11];
     for i in 0..count {
@@ -639,7 +560,6 @@ fn compact_0x16_explicit_multiplicities_and_owned_0x20_jets() {
     }
     let header_offset = wide_pl.len();
     wide_pl.extend_from_slice(&[0x14, 0x04, 0x01]);
-    // u, v, du, dv lanes
     for lane in 0..4 {
         for i in 0..count {
             let val = if lane == 0 {
@@ -653,7 +573,6 @@ fn compact_0x16_explicit_multiplicities_and_owned_0x20_jets() {
         }
     }
     wide_pl.push(0x05);
-    // ddu, ddv lanes
     for _ in 0..(2 * count) {
         wide_pl.extend_from_slice(&0.0_f64.to_le_bytes());
     }
@@ -675,7 +594,6 @@ fn compact_0x16_explicit_multiplicities_and_owned_0x20_jets() {
     assert_eq!(wide_jet.extrapolation_sites, 4);
     assert_eq!(wide_jet.tail, vec![0x07, 0x01, 0x01, 0x00]);
 
-    // Mismatched wide channel header `[0x14, 0x04, 0x11]` (`K = 0x1104 != 260`) is refused.
     let mut mismatched_frame = wide_frame.clone();
     mismatched_frame[8 + header_offset + 2] = 0x11;
     let mismatched_records = crate::wire::records::consolidated_records(&mismatched_frame);
@@ -685,7 +603,6 @@ fn compact_0x16_explicit_multiplicities_and_owned_0x20_jets() {
 #[test]
 fn a5_03_39_guide_record_without_increasing_limits_stays_unbound() {
     let mut payload = Vec::new();
-    // K=2, degree=5, K=2, marker 0x0c, knots [0, 1], 3*(2*6) f64s, 48-byte tail
     payload.extend_from_slice(&[0x09, 0x15, 0x09, 0x0c]);
     for k in [0.0_f64, 1.0] {
         payload.extend_from_slice(&k.to_le_bytes());
@@ -707,7 +624,6 @@ fn a5_03_39_guide_record_without_increasing_limits_stays_unbound() {
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&frame, &arena, &policy).expect("ctx");
     let empty_a5 = HashMap::new();
-    let empty_planes = HashMap::new();
     let empty_cyl = HashMap::new();
     let empty_cone = HashMap::new();
     let empty_sph = HashMap::new();
@@ -720,7 +636,6 @@ fn a5_03_39_guide_record_without_increasing_limits_stays_unbound() {
         journal: &journal,
         a5_by_pos: &empty_a5,
         a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-        b2_planes: &empty_planes,
         b2_cylinders: &empty_cyl,
         b2_cones: &empty_cone,
         b2_spheres: &empty_sph,
@@ -775,7 +690,6 @@ fn guide_spans_share_the_poles_at_their_joints() {
 fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_controls() {
     use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 
-    // [0] addr 1: b2 03 16 degree-1 line from (0,0,0) to (10,0,0) over [0, 10]
     let mut curve_pl = vec![0x05, 0x09, 0x0c];
     for k in [0.0_f64, 10.0] {
         curve_pl.extend_from_slice(&k.to_le_bytes());
@@ -795,7 +709,7 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
         if lead_81 {
             pl.push(0x81);
         }
-        pl.push(0x05); // backward 1 -> curve
+        pl.push(0x05);
         for v in [0.0_f64, 0.0, 1.0, 0.0, 5.0, 1.0, 0.0, v0, v1] {
             pl.extend_from_slice(&v.to_le_bytes());
         }
@@ -811,7 +725,6 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
         .expect("ctx");
     let empty_a5 = HashMap::new();
-    let empty_planes = HashMap::new();
     let empty_cyl = HashMap::new();
     let empty_cone = HashMap::new();
     let empty_sph = HashMap::new();
@@ -824,7 +737,6 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
         journal: &journal,
         a5_by_pos: &empty_a5,
         a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-        b2_planes: &empty_planes,
         b2_cylinders: &empty_cyl,
         b2_cones: &empty_cone,
         b2_spheres: &empty_sph,
@@ -865,7 +777,6 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
         journal: &eight_journal,
         a5_by_pos: &empty_a5,
         a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-        b2_planes: &empty_planes,
         b2_cylinders: &empty_cyl,
         b2_cones: &empty_cone,
         b2_spheres: &empty_sph,
@@ -882,7 +793,6 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
     };
     assert_eq!(directrix_range, Some([2.0, 6.0]));
 
-    // Knot four does not exist, and `[6.0, 2.0]` descends.
     for bad_stream in [
         make_extrusion(true, 2.0, 6.0, &[0x05, 0x11]),
         make_extrusion(true, 6.0, 2.0, &[0x05, 0x05]),
@@ -899,7 +809,6 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
             journal: &bad_journal,
             a5_by_pos: &empty_a5,
             a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-            b2_planes: &empty_planes,
             b2_cylinders: &empty_cyl,
             b2_cones: &empty_cone,
             b2_spheres: &empty_sph,
@@ -917,7 +826,6 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
 fn axis_mask_cylinder_directrix_carries_radius_chart() {
     use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 
-    // [0] addr 1: axis-mask cylinder radius=10.0
     let mut cyl = Vec::new();
     for v in [0.0_f64, 0.0, 0.0] {
         cyl.extend_from_slice(&v.to_le_bytes());
@@ -936,7 +844,6 @@ fn axis_mask_cylinder_directrix_carries_radius_chart() {
     }
     cyl.push(0x07);
 
-    // [1] addr 2: b2 03 21 pcurve on cylinder (support_ref=0x05 -> backward 1) from (0,0) to (10,0)
     let mut pcurve = vec![0x05, 0x00, 0x00];
     pcurve.extend_from_slice(&1_u32.to_le_bytes());
     pcurve.extend_from_slice(&2_u32.to_le_bytes());
@@ -948,7 +855,6 @@ fn axis_mask_cylinder_directrix_carries_radius_chart() {
     for v in [0.0_f64, 0.0, 10.0, 0.0] {
         pcurve.extend_from_slice(&v.to_le_bytes());
     }
-    // One active span of length one, no leading span, and an identity map.
     pcurve.extend_from_slice(&[0x01, 0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x00]);
     for v in [1.0_f64, 1.0, 0.0] {
         pcurve.extend_from_slice(&v.to_le_bytes());
@@ -963,7 +869,6 @@ fn axis_mask_cylinder_directrix_carries_radius_chart() {
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
         .expect("ctx");
     let empty_a5 = HashMap::new();
-    let empty_planes = HashMap::new();
     let empty_cyl = HashMap::new();
     let empty_cone = HashMap::new();
     let empty_sph = HashMap::new();
@@ -976,7 +881,6 @@ fn axis_mask_cylinder_directrix_carries_radius_chart() {
         journal: &journal,
         a5_by_pos: &empty_a5,
         a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-        b2_planes: &empty_planes,
         b2_cylinders: &empty_cyl,
         b2_cones: &empty_cone,
         b2_spheres: &empty_sph,
@@ -1009,7 +913,6 @@ fn extract_isoparametric_nurbs_curve_matches_bicubic_rational_patch_exactly() {
     use cadmpeg_ir::scalar::NonZeroReal;
 
     const TOL: f64 = 1.0e-11;
-    // 4x4 bicubic rational Bezier patch on [0, 10] x [-6, 6]
     let u_knots = vec![0.0, 0.0, 0.0, 0.0, 10.0, 10.0, 10.0, 10.0];
     let v_knots = vec![-6.0, -6.0, -6.0, -6.0, 6.0, 6.0, 6.0, 6.0];
     let mut rows = Vec::new();
@@ -1035,7 +938,6 @@ fn extract_isoparametric_nurbs_curve_matches_bicubic_rational_patch_exactly() {
     )
     .expect("bicubic rational patch");
 
-    // Constant-v trimmed isoparametric curve: v = -2.5, u in [2.0, 8.5]
     let iso_u = super::super::extract_isoparametric_nurbs_curve(&surface, [2.0, -2.5], [8.5, -2.5])
         .expect("trimmed u iso-curve");
     assert_eq!(iso_u.degree(), 3);
@@ -1056,7 +958,6 @@ fn extract_isoparametric_nurbs_curve_matches_bicubic_rational_patch_exactly() {
         );
     }
 
-    // Constant-u trimmed isoparametric curve: u = 6.0, v in [-4.0, 3.0]
     let iso_v = super::super::extract_isoparametric_nurbs_curve(&surface, [6.0, -4.0], [6.0, 3.0])
         .expect("trimmed v iso-curve");
     assert_eq!(iso_v.degree(), 3);
@@ -1086,7 +987,6 @@ fn decode_b2_spatial_circle_arc_and_revolve_into_hemisphere() {
     const TOL: f64 = 1.0e-11;
     let radius = 6.0_f64;
     let center = Point3::new(10.0, -4.0, 2.0);
-    // Semicircle in XZ plane from +Z through +X to -Z (arc-length [0, pi*R])
     let mut payload = Vec::with_capacity(112);
     for v in [
         center.x,
@@ -1135,8 +1035,6 @@ fn decode_b2_spatial_circle_arc_and_revolve_into_hemisphere() {
     assert!(apex.distance(Point3::new(center.x, center.y - radius, center.z)) < TOL);
 }
 
-/// A rolling ball with `count` stations along a winding spine. Its radius grows
-/// by `growth` for each unit of the spine parameter.
 fn winding_ball(
     count: u16,
     growth: f64,

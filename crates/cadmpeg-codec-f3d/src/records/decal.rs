@@ -9,17 +9,12 @@ use serde::{Deserialize, Serialize};
 cadmpeg_core::named_optional_field!(deserialize_placement, DesignDecalPlacement, "placement");
 cadmpeg_core::named_optional_field!(deserialize_type_version, u32, "type_version");
 
-/// Type version of the placement record whose layout the specification states.
 const STATED_PLACEMENT_VERSION: u32 = 7;
 
-/// Largest deviation of the squared placement normal length from one.
 pub(crate) const PLACEMENT_UNIT_NORMAL_TOLERANCE: f64 = 1.0e-9;
 
-/// Largest deviation from one of the absolute cosine between the placement normal and `U x V`.
 pub(crate) const PLACEMENT_NORMAL_PARALLEL_TOLERANCE: f64 = 1.0e-6;
 
-/// Zero-byte counts of the placement-record layouts: before the f32 value,
-/// between the two trailing references, and before the normal.
 pub(crate) const PLACEMENT_LAYOUTS: [[u8; 3]; 6] = [
     [1, 1, 4],
     [0, 1, 4],
@@ -81,7 +76,6 @@ fn stated_scalar_separator() -> u8 {
 }
 
 impl DesignDecalPlacement {
-    /// `U x V`.
     fn axis_product(&self) -> [f64; 3] {
         let (u, v) = (self.u_axis, self.v_axis);
         [
@@ -91,13 +85,11 @@ impl DesignDecalPlacement {
         ]
     }
 
-    /// The component of `U x V` along the normal.
     fn axis_product_along_normal(&self) -> f64 {
         let product = self.axis_product();
         product.iter().zip(self.normal).map(|(a, b)| a * b).sum()
     }
 
-    /// Whether the normal is parallel to `U x V`, in either direction.
     pub(crate) fn normal_is_parallel_to_axes(&self) -> bool {
         let product = self.axis_product();
         let length = product
@@ -110,10 +102,6 @@ impl DesignDecalPlacement {
                 <= PLACEMENT_NORMAL_PARALLEL_TOLERANCE
     }
 
-    /// Whether each of `triangles`, given by the `(u, v)` pairs of its
-    /// vertices, turns counterclockwise about the normal. The first coordinate
-    /// grows along `U` and the second one against `V`. No triangle proves
-    /// nothing.
     pub(crate) fn turns_about_normal(
         &self,
         triangles: impl IntoIterator<Item = Option<[[f32; 2]; 3]>>,
@@ -139,15 +127,12 @@ impl DesignDecalPlacement {
         ]
     }
 
-    /// Whether the specification states this layout for this type version with
-    /// references of this form.
     fn has_stated_layout(&self, typed: bool) -> bool {
         self.type_version == Some(STATED_PLACEMENT_VERSION)
             && !typed
             && self.layout() == PLACEMENT_LAYOUTS[0]
     }
 
-    /// Admit a frame that precedes the image-asset record at `asset_byte_offset`.
     pub(crate) fn admit(&self, asset_byte_offset: u64) -> Result<(), String> {
         if self.byte_offset >= asset_byte_offset {
             return Err("placement byte_offset must precede the image-asset record".into());
@@ -198,8 +183,6 @@ pub(crate) struct DesignDecalPrefix {
     pub(crate) scope_code: u8,
     pub(crate) target_group_record_index: u32,
 }
-
-rewrite_native_scalar!(DesignDecalPrefix);
 
 impl DesignDecalScopeLayout {
     pub(crate) const ALL: [Self; 4] = [
@@ -272,7 +255,6 @@ impl DesignDecalScopeLayout {
     }
 }
 
-/// Primary Decal asset and its consecutive image-name record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignDecalAsset {
     primary_frame_length: u64,
@@ -434,8 +416,6 @@ impl DesignDecalImage {
     pub(crate) fn scope_byte_offset(&self) -> u64 {
         self.scope.offset
     }
-    /// Whether the placement record has another layout, or another type version, than
-    /// the one that the specification states.
     pub(crate) fn placement_layout_is_assumed(&self) -> bool {
         self.placement
             .as_ref()

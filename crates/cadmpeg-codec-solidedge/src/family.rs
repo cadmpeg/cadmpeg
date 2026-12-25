@@ -12,23 +12,16 @@ use crate::layout::{
     family_replacement_entry, family_replacement_tail,
 };
 
-/// The stream of the master storage that holds the member table.
 pub(crate) const MEMBERS_PATH: &str = "Master\u{1}/Family of Assemblies Members";
 
-/// Tag of a member record, followed by the `u32` member identifier.
 const RECORD_TAG: [u8; 4] = *b"QQQ\0";
 /// Identifiers of members are `0xa000` plus a nonzero ordinal.
 const MEMBER_ID_BASE: u32 = 0xa000;
-/// Bit of the last word of the first record that is set while the first
-/// member is the active member.
 const FIRST_ACTIVE_BIT: u32 = 2;
 fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
     View::u32_le_at(bytes, at)
 }
 
-/// A name stored as a `u32` count of UTF-16LE units that includes the
-/// terminating zero unit, then the units. Returns the name and the byte length
-/// it occupies.
 fn name_at(bytes: &[u8], at: usize) -> Option<(String, usize)> {
     let count = usize::try_from(u32_at(bytes, at)?).ok()?;
     let start = at.checked_add(4)?;
@@ -41,13 +34,10 @@ fn name_at(bytes: &[u8], at: usize) -> Option<(String, usize)> {
     Some((String::from_utf16(&units).ok()?, 4 + count * 2))
 }
 
-/// The name of the active member, from the `FamilyInfo` stream.
 pub(crate) fn active_name(bytes: &[u8]) -> Option<String> {
     name_at(bytes, 0).map(|(name, _)| name)
 }
 
-/// The record tags of the member table: byte offsets of a record tag followed
-/// by a member identifier.
 fn record_starts(table: &[u8]) -> Vec<usize> {
     (0..table
         .len()
@@ -61,7 +51,6 @@ fn record_starts(table: &[u8]) -> Vec<usize> {
         .collect()
 }
 
-/// One member record of the member table.
 struct Record {
     /// The identifiers of the first list: the occurrences the member excludes.
     excluded: BTreeSet<u32>,
@@ -72,18 +61,13 @@ struct Record {
     has_replacements: bool,
 }
 
-/// The occurrences of the family and the exclusions of the active member.
 pub(crate) struct Selection {
-    /// The occurrence object identifiers the active member's record lists.
     pub(crate) listed: BTreeSet<u32>,
-    /// The occurrence object identifiers the active member excludes.
     pub(crate) excluded: BTreeSet<u32>,
-    /// Whether the table does not determine the active member.
     pub(crate) unresolved: bool,
     pub(crate) has_replacements: bool,
 }
 
-/// `count` entries of `u32` words from `at`, when they lie in `record`.
 fn words_at(record: &[u8], at: usize, count: usize) -> Option<BTreeSet<u32>> {
     (count <= record.len().checked_sub(at)? / 4).then_some(())?;
     (0..count)
@@ -91,11 +75,6 @@ fn words_at(record: &[u8], at: usize, count: usize) -> Option<BTreeSet<u32>> {
         .collect()
 }
 
-/// The record at `start` of `table`, which ends at `end`. After the name the
-/// record holds the exclusion count and identifiers, a replacement count and
-/// triples, two zero words, two blocks, a `u32` count `n`, `n` occurrence
-/// entries that start with the `u32` object identifier, and further bytes that
-/// end with a `u32` word.
 fn record_at(table: &[u8], start: usize, end: usize) -> Option<Record> {
     let (_, name_len) = name_at(table, start + family_member_header::LEN)?;
     let record = table.get(start..end)?;
@@ -155,8 +134,6 @@ pub(crate) fn select(table: &[u8], named: &str) -> Option<Selection> {
             record_at(table, start, end)
         })
         .collect();
-    // The active record can be another one than the named one, so the named
-    // member needs only its name to read.
     let named_index = starts.iter().position(|&start| {
         name_at(table, start + family_member_header::LEN)
             .is_some_and(|(name, _)| name.eq_ignore_ascii_case(named))

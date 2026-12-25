@@ -15,15 +15,12 @@ use crate::nurbs::{give_up_refused, note_refusal, LaneRefusals, SourceFrame};
 use crate::wire::bytes::{allocation_reference, compact_uint, AllocationReference};
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent};
 
-/// The largest difference between a stored span length and its knots.
 const SPAN_TOLERANCE: f64 = 1.0e-9;
 
 /// The spline of a class-`16` record.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct SpaceSpline {
     pub(in crate::families) nurbs: NurbsCurve,
-    /// The curve between the stored limits. The knots before and after them
-    /// extend the curve. `None` when the limits do not resolve.
     pub(in crate::families) range: Option<[f64; 2]>,
 }
 
@@ -32,7 +29,7 @@ pub(in crate::families) struct SpaceSpline {
 pub(in crate::families) fn space_spline(payload: &[u8]) -> Option<Result<SpaceSpline, NurbsError>> {
     let mut view = View::over_retained(payload);
     let width = HeaderWidth::of(view)?;
-    let axis = SplineAxis::read(&mut view, width).filter(|axis| !axis.degree4_inferred)?;
+    let axis = SplineAxis::read(&mut view, width).filter(|axis| axis.inferred_degree.is_none())?;
     let rational = match width {
         HeaderWidth::Compact => compact_uint(&mut view)?,
         HeaderWidth::U32 => u32::from(view.u16_le()?),
@@ -113,9 +110,7 @@ pub(in crate::families) fn space_spline_from_record(
 /// A class-`16` record and its spline.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct SpaceSplineRecord {
-    /// Byte offset of the record in the image.
     pub(in crate::families) pos: usize,
-    /// Width-coded record token.
     pub(in crate::families) header_token: u32,
     pub(in crate::families) spline: SpaceSpline,
 }
@@ -166,9 +161,7 @@ pub(super) enum ChartSplineHead {
 /// Form bit of a compact class-`21` record that stores no span count and has
 /// one active span.
 const SINGLE_SPAN: u8 = 0x04;
-/// Form bit that adds a count of trailing spans after the poles.
 const TRAILING_SPANS: u8 = 0x20;
-/// Form bit that adds a terminal control after the trailing count.
 const TERMINAL_CONTROL: u8 = 0x40;
 
 impl ChartSplineHead {
@@ -203,9 +196,7 @@ impl ChartSplineHead {
 pub(in crate::families) struct ChartSpline {
     pub(in crate::families) support: AllocationReference,
     pub(in crate::families) nurbs: PcurveNurbs,
-    /// The active spans. The knots before and after them extend the curve.
     pub(in crate::families) range: [f64; 2],
-    /// The terminal control is 2, whose geometric role is not known.
     pub(in crate::families) terminal_inferred: bool,
 }
 
@@ -229,7 +220,8 @@ impl ChartSpline {
             ChartSplineHead::U32 => HeaderWidth::U32,
             ChartSplineHead::Compact { .. } => HeaderWidth::Compact,
         };
-        let axis = SplineAxis::read(&mut view, width).filter(|axis| !axis.degree4_inferred)?;
+        let axis =
+            SplineAxis::read(&mut view, width).filter(|axis| axis.inferred_degree.is_none())?;
         let poles = chart_poles(&mut view, axis.pole_count)?;
         let knots = &axis.lane.knots;
         let (leading, spans, last_span, terminal_inferred) = match head {

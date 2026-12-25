@@ -76,7 +76,6 @@ enum OrdinateAxis {
     Y,
 }
 
-/// Dimension family and defining plane-space geometry.
 #[derive(Debug, Clone, PartialEq)]
 enum Definition {
     Linear {
@@ -106,7 +105,6 @@ enum Definition {
     },
 }
 
-/// Style and V2 payload exclusive to one dimension family.
 #[derive(Debug, Clone, PartialEq)]
 enum DimensionFamily {
     /// Pre-V5 dimension with a table index and inline text style.
@@ -126,7 +124,6 @@ enum DimensionFamily {
     Modern { dimstyle_id: Uuid },
 }
 
-/// Complete common and family-specific dimension semantics.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Dimension {
     pub(crate) source_range: Range<usize>,
@@ -315,7 +312,7 @@ pub(crate) fn annotation(
     })
 }
 
-fn scaled_point(
+pub(crate) fn scaled_point(
     value: FiniteVector<2>,
     scale: MillimeterScale,
     offset: usize,
@@ -370,9 +367,6 @@ pub(crate) fn legacy_annotation(
     Ok(value)
 }
 
-/// Reads the direct legacy annotation payload used by archive versions 2, 3,
-/// and 4. Those archives store a packed version byte and then the common
-/// fields without an anonymous wrapper.
 pub(crate) fn legacy_annotation_direct(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     reader: &mut BoundedReader<'_>,
@@ -495,14 +489,14 @@ fn legacy_annotation_fields(
 
 fn modern_annotation_type(legacy: i32) -> i32 {
     match legacy {
-        1 => 5,  // linear -> rotated
-        2 => 1,  // aligned
-        3 => 2,  // angular
-        4 => 3,  // diameter
-        5 => 4,  // radius
-        6 => 10, // leader
-        7 => 9,  // text
-        8 => 6,  // ordinate
+        1 => 5,
+        2 => 1,
+        3 => 2,
+        4 => 3,
+        5 => 4,
+        6 => 10,
+        7 => 9,
+        8 => 6,
         _ => 0,
     }
 }
@@ -550,7 +544,6 @@ fn inferred_ordinate_direction(definition: [f64; 2], leader: [f64; 2]) -> Ordina
     }
 }
 
-/// Common fields serialized by every concrete V2 annotation class.
 pub(crate) struct V2Annotation {
     pub(crate) kind: i32,
     pub(crate) plane: Plane,
@@ -560,10 +553,6 @@ pub(crate) struct V2Annotation {
     pub(crate) user_positioned_text: bool,
 }
 
-/// Reads the direct packed-1.0 V2 annotation prefix.
-///
-/// The reader stops after `m_userpositionedtext`. The enclosing class-data
-/// range owns every subclass field and any future suffix.
 pub(crate) fn v2_annotation_direct(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     reader: &mut BoundedReader<'_>,
@@ -632,7 +621,6 @@ pub(crate) fn v2_annotation_direct(
     })
 }
 
-/// Applies the source conversion's user-text selection and trimming rule.
 pub(crate) fn v2_effective_text(annotation: &V2Annotation) -> String {
     let text = if annotation.user_text.is_empty() {
         &annotation.default_text
@@ -685,8 +673,6 @@ fn decode_legacy(
         let annotation = legacy_annotation_fields(ctx, &mut reader, scale, 0, true)?;
         (reader, 0, annotation)
     } else {
-        // The class reader closes the family child and the enclosing class-data
-        // reader owns any direct suffix after that child.
         let (mut outer, _next, minor) = anonymous(data, range.start, range.end, archive)?;
         let annotation = if class == V5_ORDINATE {
             let (mut wrapper, wrapper_next, _wrapper_minor) =
@@ -897,6 +883,41 @@ fn decode_legacy(
     })
 }
 
+/// The family of a V2 dimension, with the values that only it stores.
+#[derive(Clone, Copy)]
+pub(crate) enum V2Family {
+    Linear,
+    Radial,
+    Angular {
+        angle: PositiveAngle,
+        radius: PositiveReal,
+    },
+}
+
+impl V2Family {
+    /// The angular family of a dimension at `offset` that stores `angle`, and
+    /// `radius` at `radius_offset`.
+    pub(crate) fn angular(
+        angle: f64,
+        radius: f64,
+        scale: MillimeterScale,
+        offset: usize,
+        radius_offset: usize,
+    ) -> Result<Self, FramingError> {
+        let scaled = scaled_coordinate(radius, scale).map_err(|unscaled| {
+            unscaled.charge(FramingError::structural(
+                radius_offset,
+                "invalid V2 angular radius",
+            ))
+        })?;
+        let bounded = angle <= V2_REALLY_BIG_NUMBER && radius <= V2_REALLY_BIG_NUMBER;
+        match (PositiveAngle::new(angle), PositiveReal::from_finite(scaled)) {
+            (Some(angle), Some(radius)) if bounded => Ok(Self::Angular { angle, radius }),
+            _ => Err(FramingError::structural(offset, "invalid V2 angular value")),
+        }
+    }
+}
+
 fn decode_v2(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -906,122 +927,14 @@ fn decode_v2(
 ) -> Result<Dimension, FramingError> {
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
     let annotation = v2_annotation_direct(ctx, &mut reader, scale)?;
-    let kind = annotation.kind;
-    let points = &annotation.points;
-    let mut angular_radius = None;
-    let (plane, definition, user_text_point, use_default_text_point, measurement) = if class
-        == V2_LINEAR
-    {
-        if !matches!(kind, 1 | 2) || points.len() < 4 {
-            return Err(FramingError::structural(
-                range.start,
-                "invalid V2 linear definition",
-            ));
-        }
-        let origin = points[0];
-        let definition_point = difference(points[2].get(), origin.get());
-        let arrow_midpoint = [
-            (points[1][0] + points[3][0]) * 0.5,
-            (points[1][1] + points[3][1]) * 0.5,
-        ];
-        let user_text_point = points
-            .get(4)
-            .copied()
-            .map_or([0.0, 0.0], |point| difference(point.get(), origin.get()));
-        (
-            shifted_plane(annotation.plane, origin.get()),
-            Definition::Linear {
-                definition_point: CoordinateLane::Derived(definition_point),
-                dimension_line_point: CoordinateLane::Derived(difference(
-                    arrow_midpoint,
-                    origin.get(),
-                )),
-            },
-            CoordinateLane::Derived(user_text_point),
-            true,
-            (points[1][0] - points[3][0]).portable_hypot(points[1][1] - points[3][1]),
-        )
+    let family = if class == V2_LINEAR {
+        V2Family::Linear
     } else if class == V2_RADIAL {
-        if !matches!(kind, 4 | 5) || points.len() < 3 {
-            return Err(FramingError::structural(
-                range.start,
-                "invalid V2 radial definition",
-            ));
-        }
-        let origin = points[0];
-        let radius_point = difference(points[1].get(), origin.get());
-        let dimension_line_point = difference(points[2].get(), origin.get());
-        let diameter = kind == 4;
-        let user_text_point = points
-            .get(3)
-            .copied()
-            .map_or([0.0, 0.0], |point| difference(point.get(), origin.get()));
-        (
-            shifted_plane(annotation.plane, origin.get()),
-            Definition::Radial {
-                radius_point: CoordinateLane::Derived(radius_point),
-                dimension_line_point: CoordinateLane::Derived(dimension_line_point),
-                diameter,
-            },
-            CoordinateLane::Derived(user_text_point),
-            !annotation.user_positioned_text,
-            radius_point[0].portable_hypot(radius_point[1]) * if diameter { 2.0 } else { 1.0 },
-        )
+        V2Family::Radial
     } else if class == V2_ANGULAR {
-        if kind != 3 || points.len() < 2 {
-            return Err(FramingError::structural(
-                range.start,
-                "invalid V2 angular definition",
-            ));
-        }
         let angle = reader.f64()?;
         let radius_offset = reader.position();
-        let raw_radius = reader.f64()?;
-        let radius = scaled_coordinate(raw_radius, scale).map_err(|unscaled| {
-            unscaled.charge(FramingError::structural(
-                radius_offset,
-                "invalid V2 angular radius",
-            ))
-        })?;
-        // The scaled radius is admitted finite, and the unit scale is finite
-        // and positive, so the stored radius is finite too.
-        let angle = PositiveAngle::new(angle).filter(|value| value.get() <= V2_REALLY_BIG_NUMBER);
-        let radius = PositiveReal::from_finite(radius);
-        if angle.is_none()
-            || raw_radius <= 0.0
-            || raw_radius > V2_REALLY_BIG_NUMBER
-            || radius.is_none()
-        {
-            return Err(FramingError::structural(
-                range.start,
-                "invalid V2 angular value",
-            ));
-        }
-        let angle = angle
-            .ok_or_else(|| FramingError::structural(range.start, "invalid V2 angular value"))?;
-        let radius = radius
-            .ok_or_else(|| FramingError::structural(range.start, "invalid V2 angular value"))?;
-        angular_radius = Some(radius);
-        let user_text_point = points
-            .get(2)
-            .copied()
-            .unwrap_or_else(|| [FiniteReal::ZERO, FiniteReal::ZERO].into());
-        (
-            annotation.plane,
-            Definition::Angular {
-                first_direction: CoordinateLane::Admitted(points[0]),
-                second_direction: CoordinateLane::Admitted(points[1]),
-                first_extension_offset: FiniteReal::NEG_ONE,
-                second_extension_offset: FiniteReal::NEG_ONE,
-                dimension_line_point: CoordinateLane::Derived([
-                    radius.get() * (0.5 * angle.get()).portable_cos(),
-                    radius.get() * (0.5 * angle.get()).portable_sin(),
-                ]),
-            },
-            CoordinateLane::Admitted(user_text_point),
-            !annotation.user_positioned_text,
-            angle.get(),
-        )
+        V2Family::angular(angle, reader.f64()?, scale, range.start, radius_offset)?
     } else {
         return Err(FramingError::unsupported(
             range.start,
@@ -1029,6 +942,107 @@ fn decode_v2(
         ));
     };
     reader.skip_remaining()?;
+    v2_dimension(annotation, family, range)
+}
+
+/// The dimension that a V2 `annotation` of `family` states.
+pub(crate) fn v2_dimension(
+    annotation: V2Annotation,
+    family: V2Family,
+    range: Range<usize>,
+) -> Result<Dimension, FramingError> {
+    let kind = annotation.kind;
+    let points = &annotation.points;
+    let mut angular_radius = None;
+    let (plane, definition, user_text_point, use_default_text_point, measurement) = match family {
+        V2Family::Linear => {
+            if !matches!(kind, 1 | 2) || points.len() < 4 {
+                return Err(FramingError::structural(
+                    range.start,
+                    "invalid V2 linear definition",
+                ));
+            }
+            let origin = points[0];
+            let definition_point = difference(points[2].get(), origin.get());
+            let arrow_midpoint = [
+                (points[1][0] + points[3][0]) * 0.5,
+                (points[1][1] + points[3][1]) * 0.5,
+            ];
+            let user_text_point = points
+                .get(4)
+                .copied()
+                .map_or([0.0, 0.0], |point| difference(point.get(), origin.get()));
+            (
+                shifted_plane(annotation.plane, origin.get()),
+                Definition::Linear {
+                    definition_point: CoordinateLane::Derived(definition_point),
+                    dimension_line_point: CoordinateLane::Derived(difference(
+                        arrow_midpoint,
+                        origin.get(),
+                    )),
+                },
+                CoordinateLane::Derived(user_text_point),
+                true,
+                (points[1][0] - points[3][0]).portable_hypot(points[1][1] - points[3][1]),
+            )
+        }
+        V2Family::Radial => {
+            if !matches!(kind, 4 | 5) || points.len() < 3 {
+                return Err(FramingError::structural(
+                    range.start,
+                    "invalid V2 radial definition",
+                ));
+            }
+            let origin = points[0];
+            let radius_point = difference(points[1].get(), origin.get());
+            let dimension_line_point = difference(points[2].get(), origin.get());
+            let diameter = kind == 4;
+            let user_text_point = points
+                .get(3)
+                .copied()
+                .map_or([0.0, 0.0], |point| difference(point.get(), origin.get()));
+            (
+                shifted_plane(annotation.plane, origin.get()),
+                Definition::Radial {
+                    radius_point: CoordinateLane::Derived(radius_point),
+                    dimension_line_point: CoordinateLane::Derived(dimension_line_point),
+                    diameter,
+                },
+                CoordinateLane::Derived(user_text_point),
+                !annotation.user_positioned_text,
+                radius_point[0].portable_hypot(radius_point[1]) * if diameter { 2.0 } else { 1.0 },
+            )
+        }
+        V2Family::Angular { angle, radius } => {
+            if kind != 3 || points.len() < 2 {
+                return Err(FramingError::structural(
+                    range.start,
+                    "invalid V2 angular definition",
+                ));
+            }
+            angular_radius = Some(radius);
+            let user_text_point = points
+                .get(2)
+                .copied()
+                .unwrap_or_else(|| [FiniteReal::ZERO, FiniteReal::ZERO].into());
+            (
+                annotation.plane,
+                Definition::Angular {
+                    first_direction: CoordinateLane::Admitted(points[0]),
+                    second_direction: CoordinateLane::Admitted(points[1]),
+                    first_extension_offset: FiniteReal::NEG_ONE,
+                    second_extension_offset: FiniteReal::NEG_ONE,
+                    dimension_line_point: CoordinateLane::Derived([
+                        radius.get() * (0.5 * angle.get()).portable_cos(),
+                        radius.get() * (0.5 * angle.get()).portable_sin(),
+                    ]),
+                },
+                CoordinateLane::Admitted(user_text_point),
+                !annotation.user_positioned_text,
+                angle.get(),
+            )
+        }
+    };
     if !measurement.is_finite() {
         return Err(FramingError::structural(
             range.start,
@@ -1093,7 +1107,6 @@ impl Dimension {
     }
 }
 
-/// Decodes one modern linear, angular, or radial dimension.
 pub(crate) fn decode(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1108,8 +1121,6 @@ pub(crate) fn decode(
     if matches!(class, V5_LINEAR | V5_ANGULAR | V5_RADIAL | V5_ORDINATE) {
         return decode_legacy(ctx, data, class, range, scale, archive);
     }
-    // The class reader closes the family child and the enclosing class-data
-    // reader owns any direct suffix after that child.
     let (mut outer, _outer_next, _outer_version) =
         anonymous(data, range.start, range.end, archive)?;
     let (mut common, common_next, common_version) =
@@ -1332,7 +1343,6 @@ pub(crate) fn decode(
     })
 }
 
-/// Applies the built-in V5 dimension extension carried as class userdata.
 pub(crate) fn apply_userdata(
     data: &[u8],
     userdata: &[UserdataDescriptor],
@@ -1566,9 +1576,6 @@ pub(crate) mod tests {
         )
     }
 
-    /// One `ON_Plane` with an explicit origin, x axis, y axis, and equation.
-    ///
-    /// The z axis is the right-handed cross product of the supplied axes.
     pub(crate) fn plane_bytes(
         origin: [f64; 3],
         x_axis: [f64; 3],
@@ -1718,7 +1725,6 @@ pub(crate) mod tests {
         assert_eq!(angular.user_text_point.get(), [4.0, 6.0]);
     }
 
-    /// The version 2 angular reader refuses the stored angle and radius.
     #[track_caller]
     fn assert_v2_angular_refused(angle: f64, radius: f64) {
         let bytes = v2_payload(
@@ -1961,14 +1967,10 @@ pub(crate) mod tests {
         .expect("arrows-outside dimension");
         assert_eq!(outside.arrow_position, -1);
 
-        let angular_family = [
-            1.0_f64, 0.0, 0.0, 1.0, // directions
-            2.0, 3.0, // extension offsets
-            1.0, 1.0, // dimension-line point
-        ]
-        .into_iter()
-        .flat_map(f64::to_le_bytes)
-        .collect::<Vec<_>>();
+        let angular_family = [1.0_f64, 0.0, 0.0, 1.0, 2.0, 3.0, 1.0, 1.0]
+            .into_iter()
+            .flat_map(f64::to_le_bytes)
+            .collect::<Vec<_>>();
         let angular_bytes = payload(2, &angular_family);
         let angular = test_decode(
             &angular_bytes,
@@ -1982,13 +1984,9 @@ pub(crate) mod tests {
 
         let mut ordinate_family = 1_i32.to_le_bytes().to_vec();
         ordinate_family.extend(
-            [
-                -3.0_f64, 8.0, // definition
-                2.0, 12.0, // leader
-                1.5, 0.75, // kink offsets
-            ]
-            .into_iter()
-            .flat_map(f64::to_le_bytes),
+            [-3.0_f64, 8.0, 2.0, 12.0, 1.5, 0.75]
+                .into_iter()
+                .flat_map(f64::to_le_bytes),
         );
         let ordinate_bytes = payload(6, &ordinate_family);
         let ordinate = test_decode(

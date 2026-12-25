@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Class-`3d` surface copies of an object stream.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
@@ -13,20 +13,15 @@ use crate::layout::b5_surface_copy_tail as tail;
 use crate::wire;
 use crate::wire::bytes::{compact_int, read_f64_array};
 
-/// Relative departure of the images of a copy from orthogonal vectors of one
-/// length.
 const IMAGE_TOLERANCE: f64 = 1.0e-9;
 
-/// The copy of a surface under a rotation, a uniform scale, and a translation.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct SurfaceCopy {
     pub(in crate::families) base: CopiedBase,
     pub(in crate::families) scale: PositiveReal,
-    /// The rotation and the translation, applied after the scale.
     pub(in crate::families) placement: Transform,
 }
 
-/// The surface that a copy maps.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) enum CopiedBase {
     /// The object id of a surface record.
@@ -47,26 +42,10 @@ pub(in crate::families) fn surface_copies_from_frames(
     {
         return BTreeMap::new();
     }
-    let mut records = HashMap::<u32, Option<B5Record>>::new();
-    for record in frames
-        .iter()
-        .filter(|frame| {
-            frame.family == 0xb5 && matches!(frame.class, 0x3d | 0x40)
-                || super::is_guide_class(frame.family, frame.class)
-        })
-        .filter_map(|frame| super::record_from_frame(bytes, frame))
-    {
-        records
-            .entry(record.object_id)
-            .and_modify(|stored| {
-                if stored.as_ref().is_some_and(|stored| {
-                    stored.class != record.class || stored.payload != record.payload
-                }) {
-                    *stored = None;
-                }
-            })
-            .or_insert_with(|| Some(record.clone()));
-    }
+    let records = super::named_records(bytes, frames, |frame| {
+        frame.family == 0xb5 && matches!(frame.class, 0x3d | 0x40)
+            || super::is_guide_class(frame.family, frame.class)
+    });
     let record = |id: u32| records.get(&id)?.as_ref();
     let mut copies = BTreeMap::new();
     for stated in records.values().flatten() {
@@ -85,12 +64,9 @@ pub(in crate::families) fn surface_copies_from_frames(
 /// The fields of a class-`3d` record.
 pub(super) struct CopyRecord {
     pub(super) base: u32,
-    /// Bounds of U and V. Each counts from the knot that its ordinal selects.
     pub(super) bounds: [[f64; 2]; 2],
     pub(super) ordinals: [[u32; 2]; 2],
-    /// Images of the model axes.
     pub(super) images: [[f64; 3]; 3],
-    /// Image of the model origin.
     pub(super) translation: [f64; 3],
 }
 
@@ -177,7 +153,6 @@ mod tests {
     use crate::families::b5::graph::B5Record;
     use cadmpeg_ir::math::Point3;
 
-    /// A copy of object 7 with the images of the three axes and a translation.
     fn record(images: [[f64; 3]; 3]) -> B5Record {
         let mut payload = vec![0x81, 0x87];
         for bound in [0.0_f64, 0.0, 1.0, 1.0] {

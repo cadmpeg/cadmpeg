@@ -10,7 +10,6 @@ use crate::scalar::{Angle, PositiveLength};
 use crate::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
 const EPS: f64 = 1.0e-12;
-/// The distance from the v axis.
 const U: LinearForm = LinearForm {
     constant: 0.0,
     slope: [1.0, 0.0],
@@ -51,12 +50,9 @@ fn assert_range(form: LinearForm, curve: &PlanarCurve, expected: [f64; 2]) {
 
 #[test]
 fn an_arc_reaches_the_extremes_that_it_passes() {
-    // A half disc whose diameter lies on the axis: only the extreme is off it.
     assert_range(U, &arc((0.0, 0.0), 2.0, -FRAC_PI_2, FRAC_PI_2), [0.0, 2.0]);
     assert_range(U, &arc((0.0, 0.0), 2.0, FRAC_PI_2, -FRAC_PI_2), [-2.0, 0.0]);
-    // The circle crosses the axis and the drawn part does not.
     assert_range(U, &arc((1.0, 0.0), 2.0, 0.0, FRAC_PI_2), [1.0, 3.0]);
-    // An arc over the start of the angles.
     assert_range(
         U,
         &arc((0.0, 0.0), 1.0, TAU - 1.0, TAU + 0.5),
@@ -88,7 +84,6 @@ fn an_ellipse_reaches_across_its_turned_axes() {
         range: range.map(|range| range.map(|end| Angle::new(end).expect("angle"))),
     };
     assert_range(U, &ellipse(None), [-1.0, 1.0]);
-    // From the end of the major axis, over the far end of the minor axis.
     assert_range(U, &ellipse(Some([0.0, PI])), [-1.0, 0.0]);
 }
 
@@ -97,7 +92,6 @@ fn the_poles_of_a_spline_settle_a_side_only_where_they_agree() {
     let bowed = spline(&[(1.0, 0.0), (3.0, 1.0), (1.0, 2.0)], None);
     assert_range(U, &bowed, [1.0, 3.0]);
     assert_eq!(U.side(&bowed, EPS), Some(Side::Positive));
-    // The middle pole is across the axis and the curve is not.
     let near = spline(&[(1.0, 0.0), (-0.5, 1.0), (1.0, 2.0)], None);
     assert_eq!(U.side(&near, EPS), None);
     let inverted = spline(
@@ -115,7 +109,6 @@ fn a_turn_moves_its_left_side_toward_the_normal() {
         UnitVector3::Z_AXIS,
     )
     .expect("frame");
-    // In this frame z = 5 + u and x = v, and the axis runs along x at z = 7.
     let form = LinearForm::toward_normal(
         &frame,
         Point3::new(3.0, 0.0, 7.0),
@@ -134,4 +127,44 @@ fn sides_join_to_the_signs_of_all_curves() {
     assert_eq!(Side::Positive.and(Side::Positive), Side::Positive);
     assert_eq!(Side::Positive.and(Side::Negative), Side::Both);
     assert_eq!(Side::Both.and(Side::On), Side::Both);
+}
+
+#[test]
+fn the_left_of_a_line_is_positive() {
+    // The line through (1, 0) up the v axis has the origin on its left.
+    let form = LinearForm::left_of(Point2::new(1.0, 0.0), [0.0, 1.0]);
+    assert!((form.at(Point2::new(0.0, 5.0)) - 1.0).abs() <= EPS);
+    assert!((form.at(Point2::new(3.0, -2.0)) + 2.0).abs() <= EPS);
+}
+
+#[test]
+fn the_gap_between_two_planes_is_the_difference_of_the_travels_to_them() {
+    let frame = FrameValue {
+        origin: FinitePoint3::new(Point3::new(0.0, 0.0, 1.0)).expect("point"),
+        x_axis: UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("axis"),
+        y_axis: UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("axis"),
+        z_axis: UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("axis"),
+    };
+    let up = Vector3::new(0.0, 0.0, 1.0);
+    // The plane z = 5 against the travel, and the plane z = 3 + u.
+    let level = (Point3::new(9.0, 9.0, 5.0), Vector3::new(0.0, 0.0, -1.0));
+    let slant = (
+        Point3::new(0.0, 0.0, 3.0),
+        Vector3::new(-FRAC_1_SQRT_2, 0.0, FRAC_1_SQRT_2),
+    );
+    let to = |plane| LinearForm::along_to_plane(&frame, up, plane, EPS);
+    let gap = to(level).expect("crossed") - to(slant).expect("crossed");
+    let circle = PlanarCurve::Circle {
+        center: point(0.0, 0.0),
+        radius: PositiveLength::new(1.0).expect("radius"),
+    };
+    let line = PlanarCurve::Line {
+        start: point(0.0, 0.0),
+        end: point(1.5, 0.0),
+    };
+    let [low, high] = gap.range_over([&circle, &line]).expect("range");
+    assert!((low - 0.5).abs() <= EPS && (high - 3.0).abs() <= EPS);
+    assert_eq!(gap.range_over([]), None);
+    let along = (Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+    assert_eq!(to(along), None);
 }

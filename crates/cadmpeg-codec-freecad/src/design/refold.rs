@@ -3,10 +3,11 @@
 //! in its unfolded state (`docs/formats/freecad_fcstd.md` §8).
 
 use std::collections::HashMap;
+use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::bend_wall::flat::FlatState;
@@ -19,7 +20,6 @@ use super::v11::sketches::StoredSketch;
 
 const NO_SHAPE: &str = "its shape or that of the sheet it folds is not decoded";
 
-/// An unfolded wall that no fold has folded back.
 struct Unfolded<'a> {
     state: &'a FlatState,
     k_factor: f64,
@@ -29,9 +29,11 @@ struct Unfolded<'a> {
 
 /// States for each fold of `features` whose line is on the bend of an unfolded
 /// wall before it in its Body whether it folds that bend back, or why not.
+/// `entering` holds the object whose result each member of a Body starts from.
 pub(super) fn settle(
     stored: &StoredShapes<'_>,
     bodies: &[ReadBody],
+    entering: &HashMap<FeatureId, String>,
     sketches: &[StoredSketch],
     features: &mut [ReadFeature],
 ) {
@@ -73,10 +75,12 @@ pub(super) fn settle(
                         });
                         let result = if open.len() > 1 {
                             Err("more than one wall before it is unfolded")
-                        } else if follows {
-                            compare(stored, &feature.object, fold, wall, line)
-                        } else {
+                        } else if !follows {
                             Err("it does not fold the sheet of the unfolded wall")
+                        } else if entering.get(child) != fold.sheet.as_ref() {
+                            Err("a member between the sheet it folds and it changes the Body")
+                        } else {
+                            compare(stored, &feature.object, fold, wall, line)
                         };
                         if result.is_ok() {
                             open.clear();
@@ -95,7 +99,6 @@ pub(super) fn settle(
     }
 }
 
-/// The ends of the one line of the sketch that `fold` names.
 fn line(sketches: &[StoredSketch], fold: &ReadFold) -> Option<[Point3; 2]> {
     let sketch = sketches.iter().find(|sketch| sketch.id == fold.line)?;
     let frame = sketch.frame.as_ref()?;
@@ -119,7 +122,6 @@ fn line(sketches: &[StoredSketch], fold: &ReadFold) -> Option<[Point3; 2]> {
     Some([in_space(start.get()), in_space(end.get())])
 }
 
-/// Whether `line` runs along the bend of the flat state on a face of the sheet.
 fn is_on_bend(state: &FlatState, line: [Point3; 2]) -> bool {
     let [[first, side], [second, other]] = line.map(|point| state.section_of(point));
     let near = |value: f64, expected: f64| (value - expected).abs() <= EPS_VERTEX_MM;
@@ -129,6 +131,29 @@ fn is_on_bend(state: &FlatState, line: [Point3; 2]) -> bool {
         && (near(side, 0.0) || near(side, -state.thickness))
         && first >= -EPS_VERTEX_MM
         && first <= state.developed + EPS_VERTEX_MM
+}
+
+/// The points where edge `edge` of the flat sheet crosses a limit of the bend.
+/// `None` where they are not known.
+fn crossings(stored: &StoredShapes<'_>, state: &FlatState, edge: &str) -> Option<Vec<Point3>> {
+    let straight = stored
+        .ends(edge)
+        .map_or_else(Vec::new, |ends| state.crossings(ends));
+    let curve = stored.curve(edge);
+    match curve.as_deref() {
+        Some(SolvedCurveGeometry::Line(_)) => Some(straight),
+        Some(SolvedCurveGeometry::Circle(circle)) => {
+            let Some(range) = stored.range(edge) else {
+                // A circle clear of the bend is so whatever part of it is stored.
+                let whole = state.arc_crossings(circle, [0.0, TAU]);
+                return whole.is_empty().then_some(whole);
+            };
+            Some(state.arc_crossings(circle, range))
+        }
+        // Ends on both sides of a limit show that the curve crosses it, and
+        // not where.
+        _ => straight.is_empty().then_some(straight),
+    }
 }
 
 /// Compares the shape of `object` with the sheet that `fold` names, folded about
@@ -196,10 +221,9 @@ fn compare(
         .collect::<Vec<_>>();
     for face in stored.shape_faces.get(flat).into_iter().flatten() {
         for edge in stored.face_edges.get(face).into_iter().flatten() {
-            let Some(ends) = stored.ends(edge) else {
-                continue;
-            };
-            for crossing in state.crossings(ends) {
+            let crossings = crossings(stored, state, edge)
+                .ok_or("where a curve of its sheet crosses the bend it folds back is not known")?;
+            for crossing in crossings {
                 let folded = state.folded(crossing);
                 if !holds(&expected, folded) {
                     expected.push(folded);

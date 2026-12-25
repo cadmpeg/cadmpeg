@@ -5,26 +5,24 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use super::B5Record;
-use crate::families::object_frames::{object_stream_frames, object_stream_run_ranges, ObjectFrame};
+use crate::families::object_frames::{
+    insert_frame, object_stream_frames, object_stream_run_ranges, ObjectFrame,
+};
 
-/// The surface records that a set of faces names, with every geometry record
-/// that they reference.
 pub(in crate::families) struct SurfaceClosure {
-    /// Each requested tag and the surface that it names.
     pub(in crate::families) bindings: Vec<(u32, u32)>,
-    /// The frames of the records, in stream order.
     pub(in crate::families) bytes: Vec<u8>,
 }
 
 /// Collect the geometry records of the surfaces and faces that `tags` name.
 ///
-/// A record can reference a record of another object run. An id that two
-/// frames state with different bytes names no record.
+/// A record can reference a record of another object run. An id with two
+/// different records names none.
 pub(in crate::families) fn surface_closure(
     stream: &[u8],
     tags: &HashSet<u32>,
 ) -> Option<SurfaceClosure> {
-    let mut frames = HashMap::<u32, Option<ObjectFrame>>::new();
+    let mut frames = HashMap::new();
     let mut faces = Vec::new();
     for Range { start, end } in object_stream_run_ranges(stream) {
         for mut frame in object_stream_frames(&stream[start..end]) {
@@ -33,19 +31,9 @@ pub(in crate::families) fn surface_closure(
             if frame.family == 0xb5 && frame.class == 0x5f && tags.contains(&frame.object_id) {
                 faces.push(frame);
             }
-            if !is_surface_geometry(frame) {
-                continue;
+            if is_surface_geometry(frame) {
+                insert_frame(&mut frames, stream, frame);
             }
-            frames
-                .entry(frame.object_id)
-                .and_modify(|stored| {
-                    if stored.is_some_and(|stored| {
-                        stream[stored.start..stored.end] != stream[frame.start..frame.end]
-                    }) {
-                        *stored = None;
-                    }
-                })
-                .or_insert(Some(frame));
         }
     }
     let mut bindings = super::face_surface_references_from_frames(stream, &faces);

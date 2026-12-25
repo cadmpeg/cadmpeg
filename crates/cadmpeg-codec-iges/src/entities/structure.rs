@@ -7,10 +7,11 @@ use super::geometry::{
     planar_polyline_has_self_intersection, plane_coordinates, resolve_transform, PlanarPairBudget,
     ProjectionOutcome, TransformFailure, TransformResolutionError,
 };
+use super::trimming::winding::{closed_curve_winding, BoundaryWinding};
 use super::{existing_pointer, point_position};
 use crate::attribute_table;
 use crate::directory::{DirectoryEntry, Hierarchy, Subordinate, UseFlag};
-use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
+use crate::global::{GlobalTable, MatrixContext, ProjectedGlobal};
 use crate::parameter::{
     connect_node_layout, signal_string_layout, text_node_layout, ParameterRecord, TokenValue,
     TrailingPointerAnalysis,
@@ -25,6 +26,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, FaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Edge, Face, Loop, Region, Sense, Shell};
 use cadmpeg_ir::transform::Transform;
@@ -101,14 +103,7 @@ fn subfigure_definition_transform_valid(
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    match entry_transform(
-        entry,
-        entries,
-        records,
-        global.length_factor_mm(),
-        global.real_precision(),
-        ctx,
-    ) {
+    match entry_transform(entry, entries, records, global.matrix_context(), ctx) {
         Ok(_) => Ok(true),
         Err(error) => {
             error.non_resource()?;
@@ -740,10 +735,6 @@ fn property_fields_valid(
     end: usize,
     entries: &BTreeMap<u32, &DirectoryEntry>,
 ) -> bool {
-    // The property count is stated in `u64`: every caller derives it from an
-    // in-memory token count, and the record's own declaration is compared in
-    // that width. A declaration a `u64` cannot state — a negative one — equals
-    // no count, so it is refused by the comparison rather than folded.
     let exact = |count: u64| {
         record
             .integer(1)
@@ -1100,9 +1091,6 @@ fn predefined_associativity_valid(
                         )
                     })
             };
-            // The legacy bounded-plane face gives up the slot of a child
-            // pointer that names no entry, and of a Type 108 child without
-            // its back pointer, and keeps its other holes.
             let plane_parent = existing_pointer(record, 3, entries)
                 .and_then(|parent| entries.get(&parent))
                 .is_some_and(|parent| parent.entity_type == 108 && parent.form == 1);
@@ -1292,8 +1280,6 @@ fn linear_nurbs_is_simple_closed(
     closed_points_are_simple(&points, context)
 }
 
-/// Whether a closed point sequence has no coincident points and, projected
-/// into the plane, no self-intersection.
 fn closed_points_are_simple(
     points: &[Point3],
     context: PlaneBoundarySimplicity<'_, '_, '_>,
@@ -1342,8 +1328,6 @@ struct PlaneBoundarySimplicity<'index, 'ir, 'ctx> {
     ctx: &'ctx DecodeContext<'ctx>,
 }
 
-/// The tolerance and point-pair allowance that one structure pass's plane
-/// boundary checks share.
 #[derive(Clone, Copy)]
 struct PlaneBoundaryRules<'pass> {
     resolution: f64,
@@ -1512,14 +1496,48 @@ impl From<CodecError> for PlaneBoundaryError {
     }
 }
 
-fn plane_boundary_edge(
+/// A closed boundary curve of a plane face, with its traversal against the
+/// neutral loop direction.
+struct PlaneBoundary {
+    /// Its position among the boundaries of the face; the outer one is 0.
+    index: usize,
+    edge: Edge,
+    winding: BoundaryWinding,
+}
+
+/// Reports each boundary of the face of `entry` that has no winding.
+fn push_unresolved_plane_windings(
+    losses: &mut Vec<LossNote>,
+    entry: &DirectoryEntry,
+    boundaries: &[PlaneBoundary],
+) {
+    for boundary in boundaries {
+        if let BoundaryWinding::Unresolved(reason) = boundary.winding {
+            super::push_attributed_loss(
+                losses,
+                entry,
+                crate::loss::IgesLossCode::BoundaryWindingUnresolved,
+                format_args!(
+                    "IGES plane boundary {} keeps its source traversal: {reason}",
+                    boundary.index
+                ),
+            );
+        }
+    }
+}
+
+/// The boundary at `boundary_index` of a face with the oriented normal
+/// `face_normal`: the curve at Directory sequence `boundary_sequence`, which
+/// closes on the given plane.
+fn plane_boundary(
     index: &ModelIndex<'_>,
     (origin, normal): (Point3, UnitVector3),
-    boundary_sequence: u32,
+    face_normal: UnitVector3,
+    (boundary_index, boundary_sequence): (usize, u32),
     entries: &BTreeMap<u32, &DirectoryEntry>,
     rules: PlaneBoundaryRules<'_>,
     ctx: &DecodeContext<'_>,
-) -> Result<Edge, PlaneBoundaryError> {
+) -> Result<PlaneBoundary, PlaneBoundaryError> {
     let plane = (origin, *normal.as_raw());
     let resolution = rules.resolution;
     let mut key_storage = [0_u8; 64];
@@ -1585,14 +1603,27 @@ fn plane_boundary_edge(
     if start.distance(end) > resolution {
         return Err(PlaneBoundaryError::NotClosed);
     }
-    Ok(super::trimming::clone_boundary_edge(source_edge))
+    let winding = match source_edge.param_range() {
+        Some(range) => closed_curve_winding(
+            (&curve.geometry, range.get()),
+            *face_normal.as_raw(),
+            boundary_index == 0,
+            ctx,
+        )?,
+        None => BoundaryWinding::Unresolved("its curve states no parameter range"),
+    };
+    Ok(PlaneBoundary {
+        index: boundary_index,
+        edge: super::trimming::clone_boundary_edge(source_edge),
+        winding,
+    })
 }
 
 fn plane_face_draft(
     surface_sequence: u32,
     source_sequence: u32,
     stem: &crate::ids::Stem,
-    boundary_edges: Vec<(usize, Edge)>,
+    boundaries: Vec<PlaneBoundary>,
     resolution: f64,
     sequences: &mut super::geometry::SourceSequences,
     ctx: &DecodeContext<'_>,
@@ -1613,7 +1644,12 @@ fn plane_face_draft(
     sequences.record_face(&face_id, source_sequence);
     let mut candidate = ModelDraft::new();
     let mut loop_ids = Vec::new();
-    for (boundary_index, edge) in boundary_edges {
+    for PlaneBoundary {
+        index: boundary_index,
+        edge,
+        winding,
+    } in boundaries
+    {
         let edge_id = edge.id.clone();
 
         ctx.charge_entities(1, "iges_geometry_structure")?;
@@ -1627,7 +1663,11 @@ fn plane_face_draft(
             owner_loop: loop_id.clone(),
             edge: edge_id,
             radial_next: coedge_id.clone(),
-            sense: Sense::Forward,
+            sense: if winding == BoundaryWinding::Reversed {
+                Sense::Reversed
+            } else {
+                Sense::Forward
+            },
             pcurves: Vec::new(),
             use_curve: None,
         });
@@ -1718,20 +1758,18 @@ impl LegacyPlaneError {
 #[derive(Clone, Copy)]
 struct LegacyPlaneSource<'a> {
     entry: &'a DirectoryEntry,
+    records: &'a BTreeMap<u32, &'a ParameterRecord>,
     record: &'a ParameterRecord,
     /// The sequence of the Type 108 Form 1 face that bounds the hole.
     parent: u32,
     trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
 }
 
-/// A child of a Type 402 Form 9 relation that bounds no hole of the
-/// relation's face: the loop it would state, the child it names, and why.
 struct LostHole {
     loop_id: cadmpeg_ir::ids::LoopId,
     child: LostChild,
 }
 
-/// The child of a [`LostHole`].
 enum LostChild {
     Malformed,
     /// The child pointer names no Directory entry.
@@ -1740,8 +1778,6 @@ enum LostChild {
     Unbounded(u32, &'static str),
 }
 
-/// The face a Type 402 Form 9 relation states: its draft, the Type 108
-/// planes it bounds with, and the children that bound no hole of it.
 struct LegacyFace {
     draft: ModelDraft,
     planes: Vec<u32>,
@@ -1752,13 +1788,14 @@ fn legacy_single_parent_face(
     index: &ModelIndex<'_>,
     source: LegacyPlaneSource<'_>,
     entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
     rules: PlaneBoundaryRules<'_>,
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<LegacyFace>, LegacyPlaneError> {
     let LegacyPlaneSource {
         entry,
+        records,
         record,
         parent: parent_sequence,
         trailing_pointer_analysis,
@@ -1792,31 +1829,37 @@ fn legacy_single_parent_face(
     let resolution = rules.resolution;
     let stem =
         crate::ids::Stem::word_directory(crate::ids::Word::LegacySingleParent, entry.sequence);
-    let boundary_edge = |boundary_index: usize,
-                         plane_sequence: u32,
-                         plane: (Point3, UnitVector3)|
-     -> Result<(usize, Edge), LegacyPlaneError> {
+    let parent_plane = plane_carrier(index, parent_sequence)
+        .ok_or("legacy single-parent parent plane was not projected")?;
+    let boundary = |boundary_index: usize,
+                    plane_sequence: u32,
+                    plane: (Point3, UnitVector3)|
+     -> Result<PlaneBoundary, LegacyPlaneError> {
         let boundary_sequence = records
             .get(&plane_sequence)
             .and_then(|plane| existing_pointer(plane, 5, entries))
             .ok_or("legacy single-parent plane has an invalid boundary pointer")?;
-        let mut edge = plane_boundary_edge(index, plane, boundary_sequence, entries, rules, ctx)
-            .map_err(|error| match error.legacy_message() {
-                Ok(message) => LegacyPlaneError::Invalid(message),
-                Err(resource) => LegacyPlaneError::Resource(resource),
-            })?;
-        edge.id = crate::ids::edge(&stem.tail_index(boundary_index));
-        if let Some(ends) = &mut edge.ends {
+        let mut boundary = plane_boundary(
+            index,
+            plane,
+            parent_plane.1,
+            (boundary_index, boundary_sequence),
+            entries,
+            rules,
+            ctx,
+        )
+        .map_err(|error| match error.legacy_message() {
+            Ok(message) => LegacyPlaneError::Invalid(message),
+            Err(resource) => LegacyPlaneError::Resource(resource),
+        })?;
+        boundary.edge.id = crate::ids::edge(&stem.tail_index(boundary_index));
+        if let Some(ends) = &mut boundary.edge.ends {
             ends.end = ends.start.clone();
         }
-        Ok((boundary_index, edge))
+        Ok(boundary)
     };
-    let parent_plane = plane_carrier(index, parent_sequence)
-        .ok_or("legacy single-parent parent plane was not projected")?;
-    let mut boundary_edges = vec![boundary_edge(0, parent_sequence, parent_plane)?];
+    let mut boundaries = vec![boundary(0, parent_sequence, parent_plane)?];
     let mut planes = vec![parent_sequence];
-    // Each child bounds its own hole: one that does not leaves the holes of
-    // the others stated (§3.3).
     let mut lost = Vec::new();
     for (offset, (pointer, child)) in children.into_iter().enumerate().filter(|(_, (_, child))| {
         !child
@@ -1867,10 +1910,10 @@ fn legacy_single_parent_face(
                     .ok_or("legacy single-parent plane boundaries are not coplanar")
             })
             .map_err(LegacyPlaneError::Invalid)
-            .and_then(|plane| boundary_edge(boundary_index, child, plane));
+            .and_then(|plane| boundary(boundary_index, child, plane));
         match hole {
-            Ok(edge) => {
-                boundary_edges.push(edge);
+            Ok(hole) => {
+                boundaries.push(hole);
                 planes.push(child);
             }
             Err(LegacyPlaneError::Invalid(why)) => lost.push(LostHole {
@@ -1880,11 +1923,12 @@ fn legacy_single_parent_face(
             Err(resource) => return Err(resource),
         }
     }
+    push_unresolved_plane_windings(losses, entry, &boundaries);
     let mut draft = plane_face_draft(
         parent_sequence,
         entry.sequence,
         &stem,
-        boundary_edges,
+        boundaries,
         resolution,
         sequences,
         ctx,
@@ -2074,7 +2118,6 @@ fn flow_associativity(
         })
 }
 
-/// The structure admission failure for one product instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlacementRejection {
     MissingRecord,
@@ -2083,14 +2126,11 @@ pub(crate) enum PlacementRejection {
     InvalidMetadata { definition: u32 },
 }
 
-/// The local affine placement of a subfigure or network instance.
 pub(crate) enum PlacementAffineError {
     Invalid(PlacementFailure),
     Resource(CodecError),
 }
 
-/// Why the placement of a subfigure or network instance has no affine
-/// transform.
 #[derive(Debug)]
 pub(crate) enum PlacementFailure {
     /// The definition pointer or a supplied placement field has the wrong
@@ -2103,8 +2143,6 @@ pub(crate) enum PlacementFailure {
 }
 
 impl PlacementFailure {
-    /// The cause of the give-up of the instance that this failure keeps
-    /// from its placement.
     pub(crate) fn cause(&self) -> Cause {
         match self {
             Self::Field => Cause::Unreadable,
@@ -2113,8 +2151,6 @@ impl PlacementFailure {
         }
     }
 
-    /// The transformation entity that has no Directory Entry in the
-    /// projection.
     pub(crate) fn needs(&self) -> Option<u32> {
         match self {
             Self::Transform(failure) => failure.needs(),
@@ -2167,10 +2203,10 @@ pub(crate) fn placement_affine(
     record: &ParameterRecord,
     entries: &BTreeMap<u32, &DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
-    length_factor: f64,
-    precision: RealPrecision,
+    matrices: MatrixContext,
     ctx: &DecodeContext<'_>,
 ) -> Result<(u32, Transform), PlacementAffineError> {
+    let length_factor = matrices.length_factor_mm;
     let definition = u32::try_from(record.integer(1).ok_or(())?).map_err(|_| ())?;
     let translation_component = |index| {
         record
@@ -2228,8 +2264,7 @@ pub(crate) fn placement_affine(
             instance.transform,
             entries,
             records,
-            length_factor,
-            precision,
+            matrices,
             &mut std::collections::BTreeSet::new(),
             ctx,
         )
@@ -2284,8 +2319,6 @@ pub(super) fn project(
     let mut legacy_plane_sequences = BTreeSet::new();
     let mut failed_holes = Vec::<(&DirectoryEntry, u32, cadmpeg_ir::report::loss::LossNote)>::new();
     let mut lost_holes = Vec::<(&DirectoryEntry, FaceId, LostHole)>::new();
-    // The Type 402 Form 9 relation that names each Type 108 child of a
-    // Type 108 Form 1 parent.
     let mut hole_relations = BTreeMap::<u32, u32>::new();
     let mut flows = BTreeMap::new();
     for entry in directory
@@ -2837,15 +2870,16 @@ pub(super) fn project(
                     &index,
                     LegacyPlaneSource {
                         entry,
+                        records: &records,
                         record,
                         parent,
                         trailing_pointer_analysis,
                     },
                     &entries,
-                    &records,
                     boundary_rules,
                     ctx,
                     sequences,
+                    &mut losses,
                 ) {
                     Ok(Some(LegacyFace {
                         draft,
@@ -2923,25 +2957,27 @@ pub(super) fn project(
             continue;
         };
         match entry.form {
-            1 => match plane_boundary_edge(
+            1 => match plane_boundary(
                 &index,
                 plane,
-                boundary_sequence,
+                plane.1,
+                (0, boundary_sequence),
                 &entries,
                 boundary_rules,
                 ctx,
             ) {
-                Ok(mut edge) => {
-                    edge.id = crate::ids::edge(&stem);
-                    if let Some(ends) = &mut edge.ends {
+                Ok(mut boundary) => {
+                    boundary.edge.id = crate::ids::edge(&stem);
+                    if let Some(ends) = &mut boundary.edge.ends {
                         ends.end = ends.start.clone();
                     }
-                    let boundary_edges = vec![(0, edge)];
+                    let boundaries = vec![boundary];
+                    push_unresolved_plane_windings(&mut losses, entry, &boundaries);
                     let candidate = plane_face_draft(
                         entry.sequence,
                         entry.sequence,
                         &stem,
-                        boundary_edges,
+                        boundaries,
                         global.minimum_resolution_mm(),
                         sequences,
                         ctx,
@@ -2973,10 +3009,11 @@ pub(super) fn project(
                     );
                 }
             },
-            -1 => match plane_boundary_edge(
+            -1 => match plane_boundary(
                 &index,
                 plane,
-                boundary_sequence,
+                plane.1,
+                (0, boundary_sequence),
                 &entries,
                 boundary_rules,
                 ctx,
@@ -3474,8 +3511,7 @@ pub(super) fn project(
                     i64::from(*transformation),
                     &entries,
                     &records,
-                    global.length_factor_mm(),
-                    global.real_precision(),
+                    global.matrix_context(),
                     &mut BTreeSet::new(),
                     ctx,
                 ) {

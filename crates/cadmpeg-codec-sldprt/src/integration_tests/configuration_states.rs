@@ -16,14 +16,10 @@ use crate::test_support::parasolid::{
 };
 use crate::test_support::tessellation::display_list_payload;
 
-/// Two configurations, each with its own one-triangle partition; `Second`,
-/// whose partition is `Config-1-Partition`, is active.
 fn two_configurations() -> Vec<u8> {
     two_configurations_of(sldprt_with_colliding_sites())
 }
 
-/// The two configurations of [`two_configurations`] over the partitions
-/// that `source` holds.
 fn two_configurations_of(mut source: Vec<u8>) -> Vec<u8> {
     source.extend(make_block(
         0x42,
@@ -115,9 +111,6 @@ fn a_written_part_keeps_the_bodies_of_every_configuration() {
     assert_eq!(stored, [1]);
 }
 
-/// The display table of a face that the active configuration's partition and
-/// the other configuration's partition both hold, at the same place, binds to
-/// the active body: the display tables are the active configuration's.
 #[test]
 fn a_display_table_binds_to_the_active_copy_of_a_stored_face() {
     let mut partitions = outer_header();
@@ -159,9 +152,6 @@ fn a_display_table_binds_to_the_active_copy_of_a_stored_face() {
     assert_valid(&result);
 }
 
-/// A configuration whose body list its evaluation holds writes its own
-/// partition from that evaluation's records. A write with no retained or
-/// patched partition reaches it; the write tests below take that path.
 #[test]
 fn a_stored_configuration_state_writes_its_partition() {
     let result = decode(native_envelope_fixture(&two_configurations()));
@@ -203,7 +193,6 @@ fn a_stored_configuration_state_writes_its_partition() {
     assert_eq!(reread.ir().geometry.faces.len(), stored.faces.len());
 }
 
-/// The losses of a write of `ir` with no retained source, and the bytes.
 fn write_without_source(
     ir: &cadmpeg_ir::CadIr,
 ) -> (Vec<cadmpeg_ir::report::loss::LossNote>, Vec<u8>) {
@@ -217,7 +206,6 @@ fn write_without_source(
     (report.losses, written)
 }
 
-/// The body and face counts of each state the design stores.
 fn stored_states(ir: &cadmpeg_ir::CadIr) -> Vec<(usize, usize)> {
     ir.design
         .evaluations
@@ -230,7 +218,6 @@ fn stored_states(ir: &cadmpeg_ir::CadIr) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// The message of the write's note on the partitions it writes with no body.
 fn bodiless_note(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Option<&str> {
     losses
         .iter()
@@ -241,9 +228,6 @@ fn bodiless_note(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Option<&str> 
         .map(|loss| loss.message.as_str())
 }
 
-/// A part written with no retained source holds one configuration, the
-/// active one with its bodies; the loss of the design records names the other
-/// configuration and the state it stores.
 #[test]
 fn a_part_written_without_its_source_holds_the_active_configuration_alone() {
     let result = decode(two_configurations());
@@ -296,9 +280,6 @@ fn a_part_written_without_its_source_holds_the_active_configuration_alone() {
     );
 }
 
-/// The two configurations of [`two_configurations`], with the partition of
-/// the active one, `Second`, an empty partition/deltas model; `stored`
-/// gives `First` a one-triangle body, else an empty model too.
 fn faceless_active_configuration(stored: bool) -> Vec<u8> {
     let mut partitions = outer_header();
     let first = if stored {
@@ -327,9 +308,6 @@ fn faceless_active_configuration(stored: bool) -> Vec<u8> {
     two_configurations_of(partitions)
 }
 
-/// Where the active configuration holds no face, the one partition a write
-/// with no retained source writes holds no body, whatever another
-/// configuration stores.
 #[test]
 fn a_faceless_active_configuration_is_written_bodiless() {
     for stored in [true, false] {
@@ -350,9 +328,6 @@ fn a_faceless_active_configuration_is_written_bodiless() {
     }
 }
 
-/// A part written without its source reads back at the linear tolerance it
-/// was written with, also where a configuration other than the active one
-/// stores the bodies.
 #[test]
 fn every_configuration_written_without_its_source_states_the_written_linear_tolerance() {
     for (source, linear) in [
@@ -376,16 +351,11 @@ fn every_configuration_written_without_its_source_states_the_written_linear_tole
     }
 }
 
-/// A one-face body whose surface reference names no carrier, so the decode
-/// holds an untyped surface and a write of an edit patches its partition.
 fn untyped_surface_triangle() -> Vec<u8> {
     triangle_sheet(&[crate::test_support::parasolid::Triangle::at(10, [0.0; 3]).on_surface(999)])
         .stream_body()
 }
 
-/// An edit of the active configuration beside a configuration whose bodies
-/// store a coarser `res_linear` patches the active partition in place and
-/// keeps the other partition.
 #[test]
 fn an_edit_beside_a_coarser_configuration_patches_the_active_partition() {
     let first = parasolid_with_body(
@@ -439,8 +409,6 @@ fn an_edit_beside_a_coarser_configuration_patches_the_active_partition() {
     assert_eq!(active.len(), second.len());
 }
 
-/// `ir` with its current bodies, its stored bodies, or both made wire bodies,
-/// which the partition encoder cannot write as a solid lump.
 fn with_wire_bodies(ir: &cadmpeg_ir::CadIr, current: bool, stored: bool) -> cadmpeg_ir::CadIr {
     use cadmpeg_ir::topology::BodyKind;
     let mut ir = ir.clone();
@@ -464,7 +432,6 @@ fn with_wire_bodies(ir: &cadmpeg_ir::CadIr, current: bool, stored: bool) -> cadm
     ir
 }
 
-/// The message of the write's note on the bodies it cannot encode.
 fn bodies_omitted(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Option<&str> {
     losses
         .iter()
@@ -472,7 +439,6 @@ fn bodies_omitted(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Option<&str>
         .map(|loss| loss.message.as_str())
 }
 
-/// A body the encoder cannot write is left out with a note.
 #[test]
 fn a_current_body_the_encoder_cannot_write_is_left_out_with_a_note() {
     let result = decode(two_configurations());
@@ -482,10 +448,6 @@ fn a_current_body_the_encoder_cannot_write_is_left_out_with_a_note() {
     assert!(note.contains(ir.geometry.bodies[0].id.as_str()), "{note}");
 }
 
-/// Two configurations: `First`, not active, whose partition holds a triangle
-/// whose face names `Boss` as its producer in `FACE_ID_2001`, and whose body
-/// names `Cut` as the last feature that modified it; and `Second`, active, with a triangle of its own whose face names `Boss`.
-/// Both lanes list `Boss` and `Cut`.
 fn stored_producers() -> Vec<u8> {
     use crate::test_support::history::resolved_feature_classes_with_ids;
     use crate::test_support::parasolid::{int_list_attribute, triangle_nodes};
@@ -556,8 +518,6 @@ fn stored_producers() -> Vec<u8> {
     source
 }
 
-/// The last feature that modified a body of a stored state, which no name of
-/// its faces states, is named with its configuration.
 #[test]
 fn a_last_modifying_feature_that_no_face_names_is_named() {
     let result = decode(stored_producers());
@@ -581,8 +541,6 @@ fn a_last_modifying_feature_that_no_face_names_is_named() {
     );
 }
 
-/// A face of a stored state keeps the name that gives its producer, in the
-/// evaluation of its configuration.
 #[test]
 fn a_face_of_a_stored_state_keeps_the_name_of_its_producer() {
     use cadmpeg_ir::design::names::TopoName;
@@ -606,7 +564,6 @@ fn a_face_of_a_stored_state_keeps_the_name_of_its_producer() {
     );
 }
 
-/// The face and body names of the current state and stored states of `ir`.
 fn producer_names(ir: &cadmpeg_ir::CadIr) -> [usize; 2] {
     use cadmpeg_ir::design::refs::EntityRef;
     let names = ir.design.names.entries().keys().chain(
@@ -629,10 +586,6 @@ fn producer_names(ir: &cadmpeg_ir::CadIr) -> [usize; 2] {
     [faces, bodies]
 }
 
-/// A write with no retained source generates a partition without the
-/// attributes the face and body names are read from. Its note counts what the
-/// document states of them, the features that produced them are named, and
-/// the written part reads back with none of them.
 #[test]
 fn a_part_written_without_its_source_counts_the_outputs_and_names_it_drops() {
     let result = decode(stored_producers());
@@ -671,8 +624,6 @@ fn a_part_written_without_its_source_counts_the_outputs_and_names_it_drops() {
     assert_eq!(producer_names(reread.ir()), [0; 2]);
 }
 
-/// A write that keeps the source's partition writes no generated partition,
-/// and charges no such note.
 #[test]
 fn a_part_written_with_its_partition_charges_no_producer_note() {
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};

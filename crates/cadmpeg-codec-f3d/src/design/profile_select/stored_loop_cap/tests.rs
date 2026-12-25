@@ -22,8 +22,6 @@ fn xy_sketch() -> Sketch {
     empty_sketch(SketchId::mint("synthetic:test:sketch#stored-loop-cap").unwrap())
 }
 
-/// The sides of the rectangle from the origin to `(2, 1)`, a line from its
-/// bottom to its top that divides it into two squares, and a line beside it.
 fn divided_rectangle() -> Vec<SketchEntity> {
     let sketch = xy_sketch();
     [
@@ -45,8 +43,6 @@ fn divided_rectangle() -> Vec<SketchEntity> {
     .collect()
 }
 
-/// The region set certified for the stored curves `stored` when a Join of
-/// length 2 from the sketch plane adds the prism over the whole rectangle.
 fn select(entities: &[SketchEntity], stored: &[usize]) -> Option<Vec<SketchProfileRegion>> {
     let stored = stored.iter().map(|index| vec![*index]).collect::<Vec<_>>();
     select_candidates(entities, &stored).map(|(regions, _)| regions)

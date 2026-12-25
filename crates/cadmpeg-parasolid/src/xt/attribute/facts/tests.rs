@@ -4,14 +4,13 @@ use crate::test_support::emitted_records::field_descriptor;
 use crate::test_support::encoded_xmt;
 use crate::test_support::transmit::{counted_node, declared_node, transmit_header_of};
 use crate::xt::attribute::{
-    attribute_facts, AttributeAction, AttributeFactsPath, AttributeField, AttributeFieldValue,
-    AttributeUnresolved,
+    attribute_facts, AttributeAction, AttributeFactsPath, AttributeField, AttributeFieldName,
+    AttributeFieldNames, AttributeFieldValue, AttributeUnresolved,
 };
 
 const END: [u8; 4] = [0, 1, 0, 1];
 const FLAGS_14: [u8; 14] = [1; 14];
 
-/// A terminated partition header.
 fn header() -> Vec<u8> {
     transmit_header_of(
         b": TRANSMIT FILE (partition) attributes",
@@ -20,7 +19,6 @@ fn header() -> Vec<u8> {
     )
 }
 
-/// A terminated stream and the offset of each supplied node.
 struct Fixture {
     bytes: Vec<u8>,
     offsets: Vec<usize>,
@@ -127,7 +125,6 @@ fn unicode(index: u32, units: &[u16]) -> Vec<u8> {
     counted_node(98, u32::try_from(units.len()).unwrap(), index, &payload)
 }
 
-/// Two finite vectors in serialized xyz order.
 fn vector_payload() -> Vec<u8> {
     let mut payload = Vec::new();
     for vector in [[1.0_f64, 2.0, 3.0], [4.0, 5.0, 6.0]] {
@@ -185,7 +182,19 @@ fn a_terminated_declaration_joins_its_field_names() {
     assert_eq!(facts.classes.len(), 1);
     assert_eq!(
         facts.classes[0].field_names,
-        Some(vec!["name".to_owned(), "NX".to_owned()])
+        Some(AttributeFieldNames {
+            offset: fixture.offsets[2],
+            names: vec![
+                AttributeFieldName {
+                    value_offset: fixture.offsets[3],
+                    text: "name".to_owned(),
+                },
+                AttributeFieldName {
+                    value_offset: fixture.offsets[4],
+                    text: "NX".to_owned(),
+                },
+            ],
+        })
     );
     assert!(facts.unresolved.is_empty());
 }
@@ -643,7 +652,6 @@ fn a_scanned_declaration_without_an_extent_is_recorded() {
     );
 }
 
-/// A header whose node types declare their schema at first use.
 fn embedded_header() -> Vec<u8> {
     transmit_header_of(
         b": TRANSMIT FILE (partition) attributes",
@@ -689,9 +697,14 @@ fn a_terminated_declaration_keeps_a_seventeen_flag_extent_and_its_names() {
         facts.classes[0].field_codes,
         [AttributeField::Character, AttributeField::Unicode]
     );
+    let names = facts.classes[0].field_names.as_ref().unwrap();
     assert_eq!(
-        facts.classes[0].field_names,
-        Some(vec!["row".to_owned(), "NX".to_owned()])
+        names
+            .names
+            .iter()
+            .map(|name| name.text.as_str())
+            .collect::<Vec<_>>(),
+        ["row", "NX"]
     );
     assert!(facts.unresolved.is_empty());
 }

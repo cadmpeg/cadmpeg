@@ -25,22 +25,18 @@ use crate::test_support::{
     extent_document, face_record, topology_proxy, EndLimits, Member2d, ProfileFrame, Slot, Slots,
 };
 
-/// Agreement of a computed millimetre or radian value with the hand-computed
-/// one.
 const EPS_VALUE: f64 = 1e-9;
 
 const EXTRUDE: &str = "JMProtrusionFunction";
 const CUTOUT: &str = "JMCutoutFunction";
 const REVOLVE: &str = "JMRevolvedProtrusionFunction";
 
-/// A profile on the XY plane with normal +Z.
 const XY: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
 
-/// A profile on the XZ plane with normal -Y; its local y axis is +Z.
 const XZ: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, -1.0, 0.0],
@@ -56,7 +52,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .collect()
 }
 
-/// A vertical segment 10 mm right of the local origin, 20 mm tall.
 fn bar() -> Vec<Member2d> {
     vec![Member2d::Line([0.01, 0.0, 0.01, 0.02])]
 }
@@ -376,8 +371,6 @@ fn sweep(revolve: &Revolve) -> f64 {
 fn full_turn_about_z_through_the_origin() {
     let result = revolution(2.0, Slot::Dim(TAU), [0.0; 3]);
     let revolve = revolve_of(&result);
-    // The bar lies at +x of the axis. A positive turn about +Z moves it
-    // towards +y, and the profile normal is -y, so the sweep is negative.
     assert!((sweep(revolve) + TAU).abs() <= EPS_VALUE);
     let axis = revolve.axis.as_ref().unwrap().resolved.as_ref().unwrap();
     assert!(axis.origin.get().x.abs() <= EPS_VALUE);
@@ -395,8 +388,6 @@ fn quarter_turn_sides_have_opposite_signs() {
 
 #[test]
 fn axis_point_is_stated_in_millimetres_and_sets_the_sense() {
-    // The axis stands at x = 20 mm, so the bar at x = 10 mm lies at -x of it
-    // and the sense of a turn towards the normal reverses.
     let result = revolution(2.0, Slot::Dim(FRAC_PI_2), [0.02, 0.0, 0.0]);
     let revolve = revolve_of(&result);
     let axis = revolve.axis.as_ref().unwrap().resolved.as_ref().unwrap();
@@ -452,7 +443,6 @@ fn extent_kind_17_keeps_a_partial_angle_and_its_side() {
 
 #[test]
 fn profile_on_the_axis_stays_unresolved() {
-    // The bar lies on the axis through x = 10 mm.
     let result = revolution(2.0, Slot::Dim(FRAC_PI_2), [0.01, 0.0, 0.0]);
     assert!(matches!(
         &result.ir().design.features[0].definition.operation,
@@ -494,9 +484,6 @@ fn unresolved_depth_slot_stays_unresolved() {
 
 #[test]
 fn arc_crossing_the_axis_between_its_ends_stays_unresolved() {
-    // The arc is centred 10 mm right of the axis with radius 15 mm and runs
-    // from 30 to 330 degrees. Both ends lie right of the axis; the arc
-    // passes 5 mm left of it at 180 degrees.
     let arc = [Member2d::Arc([
         0.01,
         0.0,
@@ -514,7 +501,6 @@ fn arc_crossing_the_axis_between_its_ends_stays_unresolved() {
 
 #[test]
 fn arc_clear_of_the_axis_keeps_its_sense() {
-    // The same arc 30 mm right of the axis stays right of it.
     let arc = [Member2d::Arc([
         0.03,
         0.0,
@@ -528,7 +514,6 @@ fn arc_clear_of_the_axis_keeps_its_sense() {
 
 #[test]
 fn circle_crossing_the_axis_stays_unresolved() {
-    // A 10 mm circle centred 9 mm right of the axis passes 1 mm left of it.
     let circle = [Member2d::Circle([0.009, 0.0, 0.01])];
     let result = revolution_of(&circle, 2.0, Slot::Dim(FRAC_PI_2), [0.0; 3]);
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
@@ -551,7 +536,6 @@ fn the_features_up_to_the_first_active_one_create_a_body() {
     let listed = [plane, protrusion(2, None), protrusion(3, Some(false))];
     assert_eq!(first(&listed), [2]);
     assert!(first(&listed[..1]).is_empty());
-    // A suppressed protrusion makes no body, so the next one creates it.
     let listed = [
         protrusion(2, Some(true)),
         protrusion(3, Some(false)),
@@ -612,8 +596,6 @@ fn consecutive_profiles_share_the_shifted_extent() {
     }
 }
 
-/// The extrusion keeps `profiles` profiles and its depth of 7 mm, and states
-/// that members are missing.
 #[track_caller]
 fn assert_incomplete_extrusion(result: &DecodeResult, profiles: usize) {
     let extrude = extrude_of(result);
@@ -947,7 +929,6 @@ fn tilted_limits_faces_and_shifted_profiles() {
     }
 }
 
-/// The x components of the start and end plane normals.
 fn limit_normals(result: &DecodeResult) -> [f64; 2] {
     let Some(Span::Between { start, end }) = &extrude_of(result).span else {
         panic!("expected limits")
@@ -977,9 +958,6 @@ fn between_with_side(planes: [([f64; 3], [f64; 3]); 2], side: Option<f64>) -> De
 
 #[test]
 fn the_lower_plane_starts_the_extent_with_any_side() {
-    // Over the square the tilted plane runs from 0 mm to -7.5 mm in the first
-    // case and from 7.5 mm to 0 mm in the second. It touches the root plane at
-    // one edge of the square.
     let root = ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
     for (point, normals) in [([0.0; 3], [0.6, 0.0]), ([0.01, 0.0, 0.0], [0.0, 0.6])] {
         let tilted = (point, [0.6, 0.0, 0.8]);
@@ -996,7 +974,6 @@ fn the_lower_plane_starts_the_extent_with_any_side() {
 
 #[test]
 fn planes_that_cross_in_the_profile_keep_their_stored_order_as_an_assumption() {
-    // The tilted plane runs from 4 mm to -3.5 mm over the square.
     let root = ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
     let crossing = ([0.0, 0.0, 0.004], [0.6, 0.0, 0.8]);
     for (planes, normals) in [
@@ -1015,9 +992,6 @@ fn planes_that_cross_in_the_profile_keep_their_stored_order_as_an_assumption() {
 
 #[test]
 fn arcs_and_spline_poles_take_part_in_the_plane_order() {
-    // Both arcs bulge to x = 6 mm and the spline poles lie at x <= 10 mm. The
-    // tilted plane is above the root plane where x is less than `meets`, so it
-    // is the upper plane when `meets` is beyond the arc or the poles.
     const BULGE: [[f64; 2]; 4] = [[0., -0.005], [0.01, -0.005], [0.01, 0.005], [0., 0.005]];
     const CLAMPED: [(u32, f64); 2] = [(4, 0.), (4, 1.)];
     let chord = Member2d::Line([0., 0.005, 0., -0.005]);
@@ -1100,7 +1074,6 @@ fn end_operand(face: &[u8], side: f64) -> DecodeResult {
     ))
 }
 
-/// The pick of the end operand, which is the start limit with side `1`.
 fn end_operand_pick(result: &DecodeResult, side: f64) -> &Picked {
     let Some(Span::Between { start, end }) = &extrude_of(result).span else {
         panic!("expected limits")
@@ -1438,12 +1411,10 @@ fn side_text(options: &NativeOptions) -> Option<String> {
 
 #[test]
 fn the_first_listed_member_sets_the_side_of_an_open_chain() {
-    // The members are 999 and 1000, which sort the other way as text.
     let first = Member2d::Line([0., 0., 0.01, 0.]);
     let second = Member2d::Line([0.01, 0., 0.01, 0.01]);
     let ordered = open_cut(999, &[first, second], Slot::Double(1.));
     assert_eq!(open_side_of(&ordered).as_deref(), Some("left"));
-    // Here the first member is joined at its start, so the walk runs against it.
     let reordered = open_cut(999, &[second, first], Slot::Double(1.));
     assert_eq!(open_side_of(&reordered).as_deref(), Some("right"));
     for result in [ordered, reordered] {
@@ -1465,9 +1436,6 @@ fn a_first_listed_member_inside_the_chain_is_an_assumption() {
 
 #[test]
 fn object_identifiers_do_not_change_the_removed_side_of_an_open_chain() {
-    // Two lines from (0, 0) to (0.01, 0) and on to (0.01, 0.01). The second
-    // line is listed first and is joined at its start, so the walk ends at
-    // (0, 0) and its left is the right of both stored lines.
     let lines = [[0.01, 0., 0.01, 0.01], [0., 0., 0.01, 0.]];
     for [first, second] in [[201, 202], [202, 201], [999, 1000], [1000, 999]] {
         let members = [
@@ -1484,8 +1452,6 @@ fn object_identifiers_do_not_change_the_removed_side_of_an_open_chain() {
 
 #[test]
 fn an_open_side_is_relative_to_the_first_curve_of_the_written_sketch() {
-    // The two lines run towards each other. The first listed one sets the
-    // walk, and the identifiers select the one that the sketch states first.
     let lines = [[0., 0., 0.01, 0.], [0.02, 0., 0.01, 0.]];
     for ([first, second], side) in [
         ([201, 202], "left"),
@@ -1517,8 +1483,6 @@ fn a_curve_in_an_open_chain_follows_its_stored_travel() {
     let line = Member2d::Line([0., 0., 0.01, 0.]);
     let after = Member2d::Line([0.03, 0.01, 0.04, 0.01]);
     let spline = Member2d::Spline(&RISE, &CLAMPED);
-    // Both arcs span the same quarter circle. The clockwise one starts at
-    // (0, 0.01) and the other at (0.01, 0).
     let clockwise = Member2d::DirectedArc([0., 0., 0.01, FRAC_PI_2, 0.], 0);
     let counterclockwise = Member2d::DirectedArc([0., 0., 0.01, 0., FRAC_PI_2], 1);
     let tail = Member2d::Line([0.01, 0., 0.02, 0.]);
@@ -1527,7 +1491,6 @@ fn a_curve_in_an_open_chain_follows_its_stored_travel() {
         (vec![spline, after], "left"),
         (vec![spline, line], "right"),
         (vec![counterclockwise], "left"),
-        // The written arc runs counterclockwise, against its stored travel.
         (vec![clockwise], "right"),
         (vec![clockwise, tail], "right"),
         (vec![tail, clockwise], "right"),
@@ -1545,7 +1508,6 @@ fn a_curve_in_an_open_chain_follows_its_stored_travel() {
 
 #[test]
 fn an_elliptical_arc_sets_the_walk_by_its_stored_travel() {
-    // The arc starts at (10, 0) mm, where the line ends.
     let arc = [0.01, 0.01, 0.0, -0.01, 0.5, 0.0, FRAC_PI_2];
     for (direction, side) in [(1, "right"), (0, "left")] {
         let members = [
@@ -1559,7 +1521,6 @@ fn an_elliptical_arc_sets_the_walk_by_its_stored_travel() {
 
 #[test]
 fn an_elliptical_arc_bounds_the_profile_side_of_the_axis() {
-    // Both ends of the arc lie on the axis, and the arc bulges to one side.
     for (axis, sign) in [(-0.01, -1.0), (0.01, 1.0)] {
         let arc = Member2d::EllipticalArc([0.0, 0.0, 0.0, axis, 0.5, 0.0, PI], 1);
         let result = revolution_of(&[arc], 2.0, Slot::Double(FRAC_PI_2), [0.0; 3]);
@@ -1765,21 +1726,15 @@ const REVOLVES: [&str; 2] = [REVOLVE, "JMRevolvedCutoutFunction"];
 
 #[test]
 fn an_open_revolved_profile_states_the_side_of_its_first_listed_member() {
-    // Both arcs span one quarter circle clear of the axis. The written arc
-    // runs counterclockwise, against the travel of the clockwise one.
     let arc = Member2d::DirectedArc([0.02, 0., 0.01, FRAC_PI_2, PI], 1);
     let clockwise = Member2d::DirectedArc([0.02, 0., 0.01, PI, FRAC_PI_2], 0);
-    // This line ends where the counterclockwise arc starts.
     let line = Member2d::Line([0.03, 0.01, 0.02, 0.01]);
     for function in REVOLVES {
         for (members, [first, second]) in [
             (bar(), ["left", "right"]),
             (vec![arc], ["left", "right"]),
             (vec![clockwise], ["right", "left"]),
-            // The walk goes along the line towards the arc.
             (vec![line, arc], ["left", "right"]),
-            // The line joins the start of the arc, so the walk runs the arc
-            // backwards.
             (vec![arc, line], ["right", "left"]),
         ] {
             for (value, side) in [(1.0, first), (2.0, second)] {
@@ -1990,3 +1945,5 @@ fn optional_double_slot_propagates_truncated_slot_error() {
         );
     }
 }
+
+mod profile_side;

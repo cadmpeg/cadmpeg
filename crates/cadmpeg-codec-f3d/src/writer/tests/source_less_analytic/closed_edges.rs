@@ -64,7 +64,6 @@ fn generated_source_less_closed_edge_off_its_carrier_start_spans_one_revolution_
         "source-less cylinder round trip",
     );
     let turn = std::f64::consts::TAU;
-    // The vertex on +x is three quarters of a turn from the reference +y.
     let from_vertex = [0.75 * turn, 1.75 * turn];
     assert!(
         round_trip.ir().geometry.edges.iter().any(|edge| {

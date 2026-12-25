@@ -6,6 +6,7 @@ use cadmpeg_core::decode::u64_from_index;
 mod compact_through_all;
 pub(crate) mod frame_layouts;
 pub(crate) mod legacy_tail;
+pub(crate) mod pick_normal;
 pub(crate) mod place_words;
 pub(crate) mod side_controls;
 pub(crate) mod specified_color;
@@ -355,8 +356,6 @@ pub(crate) fn extrude_marked_reference_slots(
     reference_slots(bytes, prologue, false)
 }
 
-/// The seven nullable reference slots between the profile normal and the
-/// first-side extent of `prologue`, in its plain or its typed spelling.
 fn reference_slots(
     bytes: &[u8],
     prologue: DesignExtrudePrologue,
@@ -442,7 +441,6 @@ fn exact_compact_shifted_extrude_prologue(
     Some(prologue)
 }
 
-/// The compact prologues that their frame and their codes settle.
 fn exact_compact_fixed_extrude_prologue(
     bytes: &[u8],
     start: usize,
@@ -595,8 +593,6 @@ fn exact_current_extrude_prologue(
     )
 }
 
-/// The current Extrude prologue at the compact or shifted operation offset
-/// with any travel direction.
 fn exact_slotted_extrude_prologue(
     bytes: &[u8],
     start: usize,
@@ -645,25 +641,18 @@ fn exact_opaque_distance_extrude_prologue(
         })
 }
 
-/// The stored fields that decide whether a distance Extrude can hold an opaque
-/// word, and where.
 #[derive(Clone, Copy)]
 pub(crate) struct OpaqueDistanceWordForm {
-    /// Offset of the operation in its scope.
     pub(crate) operation: usize,
-    /// Whether the scope spells its references in 51 bytes.
     pub(crate) typed: bool,
     pub(crate) direction_face_extend: [u32; 2],
     pub(crate) side_extents: [u32; 2],
     pub(crate) solid: bool,
     pub(crate) start: DesignExtrudeStart,
-    /// Whether the distance tail states a symmetric measurement.
     pub(crate) measured: bool,
 }
 
 impl OpaqueDistanceWordForm {
-    /// Whether this form can hold `word` at `place` bytes after its first-side
-    /// extent.
     pub(crate) fn admits(self, word: NonZeroU32, place: usize) -> bool {
         if place == extrude_extent_pair::TARGET_OPTION {
             self.admits_target_option(word.get())
@@ -685,12 +674,10 @@ impl OpaqueDistanceWordForm {
             }
     }
 
-    /// Whether this is a two-sided distance.
     fn two_sided(self) -> bool {
         self.direction_face_extend[0] == 2 && self.side_extents == [1, 1]
     }
 
-    /// Whether the word that ends the distance tail of this form is opaque.
     fn stores_opaque_last_word(self) -> bool {
         self.typed
             && (self.two_sided()
@@ -698,8 +685,6 @@ impl OpaqueDistanceWordForm {
     }
 }
 
-/// The Extrude prologue of a typed-reference scope, which has only the
-/// typed form.
 pub(super) fn exact_typed_extrude_prologue(
     bytes: &[u8],
     start: usize,
@@ -720,8 +705,6 @@ pub(super) fn exact_typed_extrude_prologue(
     )
 }
 
-/// How the prologue spells its references, and the travel directions that the
-/// compact and shifted operation offsets take.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PrologueSpelling {
     /// Eleven-byte references, with one direction at those offsets.
@@ -732,7 +715,6 @@ enum PrologueSpelling {
     Typed,
 }
 
-/// The prologue spelling and admission scope that one parse attempt accepts.
 #[derive(Clone, Copy)]
 struct PrologueForm {
     legacy_class_415_symmetric_distance: bool,
@@ -1326,8 +1308,6 @@ fn exact_current_extrude_prologue_with(
             .then_some(DesignExtrudeExtent::SymmetricDistance)
         })
         .or_else(|| {
-            // Dual distance lanes sharing one per-side distance: each side
-            // travels it, as for the settled symmetric Revolve form.
             (direction_face_extend_values == [3, 2] && side_extent_discriminators == [1, 1])
                 .then_some(DesignExtrudeExtent::SymmetricDistance)
         })?;
@@ -1427,13 +1407,8 @@ pub(crate) fn is_tapered_through_all(prologue: DesignExtrudePrologue) -> bool {
     )
 }
 
-/// The target option, and the word that ends the distance tail, of a two-sided
-/// distance Extrude with face-extend option `2`.
 const TWO_SIDED_WORD: u32 = 2;
 
-/// The places of the word that ends the distance tail of a typed-reference
-/// scope, after its first-side extent: with an absent and with a present
-/// side-two taper slot.
 const TYPED_LAST_WORDS: [usize; 2] =
     side_controls::last_words(crate::bytes::TYPED_LOCAL_REFERENCE_LEN);
 
@@ -1470,8 +1445,6 @@ fn extrude_distance_tail(
     })
 }
 
-/// The offset of the word that ends the distance tail of
-/// `extrude_distance_tail`, before the scope reference count.
 fn measurement_word_offset(
     bytes: &[u8],
     typed: bool,
@@ -1505,7 +1478,6 @@ fn measurement_word_offset(
     (word.checked_add(4)? <= reference_count_at).then_some(word)
 }
 
-/// The trailing reference of a two-face-target frame.
 #[derive(Clone, Copy)]
 struct TrailingReference {
     count: usize,
@@ -1581,8 +1553,6 @@ fn exact_shifted_reference_aware_extrude_prologue(
         .flatten()
 }
 
-/// Whether the span from the first side extent to the trailing GUID holds the
-/// fixed words and the member references of a two-face-target frame.
 fn two_face_tail_holds(
     bytes: &[u8],
     start: usize,
@@ -1701,8 +1671,6 @@ pub(crate) fn exact_extrude_extent(
     }
 }
 
-/// Which field gives the first-side extent of a one-sided or symmetric shifted
-/// legacy prologue.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LaneSource {
     /// The scope reference count, which the reference slots do not contradict.
@@ -1726,9 +1694,6 @@ fn exact_legacy_shifted_extrude_prologue(
     )
 }
 
-/// The shifted legacy prologue whose first-side extent follows its reference
-/// slots at another offset than its reference count selects. The readers of the
-/// current layout take the forms that they admit first.
 fn exact_slot_lane_extrude_prologue(
     bytes: &[u8],
     start: usize,
@@ -1744,8 +1709,6 @@ fn exact_slot_lane_extrude_prologue(
     )
 }
 
-/// Whether the seventh slot, which ends at `end`, names the target group that
-/// the reference ordinal of a shape target at `end` also names.
 fn states_shape_target(bytes: &[u8], end: usize, members: &[u32]) -> Option<bool> {
     let group = marked_record_reference(bytes, end.checked_sub(11)?)?;
     let ordinal = View::u32_le_at(bytes, end)?;
@@ -1823,8 +1786,6 @@ fn legacy_shifted_extrude_prologue(
     shifted.complete(fields, side_extents, codes)
 }
 
-/// The side extents of a two-sided shifted prologue, in the tail whose
-/// references and padding `bytes` hold.
 fn two_sided_shifted_extents(
     bytes: &[u8],
     shifted: &Shifted,

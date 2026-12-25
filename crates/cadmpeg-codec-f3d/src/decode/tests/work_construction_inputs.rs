@@ -12,8 +12,9 @@ use crate::records::feature::work_geometry::{
 };
 use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use crate::records::sketch_links::PersistentSubentityTag;
-use crate::test_support::history::{three_face_history, two_scope_timeline};
+use crate::test_support::history::{authored_timeline, three_face_history};
 use crate::test_support::indexed_header;
+use crate::test_support::work_point::three_name_prefix;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::ids::FaceId;
 use std::io::{Cursor, Write};
@@ -22,7 +23,7 @@ const BULK: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.
 
 /// A vertex-recipe input envelope at record 200 whose standard recipe prefix
 /// names the three persistent tokens `tokens`, each with Design reference 301.
-fn vertex_input(tokens: [u8; 3]) -> (Vec<u8>, usize, usize) {
+fn vertex_input(tokens: [&str; 3]) -> (Vec<u8>, usize, usize) {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"369", 200);
     indexed_header(&mut bytes, *b"261", 200);
@@ -30,20 +31,7 @@ fn vertex_input(tokens: [u8; 3]) -> (Vec<u8>, usize, usize) {
     indexed_header(&mut bytes, *b"414", 202);
     let recipe_record_at = bytes.len();
     indexed_header(&mut bytes, *b"423", 203);
-    bytes.extend_from_slice(&[0; 10]);
-    for word in [1u32, 3, 3] {
-        bytes.extend_from_slice(&word.to_le_bytes());
-    }
-    for token in tokens {
-        for word in [1u32, 1] {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        bytes.push(token);
-        for word in [0u32, 1, 301, 0] {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-    }
-    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&three_name_prefix(tokens, 301));
     bytes.extend_from_slice(&18u32.to_le_bytes());
     let recipe_name_at = bytes.len();
     bytes.extend_from_slice(b"vertex_recipe_data");
@@ -67,13 +55,10 @@ fn tag(token: &str, face: i64) -> PersistentSubentityTag {
     }
 }
 
-/// A `WorkPoint` vertex input takes its carrier, the candidate faces of its
-/// persistent names, and then the historical vertex those faces share, in
-/// the state that precedes the `WorkPoint` in authored order.
 #[test]
 fn a_work_point_vertex_input_resolves_the_vertex_its_persistent_names_select() {
     let stream = crate::ids::native_scope(BULK);
-    let (bytes, recipe_record_at, recipe_name_at) = vertex_input(*b"625");
+    let (bytes, recipe_record_at, recipe_name_at) = vertex_input(["6", "2", "5"]);
 
     let mut extrude = DesignParameterScope::empty(
         &format!("{stream}:design-parameter-scope#1"),
@@ -101,8 +86,8 @@ fn a_work_point_vertex_input_resolves_the_vertex_its_persistent_names_select() {
             reference_type_offset: 0,
         });
     }
-    let timeline = two_scope_timeline(&stream, [1, 2]);
-    let history = three_face_history();
+    let timeline = authored_timeline(&stream, &[1, 2]);
+    let history = three_face_history("f3d:history", 4, ["6", "2", "5"], 301);
     let recipe = ConstructionRecipe {
         id: format!("{stream}:construction-recipe#{recipe_name_at}"),
         byte_offset: u64::try_from(recipe_name_at).unwrap(),
@@ -142,6 +127,7 @@ fn a_work_point_vertex_input_resolves_the_vertex_its_persistent_names_select() {
                 tags: &tags,
                 timelines: std::slice::from_ref(&timeline),
                 histories: std::slice::from_ref(&history),
+                scope_histories: &std::collections::HashMap::new(),
             },
         )
         .unwrap();

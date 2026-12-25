@@ -25,7 +25,6 @@ fn nested_override(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::products::N
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({"path": path})).unwrap()
 }
 
-/// Two root meshes, `A` and `B`.
 fn decode_two_meshes() -> cadmpeg_ir::codec::DecodeResult {
     decode(&format!(
         "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Mesh \"B\"\n{{\n        {MESH}\n}}\n"
@@ -380,7 +379,6 @@ fn a_definition_no_occurrence_places_is_a_prototype_with_no_reference() {
         .unwrap_or_else(|| panic!("a Prototypes prim: {text}"));
     assert!(prototypes.contains("\"Spare\""), "{text}");
     assert!(!text.contains("references = </Prototypes/"), "{text}");
-    // The layer holds the definition, so nothing is placed for it.
     assert!(
         report
             .losses
@@ -553,7 +551,6 @@ fn a_solid_with_no_tessellation_is_written_as_a_brep_array_and_a_mesh() {
     assert_eq!(mesh.of.body(), Some(&geometry.bodies[0].id));
 }
 
-/// Appends the free curve `key` of `shape` over the unit interval.
 fn push_curve(
     ir: &mut cadmpeg_ir::CadIr,
     key: &str,
@@ -621,13 +618,11 @@ fn a_free_composite_curve_is_written_as_its_pieces() {
     assert!(text.contains("int[] curveVertexCounts = [2, 2]"), "{text}");
     assert!(!has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
 
-    // A range that ends within a piece cuts it.
     let (text, report) = over(1.5);
     assert!(!text.contains("curveVertexCounts"), "{text}");
     assert!(has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
 }
 
-/// The two curves of the sum surface have no use of their own.
 #[test]
 fn a_curve_that_only_supports_another_carrier_is_a_loss_and_no_free_curve() {
     let mut ir = cadmpeg_ir::examples::directed_subd_sum().unwrap();
@@ -654,8 +649,6 @@ fn a_curve_that_only_supports_another_carrier_is_a_loss_and_no_free_curve() {
     assert_eq!(count(&ir).as_deref(), Some("3"));
 }
 
-/// A cube whose body a red appearance is bound to, by a binding that `state`
-/// changes.
 fn bound_cube(
     state: impl FnOnce(&mut cadmpeg_ir::appearance::AppearanceBinding),
 ) -> cadmpeg_ir::CadIr {
@@ -666,7 +659,6 @@ fn bound_cube(
     ir
 }
 
-/// The faces that show another colour than their body colour their triangles.
 #[test]
 fn a_face_colour_colours_the_triangles_of_the_face() {
     use cadmpeg_ir::topology::Color;
@@ -713,8 +705,6 @@ fn a_binding_that_hides_its_body_hides_the_prim() {
     );
 }
 
-/// A mesh that the layer itself holds, of the root definition or of none, is
-/// hidden by its layer as a mesh in the prim of a definition is.
 #[test]
 fn a_hidden_layer_hides_the_meshes_at_the_top_of_the_file() {
     use cadmpeg_ir::ids::ProductDefinitionId;
@@ -770,7 +760,6 @@ fn a_hidden_layer_hides_the_meshes_at_the_top_of_the_file() {
     assert_eq!(hidden_prims(&ir), 2);
 }
 
-/// An appearance of one placed instance is no appearance of the body.
 #[test]
 fn a_binding_on_one_instance_is_a_loss_and_not_the_material_of_the_body() {
     let (text, report) = encode(&bound_cube(|binding| {
@@ -904,8 +893,6 @@ fn written_empty(report: &cadmpeg_ir::report::export::ExportReport) -> bool {
         .any(|loss| loss.code.to_string() == "export/output.empty")
 }
 
-/// A document that states nothing USD holds is written as the layer metadata
-/// alone, with `export:output.empty`.
 #[test]
 fn a_document_that_states_nothing_is_written_empty() {
     let (text, report) = encode(&cadmpeg_ir::CadIr::empty());
@@ -1155,13 +1142,11 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
         }
     };
 
-    // Normal scene streams in one pass.
     let normal = decode(&format!(
         "#usda 1.0\ndef Xform \"Root\"\n{{\n    def Mesh \"Part\"\n    {{\n        {MESH}\n    }}\n}}\n"
     ));
     check(normal.ir(), false);
 
-    // A prim with a past-range point triggers the buffered rewrite fallback.
     let mut past_range = decode(
         "#usda 1.0\ndef Xform \"Root\"\n{\n    def Mesh \"Good\"\n    {\n        int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n        uniform token subdivisionScheme = \"none\"\n    }\n    def Mesh \"Bad\"\n    {\n        int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n        uniform token subdivisionScheme = \"none\"\n    }\n}\n",
     )
@@ -1175,7 +1160,6 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
         .expect("edit vertices");
     check(&past_range, true);
 
-    // A document with a PhysX target placeholder skips live streaming and resolves identically.
     let mut physx_ir = normal.ir().clone();
     let occ = physx_ir.model.occurrences[0].id.clone();
     let settings = cadmpeg_ir::physics::solver::SolverSettings {
@@ -1197,7 +1181,6 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
     physx_ir.model.solver_settings.push(settings);
     check(&physx_ir, false);
 
-    // A document with a relationship target placeholder verifies `has_placeholders()` path.
     let mut rel_ir = normal.ir().clone();
     let rel_occ = rel_ir.model.occurrences[0].id.clone();
     let target_occ = cadmpeg_ir::physics::solver::SolverTarget::Occurrence {

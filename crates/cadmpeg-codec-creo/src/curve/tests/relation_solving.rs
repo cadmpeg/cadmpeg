@@ -43,8 +43,6 @@ fn relation_unit_local_depth_ceiling_leaves_the_unit_unresolved() {
     .expect("nesting at the ceiling parses"));
 }
 
-/// Parse `source` with session depth above the local ceiling and assert
-/// the local ceiling leaves the expression unevaluated without a refusal.
 fn assert_local_nesting_ceiling_skips(source: &str, admitted: &str) {
     for (source, evaluated) in [(source, false), (admitted, true)] {
         let mut policy = DecodePolicy::service();
@@ -177,8 +175,6 @@ fn nonlinear_line_search_ceiling_leaves_valid_non_improving_probes_unsolved() {
 
 #[test]
 fn a_solve_block_that_another_seed_solves_records_no_work_cap() {
-    // From x=0.01 the cubic's Newton path stalls at its local minimum, where
-    // no step improves the residual. The declared x=-2 reaches the real root.
     let (stalled, work_caps) = nonlinear_ceiling_solution("x*x*x-3*x+3", 0.01);
     assert!(stalled.is_none());
     assert_unsolved_work_cap_loss("MAX_NONLINEAR_SOLVE_LINE_SEARCH_STEPS", &work_caps);

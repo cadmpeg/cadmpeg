@@ -30,7 +30,6 @@ fn append_face(bytes: &mut Vec<u8>, id: u32, loop_id: u32) {
 
 fn transferred(groups: &[B5BodyGroup]) -> (cadmpeg_ir::CadIr, GroupTransfer) {
     let mut bytes = b5_closed_triangle_stream_with_native_vertex_chain();
-    // The loop of the second face is not in the stream.
     append_face(&mut bytes, 510, 410);
     let (complete, ir, outcome) = transferred_from(&bytes, groups);
     assert!(!complete);

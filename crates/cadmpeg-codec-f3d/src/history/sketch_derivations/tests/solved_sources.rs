@@ -45,19 +45,16 @@ fn solved_results_select_an_edge_that_the_references_leave_open() {
 
     let mut faces = vec![recipe_ref("9", 600, 10), recipe_ref("1", 500, 20)];
     assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
-    // Edge 101 also bounds face 30, which no reference names.
     assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::NoMatch);
 
     let mut faces = vec![recipe_ref("5", 600, 10), recipe_ref("1", 500, 20)];
     assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
     assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::One(101));
 
-    // The third reference names edges 100 and 102.
     faces.push(recipe_ref("6", 700, 30));
     assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
     assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::NoMatch);
 
-    // A face that is not live is not compared.
     topology.faces.retain(|face| *face != 20);
     let mut caches = SketchDerivationCaches::default();
     assert_eq!(
@@ -92,6 +89,7 @@ fn hit(slot: i64) -> SourceHit {
         entity_kind: SketchDerivationEntityKind::Face,
         state_id: 1,
         slot,
+        every_name: false,
     }
 }
 
@@ -159,10 +157,6 @@ fn sketch_derivation(projected: bool, kind: u32, results: &[Option<u32>]) -> Ske
     }
 }
 
-/// Whether a derivation gives solved results to compare. Record 30 is a
-/// line on the sketch plane, record 31 a line off it, record 32 a line of
-/// another sketch, record 33 two lines, record 40 a point, and record 41 a
-/// point of another sketch.
 fn gives_results(derivation: &SketchDerivation, placements: &[DesignSketchPlacement]) -> bool {
     solved(derivation, placements, &BTreeSet::new()).is_some()
 }
@@ -318,7 +312,7 @@ fn a_recipe_search_past_its_limit_leaves_the_source_open() {
     }
     assert_eq!(
         picked(ResultPick::One(10), false, kind),
-        Some(Finding::Assumed((kind, 10)))
+        Some(Finding::Assumed(SourceEntity::new(kind, 10)))
     );
     assert_eq!(picked(ResultPick::NoMatch, false, kind), None);
 }
@@ -371,8 +365,6 @@ fn solved_results_that_settle_no_history_alone_give_no_source() {
     assert_eq!(choose_source(Vec::new(), None), SourceChoice::Native);
 }
 
-/// The locators of a selection whose one locator record has `len` bytes
-/// and names an operation table with the occurrence path `path`.
 fn locators(len: usize, path: Option<&[u32]>, auxiliary: &[u32]) -> Option<OccurrenceLocators> {
     let types = vec![
         (LOCATOR_TYPE_GUID.to_owned(), 3),
@@ -391,8 +383,6 @@ fn locators(len: usize, path: Option<&[u32]>, auxiliary: &[u32]) -> Option<Occur
     if let Some(path) = path {
         let count = u32::try_from(path.len()).unwrap().to_le_bytes();
         write_header(&mut bytes, "257", 999);
-        // The high half of the record index, an empty name, the zero run,
-        // and no dependency.
         bytes.extend_from_slice(&[0; 18]);
         bytes.extend_from_slice(&count);
         for occurrence in path {
@@ -443,7 +433,6 @@ fn solved_results_need_one_occurrence_from_each_locator() {
         (62, Some(&[300][..]), &[500], found(&[300], true), true),
         (62, Some(&[300, 301]), &[500], found(&[], false), false),
         (62, None, &[500], found(&[], false), false),
-        // A locator with a transform.
         (190, Some(&[300]), &[500], None, false),
     ] {
         let read = locators(len, path, auxiliary);

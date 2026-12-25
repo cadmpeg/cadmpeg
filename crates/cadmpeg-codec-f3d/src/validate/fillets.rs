@@ -7,7 +7,6 @@ use crate::{design, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::HashSet;
 
-/// Validate Fillet radius-law parameter assignments; returns the assigned groups.
 pub(super) fn validate_fillet_radius_groups<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -198,7 +197,6 @@ pub(super) fn validate_fillet_radius_groups<'a>(
     fillet_radius_group_records
 }
 
-/// Validate set links and return groups with an explicit radius law.
 pub(super) fn validate_fillet_sets<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -284,9 +282,6 @@ pub(super) fn mirror_group_role_admitted(role: DesignOperandRole) -> bool {
     )
 }
 
-/// Whether a Mirror face operand uses an admitted recipe kind for its group
-/// role: a whole-face recipe in a body run, or a face or bounded-face recipe
-/// in the mirror-plane run.
 pub(super) fn mirror_operand_recipe_admitted(
     role: DesignOperandRole,
     kind: records::recipes::ConstructionRecipeKind,
@@ -302,11 +297,6 @@ pub(super) fn mirror_operand_recipe_admitted(
     }
 }
 
-/// Whether a Revolve axis operand uses an admitted face-recipe spelling. The
-/// axis face is selected either by its whole-face recipe or by a bounded-face
-/// recipe.
-/// Whether a `Revolve` group with this role holds face operands: the axis
-/// group and a to-object target group.
 pub(super) fn revolve_face_group_role_admitted(role: DesignOperandRole) -> bool {
     matches!(
         role,
@@ -314,8 +304,6 @@ pub(super) fn revolve_face_group_role_admitted(role: DesignOperandRole) -> bool 
     )
 }
 
-/// Whether a Revolve profile group holds a face operand of this recipe kind:
-/// the profile is a bounded face of the preceding state.
 pub(super) fn revolve_profile_face_admitted(
     role: DesignOperandRole,
     kind: records::recipes::ConstructionRecipeKind,
@@ -334,10 +322,6 @@ pub(super) fn revolve_axis_recipe_kind_admitted(
     )
 }
 
-/// Whether a full-round face operand selects a face. The selection is
-/// resolved to face slots when the input state names a unique face; otherwise
-/// the operand keeps the faces its recipe is bound against, which are the
-/// preceding-state or changed faces it was read with.
 pub(super) fn full_round_face_is_selected(
     operand: &records::topology::face::DesignFaceOperand,
 ) -> bool {
@@ -346,7 +330,6 @@ pub(super) fn full_round_face_is_selected(
         || !operand.changed_candidate_faces.is_empty()
 }
 
-/// Report Fillet operand groups that carry no radius assignment.
 pub(super) fn validate_fillet_operand_groups<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -354,17 +337,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
 ) {
     let native = ctx.native;
     let scopes_by_index = &ctx.scopes_by_index;
-    let edges = native
-        .design_edge_operands
-        .iter()
-        .map(|op| {
-            (
-                design_stream(&op.id),
-                op.scope_record_index,
-                op.record_index(),
-            )
-        })
-        .collect::<HashSet<_>>();
+    let edges = design::decode::operands::fillets::edge_operand_keys(&native.design_edge_operands);
     let owners = native
         .design_parameter_owners
         .iter()
@@ -378,10 +351,13 @@ pub(super) fn validate_fillet_operand_groups<'a>(
         let count = counts.entry(key).or_insert((0usize, 0usize));
         count.0 += 1;
         if !candidate.members().is_empty()
-            && candidate
-                .members()
-                .iter()
-                .all(|member| edges.contains(&(stream, key.1, member.value)))
+            && candidate.members().iter().all(|member| {
+                edges.contains(&(
+                    crate::ids::native_stream(&candidate.id),
+                    key.1,
+                    member.value,
+                ))
+            })
         {
             count.1 += 1;
             fixed.insert((key, candidate.record_index));
@@ -551,6 +527,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
                 design::decode::operands::fillets::fixed_fillet_assignment_is_unresolved(
                     scope,
                     &native.design_construction_operand_groups,
+                    &edges,
                 )
             });
         let retained_set_list = scope.is_some_and(|scope| {

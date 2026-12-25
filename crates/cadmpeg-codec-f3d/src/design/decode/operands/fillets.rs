@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillet radius groups and fixed fillet assignments.
 
+use crate::design::treatment_sets::{lane_groups, law_of_roles, Law};
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::native_stream;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::fillet::{DesignFilletRadiusGroup, DesignFilletRadiusLaw};
-use std::collections::HashMap;
+use crate::records::topology::fillet::{
+    DesignFilletMidpoint, DesignFilletRadiusGroup, DesignFilletRadiusLaw,
+};
+use std::collections::{HashMap, HashSet};
 
-/// Pair Fillet construction-operand groups with their radius inputs.
 pub(super) fn push_fillet_radius_group(
     out: &mut Vec<DesignFilletRadiusGroup>,
     stream: &str,
@@ -38,8 +41,6 @@ pub(super) fn push_fillet_radius_group(
     });
 }
 
-/// The edge group and the face group of a Fillet selection set that stores its
-/// face selections in a separate group, in scope-reference order.
 pub(crate) fn fillet_edge_and_face_groups<'a>(
     scope_groups: &[&'a DesignConstructionOperandGroup],
 ) -> Option<[&'a DesignConstructionOperandGroup; 2]> {
@@ -51,29 +52,49 @@ pub(crate) fn fillet_edge_and_face_groups<'a>(
         .then_some([*first, *second])
 }
 
-/// Whether fixed scalar laws leave several construction groups without a pairing.
+/// Whether the operand groups of a scope with fixed scalar laws do not state
+/// which law each takes.
 pub(crate) fn fixed_fillet_assignment_is_unresolved(
     scope: &DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
+    edges: &EdgeOperandKeys<'_>,
 ) -> bool {
     let Some(fixed) = scope.fixed_fillet_parameters() else {
         return false;
     };
     let stream = native_stream(&scope.id);
-    let scope_groups = groups
+    let mut scope_groups = groups
         .iter()
         .filter(|group| {
-            native_stream(&group.id) == stream && group.scope_record_index == scope.record_index
+            native_stream(&group.id) == stream
+                && group.scope_record_index == scope.record_index
+                && !group.members().is_empty()
         })
         .collect::<Vec<_>>();
-    scope_groups.len() > 1
-        && scope_groups.len() != fixed.groups.len()
-        && !(fixed.groups.len() == 1 && fillet_edge_and_face_groups(&scope_groups).is_some())
+    scope_groups.sort_by_key(|group| group.scope_reference_ordinal);
+    !scope_groups.is_empty()
+        && lane_groups(fixed.groups.len(), &scope_groups, |record| {
+            edges.contains(&(stream, scope.record_index, record))
+        })
+        .is_none()
 }
 
-/// Whether a parameter-owned Fillet scope has operand groups, owned
-/// parameters, neither fixed lanes nor an admitted set list, and no radius
-/// assignment for any of its groups.
+/// The stream, scope record and own record of each edge operand.
+pub(crate) type EdgeOperandKeys<'a> = HashSet<(Option<&'a str>, u32, u32)>;
+
+pub(crate) fn edge_operand_keys(operands: &[DesignEdgeOperand]) -> EdgeOperandKeys<'_> {
+    operands
+        .iter()
+        .map(|operand| {
+            (
+                native_stream(&operand.id),
+                operand.scope_record_index,
+                operand.record_index(),
+            )
+        })
+        .collect()
+}
+
 pub(crate) fn fillet_set_list_is_unadmitted(
     scope: &DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
@@ -119,8 +140,18 @@ pub(crate) fn fillet_set_list_losses(
 pub(crate) fn fixed_fillet_assignment_losses(
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
+    edge_operands: &[DesignEdgeOperand],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    scopes.iter().filter(|scope| fixed_fillet_assignment_is_unresolved(scope, groups))
+    if scopes
+        .iter()
+        .all(|scope| scope.fixed_fillet_parameters().is_none())
+    {
+        return Vec::new();
+    }
+    let edges = edge_operand_keys(edge_operands);
+    scopes
+        .iter()
+        .filter(|scope| fixed_fillet_assignment_is_unresolved(scope, groups, &edges))
         .map(|scope| crate::loss::F3dLossCode::FeatureFixedFilletAssignmentNative.note(format!(
             "scope {} retains its fixed Fillet scalar lanes and operand groups because their radius assignment is unresolved", scope.id
         )))
@@ -236,8 +267,6 @@ pub(crate) fn decode_fillet_radius_groups(
             }
             continue;
         }
-        // A reference table that does not order the groups and owners: the
-        // edge groups pair with the radii in scope-reference order.
         let edge_groups = scope_groups
             .iter()
             .copied()
@@ -301,107 +330,66 @@ pub(crate) fn decode_fillet_radius_groups(
         let [group] = scope_groups.as_slice() else {
             continue;
         };
-        let chord_lengths = owned_parameters
-            .iter()
-            .filter_map(|(_, parameter)| {
-                (parameter.source_kind() == "ChordLen").then_some(parameter.record_index)
-            })
-            .collect::<Vec<_>>();
-        // TangencyWeight is optional for the chordal law; older records carry
-        // only the required ChordLen input.
-        if (weights.is_empty() && owned_parameters.len() == 1)
-            || (weights.len() == 1 && owned_parameters.len() == 2)
-        {
-            let [chord_length] = chord_lengths.as_slice() else {
-                continue;
-            };
-            push_fillet_radius_group(
-                &mut out,
-                stream,
-                0,
-                group,
-                DesignFilletRadiusLaw::Chordal {
-                    chord_length_parameter_record_index: *chord_length,
+        // The native record assigns each owned parameter exactly once.
+        // TangencyWeight is optional: older records carry only the scalars of
+        // the law.
+        let law = law_of_roles(|roles, _| {
+            owned_parameters
+                .iter()
+                .filter(|(_, parameter)| roles.contains(&parameter.source_kind_str()))
+                .map(|(_, parameter)| parameter.record_index)
+                .collect()
+        });
+        let (scalars, law) = match law {
+            Law::Radius(radius) => (
+                1,
+                DesignFilletRadiusLaw::Constant {
+                    radius_parameter_record_index: radius,
                 },
-                weights.first().map(|parameter| parameter.record_index),
-            );
+            ),
+            Law::Chord(chord) => (
+                1,
+                DesignFilletRadiusLaw::Chordal {
+                    chord_length_parameter_record_index: chord,
+                },
+            ),
+            Law::Offsets {
+                stored: [one, two], ..
+            } => (
+                2,
+                DesignFilletRadiusLaw::Asymmetric {
+                    offset_one_parameter_record_index: one,
+                    offset_two_parameter_record_index: two,
+                },
+            ),
+            Law::Variable {
+                ends: [start, end],
+                middle,
+            } => (
+                2 + 2 * middle.len(),
+                DesignFilletRadiusLaw::Variable {
+                    start_radius_parameter_record_index: start,
+                    end_radius_parameter_record_index: end,
+                    middle: middle
+                        .into_iter()
+                        .map(|[radius, position]| DesignFilletMidpoint {
+                            radius_parameter_record_index: radius,
+                            parameter_record_index: position,
+                        })
+                        .collect(),
+                },
+            ),
+            Law::Unread => continue,
+        };
+        if weights.len() > 1 || owned_parameters.len() != scalars + weights.len() {
             continue;
         }
-        let asymmetric_offsets = |kind: &str| {
-            owned_parameters
-                .iter()
-                .filter_map(|(_, parameter)| {
-                    (parameter.source_kind() == kind).then_some(parameter.record_index)
-                })
-                .collect::<Vec<_>>()
-        };
-        let (offset_one, offset_two) = (
-            asymmetric_offsets("EdgeOffset1"),
-            asymmetric_offsets("EdgeOffset2"),
-        );
-        if weights.len() <= 1 && owned_parameters.len() == 2 + weights.len() {
-            if let ([offset_one], [offset_two]) = (offset_one.as_slice(), offset_two.as_slice()) {
-                push_fillet_radius_group(
-                    &mut out,
-                    stream,
-                    0,
-                    group,
-                    DesignFilletRadiusLaw::Asymmetric {
-                        offset_one_parameter_record_index: *offset_one,
-                        offset_two_parameter_record_index: *offset_two,
-                    },
-                    weights.first().map(|parameter| parameter.record_index),
-                );
-                continue;
-            }
-        }
-        let records = |kind: &str| {
-            owned_parameters
-                .iter()
-                .filter_map(|(_, parameter)| {
-                    (parameter.source_kind() == kind).then_some(parameter.record_index)
-                })
-                .collect::<Vec<_>>()
-        };
-        let (start, end, middle_radii, middle_parameters) = (
-            records("StartRadius"),
-            records("EndRadius"),
-            records("MidRadius"),
-            records("MidParams"),
-        );
-        let ([start], [end]) = (start.as_slice(), end.as_slice()) else {
-            continue;
-        };
-        // TangencyWeight is optional for the variable-radius law. Older
-        // records carry only the endpoint and midpoint radius parameters.
-        let variable_parameter_count =
-            2 + middle_radii.len() + middle_parameters.len() + weights.len();
-        if middle_radii.len() != middle_parameters.len()
-            || weights.len() > 1
-            || owned_parameters.len() != variable_parameter_count
-        {
-            continue;
-        }
-        let middle = middle_radii
-            .into_iter()
-            .zip(middle_parameters)
-            .map(|(radius_parameter_record_index, parameter_record_index)| {
-                crate::records::topology::fillet::DesignFilletMidpoint {
-                    radius_parameter_record_index,
-                    parameter_record_index,
-                }
-            })
-            .collect::<Vec<_>>();
         push_fillet_radius_group(
             &mut out,
             stream,
             0,
             group,
-            DesignFilletRadiusLaw::Variable {
-                start_radius_parameter_record_index: *start,
-                end_radius_parameter_record_index: *end,
-                middle,
-            },
+            law,
             weights.first().map(|parameter| parameter.record_index),
         );
     }
@@ -479,7 +467,6 @@ fn reference_order_sets<'a>(
     (pending.is_empty() && weight.is_none()).then_some(sets)
 }
 
-/// Remove fixed Fillet interpretations of frames that are indexed parameter owners.
 pub(crate) fn disambiguate_fixed_fillet_parameters(
     scopes: &mut [DesignParameterScope],
     owners: &[DesignParameterOwner],

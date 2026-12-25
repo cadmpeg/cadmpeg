@@ -35,5 +35,3 @@ pub(crate) struct DesignInputEntity {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) plain_edge: bool,
 }
-
-rewrite_native_scalar!(DesignInputState);

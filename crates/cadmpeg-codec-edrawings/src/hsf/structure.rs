@@ -7,11 +7,12 @@
 //! visibility record, and display-state reference that the stream carries is
 //! read under one set of rules.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::design::units::UnitSymbol;
 
 use super::shape::MILLIMETRES_PER_METRE;
@@ -21,37 +22,10 @@ use super::tree::{
 };
 use super::walk::Record;
 
-/// Most duplicate library body names retained for loss messages.
 // resource-cap: MAX_DUPLICATE_BODY_LIST = N
 const MAX_DUPLICATE_BODY_LIST: usize = 5;
-/// Operation label for retained structural extraction storage.
 const RETAIN_STRUCTURE: &str = "edrawings_structure";
-/// Amortized overhead charged per interned path segment, edge, or key map entry.
 const MAP_ENTRY_OVERHEAD: usize = 48;
-
-/// Assigns unique keys in insertion order in amortized linear total time
-/// while skipping keys already used explicitly (such as `disp0-2`).
-#[derive(Default)]
-struct UniqueKeyTable {
-    used: HashSet<String>,
-    next_suffix: HashMap<String, usize>,
-}
-
-impl UniqueKeyTable {
-    fn assign(&mut self, base: &str) -> (String, bool) {
-        if self.used.insert(base.to_owned()) {
-            return (base.to_owned(), false);
-        }
-        let next = self.next_suffix.entry(base.to_owned()).or_insert(2);
-        loop {
-            let candidate = format!("{base}-{next}");
-            *next += 1;
-            if self.used.insert(candidate.clone()) {
-                return (candidate, true);
-            }
-        }
-    }
-}
 
 /// Prefix trie storing `/`-separated path segments once so deep hierarchies
 /// never duplicate ancestor strings per node, library body, or include.
@@ -142,7 +116,6 @@ impl PathTable {
         }
     }
 
-    /// Extracts the body name (stripping trailing `/sub<digits>` after `body*`).
     pub(super) fn body_name(&self, id: u32) -> &str {
         let Some(last) = self.segment_name(id) else {
             return "";
@@ -163,202 +136,111 @@ impl PathTable {
     }
 }
 
-/// Prefix of a library segment name.
 const LIBRARY_PREFIX: &str = "/include library/";
-/// Prefix of a library segment name written as a relative path.
 const RELATIVE_PREFIX: &str = "../";
-/// Infix of a library body segment name.
 const BODY_INFIX: &str = "/shared/body";
-/// Name prefixes of tree nodes.
 const NODE_PREFIXES: [&str; 3] = ["assempart", "instance", "subassem"];
-/// Name of the segment that holds a node's geometry and matrix.
 const PART_SEGMENT: &str = "part";
-/// Name of the segment that holds a node's name slots.
 const REFERENCE_SEGMENT: &str = "reference";
-/// Name of the display name slot segment.
 const REFNAME_SEGMENT: &str = "refname";
-/// Name of the second name slot segment.
 const NAME_SEGMENT: &str = "name";
-/// Name of the segment that names a configuration.
 const CONFIG_NAME_SEGMENT: &str = "config name";
-/// Name of the display state container.
 const DISPLAY_STATES_SEGMENT: &str = "displaystates";
-/// Name of the includes segment holding assembly nodes.
 const INCLUDES_SEGMENT: &str = "includes";
-/// Name of a 2D drawing container under a drawing view.
 const MODEL_2D_SEGMENT: &str = "2dmodel";
-/// Name of a 3D model container under a drawing view.
 const MODEL_3D_SEGMENT: &str = "3dmodel";
-/// Name of a virtual model root segment carrying document index metadata.
 const MODEL_ROOT_SEGMENT: &str = "model_root";
-/// Prefix of the exchange-based writer build identifier.
 const EXCHANGE_WRITER_PREFIX: &str = "HoopsExchange";
-/// Low 26 visibility bits whose clearing hides a whole segment subtree.
 const HIDE_ALL_MASK: u32 = 0x03ff_ffff;
-/// Identity matrix in stream row-vector layout.
 pub(super) const IDENTITY_MATRIX: [f32; 12] =
     [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
-/// Element tolerance when treating a matrix as identity.
 const IDENTITY_MATRIX_TOL: f64 = 1e-6;
 
-/// A saved configuration (`configN` child of the root).
 #[derive(Debug, Default)]
 pub(super) struct ConfigInfo {
-    /// Disambiguated key derived from the configuration segment name.
     pub(super) key: String,
-    /// Display name from `config name=` option or `config name` text slot.
     pub(super) name: Option<String>,
-    /// Text slot id supplying `name`, when read from a text slot.
     pub(super) name_slot: Option<u32>,
-    /// Whether this configuration was selected as the active one.
     pub(super) active: bool,
-    /// Number of saved display states under this configuration.
     pub(super) display_states: usize,
 }
 
-/// A saved display state inside the active configuration (or root).
 #[derive(Debug, Default)]
 pub(super) struct DisplayState {
-    /// Segment name, such as `disp0`.
     pub(super) segment: String,
-    /// Disambiguated key derived from [`Self::segment`].
     pub(super) key: String,
-    /// Display name from `name=` option or `name` child text slot.
     pub(super) name: Option<String>,
-    /// Text slot id supplying `name`, when read from a text slot.
     pub(super) name_slot: Option<u32>,
-    /// Whether any component carries untransferred non-visibility fields.
     pub(super) has_untransferred_props: bool,
 }
 
-/// A library body: its interned canonical path, defining segment id, and shell
-/// placeholder slots.
 #[derive(Debug, Default)]
 pub(super) struct LibraryBody {
-    /// Segment id of the first definition of this library body.
     pub(super) seg_id: SegmentId,
-    /// Interned id in [`Structure::paths`].
     pub(super) path_id: u32,
-    /// Object ids of the shell placeholders, in stream order.
     pub(super) slots: Vec<u32>,
 }
 
-/// A tree node.
 #[derive(Debug, Default)]
 pub(super) struct Node {
-    /// Segment id in [`SegmentTree::segments`].
     pub(super) seg_id: SegmentId,
-    /// The segment name.
     pub(super) segment: String,
-    /// Parent node index within the enclosing `includes` subtree.
     pub(super) includes_parent: Option<usize>,
-    /// Index of the enclosing node.
     pub(super) parent: Option<usize>,
-    /// Whether the node has a `part` child or a direct include: a placed instance.
     pub(super) is_instance: bool,
-    /// The modelling matrix, row-vector convention.
     pub(super) matrix: Option<[f32; 12]>,
-    /// Interned canonical include path ids of the instance bodies, in stream order.
     pub(super) body_path_ids: Vec<u32>,
-    /// Object id of the `refname` text.
     pub(super) refname_slot: Option<u32>,
-    /// Object id of the `name` text.
     pub(super) name_slot: Option<u32>,
-    /// Axis marker index declared by `axislineseg=`.
     pub(super) axis_line_seg: Option<u32>,
-    /// UTF-8 `name` from `UserIndexData` (`m`) on the node or its `part` child.
     pub(super) index_name: Option<String>,
-    /// The `name=` of the node's user option.
     pub(super) user_name: Option<String>,
-    /// The `refname=` option inside the node's `reference` segment.
     pub(super) refname_option: Option<String>,
-    /// The leaf component before `@` of `mbd_comp_name=`.
     pub(super) mbd_name: Option<String>,
-    /// The `display name=` of the node's user option.
     pub(super) display_name_option: Option<String>,
-    /// Whether the node's user option sets `defaultvisibility=off`.
     pub(super) hidden_by_default: bool,
-    /// Whether the node itself carries a visibility record hiding all geometry.
     pub(super) hidden_by_visibility: bool,
-    /// The bytes of the node segment, from its open record to its close
-    /// record.
     pub(super) span: Span,
 }
 
-/// One component of a display state.
 #[derive(Debug)]
 pub(super) struct Component {
-    /// Index into [`Structure::states`].
     pub(super) state: usize,
-    /// The tree path it names.
     pub(super) path: String,
-    /// Whether the node is visible.
     pub(super) visible: bool,
-    /// Optional RGB colour override on `0..=1`.
     pub(super) colour: Option<[f64; 3]>,
-    /// Optional transmission override on `0..=1` (`0` opaque, `1` transparent).
     pub(super) transmission: Option<f64>,
 }
 
-/// Structural view extracted from a [`SegmentTree`].
 #[derive(Debug)]
 pub(super) struct Structure {
-    /// Millimetres per stored length unit (`1000.0` by default).
     pub(super) unit_scale: f64,
-    /// Whether an exchange-based writer stated no valid `model_units=`.
     pub(super) units_assumed: bool,
-    /// Declared document length unit symbol, when known.
     pub(super) unit_symbol: Option<UnitSymbol>,
-    /// Display length unit symbol from the root `length=` option, when known.
     pub(super) display_length_unit: Option<UnitSymbol>,
-    /// Whether the root `angle=` option specifies degrees (`angle=0`).
     pub(super) display_angle_degrees: bool,
-    /// Saved configurations (`configN` segments), in stream order.
     pub(super) configurations: Vec<ConfigInfo>,
-    /// Segment id of the active configuration, when the stream declares `configN`.
     pub(super) active_config: Option<SegmentId>,
-    /// Whether multiple configurations had no unique active marker.
     pub(super) configuration_ambiguous: bool,
-    /// Prefix trie backing `body_path_ids` and `LibraryBody::path_id`.
     pub(super) paths: PathTable,
-    /// Library bodies reachable from the active configuration (or root).
     pub(super) bodies: Vec<LibraryBody>,
-    /// Tree nodes reachable from the active configuration (or root).
     pub(super) nodes: Vec<Node>,
-    /// The document name text slot.
     pub(super) document_slot: Option<u32>,
-    /// Document name from `/model_root` (or root) `UserIndexData` (`m`).
     pub(super) document_index_name: Option<String>,
-    /// Display state components of the active configuration (or root).
     pub(super) components: Vec<Component>,
-    /// Saved display states of the active configuration (or root).
     pub(super) states: Vec<DisplayState>,
-    /// Segment name of the active display state.
     pub(super) current_state: Option<String>,
-    /// Index into [`Self::states`] of the active display state.
     pub(super) current_state_idx: Option<usize>,
-    /// Slots of shell placeholders that lie outside every library body.
     pub(super) orphan_slots: Vec<u32>,
-    /// Non-identity modelling matrices not applied because they sit on an
-    /// unsupported segment or repeat within one segment.
     pub(super) ignored_matrices: usize,
-    /// Segment names holding ignored non-identity modelling matrices.
     pub(super) ignored_matrix_segments: BTreeSet<String>,
-    /// Sample canonical library body paths defined more than once (capped).
     pub(super) duplicate_bodies: Vec<String>,
-    /// Total count of duplicate library body definitions merged.
     pub(super) duplicate_body_count: usize,
-    /// Include records ignored because they sit outside node and `part`
-    /// segments.
     pub(super) ignored_includes: usize,
     /// Narrow user options consumed here whose non-ASCII bytes assumed Latin-1.
     pub(super) assumed_option_encodings: usize,
-    /// Repeated configuration segment names that received disambiguated keys.
     pub(super) duplicate_config_keys: usize,
-    /// Display-state component segments carrying `texscaleu` or `texscalev` overrides.
     pub(super) texscale_overrides: usize,
-    /// Colour or transmission display-state overrides belonging to inactive
-    /// configurations.
     pub(super) inactive_config_overrides: usize,
 }
 
@@ -397,8 +279,6 @@ impl Default for Structure {
 }
 
 impl Structure {
-    /// Reconstructs the `/`-joined path of node `index` relative to its
-    /// enclosing `includes` segment.
     #[cfg(test)]
     pub(super) fn node_includes_path(&self, index: usize) -> String {
         let mut parts = Vec::new();
@@ -415,8 +295,6 @@ impl Structure {
     }
 }
 
-/// Returns whether every element of `matrix` matches the identity within
-/// [`IDENTITY_MATRIX_TOL`].
 pub(super) fn is_identity_matrix(matrix: &[f32; 12]) -> bool {
     matrix
         .iter()
@@ -424,7 +302,6 @@ pub(super) fn is_identity_matrix(matrix: &[f32; 12]) -> bool {
         .all(|(&got, want)| (f64::from(got) - f64::from(want)).abs() <= IDENTITY_MATRIX_TOL)
 }
 
-/// Composes two row-vector affines so that `p' = (p * inner) * outer`.
 pub(super) fn compose_row(inner: &[f32; 12], outer: &[f32; 12]) -> [f32; 12] {
     let [a0, a1, a2, a3, a4, a5, a6, a7, a8, ax, ay, az] = inner.map(f64::from);
     let [b0, b1, b2, b3, b4, b5, b6, b7, b8, bx, by, bz] = outer.map(f64::from);
@@ -445,8 +322,6 @@ pub(super) fn compose_row(inner: &[f32; 12], outer: &[f32; 12]) -> [f32; 12] {
     ]
 }
 
-/// Returns whether `name` is `prefix` followed by a canonical non-negative
-/// decimal integer (no leading zeros except `"0"`).
 pub(super) fn is_numbered(name: &str, prefix: &str) -> bool {
     name.strip_prefix(prefix).is_some_and(|digits| {
         !digits.is_empty()
@@ -455,15 +330,12 @@ pub(super) fn is_numbered(name: &str, prefix: &str) -> bool {
     })
 }
 
-/// Returns whether a visibility record hides every geometry class.
 const fn hides_all(mask: u32, value: u32) -> bool {
     (mask & HIDE_ALL_MASK) == HIDE_ALL_MASK && value == 0
 }
 
-/// Relative tolerance when matching `model_units` to a known length unit.
 const UNIT_SCALE_REL_TOL: f64 = 1e-6;
 
-/// Maps a numeric `model_units` factor (mm per unit) to its exact length unit.
 fn unit_symbol_from_scale(scale: f64) -> Option<UnitSymbol> {
     const KNOWN: [(f64, UnitSymbol); 5] = [
         (1.0, UnitSymbol::Mm),
@@ -478,7 +350,6 @@ fn unit_symbol_from_scale(scale: f64) -> Option<UnitSymbol> {
         .map(|(_, symbol)| symbol)
 }
 
-/// Millimetres per unit for a known [`UnitSymbol`].
 pub(super) const fn unit_to_mm(symbol: UnitSymbol) -> Option<f64> {
     match symbol {
         UnitSymbol::Mm => Some(1.0),
@@ -490,7 +361,6 @@ pub(super) const fn unit_to_mm(symbol: UnitSymbol) -> Option<f64> {
     }
 }
 
-/// Maps the `length=` option code to a length unit symbol.
 fn unit_symbol_from_length_code(value: &str) -> Option<UnitSymbol> {
     match value.trim() {
         "3" => Some(UnitSymbol::Mm),
@@ -500,14 +370,12 @@ fn unit_symbol_from_length_code(value: &str) -> Option<UnitSymbol> {
     }
 }
 
-/// Extracts the last `/`-separated component before `@` from `mbd_comp_name=`.
 fn mbd_leaf_name(value: &str) -> Option<String> {
     let before_at = value.split('@').next().unwrap_or(value);
     let leaf = before_at.rsplit('/').next().unwrap_or(before_at).trim();
     (!leaf.is_empty()).then(|| leaf.to_owned())
 }
 
-/// Returns whether a segment name is a canonical numbered tree node segment.
 fn is_node_segment(name: &str) -> bool {
     NODE_PREFIXES.iter().any(|prefix| is_numbered(name, prefix))
 }
@@ -528,10 +396,6 @@ enum Role {
 }
 
 impl Structure {
-    /// Extracts structural data from `tree`, using `header_configuration`
-    /// only as a fallback when visibility records on `configN` segments do not
-    /// select a unique active configuration, and `header_build` from
-    /// [`crate::header::parse`] to detect exchange-based writers.
     pub(super) fn from_tree_with_header(
         ctx: &DecodeContext<'_>,
         tree: &SegmentTree<'_>,
@@ -586,7 +450,7 @@ impl Structure {
             path_stack: Vec::new(),
             node_id_stack: Vec::new(),
             body_index: BTreeMap::new(),
-            state_keys: UniqueKeyTable::default(),
+            state_keys: TakenNames::default(),
             roles: vec![Role::Other; tree.segments.len()],
             structure: Self {
                 configurations: selected.configurations,
@@ -636,15 +500,12 @@ impl Structure {
         Ok(extractor.structure)
     }
 
-    /// Formats the canonical absolute library path of `path_id`.
     #[cfg(test)]
     pub(super) fn body_path(&self, path_id: u32) -> String {
         self.paths.format_path(path_id, true)
     }
 }
 
-/// Counts `texscaleu`/`texscalev` and colour/transmission overrides per
-/// component segment inside an inactive configuration's `displaystates` subtree.
 fn count_ds_appearance_overrides(
     tree: &SegmentTree<'_>,
     seg_id: SegmentId,
@@ -696,8 +557,6 @@ struct SelectedConfigurations {
     inactive_overrides: usize,
 }
 
-/// Scans direct `configN` children of `root`, reads their visibility markers,
-/// names, and display-state counts, and picks the active configuration.
 fn select_configurations(
     ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
@@ -709,7 +568,7 @@ fn select_configurations(
         return Ok(SelectedConfigurations::default());
     };
     let mut entries: Vec<(SegmentId, bool, ConfigInfo)> = Vec::new();
-    let mut config_keys = UniqueKeyTable::default();
+    let mut config_keys = TakenNames::default();
     let mut duplicate_config_keys = 0_usize;
     for &child in &root_seg.children {
         let Some(seg) = tree.segment(child) else {
@@ -767,8 +626,8 @@ fn select_configurations(
                 display_states += sub_seg.children.len();
             }
         }
-        let (key, collided) = config_keys.assign(&seg.name);
-        duplicate_config_keys += usize::from(collided);
+        let key = config_keys.unique(&seg.name, "-", 2);
+        duplicate_config_keys += usize::from(key != seg.name);
         let retained = std::mem::size_of::<ConfigInfo>()
             + key.len()
             + name.as_ref().map_or(0, String::len)
@@ -856,8 +715,6 @@ fn select_configurations(
     })
 }
 
-/// Finds `sheet*/view*` segments under `root` whose `3dmodel/includes`
-/// subtree holds at least one assembly/instance node.
 fn find_model_views(tree: &SegmentTree<'_>, root: SegmentId) -> BTreeSet<SegmentId> {
     let mut views = BTreeSet::new();
     let Some(root_seg) = tree.segment(root) else {
@@ -927,7 +784,7 @@ struct Extractor<'a, 't, 'c> {
     path_stack: Vec<&'t str>,
     node_id_stack: Vec<usize>,
     body_index: BTreeMap<u32, usize>,
-    state_keys: UniqueKeyTable,
+    state_keys: TakenNames,
     roles: Vec<Role>,
     structure: Structure,
 }
@@ -1042,7 +899,7 @@ impl Extractor<'_, '_, '_> {
         {
             Ok(Role::DisplayStates)
         } else if parent_role == Role::DisplayStates {
-            let (key, _) = self.state_keys.assign(name);
+            let key = self.state_keys.unique(name, "-", 2);
             let index = self.structure.states.len();
             self.ctx.retain_bytes(
                 u64_from_index(
@@ -1102,8 +959,6 @@ impl Extractor<'_, '_, '_> {
             return Ok(());
         };
         let is_root = seg_id == self.tree.root();
-        // Skip inactive configN subtrees completely so their bodies, nodes, and
-        // display states never enter the active model.
         if !is_root
             && segment.parent == Some(self.tree.root())
             && is_numbered(&segment.name, "config")

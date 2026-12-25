@@ -21,7 +21,7 @@ pub(super) fn a8_pcurves(bytes: &[u8], frames: &[ObjectFrame]) -> Vec<B5Pcurve> 
 }
 
 /// Read one class-`21` record.
-pub(super) fn parse(record: &B5Record) -> Option<B5Pcurve> {
+pub(in crate::families) fn parse(record: &B5Record) -> Option<B5Pcurve> {
     (matches!(record.family, 0xa8 | 0xb5) && record.class == 0x21).then_some(())?;
     let payload = record.payload.as_slice();
     (payload.first() == Some(&0x81)).then_some(())?;
@@ -98,8 +98,6 @@ pub(super) fn parse(record: &B5Record) -> Option<B5Pcurve> {
     })
 }
 
-/// Whether up to two end-extension descriptors and the terminal fill the
-/// payload from `at`.
 fn extensions_end(payload: &[u8], at: usize) -> bool {
     matches!(
         payload.get(at..),
@@ -115,8 +113,6 @@ mod tests {
     };
     use cadmpeg_ir::scalar::FiniteReal;
 
-    /// A cubic with knots 1, 2, 4 and an interior multiplicity of two, which
-    /// has six poles, over the limits that `ordinals` and `offsets` state.
     fn record(family: u8, ordinals: [u8; 2], offsets: [f64; 2], end: &[u8]) -> B5Record {
         let mut payload = vec![0x81, 0x87, 0x01, 0x0d, 0x01, 0x01, 0x0d, 0x01];
         for knot in [1.0_f64, 2.0, 4.0] {

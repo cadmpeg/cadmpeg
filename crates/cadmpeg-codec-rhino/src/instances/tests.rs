@@ -163,8 +163,6 @@ fn instance_reference_requires_finite_invertible_affine_payload_and_skips_future
     assert_eq!(parsed.transform, Transform::identity());
 }
 
-/// The refused transform names the first byte of the matrix it read, which
-/// follows the version byte and the definition UUID.
 #[test]
 fn nonfinite_instance_transform_is_refused_at_the_matrix_first_byte() {
     let mut rows = Transform::identity().rows();
@@ -178,8 +176,6 @@ fn nonfinite_instance_transform_is_refused_at_the_matrix_first_byte() {
     );
 }
 
-/// A transform that is not finite, not affine, or not invertible has no typed
-/// reading and breaks no stated rule; a nil definition names no record.
 #[test]
 fn a_transform_without_a_typed_reading_is_undecoded() {
     use cadmpeg_ir::unknown::part::Cause;
@@ -207,6 +203,54 @@ fn a_transform_without_a_typed_reading_is_undecoded() {
             .cause(),
         Cause::Unreadable
     );
+}
+
+#[test]
+fn archives_before_50_store_the_packed_definition_with_the_fields_of_its_minor() {
+    let member = [0x20; 16];
+    for (version, archive) in [
+        ("2", ArchiveVersion::V2),
+        ("3", ArchiveVersion::V3),
+        ("4", ArchiveVersion::V4),
+    ] {
+        for minor in 0..=6 {
+            let id = [0x10 + minor; 16];
+            let payload = v5_definition_payload_with_paths(
+                archive,
+                minor,
+                id,
+                &[member],
+                true,
+                "source.3dm",
+                true,
+            );
+            let scan = crate::container::scan_owned(document_with_definitions(
+                version,
+                archive,
+                &[definition_record(archive, &payload)],
+                &[],
+            ))
+            .expect("a framed archive");
+            let [definition] = scan.definitions.definitions.as_slice() else {
+                panic!(
+                    "archive {version} minor {minor}: {:?}",
+                    scan.definitions.diagnostics
+                );
+            };
+            assert_eq!(definition.id(), Uuid::from_wire(id));
+            assert_eq!(definition.members, [Uuid::from_wire(member)]);
+            assert_eq!(definition.kind, super::DefinitionKind::Linked);
+            assert_eq!(definition.legacy_relative_path(), minor >= 3);
+            let units = &definition.units;
+            assert_eq!(units.unit, if minor >= 2 { 2 } else { 0 });
+            assert_eq!(
+                f64::from_bits(units.meters_per_unit_bits()),
+                if minor >= 2 { 0.001 } else { 1.0 }
+            );
+            assert_eq!(definition.linked_depth, i32::from(minor >= 5));
+            assert_eq!(definition.linked_appearance, 1);
+        }
+    }
 }
 
 #[test]
@@ -1004,7 +1048,7 @@ pub(crate) fn nested_instance_composes_parent_child_and_records_outer_to_inner_p
         &mut scan,
         1,
         nested_reference_id,
-        "nested-reference",
+        &Uuid::from_wire(nested_reference_id).to_string(),
         None,
         true,
     );
@@ -1012,7 +1056,7 @@ pub(crate) fn nested_instance_composes_parent_child_and_records_outer_to_inner_p
         &mut scan,
         2,
         world_reference_id,
-        "world-reference",
+        &Uuid::from_wire(world_reference_id).to_string(),
         Some([255, 0, 0, 0]),
         false,
     );
@@ -1054,7 +1098,7 @@ pub(crate) fn nested_instance_composes_parent_child_and_records_outer_to_inner_p
 }
 
 #[test]
-pub(crate) fn nil_and_duplicate_reference_ids_use_distinct_record_path_segments() {
+pub(crate) fn references_with_nil_and_duplicate_ids_have_distinct_path_segments() {
     let archive = ArchiveVersion::V5;
     let member_id = [0x53; 16];
     let definition_id = [0x64; 16];
@@ -1122,11 +1166,13 @@ pub(crate) fn nil_and_duplicate_reference_ids_use_distinct_record_path_segments(
                 .clone()
         })
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(paths.len(), 4);
-    assert!(paths
-        .iter()
-        .flatten()
-        .all(|segment| segment.starts_with("record-")));
+    let keys = [
+        "nil-first",
+        "nil-second",
+        "duplicate-first",
+        "duplicate-second",
+    ];
+    assert_eq!(paths, keys.map(|key| vec![key.to_owned()]).into());
     assert_eq!(
         result
             .ir()
@@ -1351,9 +1397,6 @@ fn failed_instance_expansion_retains_inflated_member_mesh_budget() {
     });
 }
 
-/// Decodes a scan of the object `member`, named `name`, and one reference that
-/// places its definition by `rows`. The identities are those of the member, the
-/// definition and the reference.
 fn decode_single_instance(
     member: Vec<u8>,
     name: &str,
@@ -1711,8 +1754,6 @@ fn file_reference_fixtures_have_valid_nested_checksums() {
     }
 }
 
-/// Decodes and commits the scan under the expansion limits `limits`, with no
-/// resource refusal.
 #[track_caller]
 fn decode_under_limits(
     scan: &crate::container::Scan<'_>,
@@ -1810,8 +1851,6 @@ fn instance_copy_element_limit_retains_references_and_stays_exhausted() {
             expand,
         )
         .expect("transaction");
-        // Two small copies fit; the large definition does not. A restored
-        // count would let the second small reference expand.
         context.set_copy_element_limit(100);
         context
             .decode_geometry()
@@ -1831,8 +1870,6 @@ fn instance_copy_element_limit_retains_references_and_stays_exhausted() {
 
 #[test]
 fn nested_instance_copy_limit_stops_exponential_expansion() {
-    // Definition `level` holds two references to definition `level + 1`; the
-    // last holds one point, so the top reference would make 2^16 copies.
     const LEVELS: u8 = 16;
     let archive = ArchiveVersion::V5;
     let point_id = [0xf0; 16];

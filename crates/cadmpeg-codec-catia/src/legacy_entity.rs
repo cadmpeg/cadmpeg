@@ -24,52 +24,6 @@ const SCHEMA_PROGRAM_FOOTER: &[u8] = b"\x4e\x11\x00\x00\x00DASSAULT-SYSTEMES\x05
 pub(crate) const SCHEMA_PROGRAM_OFFSET_FROM_CATALOG: usize =
     CATALOG_OPEN.len() + SCHEMA_PROGRAM_PREFIX.len();
 
-/// One typed parameter clause in a legacy relation signature.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LegacyRelationParameter {
-    /// Expression-local parameter.
-    pub(crate) parameter: String,
-    /// Source value type.
-    pub(crate) value_type: String,
-}
-
-/// Result of a complete legacy relation signature.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum LegacyRelationResult {
-    /// `VoidType` result with a named output parameter.
-    Void {
-        /// Output parameter for the void relation.
-        output: LegacyRelationParameter,
-    },
-    /// Non-void result type with no output parameter.
-    Typed(String),
-}
-
-/// Parsed roles in a complete legacy relation signature.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LegacyRelationSignature {
-    /// Ordered input parameters.
-    pub(crate) inputs: Vec<LegacyRelationParameter>,
-    /// Result type and optional void output.
-    result: LegacyRelationResult,
-}
-
-impl LegacyRelationSignature {
-    pub(crate) fn into_parts(
-        self,
-    ) -> (
-        Vec<LegacyRelationParameter>,
-        Option<LegacyRelationParameter>,
-        String,
-    ) {
-        let (output, result_type) = match self.result {
-            LegacyRelationResult::Void { output } => (Some(output), "VoidType".to_owned()),
-            LegacyRelationResult::Typed(result_type) => (None, result_type),
-        };
-        (self.inputs, output, result_type)
-    }
-}
-
 /// Stored legacy identity record lead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
@@ -117,34 +71,23 @@ impl From<CatiaLegacyIdentityLead> for u8 {
     }
 }
 
-/// One stored entity identity in a legacy identity run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LegacyEntityIdentity {
-    /// Offset of the `EA` identity delimiter.
     pub(crate) offset: usize,
     /// Little-endian identity following the delimiter.
     pub(crate) entity_id: u32,
-    /// Stored record lead following the identity. An early stream version
-    /// stores none.
     pub(crate) lead: Option<CatiaLegacyIdentityLead>,
 }
 
-/// One complete compact schema program following a legacy catalog opener.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LegacySchemaProgram {
-    /// Offset of the first program byte after the fixed prefix.
     pub(crate) offset: usize,
-    /// Offset of the production following the program.
     pub(crate) boundary_offset: usize,
-    /// Production that closes the program.
     pub(crate) boundary: LegacySchemaProgramBoundary,
-    /// Exact program bytes, including the terminal `FE`.
     pub(crate) bytes: Vec<u8>,
-    /// Complete inclusive-length identifier packets in source order.
     pub(crate) identifiers: Vec<LegacySchemaIdentifier>,
 }
 
-/// Production that closes a compact legacy schema program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LegacySchemaProgramBoundary {
     /// Fixed vendor footer preceded by the terminal `FE`.
@@ -153,39 +96,30 @@ pub(crate) enum LegacySchemaProgramBoundary {
     StreamDirectory,
 }
 
-/// One complete inclusive-length identifier packet in a compact schema program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LegacySchemaIdentifier {
-    /// Offset of the inclusive-length byte.
     pub(crate) offset: usize,
-    /// Stored identifier.
     pub(crate) value: String,
 }
 
-/// A monotonically identified legacy run terminated by its schema catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LegacyEntityRun {
     /// Offset of the opening record head's class, when a stream header states
     /// the run's form.
     opening: Option<usize>,
-    /// Offset of the fixed catalog opening production.
     pub(crate) catalog_offset: usize,
-    /// Complete compact schema program following the catalog opener.
     pub(crate) schema_program: Option<LegacySchemaProgram>,
-    /// First stored identity in the run.
     pub(crate) first_identity: LegacyEntityIdentity,
     /// Remaining identities in source order.
     following_identities: Vec<LegacyEntityIdentity>,
 }
 
 impl LegacyEntityRun {
-    /// Stored identities in source order.
     pub(crate) fn identities(&self) -> impl Iterator<Item = &LegacyEntityIdentity> {
         std::iter::once(&self.first_identity).chain(&self.following_identities)
     }
 }
 
-/// The streams that hold the legacy runs of a file.
 pub(crate) struct RunStreams<'a> {
     data: &'a [u8],
     /// The catalog openers of the file, in file order.
@@ -213,8 +147,6 @@ impl<'a> RunStreams<'a> {
         }
     }
 
-    /// The runs in the file order of their catalogs. The bytes of a run start
-    /// after the catalog opener before it in its stream.
     pub(crate) fn runs(&self) -> Vec<StoredRun<'_>> {
         let held = |opener| {
             self.fragmented
@@ -245,7 +177,6 @@ impl<'a> RunStreams<'a> {
     }
 }
 
-/// One run and the bytes of the stream that holds it.
 pub(crate) struct StoredRun<'a> {
     bytes: &'a [u8],
     /// The stream of a run whose extents do not abut. The offsets of `run`
@@ -256,16 +187,12 @@ pub(crate) struct StoredRun<'a> {
     proxy_records: OnceCell<Option<Vec<ProxyRecord<'a>>>>,
 }
 
-/// One inline connector proxy stored in a legacy `CATCtorProxyCont` run.
 pub(in crate::legacy_entity) struct ProxyRecord<'a> {
     pub(in crate::legacy_entity) entity_id: u32,
-    /// Stored identity bytes of the picked element, when present.
     pub(in crate::legacy_entity) element: Option<&'a [u8]>,
-    /// The complete point production ending in `FE`.
     pub(in crate::legacy_entity) point: &'a [u8],
 }
 
-/// The legacy opener of a connector proxy run's inline proxy records.
 const PROXY_RECORD_OPENER: &[u8] = b"\x08\x0fCATAsmCstProxy";
 
 impl<'a> StoredRun<'a> {
@@ -279,7 +206,6 @@ impl<'a> StoredRun<'a> {
         }
     }
 
-    /// The file offset of the run's catalog opener.
     pub(crate) fn catalog_offset(&self) -> Option<usize> {
         self.physical(self.run.catalog_offset)
     }
@@ -291,7 +217,6 @@ impl<'a> StoredRun<'a> {
         }
     }
 
-    /// The declared container whose stream holds the run.
     pub(crate) fn container<'d>(
         &self,
         directory: &InnerDir,
@@ -313,8 +238,6 @@ impl<'a> StoredRun<'a> {
         )
     }
 
-    /// The inline connector proxies between identity one and the catalog
-    /// opener, when the run consists of contiguous proxy records.
     pub(in crate::legacy_entity) fn proxy_records(&self) -> Option<&[ProxyRecord<'a>]> {
         self.proxy_records
             .get_or_init(|| {
@@ -350,7 +273,6 @@ impl<'a> StoredRun<'a> {
             .as_deref()
     }
 
-    /// The design records, at their file offsets.
     pub(crate) fn records(&self) -> Option<&DesignRecords<'a>> {
         self.records
             .get_or_init(|| {
@@ -361,7 +283,6 @@ impl<'a> StoredRun<'a> {
             .as_ref()
     }
 
-    /// The run at its file offsets, when they keep the order of the run.
     pub(crate) fn at_file_offsets(&self) -> Option<LegacyEntityRun> {
         let run = self.run.clone();
         let Some(stream) = self.stream else {
@@ -377,7 +298,6 @@ impl<'a> StoredRun<'a> {
 }
 
 impl LegacyEntityRun {
-    /// The run with each offset replaced by its place.
     fn placed(mut self, place: impl Fn(usize) -> Option<usize>) -> Option<Self> {
         let put = |offset: &mut usize| {
             *offset = place(*offset)?;
@@ -403,8 +323,6 @@ impl LegacyEntityRun {
     }
 }
 
-/// The run that the catalog opener at `catalog_offset` closes, in the bytes
-/// from `from`.
 fn parse_run_before(
     data: &[u8],
     from: usize,
@@ -478,8 +396,6 @@ fn parse_schema_program(
     })
 }
 
-/// The identities before a catalog opener whose stream has no opening head: the
-/// last suffix that strictly increases.
 fn rising_identities(data: &[u8], from: usize, catalog_offset: usize) -> Vec<LegacyEntityIdentity> {
     let candidates = data
         .get(from..catalog_offset)
@@ -515,7 +431,6 @@ fn rising_identities(data: &[u8], from: usize, catalog_offset: usize) -> Vec<Leg
     identities
 }
 
-/// Six-byte productions that end at or before the catalog and do not start inside an earlier production.
 fn admissible_identities(
     identities: Vec<LegacyEntityIdentity>,
     catalog_offset: usize,
@@ -535,7 +450,6 @@ fn admissible_identities(
     kept
 }
 
-/// First `4D` or `4E` footer body preceded by the terminal `FE`.
 fn schema_program_footer(data: &[u8], offset: usize, search_end: usize) -> Option<usize> {
     let mut from = offset;
     while from < search_end {
@@ -583,58 +497,6 @@ pub(crate) fn parse_schema_identifiers(
         identifiers.push(identifier);
     }
     identifiers
-}
-
-/// Parse a complete legacy relation type signature.
-pub(crate) fn parse_relation_signature(source: &str) -> Option<LegacyRelationSignature> {
-    let source = source.strip_suffix('\n').unwrap_or(source);
-    let (clauses, result_type) = source.rsplit_once(") : ")?;
-    let clauses = clauses.strip_prefix('(')?;
-    let result_type = result_type.trim();
-    if result_type.is_empty() {
-        return None;
-    }
-    let mut inputs = Vec::new();
-    let mut output = None;
-    let mut names = std::collections::HashSet::new();
-    if !clauses.trim().is_empty() {
-        for clause in clauses.split(',') {
-            let (parameter, role_type) = clause.split_once(':')?;
-            let parameter = parameter.trim();
-            let role_type = role_type.trim();
-            let (output_role, value_type) = if let Some(value_type) = role_type.strip_prefix("#In")
-            {
-                (false, value_type.trim())
-            } else {
-                let value_type = role_type.strip_prefix("#Out")?;
-                (true, value_type.trim())
-            };
-            if parameter.is_empty() || value_type.is_empty() || names.contains(parameter) {
-                return None;
-            }
-            names.insert(parameter);
-            let parameter = LegacyRelationParameter {
-                parameter: parameter.to_owned(),
-                value_type: value_type.to_owned(),
-            };
-            if output_role {
-                if output.replace(parameter).is_some() {
-                    return None;
-                }
-            } else {
-                inputs.push(parameter);
-            }
-        }
-    }
-    let result = if result_type == "VoidType" {
-        let output = output?;
-        LegacyRelationResult::Void { output }
-    } else if output.is_none() {
-        LegacyRelationResult::Typed(result_type.to_owned())
-    } else {
-        return None;
-    };
-    Some(LegacyRelationSignature { inputs, result })
 }
 
 pub(crate) fn valid_identifier(name: &str) -> bool {

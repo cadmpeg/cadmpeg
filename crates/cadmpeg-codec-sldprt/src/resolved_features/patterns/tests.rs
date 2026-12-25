@@ -17,7 +17,6 @@ use crate::resolved_features::reference_geometry::explicit_reference_plane_frame
 use crate::test_support::history::bare_lane;
 
 const PATTERN: u32 = 10;
-/// Where the pattern's object starts and where the next object starts.
 const START: usize = 250;
 const END: usize = 800;
 const FILLER: u8 = 0x11;
@@ -33,9 +32,6 @@ pub(super) fn feature(source: u32, class: &str) -> Feature {
     }
 }
 
-/// A lane of one part: features of sources 5, 6, 7 and 8, the pattern of
-/// source 10 at `START`, and a feature of source 30 at `END`, which a feature
-/// of source 40 follows in the history.
 struct Part {
     class: &'static str,
     payload: Vec<u8>,
@@ -53,13 +49,11 @@ impl Part {
         }
     }
 
-    /// Write `bytes` at `offset` of the payload.
     fn at(mut self, offset: usize, bytes: &[u8]) -> Self {
         self.payload[offset..offset + bytes.len()].copy_from_slice(bytes);
         self
     }
 
-    /// Declare `moLineRef_w` at `offset`.
     fn declared(mut self, offset: usize) -> Self {
         self.classes.push(input_class(
             &format!("class-{offset}"),
@@ -131,8 +125,6 @@ impl Part {
     }
 }
 
-/// A generated-surface identity at `offset` whose path holds a component of
-/// each of `sources` and ends at face `local` of the last.
 fn identity(offset: u64, sources: &[u32], local: u32) -> FeatureInputGeneratedSurfaceIdentity {
     let component = |source: u32| {
         let mut signature = [0; 12];
@@ -162,8 +154,6 @@ fn seed_sources(seeds: &[&Feature]) -> Vec<u32> {
         .collect()
 }
 
-/// Copies of faces of sources 6 and 5 and of the pattern of source 8, which
-/// itself copies source 6, out of their stream order.
 fn copies() -> Vec<FeatureInputGeneratedSurfaceIdentity> {
     vec![
         identity(900, &[PATTERN, 5], 1),
@@ -177,7 +167,6 @@ fn copies() -> Vec<FeatureInputGeneratedSurfaceIdentity> {
 #[test]
 fn copy_identities_name_the_seeds_of_linear_and_mirror_patterns() {
     let mut copies = copies();
-    // The last component of the copy of source 7 names another face.
     copies[4].local_identity = 4;
     for class in ["moLPattern_c", "moMirrorPattern_c"] {
         let mut part = Part::new(class);
@@ -202,9 +191,6 @@ fn a_feature_after_the_pattern_is_no_copied_seed() {
     part.operands(|operands, _| assert_eq!(seed_sources(&operands.copied_seeds), [5]));
 }
 
-/// The reverse-flag word, u16 `0`, and the head of the first direction's
-/// reference: its instance token, a declared entity class, a token, u32 `2`,
-/// three bytes and two equal u32 values.
 fn head(first: u8, second: u8) -> Vec<u8> {
     let mut bytes = vec![first, second, 0, 0, 0, 0, 0x10, 0x80];
     let entity = b"moCompSketchEntHandle_c";
@@ -219,16 +205,12 @@ fn head(first: u8, second: u8) -> Vec<u8> {
     bytes
 }
 
-/// The reverse-flag word, u16 `0` and the declaration of `moLineRef_w`.
 fn declared_head(first: u8, second: u8) -> Vec<u8> {
     let mut bytes = vec![first, second, 0, 0, 0, 0];
     bytes.extend(b"\xff\xff\x01\x00\x0b\x00moLineRef_w");
     bytes
 }
 
-/// A line block with `handles` handle words and `lead` zero bytes before a
-/// tail whose segment of 0.02 m starts at (0, 0.01, 0) m and runs along
-/// `direction`.
 fn block(handles: usize, lead: usize, direction: [f64; 3]) -> Vec<u8> {
     let mut bytes = HANDLE.repeat(handles);
     bytes.extend(0_u32.to_le_bytes());
@@ -249,8 +231,6 @@ fn direction(line: UnitVector3, reversed: Option<bool>) -> PatternDirection {
     }
 }
 
-/// The direction of a line block of [`block`], with the segment of its tail
-/// in millimetres.
 fn lined(line: UnitVector3, reversed: Option<bool>) -> PatternDirection {
     let point = |x: f64, y: f64, z: f64| FinitePoint3::new(Point3::new(x, y, z)).unwrap();
     let Vector3 { x, y, z } = *line.as_raw();
@@ -350,8 +330,6 @@ fn a_declared_reference_anchors_the_flag_word() {
         .at(340, &block(2, 8, [1.0, 0.0, 0.0]))
         .directions();
     assert_eq!(directions, [lined(UnitVector3::X_AXIS, Some(true))]);
-    // Where no flag word precedes the declaration, the sense stays unread,
-    // though the interval holds a reference head.
     let directions = Part::new("moLPattern_c")
         .at(260, &declared_head(1, 1))
         .declared(270)
@@ -408,8 +386,6 @@ fn more_than_two_line_blocks_give_at_most_two_lines() {
     assert!(blocks([x, y, z]).is_empty());
 }
 
-/// The frame of a plane has the handle words and the version number of a line
-/// block, then four bounds, an origin and a unit normal.
 #[test]
 fn a_plane_frame_gives_no_direction() {
     let mut plane = HANDLE.repeat(2);
@@ -441,9 +417,6 @@ fn lanes_that_disagree_on_a_flag_leave_its_sense_unread() {
     assert_eq!(known, [x(Some(false)), x(Some(true))]);
 }
 
-/// A mirror-plane block after its sentinel: the word and version, a box, an
-/// origin and a unit normal along z, flag `1` with a rotation whose columns
-/// are x, y and z and a zero translation, scale `1.0` and 21 zero bytes.
 fn plane_tail() -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend(0_u32.to_le_bytes());
@@ -461,9 +434,6 @@ fn plane_tail() -> Vec<u8> {
     bytes
 }
 
-/// An embedded mirror-plane block of the feature of source 5: the
-/// `moUnitComponent_c` zero block, the feature identifier, its header, the
-/// sentinel and the block.
 fn plane_block() -> Vec<u8> {
     let mut bytes = vec![2, 0];
     bytes.extend([0; 37]);
@@ -478,8 +448,6 @@ fn plane_block() -> Vec<u8> {
     bytes
 }
 
-/// An origin 10 mm along z, a normal along x, flag `1` and a rotation whose
-/// columns are y, z and x: a plane frame outside any mirror-plane block.
 fn other_frame() -> Vec<u8> {
     let mut bytes = Vec::new();
     for value in [0.0, 0.0, 0.01, 1.0, 0.0, 0.0] {

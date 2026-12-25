@@ -17,28 +17,17 @@ use super::{
 };
 use crate::layout::catalog_entry0_discriminator as catalog_entry0;
 use crate::layout::inner_header as header;
+use crate::wire::records::{image_ranges, stream_bytes};
 
-/// Entry-0 value of the catalog of an embedded document.
 const EMBEDDED_ENTRY0: u32 = 94;
-/// Fill bytes that follow the catalog words of a store header.
 const HEADER_FILL: [u8; 8] = [0xff; 8];
 
-/// The directory of the nested stream store.
-///
-/// A file without a store in a stream of its outer directory can still hold
-/// one header whose catalog lies at the stated offset.
 pub(crate) fn select(data: &[u8], outer: Option<&InnerDir>) -> Option<InnerDir> {
     outer
         .and_then(|outer| catalogued_store(data, outer))
         .or_else(|| first_exact_store(data))
 }
 
-/// The stores in the streams of the outer directory, in directory order.
-/// Descriptors with equal extents give one store.
-///
-/// The streams of a file do not overlap. The headers and catalogs of their
-/// stores are together not longer than the file, and that length limits the
-/// bytes read.
 pub(super) fn stores<'a>(
     data: &'a [u8],
     outer: &'a InnerDir,
@@ -54,7 +43,6 @@ pub(super) fn stores<'a>(
     })
 }
 
-/// The first store that catalogs both B-rep streams, or else the first store.
 fn catalogued_store(data: &[u8], outer: &InnerDir) -> Option<InnerDir> {
     let mut first = None;
     for store in stores(data, outer) {
@@ -78,7 +66,8 @@ fn store_in_stream(
     extents: &[(usize, Range<usize>)],
     budget: &WorkBudget,
 ) -> Option<InnerDir> {
-    let head = logical_bytes(data, extents, 0..header::LEN + HEADER_FILL.len())?;
+    let ranges = || extents.iter().map(|(_, extent)| extent.clone());
+    let head = stream_bytes(data, ranges(), 0..header::LEN + HEADER_FILL.len())?;
     let (words, fill) = head.split_at(header::LEN);
     if !words.starts_with(OUTER_MAGIC) || fill != HEADER_FILL {
         return None;
@@ -96,7 +85,7 @@ fn store_in_stream(
             .then(|| parse_directory_region(data, header_offset, catalog, end - start))
             .flatten();
     }
-    let catalog = logical_bytes(data, extents, start..end)?;
+    let catalog = stream_bytes(data, ranges(), start..end)?;
     if entry0(&catalog) == Some(EMBEDDED_ENTRY0) {
         return None;
     }
@@ -108,7 +97,7 @@ fn store_in_stream(
         for extent in &stream.extents {
             let start = index_from_u32(extent.phys_off);
             let end = start.checked_add(index_from_u32(extent.phys_len))?;
-            for piece in file_ranges(extents, start..end) {
+            for piece in image_ranges(ranges(), start..end) {
                 placed.push(Extent {
                     phys_off: u32::try_from(piece.start).ok()?,
                     phys_len: u32::try_from(piece.len()).ok()?,
@@ -119,34 +108,6 @@ fn store_in_stream(
         stream.extents = placed;
     }
     Some(store)
-}
-
-/// The file ranges that hold the stream bytes of `range`, in stream order.
-fn file_ranges(
-    extents: &[(usize, Range<usize>)],
-    range: Range<usize>,
-) -> impl Iterator<Item = Range<usize>> + '_ {
-    extents.iter().filter_map(move |(before, extent)| {
-        let start = range.start.max(*before);
-        let end = range.end.min(before + extent.len());
-        (start < end).then(|| extent.start + (start - before)..extent.start + (end - before))
-    })
-}
-
-fn logical_bytes(
-    data: &[u8],
-    extents: &[(usize, Range<usize>)],
-    range: Range<usize>,
-) -> Option<Vec<u8>> {
-    let length = range.end.checked_sub(range.start)?;
-    if length > data.len() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    for piece in file_ranges(extents, range) {
-        bytes.extend_from_slice(data.get(piece)?);
-    }
-    (bytes.len() == length).then_some(bytes)
 }
 
 fn first_exact_store(data: &[u8]) -> Option<InnerDir> {

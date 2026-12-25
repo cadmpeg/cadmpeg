@@ -38,9 +38,6 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
-/// A thickening of the members of the groups that the operation lists, else of
-/// each face and body group. A symmetric thickening stores the thickness of
-/// each side.
 pub(super) fn thicken(
     stored: Option<&DesignThickenOperation>,
     source: &mut Source<'_>,
@@ -99,9 +96,6 @@ pub(super) fn thicken(
     }))
 }
 
-/// The thickness of `stored`. A one-sided thickness whose parameter holds the
-/// signed value binds that parameter negated, which only a signed offset can:
-/// the wall is then the offset on its side and zero on the other.
 fn thickness(stored: &DesignThickenOperation, source: &Source<'_>) -> Option<Thickness> {
     let signed = stored.signed_thickness?.get() * MM_PER_CM;
     let size = signed.abs();
@@ -141,13 +135,11 @@ fn thickness(stored: &DesignThickenOperation, source: &Source<'_>) -> Option<Thi
     }
 }
 
-/// The bodies that the one body group of the scope selects.
 fn bodies(source: &mut Source<'_>, operand: &'static str) -> SetSelection {
     let group = source.group(DesignOperandRole::BODIES_A);
     source.members(group, operand)
 }
 
-/// The motion that `stored` holds as a matrix.
 fn motion(stored: &DesignMoveOperation, source: &mut Source<'_>) -> Transformation {
     let [x, y, z, _] = stored
         .transform
@@ -167,8 +159,6 @@ fn motion(stored: &DesignMoveOperation, source: &mut Source<'_>) -> Transformati
     }
 }
 
-/// Assume that the references of the scope outside `moved`, `classified` and
-/// the transform record leave the stored motion unchanged.
 pub(super) fn assume_references(
     code: F3dLossCode,
     stored: &DesignMoveOperation,
@@ -241,8 +231,6 @@ pub(super) fn move_bodies(
     transform_bodies(bodies, motion)
 }
 
-/// A motion of the bodies of the groups that a Modify feature lists. Its
-/// ordered references hold two groups of one member for each listed group.
 pub(super) fn modify(stored: &DesignModifyOperation, source: &mut Source<'_>) -> FeatureOperation {
     let listed = &stored.body_group_record_indices;
     let operation = move_groups(&stored.motion, listed, source);
@@ -303,7 +291,6 @@ pub(super) fn modify(stored: &DesignModifyOperation, source: &mut Source<'_>) ->
     operation
 }
 
-/// The motion of an Align feature, whose body group its envelope names.
 pub(super) fn align(
     stored: &DesignAlignEnvelope,
     source: &mut Source<'_>,
@@ -335,7 +322,6 @@ pub(super) fn align(
     Some(operation)
 }
 
-/// A motion of the bodies of the groups at `groups`.
 pub(super) fn move_groups(
     stored: &DesignMoveOperation,
     groups: &[u32],
@@ -346,8 +332,6 @@ pub(super) fn move_groups(
     transform_bodies(bodies, motion)
 }
 
-/// A scale of the bodies of the listed groups about the stored center, else
-/// about the point of the center record.
 pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> FeatureOperation {
     let bodies = source.listed(
         std::iter::once(stored.body_group_record_index)
@@ -386,7 +370,13 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
             ScaleFactors::Uniform(factor(value, "ScaleFactor", source))
         }
         DesignScaleFactors::PerAxis { factors, .. } => ScaleFactors::PerAxis {
-            factors: factors.map(|value| Some(Dimension::Literal(NonZeroReal::from(value)))),
+            factors: std::array::from_fn(|axis| {
+                Some(factor(
+                    factors[axis],
+                    ["ScaleX", "ScaleY", "ScaleZ"][axis],
+                    source,
+                ))
+            }),
             frame: None,
         },
     };
@@ -429,8 +419,6 @@ fn offset(sets: Vec<OffsetSet>, result: OffsetResult) -> FeatureOperation {
     }))
 }
 
-/// An offset of the faces of the face group, else of the faces that the scope
-/// references outside its groups.
 pub(super) fn offset_faces(
     stored: Option<&DesignOffsetFacesOperation>,
     source: &mut Source<'_>,
@@ -515,8 +503,6 @@ pub(super) fn offset_surface(
     )
 }
 
-/// A replacement of the faces of the target groups by those of the replacement
-/// groups: the listed groups, else the groups of the two roles.
 pub(super) fn replace_faces(
     stored: Option<&DesignReplaceFaceOperation>,
     source: &mut Source<'_>,

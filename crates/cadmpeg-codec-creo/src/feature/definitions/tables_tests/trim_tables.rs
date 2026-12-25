@@ -16,21 +16,18 @@ use crate::feature::definitions::{
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
-/// The class identifiers these payloads give an `ent_tab`.
 const ENTITY_CLASSES: TrimTableClasses = TrimTableClasses {
     table: 66,
     bucket: 67,
     entry: 67,
 };
 
-/// The class identifiers these payloads give a `vert_tab`.
 const VERTEX_CLASSES: TrimTableClasses = TrimTableClasses {
     table: 68,
     bucket: 69,
     entry: 69,
 };
 
-/// The class identifiers these payloads give a bucketed table whose entries have their own class.
 const BUCKET_CLASSES: TrimTableClasses = TrimTableClasses {
     table: 66,
     bucket: 67,
@@ -719,8 +716,6 @@ fn trim_entity_bucket_counts_the_named_prototype_and_complete_bodies() {
 
 #[test]
 fn a_bucket_that_states_no_decoded_entry_count_is_not_complete() {
-    // `None` states that the scan decoded more entries than the stored `u32`
-    // count can be compared against, so the bucket states no completeness.
     let unstatable = crate::feature::definitions::FeatureTrimBucket {
         index: 0,
         declared_entry_count: 2,
@@ -806,6 +801,23 @@ fn order_tables_accept_prototype_declared_null_rg_ref_id() {
         assert_eq!(table.rows[1].bitmask, 0);
         assert_eq!(table.internal_id(10), Some(2));
         assert_eq!(table.external_id(3), Some(11));
+    }
+}
+
+#[test]
+fn an_entity_separator_ends_the_last_order_row() {
+    for (rows, count) in [
+        (
+            b"\x0a\x02\x01\xe2\x0b\x03\x00\xf2\xf7\x50\xe2".as_slice(),
+            2,
+        ),
+        (b"\x0a\x02\x01\xf2\xf7\x50\xe2\x0b\x03\x00\xe2", 1),
+    ] {
+        for table in reference_order_tables(None, rows) {
+            assert_eq!(table.rows.len(), count);
+            assert_eq!(table.rows[0].external_id, 10);
+            assert_eq!(table.is_complete(), count == 2);
+        }
     }
 }
 

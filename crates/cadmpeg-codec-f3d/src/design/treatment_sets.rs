@@ -22,7 +22,6 @@ use crate::records::topology::fillet::{DesignFilletRadiusGroup, DesignFilletRadi
 
 type Group = DesignConstructionOperandGroup;
 
-/// One stored scalar of a set.
 #[derive(Clone, Copy)]
 pub(crate) enum Scalar<'a> {
     /// The value of the owner record.
@@ -33,7 +32,6 @@ pub(crate) enum Scalar<'a> {
     Parameter(&'a DesignParameter),
 }
 
-/// The records of the scope of a fillet or a chamfer.
 pub(crate) trait Records<'a> {
     /// The operand groups that have members, in reference order.
     fn groups(&self) -> Vec<&'a Group>;
@@ -56,36 +54,33 @@ pub(crate) trait Records<'a> {
     fn ordered(&self, roles: &[&str], quantity: Quantity) -> Vec<Scalar<'a>>;
 }
 
+/// The law of one set over its scalars.
 #[derive(Clone)]
-pub(crate) enum Law<'a> {
-    Radius(Scalar<'a>),
-    Chord(Scalar<'a>),
+pub(crate) enum Law<S> {
+    Radius(S),
+    Chord(S),
     Offsets {
         /// `EdgeOffset1`, then `EdgeOffset2`.
-        stored: [Scalar<'a>; 2],
+        stored: [S; 2],
         /// Whether the set exchanges the support faces of the two offsets.
         reversed: bool,
     },
     /// The radii at the two ends, and the radius and the position of each
     /// station between them.
     Variable {
-        ends: [Scalar<'a>; 2],
-        middle: Vec<[Scalar<'a>; 2]>,
+        ends: [S; 2],
+        middle: Vec<[S; 2]>,
     },
     Unread,
 }
 
-/// One set of a fillet, as its records store it.
 pub(crate) struct Round<'a> {
     pub(crate) group: Option<&'a Group>,
-    pub(crate) law: Law<'a>,
+    pub(crate) law: Law<Scalar<'a>>,
     pub(crate) weight: Option<Scalar<'a>>,
-    /// The set record, where the scope names one.
     pub(crate) stored: Option<&'a DesignFilletSet>,
 }
 
-/// The sets of a fillet: the sets that its scope names, then the groups whose
-/// law the order of the owners gives, else the groups of its scalar lanes.
 pub(crate) fn rounds<'a>(
     stored: &'a DesignFilletScope,
     records: &impl Records<'a>,
@@ -105,7 +100,6 @@ pub(crate) fn rounds<'a>(
             stored: Some(set),
         })
         .collect::<Vec<_>>();
-    // A short set names no weight: the weights of the scope follow the groups.
     if rounds
         .iter()
         .all(|round| round.stored.is_some_and(DesignFilletSet::is_short_constant))
@@ -164,7 +158,7 @@ fn held(rounds: &[Round<'_>], group: Option<&Group>) -> bool {
     })
 }
 
-fn set_law<'a>(set: &DesignFilletSet) -> Law<'a> {
+fn set_law<'a>(set: &DesignFilletSet) -> Law<Scalar<'a>> {
     match &set.law {
         DesignFilletSetLaw::Constant {
             radius_owner_record_index,
@@ -261,33 +255,46 @@ fn assigned<'a>(
     })
 }
 
-/// The sets of the scalar lanes: one law for the sole group or for an edge
-/// group and its face group, else one law per edge group in reference order.
-/// Lanes that no group is known to take keep their laws.
+/// The groups that take each of `lanes` fixed laws, by the ordinal of the law:
+/// the one law for the sole group or for an edge group and its face group,
+/// else one law per edge group in reference order. `None` when the groups do
+/// not state which law each takes.
+pub(crate) fn lane_groups<'a>(
+    lanes: usize,
+    groups: &[&'a Group],
+    is_edge: impl Fn(u32) -> bool,
+) -> Option<Vec<(usize, &'a Group)>> {
+    if lanes == 1 {
+        if let [group] = groups {
+            return Some(vec![(0, *group)]);
+        }
+        if let Some(pair) = fillet_edge_and_face_groups(groups) {
+            return Some(pair.map(|group| (0, group)).to_vec());
+        }
+    }
+    let edges = groups
+        .iter()
+        .copied()
+        .filter(|group| group.members().iter().all(|member| is_edge(member.value)))
+        .enumerate()
+        .collect::<Vec<_>>();
+    (edges.len() == lanes).then_some(edges)
+}
+
+/// The sets of the scalar lanes. Lanes that no group is known to take keep
+/// their laws.
 fn lane_rounds<'a>(
     lanes: &'a [DesignFixedFilletGroup],
     groups: &[&'a Group],
     records: &impl Records<'a>,
 ) -> Vec<Round<'a>> {
-    let edges = groups
-        .iter()
-        .copied()
-        .filter(|group| {
-            group
-                .members()
-                .iter()
-                .all(|member| records.is_edge(member.value))
-        })
-        .collect::<Vec<_>>();
-    let pairs: Vec<(&DesignFixedFilletGroup, Option<&Group>)> =
-        match (lanes, fillet_edge_and_face_groups(groups)) {
-            ([lane], _) if groups.len() == 1 => vec![(lane, Some(groups[0]))],
-            ([lane], Some(pair)) => pair.map(|group| (lane, Some(group))).to_vec(),
-            _ if edges.len() == lanes.len() => {
-                lanes.iter().zip(edges.into_iter().map(Some)).collect()
-            }
-            _ => lanes.iter().map(|lane| (lane, None)).collect(),
-        };
+    let pairs = match lane_groups(lanes.len(), groups, |record| records.is_edge(record)) {
+        Some(pairs) => pairs
+            .into_iter()
+            .map(|(ordinal, group)| (&lanes[ordinal], Some(group)))
+            .collect(),
+        None => lanes.iter().map(|lane| (lane, None)).collect::<Vec<_>>(),
+    };
     let lane = |scalar: &DesignFixedFilletScalar| Scalar::Lane {
         record: scalar.record_index,
         value: scalar.value.get(),
@@ -316,16 +323,29 @@ fn lane_rounds<'a>(
         .collect()
 }
 
-/// The one set of a fillet, from the roles of the parameters it owns.
 fn by_role<'a>(group: Option<&'a Group>, records: &impl Records<'a>) -> Round<'a> {
-    let ordered = |roles: &[&str], quantity| records.ordered(roles, quantity);
+    let weight = records.ordered(&["TangencyWeight"], Quantity::REAL);
+    Round {
+        group,
+        law: law_of_roles(|roles, quantity| records.ordered(roles, quantity)),
+        weight: match weight.as_slice() {
+            [weight] => Some(*weight),
+            _ => None,
+        },
+        stored: None,
+    }
+}
+
+/// The law that the scalars of one set state. `ordered` gives the scalars of
+/// each stored role in order. Scalars of another role do not change the law.
+pub(crate) fn law_of_roles<S: Copy>(ordered: impl Fn(&[&str], Quantity) -> Vec<S>) -> Law<S> {
     let radius = ordered(&["Radius", "radius"], Quantity::LENGTH);
     let chord = ordered(&["ChordLen"], Quantity::LENGTH);
     let offsets = ["EdgeOffset1", "EdgeOffset2"].map(|role| ordered(&[role], Quantity::LENGTH));
     let ends = ["StartRadius", "EndRadius"].map(|role| ordered(&[role], Quantity::LENGTH));
     let radii = ordered(&["MidRadius"], Quantity::LENGTH);
     let positions = ordered(&["MidParams"], Quantity::REAL);
-    let law = match (
+    match (
         radius.as_slice(),
         chord.as_slice(),
         [offsets[0].as_slice(), offsets[1].as_slice()],
@@ -346,20 +366,9 @@ fn by_role<'a>(group: Option<&'a Group>, records: &impl Records<'a>) -> Round<'a
                 .collect(),
         },
         _ => Law::Unread,
-    };
-    let weight = ordered(&["TangencyWeight"], Quantity::REAL);
-    Round {
-        group,
-        law,
-        weight: match weight.as_slice() {
-            [weight] => Some(*weight),
-            _ => None,
-        },
-        stored: None,
     }
 }
 
-/// The scalars of a chamfer set by the form that the set stores.
 #[derive(Clone, Copy)]
 pub(crate) enum Bevel<'a> {
     Distance(Scalar<'a>),
@@ -369,8 +378,6 @@ pub(crate) enum Bevel<'a> {
 }
 
 impl<'a> Bevel<'a> {
-    /// The form with each scalar that names a record of `lanes` read as that
-    /// fixed scalar.
     fn in_lanes(self, lanes: &[Scalar<'a>]) -> Self {
         let lane = |scalar: Scalar<'a>| match scalar {
             Scalar::Owner(owner) => lanes
@@ -396,7 +403,6 @@ impl<'a> Bevel<'a> {
         }
     }
 
-    /// Whether a size of the form of `other` can stand for this one.
     fn admits(&self, other: &Self) -> bool {
         matches!(
             (self, other),
@@ -409,14 +415,12 @@ impl<'a> Bevel<'a> {
         )
     }
 
-    /// Whether `records` state a scalar of the size.
     pub(crate) fn is_stated(&self, records: &impl Records<'a>) -> bool {
         self.scalars()
             .iter()
             .any(|scalar| records.scalar_record(*scalar).is_some())
     }
 
-    /// Whether a scalar of the size is a fixed scalar.
     pub(crate) fn is_fixed(&self) -> bool {
         self.scalars()
             .iter()
@@ -424,19 +428,14 @@ impl<'a> Bevel<'a> {
     }
 }
 
-/// One set of a chamfer, as its records store it.
 #[derive(Clone, Copy)]
 pub(crate) struct BevelSet<'a> {
     pub(crate) group: Option<&'a Group>,
     pub(crate) bevel: Bevel<'a>,
     pub(crate) chain: Option<bool>,
     pub(crate) reversed: Option<bool>,
-    /// Whether one size is the size of an edge group and of face groups.
     pub(crate) shared: bool,
-    /// The number of edges that the prefix of the scope lists for the set.
     pub(crate) entry_count: Option<u32>,
-    /// Whether the size is the one that the group has without the set list of
-    /// the scope, because the list does not state it.
     pub(crate) unlisted: bool,
 }
 
@@ -454,8 +453,6 @@ impl<'a> BevelSet<'a> {
     }
 }
 
-/// The sets of a chamfer: the sets that its scope names, else the sets of its
-/// scalar lanes or of its parameters.
 pub(crate) fn bevels<'a>(
     stored: &DesignChamferScope,
     records: &impl Records<'a>,
@@ -486,8 +483,6 @@ pub(crate) fn bevels<'a>(
     }
 }
 
-/// The sets of a scope without a set list, read as not reversed where the
-/// prefix of the scope stores the specification.
 fn unreversed<'a>(stored: &DesignChamferScope, mut sets: Vec<BevelSet<'a>>) -> Vec<BevelSet<'a>> {
     if stored.specification.is_some() {
         for set in &mut sets {
@@ -497,7 +492,6 @@ fn unreversed<'a>(stored: &DesignChamferScope, mut sets: Vec<BevelSet<'a>>) -> V
     sets
 }
 
-/// The size that the scalar lanes of a scope give.
 fn fixed_bevel<'a>(fixed: &DesignFixedChamferParameters) -> Bevel<'a> {
     let lane = |distance: &DesignFixedChamferDistance| Scalar::Lane {
         record: distance.record_index,
@@ -562,8 +556,6 @@ fn completed<'a>(
     sets
 }
 
-/// The sets that the scope names. The face groups beside the edge group of one
-/// set take its size.
 fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet<'a>> {
     let mut sets = Vec::new();
     for set in stored {
@@ -625,8 +617,6 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
     sets
 }
 
-/// The sets of a scope that names none: one size for the one edge group and
-/// its face groups, else one size per group in reference order.
 fn paired<'a>(bevels: &[Bevel<'a>], groups: &[&'a Group]) -> Vec<BevelSet<'a>> {
     let faces = groups
         .iter()
@@ -656,8 +646,6 @@ fn paired<'a>(bevels: &[Bevel<'a>], groups: &[&'a Group]) -> Vec<BevelSet<'a>> {
     sets
 }
 
-/// The sizes that the parameters of the scope give in the order of their
-/// owners.
 fn by_order<'a>(records: &impl Records<'a>) -> Vec<Bevel<'a>> {
     let ordered = |roles: &[&str], quantity| records.ordered(roles, quantity);
     let [first, second] = [

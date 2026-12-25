@@ -1,12 +1,11 @@
 //! Tests for the `sketch_edges` module.
 
-use super::{circle_contains_point, ellipse_contains_point};
+use super::circle_contains_point;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::HashMap;
 
 const EPS_ON_CURVE: f64 = 1.0e-9;
-const EPS_PARAMETER_E12: f64 = 1.0e-12;
 const EPS_PARAMETER_E9: f64 = 1.0e-9;
 const EPS_ANGLE: f64 = 1.0e-12;
 
@@ -22,14 +21,6 @@ fn rejects_analytic_carriers_that_do_not_contain_the_edge_vertex() {
         Point2::new(-75.0, -8.85),
         EPS_ON_CURVE,
     ));
-    assert!(!ellipse_contains_point(
-        Point2::new(-60.0, -150.0),
-        0.0,
-        length(7.5),
-        length(f64::MIN_POSITIVE),
-        Point2::new(140.0, -70.5),
-        EPS_ON_CURVE,
-    ));
 }
 
 #[test]
@@ -40,18 +31,8 @@ fn accepts_vertices_on_nondegenerate_analytic_carriers() {
         Point2::new(6.0, 3.0),
         EPS_ON_CURVE,
     ));
-    assert!(ellipse_contains_point(
-        Point2::new(2.0, 3.0),
-        0.0,
-        length(4.0),
-        length(2.0),
-        Point2::new(2.0, 5.0),
-        EPS_ON_CURVE,
-    ));
 }
 
-/// One edge between a start and an end vertex on one carrier, with its stored
-/// range and tolerance.
 struct PlanarEdge {
     edge: cadmpeg_ir::topology::Edge,
     curve_id: cadmpeg_ir::ids::CurveId,
@@ -89,8 +70,6 @@ impl PlanarEdge {
         }
     }
 
-    /// Projects the edge onto the XY plane with its vertices at `start` and
-    /// `end` and the carrier range `range`.
     fn project(
         &self,
         geometry: &cadmpeg_ir::geometry::CurveGeometry,
@@ -125,7 +104,6 @@ fn xy_frame() -> super::SketchPlaneFrame {
     }
 }
 
-/// The degree-one carrier with a single span from `start` to `end`.
 fn segment_carrier(
     start: cadmpeg_ir::math::Point3,
     end: cadmpeg_ir::math::Point3,
@@ -352,54 +330,6 @@ fn sketch_projection_projects_opaque_curve() {
         .is_some());
 }
 
-#[test]
-fn degree_one_nurbs_parameter_inverts_each_segment() {
-    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-    use cadmpeg_ir::math::Point3;
-
-    let curve = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 0.5, 1.0, 1.0],
-        vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-            Point3::new(1.0, 1.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .expect("valid degree-one curve");
-    let parameter =
-        super::degree_one_nurbs_parameter(&curve, Point3::new(1.0, 0.25, 0.0), EPS_ON_CURVE)
-            .expect("the point is on the second segment");
-    assert!((parameter - 0.625).abs() < EPS_PARAMETER_E9);
-    assert!(
-        super::degree_one_nurbs_parameter(&curve, Point3::new(2.0, 0.0, 0.0), EPS_ON_CURVE)
-            .is_none()
-    );
-}
-
-#[test]
-fn a_rational_degree_one_span_inverts_through_its_weights() {
-    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-    use cadmpeg_ir::math::Point3;
-
-    // With P0 at the origin, C(t) = 2t·P1 / (1 + t), which is the midpoint
-    // when 2t / (1 + t) = 1/2, so t = 1/3.
-    let curve = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
-        Some(vec![1.0, 2.0]),
-        false,
-    )
-    .expect("valid rational degree-one curve");
-    let parameter =
-        super::degree_one_nurbs_parameter(&curve, Point3::new(1.0, 0.0, 0.0), EPS_ON_CURVE)
-            .expect("the midpoint is on the span");
-    assert!((parameter - 1.0 / 3.0).abs() < EPS_PARAMETER_E12);
-}
-
 /// A one-vertex edge on the closed square `(0,0) → (1,0) → (1,1) → (0,1) → (0,0)`.
 fn closed_square_edge(
     param_range: Option<[f64; 2]>,
@@ -480,8 +410,6 @@ fn a_circle_turning_clockwise_in_the_sketch_projects_a_negative_sweep() {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    // About axis -z from reference +x, parameter π/2 is at -y: in the sketch
-    // plane the arc turns clockwise from (1, 0) to (0, -1).
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
         CircleCurve::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -604,6 +532,83 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
     assert!((poles[poles.len() - 1].get().u - 2.25).abs() < EPS_PARAMETER_E9);
 }
 
+/// The trim range of an edge between two points on a spline of degree one with
+/// one unit of parameter for each chord.
+fn polyline_trim_range(
+    poles: &[[f64; 3]],
+    ends: [cadmpeg_ir::math::Point3; 2],
+) -> Option<[f64; 2]> {
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds};
+
+    let curve_id = CurveId::mint("test:model:curve#polyline").expect("curve id");
+    let vertex_ids =
+        ["start", "end"].map(|end| VertexId::mint(format!("test:model:vertex#{end}")).expect("id"));
+    let point_ids =
+        ["start", "end"].map(|end| PointId::mint(format!("test:model:point#{end}")).expect("id"));
+    let edge = Edge {
+        id: EdgeId::mint("test:model:edge#polyline").expect("edge id"),
+        carrier: EdgeCarrier::unbounded(Some(curve_id.clone())),
+        ends: Some(EdgeEnds::new(vertex_ids[0].clone(), vertex_ids[1].clone())),
+        tolerance: None,
+    };
+    let mut knots = vec![0.0];
+    knots.extend((0..poles.len()).map(|knot| f64::from(u32::try_from(knot).expect("few poles"))));
+    knots.push(knots[poles.len()]);
+    let points = poles.iter().map(|&[x, y, z]| Point3::new(x, y, z));
+    let curve = NurbsCurve::from_lanes(1, knots, points.collect(), None, false).expect("spline");
+    super::nurbs_edge_trim_range(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &edge,
+        &vertex_ids.iter().zip(&point_ids).collect(),
+        &vertex_ids.iter().map(|vertex| (vertex, None)).collect(),
+        &point_ids.iter().zip(ends).collect(),
+        &HashMap::from([(
+            &curve_id,
+            &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        )]),
+    )
+    .expect("trim range")
+}
+
+#[test]
+fn an_edge_runs_to_the_end_of_a_polyline_that_passes_its_end_vertex_twice() {
+    use cadmpeg_ir::math::Point3;
+
+    let poles = [
+        [0.0, 0.0, 0.0],
+        [10.0, 0.0, 0.0],
+        [10.0, 10.0, 0.0],
+        [5.0, 0.0, 0.0],
+    ];
+    assert_eq!(
+        polyline_trim_range(
+            &poles,
+            [Point3::new(0.0, 0.0, 0.0), Point3::new(5.0, 0.0, 0.0)]
+        ),
+        Some([0.0, 3.0])
+    );
+}
+
+#[test]
+fn an_edge_takes_its_range_on_a_polyline_with_chords_below_its_tolerance() {
+    use cadmpeg_ir::math::Point3;
+
+    let poles = (0..=100_u32)
+        .map(|pole| [0.001 * f64::from(pole), 0.0, 0.0])
+        .collect::<Vec<_>>();
+    let [start, end] = polyline_trim_range(
+        &poles,
+        [Point3::new(0.0205, 0.0, 0.0), Point3::new(0.08, 0.0, 0.0)],
+    )
+    .expect("both vertices lie on the polyline");
+    assert!((start - 20.5).abs() < EPS_PARAMETER_E9);
+    assert!((end - 80.0).abs() < EPS_PARAMETER_E9);
+}
+
 /// One planar edge between `start` and `end` on `geometry`, with its stored
 /// range and tolerance, projected onto the XY plane.
 fn project_planar_edge(
@@ -631,8 +636,6 @@ fn a_tolerant_ellipse_edge_is_bounded_at_its_vertices() {
         1.0,
     )
     .expect("valid ellipse");
-    // The stored range starts at 0, but the start vertex lies at parameter
-    // 1e-4, within the edge tolerance of the range end.
     let start_parameter: f64 = 1.0e-4;
     let end_parameter = std::f64::consts::FRAC_PI_2;
     let vertex = |t: f64| Point3::new(2.0 * t.cos(), t.sin(), 0.0);
@@ -652,6 +655,46 @@ fn a_tolerant_ellipse_edge_is_bounded_at_its_vertices() {
     };
     assert!((start.get() - start_parameter).abs() < 1.0e-12);
     assert!((end.get() - end_parameter).abs() < 1.0e-12);
+}
+
+#[test]
+fn an_elliptical_edge_about_the_opposite_axis_runs_counterclockwise_from_its_end() {
+    use cadmpeg_ir::geometry::analytic::EllipseCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use std::f64::consts::FRAC_PI_2;
+
+    // About axis -z from reference +x, parameter π/2 is at -y: in the sketch
+    // plane the edge turns clockwise from (2, 0) to (0, -1).
+    let ellipse = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+        EllipseCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, -1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            1.0,
+        )
+        .expect("valid ellipse"),
+    ));
+    for range in [Some([0.0, FRAC_PI_2]), None] {
+        let (geometry, start_aligned) = PlanarEdge::new(range, None)
+            .project(
+                &ellipse,
+                [Point3::new(2.0, 0.0, 0.0), Point3::new(0.0, -1.0, 0.0)],
+                None,
+            )
+            .expect("the ellipse edge projects");
+        let crate::design_read::sketches::SketchGeometryDefinition::Ellipse {
+            bounds: Some([start, end]),
+            ..
+        } = geometry.definition()
+        else {
+            panic!("the edge is a bounded ellipse");
+        };
+        assert!(!start_aligned);
+        assert!((start.get() + FRAC_PI_2).abs() < EPS_ANGLE);
+        assert!(end.get().abs() < EPS_ANGLE);
+    }
 }
 
 #[test]
@@ -790,7 +833,6 @@ fn an_unparameterized_arc_crossing_pi_and_negative_axis_projects_ccw() {
     let b = -2.5_f64;
     let pt_a = Point3::new(a.cos(), a.sin(), 0.0);
     let pt_b = Point3::new(b.cos(), b.sin(), 0.0);
-    // Case 1: +z carrier axis, CCW from +2.5 to -2.5 crosses +-pi.
     let pos_circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
         CircleCurve::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -818,7 +860,6 @@ fn an_unparameterized_arc_crossing_pi_and_negative_axis_projects_ccw() {
         ((end_angle.get() - start_angle.get()) - (std::f64::consts::TAU - 5.0)).abs() < EPS_ANGLE
     );
 
-    // Case 2: -z carrier axis from -2.5 to +2.5 turns CW, so CCW runs from +2.5 to -2.5 with start_aligned = false.
     let neg_circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
         CircleCurve::try_new(
             Point3::new(0.0, 0.0, 0.0),

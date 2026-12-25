@@ -20,10 +20,6 @@ use cadmpeg_ir::report::{
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("fcstd");
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one `.fcstd` transfer loss.
-///
-/// Variants are grouped by the record family whose transfer degraded. The
-/// string form (via [`FreecadLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum FreecadLossCode {
     /// Template geometry or positioned text remains in its SVG asset.
@@ -36,6 +32,8 @@ pub(crate) enum FreecadLossCode {
     WriterIntervalAssumed,
     /// A sketch with unread support uses the origin XY plane.
     WriterPlaneAssumed,
+    /// An infinite sketch line has a length that the source does not state.
+    WriterLineLengthAssumed,
     /// The stored horizontal view axis has no nonzero neutral direction.
     DrawingViewAxisNotTransferred,
     /// Projected model-view edges have no persisted curve collection.
@@ -223,6 +221,8 @@ pub(crate) enum FreecadLossCode {
     TopologyWireOwnershipRetained,
     /// A face with no boundary wire on a plane, cylinder, or cone is stated partial.
     TopologyFaceBoundaryUnstated,
+    /// A face with no surface and no triangulation has no carrier and is not stated.
+    TopologyFaceSurfaceUnstated,
     /// A face whose every boundary wire runs one seam edge out and back on one
     /// parameter-space curve encloses no area; the face is kept as stored.
     TopologyZeroAreaSeamFace,
@@ -234,6 +234,9 @@ pub(crate) enum FreecadLossCode {
     FileVersionNoncanonical,
     /// Persistence file-version declaration cannot select a legacy map encoding.
     FileVersionUnverified,
+    /// The ZIP central directory did not read, and the members come from
+    /// their local headers.
+    ContainerDirectoryRecovered,
     /// Nonempty inline legacy map has no verified file-version interpretation.
     ElementMapVersionUnresolved,
     /// A sketch's attachment support names an object no design record
@@ -280,7 +283,6 @@ pub(crate) enum FreecadLossCode {
 }
 
 impl FreecadLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
@@ -289,6 +291,7 @@ impl FreecadLossCode {
             Self::WriterHistoryOmitted => "writer.history-omitted",
             Self::WriterIntervalAssumed => "writer.interval-assumed",
             Self::WriterPlaneAssumed => "writer.plane-assumed",
+            Self::WriterLineLengthAssumed => "writer.line-length-assumed",
             Self::TemplateNotTransferred => "drawing.template-not-transferred",
             Self::ViewGeometryNotStored => "drawing.view-geometry-not-stored",
             Self::ViewGeometryNotTransferred => "drawing.view-geometry-not-transferred",
@@ -387,11 +390,13 @@ impl FreecadLossCode {
             }
             Self::TopologyFreeVertexIncidenceRetained => "topology.free-vertex-incidence-retained",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyFaceSurfaceUnstated => "topology.face-surface-unstated",
             Self::TopologyZeroAreaSeamFace => "topology.zero-area-seam-face",
             Self::TopologyRecordRepeated => "topology.record-repeated",
             Self::ProgramVersionNoncanonical => "metadata.program-version-noncanonical",
             Self::FileVersionNoncanonical => "metadata.file-version-noncanonical",
             Self::FileVersionUnverified => "metadata.file-version-unverified",
+            Self::ContainerDirectoryRecovered => "container.directory-recovered",
             Self::ElementMapVersionUnresolved => "element-map.version-unresolved",
             Self::DesignComponentUnstated => "design.component-unstated",
             Self::DesignSketchSupportUnread => "design.sketch-support-unread",
@@ -410,7 +415,6 @@ impl FreecadLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -436,6 +440,7 @@ impl FreecadLossCode {
             | Self::WriterHistoryOmitted
             | Self::WriterIntervalAssumed
             | Self::WriterPlaneAssumed
+            | Self::WriterLineLengthAssumed
             | Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
@@ -497,11 +502,13 @@ impl FreecadLossCode {
             | Self::TopologyNonBoundaryIncidenceRetained
             | Self::TopologyFreeVertexIncidenceRetained
             | Self::TopologyFaceBoundaryUnstated
+            | Self::TopologyFaceSurfaceUnstated
             | Self::TopologyZeroAreaSeamFace
             | Self::TopologyRecordRepeated
             | Self::ProgramVersionNoncanonical
             | Self::FileVersionNoncanonical
             | Self::FileVersionUnverified
+            | Self::ContainerDirectoryRecovered
             | Self::ElementMapVersionUnresolved
             | Self::DesignComponentUnstated
             | Self::DesignSketchSupportUnread
@@ -527,7 +534,9 @@ impl FreecadLossCode {
             }
             Self::WriterPlaneAssumed => LossTaxonomy::CarrierAxisInferred,
             Self::WriterHistoryOmitted => LossTaxonomy::ParametricRecordOmitted,
-            Self::WriterRecordOmitted | Self::WriterIntervalAssumed => LossTaxonomy::RecordNotTyped,
+            Self::WriterRecordOmitted
+            | Self::WriterIntervalAssumed
+            | Self::WriterLineLengthAssumed => LossTaxonomy::RecordNotTyped,
             Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
@@ -595,7 +604,9 @@ impl FreecadLossCode {
             | Self::TopologyNonBoundaryIncidenceRetained
             | Self::TopologyFreeVertexIncidenceRetained
             | Self::TopologyRecordRepeated => LossTaxonomy::RecordNotTyped,
-            Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
+            Self::TopologyFaceBoundaryUnstated | Self::TopologyFaceSurfaceUnstated => {
+                LossTaxonomy::TopologyNotTransferred
+            }
             Self::TopologyZeroAreaSeamFace => LossTaxonomy::DecodeDiagnostic,
             Self::AppearanceTopologyColorCountMismatch
             | Self::AppearancePrimitiveSizeNotTransferred
@@ -607,7 +618,8 @@ impl FreecadLossCode {
             | Self::PersistencePropertyRepeated
             | Self::ProgramVersionNoncanonical
             | Self::FileVersionNoncanonical
-            | Self::FileVersionUnverified => LossTaxonomy::NoncanonicalSourceSyntax,
+            | Self::FileVersionUnverified
+            | Self::ContainerDirectoryRecovered => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ElementMapVersionUnresolved => LossTaxonomy::RecordNotTyped,
             Self::DesignComponentUnstated
             | Self::DesignSketchSupportUnread
@@ -639,12 +651,12 @@ impl FreecadLossCode {
             | Self::PersistenceCountNoncanonical
             | Self::ElementMapStringReferenceDangling
             | Self::ProgramVersionNoncanonical
-            | Self::FileVersionNoncanonical => Some(Severity::Warning),
+            | Self::FileVersionNoncanonical
+            | Self::ContainerDirectoryRecovered => Some(Severity::Warning),
             _ => None,
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     fn kind(self) -> LossKind {
         NamespacedLossKind::new(NAMESPACE, self.code(), self.shared_taxonomy())
@@ -652,10 +664,6 @@ impl FreecadLossCode {
             .into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `fcstd/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -666,7 +674,6 @@ impl FreecadLossCode {
 mod tests {
     use super::FreecadLossCode;
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = FreecadLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -678,6 +685,7 @@ mod tests {
                 "writer.history-omitted",
                 "writer.interval-assumed",
                 "writer.plane-assumed",
+                "writer.line-length-assumed",
                 "drawing.view-axis-not-transferred",
                 "drawing.view-geometry-not-stored",
                 "drawing.view-geometry-not-transferred",
@@ -756,11 +764,13 @@ mod tests {
                 "topology.free-vertex-incidence-retained",
                 "topology.wire-ownership-retained",
                 "topology.face-boundary-unstated",
+                "topology.face-surface-unstated",
                 "topology.zero-area-seam-face",
                 "topology.record-repeated",
                 "metadata.program-version-noncanonical",
                 "metadata.file-version-noncanonical",
                 "metadata.file-version-unverified",
+                "container.directory-recovered",
                 "element-map.version-unresolved",
                 "design.sketch-support-unread",
                 "design.component-unstated",
@@ -780,7 +790,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
@@ -789,7 +798,6 @@ mod tests {
         );
     }
 
-    /// The note builder fixes severity from the codec-specific code.
     #[test]
     fn note_takes_severity_from_the_code() {
         for code in FreecadLossCode::ALL {
@@ -820,6 +828,7 @@ mod tests {
                 ("element-map.string-reference-dangling", Severity::Warning),
                 ("metadata.program-version-noncanonical", Severity::Warning),
                 ("metadata.file-version-noncanonical", Severity::Warning),
+                ("container.directory-recovered", Severity::Warning),
             ]
         );
     }

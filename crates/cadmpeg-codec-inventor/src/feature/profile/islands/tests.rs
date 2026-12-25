@@ -9,7 +9,7 @@ use crate::test_support::read_entity;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::*;
@@ -50,7 +50,6 @@ fn circle(ordinal: u32, center: (f64, f64), radius: f64) -> ReadEntity {
     )
 }
 
-/// The four sides of an axis-aligned rectangle, numbered from `first`.
 fn rectangle(first: u32, low: (f64, f64), high: (f64, f64)) -> Vec<ReadEntity> {
     let corners = [low, (high.0, low.1), high, (low.0, high.1)];
     (0..4_u32)
@@ -84,7 +83,6 @@ fn sketch(profiles: Vec<Vec<CurveUse>>) -> ReadSketch {
     }
 }
 
-/// A 40 mm square (loop 0) followed by one loop per circle.
 fn square_and_circles(circles: &[((f64, f64), f64)]) -> (ReadSketch, Vec<ReadEntity>) {
     let mut entities = rectangle(1, (0.0, 0.0), (40.0, 40.0));
     for (ordinal, (center, radius)) in (10..).zip(circles) {
@@ -121,7 +119,6 @@ fn unselected_loops_in_the_material_become_faces_after_the_exterior() {
         ((30.0, 30.0), 2.0),
         ((20.0, 20.0), 1.0),
     ];
-    // The square selects its material with the first circle as a hole.
     assert_eq!(
         faces(&circles, Vec::new(), &[0, 1], &[(0, vec![1])]),
         Some(vec![region(0, &[1, 2, 3]), region(2, &[]), region(3, &[])])
@@ -160,8 +157,6 @@ fn a_loop_outside_the_material_is_no_face() {
 
 #[test]
 fn a_selected_island_in_a_hole_keeps_its_own_unselected_loops() {
-    // Hole radius 12, island radius 8 inside it, one unselected loop in the
-    // island and one in the material around the hole.
     let circles = [
         ((20.0, 20.0), 12.0),
         ((20.0, 20.0), 8.0),
@@ -196,7 +191,6 @@ fn a_curve_outside_the_loops_leaves_the_selected_rings_to_state_the_material() {
         faces(&circles, open.clone(), &[0], &[(0, Vec::new())]),
         None
     );
-    // Without an unselected loop in the material the open curve changes nothing.
     assert_eq!(faces(&circles, open, &[0, 1], &[(0, vec![1])]), None);
 }
 
@@ -258,7 +252,7 @@ fn segment(start: (f64, f64), end: (f64, f64)) -> LoopCurve {
 fn round(center: (f64, f64), radius: f64) -> LoopCurve {
     LoopCurve::Circle {
         center: Point2::new(center.0, center.1),
-        radius,
+        radius: PositiveLength::new(radius).unwrap(),
     }
 }
 
@@ -297,7 +291,6 @@ fn a_line_meets_a_circle_where_it_crosses_or_touches_it() {
     assert!(curves_meet(circle, segment((2.0, -5.0), (2.0, 5.0))));
     assert!(!curves_meet(segment((-5.0, 3.0), (5.0, 3.0)), circle));
     assert!(!curves_meet(segment((-1.0, 0.0), (1.0, 0.0)), circle));
-    // The line stops short of the circle.
     assert!(!curves_meet(segment((3.0, 0.0), (6.0, 0.0)), circle));
 }
 
@@ -315,7 +308,7 @@ fn circles_meet_where_they_cross_touch_or_coincide_and_not_when_nested() {
 fn an_arc_meets_a_line_only_within_its_sweep() {
     let arc = LoopCurve::Arc {
         center: Point2::new(0.0, 0.0),
-        radius: 2.0,
+        radius: PositiveLength::new(2.0).unwrap(),
         start_angle: 0.0,
         sweep: std::f64::consts::FRAC_PI_2,
     };

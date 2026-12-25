@@ -2,7 +2,11 @@
 //! The flat state of a wall whose object stores its unfolded shape, and where
 //! a fold about the bend of the wall puts a point of that state.
 
+use std::f64::consts::TAU;
+
+use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{
@@ -12,26 +16,17 @@ use super::{
 
 const NO_FLAT_MATCH: &str = "it is stored in its unfolded state, and its stored shape is not the flat length that its properties give";
 
-/// A wall in its flat state. A point is a distance out of the plate from the
-/// line the bend starts at, and one towards the side the wall turns to from the
-/// face of the plate on that side.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::design) struct FlatState {
-    /// A point on the line the bend starts at, on the face the wall turns to.
     pub(in crate::design) start: Point3,
     pub(in crate::design) along: Vector3,
     pub(in crate::design) outward: Vector3,
     pub(in crate::design) towards: Vector3,
     pub(in crate::design) thickness: f64,
-    /// The inside radius of the bend.
     pub(in crate::design) radius: f64,
-    /// The angle of the bend in radians.
     pub(in crate::design) angle: f64,
-    /// The length of the bend in the flat state.
     pub(in crate::design) developed: f64,
-    /// The length of the wall beyond the bend.
     pub(in crate::design) wall: f64,
-    /// The number of the plate face on the side the wall turns to.
     pub(in crate::design) fixed: usize,
 }
 
@@ -54,15 +49,11 @@ impl FlatState {
         })
     }
 
-    /// The distances of `point` out of the plate and towards the turn.
     pub(in crate::design) fn section_of(&self, point: Point3) -> [f64; 2] {
         let offset = point.vector_from(self.start);
         [offset.dot(self.outward), offset.dot(self.towards)]
     }
 
-    /// Where the fold puts `point` of the flat state. The bend turns about an
-    /// axis one inside radius from the face it turns to, and a point in it turns
-    /// by its share of the developed length.
     pub(in crate::design) fn folded(&self, point: Point3) -> Point3 {
         let [out, side] = self.section_of(point);
         if out <= 0.0 {
@@ -80,8 +71,6 @@ impl FlatState {
             .translated(self.towards, folded[1] - side)
     }
 
-    /// The points between `start` and `end` where a straight edge meets a line
-    /// that limits the bend.
     pub(in crate::design) fn crossings(&self, [start, end]: [Point3; 2]) -> Vec<Point3> {
         let [from, to] = [start, end].map(|point| self.section_of(point)[0]);
         [0.0, self.developed]
@@ -93,6 +82,48 @@ impl FlatState {
             })
             .map(|limit| start.translated(end.vector_from(start), (limit - from) / (to - from)))
             .collect()
+    }
+
+    /// The points where the arc of `circle` between the angles `range` meets a
+    /// line that limits the bend. An arc that only touches a limit has no
+    /// point there, and an end of the arc on a limit can be one.
+    pub(in crate::design) fn arc_crossings(
+        &self,
+        circle: &CircleCurve,
+        range: [f64; 2],
+    ) -> Vec<Point3> {
+        let (start, end) = (range[0].min(range[1]), range[0].max(range[1]));
+        let center = circle.center().get();
+        let radius = circle.radius().get();
+        let axes = [
+            *circle.frame().reference().as_raw(),
+            *circle.frame().binormal().as_raw(),
+        ];
+        // The arc is `cosine cos(angle) + sine sin(angle)` out of its centre.
+        let [cosine, sine] = axes.map(|axis| radius * axis.dot(self.outward));
+        let reach = cosine.portable_hypot(sine);
+        let nearest = sine.portable_atan2(cosine);
+        let out = self.section_of(center)[0];
+        let mut found = Vec::new();
+        for limit in [0.0, self.developed] {
+            let distance = limit - out;
+            if reach - distance.abs() <= EPS_VERTEX_MM {
+                continue;
+            }
+            let turn = (distance / reach).portable_acos();
+            for angle in [nearest - turn, nearest + turn] {
+                let angle = start + (angle - start).rem_euclid(TAU);
+                if angle < end {
+                    let (sin, cos) = angle.portable_sin_cos();
+                    found.push(
+                        center
+                            .translated(axes[0], radius * cos)
+                            .translated(axes[1], radius * sin),
+                    );
+                }
+            }
+        }
+        found
     }
 
     /// Whether the vertices of the wall's shape are those that the flat state
@@ -122,8 +153,6 @@ impl FlatState {
 }
 
 impl StoredShapes<'_> {
-    /// Compares `wall` with the unfolded shape that `object` stores, and gives
-    /// its flat state.
     pub(super) fn settle_unfolded(
         &self,
         object: &str,
@@ -163,8 +192,6 @@ impl StoredShapes<'_> {
         Ok(state)
     }
 
-    /// The number of the face of `shape` that edge `id` bounds on the side the
-    /// wall on `edge` turns to.
     fn face_towards(&self, shape: &str, id: &str, edge: &PlateEdge) -> Option<usize> {
         let face = self.edge_faces.get(id)?.iter().find(|face| {
             self.outward_normal(face)
@@ -174,8 +201,6 @@ impl StoredShapes<'_> {
             .find(|number| self.element(shape, "Face", *number) == Some(*face))
     }
 
-    /// Whether `shape` has no curved face but the wall of a hole through a sheet
-    /// with `normal`.
     fn is_flat(&self, shape: &str, normal: Vector3) -> bool {
         self.shape_faces.get(shape).is_some_and(|faces| {
             faces.iter().all(|face| {

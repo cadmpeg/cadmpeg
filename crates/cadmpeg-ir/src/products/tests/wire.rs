@@ -17,14 +17,12 @@ use crate::products::{
 };
 use crate::scalar::FiniteReal;
 
-/// The value reads, and writes back as the same JSON.
 fn reads_back<T: DeserializeOwned + Serialize>(wire: &Value) -> T {
     let value: T = json::from_value(wire.clone()).unwrap();
     assert_eq!(&json::to_value(&value).unwrap(), wire);
     value
 }
 
-/// The value is refused, and the refusal names `named`.
 fn refused<T: DeserializeOwned + std::fmt::Debug>(wire: Value, named: &str) {
     let text = wire.to_string();
     let error = json::from_value::<T>(wire).unwrap_err();

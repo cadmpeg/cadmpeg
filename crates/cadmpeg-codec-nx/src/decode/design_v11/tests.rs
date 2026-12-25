@@ -22,7 +22,6 @@ use crate::native::operation::{
     SketchEntityKind, SketchEntityRecord, SketchRecord, WaveSource,
 };
 
-/// The operation `key` of a feature history.
 pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Operation {
     Operation {
         id: FeatureId::mint(format!("nx:feature-history:feature#{key}")).expect("id"),
@@ -44,7 +43,6 @@ pub(super) fn sketch(key: &str) -> Operation {
     operation(key, "SKETCH", Definition::Sketch(record))
 }
 
-/// A native entity of a sketch.
 pub(super) fn entity(key: &str) -> SketchEntityRecord {
     SketchEntityRecord {
         id: SketchEntityId::mint(format!("nx:feature-history:sketch-entity#{key}")).expect("id"),
@@ -71,7 +69,6 @@ fn stated_root(ir: &mut CadIr) -> (ProductDefinitionId, bool) {
         .expect("root definition")
 }
 
-/// States `history` in `ir`, and returns the losses it charges.
 pub(super) fn project_history(ir: &mut CadIr, history: &History) -> Vec<LossNote> {
     let (definition, _) = stated_root(ir);
     let mut losses = Vec::new();
@@ -114,7 +111,6 @@ pub(super) fn project_history(ir: &mut CadIr, history: &History) -> Vec<LossNote
     losses
 }
 
-/// The design of one operation.
 fn stated(operation: Operation) -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.bodies = vec![body("1"), body("2")];
@@ -144,7 +140,6 @@ fn body(key: &str) -> Body {
     }
 }
 
-/// A model of `bodies` whose native namespace binds segment stream 1 to a body.
 fn ir_with_bound_segment(bodies: Vec<Body>) -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.bodies = bodies;
@@ -284,7 +279,6 @@ fn extrude_preserves_native_profile_and_output() {
     assert_eq!(feature.unstated, Some(Unstated::Members));
 }
 
-/// A Boolean whose target is `target`.
 fn combine_of(target: BodyOperand) -> Operation {
     operation(
         "combine",
@@ -522,9 +516,6 @@ fn parameter_of(key: &str) -> Dimension<cadmpeg_ir::scalar::Length> {
     Dimension::Parameter(ParameterId::mint(format!("nx:om-entry-0:parameter#{key}")).unwrap())
 }
 
-/// A use whose operand role is unread is an option of the operation under the
-/// use's own id. A use of no stated parameter charges a loss that names the
-/// feature.
 #[test]
 fn an_operation_binds_each_consumed_expression_and_charges_the_rest() {
     let mut source = operation("blend", "BLEND", Definition::EdgeBlend);
@@ -561,7 +552,6 @@ fn an_operation_binds_each_consumed_expression_and_charges_the_rest() {
     assert_eq!(design_findings(&ir), Vec::<String>::new());
 }
 
-/// Stored geometry keeps the expressions its operation consumes.
 #[test]
 fn stored_geometry_binds_each_consumed_expression() {
     let mut source = operation("brep", "BREP", Definition::StoredBrep);
@@ -583,8 +573,6 @@ fn stored_geometry_binds_each_consumed_expression() {
         .any(|loss| loss.code == NxLossCode::FeatureNativeValueOmitted.kind()));
 }
 
-/// A block size that a length expression gives is that expression's
-/// parameter, and the use is no option of the operation.
 #[test]
 fn a_block_size_is_the_parameter_its_expression_states() {
     use cadmpeg_ir::design::ops::swept::PrimitiveShape;
@@ -758,7 +746,6 @@ fn arrangements_are_positional_and_the_active_one_is_in_force() {
     assert_eq!(design_findings(&ir), Vec::<String>::new());
 }
 
-/// An occurrence under the arrangement in force holds its base placement.
 #[test]
 fn an_occurrence_under_the_arrangement_in_force_has_its_stored_placement() {
     use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
@@ -803,7 +790,6 @@ fn an_occurrence_under_the_arrangement_in_force_has_its_stored_placement() {
     );
 }
 
-/// The operation that states `source`, and whether the feature is marked.
 fn operation_of(source: Operation) -> (FeatureOperation, bool) {
     let ir = stated(source);
     let [feature] = ir.design.features.as_slice() else {
@@ -831,7 +817,6 @@ fn an_unknown_label_keeps_its_nx_kind() {
     );
 }
 
-/// A typed operation states its unread constructions as unread, with no mark.
 #[test]
 fn an_operation_of_unread_selections_is_typed() {
     use cadmpeg_ir::design::ops::datum::DatumElement;
@@ -852,7 +837,6 @@ fn an_operation_of_unread_selections_is_typed() {
     assert_eq!(extract.reversed, None);
 }
 
-/// A dimension with no unread form is absent, and the feature says so.
 #[test]
 fn an_operation_of_unread_dimensions_is_typed_and_marked() {
     for (definition, family) in [
@@ -876,8 +860,6 @@ fn an_operation_of_unread_dimensions_is_typed_and_marked() {
     }
 }
 
-/// Text states its characters and font and no placement, and the part charges
-/// its unread operands.
 #[test]
 fn a_text_operation_is_a_text_curve_of_unread_placement() {
     use cadmpeg_ir::design::ops::surface::CurveDefinition;
@@ -1020,7 +1002,6 @@ fn stored_geometry_whose_bodies_are_unread_is_marked() {
     assert_eq!(operation_of(snapshot), (stored(None), true));
 }
 
-/// A WAVE link keeps the handle of the source face that its cache names.
 #[test]
 fn a_wave_face_link_is_a_linked_stored_copy() {
     let source = WaveSource {
@@ -1064,8 +1045,6 @@ fn a_wave_face_link_with_unresolved_bodies_is_marked() {
     assert_eq!(json::to_value(link).unwrap(), json!({}));
 }
 
-/// A symbolic thread states the size its designation gives, and cuts no
-/// geometry.
 #[test]
 fn a_symbolic_thread_states_its_nominal_size() {
     use cadmpeg_ir::design::ops::dressup::StandardSize;
@@ -1114,9 +1093,6 @@ fn a_symbolic_thread_states_its_nominal_size() {
     assert!(marked, "an unread start, hand, and length");
 }
 
-/// A Boolean that a later operation follows picks its bodies in the state
-/// that enters it, also where the decoder finds them in the current geometry.
-/// The current body holds the name that the pick holds.
 #[test]
 fn a_body_operand_is_of_the_state_that_enters_its_operation() {
     let target = body("1");
@@ -1152,8 +1128,6 @@ fn a_body_operand_is_of_the_state_that_enters_its_operation() {
     assert_eq!(design_findings(&ir), Vec::<String>::new());
 }
 
-/// A hole whose axis line is read and whose entry is not lies on that line,
-/// with no drilling direction.
 #[test]
 fn a_hole_axis_is_a_coincidence_and_no_direction() {
     use cadmpeg_ir::design::ops::dressup::HolePositions;
@@ -1197,7 +1171,6 @@ fn a_hole_axis_is_a_coincidence_and_no_direction() {
     assert!(directed.direction.is_some());
 }
 
-/// The expression tree and the native evaluation survive a CADIR write.
 #[test]
 fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
     use cadmpeg_ir::design::edit::{evaluate, Value};

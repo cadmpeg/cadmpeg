@@ -295,30 +295,6 @@ fn schema_program_reads_its_identifier() {
     assert_eq!(program.identifiers[0].value, "Foo");
 }
 
-#[test]
-fn relation_signature_lists_only_in_parameters_as_inputs() {
-    let signature = "(#2_ : #Out Real,#1_ : #In Real) : VoidType\n";
-    let admitted = super::parse_relation_signature(signature).expect("valid relation signature");
-    assert_eq!(admitted.inputs[0].parameter, "#1_");
-}
-
-#[test]
-fn void_relation_signature_splits_into_output_and_void_type() {
-    let signature = super::LegacyRelationSignature {
-        inputs: Vec::new(),
-        result: super::LegacyRelationResult::Void {
-            output: super::LegacyRelationParameter {
-                parameter: "#2_".to_string(),
-                value_type: "Length".to_string(),
-            },
-        },
-    };
-    let (inputs, output, result_type) = signature.into_parts();
-    assert!(inputs.is_empty());
-    assert_eq!(output.expect("void relation has output").parameter, "#2_");
-    assert_eq!(result_type, "VoidType");
-}
-
 fn entity_ids(run: &LegacyEntityRun) -> Vec<u32> {
     run.identities()
         .map(|identity| identity.entity_id)
@@ -399,7 +375,6 @@ fn a_record_lead_depends_on_the_stream_version() {
     }
 }
 
-/// The native record of a run states a lead for each identity.
 #[test]
 fn an_early_version_stores_no_record_lead() {
     let mut run = Run::in_form(5, false, &[]);
@@ -421,7 +396,6 @@ fn an_early_version_stores_no_record_lead() {
         .is_empty());
 }
 
-/// The lead counts the names before the type token.
 #[test]
 fn a_record_lead_counts_the_names_that_follow_it() {
     let mut run = Run::new(&[]);
@@ -443,8 +417,6 @@ fn a_record_lead_counts_the_names_that_follow_it() {
     assert!(runs[0].records().expect("records").resolved);
 }
 
-/// The bytes `EA … 83` are a stamp and a head tail. The length `12` before them
-/// is no name, because its bytes are not printable.
 #[test]
 fn a_stamp_after_a_length_byte_of_a_value_is_no_identity() {
     let mut run = Run::new(&[]);
@@ -538,7 +510,6 @@ fn a_fragmented_run_reads_in_logical_order_at_its_file_offsets() {
     assert!(design.records[1].field("ResultOUT").is_some());
 }
 
-/// The second run has no stream header.
 #[test]
 fn the_runs_of_a_fragmented_stream_have_the_bounds_of_an_unbroken_stream() {
     let mut run = Run::new(&[]);
@@ -578,8 +549,6 @@ fn a_page_selector_is_a_record_stamp_and_a_byte_selector_is_none() {
     }
 }
 
-/// A directory that lists one fragmented stream many times holds the bytes of
-/// one.
 #[test]
 fn a_repeated_fragmented_stream_is_held_once() {
     let mut stream = CATALOG_OPEN.to_vec();

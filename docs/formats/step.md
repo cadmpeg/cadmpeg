@@ -406,7 +406,7 @@ subsidiary. An internal relative address is resolved from the directory of its
 referencing member and cannot address a file outside the archive. Archive
 member paths use `/`. The Part 21 ZIP profile uses stored or Deflate compression and excludes Unicode filename support.
 
-CADIR decision: the default recovery route rejects unsafe paths and duplicate names, and requires a readable root with matching size and CRC. Ancillary Unicode names, unsupported compression, encryption, and damaged local frames do not prevent that root from being decoded. A safely readable root with nonprofile compression is also recoverable. Each such recovery carries `step/container.member-noncanonical` and retains the exact central declaration as a source record. That code has strict floor Warning (CADIR §3.2), so a full strict decode rejects the archive. Container metadata records central names, compression, CRC, sizes and offsets; an unreadable local frame has no admitted payload offset.
+CADIR decision: the default recovery route rejects unsafe paths and duplicate names, and requires a readable root with matching size and CRC. Ancillary Unicode names, unsupported compression, encryption, and damaged local frames do not prevent that root from being decoded. A safely readable root with nonprofile compression is also recoverable. Each such recovery carries `step/container.member-noncanonical` and retains the exact central declaration as a source record. That code has strict floor Warning (CADIR §3.2), so a full strict decode rejects the archive. When the central directory does not read, the decoder reads the members from their local headers and charges `step/container.directory-recovered`, with the same strict floor. Container metadata records central names, compression, CRC, sizes and offsets; an unreadable local frame has no admitted payload offset.
 
 The STEP detector uses a bounded prefix. A medium-confidence ZIP result
 requires the prefix to parse as a ZIP archive whose central directory has an
@@ -949,12 +949,15 @@ member and cannot leave the archive root. The codec normalizes `.` components,
 processes `..` only
 while a parent member remains, rejects an absolute path, an empty path
 component, or traversal above the root, and treats a URI scheme or network-path
-reference as external. It checks the resulting member name against the archive
-central directory. Root ANCHOR forwarding is resolved before this member
-check. A resolved URI must name an anchor with the same fragment; the anchor
+reference as external. It replaces each `%XX` escape of the resulting path by
+its byte and checks the member name against the archive central directory. When
+no member has that name, it checks the path as written. Root ANCHOR forwarding
+is resolved before this member check. A resolved URI must name an anchor with the same fragment; the anchor
 item is the referenced entity or value, and a URI-valued anchor forwards the
 resolution again. If the target does not meet these rules, the Part 21 result
-is `$`. Subsidiary members remain resources and are not read into the root
+is `$`. The root exchange decodes, and
+`step/container.reference-unresolved` names each root reference whose URI
+resolves to no archive member. Subsidiary members remain resources and are not read into the root
 graph by the codec.
 
 CADIR decision: ZIP composition uses the operand
@@ -1489,6 +1492,10 @@ parameter direction. Uniform values are consecutive integers starting at
 each endpoint `degree + 1` times, and repeat each interior value once. Bezier
 values have endpoint multiplicity `degree + 1`, interior multiplicity `degree`,
 and a control count that forms an integral number of degree-sized spans.
+ISO 10303-42 admits a multiplicity of `degree + 1` at the two end knots only and
+of at most `degree` at an interior knot. The writer states an interior join of
+multiplicity `degree + 1` between two equal poles, or between two equal rows or
+columns of poles, as one pole and the multiplicity `degree`.
 Complex `B_SPLINE_CURVE` and `B_SPLINE_SURFACE` records use the same defaults
 when one of these subtype leaves is present. Rational weight aggregates have
 the same shape as their control-point aggregates.
@@ -1609,8 +1616,12 @@ branch increases the second select by one period when it is below the first;
 the reversed directed branch increases the first select by one period when it
 is below the second. The domain is `0..abs(t2-t1)` after that branch
 adjustment. A `TRIMMED_CURVE` whose basis is a `TRIMMED_CURVE` states its
-parameter selects on the local parameter `s` of that basis. The stored sense maps local parameters in the increasing or
-decreasing parent direction. A
+parameter selects on the local parameter `s` of that basis. The stored sense
+maps local parameters in the increasing or decreasing parent direction. These
+rules hold for the two-dimensional curve of a `PCURVE` too. A trimmed pcurve in
+CADIR keeps the parameter of its own basis, so the reader and the writer add the
+first select of each trim that its basis passes through. The selects are in the
+active plane-angle unit where that chain ends in a circle or an ellipse. A
 `CURVE_REPLICA` retains the complete parent relation, including a trim, and
 inherits the parent's parameter range and parameterization; its transformation
 changes model-space location and dimensions only. Deferred curve dependencies
@@ -2485,6 +2496,10 @@ these subtypes are `DUCTING_SYSTEM`, `INSTRUMENTATION_AND_CONTROL_SYSTEM`,
 `frame_of_reference` in its first four places. A plain
 `PRODUCT_DEFINITION_RELATIONSHIP` relates two definitions; it places no
 occurrence.
+ISO 10303-44 names the relating product definition of an assembly component
+usage the assembly. CADIR decision: a definition that a
+`NEXT_ASSEMBLY_USAGE_OCCURRENCE` relates as the parent has the kind `Assembly`,
+and each other definition has the kind `Part`.
 CADIR decision: each linked `PRODUCT_DEFINITION`, or linked instance of one of
 these subtypes, is one product-definition view. A subtype instance whose
 `formation` is unset links to no product and is no view. A product with one definition uses identity
@@ -2911,9 +2926,11 @@ indices address local points in listed order. A normal aggregate of length one
 applies to every local point; other normal aggregates align with the local
 point table.
 
-CADIR decision: a strip or fan row with fewer than three indices is invalid and
-is skipped. Valid rows in the same complex triangulated entity still transfer;
-the decoder does not invent a triangle from an invalid row.
+CADIR decision: a strip or fan row with fewer than three indices, or with a
+value that is no index, is invalid and is skipped, and
+`tessellation.row-invalid` reports it. Valid rows in the same complex
+triangulated entity still transfer; the decoder does not invent a triangle from
+an invalid row.
 `TESSELLATED_CURVE_SET` uses its `COORDINATES_LIST` and one-based `line_strips`
 indices to transfer each strip as a separate polyline carrier. The reader does
 not join strips or invent source parameters or a chordal bound.

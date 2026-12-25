@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Embedded mesh surface tests.
 
+use cadmpeg_ir::math::Vector3;
+
 use super::{triangles, Placement};
 
 #[test]
@@ -101,4 +103,30 @@ fn an_identity_placement_keeps_the_sign_of_a_zero_normal_component() {
         oriented.map(f64::to_bits),
         [-0.0, 0.6, -0.8].map(f64::to_bits)
     );
+}
+
+#[test]
+fn a_mirrored_placement_turns_the_corners_with_the_normal() {
+    let mirror = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0];
+    let turn = [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    for (rotation, scale, turns) in [
+        (turn, 2.0, false),
+        (turn, -1.0, true),
+        (mirror, 1.0, true),
+        (mirror, -2.0, false),
+    ] {
+        let placement = Placement {
+            rotation,
+            translation: [3.0, 4.0, 5.0],
+            scale,
+        };
+        assert_eq!(placement.turns_triangles(), turns);
+        let mut corners = [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        if turns {
+            corners.swap(1, 2);
+        }
+        let [a, b, c] = corners.map(|corner| Vector3::from(placement.apply(corner)));
+        let normal = Vector3::from(placement.orient([0.0, 0.0, 1.0]));
+        assert!((b - a).cross(c - a).dot(normal) > 0.0);
+    }
 }

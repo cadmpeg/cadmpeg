@@ -40,34 +40,20 @@ use super::mates::sides::MateSide;
 use super::mates::{MateAlignment, MateRecord};
 use super::METRES_TO_MILLIMETRES;
 
-/// Smallest admitted length of an axis or normal before it is normalised.
 const EPS_DIRECTION_LENGTH: f64 = 1e-12;
-/// Largest distance of a selection frame's translation from an occurrence's, in millimetres.
 const EPS_FRAME_TRANSLATION: f64 = 1e-6;
-/// Largest distance of a selection frame's axis from an occurrence's.
 const EPS_FRAME_ROTATION: f64 = 1e-9;
 
-/// The joint features of one mate list, and what their mapping left open.
 #[derive(Debug, Default)]
 pub(super) struct Joints {
     pub(super) features: Vec<Feature>,
-    /// Each joint with a connector that picks no resolved entity, with the
-    /// reason.
     pub(super) unresolved: Vec<String>,
-    /// Each joint whose connectors pick a face by the surface string that its
-    /// mate stores, which no face of a decoded body resolves.
     pub(super) faces_by_string: Vec<String>,
-    /// Each joint whose mapping applies an assumed reading, with the
-    /// assumption.
     pub(super) assumed: Vec<String>,
-    /// Each limit mate's joint, which states no bounds, with the bounds.
     pub(super) limits_unread: Vec<String>,
-    /// Each joint that states no value for a stored mate value, with the
-    /// value.
     pub(super) values_unread: Vec<String>,
 }
 
-/// One path from the root definition to an occurrence.
 struct Placed {
     steps: Vec<OccurrenceId>,
     names: Vec<String>,
@@ -76,13 +62,11 @@ struct Placed {
 }
 
 impl Placed {
-    /// The context of a pick in the occurrence at the end of the path.
     fn context(&self) -> PickContext {
         PickContext::Occurrence(self.steps.iter().cloned().collect())
     }
 }
 
-/// The occurrence paths below the root definition of an assembly.
 pub(super) struct Tree {
     paths: Vec<Placed>,
     by_name: Vec<usize>,
@@ -91,9 +75,6 @@ pub(super) struct Tree {
 }
 
 impl Tree {
-    /// Every path from `root` through the occurrences that `definitions`
-    /// own. A step that would revisit an occurrence of its own path ends
-    /// that path.
     pub(super) fn new(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         root: &ProductDefinitionId,
@@ -146,8 +127,6 @@ impl Tree {
         })
     }
 
-    /// The path a mate operand names as
-    /// `<instance>@<owner>[/<instance>@<owner>…]`.
     fn resolve(&self, instance: &str) -> Option<&Placed> {
         let names = instance
             .split('/')
@@ -203,7 +182,6 @@ impl Tree {
         found.next().is_none().then_some(first)
     }
 
-    /// The path of a root occurrence.
     fn root_occurrence(&self, occurrence: &OccurrenceId) -> Option<&Placed> {
         self.roots.get(occurrence).map(|&index| &self.paths[index])
     }
@@ -223,7 +201,6 @@ fn placed(path: &[&Occurrence]) -> Placed {
     }
 }
 
-/// The geometric kind of a mated entity's reference geometry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EntityKind {
     Plane,
@@ -258,7 +235,6 @@ impl EntityKind {
     }
 }
 
-/// One mated entity, as the walk read it.
 struct Operand<'t> {
     /// The occurrence path, `None` for an entity of the assembly itself.
     path: Option<&'t Placed>,
@@ -338,9 +314,6 @@ fn normalised(vector: [f64; 3]) -> Option<[f64; 3]> {
 }
 
 impl Operand<'_> {
-    /// The transform from assembly coordinates into the coordinates of the
-    /// definition the entity lies in: the identity for an entity of the
-    /// assembly.
     fn local(&self) -> Option<Transform> {
         match self.path {
             None if !self.lost => Some(Transform::identity()),
@@ -359,9 +332,6 @@ impl Operand<'_> {
         UnitVector3::normalized(self.local()?.apply_vector(Vector3::new(x, y, z))?.get())
     }
 
-    /// The pick of the entity: a native pick named by the entity's identity
-    /// text, with its cached geometry in the coordinates of its definition
-    /// as the witness, through the occurrence path of its component.
     fn pick(&self) -> Option<Picked> {
         let witness = Witness {
             point: self.local_point(),
@@ -388,9 +358,6 @@ impl Operand<'_> {
         })
     }
 
-    /// The connector of the entity: a plane, axis or point construction on
-    /// its pick, or the pick itself where `entity` is set or the kind has no
-    /// construction.
     fn connector(&self, entity: bool) -> JointConnector {
         let Some(pick) = self.pick() else {
             return JointConnector::Entity(unread());
@@ -438,7 +405,6 @@ impl Operand<'_> {
         }
     }
 
-    /// Whether the connector of the entity picks no resolved entity.
     fn unresolved(&self) -> bool {
         self.lost || self.kind == EntityKind::Other
     }
@@ -490,9 +456,6 @@ fn insert(options: &mut NativeOptions, name: &str, value: NativeOption) {
     }
 }
 
-/// The connector of a component that a mate record names, where the record
-/// gives no entity: a pick of the stored instance text through the occurrence
-/// it names, or an unread selection.
 fn component_connector(record: &MateRecord, index: usize, tree: &Tree) -> JointConnector {
     record
         .components
@@ -507,8 +470,6 @@ fn component_connector(record: &MateRecord, index: usize, tree: &Tree) -> JointC
         .unwrap_or_else(|| JointConnector::Entity(unread()))
 }
 
-/// The connector that picks what the stored text `name` names, in the
-/// occurrence at `path`.
 fn stored_pick(path: Option<&Placed>, name: &str) -> Option<JointConnector> {
     Some(JointConnector::Entity(named(vec![Picked {
         context: path.map(Placed::context),
@@ -517,8 +478,6 @@ fn stored_pick(path: Option<&Placed>, name: &str) -> Option<JointConnector> {
     }])))
 }
 
-/// The joint kind of a mate class, the connectors it relates, and whether
-/// its connectors are the picked entities themselves.
 enum Form {
     /// A width mate: two width faces and a tab.
     Width,
@@ -528,7 +487,6 @@ enum Form {
     Pairwise(Pairwise),
 }
 
-/// The joint kind of a mate that relates its first two entities.
 enum Pairwise {
     Coincident,
     Concentric,
@@ -583,9 +541,6 @@ impl Form {
     }
 }
 
-/// The joint feature of each mate record of `records`, one mate list in
-/// list order, with the walked mate of the same name from `walked` where the
-/// list was walked.
 pub(super) fn project(records: &[&MateRecord], walked: Option<&[V]>, tree: &Tree) -> Joints {
     let mut joints = Joints::default();
     let mut used = BTreeSet::new();
@@ -603,7 +558,6 @@ pub(super) fn project(records: &[&MateRecord], walked: Option<&[V]>, tree: &Tree
     joints
 }
 
-/// The feature identity of a mate record.
 pub(super) fn feature_id(record: &MateRecord) -> FeatureId {
     FeatureId::compose(
         &cadmpeg_ir::identity_namespace!("sldprt", "model", "feature"),
@@ -942,8 +896,6 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
     }
 }
 
-/// The entity of a concentric mate with three mated entities that is not
-/// one of its two axial entities, where exactly two are axial.
 fn concentric_third(form: &Form, operands: &[Operand<'_>]) -> Option<usize> {
     if !form.concentric() || operands.len() != 3 {
         return None;
@@ -961,11 +913,8 @@ fn native_kind(class: &str) -> JointKind {
     JointKind::Native(cadmpeg_core::nonblank_literal!("sldprt:{}", class))
 }
 
-/// The wrapper classes of a side that holds a face.
 const FACE_CLASSES: [&str; 2] = ["moPlaneRef_w", "moCylinderRef_w"];
 
-/// The connectors of `record`, where the record states two faces of two root
-/// components: each picks the face that its side names.
 fn face_connectors(record: &MateRecord, tree: &Tree) -> Option<[JointConnector; 2]> {
     let [first, second] = record.sides.as_slice() else {
         return None;
@@ -980,8 +929,6 @@ fn face_connectors(record: &MateRecord, tree: &Tree) -> Option<[JointConnector; 
     Some([connector(first)?, connector(second)?])
 }
 
-/// The occurrence and the surface string of a listed face side with one
-/// component.
 fn face<'a>(record: &'a MateRecord, side: &'a MateSide) -> Option<(&'a OccurrenceId, &'a str)> {
     let [instance] = side.instances.as_slice() else {
         return None;

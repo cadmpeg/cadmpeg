@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Why a feature, or an operand of it, is not read.
 
-/// A control that the history form of an operation cannot state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Control {
     PeerCombine,
-    HollowShell,
-    OutwardShell,
     LimitOffset,
     Draft,
     SecondDirection,
@@ -16,7 +13,6 @@ pub(crate) enum Control {
     SweepScale,
 }
 
-/// What a refusal is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Cause {
     Control(Control),
@@ -37,8 +33,6 @@ pub(crate) enum Cause {
     BooleanBodies,
     /// The work budget of a sweep path.
     PathBudget,
-    /// A control of a shell outside the stored and specified forms.
-    ShellForm,
     /// The sense of a negative revolve angle.
     NegativeAngle,
     /// A stored form with no decoder.
@@ -46,7 +40,6 @@ pub(crate) enum Cause {
     Other,
 }
 
-/// A value that is not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Refusal {
     pub(crate) reason: String,
@@ -69,7 +62,6 @@ impl Refusal {
         Self::new(Cause::Form, reason)
     }
 
-    /// The refusal with `context` before its reason.
     pub(super) fn within(mut self, context: &str) -> Self {
         self.reason = format!("{context}: {}", self.reason);
         self
@@ -100,5 +92,4 @@ impl std::fmt::Display for Refusal {
     }
 }
 
-/// The result of reading a value.
 pub(crate) type Reading<T> = Result<T, Refusal>;

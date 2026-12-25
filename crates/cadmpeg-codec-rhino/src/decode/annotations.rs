@@ -22,7 +22,6 @@ use crate::loss::{Diagnostics, RhinoLossCode};
 use crate::objects::ObjectDescriptor;
 use crate::views::layouts::{self, Space};
 
-/// A detail object whose border the document holds.
 pub(super) struct PendingDetail {
     source_order: usize,
     key: IdentityKey,
@@ -123,8 +122,6 @@ impl DecodeContext<'_> {
         Ok(())
     }
 
-    /// States the views of the decoded detail objects, then the sheets that
-    /// list them.
     pub(super) fn state_layouts(&mut self) -> Result<(), CodecError> {
         if !self.layouts.begin_stating() {
             return Ok(());
@@ -193,7 +190,6 @@ impl DecodeContext<'_> {
     }
 
     fn read_detail_view(&mut self, pending: &PendingDetail) -> Result<usize, FramingError> {
-        // The camera of a detail lies in model space.
         let scale = self
             .neutral_scale()
             .ok_or_else(|| FramingError::structural(pending.view.start, "no model unit"))?;
@@ -237,7 +233,6 @@ impl DecodeContext<'_> {
             )));
     }
 
-    /// Decodes dimension objects independently of shape carriers.
     pub(super) fn decode_dimensions(&mut self) -> Result<(), CodecError> {
         if !self.archive().is_chunked() {
             return Ok(());
@@ -393,8 +388,6 @@ impl DecodeContext<'_> {
         Ok(())
     }
 
-    /// Stores the text, leader, and text-dot objects, and states their
-    /// presentations. Returns the given-up objects.
     pub(super) fn state_annotations(&mut self) -> Result<Vec<GivenUpPart>, CodecError> {
         let ctx = self.expand.ctx();
         let installed = crate::annotations::install(

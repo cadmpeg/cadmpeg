@@ -61,12 +61,10 @@ pub(crate) fn b2_plane_carrier_stream() -> Vec<u8> {
 }
 
 pub(crate) fn planar_two_edge_sheet(owner_token: u8) -> Vec<u8> {
-    // Class-27 spatial implicit-Y plane.
     let mut bytes = vec![0xb2, 0x03, 0x27, 0x3a, 0x05, 0xb4, 0xd8];
     for value in [0.0, 0.0, 0.0, 0.0, 1.0, -1.0, 1.0] {
         bytes.extend_from_slice(&le_f64(value));
     }
-    // Two parameter curves with v(t) = ±t(1 − t) and common endpoints.
     for bend in [1.0, -1.0] {
         bytes.extend(a5_pcurve_stream_with_jets(
             0x1234,
@@ -75,10 +73,8 @@ pub(crate) fn planar_two_edge_sheet(owner_token: u8) -> Vec<u8> {
             [[0.0; 2], [-2.0 * bend; 2]],
         ));
     }
-    // Class-61 singleton with a reversed occurrence, followed by its face.
     bytes.extend([0xb2, 0x03, 0x61, 0x05, 0x05, 0x81, 0x03, 0x00, 0x03, 0x03]);
     bytes.extend([0xb2, 0x03, 0x5f, 0x04, 0x05, 0x82, 0x03, 0x03, 0x05]);
-    // The owner token encodes the complement for the two edge rows.
     bytes.extend([
         0xb2,
         0x03,
@@ -91,7 +87,6 @@ pub(crate) fn planar_two_edge_sheet(owner_token: u8) -> Vec<u8> {
         0x0b,
         owner_token,
     ]);
-    // Vertex references [1, 2] and [4, 3] pair in the same order at sum 5.
     bytes.extend([
         0xb2, 0x03, 0x5e, 0x06, 0x05, 0x01, 0x05, 0x09, 0x01, 0x01, 0x01,
     ]);
@@ -601,10 +596,7 @@ pub(crate) fn b2_revolution_stream() -> Vec<u8> {
     payload[0] = 0x0a;
     payload[1..3].copy_from_slice(&0x1234u16.to_le_bytes());
     let frame = [
-        1.0f64, 2.0, 3.0, // origin
-        1.0, 0.0, 0.0, // first basis
-        0.0, 1.0, 0.0, // second basis
-        0.0, 0.0, 1.0, // axis
+        1.0f64, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
     ];
     for (index, value) in frame.into_iter().enumerate() {
         payload[3 + 8 * index..11 + 8 * index].copy_from_slice(&le_f64(value));
@@ -661,6 +653,11 @@ pub(crate) fn b2_torus_stream() -> Vec<u8> {
 }
 
 pub(crate) fn b2_sphere_stream() -> Vec<u8> {
+    b2_sphere_stream_with_chart_radius(5.0)
+}
+
+/// The sphere of radius 5 whose angles are stored times `chart_radius`.
+pub(crate) fn b2_sphere_stream_with_chart_radius(chart_radius: f64) -> Vec<u8> {
     let mut record = vec![0xb2, 0x03, 0x2a, 152, 0x05];
     let mut values = [0.0f64; 19];
     values[0..3].copy_from_slice(&[1.0, 2.0, 3.0]);
@@ -669,8 +666,8 @@ pub(crate) fn b2_sphere_stream() -> Vec<u8> {
     values[9..12].copy_from_slice(&[0.0, 0.0, 5.0]);
     values[12] = 5.0;
     values[13..17].copy_from_slice(&[-2.0, 4.0, -1.0, std::f64::consts::FRAC_PI_2]);
-    values[17] = values[12];
-    values[18] = values[12] * ((values[13] + values[14]) * 0.5 - std::f64::consts::PI);
+    values[17] = chart_radius;
+    values[18] = chart_radius * ((values[13] + values[14]) * 0.5 - std::f64::consts::PI);
     for value in values {
         record.extend_from_slice(&le_f64(value));
     }
@@ -741,7 +738,6 @@ pub(crate) fn b2_topology_edge_run_stream() -> Vec<u8> {
     let mut bytes = b2_edge_block_stream();
     bytes.extend_from_slice(&[0xb2, 0x03, 0x06, 0x04, 0x05, 0x82, 5, 9, 0x84]);
     bytes.extend_from_slice(&[0xb2, 0x03, 0x06, 0x04, 0x05, 0x82, 9, 13, 0x88]);
-    // Curve 3 follows use references (1, 2), (2, 3); endpoint selectors are (2, 1).
     bytes.extend_from_slice(&[
         0xb2, 0x03, 0x5e, 0x0a, 0x05, 0x0d, 0x08, 0x79, 0x03, 0x08, 0x7f, 0x03, 0x09, 0x05, 0x21,
     ]);
@@ -892,8 +888,6 @@ pub(crate) fn inner_no_directory_b2_catpart() -> Vec<u8> {
     file
 }
 
-/// A pcurve payload over `support_ref`: the line from (0, 0) to (1, 0) in the
-/// parameters of the support.
 pub(crate) fn uv_line_payload(support_ref: u8) -> Vec<u8> {
     let mut out = vec![support_ref, 0x00, 0x00];
     for v in [0.0_f64, 0.0, 1.0, 0.0, 0.0, 1.0] {

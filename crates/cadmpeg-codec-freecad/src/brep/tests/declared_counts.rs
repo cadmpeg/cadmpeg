@@ -3,10 +3,11 @@
 
 use cadmpeg_core::CodecError;
 
-use super::super::{
-    normalize_periodic_surface, parse_binary_surface, parse_knots, parse_nurbs_curve,
-    parse_nurbs_curve2d, parse_nurbs_surface, BinaryCursor, TextCurve2d, TextLexer,
+use super::super::geometry_records::{
+    normalize_periodic_surface, read_curve, read_curve2d, read_knots, read_surface,
 };
+use super::super::record_source::{BinaryCursor, TextLexer};
+use super::super::TextCurve2d;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 
@@ -122,15 +123,12 @@ fn binary_knots_number_at_most_their_maximum() {
         bytes.extend_from_slice(&knot.to_le_bytes());
         bytes.extend_from_slice(&multiplicity.to_le_bytes());
     }
-    let knots = BinaryCursor::new(&bytes)
-        .expanded_knots(3, 5, "binary B-spline")
-        .expect("five knots");
+    let knots = read_knots(&mut BinaryCursor::new(&bytes), 3, 1, 5).expect("five knots");
     assert_eq!(knots.len(), 5);
-    let error = BinaryCursor::new(&bytes)
-        .expanded_knots(3, 4, "binary B-spline")
-        .expect_err("five knots past four");
+    let error =
+        read_knots(&mut BinaryCursor::new(&bytes), 3, 1, 4).expect_err("five knots past four");
     assert!(
-        is_malformed(&error, "binary B-spline knot multiplicities exceed 4"),
+        is_malformed(&error, "B-spline knot multiplicities exceed 4"),
         "{error}"
     );
 }
@@ -138,10 +136,9 @@ fn binary_knots_number_at_most_their_maximum() {
 #[test]
 fn text_knots_number_at_most_their_maximum() {
     let tokens = ["0", "2", "0.5", "1", "1", "2"];
-    let knots = parse_knots(&mut TextLexer::new(&tokens.join(" ")), 3, 1, 5, "B-spline")
-        .expect("five knots");
+    let knots = read_knots(&mut TextLexer::new(&tokens.join(" ")), 3, 1, 5).expect("five knots");
     assert_eq!(knots.len(), 5);
-    let error = parse_knots(&mut TextLexer::new(&tokens.join(" ")), 3, 1, 4, "B-spline")
+    let error = read_knots(&mut TextLexer::new(&tokens.join(" ")), 3, 1, 4)
         .expect_err("five knots past four");
     assert!(
         is_malformed(&error, "B-spline knot multiplicities exceed 4"),
@@ -151,7 +148,6 @@ fn text_knots_number_at_most_their_maximum() {
 
 #[test]
 fn unpadded_surface_grid_above_two_million_poles_is_kept() {
-    // Degree one in both directions: two u poles and 1,000,001 v poles.
     let v_poles = 1_000_001;
     let clamped = |poles: usize| {
         let mut knots = vec![FiniteReal::ZERO];
@@ -177,45 +173,44 @@ fn unpadded_surface_grid_above_two_million_poles_is_kept() {
 
 #[test]
 fn curve_with_surplus_knots_is_malformed() {
-    // Degree one, two poles, three knots of multiplicities 2, 1 and 2.
     let tokens = [
-        "0", "0", "1", "2", "3", "0", "0", "0", "1", "1", "1", "0", "2", "0.5", "1", "1", "2",
+        "7", "0", "0", "1", "2", "3", "0", "0", "0", "1", "1", "1", "0", "2", "0.5", "1", "1", "2",
     ];
     let error =
-        parse_nurbs_curve(&mut TextLexer::new(&tokens.join(" "))).expect_err("surplus knots");
+        read_curve(&mut TextLexer::new(&tokens.join(" ")), 0, 1).expect_err("surplus knots");
     assert!(matches!(error, CodecError::Malformed(_)), "{error}");
 }
 
 #[test]
 fn parameter_curve_keeps_surplus_knots_for_the_transfer_to_refuse() {
-    // Degree one, two poles, three knots of multiplicities 2, 1 and 2.
     let tokens = [
-        "0", "0", "1", "2", "3", "0", "0", "1", "1", "0", "2", "0.5", "1", "1", "2",
+        "7", "0", "0", "1", "2", "3", "0", "0", "1", "1", "0", "2", "0.5", "1", "1", "2",
     ];
     let text = tokens.join(" ");
     let mut cursor = TextLexer::new(&text);
-    let curve = parse_nurbs_curve2d(&mut cursor).expect("the record is read");
+    let curve = read_curve2d(&mut cursor, 0, 1).expect("the record is read");
     assert!(cursor.is_empty(), "every knot record is read");
-    let knots = curve
+    let TextCurve2d::Nurbs(spline) = &curve else {
+        panic!("expected a B-spline, found {curve:?}");
+    };
+    let knots = spline
         .knots
         .iter()
         .map(|knot| knot.get())
         .collect::<Vec<_>>();
     assert_eq!(knots, [0.0, 0.0, 0.5, 1.0, 1.0]);
     let refused = crate::test_support::with_default_context(|ctx| {
-        crate::topology_transfer::pcurve_geometry(ctx, &TextCurve2d::Nurbs(curve)).is_err()
+        crate::topology_transfer::pcurve_geometry(ctx, &curve).is_err()
     });
     assert!(refused, "the transfer refuses the pcurve");
 }
 
 #[test]
 fn surface_with_an_empty_pole_grid_is_malformed_before_its_knots() {
-    // Degrees one, five u poles, no v poles.
     let tokens = [
-        "0", "0", "0", "0", "1", "1", "5", "0", "2", "0", "0", "2", "1", "2",
+        "9", "0", "0", "0", "0", "1", "1", "5", "0", "2", "0", "0", "2", "1", "2",
     ];
-    let error =
-        parse_nurbs_surface(&mut TextLexer::new(&tokens.join(" "))).expect_err("empty grid");
+    let error = read_surface(&mut TextLexer::new(&tokens.join(" ")), 0, 1).expect_err("empty grid");
     assert!(is_malformed(&error, "pole grid is empty"), "{error}");
 
     let mut bytes = vec![9, 0, 0, 0, 0];
@@ -227,7 +222,7 @@ fn surface_with_an_empty_pole_grid_is_malformed_before_its_knots() {
     bytes.extend_from_slice(&0_f64.to_le_bytes());
     bytes.extend_from_slice(&17_i32.to_le_bytes());
     bytes.resize(bytes.len() + 16, 0);
-    let error = parse_binary_surface(&mut BinaryCursor::new(&bytes), 0).expect_err("empty grid");
+    let error = read_surface(&mut BinaryCursor::new(&bytes), 0, 1).expect_err("empty grid");
     assert!(is_malformed(&error, "pole grid is empty"), "{error}");
 }
 

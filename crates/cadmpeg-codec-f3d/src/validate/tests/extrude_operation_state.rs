@@ -8,7 +8,6 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 const CONFLICT: &str = "Fusion Design Extrude operation conflicts with its body operands";
 
-/// An Extrude with `operation`, no body operand group, and the given state.
 fn extrude(
     operation: DesignExtrudeOperation,
     history_state_id: Option<i64>,
@@ -83,8 +82,6 @@ fn new_body_extrude_has_no_body_operands_in_either_state() {
     }
 }
 
-/// The Extrude of `extrude` with the closed group of `role` and the unclosed
-/// group record 20.
 fn with_closed_and_unclosed(
     mut native: crate::native::F3dNative,
     role: crate::records::topology::construction::DesignConstructionOperandRole,

@@ -69,8 +69,6 @@ fn profile_roster_construction_axis_test(
     Some((axis.origin, axis.direction.into()))
 }
 
-/// The source of the axis that [`profile_roster_construction_axis`] takes from
-/// `lane`'s markers.
 fn profile_axis_source_test(
     lane: &FeatureInputLane,
     profile_native: &str,
@@ -318,8 +316,6 @@ fn ten_scalar_axis_reference_rejects_invalid_records() {
     }
 }
 
-/// The axis line ends at the start plus the length times the direction; two
-/// records of one axis with different lengths state no end.
 #[test]
 fn axis_reference_states_the_end_of_its_line_where_its_records_agree() {
     use crate::test_support::history::revolution_axis_reference;
@@ -396,14 +392,12 @@ fn revolution_binds_the_profile_and_axis_of_a_ten_scalar_line_reference() {
     assert!(notes.is_empty(), "{notes:?}");
 }
 
-/// Writes a run of `count` handle markers at `at`.
 fn write_handles(payload: &mut [u8], at: usize, count: usize) {
     for marker in payload[at..at + 4 * count].chunks_exact_mut(4) {
         marker.copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
     }
 }
 
-/// Asserts that the line reference of the object after byte 32 places the axis.
 #[track_caller]
 fn assert_reads_axis(payload: &[u8], origin: Point3, direction: Vector3) {
     assert_eq!(
@@ -435,8 +429,6 @@ fn revolution_line_reference_inputs_decode_profile_owner_and_placed_axis() {
     payload[handles + 12..handles + 16].copy_from_slice(&[0; 4]);
     payload[handles + 16..handles + 20].copy_from_slice(&word(2).to_le_bytes());
     payload[handles + 73..handles + 77].copy_from_slice(&[0; 4]);
-    // Nine values: two zero values and a scalar, then the axis line. The
-    // first triple (0, 0, scalar) is not a point on the axis.
     write_values(
         &mut payload,
         handles + 20,
@@ -463,7 +455,6 @@ fn revolution_line_reference_inputs_decode_profile_owner_and_placed_axis() {
     write_source_cell(&mut payload, 64, word(1), token(0));
     write_handles(&mut payload, handles, 2);
     payload[handles + 12..handles + 16].copy_from_slice(&word(2).to_le_bytes());
-    // Eight values: one zero value and a scalar, then the axis line.
     write_values(
         &mut payload,
         handles + 16,
@@ -486,9 +477,6 @@ fn revolution_line_reference_inputs_decode_profile_owner_and_placed_axis() {
     );
 }
 
-/// The u16 after the class token of the source cell is the position of the
-/// axis line among the line records of the profile sketch; two cells that
-/// name different positions name no line.
 #[test]
 fn revolution_line_reference_source_cell_names_the_axis_line() {
     let record = |line: u16| {
@@ -549,8 +537,6 @@ fn revolution_line_reference_inputs_decode_declared_pre_handle_address() {
     payload[source + 28..source + 32].copy_from_slice(&word(6).to_le_bytes());
     write_handles(&mut payload, handles, 2);
 
-    // Seven values, the scalar and the axis line whose last value is zero,
-    // end one zero byte before the class declaration.
     write_values(
         &mut payload,
         handles + 24,
@@ -602,8 +588,6 @@ fn revolution_line_reference_inputs_decode_declared_three_handle_layouts() {
         Point3::new(0.0, mm(9), 0.0),
         Vector3::new(0.0, 0.0, 1.0),
     );
-    // The record holds ten values: the class declaration follows one zero
-    // byte after a tenth zero value, so the axis line is the last six.
     assert_reads_axis(
         &make_payload(false),
         Point3::new(0.0, 0.0, 0.0),
@@ -627,8 +611,6 @@ fn revolution_line_reference_inputs_decode_extended_two_handle_layouts() {
         &[0.0, 0.0, 0.0, length(11), 0.0, 0.0, 0.0, 1.0],
     );
     declared[handles + 89..handles + 93].copy_from_slice(CLASS_MARKER);
-    // Ten values end one zero byte before the class declaration: two
-    // zero values follow the eight written here.
     assert_reads_axis(
         &declared,
         Point3::new(0.0, 0.0, 0.0),
@@ -690,14 +672,10 @@ fn revolution_line_reference_inputs_decode_declared_post_handle_address() {
     );
 }
 
-/// A two-handle record with the pre-handle words `0`, `1`, `1`: its scalar
-/// record at handle `+16` holds `[source cell ... handles, 0, address]`
-/// followed by eight or nine values and one zero byte before the next class.
 fn two_handle_axis_payload(values: &[f64]) -> Vec<u8> {
     two_handle_axis_payload_padded(values, 1)
 }
 
-/// [`two_handle_axis_payload`] with `padding` zero bytes before the next class.
 fn two_handle_axis_payload_padded(values: &[f64], padding: usize) -> Vec<u8> {
     let mut payload = vec![0; 320];
     let handles = 128;
@@ -716,8 +694,6 @@ fn two_handle_axis_payload_padded(values: &[f64], padding: usize) -> Vec<u8> {
 
 #[test]
 fn two_handle_axis_record_takes_nine_values_over_eight() {
-    // Nine values whose last is zero also end an eight-value read in zero
-    // bytes before the class declaration.
     let nine = two_handle_axis_payload(&[0.0, 0.0, length(5), 0.0, 0.0, 0.0, -1.0, 0.0, 0.0]);
     assert_reads_axis(
         &nine,
@@ -735,9 +711,6 @@ fn two_handle_axis_record_takes_nine_values_over_eight() {
 
 #[test]
 fn two_handle_eight_value_record_keeps_its_axis_before_long_zero_padding() {
-    // Sixteen zero bytes after an eight-value record also end a nine-value
-    // read; that read starts with a nonzero second value, so it is not the
-    // record.
     let values = [0.0, length(6), 0.0, -length(7), 0.0, 0.0, 1.0, 0.0];
     let expected = Some((
         SOURCE,
@@ -989,9 +962,6 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
         ))
     );
 
-    // The sketch marks two construction lines as its axis. The second line
-    // states no endpoints, so no record states which chord is the axis: the
-    // axis comes from the one line and no chord states it.
     lane.sketch_entities
         .push(marker("axis-two", 200, None, Some([0.05, 0.0195])));
     lane.sketch_entities[4].reclassify(SketchInputKind::LineOrCircle);
@@ -1470,10 +1440,6 @@ fn revolution_consumes_the_preceding_profile_object() {
     );
 }
 
-/// A profile object and a revolution object whose interval holds, at each
-/// handle offset, an `moLineRef_w` record without a source cell: two handle
-/// words, 24 zero bytes and a tail stating `point` (metres) and `direction`,
-/// with its zero byte before a class declaration.
 fn revolution_with_tail_records(
     records: &[(usize, [f64; 3], [f64; 3])],
 ) -> ([FeatureHistory; 1], FeatureInputLane) {
@@ -1491,8 +1457,6 @@ fn revolution_with_tail_records(
     revolution_with_payload(payload)
 }
 
-/// A profile object named at lane offset 100 and a revolution object named
-/// at offset 200, whose interval runs to the end of `payload`.
 fn revolution_with_payload(payload: Vec<u8>) -> ([FeatureHistory; 1], FeatureInputLane) {
     let feature = |id: &str, source: &str, class: &str| Feature {
         id: id.into(),
@@ -1592,8 +1556,6 @@ fn unread_line_reference_records_with_different_tails_give_no_axis() {
     assert!(note.message.ends_with("DI-86): revolution."));
 }
 
-/// Two references to different sketch lines state different axes. The first line is the axis, and
-/// the input tells that another one stands beside it.
 #[test]
 fn the_first_of_several_walked_lines_is_the_axis() {
     let (histories, lane) = revolution_with_tail_records(&[
@@ -1618,6 +1580,48 @@ fn the_first_of_several_walked_lines_is_the_axis() {
         assert_eq!(input.first_of_several, several);
         let axis = input.axis.as_ref().expect("the first line");
         assert_eq!(Vector3::from(axis.direction), Vector3::new(0.0, 0.0, -1.0));
+    }
+}
+
+/// The object of a revolved surface holds its reverse byte in its own data.
+#[test]
+fn the_data_of_a_revolved_surface_state_its_turn_sense() {
+    use crate::resolved_features::turn_sense::TurnSense;
+    let held = [0.01, 0.0, length(9), 0.0, 0.0, 0.0, -1.0];
+    let (mut histories, lane) =
+        revolution_with_tail_records(&[(300, [0.0, length(9), 0.0], [0.0, 0.0, -1.0])]);
+    let revolution = histories[0].features.iter_mut();
+    let mut revolution = revolution.filter(|feature| feature.id == "revolution");
+    revolution.next().unwrap().input_class = Some("moRevolvRefSurf_c".to_owned());
+    for (turns, sense) in [
+        (vec![(280, 0)], Some(TurnSense::Stored)),
+        (vec![(280, 1)], Some(TurnSense::Reversed)),
+        (vec![], None),
+        (vec![(280, 0), (290, 1)], None),
+    ] {
+        let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+        exact.insert_lines(
+            "lane",
+            vec![crate::carchive::reader::WalkedLine {
+                at: 300,
+                sketch: 23,
+                slot: 0,
+                held,
+            }],
+        );
+        exact.insert_surface_turns("lane", turns);
+        let lanes = std::slice::from_ref(&lane);
+        let mut revolutions = super::revolution_inputs(&histories, lanes, None);
+        revolutions.add_walked_axes(&histories, lanes, &exact);
+        let input = &revolutions.inputs["revolution"];
+        assert_eq!(input.sense, sense);
+        let turned = input.turned_axis().expect("the axis").direction;
+        let z = if sense == Some(TurnSense::Reversed) {
+            1.0
+        } else {
+            -1.0
+        };
+        assert_eq!(Vector3::from(turned), Vector3::new(0.0, 0.0, z));
     }
 }
 
@@ -1665,8 +1669,6 @@ fn temporary_axis_handles_are_not_read_as_a_line_reference_tail() {
     assert!(notes.is_empty(), "{notes:?}");
 }
 
-/// [`revolution_with_tail_records`] of one tail axis along `direction`, with
-/// a turn block whose reverse byte is `reverse` at lane offset 220.
 fn revolution_turning(
     direction: [f64; 3],
     reverse: Option<u8>,

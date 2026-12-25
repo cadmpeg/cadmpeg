@@ -43,8 +43,6 @@ fn subdivision_count_skips_a_span_past_max_subdivisions() {
     assert_one_densification_loss(&work);
 }
 
-/// A triangle bounded by a NURBS with optional `weights` and a line, so its
-/// boundary is a certified loop, and optionally a circle inside it.
 fn spline_triangle_sketch(
     weights: Option<Vec<f64>>,
     with_circle: bool,
@@ -159,9 +157,6 @@ fn region_containing_points_resolves_a_circle_inside_a_certified_loop() {
     assert!(work.losses().is_empty());
 }
 
-/// A near-zero interior weight leaves the triangle unchanged but makes the
-/// rational speed bound so large that a span needs more than
-/// `MAX_SUBDIVISIONS` tubes.
 #[test]
 fn region_containing_points_skips_a_near_degenerate_nurbs_past_max_subdivisions() {
     let (sketch, entities) = spline_triangle_sketch(Some(vec![1.0, 1.0e-9, 1.0]), true);
@@ -215,7 +210,6 @@ fn square_corners() -> [Point2; 4] {
     ]
 }
 
-/// A square of four lines in a sketch with no profile loops.
 fn square_sketch() -> (Sketch, Vec<SketchEntity>) {
     let sketch_id = SketchId::mint("synthetic:test:id#shared-square").unwrap();
     let corners = square_corners();
@@ -245,9 +239,6 @@ fn square_sketch() -> (Sketch, Vec<SketchEntity>) {
     (sketch, entities)
 }
 
-/// The region of each of three lookups of the square's corners, the
-/// arrangement work left, and the loss messages, with the lookups inside one
-/// shared arrangement when `shared` holds.
 fn square_lookups(
     limit: usize,
     shared: bool,
@@ -283,10 +274,6 @@ fn square_lookups(
     (regions, work.arrangement.remaining(), losses)
 }
 
-/// Three lookups of the square's region, each inside its own
-/// [`ProfileGeometryWork::reusing_arrangement`] call, all inside one
-/// [`ProfileGeometryWork::sharing_arrangements`] call that holds the sketch
-/// and its entities.
 fn square_scoped_lookups(limit: usize) -> (Vec<Option<SketchProfileRegion>>, usize, Vec<String>) {
     let (sketch, entities) = square_sketch();
     let corners = square_corners();
@@ -316,10 +303,6 @@ fn square_scoped_lookups(limit: usize) -> (Vec<Option<SketchProfileRegion>>, usi
     (regions, work.arrangement.remaining(), losses)
 }
 
-/// Three selections, each one lookup of the square's region, with each
-/// lookup inside its own [`ProfileGeometryWork::reusing_arrangement`] call
-/// inside one [`ProfileGeometryWork::sharing_arrangements`] call when
-/// `shared` holds.
 fn square_selections(
     limit: usize,
     shared: bool,
@@ -363,8 +346,6 @@ fn square_selections(
     (regions, work.arrangement.remaining(), losses)
 }
 
-/// Three lookups that share one build answer at every limit, charge the
-/// build once, and state what three builds state when the limit holds none.
 fn assert_shared_lookups_charge_one_build(
     shared: impl Fn(usize) -> (Vec<Option<SketchProfileRegion>>, usize, Vec<String>),
     own: impl Fn(usize) -> (Vec<Option<SketchProfileRegion>>, usize, Vec<String>),
@@ -469,8 +450,6 @@ fn entity_lookups_follow_the_entities_of_each_call() {
         found(&work, &entities),
         Some(std::ptr::from_ref(&entities[1]).addr())
     );
-    // A reordered slice at the same address, with the same length and the
-    // same first and last entities, answers from its own order.
     entities.swap(1, 2);
     assert_eq!(
         found(&work, &entities),
@@ -489,8 +468,6 @@ fn entity_lookups_follow_the_entities_of_each_call() {
     assert_eq!(shared, linear);
 }
 
-/// Two selections over one sketch inside one `sharing_arrangements` call,
-/// each testing whether `point` lies in a profile region.
 fn shared_region_selections(
     nurbs_weights: Option<Vec<f64>>,
     rational: bool,
@@ -569,4 +546,46 @@ fn selection_forks_wait_for_the_selection_that_closes_an_open_flag() {
         assert_eq!(work.piece_partition_assumed_selections.get(), 1);
         assert!(work.forks(2).is_some());
     });
+}
+
+/// Each assumption counts the selections that made it, under its own code.
+#[test]
+fn each_selection_assumption_is_charged_under_its_own_code() {
+    type Note = fn(&ProfileGeometryWork);
+    let cases: [(Note, F3dLossCode); 5] = [
+        (
+            ProfileGeometryWork::note_piece_partition_assumed,
+            F3dLossCode::FeatureProfilePiecePartitionAssumed,
+        ),
+        (
+            ProfileGeometryWork::note_shortest_loop_assumed,
+            F3dLossCode::FeatureProfileShortestLoopAssumed,
+        ),
+        (
+            ProfileGeometryWork::note_later_curve_boundary_assumed,
+            F3dLossCode::FeatureProfileLaterCurveBoundaryAssumed,
+        ),
+        (
+            ProfileGeometryWork::note_revolve_axis_side_assumed,
+            F3dLossCode::FeatureProfileRevolveAxisSideAssumed,
+        ),
+        (
+            ProfileGeometryWork::note_crossing_runs_assumed,
+            F3dLossCode::FeatureProfileCrossingRunsAssumed,
+        ),
+    ];
+    for (note, code) in cases {
+        let work = super::local_profile_work();
+        note(&work);
+        work.finish_selection();
+        work.finish_selection();
+        note(&work);
+        work.finish_selection();
+        let losses = work.losses();
+        let [loss] = losses.as_slice() else {
+            panic!("one {code:?}: {losses:?}");
+        };
+        assert_eq!(loss.code, code.kind());
+        assert!(loss.message.starts_with("2 "), "{}", loss.message);
+    }
 }

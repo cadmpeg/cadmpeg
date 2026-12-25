@@ -446,9 +446,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                 };
                 let Some(geometry) = super::consolidated_jet_pcurve(
                     &jet,
-                    &super::ConsolidatedCarrierChart::Sphere {
-                        construction_radius: sphere.construction_radius.get(),
-                    },
+                    &super::ConsolidatedCarrierChart::Sphere { sphere: &sphere },
                     refusal,
                 ) else {
                     result.unresolved_source_uses += 1;

@@ -4,7 +4,6 @@
 use super::fixed_parameters::DesignFixedChamferParameters;
 use serde::{Deserialize, Serialize};
 
-/// Operation data of a `Chamfer` scope: fixed scalar lanes or the chamfer sets of its prefix.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct DesignChamferScope {
     pub(crate) fixed: Option<DesignFixedChamferParameters>,
@@ -38,7 +37,6 @@ pub(crate) struct DesignChamferSetList {
 }
 
 impl DesignChamferSetList {
-    /// Number of entries in the prefix entry run.
     pub(crate) fn entry_count(&self) -> Option<u32> {
         u32::try_from(self.entry_keys.len()).ok()
     }
@@ -183,15 +181,11 @@ pub(crate) enum DesignChamferSetSpec {
     },
 }
 
-mod identity_rewrite;
-
 /// The parts of a chamfer set frame that the versions of the set class and of
 /// the item base type select.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ChamferSetLayout {
-    /// The reversal byte after the tangent-chain byte.
     pub(crate) reversal_byte: bool,
-    /// The byte of value 1 after the set number.
     pub(crate) item_byte: bool,
 }
 
@@ -219,13 +213,9 @@ impl ChamferSetLayout {
         },
     ];
 
-    /// The length of the frame of `set` in this layout.
     pub(crate) fn frame_length(self, set: &DesignChamferSet) -> u64 {
         const REFERENCE: u64 = 11;
-        // The first owner, the auxiliary record and the scope.
         const REQUIRED: u64 = 3 * REFERENCE;
-        // The specification kind, a zero byte, the set number, the two flags
-        // and a zero byte.
         const VALUES: u64 = 4 + 1 + 4 + 2 + 1;
         let (angle, second) = match set.spec {
             DesignChamferSetSpec::EqualDistance { .. } => (false, false),

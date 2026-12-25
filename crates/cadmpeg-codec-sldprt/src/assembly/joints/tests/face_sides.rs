@@ -20,7 +20,6 @@ fn face_side(class: &str, instance: &str, surface: &str) -> MateSide {
     }
 }
 
-/// A mate of a face of `Shaft-1` and a face of `Bush-1`.
 fn record(class: &str) -> MateRecord {
     MateRecord {
         sides: vec![
@@ -35,7 +34,6 @@ fn kind_of(record: &MateRecord) -> JointKind {
     only(&joints(record, None)).1.kind.clone()
 }
 
-/// The occurrence path and the native name of a connector's pick.
 fn picked(connector: &JointConnector) -> (Vec<String>, String) {
     let pick = pick(connector);
     let name = pick.native.as_ref().expect("a native name");

@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::GivenUpPart;
@@ -13,10 +14,10 @@ use serde::Serialize;
 
 use crate::container::Scan;
 use crate::instances::{DefinitionKind, LinkSource, UnitDetail};
+use crate::objects::ObjectRecord;
 use crate::settings::UnitBinding;
 use crate::wire::Uuid;
 
-/// The root definition: the model the file holds at its top.
 pub(crate) fn root_definition_id() -> cadmpeg_ir::ids::ProductDefinitionId {
     cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("rhino", "model", "product-definition"),
@@ -170,8 +171,6 @@ fn external_record(definition_uuid: Uuid, link: &LinkSource) -> Option<ExternalR
     })
 }
 
-/// Installs the source product graph without requiring occurrence expansion,
-/// and returns the given-up occurrence objects.
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -179,16 +178,12 @@ pub(crate) fn install(
     ir: &mut CadIr,
 ) -> Result<Vec<GivenUpPart>, CodecError> {
     let mut given_up = Vec::new();
-    let mut object_records = HashMap::<Uuid, Vec<(usize, String)>>::new();
-    for (source_order, object) in scan.objects.iter().enumerate() {
-        if let Some(identity) = object.identity() {
-            let rows = object_records.entry(identity.object_id).or_default();
-
-            rows.push((
-                source_order,
-                format!("rhino:object:record#{source_order:06}"),
-            ));
-        }
+    let mut object_records = HashMap::<Uuid, Vec<UnknownId>>::new();
+    for identity in scan.objects.iter().filter_map(ObjectRecord::identity) {
+        object_records
+            .entry(identity.object_id)
+            .or_default()
+            .push(identity.record_id());
     }
 
     let mut definitions = Vec::new();
@@ -206,7 +201,7 @@ pub(crate) fn install(
             .filter_map(|id| object_records.get(id))
             .filter(|matches| matches.len() == 1)
         {
-            links.push(matches[0].1.clone());
+            links.push(matches[0].to_string());
         }
         if let Some(id) = &external_id {
             links.push(id.to_owned());
@@ -275,7 +270,7 @@ pub(crate) fn install(
                     error.cause(),
                     format_args!(
                         "product occurrence {} at offset {} (class {}) could not be transferred: {error}",
-                        identity.source_id, object.range.start, object.class_uuid
+                        identity.record_id(), object.range.start, object.class_uuid
                     ),
                 )?);
                 continue;
@@ -283,22 +278,13 @@ pub(crate) fn install(
         };
         let transform = OccurrenceTransform::from_source(reference.transform(), binding);
         let definition = definition_id(reference.definition_id());
-        let object_record = format!("rhino:object:record#{source_order:06}");
+        let object_record = identity.record_id().to_string();
         let mut parents = Vec::new();
         if let Some(source_parents) = member_definitions.get(&identity.object_id) {
             for parent in source_parents {
                 parents.push(parent.to_owned());
             }
         }
-        let key = if identity.object_id.is_nil()
-            || object_records
-                .get(&identity.object_id)
-                .is_some_and(|matches| matches.len() != 1)
-        {
-            format!("record-{source_order:06}")
-        } else {
-            format!("{}", identity.object_id)
-        };
         let mut links = Vec::new();
         links.push(object_record);
         if definition_ids.contains(&reference.definition_id()) {
@@ -307,7 +293,7 @@ pub(crate) fn install(
         links.sort();
 
         occurrences.push(OccurrenceRecord {
-            id: format!("rhino:product:occurrence#{key}"),
+            id: format!("rhino:product:occurrence#{}", identity.key),
             source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
             source_uuid: format!("{}", identity.object_id),
             definition_uuid: format!("{}", reference.definition_id()),
@@ -345,11 +331,6 @@ mod tests {
             &[],
         )]);
         let source_offset = scan.objects[0].range().start;
-        let source_id = scan.objects[0]
-            .identity()
-            .expect("test object identity")
-            .source_id
-            .clone();
         let mut ir = CadIr::empty();
         let given_up = install(
             &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -371,7 +352,9 @@ mod tests {
             scan.objects[0].range().len(),
             part.id()
         )));
-        assert!(loss.message.contains(&source_id));
+        assert!(loss
+            .message
+            .contains("product occurrence rhino:object:record#000000 at"));
         assert!(loss.message.contains(&format!("at offset {source_offset}")));
         assert!(loss.message.contains("could not be transferred"));
         assert!(
@@ -474,7 +457,6 @@ mod tests {
                     .data(),
                 Some(record.as_slice())
             );
-            // An unresolved definition is legal in the retained native graph.
             assert!(ir.geometry.bodies.is_empty());
         }
     }
@@ -555,8 +537,6 @@ mod tests {
                 ("object-record", source.range.start),
                 Some(&record),
                 &record,
-                // The empty payload breaks the reference grammar; a singular or
-                // non-finite transform has no typed reading.
                 if index == 0 {
                     cadmpeg_ir::unknown::part::Cause::Unreadable
                 } else {
@@ -569,7 +549,7 @@ mod tests {
                 provenance.offset,
                 cadmpeg_core::decode::u64_from_index(source.range.start)
             );
-            assert!(loss.message.contains(&source.identity.source_id));
+            assert!(loss.message.contains(source.identity.record_id().as_str()));
             assert!(loss
                 .message
                 .contains(&format!("(class {})", source.class_uuid)));

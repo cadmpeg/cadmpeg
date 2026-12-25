@@ -10,59 +10,47 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-/// A cursor over a CATIA record payload, tracking an absolute byte offset.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Cursor<'a> {
     view: View<'a>,
 }
 
 impl<'a> Cursor<'a> {
-    /// Creates a cursor positioned at `position` within `bytes`.
-    ///
-    /// `None` states a position past the payload: it names no byte of
-    /// `bytes`, and the payload's own end is a position, so a cursor there is
-    /// a cursor with nothing left to read rather than one that refuses. The
-    /// caller states what a position outside the payload means for its
-    /// record.
     pub(crate) fn new_at(bytes: &'a [u8], position: usize) -> Option<Self> {
         let mut view = View::over_retained(bytes);
         view.seek(position)?;
         Some(Self { view })
     }
 
-    /// Returns the absolute cursor offset.
     pub(super) fn position(&self) -> usize {
         self.view.position()
     }
 
-    /// Reads the reference token at the cursor, advancing past it. See
-    /// `wire::tokens::object_ref`.
     pub(super) fn object_ref(&mut self) -> Option<u32> {
         let mut view = self.view;
-        let lead = view.u8()?;
-        let value = match lead {
-            0x38 => {
-                let b0 = view.u8()?;
-                let b1 = view.u8()?;
-                let b2 = view.u8()?;
-                View::u24_le_at(&[b0, b1, b2], 0)?
-            }
-            0x30 => u32::from(view.u16_le()?) << 8,
-            0x28 => {
-                let low = view.u8()?;
-                let high = view.u8()?;
-                u32::from(low) | (u32::from(high) << 16)
-            }
-            0x20 => u32::from(view.u8()?) << 16,
-            0x18 => u32::from(view.u16_le()?),
-            0x10 => u32::from(view.u8()?) << 8,
-            0x08 => u32::from(view.u8()?),
-            0x80..=0xff => u32::from(lead - 0x80),
-            _ => return None,
-        };
+        let value = object_ref(&mut view)?;
         self.view = view;
         Some(value)
     }
+}
+
+/// Reads the reference token of `wire::tokens::object_ref` from `view`. A
+/// token that does not read can leave the view past its first bytes.
+pub(crate) fn object_ref(view: &mut View<'_>) -> Option<u32> {
+    let lead = view.u8()?;
+    if lead >= 0x80 {
+        return Some(u32::from(lead - 0x80));
+    }
+    if !matches!(lead, 0x08 | 0x10 | 0x18 | 0x20 | 0x28 | 0x30 | 0x38) {
+        return None;
+    }
+    let mut value = 0;
+    for (flag, shift) in [(0x08, 0), (0x10, 8), (0x20, 16)] {
+        if lead & flag != 0 {
+            value |= u32::from(view.u8()?) << shift;
+        }
+    }
+    Some(value)
 }
 
 /// Finite-checked scalar and compound reads.
@@ -70,7 +58,6 @@ impl<'a> Cursor<'a> {
 /// The analytic surface readers (`analytic.rs`) consume `f64`, `point3`,
 /// `vector3`, `unit3`, and `skip`, backed by the private `f64_raw` helper.
 impl Cursor<'_> {
-    /// Advances past `count` bytes, failing if they run past the end.
     pub(crate) fn skip(&mut self, count: usize) -> Option<()> {
         self.view.skip(count)
     }
@@ -85,7 +72,6 @@ impl Cursor<'_> {
         FiniteReal::new(self.f64_raw()?)
     }
 
-    /// Reads three finite `f64` components as a point.
     pub(crate) fn point3(&mut self) -> Option<FinitePoint3> {
         FinitePoint3::new(Point3::new(
             self.f64_raw()?,
@@ -94,7 +80,6 @@ impl Cursor<'_> {
         ))
     }
 
-    /// Reads three finite `f64` components as a vector, without normalising.
     pub(crate) fn vector3(&mut self) -> Option<FiniteVector3> {
         FiniteVector3::new(Vector3::new(
             self.f64_raw()?,
@@ -103,8 +88,6 @@ impl Cursor<'_> {
         ))
     }
 
-    /// Reads three finite `f64` components and normalises them to a unit
-    /// direction, failing on a degenerate (near-zero-length) vector.
     pub(crate) fn unit3(&mut self) -> Option<UnitVector3> {
         UnitVector3::normalized(self.vector3()?.get())
     }

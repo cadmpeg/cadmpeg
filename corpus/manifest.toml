@@ -268,6 +268,30 @@ sha256 = "df6cc15513da380ac3101db0f4a9ceca371941fe63e63dbf83ca30e8283dc3ef"
 notes = "Original L-shaped plate and page border; one view at scale 2 with a cosmetic line, circle, and two arcs, and eleven center lines whose shift, rotation, extension, and flip are set independently. The generator compares each drawn center line with its stated position."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/sheet-chains.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_sheet_chains_fixture.py"
+license = "CC0-1.0"
+sha256 = "2640f15701a56ab80cd8bc652ba7b87a5551137092628e7344ce9a1328262d28"
+notes = "Two original sheet-metal strips, 12 mm wide and 2 mm thick, each with two bends of 90 degrees in a row and a flat pattern. The second bend of one turns back, and that of the other turns on. The generator prints each length and volume next to its value by hand."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/techdraw-distances.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_techdraw_distances_fixture.py"
+license = "CC0-1.0"
+sha256 = "63362a36a630530545958c7e116ed5141e1997b78c3ff0c5b59a68e616f1b3ba"
+notes = "Original L-shaped plate and page border; an upright view at scale 2 and one turned by 30 degrees at scale 0.5. Each has distances of one edge, two vertices, two edges, and a vertex and an edge, whole and along X and Y, and a note and a symbol on the view. The generator compares each value with its stated rule."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/part_edge_sizes.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
@@ -2629,6 +2653,30 @@ acquisition_date = "2026-11-16"
 license = "CC0-1.0"
 sha256 = "0893a117869acc164c7393a462e6c5e1c31cb263a32b185f4bcb03cf7056d241"
 notes = "CC0 Fusion save, built through the API and edited in the Fusion UI. Circular pattern of a hole, 5 over 90 degrees, Symmetric on; the instances at -22.5 and +45 degrees suppressed in the Fusion UI."
+
+[[file]]
+filename = "f3d/component_pattern_circular.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "92e3352015976c3dec2ef8fb0870cb9a9835fa8ab6f44eabc97f3e431d8baec5"
+notes = "CC0 Fusion API save. Circular pattern of a component occurrence about the Z origin axis, quantity 4 over 360 degrees."
+
+[[file]]
+filename = "f3d/component_pattern_zero_spacing.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "6349e48f9c6464f5af33396b75d499ba38f6c2abd695f8f327f864d8d6069fcb"
+notes = "CC0 Fusion API save. Rectangular pattern of a component occurrence, quantity 3 at 20 mm along X and quantity 3 at 0 mm in direction two."
 
 [[file]]
 filename = "f3d/tessellate_two_bodies.f3d"

@@ -43,31 +43,17 @@ use cadmpeg_registry::GeometryFindings;
 
 type CommandResult<T> = std::result::Result<T, ApplicationError>;
 
-/// CLI-facing conversion arguments assembled from argv.
 pub(crate) struct ConversionArgs {
-    /// The flags that set the decode's and the write's strictness.
     pub(crate) strictness: StrictnessFlags,
-    /// The form of features whose states the target needs and the document
-    /// lacks.
     pub(crate) missing_states: cadmpeg_ir::codec::write::MissingStateForm,
-    /// Decode at full depth whatever depth the output format needs.
     pub(crate) full_decode: bool,
-    /// Add the measurement findings that are warnings or information to the
-    /// check, as `check` does.
     pub(crate) geometry_findings: bool,
-    /// CAD output destination and its overwrite policy.
     pub(crate) destination: DestinationPolicy,
-    /// Optional JSON command report destination.
     pub(crate) report: Option<ReportDestination>,
-    /// Explicit input format selected by the user.
     pub(crate) forced_input: Option<ForcedInput>,
-    /// Run every admission and the plan, and write no CAD file, temporary
-    /// file, or decode sidecar.
     pub(crate) dry_run: bool,
 }
 
-/// A refusal of the command report's own destination. The command writes no
-/// report for it.
 #[derive(Debug)]
 struct ReportDestinationRefused(String);
 
@@ -83,9 +69,6 @@ pub(crate) fn report_destination_refused(error: &anyhow::Error) -> ApplicationEr
     anyhow::Error::new(ReportDestinationRefused(format!("{error:#}"))).into()
 }
 
-/// Attempt to persist a semantic refusal without replacing it with a report
-/// I/O failure. The original refusal controls the process exit status; report
-/// persistence failure remains visible on stderr.
 fn write_refusal<P: reporting::ReportBody>(
     input: &Path,
     output: Option<&ReportDestination>,
@@ -104,12 +87,6 @@ fn write_refusal<P: reporting::ReportBody>(
     }
 }
 
-/// Report any refusal or operational failure returned by a command,
-/// including early admission and resource failures, except a refusal of the
-/// report's own destination. Report I/O cannot replace the original exit
-/// status.
-///
-/// `dry_run` records `"dry_run": true` on a failed `--dry-run`.
 pub(crate) fn report_failure<T>(
     result: CommandResult<T>,
     input: &Path,
@@ -172,12 +149,9 @@ pub(crate) fn report_failure<T>(
     })
 }
 
-/// One input to a structural diff and its optional format override.
 #[derive(Clone, Copy)]
 pub(crate) struct DiffInput<'a> {
-    /// Model path to load.
     pub(crate) path: &'a Path,
-    /// Explicit reader selection for this input.
     pub(crate) forced: Option<ForcedInput>,
 }
 
@@ -203,7 +177,6 @@ impl From<cadmpeg_registry::Selection> for InputSelection {
 }
 
 impl InputSelection {
-    /// Renders the selection the way the plain-text report states it.
     fn label(self) -> String {
         match self {
             Self::Forced => " (forced)".to_string(),
@@ -230,9 +203,6 @@ struct DiffReportPayload<'a> {
 }
 
 impl DiffReportPayload<'_> {
-    /// Whether the inputs differ: a comparison disagrees, or, with no
-    /// comparison, the documents or their source fidelity differ. An
-    /// inconclusive comparison does not make the inputs different.
     fn different(&self) -> bool {
         match self.verdict {
             Some(verdict) => verdict == Verdict::Disagree,
@@ -240,8 +210,6 @@ impl DiffReportPayload<'_> {
         }
     }
 
-    /// The verdict: the comparison's, or, with no comparison, `agree`
-    /// where the inputs do not differ and `disagree` where they do.
     fn verdict(&self) -> Verdict {
         self.verdict.unwrap_or(if self.different() {
             Verdict::Disagree
@@ -276,18 +244,13 @@ impl Serialize for DiffReportPayload<'_> {
     }
 }
 
-/// How `diff` prints its result.
 #[derive(Clone, Copy)]
 pub(crate) struct DiffOutput {
-    /// Write the JSON report to standard output.
     pub(crate) json: bool,
-    /// Compare the measured geometry of both models.
     pub(crate) geometry: Option<GeometryArgs>,
-    /// Compare resolved parameters and features without entity IDs.
     pub(crate) design: bool,
 }
 
-/// Inspect a native container and print its entries.
 pub(crate) fn inspect(
     inputs: &InputCatalog,
     path: &Path,
@@ -429,17 +392,9 @@ fn inspect_io_error(path: &Path, max_input_bytes: u64, error: io::Error) -> anyh
     }
 }
 
-/// The advice of a `--report -` refusal on a command that prints its result
-/// on standard output.
 pub(crate) const REPORT_ON_STDOUT_ADVICE: &str =
     "pass --json to write the report to standard output instead of the text";
 
-/// Refuses a standard-output report when the command's primary output goes to
-/// standard output. `stdout_advice` is then the advice of the refusal.
-///
-/// `-` is the JSON report on standard output. It is admitted only when the
-/// command's primary bytes go somewhere else: a named CAD file, or a convert
-/// dry-run that writes no CAD bytes.
 pub(crate) fn admit_report_destination(
     report: Option<&ReportDestination>,
     stdout_advice: Option<&str>,
@@ -453,7 +408,6 @@ pub(crate) fn admit_report_destination(
     Ok(())
 }
 
-/// Dump a native CAD file and write CADIR JSON.
 pub(crate) fn dump(
     inputs: &InputCatalog,
     path: &Path,
@@ -538,8 +492,6 @@ pub(crate) fn dump(
         if let Some(report) = loaded.decode_report() {
             print_decode_report(&mut io::stderr(), report, FullReport::of(report_path))?;
         }
-        // Dump does not check. Convert/check compose validate_neutral +
-        // fidelity + native; salvage mode may emit IR with findings.
         eprintln!("check: not run (a successful dump is not a checked model; run `cadmpeg check`)");
         write_command_report(
             path,
@@ -559,7 +511,6 @@ pub(crate) fn dump(
     report_failure(result, path, report_path, "dump", false, false)
 }
 
-/// Load and check CADIR, printing a human-readable or JSON report.
 pub(crate) fn check_cmd(
     inputs: &InputCatalog,
     path: &Path,
@@ -625,8 +576,6 @@ pub(crate) fn check_cmd(
     report_failure(result, path, report_path, "check", json, false)
 }
 
-/// Converts a CAD file to another format, after `edit` when it is given:
-/// one load, an optional edit, the check, the export plan, and the write.
 pub(crate) fn convert(
     inputs: &InputCatalog,
     path: &Path,
@@ -819,7 +768,6 @@ pub(crate) fn convert(
     )
 }
 
-/// Compare two CAD files.
 pub(crate) fn diff(
     inputs: &InputCatalog,
     a: DiffInput<'_>,

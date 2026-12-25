@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Indexed visualization-point tables and the trim chains they declare.
 
-use cadmpeg_core::decode::{View, WorkBudget};
+use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
 
 use crate::families::standard::point_run::parse_count;
 use crate::families::standard::trim_packet::{trim_sequence, TRIM_KINDS};
@@ -10,37 +10,28 @@ use crate::layout::surfacic_face_mesh_marker as mesh_marker;
 
 /// `ff ff 02 00 01`. The following counts use `count()`.
 pub(crate) const TOKEN: [u8; 5] = [0xff, 0xff, 0x02, 0x00, 0x01];
-/// A token whose entry count is stored as a `u32`.
 const WIDE_MARKER: [u8; 6] = [0xff, 0xff, 0x02, 0x00, 0x01, 0xff];
 const ATTRIBUTE_PREFIX: [u8; 3] = [0x01, 0x00, 0x01];
 const CHAIN_MARKER: [u8; 2] = [0x02, 0x0a];
 
-/// Table rows and packet items that one table set may read per input byte.
 // resource-cap: MAX_TABLE_ITEMS_PER_INPUT_BYTE = 4
 const MAX_TABLE_ITEMS_PER_INPUT_BYTE: usize = 16;
 
 /// The trim packets that one `00 <form> 02 0a` marker declares.
 pub(crate) struct TrimChain {
-    /// Triangles of each packet. An empty packet keeps its place.
     pub(crate) packets: Vec<Vec<[u32; 3]>>,
-    /// The chordal deflection before the marker, when those bytes hold one.
     pub(crate) sag: Option<f32>,
-    /// First byte after the last packet.
     pub(crate) end: usize,
 }
 
-/// One closed table.
 pub(crate) struct VisualizationTable {
     pub(crate) rows: Vec<[f32; 3]>,
-    /// The offset of the token.
     pub(crate) at: usize,
     /// First byte after the table.
     end: usize,
     /// Whether every count of the table has the `u32` form of the fixed header.
     fixed_header: bool,
-    /// Whether a chain marker with a packet follows before the next table.
     pub(crate) declares_chain: bool,
-    /// The declared chains that close, in source order.
     pub(crate) chains: Vec<TrimChain>,
 }
 
@@ -57,7 +48,6 @@ impl VisualizationTable {
         }
     }
 
-    /// The binary32 bits of the row that `handle` selects.
     pub(crate) fn row_bits(&self, handle: u32) -> Option<[u32; 3]> {
         let row = self.rows.get(usize::try_from(handle).ok()?)?;
         Some(row.map(f32::to_bits))
@@ -75,6 +65,12 @@ impl VisualizationTable {
     }
 }
 
+/// The position that `handle` selects in a coordinate table.
+pub(crate) fn coordinate(rows: &[[f32; 3]], handle: u32) -> Option<[f64; 3]> {
+    rows.get(index_from_u32(handle))
+        .map(|row| row.map(f64::from))
+}
+
 /// The coordinate tables that the handles of a face run can select.
 pub(crate) enum CoordinateTables<'a> {
     Absent,
@@ -83,7 +79,6 @@ pub(crate) enum CoordinateTables<'a> {
     Several(&'a [VisualizationTable]),
 }
 
-/// The closed tables of one part, in source order and without overlap.
 #[derive(Default)]
 pub(crate) struct VisualizationTables {
     tables: Vec<VisualizationTable>,
@@ -94,8 +89,6 @@ pub(crate) struct VisualizationTables {
 }
 
 impl VisualizationTables {
-    /// The tables of the main data stream, or of the file image when that
-    /// stream holds none.
     pub(crate) fn select(file: &[u8], main: Option<&[u8]>) -> Self {
         if let Some(main) = main {
             let tables = Self::read(main);
@@ -109,7 +102,6 @@ impl VisualizationTables {
         Self::read(file)
     }
 
-    /// The tables of `source`.
     pub(crate) fn read(source: &[u8]) -> Self {
         let budget = WorkBudget::new(
             source
@@ -158,17 +150,14 @@ impl VisualizationTables {
         &self.tables
     }
 
-    /// The table behind the only fixed-header marker.
     pub(crate) fn fixed(&self) -> Option<&VisualizationTable> {
         self.tables.get(self.fixed?)
     }
 
-    /// Whether the main data stream supplied the tables.
     pub(crate) fn is_from_main(&self) -> bool {
         self.from_main
     }
 
-    /// Whether the work limit ended the search.
     pub(crate) fn exhausted(&self) -> bool {
         self.exhausted
     }
@@ -187,7 +176,6 @@ impl VisualizationTables {
     }
 }
 
-/// Reads every chain that a marker declares between `table` and `limit`.
 fn read_chains(source: &[u8], table: &mut VisualizationTable, limit: usize, budget: &WorkBudget) {
     let Some(window) = source.get(..limit) else {
         return;
@@ -236,8 +224,6 @@ fn chain_header(window: &[u8], start: usize, found: usize) -> Option<(usize, usi
         .then_some((marker, packet, count))
 }
 
-/// The nonnegative binary32 value directly before `marker`, when its bytes
-/// follow the table that ends at `table_end`.
 fn sag_before(window: &[u8], table_end: usize, marker: usize) -> Option<f32> {
     let at = marker.checked_sub(4).filter(|at| *at >= table_end)?;
     View::f32_le_at(window, at).filter(|sag| sag.is_finite() && *sag >= 0.0)
@@ -251,12 +237,6 @@ fn distinct_corners(triangles: &[[u32; 3]]) -> Vec<[u32; 3]> {
         .collect()
 }
 
-/// The table at `token`, or `None` when its walk does not close.
-///
-/// After the two counts, either `00 00 00 mode` or the attribute prefix
-/// `01 00 01 k` (`k` is 1 or 2), `entry_count * k` finite binary32 words, and
-/// the mode byte. Those words are not coordinates. A token whose walk does not
-/// close is ordinary data.
 fn closed_table(source: &[u8], token: usize, budget: &WorkBudget) -> Option<VisualizationTable> {
     if !budget.charge() {
         return None;
@@ -304,7 +284,6 @@ fn closed_table(source: &[u8], token: usize, budget: &WorkBudget) -> Option<Visu
             let rows = compressed_rows(source, &mut position, count, budget)?;
             (rows, wide_scalars)
         }
-        // A fixed mode-1 header counts one row per entry, or one more.
         1 => (
             raw_rows(source, &mut position, count, budget)?,
             count.checked_sub(secondary)? <= 1,
@@ -421,7 +400,6 @@ mod tests {
         assert!(VisualizationTables::read(&bytes).tables().is_empty());
     }
 
-    /// A 65,535-row table and `packets` packets of two-byte handles.
     fn chained(packets: usize, tail: [u8; 9]) -> Vec<u8> {
         let entries = 65_535u32;
         let mut bytes = vec![0xff, 0xff, 0x02, 0x00, 0x01, 0xff];
@@ -447,7 +425,6 @@ mod tests {
         assert_eq!(plain.tables()[0].chains.len(), 1);
         assert_eq!(plain.tables()[0].chains[0].packets.len(), 4_000);
 
-        // Each handle lane ends with a header that declares 200,000 packets.
         let nested = VisualizationTables::read(&chained(
             4_000,
             [0, 3, 0x02, 0x0a, 0xff, 0x40, 0x0d, 0x03, 0x00],

@@ -42,6 +42,7 @@ mod configurations;
 mod construction_group;
 mod construction_identity;
 mod copy_paste_bodies;
+mod datum_vertex;
 mod edge_identity;
 mod edge_treatment_group;
 mod edge_treatment_vertex;
@@ -79,7 +80,6 @@ mod thread_link;
 mod timeline;
 mod xref;
 
-/// The document decoded from the generated archive with its protein assets.
 #[track_caller]
 fn generated_ir() -> cadmpeg_ir::CadIr {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
@@ -89,14 +89,12 @@ fn generated_ir() -> cadmpeg_ir::CadIr {
     decoded.into_parts().0
 }
 
-/// The findings of native validation for `ir`.
 #[track_caller]
 pub(super) fn native_findings(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, ir))
         .expect("validate the native namespace")
 }
 
-/// The validation context of the F3D codec over `ir` and `native`.
 fn validation_ctx<'a, 'd>(
     ir: &'a cadmpeg_ir::CadIr,
     native: &'a crate::native::F3dNative,
@@ -105,7 +103,6 @@ fn validation_ctx<'a, 'd>(
     super::Ctx::new(ir, native, decode, F3dCodec.native_token())
 }
 
-/// The findings `validate` adds for `native` beside the unit cube.
 fn findings_of(
     native: &crate::native::F3dNative,
     validate: impl FnOnce(&super::Ctx<'_, '_>, &mut Vec<cadmpeg_ir::report::check::Finding>),
@@ -234,7 +231,6 @@ fn validation_accepts_class_410_component_insert_identity_frame() {
             && finding.message == "Fusion Design parameter scope has an invalid paired frame"
     }));
 
-    // A decoded envelope can retain a family without its specialized operation.
     let mut envelope_only = ir.clone();
     if let crate::records::feature::scope::DesignScopePayloadMut::ComponentInsert(slot) =
         f3d_native_mut(&mut envelope_only).design_parameter_scopes[0].payload_mut()
@@ -885,7 +881,6 @@ fn validation_accepts_hole_and_surface_trim_construction_group_roles() {
     };
     assert!(!native_findings(&ir).iter().any(invalid_frame));
 
-    // A Hole body group can use role 0x8 for its whole-body recipe operand.
     f3d_native_mut(&mut ir).design_construction_operand_groups[1].operand_role =
         DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B);
     assert!(!native_findings(&ir).iter().any(invalid_frame));
@@ -1017,8 +1012,6 @@ fn validation_checks_generic_sweep_group_carriers() {
             })
             .count()
     };
-    // The empty group violates both its counted frame and its typed-member
-    // carrier invariant. The validator reports those independent failures.
     assert_eq!(group_native_finding_count(&ir), 2);
 
     {
@@ -1038,12 +1031,8 @@ fn validation_checks_generic_sweep_group_carriers() {
             )
             .unwrap();
     }
-    // The synthetic carrier is only a record header. No typed edge operand
-    // exists yet, so the independent carrier finding remains.
     assert_eq!(group_native_finding_count(&ir), 1);
 
-    // Both body roles are admitted Sweep roles; a role outside the Sweep set
-    // adds the frame finding.
     f3d_native_mut(&mut ir).design_construction_operand_groups[0].operand_role =
         DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B);
     assert_eq!(group_native_finding_count(&ir), 1);
@@ -1053,10 +1042,6 @@ fn validation_checks_generic_sweep_group_carriers() {
     assert_eq!(group_native_finding_count(&ir), 2);
 }
 
-/// The generated document whose second sketch point takes the persistent
-/// identity of the first and whose second curve takes the identities of the
-/// first, with `owners` as the owners of each first and second entity. Returns
-/// the ids of the second point and curve.
 fn shared_sketch_identities(owners: [Option<u32>; 2]) -> (cadmpeg_ir::CadIr, String, String) {
     let mut ir = generated_ir();
     let (point_id, curve_id) = {
@@ -1090,8 +1075,6 @@ fn shared_sketch_identities(owners: [Option<u32>; 2]) -> (cadmpeg_ir::CadIr, Str
     (ir, point_id, curve_id)
 }
 
-/// A sketch point identity is unique within its Sketch. Distinct curve records
-/// of one Sketch can carry one `(primary, secondary)` identity pair.
 #[test]
 fn validation_rejects_shared_point_identities_and_accepts_shared_curve_identities() {
     let (ir, point_id, curve_id) = shared_sketch_identities([Some(100), Some(100)]);

@@ -14,7 +14,7 @@ use cadmpeg_ir::eval::edge_range::{is_full_turn, whole_range};
 use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
-use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -43,20 +43,11 @@ use crate::brep::{
     PcurveKind, Reference, ShellRecord, SolidRecord, SurfaceKind,
 };
 
-/// Relative tolerance of a similarity transform's column lengths and of
-/// orthonormal pcurve axes.
 const SIMILARITY_TOLERANCE: f64 = 1e-9;
-/// Factor by which a measured surface deviation is widened when it becomes
-/// the stated tolerance, so that a validator's own sampling stays inside it.
 const DEVIATION_MARGIN: f64 = 2.0;
-/// Distance in parameter units within which a pcurve end lies on a pole.
 const POLE_TOLERANCE: f64 = 1e-7;
-/// Axial distance from a cone apex to the origin of its written frame, in
-/// millimetres.
 const APEX_OFFSET: f64 = 1.0;
 
-/// An affine map `t' = scale · t + offset` from an IR parameter to a record
-/// parameter.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Affine1 {
     scale: f64,
@@ -81,8 +72,6 @@ impl Affine1 {
     }
 }
 
-/// The map from IR `(u, v)` to record `(u, v)`. `normal_flipped` is true
-/// when the record's normal is opposite the IR surface normal.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Chart {
     u: Affine1,
@@ -133,12 +122,10 @@ fn unit(a: [f64; 3]) -> Option<[f64; 3]> {
     (length.is_finite() && length > 0.0).then(|| a.map(|value| value / length))
 }
 
-/// The reference direction of a record that turns about or runs along `axis`.
 fn reference(axis: UnitVector3) -> [f64; 3] {
     raw(ReferenceRule::USD_BREP.direction(axis).as_raw())
 }
 
-/// The scale of a transform whose linear part is a positive similarity.
 fn similarity(transform: &Transform) -> Option<f64> {
     transform
         .similarity(SIMILARITY_TOLERANCE)
@@ -165,7 +152,6 @@ fn place_frame(transform: &Transform, frame: &Frame) -> Option<Frame> {
     })
 }
 
-/// A record of either catalog, before it is added to the B-rep.
 enum CurveRecord {
     Analytic(AnalyticCurve),
     Nurbs(NurbsCurveRecord<3>),
@@ -244,7 +230,6 @@ fn nurbs_surface_record(nurbs: &NurbsSurface) -> Option<NurbsSurfaceRecord> {
     })
 }
 
-/// The record of a solved curve and the map from its IR parameter.
 fn solved_curve(geometry: &SolvedCurveGeometry) -> Option<(CurveRecord, Affine1)> {
     let frame = |origin: Point3, axis: &Vector3, reference: &Vector3| Frame {
         position: point(origin),
@@ -295,7 +280,6 @@ fn solved_curve(geometry: &SolvedCurveGeometry) -> Option<(CurveRecord, Affine1)
                     vec![major, minor],
                 );
             }
-            // Re-seat on the longer axis: X' = Z × X and t' = t − π/2.
             Some((
                 CurveRecord::Analytic(AnalyticCurve {
                     kind: CurveKind::Ellipse,
@@ -364,8 +348,6 @@ fn solved_curve(geometry: &SolvedCurveGeometry) -> Option<(CurveRecord, Affine1)
                     for param in &mut analytic.params {
                         *param *= scale;
                     }
-                    // A line parameter is arc length, so it scales with the
-                    // transform.
                     let map = if line {
                         map.then(Affine1 { scale, offset: 0.0 })
                     } else {
@@ -379,51 +361,35 @@ fn solved_curve(geometry: &SolvedCurveGeometry) -> Option<(CurveRecord, Affine1)
     }
 }
 
-/// The NURBS form of a curve carrier that [`solved_curve`] reads, on its IR
-/// parameter range `range`, with its range on that form.
+/// The NURBS form of a curve carrier over its IR parameter range `range`, with
+/// the range on that form.
 ///
-/// A NURBS record keeps its form. An analytic record has the exact form of
-/// [`analytic_curve`](crate::brep::convert::analytic_curve). A circle or
-/// ellipse spans at most one turn, and every control point and weight is
-/// finite.
+/// A NURBS curve keeps its form, and any other curve has the form of
+/// [`SolvedCurveGeometry::to_nurbs`]. A circle or ellipse spans at most one
+/// turn.
 pub(super) fn wire_nurbs(
     geometry: &SolvedCurveGeometry,
     range: [f64; 2],
 ) -> Option<(NurbsCurveRecord<3>, [f64; 2])> {
-    let (record, map) = solved_curve(geometry)?;
-    let ordered =
-        |[start, end]: [f64; 2]| start.partial_cmp(&end) == Some(std::cmp::Ordering::Less);
-    let range = range.map(|value| map.apply(value));
-    let (curve, range) = match record {
-        CurveRecord::Nurbs(curve) => (curve, range),
-        CurveRecord::Analytic(curve) => {
-            let sweep = range[1] - range[0];
-            let periodic = matches!(curve.kind, CurveKind::Circle | CurveKind::Ellipse);
-            if !ordered(range)
-                || (periodic && sweep > std::f64::consts::TAU && !is_full_turn(sweep))
-            {
-                return None;
-            }
-            let (curve, form) =
-                crate::brep::convert::analytic_curve(&curve, range[0], range[1]).ok()?;
-            (curve, range.map(|value| form.apply(value)))
-        }
-    };
-    let finite = curve.points.iter().flatten().all(|value| value.is_finite())
-        && curve
-            .weights
-            .iter()
-            .all(|weight| weight.is_finite() && *weight > 0.0);
-    (finite && ordered(range)).then_some((curve, range))
+    let unplaced = geometry.unplaced();
+    if let SolvedCurveGeometry::Nurbs(_) = unplaced {
+        let (CurveRecord::Nurbs(curve), _) = solved_curve(geometry)? else {
+            return None;
+        };
+        return (range[0] < range[1]).then_some((curve, range));
+    }
+    let sweep = range[1] - range[0];
+    let turns = matches!(
+        unplaced,
+        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)
+    );
+    if turns && sweep > std::f64::consts::TAU && !is_full_turn(sweep) {
+        return None;
+    }
+    let curve = nurbs_curve_record(&geometry.to_nurbs(range, MAX_ARC_SPANS).ok()?)?;
+    Some((curve, range))
 }
 
-/// The part of a curve carrier over its IR parameter `range`, as a record
-/// whose domain is `range`, where the record of the whole curve does not hold
-/// that part, and `None` where it does.
-///
-/// Two curves have such parts. The record of a periodic NURBS curve ends at the
-/// seam. A conic under a placement that is no similarity, and a polyline, have
-/// no record at all.
 pub(super) fn part_record(
     geometry: &SolvedCurveGeometry,
     range: [f64; 2],
@@ -441,6 +407,15 @@ pub(super) fn part_record(
     nurbs_curve_record(&geometry.to_nurbs(range, MAX_ARC_SPANS).ok()?)
 }
 
+/// The point where a curve carrier starts over its IR parameter `range`.
+fn curve_start(geometry: &SolvedCurveGeometry, range: [f64; 2]) -> Option<[f64; 3]> {
+    let (curve, [start, _]) = match part_record(geometry, range) {
+        Some(part) => (part, range),
+        None => wire_nurbs(geometry, range)?,
+    };
+    crate::brep::convert::evaluate(&curve, start)
+}
+
 fn curve_record(geometry: &CurveGeometry) -> Option<(CurveRecord, Affine1)> {
     match geometry {
         CurveGeometry::Solved(solved) => solved_curve(solved),
@@ -448,7 +423,6 @@ fn curve_record(geometry: &CurveGeometry) -> Option<(CurveRecord, Affine1)> {
     }
 }
 
-/// The record of a solved surface and its chart.
 fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Chart)> {
     let analytic = |kind, position: Point3, axis: &Vector3, reference: &Vector3, params| {
         SurfaceRecord::Analytic(AnalyticSurface {
@@ -610,7 +584,6 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
     }
 }
 
-/// Writer state for one body.
 struct Exporter<'t, 'ir> {
     index: &'t ModelIndex<'ir>,
     /// The tessellation of each non-planar face not yet written.
@@ -619,7 +592,8 @@ struct Exporter<'t, 'ir> {
     meshes: FaceMeshes,
     brep: Brep,
     vertices: BTreeMap<VertexId, usize>,
-    edges: BTreeMap<EdgeId, usize>,
+    /// The record of each edge, or `None` for an edge that is not written.
+    edges: BTreeMap<EdgeId, Option<usize>>,
     /// The IR parameter range of each written edge with a curve record,
     /// from the IR edge or derived from its vertices, and of each point edge
     /// whose IR edge states one.
@@ -635,30 +609,20 @@ struct Exporter<'t, 'ir> {
     placed_skipped: bool,
 }
 
-/// What a body's B-rep does not carry.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct Unwritten {
-    /// Faces whose surface has no record.
     pub(super) faces: usize,
-    /// Edges whose curve has no record.
     pub(super) edges: usize,
-    /// Oriented edges on non-planar faces with no pcurve.
     pub(super) pcurves: usize,
-    /// Poles of ring loops with no trim curve, which are not written.
     pub(super) pole_uses: usize,
-    /// Faces with no mesh, with the reason.
     pub(super) unmeshed: Vec<String>,
 }
 
-/// The B-rep of one body.
 pub(super) struct Exported {
     pub(super) brep: Brep,
-    /// The IR face of each face record.
     pub(super) faces: Vec<FaceId>,
     pub(super) unwritten: Unwritten,
-    /// The tessellation of each face that has one.
     pub(super) meshes: FaceMeshes,
-    /// Whether a placed pcurve on a face that is not planar was not read.
     pub(super) placed_skipped: bool,
 }
 
@@ -748,10 +712,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         out
     }
 
-    /// The extrusion or revolution record of a linear sweep, an axis
-    /// revolution, or an extrusion that states no parameter interval and no
-    /// revision form. `shaped` states that the surface has a solved cache of
-    /// known geometry; an extrusion then gets no record here.
     fn procedural_surface(
         &mut self,
         construction: &str,
@@ -796,8 +756,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         }
     }
 
-    /// The extrusion record of the surface `C(u) + v·direction` on the
-    /// directrix `C`.
     fn extrusion(
         &mut self,
         directrix: &CurveId,
@@ -846,14 +804,13 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
     }
 
     /// The edge record of an IR edge. The record runs from the IR start
-    /// vertex to the IR end vertex.
+    /// vertex to the IR end vertex. A `BrepArray` edge has two vertices, so
+    /// an IR edge with none gets one at the start of its closed curve.
     fn edge(&mut self, id: &EdgeId) -> Option<usize> {
         if let Some(index) = self.edges.get(id) {
-            return Some(*index);
+            return *index;
         }
         let edge = self.index.edges(id.as_str(), StandardIndex)?;
-        let vertices = [self.vertex(edge.start()?)?, self.vertex(edge.end()?)?];
-        let point_edge = self.point_edge(edge, vertices);
         let carrier = edge
             .curve()
             .and_then(|curve| self.index.curves(curve.as_str(), StandardIndex));
@@ -865,6 +822,24 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             .filter(|_| edge.start() == edge.end())
             .and_then(|curve| whole_range(self.index, curve));
         let stated = range.or(whole);
+        let vertices = match &edge.ends {
+            Some(ends) => [self.vertex(&ends.start)?, self.vertex(&ends.end)?],
+            None => {
+                let start = carrier
+                    .and_then(|curve| curve.geometry.solved())
+                    .zip(stated)
+                    .and_then(|(geometry, range)| curve_start(geometry, range));
+                let Some(start) = start else {
+                    self.unwritten.edges += 1;
+                    self.brep.valid = false;
+                    self.edges.insert(id.clone(), None);
+                    return None;
+                };
+                self.brep.vertices.push(start);
+                [self.brep.vertices.len() - 1; 2]
+            }
+        };
+        let point_edge = self.point_edge(edge, vertices);
         let curve = carrier.filter(|_| !point_edge).and_then(|curve| {
             let part = curve.geometry.solved().zip(stated);
             match part.and_then(|(geometry, range)| part_record(geometry, range)) {
@@ -918,15 +893,10 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             ..record
         });
         let index = self.brep.edges.len() - 1;
-        self.edges.insert(id.clone(), index);
+        self.edges.insert(id.clone(), Some(index));
         Some(index)
     }
 
-    /// The vertex record of `ring` on a face on `surface` when all of these
-    /// hold: the ring is one coedge with no pcurve and no pole occurrence; no
-    /// other coedge uses its edge; the edge is a point edge; and `surface` is
-    /// an analytic cone whose apex, or an analytic sphere one of whose poles,
-    /// lies within the vertex reach of the edge of the vertex.
     fn apex(&mut self, ring: &LoopRing, surface: Reference) -> Option<usize> {
         let ([coedge_id], []) = (ring.coedges(), ring.vertex_uses()) else {
             return None;
@@ -955,8 +925,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             .then_some(vertices[0])
     }
 
-    /// The larger of the linear tolerance of the document and the start
-    /// vertex tolerance of `edge`.
     fn vertex_reach(&self, edge: &Edge) -> f64 {
         edge.start()
             .and_then(|start| self.index.vertices(start.as_str(), StandardIndex))
@@ -966,18 +934,12 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             })
     }
 
-    /// The larger of the vertex reach and the edge tolerance of `edge`.
     fn point_reach(&self, edge: &Edge) -> f64 {
         edge.tolerance.map_or(self.vertex_reach(edge), |tolerance| {
             tolerance.get().max(self.vertex_reach(edge))
         })
     }
 
-    /// Whether `edge`, whose start and end vertex records are `vertices`,
-    /// has one vertex at both ends and a degenerate curve whose point lies
-    /// within the largest of the linear tolerance of the document, the vertex
-    /// tolerance and the edge tolerance of that vertex. Such an edge gets the
-    /// record of an edge with no curve.
     fn point_edge(&self, edge: &Edge, vertices: [usize; 2]) -> bool {
         let Some(single) = edge
             .curve()
@@ -994,9 +956,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         vertices[0] == vertices[1] && dot(offset, offset).sqrt() <= reach
     }
 
-    /// The record parameters nearest the start and end vertex of an open edge
-    /// on a NURBS record, for a curve that misses a vertex by more than the
-    /// allowance of the edge.
     fn nearest_ends(&self, reference: Reference, vertices: [usize; 2]) -> Option<[f64; 2]> {
         let (Catalog::Nurbs, index) = reference else {
             return None;
@@ -1026,7 +985,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             self.placed_skipped = true;
             return None;
         }
-        let range = use_range(use_, &pcurve.geometry, None);
+        let range = use_range(use_, pcurve, Sense::Forward, None);
         let curve = pcurve_nurbs(&pcurve.geometry, range)?.map(|point| chart.apply(point));
         let vertex = self.vertex(&pole.vertex)?;
         let position = *self.brep.vertices.get(vertex)?;
@@ -1060,21 +1019,13 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         Some(self.brep.oriented_edges.len() - 1)
     }
 
-    /// The pcurve record of a coedge on a face with chart `chart`, traversed
-    /// in the coedge direction.
     fn pcurve(&mut self, coedge: &Coedge, chart: Chart, planar: bool) -> Option<Reference> {
         let [use_] = coedge.pcurves.as_slice() else {
             return None;
         };
         let pcurve = self.index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
-        let edge_range = self.edge_ranges.get(&coedge.edge).map(|[start, end]| {
-            if coedge.sense == Sense::Forward {
-                [*start, *end]
-            } else {
-                [*end, *start]
-            }
-        });
-        let range = use_range(use_, &pcurve.geometry, edge_range);
+        let edge_range = self.edge_ranges.get(&coedge.edge).copied();
+        let range = use_range(use_, pcurve, coedge.sense, edge_range);
         // On a plane, the edge curve in the plane frame is the trim of a
         // placed pcurve.
         if matches!(pcurve.geometry, PcurveGeometry::Transformed(_)) && (planar || !self.placed) {
@@ -1107,14 +1058,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             if self.brep.analytic_surfaces[index].kind == SurfaceKind::Plane)
     }
 
-    /// What the derived pcurves of a face become, when the face has a
-    /// surface record that is not a plane, so that they come from its mesh.
     fn derived_use(&mut self, face_id: &FaceId) -> Option<DerivedUse> {
         let face = self.index.faces(face_id.as_str(), StandardIndex)?;
         let carrier = self.index.surfaces(face.surface.as_str(), StandardIndex)?;
-        // An ordinary solved carrier needs no temporary control net or
-        // knot vectors to classify its pcurves. A transform or construction
-        // can change the record kind, so use the exporter for those.
         if let SurfaceGeometry::Solved(solved) = &carrier.geometry {
             match solved {
                 SolvedSurfaceGeometry::Plane(_) => return None,
@@ -1174,7 +1120,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         let tessellated = if planar {
             None
         } else {
-            // A face that two shells list keeps the mesh of its first use.
             self.pending
                 .remove(face_id)
                 .or_else(|| self.meshes.get(face_id).cloned())
@@ -1228,8 +1173,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                             continue;
                         };
                         let trace = traces.get(coedge_id).copied();
-                        // A pcurve that the tessellator found off its edge is
-                        // replaced by the traced one.
                         let trusted = trace.is_none_or(|trace| trace.from_pcurve);
                         let pcurve = trusted
                             .then(|| self.pcurve(coedge, chart, planar))
@@ -1287,7 +1230,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         }
     }
 
-    /// The period of each record parameter of a surface record.
     fn record_periods(&self, surface: Reference) -> [Option<f64>; 2] {
         let turn = Some(std::f64::consts::TAU);
         match surface {
@@ -1324,8 +1266,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         }
     }
 
-    /// Whether record parameters `uv` lie on a pole of a sphere or the apex
-    /// of a cone, where the `u` parameter has no value.
     fn at_pole(&self, surface: Reference, uv: [f64; 2]) -> bool {
         let (Catalog::Analytic, index) = surface else {
             return false;
@@ -1343,15 +1283,11 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         }
     }
 
-    /// Moves the NURBS pcurves of a loop by whole periods so that each one
-    /// starts where the one before it ends.
     fn join_pcurves(&mut self, oriented: &mut [usize], surface: Reference) {
         let periods = self.record_periods(surface);
         if periods.iter().all(Option::is_none) {
             return;
         }
-        // A loop that jumps at a pole starts after the pole, so that the jump
-        // is its closing pair.
         if let Some(start) = (1..oriented.len()).find(|at| {
             matches!(self.brep.oriented_edges[oriented[at - 1]].pcurve, Some((Catalog::Nurbs, index))
                 if self.brep.nurbs_pcurves[index].points.last().is_some_and(|end| self.at_pole(surface, *end)))
@@ -1378,17 +1314,12 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                     *point = [point[0] + shift[0], point[1] + shift[1]];
                 }
             }
-            // At a pole the parameter jumps between branches; joining there
-            // would fold a seam onto one branch.
             if self.at_pole(surface, last) {
                 walk.break_off();
             }
         }
     }
 
-    /// The NURBS pcurve of a derived trace in the record chart: the cubic
-    /// pcurve the tessellator derived, or a degree-one pcurve through the
-    /// traced parameters, parameterized by its chord length.
     fn derived_pcurve(&mut self, trace: &CoedgeTrace, chart: Chart) -> Option<Reference> {
         if let Some(derived) = &trace.derived {
             let points: Vec<[f64; 2]> = derived
@@ -1439,8 +1370,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
     }
 }
 
-/// The analytic record of the pcurve `center + cos t · a + sin t · b` when its
-/// axes are orthogonal, the first at least as long as the second.
 fn analytic_pcurve(axes: [Point2; 3], range: [f64; 2]) -> Option<AnalyticPcurve> {
     let [center, a, b] = axes.map(|point| [point.u, point.v]);
     let (length_a, length_b) = (a[0].portable_hypot(a[1]), b[0].portable_hypot(b[1]));
@@ -1452,7 +1381,6 @@ fn analytic_pcurve(axes: [Point2; 3], range: [f64; 2]) -> Option<AnalyticPcurve>
     if (x[0] * y[0] + x[1] * y[1]).abs() > SIMILARITY_TOLERANCE || length_a < length_b {
         return None;
     }
-    // A second axis at −90° is the reflection: c(−t) on the +90° axis.
     let reflected = x[0] * y[1] - x[1] * y[0] < 0.0;
     let range = if reflected {
         range.map(|value| -value)
@@ -1477,9 +1405,6 @@ fn analytic_pcurve(axes: [Point2; 3], range: [f64; 2]) -> Option<AnalyticPcurve>
     })
 }
 
-/// The faces of each nonempty shell of each region of `body`, or `None`
-/// when the body does not state its regions in full, or a region its
-/// shells.
 fn complete_faces<'a, 'ir>(
     index: &'a ModelIndex<'ir>,
     body: &Body,
@@ -1501,7 +1426,6 @@ fn complete_faces<'a, 'ir>(
         .collect()
 }
 
-/// What the derived pcurves of a face become.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DerivedUse {
     /// The trim curves of the face, or the guides of trim curves projected
@@ -1514,14 +1438,10 @@ enum DerivedUse {
     Guide,
 }
 
-/// The faces of `complete` whose surfaces export as a mesh, in order, with
-/// what their derived pcurves become.
 fn meshed_faces<'ir>(
     index: &ModelIndex<'ir>,
     complete: &[Vec<&[&'ir cadmpeg_ir::topology::Face]>],
 ) -> Vec<(&'ir FaceId, DerivedUse)> {
-    // A surface record can add curve records, so the faces that need a mesh
-    // are found by an exporter whose records are discarded.
     let mut scratch = Exporter::new(index);
     complete
         .iter()
@@ -1532,9 +1452,6 @@ fn meshed_faces<'ir>(
         .collect()
 }
 
-/// The B-rep of `body`, or `None` when it has no faces. Each non-planar
-/// face gets a mesh for its derived pcurves. A placed pcurve on a face that
-/// is not planar is not read.
 pub(super) fn export<'ir>(
     index: &ModelIndex<'ir>,
     body: &Body,
@@ -1556,8 +1473,6 @@ pub(super) fn export<'ir>(
     export_from(index, body, complete, pending, false)
 }
 
-/// The B-rep of `body` as [`export`] gives it, with each placed pcurve read,
-/// and `meshes` as the mesh of each non-planar face.
 pub(super) fn export_placed(
     index: &ModelIndex<'_>,
     body: &Body,
@@ -1606,8 +1521,6 @@ fn export_from<'ir>(
     if exporter.brep.faces.is_empty() {
         return None;
     }
-    // `brep:tolerance` bounds every vertex-on-face and edge-on-face
-    // deviation, so it is the largest entity tolerance of the body.
     let mut tolerance = exporter.brep.tolerance;
     for face in &exporter.faces {
         if let Some(value) = index
@@ -1630,8 +1543,6 @@ fn export_from<'ir>(
             tolerance = tolerance.max(value);
         }
     }
-    // A source whose vertices and edges lie off their surfaces states that
-    // distance as its tolerance.
     for mesh in exporter.meshes.values().flatten() {
         tolerance = tolerance.max(mesh.deviation * DEVIATION_MARGIN);
     }
@@ -1648,28 +1559,34 @@ fn export_from<'ir>(
     })
 }
 
-/// The directed range of `geometry` on which a use runs: the range that it
-/// states, or else `edge`, the range of its edge in the coedge direction. The
-/// range of an edge that leaves the domain of the pcurve is on another
-/// parameter, and the use has no range.
+/// The directed range on which `use_`, a use of `pcurve`, runs: the range that
+/// the use states, else that of the pcurve, else `edge`, the range of its edge.
+/// The last two turn with the `sense` of the coedge. The range of an edge that
+/// leaves the domain of the pcurve is on another parameter, and the use has no
+/// range.
 pub(super) fn use_range(
     use_: &PcurveUse,
-    geometry: &PcurveGeometry,
+    pcurve: &Pcurve,
+    sense: Sense,
     edge: Option<[f64; 2]>,
 ) -> Option<[f64; 2]> {
-    let stated = use_
-        .parameter_range
-        .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints);
-    stated.or_else(|| {
+    let stated = pcurve.stated_range_of(use_);
+    if use_.parameter_range.is_some() {
+        return stated;
+    }
+    let [start, end] = stated.or_else(|| {
         edge.filter(|[start, end]| {
-            bounded_domain(geometry).is_none_or(|[first, last]| {
+            bounded_domain(&pcurve.geometry).is_none_or(|[first, last]| {
                 first.min(last) <= start.min(*end) && start.max(*end) <= first.max(last)
             })
         })
+    })?;
+    Some(match sense {
+        Sense::Forward => [start, end],
+        Sense::Reversed => [end, start],
     })
 }
 
-/// The range of the outermost trim of `geometry`, or the domain of its spline.
 fn bounded_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     match geometry {
         PcurveGeometry::Trimmed(trimmed) => Some(trimmed.parameter_range().endpoints()),
@@ -1682,8 +1599,6 @@ fn bounded_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     }
 }
 
-/// The pcurve below the placements and trims of `geometry`, or `None` below a
-/// singular placement.
 fn pcurve_leaf(mut geometry: &PcurveGeometry) -> Option<&PcurveGeometry> {
     loop {
         geometry = match geometry {
@@ -1701,10 +1616,6 @@ fn pcurve_leaf(mut geometry: &PcurveGeometry) -> Option<&PcurveGeometry> {
     }
 }
 
-/// The NURBS form of pcurve `geometry` on the directed parameter range
-/// `range`, traversed from its start to its end. Without a range, it is the
-/// range of a trim, the domain of a spline, or one turn. A pcurve with no knots
-/// of its own takes one knot unit for each span.
 pub(super) fn pcurve_nurbs(geometry: &PcurveGeometry, range: Option<[f64; 2]>) -> Option<Nurbs<2>> {
     let leaf = pcurve_leaf(geometry)?;
     let [start, end] = range.or_else(|| bounded_domain(geometry)).or_else(|| {
@@ -1743,8 +1654,6 @@ pub(super) fn pcurve_nurbs(geometry: &PcurveGeometry, range: Option<[f64; 2]>) -
     }
 }
 
-/// The points at which `surface` collapses: the apex of a cone and the two
-/// poles of a sphere.
 fn singular_points(surface: &AnalyticSurface) -> Vec<[f64; 3]> {
     let Frame { position, axis, .. } = surface.frame;
     let along = |distance: f64| [0, 1, 2].map(|k| distance.mul_add(axis[k], position[k]));

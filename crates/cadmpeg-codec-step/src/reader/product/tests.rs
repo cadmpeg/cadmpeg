@@ -19,7 +19,6 @@ use crate::test_support::has_loss;
 use crate::test_support::{assert_valid, reports_loss};
 use crate::StepSchema;
 
-/// Whether the root definition lists `occurrence` among its occurrences.
 fn owned_by_root(ir: &CadIr, occurrence: &Occurrence) -> bool {
     products::owner(&ir.model.product_definitions, &occurrence.id)
         .is_some_and(ProductDefinition::is_root)
@@ -49,6 +48,28 @@ fn drawing_reference_walk_refuses_depth_limit() {
 }
 
 const PRODUCT_STRING_LIMIT_SOURCE: &[u8] = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=APPLICATION_CONTEXT('mechanical design');#2=PRODUCT_CONTEXT('',#1,'mechanical');#3=PRODUCT('P','Part name','',(#2));#4=PRODUCT_DEFINITION_FORMATION('','',#3);#5=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');#6=PRODUCT_DEFINITION('part','Description',#4,#5);#7=PRODUCT('C','Child name','',(#2));#8=PRODUCT_DEFINITION_FORMATION('','',#7);#9=PRODUCT_DEFINITION('child','',#8,#5);#10=NEXT_ASSEMBLY_USAGE_OCCURRENCE('u','Child instance','',#6,#9,$);ENDSEC;END-ISO-10303-21;";
+
+#[test]
+fn the_relating_definition_of_a_usage_is_an_assembly() {
+    use cadmpeg_ir::products::ProductDefinitionKind;
+
+    let decoded = decode_source(PRODUCT_STRING_LIMIT_SOURCE);
+    let definitions = &decoded.ir().model.product_definitions;
+    let kinds = ["P", "C"].map(|number| {
+        definitions
+            .iter()
+            .find(|definition| definition.part_number.as_deref() == Some(number))
+            .expect("the definition of the product")
+            .kind
+    });
+    assert_eq!(
+        kinds,
+        [
+            Some(ProductDefinitionKind::Assembly),
+            Some(ProductDefinitionKind::Part)
+        ]
+    );
+}
 
 #[test]
 fn product_descriptions_transfer_from_product_and_definition() {
@@ -124,8 +145,6 @@ fn product_definition_views_keep_distinct_prototypes_and_metadata() {
 #8=PRODUCT_DEFINITION('manufacturing view','Manufacturing view description',#7,#5);",
     );
 
-    // Two top-level definitions: the file is the root definition and
-    // places each view once.
     let model = &result.ir().model;
     let (roots, views): (Vec<_>, Vec<_>) = model
         .product_definitions
@@ -339,9 +358,6 @@ fn unresolved_occurrence_transform_is_reported_as_error() {
     }));
 }
 
-/// Decodes `input` and checks that the placement of usage `#usage` stays
-/// opaque: no occurrence is admitted, one warning names the usage and each of
-/// `named`, and `opaque` are the records kept with their source bytes.
 #[track_caller]
 fn assert_placement_left_opaque(
     input: &[u8],
@@ -380,7 +396,6 @@ fn assert_placement_left_opaque(
             .iter()
             .map(|record| record.id.as_str())
             .partition(|id| id.starts_with("step:source:part#"));
-    // The usage given up for its ambiguous placements is one part.
     assert_eq!(stubs.len(), 1);
     assert_eq!(unknown_ids, std::collections::BTreeSet::from(opaque));
     for id in &unknown_ids {

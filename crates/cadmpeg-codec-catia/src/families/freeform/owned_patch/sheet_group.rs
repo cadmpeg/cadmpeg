@@ -18,6 +18,7 @@ use crate::wire::records::{
     ConsolidatedFrameFlag as Flag, ConsolidatedRecord, SourceExtent,
 };
 
+use super::super::standard_carriers::u32_nurbs_surface;
 use super::roster::{
     allocation_width, legacy_body, logical_bytes, payload, roster_tail, sheet_references,
     sheet_references_with_flags, wide_roster, BodyRoots, Member, SheetMembers,
@@ -381,7 +382,6 @@ fn shell_container(bytes: &[u8]) -> Option<Vec<AllocationReference>> {
     (at == bytes.len()).then_some(refs)
 }
 
-/// A non-empty counted reference lane and the offset that follows it.
 fn counted_allocation_references(bytes: &[u8]) -> Option<(Vec<AllocationReference>, usize)> {
     let (count, mut at) = match *bytes.first()? {
         0x08 => (usize::from(*bytes.get(1)?), 2),
@@ -473,8 +473,6 @@ fn header_steps(frame: &ConsolidatedRecord, journal: Journal) -> bool {
     }
 }
 
-/// Each frame start of the journals of `source` in stream order, with the start
-/// of the contiguous run that reaches it.
 fn journal_runs(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
@@ -501,8 +499,6 @@ fn journal_runs(
     runs
 }
 
-/// The start of the run that reaches the frame at `seed`, or `seed` when no run
-/// reaches it.
 fn run_reaching(runs: &[(usize, usize)], seed: usize) -> usize {
     runs.binary_search_by_key(&seed, |&(position, _)| position)
         .map_or(seed, |index| runs[index].1)
@@ -930,8 +926,6 @@ impl Allocations {
         Some(output)
     }
 
-    /// Faces of a body group whose one shell slot is not the slot after the
-    /// group. The slot is the last slot of the sheet frame.
     fn distant_faces(
         &self,
         bytes: &[u8],
@@ -1041,7 +1035,6 @@ fn add_site(sites: &mut Sites, body: (usize, usize), id: usize, point: Point3) {
     keep_agreeing_point(sites.entry(body).or_default(), id, point);
 }
 
-/// Keep the first point of `id` while every later reading agrees with it.
 fn keep_agreeing_point(sites: &mut BTreeMap<usize, Option<Point3>>, id: usize, point: Point3) {
     sites
         .entry(id)
@@ -1069,7 +1062,6 @@ pub(super) struct Sheets {
     pub(super) selection: Option<SelectedGroups>,
     pub(super) roots: BodyRoots,
     pub(super) containers: BTreeMap<(usize, usize), (usize, usize)>,
-    /// The kernel tag of each face, by its source and its position.
     pub(super) tags: BTreeMap<(usize, usize), u32>,
     pub(super) selected_face_count: usize,
     pub(super) unresolved_selected_groups: usize,
@@ -1158,37 +1150,14 @@ fn selected_groups_by_identity_tokens(
     let journal_start = allocation_starts.first().copied().unwrap_or(0);
     let alloc =
         Allocations::read_journal(bytes, journal_start, Some(bytes.len()), Journal::Identity);
-    let mut legacy_bodies = BTreeSet::new();
-    let mut legacy_roots = BodyRoots::new();
-    for start in indices {
-        let Some(index) = alloc
+    let indices = indices.into_iter().filter_map(|start| {
+        alloc
             .records
             .iter()
             .position(|record| record.source_range().start == start)
-        else {
-            continue;
-        };
-        let next = index + 1;
-        if payload(bytes, &alloc.records[index])
-            .and_then(shell_slots)
-            .as_deref()
-            == Some(&[0])
-            && alloc
-                .records
-                .get(next..next + 3)
-                .is_some_and(|r| legacy_body(r, bytes))
-        {
-            if let Some(body) = physical_offset(extents, alloc.records[next].byte_offset()) {
-                legacy_bodies.insert((selection.source, body));
-                if let Some(root) = physical_offset(extents, alloc.records[index].byte_offset()) {
-                    legacy_roots
-                        .entry((selection.source, body))
-                        .or_default()
-                        .insert(root);
-                }
-            }
-        }
-    }
+    });
+    let (legacy_bodies, legacy_roots) =
+        legacy_bodies(bytes, extents, selection.source, &alloc.records, indices);
     Some(SelectedGroups {
         source: selection.source,
         groups,
@@ -1197,6 +1166,37 @@ fn selected_groups_by_identity_tokens(
         legacy_roots,
         all_hidden: false,
     })
+}
+
+/// The older bodies that stand behind the groups at `groups` in `records`, with
+/// the groups of each. Such a group has the shell list `[0]`, and the three
+/// records after it form the body.
+fn legacy_bodies(
+    bytes: &[u8],
+    extents: &[SourceExtent],
+    source: usize,
+    records: &[ConsolidatedRecord],
+    groups: impl IntoIterator<Item = usize>,
+) -> (BTreeSet<(usize, usize)>, BodyRoots) {
+    let mut bodies = BTreeSet::new();
+    let mut roots = BodyRoots::new();
+    for group in groups {
+        let shells = payload(bytes, &records[group]).and_then(shell_slots);
+        let Some(run) = records.get(group + 1..group + 4) else {
+            continue;
+        };
+        if shells.as_deref() != Some(&[0]) || !legacy_body(run, bytes) {
+            continue;
+        }
+        let Some(body) = physical_offset(extents, run[0].byte_offset()) else {
+            continue;
+        };
+        bodies.insert((source, body));
+        if let Some(root) = physical_offset(extents, records[group].byte_offset()) {
+            roots.entry((source, body)).or_default().insert(root);
+        }
+    }
+    (bodies, roots)
 }
 
 fn allocation_record_starts(bytes: &[u8]) -> Vec<usize> {
@@ -1270,28 +1270,8 @@ fn selected_groups_in_journal(
                 .map(|&index| alloc.records[index].source_range().start)
                 .collect::<BTreeSet<_>>()
         };
-        let mut legacy_bodies = BTreeSet::new();
-        let mut legacy_roots = BodyRoots::new();
-        for index in indices {
-            let next = index + 1;
-            if payload(bytes, &alloc.records[index])
-                .and_then(shell_slots)
-                .as_deref()
-                == Some(&[0])
-                && alloc
-                    .records
-                    .get(next..next + 3)
-                    .is_some_and(|r| legacy_body(r, bytes))
-            {
-                if let Some(body) = physical_offset(extents, alloc.records[next].byte_offset()) {
-                    legacy_bodies.insert((source, body));
-                    if let Some(root) = physical_offset(extents, alloc.records[index].byte_offset())
-                    {
-                        legacy_roots.entry((source, body)).or_default().insert(root);
-                    }
-                }
-            }
-        }
+        let (legacy_bodies, legacy_roots) =
+            legacy_bodies(bytes, extents, source, &alloc.records, indices);
         if let Some(prior) = &mut selected {
             let prior: &mut SelectedGroups = prior;
             if prior.all_hidden {
@@ -1623,70 +1603,54 @@ pub(super) fn patches(
             (frame.family() == family && frame.class() == class).then_some(target)
         };
         let physical = |position| physical_offset(extents, position);
-        let decode_uncached =
-            |uncached: &[ConsolidatedRecord],
-             tensor_refusals: &mut BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>>|
-             -> Result<BTreeMap<usize, _>, cadmpeg_core::CodecError> {
-                let mut decoded = BTreeMap::new();
-                for frame in uncached {
-                    let mut local = crate::nurbs::LaneRefusals::new();
-                    for surface in crate::families::a5a8::records::a5_owned_surfaces_from_records(
-                        bytes,
-                        std::slice::from_ref(frame),
-                        &mut local,
-                    )? {
-                        decoded.insert(surface.pos, surface.geometry);
-                    }
-                    let notes = local.take_notes();
-                    if !notes.is_empty() {
-                        if let Some(pos) = physical(frame.byte_offset()) {
-                            tensor_refusals.entry(pos).or_default().extend(notes);
+        let decode_uncached = |tensor_refusals: &mut BTreeMap<
+            usize,
+            Vec<cadmpeg_ir::report::loss::LossNote>,
+        >|
+         -> Result<Rc<BTreeMap<usize, _>>, cadmpeg_core::CodecError> {
+            let mut decoded = BTreeMap::new();
+            for frame in &alloc.records {
+                if frame.family() != Family::A
+                    || frame.class() != 0x34
+                    || physical(frame.byte_offset()).is_none_or(|pos| carriers.contains_key(&pos))
+                {
+                    continue;
+                }
+                let mut local = crate::nurbs::LaneRefusals::new();
+                for surface in crate::families::a5a8::records::a5_owned_surfaces_from_records(
+                    bytes,
+                    std::slice::from_ref(frame),
+                    &mut local,
+                )? {
+                    decoded.insert(surface.pos, surface.geometry);
+                }
+                if let Entry::Vacant(slot) = decoded.entry(frame.byte_offset()) {
+                    if let Some(payload) = payload(bytes, frame) {
+                        let surface =
+                            u32_nurbs_surface(ctx, payload, frame.byte_offset(), &mut local)?;
+                        if let Some(surface) = surface {
+                            slot.insert(surface);
                         }
                     }
                 }
-                Ok(decoded)
-            };
+                let notes = local.take_notes();
+                if !notes.is_empty() {
+                    if let Some(pos) = physical(frame.byte_offset()) {
+                        tensor_refusals.entry(pos).or_default().extend(notes);
+                    }
+                }
+            }
+            Ok(Rc::new(decoded))
+        };
         let tensors = if let Some(key) = run_key {
             match run_tensors.entry(key) {
                 Entry::Occupied(entry) => Rc::clone(entry.get()),
                 Entry::Vacant(entry) => {
-                    let uncached = alloc
-                        .records
-                        .iter()
-                        .filter(|frame| {
-                            frame.family() == Family::A
-                                && frame.class() == 0x34
-                                && physical(frame.byte_offset())
-                                    .is_some_and(|pos| !carriers.contains_key(&pos))
-                        })
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    let mut decoded = decode_uncached(&uncached, &mut tensor_refusals)?;
-                    for frame in &uncached {
-                        if let Entry::Vacant(slot) = decoded.entry(frame.byte_offset()) {
-                            if let Some(surface) = payload(bytes, frame)
-                                .and_then(super::sheet_carrier::uncompressed_nurbs_surface)
-                            {
-                                slot.insert(surface);
-                            }
-                        }
-                    }
-                    Rc::clone(entry.insert(Rc::new(decoded)))
+                    Rc::clone(entry.insert(decode_uncached(&mut tensor_refusals)?))
                 }
             }
         } else {
-            let uncached = alloc
-                .records
-                .iter()
-                .filter(|frame| {
-                    frame.family() == Family::A
-                        && frame.class() == 0x34
-                        && physical(frame.byte_offset())
-                            .is_some_and(|pos| !carriers.contains_key(&pos))
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            Rc::new(decode_uncached(&uncached, &mut tensor_refusals)?)
+            decode_uncached(&mut tensor_refusals)?
         };
         let trim_source = Source {
             bytes,
@@ -2314,11 +2278,8 @@ mod tests {
     #[test]
     fn backward_sheet_roster_selects_allocation_ends_in_roster_order() {
         let mut bytes = vec![
-            0xb2, 3, 0x5f, 0, 0x0d, // Three slots.
-            0xb5, 3, 0x20, 0, 0x0c, 4, 0, 0, // Four slots.
-            0xb2, 3, 0x5f, 0, 0x05, // One slot.
-            0xa5, 3, 0x61, 8, 0, 0, 0, 0x09, // Two slots.
-            0x18, 2, 0, 0x09, 0x1d, 0, 0x23, 3,
+            0xb2, 3, 0x5f, 0, 0x0d, 0xb5, 3, 0x20, 0, 0x0c, 4, 0, 0, 0xb2, 3, 0x5f, 0, 0x05, 0xa5,
+            3, 0x61, 8, 0, 0, 0, 0x09, 0x18, 2, 0, 0x09, 0x1d, 0, 0x23, 3,
         ];
         let group_at = bytes.len();
         bytes.extend([0xb3, 0x13, 0x5b, 32, 0x04, 5, 0x81, 0x04, 5, 5, 1]);
@@ -2438,7 +2399,7 @@ mod tests {
         assert_eq!(bounds_trailer(&trailer_2, 1), Some(&[0xd4, 0x60][..]));
 
         let mut bytes = vec![0xb2, 0x03, 0x62, 0x01, 0x05, 0x00];
-        bytes.extend([0xb2, 0x03, 0x5e, 0x01, 0x09, 0x00]); // width = 2 (slots 1..3)
+        bytes.extend([0xb2, 0x03, 0x5e, 0x01, 0x09, 0x00]);
         let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
         let end_slot_ref = AllocationReference {
             value: 1,
@@ -2529,7 +2490,6 @@ mod tests {
         bytes.extend([0xff, 0xff]);
         let group = parse_consolidated_record(&bytes, 0, bytes.len()).expect("group");
         let start = bytes.len();
-        // 0x65 lump -> 0x60 container -> 0x61 roster (uncompressed ff ff trailer) -> 0x5f face
         let mut lump = vec![0xb2, 3, 0x65, 8, 5, 0x81, 0x03];
         lump.extend(1_u32.to_le_bytes());
         lump.extend([0x03, 0x00]);
@@ -2556,9 +2516,6 @@ mod tests {
         bytes.extend([0_u8; 24]);
         bytes.extend([0xff, 0xff]);
         let group = parse_consolidated_record(&bytes, 0, bytes.len()).expect("group");
-        // 0x65 lump referencing two 0x60 containers:
-        //   container 0 -> roster 0 (outer shell) + roster 1 (cavity shell)
-        //   container 1 -> roster 2 (disjoint lump shell)
         let mut lump = vec![0xb2, 3, 0x65, 9, 5, 0x82, 0x03, 0x17];
         lump.extend(2_u32.to_le_bytes());
         lump.extend([0x03, 0x00]);
@@ -2570,15 +2527,10 @@ mod tests {
         let mut c1 = vec![0xb2, 3, 0x60, 2, 5, 0x81, 0x03];
         let mut r2 = vec![0xb2, 3, 0x61, 5, 5, 0x81, 0x03, 0x11, 0xff, 0xff];
         let f2 = [0xb2, 3, 0x5f, 4, 5, 0x82, 0x07, 0x03, 0x05];
-        // Note: each record has header weight 1, so record indices:
-        // 0: group, 1: lump, 2: c0, 3: r0, 4: f0, 5: r1, 6: f1, 7: c1, 8: r2, 9: f2
-        // lump children: 0 -> c0 (+1 => 0x03), 5 -> c1 (+6 => 0x17)
         lump[6] = 0x03;
         lump[7] = 0x17;
-        // c0 children: 0 -> r0 (+1 => 0x03), 2 -> r1 (+3 => 0x0b)
         c0[6] = 0x03;
         c0[7] = 0x0b;
-        // c1 child: 0 -> r2 (+1 => 0x03)
         c1[6] = 0x03;
         let _ = (&mut r0, &mut r1, &mut r2);
         for frame in [lump.as_slice(), &c0, &r0, &f0, &r1, &f1, &c1, &r2, &f2] {
@@ -2597,7 +2549,6 @@ mod tests {
     #[test]
     fn failed_selected_wire_root_increments_unresolved_selected_groups() {
         let mut bytes = Vec::new();
-        // Selected non-sheet 0x5b/13 wire root whose payload has no valid wire slots.
         let wire_start = bytes.len();
         bytes.extend([0xb2, 0x13, 0x5b, 2, 5, 0x80, 0x00]);
         let wire_end = bytes.len();

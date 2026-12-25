@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{begun_by_least, bounds_area, chains, loops, Chain, Link};
+use super::{begun_by_least, bounds_area, chains, loops, path, Chain, Link};
 
-/// Links by position, negative and less one for a reversed curve.
 fn signed(links: &[Link]) -> Vec<i32> {
     links
         .iter()
@@ -36,7 +35,6 @@ fn parts(ends: &[[&str; 2]]) -> Vec<(&'static str, Vec<i32>)> {
 
 #[test]
 fn a_loop_starts_forward_with_its_first_curve() {
-    // Curve 1 is apart and open; the others are one square, drawn at random.
     let square = [["c", "b"], ["x", "y"], ["c", "d"], ["a", "b"], ["a", "d"]];
     assert_eq!(
         parts(&square),
@@ -87,7 +85,6 @@ fn a_joint_of_more_than_two_ends_branches_its_part() {
     );
     assert_eq!(found.loose, [3, 4]);
     assert!(found.branched.is_empty());
-    // A curve that closes at a joint of another loop.
     assert_eq!(
         parts(&[["a", "b"], ["b", "a"], ["a", "a"]]),
         [("branched", vec![0, 1, 2])]
@@ -126,4 +123,39 @@ fn two_lines_bound_no_area_and_an_arc_with_its_chord_does() {
     assert!(bounds_area(&pair(&[0, 3]), is_line));
     assert!(bounds_area(&pair(&[3]), is_line));
     assert!(bounds_area(&pair(&[0, 1, 2]), is_line));
+}
+
+/// The path as its signed curves, whether it closes and whether it is stated.
+fn run(ends: &[[&str; 2]], key: impl Fn(usize) -> usize) -> Option<(Vec<i32>, bool, bool)> {
+    path(ends, key).map(|path| (signed(&path.links), path.closed, path.stated()))
+}
+
+#[test]
+fn a_path_runs_the_way_of_more_of_its_curves() {
+    let stored = |curve| curve;
+    let forward = [["b", "c"], ["a", "b"], ["c", "d"]];
+    assert_eq!(run(&forward, stored), Some((vec![1, 0, 2], false, true)));
+    let mixed = [["b", "a"], ["c", "b"], ["c", "d"]];
+    assert_eq!(run(&mixed, stored), Some((vec![-3, 1, 0], false, false)));
+    // Curves 1 and 2 outvote the first curve, which still starts the ring.
+    let ring = [["a", "b"], ["c", "b"], ["a", "c"]];
+    assert_eq!(run(&ring, stored), Some((vec![-1, 2, 1], true, false)));
+}
+
+#[test]
+fn the_key_settles_a_path_that_both_ways_run_alike() {
+    let open = [["b", "a"], ["b", "c"]];
+    assert_eq!(run(&open, |at| at), Some((vec![-1, 1], false, false)));
+    assert_eq!(run(&open, |at| 1 - at), Some((vec![-2, 0], false, false)));
+    let ring = [["a", "b"], ["a", "b"]];
+    assert_eq!(run(&ring, |at| at), Some((vec![0, -2], true, false)));
+    assert_eq!(run(&ring, |at| 1 - at), Some((vec![1, -1], true, false)));
+}
+
+#[test]
+fn curves_that_part_or_branch_make_no_path() {
+    assert_eq!(run(&[], |at| at), None);
+    assert_eq!(run(&[["a", "b"], ["c", "d"]], |at| at), None);
+    assert_eq!(run(&[["a", "b"], ["b", "c"], ["b", "d"]], |at| at), None);
+    assert_eq!(run(&[["a", "a"]], |at| at), Some((vec![0], true, false)));
 }

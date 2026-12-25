@@ -8,8 +8,6 @@ use crate::export::Builder;
 use crate::pmi_words;
 use crate::writer::{refs, string, Emitter, Ref};
 
-/// The enumerators of `modifiers`, where STEP has one for each.
-/// `AllAround` is the kind of the toleranced aspect.
 pub(super) fn tolerance_modifiers(modifiers: &[ToleranceModifier]) -> Option<Vec<String>> {
     modifiers
         .iter()
@@ -21,7 +19,6 @@ pub(super) fn tolerance_modifiers(modifiers: &[ToleranceModifier]) -> Option<Vec
         .collect()
 }
 
-/// Whether STEP can state `modifier`.
 pub(super) fn states_datum_modifier(modifier: &DatumModifier) -> bool {
     pmi_words::datum_enumerator(modifier).is_some() || pmi_words::datum_value(modifier).is_some()
 }
@@ -46,7 +43,6 @@ pub(super) fn admits(unit: &DefinedAreaUnit, size: PmiValue, second: Option<PmiV
 }
 
 impl Builder<'_> {
-    /// The optional modifier set of a datum reference.
     pub(super) fn emit_datum_modifiers(&mut self, modifiers: &[DatumModifier]) -> String {
         if modifiers.is_empty() {
             return "$".to_owned();
@@ -66,7 +62,6 @@ impl Builder<'_> {
         format!("({})", modifiers.collect::<Vec<_>>().join(","))
     }
 
-    /// The entity, the measure type and the unit of a value.
     fn pmi_measure_type(&mut self, quantity: PmiQuantity) -> (&'static str, &'static str, Ref) {
         match quantity {
             PmiQuantity::Length => (

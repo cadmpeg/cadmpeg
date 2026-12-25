@@ -12,8 +12,6 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-/// The distance of the pcurve below from the line: its image on the floor
-/// runs parallel to the line at this distance.
 const OFFSET: f64 = 0.03;
 const EPS_DISTANCE: f64 = 1.0e-9;
 
@@ -37,7 +35,6 @@ fn a_completed_pcurve_states_its_distance_from_its_edge_curve() {
     });
 }
 
-/// The height of the lane ends above the line, outside the edge interval.
 const LANE_END_HEIGHT: f64 = 5.0;
 
 #[test]
@@ -80,7 +77,6 @@ fn a_completed_pcurve_on_an_edge_interval_states_its_distance_over_that_interval
     });
 }
 
-/// The floor plane and the line along its `u` axis.
 fn floor_and_line() -> (CadIr, SurfaceId, CurveId) {
     let surface = SurfaceId::mint("test:model:entity#synthetic:floor").unwrap();
     let curve = CurveId::mint("test:model:entity#synthetic:line").unwrap();
@@ -150,7 +146,6 @@ fn ordered_departures_resume_a_missing_support_and_replay_a_late_refusal() {
     let run = |workers, refuse| {
         cadmpeg_core::decode::test_support::with_decode_context_over(
             &[],
-            // The model lookup and the plane use two frames. A placement adds a third.
             |policy| policy.limits.max_recursion_depth = 2,
             |ctx| {
                 let budget = GeometryWorkBudget::from_context(ctx, 1);
@@ -221,14 +216,9 @@ fn ordered_departures_resume_a_missing_support_and_replay_a_late_refusal() {
     assert_eq!(run(3, true).unwrap_err(), refusal);
 }
 
-/// The radius of the blend below.
 const BLEND_RADIUS: f64 = 2.0;
-/// The distance at which a lifted rail sample counts as on its edge curve.
 const EPS_RAIL: f64 = 1.0e-6;
 
-/// A blend of radius [`BLEND_RADIUS`] between the planes x = 0 (first
-/// support, offset side reversed) and y = 0 on the spine x = y = 2 along +z,
-/// and the line x = 0, y = 2 along +z where the blend touches x = 0.
 fn blend_and_rail() -> (CadIr, SurfaceId, CurveId) {
     use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
     use cadmpeg_ir::geometry::legacy_cache::CacheContract;
@@ -300,7 +290,6 @@ fn blend_and_rail() -> (CadIr, SurfaceId, CurveId) {
     (ir, blend, CurveId::mint(id("first-rail")).unwrap())
 }
 
-/// The degree-one pcurve from `(0, s)` to `(1, s)`.
 fn section_line(s: f64) -> PcurveGeometry {
     PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::new(
@@ -374,8 +363,6 @@ fn departures_on_a_blend_measured_on_forks_are_those_measured_in_order() {
         })
     };
     let in_order = run(1);
-    // One lane runs on the rail line; the other on the rail on y = 0, at
-    // the distance between the two rails.
     let rails = [0.0, BLEND_RADIUS * std::f64::consts::SQRT_2];
     let departure = |ordinal: usize| in_order[ordinal].1.expect("a rail of the blend evaluates");
     for (ordinal, (ends, _)) in in_order.iter().enumerate() {

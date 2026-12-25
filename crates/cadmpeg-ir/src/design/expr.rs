@@ -10,6 +10,7 @@
 //! measures in side lists, [`NeutralWire`]. Reading parses the text, prints
 //! the tree, and refuses text that does not print back to itself.
 
+mod canonical;
 mod parse;
 mod print;
 mod tree;
@@ -25,6 +26,7 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use self::canonical::CanonicalText;
 pub use self::parse::parse;
 pub use self::print::{format_number, format_unit, print, shortest_decimal};
 use super::construction::FrameAxis;
@@ -844,7 +846,6 @@ impl<R: Serialize + PartialEq + Clone> Serialize for Neutral<R> {
 impl<R: PartialEq + Clone> TryFrom<NeutralWire<R>> for Neutral<R> {
     type Error = ExprError;
 
-    /// Reads a wire payload; see [`read`].
     fn try_from(wire: NeutralWire<R>) -> Result<Self, Self::Error> {
         read(&wire).map(Self)
     }
@@ -900,7 +901,6 @@ mod tests {
     fn a_reference_with_no_range_in_the_source_text_is_unplaced() {
         let text = |text: &str| ExpressionToken::Text(text.to_owned());
         let reference = ExpressionToken::Reference;
-        // Before the last range, inside a character, past the end, and empty.
         assert_eq!(
             source(
                 vec![(4..5, 1), (0..1, 2), (5..6, 3), (7..9, 4), (7..7, 5)],

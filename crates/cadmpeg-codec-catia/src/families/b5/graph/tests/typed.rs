@@ -9,6 +9,10 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
+use crate::families::b5::graph::{
+    counted_references, parameter_incidence, parse_edge, parse_face_record, parse_loop_record,
+    parse_vertex_incidence_link, records, spline_pcurve, typed_records,
+};
 use crate::test_support::test_b2::b2_sphere_stream;
 use crate::test_support::test_b5::{
     append_b5_record, b5_closed_triangle_stream, b5_linear_pcurve_payload, b5_object_ref,
@@ -145,32 +149,18 @@ fn decode_reports_typed_b5_faces_without_a_resolved_topology_graph() {
         .expect("parse the graph")
         .is_none()
     );
+    let records = records(&stream);
+    assert_eq!(typed_records(&records, parse_face_record).len(), 1);
+    assert_eq!(typed_records(&records, parse_loop_record).len(), 1);
+    assert_eq!(typed_records(&records, parse_edge).len(), 1);
     assert_eq!(
-        crate::families::b5::graph::typed_face_records(&stream).len(),
+        typed_records(&records, parse_vertex_incidence_link).len(),
         1
     );
+    assert_eq!(typed_records(&records, spline_pcurve::parse).len(), 1);
+    assert_eq!(typed_records(&records, parameter_incidence).len(), 1);
     assert_eq!(
-        crate::families::b5::graph::typed_loop_records(&stream).len(),
-        1
-    );
-    assert_eq!(
-        crate::families::b5::graph::typed_edge_records(&stream).len(),
-        1
-    );
-    assert_eq!(
-        crate::families::b5::graph::typed_vertex_incidence_links(&stream).len(),
-        1
-    );
-    assert_eq!(
-        crate::families::b5::graph::typed_class_21_pcurves(&stream).len(),
-        1
-    );
-    assert_eq!(
-        crate::families::b5::graph::typed_parameter_incidences(&stream).len(),
-        1
-    );
-    assert_eq!(
-        crate::families::b5::graph::typed_vertex_incidence_rosters(&stream).len(),
+        typed_records(&records, |record| counted_references(record, 0x05)).len(),
         1
     );
 

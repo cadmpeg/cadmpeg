@@ -30,8 +30,6 @@ use super::StageOutcome;
 
 mod bodies;
 
-/// Occurrences that product expansion may add to the model. Expansion stops
-/// at the limit and reports one loss.
 // resource-cap: MAX_OCCURRENCES = 4
 pub(super) const MAX_OCCURRENCES: usize = 100_000;
 pub(super) const PRODUCT_DEFINITION_FORMATION_TYPES: &[&str] = &[
@@ -60,8 +58,6 @@ const DRAWING_ITEM_OWNER_TYPES: &[&str] = &[
 pub(super) struct ProductData {
     pub(super) product_definition_ids_by_source: BTreeMap<u64, Vec<ProductDefinitionId>>,
     pub(super) product_definition_ids_by_shape: BTreeMap<u64, ProductDefinitionId>,
-    /// The product definition that each read `PRODUCT_DEFINITION` record
-    /// stands for.
     pub(super) prototypes_by_definition: BTreeMap<u64, ProductDefinitionId>,
 }
 
@@ -157,8 +153,8 @@ pub(super) fn decode(
         }
     }
     let mut shape_bindings = shape_bindings(exchange, &definitions, topology, ctx)?;
-    // An assembly's shape representation places its components and holds
-    // no body of its own.
+    // ISO 10303-44 names the relating definition of a usage the assembly. Its
+    // shape representation places its components and holds no body of its own.
     let mut assemblies = HashSet::new();
     for (_, record) in exchange.entities("NEXT_ASSEMBLY_USAGE_OCCURRENCE") {
         if let Some(parent) = named_parameter(record, "NEXT_ASSEMBLY_USAGE_OCCURRENCE", 3)
@@ -285,10 +281,8 @@ pub(super) fn decode(
                     "{owner} omitted uncommitted shape body reference(s): {missing}"
                 )));
             }
-            if has_shape_binding
-                && bodies.is_empty()
-                && !definition.is_some_and(|definition| assemblies.contains(&definition))
-            {
+            let is_assembly = definition.is_some_and(|definition| assemblies.contains(&definition));
+            if has_shape_binding && bodies.is_empty() && !is_assembly {
                 losses.push(StepLossCode::DecodeWarning.note(format!(
                     "{owner} has a shape representation with no committed topology body"
                 )));
@@ -298,7 +292,11 @@ pub(super) fn decode(
                 definition.and_then(|definition| definition_units.get(&definition).cloned());
             ir.model.product_definitions.push(ProductDefinition {
                 id: product_definition_id.clone(),
-                kind: Some(ProductDefinitionKind::Part),
+                kind: Some(if is_assembly {
+                    ProductDefinitionKind::Assembly
+                } else {
+                    ProductDefinitionKind::Part
+                }),
                 source_name: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 label: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 description,
@@ -401,8 +399,6 @@ pub(super) fn decode(
             owned.entry(prototype.clone()).or_default();
         }
         _ => {
-            // Several top-level definitions: the file itself is the root, and
-            // it places each of them.
             let document = document_definition_id();
             let mut root = ProductDefinition::root(document.clone(), ExternalDocument::default());
             for (definition, prototype) in &roots {
@@ -431,8 +427,6 @@ pub(super) fn decode(
             owned.entry(document).or_default();
         }
     }
-    // The one top definition is the root, and so is a file's one product
-    // where no PRODUCT_DEFINITION can place it.
     let top = match (
         roots.as_slice(),
         ir.model.product_definitions.as_mut_slice(),
@@ -588,7 +582,6 @@ pub(super) fn decode(
         ));
         match usage {
             Some(usage) => exchange.lost().give_up_for(usage, Cause::Undecoded, &why),
-            // The occurrence of a root definition has no source record.
             None => losses.push(why),
         }
     }
@@ -903,7 +896,6 @@ fn shape_bindings(
     Ok(result)
 }
 
-/// The definition and the representation that `record` binds.
 fn shape_binding(
     record: &RawRecord,
     pds: &BTreeMap<u64, u64>,
@@ -1465,8 +1457,6 @@ fn product_definition_ir_id(
     }
 }
 
-/// The parameters of the `keyword` partial, or of a simple instance of one of
-/// its `subtypes`.
 fn subtype_parameters<'a>(
     record: &'a RawRecord,
     keyword: &str,
@@ -1488,8 +1478,6 @@ pub(super) fn product_definition_parameters(record: &RawRecord) -> Option<&[Valu
 #[cfg(test)]
 pub(crate) mod tests;
 
-/// The root definition where the file itself is the root: the document,
-/// which places the file's top definitions.
 pub(crate) fn document_definition_id() -> ProductDefinitionId {
     ProductDefinitionId::from(ids::product(kind!("product"), key_word!("document")))
 }

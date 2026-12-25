@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{positive_radius, ProfileBoundary};
-use crate::design::geometry::point_in_segment_loop;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::Point2;
-use std::f64::consts::{PI, TAU};
 
 #[test]
 fn certified_loop_containment_uses_existing_tube_vertices() {
@@ -16,48 +13,6 @@ fn certified_loop_containment_uses_existing_tube_vertices() {
     assert_eq!(loop_.contains_point(Point2::new(0.25, 0.25)), Some(true));
     assert_eq!(loop_.contains_point(Point2::new(1.5, 1.5)), Some(false));
     assert_eq!(loop_.contains_point(Point2::new(0.0, 0.0)), None);
-}
-
-#[test]
-fn a_ray_through_a_common_end_crosses_the_loop_once() {
-    let arc = |start_angle, end_angle| PlanarSegment::Arc {
-        center: Point2::new(0.0, 0.0),
-        radius: positive_radius(4.0),
-        start_angle,
-        end_angle,
-    };
-    let line = |start: (f64, f64), end: (f64, f64)| PlanarSegment::Line {
-        start: Point2::new(start.0, start.1),
-        end: Point2::new(end.0, end.1),
-    };
-    let loops = [
-        vec![arc(0.0, TAU)],
-        vec![arc(0.0, PI), arc(PI, TAU)],
-        vec![arc(0.0, -PI), arc(PI, 0.0)],
-        vec![
-            arc(PI, TAU),
-            line((4.0, 0.0), (4.0, 6.0)),
-            line((4.0, 6.0), (-4.0, 6.0)),
-            line((-4.0, 6.0), (-4.0, 0.0)),
-        ],
-    ];
-    for segments in loops {
-        for v in [0.0, 1.0e-16, -1.0e-16, 1.0e-15, -1.0e-15, 1.0e-12, -1.0e-12] {
-            for (u, inside) in [
-                (-9.0, false),
-                (-1.0, true),
-                (0.0, true),
-                (3.0, true),
-                (9.0, false),
-            ] {
-                assert_eq!(
-                    point_in_segment_loop(Point2::new(u, v), segments.iter().copied()),
-                    inside,
-                    "({u}, {v}) in {segments:?}"
-                );
-            }
-        }
-    }
 }
 
 #[test]

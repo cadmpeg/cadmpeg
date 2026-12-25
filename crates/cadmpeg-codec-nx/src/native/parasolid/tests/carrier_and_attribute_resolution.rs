@@ -26,6 +26,7 @@ use cadmpeg_parasolid::test_support::fixed_streams::offset_surface_topology_part
 use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 use cadmpeg_parasolid::test_support::fixed_streams::trimmed_topology_partition_stream;
 use cadmpeg_parasolid::xmt::XmtTarget;
+use cadmpeg_parasolid::xt::attribute::attribute_facts;
 use cadmpeg_parasolid::xt::carrier::intersection::{
     BlendBoundFraming, ChartPointLayout, SupportUvFraming, TermUseFraming,
 };
@@ -45,7 +46,7 @@ fn parasolid_attribute_definition_requires_declared_printable_name_and_field_rec
     bytes.extend_from_slice(&0x0030u16.to_be_bytes());
     bytes.extend_from_slice(&[0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
     bytes.push(2);
-    let definitions = cadmpeg_parasolid::xt::attribute::attribute_definitions(&bytes);
+    let definitions = attribute_facts(&bytes).unwrap().classes;
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0].offset, 26);
     assert_eq!(u32::from(definitions[0].xmt), 0x12b);
@@ -56,14 +57,14 @@ fn parasolid_attribute_definition_requires_declared_printable_name_and_field_rec
     assert_eq!(definitions[0].type_id.get(), 9000);
     assert_eq!(
         definitions[0]
-            .action_codes
+            .actions
             .map(cadmpeg_parasolid::xt::attribute::AttributeAction::code),
         [0, 1, 2, 3, 4, 5, 6, 0]
     );
     assert_eq!(XmtTarget::to_wire(definitions[0].field_names_xmt), 0x30);
-    assert_eq!(definitions[0].legal_owner_flags.padded()[4], 1);
-    assert_eq!(definitions[0].legal_owner_flags.padded()[12], 1);
-    assert_eq!(definitions[0].legal_owner_flags.as_slice().len(), 16);
+    assert!(definitions[0].legal_owner_flags[4]);
+    assert!(definitions[0].legal_owner_flags[12]);
+    assert_eq!(definitions[0].legal_owner_flags.len(), 16);
     assert_eq!(definitions[0].field_codes.len(), 1);
     assert_eq!(
         definitions[0]
@@ -74,29 +75,28 @@ fn parasolid_attribute_definition_requires_declared_printable_name_and_field_rec
         [2]
     );
 
-    let truncated = &bytes[..bytes.len() - 1];
-    assert!(cadmpeg_parasolid::xt::attribute::attribute_definitions(truncated).is_empty());
+    let truncated = &bytes[..bytes.len() - 4];
+    assert!(attribute_facts(truncated).unwrap().classes.is_empty());
 
-    // Two equal identifiers are copies of one record. Two names for one
-    // identity name no definition.
     let mut repeated_identifier = bytes.clone();
     repeated_identifier.splice(26..26, bytes[1..26].iter().copied());
-    let definitions = cadmpeg_parasolid::xt::attribute::attribute_definitions(&repeated_identifier);
+    let definitions = attribute_facts(&repeated_identifier).unwrap().classes;
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0].name.as_str(), "SDL/TYSA_DENSITY");
     repeated_identifier[50] = b'Z';
-    assert!(
-        cadmpeg_parasolid::xt::attribute::attribute_definitions(&repeated_identifier).is_empty()
-    );
+    assert!(attribute_facts(&repeated_identifier)
+        .unwrap()
+        .classes
+        .is_empty());
 
     bytes[42] = 7;
-    assert!(cadmpeg_parasolid::xt::attribute::attribute_definitions(&bytes).is_empty());
+    assert!(attribute_facts(&bytes).unwrap().classes.is_empty());
     bytes[42] = 0;
     bytes[52] = 2;
-    assert!(cadmpeg_parasolid::xt::attribute::attribute_definitions(&bytes).is_empty());
+    assert!(attribute_facts(&bytes).unwrap().classes.is_empty());
     bytes[52] = 0;
     bytes[20] = 0;
-    assert!(cadmpeg_parasolid::xt::attribute::attribute_definitions(&bytes).is_empty());
+    assert!(attribute_facts(&bytes).unwrap().classes.is_empty());
 }
 
 #[test]
@@ -117,15 +117,14 @@ fn parasolid_attribute_definition_accepts_fourteen_legal_owner_flags() {
     bytes.extend_from_slice(&[2, 3]);
     bytes.extend_from_slice(&[0, 0x4f]);
 
-    let definitions = cadmpeg_parasolid::xt::attribute::attribute_definitions(&bytes);
+    let definitions = attribute_facts(&bytes).unwrap().classes;
     assert_eq!(definitions.len(), 1);
     assert_eq!(u32::from(definitions[0].xmt), 20);
-    assert_eq!(definitions[0].legal_owner_flags.as_slice().len(), 14);
+    assert_eq!(definitions[0].legal_owner_flags.len(), 14);
     assert_eq!(
-        &definitions[0].legal_owner_flags.padded()[..14],
-        [0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0]
+        definitions[0].legal_owner_flags,
+        [0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0].map(|flag| flag == 1)
     );
-    assert_eq!(&definitions[0].legal_owner_flags.padded()[14..], [0, 0]);
     assert_eq!(
         definitions[0]
             .field_codes
@@ -160,7 +159,6 @@ fn decode_preserves_offset_status_without_assigning_parameter_sense() {
             let support = definition_payload.support();
             let distance = definition_payload.distance();
             assert_eq!(distance.get(), 2.5);
-            // The Parasolid offset states a distance. It does not state an ASM record.
             assert_eq!(definition_payload.asm(), None);
             let owner = result
                 .ir()
@@ -322,7 +320,9 @@ fn decode_preserves_intersection_curve_as_connected_carrier() {
     );
     assert!(result.report().losses.iter().any(|loss| {
         loss.code.category() == LossCategory::Geometry
-            && loss.message.starts_with("1 surface-intersection record(s)")
+            && loss
+                .message
+                .starts_with("1 surface-intersection construction(s)")
     }));
     assert_valid_ir(result.ir());
 }
@@ -448,7 +448,9 @@ fn decode_emits_charted_surface_intersection_construction() {
     assert!(result.ir().geometry.coedges[0].pcurves.is_empty());
     assert!(!result.report().losses.iter().any(|loss| {
         loss.code.category() == LossCategory::Geometry
-            && loss.message.contains("surface-intersection record(s)")
+            && loss
+                .message
+                .contains("surface-intersection construction(s)")
     }));
     assert_valid_ir(result.ir());
 }

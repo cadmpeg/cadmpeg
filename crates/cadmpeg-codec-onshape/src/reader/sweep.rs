@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use serde_json::Value;
@@ -9,8 +8,8 @@ use std::collections::BTreeSet;
 use super::operation::Operation;
 use super::refusal::{Cause, Control, Reading, Refusal};
 use super::selection::{Entities, Profile};
-use super::sketch::{self, SolvedEntity, SolvedGeometry, SolvedSketch};
-use super::{features, regions, rows, text, topology, Mapping};
+use super::sketch::{self, SolvedEntity, SolvedSketch};
+use super::{features, rows, text, topology, Mapping};
 
 const PARAMETER_IDS: &[&str] = &[
     "bodyType",
@@ -49,7 +48,6 @@ const PARAMETER_IDS: &[&str] = &[
 const PATH_CONNECTION_ROUNDOFF_FACTOR: f64 = 64.0;
 const PATH_CONNECTION_WORK_LIMIT: usize = 1_000_000;
 
-/// Refuse a record whose parameter list has no sweep form.
 pub(super) fn validate_record(feature: &Value) -> Reading<()> {
     read_record(feature).map_err(|refusal| Refusal::new(Cause::Parameters, refusal))
 }
@@ -178,7 +176,6 @@ pub(super) fn map(feature: &Value, inputs: &topology::Inputs<'_>) -> Reading<Ope
     Ok(Operation::Sweep)
 }
 
-/// Whether every path selection is an edge that a helix operation names.
 fn helix_path(feature: &Value) -> Reading<bool> {
     let mut named = false;
     for query in features::queries(feature, "path")? {
@@ -231,19 +228,11 @@ fn endpoints(entity: &SolvedEntity) -> Mapping<[[f64; 2]; 2]> {
     if entity.construction {
         return Err("the sweep path contains a construction curve".into());
     }
-    if let SolvedGeometry::Nurbs {
-        degree,
-        knots,
-        points,
-    } = &entity.geometry
-    {
-        let curve = sketch::spline(degree, knots, points)?;
-        return PlanarCurve::Nurbs(curve)
-            .ends()
-            .map(|ends| ends.map(|end| [end.u, end.v]))
-            .ok_or_else(|| "the sweep path spline needs resolved clamped endpoints".into());
-    }
-    regions::curve_endpoints(entity)
+    entity
+        .geometry
+        .ends()?
+        .map(|ends| ends.map(|end| [end.u, end.v]))
+        .ok_or_else(|| "the sweep path curve needs resolved endpoints".into())
 }
 
 fn order_path(

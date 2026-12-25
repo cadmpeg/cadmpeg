@@ -21,6 +21,9 @@ pub mod planar;
 /// Points held in a grid of cells.
 #[doc(hidden)]
 pub mod point_grid;
+/// The plane through a set of points.
+#[doc(hidden)]
+pub mod point_plane;
 #[doc(hidden)]
 pub mod portable;
 
@@ -180,7 +183,6 @@ impl Vector3 {
     #[cold]
     #[inline(never)]
     fn exact_dot(self, other: Vector3) -> f64 {
-        // A dot product that is not finite is the plain sum of the products.
         sum::finite_dot([self.x, self.y, self.z], [other.x, other.y, other.z])
             .map_or_else(|plain| plain, FiniteReal::get)
     }
@@ -207,7 +209,6 @@ impl Vector3 {
     /// non-finite or the length is within [`f64::EPSILON`] of zero.
     #[must_use]
     pub fn unit(self) -> Option<Vector3> {
-        // A component above `2ε` puts the norm above `ε`.
         let largest = self.x.abs().max(self.y.abs()).max(self.z.abs());
         if largest <= 2.0 * f64::EPSILON && self.norm() <= f64::EPSILON {
             return None;
@@ -219,7 +220,6 @@ impl Vector3 {
 #[cold]
 #[inline(never)]
 fn exact_cross_component(a: f64, b: f64, c: f64, d: f64) -> f64 {
-    // A component that is not finite is the plain `a * c - b * d`.
     sum::finite_dot([a, -b], [c, d]).map_or_else(|plain| plain, FiniteReal::get)
 }
 
@@ -231,8 +231,6 @@ fn cross_component(a: f64, b: f64, c: f64, d: f64) -> f64 {
     }
 }
 
-/// `a * c - b * d` where [`sum::plain_dot`] of `[a, -b]` and `[c, d]`
-/// states it, with the same bits; `None` where that dot product does not.
 #[inline]
 fn plain_cross_component(a: f64, b: f64, c: f64, d: f64) -> Option<f64> {
     let left = a * c;
@@ -253,9 +251,6 @@ fn plain_cross_component(a: f64, b: f64, c: f64, d: f64) -> Option<f64> {
 impl std::ops::Add<Vector3> for Point3 {
     type Output = Point3;
 
-    /// The point translated by `offset`. The product in `point +
-    /// vector.scale(s)` is rounded before the sum, unlike
-    /// [`Point3::translated`].
     fn add(self, offset: Vector3) -> Point3 {
         Point3::new(self.x + offset.x, self.y + offset.y, self.z + offset.z)
     }
@@ -328,8 +323,6 @@ pub fn scale_power_of_two(value: f64, exponent: i32) -> Option<FiniteReal> {
     FiniteReal::new(power_of_two_product(value, exponent))
 }
 
-/// `value * 2^exponent` as [`scale_power_of_two`] forms it, without the
-/// admission: the product of a value that overflows is an infinity.
 pub(crate) fn power_of_two_product(mut value: f64, mut exponent: i32) -> f64 {
     while exponent > 1023 {
         value *= 2.0_f64.powi(1023);
@@ -348,9 +341,6 @@ pub(crate) fn power_of_two_product(mut value: f64, mut exponent: i32) -> f64 {
     value * normal_power_of_two(exponent).unwrap_or_else(|| power_of_two_by_powi(exponent))
 }
 
-/// `2.0_f64.powi(exponent)`, kept out of line: the optimizer may otherwise
-/// evaluate the `powi` intrinsic ahead of the branch that selects it, on every
-/// call.
 #[cold]
 #[inline(never)]
 fn power_of_two_by_powi(exponent: i32) -> f64 {
@@ -440,8 +430,6 @@ pub fn scaled_sinh_cosh(
     }
     let sinh = parameter.portable_sinh();
     if let Some(cosh) = FiniteReal::new(parameter.portable_cosh()) {
-        // The sinh magnitude stays below cosh, but each is its own rounded
-        // library result, so the sinh is admitted where it is read.
         let products = FiniteReal::new(sinh).and_then(|sinh| {
             Some((
                 multiply_divide(scale, sinh, FiniteReal::ONE)?,
@@ -574,8 +562,6 @@ pub fn reflect_parameter(
     start: FiniteReal,
     end: FiniteReal,
 ) -> Option<FiniteReal> {
-    // Where `start + end` has no rounding error, the subtraction is the one
-    // rounding of the exact result.
     let ends = start.get() + end.get();
     let added = ends - start.get();
     if (start.get() - (ends - added)) + (end.get() - added) == 0.0 {

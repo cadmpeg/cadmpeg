@@ -9,19 +9,37 @@ use super::{field_rows, list_facts, SYSTEM_DENSITY, UNRESOLVED_CLASS};
 use crate::xmt::NonNullXmt;
 use crate::xt::attribute::{
     AttributeAction, AttributeClass, AttributeFacts, AttributeFactsPath, AttributeField,
-    AttributeFieldValue, AttributeInstance, AttributeUnresolved,
+    AttributeFieldName, AttributeFieldNames, AttributeFieldValue, AttributeInstance,
+    AttributeUnresolved,
 };
 
-fn class(name: &str, field_names: Option<Vec<&str>>) -> AttributeClass {
+fn field_names(names: &[&str]) -> AttributeFieldNames {
+    AttributeFieldNames {
+        offset: 0,
+        names: names
+            .iter()
+            .map(|name| AttributeFieldName {
+                value_offset: 0,
+                text: (*name).to_owned(),
+            })
+            .collect(),
+    }
+}
+
+fn class(name: &str, names: Option<Vec<&str>>) -> AttributeClass {
     AttributeClass {
         offset: 0,
         xmt: NonNullXmt::try_from(50).expect("non-null identity"),
+        next_definition_xmt: None,
+        identifier_xmt: NonNullXmt::try_from(51).expect("non-null identity"),
+        identifier_offset: 0,
         name: name.to_owned(),
         type_id: NonZeroU32::new(8000).expect("nonzero type"),
         actions: [AttributeAction::Code0; 8],
         legal_owner_flags: Vec::new(),
         field_codes: vec![AttributeField::Integer, AttributeField::Real],
-        field_names: field_names.map(|names| names.into_iter().map(str::to_owned).collect()),
+        field_names_xmt: None,
+        field_names: names.map(|names| field_names(&names)),
     }
 }
 
@@ -194,9 +212,6 @@ fn a_record_with_no_resolved_class_takes_the_unresolved_class_name() {
     );
 }
 
-/// Attach one stream's attribute instances of class `class` to a unit cube
-/// whose first shell, face and loop carry the stream-3 identities of
-/// records 58, 60 and 59.
 fn attach_to_cube(
     class: AttributeClass,
     instances: Vec<AttributeInstance>,
@@ -320,7 +335,6 @@ fn topology_numeric_attribute_values_transfer_in_native_lane_order() {
     }
 }
 
-/// The class of `name` whose fields carry `field_codes`.
 fn class_with(name: &str, field_codes: Vec<AttributeField>) -> AttributeClass {
     AttributeClass {
         field_codes,
@@ -364,7 +378,7 @@ fn topology_attribute_field_names_use_unique_declared_assignments() {
         (Some(0), "CLASS.field0".to_owned())
     );
     let named = AttributeClass {
-        field_names: Some(vec!["width".to_owned(), "units".to_owned()]),
+        field_names: Some(field_names(&["width", "units"])),
         ..class_with(
             "PVM/25_1",
             vec![AttributeField::Real, AttributeField::Character],
@@ -405,7 +419,6 @@ fn topology_attribute_index_retains_linked_type_81_records() {
     use cadmpeg_ir::attributes::AttributeTarget;
     use cadmpeg_ir::ids::FaceId;
 
-    // The list head 50 links the child record 51; both name FACE 60.
     let attributes = attach_to_cube(
         class_with("CLASS", vec![AttributeField::Real]),
         vec![

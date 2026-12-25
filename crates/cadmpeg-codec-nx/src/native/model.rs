@@ -180,7 +180,7 @@ use super::om::{
     RmFastLoadObjectId, RmFastLoadObjectIdTable, StoreHeader, StringValue,
 };
 use super::parasolid::{
-    parasolid_attribute_class_uses, parasolid_attribute_definitions,
+    parasolid_attribute_class_uses, parasolid_attribute_definitions, parasolid_attribute_facts,
     parasolid_attribute_field_names, parasolid_attribute_field_uses, parasolid_blend_bound_records,
     parasolid_chart_records, parasolid_deltas_events_from_records,
     parasolid_entity_51_numeric_uses, parasolid_entity_51_records, parasolid_entity_51_string_uses,
@@ -280,7 +280,6 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_parasolid::xt::graph::{pair_stream_indices, ParsedStreams};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Records extracted from the `display_jt` domain.
 pub(in crate::native) struct DisplayJtRecords {
     pub(super) graph: DisplayJtGraph,
     pub(super) indices: Vec<DisplayJtIndex>,
@@ -305,12 +304,9 @@ pub(in crate::native) struct DisplayJtRecords {
     pub(super) partition_nodes: Vec<DisplayJtPartitionNode>,
     pub(super) range_lod_nodes: Vec<DisplayJtRangeLodNode>,
     pub(super) tri_strip_shape_nodes: Vec<DisplayJtTriStripShapeNode>,
-    /// Whether an arithmetic-coded JT lane was left undecoded at
-    /// [`crate::jt::MAX_ARITHMETIC_WORK`].
     pub(super) arithmetic_lane_work_bounded: bool,
 }
 
-/// Records extracted from the `parasolid` domain.
 pub(in crate::native) struct ParasolidRecords {
     pub(super) group_records: Vec<ParasolidGroupRecord>,
     pub(super) group_members: Vec<ParasolidGroupMember>,
@@ -350,7 +346,6 @@ pub(in crate::native) struct ParasolidRecords {
     pub(super) topology_attribute_class_uses: Vec<ParasolidTopologyAttributeClassUse>,
 }
 
-/// Records extracted from the `segments` domain.
 pub(crate) struct SegmentRecords {
     pub(super) index_rows: Vec<SegmentIndexRow>,
     pub(super) om_links: Vec<SegmentOmLink>,
@@ -359,7 +354,6 @@ pub(crate) struct SegmentRecords {
     pub(crate) body_lineage_statuses: Vec<SegmentBodyLineageStatus>,
 }
 
-/// Records extracted from the fast-load `structure` domain.
 pub(in crate::native) struct StructureRecords {
     pub(super) prototypes: Vec<FastLoadComponentPrototype>,
     pub(super) uuids: Vec<FastLoadComponentUuid>,
@@ -367,13 +361,11 @@ pub(in crate::native) struct StructureRecords {
     pub(super) object_groups: Vec<FastLoadComponentObjectGroup>,
 }
 
-/// Records extracted from the saved toggle-information stream.
 pub(in crate::native) struct ToggleRecords {
     pub(super) streams: Vec<SavedToggleStream>,
     pub(super) entries: Vec<SavedToggleEntry>,
 }
 
-/// Records extracted from the `features` domain.
 pub(in crate::native) struct FeatureRecords {
     pub(super) feature_operation_labels: Vec<FeatureOperationLabel>,
     pub(super) feature_operation_records: Vec<FeatureOperationRecord>,
@@ -463,12 +455,8 @@ pub(in crate::native) struct FeatureRecords {
     pub(super) feature_surface_construction_scalar_pairs: Vec<FeaturePayloadScalarPair>,
     pub(super) feature_surface_construction_strings: Vec<FeatureSurfaceConstructionString>,
     pub(super) feature_surface_construction_branches: Vec<FeatureSurfaceConstructionBranch>,
-    /// The parameter-class name of each bounded `SKIN` record, by the
-    /// operation-label id of its operation.
     pub(super) feature_skin_parameter_classes: BTreeMap<String, String>,
     pub(super) feature_swp104_leading_branches: Vec<FeatureSwp104LeadingBranch>,
-    /// The parameter-class name of each `SWP104` leading branch, by the
-    /// operation-label id of its operation.
     pub(super) feature_swp104_parameter_classes: BTreeMap<String, String>,
     pub(super) feature_thru_curve_construction_branch_groups:
         Vec<FeatureThruCurveConstructionBranchGroup>,
@@ -615,7 +603,6 @@ impl FeatureRecords {
     }
 }
 
-/// Records extracted from the `om` domain.
 pub(in crate::native) struct OmRecords {
     pub(super) assembly_placements: Vec<AssemblyPlacement>,
     pub(super) assembly_children: AssemblyChildren,
@@ -660,6 +647,8 @@ pub(in crate::native) struct OmRecords {
     pub(super) object_references: Vec<ObjectReference>,
     pub(super) object_record_handle_pairs: Vec<ObjectRecordHandlePair>,
     pub(super) configurations: Vec<Configuration>,
+    /// The rule that an arrangement table without a reading breaks.
+    pub(super) arrangements_refusal: Option<&'static str>,
     pub(super) part_attributes: Vec<PartAttribute>,
     pub(super) configuration_attribute_uses: Vec<ConfigurationAttributeUse>,
     pub(super) external_references: Vec<ExternalReference>,
@@ -674,9 +663,6 @@ pub(in crate::native) struct OmRecords {
     pub(super) persistent_handles: Vec<PersistentHandle>,
 }
 
-/// The complete set of native records extracted from one scanned part, grouped
-/// by domain. A wide struct by necessity: the attachment tier needs per-family
-/// access to every record vector.
 pub(crate) struct NativeModel {
     pub(super) display_jt: DisplayJtRecords,
     pub(super) parasolid: ParasolidRecords,
@@ -688,9 +674,6 @@ pub(crate) struct NativeModel {
     pub(super) om: OmRecords,
 }
 
-/// The segment-history subset needed before geometry construction can decide
-/// which body images are current. The full native extraction reuses these
-/// inputs so history selection does not require a second container scan.
 pub(crate) struct SegmentLineage {
     pub(crate) bindings: Vec<SegmentBodyBinding>,
     labels: Vec<FeatureOperationLabel>,
@@ -705,7 +688,6 @@ pub(crate) struct SegmentLineage {
     pub(crate) statuses: Vec<SegmentBodyLineageStatus>,
 }
 
-/// Extract the bounded feature-history inputs used by terminal body lineage.
 pub(crate) fn extract_segment_lineage(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -753,9 +735,6 @@ pub(crate) fn extract_segment_lineage(
     })
 }
 
-/// Select emitted body images whose complete segment binding has a terminal
-/// status. The mapping must cover every emitted body image before selection is
-/// admitted; a partial mapping is not a body-selection proof.
 pub(crate) fn terminal_feature_body_ids(
     emitted: &BTreeSet<BodyId>,
     bindings: &[SegmentBodyBinding],
@@ -791,8 +770,6 @@ pub(crate) fn terminal_feature_body_ids(
 }
 
 impl NativeModel {
-    /// Runs the extraction dependency DAG. Ordering is load-bearing: later
-    /// families depend on earlier ones, and some record ids embed position.
     pub(crate) fn extract(
         ctx: &DecodeContext<'_>,
         container: &Container,
@@ -855,7 +832,8 @@ impl NativeModel {
         let parasolid_term_use_records = parasolid_term_use_records(streams, parsed)?;
         let parasolid_support_uv_records = parasolid_support_uv_records(streams)?;
         let parasolid_chart_records = parasolid_chart_records(streams)?;
-        let parasolid_attribute_definitions = parasolid_attribute_definitions(streams, parsed)?;
+        let attribute_facts = parasolid_attribute_facts(streams, parsed)?;
+        let parasolid_attribute_definitions = parasolid_attribute_definitions(&attribute_facts)?;
         let parasolid_entity_51_records = parasolid_entity_51_records(streams, parsed)?;
         let value_records = parasolid_entity_value_records_with_parsed(streams, Some(parsed))?;
         let parasolid_entity_52_integer_records = value_records.integers;
@@ -867,6 +845,7 @@ impl NativeModel {
         let parasolid_entity_62_unicode_records = value_records.unicode;
         let parasolid_field_names_records = parasolid_field_names_records(streams, parsed)?;
         let parasolid_attribute_field_names = parasolid_attribute_field_names(
+            &attribute_facts,
             &parasolid_attribute_definitions,
             &parasolid_field_names_records,
             &parasolid_entity_54_string_records,
@@ -1222,7 +1201,6 @@ impl NativeModel {
         )?;
         let feature_pattern_construction_binary64_lanes =
             feature_pattern_construction_binary64_lanes(
-                ctx,
                 container,
                 &feature_pattern_construction_payloads,
             )?;
@@ -1481,7 +1459,10 @@ impl NativeModel {
         let object_uuid_values = object_uuid_values(container)?;
         let object_references = object_references(container)?;
         let object_record_handle_pairs = object_record_handle_pairs(&object_references);
-        let configurations = configurations(ctx, container)?;
+        let (configurations, arrangements_refusal) = match configurations(ctx, container)? {
+            Ok(configurations) => (configurations, None),
+            Err(refusal) => (Vec::new(), Some(refusal)),
+        };
         let part_attributes = part_attributes(ctx, container)?;
         let configuration_attribute_uses =
             configuration_attribute_uses(&configurations, &part_attributes);
@@ -1801,6 +1782,7 @@ impl NativeModel {
                 object_references,
                 object_record_handle_pairs,
                 configurations,
+                arrangements_refusal,
                 part_attributes,
                 configuration_attribute_uses,
                 external_references,
@@ -1817,10 +1799,6 @@ impl NativeModel {
         })
     }
 
-    /// Whether every emptiness-counting catalogue family is empty.
-    ///
-    /// Visits rows with `counts_toward_emptiness`. Does not cover
-    /// `object_sections`; the caller checks that separately.
     pub(super) fn is_empty(&self) -> bool {
         super::catalogue::NATIVE_CATALOGUE.is_empty(self)
     }

@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// The bytes of the `solidcraft:json-v87` document that the encoder writes for `ir`.
 fn generated_bytes(ir: &CadIr) -> Vec<u8> {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let plan = crate::test_support::encoder()
@@ -16,7 +15,7 @@ fn generated_bytes(ir: &CadIr) -> Vec<u8> {
 }
 
 /// The `solidcraft:json-v87` document that the encoder writes for `ir`.
-fn generate(ir: &CadIr) -> serde_json::Value {
+pub(super) fn generate(ir: &CadIr) -> serde_json::Value {
     cadmpeg_core::serde_erase::json::from_slice(&generated_bytes(ir)).unwrap()
 }
 
@@ -391,7 +390,6 @@ fn generated_two_sided_extrude_keeps_both_distances_and_offset() {
     assert_eq!(generated["features"][1]["extent"]["start_offset"], "3 mm");
 }
 
-/// A plate of one blind extrusion of a triangle.
 fn plate() -> CadIr {
     let source = json!({
         "format": "solidcraft/87", "name": "Plate", "units": "mm", "params": [],
@@ -417,8 +415,6 @@ fn plate_extrude(ir: &mut CadIr) -> &mut cadmpeg_ir::design::ops::swept::Extrude
     extrude
 }
 
-/// The side of the amount and its sign give one direction and a positive
-/// distance.
 #[test]
 fn a_blind_extrude_is_a_positive_distance_on_its_side() {
     use cadmpeg_ir::design::dimension::Dimension;
@@ -449,6 +445,31 @@ fn a_blind_extrude_is_a_positive_distance_on_its_side() {
         let extent = &generate(&ir)["features"][1]["extent"];
         assert_eq!(extent["distance"], "5 mm", "{amount} {against}");
         assert_eq!(extent["direction"], direction, "{amount} {against}");
+    }
+}
+
+/// A fixed direction is the normal of the sketch or its reverse where the two
+/// are parallel.
+#[test]
+fn a_fixed_direction_along_the_sketch_normal_is_a_side_of_the_sketch() {
+    use cadmpeg_ir::design::construction::Construction;
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    use cadmpeg_ir::units::UnitVector3;
+
+    let along = |direction| {
+        let mut ir = plate();
+        plate_extrude(&mut ir).direction = Some(ExtrudeDirection::Along {
+            direction: Box::new(Construction::new(Vec::new(), Some(direction))),
+            lengths_along_normal: None,
+        });
+        ir
+    };
+    for (direction, side) in [
+        (UnitVector3::Z_AXIS, "positive"),
+        (UnitVector3::Z_AXIS.negated(), "negative"),
+    ] {
+        let ir = along(direction);
+        assert_eq!(generate(&ir)["features"][1]["extent"]["direction"], side);
     }
 }
 
@@ -1047,7 +1068,6 @@ pub(super) fn revolve_ir() -> CadIr {
         "constraints":[]}))
 }
 
-/// The half turn of `sketch` on the XY plane about the model y axis.
 fn revolve_of(sketch: &serde_json::Value) -> CadIr {
     use cadmpeg_ir::design::construction::{Construction, ConstructionInput, InputReference};
     use cadmpeg_ir::design::dimension::Dimension;
@@ -1627,9 +1647,7 @@ fn a_partial_turn_reads_back_about_its_axis() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::units::UnitVector3;
-    // The writer states the turn against the sketch normal as a negative angle.
     let written = generate(&partial_revolve_ir());
-    // A construction line across the axis is no part of the profile.
     let mut constructed = written.clone();
     let sketch = &mut constructed["features"][0]["sketch"];
     let points = sketch["points"].as_array_mut().unwrap();

@@ -6,7 +6,6 @@ mod declared_counts;
 mod nesting;
 
 use crate::test_support::with_default_context;
-use cadmpeg_core::serde_erase::json;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -15,12 +14,15 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
+use super::geometry_records::{
+    normalize_periodic_knots, normalize_periodic_surface, read_curve, read_curve2d, read_surface,
+};
+use super::record_source::{BinaryCursor, TextLexer};
+use super::topology_records::{read_edge_representation, read_tshape, RecordLayout, TableRows};
 use super::{
-    normalize_periodic_surface, parse_analytic_surface, parse_binary_edge_representation,
-    parse_binary_prefix, parse_edge_representation, parse_payloads, parse_text,
-    AnalyticSurfaceKind, BinaryCursor, LocationRef, ShapePayload, ShapePayloadRecord, TableRef,
-    TextCurve, TextCurve2d, TextEdgeRepresentation, TextLexer, TextShapeKind, TextSurface,
-    TextTShape, TextTShapeGeometry, TextTShapeWire, TextTShapes,
+    parse_binary_prefix, parse_payloads, parse_text, BinaryTopologyVersion, LocationRef,
+    ShapePayload, ShapePayloadRecord, TableRef, TextCurve, TextCurve2d, TextEdgeRepresentation,
+    TextShapeKind, TextSurface, TextTShape, TextTShapeGeometry, TextTShapes, TextTopologyVersion,
 };
 use crate::native::{EntryRecord, PropertyRecord};
 use crate::test_support::test_archive::{archive_entries, decode_entries};
@@ -50,34 +52,7 @@ fn test_parse_payloads(
 }
 
 #[test]
-fn indexed_polygon_admits_only_aligned_parameters() {
-    let node = cadmpeg_ir::units::FinitePoint3::ZERO;
-    let mut facts = super::ShapeSet {
-        locations: Vec::new(),
-        curve2ds: Vec::new(),
-        curves: Vec::new(),
-        polygons3d: vec![super::TextPolygon3d {
-            deflection: cadmpeg_ir::scalar::NonNegativeReal::ZERO,
-            nodes: vec![node],
-            parameters: Some(vec![]),
-        }],
-        polygons_on_triangulations: Vec::new(),
-        surfaces: Vec::new(),
-        triangulations: Vec::new(),
-        tshapes: Vec::new().into(),
-        roots: Vec::new(),
-    };
-    assert!(facts.validate().is_err());
-    facts.polygons3d[0].parameters = Some(vec![
-        cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite")
-    ]);
-    assert!(facts.validate().is_ok());
-    facts.polygons3d[0].parameters = None;
-    assert!(facts.validate().is_ok());
-}
-
-#[test]
-fn polygon_deflection_is_admitted_on_source_and_native_wire() {
+fn polygon_deflection_is_finite_and_not_negative() {
     assert!(super::admit_polygon_deflection(FiniteReal::ZERO).is_ok());
     assert!(super::admit_polygon_deflection(FiniteReal::new(-1.0).unwrap()).is_err());
     assert!(FiniteReal::new(f64::INFINITY).is_none());
@@ -92,135 +67,28 @@ fn polygon_deflection_is_admitted_on_source_and_native_wire() {
         let error = test_parse_text(text.as_bytes()).expect_err("invalid source deflection");
         assert!(error.to_string().contains(expected), "{error}");
     }
-
-    let polygon = cadmpeg_core::json!({
-        "deflection": 0.5,
-        "nodes": [{"x": 0.0, "y": 0.0, "z": 0.0}],
-        "parameters": null,
-    });
-    let admitted: super::TextPolygon3d = json::from_value(polygon.clone()).unwrap();
-    assert_eq!(json::to_value(admitted).unwrap(), polygon);
-    let mut invalid = polygon;
-    invalid["deflection"] = cadmpeg_core::json!(-1.0);
-    assert!(json::from_value::<super::TextPolygon3d>(invalid).is_err());
-
-    let polygon = cadmpeg_core::json!({
-        "nodes": [1],
-        "deflection": 0.5,
-        "parameters": null,
-    });
-    let admitted: super::TextPolygonOnTriangulation = json::from_value(polygon.clone()).unwrap();
-    assert_eq!(json::to_value(admitted).unwrap(), polygon);
-    let mut invalid = polygon;
-    invalid["deflection"] = cadmpeg_core::json!(-1.0);
-    assert!(json::from_value::<super::TextPolygonOnTriangulation>(invalid).is_err());
 }
 
 #[test]
-fn tshape_collection_checks_indices_at_direct_wire_admission() {
-    let wire = cadmpeg_core::json!([
-        {"index": 1, "kind": "wire", "geometry": {"kind": "empty"},
-         "flags": [false, false, false, false, false, false, false], "children": []},
-        {"index": 2, "kind": "compound", "geometry": {"kind": "empty"},
-         "flags": [false, false, false, false, false, false, false], "children": []}
-    ]);
-    let shapes: TextTShapes = json::from_value(wire.clone()).unwrap();
-    assert_eq!(json::to_value(&shapes).unwrap(), wire);
+fn a_tshape_index_is_one_based() {
+    let shapes = TextTShapes::from(
+        [TextTShapeGeometry::Wire, TextTShapeGeometry::Compound]
+            .map(|geometry| TextTShape {
+                geometry,
+                flags: [false; 7],
+                children: Vec::new(),
+            })
+            .to_vec(),
+    );
     assert!(shapes.resolve(0).is_err());
     assert_eq!(shapes.resolve(1).unwrap().kind(), TextShapeKind::Wire);
     assert!(shapes.resolve(3).is_err());
-    for index in [0, 1, 3] {
-        let mut invalid = wire.clone();
-        invalid[1]["index"] = cadmpeg_core::json!(index);
-        assert!(json::from_value::<TextTShapes>(invalid).is_err());
-    }
 }
 
 #[test]
-fn tshape_geometry_arms_write_their_representation_tables() {
-    let wire = cadmpeg_core::json!([
-        {"index": 1, "kind": "vertex",
-         "geometry": {"kind": "vertex", "tolerance": 0.25,
-             "point": {"x": 1.0, "y": 2.0, "z": 3.0},
-             "representations": [{"parameter": 0.5, "second_parameter": null, "kind": 1,
-                 "curve": 1, "surface": null, "location": 0}]},
-         "flags": [true, false, true, false, true, false, true],
-         "children": []},
-        {"index": 2, "kind": "edge",
-         "geometry": {"kind": "edge", "tolerance": 0.125, "same_parameter": true,
-             "same_range": false, "degenerated": false,
-             "representations": [{"kind": 1, "primary": 1, "secondary": null,
-                 "surface": null, "second_surface": null, "location": 0,
-                 "second_location": null, "parameter_range": [0.0, 1.0],
-                 "continuity": null, "uv_endpoints": null}]},
-         "flags": [false, false, false, false, false, false, false],
-         "children": [{"shape": 1, "orientation": "forward", "location": 0}]}
-    ]);
-    let shapes: TextTShapes = json::from_value(wire.clone()).unwrap();
-    assert_eq!(json::to_value(&shapes).unwrap(), wire);
-}
-
-#[test]
-fn an_edge_representation_writes_its_continuity_token() {
-    for (representation, expected) in [
-        (
-            TextEdgeRepresentation::PcurvePair {
-                curves: [5, 6],
-                continuity: "CN".to_owned(),
-                surface: 7,
-                location: 8,
-                parameter_range: [FiniteReal::ZERO, FiniteReal::ONE],
-                uv_endpoints: None,
-            },
-            cadmpeg_core::json!({
-                "kind": 3, "primary": 5, "secondary": 6, "surface": 7,
-                "second_surface": null, "location": 8, "second_location": null,
-                "parameter_range": [0.0, 1.0], "continuity": "CN", "uv_endpoints": null
-            }),
-        ),
-        (
-            TextEdgeRepresentation::Regularity {
-                continuity: "C1".to_owned(),
-                surfaces: [2, 3],
-                locations: [0, 4],
-            },
-            cadmpeg_core::json!({
-                "kind": 4, "primary": 0, "secondary": null, "surface": 2,
-                "second_surface": 3, "location": 0, "second_location": 4,
-                "parameter_range": null, "continuity": "C1", "uv_endpoints": null
-            }),
-        ),
-    ] {
-        assert_eq!(json::to_value(&representation).unwrap(), expected);
-        assert_eq!(
-            json::from_value::<TextEdgeRepresentation>(expected).unwrap(),
-            representation
-        );
-    }
-}
-
-#[test]
-fn face_table_references_preserve_wire_absence_and_reject_zero_triangulation() {
-    let mut wire = cadmpeg_core::json!({
-        "index": 1, "kind": "face",
-        "geometry": { "kind": "face", "natural_restriction": false,
-            "tolerance": 0.0, "surface": 0, "location": 0, "triangulation": null },
-        "flags": [false, false, false, false, false, false, false], "children": []
-    });
-    let shape =
-        TextTShape::try_from(json::from_value::<TextTShapeWire>(wire.clone()).unwrap()).unwrap();
-    assert_eq!(
-        json::to_value(TextTShapes::from(vec![shape])).unwrap(),
-        serde_json::Value::Array(vec![wire.clone()])
-    );
-    wire["geometry"]["triangulation"] = cadmpeg_core::json!(0);
-    assert!(
-        TextTShape::try_from(json::from_value::<TextTShapeWire>(wire).unwrap())
-            .unwrap_err()
-            .contains("triangulation")
-    );
-    assert!(TableRef::<TextSurface>::new(0).is_err());
-    assert!(TableRef::<TextSurface>::new(1)
+fn a_table_reference_is_one_based() {
+    assert!(TableRef::<TextSurface>::optional(0).is_none());
+    assert!(TableRef::<TextSurface>::optional(1)
         .unwrap()
         .resolve(&[])
         .is_err());
@@ -314,19 +182,15 @@ fn binary_edge_continuity_retains_decimal_byte_spelling() {
                 bytes.extend_from_slice(&0_i32.to_le_bytes());
             }
             let mut cursor = BinaryCursor::new(&bytes);
-            let record = parse_binary_edge_representation(
-                &mut cursor,
-                1,
+            let record = read_edge_representation(
                 kind,
-                super::BinaryGeometryCounts {
-                    curves: 0,
-                    curves2d: 2,
+                &mut cursor,
+                &TableRows {
+                    curve2ds: 2,
                     surfaces: 1,
-                    locations: 0,
-                    polygons3d: 0,
-                    indexed_polygons: 0,
-                    triangulations: 0,
+                    ..TableRows::default()
                 },
+                RecordLayout::from(BinaryTopologyVersion::V1),
             )
             .unwrap();
             let (TextEdgeRepresentation::PcurvePair { continuity, .. }
@@ -345,13 +209,14 @@ fn parses_joined_seam_pcurve_continuity_token() {
     let tokens = ["1", "2CN", "1", "0", "0", "10"];
     let text = tokens.join(" ");
     let mut cursor = TextLexer::new(&text);
-    let counts = super::SectionCounts {
+    let rows = TableRows {
         curve2ds: 2,
         surfaces: 1,
-        ..Default::default()
+        ..TableRows::default()
     };
+    let layout = RecordLayout::from(TextTopologyVersion::V1);
     let record =
-        parse_edge_representation(3, &mut cursor, &counts, 1).expect("joined pcurve continuity");
+        read_edge_representation(3, &mut cursor, &rows, layout).expect("joined pcurve continuity");
     let TextEdgeRepresentation::PcurvePair {
         curves, continuity, ..
     } = record
@@ -366,23 +231,21 @@ fn parses_joined_seam_pcurve_continuity_token() {
 #[test]
 fn indirect_surface_frames_turn_the_neutral_normal_around() {
     let parse = |kind, tokens: &[&str]| {
-        parse_analytic_surface(kind, &mut TextLexer::new(&tokens.join(" ")))
-            .expect("analytic surface")
+        let text = format!("{kind} {}", tokens.join(" "));
+        read_surface(&mut TextLexer::new(&text), 0, 1).expect("analytic surface")
     };
-    // Origin, axis, x direction, then a y direction along or against axis × x.
     let direct = ["0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "1", "0"];
     let indirect = ["0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0"];
-    assert!(!parse(AnalyticSurfaceKind::Plane, &direct).normal_reversed());
-    assert!(parse(AnalyticSurfaceKind::Plane, &indirect).normal_reversed());
+    assert!(!parse(1, &direct).normal_reversed());
+    assert!(parse(1, &indirect).normal_reversed());
     let cylinder = |frame: &[&str]| {
         let mut tokens = frame.to_vec();
         tokens.push("2");
-        parse(AnalyticSurfaceKind::Cylinder, &tokens)
+        parse(2, &tokens)
     };
     assert!(!cylinder(&direct).normal_reversed());
     let indirect_cylinder = cylinder(&indirect);
     assert!(indirect_cylinder.normal_reversed());
-    // A trimmed or offset surface keeps its basis's normal.
     let trimmed = crate::brep::TextSurface::Trimmed {
         parameter_ranges: [[0.0, 1.0], [0.0, 1.0]]
             .map(|range| range.map(|value| FiniteReal::new(value).unwrap())),
@@ -399,12 +262,11 @@ fn indirect_surface_frames_turn_the_neutral_normal_around() {
 #[test]
 fn retains_indirect_analytic_surface_parameter_frames() {
     let tokens = [
-        "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "2", "0.5",
+        "3", "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "2", "0.5",
     ];
     let text = tokens.join(" ");
     let mut cursor = TextLexer::new(&text);
-    let cone =
-        parse_analytic_surface(AnalyticSurfaceKind::Cone, &mut cursor).expect("indirect cone");
+    let cone = read_surface(&mut cursor, 0, 1).expect("indirect cone");
     assert!(matches!(
         cone,
         TextSurface::Cone {
@@ -416,12 +278,11 @@ fn retains_indirect_analytic_surface_parameter_frames() {
     ));
 
     let tokens = [
-        "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "2",
+        "4", "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "2",
     ];
     let text = tokens.join(" ");
     let mut cursor = TextLexer::new(&text);
-    let sphere =
-        parse_analytic_surface(AnalyticSurfaceKind::Sphere, &mut cursor).expect("indirect sphere");
+    let sphere = read_surface(&mut cursor, 0, 1).expect("indirect sphere");
     assert!(matches!(
         sphere,
         TextSurface::Sphere {
@@ -432,12 +293,11 @@ fn retains_indirect_analytic_surface_parameter_frames() {
     ));
 
     let tokens = [
-        "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "4", "1",
+        "5", "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "4", "1",
     ];
     let text = tokens.join(" ");
     let mut cursor = TextLexer::new(&text);
-    let torus =
-        parse_analytic_surface(AnalyticSurfaceKind::Torus, &mut cursor).expect("indirect torus");
+    let torus = read_surface(&mut cursor, 0, 1).expect("indirect torus");
     assert!(matches!(
         torus,
         TextSurface::Torus {
@@ -492,7 +352,6 @@ fn binds_only_the_direct_shape_entry_as_typed_payload() {
     assert!(matches!(payloads[0].payload, ShapePayload::Empty));
 }
 
-/// A persisted geometry property `name` of object `Shape`.
 fn shape_property(name: &str, type_name: &str, side_entries: &[&str], xml: &str) -> PropertyRecord {
     PropertyRecord {
         id: crate::native::native_id("property", format!("Shape:{name}")),
@@ -608,8 +467,6 @@ fn rejects_invalid_recursive_curve_domains() {
     assert!(error.to_string().contains("direction is zero"));
 }
 
-/// The binary records of [`rejects_invalid_recursive_curve_domains`] and their
-/// surface forms: a kind byte and the values before the basis.
 #[test]
 fn a_binary_record_refuses_a_reversed_range_and_a_zero_direction() {
     let record = |kind: u8, values: &[f64], basis: &[f64]| {
@@ -623,19 +480,19 @@ fn a_binary_record_refuses_a_reversed_range_and_a_zero_direction() {
     let plane = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
     let curve = |kind, values: &[f64]| {
         let bytes = record(kind, values, &line);
-        super::parse_binary_curve(&mut BinaryCursor::new(&bytes), 0)
+        read_curve(&mut BinaryCursor::new(&bytes), 0, 1)
             .map(drop)
             .map_err(|error| error.to_string())
     };
     let surface = |kind, values: &[f64], basis: &[f64]| {
         let bytes = record(kind, values, basis);
-        super::parse_binary_surface(&mut BinaryCursor::new(&bytes), 0)
+        read_surface(&mut BinaryCursor::new(&bytes), 0, 1)
             .map(drop)
             .map_err(|error| error.to_string())
     };
     let curve2d = |values: &[f64]| {
         let bytes = record(8, values, &[0.0, 0.0, 1.0, 0.0]);
-        super::parse_binary_curve2d(&mut BinaryCursor::new(&bytes), 0)
+        read_curve2d(&mut BinaryCursor::new(&bytes), 0, 1)
             .map(drop)
             .map_err(|error| error.to_string())
     };
@@ -684,22 +541,87 @@ fn a_binary_shape_of_version_1_states_no_checked_flag() {
     bytes.push(0);
     bytes.extend_from_slice(&[1; 7]);
     bytes.push(b'*');
-    for (version, checked) in [(1, false), (2, true)] {
-        let counts = super::BinaryGeometryCounts {
-            curves: 0,
-            curves2d: 0,
-            surfaces: 0,
-            locations: 0,
-            polygons3d: 0,
-            indexed_polygons: 0,
-            triangulations: 0,
-        };
-        let shape =
-            super::parse_binary_tshape(&mut BinaryCursor::new(&bytes), version, 1, 1, counts)
-                .expect("a vertex");
+    for (version, checked) in [
+        (BinaryTopologyVersion::V1, false),
+        (BinaryTopologyVersion::V2, true),
+    ] {
+        let shape = read_tshape(
+            &mut BinaryCursor::new(&bytes),
+            1,
+            &TableRows::default(),
+            RecordLayout::from(version),
+        )
+        .expect("a vertex");
         let expected = [true, true, checked, true, true, true, true];
-        assert_eq!(shape.flags, expected, "version {version}");
+        assert_eq!(shape.flags, expected, "{version:?}");
     }
+}
+
+#[test]
+fn a_falling_edge_range_is_refused_in_both_forms() {
+    let rows = TableRows {
+        curves: 1,
+        ..TableRows::default()
+    };
+    for (range, admitted) in [([0.0, 1.0], true), ([1.0, 1.0], true), ([1.0, 0.0], false)] {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&1_i32.to_le_bytes());
+        bytes.extend_from_slice(&0_i32.to_le_bytes());
+        for value in range {
+            bytes.extend_from_slice(&f64::to_le_bytes(value));
+        }
+        let binary = read_edge_representation(
+            1,
+            &mut BinaryCursor::new(&bytes),
+            &rows,
+            RecordLayout::from(BinaryTopologyVersion::V1),
+        );
+        let text = read_edge_representation(
+            1,
+            &mut TextLexer::new(&format!("1 0 {} {}", range[0], range[1])),
+            &rows,
+            RecordLayout::from(TextTopologyVersion::V1),
+        );
+        assert_eq!(binary.is_ok(), admitted, "{range:?}");
+        assert_eq!(text.is_ok(), admitted, "{range:?}");
+    }
+}
+
+#[test]
+fn a_falling_range_on_a_parameter_curve_keeps_the_edge_in_both_forms() {
+    let rows = TableRows {
+        curve2ds: 1,
+        surfaces: 1,
+        ..TableRows::default()
+    };
+    let mut bytes = Vec::new();
+    for index in [1_i32, 1, 0] {
+        bytes.extend_from_slice(&index.to_le_bytes());
+    }
+    for value in [1.0_f64, 0.0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    let binary = read_edge_representation(
+        2,
+        &mut BinaryCursor::new(&bytes),
+        &rows,
+        RecordLayout::from(BinaryTopologyVersion::V1),
+    )
+    .expect("the binary form");
+    let text = read_edge_representation(
+        2,
+        &mut TextLexer::new("1 1 0 1 0"),
+        &rows,
+        RecordLayout::from(TextTopologyVersion::V1),
+    )
+    .expect("the text form");
+    assert_eq!(binary, text);
+    assert_eq!(
+        binary
+            .parameter_range()
+            .map(|range| range.map(FiniteReal::get)),
+        Some([1.0, 0.0])
+    );
 }
 
 #[test]
@@ -740,34 +662,6 @@ fn parses_recursive_surface_constructions() {
         [[0.0, 1.0], [2.0, 3.0]]
     );
     assert!(matches!(basis.surface(), TextSurface::Offset { .. }));
-}
-
-#[test]
-fn recursive_brep_carriers_retain_checked_fields_across_native_json() {
-    for curve_text in ["8 0 1 1 0 0 0 1 0 0", "9 2 0 0 1 1 0 0 0 1 0 0"] {
-        let input = text_brep(curve_text, 1, "", 0);
-        let facts = test_parse_text(input.as_bytes())
-            .expect("recursive curve")
-            .0;
-        let wire = json::to_value(&facts.curves[0]).unwrap();
-        let admitted: TextCurve = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(admitted).unwrap(), wire);
-    }
-
-    let input = text_brep(
-            "",
-            0,
-            "6 0 0 2 1 0 0 0 1 0 0\n7 0 0 0 0 0 1 1 0 0 0 1 0 0\n10 0 1 2 3 11 4 1 0 0 0 0 0 1 1 0 0 0 1 0",
-            3,
-        );
-    let facts = test_parse_text(input.as_bytes())
-        .expect("recursive surfaces")
-        .0;
-    for surface in facts.surfaces {
-        let wire = json::to_value(&surface).unwrap();
-        let admitted: TextSurface = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(admitted).unwrap(), wire);
-    }
 }
 
 #[test]
@@ -1333,78 +1227,23 @@ fn transfers_zero_radius_brep_circles_as_degenerate_curves() {
 }
 
 #[test]
-fn native_analytic_curve_fields_remain_checked_and_wire_identical() {
-    let point = cadmpeg_core::json!({"x": 1.0, "y": 2.0, "z": 3.0});
-    let axis = cadmpeg_core::json!({"x": 0.0, "y": 0.0, "z": 1.0});
-    let reference = cadmpeg_core::json!({"x": 1.0, "y": 0.0, "z": 0.0});
-    let wires = [
-        cadmpeg_core::json!({"kind": "line", "origin": point, "direction": axis}),
-        cadmpeg_core::json!({"kind": "circle", "center": point, "axis": axis, "ref_direction": reference, "radius": 2.0}),
-        cadmpeg_core::json!({"kind": "ellipse", "center": point, "axis": axis, "major_direction": reference, "major_radius": 3.0, "minor_radius": 2.0}),
-        cadmpeg_core::json!({"kind": "parabola", "vertex": point, "axis": axis, "major_direction": reference, "focal_distance": 2.0}),
-        cadmpeg_core::json!({"kind": "hyperbola", "center": point, "axis": axis, "major_direction": reference, "major_radius": 2.0, "minor_radius": 3.0}),
-    ];
-    for wire in wires {
-        let curve: TextCurve = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&curve).unwrap(), wire);
-        if let TextCurve::Line { origin, direction } = curve {
-            let _: FinitePoint3 = origin;
-            let _: FiniteVector3 = direction;
-        }
-    }
-}
-
-#[test]
-fn native_parameter_curve_fields_remain_checked_through_transfer() {
-    let center = cadmpeg_core::json!({"u": 1.0, "v": 2.0});
-    let x_axis = cadmpeg_core::json!({"u": 1.0, "v": 0.0});
-    let y_axis = cadmpeg_core::json!({"u": 0.0, "v": 1.0});
-    let wires = [
-        cadmpeg_core::json!({"kind": "line", "origin": center, "direction": x_axis}),
-        cadmpeg_core::json!({"kind": "circle", "center": center, "x_axis": x_axis, "y_axis": y_axis, "radius": 3.0}),
-        cadmpeg_core::json!({"kind": "ellipse", "center": center, "x_axis": x_axis, "y_axis": y_axis, "major_radius": 3.0, "minor_radius": 2.0}),
-        cadmpeg_core::json!({"kind": "parabola", "vertex": center, "x_axis": x_axis, "y_axis": y_axis, "focal_distance": 2.0}),
-        cadmpeg_core::json!({"kind": "hyperbola", "center": center, "x_axis": x_axis, "y_axis": y_axis, "major_radius": 3.0, "minor_radius": 2.0}),
+fn every_analytic_parameter_curve_transfers() {
+    let records = [
+        "1 1 2 1 0",
+        "2 1 2 1 0 0 1 3",
+        "3 1 2 1 0 0 1 3 2",
+        "4 1 2 1 0 0 1 2",
+        "5 1 2 1 0 0 1 3 2",
     ];
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
         .expect("test decode context");
-    for wire in wires {
-        let curve: TextCurve2d = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&curve).unwrap(), wire);
+    for record in records {
+        let curve = read_curve2d(&mut TextLexer::new(record), 0, 1).expect("a stored curve");
         assert!(crate::topology_transfer::pcurve_geometry(&ctx, &curve)
             .unwrap()
             .is_some());
-    }
-}
-
-#[test]
-fn native_analytic_surface_fields_remain_checked_and_wire_identical() {
-    let point = cadmpeg_core::json!({"x": 1.0, "y": 2.0, "z": 3.0});
-    let axis = cadmpeg_core::json!({"x": 0.0, "y": 0.0, "z": 1.0});
-    let reference = cadmpeg_core::json!({"x": 1.0, "y": 0.0, "z": 0.0});
-    let wires = [
-        cadmpeg_core::json!({"kind": "plane", "origin": point, "axis": axis, "u_axis": reference, "v_reversed": false}),
-        cadmpeg_core::json!({"kind": "cylinder", "origin": point, "axis": axis, "ref_direction": reference, "radius": 2.0, "u_reversed": false}),
-        cadmpeg_core::json!({"kind": "cone", "origin": point, "axis": axis, "ref_direction": reference, "radius": 2.0, "half_angle": -0.5, "u_reversed": false}),
-        cadmpeg_core::json!({"kind": "sphere", "center": point, "axis": axis, "ref_direction": reference, "radius": -2.0, "u_reversed": false}),
-        cadmpeg_core::json!({"kind": "torus", "center": point, "axis": axis, "ref_direction": reference, "major_radius": 4.0, "minor_radius": 1.0, "u_reversed": false}),
-    ];
-    for wire in wires {
-        let surface: TextSurface = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&surface).unwrap(), wire);
-        if let TextSurface::Plane {
-            origin,
-            axis,
-            u_axis,
-            ..
-        } = surface
-        {
-            let _: FinitePoint3 = origin;
-            let _: FiniteVector3 = axis;
-            let _: FiniteVector3 = u_axis;
-        }
     }
 }
 
@@ -1496,7 +1335,7 @@ fn transfers_a_signed_cone_half_angle_without_moving_the_frame() {
 
 #[test]
 fn numerical_seventh_periodic_knots_keep_finite_exterior_knots() {
-    let (knots, padding) = super::normalize_periodic_knots(
+    let (knots, padding) = normalize_periodic_knots(
         vec![-1e308, -9e307, 9e307, 1e308]
             .into_iter()
             .map(|value| FiniteReal::new(value).unwrap())
@@ -1508,7 +1347,7 @@ fn numerical_seventh_periodic_knots_keep_finite_exterior_knots() {
     assert_eq!(padding, 1);
     assert!((knots[0].get() / 1e308 + 1.1).abs() <= 4.0 * f64::EPSILON);
     assert!((knots[5].get() / 1e308 - 1.1).abs() <= 4.0 * f64::EPSILON);
-    assert!(super::normalize_periodic_knots(
+    assert!(normalize_periodic_knots(
         vec![-1e308, 0.0, 1e308]
             .into_iter()
             .map(|value| FiniteReal::new(value).unwrap())

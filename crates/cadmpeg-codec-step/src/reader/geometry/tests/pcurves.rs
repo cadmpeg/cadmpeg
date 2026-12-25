@@ -174,8 +174,6 @@ fn pcurve_trimmed_opposed_sense_has_an_ordered_parameter_range() {
     assert_valid(decoded.ir());
 }
 
-/// The trim runs from the end of its line to the start, so the left side of the
-/// offset is the right side of the line.
 #[test]
 fn an_offset_pcurve_follows_the_direction_of_its_trimmed_basis() {
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -215,8 +213,6 @@ fn pcurve_trimmed_stale_range_recovers_the_edge_use_interval() {
     assert_valid(decoded.ir());
 }
 
-/// Fail unless the first pcurve of the sheet states `expected` as its interval.
-/// The shell of the sheet is reversed, so its loop runs against the edges.
 #[track_caller]
 fn assert_interval_of_the_first_edge(decoded: &DecodeResult, expected: Option<[f64; 2]>) {
     let use_ = decoded
@@ -243,8 +239,6 @@ fn assert_interval_of_the_first_edge(decoded: &DecodeResult, expected: Option<[f
     }
 }
 
-/// Fail unless `uses` uses of the pcurve `id` in the plane z = 0 state an
-/// interval, and each interval runs from the start of its use to its end.
 #[track_caller]
 fn assert_intervals_run_with_their_uses(decoded: &DecodeResult, id: &str, uses: usize) {
     let topology = &decoded.ir().geometry;
@@ -307,9 +301,6 @@ fn assert_intervals_run_with_their_uses(decoded: &DecodeResult, id: &str, uses: 
     assert_eq!(stated, uses);
 }
 
-/// An edge can run against its curve, a loop against its edge and a face bound
-/// against its loop. The pcurve is a spline past the edge, or a line with a
-/// trim that is not the edge.
 #[test]
 fn a_stated_pcurve_interval_runs_in_the_direction_of_its_use() {
     let sheet = include_str!("../../../../tests/fixtures/ap214_sheet.p21");
@@ -346,7 +337,6 @@ fn a_stated_pcurve_interval_runs_in_the_direction_of_its_use() {
     }
 }
 
-/// The curve and its pcurve run from the end of the edge to its start.
 #[test]
 fn a_pcurve_interval_on_an_edge_against_its_curve_runs_in_the_direction_of_its_use() {
     for bound in [".T.", ".F."] {
@@ -374,8 +364,6 @@ fn a_pcurve_interval_on_an_edge_against_its_curve_runs_in_the_direction_of_its_u
     }
 }
 
-/// The boundary of the sheet runs along the seam to a point inside the sheet
-/// and back.
 #[test]
 fn both_uses_of_a_seam_state_the_interval_in_their_own_direction() {
     let decoded = decode_source(
@@ -393,8 +381,6 @@ fn both_uses_of_a_seam_state_the_interval_in_their_own_direction() {
     assert_valid(decoded.ir());
 }
 
-/// The knot domain of an untrimmed carrier is no edge trim: the vertices give
-/// the interval, and the coedge use states it.
 #[test]
 fn a_spline_pcurve_past_its_edge_states_the_interval_of_the_edge() {
     let sheet = include_str!("../../../../tests/fixtures/ap214_sheet.p21");
@@ -419,9 +405,6 @@ fn a_spline_pcurve_past_its_edge_states_the_interval_of_the_edge() {
     }
 }
 
-/// An edge that is one half of a circle, on a pcurve that states the whole
-/// circle and closes at the start of the edge, at its end, inside it or outside
-/// it.
 #[test]
 fn a_closed_spline_pcurve_states_the_half_that_the_edge_uses() {
     const AROUND: [[f64; 2]; 8] = [
@@ -818,8 +801,6 @@ fn seam_source_with_one_endpoint_continuous_candidate() -> String {
     )
 }
 
-/// Assert that no coedge has a pcurve and that two candidates are reported as
-/// ambiguous.
 #[track_caller]
 fn assert_two_candidates_detached(decoded: &DecodeResult) {
     assert!(decoded
@@ -1223,4 +1204,116 @@ fn a_parabola_pcurve_keeps_the_parameter_of_the_file() {
         );
     }
     assert_valid(decoded.ir());
+}
+
+/// The sheet in degrees with its first edge on the lower half of the circle of
+/// radius 5 about (5, 0), and `carrier` as the parameter curve #54 of the edge.
+/// The placement #72 of the plane has its origin at (5, 0).
+fn half_circle_sheet_in_degrees(carrier: &str) -> DecodeResult {
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "GLOBAL_UNIT_ASSIGNED_CONTEXT((#1))",
+            "GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#83))",
+        )
+        .replace("#16=LINE('',#3,#13);", "#16=CIRCLE('',#70,5.);")
+        .replace("#54=LINE('',#51,#53);", carrier)
+        .replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#70=AXIS2_PLACEMENT_3D('',#71,#9,#10);
+#71=CARTESIAN_POINT('',(5.,0.,0.));
+#72=AXIS2_PLACEMENT_2D('',#73,#52);
+#73=CARTESIAN_POINT('',(5.,0.));
+#80=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));
+#81=DIMENSIONAL_EXPONENTS(0.,0.,0.,0.,0.,0.,0.);
+#82=PLANE_ANGLE_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(0.0174532925199433),#80);
+#83=(CONVERSION_BASED_UNIT('DEGREE',#82) NAMED_UNIT(#81) PLANE_ANGLE_UNIT());
+ENDSEC;\nEND-ISO-10303-21;",
+        );
+    decode_source(source)
+}
+
+/// Fail unless #54 is a trim that keeps `range` of its basis in `same_sense`.
+#[track_caller]
+fn assert_kept_trim(decoded: &DecodeResult, range: [f64; 2], same_sense: bool) {
+    let pcurve = decoded
+        .ir()
+        .geometry
+        .pcurves
+        .iter()
+        .find(|pcurve| pcurve.id.as_str() == "step:data:pcurve#56")
+        .expect("the parameter curve of the edge");
+    let PcurveGeometry::Trimmed(trimmed) = &pcurve.geometry else {
+        panic!("the parameter curve is a trim");
+    };
+    for (kept, expected) in trimmed.parameter_range().endpoints().iter().zip(range) {
+        assert!(
+            (kept - expected).abs() < EPS_PCURVE_PARAMETERS,
+            "{trimmed:?} keeps {kept}, not {expected}"
+        );
+    }
+    assert_eq!(trimmed.same_sense(), same_sense, "{trimmed:?}");
+}
+
+/// A replica, a trim and an offset have the parameter of their basis, so a trim
+/// of one on a circle states angles in the unit of the file.
+#[test]
+fn a_trim_of_a_curve_on_a_circle_reads_its_selects_as_angles() {
+    use std::f64::consts::{PI, TAU};
+
+    for basis in [
+        "#75=CIRCLE('',#72,5.);",
+        "#75=CURVE_REPLICA('',#76,#77);
+#76=CIRCLE('',#78,5.);
+#77=CARTESIAN_TRANSFORMATION_OPERATOR_2D('',#52,$,#73,1.);
+#78=AXIS2_PLACEMENT_2D('',#51,#52);",
+        "#75=TRIMMED_CURVE('',#76,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(360.)),.T.,.PARAMETER.);
+#76=CIRCLE('',#72,5.);",
+        "#75=OFFSET_CURVE_2D('',#76,1.,.F.);
+#76=CIRCLE('',#72,6.);",
+    ] {
+        let decoded = half_circle_sheet_in_degrees(&format!(
+            "#54=TRIMMED_CURVE('',#75,(PARAMETER_VALUE(180.)),(PARAMETER_VALUE(360.)),.T.,.PARAMETER.);
+{basis}"
+        ));
+        assert_kept_trim(&decoded, [PI, TAU], true);
+        assert_valid(decoded.ir());
+    }
+}
+
+/// ISO 10303-42 measures the parameter of a trim from its first select, so the
+/// outer trim of these names the lower half of the circle in each case.
+#[test]
+fn a_trim_of_a_trim_reads_its_selects_from_the_first_select_of_its_basis() {
+    use std::f64::consts::{PI, TAU};
+
+    for (inner, outer, same_sense) in [
+        (
+            "(90.)),(PARAMETER_VALUE(360.)),.T.",
+            "(90.)),(PARAMETER_VALUE(270.)),.T.",
+            true,
+        ),
+        (
+            "(90.)),(PARAMETER_VALUE(360.)),.T.",
+            "(270.)),(PARAMETER_VALUE(90.)),.F.",
+            false,
+        ),
+        (
+            "(400.)),(PARAMETER_VALUE(90.)),.F.",
+            "(40.)),(PARAMETER_VALUE(220.)),.T.",
+            false,
+        ),
+        (
+            "(400.)),(PARAMETER_VALUE(90.)),.F.",
+            "(220.)),(PARAMETER_VALUE(40.)),.F.",
+            true,
+        ),
+    ] {
+        let decoded = half_circle_sheet_in_degrees(&format!(
+            "#54=TRIMMED_CURVE('',#75,(PARAMETER_VALUE{outer},.PARAMETER.);
+#75=TRIMMED_CURVE('',#76,(PARAMETER_VALUE{inner},.PARAMETER.);
+#76=CIRCLE('',#72,5.);"
+        ));
+        assert_kept_trim(&decoded, [PI, TAU], same_sense);
+        assert_valid(decoded.ir());
+    }
 }

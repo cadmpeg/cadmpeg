@@ -6,6 +6,7 @@ use super::identity::{DesignAffineTransform, DesignEntityId, IDENTITY_MATRIX};
 use super::references::DesignClassTag;
 use crate::ids::native_stream;
 use crate::layout::sketch_explicit_member_head as marked_head;
+use crate::layout::sketch_null_compact_member_head as null_compact;
 use crate::layout::sketch_null_explicit_member_head as null_head;
 use crate::layout::sketch_typed_compact_member_head as typed_compact;
 use crate::layout::sketch_typed_explicit_member_head as typed_head;
@@ -168,9 +169,7 @@ impl Clone for DesignSketchPlacement {
 pub(crate) struct SketchPlacementMatrix(DesignAffineTransform);
 
 impl SketchPlacementMatrix {
-    /// The identity placement.
     pub(crate) const IDENTITY: Self = Self(DesignAffineTransform::IDENTITY);
-    /// The row-major matrix coefficients.
     pub(crate) fn rows(self) -> [[f64; 4]; 4] {
         self.0.rows()
     }
@@ -180,7 +179,6 @@ impl SketchPlacementMatrix {
             .and_then(Transform::orientation)
             .is_some_and(|sign| sign > 0.0)
     }
-    /// The matrix rows in storage order.
     pub(crate) fn iter(&self) -> std::slice::Iter<'_, [f64; 4]> {
         self.0.iter()
     }
@@ -216,7 +214,6 @@ impl TryFrom<[[f64; 4]; 4]> for SketchPlacementMatrix {
     }
 }
 
-/// The matrix-bearing payload of each source placement layout.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DesignSketchFrameForm {
     ScopeCompact,
@@ -229,6 +226,9 @@ pub(crate) enum DesignSketchFrameForm {
         paired_byte_offset: u64,
     },
     MemberTypedCompact {
+        paired_byte_offset: u64,
+    },
+    MemberNullCompact {
         paired_byte_offset: u64,
     },
     MemberNullExplicit {
@@ -244,7 +244,6 @@ pub(crate) enum DesignSketchFrameForm {
     },
 }
 
-/// A placement layout whose complete byte extent fits in its address space.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignSketchFrame {
     byte_offset: u64,
@@ -274,6 +273,9 @@ impl DesignSketchFrame {
             DesignSketchFrameForm::MemberTypedCompact { .. } => {
                 cadmpeg_core::decode::u64_from_index(typed_compact::LEN)
             }
+            DesignSketchFrameForm::MemberNullCompact { .. } => {
+                cadmpeg_core::decode::u64_from_index(null_compact::LEN)
+            }
             DesignSketchFrameForm::MemberNullExplicit { .. } => {
                 cadmpeg_core::decode::u64_from_index(null_head::LEN)
             }
@@ -293,7 +295,8 @@ impl DesignSketchFrame {
             DesignSketchFrameForm::ScopeCompact
             | DesignSketchFrameForm::ScopeGenesisCompact
             | DesignSketchFrameForm::MemberCompact { .. }
-            | DesignSketchFrameForm::MemberTypedCompact { .. } => &IDENTITY_MATRIX,
+            | DesignSketchFrameForm::MemberTypedCompact { .. }
+            | DesignSketchFrameForm::MemberNullCompact { .. } => &IDENTITY_MATRIX,
             DesignSketchFrameForm::ScopeLegacy305(matrix)
             | DesignSketchFrameForm::ScopeLegacy325(matrix)
             | DesignSketchFrameForm::ScopeExplicit(matrix)
@@ -311,7 +314,8 @@ impl DesignSketchFrame {
             DesignSketchFrameForm::ScopeCompact
             | DesignSketchFrameForm::ScopeGenesisCompact
             | DesignSketchFrameForm::MemberCompact { .. }
-            | DesignSketchFrameForm::MemberTypedCompact { .. } => return None,
+            | DesignSketchFrameForm::MemberTypedCompact { .. }
+            | DesignSketchFrameForm::MemberNullCompact { .. } => return None,
             DesignSketchFrameForm::ScopeLegacy305(_) | DesignSketchFrameForm::ScopeLegacy325(_) => {
                 48
             }
@@ -334,6 +338,7 @@ impl DesignSketchFrame {
         match self.form {
             DesignSketchFrameForm::MemberCompact { paired_byte_offset }
             | DesignSketchFrameForm::MemberTypedCompact { paired_byte_offset }
+            | DesignSketchFrameForm::MemberNullCompact { paired_byte_offset }
             | DesignSketchFrameForm::MemberNullExplicit {
                 paired_byte_offset, ..
             }
@@ -346,7 +351,6 @@ impl DesignSketchFrame {
 }
 
 impl DesignSketchPlacement {
-    /// The one placement of the Sketch `entity` in `stream`.
     pub(crate) fn sole_of_sketch<'a>(
         placements: &'a [Self],
         stream: &str,
@@ -357,8 +361,6 @@ impl DesignSketchPlacement {
         }))
     }
 
-    /// The one placement in `stream` of a Sketch whose entity id ends in
-    /// `suffix`.
     pub(crate) fn sole_of_suffix<'a>(
         placements: &'a [Self],
         stream: &str,
@@ -389,11 +391,11 @@ impl DesignSketchPlacement {
             self.frame.form,
             DesignSketchFrameForm::MemberCompact { .. }
                 | DesignSketchFrameForm::MemberTypedCompact { .. }
+                | DesignSketchFrameForm::MemberNullCompact { .. }
                 | DesignSketchFrameForm::MemberNullExplicit { .. }
                 | DesignSketchFrameForm::MemberExplicit { .. }
         )
     }
-    /// The unit normal of the sketch plane: the third axis of the placement.
     pub(crate) fn normal(&self) -> Option<UnitVector3> {
         let rows = self.transform();
         UnitVector3::normalized(Vector3::new(rows[0][2], rows[1][2], rows[2][2]))
@@ -535,6 +537,11 @@ impl TryFrom<DesignSketchPlacementWire> for DesignSketchPlacement {
                     paired_byte_offset: wire.paired_byte_offset,
                 }
             }
+            (true, length) if length == cadmpeg_core::decode::u64_from_index(null_compact::LEN) => {
+                Form::MemberNullCompact {
+                    paired_byte_offset: wire.paired_byte_offset,
+                }
+            }
             (true, length) if length == cadmpeg_core::decode::u64_from_index(null_head::LEN) => {
                 Form::MemberNullExplicit {
                     paired_byte_offset: wire.paired_byte_offset,
@@ -609,5 +616,3 @@ impl From<DesignSketchPlacement> for DesignSketchPlacementWire {
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

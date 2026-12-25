@@ -27,7 +27,6 @@ use cadmpeg_ir::report::{
     Severity,
 };
 
-/// Render an identity population into the caller's loss message.
 pub(crate) fn identity_statement<T: std::fmt::Display>(ids: &[T]) -> impl std::fmt::Display + '_ {
     struct Statement<'a, T>(&'a [T]);
     impl<T: std::fmt::Display> std::fmt::Display for Statement<'_, T> {
@@ -49,10 +48,6 @@ pub(crate) fn identity_statement<T: std::fmt::Display>(ids: &[T]) -> impl std::f
 }
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one CATIA V5 transfer loss.
-///
-/// Variants are grouped by the record family whose transfer degraded. The
-/// string form (via [`CatiaLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum CatiaLossCode {
     /// The storage layout matched no declared dialect's structural invariants.
@@ -109,6 +104,9 @@ pub(crate) enum CatiaLossCode {
     GeometrySurfaceWeightGridInferred,
     /// A degree-4 multi-span axis expands with interior multiplicity 2.
     GeometryNurbsDegree4InteriorInferred,
+    /// A multi-span axis of a degree above 5 expands with an interior multiplicity of the degree
+    /// less 2.
+    GeometryNurbsInteriorMultiplicityInferred,
     /// A model-space curve supplies a bounded plane projection.
     GeometryPlanePcurveProjected,
     /// A witnessed conic branch exceeds the incident face bounds, or only these bounds give the
@@ -612,6 +610,11 @@ pub(crate) enum CatiaLossCode {
     /// places a component that the document does not store. The part number of
     /// that component can differ from the recorded one.
     AssemblyInstancePartNumberAssumed,
+    /// The path of a component is the first of several stored filenames.
+    ///
+    /// `docs/formats/catia.md` §3.7. Counts the components whose filenames have
+    /// one stem and whose stated kind selects none of them.
+    AssemblyComponentPathAssumed,
     /// A connection between components of a product was not transferred.
     ///
     /// `docs/formats/catia.md` §3.7.9. Charged once with the number of
@@ -731,7 +734,6 @@ pub(crate) enum CatiaLossCode {
 }
 
 impl CatiaLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
@@ -744,6 +746,7 @@ impl CatiaLossCode {
             Self::AssemblyInstancesNotTransferred => "assembly.instances-not-transferred",
             Self::AssemblyComponentLinkUnread => "assembly.component-link-unread",
             Self::AssemblyInstancePartNumberAssumed => "assembly.instance-part-number-assumed",
+            Self::AssemblyComponentPathAssumed => "assembly.component-path-assumed",
             Self::AssemblyConstraintAttributeUnread => "assembly.constraint-attribute-unread",
             Self::AssemblyConstraintsNotTransferred => "assembly.constraints-not-transferred",
             Self::AssemblyFeatureInputsNotTransferred => "assembly.feature-inputs-not-transferred",
@@ -804,6 +807,9 @@ impl CatiaLossCode {
             Self::GeometrySurfaceWeightGridInferred => "geometry.surface-weight-grid-inferred",
             Self::GeometryNurbsDegree4InteriorInferred => {
                 "geometry.nurbs-degree4-interior-inferred"
+            }
+            Self::GeometryNurbsInteriorMultiplicityInferred => {
+                "geometry.nurbs-interior-multiplicity-inferred"
             }
             Self::GeometryPlanePcurveProjected => "geometry.plane-pcurve-projected",
             Self::GeometrySheetSurfaceFitted => "geometry.sheet-surface-fitted",
@@ -1012,7 +1018,6 @@ impl CatiaLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -1034,7 +1039,6 @@ impl CatiaLossCode {
         }
     }
 
-    /// The shared cross-codec category this loss reports under.
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
@@ -1092,6 +1096,7 @@ impl CatiaLossCode {
             | Self::GeometrySurfaceWeightsInferred
             | Self::GeometrySurfaceWeightGridInferred
             | Self::GeometryNurbsDegree4InteriorInferred
+            | Self::GeometryNurbsInteriorMultiplicityInferred
             | Self::GeometryPlanePcurveProjected
             | Self::GeometryConicBranchBoundsInferred
             | Self::GeometryAntipodalSemicircleInferred
@@ -1196,7 +1201,8 @@ impl CatiaLossCode {
             }
             Self::AssemblyInstancesNotTransferred
             | Self::AssemblyComponentLinkUnread
-            | Self::AssemblyInstancePartNumberAssumed => LossTaxonomy::AssemblyComponentsExternal,
+            | Self::AssemblyInstancePartNumberAssumed
+            | Self::AssemblyComponentPathAssumed => LossTaxonomy::AssemblyComponentsExternal,
             Self::HistoryModelingScopeUnresolved
             | Self::HistoryObjectRecordsUnresolved
             | Self::HistoryObjectHeadFormAssumed
@@ -1260,7 +1266,6 @@ impl CatiaLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         LossKind::namespaced(
@@ -1270,10 +1275,6 @@ impl CatiaLossCode {
         )
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `catia/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -1284,7 +1285,6 @@ impl CatiaLossCode {
 mod tests {
     use super::CatiaLossCode;
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = CatiaLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -1317,6 +1317,7 @@ mod tests {
                 "geometry.surface-weights-inferred",
                 "geometry.surface-weight-grid-inferred",
                 "geometry.nurbs-degree4-interior-inferred",
+                "geometry.nurbs-interior-multiplicity-inferred",
                 "geometry.plane-pcurve-projected",
                 "geometry.conic-branch-bounds-inferred",
                 "geometry.conic-branch-unresolved",
@@ -1488,6 +1489,7 @@ mod tests {
                 "assembly.instances-not-transferred",
                 "assembly.component-link-unread",
                 "assembly.instance-part-number-assumed",
+                "assembly.component-path-assumed",
                 "assembly.constraints-not-transferred",
                 "assembly.constraint-attribute-unread",
                 "assembly.feature-inputs-not-transferred",
@@ -1513,7 +1515,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
@@ -1522,7 +1523,6 @@ mod tests {
         );
     }
 
-    /// The note builder fixes severity from the codec-specific code.
     #[test]
     fn note_takes_severity_from_the_code() {
         for code in CatiaLossCode::ALL {

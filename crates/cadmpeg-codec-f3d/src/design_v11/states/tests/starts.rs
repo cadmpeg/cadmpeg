@@ -6,11 +6,6 @@ use super::*;
 
 const BODY_STREAM: &str = "Breps.BlobParts/BREP.y.smbh";
 
-/// The losses that replace the charge of the state 4 of [`BODY_STREAM`],
-/// before its first item `x`, or `None` where the charge stays. The
-/// evaluations after the items `first` and `a` hold the bodies `before` of
-/// that state, and `edit` changes the evaluations. `others` are the positions
-/// of members with no entry.
 fn replaced(
     before: &[&str],
     others: &[usize],
@@ -95,8 +90,6 @@ fn replaced(
     Some(loss.into_iter().collect())
 }
 
-/// The one loss of `losses` names the bodies `bodies` and the features
-/// `features`, in the order of their ids.
 #[track_caller]
 fn assert_inferred(losses: Option<Vec<LossNote>>, features: &[&str], bodies: &str) {
     let [loss] = losses
@@ -145,8 +138,6 @@ fn a_body_that_only_a_state_before_the_nearest_one_holds_is_inferred() {
     assert_inferred(losses, &["first"], "f3d:brep:entity#old");
 }
 
-/// The state after `first` holds neither body, and the states from `a` on
-/// each hold one of the two.
 #[test]
 fn the_inferred_states_are_those_that_hold_one_of_the_bodies() {
     let removed = |id: &str| RecordRef::Body(body(id, None).id);
@@ -169,8 +160,6 @@ fn the_inferred_states_are_those_that_hold_one_of_the_bodies() {
     );
 }
 
-/// The model holds two bodies, and the state 2 of its history, before the one
-/// item `x` that changes it, holds the first of them.
 #[test]
 fn a_walk_charges_the_body_before_the_first_item_as_inferred_in_place_of_unread() {
     let smbh = crate::test_support::history_stream::DesignScale {

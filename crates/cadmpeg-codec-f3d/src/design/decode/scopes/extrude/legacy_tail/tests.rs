@@ -6,11 +6,9 @@ use crate::records::feature::extrude::{
 };
 use std::num::NonZeroU32;
 
-/// The sixth reference, whose three high bytes are the u32 `4`.
 const TAPER: u32 = 0x047d;
 const MEMBERS: [u32; 6] = [1143, 1146, 1152, TAPER, 1160, 1161];
 
-/// The fields of a shifted distance Extrude after its seven slots.
 #[derive(Clone, Copy)]
 struct Tail {
     option: u32,
@@ -26,8 +24,6 @@ const PLAIN: Tail = Tail {
     measurement: 0,
 };
 
-/// A shifted distance Extrude whose slots name `slots`, with the offset of its
-/// first-side extent and of its reference count.
 fn frame(
     direction: u32,
     start: u8,
@@ -37,7 +33,6 @@ fn frame(
     frame_with_walls(direction, start, slots, tail, None)
 }
 
-/// [`frame`] with a present wall slot of the first side that names `wall`.
 fn frame_with_walls(
     direction: u32,
     start: u8,
@@ -226,9 +221,6 @@ fn a_form_that_the_current_layout_refuses_reads_at_its_slot_lane() {
     }
 }
 
-/// The current layout reads a through-all side at its slots: the group of the
-/// side is in the seventh slot, and the second-side extent is 13 bytes after the
-/// first.
 #[test]
 fn a_through_all_side_reads_in_the_current_layout() {
     let mut slots = FOUR_SLOTS;
@@ -403,8 +395,6 @@ fn a_moved_or_sided_tail_is_refused() {
     }
 }
 
-/// The side extent offsets and the control fields of a shifted Extrude whose
-/// first-side extent is `extent` with the control word `control`.
 fn side_words(
     (direction, start, slots): (u32, u8, [Option<u32>; 7]),
     tail: Tail,
@@ -431,12 +421,8 @@ fn side_words(
     (offsets, controls)
 }
 
-/// A start byte, the reference slots, whether the taper slot is present, and the
-/// side extent offsets of the lane.
 type SlotLane = (u8, [Option<u32>; 7], bool, [u64; 2]);
 
-/// Each lane that the reference slots select against the reference count. The
-/// first one needs a present taper slot.
 const SLOT_LANES: [SlotLane; 3] = [
     (1, THREE_SLOTS, true, [106, 110]),
     (2, FOUR_SLOTS, false, [116, 130]),

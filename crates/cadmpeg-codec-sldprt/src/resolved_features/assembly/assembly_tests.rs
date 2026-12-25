@@ -65,7 +65,6 @@ fn configuration_names_strip_the_resolved_features_suffix() {
     assert_eq!(configuration_name("Contents/Config-3-Other"), None);
 }
 
-/// A walk that read `parameters` and `marks` and ended.
 fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
     Walk {
         status: Status::End,
@@ -78,12 +77,15 @@ fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
         edge_refs: Vec::new(),
         entities: Vec::new(),
         fillet_lists: Vec::new(),
+        edge_radii: Vec::new(),
         contexts: Vec::new(),
         threads: Vec::new(),
         flat_faces: Vec::new(),
         lines: Vec::new(),
         thread_values: Vec::new(),
         thin_walls: Vec::new(),
+        turn_ends: Vec::new(),
+        surface_turns: Vec::new(),
         reference_lists: Vec::new(),
         chamfers: Vec::new(),
         combine_words: Vec::new(),
@@ -91,6 +93,8 @@ fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
         displayed: Vec::new(),
         feature_children: Vec::new(),
         extensions: Vec::new(),
+        curve_contacts: Vec::new(),
+        loft_merges: Vec::new(),
         mirrors: Vec::new(),
         starts: Vec::new(),
         start_types: Vec::new(),
@@ -193,15 +197,11 @@ fn charged(losses: &[LossNote], code: SldprtLossCode) -> bool {
     losses.iter().any(|note| note.code == code.kind())
 }
 
-/// A `swVersion` of a compound-file part.
 const COMPOUND_VERSION: u32 = 7000;
 
 const ANGLE: Written = Written::Declared("moAngleParameter_c");
 const INTEGER: Written = Written::Declared("moIntegerParameter_c");
 
-/// The lanes and losses of a part whose `Config-0` stream ends at map count
-/// 9 and whose `ResolvedFeatures` stream holds `objects` in the compound-file
-/// form, optionally followed by an object of an unknown class.
 fn compound_lanes(
     objects: &[(Written, bool)],
     stopped: bool,
@@ -239,10 +239,6 @@ fn a_class_tag_of_a_compound_stream_pins_its_opening_count() {
     ));
 }
 
-/// A declared parameter takes three map indices: its class, its object and
-/// its name object. The tag `12` names the second declared class from count
-/// 9 and the first from count 12; only the walk from 9 reads its object, so
-/// 9 is pinned, where `Config-0` ends.
 #[test]
 fn the_candidate_count_whose_walk_reads_furthest_is_pinned() {
     let objects = [
@@ -259,7 +255,6 @@ fn the_candidate_count_whose_walk_reads_furthest_is_pinned() {
     ));
 }
 
-/// Two candidate counts whose walks both read to the end pin none.
 #[test]
 fn two_candidate_counts_that_read_equally_far_pin_none() {
     let objects = [
@@ -274,9 +269,6 @@ fn two_candidate_counts_that_read_equally_far_pin_none() {
     ));
 }
 
-/// A walk from a pinned count that the class-index scan of `Config-0`
-/// reconciles is kept when it stops past the pinning tag, and the count is
-/// charged as unconfirmed.
 #[test]
 fn a_stopped_walk_from_a_reconciled_pinned_count_is_kept() {
     let objects = [
@@ -301,8 +293,6 @@ fn a_stopped_walk_from_a_reconciled_pinned_count_is_kept() {
     ));
 }
 
-/// The tag `14` pins count 14, but `Config-0` ends at 9: the walk is kept
-/// only when it reads to the end of the stream.
 #[test]
 fn a_walk_from_an_unconfirmed_pinned_count_is_kept_only_when_it_ends() {
     let objects = [
@@ -408,7 +398,6 @@ fn a_lane_whose_file_states_no_swversion_charges_a_loss() {
 fn a_walk_whose_last_object_moves_past_the_end_of_the_stream_stops() {
     let mut stream = resolved_features_stream();
     stream.extend(declaration("gcCurvatureObject_c"));
-    // Five f64 and four of the eight bytes after them.
     stream.extend_from_slice(&[0; 44]);
     let (lanes, losses) = lanes_of(&sldprt_with_version(&stream, Some(17000)));
     assert!(lanes[0]
@@ -421,7 +410,6 @@ fn a_walk_whose_last_object_moves_past_the_end_of_the_stream_stops() {
     }));
 }
 
-/// A mark record at `at` held by the object whose tag stands at `holder`.
 fn mark(at: usize, holder: Option<usize>) -> MarkOwner {
     MarkOwner {
         at,
@@ -437,7 +425,6 @@ fn a_stopped_walk_keeps_the_mark_records_of_the_objects_it_finished() {
         Vec::new(),
         vec![mark(110, Some(100)), mark(310, Some(300)), mark(410, None)],
     );
-    // The walk stopped inside the object at 300, which the object at 200 holds.
     walk.open_at_stop = vec![200, 300];
     keep_settled_marks(&mut walk);
     let kept: Vec<usize> = walk.marks.iter().map(|mark| mark.at).collect();
@@ -448,8 +435,6 @@ fn a_stopped_walk_keeps_the_mark_records_of_the_objects_it_finished() {
 #[test]
 fn a_chamfer_the_walk_stopped_in_does_not_bound_its_edge_references() {
     let marks = vec![mark(110, Some(100)), mark(310, Some(300)), mark(410, None)];
-    // The chamfer at 300 is the object the walk stopped in. Its record does not bound edges.
-    // The finished object's record and a record with no holder still do. No stop keeps all three.
     assert_eq!(
         edge_mark_spans(&marks, Some(300)),
         vec![(110, 160), (410, 460)]

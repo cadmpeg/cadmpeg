@@ -17,11 +17,13 @@ use cadmpeg_ir::report::Severity;
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("usd");
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one `OpenUSD` transfer loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum UsdLossCode {
     /// The header names no declared text version.
     SourceDialectUnverified,
+    /// The ZIP central directory did not read, and the members come from
+    /// their local headers.
+    ContainerDirectoryRecovered,
     /// A source attribute leaves out the control characters that its text holds.
     HeaderControlsOmitted,
     /// Sublayers of the layer were not composed.
@@ -78,6 +80,10 @@ pub(crate) enum UsdLossCode {
     /// Mesh faces that are degenerate or index no point were not
     /// transferred.
     MeshFaceRejected,
+    /// The triangles of a mesh face cover area outside its outline: the face
+    /// crosses itself, or is concave with too many vertices to cut by its
+    /// shape.
+    MeshFaceCutApproximated,
     /// Mesh primvars other than normals and display color were not
     /// transferred.
     MeshPrimvarNotTransferred,
@@ -106,6 +112,9 @@ pub(crate) enum UsdLossCode {
     /// A material that is not a constant `UsdPreviewSurface` was not
     /// transferred, or a texture connection of one was not transferred.
     MaterialNotTransferred,
+    /// The coordinates of a texture have a shear or a shader node that the
+    /// decoder does not carry; the texture keeps the rest of its mapping.
+    TextureMappingApproximated,
     /// A texture path names no package member and no companion file; the
     /// texture keeps the path, stated from the input.
     TextureUnlocated,
@@ -190,7 +199,6 @@ pub(crate) enum UsdLossCode {
 }
 
 impl UsdLossCode {
-    /// The stable string identifier, severity, and shared category.
     const fn spec(self) -> (&'static str, Severity, LossTaxonomy) {
         use LossTaxonomy as T;
         use Severity::{Info, Warning};
@@ -199,6 +207,11 @@ impl UsdLossCode {
                 "source.dialect-unverified",
                 Warning,
                 T::SourceDialectUnverified,
+            ),
+            Self::ContainerDirectoryRecovered => (
+                "container.directory-recovered",
+                Warning,
+                T::NoncanonicalSourceSyntax,
             ),
             Self::CompositionSublayersNotComposed => (
                 "composition.sublayers-not-composed",
@@ -294,6 +307,9 @@ impl UsdLossCode {
                 ("mesh.subdivision-not-applied", Info, T::SubdOmitted)
             }
             Self::MeshFaceRejected => ("mesh.face-rejected", Warning, T::GeometryNotTransferred),
+            Self::MeshFaceCutApproximated => {
+                ("mesh.face-cut-approximated", Warning, T::DecodeDiagnostic)
+            }
             Self::MeshPrimvarNotTransferred => (
                 "mesh.primvar-not-transferred",
                 Info,
@@ -340,6 +356,11 @@ impl UsdLossCode {
                 "appearance.material-not-transferred",
                 Info,
                 T::MaterialNotTransferred,
+            ),
+            Self::TextureMappingApproximated => (
+                "appearance.texture-mapping-approximated",
+                Info,
+                T::AppearanceReduced,
             ),
             Self::TextureUnlocated => (
                 "appearance.texture-unlocated",
@@ -486,7 +507,6 @@ impl UsdLossCode {
         }
     }
 
-    /// The stable string identifier. This is the gating contract.
     #[cfg(test)]
     pub(crate) const fn code(self) -> &'static str {
         self.spec().0
@@ -496,7 +516,8 @@ impl UsdLossCode {
     /// recovery from input that breaks the format pins Warning.
     const fn strict_floor(self) -> Option<Severity> {
         match self {
-            Self::CompositionTargetMissing
+            Self::ContainerDirectoryRecovered
+            | Self::CompositionTargetMissing
             | Self::AttributeValueMalformed
             | Self::XformMalformed
             | Self::MeshFaceRejected
@@ -506,7 +527,6 @@ impl UsdLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code.
     pub(crate) fn kind(self) -> LossKind {
         let (code, _, taxonomy) = self.spec();
         NamespacedLossKind::new(NAMESPACE, code, taxonomy)
@@ -514,7 +534,6 @@ impl UsdLossCode {
             .into()
     }
 
-    /// Builds a [`LossNote`] for this code with the per-instance message.
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.spec().1)
     }

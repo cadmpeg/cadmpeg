@@ -6,9 +6,6 @@ use super::{
 };
 use crate::test_support::end_spec::dimensioned_end_spec;
 
-/// Anchor +12 of the end spec reverses the first direction; a mid-plane
-/// extent has no direction to reverse, and a Keywords end condition of
-/// another termination leaves the flag unread.
 #[test]
 fn the_end_spec_reversal_flag_reverses_the_first_direction() {
     let anchor = 100;

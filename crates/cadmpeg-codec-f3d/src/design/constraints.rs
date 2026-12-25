@@ -31,8 +31,6 @@ use std::collections::{HashMap, HashSet};
 const EPS_CONSTRAINTS_EXACT_RECTANGULAR_PATTERN_E9: f64 = 1.0e-9;
 const EPS_CONSTRAINTS_SCALAR_CLOSE_E9: f64 = 1.0e-9;
 
-/// Project each native relation as an exact atomic constraint or an explicitly
-/// native aggregate when its semantic members do not prove neutral loci.
 pub(crate) fn project_sketch_constraints(
     ctx: &DecodeContext<'_>,
     placements: &[DesignSketchPlacement],
@@ -754,8 +752,6 @@ fn exact_circular_pattern(
             .then(|| f64::from(evaluated_count.get() - 1))
             .filter(|second| !scalar_close(first_divisor, *second));
         for divisor in [Some(first_divisor), second_divisor].into_iter().flatten() {
-            // The seed is the first chunk; it is not an instance, and the
-            // instances carry only their nonzero rotations.
             let mut instances = Vec::new();
             let mut valid = true;
             for (index, instance) in patterned.chunks_exact(arity).enumerate().skip(1) {
@@ -850,8 +846,6 @@ fn translated_sketch_geometry_matches(
     mapped_sketch_geometry_matches(source, result, point_matches, scalar_close)
 }
 
-/// Whether `result` is `source` under a map that `point_matches` and
-/// `angle_matches` recognize. Radii, NURBS knots and weights do not change.
 fn mapped_sketch_geometry_matches(
     source: &crate::design::sketches::SketchGeometry,
     result: &crate::design::sketches::SketchGeometry,
@@ -910,8 +904,6 @@ fn mapped_sketch_geometry_matches(
     }
 }
 
-/// Each point of `points` that has the form of a fixed point, with the planar
-/// sketch entity of `entities` that it projects to.
 fn fixed_points<'a>(
     points: &'a [SketchPoint],
     entities: &'a [crate::design::sketches::SketchEntity],
@@ -1003,6 +995,7 @@ pub(crate) fn spatial_fixed_point_constraints(
                     definition: Definition::Fixed {
                         entity: entity.id().clone(),
                     },
+                    driving: None,
                     native_ref: Some(point.id.clone()),
                 }
             })
@@ -1010,8 +1003,6 @@ pub(crate) fn spatial_fixed_point_constraints(
         .collect()
 }
 
-/// The entities of the spatial relation or dimension `definition` that can be
-/// points. The kinds left out name only curves or surfaces.
 fn point_operands(
     definition: &crate::design::sketches::SpatialSketchConstraintDefinition,
 ) -> Vec<&cadmpeg_ir::design::ids::SpatialSketchEntityId> {

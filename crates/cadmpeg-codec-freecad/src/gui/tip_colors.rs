@@ -5,12 +5,11 @@
 //! face. The Tip's face index applies to the Body only where both stored shapes
 //! list the same faces in the same order, so the two shapes are compared.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -18,7 +17,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::lists::GuiMaterial;
 use super::plan::{binding_id, provider_identity_key, tip_material_appearance_id, AppearancePlan};
 use super::shape_appearance::material_appearance;
-use super::shape_index::{displayed_shape_topology, GuiLookups};
+use super::shape_index::GuiLookups;
+use super::subelements::{Spread, Subelement, Subelements};
 use super::{property_record_provenance, push_gui_appearance_loss, Graph, GuiSources};
 use crate::brep::location_identity::{LocationIdentity, LocationIdentityError};
 use crate::brep::{Tables, TextShapeKind, TextTShapeGeometry};
@@ -32,7 +32,6 @@ pub(super) struct Request<'a, 's, 'b, 'i> {
     pub(super) lookups: &'a GuiLookups<'s, 'i>,
 }
 
-/// A view provider with its properties by name.
 struct Provider<'g> {
     name: &'g str,
     properties: HashMap<&'g str, &'g GuiPropertyRecord>,
@@ -69,8 +68,6 @@ impl<'g> Provider<'g> {
     }
 }
 
-/// The names of the shape entries that [`bind`] can read: those of each Body
-/// and of its Tip, where the GUI document stores a material list.
 pub(crate) fn compared_shape_entries<'p>(
     gui: &[u8],
     objects: &[ObjectRecord],
@@ -100,8 +97,6 @@ pub(crate) fn compared_shape_entries<'p>(
         .collect()
 }
 
-/// Binds the face materials of the visible Tip of each Body that
-/// stores one material to the faces of the Body.
 pub(super) fn bind(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -144,8 +139,8 @@ pub(super) fn bind(
         else {
             continue;
         };
-        let faces = displayed_shape_topology(body, &request.lookups.shapes, "Face")?;
-        if faces.is_empty() {
+        let faces = Subelements::of(body, Subelement::Face, request.lookups)?;
+        if faces.len() == 0 {
             continue;
         }
         let mode = provider.value("DisplayModeBody", "App::PropertyEnumeration");
@@ -170,8 +165,6 @@ pub(super) fn bind(
         );
         let agree = match shapes {
             (Some(body_shape), Some(tip_shape)) if faces.len() == materials.len() => {
-                // The Body's root location is its placement, which the Tip's
-                // shape does not contain.
                 let body_faces =
                     placed_faces(ctx, request.sources, body_shape, RootLocation::Omitted)?;
                 let tip_faces =
@@ -199,8 +192,8 @@ pub(super) fn bind(
         }
 
         let body_key = provider_identity_key(provider.name);
-        let mut binding_index = 0;
-        for (index, (material, topology_ids)) in materials.iter().zip(&faces).enumerate() {
+        let start = plan.bindings.len();
+        for (index, material) in materials.iter().enumerate() {
             // The Body has its own appearances: its physical material can be
             // another one than that of the Tip.
             let appearance = tip_material_appearance_id(&body_key, index)?;
@@ -210,24 +203,21 @@ pub(super) fn bind(
                 index,
                 material,
             )?);
-            for topology_id in topology_ids.iter().collect::<BTreeSet<_>>() {
-                let Some(position) = request.lookups.topology.faces.position(topology_id) else {
-                    continue;
-                };
-                plan.bindings.push(AppearanceBinding {
-                    source_entity_id: Some(tip.to_owned()),
-                    ..AppearanceBinding::new(
-                        binding_id(format_args!(
-                            "fcstd:appearance:binding#tip-material:{body_key}:{binding_index}"
-                        ))?,
-                        AppearanceTarget::Face(ir.geometry.faces[position].id.clone()),
-                        appearance.clone(),
-                    )
-                });
-                binding_index += 1;
-            }
+            faces.bind(
+                ir,
+                plan,
+                faces.at(Spread::Each, index),
+                &appearance,
+                tip,
+                |plan, _| {
+                    binding_id(format_args!(
+                        "fcstd:appearance:binding#tip-material:{body_key}:{}",
+                        plan.bindings.len() - start
+                    ))
+                },
+            )?;
         }
-        if binding_index > 0 {
+        if plan.bindings.len() > start {
             push_gui_appearance_loss(
                 losses,
                 FreecadLossCode::AppearanceTipFaceColorsAssumed,
@@ -287,14 +277,11 @@ enum RootLocation {
     Omitted,
 }
 
-/// A vertex position with its stored tolerance.
 struct Corner {
     point: Point3,
     tolerance: f64,
 }
 
-/// The corners of each placed face of a stored shape, in face-index order.
-/// `None` is a shape without a readable text topology.
 fn placed_faces(
     ctx: &DecodeContext<'_>,
     sources: &GuiSources<'_, '_>,
@@ -331,8 +318,6 @@ fn placed_faces(
     }
 }
 
-/// Walks the placed shapes in the order that gives a face its index: a shape
-/// before its children, and each shape once at each location.
 fn face_corners(
     ctx: &DecodeContext<'_>,
     tables: Tables<'_>,
@@ -341,7 +326,6 @@ fn face_corners(
     let locations = tables.location_identities(ctx)?;
     let mut visited = HashSet::new();
     let mut faces = Vec::<Vec<Corner>>::new();
-    // The depth of the face whose children the walk is in.
     let mut open_face = None;
     let mut stack = vec![(tables.roots.iter(), Rc::new(LocationIdentity::identity()))];
     while let Some((uses, parent)) = stack.last_mut() {
@@ -354,7 +338,7 @@ fn face_corners(
         };
         let parent = Rc::clone(parent);
         let local = locations
-            .get(usize::from(child.location))
+            .get(child.location.index())
             .ok_or_else(|| CodecError::malformed("missing display location"))?;
         let at_root = stack.len() == 1;
         let placement = if local.term_count() == 0 || (at_root && root == RootLocation::Omitted) {
@@ -362,7 +346,6 @@ fn face_corners(
         } else {
             Rc::new(parent.compose(ctx, local)?)
         };
-        // A vertex or an edge belongs to each face that uses it.
         let face = open_face.map(|_| faces.len());
         if !visited.insert((face, child.shape, Rc::clone(&placement))) {
             continue;
@@ -397,8 +380,6 @@ fn face_corners(
     Ok(Some(faces))
 }
 
-/// Whether two shapes list the same faces in the same order: each pair has the
-/// same corners in the same order, within the stored vertex tolerances.
 fn same_faces(left: &[Vec<Corner>], right: &[Vec<Corner>]) -> bool {
     left.len() == right.len()
         && left.iter().zip(right).all(|(left, right)| {

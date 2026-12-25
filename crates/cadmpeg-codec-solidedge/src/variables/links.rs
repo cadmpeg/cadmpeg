@@ -16,11 +16,11 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape};
 use cadmpeg_ir::design::options::{SymmetricMeasure, Thickness};
-use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::BoundParam;
+use super::{same_value, BoundParam};
 use crate::dressup::{round_radius_offset, round_set_count};
 use crate::extents::extrude_profile_shift;
 use crate::features::{construction_function, feature_id, function_span};
@@ -34,8 +34,6 @@ use crate::sketches::{
     extrusion_profiles, tab_profiles, BASE_TAB_FUNCTION, HELIX_CUTOUT_FUNCTION, HELIX_FUNCTION,
     INSERT_BEND_FUNCTION, TAB_FUNCTION,
 };
-
-pub(super) const EPS_LINK: f64 = 1e-9;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FeatureClassKind {
@@ -289,9 +287,6 @@ struct LinkCtx<'a> {
     set_index: usize,
 }
 
-/// Binds each feature input listed in `PARAM_LINKS` whose stored slot names
-/// an emitted variable object and whose literal matches that variable's
-/// canonical value.
 pub(super) fn link_feature_inputs(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -769,7 +764,7 @@ impl LinkCtx<'_> {
         param_value: f64,
         losses: &mut Vec<LossNote>,
     ) {
-        if param.quantity != Some(rule.expected) {
+        if param.kind != Some(ValueKind::Quantity(rule.expected)) {
             losses.push(SolidEdgeLossCode::ParameterLinkMismatch.note(format!(
                 "{} object {:#x} {} slot references parameter {}, whose quantity does not match; \
                  the literal value is kept",
@@ -779,8 +774,7 @@ impl LinkCtx<'_> {
         }
         let negate = rule.allow_negate && literal < 0.0 && param_value >= 0.0;
         let compared = if negate { -literal } else { literal };
-        let tol = EPS_LINK * param_value.abs().max(1.0);
-        if !rule.domain.accepts(param_value) || (compared - param_value).abs() > tol {
+        if !rule.domain.accepts(param_value) || !same_value(compared, param_value) {
             losses.push(SolidEdgeLossCode::ParameterLinkMismatch.note(format!(
                 "{} object {:#x} {} slot holds {compared} while parameter {} holds {param_value}; \
                  the literal value is kept",
@@ -898,7 +892,7 @@ mod tests {
             oid,
             BoundParam {
                 id,
-                quantity: Some(quantity),
+                kind: Some(ValueKind::Quantity(quantity)),
                 value: Some(canonical),
             },
         );
@@ -1693,7 +1687,7 @@ mod tests {
             99,
             BoundParam {
                 id: parameter_id(99),
-                quantity: Some(Quantity::LENGTH),
+                kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
                 value: Some(0.0),
             },
         );

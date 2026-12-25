@@ -3,7 +3,6 @@
 use crate::decode::feature_history::axes::section_profile_ref;
 use crate::decode::holes::placement::{
     axis_aligned_with, cap_square_center_radius, cylinder_from_cap_circles,
-    hole_extent_and_direction, hole_placement,
 };
 use crate::decode::holes::sweep::{circular_sweep_operation, CircularSweepGeometry};
 use crate::decode::operation::{Effect, Extrude, ExtrudeExtent, Operation, Profile, Travel};
@@ -237,54 +236,7 @@ fn connected_profile_vertices_include_open_chain_terminals() {
 }
 
 #[test]
-fn ordered_hole_cap_planes_define_blind_direction_and_depth() {
-    assert_eq!(
-        hole_extent_and_direction([
-            ([2.0, -21.0, -0.75], [1.0, 0.0, 0.0]),
-            ([5.0, -22.5, 0.75], [-1.0, 0.0, 0.0]),
-        ]),
-        Some((
-            [1.0, 0.0, 0.0],
-            NonZeroLength::new(3.0).expect("nonzero length fixture"),
-        ))
-    );
-    assert_eq!(
-        hole_extent_and_direction([
-            ([0.0, 0.5, 0.0], [0.0, 1.0, 0.0]),
-            ([0.0, -0.5, 0.0], [0.0, 1.0, 0.0]),
-        ]),
-        Some((
-            [-0.0, -1.0, -0.0],
-            NonZeroLength::new(1.0).expect("nonzero length fixture"),
-        ))
-    );
-    assert_eq!(
-        hole_extent_and_direction([
-            ([0.0; 3], [1.0, 0.0, 0.0]),
-            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-        ]),
-        None
-    );
-
-    assert_eq!(
-        hole_placement([
-            (902, [0.0, 0.0, 0.85], [0.0, 0.0, 1.0]),
-            (905, [0.0, 0.0, 7.35], [0.0, 0.0, -1.0]),
-        ]),
-        Some((
-            902,
-            [0.0, 0.0, 1.0],
-            NonZeroLength::new(6.5).expect("nonzero length fixture"),
-        ))
-    );
-    assert_eq!(
-        hole_placement([
-            (902, [0.0; 3], [0.0, 0.0, 1.0]),
-            (905, [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]),
-            (908, [0.0, 0.0, 2.0], [0.0, 0.0, -1.0]),
-        ]),
-        None
-    );
+fn square_hole_caps_define_one_cylinder() {
     let cylinder = |axis: [f64; 3], outlines: &[[[f64; 3]; 2]]| {
         let aligned = axis_aligned_with(axis)?;
         let squares = outlines
@@ -314,7 +266,6 @@ fn ordered_hole_cap_planes_define_blind_direction_and_depth() {
         ],
     )
     .is_none());
-    // Two square caps on different center lines, then with different radii.
     for other in [
         [[-1.0, 0.0, 1.0], [1.0, 2.0, 1.0]],
         [[-2.0, -2.0, 1.0], [2.0, 2.0, 1.0]],

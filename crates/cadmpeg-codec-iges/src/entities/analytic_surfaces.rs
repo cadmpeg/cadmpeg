@@ -107,7 +107,6 @@ enum AnalyticDirectionError {
 }
 
 impl AnalyticDirectionError {
-    /// The direction entity that has no Directory Entry in the projection.
     fn needs(&self) -> Option<u32> {
         match self {
             Self::Pointed {
@@ -118,10 +117,6 @@ impl AnalyticDirectionError {
         }
     }
 
-    /// The cause of the give-up of the surface: a direction that the
-    /// surface's placement collapses is a form the decoder does not decode,
-    /// and a pointer or Direction Entity that breaks the format is
-    /// unreadable.
     fn cause(&self) -> Cause {
         match self {
             Self::MissingPointer(_) | Self::Pointed { .. } => Cause::Unreadable,
@@ -290,27 +285,21 @@ pub(super) fn project(
             );
             continue;
         };
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            global.length_factor_mm(),
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                push_entity_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    push_entity_loss_needing(
+                        &mut losses,
+                        entry,
+                        message.needs(),
+                        message.cause(),
+                        format_args!("{message}"),
+                    );
+                    continue;
+                }
+            };
         let Some(location_index) = pointer(record, 1) else {
             push_entity_loss(
                 &mut losses,

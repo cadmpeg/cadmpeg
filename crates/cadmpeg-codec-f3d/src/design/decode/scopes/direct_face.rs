@@ -123,9 +123,6 @@ fn offset_faces_distance_record(
         .then_some(distance)
 }
 
-/// Whether the distance record of an `OffsetFaces` scope is the last of at
-/// least three ordered references, or the first with the selected-face group
-/// second.
 pub(crate) fn offset_faces_distance_reference_matches(
     scope: &DesignParameterScope,
     distance_record_index: u32,
@@ -174,7 +171,7 @@ pub(super) fn exact_move_operation(
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Move) {
         return None;
     }
-    marked_move_transform(bytes, records, scope).or_else(|| {
+    marked_move_transform(bytes, records, scope, class_types).or_else(|| {
         unique_move_transform(
             bytes,
             records,
@@ -190,28 +187,25 @@ pub(super) fn exact_align_operation(
     envelope: &crate::records::feature::align::DesignAlignEnvelope,
     class_types: &HashMap<u32, &SegmentType>,
 ) -> Option<DesignMoveOperation> {
-    let mut operation = move_face_transform(bytes, records, envelope.first_reference.value, false)?;
-    let start = usize::try_from(operation.form_offset)
-        .ok()?
-        .checked_sub(operation.relative_form_offset()?)?;
-    if operation.form != direct_face::DesignMoveForm::Form4
-        || !matches!(
-            rigid_transform_type_version(bytes, start, class_types),
-            Some(RIGID_TRANSFORM_TYPE_VERSION | RIGID_TRANSFORM_TYPE_VERSION_3)
-        )
-    {
+    let (version, mut operation) = marked_transform(
+        bytes,
+        records,
+        envelope.first_reference.value,
+        false,
+        class_types,
+    )?;
+    if operation.form != direct_face::DesignMoveForm::Form4 || version.is_none() {
         return None;
     }
     operation.transform_reference_offset = Some(envelope.first_reference.offset.checked_sub(1)?);
     Some(operation)
 }
 
-/// The transform record that a `Move` scope selects by the marked reference
-/// in its prologue.
 fn marked_move_transform(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
+    class_types: &HashMap<u32, &SegmentType>,
 ) -> Option<DesignMoveOperation> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     if bytes.get(start + indexed_header::LEN..start + extended_move::MARKER)? != [0; 9] {
@@ -242,12 +236,12 @@ fn marked_move_transform(
     {
         return None;
     }
-    let mut operation = move_face_transform(bytes, records, transform_record_index, true)?;
+    let (_, mut operation) =
+        marked_transform(bytes, records, transform_record_index, true, class_types)?;
     operation.transform_reference_offset = Some(u64_from_index(start + marker));
     Some(operation)
 }
 
-/// The spelling of the two marked references of a `MoveFace` prologue.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MoveFaceReferenceSpelling {
     /// Eleven-byte marked same-segment references.
@@ -256,8 +250,6 @@ enum MoveFaceReferenceSpelling {
     Typed,
 }
 
-/// The fixed field offsets of each `MoveFace` prologue form, keyed by marker
-/// value and ordered-reference count offset.
 struct MoveFacePrologueForm {
     marker: u8,
     zero_word: Option<usize>,
@@ -312,8 +304,6 @@ const MOVE_FACE_PROLOGUE_FORMS: [MoveFacePrologueForm; 4] = [
     },
 ];
 
-/// The prologue form whose ordered-reference count offset is `count_offset`,
-/// relative to the scope's primary indexed header.
 fn move_face_prologue_form(count_offset: u64) -> Option<&'static MoveFacePrologueForm> {
     MOVE_FACE_PROLOGUE_FORMS
         .iter()
@@ -321,8 +311,6 @@ fn move_face_prologue_form(count_offset: u64) -> Option<&'static MoveFacePrologu
 }
 
 impl MoveFaceReferenceSpelling {
-    /// The record index of the marked reference at `at` in this spelling. A
-    /// typed reference must name `guid`.
     fn record_reference(self, bytes: &[u8], at: usize, guid: &str) -> Option<u32> {
         match self {
             Self::Plain => marked_record_reference(bytes, at),
@@ -371,109 +359,60 @@ pub(super) fn exact_move_face_operation(
         move_face_operand_markers(bytes, scope, start)?;
     let transform_at = start.checked_add(transform_marker)?;
     let transform = spelling.record_reference(bytes, transform_at, RIGID_TRANSFORM_TYPE_GUID)?;
-    let mut typed = None;
-    let mut typed_3 = None;
-    let mut unregistered = None;
-    let mut typed_ambiguous = false;
-    let mut typed_3_ambiguous = false;
-    let mut unregistered_ambiguous = false;
     let mut conflicting_registration = None;
     let mut unread_registration = None;
-    for (frame_start, paired) in records.frames(transform) {
-        let Some((tag, after_tag)) =
-            lp_ascii_filtered_view(bytes, frame_start, 3..=3, u8::is_ascii_digit)
-        else {
-            continue;
-        };
-        if View::u32_le_at(bytes, after_tag) != Some(transform) {
-            continue;
-        }
-        let Ok(tag) = tag.parse::<u32>() else {
-            continue;
-        };
-        let registration = class_types.get(&tag);
-        if let Some(row) = registration.filter(|row| {
-            !matches!(
-                row.version,
-                RIGID_TRANSFORM_TYPE_VERSION | RIGID_TRANSFORM_TYPE_VERSION_3
-            ) || !row
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(RIGID_TRANSFORM_TYPE_GUID)
-        }) {
-            conflicting_registration = Some((tag, *row));
-            continue;
-        }
-        let Some(next) = move_transform_at(bytes, frame_start, paired, transform, false) else {
-            if let Some(row) =
-                registration.filter(|row| row.version == RIGID_TRANSFORM_TYPE_VERSION_3)
-            {
-                unread_registration = Some((tag, *row));
+    let readable = transform_frames(bytes, records, transform, false, class_types).filter_map(
+        |TransformFrame {
+             class,
+             registration,
+             reading,
+         }| {
+            let version = rigid_transform_version(registration);
+            let registered = registration.map(|row| (class, row));
+            if registered.is_some() && version.is_none() {
+                conflicting_registration = registered;
+                return None;
             }
-            continue;
-        };
-        match registration.map(|row| row.version) {
-            Some(RIGID_TRANSFORM_TYPE_VERSION_3) => {
-                let breaks =
-                    rigid_transform_rule_breaks(bytes, frame_start, paired, next.form, class_types);
-                let rank = usize::from(!breaks.is_empty());
-                match &typed_3 {
-                    Some((held, _, _)) if *held < rank => {}
-                    Some((held, _, _)) if *held == rank => typed_3_ambiguous = true,
-                    _ => {
-                        typed_3 = Some((rank, next, breaks));
-                        typed_3_ambiguous = false;
-                    }
-                }
+            if reading.is_none() && version == Some(RIGID_TRANSFORM_TYPE_VERSION_3) {
+                unread_registration = registered;
             }
-            Some(_) => {
-                let breaks =
-                    rigid_transform_rule_breaks(bytes, frame_start, paired, next.form, class_types);
-                typed_ambiguous |= typed.replace((next, breaks)).is_some();
-            }
-            None => unregistered_ambiguous |= unregistered.replace(next).is_some(),
-        }
-    }
-    let typed = match (typed, typed_3) {
-        (Some(_), _) if typed_ambiguous => return None,
-        (Some(chosen), _) => Some(chosen),
-        (None, Some(_)) if typed_3_ambiguous => return None,
-        (None, Some((_, operation, breaks))) => Some((operation, breaks)),
-        (None, None) => None,
-    };
-    let mut operation = if let Some((operation, breaks)) = typed {
-        if !breaks.is_empty() {
-            losses.push(crate::loss::F3dLossCode::FeatureMoveTransformAssumed.note(format!(
-                "MoveFace scope {} keeps the rigid matrix of its marked transform record {transform}, which has {} (DR-306).",
-                scope.id,
-                breaks.join(" and ")
+            let (operation, breaks) = reading?;
+            let rank = match version {
+                Some(RIGID_TRANSFORM_TYPE_VERSION) => 0,
+                Some(_) => 1 + u8::from(!breaks.is_empty()),
+                None => 3,
+            };
+            Some((rank, (version, operation, breaks)))
+        },
+    );
+    let chosen = lowest_ranked(readable);
+    if chosen.is_empty() {
+        if let Some((tag, row)) = conflicting_registration {
+            losses.push(crate::loss::F3dLossCode::FeatureMoveFaceTypeConflict.note(format!(
+                "MoveFace scope {} retains transform record {transform} natively after conflicting class registration {tag}: {} version {} (DR-401).",
+                scope.id, row.type_guid.as_str(), row.version
+            )));
+        } else if let Some((tag, row)) = unread_registration {
+            losses.push(crate::loss::F3dLossCode::FeatureMoveFaceTypeConflict.note(format!(
+                "MoveFace scope {} retains transform record {transform} natively: its frame with class registration {tag}, {} version {}, has no readable rigid-transform grammar (DR-401).",
+                scope.id, row.type_guid.as_str(), row.version
             )));
         }
-        operation
-    } else {
-        if unregistered_ambiguous {
-            return None;
-        }
-        let Some(operation) = unregistered else {
-            if let Some((tag, row)) = conflicting_registration {
-                losses.push(crate::loss::F3dLossCode::FeatureMoveFaceTypeConflict.note(format!(
-                    "MoveFace scope {} retains transform record {transform} natively after conflicting class registration {tag}: {} version {} (DR-401).",
-                    scope.id, row.type_guid.as_str(), row.version
-                )));
-            } else if let Some((tag, row)) = unread_registration {
-                losses.push(crate::loss::F3dLossCode::FeatureMoveFaceTypeConflict.note(format!(
-                    "MoveFace scope {} retains transform record {transform} natively: its frame with class registration {tag}, {} version {}, has no readable rigid-transform grammar (DR-401).",
-                    scope.id, row.type_guid.as_str(), row.version
-                )));
-            }
-            return None;
-        };
+        return None;
+    }
+    let [(version, mut operation, breaks)] = chosen.try_into().ok()?;
+    if version.is_none() {
         losses.push(crate::loss::F3dLossCode::FeatureMoveFaceTypeAssumed.note(format!(
             "MoveFace scope {} reads marked transform record {transform} by its frame with unavailable type registration (DR-401).",
             scope.id
         )));
-        operation
-    };
+    } else if !breaks.is_empty() {
+        losses.push(crate::loss::F3dLossCode::FeatureMoveTransformAssumed.note(format!(
+            "MoveFace scope {} keeps the rigid matrix of its marked transform record {transform}, which has {} (DR-306).",
+            scope.id,
+            breaks.join(" and ")
+        )));
+    }
     operation.transform_reference_offset = Some(u64_from_index(transform_at));
     operation.face_group = start.checked_add(group_marker).and_then(|at| {
         Some(crate::records::identity::Located {
@@ -492,28 +431,98 @@ pub(super) fn exact_move_face_operation(
     Some(operation)
 }
 
-fn move_face_transform(
+/// One frame of a transform record.
+struct TransformFrame<'a> {
+    class: u32,
+    registration: Option<&'a SegmentType>,
+    /// The motion of a frame with a readable grammar, and the rigid-transform
+    /// rules that the frame breaks.
+    reading: Option<(DesignMoveOperation, Vec<String>)>,
+}
+
+/// The frames of transform record `record_index` in stream order.
+fn transform_frames<'a>(
+    bytes: &'a [u8],
+    records: &'a IndexedRecordOffsets,
+    record_index: u32,
+    allow_partial_form_two: bool,
+    class_types: &'a HashMap<u32, &'a SegmentType>,
+) -> impl Iterator<Item = TransformFrame<'a>> + 'a {
+    records
+        .frames(record_index)
+        .filter_map(move |(start, paired)| {
+            let (tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
+            let class = tag.parse().ok()?;
+            let registration = class_types.get(&class).copied();
+            let reading =
+                move_transform_at(bytes, start, paired, record_index, allow_partial_form_two).map(
+                    |operation| {
+                        let breaks = rigid_transform_rule_breaks(
+                            start,
+                            paired,
+                            operation.form,
+                            rigid_transform_version(registration),
+                        );
+                        (operation, breaks)
+                    },
+                );
+            Some(TransformFrame {
+                class,
+                registration,
+                reading,
+            })
+        })
+}
+
+/// The items that share the lowest rank.
+fn lowest_ranked<T>(ranked: impl Iterator<Item = (u8, T)>) -> Vec<T> {
+    let mut lowest = u8::MAX;
+    let mut items = Vec::new();
+    for (rank, item) in ranked {
+        if rank < lowest {
+            items.clear();
+            lowest = rank;
+        }
+        if rank == lowest {
+            items.push(item);
+        }
+    }
+    items
+}
+
+/// The motion of the transform record that a marked reference names, with the
+/// rigid-transform version of its class. A frame that keeps every
+/// rigid-transform rule comes before one of a rigid-transform class, and that
+/// before any other readable frame.
+fn marked_transform(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_index: u32,
     allow_partial_form_two: bool,
-) -> Option<DesignMoveOperation> {
-    let mut candidate = None;
-    for (start, paired) in records.frames(record_index) {
-        let (_, after_tag) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
-        if View::u32_le_at(bytes, after_tag) != Some(record_index) {
-            continue;
-        }
-        let Some(next) =
-            move_transform_at(bytes, start, paired, record_index, allow_partial_form_two)
-        else {
-            continue;
-        };
-        if candidate.replace(next).is_some() {
-            return None;
-        }
-    }
-    candidate
+    class_types: &HashMap<u32, &SegmentType>,
+) -> Option<(Option<u32>, DesignMoveOperation)> {
+    let [chosen] = lowest_ranked(
+        transform_frames(
+            bytes,
+            records,
+            record_index,
+            allow_partial_form_two,
+            class_types,
+        )
+        .filter_map(|frame| {
+            let (operation, breaks) = frame.reading?;
+            let version = rigid_transform_version(frame.registration);
+            let rank = if version.is_none() {
+                2
+            } else {
+                u8::from(!breaks.is_empty())
+            };
+            Some((rank, (version, operation)))
+        }),
+    )
+    .try_into()
+    .ok()?;
+    Some(chosen)
 }
 
 fn move_transform_at(
@@ -689,8 +698,6 @@ pub(super) fn move_transform_prefix_losses(
     )) }).collect()
 }
 
-/// Code word `[0, 1]` of a form-0 `Move` transform selects world translation
-/// directions; the stored matrix already holds the resulting motion.
 fn translation_direction_flag(
     scope: &DesignParameterScope,
     operation: &DesignMoveOperation,
@@ -703,79 +710,53 @@ fn translation_direction_flag(
             .is_some_and(|prefix| prefix.codes == [0, 1])
 }
 
-/// The one admitted rigid-transform frame among `record_indices`.
+/// The one version-2 rigid-transform frame among `record_indices` that keeps
+/// every rigid-transform rule.
 fn unique_move_transform<'a>(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_indices: impl IntoIterator<Item = &'a u32>,
     class_types: &HashMap<u32, &SegmentType>,
 ) -> Option<DesignMoveOperation> {
-    let mut candidate = None;
-    for record_index in record_indices {
-        for (start, paired) in records.frames(*record_index) {
-            let Some((_, after_tag)) =
-                lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)
-            else {
-                continue;
-            };
-            if View::u32_le_at(bytes, after_tag) != Some(*record_index) {
-                continue;
-            }
-            let Some(next) = move_transform_at(bytes, start, paired, *record_index, false) else {
-                continue;
-            };
-            if !rigid_transform_type_matches(bytes, start, class_types)
-                || !rigid_transform_rule_breaks(bytes, start, paired, next.form, class_types)
-                    .is_empty()
-            {
-                continue;
-            }
-            if candidate.replace(next).is_some() {
-                return None;
-            }
-        }
-    }
-    candidate
+    let mut candidates = record_indices.into_iter().flat_map(|record_index| {
+        transform_frames(bytes, records, *record_index, false, class_types).filter_map(|frame| {
+            let (operation, breaks) = frame.reading?;
+            (breaks.is_empty()
+                && rigid_transform_version(frame.registration)
+                    == Some(RIGID_TRANSFORM_TYPE_VERSION))
+            .then_some(operation)
+        })
+    });
+    let candidate = candidates.next()?;
+    candidates.next().is_none().then_some(candidate)
 }
 
-fn rigid_transform_type_matches(
-    bytes: &[u8],
-    start: usize,
-    class_types: &HashMap<u32, &SegmentType>,
-) -> bool {
-    rigid_transform_type_version(bytes, start, class_types) == Some(RIGID_TRANSFORM_TYPE_VERSION)
-}
-
-/// The type version of a record whose class type is the rigid-transform type.
-fn rigid_transform_type_version(
-    bytes: &[u8],
-    start: usize,
-    class_types: &HashMap<u32, &SegmentType>,
-) -> Option<u32> {
-    lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)
-        .and_then(|(class_tag, _)| class_tag.parse::<u32>().ok())
-        .and_then(|class_tag| class_types.get(&class_tag))
+/// The version of a class registered as a rigid-transform type that the
+/// transform grammar covers.
+fn rigid_transform_version(registration: Option<&SegmentType>) -> Option<u32> {
+    registration
         .filter(|row| {
             row.type_guid
                 .as_str()
                 .eq_ignore_ascii_case(RIGID_TRANSFORM_TYPE_GUID)
         })
         .map(|row| row.version)
+        .filter(|version| {
+            matches!(
+                *version,
+                RIGID_TRANSFORM_TYPE_VERSION | RIGID_TRANSFORM_TYPE_VERSION_3
+            )
+        })
 }
 
 fn rigid_transform_rule_breaks(
-    bytes: &[u8],
     start: usize,
     paired: usize,
     form: direct_face::DesignMoveForm,
-    class_types: &HashMap<u32, &SegmentType>,
+    version: Option<u32>,
 ) -> Vec<String> {
     let mut breaks = Vec::new();
-    let version = rigid_transform_type_version(bytes, start, class_types);
-    if !matches!(
-        version,
-        Some(RIGID_TRANSFORM_TYPE_VERSION | RIGID_TRANSFORM_TYPE_VERSION_3)
-    ) {
+    if version.is_none() {
         breaks.push(format!(
             "a class type other than {RIGID_TRANSFORM_TYPE_GUID} version {RIGID_TRANSFORM_TYPE_VERSION} or {RIGID_TRANSFORM_TYPE_VERSION_3}"
         ));
@@ -822,13 +803,19 @@ pub(super) fn marked_move_transform_loss(
     class_types: &HashMap<u32, &SegmentType>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     operation.transform_reference_offset?;
-    let start = usize::try_from(operation.form_offset)
-        .ok()?
-        .checked_sub(operation.relative_form_offset()?)?;
-    let (_, paired) = records
-        .frames(operation.transform_record_index)
-        .find(|(at, _)| *at == start)?;
-    let breaks = rigid_transform_rule_breaks(bytes, start, paired, operation.form, class_types);
+    let (chosen, others): (Vec<_>, Vec<_>) = transform_frames(
+        bytes,
+        records,
+        operation.transform_record_index,
+        true,
+        class_types,
+    )
+    .filter_map(|frame| frame.reading)
+    .partition(|(read, _)| read.form_offset == operation.form_offset);
+    let (_, mut breaks) = chosen.into_iter().next()?;
+    if !others.is_empty() {
+        breaks.push("another readable frame of the same index".to_owned());
+    }
     (!breaks.is_empty()).then(|| {
         crate::loss::F3dLossCode::FeatureMoveTransformAssumed.note(format!(
             "{} scope {} keeps the rigid matrix of its marked transform record {}, which has {} (DR-306).",
@@ -844,6 +831,7 @@ pub(super) fn exact_modify_operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
+    class_types: &HashMap<u32, &SegmentType>,
 ) -> Option<DesignModifyOperation> {
     if scope.kind() != scope::DesignFeatureKind::Modify {
         return None;
@@ -888,7 +876,8 @@ pub(super) fn exact_modify_operation(
     if references.first() != Some(&transform_record_index) {
         return None;
     }
-    let mut motion = move_face_transform(bytes, records, transform_record_index, false)?;
+    let (_, mut motion) =
+        marked_transform(bytes, records, transform_record_index, false, class_types)?;
     motion.transform_reference_offset = Some(u64_from_index(start + transform_at));
     Some(DesignModifyOperation {
         motion,

@@ -7,12 +7,14 @@ use crate::history_records::keyed_rows::KeyedRows;
 use crate::history_records::sole_relation_members;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 use crate::records::feature::scope::DesignFeatureKind;
+use crate::records::feature::scope_layout::sole;
 use crate::records::topology::face::{
     prefix_operand_count, prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
 };
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::matching;
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 
 mod mixed_nodes;
 pub(super) mod own_name;
@@ -77,7 +79,6 @@ struct Corner {
     ordered: bool,
 }
 
-/// The faces around one end of an edge.
 struct Fan {
     faces: Vec<i64>,
     /// Whether `faces` runs against the coedges of the loops, or `None` when
@@ -85,7 +86,6 @@ struct Fan {
     against_loops: Option<bool>,
 }
 
-/// The direction in which an endpoint clause lists the faces around a vertex.
 #[derive(Clone, Copy)]
 enum ClauseDirection {
     /// Not known.
@@ -96,7 +96,6 @@ enum ClauseDirection {
 
 const BOTH_DIRECTIONS: &[bool] = &[false, true];
 
-/// Which faces of the topology one prefix operand of a recipe supplies.
 #[derive(Clone, Copy, PartialEq)]
 enum Lanes {
     /// The faces that any nonnegative Design reference of the operand names.
@@ -141,8 +140,6 @@ fn members_by_owner<'a>(
     }
 }
 
-/// A compact corner vertex record: either one vertex, or two vertices for a
-/// two-edge loop sharing both endpoints.
 #[derive(Clone, Copy)]
 struct CornerVertices {
     slots: [i64; 2],
@@ -156,13 +153,6 @@ impl CornerVertices {
     }
 }
 
-/// The vertices at which each edge of a loop meets the next edge. That is one
-/// vertex, except in a loop of two edges between two vertices: its first edge
-/// gives both and its second edge gives none.
-///
-/// Two consecutive edges that share both vertices, such as the two uses of an
-/// edge that ends inside the face, meet at the end that the loop reaches by
-/// the first of them.
 fn loop_corner_vertices_into(
     edges: &[i64],
     endpoints: &FastMap<i64, Option<[i64; 2]>>,
@@ -367,8 +357,6 @@ impl FaceRecipeIndex {
         }
     }
 
-    /// Whether every edge of the topology that meets `vertex`, including
-    /// the edges of faces without a complete boundary, bounds a corner there.
     fn corners_cover_vertex_edges(&self, vertex: i64, corners: &[Corner]) -> bool {
         self.vertex_edges.get(&vertex).is_some_and(|edges| {
             edges
@@ -416,10 +404,6 @@ impl FaceRecipeIndex {
         }
     }
 
-    /// The faces around the one vertex of the closed `edge`: the corners of
-    /// one side of the edge, then those of the other side, each against the
-    /// coedges of the loops. A seam edge of a face that meets the vertex gives
-    /// that face two corners.
     fn closed_edge_fan(&self, edge: i64, vertex: i64) -> Option<Vec<i64>> {
         let corners = self.corners.get(&vertex)?;
         if !self.corners_cover_vertex_edges(vertex, corners)
@@ -538,10 +522,6 @@ impl FaceRecipeIndex {
         root.contains(left) && other.contains(right) || root.contains(right) && other.contains(left)
     }
 
-    /// The edges of `edges` that `node` binds: the faces of `lanes` that its
-    /// incident pair names bound the edge, and the faces around the ends of
-    /// the edge match its endpoint clauses in the stored direction. A node
-    /// without endpoint clauses binds every closed edge between its faces.
     pub(super) fn node_edges(
         &self,
         node: &DesignFaceRecipeStructure,
@@ -567,30 +547,23 @@ impl FaceRecipeIndex {
         }
         let faces = &self.edge_faces[&edge];
         let left = faces[0];
-        let Some(Some(vertices)) = self.endpoints.get(&edge) else {
+        let Some(&Some(vertices)) = self.endpoints.get(&edge) else {
             return false;
         };
         let closed = vertices[0] == vertices[1];
         if node.sides.is_empty() {
             return closed;
         }
-        if closed != (node.sides.len() == 1) {
-            return false;
-        }
         let ordinals = |side: usize| node.sides[side].values().collect::<Vec<_>>();
-        if closed {
-            return self
-                .closed_edge_fan(edge, vertices[0])
-                .is_some_and(|fan| fan_matches(&ordinals(0), &fan, lanes));
-        }
-        let fans = [
-            self.fan(edge, vertices[0], left),
-            self.fan(edge, vertices[1], left),
-        ];
-        let matches = |side: usize, endpoint: usize| {
+        let fans = (!closed && node.sides.len() > 1)
+            .then(|| vertices.map(|vertex| self.fan(edge, vertex, left)));
+        let Ok(holds) = sides_hold(node.sides.len(), vertices, |side, end| {
             let ordinals = ordinals(side);
-            match &fans[endpoint] {
-                Some(fan) => {
+            Ok::<_, Infallible>(match fans.as_ref().map(|fans| &fans[end]) {
+                None => self
+                    .closed_edge_fan(edge, vertices[end])
+                    .is_some_and(|fan| fan_matches(&ordinals, &fan, lanes)),
+                Some(Some(fan)) => {
                     let reversed = match (direction, fan.against_loops) {
                         (ClauseDirection::AgainstLoops, Some(true)) => &[false],
                         (ClauseDirection::AgainstLoops, Some(false)) => &[true],
@@ -598,12 +571,12 @@ impl FaceRecipeIndex {
                     };
                     fan_matches_in(&ordinals, &fan.faces, lanes, reversed)
                 }
-                None => {
-                    self.branching_fan_matches(edge, vertices[endpoint], left, &ordinals, lanes)
+                Some(None) => {
+                    self.branching_fan_matches(edge, vertices[end], left, &ordinals, lanes)
                 }
-            }
-        };
-        matches(0, 0) && matches(1, 1) || matches(1, 0) && matches(0, 1)
+            })
+        });
+        holds
     }
 
     pub(super) fn resolve(&self, operand: &DesignFaceOperand) -> Option<i64> {
@@ -623,12 +596,6 @@ impl FaceRecipeIndex {
         self.resolve_prepared_boundary(&self.prepare(operand, Lanes::PriorFeature)?, false)
     }
 
-    /// Resolves a counted bounded-face recipe some of whose prefix operands
-    /// bind no tagged face under their token: each such lane holds every
-    /// preceding face that `feature_faces` gives for the operand's first
-    /// Design reference. Several lanes can then hold the same faces, so a node
-    /// can match several boundary edges; the nodes need one node-to-edge
-    /// bijection over a complete boundary, and exactly one face may admit it.
     pub(super) fn resolve_feature_side_lanes(
         &self,
         operand: &DesignFaceOperand,
@@ -637,36 +604,13 @@ impl FaceRecipeIndex {
         let Some(recipe) = self.prepare_lanes(operand, Lanes::Any, Some(feature_faces)) else {
             return Ok(None);
         };
-        let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-        let mut resolved = None;
-        for &face in &recipe.candidates {
-            let Some(boundary) = self.boundaries.get(&face) else {
-                return Ok(None);
-            };
-            if boundary.len() != recipe.nodes.len()
-                || boundary.iter().collect::<FastSet<_>>().len() != boundary.len()
-            {
-                continue;
-            }
-            if self.program_matches(&recipe.nodes, boundary, &recipe.lanes, &work)? {
-                if resolved.is_some_and(|previous| previous != face) {
-                    return Ok(None);
-                }
-                resolved = Some(face);
-            }
-        }
-        Ok(resolved)
+        self.resolve_program(&recipe, false, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
     }
 
-    /// The faces whose complete boundaries the counted recipe of `operand`
-    /// binds, or `None` where the index cannot read the recipe.
     pub(super) fn complete_boundaries(&self, operand: &DesignFaceOperand) -> Option<Vec<i64>> {
         Some(self.bindings(&self.prepare(operand, Lanes::Any)?, false))
     }
 
-    /// The one face of several complete bindings of `operand` that also binds
-    /// when each prefix operand supplies only the faces that carry all of its
-    /// nonnegative Design references.
     pub(super) fn resolve_every_name(&self, operand: &DesignFaceOperand) -> Option<i64> {
         let any = self.bindings(&self.prepare(operand, Lanes::Any)?, false);
         if any.len() < 2 {
@@ -678,8 +622,6 @@ impl FaceRecipeIndex {
         kept.next().is_none().then_some(face)
     }
 
-    /// Whether the nodes of the recipe of `operand` bind the complete boundary,
-    /// or one complete loop, of `face` and of no other face.
     pub(super) fn binds_face(&self, operand: &DesignFaceOperand, face: i64) -> bool {
         self.resolve(operand) == Some(face)
             || self.resolve_every_name(operand) == Some(face)
@@ -700,16 +642,10 @@ impl FaceRecipeIndex {
         self.resolve_boundary(operand, true)
     }
 
-    /// Whether an index can resolve `operand`: a bounded-face recipe whose
-    /// counted program states one structure per node, each over reference
-    /// ordinals the recipe holds. The index answers no other operand, so a
-    /// caller builds it only for one that passes.
     pub(super) fn reads(operand: &DesignFaceOperand) -> bool {
         Self::counted(operand).is_some() || mixed_nodes::has_mixed_counted_recipe(operand)
     }
 
-    /// The reference ordinals and node structures of a counted bounded-face
-    /// recipe.
     fn counted(
         operand: &DesignFaceOperand,
     ) -> Option<(Vec<usize>, Vec<&DesignFaceRecipeStructure>)> {
@@ -749,10 +685,6 @@ impl FaceRecipeIndex {
         self.prepare_lanes(operand, reading, None)
     }
 
-    /// Prepares the recipe of `operand`; with `feature_faces`, each prefix
-    /// operand whose references all name positive Design references and bind
-    /// no tagged face or edge takes the faces that `feature_faces` gives for
-    /// its first Design reference.
     fn prepare_lanes<'a>(
         &self,
         operand: &'a DesignFaceOperand,
@@ -851,9 +783,9 @@ impl FaceRecipeIndex {
         }
     }
 
-    /// The faces with a boundary, or with one loop where `single_loop`, whose
-    /// edges the nodes of `recipe` bind one to one. A candidate face without a
-    /// boundary vetoes every binding.
+    /// The faces with a ring whose edges the nodes of `recipe` bind one to
+    /// one, each node to its only choice. A candidate face without a boundary
+    /// vetoes every binding.
     fn bindings(&self, recipe: &BoundaryRecipe<'_>, single_loop: bool) -> Vec<i64> {
         let BoundaryRecipe {
             lanes,
@@ -862,39 +794,60 @@ impl FaceRecipeIndex {
         } = recipe;
         let mut resolved = Vec::new();
         for &face in candidates {
-            let (Some(boundary), Some(loops)) = (self.boundaries.get(&face), self.loops.get(&face))
-            else {
+            let Some(mut rings) = self.rings(face, single_loop, nodes.len()) else {
                 return Vec::new();
             };
-            let whole = 0..boundary.len();
-            let ranges = if single_loop {
-                loops.as_slice()
-            } else {
-                std::slice::from_ref(&whole)
-            };
-            for range in ranges {
-                let boundary = &boundary[range.clone()];
-                if boundary.len() != nodes.len()
-                    || boundary.iter().collect::<FastSet<_>>().len() != boundary.len()
-                {
-                    continue;
-                }
+            let bound = rings.any(|ring| {
                 let mut covered = FastSet::default();
-                let complete = nodes.iter().all(|node| {
-                    let mut matches = boundary.iter().copied().filter(|edge| {
+                nodes.iter().all(|node| {
+                    sole(ring.iter().copied().filter(|edge| {
                         self.node_matches(node, *edge, lanes, ClauseDirection::Either)
-                    });
-                    let Some(edge) = matches.next() else {
-                        return false;
-                    };
-                    matches.next().is_none() && covered.insert(edge)
-                });
-                if complete && covered.len() == boundary.len() && !resolved.contains(&face) {
-                    resolved.push(face);
-                }
+                    }))
+                    .is_some_and(|edge| covered.insert(edge))
+                })
+            });
+            if bound {
+                resolved.push(face);
             }
         }
         resolved
+    }
+
+    /// The edge rings of `face` that `count` nodes can bind one to one: its
+    /// whole boundary, or each of its loops where `single_loop`. `None` for a
+    /// face without a complete boundary.
+    fn rings(
+        &self,
+        face: i64,
+        single_loop: bool,
+        count: usize,
+    ) -> Option<impl Iterator<Item = &[i64]>> {
+        let boundary = self.boundaries.get(&face)?;
+        let loops = self.loops.get(&face)?;
+        let whole = (!single_loop).then_some(0..boundary.len());
+        let loops = single_loop.then_some(loops).into_iter().flatten().cloned();
+        Some(
+            whole
+                .into_iter()
+                .chain(loops)
+                .map(|range| &boundary[range])
+                .filter(move |ring| {
+                    ring.len() == count && ring.iter().collect::<FastSet<_>>().len() == count
+                }),
+        )
+    }
+
+    /// The one face whose complete boundary the nodes of `operand` bind by
+    /// their incident faces, else by the program of the recipe.
+    pub(super) fn resolve_complete(
+        &self,
+        operand: &DesignFaceOperand,
+        work: &WorkBudget,
+    ) -> Result<Option<i64>, BudgetExhausted> {
+        match self.resolve(operand) {
+            None => self.resolve_boundary_program(operand, work),
+            face => Ok(face),
+        }
     }
 
     pub(super) fn resolve_boundary_program(
@@ -903,7 +856,7 @@ impl FaceRecipeIndex {
         work: &WorkBudget,
     ) -> Result<Option<i64>, BudgetExhausted> {
         if let Some(recipe) = self.prepare(operand, Lanes::Any) {
-            return self.resolve_program_ranges(&recipe, false, true, work);
+            return self.resolve_program(&recipe, false, work);
         }
         mixed_nodes::resolve_mixed_boundary_program(self, operand, work)
     }
@@ -916,80 +869,62 @@ impl FaceRecipeIndex {
         let Some(recipe) = self.prepare(operand, Lanes::Any) else {
             return Ok(None);
         };
-        self.resolve_program_ranges(&recipe, true, false, work)
+        self.resolve_program(&recipe, true, work)
     }
 
-    fn resolve_program_ranges(
+    fn resolve_program(
         &self,
         recipe: &BoundaryRecipe<'_>,
         single_loop: bool,
-        veto_missing_boundary: bool,
         work: &WorkBudget,
     ) -> Result<Option<i64>, BudgetExhausted> {
+        let BoundaryRecipe {
+            lanes,
+            nodes,
+            candidates,
+        } = recipe;
+        self.resolve_nodes(candidates, nodes, single_loop, work, |_, node, edge| {
+            if !self.node_incident_matches(node, edge, lanes) {
+                return Ok(false);
+            }
+            self.charge_match(edge, work)?;
+            Ok(self.node_matches(node, edge, lanes, ClauseDirection::Either))
+        })
+    }
+
+    /// The one face of `candidates` with a ring in which each of `nodes` can
+    /// take an edge of its own. `binds` states whether a node can bind an edge
+    /// of a face. A candidate face without a boundary vetoes every binding.
+    fn resolve_nodes<N>(
+        &self,
+        candidates: &BTreeSet<i64>,
+        nodes: &[N],
+        single_loop: bool,
+        work: &WorkBudget,
+        binds: impl Fn(i64, &N, i64) -> Result<bool, BudgetExhausted>,
+    ) -> Result<Option<i64>, BudgetExhausted> {
         let mut resolved = None;
-        for &face in &recipe.candidates {
-            let (Some(boundary), Some(loops)) = (self.boundaries.get(&face), self.loops.get(&face))
-            else {
-                if veto_missing_boundary {
-                    return Ok(None);
-                }
-                continue;
+        for &face in candidates {
+            let Some(rings) = self.rings(face, single_loop, nodes.len()) else {
+                return Ok(None);
             };
-            let whole = 0..boundary.len();
-            let ranges = if single_loop {
-                loops.as_slice()
-            } else {
-                std::slice::from_ref(&whole)
-            };
-            for range in ranges {
-                let boundary = &boundary[range.clone()];
-                if boundary.len() != recipe.nodes.len()
-                    || boundary.iter().collect::<FastSet<_>>().len() != boundary.len()
-                {
+            for ring in rings {
+                if !nodes_take_edges(nodes, ring, work, |node, edge| binds(face, node, edge))? {
                     continue;
                 }
-                if self.program_matches(&recipe.nodes, boundary, &recipe.lanes, work)? {
-                    if resolved.is_some_and(|previous| previous != face) {
-                        return Ok(None);
-                    }
-                    resolved = Some(face);
+                if resolved.is_some_and(|previous| previous != face) {
+                    return Ok(None);
                 }
+                resolved = Some(face);
             }
         }
         Ok(resolved)
     }
 
-    fn program_matches(
-        &self,
-        nodes: &[&DesignFaceRecipeStructure],
-        boundary: &[i64],
-        lanes: &[BTreeSet<i64>],
-        work: &WorkBudget,
-    ) -> Result<bool, BudgetExhausted> {
-        let mut choices = Vec::new();
-        for node in nodes {
-            let mut edges = Vec::new();
-            for &edge in boundary {
-                if !work.charge() {
-                    return Err(BudgetExhausted);
-                }
-                if !self.node_incident_matches(node, edge, lanes) {
-                    continue;
-                }
-                let cost = self.match_work(edge).ok_or(BudgetExhausted)?;
-                if !work.charge_by(cost) {
-                    return Err(BudgetExhausted);
-                }
-                if self.node_matches(node, edge, lanes, ClauseDirection::Either) {
-                    edges.push(edge);
-                }
-            }
-            if edges.is_empty() {
-                return Ok(false);
-            }
-            choices.push(edges);
-        }
-        has_distinct_edges(&choices, work)
+    /// Charges the comparison of the faces around the ends of `edge`.
+    fn charge_match(&self, edge: i64, work: &WorkBudget) -> Result<(), BudgetExhausted> {
+        let cost = self.match_work(edge).ok_or(BudgetExhausted)?;
+        work.charge_by(cost).then_some(()).ok_or(BudgetExhausted)
     }
 
     fn match_work(&self, edge: i64) -> Option<usize> {
@@ -1005,6 +940,51 @@ impl FaceRecipeIndex {
             )
         })
     }
+}
+
+/// Whether the endpoint clauses of a node hold at the ends of an edge between
+/// `vertices`: its one clause at the one vertex of a closed edge, or its two
+/// clauses at the two ends in either order. `holds` tests a clause at an end.
+fn sides_hold<E>(
+    clauses: usize,
+    vertices: [i64; 2],
+    holds: impl Fn(usize, usize) -> Result<bool, E>,
+) -> Result<bool, E> {
+    let closed = vertices[0] == vertices[1];
+    if clauses == 0 || closed != (clauses == 1) {
+        return Ok(false);
+    }
+    if closed {
+        return holds(0, 0);
+    }
+    Ok(holds(0, 0)? && holds(1, 1)? || holds(0, 1)? && holds(1, 0)?)
+}
+
+/// Whether each of `nodes` can take an edge of its own from `ring`, where
+/// `binds` states whether a node can bind an edge.
+fn nodes_take_edges<N>(
+    nodes: &[N],
+    ring: &[i64],
+    work: &WorkBudget,
+    binds: impl Fn(&N, i64) -> Result<bool, BudgetExhausted>,
+) -> Result<bool, BudgetExhausted> {
+    let mut choices = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let mut edges = Vec::new();
+        for &edge in ring {
+            if !work.charge() {
+                return Err(BudgetExhausted);
+            }
+            if binds(node, edge)? {
+                edges.push(edge);
+            }
+        }
+        if edges.is_empty() {
+            return Ok(false);
+        }
+        choices.push(edges);
+    }
+    has_distinct_edges(&choices, work)
 }
 
 /// Whether each node can take an edge of its own out of its choices.
@@ -1064,13 +1044,10 @@ fn corner_walk_matches(
     false
 }
 
-/// Whether `ordinals` names the faces of `fan` from any start, in either
-/// direction.
 fn fan_matches(ordinals: &[i32], fan: &[i64], lanes: &[BTreeSet<i64>]) -> bool {
     fan_matches_in(ordinals, fan, lanes, BOTH_DIRECTIONS)
 }
 
-/// [`fan_matches`] in the directions of `reversed` alone.
 fn fan_matches_in(
     ordinals: &[i32],
     fan: &[i64],

@@ -46,18 +46,8 @@ use pcurves::{
 };
 use vertices::{endpoint_gate_residuals, stations_reach_vertices};
 
-/// CATIA's object-stream on-carrier incidence tolerance, in millimetres.
 const POINT_TOLERANCE: f64 = 1e-3;
 
-/// Acceptance radius for matching one lifted support endpoint to its edge
-/// endpoint.
-///
-/// `endpoint_gate_residuals` holds no source-stated tolerance. Every entry is an
-/// evaluation residual this decoder computed from lifted pcurve geometry, and a
-/// vertex with no entry produced no residual at all. The radius is therefore
-/// the larger of that residual and the object-stream incidence tolerance: the
-/// gate never runs tighter than the format's own incidence tolerance, and a
-/// stated tolerance is never floored, because none reaches here.
 fn endpoint_gate_radius(residual: Option<PositiveReal>) -> f64 {
     match residual.map(PositiveReal::get) {
         Some(residual) if residual > POINT_TOLERANCE => residual,
@@ -93,11 +83,6 @@ struct SurfacePlan {
     procedure: Option<SurfaceProcedure>,
 }
 
-/// The arcs along the native parameters of a surface.
-///
-/// The construction of a revolution has the parameter of its spline directrix
-/// and the native angular parameter. Its solved spline has a spline parameter
-/// along both.
 #[derive(Clone, Copy, Default)]
 pub(in crate::families) struct NativeArcs {
     profile: Option<RationalArc>,
@@ -105,17 +90,14 @@ pub(in crate::families) struct NativeArcs {
 }
 
 impl NativeArcs {
-    /// The map from the native parameters to those of the construction.
     fn native_to_construction(self) -> ArcChart {
         ArcChart::new(self.profile.into(), CoordinateArcs::default())
     }
 
-    /// The map from the parameters of the construction to those of the carrier.
     fn construction_to_carrier(self) -> ArcChart {
         ArcChart::new(CoordinateArcs::default(), self.turn.into())
     }
 
-    /// The map from the native parameters to those of the carrier.
     fn native_to_carrier(self) -> ArcChart {
         ArcChart::new(self.profile.into(), self.turn.into())
     }
@@ -132,7 +114,6 @@ impl SurfacePlan {
         }
     }
 
-    /// The carrier, unless it is unknown.
     fn known_geometry(self) -> Option<SurfaceGeometry> {
         (!matches!(
             self.geometry,
@@ -157,7 +138,6 @@ struct HelixPlan {
     fit_tolerance: cadmpeg_ir::geometry::legacy_cache::FitTolerance,
 }
 
-/// One body of the plan, which owns a range of face components.
 struct BodyPlan {
     /// Object id of the class-`5b` group, when the graph names its groups.
     group: Option<u32>,
@@ -181,7 +161,6 @@ impl OwnershipPlan {
         components
     }
 
-    /// Append the bodies of `other` after the bodies of `self`.
     fn append(&mut self, other: Self) {
         let faces = self.face_components.len();
         let components = self.bodies.last().map_or(0, |body| body.components.end);
@@ -223,10 +202,6 @@ impl OrientedLoop {
     }
 }
 
-/// Cross-pass id tables and resolved geometry plans shared between the emit
-/// passes. Each field is produced by [`build_plan`] and consumed by exactly the
-/// passes named in its doc comment; `edge_curve_plan`, `edge_helix_plan`,
-/// `edge_ids`, and `surface_plan` are drained by their consuming pass.
 struct TransferPlan {
     /// Face ownership components and body kind (read by `faces`).
     ownership: OwnershipPlan,
@@ -255,7 +230,6 @@ struct TransferPlan {
 }
 
 impl TransferPlan {
-    /// Append the plan of a body that shares no edge with the bodies of `self`.
     fn append(&mut self, other: Self) {
         self.ownership.append(other.ownership);
         self.face_senses.extend(other.face_senses);
@@ -272,13 +246,10 @@ impl TransferPlan {
     }
 }
 
-/// Faces of the groups of a graph, by object id.
 #[derive(Default)]
 pub(in crate::families) struct GroupTransfer {
     pub(in crate::families) transferred: Vec<u32>,
-    /// Faces of the groups that do not close alone.
     pub(in crate::families) refused: Vec<u32>,
-    /// Group object ids that failed before the edge-disjointness check.
     pub(in crate::families) refused_alone: BTreeSet<u32>,
 }
 
@@ -292,8 +263,6 @@ fn each_edge_has_even_uses(graph: &B5Graph) -> bool {
     odd.is_empty()
 }
 
-/// Transfer each group whose own faces, loops, and edges close as one body.
-/// The graph keeps the faces and loops of the groups that transfer.
 pub(in crate::families) fn transfer_groups(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -359,8 +328,6 @@ pub(in crate::families) fn transfer_groups(
         for body in &mut plan.ownership.bodies {
             body.group = Some(group.object_id);
             body.hidden = !group.shown;
-            // The ownership chain states a volume. Each edge of a volume has an
-            // even number of uses, also more than two.
             if !group.solid && body.kind == BodyKind::Solid {
                 body.kind = BodyKind::Sheet;
             } else if group.solid && each_edge_has_even_uses(graph) {
@@ -391,9 +358,6 @@ pub(in crate::families) fn transfer_groups(
     Ok(outcome)
 }
 
-/// Transfer a complete B5 graph as one body. Returns `false` without mutation
-/// when any referenced face, pcurve, edge endpoint, or loop chain remains
-/// unresolved.
 pub(in crate::families) fn transfer(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -508,9 +472,6 @@ fn referenced_surface_ids(
     referenced
 }
 
-/// Resolve the faces of the graph into the cross-pass [`TransferPlan`]. Returns `None`
-/// when any referenced surface, pcurve, edge endpoint, or loop chain fails to
-/// close so the caller leaves the model untouched.
 fn build_plan(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &B5Graph,
@@ -955,7 +916,6 @@ fn build_plan(
     .transpose()
 }
 
-/// The neutral lowering of one graph surface, absent for an unknown identity.
 fn resolved_neutral_surface(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &B5Graph,
@@ -982,24 +942,16 @@ pub(in crate::families) fn resolved_surface_geometry(
         .and_then(SurfacePlan::known_geometry))
 }
 
-/// Exact construction of a surface-of-revolution carrier.
 #[derive(Clone, PartialEq)]
 pub(in crate::families) struct ResolvedRevolutionSurface {
-    /// Exact profile curve used as the revolution directrix.
     pub(in crate::families) directrix: NurbsCurve,
-    /// Point on the revolution axis.
     pub(in crate::families) axis_origin: FinitePoint3,
-    /// Unit revolution-axis direction.
     pub(in crate::families) axis_direction: UnitVector3,
-    /// Angular interval in radians.
     pub(in crate::families) angular_interval: [f64; 2],
-    /// Native angular surface-parameter interval mapped to `angular_interval`.
     pub(in crate::families) angular_parameter_interval: [f64; 2],
-    /// Native profile parameter interval.
     pub(in crate::families) parameter_interval: [f64; 2],
 }
 
-/// Resolve a surface-of-revolution construction with an exact NURBS result.
 pub(in crate::families) fn resolved_revolution_surface(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &B5Graph,
@@ -1033,22 +985,14 @@ pub(in crate::families) fn resolved_revolution_surface(
 }
 
 #[derive(Clone, PartialEq)]
-/// One object-stream pcurve lowered with its exact resolved support carrier.
 pub(in crate::families) struct ResolvedObjectStreamPcurve {
-    /// Persistent identity of the pcurve's support surface.
     pub(in crate::families) surface_object_id: u32,
-    /// Exact neutral support construction.
     pub(in crate::families) carrier: ResolvedPcurveSurface,
-    /// The map from the parameters of the construction of the support to those
-    /// of `carrier`.
     pub(in crate::families) chart: ArcChart,
-    /// Exact neutral parameter-space curve on the construction of the support.
     pub(in crate::families) geometry: PcurveGeometry,
-    /// Native pcurve parameter interval.
     pub(in crate::families) parameter_range: [f64; 2],
 }
 
-/// Exact neutral carrier for an identity-bound object-stream pcurve.
 #[derive(Clone, PartialEq)]
 pub(in crate::families) enum ResolvedPcurveSurface {
     /// Direct neutral surface geometry.
@@ -1062,7 +1006,6 @@ pub(in crate::families) enum ResolvedPcurveSurface {
     },
 }
 
-/// Lower one resolved object-stream surface to an exact neutral carrier.
 pub(in crate::families) fn resolved_surface_carrier(
     surface: &B5Surface,
 ) -> Result<Option<ResolvedPcurveSurface>, cadmpeg_core::CodecError> {
@@ -1088,8 +1031,6 @@ pub(in crate::families) fn resolved_surface_carrier(
     })
 }
 
-/// Resolve a pcurve support carrier with the graph context required by exact
-/// constructed surfaces such as surface-of-revolution records.
 pub(in crate::families) fn resolved_surface_carrier_in_graph(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &B5Graph,
@@ -1111,7 +1052,6 @@ pub(in crate::families) fn resolved_surface_carrier_in_graph(
     )
 }
 
-/// Lower one decoded degree-5 UV jet through its resolved native chart.
 pub(in crate::families) fn resolved_object_stream_pcurve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &crate::families::a5a8::records::A8Pcurve,
@@ -1185,16 +1125,12 @@ pub(in crate::families) fn resolved_surface_procedural_definition(
     })
 }
 
-/// Neutral support evidence for an exact extrusion directrix.
 #[derive(Clone, PartialEq)]
 pub(in crate::families) struct ResolvedExtrusionSupport {
-    /// Persistent support-surface identity.
     pub(in crate::families) surface_object_id: u32,
-    /// Exact neutral support geometry.
     pub(in crate::families) surface: SurfaceGeometry,
 }
 
-/// Exact neutral construction of one extrusion directrix.
 #[derive(Clone, PartialEq)]
 pub(in crate::families) enum ResolvedExtrusionDirectrix {
     /// One pcurve lifted through its exact support surface.
@@ -1221,20 +1157,13 @@ pub(in crate::families) enum ResolvedExtrusionDirectrix {
     },
 }
 
-/// Exact directrix and extrusion chart resolved from object-stream records.
 #[derive(Clone, PartialEq)]
 pub(in crate::families) struct ResolvedExtrusionSurface {
-    /// Persistent extrusion-surface identity.
     pub(in crate::families) surface_object_id: u32,
-    /// Persistent directrix identity.
     pub(in crate::families) directrix_object_id: u32,
-    /// Solved directrix interval shared by the support mappings.
     pub(in crate::families) directrix_parameter_range: IncreasingParameterInterval,
-    /// Unit world-space extrusion direction.
     pub(in crate::families) direction: UnitVector3,
-    /// Directrix parameter interval, then signed extrusion distance interval.
     pub(in crate::families) parameter_bounds: [IncreasingParameterInterval; 2],
-    /// Exact directrix construction.
     pub(in crate::families) directrix: ResolvedExtrusionDirectrix,
 }
 
@@ -1291,7 +1220,6 @@ pub(in crate::families) fn copy_resolved_extrusion_surface(
     })
 }
 
-/// Exact support construction of a resolved offset surface.
 #[derive(Clone, PartialEq)]
 pub(in crate::families) enum ResolvedOffsetSupport {
     /// Direct neutral support geometry.
@@ -1303,20 +1231,13 @@ pub(in crate::families) enum ResolvedOffsetSupport {
 /// Exact offset construction resolved from a B5 class-`30` object.
 #[derive(Clone, PartialEq)]
 pub(in crate::families) struct ResolvedOffsetSurface {
-    /// Persistent result-carrier identity.
     pub(in crate::families) carrier_object_id: u32,
-    /// Persistent support-surface identity.
     pub(in crate::families) support_object_id: u32,
-    /// Exact support construction.
     pub(in crate::families) support: ResolvedOffsetSupport,
-    /// Signed offset distance.
     pub(in crate::families) distance: FiniteReal,
-    /// Increasing native U and V chart bounds.
     pub(in crate::families) parameter_bounds: [IncreasingParameterInterval; 2],
 }
 
-/// Record bounds of a native U and V chart pair, in the native field order
-/// `[u_lower, u_upper, v_lower, v_upper]`.
 pub(in crate::families) fn parameter_record_bounds(
     [u_bounds, v_bounds]: [IncreasingParameterInterval; 2],
 ) -> RecordBounds {
@@ -1404,8 +1325,6 @@ fn copy_lifted_curve(curve: &CurveGeometry) -> Result<CurveGeometry, cadmpeg_cor
     })
 }
 
-/// Lift one side of a directrix through its support surface, in the native
-/// parameter of the pcurve. The curve covers `active`.
 fn resolved_directrix_side(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &B5Graph,
@@ -1468,8 +1387,6 @@ fn nurbs_curve_domain(curve: &NurbsCurve) -> Option<[f64; 2]> {
     ])
 }
 
-/// Lift the profile of a revolution whose curve lies on a plane. The curve
-/// must state `interval` as its complete domain.
 fn resolved_revolution_profile(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &B5Graph,
@@ -1523,8 +1440,6 @@ pub(in crate::families) fn resolved_offset_surface(
     if offset.carrier_kind == super::graph::B5OffsetCarrierKind::Cone {
         return Ok(None);
     }
-    // An offset of an offset is the offset of the first support by the sum of
-    // the distances.
     let mut layer = offset;
     let mut layers = BTreeSet::from([construction_id]);
     let mut distance = offset.distance;

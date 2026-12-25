@@ -6,27 +6,28 @@
 //! same points in each period: a range on it starts within the period and can
 //! end past it.
 
+use std::collections::HashSet;
+
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 
 use super::admission::EvaluationAdmission;
 use super::{decode, finite_or_refusal, model_curve_parameter_near_point_in_index_with_tolerance};
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
+use crate::geometry::surface_curves::SurfaceCurveFamily;
 use crate::geometry::{Curve, SolvedCurveGeometry};
 use crate::ids::CurveId;
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::portable::Portable;
 use crate::math::{wrap_parameter, Point3, Vector3};
 use crate::scalar::FiniteReal;
-use crate::topology::IncreasingParameterInterval;
+use crate::topology::{IncreasingParameterInterval, Sense};
 use crate::units::FinitePoint3;
 
 const TAU: f64 = std::f64::consts::TAU;
 
-/// Difference in radians within which a sweep is one full turn.
 const EPS_EDGE_RANGE_FULL_TURN: f64 = 1.0e-9;
 
-/// Difference in radians below a full turn within which an edge starts at 0.
 const EPS_EDGE_RANGE_SEAM: f64 = 1.0e-9;
 
 /// The allowance below the upper end of `period` within which an edge starts
@@ -104,6 +105,31 @@ pub fn forward_range(
     range[1].is_finite().then_some(range)
 }
 
+/// The range of an edge between the parameters of its start and its end, and
+/// the sense in which the edge runs through it. On a curve with `period` the
+/// edge runs forward over the [`forward_range`], with the [`seam_allowance`].
+/// On another curve a decreasing pair gives the reversed sense. `None` where
+/// both ends have one parameter on a curve that does not repeat.
+#[must_use]
+pub fn directed_range(
+    [start, end]: [f64; 2],
+    period: Option<IncreasingParameterInterval>,
+) -> Option<([f64; 2], Sense)> {
+    if let Some(period) = period {
+        return Some((
+            forward_range([start, end], period, seam_allowance(period))?,
+            Sense::Forward,
+        ));
+    }
+    if start < end {
+        Some(([start, end], Sense::Forward))
+    } else if end < start {
+        Some(([end, start], Sense::Reversed))
+    } else {
+        None
+    }
+}
+
 /// The [`forward_range`] between two angles on a circle or an ellipse, with
 /// the [`seam_allowance`] of a turn.
 #[must_use]
@@ -130,6 +156,19 @@ pub fn snap_to_domain(
     }
 }
 
+/// `parameter` in `domain`, moved onto the end that it passes by no more than
+/// `allowance`. `None` where it passes an end by more.
+#[must_use]
+pub fn within_domain(
+    parameter: f64,
+    domain: IncreasingParameterInterval,
+    allowance: f64,
+) -> Option<f64> {
+    let parameter = snap_to_domain(parameter, domain, [allowance; 2]);
+    let [lower, upper] = domain.endpoints();
+    (lower..=upper).contains(&parameter).then_some(parameter)
+}
+
 /// Whether the arc that runs from the angle `start` to the angle `end` through
 /// the angle `witness` runs toward increasing angles. `None` where `witness`
 /// lies within `slack` of an end, and so on neither arc.
@@ -143,6 +182,52 @@ pub fn arc_runs_forward(start: f64, end: f64, witness: f64, slack: f64) -> Optio
         Some(false)
     } else {
         None
+    }
+}
+
+/// Whether the arc from the angle `ends[0]` to the angle `ends[1]` that the
+/// ordered `samples` follow runs toward increasing angles. Equal ends bound a
+/// whole turn. A step from an end or a sample to the next runs back by at most
+/// `slack` and forward by at most `largest_step` and `slack`. `None` where the
+/// samples follow neither arc or both.
+#[must_use]
+pub fn sampled_arc_runs_forward(
+    ends: [f64; 2],
+    samples: &[f64],
+    largest_step: f64,
+    slack: f64,
+) -> Option<bool> {
+    let follow = |direction: f64| {
+        let offset = |angle: f64| (direction * (angle - ends[0])).rem_euclid(TAU);
+        let sweep = if ends[0] == ends[1] {
+            TAU
+        } else {
+            offset(ends[1])
+        };
+        let mut previous = 0.0;
+        for &sample in samples {
+            let mut current = offset(sample);
+            // A sample at the start angle is at the start before the row
+            // leaves it. After that it is one turn on, where the arc goes
+            // that far and the sample is no step back within `slack`.
+            if previous <= slack && TAU - current <= slack {
+                current = 0.0;
+            } else if current <= slack && previous - current > slack && sweep + slack >= TAU {
+                current = TAU;
+            }
+            if !(-slack..=largest_step + slack).contains(&(current - previous))
+                || current > sweep + slack
+            {
+                return false;
+            }
+            previous = current.min(sweep);
+        }
+        sweep - previous <= largest_step + slack
+    };
+    match [follow(1.0), follow(-1.0)] {
+        [true, false] => Some(true),
+        [false, true] => Some(false),
+        _ => None,
     }
 }
 
@@ -175,8 +260,6 @@ impl Conic {
         })
     }
 
-    /// The offsets of `point` from the center along the axes, each over the
-    /// radius along that axis.
     fn offsets(&self, point: Point3) -> [f64; 2] {
         let offset = point.vector_from(self.center);
         [
@@ -228,10 +311,6 @@ pub fn conic_angle_within(
     }
 }
 
-/// The domain that an edge with no range runs over on a curve that does not
-/// repeat: the interval that the curve states, or the knot domain of a clamped
-/// NURBS curve at any placement. Validation checks the vertices of such an
-/// edge at the two ends.
 pub(crate) fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
     curve
         .parameter_range
@@ -245,8 +324,6 @@ pub(crate) fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
         .map(IncreasingParameterInterval::endpoints)
 }
 
-/// The parameters `[0, span]` of the curve `curve` of the model where it is
-/// trimmed from another curve.
 fn trim_interval(index: &ModelIndex<'_>, curve: &CurveId) -> Option<IncreasingParameterInterval> {
     let construction = index
         .procedural_curves_for_curve(curve.as_str(), StandardIndex)?
@@ -289,12 +366,48 @@ pub fn whole_range(index: &ModelIndex<'_>, curve: &Curve) -> Option<[f64; 2]> {
 }
 
 /// The domain whose start and end seed the inversion of the two ends of an
-/// edge on `curve`: the parameters of a trimmed curve, or the
-/// [`bounded_domain`].
+/// edge on `curve`: the parameters of a trimmed curve, the [`bounded_domain`],
+/// the interval that a helix or a parametric surface curve states, or the
+/// parameters of a polyline. A replica and a spatial offset have the domain of
+/// their source.
 pub(crate) fn seed_domain(index: &ModelIndex<'_>, curve: &Curve) -> Option<[f64; 2]> {
-    trim_interval(index, &curve.id)
-        .map(IncreasingParameterInterval::endpoints)
-        .or_else(|| bounded_domain(curve))
+    let mut curve = curve;
+    let mut visited = HashSet::new();
+    while visited.insert(curve.id.as_str()) {
+        let stated = trim_interval(index, &curve.id)
+            .map(IncreasingParameterInterval::endpoints)
+            .or_else(|| bounded_domain(curve));
+        if stated.is_some() {
+            return stated;
+        }
+        let construction = index
+            .procedural_curves_for_curve(curve.id.as_str(), StandardIndex)
+            .and_then(<[_]>::first);
+        let source = match construction.map(|construction| construction.definition()) {
+            Some(ProceduralCurveDefinition::Replica { source, .. }) => source,
+            Some(ProceduralCurveDefinition::SpatialOffset(offset)) => offset.source(),
+            Some(ProceduralCurveDefinition::Helix(helix)) => {
+                return Some(helix.angle_range().get())
+            }
+            Some(ProceduralCurveDefinition::SurfaceCurve {
+                family: SurfaceCurveFamily::Parametric { context, .. },
+                ..
+            }) => return Some(context.parameter_range().endpoints()),
+            _ => {
+                let SolvedCurveGeometry::Polyline(polyline) = curve.geometry.solved()?.unplaced()
+                else {
+                    return None;
+                };
+                let last = polyline.point_count().checked_sub(1)?;
+                return Some([
+                    polyline.parameter_at(0)?.get(),
+                    polyline.parameter_at(last)?.get(),
+                ]);
+            }
+        };
+        curve = index.curves(source.as_str(), StandardIndex)?;
+    }
+    None
 }
 
 /// The interval over which the curve `curve` of the model runs, and whether
@@ -324,10 +437,10 @@ pub fn model_curve_interval(
 /// parameter of a curve point within the stated distance of the position of
 /// its vertex. `None` where an end has no such parameter.
 ///
-/// Where the curve is trimmed, states an interval or is a clamped NURBS curve,
-/// the start inverts from the start of that domain and the end from its end, so
-/// that the one vertex of a closed curve gives both ends. On another curve the
-/// start inverts from 0 and the end from the parameter of the start.
+/// Where the curve has a [`seed_domain`], the start inverts from the start of
+/// that domain and the end from its end, so that the one vertex of a closed
+/// curve gives both ends. On another curve the start inverts from 0 and the end
+/// from the parameter of the start.
 ///
 /// # Errors
 ///

@@ -4,6 +4,13 @@ use crate::records::feature::scope::DesignScopePayload;
 use crate::test_support::pipe::{Config, Fixture, Layout, SectionFrame};
 use cadmpeg_core::serde_erase::json;
 
+fn exact_prefix(
+    bytes: &[u8],
+    start: usize,
+) -> Option<crate::records::feature::path_features::DesignPipeConstruction> {
+    super::pipe_prefix(bytes, start)?.construction()
+}
+
 #[test]
 fn pipe_source_binds_group_with_three_byte_flag_block() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -295,7 +302,6 @@ fn pipe_source_requires_semantic_types_and_exact_indexed_boundaries() {
     }
 }
 
-/// Prepend `prefix` to the `BulkStream` and shift both `MetaStream` indexes past it.
 fn prepend_indexed(fixture: &mut Fixture, mut prefix: Vec<u8>) {
     let secondary_at = fixture.meta.len() - 20 - 16 * fixture.secondary.len();
     let primary_at = secondary_at - 16 * fixture.records.len();
@@ -518,7 +524,7 @@ fn pipe_prefixes_keep_independent_hollow_and_opaque_fields() {
             json::from_value(cadmpeg_core::json!(encoded)).unwrap();
         let mut bytes = vec![0; 17];
         bytes.extend_from_slice(&raw);
-        let actual = super::exact_pipe_prefix(&bytes, 17).unwrap();
+        let actual = exact_prefix(&bytes, 17).unwrap();
         assert_eq!(actual.operation, *operation);
         assert_eq!(
             actual.operation_offset,
@@ -537,22 +543,20 @@ fn pipe_prefixes_keep_independent_hollow_and_opaque_fields() {
         let mut altered = bytes.clone();
         altered[17 + operation_at + 4..17 + operation_at + 6].copy_from_slice(&[0, 255]);
         assert_eq!(
-            super::exact_pipe_prefix(&altered, 17)
-                .unwrap()
-                .opaque_post_operation,
+            exact_prefix(&altered, 17).unwrap().opaque_post_operation,
             [0, 255]
         );
         for (at, value) in [(17 + operation_at - 1, 2), (28, 1), (17 + operation_at, 0)] {
             let mut invalid = bytes.clone();
             invalid[at] = value;
-            assert!(super::exact_pipe_prefix(&invalid, 17).is_none());
+            assert!(exact_prefix(&invalid, 17).is_none());
         }
-        assert!(super::exact_pipe_prefix(&bytes[..17 + operation_at + 5], 17).is_none());
+        assert!(exact_prefix(&bytes[..17 + operation_at + 5], 17).is_none());
     }
     let mut unobserved = vec![0; 31];
     unobserved[25..29].copy_from_slice(&4u32.to_le_bytes());
     unobserved[29..31].copy_from_slice(&[1, 1]);
-    assert!(super::exact_pipe_prefix(&unobserved, 0).is_none());
+    assert!(exact_prefix(&unobserved, 0).is_none());
 }
 
 fn decoded_section(
@@ -661,7 +665,7 @@ fn pipe_source_needs_the_whole_section_frame_before_the_table() {
         super::section_frame_shape(
             &fixture.bulk,
             table,
-            pipe.opaque_post_operation_offset,
+            usize::try_from(pipe.opaque_post_operation_offset).unwrap() + 2,
             pipe.record_indexes,
             200,
             310,
@@ -691,7 +695,7 @@ fn pipe_prefix_retains_operation_when_hollow_is_invalid() {
             .map(cadmpeg_ir::native::bytes::NativeBytes::into_inner),
         Some([7, 9])
     );
-    assert!(super::exact_pipe_prefix(&compact, 0).is_none());
+    assert!(exact_prefix(&compact, 0).is_none());
 }
 
 #[test]
@@ -713,7 +717,7 @@ fn pipe_prefix_retains_hollow_when_operation_is_unknown() {
             .map(cadmpeg_ir::native::bytes::NativeBytes::into_inner),
         Some([1, 255])
     );
-    assert!(super::exact_pipe_prefix(&legacy, 0).is_none());
+    assert!(exact_prefix(&legacy, 0).is_none());
 }
 
 #[test]
@@ -729,7 +733,7 @@ fn pipe_prefix_retains_bounded_fields_when_suffix_is_truncated() {
     assert_eq!(prefix.operation_value, Some(4));
     assert_eq!(prefix.is_hollow_value, Some(0));
     assert_eq!(prefix.opaque_post_operation, None);
-    assert!(super::exact_pipe_prefix(&compact, 0).is_none());
+    assert!(exact_prefix(&compact, 0).is_none());
 }
 
 #[test]

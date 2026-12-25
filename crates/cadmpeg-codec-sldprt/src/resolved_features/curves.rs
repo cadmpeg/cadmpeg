@@ -5,7 +5,7 @@ use super::datums::{offset_frame, place_chains};
 use super::endpoints::{
     compact_legacy_code_one_line_endpoint_indices, compact_legacy_curve_endpoint_indices,
     distinct_one_based_u16_endpoint_pair, distinct_u16_endpoints, marker_profile_curve_role,
-    minor_arc_angles, minor_arc_geometry, one_based_u16_endpoint_pair, unique_arc_center_marker,
+    minor_arc, minor_arc_geometry, one_based_u16_endpoint_pair, unique_arc_center_marker,
     wide_indexed_curve_endpoint_indices,
 };
 use super::grid::quantize;
@@ -58,8 +58,6 @@ pub(crate) struct SketchPlaneFrame {
     pub(super) normal: Vector3,
     pub(super) u_axis: Vector3,
     pub(super) u_axis_source: SketchPlaneUAxisSource,
-    /// The principal plane whose frame this is, when the frame comes from a
-    /// principal-plane feature rather than from a stored or derived frame.
     pub(super) principal: Option<crate::classification::PrincipalPlane>,
 }
 
@@ -424,21 +422,7 @@ pub(super) fn tangent_bounded_curve(
     }
     let scale = (chord[0] * chord[0] + chord[1] * chord[1]) / denominator;
     let center = Point2::new(start.u + normal[0] * scale, start.v + normal[1] * scale);
-    let radius = (start.u - center.u).hypot(start.v - center.v);
-    let end_radius = (end.u - center.u).hypot(end.v - center.v);
-    if !radius.is_finite() || radius <= tolerance || !same_dimension_length(radius, end_radius) {
-        return None;
-    }
-    let first = (start.v - center.v).atan2(start.u - center.u);
-    let second = (end.v - center.v).atan2(end.u - center.u);
-    let (start_angle, end_angle, _) = minor_arc_angles(first, second);
-    SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center,
-        radius: Length::new(radius)?,
-        start_angle: Angle::new(start_angle)?,
-        end_angle: Angle::new(end_angle)?,
-    })
-    .ok()
+    minor_arc(start, end, center, tolerance, same_dimension_length).map(|(geometry, _)| geometry)
 }
 
 pub(super) fn slot_curve_and_center_indices(
@@ -726,8 +710,6 @@ pub(super) fn resolve_slot_marker_arcs(
     entities[*target].geometry = geometry;
 }
 
-/// The profile lines and arcs of a set of sketch entities, by the markers at
-/// their ends.
 struct EndpointCurves<'a> {
     lines: HashMap<&'a str, Vec<usize>>,
     witnesses: Vec<CircularArcWitness<'a>>,
@@ -781,7 +763,6 @@ impl<'a> EndpointCurves<'a> {
         curves
     }
 
-    /// The lines that end at one of `endpoints`, in entity order.
     fn lines_at(&self, endpoints: [&str; 2]) -> BTreeSet<usize> {
         endpoints
             .iter()
@@ -791,7 +772,6 @@ impl<'a> EndpointCurves<'a> {
             .collect()
     }
 
-    /// The arcs that share an end with one of `lines`, in entity order.
     fn witnesses_along(
         &self,
         lines: &BTreeSet<usize>,
@@ -1125,12 +1105,8 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
         entities[index].geometry = geometry;
     }
     for entity in entities {
-        let SketchGeometryDefinition::Arc {
-            center,
-            radius,
-            start_angle,
-            ..
-        } = *entity.geometry.definition()
+        let (SketchGeometryDefinition::Arc { .. }, Some([geometry_start, _])) =
+            (entity.geometry.definition(), entity.geometry.ends())
         else {
             continue;
         };
@@ -1140,10 +1116,6 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
         let (Some(first), Some(second)) = (points.get(first_ref), points.get(second_ref)) else {
             continue;
         };
-        let geometry_start = Point2::new(
-            center.u + radius.get() * start_angle.get().cos(),
-            center.v + radius.get() * start_angle.get().sin(),
-        );
         let first_distance = (geometry_start.u - first.u).hypot(geometry_start.v - first.v);
         let second_distance = (geometry_start.u - second.u).hypot(geometry_start.v - second.v);
         if second_distance < first_distance {
@@ -1158,7 +1130,6 @@ pub(super) fn closed_marker_profiles<E: Borrow<SketchEntity>>(
     closed_marker_profiles_with_policy(entities, true)
 }
 
-/// Recover closed curve cycles when endpoint markers are shared by construction geometry.
 pub(super) fn closed_marker_profiles_allowing_shared_endpoints<E: Borrow<SketchEntity>>(
     entities: &[E],
 ) -> Vec<Vec<SketchEntityUse>> {
@@ -1234,10 +1205,6 @@ fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
     profiles
 }
 
-/// The loops of a part in which construction geometry shares the markers of
-/// the profile. Each walk starts with the first curve that is left and takes
-/// the first that is left at each marker; one that does not close uses its
-/// curves up.
 fn first_free_loops(ends: &[[&str; 2]], part: Vec<usize>) -> Vec<Vec<Link>> {
     let mut left = part.into_iter().collect::<BTreeSet<_>>();
     let mut beside = HashMap::<&str, Vec<usize>>::new();
@@ -1273,11 +1240,8 @@ fn first_free_loops(ends: &[[&str; 2]], part: Vec<usize>) -> Vec<Vec<Link>> {
     loops
 }
 
-/// Largest gap, in millimetres, at which two profile curve ends form one junction.
 const EPS_CURVES_PROFILE_JUNCTION_MM: f64 = 1.0e-6;
 
-/// Reverse each arc use whose stored sweep runs opposite to its endpoint
-/// references, so that its geometric start meets the preceding curve's end.
 fn orient_profile_arcs_by_geometry<E: Borrow<SketchEntity>>(
     profile: &mut [SketchEntityUse],
     entities: &[E],
@@ -1288,26 +1252,7 @@ fn orient_profile_arcs_by_geometry<E: Borrow<SketchEntity>>(
         .collect::<HashMap<_, _>>();
     let oriented = |use_: &SketchEntityUse, reversed: bool| -> Option<(Point2, Point2)> {
         let entity = by_id.get(&use_.entity)?;
-        let (start, end) = match *entity.geometry.definition() {
-            SketchGeometryDefinition::Line { start, end } => (start.get(), end.get()),
-            SketchGeometryDefinition::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            } => {
-                let center = center.get();
-                let radius = radius.get();
-                let at = |angle: f64| {
-                    Point2::new(
-                        center.u + radius * angle.cos(),
-                        center.v + radius * angle.sin(),
-                    )
-                };
-                (at(start_angle.get()), at(end_angle.get()))
-            }
-            _ => return None,
-        };
+        let [start, end] = entity.geometry.ends()?;
         Some(if reversed { (end, start) } else { (start, end) })
     };
     let gap = |left: Point2, right: Point2| (left.u - right.u).hypot(left.v - right.v);
@@ -1367,7 +1312,6 @@ pub(super) fn fitted_marker_circle(points: &[Point2], tolerance: f64) -> Option<
     None
 }
 
-/// The first node of each record.
 fn nodes_by_record(nodes: &[Node]) -> HashMap<&str, &Node> {
     let mut by_record = HashMap::new();
     for node in nodes {
@@ -1376,7 +1320,6 @@ fn nodes_by_record(nodes: &[Node]) -> HashMap<&str, &Node> {
     by_record
 }
 
-/// The frame that the node states for its plane.
 fn stated_plane_frame(node: &Node) -> Option<SketchPlaneFrame> {
     match &node.role {
         Role::Plane(Plane::Principal(plane)) => Some(SketchPlaneFrame::principal(*plane)),
@@ -1396,8 +1339,6 @@ fn stated_plane_frame(node: &Node) -> Option<SketchPlaneFrame> {
     }
 }
 
-/// The frame of the plane that `reference` names, where `frames` holds those
-/// of the plane features.
 pub(crate) fn reference_plane_frame(
     reference: &PlaneReference,
     frames: &HashMap<&FeatureId, SketchPlaneFrame>,
@@ -1416,8 +1357,6 @@ pub(crate) fn reference_plane_frame(
     }
 }
 
-/// The frame of each plane feature of `nodes`: the one it states, else the one
-/// its offset places.
 pub(crate) fn node_plane_frames(nodes: &[Node]) -> HashMap<&FeatureId, SketchPlaneFrame> {
     let stated = nodes
         .iter()
@@ -1538,8 +1477,6 @@ pub(super) fn ordered_rectangle_corners(points: &[Point2]) -> Option<[Point2; 4]
     ordered_corners(points, |left, right| left == right)
 }
 
-/// The corners of the axis-aligned rectangle that `points` state, in order
-/// around it, when `same` tells its two coordinates apart in each axis.
 fn ordered_corners(points: &[Point2], same: impl Fn(f64, f64) -> bool) -> Option<[Point2; 4]> {
     let [_, _, _, _] = points else {
         return None;
@@ -2089,7 +2026,6 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
     if dimensions_mm.len() < 2 {
         return None;
     }
-    // A corner is a grid cell that holds exactly one marker.
     let mut cells = HashMap::<(i64, i64), Option<&'a SketchInputEntity>>::new();
     for marker in markers {
         let Some([u, v]) = marker
@@ -2118,7 +2054,6 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
     for row in rows.values_mut() {
         row.sort_unstable();
     }
-    // The dimensions whose length a span of grid cells matches, by span.
     let mut matching = HashMap::<i64, Vec<usize>>::new();
     let mut dimensions_of = |cells: i64| -> Vec<usize> {
         matching
@@ -2137,7 +2072,6 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
             })
             .clone()
     };
-    // Two distinct dimensions give the two spans.
     let distinct_pair = |first: &[usize], second: &[usize]| {
         first
             .iter()
@@ -2181,7 +2115,6 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
     selected
 }
 
-/// A line of a compact profile: its entity, the markers of its start and its end, and their points.
 pub(super) type CompactLine<'a> = (
     SketchEntityId,
     &'a SketchInputEntity,
@@ -2191,7 +2124,6 @@ pub(super) type CompactLine<'a> = (
 );
 
 fn ordered_compact_line_profile(lines: &[CompactLine<'_>]) -> Option<Vec<SketchEntityUse>> {
-    // Adding zero gives both zeros one form.
     let ends = lines
         .iter()
         .map(|line| [line.3, line.4].map(|at| [at.u, at.v].map(|x| (x + 0.0).to_bits())))

@@ -97,8 +97,6 @@ impl ThruCurvePayloadReferenceField {
     }
 }
 
-/// The one-based parameter-class selector at the start of a bounded `SKIN`
-/// payload.
 pub(crate) fn skin_parameter_class_index(record: OperationPayload<'_>) -> Option<NonZeroU8> {
     if record.name() != "SKIN" || record.payload().get(1..5) != Some(&[0, 0, 1, 0]) {
         return None;

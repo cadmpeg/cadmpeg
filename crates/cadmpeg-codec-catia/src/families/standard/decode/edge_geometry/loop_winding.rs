@@ -9,15 +9,18 @@ use std::f64::consts::{PI, TAU};
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::math::Vector3;
 
-use super::cylindrical_arcs::{circle_point_at, AXIS_PARALLEL_TOLERANCE};
-use super::{
-    CurveGeometry, DecodeContext, Point3, SolvedSurfaceGeometry, SurfaceGeometry,
-    ANALYTIC_CURVE_ENDPOINT_TOLERANCE,
+use super::cylindrical_arcs::{
+    circle_bounds_excess, circle_point_at, conic_arcs, ellipse_bounds_excess, other_arc,
+    shorter_arc, AXIS_PARALLEL_TOLERANCE,
 };
+use super::{
+    ordered_range, CurveGeometry, DecodeContext, Point3, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, SurfaceGeometry, ANALYTIC_CURVE_ENDPOINT_TOLERANCE,
+};
+use crate::families::standard::records::StandardFaceBounds;
 
 const SEGMENT_CROSSING_DENOM_TOLERANCE: f64 = 1.0e-12;
 
-/// How near, in radians, a boundary must come to the winding conditions.
 pub(super) struct WindingTolerance {
     /// Distance of the boundary's turn from a whole number of turns.
     turn: f64,
@@ -27,22 +30,18 @@ pub(super) struct WindingTolerance {
     span: f64,
 }
 
-/// The limits for the boundaries of the topology rows.
 pub(super) const ROW_WINDING: WindingTolerance = WindingTolerance {
     turn: 0.08,
     flip: 0.15,
     span: 1.0e-2,
 };
 
-/// The limits for the boundaries of the assembled document.
 pub(super) const DOCUMENT_WINDING: WindingTolerance = WindingTolerance {
     turn: 0.12,
     flip: 0.18,
     span: 2.0e-2,
 };
 
-/// The chart of a cylinder or cone: the angle about the axis and the height
-/// along it.
 pub(super) struct RevolutionChart {
     origin: Point3,
     axis: Vector3,
@@ -72,7 +71,6 @@ impl RevolutionChart {
         })
     }
 
-    /// The angle and height of `point`. `None` for a point on the axis.
     pub(super) fn uv(&self, point: Point3) -> Option<[f64; 2]> {
         let offset = point.vector_from(self.origin);
         let v = offset.dot(self.axis);
@@ -84,7 +82,6 @@ impl RevolutionChart {
         (u.is_finite() && v.is_finite()).then_some([u, v])
     }
 
-    /// Whether `circle` turns about the axis of the chart.
     pub(super) fn is_coaxial(&self, circle: &CircleCurve) -> bool {
         circle.frame().axis().as_raw().cross(self.axis).norm() <= AXIS_PARALLEL_TOLERANCE
             && circle
@@ -96,8 +93,6 @@ impl RevolutionChart {
                 <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE
     }
 
-    /// The signed angle that the arc `[lo, hi]` of a coaxial circle turns
-    /// when it starts at the end nearest to `start`.
     pub(super) fn coaxial_turn(
         &self,
         circle: &CircleCurve,
@@ -116,34 +111,25 @@ impl RevolutionChart {
     }
 }
 
-/// One edge use of a boundary as a path in the chart.
 pub(super) struct LoopEdge {
-    /// The edge. A turn changes every use of it, so two turned arcs are never
-    /// the same edge.
     pub(super) edge: usize,
-    /// The angle that the path turns.
     pub(super) du: f64,
-    /// The path, from the angle zero.
     pub(super) pts: Vec<[f64; 2]>,
-    /// The path over the other arc, where the edge admits it.
     pub(super) flip: Option<Flip>,
 }
 
-/// The other arc between the end points of an edge.
 pub(super) struct Flip {
-    /// The interval of the other arc. The rows state it in the direction of the
-    /// edge, so its end can be below its start; the document states it
-    /// increasing.
+    /// The interval of the other arc in the direction of the edge, so its end can
+    /// be below its start.
     pub(super) range: [f64; 2],
     pub(super) du: f64,
     pub(super) pts: Vec<[f64; 2]>,
     /// The distance by which the arc leaves the face boxes, as read and as
-    /// turned. Zero where no box is compared.
+    /// turned.
     pub(super) box_gap: [f64; 2],
 }
 
 impl LoopEdge {
-    /// A path of sampled points that no other arc replaces.
     pub(super) fn sampled(edge: usize, (du, pts): (f64, Vec<[f64; 2]>)) -> Self {
         Self {
             edge,
@@ -153,14 +139,10 @@ impl LoopEdge {
         }
     }
 
-    /// A straight path that turns by `du` between the heights of its ends.
     pub(super) fn straight(edge: usize, du: f64, start: [f64; 2], end: [f64; 2]) -> Self {
         Self::sampled(edge, (du, vec![[0.0, start[1]], [du, end[1]]]))
     }
 
-    /// The path of an arc about the axis of the chart. `other` is the interval
-    /// and the box distances of the other arc, which turns one turn the other
-    /// way, where the edge admits it.
     pub(super) fn coaxial_arc(
         edge: usize,
         du: f64,
@@ -183,16 +165,93 @@ impl LoopEdge {
         }
     }
 
-    /// The straight path of a line, the short way about the axis.
     pub(super) fn line(edge: usize, start: [f64; 2], end: [f64; 2]) -> Self {
         let du = (end[0] - start[0] + PI).rem_euclid(TAU) - PI;
         Self::straight(edge, du, start, end)
     }
 }
 
+/// One use of an edge in a boundary.
+pub(super) struct BoundaryArc<'a> {
+    pub(super) edge: usize,
+    pub(super) curve: &'a CurveGeometry,
+    /// The stated interval of the edge.
+    pub(super) range: Option<[f64; 2]>,
+    /// The end points of the edge.
+    pub(super) ends: [Point3; 2],
+    /// The end points in the direction of the boundary.
+    pub(super) walk: [Point3; 2],
+    /// The interval stays.
+    pub(super) fixed: bool,
+}
+
+/// The path of `arc` in `chart`, with the other arc of a circle about the axis
+/// or of an ellipse on a cylinder. `bounds` holds the boxes of the faces at the
+/// edge. A circle or an ellipse without an interval takes the shorter of its
+/// two arcs, and a spline its knot domain.
+///
+/// `None` where the edge has no interval or meets the axis.
+pub(super) fn loop_edge(
+    ctx: &DecodeContext<'_>,
+    chart: &RevolutionChart,
+    arc: &BoundaryArc<'_>,
+    bounds: &[StandardFaceBounds],
+) -> Result<Option<LoopEdge>, cadmpeg_core::CodecError> {
+    let [start, end] = arc.walk;
+    let (Some(start_uv), Some(end_uv)) = (chart.uv(start), chart.uv(end)) else {
+        return Ok(None);
+    };
+    let solved = arc.curve.solved();
+    if let Some(SolvedCurveGeometry::Line(_)) = solved {
+        return Ok(Some(LoopEdge::line(arc.edge, start_uv, end_uv)));
+    }
+    let open = arc.ends[0].distance(arc.ends[1]) > ANALYTIC_CURVE_ENDPOINT_TOLERANCE;
+    let arcs = solved
+        .filter(|_| open)
+        .and_then(|conic| conic_arcs(conic, arc.ends));
+    let range = match (arc.range, arcs, solved) {
+        (Some(range), ..) => range,
+        (None, Some(arcs), _) => shorter_arc(arcs),
+        (None, None, Some(SolvedCurveGeometry::Nurbs(nurbs))) => {
+            nurbs.full_knot_endpoints().endpoints()
+        }
+        _ => return Ok(None),
+    };
+    let other = arcs
+        .filter(|_| !arc.fixed)
+        .map(|arcs| other_arc(arcs, range));
+    if let Some(SolvedCurveGeometry::Circle(circle)) = solved {
+        if open && chart.is_coaxial(circle) {
+            let du = chart.coaxial_turn(circle, range, start);
+            let excess = |range| circle_bounds_excess(circle, range, bounds);
+            let other = other.map(|turned| (turned, [range, ordered_range(turned)].map(excess)));
+            let edge = LoopEdge::coaxial_arc(arc.edge, du, start_uv, end_uv, other);
+            return Ok(Some(edge));
+        }
+    }
+    let Some(path) = sample_curve_uv(ctx, arc.curve, range, start, chart)? else {
+        return Ok(None);
+    };
+    let mut edge = LoopEdge::sampled(arc.edge, path);
+    if let (Some(SolvedCurveGeometry::Ellipse(ellipse)), Some(turned), true) =
+        (solved, other, chart.is_cylinder)
+    {
+        let turned_range = ordered_range(turned);
+        let excess = |range| ellipse_bounds_excess(ellipse, range, bounds);
+        edge.flip =
+            sample_curve_uv(ctx, arc.curve, turned_range, start, chart)?.map(|(du, pts)| Flip {
+                range: turned,
+                du,
+                pts,
+                box_gap: [range, turned_range].map(excess),
+            });
+    }
+    Ok(Some(edge))
+}
+
 type SampledCurveUv = (f64, Vec<[f64; 2]>);
 
-pub(super) fn sample_curve_uv(
+fn sample_curve_uv(
     ctx: &DecodeContext<'_>,
     curve: &CurveGeometry,
     range: [f64; 2],
@@ -201,16 +260,11 @@ pub(super) fn sample_curve_uv(
 ) -> Result<Option<SampledCurveUv>, cadmpeg_core::CodecError> {
     const SAMPLES: u32 = 16;
 
-    let Some(p_lo) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-        cadmpeg_ir::eval::decode::curve_point(ctx, curve, range[0]),
-    )?)?
-    else {
-        return Ok(None);
+    let point_at = |parameter| {
+        let point = cadmpeg_ir::eval::decode::curve_point(ctx, curve, parameter);
+        cadmpeg_ir::eval::finite_or_refusal(point)
     };
-    let Some(p_hi) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-        cadmpeg_ir::eval::decode::curve_point(ctx, curve, range[1]),
-    )?)?
-    else {
+    let (Some(p_lo), Some(p_hi)) = (point_at(range[0])?, point_at(range[1])?) else {
         return Ok(None);
     };
     let (t0, t1) = if p_start.distance(p_lo.get()) <= p_start.distance(p_hi.get()) {
@@ -224,11 +278,7 @@ pub(super) fn sample_curve_uv(
     for step in 0..=SAMPLES {
         let frac = f64::from(step) / f64::from(SAMPLES);
         let t = t0 + (t1 - t0) * frac;
-        let Some(p) =
-            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::curve_point(ctx, curve, t),
-            )?)?
-        else {
+        let Some(p) = point_at(t)? else {
             return Ok(None);
         };
         let Some([u, v]) = chart.uv(p.get()) else {
@@ -244,13 +294,6 @@ pub(super) fn sample_curve_uv(
     Ok(Some((acc_u, pts)))
 }
 
-/// The positions in `edges` of the one or two arcs to turn so that the boundary
-/// stops turning about the axis. `None` when it does not turn once or twice.
-///
-/// A choice must give a boundary that neither crosses nor overlaps itself
-/// within one turn. Where no one arc does, one arc is also taken when it alone
-/// brings a boundary that left the face boxes back into them. Two turns are
-/// solved only among at most 12 arcs.
 pub(super) fn arcs_to_turn(edges: &[LoopEdge], limit: &WindingTolerance) -> Option<Vec<usize>> {
     let total_du: f64 = edges.iter().map(|e| e.du).sum();
     let turns = (total_du / TAU).round();
@@ -269,7 +312,6 @@ pub(super) fn arcs_to_turn(edges: &[LoopEdge], limit: &WindingTolerance) -> Opti
         return None;
     };
 
-    // The arcs whose turn changes `total_du` by one turn against `need`.
     let want_delta = if need > 0 { -TAU } else { TAU };
     let candidates: Vec<(usize, &Flip)> = edges
         .iter()
@@ -359,7 +401,6 @@ fn evaluate_uv_loop(edges: &[LoopEdge], flip_indices: &[usize]) -> UvLoopEval {
             let adj = j == i + 1 || (i == 0 && j + 1 == n);
             let pi = &edge_polys[i];
             let pj = &edge_polys[j];
-            // Check co-linear horizontal overlap at same v.
             if pi.len() == 2
                 && pj.len() == 2
                 && (pi[0][1] - pi[1][1]).abs() <= 1.0e-3
@@ -469,7 +510,6 @@ mod tests {
     #[test]
     fn the_choice_of_arcs_follows_the_limits_the_boxes_and_the_count() {
         let side = |edge, from: f64, to: f64| LoopEdge::straight(edge, 0.0, [0.0, from], [0.0, to]);
-        // The sum misses one turn by 0.1.
         let near = [
             side(0, 0.0, 1.0),
             level(1, 1.0, 1.0, Some([0.0; 2])),
@@ -479,7 +519,6 @@ mod tests {
         assert_eq!(arcs_to_turn(&near, &ROW_WINDING), None);
         assert_eq!(arcs_to_turn(&near, &DOCUMENT_WINDING), Some(vec![1]));
 
-        // Both arcs close the boundary. The box distance decides before the span.
         let two = |first_gap: f64, second_gap: f64| {
             [
                 side(0, 0.0, 1.0),
@@ -491,7 +530,6 @@ mod tests {
         assert_eq!(arcs_to_turn(&two(0.0, 0.0), &ROW_WINDING), Some(vec![3]));
         assert_eq!(arcs_to_turn(&two(0.0, 0.1), &ROW_WINDING), Some(vec![1]));
 
-        // The turned arc overlaps the other, so only its box takes it.
         let overlapping = |box_gap| {
             [
                 level(0, 0.0, 1.0, Some(box_gap)),

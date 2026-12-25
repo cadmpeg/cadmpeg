@@ -16,9 +16,6 @@ use crate::UsdCodec;
 /// Relative error of one binary32 rounding.
 const EPS_BINARY32: f64 = 1e-7;
 
-/// A textured quad: two triangles' worth of face-varying, indexed `st`
-/// coordinates, and a material whose preview surface reads `wood.png`
-/// through a transform and the green channel of `orm.png` as roughness.
 const QUAD: &str = r#"#usda 1.0
 def Mesh "Quad" (
     prepend apiSchemas = ["MaterialBindingAPI"]
@@ -90,8 +87,6 @@ fn files() -> Files {
     Files(vec![("wood.png", b"wood"), ("orm.png", b"orm")])
 }
 
-/// The slots, files, scales, and coordinate sets of the textures of the
-/// first appearance.
 fn textures(
     result: &cadmpeg_ir::codec::DecodeResult,
 ) -> Vec<(String, String, f64, Option<String>)> {
@@ -155,8 +150,7 @@ fn coordinates_and_textures_are_read_and_written_back() {
     let (written, _) = encode(first.ir());
     assert!(written.contains("info:id = \"UsdUVTexture\""), "{written}");
     assert!(
-        written.contains("info:id = \"ND_image_color3\"")
-            || written.contains("ND_tiledimage_color3"),
+        written.contains("info:id = \"ND_image_color3\""),
         "{written}"
     );
     let second = decode_with(&written, &files());
@@ -185,8 +179,9 @@ fn a_mapping_that_states_nothing_writes_no_mapping_input() {
         "inputs:wrapS",
         "inputs:wrapT",
         "addressmode",
-        "uvtiling",
-        "uvoffset",
+        "ND_multiply_vector2",
+        "ND_rotate2d_vector2",
+        "ND_add_vector2",
     ] {
         assert!(!written.contains(input), "{input}: {written}");
     }
@@ -196,6 +191,89 @@ fn a_mapping_that_states_nothing_writes_no_mapping_input() {
     let (written, _) = encode(&ir);
     assert!(written.contains("inputs:rotation = 180"), "{written}");
     assert!(!written.contains("inputs:translation"), "{written}");
+}
+
+/// The `MaterialX` network states the whole mapping: read with no preview
+/// surface, it gives the scale, the rotation, the translation, and the wrap
+/// modes of the texture.
+#[test]
+fn the_materialx_network_keeps_the_mapping_of_a_texture() {
+    let source = QUAD
+        .replace(
+            "float2 inputs:scale = (2, 2)",
+            "float2 inputs:scale = (2, 3)\nfloat inputs:rotation = 30\nfloat2 inputs:translation = (0.5, 0.25)",
+        )
+        .replace(
+            "asset inputs:file = @./wood.png@",
+            "asset inputs:file = @./wood.png@\ntoken inputs:wrapS = \"clamp\"\ntoken inputs:wrapT = \"repeat\"",
+        );
+    let first = decode_with(&source, &files());
+    let (written, _) = encode(first.ir());
+    let network = written.replace(
+        "token outputs:surface.connect",
+        "token outputs:unused.connect",
+    );
+    assert_ne!(network, written);
+    let second = decode_with(&network, &files());
+    let mapping = |result: &cadmpeg_ir::codec::DecodeResult| {
+        let texture = result.ir().model.appearances[0]
+            .textures
+            .iter()
+            .find(|texture| texture.slot.contains("olor"))
+            .expect("the color texture")
+            .mapping
+            .clone();
+        let numbers = [
+            texture.u_scale,
+            texture.v_scale,
+            texture.u_offset,
+            texture.v_offset,
+        ]
+        .map(|value| value.expect("stated").get());
+        let rotation = texture.rotation.expect("stated").get();
+        (numbers, rotation, [texture.repeat_u, texture.repeat_v])
+    };
+    let (numbers, rotation, repeat) = mapping(&second);
+    let (first_numbers, first_rotation, first_repeat) = mapping(&first);
+    assert_eq!(first_numbers, [2.0, 3.0, 0.5, 0.25]);
+    assert_eq!(first_repeat, [Some(false), Some(true)]);
+    assert_eq!(repeat, first_repeat, "{written}");
+    for (left, right) in numbers.iter().zip(&first_numbers) {
+        assert!((left - right).abs() <= EPS_BINARY32, "{written}");
+    }
+    assert!(
+        (rotation - first_rotation).abs() <= EPS_BINARY32,
+        "{written}"
+    );
+}
+
+/// A stretch after a turn shears the image, which no texture mapping states.
+#[test]
+fn a_mapping_that_is_read_in_part_is_reported() {
+    let approximated = |source: &str| {
+        decode_with(source, &files())
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == UsdLossCode::TextureMappingApproximated.kind())
+    };
+    let chained = |outer: &str| {
+        QUAD.replace(
+            "float2 inputs:st.connect = </Looks/Wood/Transform.outputs:result>",
+            "float2 inputs:st.connect = </Looks/Wood/Outer.outputs:result>",
+        )
+        .replace(
+            "float2 inputs:scale = (2, 2)",
+            "float2 inputs:scale = (2, 2)\nfloat inputs:rotation = 30",
+        )
+        .replace(
+            "        def Shader \"Reader\"",
+            &format!("        def Shader \"Outer\"\n        {{\n            uniform token info:id = \"UsdTransform2d\"\n            float2 inputs:in.connect = </Looks/Wood/Transform.outputs:result>\n            float2 inputs:scale = {outer}\n            float2 outputs:result\n        }}\n        def Shader \"Reader\""),
+        )
+    };
+    assert!(!approximated(QUAD));
+    assert!(!approximated(&chained("(3, 3)")));
+    assert!(approximated(&chained("(3, 1)")));
 }
 
 #[test]
@@ -269,8 +347,6 @@ fn textures_that_name_one_package_member_share_its_asset() {
     );
 }
 
-/// A package holds the images that the model names by path when the
-/// write is given their source, and reports the paths it cannot read.
 #[test]
 fn a_package_holds_the_images_that_its_asset_source_reads() {
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -342,15 +418,11 @@ fn a_texture_that_names_no_file_keeps_its_path() {
     assert_eq!(files, ["./wood.png", "./orm.png"]);
 }
 
-/// Files of a machine whose identities are absolute paths, each read
-/// relative to the file that names it.
 #[derive(Debug)]
 struct Disk;
 
-/// The directory of the input on the machine of [`Disk`].
 const HERE: &str = "/srv/reader/project";
 
-/// A layer that is a link, and the file it leads to.
 const LINK: (&str, &str) = (
     "/srv/reader/project/linked/panel.usda",
     "/srv/reader/library/parts/panel.usda",
@@ -402,8 +474,6 @@ impl cadmpeg_core::decode::Companions for Disk {
     }
 }
 
-/// A layer in the folder `parts` whose material names an image and an MDL
-/// module relative to it.
 const PANEL: &str = r#"#usda 1.0
 (
     defaultPrim = "Panel"
@@ -447,8 +517,6 @@ def Xform "Panel"
 }
 "#;
 
-/// A model names each image and module by the path that the layers state,
-/// read from the input, and never by its place on the machine that reads it.
 #[test]
 fn a_model_and_its_outputs_hold_no_path_of_the_machine() {
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -502,8 +570,6 @@ fn a_model_and_its_outputs_hold_no_path_of_the_machine() {
         .any(|asset| matches!(&asset.content, AssetContent::Embedded { data } if data.as_bytes() == b"wood")));
 }
 
-/// Where a link leads to the file of a layer, the path of an image from the
-/// input can name another file than the layer reads.
 #[test]
 fn an_image_that_its_path_from_the_input_does_not_open_is_unlocated() {
     let root =
@@ -523,7 +589,6 @@ fn an_image_that_its_path_from_the_input_does_not_open_is_unlocated() {
     );
 }
 
-/// The MDL search path finds a module of a bare name, wherever the output is.
 #[test]
 fn a_module_of_the_search_path_is_no_external_file() {
     let layer = PANEL

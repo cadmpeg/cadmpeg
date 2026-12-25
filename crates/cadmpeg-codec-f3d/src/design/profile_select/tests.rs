@@ -55,6 +55,7 @@ mod selection_fixtures;
 mod spatial_transition;
 mod sweep_paths;
 mod typed_regions;
+mod unnamed_split;
 mod unprofiled_curves;
 mod whole_sketch;
 
@@ -537,8 +538,6 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
         Some(vec![0, 1])
     );
 
-    // The same loops as the outer and hole loop of one region select no
-    // profile set.
     let mut annulus = profile_operand.clone();
     annulus.region_selection.as_mut().unwrap().regions[1].region_ordinal = 0;
     assert!(resolved_spatial_sketch_profile_regions(
@@ -573,7 +572,6 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
         },
     )
     .unwrap();
-    // Two distinct profile regions do not prove a frame without a selection.
     assert_eq!(
         resolved_spatial_sketch_profile_regions(
             "stream",
@@ -1471,6 +1469,7 @@ fn deleted_profile_family_requires_one_complete_multi_face_carrier() {
 }
 
 mod after_state_picks;
+mod body_circle_rings;
 mod carrier_boundaries;
 
 fn linked_state(

@@ -9,6 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -253,7 +254,8 @@ pub(super) fn decode(
                     entity_parameter(record, kind, 2, offset),
                     kind,
                     id,
-                )?
+                    &mut losses,
+                )
             }
         };
         let Some(triangles) = triangles.filter(|triangles| !triangles.is_empty()) else {
@@ -487,9 +489,6 @@ pub(super) fn decode(
             .filter(|owners| owners.len() == 1)
             .and_then(|owners| owners.iter().next())
             .cloned();
-        // A mesh of one product that represents no one body displays the
-        // product's exact bodies where the product has some, and is the
-        // product's own geometry, a part stated as triangles, where it has none.
         let body = if owner.is_some() && !body_container_items.contains(&id) {
             None
         } else {
@@ -549,13 +548,6 @@ pub(super) fn decode(
     })
 }
 
-/// How a tessellated item addresses the coordinate list it shares.
-///
-/// A STEP tessellated item states either a PNINDEX list, which names the
-/// coordinates it uses, or no PNINDEX at all, in which case its triangle
-/// indices name them directly. The two are one statement of the record, so
-/// they are one value: the coordinate set exists exactly when the record
-/// states no PNINDEX.
 enum CoordinateAddressing {
     /// The record states a PNINDEX list.
     PnIndex,
@@ -578,13 +570,9 @@ enum AssociationMode {
     DetachedAnnotation,
 }
 
-/// Distinct inherited placements that one association walk follows into a
-/// tessellated item. Past it, the item and the items it contains keep source
-/// coordinates.
 // resource-cap: MAX_ITEM_PLACEMENTS = 4
 const MAX_ITEM_PLACEMENTS: usize = 64;
 
-/// The state of one association walk.
 #[derive(Default)]
 struct AssociationWalk {
     /// Items on the current path.
@@ -704,8 +692,6 @@ impl TessellationItemAssociator<'_, '_, '_> {
         Ok(())
     }
 
-    /// Marks `id` and every item it contains as reached through more than
-    /// `MAX_ITEM_PLACEMENTS` placements.
     fn crowd(&mut self, id: u64) -> Result<(), CodecError> {
         let _depth_guard = self.ctx.enter_nested("step_tessellation_association")?;
         if !self.walk.crowded.insert(id) {
@@ -744,8 +730,6 @@ fn distinct_placement_count(placements: &[Transform]) -> usize {
         .len()
 }
 
-/// Transform coefficients are finite, so two transforms compare equal exactly
-/// when their coefficient bits match after negative zero folds into zero.
 fn placement_key(placement: Transform) -> [[u64; 4]; 3] {
     placement
         .affine_rows()
@@ -874,10 +858,6 @@ fn product_linked_representations(exchange: &Exchange) -> BTreeSet<u64> {
     linked
 }
 
-/// The product definitions whose shape lists each tessellated item: through
-/// a `SHAPE_DEFINITION_REPRESENTATION` of its product definition shape, the
-/// representations a `SHAPE_REPRESENTATION_RELATIONSHIP` with no transformation
-/// joins to it, and the tessellated solids and shells among their items.
 fn definition_items(
     exchange: &Exchange,
     definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
@@ -1021,7 +1001,6 @@ fn entity_parameter<'a>(
     partial.parameters.get(index + offset)
 }
 
-/// One triangulated tessellation entity, parsed from the record's partial names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TriangulatedEntity {
     Face,
@@ -1123,9 +1102,25 @@ fn complex_triangles(
     fans: Option<&Value>,
     kind: &str,
     id: u64,
-) -> Result<Option<Vec<[u32; 3]>>, CodecError> {
-    let strips = index_rows(strips, kind, id, "strip")?;
-    let fans = index_rows(fans, kind, id, "fan")?;
+    losses: &mut Vec<LossNote>,
+) -> Option<Vec<[u32; 3]>> {
+    let mut index_rows = |rows: Option<&Value>, lane: &str| {
+        let rows = rows.and_then(ValueExt::list).unwrap_or_default();
+        let valid = rows
+            .iter()
+            .filter_map(|row| index_list(Some(row)).filter(|indices| indices.len() >= 3))
+            .collect::<Vec<_>>();
+        if valid.len() < rows.len() {
+            losses.push(StepLossCode::TessellationRowInvalid.note(format!(
+                "{kind} #{id}: {} of {} {lane} rows state no triangle and are skipped",
+                rows.len() - valid.len(),
+                rows.len()
+            )));
+        }
+        valid
+    };
+    let strips = index_rows(strips, "strip");
+    let fans = index_rows(fans, "fan");
     let mut triangles = Vec::new();
     for strip in strips {
         for index in 0..strip.len() - 2 {
@@ -1141,38 +1136,7 @@ fn complex_triangles(
             triangles.push([fan[0], fan[index], fan[index + 1]]);
         }
     }
-    Ok((!triangles.is_empty()).then_some(triangles))
-}
-
-fn index_rows(
-    value: Option<&Value>,
-    kind: &str,
-    id: u64,
-    lane: &str,
-) -> Result<Vec<Vec<u32>>, CodecError> {
-    let Some(rows) = value.and_then(ValueExt::list) else {
-        return Ok(Vec::new());
-    };
-    rows.iter()
-        .enumerate()
-        .map(|(row_index, row)| {
-            let invalid = || {
-                CodecError::malformed(format_args!(
-                    "{kind} #{id} {lane} row {} is invalid",
-                    row_index + 1
-                ))
-            };
-            let Some(values) = row.list().filter(|values| values.len() >= 3) else {
-                return Err(invalid());
-            };
-            values
-                .iter()
-                .map(|value| {
-                    u32::try_from(value.integer().ok_or_else(invalid)?).map_err(|_| invalid())
-                })
-                .collect()
-        })
-        .collect()
+    (!triangles.is_empty()).then_some(triangles)
 }
 
 fn normal_rows(value: Option<&Value>) -> Option<Vec<FiniteVector3>> {

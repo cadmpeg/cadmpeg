@@ -22,7 +22,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::graph::{Descent, Refusal};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
@@ -33,79 +33,50 @@ use crate::records::primary::Node;
 use crate::records::{PrimaryRead, PrimaryRecords};
 use crate::xt::identity::{XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
 
-/// The ASSEMBLY node type.
 const ASSEMBLY: u16 = 10;
-/// The INSTANCE node type.
 const INSTANCE: u16 = 11;
-/// The BODY node type.
 const BODY: u16 = 12;
-/// The TRANSFORM node type.
 const TRANSFORM: u16 = 100;
-/// The encoded null node pointer.
 const NULL_XMT: u32 = 1;
-/// The INSTANCE type that places its part.
 const POSITIVE_INSTANCE: u8 = 1;
-/// The TRANSFORM scale of a placement without scaling.
 const UNIT_SCALE: f64 = 1.0;
-/// Model-space millimetres per Parasolid metre.
 const MILLIMETRES_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
 /// The node types this pass transfers.
 pub const TRANSFERRED_FAMILIES: [u16; 2] = [ASSEMBLY, INSTANCE];
 
-/// One ASSEMBLY record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AssemblyFact {
-    /// Stream-local identity.
     pub(crate) xmt: u32,
-    /// Byte offset of the record.
     pub(crate) pos: usize,
-    /// INSTANCE identities of the `sub_instance` chain, in chain order.
     pub(crate) chain: Vec<u32>,
 }
 
-/// One INSTANCE record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InstanceFact {
-    /// Stream-local identity.
     pub(crate) xmt: u32,
-    /// Byte offset of the record.
     pub(crate) pos: usize,
-    /// The `type` byte.
     pub(crate) kind: Option<u8>,
-    /// The `part` pointer; `None` when the field is null or unreadable.
     pub(crate) part: Option<u32>,
-    /// The `transform` pointer; `None` when the field is null.
     pub(crate) transform: Option<u32>,
-    /// The `assembly` pointer; `None` when the field is null or unreadable.
     pub(crate) assembly: Option<u32>,
 }
 
-/// One TRANSFORM record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TransformFact {
-    /// Row-major rotation matrix.
     pub(crate) rotation: [f64; 9],
-    /// Translation in Parasolid metres.
     pub(crate) translation: [f64; 3],
-    /// Uniform scale.
     pub(crate) scale: f64,
-    /// Perspective vector; `None` when it is the null vector or zero.
     pub(crate) perspective: Option<[f64; 3]>,
 }
 
 /// The part records of one transmit stream.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StreamAssembly {
-    /// Global ordinal of the stream.
     pub(crate) ordinal: usize,
-    /// ASSEMBLY records in stream order.
     pub(crate) assemblies: Vec<AssemblyFact>,
-    /// INSTANCE records in stream order.
     pub(crate) instances: Vec<InstanceFact>,
-    /// TRANSFORM records by identity, or the cause a record states no transform.
     pub(crate) transforms: BTreeMap<u32, Result<TransformFact, &'static str>>,
-    /// BODY identities.
     pub(crate) bodies: BTreeSet<u32>,
 }
 
@@ -257,12 +228,10 @@ pub fn stream_assembly(source: &[u8], ordinal: usize) -> StreamAssembly {
     out
 }
 
-/// A pointer value other than the null index.
 fn non_null(pointer: Option<u32>) -> Option<u32> {
     pointer.filter(|value| *value != NULL_XMT)
 }
 
-/// Reads one TRANSFORM record.
 fn transform(node: &Node<'_>) -> Result<TransformFact, &'static str> {
     let rotation = node
         .real_array::<9>("rotation_matrix")
@@ -286,13 +255,6 @@ fn transform(node: &Node<'_>) -> Result<TransformFact, &'static str> {
 }
 
 impl TransformFact {
-    /// The neutral placement `scale · R · p + t`, with the translation in
-    /// model millimetres.
-    ///
-    /// # Errors
-    ///
-    /// Returns the refusal cause when a coefficient is not finite or the
-    /// scale is zero.
     pub(crate) fn placement(&self) -> Result<Transform, &'static str> {
         if !self.scale.is_finite() || self.scale == 0.0 {
             return Err("states a non-finite or zero scale");
@@ -305,7 +267,6 @@ impl TransformFact {
     }
 }
 
-/// The definitions and occurrences one stream's assembly pass mints.
 struct Minted<'a> {
     scope: XtIdScope,
     profiles: XtProfiles<'a>,
@@ -316,13 +277,11 @@ struct Minted<'a> {
 }
 
 impl Minted<'_> {
-    /// The position of the definition of one part, minted on its first use.
     fn definition(
         &mut self,
         ir: &mut CadIr,
         xmt: u32,
         bodies: Vec<BodyId>,
-        node: &str,
     ) -> Result<usize, CodecError> {
         if let Some(&at) = self.definitions.get(&xmt) {
             return Ok(at);
@@ -333,17 +292,10 @@ impl Minted<'_> {
         let mut definition = ProductDefinition::new(id, Storage::Embedded);
         definition.kind = Some(ProductDefinitionKind::Part);
         definition.bodies = bodies;
-        definition.native_ref = Some(self.native_ref(node, xmt)?);
         let at = ir.model.product_definitions.len();
         ir.model.product_definitions.push(definition);
         self.definitions.insert(xmt, at);
         Ok(at)
-    }
-
-    /// The native identity of one part record.
-    fn native_ref(&self, node: &str, xmt: u32) -> Result<Identity, CodecError> {
-        self.scope
-            .id_from_display_kind(&node.to_ascii_lowercase(), xmt)
     }
 
     /// The position of the root definition of the decode, stated on its first
@@ -364,7 +316,6 @@ impl Minted<'_> {
     }
 }
 
-/// The bodies of the decode that a BODY record can project to.
 struct KnownBodies<'a> {
     ids: BTreeSet<BodyId>,
     /// The derived region bodies of each replaced compound body.
@@ -508,7 +459,7 @@ fn attach_stream(
                         reading: RootReading::Part,
                     });
                     (
-                        minted.definition(ir, assembly.xmt, bodies, "ASSEMBLY")?,
+                        minted.definition(ir, assembly.xmt, bodies)?,
                         Transform::identity(),
                         None,
                     )
@@ -535,28 +486,23 @@ fn attach_stream(
                         }
                     }
                     match bodies {
-                        Some(bodies) => (
-                            minted.definition(ir, part, bodies, "BODY")?,
-                            transform,
-                            None,
-                        ),
+                        Some(bodies) => (minted.definition(ir, part, bodies)?, transform, None),
                         None => (
-                            minted.definition(ir, part, owned(part), "ASSEMBLY")?,
+                            minted.definition(ir, part, owned(part))?,
                             transform,
                             Some(part),
                         ),
                     }
                 }
                 RootForm::Assembly => (
-                    minted.definition(ir, assembly.xmt, owned(assembly.xmt), "ASSEMBLY")?,
+                    minted.definition(ir, assembly.xmt, owned(assembly.xmt))?,
                     Transform::identity(),
                     Some(assembly.xmt),
                 ),
             };
         let root = minted.root(ir)?;
         let definition = ir.model.product_definitions[definition].id.clone();
-        let mut occurrence = Occurrence::new(id, definition, Some(transform));
-        occurrence.native_ref = Some(minted.native_ref("ASSEMBLY", assembly.xmt)?);
+        let occurrence = Occurrence::new(id, definition, Some(transform));
         push_occurrence(ctx, ir, admitted, root, occurrence)?;
         starts.extend(nested);
     }
@@ -607,14 +553,14 @@ fn attach_stream(
                     report(issues, instance, cause);
                     continue;
                 }
-                minted.definition(ir, part, owned(part), "ASSEMBLY")?
+                minted.definition(ir, part, owned(part))?
             } else if stream.bodies.contains(&part) {
                 let bodies = neutral_bodies(&minted, part, known)?;
                 if bodies.is_empty() {
                     report(issues, instance, UnplacedCause::BodyNotTransferred(part));
                     continue;
                 }
-                minted.definition(ir, part, bodies, "BODY")?
+                minted.definition(ir, part, bodies)?
             } else {
                 report(issues, instance, UnplacedCause::PartUnresolved(part));
                 continue;
@@ -633,8 +579,7 @@ fn attach_stream(
                 instance.xmt,
             )?;
             let definition = ir.model.product_definitions[definition].id.clone();
-            let mut occurrence = Occurrence::new(id, definition, Some(transform));
-            occurrence.native_ref = Some(minted.native_ref("INSTANCE", instance.xmt)?);
+            let occurrence = Occurrence::new(id, definition, Some(transform));
             push_occurrence(ctx, ir, admitted, owner, occurrence)?;
             placed.insert(instance.xmt);
         }
@@ -661,7 +606,6 @@ fn attach_stream(
     Ok(())
 }
 
-/// The occurrence one unreferenced ASSEMBLY states.
 enum RootForm<'a> {
     /// A root occurrence of the assembly that places its instances.
     Assembly,
@@ -678,7 +622,6 @@ enum RootForm<'a> {
     },
 }
 
-/// The occurrence form of one unreferenced ASSEMBLY with these instances.
 fn root_form<'a>(
     minted: &Minted<'_>,
     stream: &StreamAssembly,
@@ -723,7 +666,6 @@ fn root_form<'a>(
     }
 }
 
-/// The bodies that the leading INSTANCEs of one ASSEMBLY state for its part.
 #[derive(Debug, Default)]
 struct LeadingBodies {
     /// The leading INSTANCEs that each place a BODY by the identity, each BODY
@@ -733,7 +675,6 @@ struct LeadingBodies {
     bodies: Vec<BodyId>,
 }
 
-/// The leading INSTANCEs of one ASSEMBLY chain that state bodies of its part.
 fn leading_bodies(
     minted: &Minted<'_>,
     stream: &StreamAssembly,
@@ -761,7 +702,6 @@ fn leading_bodies(
     Ok(leading)
 }
 
-/// The assumptions one placed INSTANCE carries.
 fn assumptions(instance: &InstanceFact, stream: &StreamAssembly) -> Vec<AssumedCause> {
     let mut out = Vec::new();
     if let Some(kind) = instance.kind.filter(|kind| *kind != POSITIVE_INSTANCE) {
@@ -781,7 +721,6 @@ fn assumptions(instance: &InstanceFact, stream: &StreamAssembly) -> Vec<AssumedC
     out
 }
 
-/// The neutral bodies one BODY record projects to.
 fn neutral_bodies(
     minted: &Minted<'_>,
     body_xmt: u32,
@@ -801,8 +740,6 @@ fn neutral_bodies(
     })
 }
 
-/// Appends one occurrence to the occurrences of `owner` and charges it
-/// against the entity budget.
 fn push_occurrence(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,

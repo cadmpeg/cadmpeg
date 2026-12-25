@@ -85,7 +85,6 @@ impl<'a> Sources<'a> {
         }
     }
 
-    /// Project the edges of the objects `owners` names into `view`.
     pub(super) fn project(
         &self,
         direction: &NonzeroVector<3>,
@@ -199,9 +198,9 @@ impl<'a> Sources<'a> {
 
 /// The distance within which `FreeCAD` takes two points for one
 /// (`Precision::Confusion`).
-const POINT_TOLERANCE: f64 = 1.0e-7;
+pub(super) const POINT_TOLERANCE: f64 = 1.0e-7;
 
-fn near(first: [f64; 2], second: [f64; 2]) -> bool {
+pub(super) fn near(first: [f64; 2], second: [f64; 2]) -> bool {
     (first[0] - second[0]).hypot(first[1] - second[1]) <= POINT_TOLERANCE
 }
 
@@ -215,6 +214,25 @@ pub(super) struct Projection {
 }
 
 impl Projection {
+    /// Whether `point` is an end of a projected line or the centre of a
+    /// projected circle.
+    pub(super) fn has_point(&self, point: [f64; 2]) -> bool {
+        self.primitives.iter().any(|primitive| match primitive {
+            Primitive::Line([first, second]) => near(*first, point) || near(*second, point),
+            Primitive::Circle { center, .. } => near(*center, point),
+        })
+    }
+
+    /// Whether a projected line has the ends `ends`, in either order.
+    pub(super) fn has_line(&self, [start, end]: [[f64; 2]; 2]) -> bool {
+        self.primitives.iter().any(|primitive| {
+            let Primitive::Line([first, second]) = primitive else {
+                return false;
+            };
+            near(*first, start) && near(*second, end) || near(*first, end) && near(*second, start)
+        })
+    }
+
     pub(super) fn contains(
         &self,
         curve: &TextCurve,
@@ -233,7 +251,7 @@ impl Projection {
                         origin.y + direction.y * parameter.get(),
                     ]
                 });
-                self.primitives.iter().any(|primitive| matches!(primitive, Primitive::Line([first, second]) if near(*first, points[0]) && near(*second, points[1]) || near(*first, points[1]) && near(*second, points[0])))
+                self.has_line(points)
             }
             TextCurve::Circle { center, radius, .. } => {
                 let center = center.get();

@@ -5,7 +5,7 @@ use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::lp_utf16_bounded;
 use crate::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
-use crate::design::decode::image::{embedded_image_asset, image_media_type};
+use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::meta::stream_types_by_class_tag;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
@@ -32,7 +32,6 @@ use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::native::native_record_id;
 use std::collections::HashMap;
 
-/// The type of the Decal placement record.
 const PLACEMENT_TYPE: &str = "9A9B75AF-D286-4548-9301-28910E24EA20";
 const TYPED_TARGET_GROUP_REFERENCE_TYPE: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 const TYPED_ASSET_ENTITY_TYPE: &str = "878C70A7-15B8-4B0B-B1B7-C2A7A23CC45C";
@@ -41,7 +40,6 @@ const TYPED_PLACEMENT_SECOND_TYPE: &str = "77102857-FEA3-4B85-8608-3AEF9C8ABF37"
 const TYPED_PLACEMENT_SCOPE_TYPE: &str = "1339A425-1AC9-4274-9311-7D61261B8B9E";
 const TYPED_PLACEMENT_LAST_TYPE: &str = "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06573";
 
-/// Decode every structurally complete Decal image record.
 pub(crate) fn decode_decal_images(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -62,7 +60,6 @@ pub(crate) fn decode_decal_images(
     )
 }
 
-/// The raster assets of the Decal images of timeline scopes.
 pub(crate) fn project_decal_images(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -114,7 +111,8 @@ fn unresolved_image_asset(name: Option<&str>, native: &str) -> Result<Asset, Cod
     Asset::try_new(
         ids::neutral_asset_id(native),
         name.map(str::to_owned),
-        name.and_then(image_media_type),
+        name.and_then(cadmpeg_ir::assets::image_media_type)
+            .map(str::to_owned),
         AssetContent::External {
             uri: cadmpeg_core::text::NonBlankString::new(native).ok_or_else(|| {
                 CodecError::Malformed("Decal source identity must be nonempty".into())
@@ -141,7 +139,6 @@ fn parse_decal_image(
     Ok(image)
 }
 
-/// The version of the placement-record type that `class_tag` names.
 fn placement_type_version(
     class_tag: &str,
     class_types: &HashMap<u32, &SegmentType>,
@@ -291,12 +288,8 @@ fn parse_decal_image_frame(
     parsed.transpose()
 }
 
-/// The magnitude above which a stored `(u, v)` pair marks a display-mesh vertex
-/// outside the decal.
 const PLACEMENT_OUTSIDE_PAIR: f32 = 1.0e6;
 
-/// The class tag of a record at `at` that carries the image-asset record index
-/// and the fixed prefix of a Decal placement record.
 fn decal_placement_prefix(
     bytes: &[u8],
     at: usize,
@@ -320,8 +313,6 @@ fn decal_placement_prefix(
     Some(class_tag)
 }
 
-/// The `(u, v)` pairs of the vertices of each covered triangle. A triangle with
-/// a vertex outside the decal, or outside the pairs, has none.
 fn covered_triangles<'a>(
     pairs: &'a [u8],
     indices: &'a [u8],
@@ -344,7 +335,6 @@ fn covered_triangles<'a>(
     })
 }
 
-/// The placement frame of the record at `at` and the offset of the record that follows it.
 fn parse_decal_placement_record(
     bytes: &[u8],
     at: usize,
@@ -613,8 +603,6 @@ pub(crate) mod tests {
         (bytes, scope_at)
     }
 
-    /// A placement record with record index 17 for a 200 by 100 pixel image
-    /// centred at (1, 2, 0) with U = (0.5, 0, 0) and V = (0, -0.5, 0).
     fn placement_record(typed: bool, mirror: u8, layout: [u8; 3]) -> Vec<u8> {
         let [scalar, separator, gap] = layout.map(usize::from);
         let mut bytes = Vec::new();
@@ -805,9 +793,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// With the scope index 257, the bytes from the f32 value `1.0` also read as a
-    /// zero byte, an f32 value that ends with the marker of the reference, and a
-    /// reference to record 1.
     #[test]
     fn a_placement_record_that_two_layouts_close_keeps_its_one_frame() {
         let mut placement = placement_record(false, 0, [0, 1, 4]);
@@ -849,8 +834,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// The first and the last vertex of the triangle are (0.25, 0.75) and
-    /// (0.5, 0.5).
     #[test]
     fn the_turn_of_the_covered_triangles_proves_the_outward_normal() {
         let base = placement_record(false, 0, [1, 1, 4]);

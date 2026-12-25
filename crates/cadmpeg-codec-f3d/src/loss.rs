@@ -19,10 +19,6 @@ use cadmpeg_ir::report::{
 };
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one Fusion `.f3d` transfer loss.
-///
-/// Variants are grouped by the record family whose transfer degraded. The
-/// string form (via [`F3dLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum F3dLossCode {
     CamToolNumberReferenceAssumed,
@@ -227,6 +223,8 @@ pub(crate) enum F3dLossCode {
     CoilTargetMembersAssumed,
     CoilShortControlsAssumed,
     CoilSupportSelectionAssumed,
+    /// A Coil lies in a support frame whose inferred-axis bytes are nonzero.
+    CoilInferredAxisAssumed,
     /// Design configuration JSON members have no assigned neutral semantics.
     ConfigurationMemberUnassigned,
     /// Design configuration rules have no unambiguous activation target.
@@ -528,7 +526,8 @@ pub(crate) enum F3dLossCode {
     FeatureShellRemovedFaceUnresolved,
     /// A datum element input names no unique entity of its entering state.
     FeatureDatumElementUnresolved,
-    /// A datum reference selects the sole entity of its decoded topology recipe.
+    /// A datum reference selects the sole entity of its decoded topology recipe, or
+    /// the vertices of one of several body histories that agree with the datum.
     FeatureDatumRecipeAssumed,
     /// A simple datum face recipe selects its sole referenced candidate.
     FeatureDatumReferencedFaceAssumed,
@@ -1173,6 +1172,13 @@ pub(crate) enum F3dLossCode {
     /// the plane, or states no travel direction for the offset of a start face, or
     /// starts at a face that does not have the frame of its profile sketch.
     FeatureExtrudeStartOffsetDirectionAssumed,
+    /// An Extrude whose stored profile normal is opposite to its Sketch runs to
+    /// the side of its stored caps, against its signed distance (DR-4697).
+    FeatureExtrudeDirectionByCapsAssumed,
+    /// An Extrude whose stored profile normal is opposite to its Sketch is read
+    /// along the Sketch: its caps decide no side, or the Sketch is not known to
+    /// belong to its component (DR-4697).
+    FeatureExtrudeOpposedNormalAssumed,
     /// An Extrude of a spatial Sketch is assumed to start at the plane of its
     /// curves, which is not the Sketch plane (DR-4750).
     FeatureExtrudeSpatialProfileStartAssumed,
@@ -1316,6 +1322,9 @@ pub(crate) enum F3dLossCode {
     /// Extrude profile selections took stored rings of which a line has further
     /// pieces past a corner of its ring.
     FeatureProfileLengthenedLineAssumed,
+    /// Extrude profile selections took stored rings that close against the
+    /// traversal flags of some of their lines.
+    FeatureProfileLineDirectionAssumed,
     /// Extrude profile selections assume the smallest concentric sketch-circle ring set that
     /// covers a cap bounded by a preceding body cylinder.
     FeatureProfileBodyCircleRingsAssumed,
@@ -1451,7 +1460,7 @@ pub(crate) enum F3dLossCode {
     /// A Revolve scope frame matches no admitted Revolve form; its
     /// construction stays undecoded.
     FeatureRevolveFrameUnmatched,
-    /// A marked `Move` or `Modify` transform record breaks a type, frame-length, or form-word rule of the rigid-transform record, or a `MoveFace` transform record breaks a frame-length or form-word rule.
+    /// A marked `Move`, `Align`, or `Modify` transform record breaks a type, frame-length, or form-word rule of the rigid-transform record or has another readable frame, or a `MoveFace` transform record breaks a frame-length or form-word rule.
     FeatureMoveTransformAssumed,
     /// A form-2 rigid-transform record stores four references whose effect on its stored motion is unresolved.
     FeatureMoveTransformReferencesAssumed,
@@ -1529,7 +1538,8 @@ pub(crate) enum F3dLossCode {
     FeatureShellGroupRolesAssumed,
     /// `SurfaceTrim` group members without a decoded operand record project by group role.
     FeatureTrimMemberTypeAssumed,
-    /// The groups of a `BoundaryFill` scope that no read operand list names project as its tools.
+    /// The groups of a `BoundaryFill` scope that no read operand list names project as its tools,
+    /// or the two lists of the removal form name records that the fill does not state.
     FeatureBoundaryFillToolsAssumed,
     /// An Extrude bounded-face operand drops fallback faces that one recipe operand contradicts.
     FeatureFaceOperandFallbackContradicted,
@@ -1548,6 +1558,8 @@ pub(crate) enum F3dLossCode {
     MeshContainerUndecoded,
     /// A Design mesh body names a container that did not uniquely join.
     MeshContainerMissing,
+    /// A mesh names a texture file for which the archive has no single readable image.
+    MeshTextureUnresolved,
     /// A mesh body or collection of the current model does not join its records.
     MeshBodyUnjoined,
     /// A mesh Design record that the current mesh bodies do not use.
@@ -1837,6 +1849,9 @@ pub(crate) enum F3dLossCode {
     /// A listed asset base resolves to its plain and its `[Active]` archive
     /// folder; the folder that holds `Manifest.dat` is the asset folder.
     ManifestAssetFolderInferred,
+    /// The ZIP central directory did not read, and the members come from
+    /// their local headers.
+    ContainerDirectoryRecovered,
     /// A Design `BulkStream` stores a record run after its last indexed
     /// record; the run is not decoded and its bytes are retained natively.
     UnindexedRecordsRetained,
@@ -1852,6 +1867,8 @@ pub(crate) enum F3dLossCode {
     BodyDisplayNameAssumed,
     /// A body presentation owner's material envelope does not resolve to one model body.
     BodyPresentationOwnerUnresolved,
+    /// A body names a physical material that no Protein library of the document states, or several state.
+    BodyPhysicalMaterialUnresolved,
     /// Constructed planes assign conflicting display names to one `WorkPlane` scope.
     WorkPlaneDisplayNameAmbiguous,
     /// Constructed plane display names could not be decoded.
@@ -1866,7 +1883,6 @@ pub(crate) enum F3dLossCode {
 }
 
 impl F3dLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
@@ -2002,6 +2018,7 @@ impl F3dLossCode {
             Self::CoilTargetMembersAssumed => "feature.coil-target-members-assumed",
             Self::CoilShortControlsAssumed => "feature.coil-short-controls-assumed",
             Self::CoilSupportSelectionAssumed => "feature.coil-support-selection-assumed",
+            Self::CoilInferredAxisAssumed => "feature.coil-inferred-axis-assumed",
             Self::ConfigurationMemberUnassigned => "configuration.member-unassigned",
             Self::ConfigurationRuleUnbound => "configuration.rule-unbound",
             Self::ConfigurationActiveRowUnbound => "configuration.active-row-unbound",
@@ -2547,6 +2564,10 @@ impl F3dLossCode {
             Self::FeatureExtrudeStartOffsetDirectionAssumed => {
                 "feature.extrude-start-offset-direction-assumed"
             }
+            Self::FeatureExtrudeDirectionByCapsAssumed => {
+                "feature.extrude-direction-by-caps-assumed"
+            }
+            Self::FeatureExtrudeOpposedNormalAssumed => "feature.extrude-opposed-normal-assumed",
             Self::FeatureExtrudeSpatialProfileStartAssumed => {
                 "feature.extrude-spatial-profile-start-assumed"
             }
@@ -2628,6 +2649,7 @@ impl F3dLossCode {
             }
             Self::FeatureProfilePartsOutlineAssumed => "feature.profile-parts-outline-assumed",
             Self::FeatureProfileLengthenedLineAssumed => "feature.profile-lengthened-line-assumed",
+            Self::FeatureProfileLineDirectionAssumed => "feature.profile-line-direction-assumed",
             Self::FeatureProfileBodyCircleRingsAssumed => {
                 "feature.profile-body-circle-rings-assumed"
             }
@@ -2855,6 +2877,7 @@ impl F3dLossCode {
             Self::MeshContainerUnjoined => "mesh.container-unjoined",
             Self::MeshContainerUndecoded => "mesh.container-undecoded",
             Self::MeshContainerMissing => "mesh.container-missing",
+            Self::MeshTextureUnresolved => "mesh.texture-unresolved",
             Self::MeshBodyUnjoined => "mesh.body-unjoined",
             Self::MeshRecordUnjoined => "mesh.record-unjoined",
             Self::MeshInlineFrameAssumed => "mesh.inline-frame-assumed",
@@ -3011,18 +3034,19 @@ impl F3dLossCode {
             Self::KernelHeaderMetadataUnresolved => "brep.header-metadata-unresolved",
             Self::ManifestMetadataUnresolved => "source.manifest-metadata-unresolved",
             Self::ManifestAssetFolderInferred => "source.manifest-asset-folder-inferred",
+            Self::ContainerDirectoryRecovered => "container.directory-recovered",
             Self::UnindexedRecordsRetained => "source.unindexed-records-retained",
             Self::DesignIntentUndecoded => "design.intent-undecoded",
             Self::DesignIntentUnreadable => "design.intent-unreadable",
             Self::BodyDisplayNameAmbiguous => "design.body-display-name-ambiguous",
             Self::BodyDisplayNameAssumed => "design.body-display-name-assumed",
             Self::BodyPresentationOwnerUnresolved => "design.body-presentation-owner-unresolved",
+            Self::BodyPhysicalMaterialUnresolved => "design.body-physical-material-unresolved",
             Self::WorkPlaneDisplayNameAmbiguous => "work-plane.display-name-ambiguous",
             Self::WorkPlaneDisplayNameUndecoded => "work-plane.display-name-undecoded",
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -3233,6 +3257,7 @@ impl F3dLossCode {
             | Self::CoilTargetMembersAssumed
             | Self::CoilShortControlsAssumed
             | Self::CoilSupportSelectionAssumed
+            | Self::CoilInferredAxisAssumed
             | Self::ConfigurationMemberUnassigned
             | Self::ConfigurationRuleUnbound
             | Self::ConfigurationActiveRowUnbound
@@ -3327,6 +3352,7 @@ impl F3dLossCode {
             | Self::DrawingDocumentOmitted
             | Self::DesignBodyBindingUnresolved
             | Self::BodyPresentationOwnerUnresolved
+            | Self::BodyPhysicalMaterialUnresolved
             | Self::HistoryOnlyBodyOmitted
             | Self::ConsumedBodyEndAssumed
             | Self::FlaggedBaseFeatureBodySelected
@@ -3334,6 +3360,7 @@ impl F3dLossCode {
             | Self::DecalPlacementNormalAssumed
             | Self::DecalPlacementOrientationAssumed
             | Self::DecalImageUnresolved
+            | Self::MeshTextureUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
             | Self::FeatureEdgeGroupMembersLost
@@ -3569,6 +3596,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
+            | Self::FeatureExtrudeDirectionByCapsAssumed
+            | Self::FeatureExtrudeOpposedNormalAssumed
             | Self::FeatureExtrudeSpatialProfileStartAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeTargetDirectionAssumed
@@ -3629,6 +3658,7 @@ impl F3dLossCode {
             | Self::FeatureProfileTransitionRegionAssumed
             | Self::FeatureProfilePartsOutlineAssumed
             | Self::FeatureProfileLengthenedLineAssumed
+            | Self::FeatureProfileLineDirectionAssumed
             | Self::FeatureProfileBodyCircleRingsAssumed
             | Self::FeatureSpatialProfileTransitionAssumed
             | Self::DeleteFaceFrameControlsAssumed
@@ -3833,6 +3863,7 @@ impl F3dLossCode {
             | Self::KernelHeaderMetadataUnresolved
             | Self::ManifestMetadataUnresolved
             | Self::ManifestAssetFolderInferred
+            | Self::ContainerDirectoryRecovered
             | Self::UnindexedRecordsRetained
             | Self::BodyDisplayNameAmbiguous
             | Self::BodyDisplayNameAssumed
@@ -3856,7 +3887,6 @@ impl F3dLossCode {
         }
     }
 
-    /// The shared cross-codec category this loss reports under.
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::FeatureBodyHistoryIncomplete
@@ -3983,6 +4013,7 @@ impl F3dLossCode {
             | Self::CoilTargetMembersAssumed
             | Self::CoilShortControlsAssumed
             | Self::CoilSupportSelectionAssumed
+            | Self::CoilInferredAxisAssumed
             | Self::OperationPoseApplied
             | Self::OperationPosePathOrdinalAssumed
             | Self::OperationPoseVersionAssumed
@@ -4309,6 +4340,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
+            | Self::FeatureExtrudeDirectionByCapsAssumed
+            | Self::FeatureExtrudeOpposedNormalAssumed
             | Self::FeatureExtrudeSpatialProfileStartAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeTargetDirectionAssumed
@@ -4369,6 +4402,7 @@ impl F3dLossCode {
             | Self::FeatureProfileTransitionRegionAssumed
             | Self::FeatureProfilePartsOutlineAssumed
             | Self::FeatureProfileLengthenedLineAssumed
+            | Self::FeatureProfileLineDirectionAssumed
             | Self::FeatureProfileBodyCircleRingsAssumed
             | Self::FeatureSpatialProfileTransitionAssumed
             | Self::DeleteFaceFrameControlsAssumed
@@ -4610,6 +4644,7 @@ impl F3dLossCode {
             | Self::SketchGeometryGroupMemberUnbacklinked
             | Self::DesignBodyBindingUnresolved
             | Self::BodyPresentationOwnerUnresolved
+            | Self::BodyPhysicalMaterialUnresolved
             | Self::PcurveUndecoded => LossTaxonomy::ReferenceGraphNotClosed,
             Self::SketchNameComposedFromFeatureOrdinal
             | Self::FeatureConstructionNameComposed
@@ -4619,6 +4654,7 @@ impl F3dLossCode {
             | Self::DecalPlacementNormalAssumed
             | Self::DecalPlacementOrientationAssumed
             | Self::DecalImageUnresolved
+            | Self::MeshTextureUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
             | Self::FeatureEdgeGroupMembersLost
@@ -4692,6 +4728,7 @@ impl F3dLossCode {
             Self::KernelHeaderMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ManifestMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ManifestAssetFolderInferred => LossTaxonomy::NoncanonicalSourceSyntax,
+            Self::ContainerDirectoryRecovered => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::UnindexedRecordsRetained => LossTaxonomy::RecordNotTyped,
         }
     }
@@ -4700,12 +4737,13 @@ impl F3dLossCode {
     /// from input that breaks the format, with the output kept, pins Warning.
     const fn strict_floor(self) -> Option<Severity> {
         match self {
-            Self::SketchOwnerConflict | Self::DesignIntentUnreadable => Some(Severity::Warning),
+            Self::SketchOwnerConflict
+            | Self::DesignIntentUnreadable
+            | Self::ContainerDirectoryRecovered => Some(Severity::Warning),
             _ => None,
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(
@@ -4717,10 +4755,6 @@ impl F3dLossCode {
         .into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `f3d/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -4734,10 +4768,12 @@ mod tests {
 
     /// The codes that record recovery from input that breaks the format,
     /// with the output kept: sketch geometry whose stored owner joins
-    /// disagree, and Design records that break the Design grammar.
-    const FLOOR_CODES: [F3dLossCode; 2] = [
+    /// disagree, Design records that break the Design grammar, and a ZIP
+    /// whose central directory does not read.
+    const FLOOR_CODES: [F3dLossCode; 3] = [
         F3dLossCode::SketchOwnerConflict,
         F3dLossCode::DesignIntentUnreadable,
+        F3dLossCode::ContainerDirectoryRecovered,
     ];
 
     #[test]
@@ -4761,7 +4797,6 @@ mod tests {
         }
     }
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = F3dLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -4879,6 +4914,7 @@ mod tests {
                 "feature.coil-target-members-assumed",
                 "feature.coil-short-controls-assumed",
                 "feature.coil-support-selection-assumed",
+                "feature.coil-inferred-axis-assumed",
                 "configuration.member-unassigned",
                 "configuration.rule-unbound",
                 "configuration.active-row-unbound",
@@ -5267,6 +5303,8 @@ mod tests {
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
                 "feature.extrude-start-offset-direction-assumed",
+                "feature.extrude-direction-by-caps-assumed",
+                "feature.extrude-opposed-normal-assumed",
                 "feature.extrude-spatial-profile-start-assumed",
                 "feature.extrude-target-offset-assumed",
                 "feature.extrude-target-direction-assumed",
@@ -5327,6 +5365,7 @@ mod tests {
                 "feature.profile-transition-region-assumed",
                 "feature.profile-parts-outline-assumed",
                 "feature.profile-lengthened-line-assumed",
+                "feature.profile-line-direction-assumed",
                 "feature.profile-body-circle-rings-assumed",
                 "feature.spatial-profile-transition-assumed",
                 "feature.delete-face-frame-controls-assumed",
@@ -5462,6 +5501,7 @@ mod tests {
                 "mesh.container-unjoined",
                 "mesh.container-undecoded",
                 "mesh.container-missing",
+                "mesh.texture-unresolved",
                 "mesh.body-unjoined",
                 "mesh.record-unjoined",
                 "mesh.inline-frame-assumed",
@@ -5587,12 +5627,14 @@ mod tests {
                 "brep.header-metadata-unresolved",
                 "source.manifest-metadata-unresolved",
                 "source.manifest-asset-folder-inferred",
+                "container.directory-recovered",
                 "source.unindexed-records-retained",
                 "design.intent-undecoded",
                 "design.intent-unreadable",
                 "design.body-display-name-ambiguous",
                 "design.body-display-name-assumed",
                 "design.body-presentation-owner-unresolved",
+                "design.body-physical-material-unresolved",
                 "work-plane.display-name-ambiguous",
                 "work-plane.display-name-undecoded",
                 "writer.integer-as-real",
@@ -5601,7 +5643,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
@@ -5622,7 +5663,6 @@ mod tests {
         assert_eq!(note.severity, cadmpeg_ir::report::Severity::Warning);
     }
 
-    /// The note builder fixes severity from the codec-specific code.
     #[test]
     fn note_takes_severity_from_the_code() {
         for code in F3dLossCode::ALL {

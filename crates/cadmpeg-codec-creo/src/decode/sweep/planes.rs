@@ -4,15 +4,14 @@
 use super::super::uniqueness::exactly_one;
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
-use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled_model_plane};
+use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 use crate::decode::operation::{ExtrudeExtent, SweepTravel};
 use crate::feature::entity::{FeatureEntityTable, FeatureEntityTableEntry};
 use crate::surface::{
     PlaneEnvelope, PlaneEnvelopeRecord, PositionalCylinderFrame, SurfaceKind,
     SurfaceParameterRecord, SurfaceRow,
 };
-use crate::vecmath::dot;
-use crate::vecmath::unit_length;
+use crate::vecmath::{cross, dot, normalize, unit_length};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -60,6 +59,7 @@ fn feature_local_plane(scan: &ContainerScan, surface_id: u32) -> Result<Option<P
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-10;
 const EPS_SIGNED_LENGTH: f64 = 1.0e-9;
+const CAP_PARALLEL_SINE: f64 = 1.0e-10;
 
 pub(in super::super) fn feature_plane_equations(
     scan: &ContainerScan,
@@ -96,9 +96,6 @@ pub(in super::super) fn feature_plane_equations(
 
 pub(in super::super) type FeatureOutlinePlane = (u32, [f64; 3], [f64; 3]);
 
-/// Resolve one uniquely identified plane row to one unambiguous placed plane
-/// equation. The equation may be carried by one outline and one positional
-/// frame; both carriers are valid only when they agree on origin and normal.
 pub(in super::super) fn feature_outline_plane(
     scan: &ContainerScan,
     feature_id: u32,
@@ -150,9 +147,6 @@ pub(in super::super) fn feature_outline_plane(
     Some((surface_id, plane.origin, plane.normal()))
 }
 
-/// Collect every same-feature plane row only when all rows have complete,
-/// unambiguous placed equations. Partial collections cannot establish ordered
-/// caps.
 pub(in super::super) fn feature_outline_planes(
     scan: &ContainerScan,
     feature_id: u32,
@@ -287,21 +281,19 @@ fn cylinder_frame_agrees_with_model(
     dot(radial, radial).sqrt() <= EPS_CYLINDER_CARRIER * scale
 }
 
-pub(super) fn ordered_parallel_cap_extent(
+/// The direction and the distance from plane `start` to plane `end`, when the
+/// sine between their normals is at most `parallel_sine` and they are apart.
+pub(in crate::decode) fn plane_travel(
     start: PlaneEquation,
     end: PlaneEquation,
-) -> Option<(ExtrudeExtent, [f64; 3])> {
-    let start = canonical_plane(start)?;
-    let end = canonical_plane(end)?;
-    start
-        .normal
-        .into_iter()
-        .zip(end.normal)
-        .all(|(left, right)| (left - right).abs() <= EPS_AXIS_ALIGNMENT)
-        .then_some(())?;
+    parallel_sine: f64,
+) -> Option<([f64; 3], NonZeroLength)> {
+    let normal = normalize(start.normal)?;
+    let tilt = cross(normal, normalize(end.normal)?);
+    (dot(tilt, tilt).sqrt() <= parallel_sine).then_some(())?;
     let signed_length = dot(
         std::array::from_fn(|axis| end.origin[axis] - start.origin[axis]),
-        start.normal,
+        normal,
     );
     let scale = start
         .origin
@@ -311,11 +303,17 @@ pub(super) fn ordered_parallel_cap_extent(
         .fold(1.0, f64::max);
     (signed_length.abs() > EPS_SIGNED_LENGTH * scale).then_some(())?;
     Some((
-        ExtrudeExtent::OneSided(NonZeroLength::new(signed_length.abs())?),
-        start
-            .normal
-            .map(|component| component * signed_length.signum()),
+        normal.map(|component| component * signed_length.signum()),
+        NonZeroLength::new(signed_length.abs())?,
     ))
+}
+
+pub(super) fn ordered_parallel_cap_extent(
+    start: PlaneEquation,
+    end: PlaneEquation,
+) -> Option<(ExtrudeExtent, [f64; 3])> {
+    let (direction, length) = plane_travel(start, end, CAP_PARALLEL_SINE)?;
+    Some((ExtrudeExtent::OneSided(length), direction))
 }
 
 /// The one table of a feature that names ordered extrusion caps, with its start
@@ -340,11 +338,8 @@ fn ordered_cap_table<'a>(
     )
 }
 
-/// The two model corners of an envelope, with the coordinates that it stores.
 type StoredCorners = [[Option<f64>; 3]; 2];
 
-/// The one standard envelope that `envelopes` state for a surface: its two model
-/// corners, and on which axes they are equal.
 fn standard_envelope<'a>(
     surface_id: u32,
     envelopes: impl IntoIterator<Item = &'a PlaneEnvelopeRecord>,
@@ -362,7 +357,6 @@ fn standard_envelope<'a>(
     }
 }
 
-/// The stored model box of one plane of a feature.
 struct PlaneBox {
     corners: [[f64; 3]; 2],
     /// Whether the two corners are equal on each axis, when the stored scalars
@@ -371,8 +365,6 @@ struct PlaneBox {
 }
 
 impl PlaneBox {
-    /// Reads the box of a surface that `rows` state once, as a plane of the
-    /// feature, and that has one complete standard envelope in `envelopes`.
     fn read<'a>(
         feature_id: u32,
         surface_id: u32,
@@ -388,7 +380,6 @@ impl PlaneBox {
         })
     }
 
-    /// Reads the box from the visible and the nonvisible records together.
     fn read_retained(scan: &ContainerScan, feature_id: u32, surface_id: u32) -> Option<Self> {
         Self::read(
             feature_id,
@@ -404,18 +395,15 @@ impl PlaneBox {
         )
     }
 
-    /// The axis on which the box is flat, when there is exactly one.
     fn held_axis(&self) -> Option<usize> {
         exactly_one((0..3).filter(|&axis| self.equal[axis] == Some(true)))
     }
 
-    /// Whether the plane contains the direction of `axis`.
     fn runs_along(&self, axis: usize) -> bool {
         self.equal[axis] == Some(false) && self.equal.contains(&Some(true))
     }
 }
 
-/// An axis-aligned model box around stored corners.
 struct Bounds {
     low: [f64; 3],
     high: [f64; 3],
@@ -441,8 +429,6 @@ impl Bounds {
     }
 }
 
-/// The stored frame of a cylinder of a feature that has one row and one
-/// parameter record, when the model surface agrees with it.
 fn feature_cylinder_frame(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -457,10 +443,6 @@ fn feature_cylinder_frame(
     cylinder_frame_agrees_with_model(ir, surface_id, &frame, source_carriers).then_some(frame)
 }
 
-/// A model point of the start cap of an ordered extrusion.
-///
-/// The stored envelope of the class-204 cap gives it when it is flat across the
-/// `travel`. Otherwise the model plane of the cap does.
 pub(in super::super) fn start_cap_point(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -484,12 +466,6 @@ pub(in super::super) fn start_cap_point(
     Ok(plane.map(|plane| plane.origin))
 }
 
-/// The travel that a trimmed end cap still proves in a class-29 table with one
-/// linked side and one own cylinder.
-///
-/// The envelope of the end cap can collapse to an edge. The stored frame of the
-/// end plane and the cylinder must then agree with the complete start cap, each
-/// without the other.
 fn trimmed_end_cap_travel(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -555,12 +531,6 @@ fn trimmed_end_cap_travel(
     Ok(travel())
 }
 
-/// The travel between two complete parallel caps, given as their corners.
-///
-/// The caps give the direction and the length when their transverse corners
-/// match, or when a nonvisible side plane inside both caps joins them. Caps that
-/// a later feature trimmed need another side as a witness, and then give only
-/// the direction.
 fn cap_pair_travel(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -704,8 +674,6 @@ fn cap_pair_travel(
     Some((Some(extent), direction))
 }
 
-/// Whether a side without a section source is neither a cylinder nor, in a
-/// class-29 table, an extrusion of the feature.
 fn has_unsupported_side(scan: &ContainerScan, feature_id: u32, table: &FeatureEntityTable) -> bool {
     table
         .entries
@@ -724,7 +692,6 @@ fn has_unsupported_side(scan: &ContainerScan, feature_id: u32, table: &FeatureEn
         })
 }
 
-/// The travel that the stored envelopes of the ordered caps prove.
 fn retained_cap_travel(
     scan: &ContainerScan,
     ir: &CadIr,

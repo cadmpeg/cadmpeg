@@ -84,7 +84,6 @@ impl<'a> StateRows<'a> {
             .map(|binding| binding.carrier)
     }
 
-    /// The one plane or cylinder row of a face's surface.
     pub(crate) fn carrier(&self, face: i64) -> Option<Carrier<'a>> {
         self.surface_carrier(self.surface(face)?)
     }
@@ -98,7 +97,6 @@ impl<'a> StateRows<'a> {
         }
     }
 
-    /// The one plane, cylinder or cone row of a face's surface.
     pub(crate) fn moving_carrier(&self, face: i64) -> Option<Carrier<'a>> {
         if let Some(carrier) = self.carrier(face) {
             return Some(carrier);

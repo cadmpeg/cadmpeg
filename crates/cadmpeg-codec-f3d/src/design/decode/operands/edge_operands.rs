@@ -28,7 +28,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// Record offsets of one stream, sorted.
 #[derive(Default)]
 struct RecordLimits {
     /// Offsets of the records that end the operand of a terminal group member.
@@ -39,7 +38,6 @@ struct RecordLimits {
 }
 
 impl RecordLimits {
-    /// The first of `offsets` after `start`.
     fn first_after(offsets: &[u64], start: u64) -> Option<u64> {
         offsets
             .get(offsets.partition_point(|offset| *offset <= start))
@@ -47,7 +45,6 @@ impl RecordLimits {
     }
 }
 
-/// The record limits of each stream.
 fn record_limits<'a>(
     headers: &'a [DesignRecordHeader],
     scopes: &'a [DesignParameterScope],
@@ -75,7 +72,6 @@ fn record_limits<'a>(
     limits
 }
 
-/// Decode edge-recipe operand frames named by edge-selecting feature scopes.
 pub(crate) fn decode_edge_operands(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -279,6 +275,11 @@ pub(crate) fn decode_edge_operands(
     Ok(out)
 }
 
+/// The id of the corner operand at `offset` of the native stream `stream`.
+pub(crate) fn treatment_vertex_operand_id(stream: &str, offset: u64) -> String {
+    format!("{stream}:edge-treatment-vertex-operand#{offset}")
+}
+
 /// Decode vertex-recipe members retained inside edge-treatment groups.
 pub(crate) fn decode_edge_treatment_vertex_operands(
     scan: &ContainerScan,
@@ -348,11 +349,7 @@ pub(crate) fn decode_edge_treatment_vertex_operands(
             };
 
             out.push(DesignEdgeTreatmentVertexOperand {
-                id: design_record_id(
-                    stream,
-                    ":edge-treatment-vertex-operand#",
-                    header.byte_offset,
-                ),
+                id: treatment_vertex_operand_id(stream, header.byte_offset),
                 scope_record_index: scope.record_index,
                 scope_reference_ordinal,
                 group_record_index: group.record_index,
@@ -365,7 +362,6 @@ pub(crate) fn decode_edge_treatment_vertex_operands(
     Ok(out)
 }
 
-/// Bind persistent subentity candidates carried by decoded vertex recipes.
 pub(crate) fn bind_vertex_recipe_candidates(
     scopes: &mut [DesignParameterScope],
     tags: &[PersistentSubentityTag],
@@ -388,7 +384,6 @@ pub(crate) fn bind_vertex_recipe_candidates(
     }
 }
 
-/// Bind active fallback candidates for edge-treatment corner recipes.
 pub(crate) fn bind_edge_treatment_vertex_candidates(
     operands: &mut [DesignEdgeTreatmentVertexOperand],
     tags: &[PersistentSubentityTag],
@@ -400,8 +395,6 @@ pub(crate) fn bind_edge_treatment_vertex_candidates(
     }
 }
 
-/// Whether a feature family owns edge-recipe operands directly or through a
-/// counted construction-operand group.
 pub(crate) fn has_edge_recipe_operands(
     kind: &crate::records::feature::scope::DesignFeatureKind,
 ) -> bool {
@@ -445,8 +438,6 @@ pub(crate) fn is_surface_untrim_face_group(
         && group.role() == DesignOperandRole::ROLE_0X9
 }
 
-/// Indexed-record distance from an edge-recipe primary record to its terminal
-/// record for the owning consumer.
 pub(crate) fn edge_recipe_terminal_delta(
     kind: &crate::records::feature::scope::DesignFeatureKind,
 ) -> u32 {
@@ -459,7 +450,6 @@ pub(crate) fn edge_recipe_terminal_delta(
     }
 }
 
-/// The two-clause tail of an edge recipe of a `kind` scope.
 pub(crate) fn two_clause_recipe_structure(
     kind: &crate::records::feature::scope::DesignFeatureKind,
     program: &[i32],
@@ -480,8 +470,6 @@ pub(crate) fn two_clause_recipe_structure(
     )
 }
 
-/// Whether `delta` is an admitted indexed-record distance from an edge-recipe
-/// primary record to its terminal record for `kind`.
 pub(crate) fn edge_recipe_terminal_delta_admitted(
     kind: &crate::records::feature::scope::DesignFeatureKind,
     delta: u32,
@@ -490,7 +478,6 @@ pub(crate) fn edge_recipe_terminal_delta_admitted(
     delta == edge_recipe_terminal_delta(kind) || (matches!(kind, Kind::WorkPlane) && delta == 5)
 }
 
-/// Decode persistent selection identities named by Fillet and Chamfer groups.
 pub(crate) fn decode_edge_identity_operands(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],

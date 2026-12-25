@@ -11,6 +11,8 @@ use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::dialect::DialectMatch;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::eval::edge_range::conic_angle_within;
+use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -55,8 +57,6 @@ pub(crate) fn cgm_source_key(
     })
 }
 
-/// Note `key`'s exactness and, unless the decoder derived it, its provenance.
-/// The decode keeps only provenance it can place in a stream of the file.
 pub(crate) fn annotate(
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     key: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
@@ -80,20 +80,34 @@ pub(crate) fn annotate(
     )
 }
 
-/// Removes the topology and the pcurves of a trial that the route does not
-/// keep. The carriers that the trial added differ by route.
-pub(crate) fn clear_trial_topology(ir: &mut CadIr) {
-    ir.geometry.bodies.clear();
-    ir.geometry.regions.clear();
-    ir.geometry.shells.clear();
-    ir.geometry.faces.clear();
-    ir.geometry.loops.clear();
-    ir.geometry.coedges.clear();
-    ir.geometry.edges.clear();
-    ir.geometry.pcurves.clear();
+/// Adds topology to a copy of the model, and keeps the copy when `transfer`
+/// completes and the result is admissible.
+///
+/// `None` leaves the model and its annotations as they were, so a route can
+/// read its source carriers for a simpler result.
+pub(crate) fn try_topology<T>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    pending_unknowns: &[UnknownRecord],
+    transfer: impl FnOnce(
+        &mut CadIr,
+        &mut AnnotationBuilder<cadmpeg_ir::annotations::TransactionStorage>,
+    ) -> Result<Option<T>, cadmpeg_core::CodecError>,
+) -> Result<Option<T>, cadmpeg_core::CodecError> {
+    let mut trial = ir.clone();
+    let mut trial_annotations = annotations.copy_transaction();
+    let Some(transferred) = transfer(&mut trial, &mut trial_annotations)? else {
+        return Ok(None);
+    };
+    if !neutral_model_is_admissible(ctx, &mut trial, pending_unknowns)? {
+        return Ok(None);
+    }
+    *ir = trial;
+    *annotations = trial_annotations.into_retained();
+    Ok(Some(transferred))
 }
 
-/// One give-up for each face, undecoded for `cause` under `code`.
 pub(crate) fn give_up_faces<F: Into<cadmpeg_ir::ids::Identity>>(
     faces: impl IntoIterator<Item = F>,
     code: CatiaLossCode,
@@ -110,11 +124,6 @@ pub(crate) fn give_up_faces<F: Into<cadmpeg_ir::ids::Identity>>(
     })
 }
 
-/// Judge one candidate neutral model after canonicalizing arena order.
-///
-/// Matches [`DecodeResult::new`](cadmpeg_ir::codec::DecodeResult::new), which
-/// sorts arenas by entity id before a document leaves the codec. Admission uses
-/// [`cadmpeg_ir::CATIA_ADMISSION`], not full final-document validation.
 pub(crate) fn neutral_model_is_admissible(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
@@ -129,11 +138,6 @@ pub(crate) fn neutral_model_is_admissible(
     )
 }
 
-/// Judge one candidate neutral model as [`neutral_model_is_admissible`] does.
-///
-/// `None` admits the model. Otherwise return the faces that the findings name
-/// through their boundary, geometry, or owners. A finding on another entity
-/// names no face.
 pub(crate) fn inadmissible_faces(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
@@ -215,14 +219,12 @@ pub(crate) fn inadmissible_faces(
     ))
 }
 
-/// One curve or surface carrier identity.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Carrier<'a> {
     Curve(&'a str),
     Surface(&'a str),
 }
 
-/// Resolved curve and surface carrier identities.
 #[derive(Default)]
 struct ResolvedCarriers<'a> {
     curves: HashSet<&'a str>,
@@ -245,8 +247,6 @@ impl<'a> ResolvedCarriers<'a> {
     }
 }
 
-/// Carriers a surface construction reads before it resolves its owner, or
-/// `None` when the construction never resolves one.
 fn surface_construction_reads(
     definition: &ProceduralSurfaceDefinition,
 ) -> Option<Vec<Carrier<'_>>> {
@@ -273,8 +273,6 @@ fn surface_construction_reads(
     }
 }
 
-/// Carriers a curve construction reads before it resolves its owner, or
-/// `None` when the construction never resolves one.
 fn curve_construction_reads(definition: &ProceduralCurveDefinition) -> Option<Vec<Carrier<'_>>> {
     match definition {
         ProceduralCurveDefinition::Exact { .. } | ProceduralCurveDefinition::Helix(_) => {
@@ -303,8 +301,6 @@ fn curve_construction_reads(definition: &ProceduralCurveDefinition) -> Option<Ve
     }
 }
 
-/// The unique carrier of each construction identity, or `None` when several
-/// carriers name it.
 fn unique_owners<'a, K: Eq + std::hash::Hash>(
     carriers: impl IntoIterator<Item = (Option<K>, Carrier<'a>)>,
 ) -> HashMap<K, Option<Carrier<'a>>> {
@@ -315,13 +311,6 @@ fn unique_owners<'a, K: Eq + std::hash::Hash>(
     )
 }
 
-/// Carriers that are solved, or that a construction resolves from resolved
-/// carriers.
-///
-/// A construction resolves its unique owning carrier once every carrier it
-/// reads is resolved. This is the least fixed point of that rule; each
-/// construction is checked when it is first seen and again only when a
-/// carrier it reads becomes resolved.
 fn resolved_carriers(ir: &CadIr) -> ResolvedCarriers<'_> {
     let mut resolved = ResolvedCarriers::default();
     for curve in &ir.geometry.curves {
@@ -399,10 +388,6 @@ fn resolved_carriers(ir: &CadIr) -> ResolvedCarriers<'_> {
     resolved
 }
 
-/// Identities of the curve and surface carriers the transfer left unresolved.
-///
-/// A carrier is one record instance, so a report about them names the
-/// identities, not only how many there are.
 fn unresolved_carrier_ids(ir: &CadIr) -> (Vec<&str>, Vec<&str>) {
     let ResolvedCarriers {
         curves: resolved_curves,
@@ -444,14 +429,12 @@ fn unresolved_carrier_ids(ir: &CadIr) -> (Vec<&str>, Vec<&str>) {
     (curves, surfaces)
 }
 
-/// How many curve and surface carriers the transfer left unresolved.
 #[cfg(test)]
 fn unresolved_carrier_counts(ir: &CadIr) -> (usize, usize) {
     let (curves, surfaces) = unresolved_carrier_ids(ir);
     (curves.len(), surfaces.len())
 }
 
-/// The sentence naming one carrier kind, or nothing when none is unresolved.
 fn carrier_clause<'a>(kind: &'a str, ids: &'a [&str]) -> impl std::fmt::Display + 'a {
     struct Clause<'a> {
         kind: &'a str,
@@ -551,6 +534,11 @@ pub(crate) fn ordered_range(range: [f64; 2]) -> [f64; 2] {
         [range[1], range[0]]
     }
 }
+
+/// The distance from its circle within which an end or the middle of an arc
+/// lies on it.
+const CIRCLE_BRANCH_TOLERANCE: f64 = 2e-3;
+
 #[derive(Clone, Copy)]
 pub(crate) struct CircleParameterRangeFromSurfaceBranchInputs<'input0> {
     pub(crate) surface: &'input0 SurfaceGeometry,
@@ -580,48 +568,20 @@ pub(crate) fn circle_parameter_range_from_surface_branch(
         pcurve_direction,
     } = inputs;
 
-    if !center.is_finite()
-        || !start.is_finite()
-        || !end.is_finite()
-        || !axis.is_finite()
-        || !ref_direction.is_finite()
-        || !radius.is_finite()
-        || radius <= 0.0
-    {
+    let Ok(circle) = CircleCurve::try_new(center, axis, ref_direction, radius) else {
         return Ok(None);
-    }
-    let tangent = axis.cross(ref_direction);
-    if !tangent.is_finite()
-        || tangent.x.hypot(tangent.y).hypot(tangent.z) == 0.0
-        || ref_direction
-            .x
-            .hypot(ref_direction.y)
-            .hypot(ref_direction.z)
-            == 0.0
-    {
-        return Ok(None);
-    }
-    let angle = |point: Point3| {
-        let offset = point.vector_from(center);
-        offset.dot(tangent).atan2(offset.dot(ref_direction))
     };
-    let start = angle(start);
-    let end = angle(end);
-    if !start.is_finite() || !end.is_finite() {
+    let circle = SolvedCurveGeometry::Circle(circle);
+    let angle = |point| conic_angle_within(&circle, point, CIRCLE_BRANCH_TOLERANCE);
+    let (Some(start), Some(end)) = (angle(start), angle(end)) else {
         return Ok(None);
-    }
+    };
     let short_end = unwrap_angle(end, start);
-    if !short_end.is_finite() {
-        return Ok(None);
-    }
     let delta = short_end - start;
-    if !delta.is_finite() || delta == 0.0 {
+    if delta == 0.0 {
         return Ok(None);
     }
     let long_end = short_end - delta.signum() * std::f64::consts::TAU;
-    if !long_end.is_finite() {
-        return Ok(None);
-    }
     let (pcurve_origin, pcurve_direction) = (pcurve_origin.as_raw(), pcurve_direction.as_raw());
     let midpoint_uv = Point2::new(
         pcurve_origin.u + 0.5 * pcurve_direction.u,
@@ -638,21 +598,13 @@ pub(crate) fn circle_parameter_range_from_surface_branch(
         return Ok(None);
     };
     let surface_midpoint = surface_midpoint.get();
+    let tangent = axis.cross(ref_direction);
     let mut candidates = [short_end, long_end].into_iter().filter(|end| {
         let parameter = 0.5 * (start + end);
-        if !parameter.is_finite() {
-            return false;
-        }
-        let circle_midpoint = Point3::new(
-            center.x + radius * (parameter.cos() * ref_direction.x + parameter.sin() * tangent.x),
-            center.y + radius * (parameter.cos() * ref_direction.y + parameter.sin() * tangent.y),
-            center.z + radius * (parameter.cos() * ref_direction.z + parameter.sin() * tangent.z),
-        );
-        if !circle_midpoint.is_finite() {
-            return false;
-        }
-        let distance_squared = circle_midpoint.distance_squared(surface_midpoint);
-        distance_squared.is_finite() && distance_squared.sqrt() <= 2e-3
+        let circle_midpoint = center
+            .translated(ref_direction, radius * parameter.cos())
+            .translated(tangent, radius * parameter.sin());
+        circle_midpoint.distance(surface_midpoint) <= CIRCLE_BRANCH_TOLERANCE
     });
     let Some(end) = candidates.next() else {
         return Ok(None);
@@ -660,10 +612,9 @@ pub(crate) fn circle_parameter_range_from_surface_branch(
     if candidates.next().is_some() {
         return Ok(None);
     }
-    Ok((end.is_finite() && end != start).then_some([start, end]))
+    Ok(Some([start, end]))
 }
 
-/// Counts of each typed analytic surface kind decoded.
 #[derive(Debug, Default)]
 pub(crate) struct TypedCounts {
     pub(crate) plane: usize,
@@ -690,7 +641,6 @@ impl TypedCounts {
     }
 }
 
-/// Counts used to account for decoded geometry and topology populations.
 pub(crate) struct GeometryReportCounts {
     pub(crate) face_local_freeform: usize,
     pub(crate) unbound_revolution: usize,
@@ -853,7 +803,6 @@ pub(crate) fn build_geometry_report(
     }
 }
 
-/// The returned classes are the ones the retained payload holds undecoded.
 pub(crate) fn build_metadata_fallback(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -870,11 +819,6 @@ pub(crate) fn build_metadata_fallback(
     let mut annotations = AnnotationBuilder::new();
     let mut unknowns = Vec::new();
 
-    // Preserve the reconstructed BREP stream, or the whole file when the scan
-    // recovered no stream, as an unknown passthrough so no source byte is
-    // dropped. A container-only decode transfers no model, so this record is
-    // the only place the payload survives. The BREP stream holds model
-    // content; the whole file holds model and design content.
     let (bytes, stream, key, untyped) = match scan.brep.as_ref() {
         Some(brep) => (
             brep.as_slice(),
@@ -943,9 +887,6 @@ pub(crate) fn preserve_raw_payload(
     Ok(unknowns.len() - 1)
 }
 
-/// Attribute typed carrier views to the preserved payload when CATIA's binding
-/// layer was not recovered. The raw payload is their byte-backed owner; this
-/// avoids inventing topology or procedural relationships.
 pub(crate) fn link_payload_carriers(
     ir: &CadIr,
     payload: &mut UnknownRecord,
@@ -970,8 +911,6 @@ pub(crate) fn link_payload_carriers(
     Ok(())
 }
 
-/// The note that a part without a boundary representation has. A product has
-/// none, because its components store the bodies.
 pub(crate) fn absent_boundary_note(
     scan: &ContainerScan,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
@@ -1012,8 +951,6 @@ pub(crate) fn build_container_report(scan: &ContainerScan) -> DecodeBody {
     }
 }
 
-/// `value` moved by whole turns to its place nearest `reference`. A value half
-/// a turn away stands below it.
 pub(crate) fn unwrap_angle(value: f64, reference: f64) -> f64 {
     let nearest = nearest_turn(value, reference, std::f64::consts::TAU);
     if nearest - reference >= std::f64::consts::PI {
@@ -1083,6 +1020,7 @@ mod route_tests {
         circle_parameter_range_from_surface_branch, neutral_model_is_admissible,
         rational_pcurve_arc, unresolved_carrier_counts,
     };
+    use crate::test_support::test_geometry::{self, line_curve};
 
     use cadmpeg_ir::document::CadIr;
 
@@ -1176,14 +1114,7 @@ mod route_tests {
     #[test]
     fn surface_circle_branch_preserves_tiny_nonzero_sweep() {
         let sweep = 1e-200_f64;
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        ));
+        let surface = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
         let range = crate::test_support::with_service_context(|ctx| {
             circle_parameter_range_from_surface_branch(
                 ctx,
@@ -1209,14 +1140,7 @@ mod route_tests {
 
     #[test]
     fn surface_circle_branch_rejects_nonfinite_or_degenerate_inputs() {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        ));
+        let surface = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
         let args = || {
             (
                 Point3::new(0.0, 0.0, 0.0),
@@ -1327,8 +1251,6 @@ mod route_tests {
         assert!(!is_admissible(&mut invalid));
     }
 
-    /// A finding of a check outside the admission set does not drop a
-    /// candidate.
     #[test]
     fn neutral_model_admissibility_ignores_findings_outside_its_checks() {
         let mut ir = cadmpeg_test_support::admissibility::rejected_outside_admission("catia:test")
@@ -1336,7 +1258,6 @@ mod route_tests {
         assert!(is_admissible(&mut ir));
     }
 
-    /// Phase 5 freeze: shared builders must match the CATIA admission gate.
     #[test]
     fn phase5_freeze_shared_admissibility_fixtures() {
         let mut accepted = cadmpeg_test_support::admissibility::accepted_empty();
@@ -1357,13 +1278,10 @@ mod route_tests {
             ir.geometry.curves.push(Curve {
                 parameter_range: None,
                 id: CurveId::mint(format!("catia:test:curve#{key}")).expect("identity grammar"),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        Point3::new(0.0, 0.0, f64::from(key)),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid LineCurve fixture"),
-                )),
+                geometry: line_curve(
+                    Point3::new(0.0, 0.0, f64::from(key)),
+                    Vector3::new(1.0, 0.0, 0.0),
+                ),
                 source_object: None,
             });
         }
@@ -1399,7 +1317,6 @@ mod route_tests {
     }
 
     #[test]
-    // These checked constructors must accept the explicit test fixtures.
     fn neutral_model_admissibility_includes_pending_unknown_records() {
         let record_id = UnknownId::mint("catia:test:unknown#0").expect("identity grammar");
         let mut ir = CadIr::empty();
@@ -1599,14 +1516,7 @@ mod route_tests {
             }
             ir
         };
-        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid plane fixture"),
-        ));
+        let plane = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
         assert_eq!(unresolved_carrier_counts(&chain(plane)), (0, 0));
         let unknown = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
         assert_eq!(unresolved_carrier_counts(&chain(unknown)), (0, CHAIN + 1));

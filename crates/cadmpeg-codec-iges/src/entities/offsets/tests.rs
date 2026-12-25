@@ -31,7 +31,6 @@ const EPS_OFFSET_ENDPOINT_MATCH: f64 = 1.0e-9;
 const EPS_SOURCE_PARAMETER_DOMAIN: f64 = 1.0e-12;
 const EPS_PLACED_OFFSET: f64 = 1.0e-12;
 
-/// The position of the point `id` of `result`.
 #[track_caller]
 fn point_position(result: &cadmpeg_ir::codec::DecodeResult, id: &str) -> Point3 {
     result
@@ -45,9 +44,6 @@ fn point_position(result: &cadmpeg_ir::codec::DecodeResult, id: &str) -> Point3 
         .get()
 }
 
-/// Asserts that the curve `id` is the exact degree-one offset from (0, 1, 0)
-/// to (10, 3, 0) over [0, 10], and returns the range that its construction
-/// retains.
 #[track_caller]
 fn exact_offset_range<'a>(
     result: &'a cadmpeg_ir::codec::DecodeResult,
@@ -71,8 +67,6 @@ fn exact_offset_range<'a>(
     definition.range().as_ref()
 }
 
-/// Asserts the control points of the offset carrier of the line that `bytes`
-/// offsets.
 #[track_caller]
 fn assert_offset_line_controls(bytes: Vec<u8>, controls: &[Point3]) {
     let result = decode(bytes);
@@ -245,13 +239,13 @@ fn offset_source_range_uses_the_unique_curve_endpoint_match() {
 
     let source = &ir.geometry.curves[0];
     assert_eq!(
-        crate::test_support::with_service_context(&[], |ctx| super::source_parameter_range(
-            ctx,
-            &ir,
-            &source_id,
-            source.geometry.solved().expect("solved carrier"),
-            EPS_OFFSET_ENDPOINT_MATCH,
-        ))
+        crate::test_support::with_service_context(&[], |ctx| super::CompositeIndex::from_ir(&ir)
+            .vertex_checked_range(
+                ctx,
+                &source_id,
+                source.geometry.solved().expect("solved carrier"),
+                EPS_OFFSET_ENDPOINT_MATCH,
+            ))
         .expect("source parameter selection")
         .map(FiniteVector::get),
         Some([0.0, 2.0])
@@ -562,7 +556,6 @@ fn decode_solves_a_polynomial_coordinate_function_offset() {
     assert_valid_model(result.ir());
 }
 
-/// The ids in the `dropped=[..]` list of a `record.unreadable` message.
 fn dropped_ids(message: &str) -> Vec<&str> {
     message
         .split("dropped=[")
@@ -621,7 +614,6 @@ fn an_offset_of_a_source_that_no_pass_projects_keeps_its_own_charge() {
         .iter()
         .find(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
         .unwrap();
-    // A Type 134 source is a valid entity that no pass projects.
     assert_eq!(
         given_up.code,
         cadmpeg_ir::unknown::part::record_undecoded_kind()

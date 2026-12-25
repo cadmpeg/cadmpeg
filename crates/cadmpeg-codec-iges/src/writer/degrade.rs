@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::without_faces_and_bodies;
+use cadmpeg_ir::codec::write::{without_faces_and_bodies, NamedOutside};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
@@ -16,23 +16,39 @@ use cadmpeg_ir::CadIr;
 use super::Synthesis;
 use crate::loss::IgesLossCode;
 
-/// A failed write and the records whose removal the failure asks for.
 #[derive(Debug)]
 pub(super) struct Unwritten {
     pub(super) error: CodecError,
     pub(super) records: BTreeSet<String>,
+    /// The failures of further faces that the same step found. Each stands
+    /// whether or not the records of the others go.
+    pub(super) also: Vec<Self>,
 }
 
 impl From<CodecError> for Unwritten {
     fn from(error: CodecError) -> Self {
-        Self {
-            error,
-            records: BTreeSet::new(),
-        }
+        Self::of(error, BTreeSet::new())
     }
 }
 
 impl Unwritten {
+    /// The one failure `error`, which asks for the removal of `records`.
+    pub(super) fn of(error: CodecError, records: BTreeSet<String>) -> Self {
+        Self {
+            error,
+            records,
+            also: Vec::new(),
+        }
+    }
+
+    /// The first of `failures` with the others; `None` where there is none.
+    pub(super) fn together(failures: Vec<Self>) -> Option<Self> {
+        let mut failures = failures.into_iter();
+        let mut first = failures.next()?;
+        first.also.extend(failures);
+        Some(first)
+    }
+
     /// Names `id` when no inner step named a record.
     pub(super) fn or_naming(mut self, id: &str) -> Self {
         if self.records.is_empty() {
@@ -42,8 +58,6 @@ impl Unwritten {
     }
 }
 
-/// Runs the step that writes the record `id`. A failure that names no record
-/// names `id`.
 pub(super) fn named<T>(
     id: &str,
     step: impl FnOnce() -> Result<T, Unwritten>,
@@ -51,12 +65,10 @@ pub(super) fn named<T>(
     step().map_err(|unwritten| unwritten.or_naming(id))
 }
 
-/// The failure of the record `id`.
 pub(super) fn naming(id: &str) -> impl FnOnce(CodecError) -> Unwritten + '_ {
     move |error| Unwritten::from(error).or_naming(id)
 }
 
-/// An error that no smaller output avoids.
 pub(super) fn ends_the_write(error: &CodecError) -> bool {
     matches!(
         error,
@@ -68,7 +80,8 @@ pub(super) fn ends_the_write(error: &CodecError) -> bool {
 /// written as unjoined trimmed surfaces. Each time the write fails, drops the
 /// faces, else the bodies, that use a record the failure names, else the
 /// curves and surfaces it names that no face or body uses, and synthesizes
-/// again; when the failure names none, writes the empty file.
+/// again; when the failure names none, writes the empty file. The faces that
+/// one step refuses go together, each with its own reason.
 pub(super) fn synthesize_dropping(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -78,6 +91,8 @@ pub(super) fn synthesize_dropping(
     let mut document = Cow::Borrowed(ir);
     let mut dropped = Vec::new();
     let mut split_bodies = BTreeMap::new();
+    // Each turn changes only the geometry of `document`.
+    let mut outside = None;
     loop {
         if let Some((unjoined, mut notes, mut sources)) =
             super::unjoined::unjoined_open_shells(&document, version)
@@ -96,7 +111,8 @@ pub(super) fn synthesize_dropping(
             Err(unwritten) if ends_the_write(&unwritten.error) => return Err(unwritten.error),
             Err(unwritten) => unwritten,
         };
-        let culprits = Culprits::named(&Uses::new(&document), &unwritten.records);
+        let mut further = unwritten.also.len();
+        let (mut culprits, mut notes) = Culprits::of(&document, &unwritten, further);
         if culprits.faces.is_empty() && culprits.bodies.is_empty() {
             let Some((smaller, mut notes)) = without_free_carriers(&document, &unwritten) else {
                 return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
@@ -105,17 +121,20 @@ pub(super) fn synthesize_dropping(
             document = Cow::Owned(smaller);
             continue;
         }
-        let smaller = without_faces_and_bodies(
-            &document,
-            &culprits.faces.iter().map(String::as_str).collect(),
-            &culprits.bodies.iter().map(String::as_str).collect(),
-        )?;
+        let mut smaller = culprits.dropped_from(&document, &mut outside)?;
+        // The trimmed surfaces of a document without B-rep topology pass other
+        // checks, so no face that is checked there goes with the others here.
+        while further > 0 && !super::has_brep_topology(&smaller) {
+            further /= 2;
+            (culprits, notes) = Culprits::of(&document, &unwritten, further);
+            smaller = culprits.dropped_from(&document, &mut outside)?;
+        }
         if smaller.geometry.faces.len() == document.geometry.faces.len()
             && smaller.geometry.bodies.len() == document.geometry.bodies.len()
         {
             return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
         }
-        dropped.extend(culprits.losses(&unwritten.error));
+        dropped.append(&mut notes);
         document = Cow::Owned(smaller);
     }
 }
@@ -174,8 +193,6 @@ fn without_free_carriers(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Ve
     Some((smaller, notes))
 }
 
-/// The last step: every body goes, with each record that no body uses, and
-/// the file holds what remains outside the geometry.
 fn empty_file(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -203,7 +220,6 @@ fn empty_file(
     Ok(synthesis)
 }
 
-/// The geometry records that no body uses, sorted.
 fn free_records(ir: &CadIr) -> BTreeSet<&str> {
     let uses = Uses::new(ir);
     let geometry = &ir.geometry;
@@ -225,13 +241,45 @@ fn free_records(ir: &CadIr) -> BTreeSet<&str> {
         .collect()
 }
 
-/// The faces or bodies that one failed write needs.
 struct Culprits {
     faces: BTreeSet<String>,
     bodies: BTreeSet<String>,
 }
 
 impl Culprits {
+    /// What the failure `unwritten` and the first `further` of the others it
+    /// found ask to drop, with a loss for each record. A face that two failures
+    /// ask for goes with the reason of the first.
+    fn of(ir: &CadIr, unwritten: &Unwritten, further: usize) -> (Self, Vec<LossNote>) {
+        let uses = Uses::new(ir);
+        let mut culprits = Self::named(&uses, &unwritten.records);
+        let mut notes = culprits.losses(&unwritten.error).collect::<Vec<_>>();
+        if !culprits.faces.is_empty() {
+            for other in unwritten.also.iter().take(further) {
+                let mut others = Self::named(&uses, &other.records);
+                others.faces.retain(|face| !culprits.faces.contains(face));
+                others.bodies.clear();
+                notes.extend(others.losses(&other.error));
+                culprits.faces.append(&mut others.faces);
+            }
+        }
+        (culprits, notes)
+    }
+
+    /// `ir` without these faces and bodies.
+    fn dropped_from(
+        &self,
+        ir: &CadIr,
+        outside: &mut Option<NamedOutside>,
+    ) -> Result<CadIr, CodecError> {
+        without_faces_and_bodies(
+            ir,
+            &self.faces.iter().map(String::as_str).collect(),
+            &self.bodies.iter().map(String::as_str).collect(),
+            outside,
+        )
+    }
+
     /// The faces that use a named record, else the bodies that use one.
     fn named(uses: &Uses<'_>, records: &BTreeSet<String>) -> Self {
         let users = |map: &BTreeMap<&str, BTreeSet<&str>>| {
@@ -270,7 +318,6 @@ impl Culprits {
     }
 }
 
-/// The faces of `ir` that use the record `id`.
 pub(super) fn face_users(ir: &CadIr, id: &str) -> BTreeSet<String> {
     Uses::new(ir)
         .faces
@@ -281,7 +328,6 @@ pub(super) fn face_users(ir: &CadIr, id: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// For each record id, the faces and the bodies that use it ([`BodyIndex`]).
 struct Uses<'ir> {
     faces: BTreeMap<&'ir str, BTreeSet<&'ir str>>,
     bodies: BTreeMap<&'ir str, BTreeSet<&'ir str>>,

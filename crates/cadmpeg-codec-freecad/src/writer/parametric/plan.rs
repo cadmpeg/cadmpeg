@@ -99,7 +99,6 @@ struct Entry<'a> {
     body: Option<&'a ContainerId>,
 }
 
-/// The features of the scope in the order in which a rebuild runs them.
 fn history<'a>(
     ir: &'a CadIr,
     scope: &'a DesignScope,
@@ -209,7 +208,6 @@ fn history<'a>(
     if ordered.len() != features.len() || timeline.containers.len() != containers.len() {
         return Err(unsupported("feature or container outside the design scope"));
     }
-    // A group's independent sweeps can depend on sketches in that group.
     for group in &timeline.containers {
         if matches!(group.container, Container::Unordered { .. }) {
             ordered[group.features.clone()].sort_by_key(|entry| {
@@ -319,7 +317,7 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
                     .remove(profile)
                     .ok_or_else(|| refuse("missing profile sketch"))?;
                 let (index, sweep) = lineage
-                    .lower(id, body, extrude, &parameters)
+                    .lower(id, body, extrude, source.plane.normal(), &parameters)
                     .map_err(context)?;
                 let sketch_label = source.name.as_deref().or(sketch_feature.name.as_deref());
                 if sketch_feature.name.is_some() && sketch_label != sketch_feature.name.as_deref() {
@@ -344,6 +342,10 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
                         (
                             !extrude.native_options.is_empty(),
                             "native extrusion options",
+                        ),
+                        (
+                            !extrude.direction_inputs().is_empty(),
+                            "extrusion direction reference replaced by the sketch normal",
                         ),
                         (
                             selection_metadata(&extrude.profile),

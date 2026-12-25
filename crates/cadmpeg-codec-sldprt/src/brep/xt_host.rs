@@ -44,20 +44,13 @@ use super::{attrib, entity};
 use crate::parasolid::StreamHeader;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
-/// The SLDPRT identity profile of the stream driver: one `sldprt:brep` scope
-/// and one kind text for each identity role. Stream pcurves take a kind apart
-/// from the pcurves the boundary derivation mints.
 struct DriverIdentityProfile {
     /// Whether a carrier is keyed by its record rather than its ordinal.
     by_record: bool,
 }
 
-/// The profile of a current decode: a carrier keeps its identity through a
-/// write that renumbers the records of an unchanged order.
 static CURRENT_IDENTITY: DriverIdentityProfile = DriverIdentityProfile { by_record: false };
 
-/// The profile of a stored state: a record that two stored states of one site
-/// hold has one carrier identity in both.
 static STATE_IDENTITY: DriverIdentityProfile = DriverIdentityProfile { by_record: true };
 
 impl XtIdentityProfile for DriverIdentityProfile {
@@ -90,8 +83,6 @@ impl XtIdentityProfile for DriverIdentityProfile {
     }
 }
 
-/// The SLDPRT identity and annotation profiles of the stream driver for a
-/// `read` decode.
 fn profiles(read: SiteRead) -> XtProfiles<'static> {
     let identity = match read {
         SiteRead::StoredState => &STATE_IDENTITY,
@@ -100,7 +91,6 @@ fn profiles(read: SiteRead) -> XtProfiles<'static> {
     XtProfiles::new(identity, &super::identity::SLDPRT_ANNOTATION)
 }
 
-/// The stream form a SLDPRT transmit description names.
 fn stream_kind(header: &StreamHeader) -> XtKind {
     match description_kind(header.description.as_bytes()) {
         DescriptionKind::Partition => XtKind::Partition,
@@ -110,10 +100,6 @@ fn stream_kind(header: &StreamHeader) -> XtKind {
     }
 }
 
-/// One body stream of a site: its bytes, its header, and the name of the
-/// stream alone that its given-up parts name.
-/// One Parasolid body stream (`bytes`, `header`, site `stream`) and any
-/// immediately following `: MESH FILE` stream payload for received mesh facets.
 #[derive(Clone)]
 pub(crate) struct BodyStream<'a> {
     pub(crate) bytes: &'a [u8],
@@ -123,7 +109,6 @@ pub(crate) struct BodyStream<'a> {
 }
 
 impl<'a> BodyStream<'a> {
-    /// Wrap one Parasolid body stream without an attached `: MESH FILE`.
     pub(crate) fn new(bytes: &'a [u8], header: &'a StreamHeader, stream: StreamName) -> Self {
         Self {
             bytes,
@@ -133,19 +118,12 @@ impl<'a> BodyStream<'a> {
         }
     }
 
-    /// Attach the `: MESH FILE` stream payload whose `PSM_MESH` records supply
-    /// received `MESH` faces in this stream.
     pub(crate) fn with_mesh_file(mut self, mesh_file: Option<&'a [u8]>) -> Self {
         self.mesh_file = mesh_file;
         self
     }
 }
 
-/// Decode one site's body streams through the shared XT driver.
-///
-/// # Errors
-///
-/// Propagates the driver's resource and semantic refusals.
 pub(crate) fn decode_bodies(
     ctx: &DecodeContext<'_>,
     bodies: &[BodyStream<'_>],
@@ -154,7 +132,6 @@ pub(crate) fn decode_bodies(
     decode_bodies_with_solves(ctx, bodies, stream, None)
 }
 
-/// Outcome of decoding a written state transmit after a single reframing check.
 pub(crate) enum WrittenDecode {
     /// Reframing succeeded; inner holds the decoded B-rep or non-fatal failure reason.
     Decoded(Result<Box<Brep>, String>),
@@ -162,9 +139,6 @@ pub(crate) enum WrittenDecode {
     Reframe,
 }
 
-/// Decode a written state transmit and drop `written` as soon as the XT
-/// driver has built its owned IR and given-up parts, freeing the raw transmit
-/// buffer before boundary completion and support projection.
 pub(crate) fn decode_written_with_solves(
     ctx: &DecodeContext<'_>,
     written: cadmpeg_parasolid::deltas::replay::Written,
@@ -205,12 +179,6 @@ pub(crate) fn decode_written_with_solves(
     })
 }
 
-/// Share repeated support projections within this site. Only a site with
-/// saved states keeps its solves for replay.
-///
-/// # Errors
-///
-/// Propagates the driver's resource and semantic refusals.
 pub(crate) fn decode_bodies_for_sketch(
     ctx: &DecodeContext<'_>,
     body: &BodyStream<'_>,
@@ -248,7 +216,6 @@ pub(crate) fn decode_bodies_with_solves(
     }
 }
 
-/// What one decode of a site's streams reads.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum SiteRead {
     /// The site's current records, with their attributes and groups, and
@@ -270,8 +237,6 @@ struct DecodedSitePrefix {
     face_heads: BTreeMap<u32, BTreeSet<u32>>,
 }
 
-/// Framed records select the stored-state identity and projection rules.
-/// Current sites supply their body streams directly.
 fn decode_site<'a>(
     ctx: &DecodeContext<'_>,
     bodies: &[BodyStream<'a>],
@@ -464,9 +429,6 @@ fn decode_site_suffix(
     extras
         .losses
         .extend(super::xt_loss::completion_losses(&decode.ir, &decode.stats));
-    extras
-        .losses
-        .extend(super::xt_loss::intersection_rejection_loss(&decode.stats));
     if let Some(annotations) = attribute_annotations.take() {
         decode.annotations.append(annotations.build())?;
     }
@@ -480,9 +442,6 @@ fn decode_site_suffix(
     Ok(Brep::from_site(decode, extras, body_linear_precision))
 }
 
-/// The largest linear precision the site's held bodies state, where one of
-/// them states one: the driver states the part tolerance from them and a
-/// resolution fact for each body that states none.
 fn held_body_linear_precision(
     decode: &cadmpeg_parasolid::xt::XtDecode,
 ) -> Option<cadmpeg_ir::scalar::PositiveLength> {
@@ -501,7 +460,6 @@ fn held_body_linear_precision(
     (decode.ir.geometry.bodies.len() > unusable).then_some(decode.ir.tolerances.linear)
 }
 
-/// The result of a decode that read no stream.
 fn empty_decode() -> cadmpeg_parasolid::xt::XtDecode {
     cadmpeg_parasolid::xt::XtDecode {
         ir: CadIr::empty(),
@@ -522,12 +480,6 @@ fn empty_decode() -> cadmpeg_parasolid::xt::XtDecode {
     }
 }
 
-/// Drop the carriers that no emitted face, edge, or construction uses, and
-/// state one loss for them.
-///
-/// # Errors
-///
-/// Propagates the nesting refusal of the reference walk.
 fn drop_carriers_nothing_uses(
     ctx: &DecodeContext<'_>,
     decode: &mut cadmpeg_parasolid::xt::XtDecode,
@@ -558,7 +510,6 @@ fn drop_carriers_nothing_uses(
     Ok(())
 }
 
-/// Count the faces and edges whose support carrier stays opaque.
 fn count_untyped_carriers(model: &cadmpeg_ir::document::Topology, extras: &mut HostExtras) {
     use cadmpeg_ir::geometry::{
         CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -602,7 +553,6 @@ fn count_untyped_carriers(model: &cadmpeg_ir::document::Topology, extras: &mut H
     extras.stats.unknown_curve_edges += edges;
 }
 
-/// The header facts of one offered stream.
 struct StreamInput {
     /// The stream is a deltas overlay.
     deltas: bool,
@@ -610,7 +560,6 @@ struct StreamInput {
     part_stream: StreamName,
 }
 
-/// The SLDPRT host state one shared decode reads and fills.
 #[derive(Default)]
 struct SldprtXtHost {
     /// The container section every offered stream belongs to.
@@ -903,10 +852,6 @@ impl XtHostHooks for SldprtXtHost {
     }
 }
 
-/// Leave opaque carriers unbound and drop the driver's whole-stream records.
-///
-/// The container section retains the stream bytes, and the caller binds every
-/// unbound opaque carrier to that section record.
 fn release_retained_streams(decode: &mut cadmpeg_parasolid::xt::XtDecode) {
     let retained: std::collections::HashSet<&str, cadmpeg_ir::index::FastBuildHasher> = decode
         .unknowns
@@ -954,8 +899,6 @@ fn release_retained_streams(decode: &mut cadmpeg_parasolid::xt::XtDecode) {
     decode.unknowns.clear();
 }
 
-/// Bind the site's colour, identity, key, and modifier facts to the decoded
-/// faces and bodies.
 fn bind_entity_facts(
     model: &cadmpeg_ir::document::Topology,
     extras: &mut HostExtras,
@@ -1007,7 +950,6 @@ fn bind_entity_facts(
     super::site::bind_body_facts(&model.bodies, extras, &mut facts);
 }
 
-/// Charges each derived entity against the decode budget.
 struct Admission<'a, 'ctx>(&'a DecodeContext<'ctx>);
 
 impl cadmpeg_parasolid::xt::emitted::project::EdgeAdmission for Admission<'_, '_> {
@@ -1016,13 +958,6 @@ impl cadmpeg_parasolid::xt::emitted::project::EdgeAdmission for Admission<'_, '_
     }
 }
 
-/// Complete the boundary of the decoded model
-/// ([`cadmpeg_parasolid::xt::emitted::project::site::complete_boundaries`])
-/// and state what the completion approximated or refused.
-///
-/// # Errors
-///
-/// Propagates the budget refusal and the derived-identity refusals.
 fn derive_boundaries(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
@@ -1121,7 +1056,6 @@ fn chart_approximations(
         .collect()
 }
 
-/// The loss of what the blend cache completion states about one face.
 fn blend_cache_loss(
     issue: &cadmpeg_parasolid::xt::emitted::project::site::BlendCacheIssue,
 ) -> LossNote {

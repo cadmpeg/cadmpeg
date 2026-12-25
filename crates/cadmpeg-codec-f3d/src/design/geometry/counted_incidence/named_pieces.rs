@@ -2,8 +2,8 @@
 //! Trace the closed loops of the pieces that the entries of stored rings name.
 
 use super::{
-    collect_coincident_cuts, collect_crossing_cuts, full_segment, CountedMembers, CurvePieces,
-    FULL_CIRCLE_SPAN_TOLERANCE,
+    collect_coincident_cuts, collect_crossing_cuts, collect_touching_ends, full_segment,
+    CountedMembers, CurvePieces, FULL_CIRCLE_SPAN_TOLERANCE,
 };
 use crate::design::geometry::{
     arrangement_focus_bounds, bounds_meet, certified_pieces_separated, collinear_line_segments,
@@ -14,16 +14,27 @@ use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeome
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use std::f64::consts::TAU;
+
+/// Which traversal flags a loop accepts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::design) enum Flags {
+    /// Each edge has an entry that runs with the loop.
+    WithLoop,
+    /// The entries of fewer than half of the edges can run against the loop,
+    /// when these edges are lines.
+    FewLinesAgainst,
+}
 
 /// The loops around one region.
 pub(in crate::design) struct RegionLoops {
     pub(in crate::design) outer: Vec<SketchProfileBoundaryUse>,
     pub(in crate::design) holes: Vec<Vec<SketchProfileBoundaryUse>>,
-    /// Whether two curves run along one another on a loop.
     pub(in crate::design) coincident: bool,
 }
 
@@ -31,14 +42,14 @@ pub(in crate::design) struct RegionLoops {
 /// several loops, and each one is a hole.
 ///
 /// `None` when a curve has another number of pieces than its entries count,
-/// when the named pieces do not close the rings in the directions of the
-/// entries, when a hole does not lie apart from the other holes inside the
+/// when the named pieces do not close the rings in the directions that `flags`
+/// accepts, when a hole does not lie apart from the other holes inside the
 /// exterior loop, or for a curve other than a line, an arc, or a circle.
 pub(in crate::design) fn loops_of_rings(
     rings: &[CountedMembers],
     sketch: &Sketch,
     entities: &[SketchEntity],
-    tolerance: f64,
+    (tolerance, flags): (f64, Flags),
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<RegionLoops>, CodecError> {
@@ -48,7 +59,7 @@ pub(in crate::design) fn loops_of_rings(
         let Some(edges) = ring_edges(ring, sketch, entities, tolerance, work, ctx)? else {
             return Ok(None);
         };
-        let Some(traced) = directed_loops(edges, exterior, tolerance) else {
+        let Some(traced) = directed_loops(edges, exterior, flags, tolerance) else {
             return Ok(None);
         };
         if exterior && traced.len() != 1 {
@@ -59,8 +70,6 @@ pub(in crate::design) fn loops_of_rings(
     Ok(separate_loops(&loops, work))
 }
 
-/// The pieces of one or more curves that run along one another between two
-/// nodes, as a piece of the first of them.
 struct Edge<'a> {
     curve: &'a SketchEntity,
     /// The parameters of the piece, low end first.
@@ -98,7 +107,6 @@ impl Edge<'_> {
             SketchGeometry::Curve(
                 PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
             ) => {
-                // A node on a whole circle does not divide it.
                 let [low, high] = if self.closed { [0.0, TAU] } else { self.range };
                 let (start_angle, end_angle) = if self.reversed {
                     (high, low)
@@ -125,8 +133,6 @@ impl Edge<'_> {
     }
 }
 
-/// The edges of the pieces that the entries of `ring` name. An edge is
-/// coincident also when a curve along it has no entry there.
 fn ring_edges<'a>(
     ring: &[(SketchEntityUse, [u32; 2])],
     sketch: &Sketch,
@@ -163,10 +169,22 @@ fn ring_edges<'a>(
                 collect_crossing_cuts(&segment, other, tolerance, &mut cuts);
             }
         }
-        let Some(partition) = CurvePieces::of(curve, &cuts, tolerance) else {
-            return Ok(None);
+        let read = |cuts: &[Point2]| {
+            let partition = CurvePieces::of(curve, cuts, tolerance)?;
+            let named = named_directions(ring, curve, &partition)?;
+            Some((partition, named))
         };
-        let Some(mut named) = named_directions(ring, curve, &partition) else {
+        let counted = read(&cuts).or_else(|| {
+            for (_, (_, other)) in curves
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != index)
+            {
+                collect_touching_ends(&segment, other, tolerance, &mut cuts);
+            }
+            read(&cuts)
+        });
+        let Some((partition, mut named)) = counted else {
             return Ok(None);
         };
         let charged = edges
@@ -223,8 +241,6 @@ fn ring_edges<'a>(
     Ok(Some(edges))
 }
 
-/// Add `edge`, or merge it with the edge that it runs along. The merged edge
-/// is a piece of a curve that an entry names there, when one does.
 fn add_edge<'a>(edges: &mut Vec<Edge<'a>>, mut edge: Edge<'a>, tolerance: f64) {
     for known in edges.iter_mut() {
         if known.closed != edge.closed || !near(known.middle, edge.middle, tolerance) {
@@ -252,8 +268,6 @@ fn add_edge<'a>(edges: &mut Vec<Edge<'a>>, mut edge: Edge<'a>, tolerance: f64) {
     edges.push(edge);
 }
 
-/// For each piece of `curve`, whether its entry runs against the curve. `None`
-/// when an entry counts other pieces, or when two entries name one piece.
 fn named_directions(
     ring: &[(SketchEntityUse, [u32; 2])],
     curve: &SketchEntity,
@@ -272,14 +286,11 @@ fn named_directions(
     Some(named)
 }
 
-/// Name each piece of a line that makes one edge of the Sketch with a named
-/// piece. The edge runs on through a node where no curve leaves the line.
 fn join_along_line(
     named: &mut [Option<bool>],
     partition: &CurvePieces,
     ends_edge: impl Fn(f64) -> bool,
 ) {
-    // Node `i` lies between the pieces `i` and `i + 1`.
     let nodes = partition
         .ranges
         .iter()
@@ -298,8 +309,6 @@ fn join_along_line(
     }
 }
 
-/// Whether a curve of the Sketch passes through `node` or ends there, and does
-/// not run along `line`.
 fn leaves_line(
     node: Point2,
     line: &PlanarSegment,
@@ -323,88 +332,73 @@ fn leaves_line(
         })
 }
 
-/// Whether two points are one node.
 fn near(left: Point2, right: Point2, tolerance: f64) -> bool {
     point_distance(left, right) <= 2.0 * tolerance
 }
 
 /// The loops that `edges` make, an exterior one counterclockwise and a hole
 /// clockwise. `None` when a node does not have exactly two ends of edges, or
-/// when no entry of an edge runs with its loop.
+/// when a loop runs against more entries than `flags` accepts.
 fn directed_loops(
     mut edges: Vec<Edge<'_>>,
     exterior: bool,
+    flags: Flags,
     tolerance: f64,
 ) -> Option<Vec<Vec<Edge<'_>>>> {
+    edges.reverse();
+    let mut nodes = PointGrid::<Point2, 2>::new(2.0 * tolerance);
+    // A node on a whole circle does not divide it, so its ends meet no other.
     let ends = edges
         .iter()
-        .filter(|edge| !edge.closed)
-        .flat_map(|edge| edge.ends)
+        .enumerate()
+        .map(|(index, edge)| {
+            if edge.closed {
+                [(true, index); 2]
+            } else {
+                edge.ends.map(|end| (false, nodes.weld(end)))
+            }
+        })
         .collect::<Vec<_>>();
-    if ends.iter().any(|end| {
-        ends.iter()
-            .filter(|other| near(*end, **other, tolerance))
-            .count()
-            != 2
-    }) {
-        return None;
-    }
-    let mut loops = Vec::new();
-    while let Some(first) = edges.pop() {
-        let [start, mut at] = first.ends;
-        let mut walk = vec![first];
-        while !near(at, start, tolerance) {
-            let next = edges.iter().position(|edge| {
-                !edge.closed && edge.ends.iter().any(|end| near(*end, at, tolerance))
-            })?;
-            let mut edge = edges.swap_remove(next);
-            if !near(edge.ends[0], at, tolerance) {
-                edge.turn();
+    let mut edges = edges.into_iter().map(Some).collect::<Vec<_>>();
+    chains(&ends)
+        .into_iter()
+        .map(|chain| {
+            let Chain::Closed(links) = chain else {
+                return None;
+            };
+            let mut walk = Vec::with_capacity(links.len());
+            for link in links {
+                let mut edge = edges[link.curve].take()?;
+                if link.reversed {
+                    edge.turn();
+                }
+                walk.push(edge);
             }
-            at = edge.ends[1];
-            walk.push(edge);
-        }
-        let mut doubled = 0.0;
-        for edge in &walk {
-            doubled += doubled_area(&edge.segment()?, start);
-        }
-        if (doubled > 0.0) != exterior {
-            walk.reverse();
-            for edge in &mut walk {
-                edge.turn();
+            let about = walk.first()?.ends[0];
+            let mut doubled = 0.0;
+            for edge in &walk {
+                doubled += edge.segment()?.doubled_area(about);
             }
-        }
-        if !walk.iter().all(|edge| edge.entries[0]) {
-            return None;
-        }
-        loops.push(walk);
-    }
-    Some(loops)
+            if (doubled > 0.0) != exterior {
+                walk.reverse();
+                for edge in &mut walk {
+                    edge.turn();
+                }
+            }
+            let mut against = 0_usize;
+            for edge in walk.iter().filter(|edge| !edge.entries[0]) {
+                if flags == Flags::WithLoop
+                    || !matches!(edge.segment()?, PlanarSegment::Line { .. })
+                {
+                    return None;
+                }
+                against += 1;
+            }
+            (against < walk.len() - against).then_some(walk)
+        })
+        .collect()
 }
 
-/// Twice the signed area between `segment` and `about`.
-fn doubled_area(segment: &PlanarSegment, about: Point2) -> f64 {
-    match segment {
-        PlanarSegment::Line { start, end } => {
-            (start.u - about.u) * (end.v - about.v) - (end.u - about.u) * (start.v - about.v)
-        }
-        PlanarSegment::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => {
-            let radius = radius.get();
-            radius * radius * (end_angle - start_angle)
-                + radius
-                    * ((center.u - about.u) * (end_angle.sin() - start_angle.sin())
-                        - (center.v - about.v) * (end_angle.cos() - start_angle.cos()))
-        }
-    }
-}
-
-/// `loops` as a region, the exterior loop first. `None` when a hole does not
-/// lie inside it, or when a hole meets or holds another one.
 fn separate_loops(loops: &[Vec<Edge<'_>>], work: &ProfileGeometryWork) -> Option<RegionLoops> {
     let count = loops.iter().map(Vec::len).sum::<usize>();
     if !count

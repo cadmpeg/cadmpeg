@@ -9,8 +9,6 @@ fn mesh_layer(body: &str) -> String {
     format!("#usda 1.0\ndef Mesh \"M\"\n{{\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (2, 0, 0)]\n{body}\n}}\n")
 }
 
-/// Runs `check` on the mesh that `body` states over the points of
-/// [`mesh_layer`].
 fn with_mesh(body: &str, check: impl FnOnce(MeshData)) {
     with_layer(&mesh_layer(body), |stage, issues| {
         check(read(stage, &stage.prims[0], issues).unwrap());
@@ -18,7 +16,7 @@ fn with_mesh(body: &str, check: impl FnOnce(MeshData)) {
 }
 
 #[test]
-fn faces_fan_from_their_first_vertex() {
+fn convex_faces_fan_from_their_first_vertex() {
     with_mesh(
         "int[] faceVertexCounts = [4, 3]\nint[] faceVertexIndices = [0, 1, 2, 3, 1, 4, 2]\nuniform token subdivisionScheme = \"none\"",
         |mesh| {
@@ -27,6 +25,37 @@ fn faces_fan_from_their_first_vertex() {
             assert_eq!(mesh.rejected_faces, 0);
         },
     );
+}
+
+#[test]
+fn a_concave_face_is_cut_inside_its_sides_with_its_corner_values() {
+    let dart = |orientation: &str| {
+        format!(
+            "#usda 1.0\ndef Mesh \"M\"\n{{\n    point3f[] points = [(0, 0, 0), (4, 0, 0), (1, 1, 0), (0, 4, 0)]\n    int[] faceVertexCounts = [4]\n    int[] faceVertexIndices = [1, 2, 3, 0]\n    uniform token orientation = \"{orientation}\"\n    texCoord2f[] primvars:st = [(1, 0), (2, 0), (3, 0), (0, 0)] (\n        interpolation = \"faceVarying\"\n    )\n}}\n"
+        )
+    };
+    for (orientation, expected) in [
+        ("rightHanded", [[0, 1, 2], [2, 3, 0]]),
+        ("leftHanded", [[0, 2, 1], [2, 0, 3]]),
+    ] {
+        with_layer(&dart(orientation), |stage, issues| {
+            let mesh = read(stage, &stage.prims[0], issues).unwrap();
+            assert_eq!(mesh.triangles, expected);
+            // The `u` of a corner is its point.
+            let corners: Vec<f64> = mesh
+                .triangles
+                .iter()
+                .flatten()
+                .map(|at| f64::from(*at))
+                .collect();
+            let values: Vec<f64> = mesh.texture_coordinates[0]
+                .values
+                .iter()
+                .map(|uv| uv[0])
+                .collect();
+            assert_eq!(values, corners);
+        });
+    }
 }
 
 #[test]

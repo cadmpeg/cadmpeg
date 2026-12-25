@@ -65,15 +65,67 @@ pub fn loops<K: Ord>(ends: &[[K; 2]]) -> Loops {
     found
 }
 
+/// The one open or closed path that a set of curves makes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Path {
+    /// The curves in the order of the path.
+    pub links: Vec<Link>,
+    /// Whether the path ends where it starts.
+    pub closed: bool,
+}
+
+impl Path {
+    /// Whether the curves state where the path starts and which way it runs:
+    /// it has free ends, and each curve runs forward.
+    pub fn stated(&self) -> bool {
+        !self.closed && self.links.iter().all(|link| !link.reversed)
+    }
+}
+
+/// The path of all the curves whose ends lie at the joints `ends`, or `None`
+/// where they part or branch.
+///
+/// The path runs the way in which more of its curves run forward. Where both
+/// ways are equal, an open path starts at the end whose curve has the lesser
+/// `key`. A closed path starts with the curve of the least `key`, which runs
+/// forward where both ways are equal.
+pub fn path<K: Ord, O: Ord>(ends: &[[K; 2]], key: impl Fn(usize) -> O) -> Option<Path> {
+    let mut found = chains(ends);
+    let (mut links, closed) = match (found.pop()?, found.is_empty()) {
+        (Chain::Open(links), true) => (links, false),
+        (Chain::Closed(links), true) => (begun_by_least(links, &key), true),
+        _ => return None,
+    };
+    let backward = links.iter().filter(|link| link.reversed).count();
+    let forward = links.len() - backward;
+    let last_is_less = || {
+        let [first, last] = [links.first(), links.last()].map(|link| link.map(|at| key(at.curve)));
+        !closed && last < first
+    };
+    if forward < backward || (forward == backward && last_is_less()) {
+        turn(&mut links);
+        if closed {
+            links.rotate_right(1);
+        }
+    }
+    Some(Path { links, closed })
+}
+
+/// The same chain run the other way, from its last curve to its first.
+pub fn turn(links: &mut [Link]) {
+    links.reverse();
+    for link in links {
+        link.reversed = !link.reversed;
+    }
+}
+
 /// A closed chain begun by the curve with the least `key`, which runs forward.
 pub fn begun_by_least<K: Ord>(mut links: Vec<Link>, key: impl Fn(usize) -> K) -> Vec<Link> {
     let least = (0..links.len()).min_by_key(|at| key(links[*at].curve));
     links.rotate_left(least.unwrap_or(0));
     if links.first().is_some_and(|link| link.reversed) {
-        links[1..].reverse();
-        for link in &mut links {
-            link.reversed = !link.reversed;
-        }
+        turn(&mut links);
+        links.rotate_right(1);
     }
     links
 }
@@ -84,7 +136,6 @@ pub fn bounds_area(links: &[Link], is_line: impl Fn(usize) -> bool) -> bool {
     links.len() > 2 || links.iter().any(|link| !is_line(link.curve))
 }
 
-/// The joints of a set of curves, numbered in ascending order.
 struct Joints {
     /// The joints of the start and the end of each curve.
     of: Vec<[usize; 2]>,
@@ -112,8 +163,6 @@ impl Joints {
         Self { of, at }
     }
 
-    /// Removes each curve with a free end until none has one, and tells which
-    /// curves are left.
     fn remove_loose(&mut self) -> Vec<bool> {
         let mut held = vec![true; self.of.len()];
         let mut count = self.at.iter().map(Vec::len).collect::<Vec<_>>();
@@ -137,7 +186,6 @@ impl Joints {
         held
     }
 
-    /// The connected parts of the curves that `held` marks.
     fn chains(&self, held: &[bool]) -> Vec<Chain> {
         let mut left = held.to_vec();
         let mut reached = vec![false; self.at.len()];
@@ -175,8 +223,6 @@ impl Joints {
         found
     }
 
-    /// The `count` links from `curve` on, which is entered at `joint`, where
-    /// no joint joins more than two ends.
     fn walk(&self, mut curve: usize, mut joint: usize, count: usize) -> Vec<Link> {
         let mut links = Vec::with_capacity(count);
         while links.len() < count {

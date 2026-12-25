@@ -9,15 +9,18 @@ use std::ops::Range;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+use cadmpeg_ir::design::edit::Value;
 use cadmpeg_ir::design::expr::{
     self, shortest_decimal, AddOp, BinaryOp, Function, MulOp, Node, UnaryOp,
 };
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::units::Unit;
+use cadmpeg_ir::design::units::{Quantity, Unit};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::units::Tolerances;
 use serde::{Deserialize, Serialize};
 
+use crate::assembly::constraints::MM_PER_CM;
 use crate::loss::InventorLossCode;
 use crate::pmdc::{
     content_header, inventor_id, PmDcContentHeader, PmDcPairedReferenceList, PmDcReference,
@@ -58,16 +61,10 @@ const fn expression_id(time_low: u32) -> [u8; 16] {
 }
 
 pub(crate) const PARAMETER_FULL_TYPE: [u8; 16] = inventor_id(0x9087_4d26);
-/// The browser root node of an assembly's `AmDc` segment. Its feature label
-/// lists the top level of the assembly's browser tree.
 pub(crate) const ASSEMBLY_ROOT_TYPE: [u8; 16] = inventor_id(0x9087_4d46);
-/// The end marker of an assembly's browser tree. Participants of the root
-/// label after it are below the end marker.
 pub(crate) const ASSEMBLY_END_MARKER_TYPE: [u8; 16] = [
     0xc9, 0x96, 0x1c, 0xae, 0x4a, 0x48, 0xb5, 0x66, 0x35, 0x12, 0x80, 0xae, 0xd1, 0x97, 0xa3, 0xd9,
 ];
-/// A feature item of an assembly's browser tree. Its holder owns the feature
-/// nodes of the occurrences the feature changes.
 pub(crate) const ASSEMBLY_FEATURE_ITEM_TYPE: [u8; 16] = [
     0xd9, 0xc0, 0x19, 0x6b, 0xd5, 0x11, 0x6a, 0xcd, 0x10, 0x00, 0x1d, 0x97, 0x99, 0x49, 0x09, 0xb5,
 ];
@@ -83,7 +80,6 @@ const RADIAN_TYPE: [u8; 16] = [
 const DEGREE_TYPE: [u8; 16] = [
     0xf0, 0xcd, 0x30, 0x5c, 0xd2, 0x11, 0x3f, 0x0d, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
 ];
-/// The second degree type; the degree has two record types.
 const SECOND_DEGREE_TYPE: [u8; 16] = [
     0xf6, 0xcd, 0x30, 0x5c, 0xd2, 0x11, 0x3f, 0x0d, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
 ];
@@ -94,25 +90,17 @@ const UNITLESS_TYPE: [u8; 16] = [
     0x22, 0x00, 0x9d, 0x5f, 0xd2, 0x11, 0x8e, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
 ];
 
-/// Base-unit type whose dimension and display scale are not defined.
 const UNDEFINED_BASE_UNIT_TYPE: [u8; 16] = [
     0x70, 0x5e, 0xfe, 0x5d, 0x42, 0x4e, 0x6e, 0x12, 0x69, 0x2a, 0x3e, 0xb4, 0x19, 0xb8, 0x8a, 0x89,
 ];
 
-/// A display unit a document states for its length or angle values.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DisplayUnit {
-    /// The symbol written after a displayed value.
     pub(crate) symbol: &'static str,
-    /// Internal units (centimetres for a length, radians for an angle) in one
-    /// displayed unit.
     pub(crate) scale_to_internal: f64,
-    /// Whether the unit code that states this unit is settled.
     pub(crate) settled: bool,
 }
 
-/// The display units a document states for its length and angle values, from
-/// the unit codes of its model-information property set.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct DocumentDisplayUnits {
     pub(crate) length: Option<DisplayUnit>,
@@ -120,8 +108,6 @@ pub(crate) struct DocumentDisplayUnits {
 }
 
 impl DocumentDisplayUnits {
-    /// The display units the length and angle unit codes state. A code no rule
-    /// maps states no display unit.
     pub(crate) fn from_codes(length: Option<i64>, angle: Option<i64>) -> Self {
         Self {
             length: length.and_then(length_display_unit),
@@ -129,7 +115,6 @@ impl DocumentDisplayUnits {
         }
     }
 
-    /// The display unit the document states for `dimension`, if any.
     fn of(&self, dimension: PmDcUnitDimension) -> Option<DisplayUnit> {
         match dimension {
             PmDcUnitDimension::Length => self.length,
@@ -139,7 +124,6 @@ impl DocumentDisplayUnits {
     }
 }
 
-/// The display unit a length unit code states.
 fn length_display_unit(code: i64) -> Option<DisplayUnit> {
     let (symbol, scale_to_internal, settled) = match code {
         11268 => ("cm", 1.0, false),
@@ -154,7 +138,6 @@ fn length_display_unit(code: i64) -> Option<DisplayUnit> {
     })
 }
 
-/// The display unit an angle unit code states.
 fn angle_display_unit(code: i64) -> Option<DisplayUnit> {
     let (symbol, scale_to_internal) = match code {
         11278 => ("rad", 1.0),
@@ -168,7 +151,6 @@ fn angle_display_unit(code: i64) -> Option<DisplayUnit> {
     })
 }
 
-/// How a value's displayed unit was chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DisplayUse {
     /// The document states the unit and no unit record states another.
@@ -182,10 +164,6 @@ enum DisplayUse {
     Native,
 }
 
-/// The displayed unit of a value whose own unit record reads `own`, under the
-/// document's stated display units: the document's settled unit for the
-/// dimension, against a record that states another unit, or the record's own
-/// unit when no settled document statement gives one.
 fn choose_display<'a>(
     own: &ResolvedUnit<'a>,
     display: &DocumentDisplayUnits,
@@ -214,44 +192,22 @@ pub(crate) struct DesignInventory {
     pub(crate) model_roots: Vec<scope::PmDcModelRoot>,
     pub(crate) brep_segments: Vec<BrepSegmentName>,
     pub(crate) issues: Vec<RecordIssue>,
-    /// Records of an unrecognised type whose payload has the base-unit field
-    /// layout with magnitude 1 and factor 1, keyed by segment token and
-    /// ordinal, with the record type.
     pub(crate) opaque_base_units: HashMap<(String, u32), [u8; 16]>,
-    /// The design records of an assembly's own `AmDc` segment.
     pub(crate) assembly: AssemblyDesignRecords,
-    /// The display units the document states for its length and angle values.
     pub(crate) display_units: DocumentDisplayUnits,
 }
 
-/// The design records of an assembly's own `AmDc` segment, read with the
-/// grammars of the part segment. The browser root node and the end marker are
-/// read as identities only; the feature items are parsed and join in their
-/// own pass.
 #[derive(Debug, Default)]
 pub(crate) struct AssemblyDesignRecords {
-    /// The feature labels of the segment, among them the label of the browser
-    /// root node.
     pub(crate) labels: Vec<crate::feature::PmDcFeatureLabel>,
-    /// The work-plane records of the segment.
     pub(crate) work_planes: Vec<crate::feature::PmDcWorkPlane>,
-    /// The work-axis records of the segment, as feature properties.
     pub(crate) work_axes: Vec<crate::feature::PmDcFeatureProperty>,
-    /// The work-point records of the segment, as feature properties.
     pub(crate) work_points: Vec<crate::feature::PmDcFeatureProperty>,
-    /// The browser root nodes of the segment.
     pub(crate) roots: Vec<crate::record_identity::RecordIdentity>,
-    /// The end markers of the segment.
     pub(crate) end_markers: Vec<crate::record_identity::RecordIdentity>,
-    /// The parameter-table nodes of the segment. Their context names the
-    /// browser root node, not a model root.
     pub(crate) tables: Vec<scope::PmDcParameterTable>,
-    /// The face-placement records of the segment, which name the transform
-    /// record of a sketch placed on a face of a body.
     pub(crate) face_placements: Vec<crate::sketch::FacePlacement>,
-    /// The feature items of the browser tree, parsed.
     pub(crate) feature_items: Vec<Located<crate::assembly::features::FeatureItemPayload>>,
-    /// The feature item records seen, parsed or not.
     pub(crate) feature_item_records: usize,
 }
 
@@ -814,7 +770,6 @@ pub(crate) fn inventory(
     Ok(inventory)
 }
 
-/// A cached parameter value in the dimension of its unit.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ParameterValue {
     Length(Length),
@@ -843,19 +798,12 @@ pub(crate) struct ReadParameter {
     pub(crate) name: String,
     pub(crate) formula: Formula,
     pub(crate) dimension: PmDcUnitDimension,
-    /// The cached number: a length in millimetres, an angle in radians, or
-    /// the dimensionless value. `None` is an absent cache.
     pub(crate) number: Option<FiniteReal>,
-    /// The unit symbol the parameter displays in: the document's stated
-    /// display unit for its dimension, or its unit record's own symbol when
-    /// no settled document statement gives one. `None` when the read carries
-    /// no unit record. An empty symbol is the record's own.
     pub(crate) symbol: Option<String>,
     pub(crate) native_ref: String,
 }
 
 impl ReadParameter {
-    /// The cached value in the dimension of the unit.
     pub(crate) fn value(&self) -> Option<ParameterValue> {
         let number = self.number?;
         match self.dimension {
@@ -868,37 +816,18 @@ impl ReadParameter {
     }
 }
 
-/// Parameters projected from one design inventory and the records left out.
 pub(crate) struct ParameterProjection {
     pub(crate) reads: Vec<ReadParameter>,
-    /// Records whose unit, value or expression graph is not closed.
     pub(crate) unresolved: usize,
-    /// Records whose expression renders past [`MAX_EXPRESSION_TEXT_BYTES`].
     pub(crate) bounded: usize,
-    /// Records whose parameter table has no established owner.
     pub(crate) unresolved_scopes: usize,
-    /// Projected records whose root literal has the undefined base-unit type;
-    /// they carry their value and no expression text.
     pub(crate) value_only: usize,
-    /// Projected records whose root literal has another base-unit type
-    /// recognised by record layout only, counted by type; they carry their
-    /// value and no expression text.
     pub(crate) layout_assumed: BTreeMap<[u8; 16], usize>,
-    /// Projected records whose stored formula does not reproduce their stored
-    /// value; they carry that value as a literal expression.
     pub(crate) formula_mismatches: usize,
-    /// Parameters and expression literals rendered in a display unit no
-    /// settled document statement gives, as (parameters, literal uses).
     pub(crate) display_assumed: (usize, usize),
-    /// Parameters rendered in the document unit against a unit record that
-    /// states another display unit, as (parameters, literal uses). Expression
-    /// literals are not counted.
     pub(crate) display_conflicts: (usize, usize),
 }
 
-/// The loss for parameter records whose root literal unit is a base-unit
-/// type read by record layout only, when there are any. Each type is named
-/// once, with its count.
 pub(crate) fn layout_assumed_loss(assumed: &BTreeMap<[u8; 16], usize>) -> Option<LossNote> {
     if assumed.is_empty() {
         return None;
@@ -913,8 +842,6 @@ pub(crate) fn layout_assumed_loss(assumed: &BTreeMap<[u8; 16], usize>) -> Option
         "Transferred {total} Inventor parameter(s) with their exact value and no expression text: the unit record of the root literal has base-unit type {types}, and the base-unit reading rests on the record layout only; its dimension and scale are not defined."
     )))
 }
-/// The loss for parameter records whose expression renders past
-/// [`MAX_EXPRESSION_TEXT_BYTES`], when there are any.
 pub(crate) fn bounded_expression_loss(bounded: usize) -> Option<LossNote> {
     (bounded != 0).then(|| {
         InventorLossCode::ParameterExpressionBounded.note(format!(
@@ -923,7 +850,6 @@ pub(crate) fn bounded_expression_loss(bounded: usize) -> Option<LossNote> {
     })
 }
 
-/// Resolves the owner of every parameter table in the inventory.
 pub(crate) fn parameter_scopes(inventory: &DesignInventory) -> Result<ParameterScopes, CodecError> {
     let mut scopes = scope::resolve_scopes(
         &inventory.model_roots,
@@ -943,6 +869,7 @@ pub(crate) fn project_parameters(
     inventory: &DesignInventory,
     scopes: &ParameterScopes,
     display: &DocumentDisplayUnits,
+    tolerances: &Tolerances,
     admitted_entities: &mut u64,
 ) -> Result<ParameterProjection, CodecError> {
     let expressions = unique_index(inventory.expressions.iter().map(|record| {
@@ -1065,7 +992,7 @@ pub(crate) fn project_parameters(
         let id = parameter_id(parameter)?;
         let formula = if let ExpressionShape::Text(length) = shape {
             let (formula, evaluated) = renderer.emit(token, parameter.formula.index(), length)?;
-            if formula_reproduces(evaluated, parameter.model_value.get()) {
+            if formula_reproduces(evaluated, unit.dimension, number, tolerances) {
                 formula
             } else {
                 formula_mismatches += 1;
@@ -1114,10 +1041,6 @@ pub(crate) fn project_parameters(
     })
 }
 
-/// The record type of the base unit when a parameter formula is one value
-/// literal whose unit definition has one numerator naming a record of the
-/// base-unit layout and an unrecognised type. Such a literal has an exact
-/// internal value and no known display symbol.
 fn opaque_literal_formula(
     token: &str,
     formula: u32,
@@ -1151,8 +1074,6 @@ fn opaque_literal_formula(
     opaque.get(&(token.to_owned(), base_ordinal)).copied()
 }
 
-/// Whether a payload has the 22-byte base-unit layout with magnitude 1 and
-/// factor 1.
 fn has_unscaled_base_unit_layout(source: View<'_>) -> bool {
     let mut cursor = Cursor::new(source);
     let parsed = (|| {
@@ -1185,8 +1106,6 @@ struct ResolvedUnit<'a> {
     states_display: bool,
 }
 
-/// Whether a base-unit record type states a display unit rather than only the
-/// dimension of the values that name it.
 fn states_display_unit(type_id: &crate::record_identity::RecordTypeId) -> bool {
     [
         METRE_TYPE,
@@ -1241,12 +1160,9 @@ fn resolve_unit<'a>(
     })
 }
 
-/// Bytes one rendered parameter expression may span. Each use of a shared
-/// operand is rendered in full, so text can double with every graph level.
 // resource-cap: MAX_EXPRESSION_TEXT_BYTES = 4
 pub(crate) const MAX_EXPRESSION_TEXT_BYTES: usize = 1 << 16;
 
-/// What an expression renders to, decided before any text is built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExpressionShape {
     /// The expression renders to this many bytes.
@@ -1265,7 +1181,6 @@ impl ExpressionShape {
     }
 }
 
-/// One measured node and the nesting depth its walk reached, itself included.
 #[derive(Clone, Copy)]
 struct MeasuredExpression {
     height: usize,
@@ -1370,10 +1285,6 @@ fn binary_tree(
     }
 }
 
-/// Renders parameter formulas over one inventory's expression graph.
-///
-/// Every node is measured once for all parameters. Text is built only for a
-/// formula whose measured length fits [`MAX_EXPRESSION_TEXT_BYTES`].
 struct ExpressionRenderer<'a, 'b> {
     ctx: &'b DecodeContext<'b>,
     expressions: &'b HashMap<(&'a str, u32), Option<&'a PmDcExpression>>,
@@ -1410,7 +1321,6 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
         }
     }
 
-    /// The shape of the expression `reference` names in segment `token`.
     fn shape(&mut self, token: &'a str, reference: u32) -> Result<ExpressionShape, CodecError> {
         Ok(self.measure(token, reference)?.shape)
     }
@@ -1650,29 +1560,28 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
         ))
     }
 
-    /// The parameter a reference expression names, when it resolves uniquely.
     fn reference_target(&self, token: &'a str, reference: u32) -> Option<&'a PmDcParameter> {
         let ordinal = reference.checked_sub(1)?;
         self.parameters.get(&(token, ordinal)).copied().flatten()
     }
 }
 
-/// The relative tolerance within which a worked-out formula reproduces the
-/// stored model value.
-const FORMULA_VALUE_RELATIVE_TOLERANCE: f64 = 1e-9;
-/// The absolute floor in internal units for a stored value at zero.
-const FORMULA_VALUE_ABSOLUTE_FLOOR: f64 = 1e-12;
-
-/// Whether an evaluated formula reproduces the stored model value: within
-/// [`FORMULA_VALUE_RELATIVE_TOLERANCE`] relative, with an absolute floor of
-/// [`FORMULA_VALUE_ABSOLUTE_FLOOR`] in internal units for a stored value at
-/// zero.
-fn formula_reproduces(evaluated: f64, stored: f64) -> bool {
-    evaluated.is_finite() && {
-        let difference = (evaluated - stored).abs();
-        difference <= FORMULA_VALUE_RELATIVE_TOLERANCE * stored.abs()
-            || difference <= FORMULA_VALUE_ABSOLUTE_FLOOR
-    }
+/// Whether an evaluated formula, in internal units, reproduces the stored
+/// value, in canonical units, within the document's tolerances.
+fn formula_reproduces(
+    evaluated: f64,
+    dimension: PmDcUnitDimension,
+    stored: FiniteReal,
+    tolerances: &Tolerances,
+) -> bool {
+    let (scale, quantity) = match dimension {
+        PmDcUnitDimension::Length => (MM_PER_CM, Quantity::LENGTH),
+        PmDcUnitDimension::Angle => (1.0, Quantity::ANGLE),
+        PmDcUnitDimension::Dimensionless => (1.0, Quantity::REAL),
+    };
+    let value = |value| Value::Number { value, quantity };
+    FiniteReal::new(evaluated * scale)
+        .is_some_and(|evaluated| value(evaluated).agrees(&value(stored), tolerances, false))
 }
 
 /// The literal of a value expression, or `None` when its unit or its value in
@@ -1695,10 +1604,6 @@ fn displayed_literal<'a>(
     ))
 }
 
-/// The displayed unit of one value literal.
-///
-/// A unit record that states a display unit names the literal's unit. The
-/// document unit applies only when the record does not state one.
 fn literal_display<'a>(
     own: &ResolvedUnit<'a>,
     display: &DocumentDisplayUnits,
@@ -1794,7 +1699,6 @@ fn parse_parameter(
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
     let name = cursor.utf16(ctx, "parameter name")?;
-    // Segment major versions with class-offset words store no name value.
     let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
         0
     } else {
@@ -1821,8 +1725,6 @@ fn parse_parameter(
     })
 }
 
-/// Decodes an expression record: the expression header, the fields that `kind`
-/// reads, and nothing after them.
 fn parse_expression(
     source: View<'_>,
     version: u8,
@@ -1851,7 +1753,6 @@ fn parse_value_expression(
     parse_expression(source, version, "literal expression", |cursor| {
         let value = cursor.f64("literal expression value")?;
         let value_type = cursor.u16("literal expression value type")?;
-        // Segment major versions with class-offset words store no value state.
         let state = if crate::pmdc::class_offsets::stores_class_offsets(version) {
             0
         } else {
@@ -1990,7 +1891,6 @@ fn parse_base_unit(
     })
 }
 
-/// Where a base-unit record states the internal value of one displayed unit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum BaseUnitScale {
     /// The record type states the symbol and the scale.
@@ -2025,12 +1925,8 @@ fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUnitScale)> {
     }
 }
 
-/// How near a metre magnitude must come to a display unit's size in metres to
-/// name that unit.
 const METRE_MAGNITUDE_TOLERANCE: f64 = 1e-9;
 
-/// The symbol and internal value of one displayed unit of a metre base-unit
-/// record, from the magnitude that states the unit in metres.
 fn metre_unit(magnitude: f64) -> Option<(&'static str, f64)> {
     [(0.001, "mm", 0.1), (0.01, "cm", 1.0), (1.0, "m", 100.0)]
         .into_iter()
@@ -2038,7 +1934,6 @@ fn metre_unit(magnitude: f64) -> Option<(&'static str, f64)> {
         .map(|(_, symbol, scale)| (symbol, scale))
 }
 
-/// The text that opens a unary node; `)` closes it.
 const fn unary_prefix(operation: PmDcUnaryOperation) -> &'static str {
     match operation {
         PmDcUnaryOperation::Negate => "-(",
@@ -2084,18 +1979,11 @@ impl RecordPayload for PmDcUnitPayload {
     const KIND: &'static str = "unit";
 }
 
-/// The `(type id, payload)` records of one dimensionless document parameter
-/// `ratio = 1` at record ordinals 0 through 5: base unit, unit definition,
-/// literal formula, parameter, the document model root naming the fixture
-/// `PmBRepSegment`, and the parameter table that model root owns.
 #[cfg(test)]
 pub(crate) fn ratio_parameter_records() -> [([u8; 16], Vec<u8>); 6] {
     value_parameter_records(DIMENSIONLESS_TYPE, 1.0, 1.0)
 }
 
-/// The [`ratio_parameter_records`] records for a parameter named `ratio` whose
-/// literal, nominal, and model value is `number`, and whose base-unit record
-/// of type `base_type` carries `magnitude`.
 #[cfg(test)]
 pub(crate) fn value_parameter_records(
     base_type: [u8; 16],
@@ -2139,7 +2027,6 @@ pub(crate) fn value_parameter_records(
     push_u16(&mut literal, 0);
     push_u32(&mut literal, 0);
 
-    // One-based qualified references to the parameter, model root and table.
     let (parameter_reference, root_reference, table_reference) =
         (0x8000_0004, 0x8000_0005, 0x8000_0006);
     let mut parameter = Vec::new();
@@ -2203,22 +2090,16 @@ pub(crate) fn value_parameter_records(
     ]
 }
 
-/// The [`ratio_parameter_records`] records for a parameter whose base unit is
-/// the metre type stating `magnitude` metres and whose value is `number`.
 #[cfg(test)]
 pub(crate) fn metre_parameter_records(magnitude: f64, number: f64) -> [([u8; 16], Vec<u8>); 6] {
     value_parameter_records(METRE_TYPE, magnitude, number)
 }
 
-/// The [`ratio_parameter_records`] records for a parameter whose base unit is
-/// the millimetre and whose value is `number` centimetres.
 #[cfg(test)]
 pub(crate) fn millimetre_parameter_records(number: f64) -> [([u8; 16], Vec<u8>); 6] {
     value_parameter_records(MILLIMETRE_TYPE, 1.0, number)
 }
 
-/// The [`ratio_parameter_records`] records for a parameter whose base unit is
-/// the degree and whose value is `number` radians.
 #[cfg(test)]
 pub(crate) fn degree_parameter_records(number: f64) -> [([u8; 16], Vec<u8>); 6] {
     value_parameter_records(DEGREE_TYPE, 1.0, number)
@@ -2227,6 +2108,7 @@ pub(crate) fn degree_parameter_records(number: f64) -> [([u8; 16], Vec<u8>); 6] 
 #[cfg(test)]
 mod tests {
     use super::ParameterValue;
+    use super::Tolerances;
     use super::{
         base_unit, bounded_expression_loss, inventory, metre_unit, parse_binary_expression,
         parse_function_expression, parse_parameter, parse_unary_expression, parse_unit_definition,
@@ -2405,7 +2287,6 @@ mod tests {
 
     #[test]
     fn amdc_face_placement_record_is_admitted_and_pmdc_skips_it() {
-        // The version-18 content header (22 bytes) and one transform reference.
         let mut payload = vec![0_u8; 22];
         payload.extend_from_slice(&7u32.to_le_bytes());
         let amdc = inventory_with_record_in_segment(
@@ -2974,6 +2855,7 @@ mod tests {
             &inventory,
             &scopes,
             &DocumentDisplayUnits::default(),
+            &Tolerances::default(),
             &mut admitted_entities,
         )
         .expect("parameter projection");
@@ -3096,10 +2978,6 @@ mod tests {
         }
     }
 
-    /// The single-parameter fixture with a length parameter unit and a root
-    /// literal whose unit definition names a record that no admitted unit
-    /// record covers. `opaque` is the type of that record when it is held among
-    /// the unit-layout records of unrecognised type.
     fn opaque_literal_inventory(opaque: Option<[u8; 16]>, numerators: usize) -> DesignInventory {
         let mut inventory = single_parameter_inventory();
         inventory.units[0].edit(|unit| {
@@ -3149,6 +3027,7 @@ mod tests {
             inventory,
             &document_scopes(&[("ratio", 3)]),
             display,
+            &Tolerances::default(),
             &mut admitted_entities,
         )
         .expect("fixture projects")
@@ -3182,7 +3061,6 @@ mod tests {
         );
     }
 
-    /// A 22-byte base-unit payload with magnitude 1 and factor 1.
     fn unscaled_base_unit_payload() -> Vec<u8> {
         let mut payload = Vec::new();
         payload.extend_from_slice(&0_u32.to_le_bytes());
@@ -3271,11 +3149,8 @@ mod tests {
         assert_eq!(projection.reads[0].formula.text, "1");
     }
 
-    /// The one-based reference of the fixture document parameter table.
     const DOCUMENT_TABLE_INDEX: u32 = 9;
 
-    /// Document scopes whose table names the fixture parameters by their
-    /// record ordinals.
     fn document_scopes(parameters: &[(&str, u32)]) -> super::ParameterScopes {
         let named = parameters
             .iter()
@@ -3298,6 +3173,7 @@ mod tests {
             &inventory,
             &document_scopes(&[("ratio", 3)]),
             &DocumentDisplayUnits::default(),
+            &Tolerances::default(),
             &mut admitted_entities,
         )
         .map(|projection| projection.reads)
@@ -3478,7 +3354,6 @@ mod tests {
             .expect("closed graph");
             assert_eq!(result.text, format!("{name}(x)"));
         }
-        // An unknown function leaves the formula native.
         assert!(render_graph(
             &DecodePolicy::service(),
             vec![reference_leaf(), function_call(9, 1)],
@@ -3599,7 +3474,6 @@ mod tests {
         }
     }
 
-    /// The reference to the `index`th expression of a [`formula_inventory`].
     fn formula_node(index: u32) -> PmDcReference {
         reference(3 + index, false)
     }
@@ -3677,10 +3551,6 @@ mod tests {
         values
     }
 
-    /// One segment with a symbol-free dimensionless unit, `kinds` as its
-    /// expressions, and one parameter per formula reference. Each parameter's
-    /// stored value is the value its formula works out to, so the formula is
-    /// kept.
     fn formula_inventory(
         kinds: Vec<PmDcExpressionKind>,
         formulas: &[PmDcReference],
@@ -3800,8 +3670,6 @@ mod tests {
         }
     }
 
-    /// A literal `1` and `levels` additions of the previous node to itself.
-    /// Level `n` renders to `8 * 2^n - 7` bytes.
     fn doubling_chain(levels: u32) -> Vec<PmDcExpressionKind> {
         std::iter::once(value_one())
             .chain((0..levels).map(|level| PmDcExpressionKind::Binary {
@@ -3828,6 +3696,7 @@ mod tests {
             inventory,
             &document_scopes(&named),
             &DocumentDisplayUnits::default(),
+            &Tolerances::default(),
             &mut 0,
         )
     }
@@ -3921,8 +3790,6 @@ mod tests {
         ));
     }
 
-    /// One parameter whose formula is `formula` over `kinds`, with the stored
-    /// value `stored` whatever the formula works out to.
     fn stored_formula_inventory(
         kinds: Vec<PmDcExpressionKind>,
         formula: PmDcReference,
@@ -4029,8 +3896,6 @@ mod tests {
             ],
             &[formula_node(0), formula_node(1)],
         );
-        // The second parameter's formula names the first parameter, whose
-        // record ordinal is 4 (one-based reference 5).
         inventory.parameters[1].edit(|parameter| {
             parameter.nominal_value = real(6.0);
             parameter.model_value = real(6.0);

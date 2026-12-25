@@ -5,20 +5,19 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::{ParabolaCurve, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
-    CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, SurfaceGeometry,
+    CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::ProceduralCurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::topology::{EdgeCarrier, Sense};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
 use crate::FcstdCodec;
 
-/// The topology that `ir` reads back with.
 fn read_back(ir: &CadIr) -> Topology {
     let mut bytes = Vec::new();
     FcstdCodec
@@ -182,6 +181,58 @@ fn an_edge_on_a_constructed_curve_is_written_on_its_solved_curve() {
         };
     }
     assert_eq!(read_back(&constructed), read_back(&solved));
+}
+
+#[test]
+fn a_parabola_edge_keeps_its_extent() {
+    let focal_distance = 2.0;
+    // The parabola passes the ends of the seam where `2ft` is half the height.
+    let reach = CYLINDER_HEIGHT / (4.0 * focal_distance);
+    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
+        ParabolaCurve::try_new(
+            Point3::new(
+                CYLINDER_RADIUS + focal_distance * reach * reach,
+                0.0,
+                CYLINDER_HEIGHT / 2.0,
+            ),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(-1.0, 0.0, 0.0),
+            focal_distance,
+        )
+        .expect("a parabola"),
+    ));
+    let mut ir = solid_cylinder();
+    let seam = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|edge| edge.carrier.param_range().is_some())
+        .expect("the seam");
+    let id = seam.carrier.curve().expect("the seam's curve").clone();
+    seam.carrier = EdgeCarrier::new(Some(id.clone()), Some([-reach, reach])).expect("a range");
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == id)
+        .expect("the seam's curve")
+        .geometry = geometry.clone();
+
+    let read = read_back(&ir);
+    let curve = read
+        .curves
+        .iter()
+        .find(|curve| curve.geometry == geometry)
+        .expect("the parabola");
+    let edge = read
+        .edges
+        .iter()
+        .find(|edge| edge.carrier.curve() == Some(&curve.id))
+        .expect("the parabola's edge");
+    let range = edge.carrier.param_range().expect("a range").get();
+    assert!(
+        (range[0] + reach).abs() < 1e-12 && (range[1] - reach).abs() < 1e-12,
+        "{range:?}"
+    );
 }
 
 #[test]

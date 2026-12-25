@@ -17,23 +17,19 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
 
 use crate::extents::{
-    typed_list1_slot, typed_one_slot, DOUBLE_CLASS, MARK_ALT, MARK_REF, MM_PER_M, TAG_LIST, TAG_ONE,
+    double_object, typed_list1_slot, typed_one_slot, MARK_ALT, MARK_REF, MM_PER_M, TAG_LIST,
+    TAG_ONE,
 };
 use crate::features::{feature_id, feature_indices, part_functions, Listed};
-use crate::layout::{double_value, hole_prop_data};
+use crate::layout::hole_prop_data;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, edge_selection, face_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The function name of an external or internal thread feature.
 pub(crate) const THREAD_FUNCTION: &str = "JMThreadFunction";
-/// The class of the hole and thread properties object.
 const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
-/// The `hole_type` value stored in `CLSID_JMHolePropData` for a thread feature.
 const PROP_TYPE_THREAD: u32 = 5;
-/// The marker function inside a thread feature's `CLSID_JMHolePropData`.
 const THREAD_MARKER: &[u8] = b"JMThreadParamsToHoleDataUpdateFunc\0";
-/// Slot count expected after [`THREAD_MARKER`].
 const MARKER_SLOTS: u32 = 5;
 /// Thread-kind word preceding the three inline thread diameters (§7.2).
 const THREAD_INTERNAL: u32 = 0;
@@ -46,11 +42,9 @@ const FACE_SLOT: usize = 88;
 const DIRECTION_SLOT: usize = 120;
 const START_SLOT: usize = 152;
 const DEPTH_SLOT: usize = 184;
-/// Offset of the thread-length mode word in `CLSID_JMHolePropData` (`0` blind, `1` full).
 const DEPTH_MODE_OFFSET: usize = 88;
 const DEPTH_MODE_BLIND: u32 = 0;
 const DEPTH_MODE_FULL: u32 = 1;
-/// Printable ASCII code-unit range accepted in thread strings.
 const ASCII_UNITS: std::ops::RangeInclusive<u16> = 0x20..=0x7e;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,7 +123,6 @@ fn parse_standard_after_designation(
         }
         at = at.checked_add(4).ok_or(())?;
     }
-    // Three f64 values follow the header triple.
     at = at.checked_add(24).ok_or(())?;
     if View::u32_le_at(bytes, at).ok_or(())? != 1 {
         return Err(());
@@ -259,14 +252,6 @@ pub(crate) fn standard_size(designation: String, standard: Option<String>) -> Op
     })
 }
 
-fn read_double_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
-    let object = cluster.object(id)?;
-    if types.class_name(object.form, object.flags) != Some(DOUBLE_CLASS) {
-        return None;
-    }
-    View::f64_le_at(object.bytes, double_value::VALUE).filter(|value| value.is_finite())
-}
-
 struct ThreadRead {
     thread: Thread,
     selection_incomplete: bool,
@@ -318,9 +303,7 @@ fn read_thread(
     {
         Some(0) => {}
         Some(dir_id) => {
-            if let Some(dir_val) =
-                read_double_object(cluster, types, dir_id).and_then(FiniteReal::new)
-            {
+            if let Some(dir_val) = double_object(cluster, types, dir_id).and_then(FiniteReal::new) {
                 if let Some(name) = key("thread-direction") {
                     native_options.insert(name, NativeOption::Real(Dimension::Literal(dir_val)));
                 }
@@ -373,7 +356,7 @@ fn read_thread(
     let length = if depth_id == 0 {
         (parsed.depth_mode == Some(DEPTH_MODE_FULL)).then_some(ThreadLength::Full)
     } else if parsed.depth_mode == Some(DEPTH_MODE_BLIND) {
-        read_double_object(cluster, types, depth_id)
+        double_object(cluster, types, depth_id)
             .and_then(|metres| PositiveLength::new(metres * MM_PER_M))
             .map(|len| ThreadLength::Blind(Dimension::Literal(len)))
     } else {
@@ -410,7 +393,6 @@ fn read_thread(
     })
 }
 
-/// Project listed `JMThreadFunction` features onto [`FeatureOperation::Thread`].
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -476,6 +458,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use crate::extents::DOUBLE_CLASS;
     use crate::psm::SpaceMap;
     use crate::test_support::{cluster_and_map, part_body, type_table, Object as TestObject};
 

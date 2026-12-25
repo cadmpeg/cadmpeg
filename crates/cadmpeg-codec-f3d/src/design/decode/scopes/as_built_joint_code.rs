@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The kind code and the ordinal in a joint record.
+//! The walk of a joint record, and the kind code and the ordinal in it.
 
 use cadmpeg_core::decode::{u64_from_index, View};
 
@@ -9,16 +9,10 @@ use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::identity::Located;
 
-/// The bytes of a connector frame whose identity flag is clear.
 const FRAME_MATRIX_LEN: usize = 128;
-/// The freedom slots of a joint record.
 const SLOTS: usize = 6;
-/// The bytes of a filled slot after its self reference: the flags, the rest
-/// flag, the limits, the rest value, and the freedom code.
 const LANE_AFTER_SELF_REFERENCE_LEN: usize = 40;
 
-/// The kind of a joint record and its place among the relations of its
-/// component.
 pub(super) struct JointMembers {
     /// Whether a freedom slot is filled.
     moves: bool,
@@ -26,8 +20,6 @@ pub(super) struct JointMembers {
     pub(super) code: Located<u32>,
 }
 
-/// The kind code of the joint record before `scope`. `None` where a slot is
-/// filled and where [`members`] reads none.
 pub(super) fn read(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -60,18 +52,7 @@ pub(super) fn members(
         // Version 4 stores one byte after the ordinal.
         view.skip(usize::from(version == 4))?;
     }
-    let mut moves = false;
-    for _ in 0..SLOTS {
-        match view.u32_le()? {
-            0 => {}
-            1 => {
-                moves = true;
-                skip_reference(record, &mut view)?;
-                view.skip(LANE_AFTER_SELF_REFERENCE_LEN)?;
-            }
-            _ => return None,
-        }
-    }
+    let moves = !filled_slots(record, &mut view)?.is_empty();
     if version > 4 {
         let code = word(&mut view)?;
         // Version 6 stores one zero byte before the ordinal.
@@ -94,9 +75,19 @@ pub(super) fn members(
     })
 }
 
-/// The bytes up to the end of the record `index`, and the cursor after its
-/// parent run and property block.
 pub(super) fn after_properties<'a>(
+    bytes: &'a [u8],
+    records: &IndexedRecordOffsets,
+    index: u32,
+) -> Option<(&'a [u8], View<'a>)> {
+    let (record, mut view) = after_parents(bytes, records, index)?;
+    skip_properties(record, &mut view)?;
+    Some((record, view))
+}
+
+/// The bytes up to the end of the record `index`, and the cursor after its
+/// parent run.
+pub(super) fn after_parents<'a>(
     bytes: &'a [u8],
     records: &IndexedRecordOffsets,
     index: u32,
@@ -115,8 +106,24 @@ pub(super) fn after_properties<'a>(
             view.skip(size_of::<u32>())?;
         }
     }
-    skip_properties(record, &mut view)?;
     Some((record, view))
+}
+
+/// Move past the six freedom slots. Gives the target of the self-reference of
+/// each filled slot, where it is a record of the same segment.
+pub(super) fn filled_slots(record: &[u8], view: &mut View<'_>) -> Option<Vec<Option<u64>>> {
+    let mut filled = Vec::new();
+    for _ in 0..SLOTS {
+        match view.u32_le()? {
+            0 => {}
+            1 => {
+                filled.push(skip_reference(record, view)?.local);
+                view.skip(LANE_AFTER_SELF_REFERENCE_LEN)?;
+            }
+            _ => return None,
+        }
+    }
+    Some(filled)
 }
 
 /// The u32 at the cursor.
@@ -129,16 +136,18 @@ pub(super) fn word(view: &mut View<'_>) -> Option<Located<u32>> {
 
 /// Move past a connector: its identity flag with the matrix that a clear flag
 /// has, the counted references of its occurrence path, and the reference to
-/// the component where that path starts.
-fn connector(record: &[u8], view: &mut View<'_>) -> Option<()> {
+/// the component where that path starts. Gives the target of each reference of
+/// the path, where it is a record of the same segment.
+pub(super) fn connector(record: &[u8], view: &mut View<'_>) -> Option<Vec<Option<u64>>> {
     if !flag(view)? {
         view.skip(FRAME_MATRIX_LEN)?;
     }
+    let mut path = Vec::new();
     for _ in 0..view.u32_le()? {
-        skip_reference(record, view)?;
+        path.push(skip_reference(record, view)?.local);
     }
     skip_reference(record, view)?;
-    Some(())
+    Some(path)
 }
 
 /// Whether the record ends after its LP-UTF16 name, a zero byte, and one
@@ -153,7 +162,7 @@ fn ends(record: &[u8], view: &mut View<'_>) -> Option<bool> {
     Some(view.position() == record.len())
 }
 
-fn flag(view: &mut View<'_>) -> Option<bool> {
+pub(super) fn flag(view: &mut View<'_>) -> Option<bool> {
     match view.u8()? {
         0 => Some(false),
         1 => Some(true),
@@ -170,8 +179,6 @@ mod tests {
     const SCOPE: u32 = 30;
     const JOINT: u32 = 29;
 
-    /// A joint record with `parents` parents and one filled freedom slot where
-    /// `slot` names it, the record after it, and the offset of the code.
     fn joint_record(
         parents: u32,
         properties: bool,
@@ -239,7 +246,6 @@ mod tests {
         assert_eq!(code(&bytes[..at + 3], 6), None);
     }
 
-    /// The parts of an older joint record that differ between records.
     #[derive(Clone, Copy)]
     struct Older {
         version: u32,
@@ -264,8 +270,6 @@ mod tests {
         surplus: 0,
     };
 
-    /// A version-3 or version-4 joint record with the kind code `code` after
-    /// its connectors, the record after it, and the offset of the code.
     fn older_record(older: Older, code: u32) -> (Vec<u8>, usize) {
         let reference = |out: &mut Vec<u8>, target: u32| {
             if older.typed {
@@ -284,7 +288,6 @@ mod tests {
         bytes.extend([1, 1, 0, 0, 0]);
         reference(&mut bytes, 40);
         bytes.extend(2_u32.to_le_bytes());
-        // An empty property block, then the joint ordinal.
         bytes.extend([1, 0, 0, 0, 0]);
         bytes.extend(7_u32.to_le_bytes());
         if older.version == 4 {
@@ -369,7 +372,6 @@ mod tests {
                 None
             );
         }
-        // The versions place the slots at different offsets.
         assert_eq!(code(&older_record(OLDER, 11).0, 3), None);
     }
 }

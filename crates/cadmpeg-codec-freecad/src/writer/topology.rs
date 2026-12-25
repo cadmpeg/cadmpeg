@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use crate::topology_transfer::occt_parabola_range;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
@@ -177,6 +178,11 @@ impl Shapes<'_> {
             .map(cadmpeg_ir::units::FiniteVector::get)
             .or(default_range)
             .ok_or_else(|| unsupported("edge parameter interval is absent"))?;
+        let range = match geometry {
+            SolvedCurveGeometry::Parabola(parabola) => occt_parabola_range(parabola, range)
+                .ok_or_else(|| unsupported("parabola parameter outside the finite range"))?,
+            _ => range,
+        };
         self.curves.push(text);
         self.held.insert(curve.id.to_string());
         let mut children = Vec::new();

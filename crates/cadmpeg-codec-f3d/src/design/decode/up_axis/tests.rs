@@ -5,8 +5,6 @@ use super::{apply, read_registered_stream, read_stream, UpAxisRead, Y_UP_PAIR, Z
 use crate::design::decode::meta::AssetSettingsRegistration;
 use crate::layout::base_feature_asset_settings as settings;
 
-/// The layout template at stream offset `prefix` with the given pairs. Its
-/// reference and scene fields are zero.
 fn template_stream(
     prefix: usize,
     first: ([f64; 3], [f64; 3]),
@@ -31,8 +29,6 @@ fn template_stream(
     out
 }
 
-/// The 494-byte `AssetSettings` record at stream offset `prefix` with the
-/// given pairs: three plain references and the stored scene scale.
 fn stream(prefix: usize, first: ([f64; 3], [f64; 3]), second: ([f64; 3], [f64; 3])) -> Vec<u8> {
     let mut out = template_stream(prefix, first, second);
     let plain = Reference::Plain.bytes();
@@ -143,6 +139,35 @@ fn apply_sets_the_axis_or_charges_a_loss() {
 }
 
 #[test]
+fn a_pair_of_no_form_is_a_loss_that_states_the_pair() {
+    let other = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    for (second, differ) in [(other, false), (Z_UP_PAIR, true)] {
+        let read = UpAxisRead::Unrecognized {
+            front: other.0,
+            up: other.1,
+            copies_agree: second == other,
+        };
+        let (mut axis, mut losses) = (None, Vec::new());
+        apply(read, &mut axis, &mut losses);
+        assert_eq!(axis, None);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}")
+        };
+        assert_eq!(
+            loss.code,
+            crate::loss::F3dLossCode::SettingsUpAxisUnrecognized.kind()
+        );
+        assert!(
+            loss.message
+                .contains("front [1.0, 0.0, 0.0], up [0.0, 0.0, 1.0]"),
+            "{}",
+            loss.message
+        );
+        assert_eq!(loss.message.contains("two copies differ"), differ);
+    }
+}
+
+#[test]
 fn the_stored_pair_follows_the_document_up_axis() {
     use super::stored_pair;
     assert_eq!(stored_pair(Some(UpAxis::Y)), Y_UP_PAIR);
@@ -150,8 +175,6 @@ fn the_stored_pair_follows_the_document_up_axis() {
     assert_eq!(stored_pair(None), Z_UP_PAIR);
 }
 
-/// A stream whose first record, record 0, is another record and whose
-/// `AssetSettings` record, with the given pairs, is record `record`.
 fn later_record_stream(
     record: u32,
     first: ([f64; 3], [f64; 3]),
@@ -181,8 +204,6 @@ fn a_registered_later_record_is_read_at_its_index() {
     );
 }
 
-/// A stream whose record 0 holds the settings key and `zero` pairs, followed
-/// by record 4 with the settings key corrupted and Y-up pairs.
 fn corrupted_record_four_stream(zero: ([f64; 3], [f64; 3])) -> Vec<u8> {
     let mut bytes = stream(0, zero, zero);
     let later = bytes.len();
@@ -342,8 +363,6 @@ fn the_document_reads_the_record_that_its_type_table_registers() {
     assert_eq!(read(Some(&[4, 5])), UpAxisRead::RecordUnreadable);
 }
 
-/// A design stream whose first record is another record, with a body-recipe
-/// family marker whose zero word the index scan reads as a record-0 header.
 #[test]
 fn a_record_zero_candidate_inside_another_record_states_nothing() {
     let mut bytes = Vec::new();
@@ -362,7 +381,6 @@ const PLAIN: usize = super::PLAIN_REFERENCE_LEN;
 const TYPED: usize = crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
 const WIDE: usize = super::WIDE_SEPARATOR_LEN;
 
-/// The stored forms of a reference field.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Reference {
     Null,
@@ -392,8 +410,6 @@ impl Reference {
     }
 }
 
-/// A Y-up `AssetSettings` record with the given unit-system reference,
-/// reference slots, and separator between the slots.
 fn settings_form(
     unit: Reference,
     first: Reference,
@@ -449,7 +465,6 @@ fn the_six_byte_separator_needs_a_form_without_a_typed_reference() {
     }
 }
 
-/// The read of a Y-up form that only untyped references close.
 fn untyped_read(references: &[Reference]) -> UpAxisRead {
     if references.contains(&Reference::Typed) {
         UpAxisRead::RecordUnreadable
@@ -458,8 +473,6 @@ fn untyped_read(references: &[Reference]) -> UpAxisRead {
     }
 }
 
-/// The long run between the slots: a zero flag byte, a plain reference, a
-/// zero `u32`, and a second plain reference.
 fn long_run(word: u32) -> Vec<u8> {
     let mut run = vec![0];
     run.extend_from_slice(&Reference::Plain.bytes());
@@ -532,8 +545,6 @@ fn the_long_run_reads_with_either_flag_and_either_untyped_reference() {
     }
 }
 
-/// `record` with `viewports` in its viewport list and `names` in its
-/// client-type name list. The unit-system reference of `record` is plain.
 fn listed(record: &[u8], viewports: &[[i32; 4]], names: &[&str]) -> Vec<u8> {
     let names_at = settings::ZERO_D;
     let mut out = record[..settings::UNIT_SYSTEM - 4].to_vec();
@@ -581,8 +592,6 @@ fn a_list_that_does_not_close_moves_nothing() {
     assert_eq!(read_stream(&counted), Some(UpAxisRead::RecordUnreadable));
 }
 
-/// A Y-up record with three plain references and `separator` between the
-/// slots.
 fn plain_form(separator: &[u8]) -> Vec<u8> {
     settings_form(
         Reference::Plain,
@@ -617,8 +626,6 @@ fn the_fixed_offsets_supply_agreeing_stored_pairs_where_no_form_closes() {
     scaled[settings::SCENE_SCALE..settings::SCENE_SCALE + 8].copy_from_slice(&1.0f64.to_le_bytes());
     assert_eq!(read_stream(&scaled), Some(UpAxisRead::Stated(UpAxis::Z)));
 
-    // A null second slot closes at this scale; the pairs it reads state no
-    // axis, and the pairs at the fixed offsets do.
     let mut closing = stream(0, Z_UP_PAIR, Z_UP_PAIR);
     let moved = settings::SCENE_SCALE - (PLAIN - 1) - (WIDE - 1);
     for value in 0..3 {
@@ -692,7 +699,6 @@ fn an_unstored_form_is_unreadable() {
     }
 }
 
-/// A record in the form of type version 0 with a default scene.
 fn first_form_record(first: ([f64; 3], [f64; 3]), second: ([f64; 3], [f64; 3])) -> Vec<u8> {
     use crate::layout::asset_settings_v0 as form;
     let mut out = settings_form(Reference::Plain, Reference::Plain, &[0], Reference::Plain);

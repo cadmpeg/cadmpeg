@@ -29,12 +29,7 @@ fn alias_row_borrowed_wire_preserves_json_bytes() {
 fn alias_row_retained_limit_refuses_json_record() {
     let native = crate::native::CatiaNative::decode(&surface_alias_stream());
     let row = native.alias_rows.first().expect("alias row");
-    let arena_name = "alias_rows";
-    let json_len = json::to_vec(row).expect("alias JSON").len();
-    crate::test_support::assert_retained_limit_refuses(arena_name, row, json_len);
-    crate::test_support::with_service_context(|ctx| {
-        crate::test_support::store_record(ctx, arena_name, row);
-    });
+    crate::test_support::assert_retained_limit_is_json_length("alias_rows", row);
 }
 
 #[test]
@@ -44,12 +39,7 @@ fn value_schema_selection_retained_limit_refuses_json_record() {
         .schema_selections
         .first()
         .expect("selection");
-    let arena_name = "value_schema_selections";
-    let json_len = json::to_vec(selection).expect("selection JSON").len();
-    crate::test_support::assert_retained_limit_refuses(arena_name, selection, json_len);
-    crate::test_support::with_service_context(|ctx| {
-        crate::test_support::store_record(ctx, arena_name, selection);
-    });
+    crate::test_support::assert_retained_limit_is_json_length("value_schema_selections", selection);
 }
 
 #[test]
@@ -441,9 +431,6 @@ fn native_store_paths_cover_every_declared_arena() {
         rich
     );
 
-    // The declared manifest and the emitter must agree on every build, not only
-    // on a debug build: a name in the manifest that `emit_all` never emits
-    // makes the stored namespace incomplete.
     for name in crate::native::CATIA_ARENA_NAMES {
         assert!(
             rich_borrowed.arenas().contains_key(*name),

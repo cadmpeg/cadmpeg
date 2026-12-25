@@ -17,47 +17,38 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::stated_relation::{
-    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
+    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement, StoredOperand,
 };
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::records::{self, only, Records};
-use super::relations::{native_name, native_operands, operand_options};
+use super::relations::{native_name, operand_options};
 use super::{Context, Sketches};
 use crate::design_read::spatial_sketches::{
     self as record, SpatialSketchConstraintDefinitionInput as Kind,
     SpatialSketchGeometryDefinition as Geometry,
 };
 
-/// A spatial sketch, its entities, and its relations.
 #[derive(Debug)]
 pub(in crate::design_v11) struct Restated {
     pub(in crate::design_v11) sketch: SpatialSketch,
     pub(in crate::design_v11) configuration: Option<String>,
     pub(in crate::design_v11) entities: Vec<SketchEntity<Spatial>>,
     pub(in crate::design_v11) constraints: Vec<SketchConstraint<Spatial>>,
-    /// The lines with no direction, stated by their native kind.
     pub(in crate::design_v11) native_entities: Vec<SpatialSketchEntityId>,
-    /// The relations stated by their native kind.
     pub(in crate::design_v11) native_relations: Vec<SpatialSketchConstraintId>,
-    /// The dimensions that bind no parameter of the design.
     pub(in crate::design_v11) unbound: Vec<SpatialSketchConstraintId>,
-    /// The entities whose point record is no position of a hole
-    /// ([`crate::design_read::sketches::Helper::no_position`]).
     pub(in crate::design_v11) helper_points:
         HashMap<SpatialSketchEntityId, crate::design_read::sketches::Helper>,
 }
 
 impl Restated {
-    /// The points of the sketch that are positions of a hole, each with its
-    /// place in model space: no construction points and no helper points.
     pub(in crate::design_v11) fn position_points(
         &self,
     ) -> impl Iterator<Item = (&SketchEntity<Spatial>, [f64; 3])> {
@@ -75,8 +66,6 @@ impl Restated {
     }
 }
 
-/// State `read` as the sketch of `owner`, whose selections anchor at `at`. Its
-/// dimensions bind the parameters of the tree.
 pub(super) fn restate(
     owner: &FeatureId,
     read: &record::SpatialSketch,
@@ -176,6 +165,7 @@ pub(super) fn restate(
                     between: [(point, None), (line, None)],
                     along: DistanceAxis::Aligned,
                     doubled: false,
+                    signed: false,
                 },
                 Vec::new(),
                 NativeOptions::new(),
@@ -187,10 +177,12 @@ pub(super) fn restate(
             } => (
                 native_kind.as_str(),
                 StatedRelation::Other(Vec::new()),
-                native_operands(operands, at, |operand| {
-                    let native = operand.native_ref.as_deref()?;
-                    carried.get(native).map(|id| (*id).clone())
-                }),
+                StoredOperand::operands(
+                    &cadmpeg_ir::codec_id!("sldprt"),
+                    at,
+                    operands.iter().map(StoredOperand::from),
+                    |operand| Some(Operand::Entity((*carried.get(operand.record?)?).clone())),
+                ),
                 operand_options(operands),
             ),
         };
@@ -222,12 +214,7 @@ fn curve(geometry: &record::SpatialSketchGeometry) -> Option<SpatialCurve> {
     match geometry.definition() {
         Geometry::Point { position } => Some(SpatialCurve::Point(*position)),
         Geometry::Line { start, end } => {
-            let along = end.get().vector_from(start.get());
-            let direction = UnitVector3::normalized_nonzero(FiniteVector3::new(along)?)?;
-            Some(SpatialCurve::Bounded(BoundedCurve {
-                carrier: InlineCurve::Line(LineCurve::new(*start, direction)),
-                range: Some(IncreasingParameterInterval::new([0.0, along.norm()])?),
-            }))
+            BoundedCurve::segment(*start, *end).map(SpatialCurve::Bounded)
         }
         Geometry::Arc(arc) => arc_curve(arc),
     }
@@ -272,8 +259,6 @@ fn dimension<'k>(kind: &'k Kind, records: &Records<'_>) -> Option<(&'k Parameter
     }
 }
 
-/// The entities of one spatial sketch. Its relations name no point of a
-/// curve.
 struct Places<'a>(HashMap<&'a SpatialSketchEntityId, &'a record::SpatialSketchGeometry>);
 
 impl SketchPlaces<Spatial> for Places<'_> {

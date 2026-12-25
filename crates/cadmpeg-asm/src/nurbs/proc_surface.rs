@@ -11,7 +11,7 @@ use crate::nurbs::pcurve::{pcurve_block_with_end, take_pcurve_block};
 use crate::nurbs::proc_curve::{
     embedded_base_curve_resolving_refs, embedded_cacheless_helix, embedded_support,
     embedded_surface, embedded_surface_with_ranges, optional_embedded_surface_with_bounds,
-    optional_helix_revision, EmbeddedSupport,
+    optional_helix_revision, EmbeddedSupport, SupportSlot,
 };
 use crate::nurbs::reader::{decode_nullable, millimetres, normalized, Nullable, LEN_TO_MM};
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
@@ -105,7 +105,6 @@ impl DecodedProceduralSurface {
         &self.definition
     }
 
-    /// Return the tolerance stored outside a legacy construction.
     #[cfg(test)]
     pub(crate) fn legacy_cache_fit_tolerance(&self) -> Option<f64> {
         match self.cache {
@@ -114,7 +113,6 @@ impl DecodedProceduralSurface {
         }
     }
 
-    /// Return the effective fit tolerance of the solved surface cache.
     pub(crate) fn cache_fit_tolerance(&self) -> Option<f64> {
         match self.cache {
             ProceduralSurfaceCache::Legacy(tolerance) => tolerance,
@@ -165,6 +163,15 @@ pub enum EmbeddedTSplineSubtransform {
         /// Target when the reference chain resolves to an admitted inline program.
         resolved: Option<cadmpeg_ir::geometry::tsplines::InlineTSplineSubtransform>,
     },
+}
+
+/// The support of an offset surface.
+#[derive(Clone)]
+pub enum OffsetSupport {
+    /// A support with standalone geometry.
+    Surface(SurfaceGeometry),
+    /// A `helix_spl_line` support, which stores no solved cache.
+    Helix(Box<cadmpeg_ir::geometry::helix::HelixSurfaceConstruction>),
 }
 
 /// The reference curve of a taper surface.
@@ -278,7 +285,7 @@ pub enum DecodedProceduralSurfaceDefinition {
     /// Signed offset from an embedded support surface.
     Offset {
         /// Embedded support surface.
-        support: SurfaceGeometry,
+        support: OffsetSupport,
         /// Signed model-space distance.
         distance: f64,
         /// The legacy or revision offset fields.
@@ -713,8 +720,6 @@ pub(super) fn decode_nullable_embedded_pcurve(
     })
 }
 
-/// Decode a `nullbs`-or-2D-block pcurve slot. Token-space counterpart of
-/// [`decode_nullable_embedded_pcurve`].
 pub(super) fn nullable_embedded_pcurve(cur: &mut Cur<'_>) -> Option<Nullable<PcurveNurbs>> {
     let saved = cur.pos();
     if cur.take_ident() == Some("nullbs") {
@@ -731,8 +736,6 @@ pub(super) fn g2_side(cur: &mut Cur<'_>) -> Option<EmbeddedG2Side> {
     let EmbeddedSupport { surface, chart, .. } = embedded_support(cur)?;
     let (curve, curve_end) = curve_block(cur.toks(), cur.pos())?;
     cur.set_pos(curve_end);
-    // The first pcurve is the contact track in the support chart, as the
-    // primary pcurve of a rolling-ball side is.
     let mut first = nullable_embedded_pcurve(cur)?.value();
     if let Some(pcurve) = &mut first {
         chart.normalize(pcurve)?;
@@ -779,11 +782,6 @@ fn g2_blend_spl_sur(
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // Revision-gated layout: revision integer, two scalars, two sides in
-        // the variable-blend side layout, center curve with endpoints, two
-        // radii, radius selector, optional U/V bounds, shape prologue,
-        // shared tail, and three trailing integers. The modern name uses this
-        // layout.
         (name == "g2_blend_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let leading_parameters = [cur.take_f64()?, cur.take_f64()?];
@@ -1358,7 +1356,6 @@ pub enum EmbeddedLawFormula {
 }
 
 impl EmbeddedLawFormula {
-    /// Native formula name.
     #[cfg(test)]
     pub(super) fn name(&self) -> &str {
         match self {
@@ -1367,7 +1364,6 @@ impl EmbeddedLawFormula {
         }
     }
 
-    /// Formula operands, empty for the null form.
     #[cfg(test)]
     fn variables(&self) -> &[EmbeddedLawExpression] {
         match self {
@@ -1941,7 +1937,6 @@ fn revision_loft_section(
     asm_extension_present: bool,
 ) -> Option<Result<Vec<EmbeddedLoftSectionEntry>, cadmpeg_core::CodecError>> {
     let count = usize::try_from(cur.take_long()?).ok()?;
-    // Each entry consumes at least one double token for its parameter.
     let count = bounded_len(
         cadmpeg_core::decode::u64_from_index(count),
         1,
@@ -1985,7 +1980,6 @@ fn loft_subdata_form(
     } else {
         usize::try_from(column_count).ok()?
     };
-    // Each row has one parameter pair, its column pairs, and a revision pair.
     let pairs_per_row = 1usize
         .checked_add(columns_to_read)?
         .checked_add(usize::from(revision && type_code != 211))?;
@@ -2066,7 +2060,6 @@ pub(super) fn loft_profile_data(
 
 fn loft_section(cur: &mut Cur<'_>) -> Option<Vec<EmbeddedLoftSectionEntry>> {
     let count = usize::try_from(cur.take_long()?).ok()?;
-    // Each entry consumes at least one double token for its parameter.
     let count = bounded_len(
         cadmpeg_core::decode::u64_from_index(count),
         1,
@@ -2076,7 +2069,6 @@ fn loft_section(cur: &mut Cur<'_>) -> Option<Vec<EmbeddedLoftSectionEntry>> {
     for _ in 0..count {
         let parameter = cur.take_f64()?;
         let member_count = usize::try_from(cur.take_long()?).ok()?;
-        // Each member consumes at least its type-code token.
         let member_count = bounded_len(
             cadmpeg_core::decode::u64_from_index(member_count),
             1,
@@ -2096,7 +2088,6 @@ fn loft_section(cur: &mut Cur<'_>) -> Option<Vec<EmbeddedLoftSectionEntry>> {
         let (curve, curve_end) = curve_block(cur.toks(), cur.pos())?;
         cur.set_pos(curve_end);
         let auxiliary_count = usize::try_from(cur.take_long()?).ok()?;
-        // Each auxiliary consumes at least its curve-block marker token.
         let auxiliary_count = bounded_len(
             cadmpeg_core::decode::u64_from_index(auxiliary_count),
             1,
@@ -2174,8 +2165,6 @@ fn revision_loft(
     )))
 }
 
-/// The closure a wrap interval of the revision loft states. A reversed pair is
-/// the empty interval of a direction that does not wrap.
 fn wrap_closure(cur: &mut Cur<'_>) -> Option<cadmpeg_ir::geometry::surface_payloads::LoftClosure> {
     use cadmpeg_ir::geometry::surface_payloads::LoftClosure;
     let interval = [
@@ -2190,7 +2179,6 @@ fn wrap_closure(cur: &mut Cur<'_>) -> Option<cadmpeg_ir::geometry::surface_paylo
     })
 }
 
-/// The closure a closure slot of the pre-revision loft states.
 fn legacy_loft_closure(code: i64) -> Option<cadmpeg_ir::geometry::surface_payloads::LoftClosure> {
     use cadmpeg_ir::geometry::surface_payloads::LoftClosure;
     match code {
@@ -2211,7 +2199,6 @@ fn loft_spl_sur(
     let (start, name) = toks::find_owned_subtype_marker(toks, &names)?;
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
-    // The modern name uses the revision-gated layout.
     if matches!(cur.peek(), Some(Token::Long(_))) && name == "loft_spl_sur" {
         if let Some(decoded) = revision_loft(ctx, span, cur.pos(), resolver) {
             return Some(decoded);
@@ -2263,9 +2250,6 @@ fn loft_spl_sur(
     )))
 }
 
-/// One revision-gated compound-loft scale block: counted profile members,
-/// nullable path curve with optional endpoints, counted auxiliary BS3
-/// curves, and one tail integer.
 fn revision_cl_scale(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -2273,7 +2257,6 @@ fn revision_cl_scale(
     asm_extension_present: bool,
 ) -> Option<Result<(Vec<EmbeddedLoftProfileMember>, EmbeddedLoftPath), cadmpeg_core::CodecError>> {
     let member_count = usize::try_from(cur.take_long()?).ok()?;
-    // Each member consumes at least its type-code token.
     let member_count = bounded_len(
         cadmpeg_core::decode::u64_from_index(member_count),
         1,
@@ -2316,7 +2299,6 @@ fn revision_cl_scale(
         })
     };
     let auxiliary_count = usize::try_from(cur.take_long()?).ok()?;
-    // Each auxiliary consumes at least its curve-block marker token.
     let auxiliary_count = bounded_len(
         cadmpeg_core::decode::u64_from_index(auxiliary_count),
         1,
@@ -2359,7 +2341,6 @@ fn revision_compound_loft(
             Err(error) => return Some(Err(error)),
         };
     let entry_count = usize::try_from(cur.take_long()?).ok()?;
-    // Each entry consumes at least its member-count token.
     let entry_count = bounded_len(
         cadmpeg_core::decode::u64_from_index(entry_count),
         1,
@@ -2381,7 +2362,6 @@ fn revision_compound_loft(
     }
     let flags = [cur.take_bool()?, cur.take_bool()?];
     let kind = cur.take_long()?;
-    // The revision layout defines the kind-zero payload.
     (kind == 0).then_some(())?;
     let kind_flags = [cur.take_bool()?, cur.take_bool()?];
     let selector = cur.take_long()?;
@@ -2656,7 +2636,6 @@ fn scaled_compound_loft_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurfa
     ))
 }
 
-/// Decode one recursive law expression.
 pub(super) fn law_expression(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -2665,10 +2644,6 @@ pub(super) fn law_expression(
     law_expression_resolving(ctx, cur, depth, None)
 }
 
-/// Decode a law slot of the sweep layout. Older sweep records use the
-/// recursive law grammar, while revision-gated records may store the whole
-/// expression as one serializer string. The text form is scoped to sweep
-/// law slots so an unknown operator in another law grammar remains a refusal.
 fn sweep_law_expression(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -2810,7 +2785,6 @@ fn law_expression_resolving(
     }
 }
 
-/// Decode one named law formula and its counted variables.
 pub(super) fn law_formula(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -2941,7 +2915,6 @@ fn revision_skin_entry(
     let flag = cur.take_long()?;
     let vector = cur.take_vector3()?;
     let scalar = cur.take_f64()?;
-    // Only `null_law` is admitted, so the formula is read and not kept.
     match law_formula(ctx, cur)? {
         Ok(EmbeddedLawFormula::Null) => {}
         Ok(_) => return None,
@@ -2962,12 +2935,6 @@ fn revision_skin_entry(
     }))
 }
 
-/// Revision-integer `skin_spl_sur`: the long after the name, three booleans,
-/// counted sections, one closing integer, and the shared surface tail.
-///
-/// A support other than `null_surface`, a member pcurve other than `nullbs`,
-/// a formula other than `null_law`, a trailing pcurve other than `null_pcurve`
-/// or `nullbs`, or a tail other than the solved-cache form stays unparsed.
 fn revision_skin_spl_sur(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -3306,7 +3273,6 @@ fn sweep_spl_sur(
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // The revision-gated layout belongs to `sweep_sur`.
         (name == "sweep_sur").then_some(())?;
         return revision_sweep_sur(ctx, span, cur.pos(), resolver?);
     }
@@ -3517,7 +3483,6 @@ fn sweep_spl_sur(
     )))
 }
 
-/// Revision-gated `sweep_sur` layouts.
 fn revision_sweep_sur(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     span: &[Token],
@@ -3673,7 +3638,6 @@ fn revision_sweep_sur(
     )))
 }
 
-/// The reference curve field of a revision-gated taper.
 fn taper_reference(cur: &mut Cur<'_>, table: &SubtypeTable) -> Option<TaperReference> {
     let start = cur.pos();
     if let Some(curve) = embedded_base_curve_resolving_refs(cur, table) {
@@ -3712,7 +3676,6 @@ fn taper_spl_sur(
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // Revision-gated form, stored by the orthogonal subtype's modern name.
         (name == "ortho_spl_sur").then_some(())?;
         let table = resolver?;
         let revision = PositiveI64::new(cur.take_long()?)?;
@@ -3877,7 +3840,6 @@ pub enum RevisionSurfaceCache {
 }
 
 impl RevisionSurfaceCache {
-    /// Convert cache metadata to its neutral representation.
     pub(super) fn into_form(self) -> Option<RevisionCacheForm> {
         Some(match self {
             Self::Solved { fit_tolerance, .. } => RevisionCacheForm::SolvedCache {
@@ -3970,10 +3932,10 @@ fn off_spl_sur(
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // The modern name uses the revision-gated layout.
         modern.then_some(())?;
         let table = resolver?;
         let revision = PositiveI64::new(cur.take_long()?)?;
+        let support_start = cur.pos();
         let crate::nurbs::proc_curve::EmbeddedSurfaceWithBounds {
             surface: support,
             bounds: support_bounds,
@@ -3982,7 +3944,20 @@ fn off_spl_sur(
             Ok(support) => support,
             Err(error) => return Some(Err(error)),
         };
-        let support = support.into_surface()?;
+        // A helix support has no place to state a reversed sense.
+        let forward_sense = matches!(
+            span.get(support_start..support_start + 2),
+            Some([Token::Ident(kind), Token::False]) if kind == "spline"
+        );
+        let support = match support {
+            SupportSlot::Surface(surface) => OffsetSupport::Surface(surface),
+            SupportSlot::HelixLine(construction) if forward_sense => {
+                OffsetSupport::Helix(construction)
+            }
+            SupportSlot::Absent | SupportSlot::DeclaredOnly | SupportSlot::HelixLine(_) => {
+                return None;
+            }
+        };
         let distance = cur.take_f64()? * LEN_TO_MM;
         // Four booleans carry the record orientation pair and the ASM extension
         // pair. The first repeats the support sense and orients the offset
@@ -3992,6 +3967,11 @@ fn off_spl_sur(
         let mut flags = Vec::new();
         for _ in 0..4 {
             flags.push(cur.take_bool()?);
+        }
+        // The first boolean negates the support normal. A helix support has no
+        // place to state a negated normal.
+        if matches!(support, OffsetSupport::Helix(_)) && flags.first() != Some(&false) {
+            return None;
         }
         let RevisionSurfaceTail {
             cache,
@@ -4019,7 +3999,7 @@ fn off_spl_sur(
             },
         )));
     }
-    let support = embedded_surface(&mut cur)?;
+    let support = OffsetSupport::Surface(embedded_surface(&mut cur)?);
     let distance = cur.take_f64()? * LEN_TO_MM;
     let u_sense = cur.take_enum()?;
     let v_sense = cur.take_enum()?;
@@ -4064,9 +4044,6 @@ fn rot_spl_sur(
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // Revision-gated layout: revision integer, profile curve with two
-        // optional endpoints, axis origin and direction, shared tail. The
-        // modern name uses this layout.
         (name == "rot_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
@@ -4157,9 +4134,6 @@ fn sum_spl_sur(
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // Revision-gated layout: revision integer, two curves each with two
-        // optional endpoints, model-space origin, shared tail. The modern name
-        // uses this layout.
         (name == "sum_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
@@ -4259,9 +4233,6 @@ fn exact_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // Revision-gated layout: revision integer, shared tail, four optional
-        // parameter values, and the extension as an enum. The modern name uses
-        // this layout.
         (name == "exact_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let RevisionSurfaceTail {
@@ -4347,9 +4318,6 @@ fn t_spl_sur(
     let mut cur = Cur::at(span, 2);
     let (layout, type_code);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // Revision-gated layout: revision integer, shared tail, four optional
-        // parameter values, the type code as an enum, then the nested
-        // subtransform scope and trailing integer.
         let revision = PositiveI64::new(cur.take_long()?)?;
         let RevisionSurfaceTail {
             cache,
@@ -4437,8 +4405,6 @@ fn t_spl_sur(
         .iter()
         .any(|range| cadmpeg_ir::topology::ParameterInterval::new(*range).is_err())
     {
-        // Leave the construction untyped; face admission keeps its independent
-        // solved cache and retains the complete native record.
         return None;
     }
     Some(Ok(match layout {
@@ -5113,9 +5079,6 @@ fn procedural_resolving_refs(
             return Some(decoded);
         }
     }
-    // Follow references for records whose own construction is absent. A record
-    // with an undecoded construction keeps its native data; its references
-    // belong to that construction's supports.
     if has_non_ref {
         return None;
     }
@@ -5123,16 +5086,6 @@ fn procedural_resolving_refs(
         if !seen.insert(index) {
             continue;
         }
-        // The doc states what the index means. `docs/formats/asm.md`: "A named
-        // `ref N` scope or compact `0x0F LONG N 0x10` scope nested inside a
-        // surface, curve, or pcurve body indexes a per-file subtype table, not
-        // a byte offset. Each subtype definition -- a `0x0F` opening followed
-        // by a `0x0d`/`0x0e` name token other than `ref` -- contributes one
-        // table entry in stream order." An index at or beyond the table's
-        // length therefore names no definition the stream states. What the
-        // decoder does about it is the decoder's decision: the search refuses
-        // the stream rather than skipping the reference and reading the one
-        // behind it.
         let target = table.span(index)?.tokens();
         if let Some(decoded) = procedural_resolving_refs(ctx, target, table, seen) {
             return Some(decoded);
@@ -5289,13 +5242,11 @@ mod tail_selector_tests {
     use crate::kernel_header::RefWidth;
     use crate::nurbs::toks::{self, Cur};
 
-    /// A four-byte enum field.
     fn push_enum(span: &mut Vec<u8>, value: i32) {
         span.push(0x15);
         span.extend_from_slice(&value.to_le_bytes());
     }
 
-    /// A four-byte counted float array of `count` zeros.
     fn push_float_array(span: &mut Vec<u8>, count: i32) {
         span.push(0x04);
         span.extend_from_slice(&count.to_le_bytes());
@@ -5305,13 +5256,8 @@ mod tail_selector_tests {
         }
     }
 
-    /// A shared revision-gated surface tail whose opening enum selects an
-    /// undefined cache form. The helper rejects the form and retains the
-    /// containing record verbatim.
     #[test]
     fn undefined_tail_form_is_rejected_for_verbatim_retention() {
-        // Enum with value 1, followed by a value that could otherwise open a
-        // solved cache block's fields.
         let mut span = Vec::new();
         push_enum(&mut span, 1);
         span.push(0x06);
@@ -5322,19 +5268,14 @@ mod tail_selector_tests {
         assert!(revision_surface_tail(&mut cur).is_none());
     }
 
-    /// Tail form `2` stores no cache and no fit tolerance: the U parameter
-    /// interval, the V parameter interval, then U closure, V closure, U
-    /// singularity, and V singularity.
     #[test]
     fn parameterized_tail_form_decodes_intervals_then_closure_enums() {
         let mut span = Vec::new();
         push_enum(&mut span, 2);
-        // U interval: present lower bound, absent upper bound.
         span.push(0x0a);
         span.push(0x06);
         span.extend_from_slice(&0.25f64.to_le_bytes());
         span.push(0x0b);
-        // V interval: both bounds present.
         for value in [(-1.5f64), 3.5] {
             span.push(0x0a);
             span.push(0x06);
@@ -5388,6 +5329,71 @@ mod tests {
     use super::*;
     use crate::test_support::curve_nubs_tokens;
 
+    #[test]
+    fn offset_reads_a_referenced_helix_support_of_forward_sense() {
+        let mut helix = vec![
+            Token::SubtypeOpen,
+            Token::Ident("helix_spl_line".into()),
+            Token::Long(22_800),
+        ];
+        helix.extend([-0.5, 0.5, -2.0, 3.0, 0.0, 6.0].map(Token::Double));
+        helix.push(Token::Position([1.0, 2.0, 3.0]));
+        helix.extend([[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 4.0]].map(Token::Vector3));
+        helix.extend([Token::Double(0.0), Token::Vector3([0.0, 0.0, 1.0])]);
+        helix.extend(
+            ["null_surface", "null_surface", "nullbs", "nullbs"]
+                .map(|name| Token::Ident(name.into())),
+        );
+        helix.extend([Token::Vector3([0.3, 0.0, 0.8]), Token::SubtypeClose]);
+        let table = SubtypeTable::from_definitions(vec![(helix.into(), 0)]);
+        let offset = |sense: Token| {
+            let mut tokens = vec![
+                Token::SubtypeOpen,
+                Token::Ident("off_spl_sur".into()),
+                Token::Long(22_800),
+                Token::Ident("spline".into()),
+                sense,
+                Token::SubtypeOpen,
+                Token::Ident("ref".into()),
+                Token::Long(0),
+                Token::SubtypeClose,
+            ];
+            tokens.extend(vec![Token::False; 4]);
+            tokens.push(Token::Double(0.02));
+            tokens.extend(vec![Token::False; 4]);
+            // A parameterized tail: four ranges, two closures, two
+            // singularities, six empty arrays, and the closing boolean.
+            tokens.push(Token::Enum(2));
+            tokens.extend(vec![Token::False; 4]);
+            tokens.extend([1, 0, 2, 3].map(Token::Enum));
+            tokens.extend(vec![Token::Long(0); 6]);
+            tokens.extend([Token::False, Token::SubtypeClose]);
+            tokens
+        };
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .expect("empty test input fits input limit");
+        let read = |sense: Token, table: &SubtypeTable| {
+            off_spl_sur(&ctx, &offset(sense), Some(table))
+                .map(|decoded| decoded.expect("within resource limits").into_parts().0)
+        };
+
+        assert!(matches!(
+            read(Token::False, &table),
+            Some(DecodedProceduralSurfaceDefinition::Offset {
+                support: OffsetSupport::Helix(_),
+                ..
+            })
+        ));
+        assert!(read(Token::True, &table).is_none());
+        let empty = SubtypeTable::from_definitions(Vec::new());
+        assert!(read(Token::False, &empty).is_none());
+    }
+
     fn minimal_surface_toks() -> Vec<Token> {
         vec![
             Token::Ident("nubs".into()),
@@ -5431,7 +5437,6 @@ mod tests {
             .expect("test ctx");
         let table = SubtypeTable::from_records(&[]);
 
-        // Compact `pipe_spl_sur` falls through full_rb_blend_spl_sur to compact_rb_blend_spl_sur.
         let mut compact_rb = vec![Token::SubtypeOpen, Token::Ident("pipe_spl_sur".into())];
         compact_rb.extend(curve_nubs_tokens());
         compact_rb.extend([Token::Double(1.0), Token::Double(1.0), Token::Enum(-1)]);
@@ -5446,7 +5451,6 @@ mod tests {
             DecodedProceduralSurfaceDefinition::Blend { .. }
         ));
 
-        // Multi-subtype: higher-priority invalid defm_spl_sur + valid `rule_sur` fallback.
         let mut multi = vec![
             Token::SubtypeOpen,
             Token::Ident("defm_spl_sur".into()),
@@ -5465,13 +5469,11 @@ mod tests {
             DecodedProceduralSurfaceDefinition::Ruled { .. }
         ));
 
-        // Unbalanced stream must return None while leaving nesting headroom intact.
         let before_headroom = ctx.nesting_headroom();
         let unbalanced = vec![Token::SubtypeClose];
         assert!(procedural_surface_resolving_refs(&ctx, &unbalanced, &table).is_none());
         assert_eq!(ctx.nesting_headroom(), before_headroom);
 
-        // Zero-headroom refuses cleanly via enter_nested BEFORE OwnedDefs check.
         policy.limits.max_recursion_depth = 0;
         let zero_arena = cadmpeg_core::decode::DecodeArena::new();
         let (zero_ctx, _) =

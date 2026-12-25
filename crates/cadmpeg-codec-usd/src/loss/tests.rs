@@ -2,7 +2,6 @@
 
 use super::UsdLossCode;
 
-/// Value-level golden: the stable string form of every code, pinned.
 #[test]
 fn code_strings_are_pinned() {
     let codes: Vec<&str> = UsdLossCode::ALL.iter().map(|code| code.code()).collect();
@@ -10,6 +9,7 @@ fn code_strings_are_pinned() {
         codes,
         [
             "source.dialect-unverified",
+            "container.directory-recovered",
             "metadata.header-controls-omitted",
             "composition.sublayers-not-composed",
             "composition.external-arc",
@@ -32,6 +32,7 @@ fn code_strings_are_pinned() {
             "xform.not-transferred",
             "mesh.subdivision-not-applied",
             "mesh.face-rejected",
+            "mesh.face-cut-approximated",
             "mesh.primvar-not-transferred",
             "mesh.normals-not-transferred",
             "mesh.subset-not-transferred",
@@ -43,6 +44,7 @@ fn code_strings_are_pinned() {
             "nurbs.range-not-transferred",
             "appearance.display-color-not-transferred",
             "appearance.material-not-transferred",
+            "appearance.texture-mapping-approximated",
             "appearance.texture-unlocated",
             "brep.element-not-transferred",
             "brep.subset-not-transferred",
@@ -79,7 +81,6 @@ fn code_strings_are_pinned() {
     );
 }
 
-/// Codes are unique and use the stable `family.detail` kebab shape.
 #[test]
 fn codes_are_unique_and_well_formed() {
     cadmpeg_test_support::losses::assert_codes_well_formed(
@@ -88,7 +89,6 @@ fn codes_are_unique_and_well_formed() {
     );
 }
 
-/// The note builder fixes severity from the code.
 #[test]
 fn note_takes_severity_from_the_code() {
     for code in UsdLossCode::ALL {
@@ -110,6 +110,7 @@ fn strict_floors_are_the_listed_codes() {
     assert_eq!(
         floored,
         [
+            ("container.directory-recovered", Severity::Warning),
             ("composition.target-missing", Severity::Warning),
             ("attribute.value-malformed", Severity::Warning),
             ("xform.malformed", Severity::Warning),

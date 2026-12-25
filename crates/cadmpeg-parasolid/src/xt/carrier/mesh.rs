@@ -23,90 +23,53 @@ use super::linked;
 use crate::records::primary::Node;
 use crate::records::PrimaryRecords;
 
-/// The mesh surface node type.
 const MESH: u16 = 201;
-/// The embedded PSM mesh node type.
 const PSM_MESH: u16 = 189;
-/// The vector comb node type.
 const VECTOR_COMB: u16 = 193;
-/// The vector tooth node type.
 const VECTOR_TOOTH: u16 = 192;
-/// The integer comb node type.
 const INTEGER_COMB: u16 = 191;
-/// The integer tooth node type.
 const INTEGER_TOOTH: u16 = 190;
-/// The transform node type.
 const TRANSFORM: u16 = 100;
-/// The pointer-list block node type that lists the received PSM meshes.
 const POINTER_LIS_BLOCK: u16 = 74;
-/// The encoded null node pointer.
 const NULL_XMT: u32 = 1;
-/// The double-precision mesh format.
 const DOUBLE_PRECISION: u8 = 1;
-/// The `normal_type` byte of per-vertex normals.
 const VERTEX_NORMALS: u8 = 2;
-/// Real values in one position-pool vector.
 const POSITION_COMPONENTS: usize = 3;
-/// Indices in one mesh triangle.
 const TRIANGLE_INDICES: usize = 3;
-/// Model-space millimetres per Parasolid metre.
 const MILLIMETRES_PER_METRE: f64 = 1000.0;
 /// The row-major identity rotation of an unplaced mesh.
 const IDENTITY_ROTATION: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
-/// A mesh surface states its facets without a chordal deviation.
 pub(crate) const SOURCE_CHORDAL_DEFLECTION: f64 = 0.0;
 
-/// One decoded mesh surface.
 pub(crate) struct MeshSurface {
-    /// Stream-local identity of the MESH node.
     pub(crate) xmt: u32,
-    /// Byte offset of the MESH node within the stream.
     pub(crate) pos: usize,
-    /// Admitted vertices in model millimetres.
     pub(crate) vertices: Vec<FinitePoint3>,
-    /// Zero-based triangle indices into `vertices`.
     pub(crate) triangles: Vec<[u32; 3]>,
-    /// One placed normal per vertex, when the PSM mesh states
-    /// per-vertex normals indexed as its positions are.
     pub(crate) normals: Option<Vec<FiniteVector3>>,
-    /// Whether the PSM mesh was received from the following `MESH FILE`
-    /// sequence through the record's receive index.
     pub(crate) received: bool,
 }
 
-/// One decoded mesh surface that states per-vertex normals.
 pub(crate) struct ShadedMesh {
-    /// The IR surface of the MESH record.
     pub(crate) surface: SurfaceId,
-    /// The identity of its tessellation.
     pub(crate) id: TessellationId,
-    /// Admitted vertices in model millimetres.
     pub(crate) vertices: Vec<FinitePoint3>,
-    /// Zero-based triangle indices into `vertices`.
     pub(crate) triangles: Vec<[u32; 3]>,
-    /// One normal per vertex.
     pub(crate) normals: Vec<FiniteVector3>,
 }
 
-/// One MESH record that states no usable surface.
 pub(crate) struct MeshRefusal {
-    /// Byte offset of the MESH node within the stream.
     pub(crate) pos: usize,
-    /// Why the record has no surface.
     pub(crate) cause: &'static str,
 }
 
-/// All mesh surfaces and refusals decoded from one stream.
 #[derive(Default)]
 pub(crate) struct Parsed {
-    /// Decoded mesh surfaces.
     pub(crate) surfaces: Vec<MeshSurface>,
-    /// MESH records with no usable surface.
     pub(crate) refusals: Vec<MeshRefusal>,
 }
 
-/// The PSM meshes of one `MESH FILE` sequence, in receive order.
 struct Received<'a> {
     /// Framed nodes by encoded index.
     nodes: BTreeMap<u32, Node<'a>>,
@@ -115,9 +78,6 @@ struct Received<'a> {
 }
 
 impl<'a> Received<'a> {
-    /// Lists the PSM meshes of a framed `MESH FILE` sequence: the entries of
-    /// its leading pointer-list block chain, bounded by each block's
-    /// `n_entries`.
     fn read(records: &'a PrimaryRecords<'a>) -> Option<Self> {
         let nodes: BTreeMap<u32, Node<'a>> =
             records.nodes().map(|node| (node.index(), node)).collect();
@@ -144,11 +104,6 @@ impl<'a> Received<'a> {
     }
 }
 
-/// Reads every MESH record of one primary stream.
-///
-/// `mesh_file` is the `MESH FILE` sequence that follows the stream. A MESH
-/// record with a null `psm_imesh` and a positive `rcv_index` receives its PSM
-/// mesh from that sequence.
 #[must_use]
 pub(crate) fn parse(records: &PrimaryRecords<'_>, mesh_file: Option<&[u8]>) -> Parsed {
     if !records.nodes().any(|node| node.kind() == MESH) {
@@ -170,13 +125,6 @@ pub(crate) fn parse(records: &PrimaryRecords<'_>, mesh_file: Option<&[u8]>) -> P
     parsed
 }
 
-/// The shaded tessellation of each mesh in `shaded`. A tessellation names the
-/// faces of `model` on its MESH surface and the body of the first such face.
-///
-/// # Errors
-///
-/// Returns [`CodecError::Malformed`] when a mesh states no admissible
-/// tessellation.
 pub(crate) fn tessellations(
     model: &Topology,
     shaded: Vec<ShadedMesh>,
@@ -242,7 +190,6 @@ pub(crate) fn tessellations(
     Ok(tessellations)
 }
 
-/// Decodes the PSM mesh of one MESH record.
 fn surface(
     mesh: &Node<'_>,
     nodes: &BTreeMap<u32, Node<'_>>,
@@ -308,7 +255,12 @@ fn surface(
         vertices.push(vertex);
     }
     let vertex_count = u32::try_from(vertices.len()).map_err(|_| "states too many positions")?;
-    let triangles = triangles(&indices, vertex_count)?;
+    let mut triangles = triangles(&indices, vertex_count)?;
+    if placement.turns_triangles() {
+        for [_, second, third] in &mut triangles {
+            std::mem::swap(second, third);
+        }
+    }
     let normals = vertex_normals(&psm, pools, &indices, vertices.len(), &placement);
     Ok(MeshSurface {
         xmt: mesh.index(),
@@ -320,9 +272,6 @@ fn surface(
     })
 }
 
-/// The placed per-vertex normals of one PSM mesh: present when `normal_type`
-/// states per-vertex normals, the normal pool holds one normal per position,
-/// and the normal indices equal the position indices.
 fn vertex_normals(
     psm: &Node<'_>,
     pools: &BTreeMap<u32, Node<'_>>,
@@ -362,7 +311,6 @@ fn vertex_normals(
         .collect()
 }
 
-/// Converts one-based position indices into zero-based triangles.
 fn triangles(indices: &[u32], vertex_count: u32) -> Result<Vec<[u32; 3]>, &'static str> {
     if indices.is_empty() || !indices.len().is_multiple_of(TRIANGLE_INDICES) {
         return Err("states a position-index count that is not a whole number of triangles");
@@ -385,7 +333,6 @@ fn triangles(indices: &[u32], vertex_count: u32) -> Result<Vec<[u32; 3]>, &'stat
     Ok(triangles)
 }
 
-/// The vector components of one `VECTOR_COMB`.
 fn vector_pool(comb: &Node<'_>, nodes: &BTreeMap<u32, Node<'_>>) -> Result<Vec<f64>, &'static str> {
     let count = comb
         .integer("n_vectors")
@@ -415,7 +362,6 @@ fn vector_pool(comb: &Node<'_>, nodes: &BTreeMap<u32, Node<'_>>) -> Result<Vec<f
     Ok(values)
 }
 
-/// The integer values of one `INTEGER_COMB`.
 fn integer_pool(
     comb: &Node<'_>,
     nodes: &BTreeMap<u32, Node<'_>>,
@@ -445,14 +391,12 @@ fn integer_pool(
     Ok(values)
 }
 
-/// The non-null tooth pointers of one comb.
 fn teeth(comb: &Node<'_>) -> Result<Vec<u32>, &'static str> {
     let mut teeth = comb.pointer_list("teeth").ok_or("states no tooth array")?;
     teeth.retain(|index| *index != NULL_XMT);
     Ok(teeth)
 }
 
-/// The affine placement of one MESH record.
 struct Placement {
     /// Row-major rotation matrix.
     rotation: [f64; 9],
@@ -463,7 +407,6 @@ struct Placement {
 }
 
 impl Placement {
-    /// Applies the placement to one mesh position: `scale · (R · p + t)`.
     fn apply(&self, point: [f64; 3]) -> [f64; 3] {
         let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = self.rotation;
         [
@@ -471,6 +414,15 @@ impl Placement {
             self.scale * (m3 * point[0] + m4 * point[1] + m5 * point[2] + self.translation[1]),
             self.scale * (m6 * point[0] + m7 * point[1] + m8 * point[2] + self.translation[2]),
         ]
+    }
+
+    /// Whether the placed corners of a triangle wind against its placed
+    /// normal: `(s·R·a) × (s·R·b) = det(R) · s² · R·(a × b)`, and
+    /// [`Self::orient`] places the normal as `sign(s) · R · n`.
+    fn turns_triangles(&self) -> bool {
+        let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = self.rotation;
+        let [x, y, z] = cadmpeg_ir::math::array::cross([m3, m4, m5], [m6, m7, m8]);
+        (m0 * x + m1 * y + m2 * z) * self.scale.signum() < 0.0
     }
 
     /// Applies the placement to one normal: `sign(scale) · R · n`. An
@@ -490,7 +442,6 @@ impl Placement {
     }
 }
 
-/// Reads the transform of one MESH record.
 fn placement(mesh: &Node<'_>, nodes: &BTreeMap<u32, Node<'_>>) -> Result<Placement, &'static str> {
     let Some(transform) = mesh.pointer("transform").filter(|index| *index != NULL_XMT) else {
         return Ok(Placement {

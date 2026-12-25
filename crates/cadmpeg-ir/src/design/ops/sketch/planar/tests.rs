@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::f64::consts::{FRAC_PI_2, FRAC_PI_6, PI};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_6, PI, TAU};
 
 use cadmpeg_core::decode::test_support::service_decode_context;
 
@@ -74,10 +74,7 @@ fn a_bounded_curve_starts_and_ends_where_its_parameters_say() {
         },
         [[1.0 + 3.0_f64.sqrt(), 3.0], [-1.0, 2.0]],
     );
-    // The major axis is vertical, so the minor one points to -u.
     assert_ends(&ellipse(Some([0.0, FRAC_PI_2])), [[1.0, 6.0], [-2.0, 2.0]]);
-    // Two units off the axis of a parabola of focal length 1, the curve is
-    // one unit from the tangent at its vertex.
     assert_ends(
         &PlanarCurve::Parabola {
             vertex: at(1.0, 2.0),
@@ -137,7 +134,6 @@ fn an_unclamped_spline_is_evaluated_at_the_ends_of_its_domain() {
     let ctx = service_decode_context();
     let curve = spline((0..7).map(f64::from).collect(), None, false);
     assert_eq!(curve.ends(), None);
-    // A uniform quadratic passes the middle of each side of its polygon.
     assert_eq!(
         curve.evaluated_ends(&ctx).unwrap(),
         Some([at(1.0, 2.0), at(7.0, 2.0)])
@@ -213,4 +209,87 @@ fn a_part_of_a_conic_names_the_points_of_the_whole_conic() {
         end: at(1.0, 0.0),
     };
     assert_eq!(line.conic_point(0.5), None);
+}
+
+fn arc(range: [f64; 2]) -> PlanarCurve {
+    PlanarCurve::Arc {
+        center: at(1.0, 2.0),
+        radius: length(2.0),
+        start: Angle::new(range[0]).unwrap(),
+        end: Angle::new(range[1]).unwrap(),
+    }
+}
+
+const EPS_ON: f64 = 1.0e-6;
+
+#[test]
+fn a_bounded_conic_passes_through_both_its_ends_and_not_beyond_them() {
+    for range in [[0.3, 1.9], [5.0, 7.0], [2.0, 1.0], [-3.0, 0.0]] {
+        for (curve, speeds) in [
+            (arc(range), [2.0; 2]),
+            (
+                ellipse(Some(range)),
+                range.map(|t: f64| (4.0 * t.sin()).hypot(3.0 * t.cos())),
+            ),
+        ] {
+            for ((end, outward), speed) in range.into_iter().zip([-1.0, 1.0]).zip(speeds) {
+                for (factor, within) in [(-50.0, true), (0.0, true), (0.5, true), (1.5, false)] {
+                    let parameter = end + outward * factor * EPS_ON / speed;
+                    let point = curve.conic_point(parameter).unwrap().get();
+                    assert_eq!(
+                        curve.passes_through(point, EPS_ON),
+                        within,
+                        "{curve:?} at {parameter}"
+                    );
+                }
+            }
+            let middle = curve
+                .conic_point(range[0] + 0.5 * (range[1] - range[0]).rem_euclid(TAU))
+                .unwrap();
+            assert!(curve.passes_through(middle.get(), EPS_ON));
+            assert!(!curve.passes_through(Point2::new(1.0, 2.0), EPS_ON));
+        }
+    }
+}
+
+#[test]
+fn an_arc_of_a_whole_turn_passes_through_each_point_of_its_circle() {
+    for start in [0.0, 0.1, 0.7] {
+        let curve = arc([start, start + TAU]);
+        assert!(curve.passes_through(Point2::new(-1.0, 2.0), EPS_ON));
+    }
+}
+
+#[test]
+fn a_point_past_the_end_of_a_long_line_is_off_it_by_its_distance() {
+    let line = PlanarCurve::Line {
+        start: at(0.0, 0.0),
+        end: at(100.0, 0.0),
+    };
+    for past in [0.5, 1.5, 50.0].map(|factor| factor * EPS_ON) {
+        for u in [-past, 100.0 + past] {
+            let on = line.passes_through(Point2::new(u, 0.0), EPS_ON);
+            assert_eq!(on, past <= EPS_ON, "{u}");
+        }
+    }
+}
+
+#[test]
+fn an_open_spline_passes_through_its_ends_and_not_through_an_inner_pole() {
+    let knots = vec![0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0];
+    for weights in [None, Some(vec![0.3, 1.0, 1.0, 0.7])] {
+        let curve = spline(knots.clone(), weights, false);
+        for (u, v, on) in [
+            (0.0, 0.0, true),
+            (8.0, 0.0, true),
+            (4.0, 4.0, true),
+            (2.0, 4.0, false),
+            (4.0, 9.0, false),
+        ] {
+            let found = curve.passes_through(Point2::new(u, v), EPS_ON);
+            assert_eq!(found, on, "{u}, {v}");
+        }
+    }
+    let periodic = spline((0..7).map(f64::from).collect(), None, true);
+    assert!(!periodic.passes_through(Point2::new(1.0, 2.0), EPS_ON));
 }

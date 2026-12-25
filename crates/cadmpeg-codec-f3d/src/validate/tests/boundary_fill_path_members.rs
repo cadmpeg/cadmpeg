@@ -50,7 +50,6 @@ fn group(
     group
 }
 
-/// The operand at record 101 of the group at record 100 of the scope at 10.
 pub(super) fn operand() -> DesignBodyRecipeOperand {
     serde_json::from_str(&format!(
         r#"{{"id":"{STREAM}:design-body-recipe-operand#101","scope_record_index":10,"group_record_index":100,"group_member_ordinal":0,"record_index":101,"byte_offset":1100,"class_tag":"365","asset_id":"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d","asset_id_offset":1144,"context_id":"1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e","context_id_offset":1224,"references":[],"nested_record_index":104,"nested_record_index_offset":1126,"recipe_id":"{STREAM}:construction-recipe#0","next_record_index":105,"next_byte_offset":1400}}"#

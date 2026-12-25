@@ -118,7 +118,6 @@ fn historical_face_points_admit_a_boundary_of_closed_edges() {
         AsmHistoricalRelation,
     };
 
-    // An annular face: two loops, each one closed circular edge with one vertex.
     let coedge = |coedge, owner_loop, edge| AsmHistoricalCoedge {
         coedge,
         owner_loop,
@@ -193,7 +192,6 @@ fn historical_face_points_admit_a_boundary_of_closed_edges() {
         Some(vec![Point3::new(3.0, 0.0, 0.0), Point3::new(1.5, 0.0, 0.0)])
     );
 
-    // Two distinct vertices on an open edge do not span a boundary.
     topology.edge_vertices[0].end_vertex = 31;
     assert_eq!(FacePoints::new(&topology).complete(10), None);
 }

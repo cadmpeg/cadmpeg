@@ -234,7 +234,6 @@ fn a_selected_spatial_curve_in_a_later_list_retains_the_path() {
     let first = usize::try_from(lane.sketch_entities[0].offset()).unwrap();
     let second = usize::try_from(lane.sketch_entities[1].offset()).unwrap();
     let line = lane.native_payload[first..second].to_vec();
-    // A record that is neither a curve nor external ends the first curve list.
     let mut separator = Vec::new();
     crate::test_support::sketch_records::sketch_record_head(&mut separator);
     separator.extend_from_slice(&[0; 40]);
@@ -257,7 +256,6 @@ fn a_selected_unlisted_spatial_record_retains_the_path() {
     let mut record = Vec::new();
     crate::test_support::sketch_records::sketch_record_head(&mut record);
     record.extend_from_slice(&[0; 40]);
-    // A selector other than the point selector `4` leaves a selected record unread.
     record[head::SELECTOR..head::SELECTOR + 2].copy_from_slice(&2u16.to_le_bytes());
     append_selected_record(&mut lane, &record);
     let offset = usize::try_from(lane.sketch_entities.last().unwrap().offset()).unwrap();
@@ -392,9 +390,6 @@ fn a_selector_bit_0_record_is_not_a_path_member() {
 fn a_reversed_arc_is_ordered_by_shared_endpoints() {
     let mut lane = sketch(false);
     let offset = usize::try_from(lane.sketch_entities[2].offset()).unwrap();
-    // Clockwise sense between the same point records is the other arc, so the
-    // canonical endpoints no longer continue one directed chain. Swapping the
-    // point indices as well rebuilds the original arc.
     lane.native_payload[offset + 80..offset + 84].copy_from_slice(&(-1i32).to_le_bytes());
     let read = planar(&lane, "source", None).unwrap();
     assert!(read.orientation_assumed);
@@ -450,7 +445,6 @@ fn a_closed_chain_starts_at_the_earliest_record() {
 
 #[test]
 fn a_path_that_meets_itself_has_no_order() {
-    // Each line starts where the line before it ends.
     let run = |points: &[[f64; 2]]| {
         ordered(
             points

@@ -3,7 +3,7 @@
 
 use std::num::NonZeroU32;
 
-use cadmpeg_core::decode::{index_from_u32, index_from_u64, u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
@@ -19,6 +19,7 @@ use cadmpeg_ir::topology::Unstated;
 use super::source::{entry, same_entity_frame};
 use crate::decode::ModelingGraphScope;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
+use crate::native::paired_records::pair_in_graph;
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph, CatiaObjectRecord};
 use crate::wire::source_frame::{compact, framed, identity};
 use crate::wire::tokens::read_catalog_entry;
@@ -355,28 +356,7 @@ struct Graph<'a, 's> {
 
 impl<'a> Graph<'a, '_> {
     fn record(&self, id: u32) -> Option<(&'a CatiaEntityRecord, &'a CatiaObjectRecord)> {
-        let at = self
-            .entities
-            .binary_search_by_key(&id, |e| e.entity_id)
-            .ok()?;
-        if at
-            .checked_sub(1)
-            .and_then(|i| self.entities.get(i))
-            .is_some_and(|e| e.entity_id == id)
-            || self.entities.get(at + 1).is_some_and(|e| e.entity_id == id)
-        {
-            return None;
-        }
-        let entity = *self.entities.get(at)?;
-        let object = self.root.records.get(index_from_u64(entity.ordinal)?)?;
-        if object.id != entity.object_record
-            || object.parent != self.root.id
-            || object.ordinal != entity.ordinal
-            || object.entity_id() != Some(id)
-            || object.entity_record() != Some(entity.id.as_str())
-        {
-            return None;
-        }
+        let (entity, object) = pair_in_graph(self.root, &self.entities, id)?;
         same_entity_frame(self.source, entity)?;
         let frame = framed(self.source, object.byte_offset, object.byte_len, 9)?;
         if let Some(body) = &object.inline_body {
@@ -493,9 +473,6 @@ impl<'a> Graph<'a, '_> {
         (classes == 1).then_some(entity)
     }
 
-    /// The `LENGTH` magnitude of a parameter that `owner` holds, `None` where
-    /// its value is not read, and the exactness of its encoding: a stored
-    /// binary64 is byte-exact, and an `E7` or `E8` control is derived.
     fn magnitude(
         &self,
         id: u32,
@@ -583,50 +560,11 @@ impl<'a> Graph<'a, '_> {
             return Some(());
         };
         let (entity, _) = self.record(id)?;
-        let CatiaEntityRecordBody::Nested {
-            definition_suffix, ..
-        } = &entity.body
-        else {
-            return None;
-        };
-        let suffix = View::over_retained(definition_suffix);
-        let mut matches = 0;
-        for offset in suffix.end().checked_sub(6)?..suffix.end() {
-            let mut end = suffix.child(offset, suffix.end())?;
-            if end.u8()? != 3 || compact(&mut end).is_none() || !end.is_empty() {
-                continue;
-            }
-            for length in [11, 15] {
-                let Some(start) = offset.checked_sub(length) else {
-                    continue;
-                };
-                let mut words = suffix.child(start, offset)?;
-                let matches_key = (|| {
-                    if words.u8()? != 0x80 || words.u32_le()? != expected || words.u8()? != 0x80 {
-                        return None;
-                    }
-                    words.u32_le()?;
-                    if length == 15 {
-                        if words.u8()? != 0x80 {
-                            return None;
-                        }
-                        words.u32_le()?;
-                    } else if words.u8()? != 0x81 {
-                        return None;
-                    }
-                    words.is_empty().then_some(())
-                })();
-                if matches_key.is_some() {
-                    matches += 1;
-                }
-            }
-        }
-        (matches == 1).then_some(())
+        let (_, keys) = entity.definition_class_and_keys()?;
+        let matches = keys.iter().filter(|key| **key == Some(expected));
+        (matches.count() == 1).then_some(())
     }
 
-    /// Whether exactly one distinct member of the field carries the stored
-    /// key, with every entity member resolved. A field without a stored key
-    /// needs no carrier.
     fn field_key(&self, field: &Field<'_>, expected: Option<u32>) -> bool {
         let Some(expected) = expected else {
             return true;

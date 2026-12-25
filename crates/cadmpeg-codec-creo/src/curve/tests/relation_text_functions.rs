@@ -72,6 +72,9 @@ fn relation_unit_symbols_match_ascii_case_insensitively() {
     for (expression, expected) in [
         ("2[cM]", Some(20.0)),
         ("1[mSeC]", Some(0.001)),
+        ("2[km]", Some(2_000_000.0)),
+        ("1[yd]", Some(914.4)),
+        ("2[h]", Some(7_200.0)),
         ("0[c]", Some(273.15)),
         ("1[MpA]", Some(1_000.0)),
         ("1[Kelvin]", None),
@@ -128,8 +131,6 @@ fn doubling_relation_string_stops_at_the_expression_text_cap() {
     let mut source = vec!["s=\"aaaaaaaa\""];
     source.extend((0..10).map(|_| "s=s+s"));
     let evaluation = evaluate_source(&source);
-    // `s=s+s` reads `s` twice and builds the sum, so it materializes four
-    // times the length of `s`: 1024 bytes fit the 4096-byte cap, 2048 do not.
     let mut expected = (0..9)
         .map(|doublings| Some(8 << doublings))
         .collect::<Vec<_>>();

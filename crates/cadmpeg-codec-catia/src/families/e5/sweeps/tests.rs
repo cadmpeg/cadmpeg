@@ -23,7 +23,6 @@ fn scalars(values: &[f64]) -> Vec<u8> {
         .collect()
 }
 
-/// The swept carriers of `stream` with a face record after it.
 fn swept(stream: &[u8]) -> Vec<E5Surface> {
     let mut stream = stream.to_vec();
     append_e5_record(&mut stream, 0x00, FACE, &[]);
@@ -60,7 +59,6 @@ fn revolution(frame_v: [f64; 3], angle_scale: f64) -> Vec<u8> {
     payload
 }
 
-/// A circle of radius 2 about the chart point `(3, 4)` of the fixture plane.
 fn plane_circle() -> Vec<u8> {
     let mut payload = vec![0x81, 0x80 + u8::try_from(PLANE).expect("short id")];
     payload.extend_from_slice(&scalars(&[3.0, 4.0]));
@@ -147,7 +145,6 @@ fn extrusion_of_a_plane_circle_scales_the_arc_length_to_the_angle() {
     let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) = geometry else {
         panic!("circle profile");
     };
-    // The fixture plane has the origin (1, 2, 3), U along Z, and V along X.
     assert_eq!(circle.center().get(), Point3::new(5.0, 2.0, 6.0));
     assert_eq!(circle.radius().get(), 2.0);
     assert_eq!(
@@ -353,10 +350,16 @@ fn extrusion_fits_a_pcurve_profile_on_a_nurbs_surface_and_chains_sweeps() {
     append_e5_record(&mut stream, 0x00, FACE, &[]);
 
     let mut surfaces = vec![flat_nurbs_surface(10)];
+    let mut refusal = LaneRefusals::new();
     crate::test_support::with_service_context(|ctx| {
-        append_e5_swept_surfaces(ctx, &stream, &mut surfaces, &mut LaneRefusals::new())
+        append_e5_swept_surfaces(ctx, &stream, &mut surfaces, &mut refusal)
             .expect("swept surfaces");
     });
+    let fitted = crate::loss::CatiaLossCode::GeometryDirectrixCurveFitted
+        .note("")
+        .code;
+    let notes = refusal.take_notes();
+    assert_eq!(notes.iter().filter(|note| note.code == fitted).count(), 2);
     assert_eq!(surfaces.len(), 3);
     assert_eq!(surfaces[1].record_id, 11);
     assert_eq!(surfaces[2].record_id, SWEPT);
@@ -370,7 +373,6 @@ fn extrusion_fits_a_pcurve_profile_on_a_nurbs_surface_and_chains_sweeps() {
 fn reversed_dependency_chain_resolves_without_retrying_settled_failures() {
     let mut stream = Vec::new();
     append_e5_record(&mut stream, 0xe7, 10, &[]);
-    // Record 12 depends on record 11, which is appended after it.
     let mut line_on_sweep = vec![0x81, 0x80 + 11];
     line_on_sweep.extend_from_slice(&scalars(&[0.0, 0.0, 1.0, 0.5, 0.0, 2.0]));
     append_e5_record(&mut stream, 0x96, 13, &line_on_sweep);
@@ -378,7 +380,6 @@ fn reversed_dependency_chain_resolves_without_retrying_settled_failures() {
     owner.extend_from_slice(&scalars(&[1.0, 0.0, 0.0, -1.0, 4.0, 1.0, 0.0, 0.0, 1.0]));
     owner.extend_from_slice(&[0; 8]);
     append_e5_record(&mut stream, 0xd2, 12, &owner);
-    // Record 14 references an already-present carrier with an inverted range.
     let mut bad_line = vec![0x81, 0x80 + 10];
     bad_line.extend_from_slice(&scalars(&[0.0, 0.0, 1.0, 1.0, 2.0, 0.0]));
     append_e5_record(&mut stream, 0x96, 15, &bad_line);
@@ -386,7 +387,6 @@ fn reversed_dependency_chain_resolves_without_retrying_settled_failures() {
     bad_owner.extend_from_slice(&scalars(&[1.0, 0.0, 0.0, -1.0, 4.0, 1.0, 0.0, 0.0, 1.0]));
     bad_owner.extend_from_slice(&[0; 8]);
     append_e5_record(&mut stream, 0xd2, 14, &bad_owner);
-    // Record 11 depends on already-present surface 10.
     let mut line_on_nurbs = vec![0x81, 0x80 + 10];
     line_on_nurbs.extend_from_slice(&scalars(&[0.0, 0.0, 1.0, 1.0, 0.0, 2.0]));
     append_e5_record(&mut stream, 0x96, PROFILE, &line_on_nurbs);

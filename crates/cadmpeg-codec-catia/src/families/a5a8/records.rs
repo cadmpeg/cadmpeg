@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::knot_lane::A8KnotLane;
+use crate::families::knot_lane::{KnotLane, SplineAxis};
 use crate::families::object_frames::{is_child_run, object_stream_frames, ObjectFrame};
 use crate::math::distance;
-use crate::wire::bytes::{compact_int, f64_le, f64_point, read_f64_array, u32_le_24};
+use crate::wire::bytes::{compact_int, f64_le, f64_point, read_f64_array};
 #[cfg(test)]
 use crate::wire::records::{consolidated_records, ConsolidatedPcurve};
 use crate::wire::records::{
     family_frames_from_records, physical_offset, ConsolidatedFamily, ConsolidatedFrame,
     ConsolidatedRecord, SourceExtent,
 };
-use cadmpeg_core::decode::{index_from_u32, View};
+use crate::wire::tokens::object_ref;
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::blends::{RollingBallJetDerivative, RollingBallJetSite};
 use cadmpeg_ir::geometry::nurbs::NurbsError;
@@ -21,13 +23,13 @@ use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector, FiniteVector3, UnitVector3};
 
 const EPS_GUIDE_DIRECTION_UNIT: f64 = 1.0e-9;
-const EPS_ROLLING_BALL_RADIUS: f64 = 1.0e-9;
-const EPS_ROLLING_BALL_ANGLE: f64 = 1.0e-9;
-pub(in crate::families) const EPS_OWNED_ROLLING_BALL_RADIUS: f64 = 1.0e-5;
-const EPS_OWNED_ROLLING_BALL_ANGLE: f64 = 1.0e-5;
+/// Slack of a rolling-ball station: the relative difference of its two radii,
+/// and the difference in radians between its stated and its measured angle.
+const EPS_ROLLING_BALL: f64 = 1.0e-9;
+/// The slack of a station whose owner gives the radius.
+pub(in crate::families) const EPS_OWNED_ROLLING_BALL: f64 = 1.0e-5;
 const COLLAPSED_RAIL_TOLERANCE_MM: f64 = 0.00005;
 const CONSTRUCTION_RAIL_PROJECTION_MM: f64 = 0.000_002;
-/// Largest chord between the rails of a common-form station that states angle zero.
 const COLLAPSED_STATION_CHORD_MM: f64 = 0.01;
 
 /// The parts a refused carrier record is given up as (`catia.md`, Partial
@@ -35,32 +37,20 @@ const COLLAPSED_STATION_CHORD_MM: f64 = 0.01;
 const A5_NURBS_SURFACE_PART: &str = "a5-nurbs-surface";
 const A8_NURBS_SURFACE_PART: &str = "a8-nurbs-surface";
 
-/// A decoded common-form or consolidated freeform NURBS surface.
 #[derive(Debug, Clone)]
 pub(crate) struct FreeformSurface {
-    /// Source offset of the framed record.
     pub(in crate::families) pos: usize,
-    /// Inline persistent object id for an A8 carrier. `None` for an A5
-    /// carrier identified only by [`Self::pos`].
     pub(in crate::families) identity: Option<u32>,
-    /// The decoded NURBS carrier.
     pub(in crate::families) geometry: NurbsSurface,
 }
 
 impl FreeformSurface {
-    /// Return the inline persistent object id when this is an A8 carrier.
     #[must_use]
     pub(in crate::families) fn object_id(&self) -> Option<u32> {
         self.identity
     }
 }
 
-/// Return the start of a length-closed B5 child run owned by an A8 frame.
-///
-/// Common-form surface frames may place their child run after the complete
-/// inline pole representation and its optional surface tail. A marker
-/// shaped byte sequence elsewhere in a surface payload is payload data and is
-/// not a child run.
 pub(in crate::families) fn a8_child_run_start(data: &[u8], frame: &ObjectFrame) -> Option<usize> {
     let payload_start = frame.payload_start();
     if payload_start < frame.end && is_child_run(data, payload_start, frame.end) {
@@ -87,7 +77,6 @@ pub(in crate::families) fn a8_child_run_start(data: &[u8], frame: &ObjectFrame) 
     (child_start < frame.end).then_some(child_start)
 }
 
-/// The rules that the owner of a surface tail adds to the common tail grammar.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TailOwner {
     Consolidated,
@@ -95,7 +84,6 @@ enum TailOwner {
     Object,
 }
 
-/// The first count and the optional second count of one axis.
 type ExtrapolationDescriptor = (u32, Option<u32>);
 
 struct SurfaceTail {
@@ -142,7 +130,6 @@ fn surface_tail(data: &[u8], at: usize, end: usize, owner: TailOwner) -> Option<
         && parameters[0] < parameters[1]
         && parameters[2] < parameters[3];
     if owner == TailOwner::Object {
-        // A local limit counts from the start of its patch.
         let ordered = |patches: &[u32], limits: &[f64]| {
             patches[0] >= 1
                 && (patches[0] < patches[1] || patches[0] == patches[1] && limits[0] < limits[1])
@@ -231,7 +218,6 @@ fn fixed_surface_suffix(length: usize, flags: [u8; 3], suffix: &[u8], owned: boo
     }
 }
 
-/// The descriptors of a surface suffix and its length.
 fn surface_suffix(bytes: &[u8]) -> Option<([ExtrapolationDescriptor; 2], usize)> {
     let mut at = 0;
     let mut descriptors = [(0, None); 2];
@@ -255,8 +241,6 @@ fn owned_surface_suffix(bytes: &[u8]) -> Option<[ExtrapolationDescriptor; 2]> {
     (length == bytes.len()).then_some(descriptors)
 }
 
-/// The length of a surface tail with eight continuation values, from the widths
-/// of its patch identifiers and descriptors.
 fn described_tail_length(tail: &[u8]) -> Option<usize> {
     use crate::layout::surface_terminal_span_tail as layout;
 
@@ -297,33 +281,24 @@ fn a8_surface_suffix_start(data: &[u8], at: usize, end: usize) -> Option<usize> 
 pub(in crate::families) struct A8SurfaceHeader {
     /// Source offset of the framed record.
     pos: usize,
-    /// Inline persistent object id.
     pub(in crate::families) object_id: u32,
-    /// U degree.
     pub(super) u_degree: u32,
-    /// V degree.
     pub(super) v_degree: u32,
-    /// U knots and multiplicities.
     pub(super) u_knots: A8KnotLane,
-    /// V knots and multiplicities.
     pub(super) v_knots: A8KnotLane,
     /// Whether the record selects rational weights.
     rational: bool,
 }
 
 impl A8SurfaceHeader {
-    /// U pole count derived from degree and knot multiplicities.
     fn u_count(&self) -> Option<u32> {
         self.u_knots.pole_count(self.u_degree)
     }
 
-    /// V pole count derived from degree and knot multiplicities.
     fn v_count(&self) -> Option<u32> {
         self.v_knots.pole_count(self.v_degree)
     }
 
-    /// Expanded U and V knot vectors, or the carrier refusal for an axis whose
-    /// pole count does not exceed its degree.
     fn expanded_knots(&self) -> Result<(Vec<f64>, Vec<f64>), NurbsError> {
         let axis = |name: &str, degree: u32, lane: &A8KnotLane| {
             lane.expanded(degree).ok_or_else(|| {
@@ -343,22 +318,15 @@ impl A8SurfaceHeader {
 #[derive(Debug, Clone)]
 /// Degree-5 UV jet stored in an `a8 <flag> 20` object record.
 pub(in crate::families) struct A8Pcurve {
-    /// Inline object identifier.
     pub(in crate::families) object_id: u32,
-    /// Referenced support-surface object identifier.
     pub(in crate::families) support_id: u32,
-    /// Stored UV-jet channel-mode byte.
     #[cfg(test)]
     pub(super) mode: u8,
-    /// Knot-aligned UV jet sites.
     pub(in crate::families) sites: Vec<A8PcurveSite>,
-    /// Native parameter range.
     pub(in crate::families) range: [FiniteReal; 2],
-    /// Index of the knot that starts arc 1.
     pub(in crate::families) origin: usize,
 }
 
-/// One knot and its complete UV jet.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct A8PcurveSite {
     knot: FiniteReal,
@@ -406,30 +374,44 @@ fn a5_pcurves(data: &[u8]) -> Vec<ConsolidatedPcurve> {
 /// One knot-site value in an `a5 03 32` rolling-ball program.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct RollingBallSite {
-    /// First limiting curve point.
     pub(in crate::families) limit1: FinitePoint3,
-    /// Second limiting curve point.
     pub(in crate::families) limit2: FinitePoint3,
-    /// Rolling-ball centre.
     pub(in crate::families) center: FinitePoint3,
-    /// Stored opening angle.
     pub(in crate::families) theta: FiniteReal,
 }
 
-#[cfg(test)]
 impl RollingBallSite {
     /// Radius from the centre to the first limit.
+    #[cfg(test)]
     fn radius(&self) -> f64 {
         distance(self.center.get(), self.limit1.get())
     }
+
+    /// Move the rails that are not on `radius` along their radii onto it. A rail
+    /// farther off than `tolerance` refuses the site. Returns the largest move.
+    pub(in crate::families) fn move_rails(&mut self, radius: f64, tolerance: f64) -> Option<f64> {
+        let center = self.center.get();
+        let mut largest = 0.0_f64;
+        for rail in [&mut self.limit1, &mut self.limit2] {
+            let observed = rail.distance(center);
+            if observed <= 0.0 || (observed - radius).abs() > tolerance {
+                return None;
+            }
+            if (observed - radius).abs() > 0.5 * EPS_ROLLING_BALL {
+                let adjusted = FinitePoint3::new(
+                    center.translated(rail.get().vector_from(center), radius / observed),
+                )?;
+                largest = largest.max(rail.distance(adjusted.get()));
+                *rail = adjusted;
+            }
+        }
+        Some(largest)
+    }
 }
 
-/// One knot of a degree-5 rolling-ball jet.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct A5FreeformJet {
-    /// Distinct knot.
     pub(in crate::families) knot: FiniteReal,
-    /// Position channels at this knot.
     pub(in crate::families) site: RollingBallSite,
     /// Ten first-derivative channels.
     pub(in crate::families) first_derivatives: [FiniteReal; 10],
@@ -437,14 +419,10 @@ pub(in crate::families) struct A5FreeformJet {
     pub(in crate::families) second_derivatives: [FiniteReal; 10],
 }
 
-/// Consolidated degree-5 rolling-ball jet.
 #[derive(Debug, Clone)]
 pub(in crate::families) struct A5FreeformCurve {
-    /// Record byte offset.
     pub(in crate::families) pos: usize,
-    /// Schema token immediately before the payload.
     pub(in crate::families) header_token: u32,
-    /// Knot-aligned jet samples.
     pub(in crate::families) sites: Vec<A5FreeformJet>,
     pub(in crate::families) chart_v_end: f64,
     pub(in crate::families) extended_v_end: Option<f64>,
@@ -472,7 +450,6 @@ impl A5FreeformCurve {
     }
 }
 
-/// Build a quintic rolling-ball jet from its sites.
 pub(in crate::families) fn rolling_jet(
     sites: &[A5FreeformJet],
 ) -> Option<ProceduralSurfaceDefinition> {
@@ -498,8 +475,6 @@ pub(in crate::families) fn rolling_jet(
     .map(ProceduralSurfaceDefinition::RollingBallJet)
 }
 
-/// Build a rolling-ball jet of one radius, and return the largest distance that
-/// a rail moved onto that radius.
 pub(in crate::families) fn rolling_jet_at_radius(
     mut sites: Vec<A5FreeformJet>,
     radius: f64,
@@ -507,31 +482,16 @@ pub(in crate::families) fn rolling_jet_at_radius(
     let mut max_shift_mm = 0.0_f64;
     for sample in &mut sites {
         let site = &mut sample.site;
-        let center = site.center.get();
         let tolerance = if site.theta.get() == 0.0 {
             COLLAPSED_RAIL_TOLERANCE_MM
         } else {
-            radius * EPS_OWNED_ROLLING_BALL_RADIUS
+            radius * EPS_OWNED_ROLLING_BALL
         };
-        for rail in [&mut site.limit1, &mut site.limit2] {
-            let observed = rail.distance(center);
-            if observed <= 0.0 || (observed - radius).abs() > tolerance {
-                return None;
-            }
-            if (observed - radius).abs() > EPS_ROLLING_BALL_RADIUS {
-                let adjusted = FinitePoint3::new(
-                    center.translated(rail.get().vector_from(center), radius / observed),
-                )?;
-                max_shift_mm = max_shift_mm.max(rail.distance(adjusted.get()));
-                *rail = adjusted;
-            }
-        }
+        max_shift_mm = max_shift_mm.max(site.move_rails(radius, tolerance)?);
     }
     Some((rolling_jet(&sites)?, max_shift_mm))
 }
 
-/// Lower either limiting locus of a complete rolling-ball jet to its exact
-/// degree-5 NURBS representation.
 pub(in crate::families) fn rolling_ball_limit_curve(
     jet: &A5FreeformCurve,
     second_limit: bool,
@@ -594,7 +554,6 @@ pub(in crate::families) fn rolling_ball_limit_curve(
     )
 }
 
-/// One position in an `a5/a6/a7 03 39` jet.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct GuideCurveSite {
     /// Parameter knot.
@@ -603,21 +562,15 @@ pub(in crate::families) struct GuideCurveSite {
     pub(in crate::families) first_derivative: FiniteVector<6>,
     /// Six second-derivative channels.
     pub(in crate::families) second_derivative: FiniteVector<6>,
-    /// Guide-curve point.
     pub(in crate::families) point: FiniteVector<3>,
     pub(in crate::families) reference_point: FiniteVector<3>,
 }
 
-/// Width-coded guide-curve and reference-direction jet.
 #[derive(Debug, Clone)]
 pub(in crate::families) struct A5GuideCurve {
-    /// Record byte offset.
     pub(in crate::families) pos: usize,
-    /// Width-coded header token.
     pub(in crate::families) header_token: u32,
-    /// Parametric degree.
     pub(in crate::families) degree: u32,
-    /// Positions whose source triples pass the unit-direction gate.
     pub(in crate::families) sites: Vec<GuideCurveSite>,
 }
 
@@ -628,8 +581,6 @@ impl A5GuideCurve {
         self.sites.iter().map(|site| site.knot.get()).collect()
     }
 
-    /// The knots and the poles of both guide curves. A pole holds the point of
-    /// the first guide and then the point of the second guide.
     pub(in crate::families) fn bspline(&self) -> Option<(Vec<f64>, Vec<FiniteVector<6>>)> {
         let lane = |values: fn(&GuideCurveSite) -> [f64; 6]| {
             self.sites.iter().map(values).collect::<Vec<_>>()
@@ -648,9 +599,7 @@ impl A5GuideCurve {
 /// The V lanes in the 48-byte tail of a class-`39` guide jet.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct GuideLimits {
-    /// The V limits of the ruled surface.
     pub(in crate::families) v: [f64; 2],
-    /// The V values of the first and of the second guide curve.
     pub(in crate::families) guides: [f64; 2],
 }
 
@@ -668,7 +617,6 @@ impl GuideLimits {
     }
 }
 
-/// Decode `a5/a6/a7 03 39` guide-curve and unit-direction jets.
 #[cfg(test)]
 fn a5_guide_curves(data: &[u8]) -> Vec<A5GuideCurve> {
     let records = consolidated_records(data);
@@ -964,14 +912,12 @@ fn parse_a5_guide_curve(data: &[u8], frame: ConsolidatedFrame, unit: bool) -> Op
     })
 }
 
-/// One knot of a common-form degree-5 rolling-ball jet.
 #[derive(Debug, Clone, PartialEq)]
 struct A8FreeformJet {
     /// Distinct knot.
     knot: FiniteReal,
     /// Multiplicity of this distinct knot.
     multiplicity: u32,
-    /// Position channels at this knot.
     pub(super) site: RollingBallSite,
     /// Ten first-derivative channels.
     first_derivatives: [FiniteReal; 10],
@@ -982,9 +928,7 @@ struct A8FreeformJet {
 /// Common-form degree-5 rolling-ball jet stored in an `a8 <flag> 32` object record.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct A8FreeformCurve {
-    /// Record byte offset.
     pub(in crate::families) pos: usize,
-    /// Inline persistent object identifier.
     pub(in crate::families) object_id: u32,
     /// Knot-aligned jet samples.
     sites: Vec<A8FreeformJet>,
@@ -1004,7 +948,6 @@ impl A8FreeformCurve {
         multiplicities
     }
 
-    /// Charge the assumed readings of a jet that states a surface.
     pub(in crate::families) fn charge_assumptions(&self, refusal: &mut crate::nurbs::LaneRefusals) {
         if self.chord_angles > 0 {
             refusal.push_rolling_ball_chord_angles(self.object_id, self.chord_angles);
@@ -1015,8 +958,6 @@ impl A8FreeformCurve {
     }
 }
 
-/// Convert a complete common-form rolling-ball jet to its exact neutral
-/// procedural carrier.
 pub(in crate::families) fn rolling_ball_jet_definition(
     jet: &A8FreeformCurve,
 ) -> Option<ProceduralSurfaceDefinition> {
@@ -1095,7 +1036,7 @@ fn parse_a8_curve(data: &[u8], frame: &ObjectFrame) -> Option<A8FreeformCurve> {
     for (index, (knot, multiplicity)) in lanes.knots.into_iter().enumerate() {
         let at = lanes.blocks + index * 80;
         let positions = read_f64_array::<10>(data, at)?;
-        let site = if let Some(site) = rolling_ball_site(positions, false) {
+        let site = if let Some(site) = rolling_ball_site(positions, [EPS_ROLLING_BALL; 2]) {
             site
         } else {
             chord_angles += 1;
@@ -1191,16 +1132,15 @@ impl A8JetLanes {
 }
 
 /// Read a station that states angle zero while a short chord separates its
-/// rails. The chord gives the angle.
+/// rails. The rails give the angle.
 fn collapsed_station(mut values: [FiniteReal; 10]) -> Option<RollingBallSite> {
     let point =
         |at: usize| FinitePoint3::from_coordinates(values[at], values[at + 1], values[at + 2]);
     let [first, second, center] = [0, 3, 6].map(point);
     let chord = distance(first.get(), second.get());
     (values[9].get() == 0.0 && chord <= COLLAPSED_STATION_CHORD_MM).then_some(())?;
-    let radius = distance(center.get(), first.get());
-    values[9] = FiniteReal::new(2.0 * (chord / radius * 0.5).clamp(-1.0, 1.0).asin())?;
-    rolling_ball_site(values, false)
+    values[9] = FiniteReal::new(opening_angle(center, [first, second])?)?;
+    rolling_ball_site(values, [EPS_ROLLING_BALL; 2])
 }
 
 /// Decode framed `a5 03 32` rolling-ball jet records.
@@ -1217,8 +1157,6 @@ pub(in crate::families) fn a5_freeform_curves_from_records(
     a5_rolling_curves(data, records, false, None).collect()
 }
 
-/// Whether a frame of a freeform curve can close at a position of `stream`. A
-/// stream without one has no curve for [`a5_freeform_curves_from_records`].
 pub(in crate::families) fn can_hold_freeform_curves(stream: &[u8]) -> bool {
     crate::wire::records::closed_frames(stream, ConsolidatedFamily::A, 0x32)
         .next()
@@ -1335,6 +1273,11 @@ fn parse_a5_curve(
     .or_else(|| owned.then(|| uncompressed_a5_curve_layout(data, payload, end))?)?;
     let mut sites = Vec::new();
     let mut construction_rail_shift_mm = 0.0_f64;
+    let slack = if owned {
+        EPS_OWNED_ROLLING_BALL
+    } else {
+        EPS_ROLLING_BALL
+    };
 
     for index in 0..count {
         let offset = index * 80;
@@ -1351,7 +1294,7 @@ fn parse_a5_curve(
             construction_rail_shift_mm = construction_rail_shift_mm.max(shift);
             site
         } else {
-            rolling_ball_site(positions, owned)?
+            rolling_ball_site(positions, [slack; 2])?
         };
         sites.push(A5FreeformJet {
             knot,
@@ -1495,13 +1438,11 @@ fn uncompressed_a5_curve_layout(data: &[u8], payload: usize, end: usize) -> Opti
     })
 }
 
-/// Scalar-jet branch parsed from a consolidated rolling-ball tail.
 pub(crate) enum RollingBallTailScalar {
     Absent,
     Explicit { offset: usize, terminal: u32 },
 }
 
-/// Validated fields of a consolidated rolling-ball tail.
 pub(crate) struct RollingBallTail {
     pub(crate) current: [u64; 5],
     pub(crate) maximal_v: [u64; 2],
@@ -1536,11 +1477,6 @@ fn validate_unmapped_rolling_ball_branch(
     Some((doubled_span, [lower_inside == 1, upper_inside == 1]))
 }
 
-/// Validate `maximal_u` against `knot_range`, `current`, and the `a`/`b` flags
-/// of an unmapped rolling-ball branch (or `None` when mapped).
-///
-/// Returns `(valid, flag_inferred)`: a disagreeing `a`/`b` flag keeps the
-/// tail when the numeric limits themselves are consistent.
 fn validate_rolling_ball_maximal_u(
     maximal_u: [f64; 2],
     current: [f64; 5],
@@ -1569,8 +1505,6 @@ fn validate_rolling_ball_maximal_u(
     (valid, flag_inferred)
 }
 
-/// Validate a complete consolidated rolling-ball tail across both curve
-/// decoding and native continuation retention.
 pub(crate) fn parse_rolling_ball_tail(
     data: &[u8],
     count: usize,
@@ -1711,9 +1645,6 @@ pub(crate) fn parse_rolling_ball_tail(
     })
 }
 
-/// Validate the complete consolidated rolling-ball tail before retaining sites.
-/// Scalar jets and the raw control remain in the source record; neither supplies
-/// a source-curve identity or a neutral orientation.
 fn a5_rolling_ball_tail(
     data: &[u8],
     count: usize,
@@ -1764,44 +1695,44 @@ fn project_rolling_ball_rails(
     ))
 }
 
+/// The angle at `center` between the two rails, from zero to a half turn. A
+/// rail on the centre has no angle.
+fn opening_angle(center: FinitePoint3, rails: [FinitePoint3; 2]) -> Option<f64> {
+    let radial = |rail: FinitePoint3| {
+        let (direction, _) =
+            UnitVector3::normalized_with_length(rail.get().vector_from(center.get()))?;
+        Some(*direction.as_raw())
+    };
+    let [first, second] = rails.map(radial);
+    let (first, second) = (first?, second?);
+    Some(first.cross(second).norm().atan2(first.dot(second)))
+}
+
+/// The station that stores its rails, its centre, and its angle in `values`.
+/// Its radii agree within the share `radius_slack`, and its angle agrees with
+/// its rails within `angle_slack` radians.
 pub(in crate::families) fn rolling_ball_site(
     values: [FiniteReal; 10],
-    owned: bool,
+    [radius_slack, angle_slack]: [f64; 2],
 ) -> Option<RollingBallSite> {
-    let limit1 = FinitePoint3::from_coordinates(values[0], values[1], values[2]);
-    let limit2 = FinitePoint3::from_coordinates(values[3], values[4], values[5]);
-    let center = FinitePoint3::from_coordinates(values[6], values[7], values[8]);
+    let point =
+        |at: usize| FinitePoint3::from_coordinates(values[at], values[at + 1], values[at + 2]);
+    let [limit1, limit2, center] = [0, 3, 6].map(point);
     let theta = values[9];
-    let radius = distance(center.get(), limit1.get());
-    let other = distance(center.get(), limit2.get());
-    let chord = distance(limit1.get(), limit2.get());
-    let radius_scale = radius.max(other);
-    let relative_radius_difference = ((radius / radius_scale) - (other / radius_scale)).abs();
-    let tolerance = if owned {
-        EPS_OWNED_ROLLING_BALL_RADIUS
-    } else {
-        EPS_ROLLING_BALL_RADIUS
-    };
-    let angle_tolerance = if owned {
-        EPS_OWNED_ROLLING_BALL_ANGLE
-    } else {
-        EPS_ROLLING_BALL_ANGLE
-    };
-    if !radius.is_finite()
-        || radius <= 0.0
-        || !other.is_finite()
-        || relative_radius_difference > tolerance
-        || (theta.get() - 2.0 * ((chord / radius) * 0.5).clamp(-1.0, 1.0).asin()).abs()
-            > angle_tolerance
-    {
-        return None;
-    }
-    Some(RollingBallSite {
-        limit1,
-        limit2,
-        center,
-        theta,
-    })
+    let [radius, other] = [limit1, limit2].map(|rail| distance(center.get(), rail.get()));
+    let angle = opening_angle(center, [limit1, limit2])?;
+    (radius.is_finite()
+        && radius > 0.0
+        && other.is_finite()
+        && other > 0.0
+        && (radius - other).abs() <= radius_slack * radius.max(other)
+        && (theta.get() - angle).abs() <= angle_slack)
+        .then_some(RollingBallSite {
+            limit1,
+            limit2,
+            center,
+            theta,
+        })
 }
 
 /// Decode the `a8 <flag> 20` and `b5 <flag> 20` UV jet records of `frames`.
@@ -1820,7 +1751,7 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
     let end = frame.end;
     let parsed = (|| {
         let mut at = frame.payload_start() + 1;
-        let support_id = object_stream_reference(data, &mut at)?;
+        let support_id = object_ref(data, &mut at)?;
         let degree = compact_int(data, &mut at)?;
         at += 2;
         data.get(..at)?;
@@ -1935,9 +1866,6 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
     })
 }
 
-/// Decode common-form object-stream NURBS surfaces.  Every variable-length
-/// field is bounded by the record's `payload_len`, so signature collisions do
-/// not become carriers.
 pub(crate) fn a8_surfaces(
     data: &[u8],
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -1945,8 +1873,6 @@ pub(crate) fn a8_surfaces(
     a8_surfaces_located(data, &|offset| offset, refusal)
 }
 
-/// [`a8_surfaces`] over bytes whose offset `offset` is offset
-/// `physical(offset)` of the `CATPart` image.
 fn a8_surfaces_located(
     data: &[u8],
     physical: &dyn Fn(usize) -> usize,
@@ -1966,7 +1892,6 @@ fn a8_surfaces_located(
     Ok(surfaces)
 }
 
-/// Decode A8 carriers within each logical source and retain physical frame offsets.
 pub(in crate::families) fn a8_surfaces_in_sources(
     data: &[u8],
     sources: &[Vec<SourceExtent>],
@@ -2092,9 +2017,6 @@ pub(in crate::families) fn a5_owned_surfaces_from_records(
 const TERMINAL_SPAN_DOMAIN_TOLERANCE: f64 = 1.0e-6;
 const IDENTITY_AFFINE_SCALE_TOLERANCE: f64 = 1.0e-12;
 
-/// Decode one `A_34` NURBS surface record (preferring standard framing and
-/// falling back to owned framing), including records whose payload spans
-/// multiple physical extents in `sources`.
 pub(in crate::families) fn a5_surface_from_record_in_sources(
     data: &[u8],
     sources: &[Vec<crate::wire::records::SourceExtent>],
@@ -2166,7 +2088,7 @@ fn a5_surface_with_offset(
         return Ok(None);
     };
     at += 1;
-    let Some(u_distinct_count) = a5_distinct_count(data, &mut at, owned) else {
+    let Some(u_distinct_count) = a5_distinct_count(data, &mut at) else {
         return Ok(None);
     };
     let Some(next) = a5_array_marker(data, at, owned, u_degree, u_distinct_count) else {
@@ -2180,7 +2102,7 @@ fn a5_surface_with_offset(
         return Ok(None);
     };
     at += 1;
-    let Some(v_distinct_count) = a5_distinct_count(data, &mut at, owned) else {
+    let Some(v_distinct_count) = a5_distinct_count(data, &mut at) else {
         return Ok(None);
     };
     let Some(next) = a5_array_marker(data, at, owned, v_degree, v_distinct_count) else {
@@ -2199,17 +2121,21 @@ fn a5_surface_with_offset(
     {
         return Ok(None);
     }
-    let Some((u_knots, u_count)) = a5_knots(&u_distinct, u_degree) else {
-        return Ok(None);
+    let axis = |degree, knots| {
+        SplineAxis::with_implied_multiplicities(
+            degree,
+            KnotLane {
+                knots,
+                first_active: 0,
+            },
+        )
     };
-    let Some((v_knots, v_count)) = a5_knots(&v_distinct, v_degree) else {
-        return Ok(None);
-    };
-    let (Some(u_count), Some(v_count)) =
-        (usize::try_from(u_count).ok(), usize::try_from(v_count).ok())
+    let (Some(u_axis), Some(v_axis)) = (axis(u_degree, u_distinct), axis(v_degree, v_distinct))
     else {
         return Ok(None);
     };
+    let (u_distinct, v_distinct) = (&u_axis.lane.knots, &v_axis.lane.knots);
+    let (u_count, v_count) = (u_axis.pole_count, v_axis.pole_count);
     let Some(poles) = crate::nurbs_surface_control_count(u_count, v_count) else {
         return Ok(None);
     };
@@ -2257,7 +2183,8 @@ fn a5_surface_with_offset(
             let Some((weights, tail, unmarked)) = decoded else {
                 return Ok(None);
             };
-            (Some(weights.values), weights.inferred, unmarked, tail)
+            let inferred = weights.inferred;
+            (Some(weights.values), inferred, unmarked, tail)
         }
         _ => return Ok(None),
     };
@@ -2295,8 +2222,8 @@ fn a5_surface_with_offset(
     };
     let geometry = crate::nurbs::give_up_refused(
         NurbsSurface::from_checked_lanes(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u_degree, u_knots, false),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v_degree, v_knots, false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u_degree, u_axis.knots, false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v_degree, v_axis.knots, false),
             cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(control_points, weights),
             false,
         ),
@@ -2308,6 +2235,12 @@ fn a5_surface_with_offset(
             bytes: frame_bytes,
         },
     );
+    if geometry.is_some() {
+        refusal.push_nurbs_interiors_inferred(
+            source_offset,
+            [u_axis.inferred_degree, v_axis.inferred_degree],
+        );
+    }
     if geometry.is_some() && !identity_chart {
         refusal.push_surface_parameters_not_transferred(source_offset, parameters);
     }
@@ -2477,7 +2410,6 @@ fn parse_a8_surface_header(data: &[u8], frame: &ObjectFrame) -> Option<ParsedA8S
     })
 }
 
-/// What the refusal of an `a8` surface frame costs the document.
 #[derive(Clone, Copy)]
 enum A8Refusal<'a> {
     /// The frame leaves the document. The function maps an offset in the
@@ -2581,8 +2513,6 @@ fn a8_surface_from_parsed(
     let Some(frame_bytes) = data.get(pos..end) else {
         return Ok(None);
     };
-    // The pole count is bounded by the record bytes only after the pole and
-    // weight lanes are read, so the knot vectors are expanded here.
     let lanes = header.expanded_knots().and_then(|knots| {
         let poles = crate::nurbs::finite_poles("a8 surface poles", control_points)?;
         let weights = if rational {
@@ -2638,26 +2568,6 @@ fn a8_surface_from_parsed(
     }))
 }
 
-fn object_stream_reference(bytes: &[u8], at: &mut usize) -> Option<u32> {
-    let lead = *bytes.get(*at)?;
-    let (value, width) = match lead {
-        0x38 => (u32_le_24(bytes, *at + 1)?, 4),
-        0x30 => (u32::from(View::u16_le_at(bytes, *at + 1)?) << 8, 3),
-        0x28 => (
-            u32::from(*bytes.get(*at + 1)?) | (u32::from(*bytes.get(*at + 2)?) << 16),
-            3,
-        ),
-        0x20 => (u32::from(*bytes.get(*at + 1)?) << 16, 2),
-        0x18 => (u32::from(View::u16_le_at(bytes, *at + 1)?), 3),
-        0x10 => (u32::from(*bytes.get(*at + 1)?) << 8, 2),
-        0x08 => (u32::from(*bytes.get(*at + 1)?), 2),
-        0x80..=0xff => (u32::from(lead - 0x80), 1),
-        _ => return None,
-    };
-    *at += width;
-    Some(value)
-}
-
 fn consume_array_marker(bytes: &[u8], at: usize) -> Option<usize> {
     if *bytes.get(at)? == 0x08 {
         bytes.get(at + 1).map(|_| at + 2)
@@ -2670,7 +2580,7 @@ fn a5_int(byte: u8) -> Option<u32> {
     (byte % 4 == 1).then(|| u32::from((byte - 1) / 4))
 }
 
-fn a5_distinct_count(bytes: &[u8], at: &mut usize, _owned: bool) -> Option<usize> {
+fn a5_distinct_count(bytes: &[u8], at: &mut usize) -> Option<usize> {
     usize::try_from(compact_int(bytes, at)?).ok()
 }
 
@@ -2708,32 +2618,19 @@ fn a5_distinct_values(bytes: &[u8], at: &mut usize, count: usize, end: usize) ->
     Some(values)
 }
 
-fn a5_knots(distinct: &[f64], degree: u32) -> Option<(Vec<f64>, u32)> {
-    let (endpoint, interior) = match degree {
-        degree if degree > 0 && distinct.len() == 2 => (degree.checked_add(1)?, 1u32),
-        1 | 3 if distinct.len() >= 2 => (degree + 1, 1u32),
-        5 if distinct.len() >= 2 => (6u32, 3u32),
-        _ => return None,
-    };
-    let mut multiplicities = Vec::new();
-    multiplicities.push(endpoint);
-    multiplicities.extend(std::iter::repeat_with(|| interior).take(distinct.len() - 2));
-    multiplicities.push(endpoint);
-    let expanded_count = multiplicities
-        .iter()
-        .map(|&value| index_from_u32(value))
-        .sum::<usize>();
-    let count = u32::try_from(expanded_count.checked_sub(index_from_u32(degree) + 1)?).ok()?;
-    let mut knots = Vec::new();
-    for (&knot, &multiplicity) in distinct.iter().zip(&multiplicities) {
-        knots.extend(std::iter::repeat_with(|| knot).take(index_from_u32(multiplicity)));
-    }
-    Some((knots, count))
-}
-
 struct WeightProgram {
     values: Vec<NonZeroReal>,
+    /// A row has a control whose reading is an assumption.
     inferred: bool,
+}
+
+/// Read `count` weights that are not zero to the end of `weights`.
+fn read_weights(view: &mut View<'_>, count: usize, weights: &mut Vec<NonZeroReal>) -> Option<()> {
+    weights.reserve(view.counted(u64_from_index(count), 8)?.get());
+    for _ in 0..count {
+        weights.push(NonZeroReal::new(view.f64_le()?)?);
+    }
+    Some(())
 }
 
 #[cfg(test)]
@@ -2759,22 +2656,15 @@ fn a5_weights_direct(
     cols: usize,
     end: usize,
 ) -> Option<WeightProgram> {
-    let count = rows.checked_mul(cols)?;
     let mut view = View::over_retained(bytes.get(*at..end)?);
-    if count.checked_mul(8)? > view.remaining() {
+    let mut values = Vec::new();
+    read_weights(&mut view, rows.checked_mul(cols)?, &mut values)?;
+    if values.iter().any(|weight| weight.get() <= 0.0) {
         return None;
-    }
-    let mut weights = Vec::new();
-    for _ in 0..count {
-        let weight = view.f64_le()?;
-        if weight <= 0.0 {
-            return None;
-        }
-        weights.push(NonZeroReal::new(weight)?);
     }
     *at = end.checked_sub(view.remaining())?;
     Some(WeightProgram {
-        values: weights,
+        values,
         inferred: false,
     })
 }
@@ -2786,21 +2676,15 @@ fn a5_weights_flat(
     cols: usize,
     end: usize,
 ) -> Option<WeightProgram> {
-    let count = rows.checked_mul(cols)?;
     let mut view = View::over_retained(bytes.get(*at..end)?);
     if view.u8()? != 0x00 {
         return None;
     }
-    if count.checked_mul(8)? > view.remaining() {
-        return None;
-    }
-    let mut weights = Vec::new();
-    for _ in 0..count {
-        weights.push(NonZeroReal::new(view.f64_le()?)?);
-    }
+    let mut values = Vec::new();
+    read_weights(&mut view, rows.checked_mul(cols)?, &mut values)?;
     *at = end.checked_sub(view.remaining())?;
     Some(WeightProgram {
-        values: weights,
+        values,
         inferred: false,
     })
 }
@@ -2818,9 +2702,9 @@ fn a5_weights_rows(
         surface_weight_symmetric_07_prefix as symmetric_07,
     };
 
-    let _count = rows.checked_mul(cols)?;
     let mut view = View::over_retained(bytes.get(*at..end)?);
     let mut weights = Vec::new();
+    let mut inferred = false;
     let mut row_buf = Vec::new();
     for _ in 0..rows {
         let mut prefix = View::over_retained(view.unread());
@@ -2829,12 +2713,7 @@ fn a5_weights_rows(
         let row_start = weights.len();
         if command == 0x00 {
             view.u8()?;
-            if cols.checked_mul(8)? > view.remaining() {
-                return None;
-            }
-            for _ in 0..cols {
-                weights.push(NonZeroReal::new(view.f64_le()?)?);
-            }
+            read_weights(&mut view, cols, &mut weights)?;
             continue;
         }
         if command == 0x02 {
@@ -2870,6 +2749,7 @@ fn a5_weights_rows(
                 mirror,
                 symmetric_03::CONTROL_VALUE | symmetric_07::CONTROL_VALUE
             );
+        inferred |= !symmetric;
         let half = cols / 2;
         row_buf.clear();
         for _ in 0..cols {
@@ -2909,7 +2789,7 @@ fn a5_weights_rows(
     *at = end.checked_sub(view.remaining())?;
     Some(WeightProgram {
         values: weights,
-        inferred: false,
+        inferred,
     })
 }
 

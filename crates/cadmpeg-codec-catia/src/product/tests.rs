@@ -34,7 +34,6 @@ fn admission(kind: V5DocumentKind, data: &[u8]) -> ProductAdmission {
     with_service_context(|ctx| super::admission(ctx, kind, data, None)).expect("read the product")
 }
 
-/// The structure of the object graphs of `data`.
 pub(super) fn graph_structure(data: &[u8]) -> Option<Structure> {
     with_service_context(|ctx| {
         let layer = ObjectLayer::unplaced(ctx, data)?;
@@ -54,6 +53,14 @@ fn transfer(records: Vec<ProductRecord>, own_name: Option<&str>, targets: &[&str
 }
 
 fn transfer_data(data: &[u8], own_name: Option<&str>, targets: &[&str]) -> CadIr {
+    transfer_admitted(data, own_name, targets).0
+}
+
+fn transfer_admitted(
+    data: &[u8],
+    own_name: Option<&str>,
+    targets: &[&str],
+) -> (CadIr, ProductAdmission) {
     let mut ir = CadIr::empty();
     ir.model.product_definitions.push(ProductDefinition::new(
         "catia:model:product-definition#root"
@@ -75,7 +82,7 @@ fn transfer_data(data: &[u8], own_name: Option<&str>, targets: &[&str]) -> CadIr
     let native = CatiaNative::decode(data);
     let streams = crate::legacy_entity::RunStreams::of(data);
     let runs = streams.runs();
-    with_service_context(|ctx| {
+    let admission = with_service_context(|ctx| {
         let design = crate::legacy_entity::restatement::DesignSource::new(ctx, data, &runs, None)?;
         let layer = ObjectLayer::for_design(ctx, &design)?;
         let named = NamedRecords::of(
@@ -94,7 +101,7 @@ fn transfer_data(data: &[u8], own_name: Option<&str>, targets: &[&str]) -> CadIr
         apply(ctx, &mut ir, structure.as_ref(), own_name, &references)
     })
     .expect("transfer the product");
-    ir
+    (ir, admission)
 }
 
 fn loss_codes(records: Vec<ProductRecord>) -> Vec<CatiaLossCode> {
@@ -121,8 +128,6 @@ fn loss_codes_of(data: &[u8]) -> Vec<CatiaLossCode> {
     .collect()
 }
 
-/// Name of each occurrence of `definition`, with the part number and the
-/// storage of its prototype.
 fn placed<'a>(
     ir: &'a CadIr,
     definition: &ProductDefinition,
@@ -232,7 +237,6 @@ fn an_unread_instance_states_a_loss() {
     );
 }
 
-/// Entity 7 is the representation of the third instance and no definition.
 #[test]
 fn an_unread_component_link_states_a_loss_and_one_component_for_each_link() {
     let other_form = |time: u32| {
@@ -263,7 +267,6 @@ fn an_unread_component_link_states_a_loss_and_one_component_for_each_link() {
     assert_eq!(ir.model.product_definitions.len(), 4);
 }
 
-/// The component has no part number that the decode can take.
 #[test]
 fn an_instance_without_a_part_number_states_no_assumed_part_number() {
     let mut bolt = instance(3, "Bolt.1", "Bolt", external(9, 2));
@@ -299,7 +302,6 @@ fn the_last_inserted_instance_gives_the_part_number_of_a_shared_component() {
     );
 }
 
-/// A copy of a document keeps the document identity and stores another time.
 #[test]
 fn two_times_of_one_document_identity_are_two_components() {
     let ir = transfer(bolts(("Bolt", 9), ("Bolt", 10)), None, &["Bolt.CATPart"]);
@@ -333,6 +335,89 @@ fn a_stored_filename_with_the_part_number_stem_is_the_path() {
     assert_eq!(path(Some("Bolt.CATPart")), None);
 }
 
+/// The component of a part never takes the path of a product.
+#[test]
+fn of_two_filenames_with_one_stem_the_stated_kind_selects_the_path() {
+    let component = |representation| {
+        let records = vec![
+            definition(2, "Frame", &[3]),
+            instance(3, "Bolt.1", "Bolt", external(9, 2)),
+            representation,
+        ];
+        let ir = transfer(records, None, &["Bolt.CATProduct", "Bolt.CATPart"]);
+        let component = &ir.model.product_definitions[1];
+        let Storage::External(document) = &component.storage else {
+            panic!("external component");
+        };
+        (
+            document.path.as_ref().map(|path| path.as_str().to_owned()),
+            component.kind,
+        )
+    };
+    assert_eq!(
+        component(part_representation(4, 7)),
+        (
+            Some("Bolt.CATPart".to_owned()),
+            Some(ProductDefinitionKind::Part)
+        )
+    );
+    assert_eq!(
+        component(representation(4, Some(&IDENTITY))),
+        (
+            Some("Bolt.CATProduct".to_owned()),
+            Some(ProductDefinitionKind::Assembly)
+        )
+    );
+}
+
+/// Without a stated kind, a model file precedes a file of its shapes, and the
+/// first of two model files is an assumption.
+#[test]
+fn a_component_without_a_kind_takes_a_model_file_and_charges_a_tie() {
+    let component = |targets: &[&str]| {
+        let records = stream(vec![
+            definition(2, "Frame", &[3]),
+            instance(3, "Bolt.1", "Bolt", vec![0x12, 0x85, 0x83]),
+            representation(4, Some(&IDENTITY)),
+        ]);
+        let (ir, admission) = transfer_admitted(&records, None, targets);
+        let mut losses = Vec::new();
+        record_losses(&mut losses, admission, V5DocumentKind::CatProduct);
+        let assumed = CatiaLossCode::AssemblyComponentPathAssumed.kind();
+        let component = &ir.model.product_definitions[1];
+        let Storage::External(document) = &component.storage else {
+            panic!("external component");
+        };
+        (
+            document.path.as_ref().map(|path| path.as_str().to_owned()),
+            component.kind,
+            losses.iter().any(|loss| loss.code == assumed),
+        )
+    };
+    for (targets, path, kind, assumed) in [
+        (
+            &["Bolt.cgr", "Bolt.CATPart"][..],
+            "Bolt.CATPart",
+            Some(ProductDefinitionKind::Part),
+            false,
+        ),
+        (
+            &["Bolt.CATProduct", "Bolt.CATPart"],
+            "Bolt.CATProduct",
+            Some(ProductDefinitionKind::Assembly),
+            true,
+        ),
+        (&["Bolt.cgr", "Bolt.CATShape"], "Bolt.cgr", None, true),
+        (&["Bolt.cgr", "BOLT.CGR"], "Bolt.cgr", None, false),
+    ] {
+        assert_eq!(
+            component(targets),
+            (Some(path.to_owned()), kind, assumed),
+            "{targets:?}"
+        );
+    }
+}
+
 /// Only the representation of a part names shapes.
 #[test]
 fn the_representation_gives_the_kind_of_an_external_component() {
@@ -360,7 +445,6 @@ fn the_representation_gives_the_kind_of_an_external_component() {
     );
 }
 
-/// A component without a document link has only its filename.
 #[test]
 fn a_filename_gives_the_kind_of_an_unlinked_component() {
     let ir = transfer(
@@ -380,7 +464,6 @@ fn a_filename_gives_the_kind_of_an_unlinked_component() {
     );
 }
 
-/// The document kind decides whether a document transfers a structure.
 #[test]
 fn a_part_document_transfers_no_product_structure() {
     let data = stream(frame());
@@ -390,8 +473,6 @@ fn a_part_document_transfers_no_product_structure() {
     );
 }
 
-/// The two stores of a structure transfer the same definitions, occurrences,
-/// and prototypes.
 #[test]
 fn a_legacy_run_transfers_the_structure_of_an_object_graph() {
     let legacy = transfer_data(&legacy_frame(19), None, &[]);
@@ -425,7 +506,6 @@ fn a_legacy_run_transfers_the_structure_of_an_object_graph() {
     assert_eq!(heights, [Some(0.0), Some(5.0), Some(0.0), Some(0.0)]);
 }
 
-/// A legacy instance without a position takes the frame of its assembly.
 #[test]
 fn a_legacy_instance_without_a_position_states_the_assumed_placement() {
     assert_eq!(
@@ -437,7 +517,6 @@ fn a_legacy_instance_without_a_position_states_the_assumed_placement() {
     );
 }
 
-/// Without its object records, a run is a list of names and values.
 #[test]
 fn a_legacy_product_whose_object_records_do_not_close_states_its_document_kind() {
     let mut data = legacy_frame(19);
@@ -448,7 +527,6 @@ fn a_legacy_product_whose_object_records_do_not_close_states_its_document_kind()
     );
 }
 
-/// A catalog without its object graph is a list of names.
 #[test]
 fn a_product_without_an_object_graph_states_its_document_kind() {
     let data = crate::test_support::test_object_graph::catalog_stream(
@@ -489,7 +567,6 @@ fn only_joint(ir: &CadIr) -> (&Feature, &Joint) {
     (feature, joint)
 }
 
-/// The one pick of a connector.
 fn only_pick(connector: &JointConnector) -> &Picked {
     let inputs = match connector {
         JointConnector::Plane(plane) => &plane.inputs,
@@ -507,7 +584,6 @@ fn only_pick(connector: &JointConnector) -> &Picked {
     &picks.as_slice()[0]
 }
 
-/// The steps and the element name of the pick of a connector.
 fn picked(connector: &JointConnector) -> (Vec<String>, Option<&NativeNameValue>) {
     let pick = only_pick(connector);
     let Some(PickContext::Occurrence(path)) = &pick.context else {
@@ -644,7 +720,6 @@ fn a_fix_together_is_a_rigid_group() {
     assert_eq!(group.members.len(), 2);
 }
 
-/// The `Activity` field selects a record that the graph does not store.
 #[test]
 fn an_unread_attribute_keeps_the_joint_and_states_a_counted_loss() {
     let families = [plane(3, "_Reference", 1), plane(5, "_Related", 1)];
@@ -674,7 +749,6 @@ fn an_unread_attribute_keeps_the_joint_and_states_a_counted_loss() {
     assert_eq!(joint.alignment, None);
 }
 
-/// The tail of the element identity follows the name whose length it stores.
 #[test]
 fn the_stored_length_bounds_an_element_label() {
     let mut identity = test_constraint::element_identity();
@@ -702,7 +776,6 @@ fn an_untransferred_connection_states_a_counted_loss() {
     }
 }
 
-/// A container with a root and one empty list has no data.
 #[test]
 fn the_data_of_another_application_is_counted_by_container_class() {
     let data = stream(frame());
@@ -753,8 +826,6 @@ fn the_data_of_another_application_is_counted_by_container_class() {
     assert_eq!(loss.count, Some(1));
 }
 
-/// A constraint that a flexible component repeats, with the elements in the
-/// document of the component.
 #[test]
 fn a_repeated_constraint_marks_its_occurrence_flexible() {
     let stored = Stored::of_type(7, &[("CstAttr_Orientation", 2)]);
@@ -782,8 +853,6 @@ fn a_repeated_constraint_marks_its_occurrence_flexible() {
     assert_eq!(flexible, [("catia:product:occurrence#3", Some(true))]);
 }
 
-/// The document has no occurrence for the place of a component inside another
-/// one. The constraints transfer, and the state is a counted loss.
 #[test]
 fn a_flexible_component_inside_another_one_states_a_counted_loss() {
     let families = [
@@ -808,7 +877,6 @@ fn a_flexible_component_inside_another_one_states_a_counted_loss() {
     }
 }
 
-/// The one pick of an entity connector. `None` for a selection of nothing.
 fn entity_pick(connector: &JointConnector) -> Option<&Picked> {
     let JointConnector::Entity(selection) = connector else {
         panic!("unexpected connector {connector:?}");
@@ -864,8 +932,6 @@ fn a_lost_element_is_a_selection_of_nothing() {
     assert_eq!(entity_pick(&joint.connectors[1]), None);
 }
 
-/// The sense of a face without a side is unknown, so the orientation states no
-/// relation of the normals.
 #[test]
 fn a_face_without_a_side_has_a_native_alignment() {
     let origin = [0.0, 0.0, 1.0];
@@ -902,8 +968,6 @@ fn an_offset_from_a_face_without_a_side_is_a_distance() {
     assert_eq!(distance.get(), 7.5);
 }
 
-/// An element whose document stores no name for it has the number of its
-/// connector.
 #[test]
 fn an_unlinked_element_has_the_name_of_its_connector() {
     let families = [
@@ -934,7 +998,6 @@ fn an_inactive_fix_is_a_suppressed_rigid_joint_to_the_assembly_frame() {
     assert!(ir.design.scopes[0].occurrences.is_empty());
 }
 
-/// The steps of `path` below an occurrence.
 fn steps(path: &OccurrencePath) -> Vec<String> {
     path.0
         .iter()
@@ -1077,8 +1140,6 @@ fn an_activation_state_of_zero_leaves_an_instance_out() {
     }
 }
 
-/// The frame whose hinge 7 lists `listed` for the inside of its component.
-/// Instances 12 and 16 stand for the pin 10 and hold `states`.
 fn inner_pins(listed: &[u32], states: [&[(&str, u32)]; 2]) -> Vec<ProductRecord> {
     let mut records = frame()
         .into_iter()
@@ -1126,8 +1187,6 @@ fn an_inner_activation_state_transfers_to_the_occurrence() {
     }
 }
 
-/// The states that no override holds: that of the bill of materials, a second
-/// one for one way, and one of an instance that two records list.
 #[test]
 fn an_inner_state_that_does_not_transfer_is_counted() {
     const COMPONENT: &str = "_ComponentActivationState";

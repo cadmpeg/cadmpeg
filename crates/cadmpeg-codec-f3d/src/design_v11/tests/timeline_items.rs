@@ -27,7 +27,6 @@ fn a_native_or_unresolved_operation_states_the_parameters_that_its_feature_owns(
             &feature_ids,
             &mut Vec::new(),
         );
-        // Two parameters of one name share one option key.
         let name = projected[0].name.clone();
         projected[1].name = name;
         let mut losses = Vec::new();
@@ -50,6 +49,71 @@ fn a_native_or_unresolved_operation_states_the_parameters_that_its_feature_owns(
             crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
         );
         assert!(loss.message.contains(projected[1].id.as_str()));
+    }
+}
+
+#[test]
+fn a_component_pattern_states_its_parameters_where_its_layout_is_not_read() {
+    use cadmpeg_ir::design::construction::Construction;
+    use cadmpeg_ir::design::ops::assembly::ComponentPattern;
+    use cadmpeg_ir::design::ops::shared::{CircularLayout, PatternLayout, PatternRun, Spacing};
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::selection::{Anchor, OrderedSelection};
+
+    let circle = |count: Option<u32>| {
+        let count = count.map(Dimension::Literal);
+        PatternLayout::Circular(CircularLayout {
+            axis: Construction::new(Vec::new(), None),
+            angular: PatternRun::new(Spacing::Span { count, span: None }, None),
+            radial: None,
+            orientation: None,
+        })
+    };
+    let rectangular = PatternLayout::Native(cadmpeg_core::nonblank_literal!("f3d:rectangular"));
+    for (kind, layout, stated) in [
+        (DesignFeatureKind::CPattern, circle(None), true),
+        (DesignFeatureKind::CPattern, circle(Some(3)), false),
+        (DesignFeatureKind::RPattern, rectangular, true),
+    ] {
+        let source = scope(STREAM, kind, 10);
+        let id = crate::record_ids::neutral_feature_id(&source);
+        let (mut documents, _) = documents(
+            std::slice::from_ref(&source),
+            &[timeline(STREAM, 0, &[10])],
+            &[],
+        );
+        let mut features = documents.remove("").unwrap().features;
+        features[0].definition.operation =
+            FeatureOperation::ComponentPattern(Box::new(ComponentPattern {
+                seeds: OrderedSelection::named(Anchor::Current, Vec::new()).unwrap(),
+                layout,
+                instances: Vec::new(),
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            }));
+        let owned = Parameter {
+            name: "depth".to_owned(),
+            ..parameter("depth", Some(id.as_str()), "10 mm", "mm", 1.0)
+        };
+        let parameters = super::super::parameters::project(
+            &[owned],
+            &HashMap::new(),
+            &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+            &BTreeSet::new(),
+            &BTreeSet::from([id.as_str()]),
+            &mut Vec::new(),
+        );
+        let mut losses = Vec::new();
+        super::super::native_values::project(&mut features, &parameters, &mut losses);
+        let FeatureOperation::ComponentPattern(pattern) = &features[0].definition.operation else {
+            panic!("component pattern")
+        };
+        let held = NativeOption::Length(Dimension::Parameter(parameters[0].id.clone()));
+        assert_eq!(
+            pattern.native_options.get("f3d:depth"),
+            stated.then_some(&held)
+        );
+        assert!(losses.is_empty(), "{losses:?}");
     }
 }
 
@@ -183,8 +247,6 @@ fn a_remove_of_an_occurrence_is_a_native_item_that_a_loss_names() {
     assert!(!loss.message.contains(ground.id.as_str()));
 }
 
-/// Tail flags with state bytes 0 and 1 `suppression`, the no-result flag
-/// `no_result` and the rolled-back flag `rolled_back`.
 #[test]
 fn the_rollback_marker_stands_before_the_first_of_the_trailing_rolled_back_items() {
     let (rollback, members, losses) = rollback_of(
@@ -259,7 +321,6 @@ fn a_built_item_after_a_rolled_back_item_leaves_the_marker_unread() {
 /// and charges a loss.
 #[test]
 fn an_item_without_an_order_takes_its_suppression_from_its_scope_tail_state_bytes() {
-    // Two timelines of one stream that list items state no shared order.
     let timelines = [timeline(STREAM, 0, &[7]), timeline(STREAM, 1, &[8])];
     for (suppression, no_result, suppressed, assumed) in [
         ([true, false], true, true, false),
@@ -350,8 +411,6 @@ fn a_rolled_back_item_with_either_no_result_flag_is_active_without_a_loss() {
     }
 }
 
-/// A Thread item whose scope stores the companion tail takes its suppression
-/// from the companion suppression flag, with and without an authored order.
 #[test]
 fn an_item_takes_its_suppression_from_its_thread_companion_flag() {
     for ordered in [false, true] {
@@ -380,9 +439,6 @@ fn an_item_takes_its_suppression_from_its_thread_companion_flag() {
     }
 }
 
-/// The thread companion of a Hole takes a position after the Hole. An item
-/// after it that forms no scope takes neither the companion nor the scope
-/// that stands one position before it.
 #[test]
 fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_record() {
     use crate::records::feature::thread::{

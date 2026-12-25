@@ -3,7 +3,6 @@
 
 use super::*;
 
-/// A through-all surface extrusion without an earlier solid input.
 const SURFACE_CASE: ExtentCase = ExtentCase {
     output: Output::Surface,
     operation: 5,
@@ -15,7 +14,6 @@ const SURFACE_CASE: ExtentCase = ExtentCase {
     closed_spline: false,
 };
 
-/// The operation that the surface fixture `case` projects.
 fn surface_case(
     case: ExtentCase,
     slots: &[(usize, u32)],
@@ -41,8 +39,6 @@ fn surface_extrusion(
     )
 }
 
-/// A surface extrusion whose slot-14 wrapper is the result wrapper of an
-/// earlier new-body solid extrusion.
 fn surface_extrusion_over_solid(
     extent: u16,
     slots: &[(usize, u32)],
@@ -77,12 +73,10 @@ fn surface_body(ordinal: u32) -> PmDcFeatureProperty {
     )
 }
 
-/// Ordinal of the true Boolean that replaces slot 3.
 const TRUE_SLOT_3: u32 = 23;
 
 #[test]
 fn a_surface_extrusion_states_the_assumed_polarity_for_both_slot_3_values() {
-    // `build_extent_extrusion` requires the note on every projected case.
     let reversed = surface_extrusion(
         5,
         5,
@@ -152,8 +146,6 @@ fn through_all_surface_extrusion_is_a_new_sheet_with_a_selected_profile() {
     assert!(matches!(profile, ProfileRead::Selection { .. }));
 }
 
-/// The one side of `feature` ends on the plane of the face that property 21
-/// stores.
 #[track_caller]
 fn assert_ends_at_stored_face(feature: &Operation) {
     let Extent::One(side) = extrude_definition(feature).0 else {
@@ -183,8 +175,6 @@ fn to_face_surface_extrusion_ends_at_the_stored_face_plane() {
     assert_ends_at_stored_face(&feature);
 }
 
-/// A surface extrusion fixture whose feature record stores `slot_count`
-/// property slots.
 fn surface_extrusion_slots(
     extent: u16,
     slots: &[(usize, u32)],
@@ -227,7 +217,6 @@ fn fixed_distance_surface_extrusion_projects_as_a_sheet() {
 
 #[test]
 fn fixed_distance_surface_extrusion_refuses_a_nonnull_last_slot_and_a_taper() {
-    // A 31-slot form whose last slot is not null.
     assert!(surface_extrusion_slots(
         1,
         &[(30, 90)],
@@ -242,7 +231,6 @@ fn fixed_distance_surface_extrusion_refuses_a_nonnull_last_slot_and_a_taper() {
         31,
     )
     .is_none());
-    // A fixed-distance form whose slot-5 taper angle is nonzero.
     assert!(surface_extrusion_slots(1, &[(5, 73)], Vec::new(), 30).is_none());
 }
 
@@ -263,10 +251,6 @@ fn to_face_surface_extrusion_projects_in_the_31_slot_form() {
 
 #[test]
 fn to_plane_surface_extrusion_takes_its_travel_from_the_plane() {
-    // The terminating plane lies behind the profile plane, so the travel runs
-    // towards it whatever the slot-3 Boolean states. The shared extent
-    // assertion pins that this case charges no slot-3 polarity loss, against
-    // the through-all case above, which charges it.
     let feature = surface_extrusion(
         5,
         7,
@@ -286,13 +270,10 @@ fn to_plane_surface_extrusion_takes_its_travel_from_the_plane() {
     );
 }
 
-/// A plane face perpendicular to the +z travel direction at `z` centimetres.
 fn plane_face_at(ordinal: u32, z: f64) -> PmDcFeatureProperty {
     plane_surface_with(ordinal, None, z)
 }
 
-/// A plane face tilted about the x axis, with unit normal (0, -0.8, 0.6),
-/// through (0, 0, `z`) centimetres.
 fn tilted_plane_face(ordinal: u32, z: f64, v_axis: [f64; 3]) -> PmDcFeatureProperty {
     let mut surface = plane_face_at(ordinal, z);
     surface.edit(|payload| {
@@ -363,7 +344,6 @@ fn from_to_surface_extrusion_spans_the_start_face_to_the_end_face() {
         [1.0, 0.0, 0.0],
         &plane_face_at(23, 4.0).id(),
     );
-    // One target-face note for the start face and one for the end face.
     assert_eq!(super::face_targets::native_face_targets(&feature), 2);
 }
 
@@ -385,27 +365,18 @@ fn from_to_tilted(start: (f64, [f64; 3]), end: (f64, [f64; 3])) -> Option<Operat
 fn from_to_surface_extrusion_orders_tilted_faces_along_the_travel() {
     let tilt = [0.0, 0.6, 0.8];
     assert!(from_to_tilted((1.0, tilt), (4.0, tilt)).is_some());
-    // The end plane lies behind the start plane along the travel direction.
     assert!(from_to_tilted((4.0, tilt), (1.0, tilt)).is_none());
-    // Planes that are not parallel meet the travel line in an order that
-    // depends on the profile point; a sketch without curves has none, so
-    // both orders of origins stay native.
     let other = [0.0, 0.8, 0.6];
     assert!(from_to_tilted((1.0, tilt), (4.0, other)).is_none());
     assert!(from_to_tilted((4.0, tilt), (1.0, other)).is_none());
-    // The travel direction lies in the face planes.
     assert!(from_to_tilted((1.0, [0.0, 0.0, 1.0]), (4.0, [0.0, 0.0, 1.0])).is_none());
 }
 
 #[test]
 fn from_to_surface_extrusion_refuses_operands_it_does_not_define() {
-    // A work-plane start stays native.
     assert!(from_to_surface(1.0, 4.0, &[(8, 41), (13, 22), (18, 23)], 1).is_none());
-    // A start termination flag other than 1.
     assert!(from_to_surface(1.0, 4.0, &FROM_TO_SLOTS, 0).is_none());
-    // A start face without its surface.
     assert!(from_to_surface(1.0, 4.0, &[(10, 20), (13, 22), (18, 23)], 1).is_none());
-    // A non-null slot 14 requires the through-all extent.
     assert!(surface_extrusion_over_solid(
         6,
         &[(10, 20), (17, 21), (13, 22), (18, 23), (14, 24)],
@@ -418,10 +389,8 @@ fn from_to_surface_extrusion_refuses_operands_it_does_not_define() {
         ],
     )
     .is_none());
-    // The start plane lies behind the end plane along the travel direction.
     assert!(from_to_surface(4.0, 1.0, &FROM_TO_SLOTS, 1).is_none());
     assert!(from_to_surface(2.0, 2.0, &FROM_TO_SLOTS, 1).is_none());
-    // Start-face slots belong to the from-to extent only.
     assert!(surface_extrusion(
         5,
         7,
@@ -436,7 +405,6 @@ fn from_to_surface_extrusion_refuses_operands_it_does_not_define() {
     .is_none());
 }
 
-/// A plane face through `origin` centimetres with the given axes.
 fn framed_plane_face(
     ordinal: u32,
     origin: [f64; 3],
@@ -460,7 +428,6 @@ fn framed_plane_face(
     surface
 }
 
-/// The four from-to properties with the given end flag and faces.
 fn from_to_properties(
     end_flag: u8,
     start: PmDcFeatureProperty,
@@ -488,35 +455,99 @@ fn true_boolean(ordinal: u32) -> PmDcFeatureProperty {
     )
 }
 
-/// A curve of the profile sketch fixture, in millimetres of the sketch plane.
 #[derive(Clone, Copy)]
-enum Shape {
+pub(super) enum Shape {
     Line([f64; 2], [f64; 2]),
     Point([f64; 2]),
     /// Centre and radius.
     Circle([f64; 2], f64),
     /// Centre and radius; the angles are 0 to pi/2.
     Arc([f64; 2], f64),
-    /// Centre, major radius and minor radius.
-    Ellipse([f64; 2], f64, f64),
+    /// A line through a point along the first axis of the plane.
+    InfiniteLine([f64; 2]),
 }
 
-/// A sketch entity of the fixture: a shape, whether it is a construction
-/// entity and whether it belongs to another sketch than the profile sketch.
 #[derive(Clone, Copy)]
-struct Member {
+pub(super) struct Member {
     shape: Shape,
     construction: bool,
     other_sketch: bool,
 }
 
 impl Member {
-    fn profile(shape: Shape) -> Self {
+    pub(super) fn profile(shape: Shape) -> Self {
         Self {
             shape,
             construction: false,
             other_sketch: false,
         }
+    }
+}
+
+/// Puts `members` into the profile sketch of `index`. Entities that are not
+/// projected neutrally make `incomplete` true.
+pub(super) fn add_profile_members(
+    index: &mut crate::feature::ProjectionIndex<'_>,
+    members: &[Member],
+    incomplete: bool,
+) {
+    use crate::sketch::read::{ReadCurve, ReadEntity};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve as Curve;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::{Angle, PositiveLength};
+    use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+    let sketch = index
+        .sketch_ids
+        .values()
+        .next()
+        .expect("neutral sketch")
+        .clone();
+    let other = SketchId::mint("test:design:sketch#other".to_owned()).expect("sketch id");
+    if incomplete {
+        index.incomplete_sketches.insert(("generated", 50));
+    }
+    for (ordinal, member) in members.iter().enumerate() {
+        let point = |p: [f64; 2]| FinitePoint2::new(Point2::new(p[0], p[1])).expect("finite point");
+        let length = |r: f64| PositiveLength::new(r).expect("length");
+        let geometry = match member.shape {
+            Shape::Line(a, b) => Curve::Line {
+                start: point(a),
+                end: point(b),
+            },
+            Shape::Point(p) => Curve::Point(point(p)),
+            Shape::Circle(c, r) => Curve::Circle {
+                center: point(c),
+                radius: length(r),
+            },
+            Shape::Arc(c, r) => Curve::Arc {
+                center: point(c),
+                radius: length(r),
+                start: Angle::new(0.0).expect("angle"),
+                end: Angle::new(std::f64::consts::FRAC_PI_2).expect("angle"),
+            },
+            Shape::InfiniteLine(p) => Curve::InfiniteLine {
+                through: point(p),
+                direction: UnitVector2::new([1.0, 0.0]).expect("unit direction"),
+            },
+        };
+        let id = SketchEntityId::mint(format!("test:design:entity#{ordinal}")).expect("entity id");
+        let entity = ReadEntity {
+            id: id.clone(),
+            sketch: if member.other_sketch {
+                other.clone()
+            } else {
+                sketch.clone()
+            },
+            curve: ReadCurve::geometric(geometry),
+            construction: member.construction,
+            native_ref: None,
+            endpoint_refs: Vec::new(),
+        };
+        let entity: &'static ReadEntity = Box::leak(Box::new(entity));
+        index
+            .neutral_entities
+            .insert(Box::leak(id.as_str().to_owned().into_boxed_str()), entity);
     }
 }
 
@@ -530,13 +561,6 @@ fn from_to_over_sketch(
     members: &[Member],
     incomplete: bool,
 ) -> Option<Operation> {
-    use crate::sketch::read::{ReadCurve, ReadEntity};
-    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-    use cadmpeg_ir::design::ops::sketch::PlanarCurve as Curve;
-    use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::scalar::{Angle, PositiveLength};
-    use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
-    let members = members.to_vec();
     build_extent_extrusion(
         ExtentCase {
             output: Output::Surface,
@@ -551,70 +575,11 @@ fn from_to_over_sketch(
         &FROM_TO_SLOTS,
         from_to_properties(1, start, end),
         matrix,
-        |index| {
-            let sketch = index
-                .sketch_ids
-                .values()
-                .next()
-                .expect("neutral sketch")
-                .clone();
-            let other = SketchId::mint("test:design:sketch#other".to_owned()).expect("sketch id");
-            if incomplete {
-                index.incomplete_sketches.insert(("generated", 50));
-            }
-            for (ordinal, member) in members.into_iter().enumerate() {
-                let point =
-                    |p: [f64; 2]| FinitePoint2::new(Point2::new(p[0], p[1])).expect("finite point");
-                let length = |r: f64| PositiveLength::new(r).expect("length");
-                let geometry = match member.shape {
-                    Shape::Line(a, b) => Curve::Line {
-                        start: point(a),
-                        end: point(b),
-                    },
-                    Shape::Point(p) => Curve::Point(point(p)),
-                    Shape::Circle(c, r) => Curve::Circle {
-                        center: point(c),
-                        radius: length(r),
-                    },
-                    Shape::Arc(c, r) => Curve::Arc {
-                        center: point(c),
-                        radius: length(r),
-                        start: Angle::new(0.0).expect("angle"),
-                        end: Angle::new(std::f64::consts::FRAC_PI_2).expect("angle"),
-                    },
-                    Shape::Ellipse(c, major, minor) => Curve::Ellipse {
-                        center: point(c),
-                        major: UnitVector2::new([1.0, 0.0]).expect("unit direction"),
-                        radii: [length(major), length(minor)],
-                        range: None,
-                    },
-                };
-                let id = SketchEntityId::mint(format!("test:design:entity#{ordinal}"))
-                    .expect("entity id");
-                let entity = ReadEntity {
-                    id: id.clone(),
-                    sketch: if member.other_sketch {
-                        other.clone()
-                    } else {
-                        sketch.clone()
-                    },
-                    curve: ReadCurve::geometric(geometry),
-                    construction: member.construction,
-                    native_ref: None,
-                    endpoint_refs: Vec::new(),
-                };
-                let entity: &'static ReadEntity = Box::leak(Box::new(entity));
-                index
-                    .neutral_entities
-                    .insert(Box::leak(id.as_str().to_owned().into_boxed_str()), entity);
-            }
-        },
+        |index| add_profile_members(index, members, incomplete),
         |_, _, _, _| {},
     )
 }
 
-/// A from-to surface extrusion over the sketch frame of the identity matrix
-/// whose profile sketch holds the given non-construction lines.
 fn from_to_over_profile(
     start: PmDcFeatureProperty,
     end: PmDcFeatureProperty,
@@ -632,34 +597,19 @@ fn from_to_surface_extrusion_orders_tilted_faces_at_the_profile() {
     const NEAR: [([f64; 2], [f64; 2]); 1] = [([0.0, 0.0], [10.0, 0.0])];
     const FAR: [([f64; 2], [f64; 2]); 1] = [([0.0, 100.0], [10.0, 100.0])];
     const SPAN: [([f64; 2], [f64; 2]); 1] = [([0.0, 0.0], [10.0, 100.0])];
-    // Travel +z. Face A has normal (0, -0.8, 0.6) through z = 10 mm and face
-    // B has normal (0, -0.6, 0.8) through z = 40 mm. The line through a
-    // profile point (0, y, 0) meets A at z = (6 + 0.8 y) / 0.6 and B at
-    // z = (32 + 0.6 y) / 0.8, so A comes first for y < 51.4 mm and B first
-    // beyond: y = 0 gives 16.7 and 50; y = 100 gives 143.3 and 115.
     let a = || tilted_plane_face(21, 1.0, [0.0, 0.6, 0.8]);
     let b = || tilted_plane_face(21, 4.0, [0.0, 0.8, 0.6]);
     let b_end = || tilted_plane_face(23, 4.0, [0.0, 0.8, 0.6]);
     let a_end = || tilted_plane_face(23, 1.0, [0.0, 0.6, 0.8]);
-    // Start A, end B: ordered at y = 0, reversed at y = 100.
     assert!(from_to_over_profile(a(), b_end(), &NEAR).is_some());
     assert!(from_to_over_profile(a(), b_end(), &FAR).is_none());
-    // Start B, end A: ordered at y = 100, reversed at y = 0.
     assert!(from_to_over_profile(b(), a_end(), &FAR).is_some());
     assert!(from_to_over_profile(b(), a_end(), &NEAR).is_none());
-    // A profile that spans y = 0 to 100 meets the faces in both orders.
     assert!(from_to_over_profile(a(), b_end(), &SPAN).is_none());
     assert!(from_to_over_profile(b(), a_end(), &SPAN).is_none());
-    // Without a profile curve the order is not defined for tilted planes.
     assert!(from_to_over_profile(a(), b_end(), &[]).is_none());
 }
 
-/// The tilted faces of the profile-order tests: face A has normal
-/// (0, -0.8, 0.6) through z = 10 mm and face B has normal (0, -0.6, 0.8)
-/// through z = 40 mm, in either role. With travel +z the line through a
-/// profile point (0, y, 0) meets A at z = 10 + 4y/3 and B at z = 40 + 3y/4, so
-/// the gap from the first face to the second is 30 - 7y/12 millimetres, which
-/// is positive for y < 51.4.
 fn tilted_a(ordinal: u32) -> PmDcFeatureProperty {
     tilted_plane_face(ordinal, 1.0, [0.0, 0.6, 0.8])
 }
@@ -677,18 +627,17 @@ fn ordered_over(shapes: &[Shape]) -> bool {
 }
 
 #[test]
-fn from_to_profile_corners_cover_points_circles_and_arcs() {
-    // The gap is positive at y up to 51.4 mm, so the highest corner decides.
+fn from_to_profile_bounds_cover_points_circles_and_arcs() {
+    // The gap is positive at y up to 51.4 mm, so the highest point decides.
     assert!(ordered_over(&[Shape::Point([0.0, 50.0])]));
     assert!(!ordered_over(&[Shape::Point([0.0, 52.0])]));
-    // A circle of centre (0, 40) reaches y = 40 + r in the box corners:
+    // A circle of centre (0, 40) reaches y = 40 + r:
     // r = 10 reaches 50, r = 12 reaches 52.
     assert!(ordered_over(&[Shape::Circle([0.0, 40.0], 10.0)]));
     assert!(!ordered_over(&[Shape::Circle([0.0, 40.0], 12.0)]));
-    // An arc is bounded by the box of its full circle.
+    // A quarter arc ends at the top of its circle.
     assert!(ordered_over(&[Shape::Arc([0.0, 40.0], 10.0)]));
     assert!(!ordered_over(&[Shape::Arc([0.0, 40.0], 12.0)]));
-    // Every curve of the sketch bounds the profile.
     assert!(!ordered_over(&[
         Shape::Point([0.0, 0.0]),
         Shape::Circle([0.0, 40.0], 12.0),
@@ -696,9 +645,8 @@ fn from_to_profile_corners_cover_points_circles_and_arcs() {
 }
 
 #[test]
-fn from_to_profile_corners_exclude_construction_and_other_sketches() {
+fn from_to_profile_bounds_exclude_construction_and_other_sketches() {
     let near = Shape::Line([0.0, 0.0], [10.0, 0.0]);
-    // A line at y = 100 puts the gap at 30 - 58.3 < 0 in the profile.
     let far = Shape::Line([0.0, 100.0], [10.0, 100.0]);
     let build = |far_member: Member| {
         from_to_over_sketch(
@@ -722,13 +670,13 @@ fn from_to_profile_corners_exclude_construction_and_other_sketches() {
 }
 
 #[test]
-fn from_to_unsupported_curves_keep_nonparallel_planes_native() {
+fn from_to_unbounded_curves_keep_nonparallel_planes_native() {
     let near = Shape::Line([0.0, 0.0], [10.0, 0.0]);
     assert!(ordered_over(&[near]));
-    // The box of an ellipse is not evaluated, so the order is not defined.
-    assert!(!ordered_over(&[near, Shape::Ellipse([0.0, 0.0], 2.0, 1.0)]));
+    // A line without ends has no bounds, so the order is not defined.
+    assert!(!ordered_over(&[near, Shape::InfiniteLine([0.0, 0.0])]));
     // Parallel planes have a point-independent gap and project without it.
-    let members = [Member::profile(Shape::Ellipse([0.0, 0.0], 2.0, 1.0))];
+    let members = [Member::profile(Shape::InfiniteLine([0.0, 0.0]))];
     assert!(from_to_over_sketch(
         plane_face_at(21, 1.0),
         plane_face_at(23, 4.0),
@@ -752,9 +700,7 @@ fn from_to_sketch_without_a_neutral_entity_keeps_nonparallel_planes_native() {
         )
         .is_some()
     };
-    // The same sketch orders the faces when every record projected.
     assert!(build(false));
-    // A record that failed neutral projection can lie anywhere.
     assert!(!build(true));
 }
 
@@ -769,15 +715,12 @@ fn from_to_parallel_planes_project_without_sketch_entities() {
             false,
         )
         .is_some();
-        // The gap along +z is 30 mm for the first order and -30 for the second.
         assert_eq!(projected, start < end);
     }
 }
 
 #[test]
 fn from_to_antiparallel_normals_order_by_the_gap() {
-    // Face B has u x v = (0,1,0) x (1,0,0) = (0,0,-1): the normals are
-    // antiparallel and both cross the +z travel. A is at z = 10 mm.
     let down =
         |ordinal, z| framed_plane_face(ordinal, [0.0, 0.0, z], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
     let line = [Member::profile(Shape::Line([0.0, 0.0], [5.0, 5.0]))];
@@ -792,7 +735,6 @@ fn from_to_antiparallel_normals_order_by_the_gap() {
             )
             .is_some()
         };
-        // Travel meets z = 10 then z = 40: gap 30 mm. Swapped: gap -30 mm.
         assert!(build(1.0, 4.0));
         assert!(!build(4.0, 1.0));
     }
@@ -800,10 +742,6 @@ fn from_to_antiparallel_normals_order_by_the_gap() {
 
 #[test]
 fn from_to_nearly_parallel_planes_use_the_profile_corners() {
-    // Face A is the plane z = 10 mm. Face B has normal (0, -s, c) with
-    // s = 3e-5, so 1 - c = 4.5e-10 counts as parallel, and passes through
-    // z = 10.001 mm. The travel +z meets B at 10.001 + y tan(asin s), so the
-    // gap is 0.001 + 3e-5 y mm: 0.004 at y = 100 and -0.002 at y = -100.
     let s: f64 = 3.0e-5;
     let c = (1.0 - s * s).sqrt();
     let b = framed_plane_face(23, [0.0, 0.0, 1.0001], [1.0, 0.0, 0.0], [0.0, c, s]);
@@ -823,11 +761,6 @@ fn from_to_nearly_parallel_planes_use_the_profile_corners() {
 
 #[test]
 fn from_to_gap_that_depends_on_x_bounds_a_diagonal_profile() {
-    // Face A has normal u x v = (0,1,0) x (-0.8,0,0.6) = (0.6, 0, 0.8) through
-    // z = 10 mm and meets the travel line through (x, y, 0) at
-    // z = 10 - 0.75 x. Face B is the plane z = 40 mm, so the gap is
-    // 30 + 0.75 x, positive for x > -40. The diagonal from (0, 0) to (-30, 30)
-    // reaches x = -30 and the one to (-50, 50) reaches x = -50.
     let a = framed_plane_face(21, [0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-0.8, 0.0, 0.6]);
     let build = |end: [f64; 2]| {
         from_to_over_sketch(
@@ -846,22 +779,12 @@ fn from_to_gap_that_depends_on_x_bounds_a_diagonal_profile() {
 
 #[test]
 fn from_to_profile_corners_follow_a_rotated_offset_sketch_frame() {
-    // The matrix columns are u = (0,0,-1), v = (0,1,0) and normal
-    // u x v = (1,0,0), and the translation (1,2,3) cm places the origin at
-    // (10, 20, 30) mm. The travel is the normal, +x. The line from (0,0) to
-    // (5,7) in the sketch lies at model points (10, 20, 30) and
-    // (10 + 0*5, 20 + 7, 30 - 5) = (10, 27, 25).
     let matrix = [
         [0.0, 0.0, 1.0, 1.0],
         [0.0, 1.0, 0.0, 2.0],
         [-1.0, 0.0, 0.0, 3.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    // Face A has normal (0.6,0.8,0) x (0,0,1) = (0.8,-0.6,0) through
-    // (20,20,0) mm. From a point (10, y, z) the travel +x meets A after
-    // 10 - 0.75 (20 - y) mm. Face B has normal (1,0,0) through x = bx and is
-    // met after bx - 10 mm. The gap is bx - 20 + 0.75 (20 - y): bx = 26 gives
-    // 6 at y = 20 and 0.75 at y = 27; bx = 24 gives 4 and -1.25.
     let face_a =
         |ordinal| framed_plane_face(ordinal, [2.0, 2.0, 0.0], [0.6, 0.8, 0.0], [0.0, 0.0, 1.0]);
     let face_b = |ordinal, bx_cm| {
@@ -871,7 +794,6 @@ fn from_to_profile_corners_follow_a_rotated_offset_sketch_frame() {
     let build = |start, end| from_to_over_sketch(start, end, matrix, &line, false).is_some();
     assert!(build(face_a(21), face_b(23, 2.6)));
     assert!(!build(face_a(21), face_b(23, 2.4)));
-    // Swapped roles negate the gap.
     assert!(!build(face_b(21, 2.6), face_a(23)));
 }
 
@@ -894,10 +816,6 @@ fn incomplete_sketches_name_the_sketches_with_an_unprojected_record() {
             cadmpeg_ir::scalar::FiniteReal::ZERO,
         ],
     };
-    // Sketch reference 51 is the record with ordinal 50. In it entity 1
-    // projected and entity 3 is a construction line that did not project, so
-    // it is complete. Entity 2 in sketch 71 and entity 4 in sketch 61 are no
-    // construction lines and did not project.
     let raw = [
         crate::sketch::test_entity(test_header(), reference(51), polygon(), false, segment(), 1),
         crate::sketch::test_entity(test_header(), reference(71), polygon(), false, segment(), 2),
@@ -926,9 +844,6 @@ fn incomplete_sketches_name_the_sketches_with_an_unprojected_record() {
 
 #[test]
 fn from_to_surface_extrusion_follows_the_slot_3_travel() {
-    // Slot 3 true reverses the travel to -z. The travel line meets the plane
-    // at z = 40 mm before the plane at z = 10 mm, so the start plane is the
-    // upper one.
     let travel = vec![true_boolean(24)];
     let slots = [(3, 24), (10, 20), (17, 21), (13, 22), (18, 23)];
     let build = |start_z: f64, end_z: f64| {
@@ -942,8 +857,6 @@ fn from_to_surface_extrusion_follows_the_slot_3_travel() {
 
 #[test]
 fn from_to_surface_extrusion_follows_a_travel_other_than_z() {
-    // Direction record 62 is +x. Planes with normal u x v = (0,1,0) x (0,0,1)
-    // = +x at x = 10 mm and x = 40 mm: the line meets the start plane first.
     let slots = [(2, 62), (10, 20), (17, 21), (13, 22), (18, 23)];
     let face =
         |ordinal, x| framed_plane_face(ordinal, [x, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
@@ -963,10 +876,8 @@ fn from_to_surface_extrusion_follows_a_travel_other_than_z() {
 fn from_to_surface_extrusion_requires_the_operands_of_its_form() {
     let faces =
         |end_flag| from_to_properties(end_flag, plane_face_at(21, 1.0), plane_face_at(23, 4.0));
-    // An end termination flag other than 1.
     assert!(surface_extrusion(5, 6, &FROM_TO_SLOTS, faces(0)).is_none());
     assert!(surface_extrusion(5, 6, &FROM_TO_SLOTS, faces(1)).is_some());
-    // Slot 8 holds no operand beside a start face.
     let with_work_plane = faces(1);
     assert!(surface_extrusion(
         5,
@@ -975,13 +886,11 @@ fn from_to_surface_extrusion_requires_the_operands_of_its_form() {
         with_work_plane,
     )
     .is_none());
-    // Slot 29 holds a second extent: the two-sided form is not a from-to.
     let mut two_sided = faces(1);
     two_sided.push(enum_property(25, PmDcFeatureEnumFamily::Extent, 1));
     let mut slots = FROM_TO_SLOTS.to_vec();
     slots.push((29, 25));
     assert!(surface_extrusion(5, 6, &slots, two_sided).is_none());
-    // The symmetric flag has no from-to meaning.
     assert!(build_extent_extrusion(
         ExtentCase {
             output: Output::Surface,
@@ -1000,15 +909,11 @@ fn from_to_surface_extrusion_requires_the_operands_of_its_form() {
         |_, _, _, _| {},
     )
     .is_none());
-    // Start-face slots with the through-all extent.
     assert!(surface_extrusion(5, 5, &FROM_TO_SLOTS, faces(1)).is_none());
 }
 
 #[test]
 fn from_to_surface_extrusion_bounds_the_travel_crossing_by_a_cosine() {
-    // Both planes share the normal (s, 0, c), the cosine with the +z travel
-    // being c: u x v = (0,1,0) x (-c,0,s) = (s, 0, c). The planes are 30 mm
-    // apart along z, so the gap along the travel is 30 for every c.
     let build = |c: f64| {
         let s = (1.0 - c * c).sqrt();
         let face =
@@ -1020,27 +925,20 @@ fn from_to_surface_extrusion_bounds_the_travel_crossing_by_a_cosine() {
             from_to_properties(1, face(21, 1.0), face(23, 4.0)),
         )
     };
-    // The bound is 1e-6: a cosine below it does not cross, above it does.
     assert!(build(0.5e-6).is_none());
     assert!(build(2.0e-6).is_some());
 }
 
 #[test]
 fn surface_extrusion_refuses_operands_it_does_not_define() {
-    // Solid part operations select the solid decoder.
     for operation in [1, 2, 3, 4, 6] {
         assert!(surface_extrusion(operation, 5, &[], Vec::new()).is_none());
     }
-    // Slot 14 selects a surface body that no solid extrusion created.
     assert!(surface_extrusion(5, 5, &[(14, 22)], vec![surface_body(22)]).is_none());
-    // Slot 26 is the solid result collection.
     assert!(surface_extrusion(5, 5, &[(26, 22)], vec![surface_body(22)]).is_none());
-    // A start target belongs to the from-to extent.
     assert!(surface_extrusion(5, 5, &[(8, 40)], Vec::new()).is_none());
-    // Extents that the solid form refuses stay refused.
     assert!(surface_extrusion(5, 2, &[], Vec::new()).is_none());
     assert!(surface_extrusion(5, 7, &[], Vec::new()).is_none());
-    // The surface form defines the fixed distance but no work-plane target.
     assert!(extent_extrusion(1, false, &[], Vec::new()).is_some());
     assert!(surface_extrusion(5, 1, &[], Vec::new()).is_some());
     assert!(extent_extrusion(7, false, &[(11, 40)], Vec::new()).is_some());
@@ -1087,9 +985,7 @@ fn through_all_surface_extrusion_over_a_solid_body_is_a_new_sheet() {
 
 #[test]
 fn surface_extrusion_over_a_solid_body_refuses_other_slot_14_forms() {
-    // The slot-14 wrapper has to be a result wrapper of a solid extrusion.
     assert!(surface_extrusion(5, 5, &[(14, 22)], vec![surface_body(22)]).is_none());
-    // Only a through-all extent reads the solid body.
     assert!(surface_extrusion_over_solid(
         7,
         &[(13, 20), (18, 21), (14, 22)],
@@ -1100,8 +996,6 @@ fn surface_extrusion_over_a_solid_body_refuses_other_slot_14_forms() {
         ],
     )
     .is_none());
-    // The solid extrusion that stores the wrapper precedes the surface
-    // extrusion in the history.
     assert!(surface_extrusion_with_input(
         SolidInput::Later,
         5,
@@ -1109,9 +1003,7 @@ fn surface_extrusion_over_a_solid_body_refuses_other_slot_14_forms() {
         vec![surface_body(22)]
     )
     .is_none());
-    // The input wrapper differs from the result wrapper of slot 16.
     assert!(surface_extrusion_over_solid(5, &[(14, 8)], Vec::new()).is_none());
-    // The slot-14 record is a surface-body wrapper.
     assert!(surface_extrusion_over_solid(
         5,
         &[(14, 22)],
@@ -1154,8 +1046,6 @@ fn symmetric_distance_surface_extrusion_preserves_extent_and_sheet_output() {
     assert!(matches!(extent.as_ref(), Extent::Symmetric(_)));
 }
 
-/// Projects a surface extrusion whose profile selection names a kernel wire of
-/// straight `edges` in the plane of a sketch that holds the `lines`.
 fn surface_extrusion_over_wire(
     lines: &[[(f64, f64); 2]],
     edges: &[[(f64, f64); 2]],
@@ -1227,7 +1117,6 @@ fn surface_extrusion_over_wire(
                     edges,
                 }],
             }];
-            // The fixture's profile selection names record 51.
             let links: Vec<PmDcKernelEntityLink> = vec![Located::new(
                 PmDcKernelEntityLinkPayload {
                     save_version_major: 22,
