@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The materials of `ShapeAppearance` on bodies and faces.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
@@ -113,16 +113,14 @@ pub(super) fn transfer_shape_appearances(
                         decode_color(material.diffuse, Some(material.transparency.get())).map(Some),
                     )?;
                     plan.bindings.push(AppearanceBinding {
-                        id: binding_id(format_args!(
+                        source_entity_id: Some(object_id.to_owned()),
+                        ..AppearanceBinding::new(
+                            binding_id(format_args!(
                             "fcstd:appearance:binding#shape-material:{provider_key}:{body_index}"
                         ))?,
-                        target: AppearanceTarget::Body(body.clone()).into(),
-                        appearance: appearance_id.clone(),
-                        precedence: None,
-                        source_entity_id: Some(object_id.to_owned()),
-                        visible: None,
-                        channels: BTreeMap::new(),
-                        native_ref: None,
+                            AppearanceTarget::Body(body.clone()),
+                            appearance_id.clone(),
+                        )
                     });
                 }
             } else if let Some(faces) = group.get(index) {
@@ -153,19 +151,8 @@ pub(super) fn material_appearance(
             .ok_or_else(|| CodecError::malformed(format_args!("GUI material {name} is non-finite")))
     };
     Ok(Appearance {
-        id,
         name: Some(format!("{provider_name} face {} material", index + 1)),
         asset_guid: (!material.uuid.is_empty()).then(|| material.uuid.clone()),
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: Some("FCStd ShapeAppearance".into()),
-        category: None,
-        base_color: Some(decode_color(
-            material.diffuse,
-            Some(material.transparency.get()),
-        )?),
-        textures: Vec::new(),
         properties: [
             (
                 cadmpeg_core::nonblank_literal!("ambient_packed"),
@@ -189,6 +176,11 @@ pub(super) fn material_appearance(
             ),
         ]
         .into(),
+        ..Appearance::of_color(
+            id,
+            "FCStd ShapeAppearance",
+            decode_color(material.diffuse, Some(material.transparency.get()))?,
+        )
     })
 }
 
@@ -213,16 +205,14 @@ fn bind_material_faces(
         let face = ir.geometry.faces[index].id.clone();
         let binding_index = ir.model.appearance_bindings.len() + retired.live_bindings(plan);
         plan.bindings.push(AppearanceBinding {
-            id: binding_id(format_args!(
-                "fcstd:appearance:binding#shape-material:{provider_key}:{binding_index}"
-            ))?,
-            target: AppearanceTarget::Face(face).into(),
-            appearance: appearance_id.clone(),
-            precedence: None,
             source_entity_id: Some(object_id.to_owned()),
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
+            ..AppearanceBinding::new(
+                binding_id(format_args!(
+                    "fcstd:appearance:binding#shape-material:{provider_key}:{binding_index}"
+                ))?,
+                AppearanceTarget::Face(face),
+                appearance_id.clone(),
+            )
         });
     }
     Ok(())

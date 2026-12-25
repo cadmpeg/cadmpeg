@@ -8176,6 +8176,36 @@ pub(crate) mod two_sided_revolve_prologue {
     pub(crate) const ANGLE_REFERENCE_MARKER: usize = 49;
 }
 
+/// Byte offsets for the `marked_symmetric_revolve_prologue` record.
+///
+/// Spec §3.1. Record length 59 B.
+///
+/// ```text
+/// Offsets are relative to the Revolve primary indexed header. The marked opposite-angle reference occupies offsets 37 through 47 and the marked angle-owner reference occupies offsets 48 through 58.
+/// ```
+pub(crate) mod marked_symmetric_revolve_prologue {
+    /// Offset of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER: usize = 20;
+    /// Offset of `zero_value` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ZERO_VALUE: usize = 21;
+    /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OPERATION: usize = 25;
+    /// Offset of `extent_kind` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const EXTENT_KIND: usize = 29;
+    /// Offset of `direction_kind` (`u8`). Spec §3.1.
+    pub(crate) const DIRECTION_KIND: usize = 33;
+    /// Offset of `solid` (`u8`). Spec §3.1.
+    pub(crate) const SOLID: usize = 34;
+    /// Offset of `symmetric` (`u8`). Spec §3.1.
+    pub(crate) const SYMMETRIC: usize = 35;
+    /// Offset of `two_sides` (`u8`). Spec §3.1.
+    pub(crate) const TWO_SIDES: usize = 36;
+    /// Offset of `opposite_angle_reference_marker` (`u8`). Spec §3.1.
+    pub(crate) const OPPOSITE_ANGLE_REFERENCE_MARKER: usize = 37;
+    /// Offset of `angle_reference_marker` (`u8`). Spec §3.1.
+    pub(crate) const ANGLE_REFERENCE_MARKER: usize = 48;
+}
+
 /// Byte offsets for the `unmarked_symmetric_revolve_prologue` record.
 ///
 /// Spec §3.1. Record length 56 B.

@@ -7,14 +7,17 @@
 
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::sync::Arc;
 
+use cadmpeg_container::compression::inflate_zlib_exact_owned;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
 use super::declaration::declaration_at;
 use super::layered_map::LayeredMap;
 use super::word::{word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::archive::clipped;
+use crate::framed_string::{text_range, utf16_units, MARKER};
 use crate::layout::stream_end_trailer;
 
 /// Why a read stopped.
@@ -618,6 +621,19 @@ const PROJECTED_LINE_IDENTITY: &str = "moPLineProjIdRep_c";
 /// it wraps the identity of one.
 const EXTENSION_NEIGHBOR_IDENTITY: &str = "moSurfExtNeighborIdRep_c";
 
+/// The data of a surface extension (`moExtendRefSurfaceData_c`) that the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedExtension {
+    /// Where the data ends: the object of its limit follows.
+    pub(crate) at: usize,
+    /// What each of its edges names.
+    pub(crate) edges: Vec<Option<WalkedEntity>>,
+    /// Whether it ends at the entity that the next object names, not at a distance.
+    pub(crate) up_to: bool,
+    /// Whether the feature makes faces of its own (`moExtensionSurfIdRep_c`).
+    pub(crate) own_faces: bool,
+}
+
 /// One `moFaceRef_c` object read inside an archive walk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WalkedFaceReference {
@@ -796,6 +812,17 @@ pub(crate) struct WalkedList {
     pub(crate) members: Vec<Option<WalkedEntity>>,
 }
 
+impl WalkedEntity {
+    /// Whether the entity is a face.
+    pub(crate) fn names_face(&self) -> bool {
+        match self {
+            Self::Face(_) => true,
+            Self::Identity(hop) => !hop.names_edge(),
+            _ => false,
+        }
+    }
+}
+
 /// The classes of the components that a [`WalkedEntity`] states.
 const ENTITY_CLASSES: &[&str] = &[
     PLANE_CLASS,
@@ -838,7 +865,8 @@ pub(crate) enum MeshSource {
     Feature(u32),
 }
 
-/// The plane of a body mirror (`moMirrorSolid_c`) that the walk read.
+/// The plane of a mirror of features (`moMirrorPattern_c`) or of bodies (`moMirrorSolid_c`) that the
+/// walk read.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedMirror {
     pub(crate) name: String,
@@ -1034,6 +1062,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
     /// The number of each feature read, by the position of its tag.
     pub(crate) feature_numbers: LayeredMap<usize, u32>,
+    /// The surface extensions read, in stream order.
+    pub(crate) extensions: Vec<WalkedExtension>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<WalkedMirror>,
     /// Where the closing word of each `moCombineBodies_c` object read stands, and that word, in
@@ -1044,7 +1074,7 @@ pub(crate) struct Reader<'b> {
     hop_reads: Vec<(usize, Arc<WalkedFaceHop>)>,
     /// What each component names, by the position of its tag. A component whose entity is of
     /// another document or not read has none.
-    entities: LayeredMap<usize, Option<WalkedEntity>>,
+    pub(super) entities: LayeredMap<usize, Option<WalkedEntity>>,
     /// Where each face, edge or vertex reference read ends, by the position of its tag.
     references: LayeredMap<usize, usize>,
     /// The components that the objects read name, in stream order, each with the position after
@@ -1082,6 +1112,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) native_body_lists: Arc<Vec<V>>,
     /// The body identifiers each `moHoleWzd_c` cuts, by its object id.
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
+    /// The identifiers of the bodies that each feature body head makes, with the start of the
+    /// feature object.
+    pub(crate) made_bodies: Vec<(usize, Vec<u32>)>,
     /// The body lists of the hole scopes: the object identifier of the hole, where its list
     /// starts, and its count.
     pub(crate) hole_targets: Vec<(u32, usize, usize)>,
@@ -1263,6 +1296,7 @@ pub(crate) struct Snapshot {
     handle_value: Option<f64>,
     feature_children: usize,
     feature_numbers: LayeredMap<usize, u32>,
+    extensions: usize,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1287,6 +1321,7 @@ pub(crate) struct Snapshot {
     jumped: bool,
     native_body_lists: Arc<Vec<V>>,
     hole_scopes: usize,
+    made_bodies: usize,
     hole_targets: usize,
     cabinet_tails: usize,
     block_flags: usize,
@@ -1355,6 +1390,7 @@ impl<'b> Reader<'b> {
             handle_value: None,
             feature_children: Vec::new(),
             feature_numbers: LayeredMap::default(),
+            extensions: Vec::new(),
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1378,6 +1414,7 @@ impl<'b> Reader<'b> {
             jumped: false,
             native_body_lists: Arc::default(),
             hole_scopes: Vec::new(),
+            made_bodies: Vec::new(),
             hole_targets: Vec::new(),
             cabinet_tails: Vec::new(),
             block_flags: Vec::new(),
@@ -1494,6 +1531,7 @@ impl<'b> Reader<'b> {
             handle_value: self.handle_value,
             feature_children: self.feature_children.len(),
             feature_numbers: self.feature_numbers.clone(),
+            extensions: self.extensions.len(),
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1517,6 +1555,7 @@ impl<'b> Reader<'b> {
             jumped: self.jumped,
             native_body_lists: self.native_body_lists.clone(),
             hole_scopes: self.hole_scopes.len(),
+            made_bodies: self.made_bodies.len(),
             hole_targets: self.hole_targets.len(),
             cabinet_tails: self.cabinet_tails.len(),
             block_flags: self.block_flags.len(),
@@ -1573,6 +1612,7 @@ impl<'b> Reader<'b> {
         self.handle_value = snapshot.handle_value;
         self.feature_children.truncate(snapshot.feature_children);
         self.feature_numbers = snapshot.feature_numbers;
+        self.extensions.truncate(snapshot.extensions);
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);
@@ -1596,6 +1636,7 @@ impl<'b> Reader<'b> {
         self.jumped = snapshot.jumped;
         self.native_body_lists = snapshot.native_body_lists;
         self.hole_scopes.truncate(snapshot.hole_scopes);
+        self.made_bodies.truncate(snapshot.made_bodies);
         self.hole_targets.truncate(snapshot.hole_targets);
         self.positions = snapshot.positions;
         self.profile_inputs.truncate(snapshot.profile_inputs);
@@ -2200,24 +2241,16 @@ impl<'b> Reader<'b> {
         self.bump_counter()
     }
 
-    /// Inflates `compressed` to exactly `declared` bytes, charging the output
-    /// against the expansion allowance before it is retained.
-    pub(crate) fn zlib_exact(&mut self, compressed: &[u8], declared: u32) -> Res<Vec<u8>> {
-        use std::io::Read;
-        let mut expand = self
-            .ctx
-            .begin_expand(ExpandSpec::Exact(u64::from(declared)))
-            .map_err(stopped)?;
-        let mut decoder = flate2::read::ZlibDecoder::new(compressed);
-        let mut chunk = [0u8; 16 * 1024];
-        loop {
-            let read = decoder.read(&mut chunk).map_err(|_| bad("blob zlib"))?;
-            if read == 0 {
-                break;
+    /// The `declared` bytes that the one zlib member filling `compressed`
+    /// expands to.
+    pub(crate) fn zlib_exact(&self, compressed: &[u8], declared: u32) -> Res<Vec<u8>> {
+        let size = ExpandSpec::Exact(u64::from(declared));
+        inflate_zlib_exact_owned(self.ctx, View::over_retained(compressed), size).map_err(|error| {
+            match stopped(error) {
+                Stop::Bad(_) => bad("blob zlib"),
+                refused => refused,
             }
-            expand.write(&chunk[..read]).map_err(stopped)?;
-        }
-        expand.finalize_owned().map_err(stopped)
+        })
     }
 
     /// Advances the map counter, refusing the wrap.
@@ -2260,16 +2293,13 @@ impl<'b> Reader<'b> {
     /// `r.cstring()`: an MFC `CString` (`ff fe ff`, a u8 or `ff` and a u16
     /// length, UTF-16LE).
     pub(crate) fn cstring(&mut self) -> Res<String> {
-        let (start, end) = self.cstring_text()?;
-        let bytes = self.b.get(start..end).ok_or(Stop::End(start))?;
-        let mut units = Vec::new();
-        let mut at = 0;
-        while at < bytes.len() {
-            units.push(View::u16_le_at(bytes, at).ok_or(Stop::End(start))?);
-            at += 2;
-        }
+        let text = self.cstring_text()?;
+        let end = text.end;
+        let units = utf16_units(self.b.get(text).ok_or(Stop::End(end))?);
+        let value = char::decode_utf16(units)
+            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect::<String>();
         self.p = end;
-        let value = String::from_utf16_lossy(&units);
         self.ctx
             .retain_bytes(u64_from_index(value.len()), "retain SLDPRT archive CString")
             .map_err(stopped)?;
@@ -2279,32 +2309,21 @@ impl<'b> Reader<'b> {
     /// `r.skip_cstring()`: the position after an MFC `CString` at the reader's
     /// position, whose text the caller does not keep. It retains no bytes.
     pub(crate) fn skip_cstring(&mut self) -> Res<()> {
-        let (start, end) = self.cstring_text()?;
-        if end > self.len() {
-            return Err(Stop::End(start));
-        }
-        self.p = end;
+        self.p = self.cstring_text()?.end;
         Ok(())
     }
 
-    /// The bounds of the UTF-16LE text of the MFC `CString` at the reader's
-    /// position. It reads the marker and the length.
-    fn cstring_text(&mut self) -> Res<(usize, usize)> {
+    /// The bytes of the UTF-16LE text of the MFC `CString` at the reader's
+    /// position.
+    fn cstring_text(&self) -> Res<Range<usize>> {
         self.check_depth_stop()?;
-        if !self.eq(self.p, &[0xff, 0xfe, 0xff]) {
+        if !self.eq(self.p, &MARKER) {
             return Err(match self.last_class() {
                 Some(class) => bad(format!("no CString at {} in {class}", self.p)),
                 None => bad(format!("no CString at {}", self.p)),
             });
         }
-        self.p += 3;
-        let mut n = usize::from(self.u8()?);
-        if n == 0xff {
-            n = usize::from(self.u16()?);
-        }
-        let start = self.p;
-        let end = start.checked_add(2 * n).ok_or(Stop::End(start))?;
-        Ok((start, end))
+        text_range(self.b, self.p).ok_or(Stop::End(self.p))
     }
 
     /// A `CObject*`. An object's body is read by its class's
@@ -3074,6 +3093,11 @@ impl<'b> Reader<'b> {
             .and_then(|end| self.b.get(at..end))
             .is_some_and(|window| window == bytes)
             || (bytes.is_empty())
+    }
+
+    /// The end of the MFC `CString` at `at`, or `None` where none is there.
+    pub(crate) fn cstring_end(&self, at: usize) -> Option<usize> {
+        text_range(self.b, at).map(|text| text.end)
     }
 
     /// Whether the `n` bytes at `at` are zero.
