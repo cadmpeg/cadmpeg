@@ -64,6 +64,8 @@ pub(crate) struct Walk {
     pub(crate) sketch_planes: Vec<reader::SketchPlanePointer>,
     pub(crate) texts: Vec<reader::WalkedText>,
     pub(crate) sweeps: Vec<reader::WalkedSweep>,
+    /// The lofts read whose guide curves are contours of sketches.
+    pub(crate) guides: Vec<reader::WalkedGuides>,
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
     pub(crate) fillet_lists: Vec<reader::WalkedList>,
@@ -395,6 +397,7 @@ fn read<'b>(
         sketch_planes: r.sketch_planes,
         texts: r.texts,
         sweeps: r.sweeps,
+        guides: r.guides,
         face_refs: r.face_refs,
         end_specs: r.end_specs,
         edge_refs: r.edge_refs,

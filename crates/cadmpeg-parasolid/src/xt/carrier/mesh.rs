@@ -14,9 +14,10 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::ids::{FaceId, SurfaceId};
+use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::tessellation::{ShadedVertex, Tessellation, TessellationId, TessellationMesh};
+use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::linked;
@@ -129,37 +130,15 @@ pub(crate) fn tessellations(
     if shaded.is_empty() {
         return Ok(Vec::new());
     }
-    let mut faces: BTreeMap<&SurfaceId, Vec<FaceId>> = BTreeMap::new();
+    let mut faces: BTreeMap<&SurfaceId, Vec<&Face>> = BTreeMap::new();
     for face in &model.faces {
-        faces
-            .entry(&face.surface)
-            .or_default()
-            .push(face.id.clone());
+        faces.entry(&face.surface).or_default().push(face);
     }
-    let shells: BTreeMap<_, _> = model
-        .shells
-        .iter()
-        .map(|shell| (&shell.id, &shell.region))
-        .collect();
-    let regions: BTreeMap<_, _> = model
-        .regions
-        .iter()
-        .map(|region| (&region.id, &region.body))
-        .collect();
-    let shell_of: BTreeMap<_, _> = model
-        .faces
-        .iter()
-        .map(|face| (&face.id, &face.shell))
-        .collect();
+    let owners = model.body_owners();
     let mut tessellations = Vec::new();
     for mesh in shaded {
-        let owners = faces.get(&mesh.surface).cloned().unwrap_or_default();
-        let body = owners
-            .first()
-            .and_then(|face| shell_of.get(face))
-            .and_then(|shell| shells.get(shell))
-            .and_then(|region| regions.get(region))
-            .map(|body| (*body).clone());
+        let shown = faces.get(&mesh.surface).map_or(&[][..], Vec::as_slice);
+        let body = shown.first().and_then(|face| owners.of_face(face));
         let vertices = mesh
             .vertices
             .into_iter()
@@ -177,8 +156,8 @@ pub(crate) fn tessellations(
         .map_err(|error| CodecError::malformed(format!("XT mesh tessellation: {error}")))?;
         let tessellation = match body {
             Some(body) => tessellation.with_of(cadmpeg_ir::tessellation::Meshed::Body {
-                body,
-                faces: owners,
+                body: body.clone(),
+                faces: shown.iter().map(|face| face.id.clone()).collect(),
             }),
             None => tessellation,
         };

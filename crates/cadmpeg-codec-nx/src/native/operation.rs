@@ -6,10 +6,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::dressup::StandardSize;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength};
 use cadmpeg_ir::transform::Transform;
@@ -212,12 +214,12 @@ pub(crate) struct WaveSource {
     pub(crate) face: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DatumKind {
-    Plane,
-    Axis,
-    Point,
-    CoordinateSystem,
+    Plane(Option<PlaneValue>),
+    Axis(Option<AxisValue>),
+    Point(Option<FinitePoint3>),
+    CoordinateSystem(Option<FrameValue>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -364,19 +366,27 @@ impl EntityLineage {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRecord {
     pub(crate) id: SketchId,
+    pub(crate) name: Option<String>,
+    pub(crate) plane: Option<FrameValue>,
     pub(crate) native_ref: String,
     pub(crate) entities: Vec<SketchEntityRecord>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchEntityRecord {
     pub(crate) id: SketchEntityId,
-    pub(crate) kind: SketchEntityKind,
-    pub(crate) native_ref: String,
+    pub(crate) content: SketchEntityContent,
+    pub(crate) native_ref: Option<String>,
     pub(crate) source_offset: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SketchEntityContent {
+    Native(SketchEntityKind),
+    Solved(PlanarCurve),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

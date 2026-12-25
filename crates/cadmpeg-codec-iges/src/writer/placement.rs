@@ -13,9 +13,10 @@ use super::{
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
-    LineCurve, ParabolaCurve, SphereSurface, TorusSurface,
+    LineCurve, ParabolaCurve, PrincipalAxes, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::placement::{composed, placed_plane};
@@ -27,7 +28,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::body_placement::{placed_records, BodyCopies, SharedRecord};
+use cadmpeg_ir::topology::body_placement::{
+    placed_records, stretch_tolerances, BodyCopies, SharedRecord,
+};
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{
     Body, BodyKind, IncreasingParameterInterval, LoopBoundary, ParameterInterval, PcurveUse, Sense,
@@ -308,6 +311,15 @@ fn placed(
             use_curve.parameter_range = range;
         }
     }
+
+    losses.extend(value_unwritable(
+        "IGES",
+        "drops the tolerance of these records, which the body transform scales out of the finite \
+         range",
+        stretch_tolerances(&mut placed.geometry, |id| {
+            moved_by(id).map(|(transform, _)| transform)
+        }),
+    ));
 
     let mut surface_maps = BTreeMap::new();
     for surface in &mut placed.geometry.surfaces {
@@ -909,17 +921,19 @@ fn elliptic(
     let invalid = |error: &str| format!("has no valid placed form: {error}");
     let major = reference_image.scale(radii[0]);
     let minor = binormal_image.scale(radii[1]);
-    // `A cos t + B sin t` is `A' cos(t - t0) + B' sin(t - t0)` with
-    // `A' ⊥ B'` and `|A'| ≥ |B'|` where
-    // `tan 2 t0 = 2 A·B / (|A|² - |B|²)`.
-    let shift = if similar_in_plane(reference_image, binormal_image, [1.0, 1.0]) {
-        0.0
+    let PrincipalAxes {
+        major: major_image,
+        minor: minor_image,
+        phase: shift,
+    } = if similar_in_plane(reference_image, binormal_image, [1.0, 1.0]) {
+        PrincipalAxes {
+            major,
+            minor,
+            phase: 0.0,
+        }
     } else {
-        0.5 * (2.0 * major.dot(minor)).atan2(major.dot(major) - minor.dot(minor))
+        PrincipalAxes::of_conjugate(major, minor)
     };
-    let (sin, cos) = shift.sin_cos();
-    let major_image = major.scale(cos) + minor.scale(sin);
-    let minor_image = minor.scale(cos) - major.scale(sin);
     let (axis, reference) = unit_frame(major_image.cross(minor_image), major_image)?;
     let major_radius = major_image.norm();
     let minor_radius = minor_image.norm().min(major_radius);

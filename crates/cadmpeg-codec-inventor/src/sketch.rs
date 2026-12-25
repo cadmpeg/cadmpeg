@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::unique_index;
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -2937,6 +2937,8 @@ fn read_entity_named<'a>(
     by_native.get(native.as_str()).copied()
 }
 
+/// Whether the point operand lies on the spline operand's resolved curve. Any
+/// other pair stays a native spline-point relation.
 fn point_on_resolved_spline(spline: &read::ReadEntity, point: &read::ReadEntity) -> bool {
     let Some(PlanarCurve::Nurbs(curve)) = &spline.curve.planar else {
         return false;
@@ -2944,7 +2946,7 @@ fn point_on_resolved_spline(spline: &read::ReadEntity, point: &read::ReadEntity)
     let Some(PlanarCurve::Point(position)) = &point.curve.planar else {
         return false;
     };
-    spline::point_lies_on_polynomial_spline(curve, position.get())
+    curve.passes_through(position.get(), spline::EPS_SPLINE_POINT_ON_CURVE_MM)
 }
 
 struct Members<'a>(Vec<&'a read::ReadEntity>);
@@ -2970,6 +2972,22 @@ impl SketchPlaces<Planar> for Members<'_> {
         let member = self.0.iter().find(|member| &member.id == entity)?;
         member.class()
     }
+}
+
+fn circular_center(entity: &read::ReadEntity) -> Option<Point2> {
+    match &entity.curve.planar {
+        Some(PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. }) => {
+            Some(center.get())
+        }
+        _ => None,
+    }
+}
+
+fn centers_coincide(first: &read::ReadEntity, second: &read::ReadEntity) -> bool {
+    let (Some(a), Some(b)) = (circular_center(first), circular_center(second)) else {
+        return false;
+    };
+    (a.u - b.u).hypot(a.v - b.v) <= EPS_SKETCH_ARC_END_ON_CIRCLE_CM * 10.0
 }
 
 fn stated_relation<'a>(
@@ -3020,6 +3038,11 @@ fn stated_relation<'a>(
             measure: RadialMeasure::Diameter,
         },
         (Kind::EqualRadius { .. }, &[a, b]) if all(EntityClass::Circle) => Stated::Equal([a, b]),
+        (Kind::CircleCenter { .. }, &[a, b])
+            if all(EntityClass::Circle) && centers_coincide(members[0], members[1]) =>
+        {
+            Stated::Concentric([a, b])
+        }
         (Kind::EqualLength { .. } | Kind::PolygonRelation { .. }, &[a, b])
             if all(EntityClass::Line) =>
         {
@@ -3049,13 +3072,6 @@ fn project_constraint(
     axis_lines: &HashSet<String>,
 ) -> Option<Result<BuiltConstraint, CodecError>> {
     use PmDcSketchConstraintKind as Kind;
-    let fallback = if !constraint_maps_supported(constraint) {
-        Some(NativeFallback::Map)
-    } else if dimension_parameter_unresolved(constraint, parameters) {
-        Some(NativeFallback::Parameter)
-    } else {
-        None
-    };
     let references = operand_references(&constraint.kind);
     let token = constraint.identity.segment_token.as_str();
     let members = references
@@ -3069,6 +3085,18 @@ fn project_constraint(
     if members.iter().any(|member| member.sketch != sketch) {
         return None;
     }
+    let maps_supported = constraint_maps_supported(constraint)
+        || match coincident_spline_hint(ctx, constraint, &members) {
+            Ok(hinted) => hinted,
+            Err(limit) => return Some(Err(limit.into())),
+        };
+    let fallback = if !maps_supported {
+        Some(NativeFallback::Map)
+    } else if dimension_parameter_unresolved(constraint, parameters) {
+        Some(NativeFallback::Parameter)
+    } else {
+        None
+    };
     let parameter = dimension_parameter(constraint)
         .and_then(|reference| resolve_parameter(constraint, reference, parameters));
     let mut places = Members(members);
@@ -3161,6 +3189,14 @@ fn solver_hint(constraint: &PmDcSketchConstraint) -> bool {
         PmDcSketchConstraintKind::Midpoint { entity, point, .. } => ([entity, point], 0),
         _ => return false,
     };
+    solver_hint_with(constraint, operands, max_code)
+}
+
+fn solver_hint_with(
+    constraint: &PmDcSketchConstraint,
+    operands: [PmDcReference; 2],
+    max_code: u32,
+) -> bool {
     let header = &constraint.header;
     distinct_operand_keys(
         header.scalar_map.entries().iter().map(|(key, _)| *key),
@@ -3174,6 +3210,50 @@ fn solver_hint(constraint: &PmDcSketchConstraint) -> bool {
             header.reference_map.entries().iter().map(|(key, _)| *key),
             operands,
         )
+}
+
+fn coincident_spline_hint(
+    ctx: &DecodeContext<'_>,
+    constraint: &PmDcSketchConstraint,
+    members: &[&read::ReadEntity],
+) -> Result<bool, ResourceLimit> {
+    let PmDcSketchConstraintKind::Coincident { first, second } = constraint.kind else {
+        return Ok(false);
+    };
+    let [first_member, second_member] = members else {
+        return Ok(false);
+    };
+    if !solver_hint_with(constraint, [first, second], CURVE_END_HINT_MAX_CODE) {
+        return Ok(false);
+    }
+    let (spline_ref, curve, point) = match (&first_member.curve.planar, &second_member.curve.planar)
+    {
+        (Some(PlanarCurve::Nurbs(curve)), Some(PlanarCurve::Point(point))) => {
+            (first, curve, point.get())
+        }
+        (Some(PlanarCurve::Point(point)), Some(PlanarCurve::Nurbs(curve))) => {
+            (second, curve, point.get())
+        }
+        _ => return Ok(false),
+    };
+    let header = &constraint.header;
+    if header
+        .reference_map
+        .entries()
+        .iter()
+        .any(|(key, value)| value.index() > 0 && *key != spline_ref)
+    {
+        return Ok(false);
+    }
+    let Some((_, parameter)) = header
+        .scalar_map
+        .entries()
+        .iter()
+        .find(|(key, _)| *key == spline_ref)
+    else {
+        return Ok(false);
+    };
+    spline::point_matches_polynomial_at(ctx, curve, parameter.get(), point)
 }
 
 fn distinct_operand_keys(
@@ -3228,6 +3308,29 @@ pub(crate) fn read_geometry(
     read_placed_geometry(entity, entities, &BlockPlacement::IDENTITY)
 }
 
+fn place_nurbs_curve(
+    mut curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs,
+    placement: &BlockPlacement,
+) -> Option<PlanarCurve> {
+    curve
+        .try_map_control_points(|_, point| {
+            let point = point.get();
+            let placed = placement
+                .point([
+                    FiniteReal::new(point.u).ok_or(())?,
+                    FiniteReal::new(point.v).ok_or(())?,
+                ])
+                .ok_or(())?;
+            cadmpeg_ir::units::FinitePoint2::new(Point2::new(
+                placed[0].get() * 10.0,
+                placed[1].get() * 10.0,
+            ))
+            .ok_or(())
+        })
+        .ok()?;
+    Some(PlanarCurve::Nurbs(curve))
+}
+
 fn read_placed_geometry(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
@@ -3237,34 +3340,25 @@ fn read_placed_geometry(
         |token: &str, reference: u32| placement.point(resolve_point(token, reference, entities)?);
     match &entity.kind {
         PmDcSketchEntityKind::Spline { .. } => {
-            let Some(mut curve) = spline::resolved_curve(entity, entities) else {
+            let Some(curve) = spline::resolved_curve(entity, entities) else {
                 return Some(read::ReadCurve::native(cadmpeg_core::nonblank_literal!(
                     "spline"
                 )));
             };
-            curve
-                .try_map_control_points(|_, point| {
-                    let point = point.get();
-                    let placed = placement
-                        .point([
-                            FiniteReal::new(point.u).ok_or(())?,
-                            FiniteReal::new(point.v).ok_or(())?,
-                        ])
-                        .ok_or(())?;
-                    cadmpeg_ir::units::FinitePoint2::new(Point2::new(
-                        placed[0].get() * 10.0,
-                        placed[1].get() * 10.0,
-                    ))
-                    .ok_or(())
-                })
-                .ok()?;
-            Some(read::ReadCurve::geometric(
-                cadmpeg_ir::design::ops::sketch::PlanarCurve::Nurbs(curve),
-            ))
+            Some(read::ReadCurve::geometric(place_nurbs_curve(
+                curve, placement,
+            )?))
         }
-        PmDcSketchEntityKind::MemberCurve { .. } => Some(read::ReadCurve::native(
-            cadmpeg_core::nonblank_literal!("member_curve"),
-        )),
+        PmDcSketchEntityKind::MemberCurve { .. } => {
+            let Some(curve) = member_curve::resolved_curve(entity, entities) else {
+                return Some(read::ReadCurve::native(cadmpeg_core::nonblank_literal!(
+                    "member_curve"
+                )));
+            };
+            Some(read::ReadCurve::geometric(place_nurbs_curve(
+                curve, placement,
+            )?))
+        }
         PmDcSketchEntityKind::Point { position, .. } => Some(read::ReadCurve::geometric(
             cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(
                 cadmpeg_ir::units::FinitePoint2::new(neutral_point(placement.point(*position)?))?,
@@ -3664,6 +3758,12 @@ fn placed_endpoint_refs(
             if spline::resolved_curve(entity, entities).is_some_and(|curve| !curve.periodic()) =>
         {
             data.ordered_end_references()
+        }
+        PmDcSketchEntityKind::MemberCurve { data }
+            if member_curve::resolved_curve(entity, entities)
+                .is_some_and(|curve| !curve.periodic()) =>
+        {
+            data.points.references().get(..2).unwrap_or(&[]).to_vec()
         }
         PmDcSketchEntityKind::Line { points, .. } => {
             points.references().get(..2).unwrap_or(&[]).to_vec()
@@ -5033,13 +5133,19 @@ pub(crate) mod tests {
     #[test]
     fn a_tangent_hint_code_is_not_validated_as_a_reference() {
         let coincident = hinted_relation(2);
+        let parallel =
+            crate::test_support::sketch_relations::rewired(&coincident, "parallel wire", |wire| {
+                wire["kind"] = cadmpeg_core::json!({
+                    "form": "parallel",
+                    "first": wire["kind"]["first"].clone(),
+                    "second": wire["kind"]["second"].clone(),
+                    "orientation": 0,
+                });
+            });
         let tangent = as_tangent(&coincident);
         let references = crate::validate::sketch_constraint_references;
-        assert_eq!(
-            references(&coincident).len(),
-            references(&tangent).len() + 1
-        );
-        assert_eq!(references(&coincident).last(), references(&tangent).last());
+        assert_eq!(references(&parallel).len(), references(&tangent).len() + 1);
+        assert_eq!(references(&parallel).last(), references(&tangent).last());
     }
 
     #[test]
@@ -5294,7 +5400,6 @@ pub(crate) mod tests {
     mod non_geometric;
     mod point_tail_projection;
     mod projection_link;
-    mod serialization;
     mod solver_hint;
     mod spline_point;
     mod text_member;

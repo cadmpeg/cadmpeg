@@ -10,7 +10,7 @@ fn the_line_that_every_lane_holds_is_the_axis() {
         at: 70,
         sketch: 8,
         slot: 2,
-        held,
+        held: crate::axis_tail::AxisTail::of(held),
     };
     let held = [0.005, 0.01, 0.0, 0.02, 0.0, 1.0, 0.0];
     let input = walked_input([(line(held), None), (line(held), None)].into_iter()).unwrap();

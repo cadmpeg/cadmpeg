@@ -6,10 +6,9 @@ use std::f64::consts::PI;
 use std::io::{Cursor, Write};
 
 use super::*;
-use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+use crate::records::entity_header::{SegmentType, SegmentTypeData};
 use crate::records::feature::joint_motion::DesignJointActivation;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
 use crate::test_support::{indexed_header, lp_utf16, push_reference_u64};
 
 const JOINT_TYPE: &str = "7F5A0426-1D2A-4DC4-9F06-58631F69D2F5";
@@ -102,13 +101,15 @@ fn record_type(offset: u64, guid: &str, version: u32, entity: u32) -> SegmentTyp
         format!("f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#{offset}"),
         SegmentTypeData {
             byte_offset: offset,
-            type_guid: guid.to_owned().try_into().unwrap(),
             type_guid_offset: offset,
-            base_type_guid: BaseTypeGuid::Absent,
-            version,
             version_offset: offset,
-            module: "Fusion".into(),
-            entities: ReferenceRun::unlocated(vec![u64::from(entity)]),
+            ..crate::design::test_support::design_type(
+                guid,
+                None,
+                version,
+                "Fusion",
+                vec![u64::from(entity)],
+            )
         },
     )
     .unwrap()

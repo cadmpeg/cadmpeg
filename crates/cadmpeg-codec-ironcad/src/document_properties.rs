@@ -20,6 +20,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
+use crate::container;
 use crate::loss::IronCadLossCode;
 
 pub(crate) const SUMMARY_INFORMATION: &str = "\u{5}SummaryInformation";
@@ -424,53 +425,28 @@ fn project_stream(
     attributes: &mut BTreeMap<NonBlankString, String>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let Some(entry) = snapshot.stream(name) else {
-        return Ok(());
-    };
-    let length = entry.logical_size();
-    if length == 0 || entry.chain_error().is_some() {
-        return Ok(());
-    }
-    let pending = |reason: &str| {
-        IronCadLossCode::SceneStreamsPending.note(format!(
-            "stream `{name}` of {length} bytes is not decoded: {reason}"
-        ))
-    };
-    let stream = match ctx.run_part(|| snapshot.open_part(ctx, entry))? {
-        Ok(stream) => stream,
-        Err(error) => {
-            losses.push(pending(&format!("the stream does not open ({error})")));
-            return Ok(());
+    let notes = container::spare_stream(ctx, snapshot, name, losses, |stream| {
+        let properties = match read(stream, sets, ctx.retained_bytes_available()) {
+            Ok(properties) => properties,
+            Err(refusal) => return Ok(Err(refusal.to_owned())),
+        };
+        let more = properties.unread_more;
+        let (mut admitted, notes) = select(name, properties, attributes);
+        let bytes = admitted.iter().try_fold(0_u64, |total, (key, value)| {
+            total
+                .checked_add(u64_from_index(key.as_str().len()))?
+                .checked_add(u64_from_index(value.len()))
+        });
+        let Some(bytes) = bytes else {
+            return Ok(Err("the byte length of its properties overflows".to_owned()));
+        };
+        if let Err(limit) = ctx.admit_optional(bytes, 0, "admit IronCAD document properties") {
+            return Ok(Err(container::unheld(&limit, "its properties")));
         }
-    };
-    let properties = match read(stream, sets, ctx.retained_bytes_available()) {
-        Ok(properties) => properties,
-        Err(refusal) => {
-            losses.push(pending(refusal));
-            return Ok(());
-        }
-    };
-    let more = properties.unread_more;
-    let (mut admitted, notes) = select(name, properties, attributes);
-    let mut notes = capped(name, notes, more);
-    let bytes = admitted.iter().try_fold(0_u64, |total, (key, value)| {
-        total
-            .checked_add(u64_from_index(key.as_str().len()))?
-            .checked_add(u64_from_index(value.len()))
-    });
-    let Some(bytes) = bytes else {
-        losses.push(pending("the byte length of its properties overflows"));
-        return Ok(());
-    };
-    if let Err(limit) = ctx.admit_optional(bytes, 0, "admit IronCAD document properties") {
-        losses.push(pending(&format!(
-            "the {} budget left by the scene cannot hold its properties",
-            limit.dimension.as_str()
-        )));
-        return Ok(());
-    }
-    attributes.append(&mut admitted);
-    losses.append(&mut notes);
+        attributes.append(&mut admitted);
+        Ok(Ok(capped(name, notes, more)))
+    })?;
+    losses.extend(notes.into_iter().flatten());
     Ok(())
 }
 

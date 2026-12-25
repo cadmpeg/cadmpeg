@@ -352,10 +352,6 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         self.attach_xt_attributes(ir, annotations)
     }
 
-    fn retained_stream_classes(&self) -> &'static [cadmpeg_core::decode::ArenaClass] {
-        &[cadmpeg_core::decode::ArenaClass::Model]
-    }
-
     fn retain_stream_data(
         &mut self,
         ctx: &DecodeContext<'_>,

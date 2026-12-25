@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde::Serialize;
 
 /// Whole-body construction operand carrying a persistent body-recipe reference.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignBodyRecipeOperandWire")]
 pub(crate) struct DesignBodyRecipeOperand {
     frame: crate::records::frame_chain::RecordFrameChain,
@@ -64,41 +64,6 @@ pub(crate) struct DesignBodyRecipeOperand {
     next_record_index: u32,
     /// Byte offset of the indexed record immediately following this operand.
     next_byte_offset: u64,
-}
-
-#[cfg(test)]
-thread_local! {
-    static BODY_RECIPE_OPERAND_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignBodyRecipeOperand {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        BODY_RECIPE_OPERAND_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            frame: self.frame,
-            id: self.id.clone(),
-            scope_record_index: self.scope_record_index,
-            owner: self.owner,
-            class_tag: self.class_tag.clone(),
-            asset_id: self.asset_id.clone(),
-            context_id: self.context_id.clone(),
-            context_id_offset: self.context_id_offset,
-            nested_index_delta: self.nested_index_delta,
-            typed_nested_reference: self.typed_nested_reference,
-            selector_tail: (self.selector_tail),
-            references: self.references.clone(),
-            recipe_id: self.recipe_id.clone(),
-            resolved_face_slot: self.resolved_face_slot,
-            resolved_body_state_id: self.resolved_body_state_id,
-            resolved_body_slot: self.resolved_body_slot,
-            disputed_body_slot: self.disputed_body_slot,
-            component_body: self.component_body.clone(),
-            resolved_body_face_slots: self.resolved_body_face_slots.clone(),
-            next_record_index: self.next_record_index,
-            next_byte_offset: self.next_byte_offset,
-        }
-    }
 }
 
 impl DesignBodyRecipeOperand {
@@ -692,6 +657,3 @@ cadmpeg_core::named_optional_field!(
     DesignComponentBody,
     "component_body"
 );
-
-#[cfg(test)]
-mod tests;

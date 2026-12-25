@@ -25,9 +25,19 @@ its name (``sldprt-open-items/<section>/<ID>.md``). Those files get every check
 an open-items document gets, their items are headings of that document, and a
 citation inside one resolves against that document first.
 
+A specification document may split sections into direct ``*.md`` fragments under
+the folder of its name (``f3d/<family>.md``). Fragments fold into their parent
+specification in sorted filename order, appending repeated section numbers. Each
+fragment starts its sections with a numbered heading before any unnumbered
+``##``-``######`` heading. Open-item citations inside a fragment resolve against
+the parent specification's ``<stem>-open-items.md`` document. Subpath references
+such as ``f3d/<family>.md`` §3.1 resolve against that fragment alone.
+
 Usage: scripts/check-doc-anchors.py [doc.md ...]
 With no arguments it checks every docs/formats/*-open-items.md file for
-references and schema, and every docs/formats/*.md file for open-item citations.
+references and schema, checks fragment heading order under docs/formats/<stem>/*.md,
+and checks open-item citations across docs/formats/*.md, docs/formats/<stem>/*.md,
+and docs/formats/*-open-items/**/*.md.
 Arguments name the documents to check; the open-items ones get every check.
 """
 
@@ -41,9 +51,10 @@ from preflight_open_items import item_files, items
 
 DOCS = Path(__file__).resolve().parent.parent / "docs" / "formats"
 
-REFERENCE = re.compile(r"`([\w.-]+\.md)` §([\d.]+) (?:`([^`]+)`|\"([^\"]+)\")")
-LINE_REFERENCE = re.compile(r"`?([\w.-]+\.md):(\d+)`?")
+REFERENCE = re.compile(r"`([\w.-]+(?:/[\w.-]+)*\.md)` §([\d.]+) (?:`([^`]+)`|\"([^\"]+)\")")
+LINE_REFERENCE = re.compile(r"`?([\w.-]+(?:/[\w.-]+)*\.md):(\d+)`?")
 HEADING = re.compile(r"^#{2,6}\s+([\d.]+)\s+\S")
+ANY_HEADING = re.compile(r"^#{2,6}\s+\S")
 ITEM_HEADING = re.compile(r"^### ([A-Z]{1,3}-\d+[A-Z]?)\.")
 FIELD = re.compile(r"^\*\*([A-Za-z][A-Za-z0-9 ./-]*)\.\*\*")
 CONFIDENCE_TAG = re.compile(r"\bConfidence:")
@@ -94,6 +105,25 @@ def item_document(path: Path) -> str | None:
     return None
 
 
+def spec_document(path: Path) -> str | None:
+    """The specification document a fragment file belongs to, by its folder."""
+    parts = within_docs(path)
+    if parts and len(parts) == 2 and not parts[0].endswith("-open-items"):
+        return parts[0] + ".md"
+    return None
+
+
+def spec_files(target: Path) -> list[Path]:
+    """The specification document followed by direct `*.md` fragments in its folder."""
+    parts = within_docs(target)
+    if not parts or len(parts) != 1 or target.name.endswith("-open-items.md"):
+        return [target]
+    folder = target.with_suffix("")
+    if not folder.is_dir():
+        return [target]
+    return [target, *sorted(path for path in folder.glob("*.md") if path.is_file())]
+
+
 def normalize(line: str) -> str:
     """Strip indentation and a leading list marker so anchors match code blocks."""
     line = line.strip()
@@ -123,8 +153,31 @@ def section_bodies(lines: list[str]) -> dict[str, list[str]]:
     bodies: dict[str, list[str]] = {}
     for position, (index, number) in enumerate(starts):
         end = starts[position + 1][0] if position + 1 < len(starts) else len(lines)
-        bodies[number] = [normalize(line) for line in lines[index:end]]
+        bodies.setdefault(number, []).extend(normalize(line) for line in lines[index:end])
     return bodies
+
+
+def load_spec_sections(target: Path) -> dict[str, list[str]]:
+    """Load numbered sections from a spec document and any direct sibling fragments."""
+    bodies: dict[str, list[str]] = {}
+    for part in spec_files(target):
+        sections = section_bodies(part.read_text(encoding="utf-8").split("\n"))
+        for number, lines in sections.items():
+            bodies.setdefault(number, []).extend(lines)
+    return bodies
+
+
+def check_fragment_headings(path: Path) -> list[str]:
+    """Require a numbered section heading before any unnumbered section heading."""
+    for number, line in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
+        if HEADING.match(line):
+            return []
+        if ANY_HEADING.match(line):
+            return [
+                f"{label(path)}:{number}: unnumbered heading before first numbered section "
+                "heading in spec fragment"
+            ]
+    return []
 
 
 def count_matches(body: list[str], name: str | None, phrase: str | None) -> int:
@@ -207,11 +260,11 @@ def check(path: Path, specs=None) -> list[str]:
             if "§" in text:
                 for spec, section, name, phrase in REFERENCE.findall(text):
                     target = DOCS / spec
-                    if not target.exists():
+                    if not target.is_file():
                         failures.append(f"{label(path)}:{number}: no file {spec}")
                         continue
                     if spec not in specs:
-                        specs[spec] = section_bodies(target.read_text(encoding="utf-8").split("\n"))
+                        specs[spec] = load_spec_sections(target)
                     body = specs[spec].get(section)
                     if body is None:
                         failures.append(f"{label(path)}:{number}: {spec} has no section §{section}")
@@ -252,7 +305,7 @@ def check_citations(documents: list[Path]) -> list[str]:
     failures: list[str] = []
     for path in documents:
         text = path.read_text(encoding="utf-8")
-        default = item_document(path) or own_open_items(path.name, headings)
+        default = item_document(path) or own_open_items(spec_document(path) or path.name, headings)
         if default is None:
             named = set(OPEN_ITEMS_NAME.findall(text)) & headings.keys()
             default = named.pop() if len(named) == 1 else None
@@ -292,6 +345,11 @@ def check_citations(documents: list[Path]) -> list[str]:
 def main(argv: list[str]) -> int:
     documents = [Path(a) for a in argv[1:]] or [
         *sorted(DOCS.glob("*.md")),
+        *sorted(
+            path
+            for path in DOCS.glob("*/*.md")
+            if not path.parent.name.endswith("-open-items")
+        ),
         *sorted(DOCS.glob("*-open-items/**/*.md")),
     ]
     if not documents:
@@ -302,11 +360,14 @@ def main(argv: list[str]) -> int:
         for path in documents
         if path.name.endswith("-open-items.md") or item_document(path)
     ]
+    fragments = [path for path in documents if spec_document(path)]
 
     failures: list[str] = []
     specs: dict[str, dict[str, list[str]]] = {}
     for path in paths:
         failures.extend(check(path, specs))
+    for path in fragments:
+        failures.extend(check_fragment_headings(path))
     failures.extend(check_citations(documents))
 
     for failure in failures:

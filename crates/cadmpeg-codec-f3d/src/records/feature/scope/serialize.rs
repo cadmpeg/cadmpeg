@@ -286,6 +286,7 @@ impl Serialize for DesignParameterScope {
         emit_opt!("refold_operation", self.refold_operation());
         emit_opt!("fixed_fillet_parameters", self.fixed_fillet_parameters());
         emit_opt!("fillet_sets", self.fillet_sets());
+        emit_opt!("fillet_full_rounds", self.full_rounds());
         emit_opt!("fixed_chamfer_parameters", self.fixed_chamfer_parameters());
         emit_opt!("chamfer_sets", self.chamfer_sets());
         emit_opt!("chamfer_specification", self.chamfer_specification());

@@ -214,6 +214,12 @@ impl<'a> Reader<'_, 'a> {
         ];
         let end = self.end(record, "CATSmCutOutEndLimit")?;
         let start = self.end(record, "CATSmCutOutStartLimit")?;
+        let mut options = self.kept(record, OTHERS)?;
+        for role in ["CATSmCutOutStartLimit", "CATSmCutOutEndLimit"] {
+            if let Some(limit) = self.select(record, role) {
+                self.keep_through_next(limit, role, &mut options);
+            }
+        }
         let ends = self
             .both(record, start, end, || End::Limit(Limit::Unread))
             .map(|(start, end)| Ends { start, end });
@@ -222,7 +228,7 @@ impl<'a> Reader<'_, 'a> {
             profile: self.drawn_by(record, "CATSmCutOutProfile")?,
             direction: self.heading(record, "CATSmCutOutDirection")?,
             ends,
-            options: self.kept(record, OTHERS)?,
+            options,
             ..Operands::default()
         })
     }

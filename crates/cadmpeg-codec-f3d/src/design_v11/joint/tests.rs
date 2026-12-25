@@ -1005,61 +1005,14 @@ fn an_operand_below_the_held_occurrences_picks_its_component_through_native_step
 }
 
 #[test]
-fn a_motion_link_couples_the_features_of_its_two_revolute_joints() {
-    let hinge = |name: &str, ordinal: u32| {
-        joint(
-            name,
-            ordinal,
-            revolute(),
-            [connector(on("a"), STORED), connector(on("b"), STORED)],
-        )
-    };
-    let first = hinge("first", 90);
-    let second = hinge("second", 92);
-    let link = joint(
-        "link",
-        94,
-        JointForm::Gears {
-            ratio: finite(-2.0),
-            joints: [first.id.clone(), second.id.clone()],
-        },
-        [connector(on("a"), STORED), connector(on("b"), STORED)],
-    );
-    let mut features = [
-        unresolved("first", &first),
-        unresolved("second", &second),
-        unresolved("link", &link),
-    ];
-    let losses = restate(&mut features, &[first, second, link], &[]);
-    assert!(losses.is_empty(), "{losses:?}");
-    let JointKind::Coupling { coupling, joints } = &the_joint(&features[2]).kind else {
-        panic!("a coupling")
-    };
-    assert_eq!(
-        coupling,
-        &Coupling::Gear {
-            ratio: Some(Dimension::Literal(finite(-2.0))),
-            radii: [None, None],
-        }
-    );
-    let Picks::Named(members) = &joints.as_ref().unwrap().picks else {
-        panic!("named picks")
-    };
-    assert_eq!(
-        members
-            .as_slice()
-            .iter()
-            .map(|pick| pick.target.clone())
-            .collect::<Vec<_>>(),
-        [
-            PickTarget::Feature(FeatureId::mint("f3d:model:feature#first").unwrap()),
-            PickTarget::Feature(FeatureId::mint("f3d:model:feature#second").unwrap()),
-        ]
-    );
-}
-
-#[test]
-fn a_motion_link_of_a_revolute_joint_and_a_slider_couples_their_features() {
+fn motion_links_couple_the_features_of_their_member_joints() {
+    struct Case {
+        name: &'static str,
+        first: (&'static str, JointForm),
+        second: (&'static str, JointForm),
+        link: fn([cadmpeg_ir::JointId; 2]) -> JointForm,
+        expected: Coupling,
+    }
     let member = |name: &str, ordinal: u32, form: JointForm| {
         joint(
             name,
@@ -1068,49 +1021,88 @@ fn a_motion_link_of_a_revolute_joint_and_a_slider_couples_their_features() {
             [connector(on("a"), STORED), connector(on("b"), STORED)],
         )
     };
-    let pinion = member("pinion", 90, revolute());
-    let rack = member(
-        "rack",
-        92,
-        JointForm::Motion(ScopeMotion {
-            kind: JointMotion::Slider { axis: FrameAxis::Z },
-            ..ScopeMotion::RIGID
-        }),
-    );
-    let link = member(
-        "link",
-        94,
-        JointForm::RackPinion {
-            ratio: finite(-0.2),
-            joints: [pinion.id.clone(), rack.id.clone()],
+    let cases = [
+        Case {
+            name: "a_motion_link_couples_the_features_of_its_two_revolute_joints",
+            first: ("first", revolute()),
+            second: ("second", revolute()),
+            link: |joints| JointForm::Gears {
+                ratio: finite(-2.0),
+                joints,
+            },
+            expected: Coupling::Gear {
+                ratio: Some(Dimension::Literal(finite(-2.0))),
+                radii: [None, None],
+            },
         },
-    );
-    let mut features = [
-        unresolved("pinion", &pinion),
-        unresolved("rack", &rack),
-        unresolved("link", &link),
+        Case {
+            name: "a_motion_link_of_a_revolute_joint_and_a_slider_couples_their_features",
+            first: ("pinion", revolute()),
+            second: (
+                "rack",
+                JointForm::Motion(ScopeMotion {
+                    kind: JointMotion::Slider { axis: FrameAxis::Z },
+                    ..ScopeMotion::RIGID
+                }),
+            ),
+            link: |joints| JointForm::RackPinion {
+                ratio: finite(-0.2),
+                joints,
+            },
+            expected: Coupling::RackPinion {
+                ratio: Some(Dimension::Literal(finite(-0.2))),
+                pitch_radius: None,
+            },
+        },
     ];
-    let losses = restate(&mut features, &[pinion, rack, link], &[]);
-    assert!(losses.is_empty(), "{losses:?}");
-    let JointKind::Coupling { coupling, joints } = &the_joint(&features[2]).kind else {
-        panic!("a coupling")
-    };
-    assert_eq!(
-        coupling,
-        &Coupling::RackPinion {
-            ratio: Some(Dimension::Literal(finite(-0.2))),
-            pitch_radius: None,
-        }
-    );
-    let Picks::Named(members) = &joints.as_ref().unwrap().picks else {
-        panic!("named picks")
-    };
-    let targets = members.as_slice().iter().map(|pick| pick.target.clone());
-    assert_eq!(
-        targets.collect::<Vec<_>>(),
-        ["pinion", "rack"]
-            .map(|name| PickTarget::Feature(FeatureId::mint(feature_id(name)).unwrap()))
-    );
+    for case in cases {
+        let first = member(case.first.0, 90, case.first.1);
+        let second = member(case.second.0, 92, case.second.1);
+        let link = member(
+            "link",
+            94,
+            (case.link)([first.id.clone(), second.id.clone()]),
+        );
+        let mut features = [
+            unresolved(case.first.0, &first),
+            unresolved(case.second.0, &second),
+            unresolved("link", &link),
+        ];
+        let losses = restate(&mut features, &[first, second, link], &[]);
+        assert!(losses.is_empty(), "{}: {losses:?}", case.name);
+        let FeatureOperation::Joint(link_joint) = &features[2].definition.operation else {
+            panic!(
+                "{}: expected a joint, got {:?}",
+                case.name, features[2].definition.operation
+            );
+        };
+        let JointKind::Coupling { coupling, joints } = &link_joint.kind else {
+            panic!("{}: expected a coupling", case.name);
+        };
+        assert_eq!(coupling, &case.expected, "{}", case.name);
+        let Picks::Named(members) = &joints
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}: expected coupled joints", case.name))
+            .picks
+        else {
+            panic!("{}: expected named picks", case.name);
+        };
+        assert_eq!(
+            members
+                .as_slice()
+                .iter()
+                .map(|pick| pick.target.clone())
+                .collect::<Vec<_>>(),
+            [case.first.0, case.second.0].map(|name| {
+                PickTarget::Feature(
+                    FeatureId::mint(feature_id(name))
+                        .unwrap_or_else(|e| panic!("{}: feature id {name}: {e}", case.name)),
+                )
+            }),
+            "{}",
+            case.name
+        );
+    }
 }
 
 #[test]

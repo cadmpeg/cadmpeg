@@ -86,25 +86,18 @@ fn faces_of_one_solid<'a, T>(
     geometry: &'a Topology,
     mut names: HashMap<&str, T>,
 ) -> Option<(Vec<(&'a Face, T)>, &'a BodyId)> {
-    let mut shell_regions = HashMap::new();
-    for shell in &geometry.shells {
-        shell_regions.entry(&shell.id).or_insert(&shell.region);
-    }
-    let mut regions = HashMap::new();
-    for region in &geometry.regions {
-        regions.entry(&region.id).or_insert(region);
-    }
+    let owners = geometry.body_owners();
     let mut selected = Vec::with_capacity(names.len());
     let mut body = None;
     for face in &geometry.faces {
         let Some(named) = names.remove(face.id.as_str()) else {
             continue;
         };
-        let region = *regions.get(*shell_regions.get(&face.shell)?)?;
-        if body.is_some_and(|body| body != &region.body) {
+        let owner = owners.of_face(face)?;
+        if body.is_some_and(|body| body != owner) {
             return None;
         }
-        body = Some(&region.body);
+        body = Some(owner);
         selected.push((face, named));
     }
     let body = body?;
@@ -164,29 +157,7 @@ fn owned_faces_in(
             values,
         })
         .collect::<Vec<_>>();
-    let body_regions = ir
-        .geometry
-        .regions
-        .iter()
-        .filter(|region| &region.body == body)
-        .map(|region| &region.id)
-        .collect::<HashSet<_>>();
-    let shells = ir
-        .geometry
-        .shells
-        .iter()
-        .filter(|shell| body_regions.contains(&shell.region))
-        .map(|shell| &shell.id)
-        .collect::<HashSet<_>>();
-    if !joined
-        && ir
-            .geometry
-            .faces
-            .iter()
-            .filter(|face| shells.contains(&face.shell))
-            .count()
-            != selected.len()
-    {
+    if !joined && ir.geometry.faces_of_bodies(|id| id == body).count() != selected.len() {
         return None;
     }
     Some(selected)
@@ -1091,17 +1062,21 @@ pub(in crate::feature::loft_sweep) fn loft_join_proof(
 }
 
 fn largest_solid_faces(geometry: &Topology) -> usize {
-    let mut per_body: HashMap<&str, usize> = HashMap::new();
-    for face in &geometry.faces {
-        let body = geometry
-            .shells
-            .iter()
-            .find(|shell| shell.id == face.shell)
-            .and_then(|shell| geometry.regions.iter().find(|r| r.id == shell.region))
-            .and_then(|region| geometry.bodies.iter().find(|body| body.id == region.body))
-            .filter(|body| body.kind == BodyKind::Solid);
-        if let Some(body) = body {
-            *per_body.entry(body.id.as_str()).or_default() += 1;
+    let owners = geometry.body_owners();
+    let solids = geometry
+        .bodies
+        .iter()
+        .filter(|body| body.kind == BodyKind::Solid)
+        .map(|body| &body.id)
+        .collect::<HashSet<_>>();
+    let mut per_body: HashMap<&BodyId, usize> = HashMap::new();
+    for body in geometry
+        .faces
+        .iter()
+        .filter_map(|face| owners.of_face(face))
+    {
+        if solids.contains(body) {
+            *per_body.entry(body).or_default() += 1;
         }
     }
     per_body.into_values().max().unwrap_or(0)
@@ -1142,25 +1117,10 @@ fn joined_result(
                     .collect(),
             )
         })?;
-    let body_of = |face: &Face| {
-        let shell = ir
-            .geometry
-            .shells
-            .iter()
-            .find(|shell| shell.id == face.shell)?;
-        let region = ir
-            .geometry
-            .regions
-            .iter()
-            .find(|region| region.id == shell.region)?;
-        Some(&region.body)
-    };
-    let body = body_of(owned.first()?)?;
-    let in_body = ir
-        .geometry
-        .faces
-        .iter()
-        .filter(|face| body_of(face) == Some(body))
+    let owners = ir.geometry.body_owners();
+    let body = owners.of_face(owned.first()?)?;
+    let in_body = (ir.geometry.faces.iter())
+        .filter(|face| owners.of_face(face) == Some(body))
         .count();
     in_body.checked_sub(owned.len())
 }
