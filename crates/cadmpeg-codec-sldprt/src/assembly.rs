@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
+use cadmpeg_core::text::decimal_number;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind};
@@ -792,8 +793,7 @@ fn mate_list_index(name: &str) -> Option<u32> {
     let name = unwrapped_name(name).replace('\\', "/").to_ascii_lowercase();
     name.strip_prefix(MATES_PREFIX)
         .and_then(|rest| rest.strip_suffix(MATES_SUFFIX))
-        .filter(|index| index.bytes().all(|byte| byte.is_ascii_digit()))
-        .and_then(|index| index.parse().ok())
+        .and_then(decimal_number)
 }
 
 /// Read the mate records of the mate-list sections, in configuration order.

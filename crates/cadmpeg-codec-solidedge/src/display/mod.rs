@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
 use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{decimal_number, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, FaceId, ProductDefinitionId};
@@ -315,11 +315,7 @@ fn read_default_styles(
 }
 
 fn parse_numeric_suffix(path: &str, prefix: &str) -> Option<u32> {
-    let rest = path.strip_prefix(prefix)?;
-    if rest.is_empty() || !rest.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    rest.parse().ok()
+    decimal_number(path.strip_prefix(prefix)?)
 }
 
 enum CacheSource<'s> {

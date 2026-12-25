@@ -190,10 +190,7 @@ fn is_end_of_header(line: &[u8]) -> bool {
 /// The decimal section number of a `**PART<n>;` line.
 fn part_number(line: &[u8]) -> Option<u32> {
     let digits = line.strip_prefix(PART_HEAD)?.strip_suffix(b";")?;
-    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    std::str::from_utf8(digits).ok()?.parse().ok()
+    cadmpeg_core::text::decimal_number(std::str::from_utf8(digits).ok()?)
 }
 
 /// The key and value of a `KEY=value;` line.
