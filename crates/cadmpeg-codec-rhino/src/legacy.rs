@@ -2869,14 +2869,28 @@ mod tests {
 
     /// The spline stuff of a rational line in the rational `form`.
     fn rational_line(form: u8, poles: [([f64; 3], f64); 2]) -> Vec<u8> {
-        let mut body = vec![3, form, 2];
-        body.extend(2_u16.to_le_bytes());
+        rational_spline(form, &[0.0, 1.0], &poles)
+    }
+
+    /// The spline stuff of a rational spline that is clamped at neither end.
+    fn rational_spline(form: u8, knots: &[f64], poles: &[([f64; 3], f64)]) -> Vec<u8> {
+        let order = knots.len() + 2 - poles.len();
+        let mut body = vec![3, form, u8::try_from(order).expect("fixture value fits u8")];
+        body.extend(
+            u16::try_from(poles.len())
+                .expect("fixture value fits u16")
+                .to_le_bytes(),
+        );
         body.extend([0, 0]);
         body.extend([0_u8; 48]);
-        body.extend(0.0_f64.to_le_bytes());
-        body.extend(1.0_f64.to_le_bytes());
+        if order > 2 {
+            body.push(0);
+        }
+        for knot in knots {
+            body.extend(knot.to_le_bytes());
+        }
         for (point, weight) in poles {
-            for value in point.into_iter().chain([weight]) {
+            for value in point.iter().chain([weight]) {
                 body.extend(value.to_le_bytes());
             }
         }
@@ -3782,8 +3796,16 @@ mod tests {
     #[test]
     fn v1_curve_without_an_end_point_is_given_up_alone() {
         let line = rational_line(1, [([0.0; 3], 1.0), ([1.0, 0.0, 0.0], 1.0)]);
-        // At the last parameter, the weight times the coordinate overflows.
-        let endless = rational_line(1, [([0.0; 3], 1.0), ([1.0e300, 0.0, 0.0], 1.0e300)]);
+        // At the first parameter, the first two weights cancel each other.
+        let endless = rational_spline(
+            1,
+            &[0.0, 1.0, 2.0, 3.0],
+            &[
+                ([0.0; 3], 1.0),
+                ([1.0, 0.0, 0.0], -1.0),
+                ([2.0, 0.0, 0.0], 1.0),
+            ],
+        );
         let mut data = archive(&[[1.0, 2.0, 3.0]]);
         let offset = data.len();
         data.extend(legacy_curve_of(&[line.clone(), endless]));
