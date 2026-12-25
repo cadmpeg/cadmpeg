@@ -23,17 +23,14 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
-use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
-use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId,
-};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, VertexId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::topology::{
-    Body, Coedge, Edge, Face, FaceBoundary, Loop, LoopBoundary, Point, Region, Sense, Shell, Vertex,
-};
+use cadmpeg_ir::topology::{Body, Edge, Face, FaceBoundary, LoopBoundary, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
@@ -154,7 +151,7 @@ pub(super) fn read(
     if uses.is_empty() {
         return Ok(out);
     }
-    let records = Records::of(ir, uses.values().flat_map(|(text, ..)| &text.outputs));
+    let records = Records::of(ir);
     for (id, (text, drawn, consumers)) in uses {
         let shape = match shape(&records, text, source) {
             Ok(shape) => shape,
@@ -248,128 +245,18 @@ fn profile_object<'a>(feature: &ReadFeature, source: &Source<'a>) -> Option<(&'a
 struct Records<'a> {
     linear: PositiveLength,
     localized: HashSet<&'a BodyId>,
-    bodies: HashMap<&'a BodyId, &'a Body>,
-    regions: HashMap<&'a BodyId, Vec<&'a Region>>,
-    shells: HashMap<&'a RegionId, Vec<&'a Shell>>,
-    faces: HashMap<&'a ShellId, Vec<&'a Face>>,
-    loops: HashMap<&'a LoopId, &'a Loop>,
-    coedges: HashMap<&'a CoedgeId, &'a Coedge>,
-    edges: HashMap<&'a EdgeId, &'a Edge>,
-    vertices: HashMap<&'a VertexId, &'a Vertex>,
-    points: HashMap<&'a PointId, &'a Point>,
-    surfaces: HashMap<&'a SurfaceId, &'a Surface>,
-    curves: HashMap<&'a CurveId, &'a Curve>,
+    stored: TopologyRecords<'a>,
 }
 
 impl<'a> Records<'a> {
-    fn of<'o>(ir: &'a CadIr, outputs: impl Iterator<Item = &'o BodyId>) -> Self {
-        let geometry = &ir.geometry;
-        let outputs = outputs.collect::<HashSet<_>>();
-        let bodies = geometry
-            .bodies
-            .iter()
-            .filter(|body| outputs.contains(&body.id))
-            .map(|body| (&body.id, body))
-            .collect::<HashMap<_, _>>();
-        let mut regions = HashMap::<_, Vec<_>>::new();
-        let mut region_ids = HashSet::new();
-        for region in &geometry.regions {
-            if bodies.contains_key(&region.body) {
-                region_ids.insert(&region.id);
-                regions.entry(&region.body).or_default().push(region);
-            }
-        }
-        let mut shells = HashMap::<_, Vec<_>>::new();
-        let mut shell_ids = HashSet::new();
-        for shell in &geometry.shells {
-            if region_ids.contains(&shell.region) {
-                shell_ids.insert(&shell.id);
-                shells.entry(&shell.region).or_default().push(shell);
-            }
-        }
-        let mut faces = HashMap::<_, Vec<_>>::new();
-        let mut face_ids = HashSet::new();
-        let mut surface_ids = HashSet::new();
-        for face in &geometry.faces {
-            if shell_ids.contains(&face.shell) {
-                face_ids.insert(&face.id);
-                surface_ids.insert(&face.surface);
-                faces.entry(&face.shell).or_default().push(face);
-            }
-        }
-        let loops = geometry
-            .loops
-            .iter()
-            .filter(|record| face_ids.contains(&record.face))
-            .map(|record| (&record.id, record))
-            .collect::<HashMap<_, _>>();
-        let coedges = geometry
-            .coedges
-            .iter()
-            .filter(|coedge| loops.contains_key(&coedge.owner_loop))
-            .map(|coedge| (&coedge.id, coedge))
-            .collect::<HashMap<_, _>>();
-        let edge_ids = coedges
-            .values()
-            .map(|coedge| &coedge.edge)
-            .collect::<HashSet<_>>();
-        let edges = geometry
-            .edges
-            .iter()
-            .filter(|edge| edge_ids.contains(&edge.id))
-            .map(|edge| (&edge.id, edge))
-            .collect::<HashMap<_, _>>();
-        let curve_ids = edges
-            .values()
-            .filter_map(|edge| edge.curve())
-            .collect::<HashSet<_>>();
-        let vertex_ids = edges
-            .values()
-            .flat_map(|edge| [edge.start(), edge.end()])
-            .flatten()
-            .collect::<HashSet<_>>();
-        let vertices = geometry
-            .vertices
-            .iter()
-            .filter(|vertex| vertex_ids.contains(&vertex.id))
-            .map(|vertex| (&vertex.id, vertex))
-            .collect::<HashMap<_, _>>();
-        let point_ids = vertices
-            .values()
-            .map(|vertex| &vertex.point)
-            .collect::<HashSet<_>>();
+    fn of(ir: &'a CadIr) -> Self {
         Self {
             linear: ir.tolerances.linear,
             localized: crate::product::localized_bodies(
                 &ir.model.product_definitions,
                 &ir.model.occurrences,
             ),
-            bodies,
-            regions,
-            shells,
-            faces,
-            loops,
-            coedges,
-            edges,
-            vertices,
-            points: geometry
-                .points
-                .iter()
-                .filter(|point| point_ids.contains(&point.id))
-                .map(|point| (&point.id, point))
-                .collect(),
-            surfaces: geometry
-                .surfaces
-                .iter()
-                .filter(|surface| surface_ids.contains(&surface.id))
-                .map(|surface| (&surface.id, surface))
-                .collect(),
-            curves: geometry
-                .curves
-                .iter()
-                .filter(|curve| curve_ids.contains(&curve.id))
-                .map(|curve| (&curve.id, curve))
-                .collect(),
+            stored: TopologyRecords::new(&ir.geometry),
         }
     }
 
@@ -381,8 +268,8 @@ impl<'a> Records<'a> {
     }
 
     fn vertex(&self, id: &VertexId) -> Result<(FinitePoint3, Option<PositiveLength>), Reason> {
-        let vertex = self.vertices.get(id).ok_or(MISSING)?;
-        let point = self.points.get(&vertex.point).ok_or(MISSING)?;
+        let vertex = self.stored.vertices(id.as_str()).ok_or(MISSING)?;
+        let point = self.stored.points(vertex.point.as_str()).ok_or(MISSING)?;
         Ok((point.position(), vertex.tolerance))
     }
 }
@@ -431,23 +318,24 @@ fn shape(records: &Records<'_>, text: &ReadFeature, source: &Source<'_>) -> Resu
     let mut faces = Vec::new();
     let mut used = BTreeSet::new();
     for output in &text.outputs {
-        let body = records.bodies.get(output).ok_or(MISSING)?;
+        let body = records.stored.bodies(output.as_str()).ok_or(MISSING)?;
         if body.unstated.is_some() {
             return Err(MISSING);
         }
         let first = faces.len();
-        for region in records.regions.get(output).into_iter().flatten() {
+        for region in records.stored.children().stated_body_regions(output) {
             if region.unstated.is_some() {
                 return Err(MISSING);
             }
-            for shell in records.shells.get(&region.id).into_iter().flatten() {
+            for shell in region.stated_shells() {
+                let shell = records.stored.shells(shell.as_str()).ok_or(MISSING)?;
                 if shell.unstated.is_some() {
                     return Err(MISSING);
                 }
                 if !shell.members.is_empty() {
                     return Err(NOT_FACES);
                 }
-                for face in records.faces.get(&shell.id).into_iter().flatten() {
+                for face in records.stored.children().stated_shell_faces(&shell.id) {
                     if faces.len() >= MAX_TEXT_FACES {
                         return Err("it has more faces than one sketch states");
                     }
@@ -501,7 +389,10 @@ fn rings<'a>(
     face: &Face,
     used: &mut BTreeSet<&'a EdgeId>,
 ) -> Result<Vec<Ring>, Reason> {
-    let surface = records.surfaces.get(&face.surface).ok_or(MISSING)?;
+    let surface = records
+        .stored
+        .surfaces(face.surface.as_str())
+        .ok_or(MISSING)?;
     let shown = surface
         .geometry
         .solved()
@@ -542,7 +433,7 @@ fn ring<'a>(
     id: &LoopId,
     used: &mut BTreeSet<&'a EdgeId>,
 ) -> Result<Ring, Reason> {
-    let record = records.loops.get(id).ok_or(MISSING)?;
+    let record = records.stored.loops(id.as_str()).ok_or(MISSING)?;
     let LoopBoundary::Ring(boundary) = &record.boundary else {
         return Err(OPEN);
     };
@@ -555,8 +446,8 @@ fn ring<'a>(
     let mut joint = None;
     let mut start = None;
     for coedge in boundary.coedges() {
-        let coedge = records.coedges.get(coedge).ok_or(MISSING)?;
-        let edge = *records.edges.get(&coedge.edge).ok_or(MISSING)?;
+        let coedge = records.stored.coedges(coedge.as_str()).ok_or(MISSING)?;
+        let edge = records.stored.edges(coedge.edge.as_str()).ok_or(MISSING)?;
         if !used.insert(&edge.id) {
             return Err("two loops of its stored shape share a curve");
         }
@@ -628,7 +519,7 @@ fn curve(
     const UNBOUNDED: Reason = "a curve of its stored shape has no stated ends";
     const APART: Reason = "a curve of its stored shape does not end on its corners";
     let carrier = edge.curve().ok_or(UNBOUNDED)?;
-    let carrier = records.curves.get(carrier).ok_or(MISSING)?;
+    let carrier = records.stored.curves(carrier.as_str()).ok_or(MISSING)?;
     let range = edge.param_range().ok_or(UNBOUNDED)?.get();
     let meets = |points: [Point3; 2]| {
         points

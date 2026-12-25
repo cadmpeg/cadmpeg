@@ -613,7 +613,7 @@ pub(in super::super) struct NativeBrepTransferSummary {
     pub(in super::super) diagnostics: BrepTransferDiagnostics,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct FaceRegionKey {
     source: u32,
     outer: Option<HalfEdgeId>,

@@ -313,18 +313,7 @@ impl<'a> Names<'a> {
         bodies: impl Iterator<Item = &'s BodyId>,
         entries: impl Iterator<Item = (&'s EntityRef, &'s NameEntry)>,
     ) -> Vec<(&'s BodyId, &'s FeatureId)> {
-        let regions = topology.regions.iter();
-        let body_of_region = regions
-            .map(|region| (&region.id, &region.body))
-            .collect::<HashMap<_, _>>();
-        let shells = topology.shells.iter();
-        let body_of_shell = shells
-            .filter_map(|shell| Some((&shell.id, *body_of_region.get(&shell.region)?)))
-            .collect::<HashMap<_, _>>();
-        let faces = topology.faces.iter();
-        let body_of_face = faces
-            .filter_map(|face| Some((&face.id, *body_of_shell.get(&face.shell)?)))
-            .collect::<HashMap<_, _>>();
+        let body_of_face = topology.body_owners().of_faces(&topology.faces);
         let mut named = HashSet::new();
         for (entity, entry) in entries {
             let (
@@ -575,26 +564,14 @@ pub(super) fn native(values: &[u32]) -> NativeName {
     }
 }
 
-pub(crate) fn faces_of<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Vec<&'t FaceId> {
+pub(crate) fn faces_of<'t, 'b>(
+    topology: &'t Topology,
+    bodies: &'b [BodyId],
+) -> impl Iterator<Item = &'t FaceId> + use<'t, 'b> {
     let bodies = bodies.iter().collect::<HashSet<_>>();
-    let regions = topology
-        .regions
-        .iter()
-        .filter(|region| bodies.contains(&region.body))
-        .map(|region| &region.id)
-        .collect::<HashSet<_>>();
-    let shells = topology
-        .shells
-        .iter()
-        .filter(|shell| regions.contains(&shell.region))
-        .map(|shell| &shell.id)
-        .collect::<HashSet<_>>();
     topology
-        .faces
-        .iter()
-        .filter(|face| shells.contains(&face.shell))
+        .faces_of_bodies(move |body| bodies.contains(body))
         .map(|face| &face.id)
-        .collect()
 }
 
 #[cfg(test)]

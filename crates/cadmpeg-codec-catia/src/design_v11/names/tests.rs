@@ -3,7 +3,10 @@
 
 use cadmpeg_core::serde_erase::json::to_value;
 use cadmpeg_ir::codec::DecodeOptions;
+use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
+use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_test_support::EditableDecodeResult;
 use serde_json::Value;
@@ -1069,6 +1072,37 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         assert_eq!(entry.name.is_some(), keeps);
         assert!(entry.native.is_some());
     }
+
+    let (draft, fillet) = (feature(&part, DRAFT), feature(&part, FILLET));
+    let body = part
+        .design
+        .containers
+        .iter_mut()
+        .find_map(|container| match container {
+            Container::Ordered { members, .. }
+                if members.contains(&Member::Feature(draft.clone())) =>
+            {
+                Some(members)
+            }
+            _ => None,
+        })
+        .expect("the body of the draft");
+    let set: ContainerId =
+        ContainerId::mint("catia:design:container#set".to_owned()).expect("an id");
+    body.retain(|member| *member != Member::Feature(draft.clone()));
+    body.push(Member::Container(set.clone()));
+    part.design.containers.push(Container::Ordered {
+        id: set,
+        name: None,
+        kind: OrderedKind::Body,
+        members: vec![Member::Feature(draft)],
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    });
+    part.design.names = table(fillet);
+    assert!(settle(&mut part).expect("settled names").is_none());
+
     part.design.scopes[0].current.clear();
     part.design.names = table(feature(&part, PAD));
     assert!(settle(&mut part).expect("settled names").is_some());

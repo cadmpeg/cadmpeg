@@ -774,24 +774,13 @@ fn emit_design(
     } else {
         active_arrangements
     };
-    let spanned = ir.spanned_definitions(root_def_id);
-    let unproduced: BTreeSet<BodyId> = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| spanned.contains(definition.id.as_str()))
-        .flat_map(|definition| definition.bodies.iter().cloned())
-        .collect();
-    ir.design.scopes.push(DesignScope {
-        definition: root_def_id.clone(),
-        roots: Vec::new(),
+    let mut scope = DesignScope {
         active_configuration: active_config_id,
         active_arrangements: scope_active_arrangements,
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
-        unproduced,
-        unstated: None,
-    });
+        ..DesignScope::new(root_def_id.clone())
+    };
+    scope.unproduced = ir.unproduced_bodies(&scope);
+    ir.design.scopes.push(scope);
 
     if dup_state_keys > 0 {
         losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
