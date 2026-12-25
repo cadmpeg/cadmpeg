@@ -254,7 +254,7 @@ fn outer_region(
         return None;
     };
     simple_polygon(polygon).then_some(())?;
-    let bounds = cadmpeg_ir::math::planar::bounds(polygon);
+    let mut bounds = cadmpeg_ir::math::planar::bounds(polygon);
     let edge_curves: Vec<_> = lp
         .half_edges()
         .iter()
