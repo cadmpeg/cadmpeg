@@ -63,29 +63,26 @@ pub(crate) enum Boundary {
 impl Boundary {
     /// The boundary that a record with the name chain `parts` marks. The names
     /// are stored as one identifier or as one identifier per word.
-    pub(crate) fn of(parts: &[&str]) -> Option<Self> {
-        match parts {
-            ["delta_state", ..]
-            | ["Begin-of-ACIS-History-Data" | "Begin-of-ASM-History-Data"]
-            | ["Begin", "of", "ACIS" | "ASM", "History", "Data"] => Some(Self::History),
-            ["End-of-ACIS-data" | "End-of-ASM-data"] | ["End", "of", "ACIS" | "ASM", "data"] => {
-                Some(Self::End)
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) fn of_bytes(parts: &[&[u8]]) -> Option<Self> {
-        match parts {
-            [b"delta_state", ..]
-            | [b"Begin-of-ACIS-History-Data" | b"Begin-of-ASM-History-Data"]
-            | [b"Begin", b"of", b"ACIS" | b"ASM", b"History", b"Data"] => Some(Self::History),
-            [b"End-of-ACIS-data" | b"End-of-ASM-data"]
-            | [b"End", b"of", b"ACIS" | b"ASM", b"data"] => Some(Self::End),
-            _ => None,
+    pub(crate) fn of<W: AsRef<[u8]>>(parts: &[W]) -> Option<Self> {
+        let named = |name: &&[u8]| match parts {
+            [whole] => whole.as_ref() == *name,
+            words => words
+                .iter()
+                .map(AsRef::as_ref)
+                .eq(name.split(|byte| *byte == b'-')),
+        };
+        if parts.first()?.as_ref() == b"delta_state" || HISTORY_PREAMBLES.iter().any(named) {
+            Some(Self::History)
+        } else {
+            DATA_ENDS.iter().any(named).then_some(Self::End)
         }
     }
 }
+
+/// The names of the record that starts the construction history.
+const HISTORY_PREAMBLES: [&[u8]; 2] = [b"Begin-of-ACIS-History-Data", b"Begin-of-ASM-History-Data"];
+/// The names of the record that ends the stream.
+const DATA_ENDS: [&[u8]; 2] = [b"End-of-ACIS-data", b"End-of-ASM-data"];
 
 /// Number of words in the longest name chain that [`Boundary::of`] knows.
 const BOUNDARY_WORDS: usize = 5;
@@ -196,7 +193,7 @@ pub(crate) fn scan_history_boundary(
                     if last_word {
                         name_done = true;
                         let chain = words.get(..word_count).unwrap_or_default();
-                        if Boundary::of_bytes(chain) == Some(Boundary::History) {
+                        if Boundary::of(chain) == Some(Boundary::History) {
                             return Some(rec_start);
                         }
                     }
