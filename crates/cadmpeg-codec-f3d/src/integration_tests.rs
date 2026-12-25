@@ -96,6 +96,7 @@ mod fusion_section_edges;
 mod fusion_sheet_metal_convert;
 mod fusion_sheet_metal_rule;
 mod fusion_sheet_metal_seams;
+mod fusion_sheet_metal_unfold;
 mod fusion_shell_removed_faces;
 mod fusion_silhouette_split;
 mod fusion_sketch_origins;

@@ -206,19 +206,28 @@ fn warn_on_extension_disagreement(named: Format, inferred: Option<Format>) {
     }
 }
 
+/// The reports `--reject-lossy` judges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum LossyScope {
+    /// This invocation's decode, or the CADIR parse.
     Decode,
+    /// The write.
     Export,
+    /// The decode and the write.
     Any,
 }
 
+/// The severity floor `--reject-lossy` sets.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub(crate) enum LossyFloor {
+    /// Every entry.
     #[default]
     Info,
+    /// Warnings and above.
     Warning,
+    /// Errors and above.
     Error,
+    /// Blocking entries.
     Blocking,
 }
 
