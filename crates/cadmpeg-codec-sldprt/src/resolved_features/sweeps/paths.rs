@@ -7,12 +7,16 @@ use crate::design_read::spatial_sketches::SpatialSketchGeometry;
 use crate::records::FeatureInputLane;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::regions::chains::path;
+use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::topology::Sense;
 
 const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-7;
 /// The distance within which a path curve and a sketch entity are one curve.
 const SAME_CURVE_TOLERANCE_MM: f64 = 1.0e-7;
+/// The relative difference within which two knots are one knot.
+const SAME_KNOT_TOLERANCE: f64 = 1.0e-12;
 // resource-cap: MAX_SWEEP_PATH_CURVES = 4
 const MAX_SWEEP_PATH_CURVES: usize = 1024;
 
@@ -50,7 +54,7 @@ pub(super) struct Curve<G> {
     pub(super) assumed: Option<Assumption>,
 }
 
-/// Whether `left` and `right` are one line or one arc, as two readings of the
+/// Whether `left` and `right` are one curve, as two readings of the
 /// same record differ in the last digits of their coordinates.
 pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool {
     let near = |left: Point2, right: Point2| {
@@ -98,6 +102,16 @@ pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool 
             near(center.get(), other_center.get())
                 && (radius.get() - other_radius.get()).abs() <= SAME_CURVE_TOLERANCE_MM
         }
+        (
+            SketchGeometryDefinition::Nurbs { curve },
+            SketchGeometryDefinition::Nurbs { curve: other },
+        ) => curve.is_same_curve(
+            other,
+            Sense::Forward,
+            ParameterRelation::Equal,
+            SAME_KNOT_TOLERANCE,
+            near,
+        ),
         _ => false,
     }
 }

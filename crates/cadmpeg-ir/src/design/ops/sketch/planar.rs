@@ -229,7 +229,7 @@ impl PcurveNurbs {
     /// [`PlanarCurve::passes_through`] for a spline.
     #[must_use]
     pub fn passes_through(&self, point: Point2, tolerance: f64) -> bool {
-        if self.periodic() || beyond_poles(self, point, tolerance) {
+        if self.periodic() {
             return false;
         }
         let lanes = PcurveEvaluatorLanes::new(self.pole_rows());
@@ -242,26 +242,6 @@ impl PcurveNurbs {
             tolerance,
         ) == Some(true)
     }
-}
-
-/// Whether `point` lies farther than `tolerance` from the box of the poles of
-/// `spline`, and so off a spline whose weights are positive.
-fn beyond_poles(spline: &PcurveNurbs, point: Point2, tolerance: f64) -> bool {
-    let poles = spline.pole_rows();
-    let mut low = Point2::new(f64::INFINITY, f64::INFINITY);
-    let mut high = Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for pole in (0..poles.count()).filter_map(|index| poles.point_at(index)) {
-        low = Point2::new(low.u.min(pole.u), low.v.min(pole.v));
-        high = Point2::new(high.u.max(pole.u), high.v.max(pole.v));
-    }
-    let scale = [low.u, low.v, high.u, high.v]
-        .into_iter()
-        .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-    let pad = tolerance + 64.0 * f64::EPSILON * scale;
-    point.u < low.u - pad
-        || point.v < low.v - pad
-        || point.u > high.u + pad
-        || point.v > high.v + pad
 }
 
 /// The point of `spline` at an end of its knot domain.

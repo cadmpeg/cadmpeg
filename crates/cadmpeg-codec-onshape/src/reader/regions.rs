@@ -691,12 +691,12 @@ struct LoopsInside {
     nested: bool,
 }
 
-/// The loops inside the ring `outer`. No other ring may meet it, and no two rings inside it may
-/// meet.
+/// The loops inside the ring `outer`. A ring that enters it may not meet it, and no two rings
+/// inside it may meet.
 fn loops_inside(topology: &Loops, outer: usize, budget: &mut Budget) -> Mapping<LoopsInside> {
     let mut members = vec![outer];
     for index in (0..topology.rings.len()).filter(|index| *index != outer) {
-        if ring_holds(&topology.rings[outer], &topology.rings[index], budget)? {
+        if ring_enters(&topology.rings[index], &topology.rings[outer], budget)? {
             members.push(index);
         }
     }
@@ -709,6 +709,58 @@ fn loops_inside(topology: &Loops, outer: usize, budget: &mut Budget) -> Mapping<
         direct: nesting.inside(0).iter().map(|at| members[*at]).collect(),
         nested: nesting.deepest() > 1,
     })
+}
+
+/// Whether a part of `ring` lies inside the ring `outer`. A ring that only touches it from outside
+/// has none.
+fn ring_enters(ring: &Ring, outer: &Ring, budget: &mut Budget) -> Mapping<bool> {
+    for (edge, _) in &ring.edges {
+        if edge_enters(edge, outer, budget)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a part of `edge` lies inside `ring`. The contacts with the ring split the edge, and the
+/// middle of a piece decides for the piece. An edge with an unresolved contact enters.
+fn edge_enters(edge: &Edge, ring: &Ring, budget: &mut Budget) -> Mapping<bool> {
+    budget.work(ring.edges.len())?;
+    let met: Vec<&Edge> = ring
+        .edges
+        .iter()
+        .map(|(side, _)| side)
+        .filter(|side| !matches!(separated(edge, side), Ok(true)))
+        .collect();
+    let pieces = met.len().checked_add(1).ok_or(BUDGET_LOSS)?;
+    budget.work(pieces.checked_mul(ring.edges.len()).ok_or(BUDGET_LOSS)?)?;
+    let roundoff = boundary_roundoff(std::slice::from_ref(edge));
+    let on_boundary = |point: [f64; 2]| {
+        met.iter()
+            .any(|side| matches!(side.conic(), Ok(None)) && on_segment(side, point))
+    };
+    let inside = |point: [f64; 2]| ring.contains(point).unwrap_or(true);
+    if edge.conic()?.is_some() {
+        return conic_enters(edge, &met, on_boundary, inside, roundoff);
+    }
+    let mut touched = Vec::new();
+    for side in &met {
+        if side.conic()?.is_some() {
+            let Ok(points) = contacts(edge, side) else {
+                return Ok(true);
+            };
+            touched.extend(points);
+        }
+    }
+    let cuts = line_cuts(edge, met.iter().copied(), touched, roundoff)?;
+    Ok(cuts.windows(2).any(|pair| {
+        let t = f64::midpoint(pair[0], pair[1]);
+        let middle = [
+            t.mul_add(edge.b[0] - edge.a[0], edge.a[0]),
+            t.mul_add(edge.b[1] - edge.a[1], edge.a[1]),
+        ];
+        !on_boundary(middle) && inside(middle)
+    }))
 }
 
 /// The region between the ring `outer` and the rings `holes`.
@@ -1365,10 +1417,10 @@ fn conic_enters(
     };
     let mut cuts = vec![0.0, span];
     for edge in outline {
-        let Ok(contacts) = intersections(edge, curve) else {
+        let Ok(points) = contacts(edge, curve) else {
             return Ok(true);
         };
-        for [x, y] in contacts {
+        for [x, y] in points {
             let [u, v] = conic.normalize([x - conic.center[0], y - conic.center[1]]);
             let offset = (v.atan2(u) - from).rem_euclid(std::f64::consts::TAU);
             // A contact at an end of the conic can fall just outside its range.
@@ -2602,6 +2654,19 @@ fn intersections(a: &Edge, b: &Edge) -> Mapping<Vec<[f64; 2]>> {
         })
         .collect()
 }
+/// Where two edges meet. Edges whose carriers are tangent meet at the point of contact, which the
+/// roots of [`intersections`] do not resolve.
+fn contacts(a: &Edge, b: &Edge) -> Mapping<Vec<[f64; 2]>> {
+    let Ok(Some(point)) = tangent_contact(a, b) else {
+        return intersections(a, b);
+    };
+    Ok(if on_curve(a, point)? && on_curve(b, point)? {
+        vec![point]
+    } else {
+        Vec::new()
+    })
+}
+
 fn circular(conic: Conic) -> bool {
     let [a, b] = conic.radii;
     (a - b).abs() <= ROUNDOFF_FACTOR * f64::EPSILON * (a + b)
