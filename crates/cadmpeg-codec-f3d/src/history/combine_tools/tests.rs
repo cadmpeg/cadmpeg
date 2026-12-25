@@ -125,11 +125,12 @@ fn recipe(record: u32, design_id: &str, selector: u32) -> ConstructionRecipe {
 }
 
 fn combine() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#100"),
         DesignFeatureKind::Combine,
         100,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);

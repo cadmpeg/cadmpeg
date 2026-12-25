@@ -71,9 +71,7 @@ fn project(fixture: &MoveFaceFixture) -> Projection {
         let mut ir = cadmpeg_ir::CadIr::empty();
         {
             let native = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-            native
-                .set_arena(&ctx, "design_parameter_scopes", &decoded.scopes)
-                .unwrap();
+            crate::native::set_parameter_scopes_arena(&ctx, native, &decoded.scopes).unwrap();
             native
                 .set_arena(&ctx, "design_construction_operand_groups", &groups)
                 .unwrap();

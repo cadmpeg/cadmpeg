@@ -288,6 +288,7 @@ struct LineWeightScale {
 enum LineWeightMode {
     Absolute { maximum_width: PositiveReal },
     Relative,
+    Unavailable,
 }
 
 /// What the Global Section states about the reading of a Type 124 matrix.
@@ -1261,7 +1262,16 @@ impl Resolution {
             );
         }
         let (Some(gradations), Some(mode)) = (gradations, mode) else {
-            return None;
+            return gradations
+                .filter(|_| {
+                    !(global_table == GlobalTable::V5_0
+                        && !gradations_was_supplied
+                        && width_defect.is_none())
+                })
+                .map(|gradations| LineWeightScale {
+                    gradations,
+                    mode: LineWeightMode::Unavailable,
+                });
         };
         Some(LineWeightScale { gradations, mode })
     }

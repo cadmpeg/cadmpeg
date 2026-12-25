@@ -296,16 +296,18 @@ fn the_form_scope_set_holds_the_form_scopes_of_the_scope_stream() {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let scopes = [
         form_scope(201, vec![207]),
-        DesignParameterScope::empty(
+        DesignParameterScope::try_empty(
             "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:scope#202",
             DesignFeatureKind::BaseFeature,
             202,
-        ),
-        DesignParameterScope::empty(
+        )
+        .unwrap(),
+        DesignParameterScope::try_empty(
             "f3d:FusionAssetName[Active]/Design2/BulkStream.dat:scope#203",
             DesignFeatureKind::Form,
             203,
-        ),
+        )
+        .unwrap(),
     ];
     assert_eq!(
         super::super::stream_form_scopes(&form_scope(220, vec![226]), &scopes)

@@ -169,11 +169,12 @@ fn base_flange_document(read: bool) -> Document {
 }
 
 fn base_flange_document_in(stream: &str, read: bool) -> Document {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#{SCOPE}"),
         DesignFeatureKind::BaseFlange,
         SCOPE,
-    );
+    )
+    .unwrap();
     if read {
         let DesignScopePayloadMut::BaseFlange(slot) = scope.payload_mut() else {
             panic!("expected a base flange")
