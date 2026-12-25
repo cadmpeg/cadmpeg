@@ -45,7 +45,6 @@ pub(super) fn square_patch(builder: &mut Builder) -> SurfaceId {
     )
 }
 
-/// A counterclockwise square ring of line edges through `corners`.
 pub(super) fn square_ring(builder: &mut Builder, corners: [[f64; 2]; 4]) -> Vec<(EdgeId, Sense)> {
     let vertices: Vec<VertexId> = corners
         .iter()

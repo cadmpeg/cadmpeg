@@ -32,13 +32,11 @@ struct SurfacePartials {
     uu: f64,
     uv: f64,
     vv: f64,
-    /// Whether the first partials cannot jump inside the box.
     smooth: bool,
 }
 
 enum PcurveSource<'a> {
     Line([f64; 2]),
-    /// `center + a x cos(t) + b y sin(t)`, stored as the scaled axes.
     Conic([Point2; 2]),
     Parabola {
         x: Point2,
@@ -300,12 +298,9 @@ fn difference(last: [f64; 4], first: [f64; 4]) -> [f64; 4] {
     std::array::from_fn(|axis| last[axis] - first[axis])
 }
 
-/// A Bezier net in homogeneous form, translated so that its first pole is the
-/// origin. Rows run along the first parameter.
 struct HomogeneousNet {
     controls: Vec<[f64; 4]>,
     degrees: [usize; 2],
-    /// Smallest weight.
     weight: f64,
 }
 

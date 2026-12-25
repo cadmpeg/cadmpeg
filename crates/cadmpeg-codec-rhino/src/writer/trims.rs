@@ -24,27 +24,18 @@ const CLOSEST_POINT_STEPS: usize = 48;
 struct Trim<'a> {
     pcurve: &'a PcurveGeometry,
     interval: [f64; 2],
-    /// The vertices at the start and at the end of `interval`.
     ends: [Point3; 2],
-    /// See [`trim_tolerance`].
     tolerance: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum TrimFault {
-    /// The edge curve has no point at a sample of its domain.
     NoEdgePoint,
-    /// The pcurve has no parameters at a sample of its interval.
     NoParameters,
-    /// The pcurve leaves the parameter domain of the surface.
     OutsideDomain,
-    /// The surface has no point at the parameters of a sample.
     NoImage,
-    /// The image of a sample lies this far off the edge curve.
     OffEdge(f64),
-    /// The image of the first sample lies this far off the start vertex.
     OffStart(f64),
-    /// The image of the last sample lies this far off the end vertex.
     OffEnd(f64),
 }
 

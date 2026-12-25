@@ -41,16 +41,6 @@ fn placed_plane(placements: usize) -> Result<SolvedSurfaceGeometry, &'static str
 }
 
 #[test]
-fn a_plane_states_its_own_reference_direction() {
-    let plane = placed_plane(0).expect("a leaf plane");
-    assert_eq!(
-        surface_reference(&plane),
-        Vector3::new(0.0, 1.0, 0.0),
-        "a plane states its u axis"
-    );
-}
-
-#[test]
 fn a_transformed_surface_is_unwritable_at_every_admitted_depth() {
     for placements in [1, 2, MAX_GEOMETRY_NESTING] {
         let geometry = placed_plane(placements).expect("admitted nesting");

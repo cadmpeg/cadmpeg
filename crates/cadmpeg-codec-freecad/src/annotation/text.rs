@@ -121,7 +121,6 @@ pub(super) fn plain(html: &str) -> String {
 struct Reader {
     lines: Vec<String>,
     open: bool,
-    /// The style keeps the spaces of a paragraph.
     keep_spaces: bool,
     block: Block,
 }
@@ -130,7 +129,6 @@ struct Reader {
 enum Block {
     Loose,
     Paragraph,
-    /// A line break in an empty paragraph only gives it height.
     Empty,
 }
 

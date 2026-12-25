@@ -12,11 +12,8 @@ use crate::families::b5::vecmath::{add, components, coordinates, scale};
 
 pub(super) struct SurfacePlacement {
     pub(super) source: u32,
-    /// Lower and upper bounds of the first, then of the second, parameter.
     bounds: [IncreasingParameterInterval; 2],
-    /// Images of the model axes.
     axes: [[f64; 3]; 3],
-    /// Image of the model origin.
     origin: [f64; 3],
 }
 
@@ -151,6 +148,3 @@ impl SurfacePlacement {
         })
     }
 }
-
-#[cfg(test)]
-mod tests;

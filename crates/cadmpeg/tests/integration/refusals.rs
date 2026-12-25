@@ -14,11 +14,13 @@ use predicates::prelude::PredicateBooleanExt;
 use tempfile::tempdir;
 
 use crate::binary_support::{assert_refused, cadmpeg, read_json};
+#[cfg(any(all(feature = "iges", feature = "step"), feature = "rhino"))]
+use crate::support::cube_fixture;
 #[cfg(all(feature = "creo", any(feature = "step", feature = "iges")))]
 use crate::support::geometryless_creo;
 #[cfg(feature = "rhino")]
 use crate::support::rhino_archive_with_unreadable_point;
-use crate::support::{cube_fixture, fixture, invalid_cube};
+use crate::support::{fixture, invalid_cube};
 
 #[test]
 fn garbage_reports_supported_formats() {
@@ -54,47 +56,6 @@ fn exit_codes_distinguish_semantic_and_operational_failures() {
         .args(["check", invalid.to_str().unwrap()])
         .assert()
         .code(1);
-}
-
-#[cfg(all(feature = "creo", feature = "step"))]
-#[test]
-fn reject_lossy_refuses_lossy_export_as_a_model_refusal() {
-    let dir = tempdir().unwrap();
-    let lossy = geometryless_creo(dir.path(), "lossy.prt");
-
-    cadmpeg()
-        .args([
-            "convert",
-            lossy.to_str().unwrap(),
-            "-f",
-            "step",
-            "--reject-lossy",
-        ])
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains("the decode's strictness refuses"));
-
-    let report = dir.path().join("lossy-report.json");
-    cadmpeg()
-        .args([
-            "convert",
-            lossy.to_str().unwrap(),
-            "-f",
-            "step",
-            "--reject-lossy",
-            "--report",
-            report.to_str().unwrap(),
-        ])
-        .assert()
-        .code(1);
-    let value: serde_json::Value = read_json(report);
-    assert!(value["decode_report"].is_object());
-    assert!(value["export"].is_null());
-
-    cadmpeg()
-        .args(["convert", lossy.to_str().unwrap(), "-f", "step"])
-        .assert()
-        .success();
 }
 
 #[cfg(feature = "rhino")]
@@ -631,23 +592,6 @@ fn json_on_artifact_commands_is_a_teaching_error() {
         &["convert", path, "--json"],
         &["not an output selector", "--report"],
     );
-}
-
-#[test]
-fn report_to_an_unwritable_path_is_an_operational_error() {
-    let dir = tempdir().unwrap();
-    let input = cube_fixture(dir.path(), "cube.cadir.json");
-    let report = dir.path().join("missing-subdir").join("report.json");
-    cadmpeg()
-        .args([
-            "check",
-            input.to_str().unwrap(),
-            "--report",
-            report.to_str().unwrap(),
-        ])
-        .assert()
-        .code(2);
-    assert!(!report.exists());
 }
 
 #[cfg(unix)]

@@ -73,35 +73,22 @@ pub(super) struct Primitive {
 pub(super) struct Plan {
     occurrences: BTreeMap<OccurrenceId, PrimPhysics>,
     bodies: BTreeMap<BodyId, PrimPhysics>,
-    /// The initial velocities of the rigid bodies on occurrence and body
-    /// prims.
     occurrence_velocities: BTreeMap<OccurrenceId, Velocity>,
     body_velocities: BTreeMap<BodyId, Velocity>,
-    /// The collision schemas of each body.
     colliders: BTreeMap<BodyId, PrimPhysics>,
-    /// Material names in the `Physics` scope.
     materials: BTreeMap<PhysicalMaterialId, String>,
-    /// The primitive colliders, and the ones of each occurrence and
-    /// definition target.
     primitives: BTreeMap<ColliderId, Primitive>,
     occurrence_primitives: BTreeMap<OccurrenceId, Vec<ColliderId>>,
     definition_primitives: BTreeMap<ProductDefinitionId, Vec<ColliderId>>,
-    /// The primitive colliders written so far.
     written_primitives: BTreeSet<ColliderId>,
-    /// The primitive colliders with no prim shape.
     unshaped_primitives: Vec<ColliderId>,
     pub(super) unwritten_inertias: Vec<MassPropertiesId>,
     pub(super) joints: Vec<Feature>,
-    /// The solver settings of each joint, by the id of its design joint
-    /// feature, and of each physical material and scene.
     joint_settings: BTreeMap<String, PrimPhysics>,
     material_settings: BTreeMap<PhysicalMaterialId, PrimPhysics>,
     scene_settings: BTreeMap<PhysicsSceneId, PrimPhysics>,
     pub(super) unwritten_settings: usize,
-    /// Whether any planned physics property contains a `PhysX` target
-    /// placeholder requiring a whole-layer rewrite pass.
     has_placeholders: bool,
-    /// The path of the `Physics` scope.
     scope: String,
 }
 
@@ -121,9 +108,6 @@ fn quaternion(transform: &Transform) -> Option<[f64; 4]> {
     Some(rotation.quaternion())
 }
 
-/// The mass attributes of `mass`, whose own density or that of its material is
-/// `density`. The moments of inertia about axes that no
-/// rotation gives are left out, and the id of `mass` goes to `unwritten`.
 fn mass_lines(
     mass: &MassProperties,
     density: Option<PositiveReal>,

@@ -66,11 +66,6 @@ struct EntryRecord {
 
 #[derive(Clone, Copy, PartialEq)]
 enum EntrySource {
-    /// By the grammar of a registered motion record, which names `joint` and
-    /// states `activation`. `unparented` marks a record without a joint among
-    /// its parents, whose base level names `joint`, `external` one that names a
-    /// joint of another document, and `state_unread` one whose state is not
-    /// read.
     Grammar {
         joint: Option<u32>,
         unparented: bool,
@@ -78,7 +73,6 @@ enum EntrySource {
         activation: Option<DesignJointActivation>,
         state_unread: bool,
     },
-    /// By a search for the bytes of an entry.
     Search,
 }
 const MOTION_JOINT_REFERENCE: usize = 24;
@@ -131,8 +125,6 @@ pub(crate) struct SkippedMotion {
 struct AsBuiltJoints<'a> {
     types: crate::design::decode::meta::StreamTypes<'a>,
     joints: HashSet<u32>,
-    /// The scope of each joint record that an `Assemble` scope states at
-    /// another index than the one before it.
     separate: HashMap<u32, u32>,
 }
 
@@ -199,7 +191,6 @@ pub(crate) fn decode_joint_motions(
     Ok(out)
 }
 
-/// The loss `code` that names `records`; `what` states what they have in common.
 fn skipped_loss(records: &[SkippedMotion], code: F3dLossCode, what: &str) -> Option<LossNote> {
     (!records.is_empty()).then(|| {
         code.note(format!(
@@ -214,8 +205,6 @@ fn skipped_loss(records: &[SkippedMotion], code: F3dLossCode, what: &str) -> Opt
     })
 }
 
-/// The loss of the registered motion records whose freedoms are read by a
-/// search for the bytes of an entry.
 pub(crate) fn motion_record_loss(ungrammatical: &[SkippedMotion]) -> Option<LossNote> {
     skipped_loss(
         ungrammatical,
@@ -224,9 +213,6 @@ pub(crate) fn motion_record_loss(ungrammatical: &[SkippedMotion]) -> Option<Loss
     )
 }
 
-/// The loss of the registered motion records without a joint among their
-/// parents whose base level names no joint, or one for which they store
-/// different values.
 pub(crate) fn unnamed_motion_loss(unnamed: &[SkippedMotion]) -> Option<LossNote> {
     skipped_loss(
         unnamed,
@@ -243,10 +229,6 @@ pub(crate) fn external_motion_loss(external: &[SkippedMotion]) -> Option<LossNot
     )
 }
 
-/// The loss of the joint scopes that bind no motion record and take the
-/// motion of their joint kind, in the streams where records of freedom
-/// entries bind no joint record. A scope is named where a joint of `joints`
-/// projects it.
 pub(crate) fn assumed_motion_loss(
     scopes: &[DesignParameterScope],
     motions: &[DesignJointMotion],
@@ -308,15 +290,9 @@ fn scopes_without_motion<'s>(
 
 struct StreamMotions {
     motions: Vec<DesignJointMotion>,
-    /// The index of each record of π freedom entries that binds no joint record.
     unbound: Vec<u32>,
-    /// The index of each registered motion record outside the member grammar.
     ungrammatical: Vec<u32>,
-    /// The index of each registered motion record that binds no joint and that
-    /// no other record replaces.
     unnamed: Vec<u32>,
-    /// The index of each registered motion record that stores a state, a
-    /// limit or a freedom value for a joint of another document.
     external: Vec<u32>,
 }
 
@@ -492,9 +468,6 @@ fn decode_stream(
         });
     }
     merge_instances(&mut out);
-    // A partner record repeats the entries of a motion record: two marked
-    // references to one `Assemble` scope precede its reference to that
-    // record, wherever the references stand.
     let unbound: Vec<u32> = unbound
         .into_iter()
         .filter(|&(start, end, _)| {
@@ -568,13 +541,6 @@ fn state_values(activation: Option<DesignJointActivation>) -> Option<(Option<boo
     })
 }
 
-/// Settle the joint of each registered record without a joint among its
-/// parents. Such a record binds no joint where a record with a joint parent
-/// names the same one, or where the records without one store different codes or
-/// states for it. Give the index of each record that is left without a joint
-/// and has no record with a joint parent in its place, and then of each record
-/// that stores a state, a limit or a freedom value for a joint of another
-/// document.
 fn take_unnamed(records: &mut [EntryRecord]) -> (Vec<u32>, Vec<u32>) {
     let mut parented: HashSet<u32> = HashSet::new();
     let mut copies: HashMap<u32, (StoredValues, bool)> = HashMap::new();
@@ -631,11 +597,6 @@ fn take_unnamed(records: &mut [EntryRecord]) -> (Vec<u32>, Vec<u32>) {
     (unnamed, outside)
 }
 
-/// Keep the first of several motion records that name one joint and store the
-/// same freedom codes. A joint inside a component that several occurrences
-/// place has one motion record for each of them. The kept motion states an
-/// activation only where every record stores the same one, and holds the entry
-/// words of each record that differ from its own.
 fn merge_instances(motions: &mut Vec<DesignJointMotion>) {
     let codes = |motion: &DesignJointMotion| {
         motion
@@ -740,8 +701,6 @@ struct JointLane {
 }
 
 struct SelfReference {
-    /// Eleven bytes before the first byte after the reference, where the lane
-    /// fields start.
     marker: usize,
     /// Whether u32 `1` precedes the reference: only such a reference opens a
     /// freedom lane.
@@ -753,7 +712,6 @@ struct SelfReference {
 /// after it, the maximum, minimum and rest values twenty-three bytes after
 /// it, and the u32 freedom code forty-seven bytes after it.
 struct JointRecord<'a> {
-    /// The stream up to the end of the record.
     bytes: &'a [u8],
     references: Vec<SelfReference>,
 }
@@ -777,10 +735,6 @@ impl<'a> JointRecord<'a> {
         Self { bytes, references }
     }
 
-    /// The freedom lanes. In a record where a self-reference opens a lane, a
-    /// self-reference that does not open a complete, valid lane is skipped and
-    /// marks the record malformed; the lanes that read are kept. A record none
-    /// of whose self-references opens a lane states no lanes.
     fn lanes(&self) -> (Vec<JointLane>, bool) {
         let lanes = self
             .references
@@ -793,10 +747,6 @@ impl<'a> JointRecord<'a> {
         (lanes, malformed)
     }
 
-    /// The lane that states the limits of each of `freedoms`, matched by its
-    /// code: the one lane whose code is that of the freedom. `None` where no
-    /// such lane reads or its limit flags or values are refused. Empty when no
-    /// self-reference opens a lane.
     fn freedom_lanes(&self, freedoms: &[Located<u32>]) -> Vec<Option<DesignJointLimitLanes>> {
         if !self.references.iter().any(|reference| reference.opens) {
             return Vec::new();

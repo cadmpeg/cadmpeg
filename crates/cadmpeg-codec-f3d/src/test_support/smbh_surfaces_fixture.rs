@@ -137,17 +137,6 @@ pub(crate) fn synthetic_exact_spl_sur_smbh(name: &str) -> Vec<u8> {
     })
 }
 
-pub(crate) fn synthetic_exact_spl_sur_with_decoy_sense_smbh() -> Vec<u8> {
-    let mut bytes = synthetic_exact_spl_sur_smbh("exact_spl_sur");
-    let marker = b"\x0f\x0d\x0dexact_spl_sur";
-    let subtype = bytes
-        .windows(marker.len())
-        .position(|window| window == marker)
-        .expect("generated exact spline-surface subtype");
-    bytes.splice(subtype..subtype, [0x0a, 0x0b]);
-    bytes
-}
-
 pub(crate) fn synthetic_ruled_spl_sur_smbh(name: &str, include_cache: bool) -> Vec<u8> {
     mixed_smbh_with_spline_surface(name, |surface| {
         surface.extend_from_slice(&generated_curve_block());
@@ -761,13 +750,6 @@ pub(crate) fn synthetic_explicit_surface_sweep_smbh() -> Vec<u8> {
 
 pub(crate) fn synthetic_law_driven_sweep_smbh() -> Vec<u8> {
     synthetic_law_driven_sweep_smbh_with_law_slots(None, None)
-}
-
-pub(crate) fn synthetic_text_law_driven_sweep_smbh() -> Vec<u8> {
-    synthetic_law_driven_sweep_smbh_with_law_slots(
-        Some("0.008726867790758789*X"),
-        Some("VEC(1,1,1)"),
-    )
 }
 
 pub(crate) fn synthetic_revision_text_law_sweep_smbh() -> Vec<u8> {

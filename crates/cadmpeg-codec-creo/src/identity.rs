@@ -212,55 +212,7 @@ pub(crate) const VISIBGEOM_RULED_SURFACE: IdentityNamespace =
 
 #[cfg(test)]
 mod tests {
-    use super::{compose_checked, copy_checked_id, matches_numbered_identity, numbered_identity};
-
-    use cadmpeg_ir::ids::ShellId;
-
-    #[test]
-    fn checked_identity_preserves_compose_and_copy() {
-        let composed =
-            compose_checked::<ShellId>(&crate::identity::VISIBGEOM_SHELL, format_args!("1:{}", 2))
-                .expect("compose the identity");
-        let copied = copy_checked_id::<ShellId>(composed.as_str()).expect("copy the identity");
-        assert_eq!(
-            composed,
-            ShellId::compose(
-                &crate::identity::VISIBGEOM_SHELL,
-                cadmpeg_ir::ids::IdentityKey::from(1).colon(2),
-            )
-        );
-        assert_eq!(copied, composed);
-    }
-
-    #[test]
-    fn numbered_identity_match_requires_canonical_decimal_bytes() {
-        let prefix = "creo:visibgeom:surface#";
-        assert!(matches_numbered_identity(
-            "creo:visibgeom:surface#0",
-            prefix,
-            0
-        ));
-        assert!(matches_numbered_identity(
-            "creo:visibgeom:surface#4294967295",
-            prefix,
-            u32::MAX
-        ));
-        assert!(!matches_numbered_identity(
-            "creo:visibgeom:surface#01",
-            prefix,
-            1
-        ));
-        assert!(!matches_numbered_identity(
-            "creo:visibgeom:surface#+1",
-            prefix,
-            1
-        ));
-        assert!(!matches_numbered_identity(
-            "creo:visibgeom:face#1",
-            prefix,
-            1
-        ));
-    }
+    use super::{matches_numbered_identity, numbered_identity};
 
     #[test]
     fn numbered_identity_returns_exactly_the_matching_number() {

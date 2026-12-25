@@ -51,7 +51,6 @@ pub(crate) struct Tables {
 }
 
 impl Tables {
-    /// Reads each reference table at its own metadata section boundary.
     pub(super) fn read(
         ctx: &DecodeContext<'_>,
         token: &IdentityKey,
@@ -106,7 +105,6 @@ impl Tables {
         )?)
     }
 
-    /// The section needed by this reference, or an invalid stored join.
     fn resolve(&self, reference: PmDcReference) -> Result<(&Pair, &External), LinkFailure> {
         if reference.qualified() {
             return Err(LinkFailure::Invalid);

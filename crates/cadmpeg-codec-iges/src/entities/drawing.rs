@@ -576,11 +576,8 @@ fn drawing_id(sequence: u32) -> DrawingId {
 }
 
 struct ViewFrame {
-    /// The view frame's z axis.
     direction: NonzeroVector<3>,
-    /// The view frame's x axis.
     x_direction: NonzeroVector<3>,
-    /// The model point at the view frame's origin, millimetres.
     origin: FinitePoint3,
 }
 
@@ -609,7 +606,6 @@ fn view_frame(model_to_view: Transform) -> Result<ViewFrame, &'static str> {
 
 pub(crate) struct PendingDrawing {
     drawing: Drawing,
-    /// Where the source states the record.
     provenance: cadmpeg_ir::SourceProvenance,
 }
 

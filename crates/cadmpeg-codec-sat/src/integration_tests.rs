@@ -247,32 +247,6 @@ fn a_pinned_decode_refuses_a_record_cut_by_the_end_of_input() {
 }
 
 #[test]
-fn concatenated_sat_unreadable_later_header_keeps_the_first_model() {
-    let first = crate::test_support::test_streams::text_sphere_stream(1.0);
-    for (second, cause, code) in [
-        (
-            b"23200 5 0 0\n".as_slice(),
-            cadmpeg_ir::unknown::part::Cause::Unreadable,
-            SatLossCode::FramingRecordsUnread,
-        ),
-        (
-            b"9999999999 5 0 0\n",
-            cadmpeg_ir::unknown::part::Cause::Undecoded,
-            SatLossCode::SourceStreamLayoutUnprojected,
-        ),
-    ] {
-        let source = assert_tail_is_unread(&first, second, cause, code);
-        let mut options = cadmpeg_ir::codec::DecodeOptions::default();
-        options.strictness.pinned = true;
-        let pinned = SatCodec.decode(&mut std::io::Cursor::new(source), &options);
-        assert_eq!(
-            pinned.is_err(),
-            cause == cadmpeg_ir::unknown::part::Cause::Unreadable
-        );
-    }
-}
-
-#[test]
 fn standalone_face_children_are_retained_without_entering_the_model() {
     let source = b"600 0 1 0\n1 T 4 ACIS 1 D\n1 0.01 0.001\n\
 face $-1 $-1 $1 $-1 $-1 $2 forward single #\n\

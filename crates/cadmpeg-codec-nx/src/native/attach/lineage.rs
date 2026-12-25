@@ -17,11 +17,8 @@ use crate::native::parasolid::ParasolidGroupMember;
 mod tests;
 
 struct Claim {
-    /// The mark whose change creates the GROUP.
     group: MarkOrdinal,
-    /// The mark whose change creates the entity's membership in the GROUP.
     member: MarkOrdinal,
-    /// The one feature whose body writes name the GROUP.
     feature: FeatureId,
 }
 

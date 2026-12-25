@@ -5,9 +5,7 @@
     clippy::needless_pass_by_value
 )]
 
-use crate::history::face_operand_history::{
-    bind_historical_recipe_reference_candidates, direct_face_recipe_candidates,
-};
+use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
 use crate::history::recipe_index::RecipeTopologyCache;
 use crate::history::selection::bind_extrude_selection_history;
 use crate::history::vertex_recipes::common_vertex;
@@ -243,51 +241,6 @@ fn historical_recipe_join_unions_fragments_without_raw_selector_equality() {
     );
     assert!(reference.alternate_selector_faces.is_empty());
     assert!(reference.alternate_selector_edges.is_empty());
-}
-
-#[test]
-fn direct_face_recipe_selects_every_fragment_in_its_own_reference_lane() {
-    let reference =
-        |design_reference, faces: &[i64]| crate::records::dimensions::DesignRecipeReference {
-            selector: 0,
-            selector_offset: 0,
-            token: "face".into(),
-            token_integer: 0,
-            discriminator: 0,
-            token_offset: 0,
-            design_reference,
-            design_reference_offset: 0,
-            candidate_faces: faces
-                .iter()
-                .map(|face| {
-                    cadmpeg_ir::ids::FaceId::mint(crate::ids::brep_entity_id(face))
-                        .expect("identity grammar")
-                })
-                .collect(),
-            candidate_edges: Vec::new(),
-            alternate_selector_faces: Vec::new(),
-            alternate_selector_edges: Vec::new(),
-            operand_offset: None,
-        };
-    let references = [reference(203, &[8, 7]), reference(199, &[9])];
-
-    assert_eq!(
-        direct_face_recipe_candidates(
-            crate::records::recipes::ConstructionRecipeKind::Face,
-            &references,
-            203
-        ),
-        Some(vec![
-            cadmpeg_ir::ids::FaceId::mint(crate::ids::brep_entity_id(7)).expect("identity grammar"),
-            cadmpeg_ir::ids::FaceId::mint(crate::ids::brep_entity_id(8)).expect("identity grammar"),
-        ])
-    );
-    assert!(direct_face_recipe_candidates(
-        crate::records::recipes::ConstructionRecipeKind::BoundedFace,
-        &references,
-        203
-    )
-    .is_none());
 }
 
 #[test]

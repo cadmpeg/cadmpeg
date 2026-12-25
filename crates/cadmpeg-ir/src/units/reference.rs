@@ -10,21 +10,14 @@ use crate::math::Vector3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Seed {
-    /// The axis with the smallest component along the normal, the first one
-    /// of equals.
     LeastAligned,
-    /// Model x, or model y where the x component of the normal reaches
-    /// [`NEAR_X`].
     XUnlessNear,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Square {
-    /// The seed less its part along the normal.
     Projected,
-    /// The normal cross the seed.
     NormalCrossSeed,
-    /// The seed cross the normal.
     SeedCrossNormal,
 }
 

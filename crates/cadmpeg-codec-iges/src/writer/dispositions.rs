@@ -221,20 +221,12 @@ pub(super) fn native_dispositions(
 }
 
 struct Sources<'a> {
-    /// Each native entity record, by Directory sequence.
     records: BTreeMap<u32, &'a NativeRecord>,
-    /// The type and Parameter Data of each entity whose pointers the
-    /// resolver walks: boundaries, trimmed surfaces, loops, and analytic
-    /// surfaces.
     pointers: BTreeMap<u32, (i64, Vec<Token>)>,
     /// The Type 110 lines whose two endpoints are the same point.
     degenerate_lines: BTreeSet<u32>,
-    /// The native entity records that state no Directory sequence.
     unsequenced: Vec<&'a NativeRecord>,
-    /// The source sequence of each neutral curve, surface, and point that
-    /// states an IGES source object.
     objects: BTreeMap<&'a str, u32>,
-    /// The owners of each source name property the writer can state.
     name_properties: BTreeMap<u32, BTreeSet<u32>>,
 }
 
@@ -539,9 +531,7 @@ struct Reasons {
     points: BTreeSet<u32>,
     withheld_locations: BTreeSet<u32>,
     unwritten_locations: BTreeSet<u32>,
-    /// Whether the document holds a neutral face.
     faces: bool,
-    /// Whether the output writes faces as trimmed surfaces with no shell.
     shells_as_sheets: bool,
     /// The Type 110 lines whose two endpoints are the same point.
     degenerate_lines: BTreeSet<u32>,
@@ -796,8 +786,6 @@ fn display_drops(
 }
 
 struct Stated {
-    /// The line font number, when the level, the view, and the line weight
-    /// are 0.
     fields: Option<i64>,
     color: StatedColor,
     visible: Option<bool>,
@@ -805,7 +793,6 @@ struct Stated {
 
 #[derive(PartialEq)]
 enum StatedColor {
-    /// No colour, a standard colour, or the colour of a colour definition.
     Writable(Option<Color>),
     Unwritable,
 }

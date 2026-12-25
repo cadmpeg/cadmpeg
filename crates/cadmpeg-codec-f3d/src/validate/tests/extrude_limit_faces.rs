@@ -43,8 +43,6 @@ fn limit() -> DesignExtrudeLimitFace {
     }
 }
 
-/// Whether `limits` hold for a group 43 of `usage` with the member 110 and two
-/// locators.
 fn hold(limits: Vec<DesignExtrudeLimitFace>, usage: DesignExtrudeFaceRole) -> bool {
     let mut scope =
         DesignParameterScope::empty("f3d:test:scope#42", DesignFeatureKind::Extrude, 42);

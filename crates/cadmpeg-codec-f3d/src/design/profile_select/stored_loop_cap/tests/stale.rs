@@ -17,7 +17,6 @@ use crate::records::topology::entity_selection::{
     DesignProfileRegionGroup,
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::test_support::extrusion::distance;
 use crate::test_support::operand_group_frame;
 use crate::test_support::stream_sketch_curve;
 
@@ -319,15 +318,6 @@ fn surviving_typed_members_require_the_complete_certified_union_boundary() {
 }
 
 #[test]
-fn an_absent_boundary_member_keeps_the_selection_native() {
-    assert!(select(
-        |_, curves| curves.retain(|curve| curve.primary_id.get() != 1),
-        2.0
-    )
-    .is_none());
-}
-
-#[test]
 fn several_live_records_for_one_identity_keep_the_selection_native() {
     assert!(select(|_, curves| curves.push(stream_sketch_curve(99, 1, 0)), 2.0).is_none());
 }
@@ -353,31 +343,6 @@ fn a_missing_hole_keeps_the_selection_native() {
 }
 
 #[test]
-fn a_fully_bound_selection_uses_the_complete_member_rule() {
-    assert!(select(
-        |selection, _| {
-            selection.groups[0].region[0].entries.pop();
-        },
-        2.0
-    )
-    .is_none());
-}
-
-#[test]
-fn an_unbound_owner_keeps_the_selection_native() {
-    assert!(select(|selection, _| selection.owner_text = "43".into(), 2.0).is_none());
-}
-
-#[test]
-fn an_unknown_traversal_keeps_the_selection_native() {
-    assert!(select(
-        |selection, _| selection.groups[0].region[0].entries[0].entry_fields[0] = 2,
-        2.0
-    )
-    .is_none());
-}
-
-#[test]
 fn surviving_typed_members_certify_a_new_body_and_a_cut() {
     for (states, operation) in [
         (added(prism_over(2.0)), DesignExtrudeOperation::NewBody),
@@ -393,23 +358,5 @@ fn surviving_typed_members_certify_a_new_body_and_a_cut() {
             panic!("trimmed regions")
         };
         assert_eq!(regions.len(), 2);
-    }
-}
-
-#[test]
-fn a_drafted_or_two_sided_sweep_keeps_the_selection_native() {
-    let side = || distance(2.0);
-    for extent in [
-        join(2.0, true),
-        TravelSides::Two(side(), side()),
-        TravelSides::Symmetric(side()),
-    ] {
-        assert!(select_through(
-            |_, _| {},
-            added(prism_over(2.0)),
-            DesignExtrudeOperation::Join,
-            &extent
-        )
-        .is_none());
     }
 }

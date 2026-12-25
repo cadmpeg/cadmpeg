@@ -366,11 +366,6 @@ pub(in crate::design) fn has_typed_edge_treatment_group(
     )
 }
 
-/// Apply the selection-identity completeness rule to a parsed group candidate.
-///
-/// A localized edge-treatment reference table can contain selections that do
-/// not use counted groups. Such a reference is a group only when its parsed
-/// candidate also resolves through one of the selection-identity grammars.
 pub(crate) fn construction_operand_group_is_retained(
     scope: Option<&crate::records::feature::scope::DesignParameterScope>,
     has_selection_identity: bool,

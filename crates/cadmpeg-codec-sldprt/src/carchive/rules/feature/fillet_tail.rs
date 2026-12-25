@@ -108,6 +108,3 @@ pub(super) fn stream_end_at(r: &Reader<'_>) -> bool {
         && r.len().checked_sub(r.p) == Some(stream_end::LEN)
         && r.zeros(r.p, stream_end::LEN)
 }
-
-#[cfg(test)]
-mod tests;

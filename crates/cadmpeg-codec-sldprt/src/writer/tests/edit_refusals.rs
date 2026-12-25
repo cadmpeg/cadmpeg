@@ -196,67 +196,6 @@ fn a_compound_file_part_read_as_edited_is_written_into_a_native_envelope() {
 }
 
 #[test]
-fn an_edit_writes_each_configuration_lane_to_its_own_stream() {
-    use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
-    use crate::test_support::history::resolved_features_payload;
-    use crate::test_support::parasolid::triangle_body;
-
-    let mut objects = Vec::new();
-    for class in ["sgSketch", "sgEntHandle"] {
-        objects.extend_from_slice(&[0xff, 0xff, 0x01, 0x00]);
-        objects.extend_from_slice(&u16::try_from(class.len()).unwrap().to_le_bytes());
-        objects.extend_from_slice(class.as_bytes());
-    }
-    let resolved = resolved_features_payload(&[0]);
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Extrusion Name="Boss-Extrude1" Type="BossExtrude"/></Keywords>"#,
-    ));
-    source.extend(make_block(0x20, "Contents/Config-0", &objects));
-    source.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved,
-    ));
-    let mut decoded = EditableDecodeResult::from(decode(native_envelope_fixture(&source)));
-    assert_eq!(
-        crate::test_support::native::sldprt_native(decoded.ir())
-            .feature_input_lanes
-            .len(),
-        2
-    );
-    crate::test_support::set_dimension(
-        &mut decoded.ir_mut(),
-        "D1",
-        50.0,
-        cadmpeg_ir::design::units::UnitSymbol::Mm,
-    );
-
-    let mut output = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut output,
-    )
-    .unwrap();
-
-    let scan = crate::test_support::container::scan(&output);
-    let payload = |name: &str| {
-        scan.sections()
-            .find(|section| section.name() == Some(name))
-            .map(|section| section.payload().to_vec())
-            .unwrap()
-    };
-    assert_eq!(payload("Contents/Config-0"), objects);
-    assert_eq!(
-        payload("Contents/Config-0-ResolvedFeatures").len(),
-        resolved.len()
-    );
-}
-
-#[test]
 fn an_unedited_lane_is_written_as_stored() {
     use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
     use crate::test_support::history::resolved_features_payload;

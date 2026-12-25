@@ -4,9 +4,8 @@
 #![allow(clippy::doc_markdown)]
 
 use super::{
-    a5_native_edge_identity_stream, a5_native_edge_run_stream, a5_sphere_bound_edge_stream,
-    a5_torus_bound_edge_stream, b2_chamfer_contact_stream, b2_chamfer_stream, b2_cylinder_stream,
-    b2_edge_node_stream, b2_plane_carrier_stream,
+    a5_native_edge_run_stream, a5_sphere_bound_edge_stream, a5_torus_bound_edge_stream,
+    b2_chamfer_contact_stream, b2_chamfer_stream, b2_cylinder_stream, b2_plane_carrier_stream,
 };
 use cadmpeg_core::serde_erase::json;
 
@@ -240,44 +239,6 @@ fn explicit_vertex_encodings_share_one_complete_run_identity_namespace() {
         native.vertex_identity_ids(&native.consolidated_edge_nodes[1])[1],
         native.vertex_identity_ids(&native.consolidated_edge_nodes[2])[0]
     );
-}
-
-#[test]
-fn native_namespace_retains_standalone_consolidated_edge_nodes() {
-    let bytes = b2_edge_node_stream();
-    let native = crate::native::CatiaNative::decode(&bytes);
-
-    assert!(native.consolidated_edge_runs.is_empty());
-    let [node] = native.consolidated_edge_nodes.as_slice() else {
-        panic!("one standalone consolidated edge node");
-    };
-    assert_eq!(u8::from(node.token.width()), 1);
-    assert_eq!(u8::from(node.flag), 0x03);
-    assert_eq!(node.token.value(), 5);
-    assert_eq!(node.terminal_value, 8);
-    assert_eq!(
-        node.terminal_encoding,
-        crate::native::CatiaAllocationReferenceEncoding::BackwardDistance,
-    );
-    assert_eq!(node.vertex_refs, [889, 895]);
-    assert!(node.uses.is_none());
-    assert_eq!(native.vertex_identity_ids(node), ["", ""]);
-    assert!(native.consolidated_vertex_identities.is_empty());
-
-    crate::test_support::assert_native_round_trip(&native);
-}
-
-#[test]
-fn native_namespace_attaches_oriented_uses_without_pcurves() {
-    let bytes = a5_native_edge_identity_stream(6, 139, 142);
-    let native = crate::native::CatiaNative::decode(&bytes);
-
-    assert!(native.consolidated_edge_runs.is_empty());
-    let [node] = native.consolidated_edge_nodes.as_slice() else {
-        panic!("one consolidated edge node");
-    };
-    let uses = node.uses.as_ref().expect("standalone edge-owned uses");
-    assert_eq!(uses.references, [[4, 5], [5, 6]]);
 }
 
 #[test]

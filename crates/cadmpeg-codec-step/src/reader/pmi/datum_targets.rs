@@ -32,7 +32,6 @@ pub(super) struct Parameters {
     lengths: BTreeMap<String, PositiveLength>,
     placement: Coordinates<Transform>,
     direction: Coordinates<NonzeroVector<3>>,
-    /// The records that link the items to the target.
     links: BTreeSet<u64>,
 }
 
@@ -146,7 +145,6 @@ pub(super) fn parameters(
 
 enum Settled {
     Read,
-    /// [`state_coordinates`] states the item or charges it.
     Later,
 }
 

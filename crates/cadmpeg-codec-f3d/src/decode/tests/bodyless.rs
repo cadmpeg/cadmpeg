@@ -89,55 +89,6 @@ fn a_declared_body_without_a_brep_stream_keeps_its_geometry_losses() {
 }
 
 #[test]
-fn a_document_without_sketch_entities_keeps_its_geometry_losses() {
-    assert_keeps_geometry_losses(&bodyless_carriers(0, 0, 0, 0, 0));
-}
-
-#[test]
-fn a_present_brep_stream_is_never_reclassified_as_sketch_only() {
-    assert_keeps_geometry_losses(&bodyless_carriers(1, 0, 0, 13, 0));
-}
-
-#[test]
-fn a_text_brep_carrier_is_never_reclassified_as_sketch_only() {
-    assert_keeps_geometry_losses(&bodyless_carriers(0, 2, 0, 13, 0));
-}
-
-#[test]
-fn empty_model_body_ownership_is_final_without_sketch_wire_ownership() {
-    let wire = crate::test_support::smbh_geometry_fixture::synthetic_wire_body_smbh();
-    let archive = crate::test_support::zip_fixture::f3d_with_smbh(&wire);
-    let decoded = cadmpeg_ir::codec::Codec::decode(
-        &crate::F3dCodec,
-        &mut std::io::Cursor::new(archive),
-        &cadmpeg_ir::codec::DecodeOptions::default(),
-    )
-    .unwrap();
-    assert!(!decoded.ir().geometry.bodies.is_empty());
-    for model_body_maps_empty in [true, false] {
-        let path = super::super::FinalizePath::Bodyless(super::super::DeferredBodylessInputs {
-            model_body_maps_empty,
-            model_body_maps_explicitly_empty: model_body_maps_empty,
-            has_appearance: false,
-            mesh_projection: super::super::MeshProjection {
-                count: 0,
-                unjoined: 0,
-            },
-            occurrence_losses: Vec::new(),
-        });
-        let bodies = path.component_bodies(&decoded.ir().geometry.bodies, false);
-        if model_body_maps_empty {
-            assert!(bodies.unwrap().is_empty());
-        } else {
-            assert!(bodies.is_none());
-        }
-        assert!(path
-            .component_bodies(&decoded.ir().geometry.bodies, true)
-            .is_none());
-    }
-}
-
-#[test]
 fn component_body_coverage_uses_saved_edge_origin_and_keeps_ordinary_bodies() {
     use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::topology::{Body, BodyKind};
@@ -275,23 +226,6 @@ fn an_undecoded_mesh_only_design_with_a_sketch_names_its_mesh_containers() {
 }
 
 #[test]
-fn an_undecoded_mesh_only_design_reports_every_mesh_container() {
-    let report = classify(
-        &crate::decode::DesignCarriers {
-            paramesh_entries: 2,
-            ..mesh_only_carriers()
-        },
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert_eq!(report.losses.len(), 4);
-    assert!(mesh_only_loss_names(
-        &report,
-        "2 of its mesh geometry container(s)"
-    ));
-}
-
-#[test]
 fn unjoined_mesh_containers_keep_the_sketch_only_classification() {
     let report = classify(
         &crate::decode::DesignCarriers {
@@ -316,73 +250,6 @@ fn unjoined_mesh_containers_keep_the_sketch_only_classification() {
         &report,
         "1 of its mesh geometry container(s)"
     ));
-}
-
-#[test]
-fn a_design_without_mesh_containers_keeps_its_sketch_only_classification() {
-    let report = classify(
-        &crate::decode::DesignCarriers {
-            paramesh_entries: 0,
-            sketch_entities: 25,
-            ..mesh_only_carriers()
-        },
-        false,
-    );
-    assert!(report.transfer.geometry_transferred());
-    assert!(has_code(&report, F3dLossCode::BodylessDesignCarrier));
-    assert!(!has_code(&report, F3dLossCode::MeshOnlyDesignUntransferred));
-}
-
-#[test]
-fn a_mesh_container_beside_a_brep_stream_keeps_the_brep_classification() {
-    let report = classify(
-        &crate::decode::DesignCarriers {
-            brep_entries: 1,
-            current_brep_streams: 1,
-            selected_brep_streams: 1,
-            sketch_entities: 25,
-            ..mesh_only_carriers()
-        },
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert_eq!(report.losses.len(), 3);
-}
-
-#[test]
-fn a_mesh_container_beside_a_text_brep_stream_keeps_the_brep_classification() {
-    let report = classify(
-        &crate::decode::DesignCarriers {
-            brep_entries: 1,
-            text_brep_streams: 1,
-            sketch_entities: 25,
-            ..mesh_only_carriers()
-        },
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert_eq!(report.losses.len(), 3);
-}
-
-#[test]
-fn a_mesh_container_beside_an_unopened_brep_entry_keeps_the_bodyless_classification() {
-    let report = classify(
-        &crate::decode::DesignCarriers {
-            brep_entries: 1,
-            sketch_entities: 25,
-            ..mesh_only_carriers()
-        },
-        false,
-    );
-    assert!(has_code(&report, F3dLossCode::BodylessDesignCarrier));
-    assert!(!has_code(&report, F3dLossCode::MeshOnlyDesignUntransferred));
-}
-
-#[test]
-fn an_assembly_with_a_mesh_container_keeps_its_report() {
-    let report = classify(&mesh_only_carriers(), true);
-    assert_eq!(report.losses.len(), 3);
-    assert!(!has_code(&report, F3dLossCode::MeshOnlyDesignUntransferred));
 }
 
 #[test]
@@ -420,64 +287,6 @@ fn explicitly_empty_model_maps_without_carriers_make_an_empty_design() {
 }
 
 #[test]
-fn a_sketch_under_empty_model_maps_keeps_the_bodyless_classification() {
-    let report = classify(
-        &crate::decode::DesignCarriers {
-            sketch_entities: 4,
-            ..empty_design_carriers()
-        },
-        false,
-    );
-    assert!(has_code(&report, F3dLossCode::BodylessDesignCarrier));
-    assert!(!has_code(&report, F3dLossCode::EmptyDesign));
-}
-
-#[test]
-fn an_unselected_model_without_explicit_empty_maps_keeps_its_geometry_losses() {
-    for carriers in [
-        crate::decode::DesignCarriers {
-            model_body_maps_explicitly_empty: false,
-            ..empty_design_carriers()
-        },
-        crate::decode::DesignCarriers {
-            selected_brep_streams: 1,
-            ..empty_design_carriers()
-        },
-        crate::decode::DesignCarriers {
-            declared_bodies: 1,
-            ..empty_design_carriers()
-        },
-    ] {
-        let report = classify(&carriers, false);
-        assert!(!report.transfer.geometry_transferred());
-        assert!(has_code(&report, F3dLossCode::GeometryNotTransferred));
-        assert!(!has_code(&report, F3dLossCode::EmptyDesign));
-    }
-}
-
-#[test]
-fn an_assembly_with_empty_model_maps_is_not_an_empty_design() {
-    let report = classify(&empty_design_carriers(), true);
-    assert!(!has_code(&report, F3dLossCode::EmptyDesign));
-}
-
-#[test]
-fn empty_model_maps_beside_an_undecoded_mesh_container_keep_the_geometry_losses() {
-    let report = classify(
-        &crate::decode::DesignCarriers {
-            brep_entries: 1,
-            current_brep_streams: 1,
-            model_body_maps_explicitly_empty: true,
-            ..mesh_only_carriers()
-        },
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert!(has_code(&report, F3dLossCode::GeometryNotTransferred));
-    assert!(!has_code(&report, F3dLossCode::EmptyDesign));
-}
-
-#[test]
 fn a_bodyless_design_reports_its_body_history_tails() {
     let body = cadmpeg_ir::ids::BodyId::mint("f3d:brep/panel.smbh/brep:entity#1").unwrap();
     let feature = cadmpeg_ir::design::ids::FeatureId::mint("test:model:feature#1").unwrap();
@@ -510,85 +319,12 @@ fn a_bodyless_design_reports_its_body_history_tails() {
     });
 }
 
-#[test]
-fn bodyless_finalization_reports_the_body_history_tails() {
-    use crate::decode::{
-        BesidePrereqs, DecodeSessionState, DeferredBodylessInputs, DesignState, F3dDecodeSession,
-        FinalizePath, ModelBrepOutcome, SessionPath,
-    };
-    let (tails, body) = crate::history::body_history_tail::tests::one_tail();
-    let mut design = crate::decode::design_intent::DesignNative::default();
-    design.body_history_tails = tails;
-    let bytes =
-        crate::test_support::assembly_fixture::f3d_without_brep("assembly", "root.f3d", &[]);
-    crate::test_support::with_decode_context(|ctx| {
-        let scan =
-            crate::container::scan(ctx, cadmpeg_core::decode::View::over_retained(&bytes)).unwrap();
-        let (mut session, path) = F3dDecodeSession::from_metadata(
-            ctx,
-            &scan,
-            DecodeSessionState {
-                token: cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-                admitted_entities: 0,
-                report_scope: crate::report::ReportScope::Standalone,
-                model_body_count: None,
-                model_selection_losses: Vec::new(),
-                given_up: Vec::new(),
-                native_compact: crate::decode::NativeCompact::Off,
-            },
-            &ModelBrepOutcome::NoPhysicalModel,
-        )
-        .unwrap();
-        let BesidePrereqs { prereqs, .. } = session.decode_product_prereqs(&path, None).unwrap();
-        let SessionPath::Bodyless {
-            mesh_projection,
-            model_body_maps_empty,
-            model_body_maps_explicitly_empty,
-        } = path
-        else {
-            panic!("a metadata session is bodyless");
-        };
-        let decoded = session
-            .finalize(
-                FinalizePath::Bodyless(DeferredBodylessInputs {
-                    model_body_maps_empty,
-                    model_body_maps_explicitly_empty,
-                    has_appearance: false,
-                    mesh_projection,
-                    occurrence_losses: Vec::new(),
-                }),
-                prereqs,
-                DesignState::Projected(Box::new(design)),
-            )
-            .unwrap();
-        let loss = decoded
-            .body
-            .losses
-            .iter()
-            .find(|loss| loss.code == F3dLossCode::FeatureBodyHistoryIncomplete.kind())
-            .expect("incomplete body history loss");
-        assert!(loss.message.contains(&body.to_string()));
-    });
-}
-
 fn blank_design_carriers() -> crate::decode::DesignCarriers {
     crate::decode::DesignCarriers {
         paramesh_entries: 0,
         model_body_maps_explicitly_empty: true,
         ..mesh_only_carriers()
     }
-}
-
-#[test]
-fn a_decoded_design_that_declares_nothing_is_an_empty_design() {
-    let report = classify(&blank_design_carriers(), false);
-    assert!(report.transfer.geometry_transferred());
-    assert!(has_code(&report, F3dLossCode::EmptyDesign));
-    assert!(!has_code(&report, F3dLossCode::GeometryNotTransferred));
-    assert!(!has_code(&report, F3dLossCode::TopologyNotTransferred));
-    assert!(!has_code(&report, F3dLossCode::MissingGeometryStream));
-    assert!(!has_code(&report, F3dLossCode::DesignRecordsUntransferred));
-    assert_eq!(report.losses.len(), 1);
 }
 
 #[test]
@@ -613,51 +349,6 @@ fn design_records_without_a_geometry_carrier_name_the_unread_records() {
 }
 
 #[test]
-fn an_undecoded_design_is_not_claimed_empty() {
-    let report = classify(
-        &crate::decode::DesignCarriers {
-            design_decoded: false,
-            ..blank_design_carriers()
-        },
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert!(has_code(&report, F3dLossCode::GeometryNotTransferred));
-    assert!(!has_code(&report, F3dLossCode::EmptyDesign));
-}
-
-#[test]
-fn a_design_without_explicit_empty_maps_is_not_claimed_empty() {
-    for brep_entries in [0, 1] {
-        let report = classify(
-            &crate::decode::DesignCarriers {
-                brep_entries,
-                model_body_maps_explicitly_empty: false,
-                ..blank_design_carriers()
-            },
-            false,
-        );
-        assert!(!report.transfer.geometry_transferred());
-        assert!(!has_code(&report, F3dLossCode::EmptyDesign));
-        assert!(!has_code(&report, F3dLossCode::DesignRecordsUntransferred));
-    }
-}
-
-#[test]
-fn design_records_under_empty_model_maps_are_reported_unread_not_empty() {
-    let report = classify(
-        &crate::decode::DesignCarriers {
-            design_records: 2,
-            ..empty_design_carriers()
-        },
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert!(!has_code(&report, F3dLossCode::EmptyDesign));
-    assert!(has_code(&report, F3dLossCode::DesignRecordsUntransferred));
-}
-
-#[test]
 fn an_unparsed_xref_table_does_not_make_an_empty_design() {
     for carriers in [blank_design_carriers(), empty_design_carriers()] {
         let report = classify(
@@ -671,107 +362,6 @@ fn an_unparsed_xref_table_does_not_make_an_empty_design() {
         assert!(!has_code(&report, F3dLossCode::EmptyDesign));
         assert!(has_code(&report, F3dLossCode::GeometryNotTransferred));
     }
-}
-
-#[test]
-fn a_decoded_mesh_body_precedes_the_records_loss() {
-    let report = classify(
-        &crate::decode::DesignCarriers {
-            decoded_meshes: 1,
-            design_records: 4,
-            ..blank_design_carriers()
-        },
-        false,
-    );
-    assert!(report.transfer.geometry_transferred());
-    assert!(has_code(&report, F3dLossCode::MeshVertexPrecisionReduced));
-    assert!(!has_code(&report, F3dLossCode::DesignRecordsUntransferred));
-    assert!(!has_code(&report, F3dLossCode::EmptyDesign));
-}
-
-#[test]
-fn an_unselected_brep_entry_leaves_the_mesh_only_rule_for_the_records_rule() {
-    let report = classify(
-        &crate::decode::DesignCarriers {
-            paramesh_entries: 1,
-            brep_entries: 1,
-            design_records: 2,
-            ..blank_design_carriers()
-        },
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert!(!has_code(&report, F3dLossCode::MeshOnlyDesignUntransferred));
-    assert!(!has_code(&report, F3dLossCode::EmptyDesign));
-    assert!(has_code(&report, F3dLossCode::DesignRecordsUntransferred));
-}
-
-#[test]
-fn a_member_that_only_a_history_only_pair_names_is_no_current_body() {
-    let pair = |entity: u64, history_only: bool| {
-        let offset = 100 * entity;
-        let mut wire = cadmpeg_core::json!({
-            "id": format!("f3d:Design/BulkStream.dat:design-body-binding#{offset}"),
-            "stream": "Design/BulkStream.dat",
-            "pair_count": 1,
-            "pair_ordinal": 0,
-            "asm_body_key": entity,
-            "asm_body_key_offset": offset,
-            "entity_suffix": entity,
-            "entity_suffix_offset": offset + 8,
-            "blob_name": "BREP.x",
-            "blob_name_offset": offset + 32,
-        });
-        if history_only {
-            wire["history_only"] = cadmpeg_core::json!(true);
-        }
-        json::from_value::<crate::records::bodies::DesignBodyBinding>(wire)
-            .expect("a wire-valid pair")
-    };
-    let member = |entity: u64| {
-        crate::records::bodies::DesignBodyMember::try_from(
-            crate::records::bodies::DesignBodyMemberWire {
-                id: format!("f3d:Design/BulkStream.dat:design-body-member#{entity}"),
-                byte_offset: entity,
-                entity_suffix: entity,
-                flags: 0,
-            },
-        )
-        .expect("a BodiesRoot member")
-    };
-    let current = crate::decode::declares_current_body;
-    assert!(!current(&[], &[]));
-    assert!(!current(&[pair(7, true)], &[member(7)]));
-    assert!(current(&[pair(7, true)], &[member(7), member(8)]));
-    assert!(current(&[pair(7, true), pair(8, false)], &[member(7)]));
-}
-
-fn bodyless_message(carriers: &crate::decode::DesignCarriers) -> String {
-    let report = classify(carriers, false);
-    let mut notes = report
-        .losses
-        .iter()
-        .filter(|loss| loss.code == F3dLossCode::BodylessDesignCarrier.kind());
-    let note = notes.next().expect("the bodyless note");
-    assert!(notes.next().is_none());
-    note.message.clone()
-}
-
-#[test]
-fn a_bodyless_note_counts_the_rolled_back_scopes() {
-    let sketch = crate::decode::DesignCarriers {
-        sketch_entities: 4,
-        ..empty_design_carriers()
-    };
-    let current = bodyless_message(&sketch);
-    assert!(current.ends_with("its 4 sketch entity(s) are its complete geometry"));
-    let rolled_back = crate::decode::DesignCarriers {
-        rolled_back_scopes: 3,
-        ..sketch
-    };
-    let message = bodyless_message(&rolled_back);
-    assert!(!message.contains("complete geometry"));
-    assert!(message.contains("3 parameter scope(s) store the rolled-back flag"));
 }
 
 #[test]

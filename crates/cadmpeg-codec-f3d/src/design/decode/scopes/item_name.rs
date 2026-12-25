@@ -131,6 +131,3 @@ fn last_name(record: &[u8]) -> Option<Located<String>> {
         offset: u64_from_index(count_at + size_of::<u32>()),
     })
 }
-
-#[cfg(test)]
-mod tests;

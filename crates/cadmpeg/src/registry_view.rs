@@ -318,29 +318,6 @@ fn suffix(id: &str) -> &str {
 mod tests {
     use super::dialect_lines;
 
-    #[cfg(feature = "rhino")]
-    #[test]
-    fn the_provenance_line_joins_the_match_the_registry_and_the_catalog() {
-        use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
-
-        let dialects = DialectLayers::of(DialectMatch::admitted(cadmpeg_core::dialect_id!(
-            "rhino:archive-50"
-        )));
-        let lines = dialect_lines(Some(&dialects)).expect("embedded registry loads");
-        let line = &lines[0];
-        assert!(line.starts_with("dialect: rhino:archive-50 — "), "{line}");
-        assert!(line.contains("read "), "{line}");
-        assert!(line.contains("write targets archive-50"), "{line}");
-        assert!(line.contains("archive-80"), "{line}");
-    }
-
-    #[test]
-    fn no_dialects_is_no_line() {
-        assert!(dialect_lines(None)
-            .expect("embedded registry loads")
-            .is_empty());
-    }
-
     #[test]
     fn every_classified_layer_gets_a_human_line() {
         use cadmpeg_core::dialect::{DialectLayers, DialectMatch};

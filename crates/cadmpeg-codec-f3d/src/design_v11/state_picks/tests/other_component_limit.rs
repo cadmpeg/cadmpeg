@@ -24,7 +24,6 @@ fn place(key: &str) -> DesignOccurrencePlace {
     }
 }
 
-/// Resolve an Extrude to operand 101, whose limit face is face 7 of another
 /// component. The pick has the witness of the face where `reached`. The operand
 /// keeps the faces `own` of the component of the Extrude.
 fn resolved(reached: bool, own: Vec<i64>) -> (Picked, usize) {

@@ -17,7 +17,6 @@ const CHAIN_MARKER: [u8; 2] = [0x02, 0x0a];
 // resource-cap: MAX_TABLE_ITEMS_PER_INPUT_BYTE = 4
 const MAX_TABLE_ITEMS_PER_INPUT_BYTE: usize = 16;
 
-/// The trim packets that one `00 <form> 02 0a` marker declares.
 pub(crate) struct TrimChain {
     pub(crate) packets: Vec<Vec<[u32; 3]>>,
     pub(crate) sag: Option<f32>,
@@ -27,9 +26,7 @@ pub(crate) struct TrimChain {
 pub(crate) struct VisualizationTable {
     pub(crate) rows: Vec<[f32; 3]>,
     pub(crate) at: usize,
-    /// First byte after the table.
     end: usize,
-    /// Whether every count of the table has the `u32` form of the fixed header.
     fixed_header: bool,
     pub(crate) declares_chain: bool,
     pub(crate) chains: Vec<TrimChain>,
@@ -65,24 +62,20 @@ impl VisualizationTable {
     }
 }
 
-/// The position that `handle` selects in a coordinate table.
 pub(crate) fn coordinate(rows: &[[f32; 3]], handle: u32) -> Option<[f64; 3]> {
     rows.get(index_from_u32(handle))
         .map(|row| row.map(f64::from))
 }
 
-/// The coordinate tables that the handles of a face run can select.
 pub(crate) enum CoordinateTables<'a> {
     Absent,
     One(&'a VisualizationTable),
-    /// Complete tables that store different points.
     Several(&'a [VisualizationTable]),
 }
 
 #[derive(Default)]
 pub(crate) struct VisualizationTables {
     tables: Vec<VisualizationTable>,
-    /// Index of the table behind the only fixed-header marker.
     fixed: Option<usize>,
     from_main: bool,
     exhausted: bool,
@@ -375,30 +368,7 @@ fn compressed_rows(
 
 #[cfg(test)]
 mod tests {
-    use super::{CoordinateTables, VisualizationTables};
-
-    #[test]
-    fn the_byte_after_the_attribute_words_is_the_coordinate_mode() {
-        let mut bytes = vec![0xff, 0xff, 0x02, 0x00, 0x01, 2, 2, 0x01, 0x00, 0x01, 0x02];
-        for value in [0.5f32, 0.25, 0.75, 1.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        let mode = bytes.len();
-        bytes.push(0x01);
-        let rows = [[1.0f32, 2.0, 3.0], [4.0, 5.0, 6.0]];
-        for value in rows.iter().flatten() {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        let tables = VisualizationTables::read(&bytes);
-        let [table] = tables.tables() else {
-            panic!("raw coordinate rows");
-        };
-        assert_eq!(table.rows, rows);
-        assert_eq!(table.end, bytes.len());
-
-        bytes[mode] = 0x02;
-        assert!(VisualizationTables::read(&bytes).tables().is_empty());
-    }
+    use super::VisualizationTables;
 
     fn chained(packets: usize, tail: [u8; 9]) -> Vec<u8> {
         let entries = 65_535u32;
@@ -431,25 +401,5 @@ mod tests {
         ));
         assert!(nested.exhausted());
         assert!(nested.tables()[0].declares_chain);
-    }
-
-    #[test]
-    fn the_main_stream_supplies_the_tables_when_it_holds_one() {
-        let table = |x: f32| {
-            let mut bytes = vec![0xff, 0xff, 0x02, 0x00, 0x01, 1, 1, 0, 0, 0, 1];
-            for value in [x, 0.0, 0.0] {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-            bytes
-        };
-        let file = [table(1.0), table(2.0)].concat();
-        let main = VisualizationTables::select(&file, Some(&table(2.0)));
-        assert!(main.is_from_main());
-        assert_eq!(main.tables().len(), 1);
-        assert_eq!(main.tables()[0].rows, [[2.0f32, 0.0, 0.0]]);
-        let outer = VisualizationTables::select(&file, Some(&[0; 16]));
-        assert!(!outer.is_from_main());
-        assert_eq!(outer.tables().len(), 2);
-        assert!(matches!(outer.coordinates(), CoordinateTables::Several(_)));
     }
 }

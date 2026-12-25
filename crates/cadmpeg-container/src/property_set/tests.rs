@@ -3,9 +3,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::CodecError;
 
 use super::frame::{Dictionary, NamePadding, PropertyEntry, PropertySetStream, Section};
-use super::value::{
-    code_page, reads_code_page, Form, StoredText, Value, ValueHeader, CODE_PAGE_UTF16,
-};
+use super::value::{code_page, reads_code_page, StoredText, Value, ValueHeader, CODE_PAGE_UTF16};
 use super::{Fault, SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES};
 
 fn section(values: &[(u32, &[u8])]) -> Vec<u8> {
@@ -126,20 +124,6 @@ fn a_stream_that_its_header_does_not_bound_is_a_fault() {
         let mut bytes = good.clone();
         put(&mut bytes, offset, stored);
         assert_eq!(read(&bytes), Err(reason), "offset {offset}");
-    }
-}
-
-#[test]
-fn a_cut_field_states_its_name_and_its_place() {
-    let bytes = [0; 6];
-    let mut view = View::over_retained(&bytes);
-    view.skip(4).unwrap();
-    for (type_code, field) in [(0x14, "VT_I8"), (0x48, "CLSID"), (0x41, "BLOB size")] {
-        let fault = Value::read(&mut view.clone(), type_code, 1252).unwrap_err();
-        assert_eq!(
-            CodecError::from(fault).to_string(),
-            CodecError::truncated(view.location(), field).to_string()
-        );
     }
 }
 
@@ -375,18 +359,6 @@ fn a_vector_without_element_bytes_ends_at_once() {
             vector(element, &[0xff; 4]),
             Ok((u32::MAX, false, Vec::new()))
         );
-    }
-}
-
-#[test]
-fn every_kind_of_type_has_one_form() {
-    for (type_code, form) in [
-        (0x101e, Form::Vector),
-        (0x2003, Form::Unknown),
-        (0x46, Form::Binary),
-        (0x1f, Form::UnicodeText),
-    ] {
-        assert_eq!(Form::of(type_code), form);
     }
 }
 

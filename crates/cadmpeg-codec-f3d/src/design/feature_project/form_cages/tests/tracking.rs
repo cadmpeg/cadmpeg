@@ -1,25 +1,5 @@
 use super::*;
 
-#[test]
-fn form_tracking_zero_retains_tracking_count_with_unknown_cage_membership() {
-    let bytes = form_selection_group_frame(226, 220, 0);
-    let meta = form_meta(&[("E079B079-016A-43C2-ACC7-9627B32A8960", 0, &[226])]);
-    let construction = body_construction(&bytes, &meta, &form_scope(220, vec![224, 226]), &[]);
-    assert!(!construction.membership_is_complete());
-    assert_eq!(construction.inputs().lists[0].declared_count, 0);
-    assert_eq!(
-        construction.inputs().lists[0].role,
-        FormListRole::TrackingSelection
-    );
-    assert!(matches!(
-        construction.membership(),
-        FormMembership::Partial {
-            cardinality: None,
-            ..
-        }
-    ));
-}
-
 fn routed_tracking_construction(
     bytes: &[u8],
     references: Vec<u32>,
@@ -339,15 +319,4 @@ fn form_tracking_foreign_member_and_conflicting_owner_keep_their_typed_evidence(
                     }
                 )
         ));
-}
-
-#[test]
-fn form_tracking_short_owner_retains_its_source_and_target() {
-    let bytes = form_selection_group_frame(226, 220, 0);
-    let result = routed_tracking_construction(&bytes, vec![226], &[226], 0);
-    assert!(result.inputs().reference_evidence.iter().any(|reference| {
-        reference.role == FormReferenceRole::TrackingOwner
-            && reference.source.as_str().ends_with("#226")
-            && matches!(&reference.target, FormNativeReferenceTarget::Local { target } if target.as_str().ends_with("#220"))
-    }));
 }

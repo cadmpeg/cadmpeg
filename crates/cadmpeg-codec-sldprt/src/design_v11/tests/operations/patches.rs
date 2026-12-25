@@ -18,7 +18,6 @@ fn edge() -> WalkedEntity {
     WalkedEntity::Edge(vec![side(1), side(2)])
 }
 
-/// The fill surface whose object holds `contacts` and then the list `constraints`.
 fn filled(contacts: &[(Option<WalkedEntity>, u32)], constraints: Option<WalkedEntity>) -> Patch {
     let ir = part_with_history(
         br#"<Keywords Name="Part"><Feature Name="Sheet1" id="7"/><Feature Name="Fill1" id="9"/></Keywords>"#,
@@ -83,7 +82,6 @@ fn a_fill_surface_meets_each_curve_with_the_condition_of_its_contact() {
     assert_eq!(patch.passing, None);
 }
 
-/// A curve without a name leaves only its own segment unread.
 #[test]
 fn a_fill_surface_keeps_the_curves_beside_one_that_is_unread() {
     let patch = filled(&[(None, 0), (Some(edge()), 0x10)], Some(edge()));

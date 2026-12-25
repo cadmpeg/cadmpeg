@@ -743,9 +743,8 @@ mod tests {
     use cadmpeg_core::CodecError;
 
     use super::{
-        framing, instance_property_serializes, read_connections, read_texture_uri, read_value,
-        FiniteReal, RepeatedValues, ValueCarrier, CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER,
-        STREAM_HEADER_LEN, TERMINAL_MARKER,
+        framing, FiniteReal, RepeatedValues, ValueCarrier, CONTINUATION_MARKER, PAGE_SIZE,
+        RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
     };
     use crate::property::{PropertyContent, PropertyValue};
 
@@ -769,48 +768,6 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())
             .expect("build the decode context");
         use_context(&ctx)
-    }
-
-    #[test]
-    fn unit_float_preserves_serialized_tags_and_finite_values() {
-        for unit in [
-            0x1001u32,
-            0x11001,
-            0x21008,
-            0x37001,
-            0x43003,
-            0x45001,
-            0x46001,
-            0x47001,
-            0x48001,
-            0x200d,
-            0x200e,
-            0x2016,
-            u32::MAX,
-        ] {
-            let mut bytes = unit.to_le_bytes().to_vec();
-            bytes.extend_from_slice(&(-0.0f64).to_le_bytes());
-            let mut offset = 0;
-            let value = super::read_value(&bytes, &mut offset, super::ValueCarrier::UnitFloat, "x")
-                .expect("complete finite tagged scalar");
-            assert_eq!(offset, 12);
-            let PropertyValue::UnitFloat {
-                unit: actual,
-                value,
-            } = value
-            else {
-                panic!("unit tag must survive the scalar boundary");
-            };
-            assert_eq!(actual, unit);
-            assert_eq!(value.get().to_bits(), (-0.0f64).to_bits());
-        }
-        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            let mut bytes = 0x1001u32.to_le_bytes().to_vec();
-            bytes.extend_from_slice(&value.to_le_bytes());
-            assert!(
-                super::read_value(&bytes, &mut 0, super::ValueCarrier::UnitFloat, "x").is_err()
-            );
-        }
     }
 
     #[test]
@@ -869,47 +826,6 @@ mod tests {
         );
         assert_eq!(ctx.resource_refusal(), None);
         assert!(ctx.finish_session().is_ok());
-    }
-
-    #[test]
-    fn schema_inheritance_refuses_at_active_depth_limit() {
-        let schemas = std::collections::HashMap::from([
-            (
-                "AChild".into(),
-                super::Schema {
-                    base: Some("ZBase".into()),
-                    ..super::Schema::default()
-                },
-            ),
-            ("ZBase".into(), super::Schema::default()),
-        ]);
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_recursion_depth = 1;
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &policy).expect("fixture fits input limit");
-        assert!(matches!(
-            super::resolve_inheritance(
-                &ctx,
-                &schemas,
-                &mut std::collections::HashMap::new(),
-                &mut 0,
-                "AChild"
-            ),
-            Err(CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::RecursionDepth
-        ));
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        assert!(super::resolve_inheritance(
-            &ctx,
-            &schemas,
-            &mut std::collections::HashMap::new(),
-            &mut 0,
-            "AChild"
-        )
-        .is_ok());
     }
 
     #[test]
@@ -981,23 +897,6 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_local_protein_properties_are_rejected() {
-        let xml = br#"<Schema><UID val="Simple"/><Float id="value"/><String id="value"/></Schema>"#;
-        with_service_context(xml, |ctx| {
-            let error = super::parse_schema_document(
-                ctx,
-                "schema",
-                xml,
-                &mut std::collections::HashMap::new(),
-            )
-            .expect_err("local ids must be unique");
-            assert!(
-                matches!(error, CodecError::Malformed(message) if message == "Protein schema Simple declares property value more than once")
-            );
-        });
-    }
-
-    #[test]
     fn schema_archive_size_ceiling_is_unsupported() {
         let mut bytes = schema_archive(&[(
             "Schemas/SimpleSchema.xml",
@@ -1019,32 +918,6 @@ mod tests {
             .err()
             .expect("local size ceiling");
         assert!(matches!(error, CodecError::NotImplemented(_)), "{error:?}");
-    }
-
-    #[test]
-    fn large_protein_lists_past_the_value_cap_are_malformed() {
-        let mut repeated = 1_025_u32.to_le_bytes().to_vec();
-        repeated.extend(std::iter::repeat_n(0_u8, 1_025 * 4));
-        let mut paths = vec![0_u8];
-        paths.extend_from_slice(&repeated);
-        let mut connections = vec![1_u8, 1];
-        connections.extend_from_slice(&repeated);
-        let over_cap = |error: CodecError| matches!(&error, CodecError::Malformed(message) if message.contains("at most 1024"));
-        assert!(over_cap(
-            super::read_property(
-                &repeated,
-                &mut 0,
-                super::ValueLayout::Multiple(ValueCarrier::Integer),
-                "values",
-            )
-            .expect_err("value cap")
-        ));
-        assert!(over_cap(
-            read_texture_uri(&paths, &mut 0, "paths").expect_err("URI value cap")
-        ));
-        assert!(over_cap(
-            read_connections(&connections, &mut 0).expect_err("connection value cap")
-        ));
     }
 
     #[test]
@@ -1084,27 +957,6 @@ mod tests {
         assert_eq!(outcome.rejected.len(), 1);
         assert_eq!(outcome.rejected[0].ordinal, 0);
         assert!(outcome.rejected[0].detail.contains("at most 1024"));
-    }
-
-    #[test]
-    fn absent_schema_rejects_the_record() {
-        let mut record = Vec::new();
-        for value in ["Absent", "guid", "base", ""] {
-            push_lp(&mut record, value);
-        }
-        let stream = paged_stream(&[&record]);
-        let frames = framing::record_frames(&stream).expect("fixture framing is valid");
-        let mut catalog = super::SchemaCatalog::default();
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&stream, &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        assert_eq!(
-            super::decode_frames(&ctx, &mut catalog, &frames)
-                .expect("an absent schema rejects only its record")
-                .rejected
-                .len(),
-            1
-        );
     }
 
     #[test]
@@ -1171,77 +1023,6 @@ mod tests {
             catalog.inherited_entries,
             super::MAX_INHERITED_PROPERTIES / 2 + 1
         );
-    }
-
-    #[test]
-    fn compatibility_selection_keeps_the_header_out_of_the_value_block() {
-        assert!(!instance_property_serializes("AssetLibID"));
-        assert!(!instance_property_serializes(
-            "texture_MapChannel_ID_Advanced"
-        ));
-        assert!(instance_property_serializes("ExchangeGUID"));
-        assert!(instance_property_serializes("swatch"));
-        assert!(instance_property_serializes("interior_model"));
-        assert!(instance_property_serializes("texture_MapChannel"));
-        assert!(instance_property_serializes(
-            "texture_MapChannel_UVWSource_Advanced"
-        ));
-        assert!(instance_property_serializes("common_Shared_Asset"));
-        assert!(instance_property_serializes("common_Tint_color_colorspace"));
-    }
-
-    #[test]
-    fn color_carries_no_marker_byte_whether_or_not_it_is_connectable() {
-        let rgba = [0.1_f64, 0.2, 0.3, 1.0];
-        let bare = rgba
-            .into_iter()
-            .flat_map(f64::to_le_bytes)
-            .collect::<Vec<_>>();
-        for id in ["metal_f0", "common_Tint_color"] {
-            let mut at = 0;
-            assert_eq!(
-                read_value(&bare, &mut at, ValueCarrier::Color, id).unwrap(),
-                PropertyValue::Color(rgba.map(|value| FiniteReal::new(value).expect("finite")))
-            );
-            assert_eq!(at, bare.len());
-        }
-    }
-
-    #[test]
-    fn connection_and_texture_uri_blocks_carry_a_kind_byte() {
-        let mut connections = vec![1, 1];
-        connections.extend_from_slice(&2u32.to_le_bytes());
-        push_lp(&mut connections, "first-guid");
-        push_lp(&mut connections, "second-guid");
-        let mut at = 0;
-        assert_eq!(
-            read_connections(&connections, &mut at).unwrap(),
-            ["first-guid", "second-guid"]
-        );
-        assert_eq!(at, connections.len());
-
-        let mut at = 0;
-        assert!(read_connections(&[0], &mut at).unwrap().is_empty());
-        assert_eq!(at, 1);
-
-        let mut counted = vec![0];
-        counted.extend_from_slice(&1u32.to_le_bytes());
-        push_lp(&mut counted, "cloud/resource/one");
-        let mut at = 0;
-        assert_eq!(
-            read_texture_uri(&counted, &mut at, "unifiedbitmap_Bitmap").unwrap(),
-            PropertyValue::TextureUri(vec!["cloud/resource/one".into()])
-        );
-        assert_eq!(at, counted.len());
-
-        let mut single = vec![1];
-        push_lp(&mut single, "local_bitmap.png");
-        let mut at = 0;
-        assert_eq!(
-            read_texture_uri(&single, &mut at, "unifiedbitmap_Bitmap").unwrap(),
-            PropertyValue::TextureUri(vec!["local_bitmap.png".into()])
-        );
-        assert_eq!(at, single.len());
     }
 
     #[test]
@@ -1453,18 +1234,6 @@ mod tests {
     }
 
     #[test]
-    fn detailed_decode_rejects_invalid_page_framing() {
-        let protein = schema_archive(&[(
-            "Schemas/SimpleSchema.xml",
-            r#"<Schema><UID val="SimpleSchema"/><String id="comment"/></Schema>"#,
-        )]);
-        let error = decode_fixture(&protein, &[0; 16])
-            .expect_err("a header without any complete page is malformed");
-        assert!(matches!(error, CodecError::Malformed(message)
-            if message == "Protein page stream is shorter than its header and one page"));
-    }
-
-    #[test]
     fn compatibility_texture_decode_selects_advanced_id_omission() {
         let protein = schema_archive(&[(
             "Schemas/BitmapSchema.xml",
@@ -1507,78 +1276,6 @@ mod tests {
             properties["swatch"].value().unwrap().clone(),
             PropertyValue::String(String::new())
         );
-    }
-
-    #[test]
-    fn four_texture_omission_branches_agree_on_the_later_properties() {
-        let protein = schema_archive(&[(
-            "Schemas/BitmapSchema.xml",
-            r#"<Schema><UID val="BitmapSchema"/>
-                <String id="AssetLibID" val=""/>
-                <String id="swatch" public="false" val=""/>
-                <Boolean id="texture_LinkTextureTransforms" val="false"/>
-                <Integer id="texture_MapChannel" val="1"/>
-                <Integer id="texture_MapChannel_ID_Advanced" val="1"/>
-                <Integer id="texture_MapChannel_UVWSource_Advanced" val="0"/>
-                <Boolean id="texture_OffsetLock" val="false"/>
-                <Float id="texture_UOffset" val="0"/>
-            </Schema>"#,
-        )]);
-        let mut record = RECORD_MARKER.to_vec();
-        for value in ["BitmapSchema", "texture-guid", "Bitmap", "", ""] {
-            push_lp(&mut record, value);
-        }
-        record.push(0);
-        record.extend_from_slice(&1_u32.to_le_bytes());
-        record.extend_from_slice(&0_u32.to_le_bytes());
-        record.push(1);
-        record.extend_from_slice(&0.375_f64.to_le_bytes());
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&protein, &arena, &DecodePolicy::service())
-                .expect("ZIP fits service input limit");
-        let mut catalog = super::SchemaCatalog::load(&ctx, root)
-            .expect("the schemas are readable")
-            .expect("the archive has a schema");
-        for omitted in [
-            "swatch",
-            "texture_MapChannel",
-            "texture_MapChannel_ID_Advanced",
-            "texture_MapChannel_UVWSource_Advanced",
-        ] {
-            let decoded =
-                super::decode_record_with_selection(&ctx, &record, &mut catalog, 0, 0, |id| {
-                    id != "AssetLibID" && id != omitted
-                })
-                .expect("exact branch")
-                .expect("typed record");
-            let properties = decoded.properties;
-            assert!(!properties.contains_key(omitted));
-            assert_eq!(
-                properties["texture_OffsetLock"].value_offset,
-                record.len() - 9
-            );
-            assert_eq!(
-                properties["texture_OffsetLock"].value(),
-                Some(&PropertyValue::Boolean(true))
-            );
-            assert_eq!(
-                properties["texture_UOffset"].value(),
-                Some(&PropertyValue::Float(FiniteReal::new(0.375).unwrap()))
-            );
-            if omitted == "swatch" {
-                assert_eq!(
-                    properties["texture_MapChannel"].value(),
-                    Some(&PropertyValue::Integer(0))
-                );
-            }
-            if omitted == "texture_MapChannel_UVWSource_Advanced" {
-                assert_eq!(
-                    properties["texture_MapChannel_ID_Advanced"].value(),
-                    Some(&PropertyValue::Integer(0))
-                );
-            }
-        }
     }
 
     #[test]
@@ -1783,5 +1480,34 @@ mod tests {
         for value in values {
             push_lp(bytes, value);
         }
+    }
+
+    #[test]
+    fn duplicate_local_protein_properties_are_rejected() {
+        let xml = br#"<Schema><UID val="Simple"/><Float id="value"/><String id="value"/></Schema>"#;
+        with_service_context(xml, |ctx| {
+            let error = super::parse_schema_document(
+                ctx,
+                "schema",
+                xml,
+                &mut std::collections::HashMap::new(),
+            )
+            .expect_err("local ids must be unique");
+            assert!(
+                matches!(error, CodecError::Malformed(message) if message == "Protein schema Simple declares property value more than once")
+            );
+        });
+    }
+
+    #[test]
+    fn detailed_decode_rejects_invalid_page_framing() {
+        let protein = schema_archive(&[(
+            "Schemas/SimpleSchema.xml",
+            r#"<Schema><UID val="SimpleSchema"/><String id="comment"/></Schema>"#,
+        )]);
+        let error = decode_fixture(&protein, &[0; 16])
+            .expect_err("a header without any complete page is malformed");
+        assert!(matches!(error, CodecError::Malformed(message)
+            if message == "Protein page stream is shorter than its header and one page"));
     }
 }

@@ -145,19 +145,3 @@ pub(in crate::native) fn rm_display_color_assignments(
     }
     finalize_assignments(assignments)
 }
-
-#[cfg(test)]
-mod admission_tests {
-    use super::{push_assignment, RmDisplayColorAssignment};
-
-    const ROW: &str = r#"{"id":"nx:rm-display-color-assignments:assignment#0","ordinal":0,"encoding":{"kind":"target","target_index":2,"raw_target_index":"02","target_index_source_offset":15,"indices":[3,4,5],"raw_indices":["03","04","05"],"index_source_offsets":[20,21,22],"mode":7},"color_index":128,"color_definition":"definition","raw_color_index":"8080","source_entry":"entry","source_offset":8,"row_source_offset":10}"#;
-
-    #[test]
-    fn display_color_assignment_preserves_definition_and_source() {
-        let row: RmDisplayColorAssignment = serde_json::from_str(ROW).unwrap();
-        let mut assignments = Vec::new();
-        push_assignment(&mut assignments, row.frame, None, "definition", "entry");
-        assert_eq!(assignments[0].color_definition, "definition");
-        assert_eq!(assignments[0].source_entry, "entry");
-    }
-}

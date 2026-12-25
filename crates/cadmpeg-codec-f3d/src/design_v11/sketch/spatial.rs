@@ -263,8 +263,6 @@ const fn class(geometry: &Geometry) -> Option<EntityClass> {
     }
 }
 
-/// The one point entity at each end of a line, of those whose records name
-/// the record of the line.
 fn line_ends<'a>(
     stored: &Stored<'a>,
     scope: &Scope<'_>,
@@ -305,11 +303,9 @@ fn line_ends<'a>(
     ends
 }
 
-/// The entities of one spatial sketch.
 struct Places<'a> {
     classes: HashMap<&'a SpatialSketchEntityId, EntityClass>,
     line_ends: HashMap<(&'a SpatialSketchEntityId, CurvePoint), &'a SpatialSketchEntityId>,
-    /// The one entity that each record states.
     records: HashMap<&'a str, Option<&'a SpatialSketchEntityId>>,
 }
 

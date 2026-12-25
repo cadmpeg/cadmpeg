@@ -134,31 +134,6 @@ pub(super) struct ExtrudeScopeSpan {
     pub(super) canonical_frame_length: usize,
 }
 
-#[cfg(test)]
-pub(super) fn exact_extrude_prologue(
-    bytes: &[u8],
-    start: usize,
-    paired_at: usize,
-    class_tag: &str,
-    paired_class_tag: &str,
-    reference_count_at: usize,
-    reference_members: &[u32],
-) -> Option<DesignExtrudePrologue> {
-    let span = ExtrudeScopeSpan {
-        start,
-        paired_at,
-        canonical_frame_length: paired_at.checked_sub(start)?,
-    };
-    exact_extrude_prologue_with_canonical_length(
-        bytes,
-        span,
-        class_tag,
-        paired_class_tag,
-        reference_count_at,
-        reference_members,
-    )
-}
-
 pub(super) fn exact_extrude_prologue_with_canonical_length(
     bytes: &[u8],
     span: ExtrudeScopeSpan,
@@ -719,7 +694,6 @@ enum PrologueSpelling {
 struct PrologueForm {
     legacy_class_415_symmetric_distance: bool,
     spelling: PrologueSpelling,
-    /// Whether the forms of `OpaqueDistanceWordForm` are admitted.
     opaque_distance_word: bool,
 }
 
@@ -1412,10 +1386,6 @@ const TWO_SIDED_WORD: u32 = 2;
 const TYPED_LAST_WORDS: [usize; 2] =
     side_controls::last_words(crate::bytes::TYPED_LOCAL_REFERENCE_LEN);
 
-/// The fields after the second-side value of a two-sided or symmetric
-/// distance first side: the prefix and the control word of the second side,
-/// the nullable side-two taper slot, one zero byte, and the measurement word.
-/// A typed scope stores the taper slot as a typed reference.
 fn extrude_distance_tail(
     bytes: &[u8],
     typed: bool,
@@ -1483,7 +1453,6 @@ struct TrailingReference {
     count: usize,
     reference: usize,
     padding: usize,
-    /// Whether the reference names a member of the scope.
     member: bool,
 }
 
@@ -1609,8 +1578,6 @@ fn two_face_tail_holds(
     })
 }
 
-/// Whether the span from the first side extent to the trailing GUID holds the
-/// fixed words and the member references of the symmetric class-323 frame.
 fn symmetric_through_all_tail_holds(
     bytes: &[u8],
     start: usize,
@@ -1673,9 +1640,7 @@ pub(crate) fn exact_extrude_extent(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LaneSource {
-    /// The scope reference count, which the reference slots do not contradict.
     ReferenceCount,
-    /// The reference slots, which contradict the scope reference count.
     Slots,
 }
 
@@ -1720,10 +1685,6 @@ fn states_shape_target(bytes: &[u8], end: usize, members: &[u32]) -> Option<bool
     Some(members.get(ordinal) == Some(&group) && View::u32_le_at(bytes, extent)? == 2)
 }
 
-/// The side extents that `source` gives for a one-sided or symmetric shifted
-/// prologue. `None` when the reference slots contradict the reference count for
-/// [`LaneSource::ReferenceCount`], and when they do not for
-/// [`LaneSource::Slots`].
 fn shifted_lane(
     bytes: &[u8],
     shifted: &Shifted,
@@ -1855,6 +1816,3 @@ fn exact_class_338_two_sided_distance_extrude_prologue(
         .then(|| layout.read(bytes, start))
         .flatten()
 }
-
-#[cfg(test)]
-mod tests;

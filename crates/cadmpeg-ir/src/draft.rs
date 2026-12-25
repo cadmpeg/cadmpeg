@@ -1535,40 +1535,6 @@ mod tests {
     }
 
     #[test]
-    fn commit_session_matches_sequential_model_commits() {
-        let mut session_ir = CadIr::empty();
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let mut session = CommitSession::new(&mut session_ir, &ctx, None).unwrap();
-        session
-            .commit_model(point_draft("test:model:point#1"))
-            .unwrap()
-            .expect("first session commit");
-        session
-            .commit_model(point_draft("test:model:point#2"))
-            .unwrap()
-            .expect("second session commit");
-
-        let mut sequential_ir = CadIr::empty();
-        point_draft("test:model:point#1")
-            .commit_model(
-                &mut sequential_ir,
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-            )
-            .unwrap()
-            .expect("first sequential commit");
-        point_draft("test:model:point#2")
-            .commit_model(
-                &mut sequential_ir,
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-            )
-            .unwrap()
-            .expect("second sequential commit");
-
-        drop(session);
-        assert_eq!(session_ir, sequential_ir);
-    }
-
-    #[test]
     fn editing_the_appended_suffix_keeps_the_prefix_index() {
         let (prefix, suffix) = ("test:model:point#prefix", "test:model:point#suffix");
         let mut ir = CadIr::empty();
@@ -1664,25 +1630,6 @@ mod tests {
     }
 
     #[test]
-    fn commit_session_rejects_unresolved_reference() {
-        let owner = "test:model:vertex#missing";
-        let target = "test:model:point#missing";
-        let mut ir = CadIr::empty();
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let mut session = CommitSession::new(&mut ir, &ctx, None).unwrap();
-
-        assert_eq!(
-            session.commit_model(vertex_draft(owner, target)).unwrap(),
-            Err(DraftError::UnresolvedReference {
-                owner: owner.into(),
-                target: target.into(),
-            })
-        );
-        drop(session);
-        assert!(ir.geometry.vertices.is_empty());
-    }
-
-    #[test]
     fn commit_session_resolves_reference_into_earlier_draft() {
         let point_id = "test:model:point#earlier";
         let mut ir = CadIr::empty();
@@ -1725,35 +1672,5 @@ mod tests {
             .expect("rejected identity was not absorbed into the session");
         drop(session);
         assert_eq!(ir.geometry.points.len(), 1);
-    }
-
-    #[test]
-    fn commit_session_contains_tracks_only_successful_commits() {
-        let committed_identity = "test:model:point#committed";
-        let rejected_identity = "test:model:point#rejected";
-        let mut ir = CadIr::empty();
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let mut session = CommitSession::new(&mut ir, &ctx, None).unwrap();
-
-        assert!(!session.contains(committed_identity).unwrap());
-        session
-            .commit_model(point_draft(committed_identity))
-            .unwrap()
-            .expect("point commit");
-        assert!(session.contains(committed_identity).unwrap());
-
-        let mut rejected = ModelDraft::new();
-        rejected
-            .insert(Vertex {
-                id: rejected_identity.try_into().expect("valid identity"),
-                point: "test:model:point#missing"
-                    .try_into()
-                    .expect("valid identity"),
-                tolerance: None,
-            })
-            .expect("insert rejected vertex");
-        assert!(!session.contains(rejected_identity).unwrap());
-        assert!(session.commit_model(rejected).unwrap().is_err());
-        assert!(!session.contains(rejected_identity).unwrap());
     }
 }

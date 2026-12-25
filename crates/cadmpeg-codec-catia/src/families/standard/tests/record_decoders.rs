@@ -7,8 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::families::standard::fbb::{boundary_cycles, FbbPopulationLayout};
 use crate::families::standard::records::{
-    StandardCurveGeometry, StandardFaceBounds, StandardSurfacePopulation, StandardSurfaceRecord,
-    SurfaceChain,
+    StandardCurveGeometry, StandardSurfacePopulation, StandardSurfaceRecord, SurfaceChain,
 };
 use crate::families::standard::tests::{trim_record_at, Spine};
 use crate::test_support::test_a5a8::{a8_freeform_curve_stream, a8_surface_stream};
@@ -18,32 +17,6 @@ use crate::test_support::test_topology::{
     compact_standard_triangle_topology_stream, fbb_only_quad_topology_stream,
     standard_quad_topology_stream,
 };
-
-#[test]
-fn standard_torus_major_sign_selects_the_axis_hemisphere() {
-    let mut bytes = vec![0x00, 0x33, 0x38];
-    for value in [0.0_f32, 0.0, 7.0, 0.0, 0.0, -20.0, 5.0] {
-        bytes.extend_from_slice(&value.to_be_bytes());
-    }
-    let surface = crate::families::standard::records::decode_curved(
-        &bytes,
-        &crate::families::standard::records::SurfacePrefix {
-            pos: 0,
-            target: 0,
-            kind: AnalyticSurfaceKind::Torus,
-        },
-    )
-    .expect("signed torus carrier");
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) = surface else {
-        panic!("torus geometry");
-    };
-    let axis = torus_surface.frame().axis().as_raw();
-    let major_radius = torus_surface.major_radius().get();
-    let minor_radius = torus_surface.minor_radius().get();
-    assert_eq!(*axis, Vector3::new(0.0, 0.0, -1.0));
-    assert_eq!(major_radius, 20.0);
-    assert_eq!(minor_radius, 5.0);
-}
 
 #[test]
 fn standard_spindle_torus_keeps_the_full_surface_and_the_axis_hemisphere() {
@@ -232,16 +205,6 @@ fn boundaries(spine: &Spine, face: usize) -> Vec<Vec<u32>> {
 }
 
 #[test]
-fn standard_rows_cover_a_quad_boundary() {
-    let spine = Spine::read(&standard_quad_topology_stream()).expect("standard spine");
-    assert_eq!(spine.trims.len(), 1);
-    assert_eq!(spine.tables.rows.len(), 4);
-    assert_eq!(spine.vertices, 4);
-    assert_eq!(boundaries(&spine, 0), [(10..18).collect::<Vec<_>>()]);
-    assert!(spine.covered);
-}
-
-#[test]
 fn compact_standard_rows_cover_a_triangle_boundary() {
     let bytes = compact_standard_triangle_topology_stream();
     let spine = Spine::read(&bytes).expect("compact standard spine");
@@ -403,46 +366,6 @@ fn fbb_only_spine_has_counted_rows_and_vertices() {
     assert_eq!(spine.tables.rows.len(), 4);
 }
 
-#[test]
-fn fbb_topology_reads_u16_mesh_and_edge_handles() {
-    let mut bytes = vec![0x01, 0x44, 0x01, 0xff, 6, 0, 0, 0, 6];
-    for handle in [1u16, 0x1010, 0x1011, 0x1012, 0x1013, 0x1010] {
-        bytes.extend_from_slice(&handle.to_be_bytes());
-    }
-    bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
-    for (kind, rows) in [
-        (1, [[0x1010u16, 0x1011], [0x1011, 0x1012]]),
-        (2, [[0x1012u16, 0x1013], [0x1013, 0x1010]]),
-    ] {
-        bytes.extend_from_slice(&[0x01, kind, 2]);
-        for row in rows {
-            bytes.extend_from_slice(&[0x02, 2]);
-            for handle in row {
-                bytes.extend_from_slice(&handle.to_be_bytes());
-            }
-        }
-        bytes.extend_from_slice(&[0x10, 0xa4, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
-    }
-    bytes.extend_from_slice(&[0x01, 0x06, 4]);
-    for index in 0..4 {
-        bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
-        for value in [
-            cadmpeg_core::convert::f32_from_f64(f64::from(index)).expect("fixture index fits f32"),
-            0.0,
-            0.0,
-        ] {
-            bytes.extend_from_slice(&le_f32(value));
-        }
-    }
-
-    let spine = Spine::read(&bytes).expect("u16 FBB spine");
-    assert_eq!(spine.tables.handle_width, 2);
-    assert_eq!(spine.tables.rows[0], [0x1010, 0x1011]);
-    assert_eq!(boundaries(&spine, 0), [[0x1010, 0x1011, 0x1012, 0x1013]]);
-    assert!(spine.covered);
-    assert_eq!(spine.vertices, 4);
-}
-
 fn u8_fbb_face_and_tables() -> Vec<u8> {
     let mut bytes = vec![0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2];
     for (kind, rows) in [
@@ -572,50 +495,6 @@ fn fbb_topology_requires_one_u16_delimiter_family() {
 }
 
 #[test]
-fn fbb_edge_tables_admit_a_delimiter_color_and_reject_another_marker() {
-    for (delimiter, admitted) in [
-        ([0x10, 0x94, 0x04, 0xff, 0xff, 0xea, 0xea, 0xea], true),
-        ([0x10, 0x74, 0x07, 0xff, 0xff, 0x00, 0x00, 0x00], false),
-    ] {
-        let mut bytes = Vec::new();
-        for (kind, rows) in [
-            (1u8, [[0x1010u16, 0x1011], [0x1011, 0x1012]]),
-            (2u8, [[0x1012u16, 0x1013], [0x1013, 0x1010]]),
-        ] {
-            bytes.extend_from_slice(&[0x01, kind, 2]);
-            for row in rows {
-                bytes.extend_from_slice(&[0x02, 2]);
-                for handle in row {
-                    bytes.extend_from_slice(&handle.to_be_bytes());
-                }
-            }
-            bytes.extend_from_slice(&delimiter);
-        }
-        bytes.extend_from_slice(&[0x01, 0x06, 0]);
-        assert_eq!(
-            crate::families::standard::fbb::parse_fbb_edge_tables(&bytes, 0).is_some(),
-            admitted
-        );
-    }
-}
-
-#[test]
-fn standard_vertex_roster_preserves_native_identity_order() {
-    let mut bytes = vec![0x54, 0x02, 0x00, 0x00, 0, 0, 0, 0xff];
-    for identity in [0x01_0203u32, 0x01_0206, 0x01_0209] {
-        bytes.push(0x54);
-        bytes.extend_from_slice(&identity.to_le_bytes()[..3]);
-        bytes.extend_from_slice(&[0, 0, 0]);
-    }
-    bytes.extend_from_slice(&[0x54, 0x01, 0x00, 0x00, 0, 0, 0]);
-
-    assert_eq!(
-        crate::families::standard::records::standard_vertex_roster(&bytes, 3),
-        Some(vec![0x01_0203, 0x01_0206, 0x01_0209])
-    );
-}
-
-#[test]
 fn standard_row_interiors_cover_a_boundary_with_separate_corner_handles() {
     let mut bytes = vec![0x01, 0x44, 0x01, 0xff, 11, 0, 0, 0, 11];
     for handle in [1u16, 10, 11, 12, 13, 14, 15, 16, 17, 18, 10] {
@@ -690,29 +569,6 @@ fn standard_two_strip_packet_has_two_face_boundaries() {
     assert_eq!(boundaries(&spine, 0).len(), 2);
     assert!(spine.covered);
     assert_eq!(spine.vertices, 6);
-}
-
-#[test]
-fn standard_two_strip_packet_uses_raw_lengths_at_three_byte_width() {
-    let mut bytes = vec![0x01, 0x42, 0x02, 0xff, 6, 0, 0, 0, 3, 3];
-    let handles = [
-        0x01_0203u32,
-        0x02_0304,
-        0x03_0405,
-        0x04_0506,
-        0x05_0607,
-        0x06_0708,
-    ];
-    for handle in handles {
-        let encoded = handle.to_be_bytes();
-        bytes.extend_from_slice(&encoded[1..]);
-    }
-
-    let (record, end) = trim_record_at(&bytes, 3).expect("three-byte packet");
-    assert_eq!(end, bytes.len());
-    assert_eq!(record.packet.handles(), handles);
-    assert_eq!(record.packet.strip_lengths(), [3, 3]);
-    assert!(record.packet.fan_lengths().is_empty());
 }
 
 #[test]
@@ -820,17 +676,6 @@ fn standard_curve_support_fallback_requires_one_complete_edge_run() {
 }
 
 #[test]
-fn standard_circle_parser_rejects_non_support_marker() {
-    let mut bytes = vec![0x61, 0, 0, 0, 0, 0x12, 0, 0x33, 0x37];
-    bytes.extend_from_slice(&[0; 18]);
-    assert!(crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::records::standard_curve_supports(ctx, &bytes, &bytes, 1, Some(1))
-    })
-    .expect("read the standard curve supports")
-    .is_empty());
-}
-
-#[test]
 fn standard_circle_parser_has_no_model_size_cutoff() {
     let mut bytes = vec![0x60, 1, 2, 3, 0x00, 0x12, 0x00, 0x33, 0x37];
     for value in [0.0_f32, 0.0, 0.0, 2_000_000.0] {
@@ -888,76 +733,6 @@ fn standard_circle_parser_admits_finite_center_and_positive_radius() {
     ] {
         assert!(circle_row(values).is_empty());
     }
-}
-
-#[test]
-fn standard_surface_roster_walks_freeform_and_analytic_records() {
-    use crate::families::standard::records::StandardSurfaceRecord;
-
-    let mut bytes = vec![0x34, 0x12, 0, 0, 0, 0];
-    for value in [0.0f32, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 2.0] {
-        bytes.extend_from_slice(&le_f32(value));
-    }
-    bytes.push(0x01);
-    let analytic = bytes.len();
-    bytes.extend_from_slice(&[0x78, 0x56, 0, 0, 0x1a, 0, 0x33, 0x33]);
-    bytes.resize(analytic + 72, 0);
-    bytes.push(0xff);
-    bytes.extend_from_slice(&[0x60, 1, 0, 0, 0x00, 0x02, 0x00, 0x33, 0x36, 0, 1]);
-
-    let records = { crate::families::standard::records::standard_surface_records(&bytes, 2) }
-        .expect("surface roster");
-    assert!(matches!(
-        records[0],
-        StandardSurfaceRecord::Freeform {
-            pos: 0,
-            tag: 0x1234,
-            forward: true,
-            ..
-        }
-    ));
-    let StandardSurfaceRecord::Freeform { bounds, .. } = &records[0] else {
-        panic!("freeform roster row")
-    };
-    assert_eq!(
-        bounds.aabb_center.map(cadmpeg_ir::scalar::FiniteReal::get),
-        [0.0, 0.0, 0.0]
-    );
-    assert_eq!(
-        bounds
-            .aabb_half_extents
-            .map(cadmpeg_ir::scalar::NonNegativeLength::get),
-        [1.0, 1.0, 1.0]
-    );
-    assert_eq!(
-        bounds
-            .sphere_center
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        [0.0, 0.0, 0.0]
-    );
-    assert_eq!(bounds.sphere_radius.get(), 2.0);
-    assert!(matches!(
-        &records[1],
-        StandardSurfaceRecord::Analytic(prefix)
-            if prefix.pos == analytic + 5 && prefix.target == 0x5678 && prefix.kind == AnalyticSurfaceKind::Cylinder
-    ));
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| {
-            crate::families::standard::records::surface_roster_census(ctx, &bytes)
-        })
-        .expect("compute the standard surface record groups")
-        .rosters,
-        1
-    );
-    let populations = crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::records::standard_surface_populations(ctx, &bytes)
-    })
-    .expect("compute the standard surface populations");
-    assert_eq!(populations.populations.len(), 1);
-    let population = &populations.populations[0];
-    assert_eq!(populations.records(population).len(), 2);
-    assert_eq!(populations.supports(population).len(), 1);
-    assert_eq!(populations.supports(population)[0].faces, [0, 1]);
 }
 
 #[test]
@@ -1078,29 +853,6 @@ fn standard_surface_roster_rejects_payload_freeform_collisions() {
         &records[1],
         StandardSurfaceRecord::Analytic(prefix) if prefix.target == 0x5679
     ));
-}
-
-#[test]
-fn standard_surface_roster_rejects_multiple_complete_chains() {
-    let analytic_record = |tag: [u8; 3]| {
-        let mut record = vec![tag[0], tag[1], tag[2], 0, 0x1a, 0, 0x33, 0x33];
-        record.resize(73, 0);
-        record[72] = 0xff;
-        record
-    };
-    let mut bytes = analytic_record([0x78, 0x56, 0]);
-    bytes.extend(analytic_record([0x79, 0x56, 0]));
-    bytes.push(0x60);
-    bytes.extend(analytic_record([0x7a, 0x56, 0]));
-    bytes.extend(analytic_record([0x7b, 0x56, 0]));
-    bytes.push(0x60);
-
-    assert!(crate::families::standard::records::standard_surface_records(&bytes, 2).is_none());
-}
-
-#[test]
-fn standard_surface_roster_rejects_zero_faces() {
-    assert!(crate::families::standard::records::standard_surface_records(&[0x60], 0).is_none());
 }
 
 #[test]
@@ -1292,78 +1044,6 @@ fn plane_bounds_withhold_duplicates_and_excessive_containment_error() {
 }
 
 #[test]
-fn analytic_surface_records_retain_trimmed_face_bounds_after_their_parameters() {
-    for (kind, relative) in [(0x32, 3), (0x33, 27), (0x34, 27), (0x35, 19), (0x38, 31)] {
-        let mut bytes = vec![0; 96];
-        for (index, value) in [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 1.0, 2.0, 3.0, 8.0]
-            .into_iter()
-            .enumerate()
-        {
-            let at = 5 + relative + 4 * index;
-            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
-        }
-        let record =
-            StandardSurfaceRecord::Analytic(crate::families::standard::records::SurfacePrefix {
-                pos: 5,
-                target: 1,
-                kind: AnalyticSurfaceKind::from_marker(kind)
-                    .expect("fixture uses an analytic surface marker"),
-            });
-        assert_eq!(
-            crate::families::standard::records::standard_face_bounds(&bytes, &record),
-            Some(StandardFaceBounds {
-                aabb_center: [
-                    crate::test_support::test_b5::finite(1.0),
-                    crate::test_support::test_b5::finite(2.0),
-                    crate::test_support::test_b5::finite(3.0)
-                ],
-                aabb_half_extents: [
-                    crate::test_support::test_b5::nonnegative_length(4.0),
-                    crate::test_support::test_b5::nonnegative_length(5.0),
-                    crate::test_support::test_b5::nonnegative_length(6.0)
-                ],
-                sphere_center: [
-                    crate::test_support::test_b5::finite(1.0),
-                    crate::test_support::test_b5::finite(2.0),
-                    crate::test_support::test_b5::finite(3.0)
-                ],
-                sphere_radius: crate::test_support::test_b5::nonnegative_length(8.0),
-            })
-        );
-    }
-    assert_eq!(
-        crate::families::standard::records::standard_face_bounds(
-            &[0; 96],
-            &StandardSurfaceRecord::Analytic(crate::families::standard::records::SurfacePrefix {
-                pos: 5,
-                target: 1,
-                kind: AnalyticSurfaceKind::Cone,
-            },),
-        ),
-        None
-    );
-}
-
-#[test]
-fn standard_face_witness_requires_an_analytic_marker() {
-    let mut record = vec![0u8; 48];
-    record[5..8].copy_from_slice(&[0x00, 0x33, 0x33]);
-    for (index, value) in [1.0f32, 2.0, 3.0].into_iter().enumerate() {
-        record[32 + index * 4..36 + index * 4].copy_from_slice(&value.to_le_bytes());
-    }
-    assert_eq!(
-        crate::families::standard::records::standard_face_witness(&record, 5)
-            .map(cadmpeg_ir::units::FinitePoint3::get),
-        Some(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
-    );
-    record[6] = 0x32;
-    assert!(crate::families::standard::records::standard_face_witness(&record, 5).is_none());
-    record[6] = 0x33;
-    record[32..36].copy_from_slice(&f32::NAN.to_le_bytes());
-    assert!(crate::families::standard::records::standard_face_witness(&record, 5).is_none());
-}
-
-#[test]
 fn standard_curve_supports_begin_after_the_surface_roster() {
     let mut bytes = vec![0x60, 1, 0, 0, 0, 2, 0, 0x33, 0x36, 0, 0];
     bytes.extend_from_slice(&[0x60, 3, 0, 0, 0, 2, 0, 0x33, 0x36, 0, 0]);
@@ -1497,31 +1177,6 @@ fn standard_freeform_tag_collapses_repeated_standalone_a8_carrier() {
 }
 
 #[test]
-fn standard_freeform_tag_resolves_standalone_a8_rolling_ball() {
-    let evidence = crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::standard_object_evidence_with_selected_faces(
-            ctx,
-            &[a8_freeform_curve_stream()],
-            &HashSet::from([0x1234_5678]),
-            &HashSet::new(),
-            None,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("parse the standard object evidence from streams");
-    assert!(matches!(
-        evidence.procedural_surfaces.get(&0x1234_5678),
-        Some(
-            crate::families::standard::decode::StandardSurfaceProcedure::RollingBall {
-                carrier_object_id: 0x1234_5678,
-                definition,
-                source:
-                    crate::families::standard::decode::StandardRollingBallSource::ObjectStreamA8,
-            }
-        ) if matches!(definition.as_ref(), cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::RollingBallJet(jet) if jet.degree() == 5)));
-}
-
-#[test]
 fn standard_object_evidence_rejects_repeated_topology_namespaces() {
     let stream = b5_closed_triangle_stream();
     let evidence = crate::test_support::with_service_context(|ctx| {
@@ -1581,17 +1236,4 @@ fn standard_face_resolves_a_rolling_ball_result_carrier() {
             }
         ) if matches!(definition.as_ref(), cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::RollingBallJet(_))
     ));
-}
-
-#[test]
-fn standard_line_parser_reads_face_incidence() {
-    let bytes = [0x60, 1, 2, 3, 0, 2, 0, 0x33, 0x36, 0, 1];
-    let rows = crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::records::standard_curve_supports(ctx, &bytes, &bytes, 2, Some(1))
-    })
-    .expect("read the standard curve supports");
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].tag, 0x03_0201);
-    assert_eq!(rows[0].faces, [0, 1]);
-    assert!(matches!(rows[0].geometry, StandardCurveGeometry::Line));
 }

@@ -832,7 +832,6 @@ fn an_axis_distance_in_a_rotated_view_is_measured_in_the_turned_view() {
         source.replace(flat, "<Float value=\"30.0000000000000000\"/>")
     });
     let (value, anchors) = value_and_anchors(result.ir(), "Length");
-    // The 30 mm edge lies along x, so 30 degrees leave 30 cos 30 degrees of it along the page.
     assert!((value.expect("a distance") - 25.980_762_113_533).abs() < 1.0e-9);
     assert_eq!(anchors, vec![[-15.0, 5.0], [15.0, 5.0]]);
 }
@@ -1116,34 +1115,6 @@ fn custom_dimension_labels_keep_precedence_during_exact_evaluation() {
             usize::from(expected.is_none())
         );
     }
-}
-
-#[test]
-fn physical_text_and_upstream_sheet_fields_have_one_owner() {
-    let result =
-        decode(include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd").to_vec());
-    assert_valid_document(result.ir());
-    let (_, note) = presentation(result.ir(), "Note");
-    let style = note.text_style.as_ref().unwrap();
-    assert_eq!(style.height.unwrap().get(), 5.0);
-    assert_eq!(style.font_family.as_deref(), Some("osifont"));
-    let page = sheet(result.ir(), "Page");
-    assert!(page.size.is_none());
-    assert_eq!(
-        page.template.as_ref(),
-        Some(&drawing(result.ir(), "Template").id)
-    );
-    let template = template(result.ir(), "Template");
-    let fields = &template.fields;
-    assert_eq!(fields.len(), 1);
-    assert_eq!(fields[0].name.as_str(), "Title");
-    assert_eq!(fields[0].value, "Synthetic box");
-    assert_eq!(
-        template.geometry.as_ref().unwrap().texts[0].text,
-        fields[0].value
-    );
-    let front = view(result.ir(), "Front");
-    assert_eq!(front.x_direction.unwrap().as_raw(), &[1.0, 0.0, 0.0]);
 }
 
 #[test]

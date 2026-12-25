@@ -18,10 +18,7 @@ use crate::native::{LinkTarget, ObjectRecord};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadSpacing {
-    /// Mode 0: from the first instance to the last. A whole turn is from the
-    /// first instance to itself.
     Extent(FiniteReal),
-    /// Mode 1: from each instance to the next.
     Gaps(ReadGaps),
 }
 
@@ -74,17 +71,12 @@ pub(super) struct ReadPolar {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadStage {
     Linear(ReadLinear),
-    /// A linear pattern with a second direction.
     Grid(Box<[ReadLinear; 2]>),
     Polar(ReadPolar),
     Mirror {
-        /// The `MirrorPlane` selection.
         reference: ReadSelection,
-        /// The origin and normal of the plane, where the reference is read.
         plane: Option<(FinitePoint3, UnitVector3)>,
     },
-    /// About the centroid of the first seed, or, for a whole shape, about its
-    /// placement.
     Scale {
         factor: PositiveReal,
         count: u32,
@@ -94,7 +86,6 @@ pub(super) enum ReadStage {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadLayout {
     Single(ReadStage),
-    /// A multi-transform.
     Stages(Vec<ReadMember>),
 }
 
@@ -107,13 +98,9 @@ pub(super) struct ReadMember {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadSeeds {
-    /// At least one.
     Features(Vec<FeatureId>),
-    /// The shape of the feature before the pattern.
     WholeShape {
-        /// `None` where the feature is not read.
         base: Option<FeatureId>,
-        /// The features the object lists.
         originals: Vec<FeatureId>,
     },
 }

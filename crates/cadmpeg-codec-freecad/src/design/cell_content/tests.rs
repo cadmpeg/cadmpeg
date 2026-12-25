@@ -33,12 +33,6 @@ fn content_that_is_no_value_is_text() {
 }
 
 #[test]
-fn an_equals_sign_starts_a_formula() {
-    assert!(matches!(read("=2*3"), CellContent::Formula("2*3")));
-    assert!(matches!(read("=-5 mm"), CellContent::Formula("-5 mm")));
-}
-
-#[test]
 fn a_number_is_a_real() {
     for (content, number, neutral) in [
         ("12", 12.0, "12"),

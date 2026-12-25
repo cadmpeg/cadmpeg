@@ -51,13 +51,9 @@ pub(super) struct Written<'a, 'f> {
     pub(super) documents: Cow<'a, [DesignConfiguration]>,
     pub(super) projection: TableRows,
     pub(super) generated: BTreeMap<String, String>,
-    /// The configuration of each written row, keyed by the configuration id
-    /// the row reads back as.
     expected: BTreeMap<String, &'f Configuration>,
-    /// The ids of the columns the write adds to the table of the rows.
     added: BTreeSet<String>,
     bindings: Bindings,
-    /// The configuration of the row the stored root record names active.
     stored_active: Option<Configuration>,
     test_rows: Option<(usize, BTreeMap<String, TestRowTarget>)>,
 }
@@ -270,16 +266,9 @@ pub(super) struct Pinned {
 }
 
 pub(super) struct Stated {
-    /// The rows, with the cells of each active row that the Design stream
-    /// states removed: the cell writer fills them with the parameter's own
-    /// expression and value.
     rows: Vec<Configuration>,
     pinned: Vec<Pinned>,
-    /// The parameters whose own expression or value the write states
-    /// otherwise than the stored Design stream.
     rewritten: BTreeSet<ParameterId>,
-    /// One `<stored> active in place of <document>` per scope whose stored
-    /// active row the rows keep ([`ActiveRows::Stored`]).
     kept: Vec<String>,
     pub(super) part_numbers: BTreeMap<ConfigurationId, PartNumber>,
     expressions: BTreeMap<(ConfigurationId, ParameterId), cadmpeg_ir::design::expr::Expression>,
@@ -985,17 +974,12 @@ struct Rows<'s, 'p> {
     source: &'s Map<String, Value>,
     payload: &'p mut Option<Map<String, Value>>,
     table: &'s ConfigurationTable,
-    /// The columns of `table` and the columns the write adds.
     columns: Vec<ConfigurationColumn>,
     bindings: Bindings,
     destinations: Option<&'s Destinations<'s>>,
-    /// The ids of the columns the write adds.
     added: BTreeSet<String>,
     stored: &'s Columns<'s>,
-    /// What a configuration that states no override resolves to.
     bases: &'s Bases<'s>,
-    /// Each property column the write adds under a component id it
-    /// generates.
     components: Vec<String>,
 }
 

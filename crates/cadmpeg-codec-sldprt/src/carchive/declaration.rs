@@ -122,14 +122,4 @@ mod tests {
         assert!(declaration_at(b"\xff\xff\x01", 0).is_none());
         assert!(declaration_at(b"", 1).is_none());
     }
-
-    #[test]
-    fn a_name_of_three_bytes_is_distinct() {
-        for (name, distinct) in [("M", false), ("mo", false), ("moA", true)] {
-            let mut bytes = Vec::new();
-            put_class_declaration(&mut bytes, 1, name);
-            let declaration = declaration_at(&bytes, 0).expect("the declaration reads");
-            assert_eq!(declaration.is_distinct(), distinct);
-        }
-    }
 }

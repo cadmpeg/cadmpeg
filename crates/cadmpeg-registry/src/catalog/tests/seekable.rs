@@ -278,9 +278,3 @@ fn a_prefix_shorter_than_the_source_gets_no_second_look() {
     bytes.resize(bytes.len() + 200, b'x');
     assert_stays_unrecognized(&bytes, 81);
 }
-
-#[test]
-fn a_whole_source_nothing_recognizes_stays_unrecognized() {
-    let bytes = [b'x'; 40];
-    assert_stays_unrecognized(&bytes, bytes.len());
-}

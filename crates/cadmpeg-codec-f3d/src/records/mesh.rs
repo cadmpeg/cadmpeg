@@ -218,17 +218,13 @@ pub(crate) struct DesignMeshTextureResource {
     pub(crate) flags: u32,
     pub(crate) filename_ordinal: u32,
     pub(crate) file: DesignMeshTextureFile,
-    /// Neutral asset of the texture file.
     pub(crate) asset: AssetId,
 }
 
-/// A filename record and the archive entry with its exact basename, or the
-/// file name of the stored path where the archive has no such entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignMeshTextureFile {
     record: DesignMeshRecordIdentity,
     filename: String,
-    /// The one image entry that holds the file, where the archive has it.
     archive_entry_name: Option<String>,
 }
 
@@ -1995,7 +1991,6 @@ pub(crate) struct DesignMeshCollection {
     record: DesignMeshRecordIdentity,
     base_class_tag: DesignClassTag,
     body_count: u32,
-    /// Bodies the collection has received, when more than it lists.
     received_count: Option<u32>,
     flagged: bool,
     pub(crate) flagged_data: Option<DesignMeshFlaggedCollection>,

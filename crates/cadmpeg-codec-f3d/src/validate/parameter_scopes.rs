@@ -36,9 +36,6 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::{HashMap, HashSet};
 
-/// Whether each limit face of another component names one termination group of
-/// `scope`, by its sole member and its two locators, and the two components
-/// differ in their occurrences.
 pub(super) fn extrude_limit_faces_hold<'a>(
     scope: &DesignParameterScope,
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
@@ -60,8 +57,6 @@ pub(super) fn extrude_limit_faces_hold<'a>(
     })
 }
 
-/// Whether each pair of profile components names one profile group of `scope`
-/// with two locators, and the two components differ in their occurrences.
 pub(super) fn extrude_profile_places_hold<'a>(
     scope: &DesignParameterScope,
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
@@ -70,8 +65,6 @@ pub(super) fn extrude_profile_places_hold<'a>(
     places_hold(scope.extrude_profile_places(), groups, selects)
 }
 
-/// Whether each pair of operand components names one operand group of `scope`
-/// with two locators, and the two components differ in their occurrences.
 pub(super) fn operand_places_hold<'a>(
     scope: &DesignParameterScope,
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
@@ -101,8 +94,6 @@ fn places_hold<'a>(
     })
 }
 
-/// Whether the controls of a ruled surface stand after the header that its
-/// property block gives, and its references stand in the scope reference table.
 pub(super) fn ruled_surface_operation_valid(
     scope: &DesignParameterScope,
     operation: &records::feature::surface_ops::DesignRuledSurfaceOperation,

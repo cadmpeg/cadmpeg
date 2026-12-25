@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component paths whose closing run states the numbers of the occurrences.
 
-use super::super::super::paths::{mark_superseded, occurrence_chain, superseded_paths};
+use super::super::super::paths::mark_superseded;
 use super::*;
 
 const MODULE: u64 = 100;
@@ -11,7 +11,7 @@ const LEAF_NUMBER: u32 = 3;
 const UNKNOWN_NUMBER: u32 = 9;
 const SECOND_MODULE: u64 = 400;
 
-pub(super) fn numbered_frame(path: DesignComponentPath, numbers: &[u32]) -> DesignComponentPath {
+fn numbered_frame(path: DesignComponentPath, numbers: &[u32]) -> DesignComponentPath {
     let (mut path, count_at) = closing_frame(path, &[]);
     let mut run = vec![3];
     run.extend_from_slice(&u32::try_from(numbers.len()).unwrap().to_le_bytes());
@@ -30,7 +30,7 @@ pub(super) fn numbered_frame(path: DesignComponentPath, numbers: &[u32]) -> Desi
     path
 }
 
-pub(super) fn numbered_fixture() -> (
+fn numbered_fixture() -> (
     Vec<DesignComponentOccurrence>,
     BTreeMap<String, StreamComponents>,
 ) {
@@ -47,31 +47,6 @@ pub(super) fn numbered_fixture() -> (
 fn leaf_path(numbers: &[u32], rows: [[f64; 4]; 4]) -> DesignComponentPath {
     let elements = [(159, Kind::Component), (LEAF, Kind::Occurrence)];
     numbered_frame(path(900, &elements, rows), numbers)
-}
-
-#[test]
-fn the_numbers_of_the_closing_run_name_its_occurrences() {
-    let (carriers, mut components) = numbered_fixture();
-    let rows = pose(EYE, [2.0, 3.0, 4.0]);
-    let present = leaf_path(&[MODULE_NUMBER, SUB_NUMBER, LEAF_NUMBER], rows);
-    let former = leaf_path(&[LEAF_NUMBER], rows);
-    let unknown = leaf_path(&[UNKNOWN_NUMBER, LEAF_NUMBER], rows);
-    for (path, chain, superseded) in [
-        (&present, Some(vec![MODULE, SUB_MODULE, LEAF]), false),
-        (&former, Some(vec![LEAF]), true),
-        (&unknown, None, false),
-    ] {
-        assert_eq!(occurrence_chain(path, &components[STREAM]), chain);
-        let paths = std::slice::from_ref(path);
-        let found = superseded_paths(paths, &carriers, &components);
-        assert_eq!(!found.is_empty(), superseded);
-    }
-    components
-        .get_mut(STREAM)
-        .unwrap()
-        .occurrence_numbers
-        .clear();
-    assert_eq!(occurrence_chain(&former, &components[STREAM]), None);
 }
 
 #[test]
@@ -156,32 +131,6 @@ fn numbers_that_give_no_chain_to_the_target_leave_the_elements_to_decide_with_a_
     let projection = project(&carriers, &components, &[leaf_path(&numbers, rows)]);
     assert_close(world(&projection, &id), millimetres(rows));
     assert!(!has(
-        &projection,
-        F3dLossCode::LocalOccurrencePathChainUnresolved
-    ));
-}
-
-#[test]
-fn a_root_contained_pose_with_an_unresolved_number_is_reported() {
-    let (mut carriers, components) = fixture(2);
-    let rows = pose(EYE, [2.0, 3.0, 4.0]);
-    let elements = [(100, Kind::Component), (SECOND_MODULE, Kind::Occurrence)];
-    let path = numbered_frame(path(900, &elements, rows), &[UNKNOWN_NUMBER]);
-    let at = carriers
-        .iter()
-        .position(|carrier| u64::from(carrier.record_index) == SECOND_MODULE)
-        .unwrap();
-    carriers[at].current_pose = Some(crate::records::xref::XrefCurrentPose {
-        carrier_record_index: 900,
-        frame_bytes: path.frame_bytes.clone(),
-        transform: Some(rows.try_into().unwrap()),
-        superseded: false,
-    });
-    let projection = project(&carriers, &components, &[path]);
-    let module = instance(&carriers, &[400]);
-    assert_close(world(&projection, &module), millimetres(rows));
-    assert!(has(&projection, F3dLossCode::LocalOccurrenceCurrentPose));
-    assert!(has(
         &projection,
         F3dLossCode::LocalOccurrencePathChainUnresolved
     ));

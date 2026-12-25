@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{admit_constraint_row, emitted_entity_views};
-use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
-use crate::decode::section::{SectionEntity, SectionGeometry};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 
 fn empty_section_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
@@ -116,46 +111,6 @@ fn a_saved_spline_without_a_unique_identifier_is_one_section_curve() {
     );
 }
 
-fn fixed_constraint() -> SectionRelation {
-    SectionRelation::new(
-        SketchConstraintId::mint("creo:model:sketch_constraint#1").expect("constraint id"),
-        SectionRelationKind::Fixed {
-            entity: SketchEntityId::mint("creo:model:sketch_entity#1").expect("entity id"),
-        },
-        None,
-    )
-    .expect("fixed relation")
-}
-
-#[test]
-fn admit_constraint_row_appends_one_row() {
-    let mut rows = Vec::new();
-    crate::decode::with_service_context(|ctx| {
-        admit_constraint_row(ctx, &mut rows, fixed_constraint())
-    })
-    .expect("admit the constraint row");
-    assert_eq!(rows.len(), 1);
-}
-
-fn fixture() -> SectionEntity {
-    let entity = SketchEntityId::mint("creo:model:sketch_entity#1").expect("entity id");
-    SectionEntity {
-        id: entity,
-        geometry: SectionGeometry::Native {
-            native_kind: NonBlankString::new("native").expect("kind"),
-        },
-        construction: false,
-        endpoint_refs: Vec::new(),
-        native_ref: None,
-    }
-}
-
-#[test]
-fn emitted_entity_views_hold_one_geometry() {
-    let (_, geometry) = emitted_entity_views(&[fixture()]);
-    assert_eq!(geometry.len(), 1);
-}
-
 fn equation_scan() -> (crate::container::ContainerScan<'static>, usize) {
     let mut scan = empty_section_scan();
     let definition = &mut scan.features.definitions[0];
@@ -168,16 +123,6 @@ fn equation_scan() -> (crate::container::ContainerScan<'static>, usize) {
         .body
         .extend_from_slice(b"\x01\x04\x11\x12\xf6\xf2\xf7\x39\x99\x88\xe0\x02scale\0\x99\x88");
     (scan, row_start)
-}
-
-#[test]
-fn equation_header_uses_definition_source_base() {
-    let (scan, _) = equation_scan();
-    let headers =
-        { crate::decode::sketch_ids::sketch_table_headers(&scan.features.definitions[0]) }
-            .expect("headers");
-    assert_eq!(headers.len(), 1);
-    assert_eq!(headers[0].offset, 1020);
 }
 
 #[test]

@@ -17,9 +17,7 @@ use crate::history_records::AsmHistory;
 use crate::records::feature::scope::DesignParameterScope;
 
 struct Ages {
-    /// The place of each state id in the chain.
     states: FastMap<i64, usize>,
-    /// The place of the oldest state whose tags store each identity.
     identities: FastMap<u64, usize>,
 }
 

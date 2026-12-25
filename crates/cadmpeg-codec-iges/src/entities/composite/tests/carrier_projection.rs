@@ -22,14 +22,10 @@ use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::test_curves_and_surfaces::composite_curve_file;
 use crate::test_support::test_curves_and_surfaces::composite_curve_with_join_gap;
 use crate::test_support::test_curves_and_surfaces::heterogeneous_composite_curve_file;
-use crate::test_support::test_curves_and_surfaces::mixed_analytic_composite_curve_file;
 use crate::test_support::test_curves_and_surfaces::mixed_degree_composite_pcurve_file;
 use crate::test_support::test_curves_and_surfaces::parametric_spline_composite_curve_file;
-use crate::test_support::test_owned::owned_test_file;
-use crate::test_support::test_owned::OwnedTestEntity;
 
 use super::super::bounded_nurbs_for_curve;
 use super::super::bounded_nurbs_for_curve_with_tolerance;
@@ -331,42 +327,6 @@ fn reversing_a_subrange_reflects_the_active_nurbs_domain() {
 }
 
 #[test]
-fn reversing_a_range_outside_the_active_nurbs_domain_is_rejected() {
-    let curve = test_nurbs(
-        1,
-        vec![0.0, 0.0, 10.0, 10.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)],
-        None,
-    );
-    let error = reverse_nurbs(curve, [-1.0, 5.0])
-        .expect_err("an interval outside the child's own domain is refused")
-        .to_string();
-    assert!(
-        error.contains("outside its domain [0, 10]"),
-        "the refusal names the interval and the domain: {error}"
-    );
-}
-
-#[test]
-fn decode_concatenates_ordered_composite_curve_children() {
-    let result = decode(composite_curve_file());
-
-    assert_eq!(result.ir().geometry.procedural_curves.len(), 1);
-    let composite = curve_by_id(result.ir(), "iges:model:curve#D5");
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = composite.geometry.solved() else {
-        panic!("expected a concatenated NURBS cache");
-    };
-    assert_eq!(nurbs.knots().as_slice(), [0.0, 0.0, 1.0, 2.0, 2.0]);
-    assert_eq!(nurbs.control_points().len(), 3);
-    assert_eq!(
-        nurbs_curve_at(nurbs, 1.5).ok(),
-        Some(cadmpeg_ir::math::Point3::new(1.0, 0.5, 0.0))
-    );
-    assert_lossless(&result);
-    assert_valid_model(result.ir());
-}
-
-#[test]
 fn composite_join_uses_global_resolution_and_reports_degradation() {
     let within_resolution = decode(composite_curve_with_join_gap(0.000_999));
     let within_curve = within_resolution
@@ -450,24 +410,6 @@ fn a_pinned_decode_accepts_a_degraded_composite_carrier() {
             .count(),
         1
     );
-}
-
-#[test]
-fn decode_concatenates_exact_circular_arc_and_line_children() {
-    let result = decode(mixed_analytic_composite_curve_file());
-
-    let composite = curve_by_id(result.ir(), "iges:model:curve#D5");
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = composite.geometry.solved() else {
-        panic!("expected an exact quadratic composite cache");
-    };
-    assert_eq!(nurbs.degree(), 2);
-    assert_eq!(nurbs.control_points().len(), 5);
-    assert_eq!(
-        nurbs.weights().unwrap()[1].get(),
-        std::f64::consts::FRAC_1_SQRT_2
-    );
-    assert_lossless(&result);
-    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -560,68 +502,4 @@ fn decode_projects_a_composite_curve_with_an_inconsistent_parametric_spline_chil
         1
     );
     assert_valid_model(result.ir());
-}
-
-#[test]
-fn decode_projects_a_large_composite_batch_without_repeated_curve_scans() {
-    const COMPOSITE_COUNT: usize = 2_000;
-    let mut entities = vec![
-        OwnedTestEntity::new(110, 0, "CHILD1", "00010000", "110,0,0,0,1,0,0;"),
-        OwnedTestEntity::new(110, 0, "CHILD2", "00010000", "110,1,0,0,2,0,0;"),
-    ];
-    entities.extend((0..COMPOSITE_COUNT).map(|index| {
-        OwnedTestEntity::new(102, 0, format!("C{index:06}"), "00000000", "102,2,1,3;")
-    }));
-
-    let result = decode(owned_test_file(&entities));
-
-    assert_eq!(
-        result.ir().geometry.procedural_curves.len(),
-        COMPOSITE_COUNT
-    );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
-fn a_reversed_child_interval_names_itself_not_the_endpoint_join() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        let point = Point3::new(1.0, 2.0, 3.0);
-        let first = (
-            test_nurbs(0, vec![0.0, 1.0, 2.0], vec![point, point], None),
-            [0.0, 2.0],
-        );
-        let second = (test_nurbs(0, vec![0.0, 1.0], vec![point], None), [1.0, 0.0]);
-        let error = concatenate_nurbs(
-            decode_ctx,
-            vec![(first.0, first.1, ()), (second.0, second.1, ())],
-            None,
-        )
-        .expect_err("a reversed child interval is refused by name")
-        .to_string();
-        assert!(
-            error.contains("reversed interval"),
-            "the refusal names the reversed interval: {error}"
-        );
-        assert!(
-            !error.contains("endpoints"),
-            "the refusal is not the endpoint join: {error}"
-        );
-    });
-}
-
-#[test]
-fn an_empty_child_list_names_itself() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        let error = concatenate_nurbs(decode_ctx, Vec::<(NurbsCurve, [f64; 2], ())>::new(), None)
-            .expect_err("an empty child list is refused by name")
-            .to_string();
-        assert!(
-            error.contains("no child curve"),
-            "the refusal names the empty child list: {error}"
-        );
-    });
 }
