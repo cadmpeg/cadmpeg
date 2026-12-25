@@ -2163,10 +2163,9 @@ fn support_points_at(
     Ok(points)
 }
 
-/// The torus point at stored site `[u, v]`. A non-finite point is returned
-/// as the evaluation reached it; the loci comparisons read it as a
-/// disagreement.
-/// The point of `geometry` at the neutral chart point `[u, v]`.
+/// The point of `geometry` at the neutral chart point `[u, v]`. A non-finite
+/// point is returned as the evaluation reached it; the loci comparisons read
+/// it as a disagreement.
 fn chart_point(
     ctx: &DecodeContext<'_>,
     geometry: &SurfaceGeometry,
