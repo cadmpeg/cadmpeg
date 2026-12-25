@@ -3,8 +3,8 @@
 use crate::history::face_boundaries::face_operand_support_candidates;
 use crate::history::face_support::historical_face_support_contexts;
 use crate::history::topology_cache::TopologyQueryCache;
-use crate::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalTopology};
-use crate::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalTopology};
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_ir::ids::FaceId;
 use std::collections::HashSet;
 
@@ -71,8 +71,8 @@ fn extrude_support_keeps_the_first_reference_after_context_subtraction() {
 
 #[test]
 fn a_support_context_states_the_unique_preceding_plane_or_cylinder() {
-    use crate::history_records::{AsmHistoricalCylinder, AsmHistoricalPlane};
-    use crate::records::topology::historical_context::DesignHistoricalSurfaceGeometry;
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalCylinder, AsmHistoricalPlane};
+    use cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalSurfaceGeometry;
     use cadmpeg_ir::math::{Point3, Vector3};
 
     let history =

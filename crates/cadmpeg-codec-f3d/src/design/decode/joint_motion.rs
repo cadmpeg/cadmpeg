@@ -8,7 +8,6 @@ use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::bytes::{typed_local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::assembly::{
     compact_placement_as_built_scope, rigid_as_built_scope, scope_joint_motions, separate_joint,
@@ -18,15 +17,16 @@ use crate::layout::assembly_freedom_entry as entry;
 use crate::layout::assembly_motion_parent_entry as parent_entry;
 use crate::layout::assembly_motion_parent_run as parents;
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::joint_motion::{
+use cadmpeg_core::container::ContainerRole;
+use cadmpeg_f3d_native::bytes::{typed_local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::joint_motion::{
     DesignJointActivation, DesignJointFreedomWord, DesignJointInstance, DesignJointLimitLanes,
     DesignJointMotion, DesignJointRest,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::scope_joint::ScopeJoint;
-use crate::records::identity::Located;
-use cadmpeg_core::container::ContainerRole;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_joint::ScopeJoint;
+use cadmpeg_f3d_native::records::identity::Located;
 
 use super::scopes::shared_frames::marked_record_reference;
 use crate::metastream::IndexedRecordOffsets;
@@ -92,15 +92,15 @@ pub(crate) fn joint_record_version(
     types: &[SegmentType],
 ) -> Option<u32> {
     let joint = u64::from(scope.record_index.checked_sub(1)?);
-    let entry = crate::ids::native_stream(&scope.id)?
+    let entry = cadmpeg_f3d_native::ids::native_stream(&scope.id)?
         .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)?;
+        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)?;
     types
         .iter()
         .find(|row| {
             row.type_guid.as_str().eq_ignore_ascii_case(JOINT_TYPE_GUID)
                 && row.entities.values().any(|entity| *entity == joint)
-                && crate::ids::native_stream(row.id())
+                && cadmpeg_f3d_native::ids::native_stream(row.id())
                     .is_some_and(|stream| super::meta::meta_scope_matches_bulk(stream, &entry))
         })
         .map(|row| row.version)
@@ -140,10 +140,12 @@ pub(crate) fn decode_joint_motions(
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
         let bytes = scan.entry_bytes(&entry.name)?;
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let assemble_scopes: HashMap<u32, bool> = scopes
             .iter()
-            .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
+            .filter(|scope| {
+                cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
+            })
             .map(|scope| {
                 (
                     scope.record_index,
@@ -154,7 +156,7 @@ pub(crate) fn decode_joint_motions(
         let joints: HashSet<_> = scopes
             .iter()
             .filter(|scope| {
-                crate::ids::native_stream(&scope.id) == Some(stream.as_str())
+                cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
                     && compact_placement_as_built_scope(scope)
                     && scope
                         .assembly_alignment()
@@ -167,7 +169,9 @@ pub(crate) fn decode_joint_motions(
             joints,
             separate: scopes
                 .iter()
-                .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
+                .filter(|scope| {
+                    cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
+                })
                 .filter_map(|scope| {
                     Some((separate_joint::reference(scope)?.value, scope.record_index))
                 })
@@ -279,7 +283,7 @@ fn scopes_without_motion<'s>(
     scopes
         .iter()
         .filter(|scope| {
-            crate::ids::native_stream(&scope.id) == Some(stream)
+            cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream)
                 && scope.assembly_alignment().is_some()
                 && !rigid_as_built_scope(scope)
                 && scope_joint_motions(scope, stream, motions).is_empty()
@@ -306,7 +310,7 @@ fn decode_stream(
     let record_end = |start: usize| records.next_offset(start + 1).unwrap_or(bytes.len());
     let (mut by_record, ungrammatical) = registered_records(bytes, records, &record_end, as_built);
     let (unnamed, external) = take_unnamed(&mut by_record);
-    let registered: crate::history_records::fast_map::FastSet<usize> =
+    let registered: cadmpeg_f3d_native::history_records::fast_map::FastSet<usize> =
         by_record.iter().map(|record| record.start).collect();
     let mut starts = memchr::memmem::find_iter(bytes, &FREEDOM_ENTRY_PREFIX)
         .chain(memchr::memmem::find_iter(
@@ -344,7 +348,7 @@ fn decode_stream(
             continue;
         }
         let value = match word {
-            1 => match crate::bytes::f64s_at::<1>(record, code_at + 4) {
+            1 => match cadmpeg_f3d_native::bytes::f64s_at::<1>(record, code_at + 4) {
                 Some([value]) if value.is_finite() => Some(value),
                 _ => continue,
             },
@@ -453,7 +457,11 @@ fn decode_stream(
             joint.first_limits()
         };
         out.push(DesignJointMotion {
-            id: crate::ids::native_scoped_id(entry_name, "design-joint-motion", motion_start),
+            id: cadmpeg_f3d_native::ids::native_scoped_id(
+                entry_name,
+                "design-joint-motion",
+                motion_start,
+            ),
             activation,
             joint_record_index: joint_index,
             joint_byte_offset: u64_from_index(joint_start),
@@ -506,7 +514,11 @@ fn decode_stream(
             .map(|lane| (lane.code, Some(lane.limits)))
             .unzip();
         out.push(DesignJointMotion {
-            id: crate::ids::native_scoped_id(entry_name, "design-joint-motion", joint_start),
+            id: cadmpeg_f3d_native::ids::native_scoped_id(
+                entry_name,
+                "design-joint-motion",
+                joint_start,
+            ),
             joint_record_index: joint_index,
             joint_byte_offset: u64_from_index(joint_start),
             motion_record_index: joint_index,
@@ -786,7 +798,8 @@ fn joint_lane(bytes: &[u8], marker: usize) -> Option<JointLane> {
     if flags.iter().any(|flag| *flag > 1) {
         return None;
     }
-    let values = crate::bytes::f64s_at::<3>(bytes, marker + LIMIT_VALUES_AFTER_SELF_REFERENCE)?;
+    let values =
+        cadmpeg_f3d_native::bytes::f64s_at::<3>(bytes, marker + LIMIT_VALUES_AFTER_SELF_REFERENCE)?;
     if values.iter().any(|value| !value.is_finite()) {
         return None;
     }
@@ -952,7 +965,7 @@ fn limits_at(bytes: &[u8], marker: usize) -> Option<DesignJointLimitLanes> {
         return None;
     }
     let values_at = marker + LIMIT_VALUES_AFTER_SELF_REFERENCE;
-    let [maximum, minimum] = crate::bytes::f64s_at::<2>(bytes, values_at)?;
+    let [maximum, minimum] = cadmpeg_f3d_native::bytes::f64s_at::<2>(bytes, values_at)?;
     if !maximum.is_finite() || !minimum.is_finite() {
         return None;
     }

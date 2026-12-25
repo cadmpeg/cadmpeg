@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The placement, owner and companion that the annotation-frame fixtures share.
 
-use crate::records::identity::DesignEntityId;
-use crate::records::parameters::{
+use cadmpeg_f3d_native::records::identity::DesignEntityId;
+use cadmpeg_f3d_native::records::parameters::{
     DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
 };
-use crate::records::references::DesignClassTag;
-use crate::records::sketch_placement::{
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
 

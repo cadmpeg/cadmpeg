@@ -7,8 +7,8 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Picks, Selection};
 use cadmpeg_ir::DecodeResult;
 
-use crate::records::feature::combine::DesignCombineBodyNode;
 use crate::test_support::native_fixture::decode_full_valid;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
 
 fn selected_record<O: MemberOrder>(selection: &Selection<O>) -> i64 {
     let Picks::Named(picks) = &selection.picks else {
@@ -27,7 +27,9 @@ fn selected_record<O: MemberOrder>(selection: &Selection<O>) -> i64 {
     *record
 }
 
-fn producers(result: &DecodeResult) -> (crate::native::F3dNative, DesignCombineBodyNode) {
+fn producers(
+    result: &DecodeResult,
+) -> (cadmpeg_f3d_native::native::F3dNative, DesignCombineBodyNode) {
     let ir = result.ir();
     let native = crate::test_support::native_fixture::f3d_native(ir);
     let mut scopes = native
@@ -68,8 +70,8 @@ fn producers(result: &DecodeResult) -> (crate::native::F3dNative, DesignCombineB
             .iter()
             .find(|candidate| {
                 candidate.record_index == node.creating_scope_record_index
-                    && crate::ids::native_stream(&candidate.id)
-                        == crate::ids::native_stream(&scope.id)
+                    && cadmpeg_f3d_native::ids::native_stream(&candidate.id)
+                        == cadmpeg_f3d_native::ids::native_stream(&scope.id)
             })
             .expect("producer scope");
         let feature = ir

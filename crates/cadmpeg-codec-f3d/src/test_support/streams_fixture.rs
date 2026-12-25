@@ -230,9 +230,9 @@ pub(crate) fn generated_design_types(
     };
     let mut types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
         (
-            crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
-            crate::records::presentation::BODY_PRESENTATION_BASE_TYPE_GUID,
-            crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION,
+            cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_BASE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_VERSION,
             "Body",
             &[985],
         ),
@@ -258,23 +258,23 @@ pub(crate) fn generated_design_types(
             &[33, 44],
         ),
         (
-            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
-            crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
-            crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[900],
         ),
         (
-            crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID,
             base,
-            crate::records::presentation::BREP_CONTAINER_TYPE_VERSION,
-            crate::records::entity_header::DESIGN_MODULE_BODY,
+            cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_VERSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY,
             &[7],
         ),
         (
-            crate::records::presentation::BODY_SCENE_NODE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BODY_SCENE_NODE_TYPE_GUID,
             base,
-            crate::records::presentation::BODY_SCENE_NODE_TYPE_VERSION,
+            cadmpeg_f3d_native::records::presentation::BODY_SCENE_NODE_TYPE_VERSION,
             "Scene",
             &[986],
         ),
@@ -282,7 +282,7 @@ pub(crate) fn generated_design_types(
             crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
             crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID,
             crate::design::body::BODY_MAP_CARRIER_TYPE_VERSION,
-            crate::records::entity_header::DESIGN_MODULE_BODY,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY,
             &[899],
         ),
         (
@@ -296,7 +296,7 @@ pub(crate) fn generated_design_types(
             "D82E012F-6DDD-4AED-BDE1-C0F7F9100B9B",
             base,
             3,
-            crate::records::entity_header::DESIGN_MODULE_SKETCH,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH,
             &[800],
         ),
         (
@@ -319,14 +319,14 @@ pub(crate) fn generated_design_types(
             "00000000-0000-0000-0000-000000001100",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_SKETCH,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH,
             &[1100],
         ));
         types.push((
             "00000000-0000-0000-0000-000000000584",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_SKETCH,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH,
             &[584],
         ));
     }
@@ -358,7 +358,7 @@ pub(crate) fn generated_design_types(
             "00000000-0000-0000-0000-000000001400",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             feature_entity_ids,
         ));
     }
@@ -367,35 +367,35 @@ pub(crate) fn generated_design_types(
             "00000000-0000-0000-0000-000000001401",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[],
         ));
         types.push((
             "00000000-0000-0000-0000-000000001402",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1601],
         ));
         types.push((
             "00000000-0000-0000-0000-000000001403",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1602],
         ));
         types.push((
             "00000000-0000-0000-0000-000000001404",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1603],
         ));
         types.push((
             "00000000-0000-0000-0000-000000001405",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1604],
         ));
     } else if matches!(variant, GeneratedDesignMetastreamVariant::SurfaceStitch) {
@@ -403,21 +403,21 @@ pub(crate) fn generated_design_types(
             "00000000-0000-0000-0000-000000001401",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1600],
         ));
         types.push((
             "00000000-0000-0000-0000-000000001402",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1700],
         ));
         types.push((
             "00000000-0000-0000-0000-000000001403",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1701],
         ));
     } else if matches!(variant, GeneratedDesignMetastreamVariant::CopyPaste) {
@@ -425,14 +425,14 @@ pub(crate) fn generated_design_types(
             "00000000-0000-0000-0000-000000001401",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1600],
         ));
         types.push((
             "00000000-0000-0000-0000-000000001402",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1601],
         ));
     }
@@ -448,7 +448,7 @@ pub(crate) fn generated_design_types(
             "00000000-0000-0000-0000-000000001500",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1500],
         ));
     }
@@ -457,7 +457,7 @@ pub(crate) fn generated_design_types(
             "00000000-0000-0000-0000-000000001700",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1700],
         ));
     }
@@ -713,7 +713,7 @@ pub(crate) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     lp_utf16(&mut out, "99999999-8888-8777-A666-555555555555");
     lp_utf16(
         &mut out,
-        crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID,
+        cadmpeg_f3d_native::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID,
     );
     lp_utf16(&mut out, "PrismMaterial-018");
     push_reference_u64(&mut out, 7);
@@ -725,7 +725,7 @@ pub(crate) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     lp_utf16(&mut out, "11111111-2222-3333-4444-555555555555");
     lp_utf16(
         &mut out,
-        crate::records::presentation::APPEARANCE_LIBRARY_ID,
+        cadmpeg_f3d_native::records::presentation::APPEARANCE_LIBRARY_ID,
     );
     lp_utf16(&mut out, "Prism-001");
     records.push((

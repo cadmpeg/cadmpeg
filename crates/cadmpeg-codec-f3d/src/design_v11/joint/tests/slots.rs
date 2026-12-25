@@ -6,10 +6,10 @@ use std::f64::consts::PI;
 use std::io::{Cursor, Write};
 
 use super::*;
-use crate::records::entity_header::{SegmentType, SegmentTypeData};
-use crate::records::feature::joint_motion::DesignJointActivation;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::test_support::{indexed_header, lp_utf16, push_reference_u64};
+use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
+use cadmpeg_f3d_native::records::feature::joint_motion::DesignJointActivation;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 const JOINT_TYPE: &str = "7F5A0426-1D2A-4DC4-9F06-58631F69D2F5";
 const MOTION_TYPE: &str = "8C188F11-5D1B-4E1C-8E87-AF7214CA3C83";
@@ -451,11 +451,13 @@ fn a_range_with_two_maxima_charges_that_the_joint_record_gives_it() {
 
     let entry_words = motion.entry_words.clone();
     motion.entry_words[0].maximum = Some(1.25);
-    motion.instances = vec![crate::records::feature::joint_motion::DesignJointInstance {
-        motion_record_index: MOTION + 1,
-        motion_byte_offset: 0,
-        entry_words,
-    }];
+    motion.instances = vec![
+        cadmpeg_f3d_native::records::feature::joint_motion::DesignJointInstance {
+            motion_record_index: MOTION + 1,
+            motion_byte_offset: 0,
+            entry_words,
+        },
+    ];
     assert_eq!(
         crate::test_support::loss_codes(&projected_from(motion).2),
         [F3dLossCode::AssemblyJointLimitsAssumed.kind()]
@@ -565,12 +567,12 @@ fn a_ball_joint_with_ranges_charges_that_they_stay_native() {
 
 #[test]
 fn a_slide_along_x_binds_to_its_scope_and_keeps_its_connector_frames() {
-    use crate::records::feature::assembly::{
+    use cadmpeg_f3d_native::records::feature::assembly::{
         DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyAxialOperandTarget,
         DesignAssemblyOperandFrame, DesignAssemblyOperandQualifier,
     };
-    use crate::records::feature::scope::DesignScopePayload;
-    use crate::records::sketch_placement::SketchPlacementMatrix;
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
+    use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
     let matrix = SketchPlacementMatrix::try_from([
         [1.0, 0.0, 0.0, 1.0],

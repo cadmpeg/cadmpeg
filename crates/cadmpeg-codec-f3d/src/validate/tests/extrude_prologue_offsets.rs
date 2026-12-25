@@ -2,15 +2,15 @@
 //! Operation offsets and extent-slot spans of reference-aware Extrude scopes.
 
 use super::super::parameter_scopes::direct_extrude_operation_valid;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::extrude::{
+use crate::test_support::native_fixture::f3d_native_mut;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayload,
 };
-use crate::records::identity::ReferenceRun;
-use crate::test_support::native_fixture::f3d_native_mut;
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#0";
@@ -91,7 +91,7 @@ fn has_invalid_frame(scope: DesignParameterScope) -> bool {
 
 #[test]
 fn scope_frame_rejects_an_opposed_normal_at_another_offset() {
-    use crate::records::feature::extrude::opposed_normal::DesignExtrudeOpposedNormal;
+    use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::DesignExtrudeOpposedNormal;
 
     for (behind_operation, invalid) in [(18, false), (17, true)] {
         let mut scope = plain_one_sided_scope(28);

@@ -29,9 +29,9 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::frames::DesignRecords;
 use super::{Culprit, Part, RecordFailure};
-use crate::records::parameters::DesignParameterDiscriminator;
-use crate::records::references::DesignClassTag;
 use crate::writer::generate::presentation::TypeRow;
+use cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 use extrude::ExtrudeRecords;
 use planes::PlaneRecords;
 use revolve::RevolveRecords;
@@ -720,7 +720,7 @@ impl Context<'_> {
     pub(super) fn configuration_features(
         &self,
     ) -> std::collections::BTreeMap<FeatureId, (u32, FeatureId)> {
-        let stream = crate::ids::native_scope(super::configurations::DESIGN_BULK);
+        let stream = cadmpeg_f3d_native::ids::native_scope(super::configurations::DESIGN_BULK);
         let mut destinations = std::collections::BTreeMap::new();
         for ((sketch, records), ordinal) in self
             .sketches
@@ -735,7 +735,7 @@ impl Context<'_> {
                 feature.clone(),
                 (
                     records.scope,
-                    crate::ids::neutral_feature_id_parts(
+                    cadmpeg_f3d_native::ids::neutral_feature_id_parts(
                         &stream,
                         sketches::FAMILY,
                         ordinal,
@@ -749,7 +749,7 @@ impl Context<'_> {
                 item.feature().clone(),
                 (
                     item.scope(),
-                    crate::ids::neutral_feature_id_parts(
+                    cadmpeg_f3d_native::ids::neutral_feature_id_parts(
                         &stream,
                         item.family(),
                         item.place.ordinal,

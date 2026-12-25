@@ -6,10 +6,10 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::products::{ExternalDocument, Storage};
 use cadmpeg_test_support::design::bare_feature;
 
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointRest};
-use crate::records::identity::Located;
 use crate::test_support::component_occurrence;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointRest};
+use cadmpeg_f3d_native::records::identity::Located;
 
 mod limit_coordinates;
 mod slots;

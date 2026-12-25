@@ -2,30 +2,30 @@
 
 use super::mesh;
 use super::meta::CachedDesignPrimaryFrame;
-use crate::bytes::take_reference;
 use crate::container::ContainerScan;
 use crate::layout::indexed_design_record_header as header;
 use crate::layout::mesh_operation_group_prefix as group;
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::paramesh_operation_member_prefix as member;
-use crate::records::feature::mesh_operation::{
-    DesignMeshOperation, DesignMeshSettings, PLANE_CUT_KIND,
-};
-use crate::records::feature::mesh_sources::DesignMeshSource;
-use crate::records::feature::mesh_tessellation::{
-    DesignMeshTessellation, DesignMeshTessellationOperand,
-};
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::feature::mesh_operation::{
+    DesignMeshOperation, DesignMeshSettings, PLANE_CUT_KIND,
+};
+use cadmpeg_f3d_native::records::feature::mesh_sources::DesignMeshSource;
+use cadmpeg_f3d_native::records::feature::mesh_tessellation::{
+    DesignMeshTessellation, DesignMeshTessellationOperand,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn scope_bytes<'a>(
     scan: &ContainerScan<'a>,
     scope: &DesignParameterScope,
 ) -> Option<(String, View<'a>)> {
-    let stream = crate::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
-    let entry = crate::ids::decode_identity_key_component(stream)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
+    let entry = cadmpeg_f3d_native::ids::decode_identity_key_component(stream)?;
     let bytes = scan.entry_view(&entry)?;
     Some((entry, bytes))
 }
@@ -695,7 +695,8 @@ fn selection_words(cursor: &mut Cursor<'_>) -> Option<[u32; 2]> {
     cursor.reference("source member selection reference").ok()?;
     let first = cursor.u32("source member selection word").ok()?;
     for _ in 0..2 {
-        let (guid, end) = crate::bytes::lp_utf16_bounded(cursor.bytes, cursor.at, 36..=36)?;
+        let (guid, end) =
+            cadmpeg_f3d_native::bytes::lp_utf16_bounded(cursor.bytes, cursor.at, 36..=36)?;
         cadmpeg_core::text::is_guid_hyphenated(&guid).then_some(())?;
         cursor.at = end;
     }

@@ -13,11 +13,11 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::design::components::{neutral_transform, LocalComponentSources};
 use crate::loss::F3dLossCode;
-use crate::records::xref::{XrefOwnedPose, XrefPlacementTransform, XrefReference};
 use crate::xref::{
     contained_pose_is_nested, design_for, document_definition_id, document_identity, XrefTable,
     IDENTITY_ROWS,
 };
+use cadmpeg_f3d_native::records::xref::{XrefOwnedPose, XrefPlacementTransform, XrefReference};
 
 pub(crate) mod insertion_frame;
 
@@ -41,7 +41,7 @@ pub(crate) fn project_occurrences(
         else {
             continue;
         };
-        let Some(stream) = crate::ids::native_stream(&carrier.id) else {
+        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&carrier.id) else {
             continue;
         };
         let Some(definition) = sources
@@ -208,7 +208,7 @@ pub(crate) fn project_occurrences(
                 .into());
             }
             let mut child = occurrence.clone();
-            child.id = crate::ids::nested_xref_occurrence_id(
+            child.id = cadmpeg_f3d_native::ids::nested_xref_occurrence_id(
                 parent,
                 reference.ordinal,
                 reference.occurrence_ordinal,
@@ -317,10 +317,13 @@ pub(crate) fn root_occurrences(table: &XrefTable) -> Result<Vec<Occurrence>, Cod
                 [0.0, 0.0, 1.0, 0.0],
                 [0.0, 0.0, 0.0, 1.0],
             ],
-            crate::records::xref::XrefPlacementTransform::rows,
+            cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
         );
         let mut occurrence = Occurrence::new(
-            crate::ids::neutral_xref_occurrence_id(reference.ordinal, reference.occurrence_ordinal),
+            cadmpeg_f3d_native::ids::neutral_xref_occurrence_id(
+                reference.ordinal,
+                reference.occurrence_ordinal,
+            ),
             document_definition_id(&path),
             Some(neutral_transform(transform)?),
         );
@@ -501,12 +504,12 @@ pub(crate) mod operation_pose {
 
     impl PathRecords {
         fn new(
-            paths: &[crate::records::component_path::DesignComponentPath],
+            paths: &[cadmpeg_f3d_native::records::component_path::DesignComponentPath],
             components: &BTreeMap<String, crate::design::decode::components::StreamComponents>,
         ) -> Result<Self, CodecError> {
             let mut by_chain: BTreeMap<(String, Vec<u64>), Vec<Transform>> = BTreeMap::new();
             for path in paths {
-                let Some(stream) = crate::ids::native_stream(&path.id) else {
+                let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&path.id) else {
                     continue;
                 };
                 let Some(chain) = components.get(stream).and_then(|components| {
@@ -699,7 +702,7 @@ pub(crate) mod operation_pose {
         token: NativeToken,
         scan: &crate::container::ContainerScan<'_>,
         ir: &cadmpeg_ir::CadIr,
-        paths: &[crate::records::component_path::DesignComponentPath],
+        paths: &[cadmpeg_f3d_native::records::component_path::DesignComponentPath],
         losses: &mut Vec<LossNote>,
     ) -> Result<BTreeMap<String, OperationPose>, CodecError> {
         if ctx.container_only() {
@@ -718,8 +721,8 @@ pub(crate) mod operation_pose {
             ));
             return Ok(BTreeMap::new());
         };
-        let spaces =
-            crate::native::iter_component_naming_spaces(ctx, ns).collect::<Result<Vec<_>, _>>()?;
+        let spaces = cadmpeg_f3d_native::native::iter_component_naming_spaces(ctx, ns)
+            .collect::<Result<Vec<_>, _>>()?;
         let components = crate::design::decode::components::decode_local_components(scan, &spaces)?;
         select_tables(ctx, token, table, &components, ir, paths, losses)
     }
@@ -730,7 +733,7 @@ pub(crate) mod operation_pose {
         table: OperationTables,
         components: &BTreeMap<String, crate::design::decode::components::StreamComponents>,
         ir: &cadmpeg_ir::CadIr,
-        paths: &[crate::records::component_path::DesignComponentPath],
+        paths: &[cadmpeg_f3d_native::records::component_path::DesignComponentPath],
         losses: &mut Vec<LossNote>,
     ) -> Result<BTreeMap<String, OperationPose>, CodecError> {
         let Some(ns) = ir.native.own(token) else {
@@ -760,7 +763,7 @@ pub(crate) mod operation_pose {
         mut table: OperationTables,
         roots: &BTreeMap<String, RootComponent>,
         (paths, components): (
-            &[crate::records::component_path::DesignComponentPath],
+            &[cadmpeg_f3d_native::records::component_path::DesignComponentPath],
             &BTreeMap<String, crate::design::decode::components::StreamComponents>,
         ),
         losses: &mut Vec<LossNote>,
@@ -782,9 +785,10 @@ pub(crate) mod operation_pose {
                     .push((path.as_slice(), pose.as_ref()));
             }
         }
-        let xrefs = crate::native::iter_xref_references(ctx, ns).collect::<Result<Vec<_>, _>>()?;
-        let locals =
-            crate::native::iter_component_occurrences(ctx, ns).collect::<Result<Vec<_>, _>>()?;
+        let xrefs = cadmpeg_f3d_native::native::iter_xref_references(ctx, ns)
+            .collect::<Result<Vec<_>, _>>()?;
+        let locals = cadmpeg_f3d_native::native::iter_component_occurrences(ctx, ns)
+            .collect::<Result<Vec<_>, _>>()?;
         let superseded =
             crate::design::components::paths::superseded_paths(paths, &locals, components);
         let records = locals
@@ -804,7 +808,7 @@ pub(crate) mod operation_pose {
             }
         }
         for r in &locals {
-            if let Some(stream) = crate::ids::native_stream(&r.id) {
+            if let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&r.id) {
                 occ_records.insert(r.id.as_str(), (stream, u64::from(r.record_index)));
             }
         }
@@ -908,7 +912,7 @@ pub(crate) mod operation_pose {
             }
         }
         for r in &locals {
-            let Some(stream) = crate::ids::native_stream(&r.id) else {
+            let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&r.id) else {
                 continue;
             };
             matched.insert((stream.to_owned(), u64::from(r.record_index)));
@@ -1148,10 +1152,10 @@ pub(crate) mod operation_pose {
         }
     }
 
-    fn record_pose(pose: &crate::records::xref::XrefCurrentPose) -> Option<Transform> {
+    fn record_pose(pose: &cadmpeg_f3d_native::records::xref::XrefCurrentPose) -> Option<Transform> {
         crate::design::components::neutral_affine(pose.transform.map_or(
             crate::xref::IDENTITY_ROWS,
-            crate::records::xref::XrefPlacementTransform::rows,
+            cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
         ))
     }
 
@@ -1267,7 +1271,7 @@ pub(crate) mod operation_pose {
         let mut stored = BTreeMap::new();
         let mut records = BTreeMap::new();
         let mut own_paths = BTreeSet::new();
-        for r in crate::native::iter_xref_references(ctx, ns) {
+        for r in cadmpeg_f3d_native::native::iter_xref_references(ctx, ns) {
             let r = r?;
             if has_own_path(&r) {
                 own_paths.insert(r.id.clone());
@@ -1280,9 +1284,9 @@ pub(crate) mod operation_pose {
                 streams.insert(r.id, s.stream);
             }
         }
-        for r in crate::native::iter_component_occurrences(ctx, ns) {
+        for r in cadmpeg_f3d_native::native::iter_component_occurrences(ctx, ns) {
             let r = r?;
-            if let Some(s) = crate::ids::native_stream(&r.id) {
+            if let Some(s) = cadmpeg_f3d_native::ids::native_stream(&r.id) {
                 if let Some(transform) = r.transform() {
                     stored.insert(r.id.clone(), neutral_transform(transform.value)?);
                 }
@@ -1592,7 +1596,7 @@ pub(crate) mod operation_pose {
                     let Some(pose) = poses.get(r.id()) else {
                         continue;
                     };
-                    let operation = crate::records::xref::XrefOperationPose {
+                    let operation = cadmpeg_f3d_native::records::xref::XrefOperationPose {
                         carrier_record_index: pose.carrier,
                         frame_bytes: pose.frame.clone().into(),
                         transform: Some(

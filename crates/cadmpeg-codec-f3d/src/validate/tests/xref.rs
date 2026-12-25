@@ -10,7 +10,7 @@ fn derived_reference_native_shape_uses_required_text_validation() {
     });
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     crate::test_support::with_decode_context(|ctx| {
-        crate::native::F3dNative::default()
+        cadmpeg_f3d_native::native::F3dNative::default()
             .store(
                 ctx,
                 ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),

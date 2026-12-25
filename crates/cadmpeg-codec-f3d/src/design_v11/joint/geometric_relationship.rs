@@ -25,16 +25,18 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::{insert_bool, insert_integer, insert_text, Places, MM_PER_CM};
 use crate::design::parameters::{Owner, Parameter, Value};
 use crate::design_v11::parameters::{parse_unit, OwnerPlace};
-use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::geometric_relationship::{
+use crate::tree::InstanceTree;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::geometric_relationship::{
     DesignGeometricConstraint, DesignGeometricForm, DesignGeometricOperand,
     DesignGeometricRelationship, DesignGeometricSide,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
-use crate::records::xref::XrefReference;
-use crate::tree::InstanceTree;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload,
+};
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 #[derive(Clone)]
 pub(super) struct OwnedScalar {

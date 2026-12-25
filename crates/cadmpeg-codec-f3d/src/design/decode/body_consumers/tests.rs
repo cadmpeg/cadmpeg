@@ -40,7 +40,7 @@ fn source(consumer: &str, hidden: bool, flag: bool, first_run: bool) -> (Vec<u8>
         types: vec![
             design_type(SELECTION, Some(SELECTION_BASE), 1, "Fusion", vec![17]),
             design_type(
-                crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
                 None,
                 2,
                 "Fusion",
@@ -106,11 +106,11 @@ fn append_scope(bytes: &mut Vec<u8>, record: u32, runs: &Runs) {
     for (members, guid) in [
         (
             runs.created,
-            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
         ),
         (
             runs.consumed,
-            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
         ),
         (&[GROUP][..], OPERAND_GROUP_TYPE_GUID),
     ] {
@@ -145,7 +145,7 @@ fn extrude_source(version: u32, runs: &Runs, target_hidden: bool) -> (Vec<u8>, M
     let meta = MetaStream {
         types: vec![
             design_type(
-                crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
                 None,
                 2,
                 "Fusion",
