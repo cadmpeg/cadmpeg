@@ -15,7 +15,7 @@ fn walked_with(edges: &[Vec<u8>], own: &[u8]) -> WalkedExtension {
     let end = bytes.len();
     bytes.extend(inline_declaration("moConstSurfRef_w"));
     read_with(&bytes, Some(11000), |reader| {
-        super::super::extenddata(reader).expect("the data reads");
+        super::super::surface_extension::extenddata(reader).expect("the data reads");
         assert_eq!(reader.p, end);
         let [walked] = &reader.extensions[..] else {
             panic!("one extension")
