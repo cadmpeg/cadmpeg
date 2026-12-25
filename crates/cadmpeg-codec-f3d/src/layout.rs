@@ -12140,6 +12140,30 @@ pub(crate) mod thread_owner_extended_scope_prefix {
     pub(crate) const ENTRY_COUNT: usize = 34;
 }
 
+/// Byte offsets for the `work_axis_scope_prefix` record.
+///
+/// Spec §3.1. Record length 21 B.
+///
+/// ```text
+/// Offsets are relative to the scope's primary indexed header. The property block follows the presence byte, then `work_axis_scope_body`.
+/// ```
+pub(crate) mod work_axis_scope_prefix {
+    /// Offset of `property_presence` (`u8`). Spec §3.1.
+    pub(crate) const PROPERTY_PRESENCE: usize = 20;
+}
+
+/// Byte offsets for the `work_axis_scope_body` record.
+///
+/// Spec §3.1. Record length 13 B.
+///
+/// ```text
+/// Offsets are relative to the end of the property block that follows `work_axis_scope_prefix`: offset 21 when the presence byte is `0`, and 25 for an empty block.
+/// ```
+pub(crate) mod work_axis_scope_body {
+    /// Offset of `axis_entity_marker` (`u8`). Spec §3.1.
+    pub(crate) const AXIS_ENTITY_MARKER: usize = 4;
+}
+
 /// Byte offsets for the `constructed_plane_entity_prefix` record.
 ///
 /// Spec §3.1. Record length 21 B.

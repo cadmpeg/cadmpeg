@@ -706,12 +706,13 @@ fn a_work_plane_that_no_rule_reads_names_its_placement_ref_type() {
     }
 }
 
-/// Add the `WorkAxis` scope at the record after `identity`, whose line runs
-/// along `displacement` from `origin` in centimeters, list `identity` as an
-/// axis entity, and return the pick of the scope.
+/// Add the `WorkAxis` scope at `record` that references `axis_entity`, whose
+/// line runs along `displacement` from `origin` in centimeters, list
+/// `identity` as an axis entity, and return the pick of the scope.
 fn add_work_axis(
     document: &mut Document,
     identity: u32,
+    (record, axis_entity): (u32, Option<u32>),
     origin: [f64; 3],
     displacement: [f64; 3],
 ) -> PickTarget {
@@ -721,17 +722,15 @@ fn add_work_axis(
 
     let real = |value| ReadField::Value(FiniteReal::new(value).unwrap());
     let mut scope = DesignParameterScope::empty(
-        &format!(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#{}",
-            identity + 1
-        ),
+        &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}"),
         DesignFeatureKind::WorkAxis,
-        identity + 1,
+        record,
     );
     let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
         panic!("axis payload")
     };
     *slot = Some(DesignWorkAxisConstruction {
+        axis_entity,
         candidates: vec![DesignWorkAxisCandidate {
             origin: origin.map(real),
             displacement: displacement.map(real),
@@ -774,15 +773,28 @@ fn a_line_angle_work_plane_names_the_construction_axis_that_its_solved_frame_hol
     const AXIS: u32 = 900;
     let native = PickTarget::Native { within: None };
     // The solved plane is z = 40 mm; the axis origin is in centimeters.
-    for (label, identity, origin, held, note) in [
-        ("held", u64::from(AXIS), [1.0, 2.0, 4.0], true, HELD_NOTE),
-        ("apart", u64::from(AXIS), [1.0, 2.0, 5.0], false, APART_NOTE),
-        ("no scope", 950, [1.0, 2.0, 4.0], false, UNRESOLVED_NOTE),
+    let next = (AXIS + 1, None);
+    let away = (AXIS + 4, Some(AXIS));
+    let other = (AXIS + 1, Some(AXIS - 3));
+    let on = [1.0, 2.0, 4.0];
+    for (label, identity, scope, origin, held, note) in [
+        ("held", u64::from(AXIS), next, on, true, HELD_NOTE),
+        ("referenced", u64::from(AXIS), away, on, true, HELD_NOTE),
+        ("other", u64::from(AXIS), other, on, false, UNRESOLVED_NOTE),
+        (
+            "apart",
+            u64::from(AXIS),
+            next,
+            [1.0, 2.0, 5.0],
+            false,
+            APART_NOTE,
+        ),
+        ("no scope", 950, next, on, false, UNRESOLVED_NOTE),
     ] {
         let mut document = document(4, Selection::Entity, Table::PlacementFirst, Alter::Nothing);
         set_frame(&mut document, 2, [2.0, 3.0, 4.0]);
         add_origin_types(&mut document);
-        let axis = add_work_axis(&mut document, AXIS, origin, [1.0, 0.0, 0.0]);
+        let axis = add_work_axis(&mut document, AXIS, scope, origin, [1.0, 0.0, 0.0]);
         record_inputs(
             &mut document,
             vec![DesignWorkPlaneInput::Entity(

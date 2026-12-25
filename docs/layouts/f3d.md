@@ -13571,6 +13571,42 @@ Parsed by:
 | 33 | 1 | `external_flag` | `u8` | little | spec | The owner-marked extended Thread prefix has the owner-marked prologue through offset 32. |
 | 34 | 4 | `entry_count` | `u32` | little | spec | The owner-marked extended Thread prefix has the owner-marked prologue through offset 32. |
 
+## `work_axis_scope_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 21 B
+
+Offsets are relative to the scope's primary indexed header. The property block follows the presence byte, then `work_axis_scope_body`.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/work_axes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 1 | `property_presence` | `u8` | little | spec | A `WorkAxis` scope stores the property-block presence byte at offset 20 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
+- `11..20` (9 B): The specification states no field in this range.
+
+## `work_axis_scope_body`
+
+Spec §3.1 · layout: byte offsets · size: 13 B
+
+Offsets are relative to the end of the property block that follows `work_axis_scope_prefix`: offset 21 when the presence byte is `0`, and 25 for an empty block.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/work_axes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 1 | `axis_entity_marker` | `u8` | little | spec | A u32 and a non-null same-segment marked reference follow the property block · value `1` |
+| 5 | 8 | `axis_entity` | `u64` | little | spec | The reference names the constructed axis entity of the scope |
+
+Unstated regions:
+
+- `0..4` (4 B): A u32 with no settled meaning.
+
 ## `constructed_plane_entity_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 21 B

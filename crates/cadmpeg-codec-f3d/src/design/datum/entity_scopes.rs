@@ -6,61 +6,89 @@ use std::collections::HashMap;
 use crate::ids::native_stream;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
-/// The records of the `WorkPlane` scopes by the identities that name them, in
-/// each Design stream.
+/// The records of scopes by the identities that name them, in each Design
+/// stream.
+type Named = HashMap<String, HashMap<u32, u32>>;
+
+/// The `WorkPlane` and `WorkAxis` scopes by the identities that name them.
 pub(crate) struct EntityScopes {
-    work_planes: HashMap<String, HashMap<u32, u32>>,
+    work_planes: Named,
+    work_axes: Named,
 }
 
 impl EntityScopes {
     pub(crate) fn new(scopes: &[DesignParameterScope]) -> Self {
-        let mut work_planes = HashMap::<String, HashMap<u32, u32>>::new();
-        let mut unbound = Vec::new();
-        for scope in scopes
-            .iter()
-            .filter(|scope| scope.kind() == DesignFeatureKind::WorkPlane)
-        {
-            let Some(stream) = native_stream(&scope.id) else {
-                continue;
-            };
-            let entity = scope
-                .work_plane_frame()
-                .and_then(|frame| frame.work_plane_entity);
-            match entity {
-                Some(entity) => {
-                    work_planes
-                        .entry(stream.to_owned())
-                        .or_default()
-                        .insert(entity, scope.record_index);
-                }
-                None => unbound.push((stream, scope.record_index)),
-            }
+        Self {
+            work_planes: named(scopes, &DesignFeatureKind::WorkPlane, |scope| {
+                scope.work_plane_frame()?.work_plane_entity
+            }),
+            work_axes: named(scopes, &DesignFeatureKind::WorkAxis, |scope| {
+                scope.work_axis_construction()?.axis_entity
+            }),
         }
-        for (stream, record) in unbound {
-            if let Some(before) = record.checked_sub(1) {
-                work_planes
-                    .entry(stream.to_owned())
-                    .or_default()
-                    .entry(before)
-                    .or_insert(record);
-            }
-        }
-        Self { work_planes }
     }
 
     /// The record of the `WorkPlane` scope that `identity` names in `stream`:
     /// the scope whose entity it is, or else the scope at the record after it
     /// whose entity is unknown.
     pub(crate) fn work_plane(&self, stream: &str, identity: u64) -> Option<u32> {
-        let identity = u32::try_from(identity).ok()?;
-        self.work_planes.get(stream)?.get(&identity).copied()
+        record(&self.work_planes, stream, identity)
     }
+
+    /// The record of the `WorkAxis` scope that `identity` names in `stream`, as
+    /// [`Self::work_plane`] gives it.
+    pub(crate) fn work_axis(&self, stream: &str, identity: u64) -> Option<u32> {
+        record(&self.work_axes, stream, identity)
+    }
+}
+
+fn record(named: &Named, stream: &str, identity: u64) -> Option<u32> {
+    let identity = u32::try_from(identity).ok()?;
+    named.get(stream)?.get(&identity).copied()
+}
+
+/// The scopes of `kind` by the identities that name them, where `entity` gives
+/// the entity of a scope.
+fn named(
+    scopes: &[DesignParameterScope],
+    kind: &DesignFeatureKind,
+    entity: impl Fn(&DesignParameterScope) -> Option<u32>,
+) -> Named {
+    let mut named = Named::new();
+    let mut unbound = Vec::new();
+    for scope in scopes.iter().filter(|scope| scope.kind() == *kind) {
+        let Some(stream) = native_stream(&scope.id) else {
+            continue;
+        };
+        match entity(scope) {
+            Some(entity) => {
+                named
+                    .entry(stream.to_owned())
+                    .or_default()
+                    .insert(entity, scope.record_index);
+            }
+            None => unbound.push((stream, scope.record_index)),
+        }
+    }
+    for (stream, record) in unbound {
+        if let Some(before) = record.checked_sub(1) {
+            named
+                .entry(stream.to_owned())
+                .or_default()
+                .entry(before)
+                .or_insert(record);
+        }
+    }
+    named
 }
 
 #[cfg(test)]
 mod tests {
     use super::EntityScopes;
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use crate::records::feature::scope::{
+        DesignFeatureKind, DesignParameterScope, DesignScopePayload,
+    };
+    use crate::records::feature::work_axes::DesignWorkAxisConstruction;
 
     const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -118,6 +146,30 @@ mod tests {
         ] {
             assert_eq!(EntityScopes::new(&scopes).work_plane(STREAM, 41), Some(45));
         }
+    }
+
+    #[test]
+    fn an_axis_identity_names_the_work_axis_that_references_it() {
+        let work_axis = |record: u32, axis_entity: Option<u32>| {
+            DesignParameterScope::empty(
+                &format!("{STREAM}:design-parameter-scope#{record}"),
+                DesignScopePayload::WorkAxis(Some(DesignWorkAxisConstruction {
+                    axis_entity,
+                    ..Default::default()
+                })),
+                record,
+            )
+        };
+        let scopes = EntityScopes::new(&[
+            work_axis(42, Some(40)),
+            work_axis(52, None),
+            work_plane(STREAM, 62, Some(61)),
+        ]);
+        assert_eq!(scopes.work_axis(STREAM, 40), Some(42));
+        assert_eq!(scopes.work_axis(STREAM, 41), None);
+        assert_eq!(scopes.work_axis(STREAM, 51), Some(52));
+        assert_eq!(scopes.work_axis(STREAM, 61), None);
+        assert_eq!(scopes.work_plane(STREAM, 40), None);
     }
 
     #[test]

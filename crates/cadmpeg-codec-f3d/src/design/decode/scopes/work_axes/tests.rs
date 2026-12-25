@@ -244,3 +244,45 @@ fn work_axis_legacy_discovery_retains_registered_siblings_and_actual_unsupported
         }
     }
 }
+
+/// f3d.md: a `WorkAxis` scope references its axis entity after its property
+/// block and a u32.
+#[test]
+fn a_work_axis_scope_names_the_axis_entity_that_it_references() {
+    let record = |block: &[u8], target: u32| {
+        let mut bytes = Vec::new();
+        indexed_header(&mut bytes, *b"301", 77);
+        bytes.extend_from_slice(&[0; 9]);
+        bytes.extend_from_slice(block);
+        bytes.extend_from_slice(&6u32.to_le_bytes());
+        push_marked_reference(&mut bytes, target);
+        bytes
+    };
+    let mut property = vec![1, 1, 0, 0, 0];
+    lp_ascii(&mut property, "EntityGenesis");
+    lp_ascii(&mut property, "IntrinsicMetaTypeuint64");
+    property.extend_from_slice(&5u64.to_le_bytes());
+    let entities = crate::design::decode::meta::StreamTypes::from_iter([
+        (74, (ORIGIN_AXIS_TYPE_GUID, 0)),
+        (75, (POINT_DATA_TYPE_GUID, 1)),
+    ]);
+    let classes = HashMap::new();
+    let registrations = WorkAxisRegistrations {
+        entities: &entities,
+        classes: &classes,
+    };
+    for block in [&[0][..], &[1, 0, 0, 0, 0][..], &property[..]] {
+        assert_eq!(
+            axis_entity(&record(block, 74), 0, registrations),
+            Some(74),
+            "{block:?}"
+        );
+        // Another type, and an identity that the type table does not list.
+        assert_eq!(axis_entity(&record(block, 75), 0, registrations), None);
+        assert_eq!(axis_entity(&record(block, 76), 0, registrations), None);
+    }
+    let mut null = record(&[0], 74);
+    null.truncate(25);
+    null.push(0);
+    assert_eq!(axis_entity(&null, 0, registrations), None);
+}

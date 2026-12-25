@@ -1,6 +1,9 @@
 use super::point_data::{PointDataVersion, POINT_DATA_TYPE_GUID};
-use crate::bytes::property_block::PropertyType;
+use crate::bytes::property_block::{PropertyBlock, PropertyType};
 use crate::bytes::reference_fields::{read_reference_fields, ReadField};
+use crate::bytes::take_reference;
+use crate::design::decode::meta::ORIGIN_AXIS_TYPE_GUID;
+use crate::layout::{work_axis_scope_body as scope_body, work_axis_scope_prefix as scope_prefix};
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_axes::{
@@ -608,6 +611,21 @@ fn scope_member_matches(
         })
 }
 
+/// The constructed axis entity that the scope record at `start` references.
+fn axis_entity(
+    bytes: &[u8],
+    start: usize,
+    registrations: WorkAxisRegistrations<'_>,
+) -> Option<u32> {
+    let block = PropertyBlock::read(bytes, start.checked_add(scope_prefix::PROPERTY_PRESENCE)?)?;
+    let mut at = block.end().checked_add(scope_body::AXIS_ENTITY_MARKER)?;
+    let (target, _) = take_reference(bytes, &mut at)?.into_local()?;
+    let (guid, _) = registrations.entities.get(target)?;
+    guid.eq_ignore_ascii_case(ORIGIN_AXIS_TYPE_GUID)
+        .then(|| u32::try_from(target).ok())
+        .flatten()
+}
+
 pub(super) fn decode_work_axis(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
@@ -618,10 +636,13 @@ pub(super) fn decode_work_axis(
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<DesignWorkAxisConstruction, CodecError> {
     let mut evidence = DesignWorkAxisConstruction::default();
-    let scope_present = usize::try_from(scope.byte_offset())
-        .ok()
-        .and_then(|at| crate::metastream::indexed_record_header_at(source.window(), at))
-        .is_some_and(|header| header.record_index == scope.record_index);
+    let scope_at = usize::try_from(scope.byte_offset()).ok().filter(|at| {
+        crate::metastream::indexed_record_header_at(source.window(), *at)
+            .is_some_and(|header| header.record_index == scope.record_index)
+    });
+    let scope_present = scope_at.is_some();
+    evidence.axis_entity =
+        scope_at.and_then(|start| axis_entity(source.window(), start, registrations));
     if let Some(references) = scope
         .reference_members()
         .located_rows()

@@ -2147,8 +2147,7 @@ impl<'a> Read<'a> {
 
     /// The origin axis, the work axis or the sketch curve that gives a circular
     /// pattern its axis, and the own line of a work axis or a sketch curve
-    /// where it reads. The scope of a work axis is the record after its
-    /// identity.
+    /// where it reads.
     pub(super) fn axis_entity(
         &self,
         scope: &'a DesignParameterScope,
@@ -2168,10 +2167,7 @@ impl<'a> Read<'a> {
         if let Some(axis) = self.origin_axis(scope, identity) {
             return Some((principal(OriginEntity::Axis(axis)), None));
         }
-        let record = u32::try_from(identity).ok()?.checked_add(1)?;
-        let axis = self
-            .scope(scope, record)
-            .filter(|axis| axis.kind() == DesignFeatureKind::WorkAxis)?;
+        let axis = self.work_axis_for_identity(scope, identity)?;
         let line = crate::design::datum::axis::solved_line(axis);
         self.datum(axis).map(|pick| (pick.target, line))
     }
@@ -2594,9 +2590,8 @@ impl<'a> Read<'a> {
         Some((self.datum(datum)?.target, along))
     }
 
-    /// The `WorkAxis` scope whose axis entity `identity` is: the scope at the
-    /// record after it, where the type table lists `identity` as an axis and as
-    /// no origin entity.
+    /// The work axis that `identity` names, where the type table lists
+    /// `identity` as an axis and as no origin entity.
     pub(super) fn work_axis(
         &self,
         scope: &'a DesignParameterScope,
@@ -2609,9 +2604,20 @@ impl<'a> Read<'a> {
         {
             return None;
         }
-        let record = u32::try_from(identity).ok()?.checked_add(1)?;
+        self.work_axis_for_identity(scope, identity)
+    }
+
+    /// The work axis that the persistent identity `identity` names.
+    fn work_axis_for_identity(
+        &self,
+        scope: &'a DesignParameterScope,
+        identity: u64,
+    ) -> Option<&'a DesignParameterScope> {
+        let record = self
+            .index
+            .entity_scopes
+            .work_axis(native_stream(&scope.id)?, identity)?;
         self.scope(scope, record)
-            .filter(|axis| axis.kind() == DesignFeatureKind::WorkAxis)
     }
 
     /// The sketch id, feature id, and resolved frame of the planar sketch
