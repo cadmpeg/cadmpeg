@@ -1926,8 +1926,6 @@ mod analytic_points;
 
 mod surface_inversion;
 
-mod offset_frames;
-
 mod isocurves;
 
 mod admission_derivatives;

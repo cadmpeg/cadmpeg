@@ -119,10 +119,14 @@ impl StringEncoding {
     }
 }
 
+/// Character encodings selected for one string-extraction scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub(super) enum StringScan {
+    /// Runs of printable single-byte ASCII.
     Ascii,
+    /// Runs of printable ASCII widened to UTF-16LE code units.
     Utf16le,
+    /// Both of the above, merged and sorted by offset.
     Both,
 }
 
