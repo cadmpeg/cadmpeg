@@ -355,6 +355,8 @@ struct SupportTangents<'a, 'm> {
     centers: BTreeMap<SurfaceId, Point3>,
     /// The points of each blend spine that is not a line.
     spines: BTreeMap<CurveId, SpinePoints>,
+    /// Whether a centre search starts at a point of the spine, not on a chord.
+    from_spine_points: bool,
     /// The last evaluations of each surface, the newest first.
     jets: RefCell<BTreeMap<SurfaceId, VecDeque<KeptJet>>>,
 }
@@ -375,6 +377,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
             seeds: BTreeMap::new(),
             centers: BTreeMap::new(),
             spines: BTreeMap::new(),
+            from_spine_points: false,
             jets: RefCell::new(BTreeMap::new()),
         }
     }
@@ -417,15 +420,23 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
 
     /// The foot of `point` on `surface`, which holds the point.
     fn on(&mut self, surface: &SurfaceId, point: Point3) -> Found<Foot> {
-        let foot = self.foot(surface, point, 0.0, 0)?;
-        if let Some(foot) = foot.filter(|foot| foot.point.distance(point) <= LINEAR_RESOLUTION_MM) {
+        let holds = |foot: &Foot| foot.point.distance(point) <= LINEAR_RESOLUTION_MM;
+        if let Some(foot) = self.foot(surface, point, 0.0, 0)?.filter(holds) {
             return Ok(Some(foot));
         }
-        self.seeds.remove(surface);
-        self.centers.remove(surface);
-        Ok(self
-            .foot(surface, point, 0.0, 0)?
-            .filter(|foot| foot.point.distance(point) <= LINEAR_RESOLUTION_MM))
+        self.forget(surface);
+        let foot = self.foot(surface, point, 0.0, 0)?.filter(holds);
+        if foot.is_some() || self.rolling(surface).is_none() {
+            return Ok(foot);
+        }
+        // A long chord of the spine can run so far beside it that a ball from
+        // there comes to rest on the other side of a support.
+        self.seeds.clear();
+        self.centers.clear();
+        self.from_spine_points = true;
+        let foot = self.foot(surface, point, 0.0, 0);
+        self.from_spine_points = false;
+        Ok(foot?.filter(holds))
     }
 
     /// The direction of the contact of a rolling ball with its support `side`
@@ -911,6 +922,9 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
                 place.insert(SpinePoints::new(points))
             }
         };
+        if self.from_spine_points {
+            return Ok(spine.nearest_point(target, self.budget));
+        }
         spine.nearest(target, self.budget)
     }
 
@@ -972,6 +986,20 @@ impl SpinePoints {
             })
             .collect();
         Self { points, blocks }
+    }
+
+    fn nearest_point(&self, target: Point3, budget: &GeometryWorkBudget<'_>) -> Option<Point3> {
+        let mut points = self.points.iter().copied();
+        let first = points
+            .next()
+            .filter(|_| budget.charge_by(self.points.len()))?;
+        Some(points.fold(first, |nearest, point| {
+            if point.distance(target) < nearest.distance(target) {
+                point
+            } else {
+                nearest
+            }
+        }))
     }
 
     /// The point nearest `target` on the chords. Each block and each chord

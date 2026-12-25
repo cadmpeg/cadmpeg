@@ -449,6 +449,26 @@ fn a_blend_on_a_bent_blend_states_the_tangent_by_the_bend_of_its_spine() {
     assert_native(&model, [&canal, &ball], &curve);
 }
 
+/// The ball runs round the cylinder on a floor, but the one chord of its spine
+/// passes through the cylinder.
+#[test]
+fn a_chart_on_a_blend_with_a_coarse_spine_has_native_parameters() {
+    let up = Vector3::new(0.0, 0.0, 1.0);
+    let along = Vector3::new(1.0, 0.0, 0.0);
+    let mut model = Model::new();
+    let round = model.cylinder();
+    let floor = model.plane("floor", Point3::new(0.0, 0.0, -BALL), up, along);
+    let cut = model.plane("cut", Point3::new(0.0, 0.0, -0.8 * BALL), up, along);
+    let ring = |reach: f64, angle: f64| Point3::new(reach * angle.cos(), reach * angle.sin(), 0.0);
+    let spine = [-0.9, 0.9].map(|angle| ring(ROUND + BALL, angle));
+    let blend = model.blend("ball", [&round, &floor], spine.to_vec(), BALL);
+    let curve = [-0.6_f64, -0.1, 0.1, 0.7].map(|angle| {
+        let point = ring(ROUND + BALL - 0.6 * BALL, angle).translated(up, -0.8 * BALL);
+        (point, Vector3::new(-angle.sin(), angle.cos(), 0.0))
+    });
+    assert_native(&model, [&cut, &blend], &curve);
+}
+
 #[test]
 fn a_chart_off_its_supports_has_no_native_parameters() {
     let mut model = Model::new();
