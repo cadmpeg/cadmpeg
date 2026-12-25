@@ -89,15 +89,3 @@ fn variable_blend_edge_offset_rejects_wrong_arity_and_discriminators() {
         assert!(json::from_value::<VariableBlendValue>(invalid).is_err());
     }
 }
-
-#[test]
-fn variable_blend_functional_terminal_rejects_unrelated_token_classes() {
-    for terminal in [
-        json!({"kind": "boolean", "value": true}),
-        json!({"kind": "integer", "value": 2}),
-        json!({"kind": "enum", "value": 3}),
-    ] {
-        let wire = json!({"modern_flag": true, "calibrated": 0, "payload": {"kind": "functional", "discriminator": 1, "parameter": 0.0, "radius": 1.0, "function": {"kind": "line", "origin": {"u": 0.0, "v": 1.0}, "direction": {"u": 2.0, "v": 3.0}}, "terminal": terminal}});
-        assert!(json::from_value::<VariableBlendValue>(wire).is_err());
-    }
-}

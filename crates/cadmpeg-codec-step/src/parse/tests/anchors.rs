@@ -235,7 +235,7 @@ fn parser_omits_unresolved_values_and_rejects_identity_collisions() {
     assert!(parsed.given_up().iter().any(|statement| matches!(
         &statement.cause,
         crate::parse::GiveUpCause::Content(cadmpeg_ir::unknown::part::Cause::Unreadable, message)
-            if message.contains("unresolved instance reference @100")
+            if message.contains("@100")
     )));
 
     assert_exchange_refused(

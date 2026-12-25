@@ -30,6 +30,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
+use cadmpeg_ir::design::edit::ExtentIndex;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -41,7 +42,7 @@ use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::schema::{EntityKind, EntitySchema};
+use cadmpeg_ir::schema::EntitySchema;
 
 use super::names::Names;
 
@@ -104,7 +105,11 @@ pub(super) fn configuration_states(
                 }
                 let base = BaseChain::new(StateBase::Empty, 0, &ctx.policy().limits)
                     .link(evaluation_id(&configuration.id))?;
-                let topology = inactive.reach(ctx, &ir.geometry)?.state(bodies);
+                let topology = inactive
+                    .extents(&ir.geometry)?
+                    .records(bodies)
+                    .map(sorted)
+                    .map_err(CodecError::malformed)?;
                 let table = names.entries(&topology, bodies, |feature| depended.contains(feature));
                 records += topology_len(&topology) + table.len();
                 topology_ids(&topology, |id| {
@@ -153,25 +158,21 @@ pub(super) fn configuration_states(
     Ok(States {
         evaluations,
         records,
-        retired: inactive.retired(scope.current),
+        retired: inactive.retired(scope.current)?,
     })
 }
 
 #[derive(Default)]
 struct Inactive<'g> {
-    reach: Option<Reach<'g>>,
+    extents: Option<ExtentIndex<'g>>,
     held: BTreeMap<String, ConfigurationId>,
 }
 
 impl<'g> Inactive<'g> {
-    fn reach(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        geometry: &'g Topology,
-    ) -> Result<&Reach<'g>, CodecError> {
-        Ok(match &mut self.reach {
-            Some(reach) => reach,
-            slot @ None => slot.insert(Reach::new(ctx, geometry)?),
+    fn extents(&mut self, geometry: &'g Topology) -> Result<&ExtentIndex<'g>, CodecError> {
+        Ok(match &mut self.extents {
+            Some(extents) => extents,
+            slot @ None => slot.insert(ExtentIndex::new(geometry).map_err(CodecError::malformed)?),
         })
     }
 
@@ -181,13 +182,14 @@ impl<'g> Inactive<'g> {
         }
     }
 
-    fn retired(self, current: &[BodyId]) -> BTreeMap<String, ConfigurationId> {
+    fn retired(self, current: &[BodyId]) -> Result<BTreeMap<String, ConfigurationId>, CodecError> {
         let mut held = self.held;
-        if let Some(reach) = self.reach.filter(|_| !held.is_empty()) {
-            let current = reach.state_ids(current);
-            held.retain(|id, _| !current.contains(id.as_str()));
+        if let Some(extents) = self.extents.filter(|_| !held.is_empty()) {
+            for id in extents.ids(current).map_err(CodecError::malformed)? {
+                held.remove(id);
+            }
         }
-        held
+        Ok(held)
     }
 }
 
@@ -211,7 +213,6 @@ fn shared_bodies(
 }
 
 pub(super) fn retired_records(
-    ctx: &DecodeContext<'_>,
     ir: &CadIr,
     stored: &[Configuration],
     histories: &[FeatureHistory],
@@ -241,24 +242,25 @@ pub(super) fn retired_records(
             losses.push(note);
             continue;
         }
-        for id in inactive.reach(ctx, &ir.geometry)?.state_ids(bodies) {
+        let held = inactive.extents(&ir.geometry)?.ids(bodies);
+        for id in held.map_err(CodecError::malformed)? {
             inactive.hold(id, &owner);
         }
     }
-    Ok(inactive.retired(current))
+    inactive.retired(current)
 }
 
 pub(crate) fn unstated_records(
-    ctx: &DecodeContext<'_>,
     geometry: &Topology,
     bodies: &[BodyId],
     kept: &[BodyId],
 ) -> Result<BTreeMap<String, usize>, CodecError> {
-    let reach = Reach::new(ctx, geometry)?;
-    let kept = reach.state_ids(kept);
+    let extents = ExtentIndex::new(geometry).map_err(CodecError::malformed)?;
+    let kept = extents.ids(kept).map_err(CodecError::malformed)?;
+    let kept = kept.into_iter().collect::<HashSet<_>>();
     let mut records = BTreeMap::new();
     for (position, body) in bodies.iter().enumerate() {
-        for id in reach.state_ids(std::slice::from_ref(body)) {
+        for id in extents.ids([body]).map_err(CodecError::malformed)? {
             if !kept.contains(id) {
                 records.entry(id.to_owned()).or_insert(position);
             }
@@ -376,173 +378,56 @@ fn evaluation_id(configuration: &ConfigurationId) -> EvaluationId {
     ))
 }
 
-fn kind_of<T: EntitySchema>(_: &[T]) -> EntityKind {
-    T::KIND
+fn sorted(mut extent: Topology) -> Topology {
+    macro_rules! sort {
+        ($($field:ident $arm:ident),*) => {
+            $(extent.$field.sort_by(|a, b| a.identity().cmp(b.identity()));)*
+        };
+    }
+    cadmpeg_ir::topology_arenas!(sort);
+    extent
 }
 
-macro_rules! topology_arenas {
-    ($($field:ident),* $(,)?) => {
-        struct Reach<'g> {
-            geometry: &'g Topology,
-            slots: HashMap<&'g str, usize>,
-            ids: Vec<(&'g str, EntityKind, usize)>,
-            of_record: Vec<usize>,
-            starts: Vec<usize>,
-            targets: Vec<usize>,
-            referrers: Vec<Vec<usize>>,
-        }
+/// The records of `geometry` that belong to the state of `bodies`, each arena
+/// sorted by id.
+fn state_records(geometry: &Topology, bodies: &[BodyId]) -> Result<Topology, CodecError> {
+    let index = ExtentIndex::new(geometry).map_err(CodecError::malformed)?;
+    index
+        .records(bodies)
+        .map(sorted)
+        .map_err(CodecError::malformed)
+}
 
-        impl<'g> Reach<'g> {
-            fn new(ctx: &DecodeContext<'_>, geometry: &'g Topology) -> Result<Self, CodecError> {
-                let mut slots = HashMap::new();
-                let mut ids = Vec::new();
-                let mut of_record = Vec::new();
-                $(for (at, record) in geometry.$field.iter().enumerate() {
-                    let next = ids.len();
-                    let slot = *slots.entry(record.identity()).or_insert(next);
-                    if slot == next {
-                        ids.push((record.identity(), kind_of(&geometry.$field), at));
-                    }
-                    of_record.push(slot);
-                })*
-                let mut starts = Vec::with_capacity(ids.len() + 1);
-                let mut targets = Vec::new();
-                for &(_, kind, at) in &ids {
-                    starts.push(targets.len());
-                    let mut visit = |target: &str| {
-                        if let Some(&slot) = slots.get(target) {
-                            targets.push(slot);
-                        }
-                        Ok(())
-                    };
-                    $(if kind == kind_of(&geometry.$field) {
-                        geometry.$field[at].visit_references(ctx, &mut visit)?;
-                    })*
-                }
-                starts.push(targets.len());
-                let mut referrers = vec![Vec::new(); ids.len()];
-                for (slot, range) in starts.windows(2).enumerate() {
-                    for &target in &targets[range[0]..range[1]] {
-                        referrers[target].push(slot);
-                    }
-                }
-                Ok(Self {
-                    geometry,
-                    slots,
-                    ids,
-                    of_record,
-                    starts,
-                    targets,
-                    referrers,
-                })
-            }
+fn take_state(geometry: Topology, bodies: &[BodyId]) -> Result<Topology, CodecError> {
+    geometry
+        .into_extent(bodies)
+        .map(sorted)
+        .map_err(CodecError::malformed)
+}
 
-            fn held(&self, bodies: &[BodyId]) -> Vec<bool> {
-                let mut owned = vec![false; self.ids.len()];
-                let mut pending = bodies
-                    .iter()
-                    .filter_map(|body| self.slots.get(body.as_str()).copied())
-                    .collect::<Vec<_>>();
-                while let Some(slot) = pending.pop() {
-                    if !owned[slot] {
-                        owned[slot] = true;
-                        pending.extend(&self.referrers[slot]);
-                    }
-                }
-                let mut held = vec![false; self.ids.len()];
-                pending.extend((0..owned.len()).filter(|&slot| owned[slot]));
-                while let Some(slot) = pending.pop() {
-                    if !held[slot] {
-                        held[slot] = true;
-                        pending.extend(&self.targets[self.starts[slot]..self.starts[slot + 1]]);
-                    }
-                }
-                held
-            }
+fn topology_len(topology: &Topology) -> usize {
+    macro_rules! count {
+        ($($field:ident $arm:ident),*) => { 0 $(+ topology.$field.len())* };
+    }
+    cadmpeg_ir::topology_arenas!(count)
+}
 
-            fn state_ids(&self, bodies: &[BodyId]) -> HashSet<&'g str> {
-                let held = self.held(bodies);
-                self.ids
-                    .iter()
-                    .zip(held)
-                    .filter_map(|(&(id, _, _), held)| held.then_some(id))
-                    .collect()
-            }
-
-            fn state(&self, bodies: &[BodyId]) -> Topology {
-                let held = self.held(bodies);
-                let mut slots = self.of_record.iter();
-                let mut out = Topology::default();
-                $(
-                    out.$field = self
-                        .geometry
-                        .$field
-                        .iter()
-                        .zip(slots.by_ref())
-                        .filter(|&(_, &slot)| held[slot])
-                        .map(|(record, _)| record.clone())
-                        .collect();
-                    out.$field.sort_by(|a, b| a.identity().cmp(b.identity()));
-                )*
-                out
-            }
-        }
-
-        fn take_state(
-            ctx: &DecodeContext<'_>,
-            geometry: Topology,
-            bodies: &[BodyId],
-        ) -> Result<Topology, CodecError> {
-            let (of_record, held) = {
-                let reach = Reach::new(ctx, &geometry)?;
-                let held = reach.held(bodies);
-                (reach.of_record, held)
-            };
-            let mut slots = of_record.into_iter();
-            let mut out = Topology::default();
-            $(
-                out.$field = geometry
-                    .$field
-                    .into_iter()
-                    .zip(slots.by_ref())
-                    .filter(|&(_, slot)| held[slot])
-                    .map(|(record, _)| record)
-                    .collect();
-                out.$field.sort_by(|a, b| a.identity().cmp(b.identity()));
-            )*
-            Ok(out)
-        }
-
-        fn topology_len(topology: &Topology) -> usize {
-            0 $(+ topology.$field.len())*
-        }
-
-        pub(crate) fn topology_ids<'a>(topology: &'a Topology, mut visit: impl FnMut(&'a Identity)) {
+pub(crate) fn topology_ids<'a>(topology: &'a Topology, mut visit: impl FnMut(&'a Identity)) {
+    macro_rules! visit_ids {
+        ($($field:ident $arm:ident),*) => {
             $(for record in &topology.$field {
                 visit(record.id.as_ref());
             })*
-        }
-
-        pub(crate) fn remove_records<V>(geometry: &mut Topology, ids: &BTreeMap<String, V>) {
-            $(geometry.$field.retain(|record| !ids.contains_key(record.identity()));)*
-        }
-    };
+        };
+    }
+    cadmpeg_ir::topology_arenas!(visit_ids);
 }
 
-topology_arenas!(
-    bodies,
-    regions,
-    shells,
-    faces,
-    loops,
-    coedges,
-    edges,
-    vertices,
-    points,
-    surfaces,
-    curves,
-    subds,
-    pcurves,
-    procedural_surfaces,
-    procedural_curves,
-);
+pub(crate) fn remove_records<V>(geometry: &mut Topology, ids: &BTreeMap<String, V>) {
+    macro_rules! retain {
+        ($($field:ident $arm:ident),*) => {
+            $(geometry.$field.retain(|record| !ids.contains_key(record.identity()));)*
+        };
+    }
+    cadmpeg_ir::topology_arenas!(retain);
+}

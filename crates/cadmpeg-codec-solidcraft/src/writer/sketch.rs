@@ -2066,7 +2066,6 @@ pub(super) fn record(
 mod tests {
     use super::*;
     use cadmpeg_ir::design::ops::sketch::{Derivation, DerivationMode, SketchLoop};
-    use cadmpeg_ir::design::selection::BoundaryUse;
 
     fn corner() -> CadIr {
         use cadmpeg_test_support::design::line;
@@ -2516,17 +2515,13 @@ mod tests {
     }
 
     #[test]
-    fn an_arc_end_within_the_point_role_tolerance_shares_the_curve_point() {
+    fn arc_end_point_role_tolerance_accepts_and_refuses_drift() {
         for drift in [0.0, 2.5e-8, POINT_ROLE_AGREEMENT_MM] {
             let value = write_sketch(&arc_with_start(drift), "Arc").unwrap();
             let curve = &value["sketch"]["curves"][0];
             assert_eq!(curve["a"], json!(2), "drift {drift}");
             assert_eq!(value["sketch"]["points"].as_array().unwrap().len(), 4);
         }
-    }
-
-    #[test]
-    fn an_arc_end_a_thousandth_of_a_millimetre_away_is_refused() {
         for drift in [1.0e-3, POINT_ROLE_AGREEMENT_MM + 1.0e-6] {
             let Err(CodecError::NotImplemented(message)) =
                 write_sketch(&arc_with_start(drift), "Arc")
@@ -2754,7 +2749,7 @@ mod tests {
     }
 
     #[test]
-    fn an_omitted_annotation_cannot_be_used_by_a_later_region() {
+    fn an_omitted_annotation_cannot_be_used_by_a_region_or_loop() {
         use cadmpeg_ir::design::options::Boolean;
         use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
         use cadmpeg_test_support::design;
@@ -2771,6 +2766,14 @@ mod tests {
             },
         });
         refused(&ir);
+
+        let mut looped = annotated_sketch();
+        looped.design.sketches[0]
+            .loops
+            .push(SketchLoop::Boundary(vec![BoundaryUse::whole(
+                design::entity_id("label"),
+            )]));
+        refused(&looped);
     }
 
     #[test]
@@ -2809,17 +2812,6 @@ mod tests {
                 },
             )))));
         refused(&parameter);
-    }
-
-    #[test]
-    fn text_in_the_loop_inventory_is_not_an_unused_annotation() {
-        let mut ir = annotated_sketch();
-        ir.design.sketches[0]
-            .loops
-            .push(SketchLoop::Boundary(vec![BoundaryUse::whole(
-                cadmpeg_test_support::design::entity_id("label"),
-            )]));
-        refused(&ir);
     }
 
     #[test]
@@ -2965,16 +2957,16 @@ mod tests {
     }
 
     #[test]
-    fn offsets_refuse_a_cycle_even_when_the_stored_radii_agree() {
+    fn offsets_refuse_cycle_and_oversized_distance() {
         use cadmpeg_ir::design::ops::sketch::SketchOffset;
         use cadmpeg_ir::scalar::Length;
         use cadmpeg_test_support::design;
-        let mut ir = offset_sketch(vec![
+        let mut cycle = offset_sketch(vec![
             design::circle([0.0, 0.0], 10.0),
             design::circle([0.0, 0.0], 9.0),
         ]);
         design::push_constraint(
-            &mut ir,
+            &mut cycle,
             "Sketch",
             "back",
             SketchRelation::Offset(SketchOffset {
@@ -2982,22 +2974,18 @@ mod tests {
                 distance: Dimension::Literal(Length::new(-1.0).unwrap()),
             }),
         );
-        refused(&ir);
-    }
+        refused(&cycle);
 
-    #[test]
-    fn offset_distance_must_be_below_the_native_coordinate_limit() {
-        use cadmpeg_ir::scalar::Length;
-        use cadmpeg_test_support::design::circle;
-        let mut ir = offset_sketch(vec![
-            circle([0.0, 0.0], 1.0e9 + 1.0),
-            circle([0.0, 0.0], 1.0),
+        let mut oversized = offset_sketch(vec![
+            design::circle([0.0, 0.0], 1.0e9 + 1.0),
+            design::circle([0.0, 0.0], 1.0),
         ]);
-        let SketchRelation::Offset(offset) = &mut ir.design.sketch_constraints[0].relation else {
+        let SketchRelation::Offset(offset) = &mut oversized.design.sketch_constraints[0].relation
+        else {
             panic!("unexpected branch")
         };
         offset.distance = Dimension::Literal(Length::new(1.0e9).unwrap());
-        refused(&ir);
+        refused(&oversized);
     }
 
     #[test]

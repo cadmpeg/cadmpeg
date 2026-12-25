@@ -189,7 +189,7 @@ pub(super) fn cube_with_pcurves(covered: bool) -> CadIr {
     ir
 }
 
-fn first_face_sheet(mut ir: CadIr) -> CadIr {
+pub(super) fn first_face_sheet(mut ir: CadIr) -> CadIr {
     let geometry = &mut ir.geometry;
     geometry.bodies[0].kind = BodyKind::Sheet;
     let face = geometry.faces[0].clone();

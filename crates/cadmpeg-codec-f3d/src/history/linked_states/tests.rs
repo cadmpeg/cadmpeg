@@ -12,7 +12,6 @@ use crate::records::recipes::{
 };
 use crate::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
-    DesignOperandOwner,
 };
 use crate::test_support::history::history_scope;
 use crate::test_support::history::State;
@@ -55,46 +54,17 @@ fn linked_history(source: &str, links: &[AsmHistoricalBodyDesignLink]) -> AsmHis
 }
 fn operand(faces: &[&str]) -> DesignBodyRecipeOperand {
     DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
-        id: format!("{STREAM}:design-body-recipe-operand#120"),
-        scope_record_index: 100,
-        owner: DesignOperandOwner::ScopeReference {
-            scope_reference_ordinal: 0,
-        },
-        record_index: 120,
-        byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
-        asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
-            "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
-        )
-        .unwrap(),
-        asset_id_offset: 56,
-        context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
-            "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
-        )
-        .unwrap(),
-        context_id_offset: 132,
-        selector_tail: None,
+        class_tag: "300".to_owned().try_into().unwrap(),
         references: vec![DesignBodyRecipeReference {
-            design_reference: 1,
-            design_reference_offset: 25,
-            form: 4,
-            form_offset: 33,
             candidate_faces: faces
                 .iter()
                 .map(|face| FaceId::mint(*face).unwrap())
                 .collect(),
-            preceding_candidate_faces: Vec::new(),
-            preceding_body_slots: Vec::new(),
+            ..crate::design::test_support::body_recipe_reference(1, 4)
         }],
-        nested_record_index: 123,
-        nested_record_index_offset: 38,
         recipe_id: format!("{STREAM}:construction-recipe#1"),
-        resolved_face_slot: None,
-        resolved_body_state_id: None,
-        resolved_body_slot: None,
-        resolved_body_face_slots: Vec::new(),
-        next_record_index: 124,
         next_byte_offset: 256,
+        ..crate::design::test_support::body_recipe_operand_draft(STREAM, 100, 120)
     })
     .unwrap()
 }

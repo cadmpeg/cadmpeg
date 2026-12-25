@@ -851,7 +851,9 @@ fn encode_face_topology_smbh(
             "source-less F3D generation requires owned face topology".into(),
         ));
     }
-    validate_source_less_body_kinds(geometry)?;
+    validate_source_less_body_kinds(geometry, |face| {
+        (topology.face_sidedness.get(face.as_str())).is_some_and(|side| side.containment.is_some())
+    })?;
 
     let plan = NativeRecordPlan::for_model(geometry)?;
     let NativeRecordPlan {

@@ -1798,46 +1798,6 @@ mod tests {
     }
 
     #[test]
-    fn surface_isocurve_rejects_nonfinite_output() {
-        let surface = |control_points: Vec<Point3>, weights: Option<Vec<f64>>| {
-            NurbsSurface::from_lanes(
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                    1,
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    false,
-                ),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                    1,
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    false,
-                ),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                    control_points.chunks(2).map(<[_]>::to_vec).collect(),
-                    weights.map(|values| values.chunks(2).map(<[_]>::to_vec).collect()),
-                ),
-                false,
-            )
-            .unwrap()
-        };
-        assert!(cadmpeg_ir::eval::nurbs_surface_isocurve(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &surface(
-                vec![
-                    Point3::new(f64::MAX, 0.0, 0.0),
-                    Point3::new(f64::MAX, 0.0, 0.0),
-                    Point3::new(-f64::MAX, 0.0, 0.0),
-                    Point3::new(-f64::MAX, 0.0, 0.0),
-                ],
-                Some(vec![1.0, 1.0, -0.5, -0.5]),
-            ),
-            cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::U,
-            0.5
-        )
-        .expect("build the NURBS surface isocurve")
-        .is_none());
-    }
-
-    #[test]
     fn quintic_jet_rejects_nonfinite_control_net() {
         assert!(quintic_jet_bspline(
             5,

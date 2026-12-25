@@ -54,7 +54,7 @@ pub(super) fn settle(
     let mut records = Records::new(ir);
     let dependencies = ir.design_dependencies().map_err(CodecError::malformed)?;
     let states = ir.design.scopes.iter().take(1).flat_map(|it| &it.current);
-    let current_held = held(ir, &dependencies, states.map(|state| &state.at));
+    let current_held = held(&dependencies, states.map(|state| &state.at));
     let Outside { all, with_result } = outside(ir, &current_held)?;
     records.outside = all;
     records.at = Anchor::Input;
