@@ -45,9 +45,7 @@ pub(crate) type LaneTagClasses = HashMap<String, HashMap<u16, String>>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceClasses {
-    /// Each classified cell, `true` where its class is a side-face class.
     cells: BTreeMap<u16, bool>,
-    /// The offsets of the side-face identities declared inline.
     side_inline: BTreeSet<u64>,
     pub(crate) assumed: bool,
 }
@@ -256,8 +254,6 @@ fn last_instance(identity: &FeatureInputGeneratedSurfaceIdentity) -> Option<u16>
 #[derive(Debug, Clone)]
 struct Record {
     sides: LineSides,
-    /// The two ends of the record's line where the decoder reads its
-    /// geometry, with the entity that carries it.
     read: Option<([f64; 2], [f64; 2], SketchEntityId)>,
 }
 
@@ -302,10 +298,7 @@ fn stated_face(sides: LineSides) -> Option<StatedFace> {
 }
 
 struct NamedFaces {
-    /// The face of each record.
     faces: Vec<Option<u32>>,
-    /// Whether each record that names a face names one of the extrusion's, and
-    /// no two name the same.
     sound: bool,
 }
 
@@ -430,7 +423,6 @@ fn linked_polygon_faces(
     faces.iter().all(Option::is_some).then_some(faces)
 }
 
-/// The ends of a curve in sketch coordinates.
 fn curve_endpoints(
     geometry: &crate::design_read::sketches::SketchGeometry,
 ) -> Option<([f64; 2], [f64; 2])> {

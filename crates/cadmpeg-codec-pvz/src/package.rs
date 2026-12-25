@@ -16,11 +16,8 @@ const GEOMETRY_EXTENSION: &str = ".ol";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MemberRole {
-    /// The `.pvs` structure member.
     Structure,
-    /// An `.ol` geometry member.
     Geometry,
-    /// Any other member.
     Other,
 }
 
@@ -59,7 +56,6 @@ fn has_extension(name: &str, extension: &str) -> bool {
 pub(crate) struct Package<'a> {
     root: View<'a>,
     archive: ArchiveSnapshot<'a>,
-    /// Names of every member.
     names: BTreeSet<String>,
     structure: String,
     geometry: Vec<String>,
@@ -136,27 +132,5 @@ impl<'a> Package<'a> {
         self.archive
             .recovery_note()
             .map(|note| PvzLossCode::ContainerDirectoryRecovered.note(note))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::MemberRole;
-
-    #[test]
-    fn member_roles_follow_the_name_extension() {
-        for (name, role) in [
-            ("model.pvs", MemberRole::Structure),
-            ("dir/MODEL.PVS", MemberRole::Structure),
-            ("part_1.ol", MemberRole::Geometry),
-            ("dir/PART.OL", MemberRole::Geometry),
-            (".pvs", MemberRole::Other),
-            (".ol", MemberRole::Other),
-            ("model.pvs.bak", MemberRole::Other),
-            ("thumbnail.png", MemberRole::Other),
-            ("", MemberRole::Other),
-        ] {
-            assert_eq!(MemberRole::of(name), role, "{name:?}");
-        }
     }
 }

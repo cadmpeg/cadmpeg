@@ -196,13 +196,9 @@ pub(super) const DROPPED: DesignArenaDispositions = DesignArenaDispositions {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Part {
-    /// The sketch dimensions: their parameters stay user parameters.
     Dimensions,
-    /// The geometry item: the Base Feature holds its feature.
     Item,
-    /// The `WorkPlane` items and the `Sketch` items on them.
     Planes,
-    /// The `Sketch` items.
     Sketches,
 }
 
@@ -212,19 +208,11 @@ impl Part {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Culprit {
-    /// The records of the geometry item of `feature`, rolled back after the
-    /// timeline marker or written with its state.
     Item { feature: FeatureId, rolled: bool },
-    /// The records of the `Sketch` item of the sketch.
     Sketch(SketchId),
-    /// The records of a `WorkPlane` item, with the sketches on it.
     Plane(Vec<SketchId>),
-    /// The records of the sketch dimension of the constraint.
     Dimension(SketchConstraintId),
-    /// The records of a part, where the failure names no one record of it.
     Part(Part),
-    /// The ASM history state of the item of the feature, or of every item
-    /// where it names none.
     History(Option<FeatureId>),
 }
 
@@ -255,28 +243,16 @@ impl From<CodecError> for RecordFailure {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Fallback {
     dropped: Vec<(Part, String)>,
-    /// The failure that dropped the geometry items written with their
-    /// states, where it names what failed.
     fault: Option<ItemFault>,
-    /// The features that end the run of the history-true form, each with
-    /// why the writer cannot write it with its state.
     ends: BTreeMap<FeatureId, String>,
-    /// The rolled-back items whose records the writer cannot write, each
-    /// with the failure.
     rolled: BTreeMap<FeatureId, String>,
-    /// The sketches the writer drops alone, each with why.
     sketches: BTreeMap<SketchId, String>,
-    /// The sketch dimensions whose records the writer cannot write, each
-    /// with the failure.
     dimensions: BTreeMap<SketchConstraintId, String>,
 }
 
 #[derive(Clone, Debug)]
 enum ItemFault {
-    /// The ASM history, with the feature whose state the failure concerns
-    /// where it names one.
     History(Option<FeatureId>),
-    /// The records of the item of the feature.
     Records(FeatureId),
 }
 
@@ -462,16 +438,8 @@ impl Fallback {
 pub(super) struct NeutralDesign<'a> {
     parameters: ParameterPlan,
     sketches: SketchPlan<'a>,
-    /// The scope's geometry features, written as timeline items with their
-    /// states in place of the Base Feature where the rows of [`item::plan`]
-    /// allow it.
     item: Decision<'a>,
-    /// The stateful features after the timeline marker, rolled back with
-    /// their definitions, in timeline order.
     rolled: Vec<Item<'a>>,
-    /// The position in `sketches.items` of the first `Sketch` item after the
-    /// timeline marker; `sketches.items.len()` where the marker stands after
-    /// the last item.
     marker: usize,
     base_feature: BaseFeaturePlan<'a>,
     /// Whether the design is the history-true form whose state at the
@@ -479,15 +447,9 @@ pub(super) struct NeutralDesign<'a> {
     /// B-rep stream (f3d.md §3.1, "Records of a design whose timeline holds
     /// no body").
     body_less: bool,
-    /// Whether the timeline marker stands before a feature of the scope:
-    /// the history-true form then differs from the geometry-true form.
     rolls_back: bool,
-    /// Whether the insertion history restates an evaluation of the scope.
     restates: bool,
-    /// The scope's features in timeline order, each with the names of the
-    /// timeline items that hold it.
     timeline: Vec<(&'a Feature, Option<Vec<NonBlankString>>)>,
-    /// The features whose result the Base Feature holds.
     freeze: Option<FreezeCut>,
     losses: Vec<LossNote>,
 }
@@ -946,9 +908,7 @@ const ITEM_DROPPED: &str = "the writer cannot write the records of its item";
 
 #[derive(Clone, Copy)]
 struct Marker<'a> {
-    /// The first feature it rolls back.
     before: &'a FeatureId,
-    /// Whether the item of `before` is the first item after the marker.
     first_item: bool,
 }
 

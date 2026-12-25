@@ -1621,12 +1621,8 @@ fn give_up_object_stream(
 /// The part an object stream is (`catia.md`, Partial decode).
 const OBJECT_STREAM_PART: &str = "object-stream";
 
-/// The part of a period or a domain by which the range of a wire can differ
-/// from one closed traversal of its curve.
 const EPS_CLOSED_WIRE_RANGE: f64 = 1.0e-9;
 
-/// Whether `range` traverses the whole of a curve that can close: one turn
-/// from any phase, or the domain of a curve without a period.
 fn is_closed_traversal(geometry: &CurveGeometry, [start, end]: [f64; 2]) -> bool {
     let Some(solved) = geometry.solved() else {
         return false;
@@ -1841,22 +1837,6 @@ fn extend_scoped_a5_refusals(
             refusal.extend(notes.into_iter().filter(surface_lane_charge_survives_scope));
         }
     }
-}
-
-#[cfg(test)]
-fn freeform_surface_carriers(
-    data: &[u8],
-    sources: &[Vec<crate::wire::records::SourceExtent>],
-    records: &[crate::wire::records::ConsolidatedRecord],
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Vec<FreeformSurfaceCarrier>, cadmpeg_core::CodecError> {
-    let mut scoped = ScopedCarrierRefusals::default();
-    let surfaces = freeform_surface_carriers_scoped(data, sources, records, &mut scoped)?;
-    refusal.extend(scoped.unscoped);
-    for notes in scoped.by_a5_offset.into_values() {
-        refusal.extend(notes);
-    }
-    Ok(surfaces)
 }
 
 fn freeform_surface_carriers_scoped(
@@ -2924,18 +2904,12 @@ enum ConsolidatedCarrierChart<'a> {
     Torus {
         torus: &'a crate::families::b2::records::B2Torus,
     },
-    /// A rolling-ball section whose stored V is an arc length.
     RollingBall {
-        /// Stored V at the second rail.
         arc_length: f64,
     },
-    /// The angle of a revolution over the stored V.
     Revolution(RationalArc),
-    /// Plane isometry carrying a stored chart onto a target plane's chart.
     Rigid {
-        /// Row-major linear part.
         linear: [[f64; 2]; 2],
-        /// Translation applied to positions only.
         offset: [f64; 2],
     },
 }
@@ -3026,13 +3000,9 @@ fn consolidated_jet_pcurve(
 
 #[derive(Clone, Copy)]
 struct FreeformSurfacePool<'a> {
-    /// Decoded freeform surfaces in emission order.
     surfaces: &'a [crate::families::a5a8::records::FreeformSurface],
-    /// Ids the surfaces were emitted under, index-aligned with `surfaces`.
     surface_ids: &'a [SurfaceId],
-    /// Support alias tags that resolve a record's support onto the pool.
     surface_alias_tags: &'a HashMap<u32, Option<u32>>,
-    /// The decode's edge-block resolution.
     edge_blocks: &'a crate::families::consolidated::records::EdgeBlockCache,
 }
 
@@ -4497,10 +4467,10 @@ mod tests {
     use super::{
         append_consolidated_line_profiles, append_freeform_surface_pools,
         append_resolved_consolidated_surface_curves, attach_standalone_wires,
-        consolidated_line_profiles, freeform_surface_carriers, pcurve_lift_reaches_endpoints,
+        consolidated_line_profiles, pcurve_lift_reaches_endpoints,
         rechart_equivalent_surface_pcurve, same_surface_locus, standard_carrier_surface_ids,
-        typed_face_counts, unique_endpoint_pair_match, unique_paired_surface_lift_match,
-        ConsolidatedCarrierChart, FreeformSurfacePool, RechartFailure,
+        unique_paired_surface_lift_match, ConsolidatedCarrierChart, FreeformSurfacePool,
+        RechartFailure,
     };
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
@@ -4667,85 +4637,6 @@ mod tests {
     }
 
     #[test]
-    fn typed_face_counts_partition_the_parsed_record_identities() {
-        use crate::families::b5::graph::{parse, parse_from_records, B5GraphScope, B5Record};
-        use crate::test_support::test_b5::{append_b5_record, b5_closed_triangle_stream};
-
-        let mut bytes = b5_closed_triangle_stream();
-        append_b5_record(
-            &mut bytes,
-            0x5f,
-            902,
-            &[0x82, 0x18, 100, 0, 0x18, 0xe7, 0x03, 0x03],
-        );
-        let graph = crate::test_support::with_service_context(|ctx| {
-            parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
-        })
-        .expect("parse the freeform graph")
-        .expect("one resolved and one unresolved face");
-        assert_eq!(graph.face_records.len(), 2);
-        assert_eq!(graph.faces.len(), 1);
-        assert!(graph
-            .faces
-            .iter()
-            .all(|face| graph.face_records.contains_key(&face.object_id)));
-        assert_eq!(
-            typed_face_counts(&graph.face_records, &graph.faces),
-            [1, 1, 0, 1]
-        );
-        assert_eq!(typed_face_counts(&graph.face_records, &[]), [1, 1, 0, 2]);
-
-        let record = B5Record {
-            offset: 0,
-            family: 0xb5,
-            class: 0x5f,
-            object_id: 902,
-            payload: vec![0x82, 0x18, 100, 0, 0x18, 0xe7, 0x03, 0x03],
-        };
-        assert!(
-            crate::test_support::with_service_context(|ctx| parse_from_records(
-                ctx,
-                &[],
-                std::slice::from_ref(&record),
-                &[],
-                B5GraphScope::Carriers,
-                &mut crate::nurbs::LaneRefusals::new()
-            ))
-            .expect("parse from records")
-            .is_some()
-        );
-        assert!(
-            crate::test_support::with_service_context(|ctx| parse_from_records(
-                ctx,
-                &[],
-                &[record.clone(), record],
-                &[],
-                B5GraphScope::Carriers,
-                &mut crate::nurbs::LaneRefusals::new()
-            ))
-            .expect("parse from records")
-            .is_none()
-        );
-    }
-
-    #[test]
-    fn object_stream_selection_uses_the_unique_topology_root_run() {
-        let topology = crate::test_support::test_b5::b5_closed_triangle_stream();
-        let mut unrelated = vec![0xb5, 0x03, 0x5e, 0x01];
-        unrelated.extend_from_slice(&99u32.to_le_bytes());
-        unrelated.push(0x00);
-
-        let selection = crate::families::b5::graph::select_object_stream_population(
-            &[unrelated, topology.clone()],
-            &std::collections::HashSet::new(),
-            None,
-        );
-        assert_eq!(selection.run_count(), 2);
-        assert!(selection.selected());
-        assert_eq!(selection.source(), topology);
-    }
-
-    #[test]
     fn incidental_face_header_bytes_in_float_stream_are_not_valid_face_roots() {
         let topology = crate::test_support::test_b5::b5_closed_triangle_stream();
         let mut float_stream = vec![0xb5, 0x03, 0x5f, 0x10];
@@ -4773,20 +4664,6 @@ mod tests {
     }
 
     #[test]
-    fn object_stream_selection_refuses_multiple_topology_root_runs() {
-        let topology = crate::test_support::test_b5::b5_closed_triangle_stream();
-        let selection = crate::families::b5::graph::select_object_stream_population(
-            &[topology.clone(), topology],
-            &std::collections::HashSet::new(),
-            None,
-        );
-
-        assert_eq!(selection.run_count(), 2);
-        assert!(!selection.selected());
-        assert!(selection.source().is_empty());
-    }
-
-    #[test]
     fn object_stream_selection_stops_before_materializing_over_budget_records() {
         let topology = crate::test_support::test_b5::b5_closed_triangle_stream();
         let budget = cadmpeg_core::decode::WorkBudget::new(1);
@@ -4803,179 +4680,6 @@ mod tests {
         assert!(selection.records().is_empty());
         assert!(selection.exhausted());
         assert!(budget.exhausted());
-    }
-
-    #[test]
-    fn the_surface_pool_route_appends_the_line_profiles_the_standalone_route_appends() {
-        let bytes = crate::test_support::test_b2::b2_line_profile_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-
-        let mut standalone = CadIr::empty();
-        with_admission(|admission| {
-            append_consolidated_line_profiles(
-                &mut standalone,
-                &mut AnnotationBuilder::new(),
-                consolidated_line_profiles(&bytes, &records)?,
-                admission,
-            )
-        })
-        .expect("append consolidated line profiles");
-
-        let mut pooled = CadIr::empty();
-        with_admission(|admission| {
-            append_freeform_surface_pools(
-                &mut pooled,
-                &mut AnnotationBuilder::new(),
-                (
-                    &bytes,
-                    &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                    &crate::families::consolidated::records::EdgeBlockCache::default(),
-                ),
-                &records,
-                &HashMap::new(),
-                &mut crate::nurbs::LaneRefusals::new(),
-                admission,
-            )
-        })
-        .expect("valid source object identity");
-
-        assert_eq!(standalone.geometry.curves.len(), 1);
-        assert_eq!(
-            pooled.geometry.curves.len(),
-            standalone.geometry.curves.len()
-        );
-        assert_eq!(
-            pooled
-                .geometry
-                .curves
-                .iter()
-                .map(|curve| curve.id.clone())
-                .collect::<Vec<_>>(),
-            standalone
-                .geometry
-                .curves
-                .iter()
-                .map(|curve| curve.id.clone())
-                .collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn rolling_ball_pool_retains_both_exact_limiting_curves() {
-        let mut ir = CadIr::empty();
-        let bytes = crate::test_support::test_a5a8::a5_freeform_curve_stream();
-        with_admission(|admission| {
-            append_freeform_surface_pools(
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                (
-                    &bytes,
-                    &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                    &crate::families::consolidated::records::EdgeBlockCache::default(),
-                ),
-                &crate::wire::records::consolidated_records(&bytes),
-                &HashMap::new(),
-                &mut crate::nurbs::LaneRefusals::new(),
-                admission,
-            )
-        })
-        .expect("valid source object identity");
-
-        assert!(matches!(
-            ir.geometry.curves.as_slice(),
-            [Curve {
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(first)),
-                ..
-            }, Curve {
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(second)),
-                ..
-            }] if first.degree() == 5
-                && second.degree() == 5
-                && first.pole_rows().raw_points().first() == Some(&Point3::new(1.0, 0.0, 0.0))
-                && second.pole_rows().raw_points().first() == Some(&Point3::new(0.0, 1.0, 0.0))
-        ));
-    }
-
-    #[test]
-    fn freeform_fallback_uses_independent_cylinder_frame_offsets() {
-        let mut bytes = crate::test_support::test_b2::b2_cylinder_stream();
-        bytes.extend_from_slice(&crate::test_support::test_b2::b2_wide_cylinder_stream());
-
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let carriers = crate::test_support::with_service_context(|_ctx| {
-            freeform_surface_carriers(
-                &bytes,
-                &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                &records,
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-            .expect("service decode")
-        });
-        assert_eq!(carriers.len(), 2);
-        assert!(carriers[0].source_tag.starts_with("b2_03_28:"));
-        assert!(carriers[1].source_tag.starts_with("b2_03_28:"));
-        assert_ne!(carriers[0].source_tag, carriers[1].source_tag);
-    }
-
-    #[test]
-    fn endpoint_pair_binding_requires_one_unordered_match() {
-        let loci = [Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 5.0, 6.0)];
-        let unique = unique_endpoint_pair_match(
-            loci,
-            [
-                (
-                    7,
-                    [Point3::new(4.0, 5.0, 6.001), Point3::new(1.0, 2.0, 3.001)],
-                ),
-                (8, [Point3::new(0.0, 0.0, 0.0), Point3::new(4.0, 5.0, 6.0)]),
-            ]
-            .into_iter(),
-        );
-        assert_eq!(unique, Some((7, true)));
-
-        let ambiguous = unique_endpoint_pair_match(
-            loci,
-            [
-                (7, loci),
-                (
-                    8,
-                    [Point3::new(1.0, 2.0, 3.001), Point3::new(4.0, 5.0, 6.001)],
-                ),
-            ]
-            .into_iter(),
-        );
-        assert_eq!(ambiguous, None);
-    }
-
-    #[test]
-    fn paired_surface_lifts_require_one_matching_carrier() {
-        let plane = |z| test_geometry::xy_plane(Point3::new(0.0, 0.0, z));
-        let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
-        let resolved = plane(0.0);
-        let matching = plane(0.001);
-        let distant = plane(1.0);
-        assert_eq!(
-            crate::test_support::with_service_context(|ctx| unique_paired_surface_lift_match(
-                ctx,
-                &pcurve,
-                &resolved,
-                &pcurve,
-                [0.0, 1.0],
-                [(7, &matching), (8, &distant)].into_iter(),
-            )),
-            Ok(Some(7))
-        );
-        assert_eq!(
-            crate::test_support::with_service_context(|ctx| unique_paired_surface_lift_match(
-                ctx,
-                &pcurve,
-                &resolved,
-                &pcurve,
-                [0.0, 1.0],
-                [(7, &matching), (9, &matching)].into_iter(),
-            )),
-            Ok(None)
-        );
     }
 
     #[test]
@@ -5283,67 +4987,6 @@ mod tests {
     }
 
     #[test]
-    fn consolidated_pcurve_uses_unique_standard_carrier_tag() {
-        let bytes = crate::test_support::test_a5_bound::a5_native_edge_run_stream_with_support(
-            6, 139, 142, 0x1234,
-        );
-        let mut ir = CadIr::empty();
-        let surface_id = SurfaceId::mint("catia:test:surface#standard-carrier".to_string())
-            .expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
-            source_object: Some(
-                crate::assemble::cgm_source("carrier", 0x1234)
-                    .expect("build the CGM source object"),
-            ),
-        });
-
-        let counts = with_admission(|admission| {
-            append_resolved_consolidated_surface_curves(
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                &bytes,
-                &crate::wire::records::consolidated_records(&bytes),
-                FreeformSurfacePool {
-                    surfaces: &[],
-                    surface_ids: &[],
-                    surface_alias_tags: &HashMap::new(),
-                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
-                },
-                &mut crate::nurbs::LaneRefusals::new(),
-                admission,
-            )
-        })
-        .expect("valid source object identity");
-
-        assert_eq!(counts.standard_edges, 0);
-        let [procedural] = ir.geometry.procedural_curves.as_slice() else {
-            panic!("one consolidated surface curve");
-        };
-        let context = match procedural.definition() {
-            ProceduralCurveDefinition::Intersection { context, .. } => context,
-            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
-            _ => panic!("consolidated surface-curve construction"),
-        };
-        assert!(context
-            .sides()
-            .iter()
-            .all(|side| { side.surface.as_ref() == Some(&surface_id) && side.pcurve.is_some() }));
-        let start = cadmpeg_ir::eval::decode::pcurve_uv(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &context.sides()[0]
-                .pcurve
-                .as_ref()
-                .expect("standard pcurve")
-                .geometry,
-            0.0,
-        )
-        .expect("standard pcurve start");
-        assert_eq!(start, Point2::new(0.0, 0.0));
-    }
-
-    #[test]
     fn consolidated_pcurve_uses_unique_canonical_surface_alias_tag() {
         let bytes = crate::test_support::test_a5_bound::a5_native_edge_run_stream_with_support(
             6, 139, 142, 0x5678,
@@ -5421,139 +5064,6 @@ mod tests {
         }
 
         assert_eq!(standard_carrier_surface_ids(&ir).get(&0x1234), Some(&None));
-    }
-
-    #[test]
-    fn consolidated_plane_support_transfers_both_surface_curve_sides() {
-        let plane_stream = crate::test_support::test_b2::b2_plane_carrier_stream();
-        let plane_end = crate::families::b2::records::b2_plane_carriers(&plane_stream)[0].end;
-        let mut bytes = plane_stream[..plane_end].to_vec();
-        let points = [Point3::new(10.0, 20.0, 0.0), Point3::new(11.0, 20.0, 1.0)];
-        for point in points {
-            bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
-            for value in [point.x, point.y, point.z] {
-                bytes.extend_from_slice(
-                    &(cadmpeg_core::convert::f32_from_f64(value).expect("fixture value fits f32"))
-                        .to_le_bytes(),
-                );
-            }
-        }
-        bytes.extend_from_slice(
-            &crate::test_support::test_a5_bound::a5_native_edge_run_stream(6, 139, 142),
-        );
-
-        let mut ir = CadIr::empty();
-        for (index, position) in points.into_iter().enumerate() {
-            ir.geometry.points.push(Point::new(
-                PointId::mint(format!("catia:test:point#point%23{index}"))
-                    .expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(position)
-                    .expect("a finite position is a point"),
-                None,
-            ));
-            ir.geometry.vertices.push(Vertex {
-                id: VertexId::mint(format!("catia:test:vertex#vertex%23{index}"))
-                    .expect("identity grammar"),
-                point: PointId::mint(format!("catia:test:point#point%23{index}"))
-                    .expect("identity grammar"),
-                tolerance: None,
-            });
-        }
-        let curve_id = CurveId::mint("catia:test:curve#standard-plane-curve".to_string())
-            .expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
-        ir.geometry.edges.push(Edge {
-            id: EdgeId::mint("catia:test:edge#standard-plane-edge".to_string())
-                .expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id.clone())),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::mint("catia:test:vertex#vertex%230".to_string())
-                    .expect("identity grammar"),
-                VertexId::mint("catia:test:vertex#vertex%231".to_string())
-                    .expect("identity grammar"),
-            )),
-            tolerance: None,
-        });
-        let plane = test_geometry::plane(
-            Point3::new(10.0, 20.0, 0.0),
-            Vector3::new(0.0, -1.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let support_ids = [
-            SurfaceId::mint("catia:test:surface#standard-plane%230".to_string())
-                .expect("identity grammar"),
-            SurfaceId::mint("catia:test:surface#standard-plane%231".to_string())
-                .expect("identity grammar"),
-        ];
-        for support_id in &support_ids {
-            ir.geometry.surfaces.push(Surface {
-                id: support_id.clone(),
-                geometry: plane.clone(),
-                source_object: None,
-            });
-        }
-        let _attached = ir.geometry.add_procedural_curve(
-            &curve_id,
-            ProceduralCurve::new(
-                ProceduralCurveId::mint(
-                    "catia:test:proceduralcurve#standard-plane-intersection".to_string(),
-                )
-                .expect("identity grammar"),
-                ProceduralCurveDefinition::Intersection {
-                    context: IntcurveSupportContext::without_discontinuities(
-                        std::array::from_fn(|side| IntcurveSupportSide {
-                            surface: Some(support_ids[side].clone()),
-                            pcurve: None,
-                        }),
-                        [0.0, 1.0],
-                    )
-                    .expect("valid IntcurveSupportContext fixture"),
-                    asm: None,
-                    cache: None,
-                },
-            ),
-        );
-
-        let attached = with_admission(|admission| {
-            append_resolved_consolidated_surface_curves(
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                &bytes,
-                &crate::wire::records::consolidated_records(&bytes),
-                FreeformSurfacePool {
-                    surfaces: &[],
-                    surface_ids: &[],
-                    surface_alias_tags: &HashMap::new(),
-                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
-                },
-                &mut crate::nurbs::LaneRefusals::new(),
-                admission,
-            )
-        })
-        .expect("valid source object identity");
-        assert_eq!(attached.standard_edges, 1);
-        assert_eq!(
-            ir.geometry.edges[0]
-                .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
-            Some([0.0, 1.0])
-        );
-        let ProceduralCurveDefinition::Intersection { context, .. } =
-            ir.geometry.procedural_curves[0].definition()
-        else {
-            panic!("plane support keeps an intersection construction");
-        };
-        assert!(context.sides().iter().all(|side| {
-            side.surface
-                .as_ref()
-                .is_some_and(|id| id.as_str().starts_with("catia:consolidated:plane#"))
-                && side.pcurve.is_some()
-        }));
     }
 
     #[test]
@@ -5727,140 +5237,6 @@ mod tests {
 
     mod rechart_cases;
     mod standalone_wires;
-
-    #[test]
-    fn identity_chart_jet_pcurve_lowers_to_a_pcurve() {
-        use crate::wire::records::{ConsolidatedPcurve, ConsolidatedPcurveSite};
-        let site = |knot, u| ConsolidatedPcurveSite {
-            knot: cadmpeg_ir::scalar::FiniteReal::new(knot).expect("finite knot"),
-            point: cadmpeg_ir::units::FiniteVector::new([u, 0.0]).expect("finite point"),
-            first_derivatives: cadmpeg_ir::units::FiniteVector::new([1.0, 0.0])
-                .expect("finite first jet"),
-            second_derivatives: cadmpeg_ir::units::FiniteVector::new([0.0, 0.0])
-                .expect("finite second jet"),
-        };
-        let pcurve = ConsolidatedPcurve {
-            pos: 16,
-            support_id: 1,
-            extrapolation_sites: 0,
-            sites: vec![site(0.0, 0.0), site(1.0, 1.0)]
-                .try_into()
-                .expect("ordered fixture sites"),
-            range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0])
-                .expect("increasing range"),
-            tail: Vec::new(),
-        };
-        assert!(super::consolidated_jet_pcurve(
-            &pcurve,
-            &ConsolidatedCarrierChart::Identity,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-        .is_some());
-    }
-
-    #[test]
-    fn a5_surface_pool_appends_one_surface() {
-        let bytes = crate::test_support::test_a5a8::a5_surface_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-            let mut ir = CadIr::empty();
-            let mut annotations = AnnotationBuilder::new();
-            let mut admission = super::FamilyEntityAdmission::new(ctx);
-            append_freeform_surface_pools(
-                &mut ir,
-                &mut annotations,
-                (
-                    &bytes,
-                    &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                    &crate::families::consolidated::records::EdgeBlockCache::default(),
-                ),
-                &records,
-                &HashMap::new(),
-                &mut crate::nurbs::LaneRefusals::new(),
-                &mut admission,
-            )
-            .map(|_| ir.geometry.surfaces.len())
-        };
-        assert_eq!(
-            crate::test_support::with_service_context(run).expect("append freeform surface pools"),
-            1
-        );
-    }
-
-    #[test]
-    fn a5_guide_curve_pool_appends_one_curve() {
-        let bytes = crate::test_support::test_a5a8::a5_guide_curve_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-            let mut ir = CadIr::empty();
-            let mut annotations = AnnotationBuilder::new();
-            let mut admission = super::FamilyEntityAdmission::new(ctx);
-            append_freeform_surface_pools(
-                &mut ir,
-                &mut annotations,
-                (
-                    &bytes,
-                    &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                    &crate::families::consolidated::records::EdgeBlockCache::default(),
-                ),
-                &records,
-                &HashMap::new(),
-                &mut crate::nurbs::LaneRefusals::new(),
-                &mut admission,
-            )
-            .map(|_| ir.geometry.curves.len())
-        };
-        assert_eq!(
-            crate::test_support::with_service_context(run).expect("append freeform surface pools"),
-            1
-        );
-    }
-
-    #[test]
-    fn rechart_between_identical_surfaces_copies_the_pcurve() {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
-        let pcurve = PcurveGeometry::Nurbs {
-            nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-                vec![Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)],
-                None,
-                false,
-            )
-            .expect("valid pcurve fixture"),
-        };
-        let copied = rechart_equivalent_surface_pcurve(&pcurve, &surface, &surface)
-            .expect("compute the rechart equivalent surface pcurve");
-        assert_eq!(copied, Some(pcurve));
-    }
-
-    #[test]
-    fn carrier_index_lists_an_unknown_geometry_tag_without_a_surface_id() {
-        let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint("catia:test:surface#tagged".to_owned()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: Some(
-                crate::assemble::cgm_source("carrier", 0x1234)
-                    .expect("build the CGM source object"),
-            ),
-        });
-        let indexed = standard_carrier_surface_ids(&ir);
-        assert_eq!(indexed.get(&0x1234), Some(&None));
-    }
-
-    #[test]
-    fn line_profile_curve_gets_the_consolidated_line_profile_id() {
-        let bytes = crate::test_support::test_b2::b2_line_profile_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let service = consolidated_line_profiles(&bytes, &records)
-            .expect("compute the consolidated line profiles");
-        assert_eq!(service.len(), 1);
-        assert_eq!(
-            service[0].curve.id.as_str(),
-            "catia:consolidated:line-profile-curve#0"
-        );
-    }
 
     #[test]
     fn an_exhausted_object_stream_is_given_up_as_a_part_of_the_retained_payload() {

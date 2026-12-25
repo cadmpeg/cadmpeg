@@ -31,9 +31,7 @@ const MAX_WITNESS_WORK: usize = 2_000_000;
 pub(crate) const REVERSE: &str = "Reverse";
 
 struct Witness {
-    /// Planar faces that can cap an extrusion.
     caps: Vec<Cap>,
-    /// The extent of the whole solid.
     solid: Solid,
 }
 
@@ -46,12 +44,10 @@ pub(crate) struct Swept {
 }
 
 pub(crate) enum Reach {
-    /// To one side: against the profile normal where it is `reversed`, with
-    /// the depth of a blind extrusion.
-    OneSided { reversed: bool, depth: Option<f64> },
-    /// To both sides, with the depth `first` of the first direction and
-    /// `second` of the second: the first against the profile normal where it
-    /// is `reversed`, along it otherwise.
+    OneSided {
+        reversed: bool,
+        depth: Option<f64>,
+    },
     TwoSided {
         reversed: bool,
         first: f64,
@@ -76,8 +72,6 @@ pub(crate) struct Evidence<'a> {
     geometry: &'a Topology,
     tessellations: &'a [Tessellation],
     work: WorkBudget,
-    /// The work of the face tests of cuts, apart from `work`, so that the
-    /// cuts of a part cannot spend the verdicts of the extrusions after them.
     entry_work: WorkBudget,
     witness: OnceCell<Option<Witness>>,
 }
@@ -156,7 +150,6 @@ pub(crate) enum Curve {
     Round {
         center: Point2,
         radii: [f64; 2],
-        /// The angle of the major axis.
         major: f64,
         start: f64,
         sweep: f64,
@@ -340,13 +333,6 @@ fn two_sided_pairs(swept: &Swept, caps: &[Cap], work: &WorkBudget) -> Option<(bo
     Some((end(-first) && end(second), end(first) && end(-second)))
 }
 
-/// Whether the cut `swept` enters the material against its profile normal.
-/// A planar cap parallel to the profile that holds every point of the
-/// profile but not their mean surrounds the cut's opening, and the cut
-/// enters the material against the cap's outward normal. The answer is the
-/// travel in model space, so a profile normal of either sense gives the same
-/// travel. Caps that disagree, or a cap that also holds the mean, which
-/// covers the profile instead of surrounding it, leave the side unknown.
 fn entry(swept: &Swept, caps: &[Cap], work: &WorkBudget) -> Option<bool> {
     let points = swept.points.as_ref().filter(|points| !points.is_empty())?;
     let count = f64::from(u32::try_from(points.len()).ok()?);
@@ -390,7 +376,6 @@ fn end_cap(
 #[derive(Default)]
 struct Solid {
     points: Vec<Point3>,
-    /// Each circle's center, unit axis and radius.
     circles: Vec<(Point3, Vector3, f64)>,
     unknown: bool,
 }

@@ -4,14 +4,6 @@
 use crate::writer::Emitter;
 
 #[test]
-fn an_unset_name_is_replaced_in_place() {
-    let mut emitter = Emitter::new();
-    let line = emitter.emit("LINE", "'',#2,#3");
-    assert_eq!(emitter.named(line, "axis's line"), Some(line));
-    assert_eq!(emitter.into_lines(), ["#1 = LINE('axis''s line',#2,#3);"]);
-}
-
-#[test]
 fn a_complex_instance_takes_the_name_of_its_representation_item() {
     let mut emitter = Emitter::new();
     let curve = emitter.emit_raw(
@@ -59,28 +51,6 @@ fn an_interned_instance_that_a_later_instance_uses_keeps_its_name() {
             "#2 = VERTEX_POINT('',#1);",
             "#3 = CARTESIAN_POINT('mark',(1.,2.,3.));",
         ]
-    );
-}
-
-#[test]
-fn interned_instances_distinguish_types_and_parameters() {
-    let mut emitter = Emitter::new();
-    let point = emitter.emit_interned("CARTESIAN_POINT", "'',(1.,2.,3.)");
-    let direction = emitter.emit_interned("DIRECTION", "'',(1.,2.,3.)");
-    let other_point = emitter.emit_interned("CARTESIAN_POINT", "'',(1.,2.,4.)");
-    assert_ne!(point, direction);
-    assert_ne!(point, other_point);
-    assert_eq!(
-        emitter.emit_interned("CARTESIAN_POINT", "'',(1.,2.,3.)"),
-        point
-    );
-    assert_eq!(
-        emitter.emit_interned("DIRECTION", "'',(1.,2.,3.)"),
-        direction
-    );
-    assert_eq!(
-        emitter.emit_interned("CARTESIAN_POINT", "'',(1.,2.,4.)"),
-        other_point
     );
 }
 

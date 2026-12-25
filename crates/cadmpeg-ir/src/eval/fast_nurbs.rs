@@ -114,10 +114,7 @@ impl GridPole for WeightedPole3<FinitePoint3> {
 struct AxisBasis<const N: usize> {
     span: usize,
     degree: usize,
-    /// The steps of the span search.
     steps: usize,
-    /// The basis values, then its first and second derivatives through the
-    /// order asked for.
     levels: [[f64; N]; 3],
 }
 
@@ -2526,10 +2523,6 @@ fn pcurve_with_support<const ORDER: usize, const N: usize, const RATIONAL: bool,
     })
 }
 
-/// The point of a possibly-rational B-spline of `degree` over `count`
-/// poles that `pole` and `weight` hand out, with its tangent through
-/// `ORDER`, at `t`. `charged` states an admission that counts work steps.
-/// `None` states a point that the exact path decides.
 #[inline]
 pub(super) fn curve_lanes<const ORDER: usize, const RATIONAL: bool>(
     degree: usize,

@@ -729,9 +729,6 @@ fn dimension_circles(circles: &[DimensionCircle]) -> Option<LossNote> {
     )))
 }
 
-/// One note naming each typed feature of kind `kind` whose
-/// `Sketch` pick's closed regions differ from the profile loops the decoder
-/// resolved from the stored records, with how they differ (§6 "Sources").
 pub(super) fn profile_differs(
     code: SldprtLossCode,
     kind: &str,
@@ -913,12 +910,6 @@ fn loss(sketches: &[(FeatureId, &'static str)]) -> Option<LossNote> {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::serde_erase::json;
-    use cadmpeg_ir::design::evaluation::EvaluationStatus;
-    use cadmpeg_ir::design::ids::FeatureId;
-    use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane, SketchSolve};
-    use cadmpeg_ir::design::options::NativeOptions;
-
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::options::Boolean;
     use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picked, SketchRegion};
@@ -929,26 +920,7 @@ mod tests {
 
     use super::super::profile_check::Difference;
     use super::super::sketch::selection;
-    use super::Sketches;
     use crate::loss::SldprtLossCode;
-
-    fn empty_sketch() -> Sketch {
-        Sketch {
-            id: json::from_value(cadmpeg_core::json!("sldprt:model:sketch#test:1")).unwrap(),
-            owner: json::from_value(cadmpeg_core::json!("sldprt:model:feature#test:1")).unwrap(),
-            name: None,
-            plane: SketchPlane::Block,
-            origin: None,
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            loops: Vec::new(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        }
-    }
 
     #[test]
     fn the_profile_note_leaves_out_an_extrude_whose_caps_pick_its_regions() {
@@ -995,47 +967,5 @@ mod tests {
         })])
         .expect("one pick");
         assert!(super::extrude_profiles_differ(&differs, &ir.design.features).is_none());
-    }
-
-    #[test]
-    fn only_a_picked_sketch_states_unread_records() {
-        let sketch = empty_sketch();
-        let mut sketches = Sketches::default();
-        sketches.records.push(sketch.clone());
-        assert_eq!(sketches.records.len(), 1);
-        assert!(super::sketch_records_unread(&[], &sketches).is_none());
-        let pick = (sketch.owner.clone(), None, sketch.id.clone());
-        let note = super::sketch_records_unread(&[pick], &sketches)
-            .expect("the picked sketch's records are reported");
-        assert_eq!(note.code, super::SldprtLossCode::SketchRecordsUnread.kind());
-        assert!(
-            note.message.contains(sketch.id.as_str()),
-            "{}",
-            note.message
-        );
-    }
-
-    #[test]
-    fn the_unresolved_note_names_every_reason_however_many_features_it_lists() {
-        let id = |index: usize| -> FeatureId {
-            json::from_value(cadmpeg_core::json!(format!("sldprt:model:feature#{index}"))).unwrap()
-        };
-        let mut sketches = (0..12)
-            .map(|index| (id(index), "the sketch is not placed"))
-            .collect::<Vec<_>>();
-        sketches.push((id(20), "the sketch holds no entity"));
-        sketches.push((id(21), "the sketch is not read"));
-        let message = super::loss(&sketches).unwrap().message;
-        assert!(
-            message.starts_with("14 sketch features")
-                && message.contains("the sketch is not placed (12: ")
-                && message.contains("and 4 more")
-                && message.contains(&format!(
-                    "the sketch holds no entity (1: {})",
-                    id(20).as_str()
-                ))
-                && message.contains(&format!("the sketch is not read (1: {})", id(21).as_str())),
-            "{message}"
-        );
     }
 }

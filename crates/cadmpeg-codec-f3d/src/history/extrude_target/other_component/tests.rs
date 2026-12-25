@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+
 use super::{bind, withdraw, Inputs, LimitFaces, Withdrawn};
 use crate::design::decode::operands::limit_places::{LimitPlace, LimitPlaces};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
@@ -37,7 +38,6 @@ const STREAM: &str = "f3d:Design/BulkStream.dat";
 const GROUP: &str = "f3d:Design/BulkStream.dat:design-construction-operand-group#100";
 const OWN: &str = "11111111-1111-1111-1111-111111111111";
 const TARGET: &str = "22222222-2222-2222-2222-222222222222";
-/// The feature of the other component, and the Extrude.
 const SOURCE_RECORD: u32 = 10;
 const EXTRUDE_RECORD: u32 = 42;
 
@@ -49,14 +49,10 @@ fn history(source: &str, states: Vec<crate::test_support::history::State>) -> As
     crate::test_support::history::history(history_id(source), 0, None, false, states)
 }
 
-/// The recipe names face 100, in the plane z = 0, and no face boundary holds
-/// all of its nodes.
 fn other_component() -> AsmHistory {
     other_component_with(None)
 }
 
-/// [`other_component`], where a further face 104 in the plane z = `twin` has
-/// the name of face 100 also.
 fn other_component_with(twin: Option<f64>) -> AsmHistory {
     other_component_facing(twin, true)
 }
@@ -99,7 +95,6 @@ fn other_component_facing(twin: Option<f64>, reversed: bool) -> AsmHistory {
     )
 }
 
-/// The Extrude makes a cap in the plane z = `cap`.
 fn own_component(cap: f64) -> AsmHistory {
     own_planes([0.0, cap])
 }
@@ -134,7 +129,6 @@ fn naming_space(record: u64, context: &str, source: &str) -> DesignComponentNami
     }
 }
 
-/// The component `context`, `z` centimetres above the root component.
 fn place(context: &str, z: f64) -> LimitPlace {
     let mut rows = SketchPlacementMatrix::IDENTITY.rows();
     rows[2][3] = z;
@@ -161,8 +155,6 @@ fn operand() -> DesignFaceOperand {
     operand
 }
 
-/// Bind the Extrude to the face in [`other_component`], where its history is
-/// [`own_component`].
 fn run(operand: &mut DesignFaceOperand, (cap, offset): (f64, f64), order: [u32; 2]) -> LimitFaces {
     run_in(
         &[other_component(), own_component(cap)],
@@ -172,9 +164,6 @@ fn run(operand: &mut DesignFaceOperand, (cap, offset): (f64, f64), order: [u32; 
     )
 }
 
-/// Bind the Extrude, which starts at z = 0 along +Z in a component 1 cm above
-/// the root component and ends `offset` from its target, a face of a component
-/// 1.7 cm above it.
 fn run_in(
     histories: &[AsmHistory],
     operand: &mut DesignFaceOperand,
@@ -184,7 +173,6 @@ fn run_in(
     run_from(OWN, histories, operand, offset, order)
 }
 
-/// [`run_in`], where the first locator names the component `own`.
 fn run_from(
     own: &str,
     histories: &[AsmHistory],
@@ -195,8 +183,6 @@ fn run_from(
     run_withdrawn(own, histories, operand, (offset, order), &Withdrawn::new())
 }
 
-/// [`run_from`], where the operand selected the faces `withdrawn` in the
-/// occurrence of the Extrude.
 fn run_withdrawn(
     own: &str,
     histories: &[AsmHistory],
@@ -209,15 +195,12 @@ fn run_withdrawn(
     run_scopes(own, sources, histories, operand, (offset, order), withdrawn)
 }
 
-/// The scope `record`, which leaves its history in the state `state`.
 fn source_scope(record: u32, state: i64) -> DesignParameterScope {
     let id = format!("{STREAM}:scope#{record}");
     let kind = DesignFeatureKind::Extrude;
     history_scope(&id, kind, record, Some(state), Some(state - 1))
 }
 
-/// [`run_in`], where `sources` are the scopes of the document other than the
-/// Extrude, each with the history that it binds.
 fn run_after(
     sources: &[(DesignParameterScope, Option<&str>)],
     histories: &[AsmHistory],
@@ -229,8 +212,6 @@ fn run_after(
     run_scopes(OWN, sources, histories, operand, limit, &Withdrawn::new())
 }
 
-/// [`run_after`], where the first locator names the component `own` and the
-/// operand selected the faces `withdrawn` in the occurrence of the Extrude.
 fn run_scopes(
     own: &str,
     sources: &[(DesignParameterScope, Option<&str>)],
@@ -323,7 +304,6 @@ fn a_cap_in_the_plane_of_the_named_face_at_its_stored_placement_confirms_it() {
     }
 }
 
-/// The outward normal of the face is -Z, and its plane lies at 7.
 #[test]
 fn a_cap_at_the_offset_against_the_outward_normal_does_not_confirm_the_face() {
     for ends in [(9.0, 2.0), (5.0, -2.0)] {
@@ -337,7 +317,6 @@ fn a_cap_at_the_offset_against_the_outward_normal_does_not_confirm_the_face() {
 
 #[test]
 fn a_named_face_that_no_cap_confirms_is_selected_by_its_own_name() {
-    // 17 is the plane of the face in the root component.
     for cap in [6.0, 17.0] {
         let faces = run(&mut operand(), (cap, 0.0), AUTHORED);
         let [(_, face)] = faces.as_slice() else {
@@ -365,8 +344,6 @@ fn a_recipe_that_names_a_face_of_its_own_history_keeps_its_reading() {
     assert!(operand.resolved_active_face.is_some());
 }
 
-/// The recipe names a face in the history of the Extrude. That is the place of
-/// the target only where the target lies in no other occurrence.
 #[test]
 fn a_face_in_another_occurrence_of_the_same_component_takes_the_place_of_that_one() {
     for (own, own_slots, count) in [(TARGET, &[][..], 1), (OWN, &[500], 0)] {
@@ -386,7 +363,6 @@ fn a_face_in_another_occurrence_of_the_same_component_takes_the_place_of_that_on
     }
 }
 
-/// No state of the component stands before the Extrude.
 #[test]
 fn a_face_in_another_occurrence_without_a_state_keeps_no_own_reading() {
     let mut operand = operand();
@@ -397,10 +373,8 @@ fn a_face_in_another_occurrence_without_a_state_keeps_no_own_reading() {
     assert!(faces.is_empty() && operand.resolved_face_slots.is_empty());
 }
 
-/// The target is face 100, 7 mm above the start. Face 104 has the same name.
 #[test]
 fn only_an_end_cap_tells_two_faces_of_one_name_apart() {
-    // The start plane, and a plane beyond the target.
     for twin in [-7.0, 4.0] {
         let histories = [other_component_with(Some(twin)), own_component(7.0)];
         let faces = run_in(&histories, &mut operand(), 0.0, AUTHORED);
@@ -412,14 +386,11 @@ fn only_an_end_cap_tells_two_faces_of_one_name_apart() {
     }
 }
 
-/// The Extrude cuts the body between the planes z = 0 and z = 11, updates its
-/// upper face and leaves no end cap. Face 104 touches the upper face.
 #[test]
 fn an_updated_face_of_the_cut_body_confirms_no_target() {
     let mut before = AsmHistoricalTopology::default();
     add_plane(&mut before, 600, 11.0);
     let mut after = before.clone();
-    // A piece that the cut splits off the updated face.
     add_plane(&mut after, 601, 11.0);
     let mut after = state(2, after);
     let updated = after
@@ -438,11 +409,8 @@ fn an_updated_face_of_the_cut_body_confirms_no_target() {
     assert!(faces.iter().all(|(_, face)| face.by_own_name));
 }
 
-/// The timeline item that creates the other component. It has no scope.
 const CREATING_ITEM: u32 = 77;
 
-/// [`source_scope`] of the component that [`CREATING_ITEM`] creates. It is no
-/// timeline item.
 fn created_scope(record: u32, state: i64) -> DesignParameterScope {
     let mut scope = source_scope(record, state);
     scope.component_item = Some(DesignComponentItem {
@@ -480,7 +448,6 @@ fn the_scopes_of_a_created_component_stand_at_the_item_that_creates_it() {
     assert!(run_created(std::slice::from_ref(&last), late).is_empty());
 }
 
-/// Both histories store the state 2.
 #[test]
 fn a_scope_without_a_binding_takes_the_history_of_its_component() {
     let known = (created_scope(10, 3), Some("a"));
@@ -491,10 +458,8 @@ fn a_scope_without_a_binding_takes_the_history_of_its_component() {
     let read = |sources: Vec<_>| run_created(&sources, created).len();
     assert_eq!(read(vec![known.clone(), open.clone()]), 1);
     assert_eq!(read(vec![open, known.clone()]), 1);
-    // The history of another component is not known.
     assert_eq!(read(vec![known.clone(), other.clone()]), 0);
     assert_eq!(read(vec![other, known.clone()]), 0);
-    // A scope that keeps the state of its history leaves the reading as it is.
     let mut sketch = created_scope(12, 2);
     sketch
         .try_edit(|draft| draft.previous_history_state_id = Some(2))
@@ -520,7 +485,6 @@ fn a_scope_of_a_created_component_without_a_state_leaves_the_state_open() {
     }
 }
 
-/// The history of the component holds the states 2 and 3.
 #[test]
 fn a_scope_of_a_created_component_with_an_unknown_state_leaves_the_state_open() {
     let known = (created_scope(10, 3), Some("a"));
@@ -567,7 +531,6 @@ fn a_scope_whose_creating_item_is_not_read_leaves_its_history_open() {
     assert_eq!(read(vec![known, (unread, Some("b"))]), 1);
 }
 
-/// The timeline lists the Extrude before the item that links the scope.
 #[test]
 fn a_linked_scope_stands_at_the_item_that_links_it() {
     const LINKING: u32 = 90;
@@ -636,11 +599,8 @@ fn the_two_caps_of_a_distance_confirm_the_face_that_starts_it() {
     }
 }
 
-/// The timeline item that links the scopes of [`run_repeated`].
 const REPEATED_ITEM: u32 = 90;
 
-/// Bind the Extrude after an item that changes the history "b" and links
-/// `linked`, which repeat its operation in the history "a", in this order.
 fn run_repeated(linked: &[DesignParameterScope]) -> LimitFaces {
     let mut item = source_scope(REPEATED_ITEM, 2);
     item.linked_scopes = linked.iter().map(|scope| scope.record_index).collect();
@@ -649,7 +609,6 @@ fn run_repeated(linked: &[DesignParameterScope]) -> LimitFaces {
     run_created(&sources, [REPEATED_ITEM, EXTRUDE_RECORD])
 }
 
-/// The states of the linked scopes stand in the reverse of the record order.
 #[test]
 fn the_highest_state_of_the_scopes_that_repeat_an_item_is_the_state_after_it() {
     let (last, first) = (source_scope(10, 3), source_scope(11, 2));
@@ -678,7 +637,6 @@ fn a_scope_that_repeats_an_item_without_a_current_result_leaves_the_state_open()
     }
 }
 
-/// The history "a" holds the states 2 and 3.
 #[test]
 fn a_scope_that_repeats_an_item_with_an_unknown_state_leaves_the_state_open() {
     let (known, unknown) = (source_scope(10, 3), source_scope(11, 5));
@@ -687,7 +645,6 @@ fn a_scope_that_repeats_an_item_with_an_unknown_state_leaves_the_state_open() {
     }
 }
 
-/// The item links the Extrude also, so no scope of the item stands before it.
 #[test]
 fn an_extrude_that_repeats_an_item_is_read_in_the_state_before_the_item() {
     let mut item = source_scope(REPEATED_ITEM, 2);
@@ -704,7 +661,6 @@ fn an_extrude_that_repeats_an_item_is_read_in_the_state_before_the_item() {
     assert_eq!((face.face.slot, face.state_id), (100, 3));
 }
 
-/// The link GUID joins the scopes of one Reverse Normal item.
 #[test]
 fn a_linked_reverse_normal_scope_without_a_current_result_leaves_the_state_open() {
     let link = "44444444-4444-4444-4444-444444444444";
@@ -727,8 +683,6 @@ fn a_linked_reverse_normal_scope_without_a_current_result_leaves_the_state_open(
     }
 }
 
-/// The history of the Extrude, which holds the faces of [`other_component`] in
-/// the state before it and makes a cap in the plane z = `cap`.
 fn own_body(cap: f64) -> AsmHistory {
     let other = other_component();
     let before = other.topology(&other.states()[0]).unwrap();
@@ -737,8 +691,6 @@ fn own_body(cap: f64) -> AsmHistory {
     history("b", vec![state(2, after), state(1, (*before).clone())])
 }
 
-/// No history has the name that the body context of the component gives, so
-/// that name shows no state. The history of the Extrude does.
 #[test]
 fn a_face_in_another_occurrence_is_read_in_the_state_before_the_extrude() {
     for order in [AUTHORED, [EXTRUDE_RECORD, SOURCE_RECORD]] {
@@ -754,7 +706,6 @@ fn a_face_in_another_occurrence_is_read_in_the_state_before_the_extrude() {
     }
 }
 
-/// The recipe names no face. Face 103 lies 13 mm above the start.
 #[test]
 fn a_withdrawn_face_without_a_name_stays_the_target_in_the_other_occurrence() {
     for (cap, by_own_name) in [(13.0, false), (6.5, true)] {
@@ -772,8 +723,6 @@ fn a_withdrawn_face_without_a_name_stays_the_target_in_the_other_occurrence() {
     }
 }
 
-/// The recipe of the operand names face 3484, with which the cap at 18.5
-/// agrees in the occurrence of the Extrude.
 #[test]
 fn a_group_that_selects_in_another_occurrence_takes_no_target_of_the_own_one() {
     for (own, elsewhere) in [(TARGET, true), (OWN, false)] {

@@ -46,36 +46,23 @@ use self::records::{DataRecords, RecordTable};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
-    /// Reference to a DATA entity instance.
     Reference(u64),
-    /// Reference to an externally defined value instance.
     ExternalReference(u64),
     /// Reference to an EXPRESS entity constant.
     ConstantEntity(Text),
     /// Reference to an EXPRESS value constant.
     ExpressValueConstant(Text),
-    /// Signed integer value.
     Integer(i64),
-    /// Real value.
     Real(FiniteReal),
-    /// A metadata literal whose exact bytes remain in its source record,
-    /// with the cause of its defect.
     UninterpretedLiteral(Cause),
-    /// Enumeration or logical name without delimiter dots.
     Enumeration(Text),
     /// Raw string-token bytes before Part 21 escape decoding.
     String(Box<[u8]>),
-    /// Decoded binary literal and final-byte significant-bit boundary.
     Binary(Box<BinaryValue>),
-    /// Edition-3 resource value.
     Resource(Text),
-    /// Omitted optional value `$`.
     Omitted,
-    /// Derived value `*`.
     Derived,
-    /// Ordered aggregate values.
     List(Box<[Value]>),
-    /// Standard or user-defined type name and its single wrapped parameter.
     Typed(TypeName, Box<Value>),
 }
 
@@ -364,25 +351,6 @@ pub(crate) mod partials {
             self.iter_mut()
         }
     }
-    #[cfg(test)]
-    mod tests {
-        use super::{PartialRecord, RecordPartials};
-        use crate::parse::parameters::RecordParameters;
-        use crate::parse::EntityName;
-
-        #[test]
-        fn one_partial_is_inline_and_a_second_leaf_is_appended() {
-            let partial = || PartialRecord {
-                name: EntityName::from("ITEM"),
-                parameters: RecordParameters::default(),
-            };
-            let parts = RecordPartials::single(partial());
-            assert_eq!(parts.len(), 1);
-            assert_eq!(parts.first().name, "ITEM");
-            let parts = RecordPartials::single(partial()).push(partial());
-            assert_eq!(parts.len(), 2);
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -417,7 +385,6 @@ pub(crate) struct DataSection {
 pub(crate) struct AnchorEntry {
     pub(crate) name: String,
     pub(crate) value: Value,
-    /// Ordered metadata tags attached to the binding.
     tags: Vec<AnchorTag>,
 }
 
@@ -433,9 +400,7 @@ impl AnchorEntry {
 
 #[derive(Debug, Clone, PartialEq)]
 struct AnchorTag {
-    /// Tag name, preserving source case.
     name: String,
-    /// Tag value.
     value: Value,
 }
 
@@ -462,26 +427,15 @@ pub(crate) struct ReferenceEntry {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Exchange {
-    /// HEADER records in source order.
     header: Vec<HeaderRecord>,
-    /// ANCHOR bindings in source order.
     anchors: Vec<AnchorEntry>,
-    /// REFERENCE bindings in source order.
     references: Vec<ReferenceEntry>,
-    /// DATA sections in source order.
     data: Vec<DataSection>,
-    /// Complete SIGNATURE section byte ranges in source order.
     signatures: Vec<Range<usize>>,
-    /// DATA instances indexed across every DATA section.
     records: Records,
-    /// Bounded exchange statements excluded from the interpreted graph.
     omitted_spans: Vec<Range<usize>>,
-    /// Statements given up as parts, in source order.
     given_up: Vec<GivenUpStatement>,
-    /// Instance names outside the interpreted graph because a given-up
-    /// statement gives them up or they need one, each to that statement.
     lost_records: BTreeMap<u64, usize>,
-    /// Instances the reader gives up or drops.
     lost: crate::reader::LostInstances,
     schema_identifiers: Vec<AdmittedSchemaIdentifier>,
     implementation_level: DeclaredImplementationLevel,
@@ -648,61 +602,32 @@ impl Exchange {
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ParseError {
-    /// Tokenization failed.
     #[error(transparent)]
     Lex(#[from] LexError),
-    /// The caller's decode session refused the parse.
     #[error(transparent)]
     Resource(#[from] CodecError),
-    /// Token sequence violates the exchange grammar.
     #[error("{message} at byte {offset}")]
-    Syntax {
-        /// Byte offset of the unexpected token or end of input.
-        offset: usize,
-        /// Violated grammar invariant.
-        message: String,
-    },
-    /// A token that the grammar admits holds a value the reader has no
-    /// form for.
+    Syntax { offset: usize, message: String },
     #[error("{message} at byte {offset}")]
-    Unrepresentable {
-        /// Byte offset of the token.
-        offset: usize,
-        /// The value's form.
-        message: String,
-    },
+    Unrepresentable { offset: usize, message: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParseDiagnosticKind {
-    /// A repeated instance name states the same record as the statement
-    /// that stands; the copy remains source-only.
     RecordOmitted,
-    /// A bounded noncanonical prefix remains source-only.
     PreambleOmitted,
     /// Draft exchange records use the Part 21 instance grammar.
     DraftExchangeGrammar,
-    /// EOF closes readable records without a complete exchange terminator.
     EnvelopeIncomplete,
-    /// Descriptive header metadata is nonconforming but readable.
     HeaderMetadataNoncanonical,
     /// A bounded presentation value that breaks the Part 21 grammar remains
     /// source-only.
     PresentationMetadataUnusable,
-    /// A bounded presentation value that is a valid token outside the
-    /// reader's numeric range remains source-only.
     PresentationLiteralUnrepresentable,
-    /// Complex-entity partials are not in their canonical alphabetical order.
     ComplexPartialsNotAlphabetical,
-    /// A simple named carrier omits its inherited `name` value.
     OmittedEntityName,
-    /// A known name slot has a present non-string value.
     EntityNameUnreadable,
-    /// A `FILE_SCHEMA` object identifier has a component outside the range
-    /// that its position permits.
     SchemaObjectIdentifierOutOfRange,
-    /// `FILE_DESCRIPTION` declares an implementation level whose grammar is
-    /// not implemented; parsing continued with the edition-3 class-3 grammar.
     ImplementationLevelUnverified,
 }
 
@@ -739,14 +664,9 @@ pub(crate) struct DroppedStatement {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GiveUpCause {
-    /// The statement violates the exchange grammar.
     Syntax(String),
-    /// The statement holds a token value the reader has no form for.
     Unrepresentable(String),
-    /// The statement exceeded a bound that applies to one part.
     Resource(ResourceLimit),
-    /// The statement reads, but its content cannot stand in the exchange
-    /// for the cause.
     Content(Cause, String),
 }
 
@@ -862,17 +782,11 @@ struct Parser<'input, 'ctx, 'arena> {
     last_end: usize,
     diagnostics: Vec<ParseDiagnostic>,
     given_up: Vec<GivenUpStatement>,
-    /// Instance names of given-up DATA statements, each to the first
-    /// statement that bears it, and of the instances dropped because they
-    /// need a given-up statement, each to that statement.
     given_up_names: BTreeMap<u64, usize>,
-    /// Names of given-up anchors, each to its statement.
     given_up_anchors: BTreeMap<String, usize>,
     omitted_entity_names: Option<(usize, NonZeroUsize)>,
     defer_lexical_errors: bool,
     entity_names: std::collections::HashSet<EntityName>,
-    /// Values of the parameter lists still open, outermost first; each list
-    /// moves its values out at its exact length when it closes.
     list_values: Vec<Value>,
     budget: &'ctx DecodeContext<'arena>,
 }

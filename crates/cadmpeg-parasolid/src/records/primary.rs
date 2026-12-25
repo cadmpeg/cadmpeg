@@ -51,7 +51,6 @@ pub struct PrimaryRecords<'a> {
     source: &'a [u8],
     version: BaseVersion,
     header: Header,
-    /// The field list of each node type the sequence declares.
     schemas: BTreeMap<u16, Rc<SchemaPlan>>,
     records: Vec<PrimaryRecord>,
     end: PrimaryEnd,
@@ -69,26 +68,18 @@ pub(super) struct Header {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Sequence {
-    /// A partition or plain transmit body.
     Transmit,
-    /// A `MESH FILE` sequence.
     Mesh,
 }
 
 pub(super) enum HeaderRead {
-    /// The header names an established base the reading admits.
     Framed(Header, usize),
-    /// The header names a numeric base without established field lists.
     UnestablishedBase {
         base: u32,
         body_offset: usize,
         embedded: bool,
     },
-    /// A direct token names a schema without established field lists; the
-    /// header frames with the assumed list set when the node sequence ends
-    /// at its terminator.
     Assumed(Header, usize),
-    /// The payload is not a primary stream this reading admits.
     NotPrimary,
 }
 

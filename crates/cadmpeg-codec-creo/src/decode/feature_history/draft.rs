@@ -922,14 +922,6 @@ fn chamfer_setback(
     }
 }
 
-#[cfg(test)]
-pub(in super::super) fn feature_allows_linear_extrusion(
-    scan: &ContainerScan,
-    feature_id: u32,
-) -> bool {
-    feature_allows_linear_extrusion_with(scan, &FeatureSchemaClasses::new(scan), feature_id)
-}
-
 pub(in super::super) fn feature_allows_linear_extrusion_with(
     scan: &ContainerScan,
     schema_classes: &FeatureSchemaClasses,

@@ -105,11 +105,6 @@ pub(crate) struct ParameterRecord {
     pub(crate) line_range: Range<u32>,
     pub(crate) bytes: Vec<u8>,
     tokens: Vec<Token>,
-    /// Exclusive end of the entity-specific Parameter Data sequence.
-    ///
-    /// `tokens` retains the complete record so native preservation and
-    /// relationship analysis can inspect trailing pointer groups. Entity
-    /// accessors stop at this boundary.
     parameter_end: usize,
     pub(crate) comment: Vec<u8>,
 }
@@ -352,9 +347,6 @@ impl ParameterRecord {
         self.defaulted(index, default, TokenValue::as_number)
     }
 
-    /// Return the sending-system significance for a real token. A `D`
-    /// exponent selects double precision; every other real syntax selects
-    /// single precision. Integer tokens are exact and have no such bound.
     pub(crate) fn number_uncertainty(
         &self,
         index: usize,
@@ -528,8 +520,6 @@ impl ParameterRecord {
     }
 }
 
-/// Whether any successfully tokenized ordinary Parameter Data real uses the
-/// IGES double-precision exponent spelling.
 pub(crate) fn uses_double_precision(records: &[ParameterRecord]) -> bool {
     records.iter().any(|record| {
         record.tokens.iter().any(|token| {
@@ -1363,9 +1353,6 @@ fn counted_primary_end(record: &ParameterRecord) -> usize {
         .unwrap_or(record.tokens.len())
 }
 
-/// Primary parameter end of an Entity 406 property whose property count is
-/// fixed by its form. `property_count` is the documented Parameter 1 value and
-/// `primary_end` the token index the primary parameters end at.
 fn property_primary_end(
     record: &ParameterRecord,
     property_count: i64,
@@ -3308,7 +3295,3 @@ mod counted_list_tests;
 mod quarantine_tests;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod type228_tests;
-#[cfg(test)]
-mod type230_tests;

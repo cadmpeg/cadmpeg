@@ -33,7 +33,6 @@ pub(crate) struct ComponentMirror {
 
 pub(super) enum Refusal {
     Reason(String),
-    /// A failure that ends the decode.
     Stop(CodecError),
 }
 
@@ -60,8 +59,6 @@ struct Document<'a> {
     properties: HashMap<&'a str, Vec<&'a PropertyRecord>>,
     entries: &'a BTreeMap<String, View<'a>>,
     shapes: &'a [EntryRecord<'a>],
-    /// Each object that another takes as an operand, with that object. A
-    /// container, a link, and an array place an object and do not take it.
     takers: HashMap<&'a str, &'a str>,
 }
 
@@ -225,8 +222,6 @@ fn record(object: &ObjectRecord, link: LinkOccurrence) -> ProductNodeRecord {
     }
 }
 
-/// Whether `object` is a `Draft` array or point array: a
-/// `Part::FeaturePython` whose `Proxy` names one of the two classes.
 pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     object.type_name == "Part::FeaturePython"
         && properties

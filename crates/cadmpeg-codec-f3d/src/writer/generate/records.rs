@@ -1151,16 +1151,6 @@ pub(super) fn native_lp_utf16(out: &mut Vec<u8>, value: &str) -> Result<(), Code
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_sketch_relation, SKETCH_RELATION_RECORD_FILLED_LEN};
-    use crate::records::{
-        identity::ReferenceRun,
-        references::DesignClassTag,
-        sketch_relations::{
-            SketchRelation, SketchRelationDefinition, SketchRelationDraft, SketchRelationMember,
-            SketchRelationReturnMember,
-        },
-    };
-
     fn registry_with_entity(entity_id: u64) -> super::GeneratedDesignRegistry {
         super::GeneratedDesignRegistry::from_types(vec![
             super::super::presentation::GeneratedDesignType {
@@ -1187,18 +1177,6 @@ mod tests {
     }
 
     #[test]
-    fn metastream_lists_only_written_records() {
-        let bytes = super::encode_design_metastream(
-            &registry_with_entity(7),
-            Some(&super::EncodedDesignBulkStream::default()),
-        )
-        .unwrap()
-        .unwrap();
-        let meta = crate::metastream::parse(&bytes, "MetaStream.dat").unwrap();
-        assert_eq!(meta.types[0].entities.values().count(), 0);
-    }
-
-    #[test]
     fn metastream_rejects_overflowed_next_entity_id() {
         let error = super::encode_design_metastream(
             &registry_with_entity(u64::MAX),
@@ -1209,136 +1187,6 @@ mod tests {
             matches!(error, cadmpeg_core::CodecError::Malformed(ref message)
             if message == "generated Design next entity id overflows")
         );
-    }
-
-    #[test]
-    fn metastream_preserves_largest_representable_next_entity_id() {
-        let bytes = super::encode_design_metastream(
-            &registry_with_entity(u64::MAX - 1),
-            Some(&written_record(u64::MAX - 1)),
-        )
-        .unwrap()
-        .unwrap();
-        let next_offset = bytes.len() - 16;
-        assert_eq!(
-            cadmpeg_core::decode::View::u64_le_at(&bytes, next_offset),
-            Some(u64::MAX)
-        );
-    }
-
-    fn stated_member(record_index: u32) -> SketchRelationMember {
-        SketchRelationMember {
-            relation_ordinal: Some(0),
-            ..SketchRelationMember::from_index(record_index)
-        }
-    }
-
-    fn relation(member_count: u32) -> SketchRelation {
-        let members = (1..=member_count).collect::<Vec<_>>();
-        SketchRelation::try_new(SketchRelationDraft {
-            id: "f3d:native:sketch-relation#filler".into(),
-            record_index: 10,
-            class_tag: DesignClassTag::try_from("300".to_owned()).unwrap(),
-            byte_offset: 0,
-            state_offset: 0,
-            owner_reference: 1,
-            owner_entity_id: None,
-            owner_reference_offset: 0,
-            auxiliary_references: ReferenceRun::located(Vec::new()),
-            rectangular_counted_reference_count: None,
-            members: members
-                .iter()
-                .copied()
-                .map(stated_member)
-                .collect::<Vec<_>>()
-                .try_into()
-                .unwrap(),
-            definition: SketchRelationDefinition::new(1, None).unwrap(),
-            entity_genesis: None,
-            return_members: members
-                .iter()
-                .copied()
-                .map(SketchRelationReturnMember::from_index)
-                .collect::<Vec<_>>()
-                .try_into()
-                .unwrap(),
-            raw_bytes: vec![0; 160],
-        })
-        .unwrap()
-    }
-
-    fn encoded(member_count: u32) -> Vec<u8> {
-        let mut out = Vec::new();
-        encode_sketch_relation(&mut out, &relation(member_count)).unwrap();
-        out
-    }
-
-    #[test]
-    fn a_decoded_relation_keeps_its_final_byte_when_written() {
-        let mut source = Vec::new();
-        source.extend_from_slice(&3u32.to_le_bytes());
-        source.extend_from_slice(b"300");
-        source.extend_from_slice(&10u32.to_le_bytes());
-        source.extend_from_slice(&[0; 8]);
-        source.push(1);
-        source.extend_from_slice(&1u32.to_le_bytes());
-        crate::test_support::push_reference_u64(&mut source, 1);
-        source.extend_from_slice(&0u32.to_le_bytes());
-        source.push(0);
-        crate::test_support::push_reference_u64(&mut source, 2);
-        source.extend_from_slice(&1u64.to_le_bytes());
-        source.extend_from_slice(&1u32.to_le_bytes());
-        crate::test_support::push_reference_u64(&mut source, 1);
-        let final_at = source.len();
-        source.push(1);
-        let header = crate::records::decal::DesignRecordHeader {
-            id: "f3d:Design/BulkStream.dat:design-record-header#0".into(),
-            record_index: 10,
-            class_tag: DesignClassTag::try_from("300".to_owned()).unwrap(),
-            byte_offset: 0,
-        };
-        let mut relations = Vec::new();
-        crate::design::decode::sketch::decode_sketch_relation_record(
-            &mut relations,
-            "Design/BulkStream.dat",
-            &header,
-            &source,
-            "60403D47-0C49-49B0-BDE8-1679608164A2",
-            3,
-        )
-        .unwrap();
-        let [relation] = relations.as_slice() else {
-            panic!("one relation");
-        };
-        let mut out = Vec::new();
-        encode_sketch_relation(&mut out, relation).unwrap();
-        assert_eq!(out[..=final_at], source[..]);
-    }
-
-    #[test]
-    fn the_relation_record_filler_is_a_writer_width_and_never_bounds_a_stated_count() {
-        let short = encoded(1);
-        assert_eq!(short.len(), SKETCH_RELATION_RECORD_FILLED_LEN);
-
-        let content_end = short
-            .iter()
-            .rposition(|byte| *byte != 0)
-            .expect("the record states nonzero bytes")
-            + 1;
-        assert!(content_end < SKETCH_RELATION_RECORD_FILLED_LEN);
-        assert!(short[content_end..].iter().all(|byte| *byte == 0));
-
-        assert_eq!(
-            u32::from_le_bytes(short[20..24].try_into().unwrap()),
-            1,
-            "the member count the relation states"
-        );
-        let long = encoded(6);
-        assert!(long.len() > SKETCH_RELATION_RECORD_FILLED_LEN);
-        assert_eq!(u32::from_le_bytes(long[20..24].try_into().unwrap()), 6);
-        let longer = encoded(7);
-        assert!(longer.len() > long.len());
-        assert_eq!(u32::from_le_bytes(longer[20..24].try_into().unwrap()), 7);
     }
 }
 

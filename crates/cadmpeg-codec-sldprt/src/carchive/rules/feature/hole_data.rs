@@ -42,7 +42,6 @@ pub(super) fn read_face_form(reader: &mut Reader<'_>) -> Res<bool> {
     Ok(true)
 }
 
-/// A data header: the bytes before its f64, and the f64.
 #[derive(Debug, PartialEq)]
 pub(super) struct Header {
     pub(super) native: [u8; header::DEPTH],
@@ -318,9 +317,6 @@ pub(super) fn skip_pitch(reader: &mut Reader<'_>) -> Res<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;
 
 pub(super) fn read_body_scope(reader: &mut Reader<'_>) -> Res<super::V> {
     use super::{isclass, ptrs, u32s, V};

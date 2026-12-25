@@ -368,8 +368,6 @@ impl CadIr {
         })
     }
 
-    /// Whether a member that one of `positions` follows is in the container
-    /// `outer`, at any depth.
     fn container_holds(&self, outer: &ContainerId, positions: &[Position]) -> bool {
         let mut seen = BTreeSet::from([outer]);
         let mut open = vec![outer];

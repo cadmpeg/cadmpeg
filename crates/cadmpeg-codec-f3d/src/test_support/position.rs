@@ -64,14 +64,6 @@ pub(crate) fn fixture(
     )
 }
 
-pub(crate) fn append_locator(
-    bytes: &mut Vec<u8>,
-    types: &mut crate::design::decode::meta::StreamTypes<'static>,
-    backlink: u32,
-) {
-    append_locator_path(bytes, types, backlink, &[OCCURRENCE_KEY], &[]);
-}
-
 pub(crate) fn append_locator_path(
     bytes: &mut Vec<u8>,
     types: &mut crate::design::decode::meta::StreamTypes<'static>,

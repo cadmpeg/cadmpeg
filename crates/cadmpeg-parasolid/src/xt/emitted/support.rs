@@ -71,10 +71,6 @@ pub(crate) fn point_at(
 
 /// Whether `pcurve` over `[low, high]` crosses at most one knot line of a
 /// B-surface in each direction (spec §7.6).
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn crosses_one_knot_line(
     ctx: &DecodeContext<'_>,
     surface: &SurfaceGeometry,

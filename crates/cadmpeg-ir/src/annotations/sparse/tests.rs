@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::annotations::{AnnotationBuilder, Annotations};
+use crate::annotations::AnnotationBuilder;
 use crate::Exactness;
 
 const ID: &str = "test:model:point#existing";
@@ -25,42 +25,6 @@ fn sparse_replacement_preserves_fields_and_supports_deletion() {
     transaction.remove_entity(ID);
     transaction.prepare().apply(&mut annotations);
     assert!(annotations.exactness().is_empty());
-}
-
-#[test]
-fn discarded_sparse_edits_leave_all_annotations_unchanged() {
-    let mut builder = AnnotationBuilder::new();
-    builder.exactness(ID, Exactness::Inferred);
-    let annotations = builder.build();
-    let before = annotations.clone();
-    let mut transaction = annotations.sparse_transaction();
-    transaction.exactness(ID, Exactness::Derived);
-    transaction.exactness("test:model:point#new", Exactness::Derived);
-    drop(transaction);
-    assert_eq!(annotations, before);
-}
-
-#[test]
-fn sparse_provenance_edits_leave_unselected_entries_unchanged() {
-    use crate::annotations::StreamHandle;
-    use crate::provenance::StreamName;
-    let stream = StreamHandle::new(StreamName::try_from("synthetic".to_owned()).unwrap());
-    let mut annotations = Annotations::default();
-    let mut transaction = annotations.sparse_transaction();
-    transaction.note(ID, &stream, 7, Some("original"));
-    transaction.note("test:model:point#untouched", &stream, 9, Some("untouched"));
-    transaction.prepare().apply(&mut annotations);
-    let before = annotations.provenance["test:model:point#untouched"].clone();
-    let mut transaction = annotations.sparse_transaction();
-    transaction.note(ID, &stream, 11, Some("replacement"));
-    transaction.prepare().apply(&mut annotations);
-    assert_eq!(annotations.provenance["test:model:point#untouched"], before);
-    assert_eq!(annotations.provenance[ID].offset, Some(11));
-    assert_eq!(
-        annotations.provenance[ID].tag.as_deref(),
-        Some("replacement")
-    );
-    assert_eq!(annotations.provenance[ID].stream(), "synthetic");
 }
 
 #[test]

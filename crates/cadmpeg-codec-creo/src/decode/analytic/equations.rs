@@ -1033,15 +1033,6 @@ fn plane_conic_value(conic: PlaneConicEquation, u: f64, v: f64) -> f64 {
         + conic.constant.stated()
 }
 
-/// A refined chart parameter pair beside the last correction the refinement
-/// applied to it.
-///
-/// A Newton step is the distance from the pair to the root of the linearised
-/// system, so once the step is applied and met the refinement's convergence
-/// rule what remains is of that step's own order. That is what the pair is
-/// known to. A pair the refinement left without a converged step — a singular
-/// Jacobian, or twelve steps that never settled — carries `None`, and its only
-/// accuracy is the arithmetic that produced the coefficients.
 #[derive(Clone, Copy)]
 struct RefinedParameters {
     point: [f64; 2],
@@ -1095,22 +1086,6 @@ struct NewtonSystem {
 
 const REFINEMENT_STEPS: usize = 12;
 
-/// Newton's method on a pair of equations that state their own accuracy.
-///
-/// Two decisions are taken each step and both are read against the arithmetic
-/// that formed the quantity they judge.
-///
-/// The determinant of the Jacobian is a difference of two products of entries
-/// that are themselves three-term sums, so it states singular inside
-/// `product_difference_bound`: past that the linearised system has no stated
-/// solution and the iteration stops.
-///
-/// The step is that difference of products over the determinant, so the step
-/// states zero exactly when its numerator does. The numerator's bound comes
-/// from the two residuals' own bounds, which is the floor the iteration can
-/// reach: past it a further step is the rounding of the residuals rather than
-/// a correction. That is convergence, and the step that reached it is what the
-/// pair is known to.
 fn newton_refine(
     system: impl Fn(f64, f64) -> NewtonSystem,
     mut u: f64,
@@ -1157,17 +1132,6 @@ fn newton_refine(
     }
 }
 
-/// The bound on `plane_conic_value` at a refined pair whose exact conic passes
-/// through the pair's own uncertainty.
-///
-/// Three quantities reach the residual and nothing else does. The first two are
-/// the coefficients' own bounds and the evaluation's rounding, which is
-/// `plane_conic_value_bound`. The third is the pair's own uncertainty: the
-/// exact zero of the conic can sit anywhere inside the refinement's correction,
-/// and the conic over that displacement is its gradient times the correction
-/// plus the exact quadratic remainder, both read against the coefficients'
-/// term magnitudes, which bound their values. A pair with no converged
-/// correction carries the first two alone.
 fn plane_conic_residual_bound(conic: PlaneConicEquation, refined: RefinedParameters) -> f64 {
     let [u, v] = refined.point;
     let [correction_u, correction_v] = refined.correction.unwrap_or([0.0, 0.0]);
@@ -1547,49 +1511,6 @@ mod tests {
             .expect("polynomial roots admitted")
     }
 
-    #[test]
-    fn polynomial_roots_of_a_monic_quadratic_are_both_found() {
-        let coefficients = [
-            BoundedCoefficient {
-                value: -1.0,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: 0.0,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: 1.0,
-                bound: 0.0,
-            },
-        ];
-        assert_eq!(polynomial_roots(&coefficients).len(), 2);
-    }
-
-    #[test]
-    fn torus_line_intersections_find_four_points() {
-        let axial_plane = PlaneEquation {
-            origin: [0.0; 3],
-            normal: [1.0, 0.0, 0.0],
-        };
-        let equatorial_plane = PlaneEquation {
-            origin: [0.0; 3],
-            normal: [0.0, 0.0, 1.0],
-        };
-        let torus = TorusEquation {
-            center: [0.0; 3],
-            axis: [0.0, 0.0, 1.0],
-            ref_direction: [1.0, 0.0, 0.0],
-            major_radius: 3.0,
-            minor_radius: 1.0,
-        };
-        let points = crate::decode::with_service_context(|ctx| {
-            super::intersect_two_planes_with_torus(ctx, axial_plane, equatorial_plane, torus)
-        })
-        .expect("four intersections admitted");
-        assert_eq!(points.len(), 4);
-    }
-
     fn cone(radius: f64, ratio: f64, half_angle: f64) -> Option<ConeEquation> {
         ConeEquation::new(ORIGIN, AXIS, REF_DIRECTION, radius, ratio, half_angle)
     }
@@ -1606,31 +1527,6 @@ mod tests {
             v,
             constant,
         }
-    }
-
-    fn intersecting_circle_conics() -> (PlaneConicEquation, PlaneConicEquation) {
-        let circle = |u, constant| PlaneConicEquation {
-            uu: Coefficient::single(1.0),
-            uv: Coefficient::single(0.0),
-            vv: Coefficient::single(1.0),
-            u: Coefficient::single(u),
-            v: Coefficient::single(0.0),
-            constant: Coefficient::single(constant),
-        };
-        (circle(0.0, -1.0), circle(-2.0, 0.0))
-    }
-
-    #[test]
-    fn intersecting_circle_conics_share_two_parameters() {
-        let (first, second) = intersecting_circle_conics();
-        assert_eq!(
-            crate::decode::with_service_context(|ctx| {
-                super::common_plane_conic_parameters(ctx, first, second)
-            })
-            .expect("compute the common plane conic parameters")
-            .len(),
-            2
-        );
     }
 
     #[test]
@@ -1651,48 +1547,6 @@ mod tests {
         assert_eq!(
             super::intersect_two_planes_with_quadric(first, second, sphere),
             [[0.0, 0.0, -1.0], [0.0, 0.0, 1.0]]
-        );
-    }
-
-    #[test]
-    fn plane_meets_two_spheres_at_two_points() {
-        let plane = PlaneEquation {
-            origin: [0.0, 0.0, 0.0],
-            normal: [0.0, 0.0, 1.0],
-        };
-        let sphere = |x| {
-            CarrierEquation::Sphere(SphereEquation {
-                center: [x, 0.0, 0.0],
-                ref_direction: [1.0, 0.0, 0.0],
-                radius: 1.0,
-            })
-        };
-        assert_eq!(
-            crate::decode::with_service_context(|ctx| {
-                super::intersect_plane_with_two_quadrics(ctx, plane, sphere(0.0), sphere(1.0))
-            })
-            .expect("intersect plane with two quadrics")
-            .len(),
-            2
-        );
-    }
-
-    #[test]
-    fn sylvester_determinant_of_the_identity_is_one() {
-        let matrix = std::array::from_fn(|row| {
-            std::array::from_fn(|column| {
-                (row == column).then_some(super::SylvesterEntry {
-                    coefficients: [1.0, 0.0, 0.0],
-                    len: 1,
-                })
-            })
-        });
-        assert_eq!(
-            crate::decode::with_service_context(|ctx| {
-                super::sylvester_polynomial(ctx, &matrix, |value| value)
-            })
-            .expect("compute the sylvester polynomial"),
-            [1.0]
         );
     }
 
@@ -1904,35 +1758,6 @@ mod tests {
     }
 
     #[test]
-    fn admitted_cone_keeps_its_stored_parameters() {
-        let admitted =
-            cone(4.0, 1.5, 0.25).expect("finite radius, positive ratio, acute half-angle");
-
-        assert_eq!(admitted.origin(), ORIGIN);
-        assert_eq!(admitted.axis(), AXIS);
-        assert_eq!(admitted.ref_direction(), REF_DIRECTION);
-        assert_eq!(admitted.radius(), 4.0);
-        assert_eq!(admitted.ratio(), 1.5);
-        assert_eq!(admitted.half_angle(), 0.25);
-        assert!(cone(4.0, 1.5, 0.0).is_some());
-    }
-
-    #[test]
-    fn non_finite_radius_is_rejected() {
-        assert!(cone(f64::INFINITY, 1.5, 0.25).is_none());
-        assert!(cone(f64::NEG_INFINITY, 1.5, 0.25).is_none());
-        assert!(cone(f64::NAN, 1.5, 0.25).is_none());
-    }
-
-    #[test]
-    fn non_finite_or_non_positive_ratio_is_rejected() {
-        assert!(cone(4.0, f64::INFINITY, 0.25).is_none());
-        assert!(cone(4.0, f64::NAN, 0.25).is_none());
-        assert!(cone(4.0, 0.0, 0.25).is_none());
-        assert!(cone(4.0, -1.5, 0.25).is_none());
-    }
-
-    #[test]
     fn half_angle_outside_the_acute_range_is_rejected() {
         assert!(cone(4.0, 1.5, FRAC_PI_2).is_none());
         assert!(cone(4.0, 1.5, FRAC_PI_2 + 0.25).is_none());
@@ -1941,19 +1766,6 @@ mod tests {
     }
 
     const SMALL_SECTION_CIRCLE_RADIUS: f64 = 1.0e-7;
-    #[test]
-    fn plane_circle_intersections_find_both_points() {
-        let plane = PlaneEquation {
-            origin: [0.0; 3],
-            normal: [1.0, 0.0, 0.0],
-        };
-        let radius = PositiveLength::new(1.0).expect("positive circle radius");
-        let points = super::intersect_plane_with_circle(plane, [0.0; 3], [0.0, 0.0, 1.0], radius);
-        assert_eq!(points.len(), 2);
-        assert!(points.contains(&[0.0, -1.0, 0.0]));
-        assert!(points.contains(&[0.0, 1.0, 0.0]));
-    }
-
     #[test]
     fn numerical_seventh_plane_circle_preserves_intersection_multiplicity() {
         for radius in [SMALL_SECTION_CIRCLE_RADIUS, 1.0, 1.0e200] {

@@ -70,9 +70,6 @@ fn edges_missing_a_vertex_within_their_summed_tolerances_close_the_loop() {
     assert!((area - expected).abs() <= miss * miss, "{area}");
 }
 
-/// A triangular hole of area 1 in the square `[0, 4]²`. The first vertex of
-/// its loop lies on a side of the square, so that vertex does not show which
-/// loop is the outer one.
 #[test]
 fn a_hole_that_starts_on_the_outer_loop_is_a_hole() {
     let square = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];

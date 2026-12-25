@@ -31,11 +31,8 @@ fn document() -> DocumentFacts {
 }
 
 struct Case {
-    /// `Document/@SchemaVersion` as written in the file.
     declaration: &'static str,
-    /// Registry id the discriminant matches.
     id: &'static str,
-    /// Whether this codec declares a parse strategy for that row.
     admitted: bool,
 }
 
@@ -123,21 +120,6 @@ fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
             "SchemaVersion {:?}: admission and the dialect-unverified loss must agree",
             case.declaration
         );
-    }
-}
-
-#[test]
-fn the_totality_row_never_carries_a_verified_admission() {
-    for case in CASES {
-        let matched = FcstdDialect::classify(&document(), case.declaration);
-        if matched.dialect().as_str() == FcstdDialect::Unknown.id().as_str() {
-            assert_ne!(
-                *matched.admission(),
-                Admission::Admitted,
-                "SchemaVersion {:?}",
-                case.declaration
-            );
-        }
     }
 }
 

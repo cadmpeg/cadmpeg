@@ -35,17 +35,13 @@ const GLOBAL_TEXT_COLUMNS: usize = 72;
 
 #[derive(Default)]
 pub(super) struct GlobalRestatement {
-    /// The text of each field the writer takes from the source, by field
-    /// number. An empty text is an omitted field.
     fields: BTreeMap<usize, String>,
-    /// The source fields the writer states with its own value.
     unrestated: Vec<Unrestated>,
 }
 
 struct Unrestated {
     number: usize,
     name: &'static str,
-    /// The source value, as Global text.
     source: String,
 }
 
@@ -182,11 +178,8 @@ impl GlobalRestatement {
 }
 
 enum Statement {
-    /// The source value, as Global text.
     Source(String),
-    /// The writer's own value, which states the source value.
     WriterValue,
-    /// The writer's own value, which does not state the source value.
     Unrestated,
 }
 

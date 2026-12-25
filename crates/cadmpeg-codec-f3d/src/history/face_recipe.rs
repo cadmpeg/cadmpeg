@@ -71,26 +71,18 @@ pub(super) fn bind_operation_operand<'a>(
 
 struct Corner {
     face: i64,
-    /// The edge of the coedge that ends at the vertex, then the edge of the
-    /// coedge that starts there.
     edges: [i64; 2],
-    /// Whether the loop states that order. A loop of two edges does not, and
-    /// neither does a corner at which one edge meets itself.
     ordered: bool,
 }
 
 struct Fan {
     faces: Vec<i64>,
-    /// Whether `faces` runs against the coedges of the loops, or `None` when
-    /// the loops do not state one direction.
     against_loops: Option<bool>,
 }
 
 #[derive(Clone, Copy)]
 enum ClauseDirection {
-    /// Not known.
     Either,
-    /// Against the coedges of the loops of the faces.
     AgainstLoops,
 }
 
@@ -98,11 +90,8 @@ const BOTH_DIRECTIONS: &[bool] = &[false, true];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Lanes {
-    /// The faces that any nonnegative Design reference of the operand names.
     Any,
-    /// The faces that any Design reference of the operand names.
     PriorFeature,
-    /// The faces that every nonnegative Design reference of the operand names.
     EveryName,
 }
 
@@ -226,24 +215,6 @@ fn loop_corner_vertices_into(
         }
     }
     true
-}
-
-#[cfg(test)]
-fn loop_corner_vertices(
-    edges: &[i64],
-    endpoints: &FastMap<i64, Option<[i64; 2]>>,
-) -> Option<Vec<Vec<i64>>> {
-    let mut ends_buf = Vec::new();
-    let mut vertices_buf = Vec::new();
-    if !loop_corner_vertices_into(edges, endpoints, &mut ends_buf, &mut vertices_buf) {
-        return None;
-    }
-    Some(
-        vertices_buf
-            .into_iter()
-            .map(|cv| cv.as_slice().to_vec())
-            .collect(),
-    )
 }
 
 impl FaceRecipeIndex {
@@ -783,9 +754,6 @@ impl FaceRecipeIndex {
         }
     }
 
-    /// The faces with a ring whose edges the nodes of `recipe` bind one to
-    /// one, each node to its only choice. A candidate face without a boundary
-    /// vetoes every binding.
     fn bindings(&self, recipe: &BoundaryRecipe<'_>, single_loop: bool) -> Vec<i64> {
         let BoundaryRecipe {
             lanes,
@@ -813,9 +781,6 @@ impl FaceRecipeIndex {
         resolved
     }
 
-    /// The edge rings of `face` that `count` nodes can bind one to one: its
-    /// whole boundary, or each of its loops where `single_loop`. `None` for a
-    /// face without a complete boundary.
     fn rings(
         &self,
         face: i64,
@@ -837,8 +802,6 @@ impl FaceRecipeIndex {
         )
     }
 
-    /// The one face whose complete boundary the nodes of `operand` bind by
-    /// their incident faces, else by the program of the recipe.
     pub(super) fn resolve_complete(
         &self,
         operand: &DesignFaceOperand,
@@ -892,9 +855,6 @@ impl FaceRecipeIndex {
         })
     }
 
-    /// The one face of `candidates` with a ring in which each of `nodes` can
-    /// take an edge of its own. `binds` states whether a node can bind an edge
-    /// of a face. A candidate face without a boundary vetoes every binding.
     fn resolve_nodes<N>(
         &self,
         candidates: &BTreeSet<i64>,
@@ -921,7 +881,6 @@ impl FaceRecipeIndex {
         Ok(resolved)
     }
 
-    /// Charges the comparison of the faces around the ends of `edge`.
     fn charge_match(&self, edge: i64, work: &WorkBudget) -> Result<(), BudgetExhausted> {
         let cost = self.match_work(edge).ok_or(BudgetExhausted)?;
         work.charge_by(cost).then_some(()).ok_or(BudgetExhausted)
@@ -942,9 +901,6 @@ impl FaceRecipeIndex {
     }
 }
 
-/// Whether the endpoint clauses of a node hold at the ends of an edge between
-/// `vertices`: its one clause at the one vertex of a closed edge, or its two
-/// clauses at the two ends in either order. `holds` tests a clause at an end.
 fn sides_hold<E>(
     clauses: usize,
     vertices: [i64; 2],
@@ -960,8 +916,6 @@ fn sides_hold<E>(
     Ok(holds(0, 0)? && holds(1, 1)? || holds(0, 1)? && holds(1, 0)?)
 }
 
-/// Whether each of `nodes` can take an edge of its own from `ring`, where
-/// `binds` states whether a node can bind an edge.
 fn nodes_take_edges<N>(
     nodes: &[N],
     ring: &[i64],
@@ -987,7 +941,6 @@ fn nodes_take_edges<N>(
     has_distinct_edges(&choices, work)
 }
 
-/// Whether each node can take an edge of its own out of its choices.
 fn has_distinct_edges(choices: &[Vec<i64>], work: &WorkBudget) -> Result<bool, BudgetExhausted> {
     let edges = matching::complete_within(
         choices.len(),

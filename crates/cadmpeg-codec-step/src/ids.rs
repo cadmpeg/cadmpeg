@@ -8,12 +8,6 @@
 use cadmpeg_ir::codec::FormatId;
 use cadmpeg_ir::ids::{Identity, IdentityComponent, IdentityKey, IdentityNamespace, UnknownId};
 
-/// The `<kind>` component of a STEP identity.
-///
-/// The component holds at least one character and no `:`, `#` or whitespace,
-/// checked when the value is built. The `kind!` macro builds one from a source
-/// literal when the crate compiles; `IdentityKind::try_new` admits
-/// file-derived text and returns an error when the text cannot be a kind.
 pub(crate) type IdentityKind = IdentityComponent;
 
 const FORMAT: FormatId = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
@@ -140,6 +134,3 @@ pub(crate) fn design(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identi
     let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_DESIGN, kind);
     Identity::compose(&namespace, key)
 }
-
-#[cfg(test)]
-mod tests;

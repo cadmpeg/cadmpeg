@@ -174,7 +174,6 @@ struct Dependency {
     path: Option<String>,
     workspace: bool,
     git: bool,
-    /// Whether every part of the entry is one this reader reads.
     readable: bool,
 }
 

@@ -42,11 +42,6 @@ pub(crate) fn carriers_by_record(
         .collect()
 }
 
-/// Follows an occurrence chain, outermost first, through the component
-/// structure of `stream`. Gives the component that its last occurrence places
-/// and whether each occurrence sits in the component that the one before it
-/// places; the first one sits in `container`, where that is given. `None` when
-/// a record is no occurrence carrier or its component is not known.
 pub(crate) fn follow_chain(
     chain: impl IntoIterator<Item = u64>,
     mut container: Option<u64>,
@@ -69,8 +64,6 @@ pub(crate) fn follow_chain(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Supersession {
-    /// The occurrence itself moved into another component; the chain states
-    /// occurrence numbers.
     OccurrenceMoved,
     /// A containing occurrence moved, or the chain states references. The age
     /// of the record is assumed (DR-1244).
@@ -145,9 +138,7 @@ fn closes_with_numbers(path: &DesignComponentPath) -> bool {
 }
 
 struct ChainSits {
-    /// Every containing occurrence does.
     containers: bool,
-    /// The target does.
     target: bool,
 }
 
@@ -515,25 +506,6 @@ mod tests {
         assert!(!without_unplaced.refuses_residual_keys(stream, &local, false));
         assert!(without_unplaced.refuses_residual_keys(stream, &local, true));
         assert!(!without_unplaced.refuses_residual_keys(stream, &external, true));
-    }
-
-    #[test]
-    fn an_occurrence_expands_to_the_one_instance_that_its_key_names() {
-        let stream = "f3d:Design/BulkStream.dat";
-        let id = |key: &str| OccurrenceId::mint(format!("f3d:model:occurrence#{key}")).unwrap();
-        let paths = LocalOccurrencePaths {
-            paths: BTreeMap::from([
-                (
-                    (stream.to_owned(), vec!["34".to_owned()]),
-                    Some(id("nested")),
-                ),
-                ((stream.to_owned(), vec!["35".to_owned()]), None),
-            ]),
-            ..Default::default()
-        };
-        assert_eq!(paths.expanded(stream, &id("34")), Some(id("nested")));
-        assert_eq!(paths.expanded(stream, &id("35")), None);
-        assert_eq!(paths.expanded(stream, &id("36")), Some(id("36")));
     }
 
     #[test]

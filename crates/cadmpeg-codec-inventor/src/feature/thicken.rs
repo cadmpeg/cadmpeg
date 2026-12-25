@@ -306,7 +306,6 @@ fn offset_distance<'a>(
     Ok(distance.into())
 }
 
-/// The members of a reference list of one family.
 fn members<'a>(
     property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
     reference: PmDcReference,
@@ -321,11 +320,8 @@ fn members<'a>(
     }
 }
 
-/// The selection wrapper of a thicken and the length that drives it.
 struct Selected {
-    /// The face collection of the wrapper.
     faces: PmDcReference,
-    /// The cached value of the length parameter, in centimetres.
     cached: f64,
     distance: PositiveLength,
 }

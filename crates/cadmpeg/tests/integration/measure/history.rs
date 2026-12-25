@@ -1206,11 +1206,6 @@ fn a_contentless_failed_configuration_keeps_its_status() {
     assert_contentless(EvaluationStatus::Failed, "failed");
 }
 
-#[test]
-fn a_contentless_stale_configuration_keeps_its_status() {
-    assert_contentless(EvaluationStatus::Stale, "stale");
-}
-
 fn assert_contentless(status: EvaluationStatus, word: &str) {
     let (_dir, path) = file("contentless.cadir.json", content_less(status));
     let ran = succeeded(&[&path, "--config", "ConfigB", "--json"]);

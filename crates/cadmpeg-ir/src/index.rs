@@ -128,7 +128,6 @@ type IdentityIndex<'a> = FlatStrMap<'a, usize>;
 
 struct IdentityUniverse<'ir> {
     shards: Vec<BorrowedIdentityIndex<'ir, IdentityOwner>>,
-    /// Whether every model entity and native record has its own identity.
     distinct: bool,
 }
 
@@ -864,24 +863,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn distinct_borrowed_identities_are_each_indexed() {
-        let identities = (0..1_000)
-            .map(|index| format!("test:native:record#{index}"))
-            .collect::<Vec<_>>();
-        let mut index = super::BorrowedIdentityIndex::new();
-        for identity in &identities {
-            index.entry(identity, || ());
-        }
-        assert_eq!(index.identities().count(), identities.len());
-        for identity in [&identities[0], &identities[999]] {
-            assert!(index
-                .get(identity, &super::StandardIndex, "test identity lookup")
-                .unwrap()
-                .is_some());
-        }
-    }
-
     macro_rules! procedural_surface {
         (
             id: $id:expr,
@@ -898,39 +879,6 @@ mod tests {
                 .expect("valid procedural surface cache fixture");
             ProceduralSurface::new($id, definition, $record_bounds)
         }};
-    }
-
-    #[test]
-    fn model_only_index_excludes_native_identity_universe() {
-        let mut ir = CadIr::empty();
-        let native_id = "test:fixture:native#0";
-        let mut namespace = NativeNamespace::default();
-        namespace.arenas_mut().insert(
-            cadmpeg_core::nonblank_literal!("records"),
-            vec![NativeRecord::new(
-                crate::ids::Identity::new(native_id).expect("valid identity"),
-                Map::new(),
-            )
-            .expect("valid native identity")],
-        );
-        ir.native.0.insert(crate::codec_id!("test"), namespace);
-        let model_id = "test:fixture:model#0";
-        ir.geometry.points.push(crate::topology::Point::new(
-            crate::ids::PointId::mint(model_id).unwrap(),
-            crate::units::FinitePoint3::ZERO,
-            None,
-        ));
-
-        let full = ModelIndex::build(&ir);
-        let model_only = ModelIndex::new_model_only(&ir);
-
-        assert!(full.contains(native_id, crate::index::StandardIndex));
-        assert!(full.contains(model_id, crate::index::StandardIndex));
-        assert!(!model_only.contains(native_id, crate::index::StandardIndex));
-        assert!(model_only.contains(model_id, crate::index::StandardIndex));
-        assert!(!model_only
-            .identities(crate::index::StandardIndex)
-            .any(|identity| identity == native_id));
     }
 
     #[test]

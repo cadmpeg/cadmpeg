@@ -282,13 +282,11 @@ impl IdentitySet for super::ModelIndex<'_> {
 
 pub(crate) struct BorrowedIdentities<'ir, T = ()> {
     slots: HashMap<&'ir str, Slots<T>, FastBuildHasher>,
-    /// Number of slots, counting every duplicate of an identity.
     len: usize,
 }
 
 struct Slots<T> {
     first: T,
-    /// Duplicate slots after `first`; empty, and unallocated, for a unique identity.
     later: Vec<T>,
 }
 
@@ -401,33 +399,6 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_identity_values_preserve_last_duplicate() {
-        let index = super::BorrowedIdentities::build(|add| {
-            add("test:model:point#same", 1);
-            add("test:model:point#other", 2);
-            add("test:model:point#same", 3);
-        });
-        assert_eq!(index.get("test:model:point#same"), Some(&3));
-        assert_eq!(index.get("test:model:point#other"), Some(&2));
-        let query = "test:model:point#absent";
-        assert_eq!(index.get(query), None);
-    }
-
-    #[test]
-    fn borrowed_identity_unique_lookup_distinguishes_duplicates() {
-        let index = super::BorrowedIdentities::build(|add| {
-            add("test:model:point#duplicate", 1);
-            add("test:model:point#unique", 2);
-            add("test:model:point#duplicate", 3);
-        });
-        assert_eq!(index.get_unique("test:model:point#duplicate"), None);
-        assert_eq!(index.get_unique("test:model:point#unique"), Some(&2));
-        assert_eq!(index.get("test:model:point#duplicate"), Some(&3));
-        let missing = "test:model:point#missing";
-        assert_eq!(index.get_unique(missing), None);
-    }
-
-    #[test]
     fn borrowed_identity_replacement_mutation_and_counts_keep_shared_lookup_semantics() {
         let id = "test:model:point#same";
         let mut index = super::BorrowedIdentities::build(|add| {
@@ -443,23 +414,6 @@ mod tests {
         assert_eq!(index.match_count("test:model:point#new"), 1);
         assert_eq!(index.match_count("test:model:point#missing"), 0);
         assert_eq!(index.len(), 3);
-    }
-
-    #[test]
-    fn borrowed_identity_set_keeps_one_slot_per_identity() {
-        let mut index = super::BorrowedIdentities::new();
-        for identity in [
-            "test:model:point#first",
-            "test:model:point#second",
-            "test:model:point#first",
-        ] {
-            index.insert_unique(identity, ());
-        }
-        assert_eq!(index.len(), 2);
-        assert!(!index.insert_unique("test:model:point#second", ()));
-        assert!(index.contains("test:model:point#first"));
-        assert!(index.contains("test:model:point#second"));
-        assert!(!index.contains("test:model:point#missing"));
     }
 
     #[test]

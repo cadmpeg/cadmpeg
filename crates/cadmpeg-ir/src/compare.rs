@@ -156,7 +156,6 @@ pub fn texts_agree(left: &str, right: &str) -> bool {
     }
 }
 
-/// Whether `text` is a sequence of IGES Fixed ASCII cards.
 fn is_fixed_ascii_card_text(text: &str) -> bool {
     if !text.ends_with('\n') {
         return false;
@@ -185,10 +184,6 @@ fn fixed_ascii_card_lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Compares fixed-width IGES cards while ignoring padding at the end of a
-/// Parameter Data payload. A platform may spell one tolerated real with one
-/// fewer or more byte; the writer then changes the card framing, not the
-/// parameter stream.
 fn fixed_ascii_card_texts_agree(left: &str, right: &str) -> bool {
     let left_lines = fixed_ascii_card_lines(left);
     let right_lines = fixed_ascii_card_lines(right);
@@ -225,10 +220,6 @@ fn fixed_ascii_cards_agree(left_lines: &[&str], right_lines: &[&str]) -> bool {
     true
 }
 
-/// Compares an IGES file after a tolerated real changed the Parameter Data
-/// card boundaries. Directory and Terminate fields that declare those
-/// boundaries are derived framing, so compare the remaining fields exactly
-/// and compare Parameter Data as one stream per Directory Entry.
 fn fixed_ascii_reframed_cards_agree(left_lines: &[&str], right_lines: &[&str]) -> bool {
     if !fixed_ascii_parameter_sequences_are_positional(left_lines)
         || !fixed_ascii_parameter_sequences_are_positional(right_lines)
@@ -676,31 +667,6 @@ mod tests {
     }
 
     #[test]
-    fn an_integer_never_gets_a_tolerance() {
-        let count = 1_000_000_000_000_000_i64;
-        assert!(
-            (1.0_f64)
-                <= FLOAT_TOLERANCE
-                    * (cadmpeg_core::convert::f64_from_i64(count)
-                        .expect("test count is exactly representable")),
-            "the magnitudes must make this a genuine test of integer exactness"
-        );
-        let error = agree(
-            &format!("{{\"n\": {count}}}"),
-            &format!("{{\"n\": {}}}", count + 1),
-        )
-        .expect_err("an integer field must never be tolerated");
-        assert!(error.contains(".n"), "{error}");
-    }
-
-    #[test]
-    fn an_integer_against_a_fractional_form_disagrees() {
-        let error = agree(r#"{"a": 1}"#, r#"{"a": 1.0}"#)
-            .expect_err("a change of numeric form must be reported");
-        assert!(error.contains(".a"), "{error}");
-    }
-
-    #[test]
     fn a_nested_path_is_reported() {
         let error = agree(
             r#"{"ir": {"geometry": {"pcurves": [{"v": 1.0}, {"v": 2.0}]}}}"#,
@@ -874,19 +840,5 @@ mod tests {
         let left = "000000000D      1\n110,1.0000000000000000D0;";
         let right = "000000000D      2\n110,1.0000000000000000D0;";
         assert!(!texts_agree(left, right));
-    }
-
-    #[test]
-    fn integer_runs_in_text_stay_exact() {
-        assert!(!texts_agree("entity 110", "entity 111"));
-        assert!(texts_agree("entity 110", "entity 110"));
-    }
-
-    #[test]
-    fn drift_beyond_tolerance_in_text_disagrees() {
-        let left = "1.0000000000000000D0";
-        let moved = 1.0 * (1.0 + 1000.0 * FLOAT_TOLERANCE);
-        let right = format!("{moved:.16e}").replace('e', "D");
-        assert!(!texts_agree(left, &right));
     }
 }

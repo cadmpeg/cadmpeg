@@ -13,12 +13,8 @@ pub(crate) enum JointType {
     Prismatic,
     Spherical,
     Distance,
-    /// `PhysicsJoint`, constrained by its limits.
     Generic,
-    /// `PhysxPhysicsGearJoint`: couples two revolute joints.
     Gear,
-    /// `PhysxPhysicsRackAndPinionJoint`: couples a revolute joint to a
-    /// prismatic joint.
     RackPinion,
 }
 
@@ -117,8 +113,6 @@ fn finite(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<f64> {
         .filter(|value| value.is_finite())
 }
 
-/// A limit bound or force limit, keeping finite and infinite values. A `NaN`
-/// value joins `unread`.
 fn bound(
     prim: &Prim<'_>,
     name: &str,
@@ -466,8 +460,6 @@ pub(crate) fn is_primitive_collider(prim: &Prim<'_>, issues: &mut Issues) -> boo
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PrimitiveShape {
-    /// A capsule along `axis` (0, 1, or 2) whose axis segment has length
-    /// `height`.
     Capsule {
         axis: usize,
         height: f64,
@@ -476,7 +468,6 @@ pub(crate) enum PrimitiveShape {
     Sphere {
         radius: f64,
     },
-    /// A cube with edge length `size`.
     Cube {
         size: f64,
     },

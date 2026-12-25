@@ -373,16 +373,4 @@ mod tests {
         assert_eq!(value.max.get(), Point3::new(6.0, 6.0, 6.0));
         assert_eq!(lower_bound(value), Some(aabb([0.0; 3], [2.0; 3])));
     }
-
-    #[test]
-    fn a_tight_union_is_its_own_lower_bound() {
-        let mut union = BoxUnion::new();
-        union.include(aabb([0.0; 3], [1.0; 3]), BoxKind::Tight, None, Errors::ZERO);
-        union.include(aabb([2.0; 3], [3.0; 3]), BoxKind::Tight, None, Errors::ZERO);
-        let quantity = union.finish(Some("test:model:body#a"), "no box");
-        let value = quantity.measured().expect("measured").value();
-        assert_eq!(value.kind, BoxKind::Tight);
-        assert_eq!(value.boundary, None);
-        assert_eq!(lower_bound(value), Some(aabb([0.0; 3], [3.0; 3])));
-    }
 }

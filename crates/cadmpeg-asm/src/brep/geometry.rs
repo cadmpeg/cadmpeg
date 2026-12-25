@@ -3,18 +3,16 @@
 //! curve orientation, and recognize procedural carriers as analytic geometry.
 
 use super::records::TolerantCoedgeExtension;
-use crate::analytic::{self, direction, frame};
+use crate::analytic::{self, direction};
 use crate::ids::{brep_id, IdFormat};
 use crate::nurbs::proc_surface::{
     DecodedProceduralSurfaceDefinition, EmbeddedRollingBall, EmbeddedScaledCompoundLoftShape,
 };
-use crate::nurbs::reader::{millimetres, LEN_TO_MM};
+use crate::nurbs::reader::millimetres;
 use crate::sab::{Record, Token};
 use cadmpeg_ir::eval::edge_range::snap_to_domain;
 use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
-use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, CylinderSurface, DegenerateCurve, EllipseCurve, LineCurve, TorusSurface,
-};
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, DegenerateCurve, LineCurve, TorusSurface};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -132,16 +130,6 @@ pub(super) fn straight_parameter_scale(rec: &Record) -> f64 {
     norm3(*direction) * explicit
 }
 
-#[cfg(test)]
-pub(super) fn is_analytic_surface(head: &str) -> bool {
-    matches!(head, "plane" | "cone" | "sphere" | "torus")
-}
-
-#[cfg(test)]
-pub(super) fn is_analytic_curve(head: &str) -> bool {
-    matches!(head, "straight" | "ellipse" | "degenerate_curve")
-}
-
 /// Decode an analytic surface carrier.
 ///
 /// The second value states that the native normal opposes the normal `Su × Sv`
@@ -209,7 +197,6 @@ pub(super) fn is_edge_record(record: &Record) -> bool {
 pub(super) enum ExtensionTail {
     /// A LONG zero terminates the extension fields (save format 225 and later).
     LongZero,
-    /// The record boundary ends the extension fields (save formats 218 to 224).
     RecordEnd,
 }
 
@@ -329,28 +316,6 @@ pub(super) fn tolerant_coedge_extension(
     }
 }
 
-#[cfg(test)]
-pub(super) fn is_known_record_head(head: &str) -> bool {
-    matches!(
-        head,
-        "body"
-            | "region"
-            | "lump"
-            | "shell"
-            | "subshell"
-            | "wire"
-            | "face"
-            | "loop"
-            | "point"
-            | "asmheader"
-    ) || matches!(
-        head,
-        "coedge" | "tcoedge" | "edge" | "tedge" | "vertex" | "tvertex"
-    ) || is_analytic_surface(head)
-        || is_analytic_curve(head)
-        || matches!(head, "spline" | "intcurve" | "pcurve")
-}
-
 pub(super) fn is_stream_delimiter(name: &str) -> bool {
     crate::sab::Boundary::of(&[name]).is_some()
 }
@@ -442,27 +407,8 @@ fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry
             ),
         ))),
         "ellipse" => {
-            let axis = *vectors.first()?;
-            let reference = *vectors.get(1)?;
-            let ratio = *doubles.first()?;
-            let major_radius = norm3(reference) * LEN_TO_MM;
-            let center = FinitePoint3::new(millimetres(base))?;
-            let conic_frame = frame(axis, reference)?;
-            if (ratio.abs() - 1.0).abs() <= f64::EPSILON {
-                Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    CircleCurve::new(center, conic_frame, PositiveLength::new(major_radius)?),
-                )))
-            } else {
-                Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-                    EllipseCurve::try_from_parts(
-                        center,
-                        conic_frame,
-                        PositiveLength::new(major_radius)?,
-                        PositiveLength::new(major_radius * ratio.abs())?,
-                    )
-                    .ok()?,
-                )))
-            }
+            let [axis, major] = [*vectors.first()?, *vectors.get(1)?];
+            analytic::ellipse(base, axis, major, *doubles.first()?).map(CurveGeometry::Solved)
         }
         "degenerate_curve" => Some(CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
             cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(millimetres(base)).ok()?,
@@ -1014,10 +960,6 @@ fn point_sum_difference(first: Point3, second: Point3, subtract: Point3) -> Poin
     )
 }
 
-/// Snap edge parameter ranges that overshoot their B-spline carrier's knot
-/// domain by floating-point noise back onto the domain boundary. Native edge
-/// ranges and cache knot vectors are stored independently and can disagree in
-/// their last few bits; a genuine domain violation is left for validation.
 pub(super) fn clamp_edge_ranges_to_carrier_domains(
     out: &mut AsmBrep,
 ) -> Result<(), cadmpeg_core::CodecError> {

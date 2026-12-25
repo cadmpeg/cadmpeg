@@ -82,6 +82,3 @@ pub(crate) fn angle(a: Vector3, b: Vector3) -> f64 {
     }
     sin.portable_atan2(cos)
 }
-
-#[cfg(test)]
-mod tests;

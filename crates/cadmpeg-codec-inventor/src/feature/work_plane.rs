@@ -15,10 +15,6 @@ const CENTIMETRE_TO_MILLIMETRE: f64 = 10.0;
 
 pub(crate) const NATIVE_KIND: &str = "WorkPlane";
 
-/// The model-space plane of a work-plane record.
-///
-/// The stored `u` and `v` axes are orthonormal; the normal is `u × v` and the
-/// origin converts from centimetres to millimetres.
 pub(crate) fn frame(record: &PmDcWorkPlane) -> Option<PlaneFrame> {
     let u = Vector3::from(record.u_axis.map(cadmpeg_ir::scalar::FiniteReal::get));
     let v = Vector3::from(record.v_axis.map(cadmpeg_ir::scalar::FiniteReal::get));

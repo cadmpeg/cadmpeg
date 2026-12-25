@@ -115,7 +115,6 @@ struct Parser<'c, 'a, 't> {
     text: &'t str,
     bytes: &'t [u8],
     pos: usize,
-    /// The values [`STORED`] stands for, each taken when read.
     stored: Vec<Option<Value>>,
 }
 

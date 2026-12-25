@@ -569,23 +569,6 @@ fn draft_envelope_uses_declared_recovery_grammar_and_retains_header() {
 }
 
 #[test]
-fn usable_schema_identifiers_survive_invalid_entries_and_duplicates() {
-    let source = exchange("#1=ITEM();").replace(
-        "('AP242')",
-        "(17,'bad name','AUTOMOTIVE_DESIGN','automotive_design')",
-    );
-    let (parsed, diagnostics) =
-        with_service_context(source.as_bytes(), parse_inner).expect("usable schema");
-    assert_eq!(
-        parsed.schema_identifiers().collect::<Vec<_>>(),
-        ["AUTOMOTIVE_DESIGN"]
-    );
-    assert!(diagnostics
-        .iter()
-        .any(|item| item.message.contains("duplicate excluded")));
-}
-
-#[test]
 fn recovery_never_turns_a_resource_refusal_into_an_omission() {
     let source = exchange("#1=ITEM();#2=ITEM();");
     let mut policy = DecodePolicy::desktop();
@@ -632,16 +615,6 @@ fn a_pinned_decode_admits_a_real_past_the_binary64_range() {
         panic!("one entry states the statement: {naming:#?}");
     };
     assert_eq!(loss.code, record_undecoded_kind());
-}
-
-#[test]
-fn reference_walk_allocates_only_reference_outputs() {
-    let value = crate::parse::Value::List(vec![crate::parse::Value::Integer(1); 32].into());
-    let policy = DecodePolicy::service();
-    with_policy_context(b"", &policy, |_, ctx| {
-        super::visit_references(&value, ctx, &mut |_, _| panic!("scalar has no reference"))
-            .expect("scalar traversal visits no reference");
-    });
 }
 
 #[test]

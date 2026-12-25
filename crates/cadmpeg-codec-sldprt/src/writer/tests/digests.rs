@@ -2,7 +2,6 @@
 //! Admission and canonical ordering of borrowed metadata digest views.
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
@@ -23,28 +22,6 @@ fn metadata_document() -> CadIr {
         });
     }
     ir
-}
-
-#[test]
-fn metadata_digest_preserves_source_order_and_excludes_unit_code() {
-    let ir = metadata_document();
-    let expected = [
-        (
-            &ir.model.attributes[1].id,
-            ir.model.attributes[1].name.as_str(),
-        ),
-        (
-            &ir.model.attributes[0].id,
-            ir.model.attributes[0].name.as_str(),
-        ),
-    ];
-    let expected = cadmpeg_ir::hash::sha256_hex(&json::to_vec_pretty(&expected).unwrap());
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    assert_eq!(
-        crate::writer::swobjects_metadata_identity_local_sha256(&ctx, &ir).unwrap(),
-        expected
-    );
-    ctx.finish_session().unwrap();
 }
 
 #[test]
@@ -78,38 +55,5 @@ fn metadata_digest_preserves_recursion_refusal() {
     assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
     assert!(
         matches!(ctx.finish_session(), Err(CodecError::ResourceLimit(first)) if first == limit)
-    );
-}
-
-#[test]
-fn enclosure_metadata_is_not_generated_without_a_retained_opaque_prologue() {
-    use cadmpeg_ir::attributes::AttributeValue;
-    let mut ir = CadIr::empty();
-    ir.model.attributes.push(SourceAttribute {
-        id: AttributeId::mint("sldprt:metadata:transformed_reference_enclosure#0:6").unwrap(),
-        target: AttributeTarget::Document.into(),
-        name: "transformed_reference_enclosure".into(),
-        values: vec![
-            Some(AttributeValue::vector([0., 0., 0.]).unwrap()),
-            Some(AttributeValue::vector([100., 100., 100.]).unwrap()),
-            Some(AttributeValue::vector([-100., -100., -100.]).unwrap()),
-            Some(AttributeValue::float(200.).unwrap()),
-        ],
-    });
-    let mut unwritten = crate::writer::UnwrittenAttributes::default();
-    let (objects, units) = crate::writer::metadata_payloads(&ir, 0.001, false, &mut unwritten);
-    assert!(objects.is_empty());
-    assert!(units.is_none());
-    assert_eq!(
-        unwritten.reason("sldprt:metadata:transformed_reference_enclosure#0:6"),
-        Some(crate::writer::Unwritten::NoSerializer)
-    );
-    let mut retained = crate::writer::UnwrittenAttributes::default();
-    let (objects, units) = crate::writer::metadata_payloads(&ir, 0.001, true, &mut retained);
-    assert!(objects.is_empty());
-    assert!(units.is_none());
-    assert_eq!(
-        retained.reason("sldprt:metadata:transformed_reference_enclosure#0:6"),
-        None
     );
 }

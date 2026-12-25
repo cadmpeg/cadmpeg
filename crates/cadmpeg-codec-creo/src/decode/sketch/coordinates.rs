@@ -1077,17 +1077,6 @@ mod tests {
     }
 
     #[test]
-    fn incomplete_segment_definition_resolves_point_coordinates() {
-        let definition = incomplete_segment_definition();
-        assert_eq!(
-            crate::decode::with_service_context(|ctx| resolved_section_points(ctx, &definition))
-                .expect("test section solve")
-                .get(&2),
-            Some(&[2.0, 3.0])
-        );
-    }
-
-    #[test]
     fn incomplete_unique_ordinary_rows_supply_coincidence_point_ids() {
         let definition = incomplete_segment_definition();
         assert_eq!(

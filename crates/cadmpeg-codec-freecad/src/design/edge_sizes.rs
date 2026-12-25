@@ -12,35 +12,23 @@ use super::dressup::part_edges;
 use super::operand::{Links, ReadEdges};
 use super::{property, PropertyRecord};
 
-/// The edges of one treatment in sets of one size.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadEdgeSizes {
-    /// The sets by the first edge of each, at least one.
     pub(super) sets: Vec<ReadSizedEdges>,
 }
 
-/// Edges of one size.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadSizedEdges {
-    /// One edge where it is a fillet of two radii.
     pub(super) edges: ReadEdges,
-    /// The two values of each edge, in stored order.
     pub(super) sizes: [PositiveLength; 2],
-    /// Whether the first face of each edge, in the order of its shape, goes
-    /// along the edge against the edge's own direction. The first size is on
-    /// that face. `None` where the shape does not show it, or where the sizes
-    /// are equal, and for a fillet.
     pub(super) against: Option<Vec<bool>>,
 }
 
-/// Whether an object of class `kind` stores rows of edges and their sizes.
 pub(super) fn stores_rows(kind: &str, properties: &[&PropertyRecord]) -> bool {
     matches!(kind, "Part::Fillet" | "Part::Chamfer")
         && property(properties, "Edges").is_some_and(|edges| !edges.side_entries().is_empty())
 }
 
-/// The sized edges of an object of class `kind`. `None` where an edge is
-/// stored twice, or where a number is no edge or no size.
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     kind: &str,

@@ -24,8 +24,6 @@ impl Uuid {
         Self { bytes }
     }
 
-    /// The UUID that `text` writes. Braces, hyphens, and space around the text
-    /// have no meaning and can be absent, as `openNURBS` reads them.
     pub(crate) fn from_text(text: &str) -> Option<Self> {
         let mut digits = text
             .trim()
@@ -117,10 +115,7 @@ pub(crate) fn vector(value: [f64; 3]) -> Vector3 {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unscaled {
-    /// The archive value is not finite.
     NonFinite,
-    /// The archive value is finite, and its product with the unit scale
-    /// passes the range of an f64.
     Overflow,
 }
 

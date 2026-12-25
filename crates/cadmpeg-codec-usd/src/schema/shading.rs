@@ -152,9 +152,7 @@ impl SurfaceShader {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Bound {
-    /// A material whose surface is a shader the model reads.
     Surface(SurfaceShader),
-    /// A material with another surface, or none: its path.
     Other(String),
 }
 
@@ -308,11 +306,8 @@ fn add_texture(surface: &mut SurfaceShader, slot: &TextureSlot, texture: Texture
 }
 
 struct Identified {
-    /// The `info:id`, or the subidentifier of an MDL material.
     id: String,
-    /// The family in [`TextureSlot::names`].
     column: Option<usize>,
-    /// The MDL module, with the layer that names it.
     module: Option<(String, Option<usize>)>,
 }
 
@@ -345,7 +340,6 @@ fn shader_id(shader: &Prim<'_>, issues: &mut Issues) -> Option<Identified> {
 
 enum InputValue {
     Constant(Vec<f64>),
-    /// Connected to a shader output, with the input's own value.
     Connected(Option<Vec<f64>>),
     None,
 }

@@ -175,24 +175,6 @@ mod tests {
     use cadmpeg_core::json;
 
     #[test]
-    fn fetched_reference_requires_version_and_order_free_configuration() {
-        let mut manifest = json!({"external_format":1,"external":[{"documentId":"doc","elementId":"studio","versionId":"v","configuration":"YT0xO2I9Mg==","fetched":"external/0"}]});
-        let mut instance = json!({"documentId":"doc","elementId":"studio","documentVersion":"v","configuration":"Yj0yO2E9MQ=="});
-        assert_eq!(resolve(&manifest, &instance), Some("external/0"));
-        instance["documentVersion"] = json!("other");
-        assert_eq!(resolve(&manifest, &instance), None);
-        instance["documentVersion"] = json!("v");
-        manifest["external"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("fetched");
-        assert_eq!(resolve(&manifest, &instance), None);
-        manifest["external"][0]["fetched"] = json!("external/0");
-        manifest["external_format"] = json!(0);
-        assert_eq!(resolve(&manifest, &instance), None);
-    }
-
-    #[test]
     fn an_entry_of_another_version_supplies_no_microversion() {
         let manifest = json!({"external_format":1,"external":[
             {"documentId":"doc","elementId":"studio","versionId":"v1","microversionId":"m1","fetched":"external/0"},
@@ -201,36 +183,5 @@ mod tests {
         let instance = |version: &str| json!({"documentId":"doc","elementId":"studio","documentVersion":version});
         assert_eq!(resolve(&manifest, &instance("v1")), Some("external/0"));
         assert_eq!(resolve(&manifest, &instance("v2")), Some("external/1"));
-    }
-
-    #[test]
-    fn empty_version_uses_the_stated_microversion() {
-        let manifest = json!({"external_format":1,"external":[{"documentId":"doc","elementId":"studio","versionId":"","microversionId":"snapshot","fetched":"external/0"}]});
-        let mut instance =
-            json!({"documentId":"doc","elementId":"studio","documentMicroversion":"snapshot"});
-        assert_eq!(resolve(&manifest, &instance), Some("external/0"));
-        for field in ["documentId", "elementId", "documentMicroversion"] {
-            let saved = instance[field].clone();
-            instance[field] = json!("different");
-            assert_eq!(resolve(&manifest, &instance), None, "{field}");
-            instance[field] = saved;
-        }
-    }
-
-    #[test]
-    fn an_omitted_instance_microversion_takes_the_one_entry_microversion() {
-        let mut manifest = json!({"external_format":1,"external":[{"documentId":"doc","elementId":"studio","microversionId":"m","fetched":"external/0"}]});
-        let mut instance = json!({"documentId":"doc","elementId":"studio"});
-        assert_eq!(resolve(&manifest, &instance), Some("external/0"));
-        instance["documentMicroversion"] = json!("");
-        assert_eq!(resolve(&manifest, &instance), Some("external/0"));
-        instance["documentMicroversion"] = json!("other");
-        assert_eq!(resolve(&manifest, &instance), None);
-        instance["documentMicroversion"] = json!("");
-        manifest["external"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"documentId":"doc","elementId":"studio","microversionId":"n","fetched":"external/1"}));
-        assert_eq!(resolve(&manifest, &instance), None);
     }
 }

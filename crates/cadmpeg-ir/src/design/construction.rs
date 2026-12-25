@@ -414,8 +414,6 @@ impl ConstructionInput {
         Self::whole(Some(Relation::Coincident), reference)
     }
 
-    /// The picks that the whole subject holds `relation` with, or picks of no
-    /// stated role.
     fn whole(relation: Option<Relation>, reference: OrderedSelection) -> Self {
         Self {
             role: relation.map(|relation| InputRole {
