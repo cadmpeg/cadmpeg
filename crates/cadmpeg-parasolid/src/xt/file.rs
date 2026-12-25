@@ -7,6 +7,8 @@
 //! transmit stream starts, and [`write()`] states a preamble that it frames. The binary stream after it is the neutral-binary
 //! form that [`crate::xt::stream`] reads.
 
+use cadmpeg_core::bytes::find;
+
 /// The head of the first banner line: `**` and the 52 ASCII letters.
 const LETTERS_BANNER_HEAD: &[u8] = b"**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
@@ -129,6 +131,21 @@ pub fn read(bytes: &[u8]) -> Result<TransmitFile<'_>, PreambleError> {
         }
     }
     Err(PreambleError::EndOfHeaderMissing)
+}
+
+/// The byte after the first end-of-header line of a text header that a host
+/// stores without the banner lines of a transmit file.
+#[must_use]
+pub fn after_header(bytes: &[u8]) -> Option<usize> {
+    let mut search = 0;
+    loop {
+        let after = search + find(bytes.get(search..)?, END_OF_HEADER_HEAD)?;
+        let mut lines = Lines::new(bytes.get(after..)?);
+        if lines.next().is_some_and(|(_, line)| is_end_of_header(line)) {
+            return after.checked_add(lines.position);
+        }
+        search = after + END_OF_HEADER_HEAD.len();
+    }
 }
 
 /// The section count of a written preamble.

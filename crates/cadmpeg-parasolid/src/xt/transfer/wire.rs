@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, PointId, RegionId, ShellId, VertexId};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{Body, BodyKind, Edge, EdgeCarrier, Point, Region, Shell, Vertex};
@@ -17,7 +18,9 @@ use crate::xt::graph::ParsedStreams;
 use crate::xt::identity::{XtAnnotationSite, XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
 use crate::xt::issue::XtLoss;
 use crate::xt::node_kind::NodeKind;
-use crate::xt::project::{ordered_curve_candidates, ordered_point_candidates};
+use crate::xt::project::{
+    curve_sense, ends_along_curve, ordered_curve_candidates, ordered_point_candidates,
+};
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{Graph, Node};
 
@@ -41,10 +44,9 @@ pub(crate) struct WireEdgeFact {
     pub(crate) edge: EdgeId,
     /// Resolved curve carrier, when one was emitted for the edge.
     pub(crate) curve: Option<CurveId>,
-    /// Start vertex.
-    pub(crate) start: WireVertexFact,
-    /// End vertex.
-    pub(crate) end: WireVertexFact,
+    /// Start and end vertices along the curve, or `None` for a ring edge on a
+    /// curve that repeats.
+    pub(crate) ends: Option<[WireVertexFact; 2]>,
     /// Geometric tolerance in millimetres.
     pub(crate) tolerance: Option<f64>,
     /// Source offset of the EDGE record.
@@ -75,6 +77,16 @@ pub(crate) struct WireBodyFact {
     pub(crate) offset: usize,
     /// Transferable wire shells.
     pub(crate) shells: Vec<WireShellFact>,
+}
+
+/// The curves a wireframe edge can name.
+#[derive(Default)]
+struct WireCurves {
+    /// The curve carrier of each emitted curve record, and whether the curve
+    /// repeats.
+    carriers: BTreeMap<u32, (CurveId, bool)>,
+    /// Curve records outside the graph whose sense is negative.
+    reversed: BTreeSet<u32>,
 }
 
 /// The wire topology one transmit stream states.
@@ -114,13 +126,18 @@ pub(crate) fn stream_wire(
         )?;
         points.insert(node.xmt(), (id, position));
     }
-    let mut curves = BTreeMap::new();
-    for (ci, (_geometry, node)) in ordered_curve_candidates(graph).into_iter().enumerate() {
+    let repeats = |geometry: &CurveGeometry| {
+        geometry
+            .solved()
+            .is_some_and(|solved| solved.period().is_some())
+    };
+    let mut curves = WireCurves::default();
+    for (ci, (geometry, node)) in ordered_curve_candidates(graph).into_iter().enumerate() {
         let id: CurveId = scope.id_from_display_kind(
             profiles.identity.kind(XtIdentityKind::Curve),
             profiles.identity.carrier_key(ci, Some(node.xmt())),
         )?;
-        curves.insert(node.xmt(), id);
+        curves.carriers.insert(node.xmt(), (id, repeats(&geometry)));
     }
     let needs_nurbs = extras
         .wire_shells
@@ -131,7 +148,7 @@ pub(crate) fn stream_wire(
                 .get(NodeKind::Edge, *edge_xmt)
                 .and_then(Node::edge_fields)
                 .and_then(|fields| fields.curve.map(u32::from))
-                .is_some_and(|curve| !curves.contains_key(&curve))
+                .is_some_and(|curve| !curves.carriers.contains_key(&curve))
         });
     if needs_nurbs {
         let nurbs = parsed.parse_nurbs(index, layout);
@@ -143,7 +160,9 @@ pub(crate) fn stream_wire(
                 profiles.identity.kind(XtIdentityKind::NurbsCurve),
                 profiles.identity.carrier_key(ci, Some(node.xmt())),
             )?;
-            curves.insert(node.xmt(), id);
+            curves
+                .carriers
+                .insert(node.xmt(), (id, repeats(&curve.geometry)));
         }
         for polyline in parsed
             .primary(index)
@@ -154,7 +173,10 @@ pub(crate) fn stream_wire(
                 profiles.identity.kind(XtIdentityKind::PolylineCurve),
                 polyline.xmt,
             )?;
-            curves.entry(polyline.xmt).or_insert(id);
+            curves.carriers.entry(polyline.xmt).or_insert((id, false));
+            if polyline.reversed {
+                curves.reversed.insert(polyline.xmt);
+            }
         }
     }
     let mut shells_by_body: BTreeMap<u32, Vec<&PrimaryWireShell>> = BTreeMap::new();
@@ -239,42 +261,45 @@ pub(crate) fn stream_wire(
     }))
 }
 
-/// Resolves one wireframe edge and its two endpoint vertices.
+/// Resolves one wireframe edge and the vertices it runs between along its
+/// curve.
 fn resolve_wire_edge(
     graph: &Graph,
     scope: &XtIdScope,
     profiles: XtProfiles<'_>,
     points: &BTreeMap<u32, (PointId, FinitePoint3)>,
-    curves: &BTreeMap<u32, CurveId>,
+    curves: &WireCurves,
     edge_xmt: u32,
 ) -> Option<WireEdgeFact> {
     let node = graph.get(NodeKind::Edge, edge_xmt)?;
     let fields = node.edge_fields()?;
     let fin_xmt = fields.fin.map(u32::from)?;
     let fin = graph.get(NodeKind::Fin, fin_xmt)?.fin_fields()?;
-    let end_xmt = fin.vertex.map(u32::from)?;
-    let partner = fin
-        .other
-        .and_then(|other| graph.get(NodeKind::Fin, u32::from(other)))
-        .or_else(|| {
-            fin.backward
-                .and_then(|back| graph.get(NodeKind::Fin, u32::from(back)))
-        })?;
-    let start_xmt = partner.fin_fields()?.vertex.map(u32::from)?;
-    let start = resolve_wire_vertex(graph, scope, profiles, points, start_xmt)?;
-    let end = resolve_wire_vertex(graph, scope, profiles, points, end_xmt)?;
-    let curve = fields
-        .curve
-        .map(u32::from)
-        .and_then(|curve_xmt| curves.get(&curve_xmt).cloned());
+    let curve_xmt = fields.curve.map(u32::from).filter(|xmt| *xmt > 1);
+    let carrier = curve_xmt.and_then(|xmt| curves.carriers.get(&xmt));
+    let ends = if graph.closed_null_fin_edge(fin_xmt) {
+        carrier.filter(|(_, repeats)| *repeats)?;
+        None
+    } else {
+        let partner = graph
+            .get_target(NodeKind::Fin, fin.opening_fin())
+            .or_else(|| graph.get_target(NodeKind::Fin, fin.backward))?
+            .fin_fields()?;
+        let sense = curve_xmt.and_then(|xmt| curve_sense(graph, &curves.reversed, xmt));
+        let [start, end] =
+            ends_along_curve(fin.sense, sense, fin.vertex?, partner.vertex?).map(u32::from);
+        Some([
+            resolve_wire_vertex(graph, scope, profiles, points, start)?,
+            resolve_wire_vertex(graph, scope, profiles, points, end)?,
+        ])
+    };
     let edge: EdgeId = scope
         .id_from_display_kind(profiles.identity.kind(XtIdentityKind::Edge), edge_xmt)
         .ok()?;
     Some(WireEdgeFact {
         edge,
-        curve,
-        start,
-        end,
+        curve: carrier.map(|(curve, _)| curve.clone()),
+        ends,
         tolerance: tolerance_millimetres(fields.tolerance()),
         offset: node.pos(),
     })
@@ -304,54 +329,50 @@ fn resolve_wire_vertex(
     })
 }
 
-/// Adds one wire vertex position carrier unless the identity already exists.
-fn ensure_wire_point(ir: &mut CadIr, known: &mut HashSet<PointId>, fact: &WireVertexFact) {
-    if !known.insert(fact.point.clone()) {
-        return;
-    }
-    ir.geometry
-        .points
-        .push(Point::new(fact.point.clone(), fact.position, None));
-}
-
-/// Adds one wire vertex unless the identity already exists.
-fn ensure_wire_vertex(
+/// Adds one wire vertex and its position carrier, each unless its identity
+/// already exists.
+fn attach_wire_vertex(
     ir: &mut CadIr,
-    known: &mut HashSet<VertexId>,
+    annotations: &mut cadmpeg_ir::AnnotationBuilder,
+    profiles: XtProfiles<'_>,
+    stream: &StreamHandle,
+    (points, vertices): (&mut HashSet<PointId>, &mut HashSet<VertexId>),
     fact: &WireVertexFact,
-) -> bool {
-    if !known.insert(fact.vertex.clone()) {
-        return false;
+) {
+    if points.insert(fact.point.clone()) {
+        ir.geometry
+            .points
+            .push(Point::new(fact.point.clone(), fact.position, None));
     }
-    ir.geometry.vertices.push(Vertex {
-        id: fact.vertex.clone(),
-        point: fact.point.clone(),
-        tolerance: fact.tolerance.and_then(PositiveLength::new),
-    });
-    true
+    if vertices.insert(fact.vertex.clone()) {
+        ir.geometry.vertices.push(Vertex {
+            id: fact.vertex.clone(),
+            point: fact.point.clone(),
+            tolerance: fact.tolerance.and_then(PositiveLength::new),
+        });
+        annotations.note(
+            &fact.vertex,
+            stream,
+            cadmpeg_core::decode::u64_from_index(fact.offset),
+            Some(profiles.annotation.label(XtAnnotationSite::Vertex)),
+        );
+    }
 }
 
 /// Adds one wireframe edge unless the identity already exists.
-fn ensure_wire_edge(
-    ir: &mut CadIr,
-    known: &mut HashSet<EdgeId>,
-    fact: &WireEdgeFact,
-) -> Result<bool, CodecError> {
+fn ensure_wire_edge(ir: &mut CadIr, known: &mut HashSet<EdgeId>, fact: &WireEdgeFact) -> bool {
     if !known.insert(fact.edge.clone()) {
-        return Ok(false);
+        return false;
     }
-    let carrier = EdgeCarrier::new(fact.curve.clone(), None)
-        .map_err(|message| CodecError::malformed(format!("XT wire edge carrier: {message}")))?;
     ir.geometry.edges.push(Edge {
         id: fact.edge.clone(),
-        carrier,
-        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-            fact.start.vertex.clone(),
-            fact.end.vertex.clone(),
-        )),
+        carrier: EdgeCarrier::unbounded(fact.curve.clone()),
+        ends: fact.ends.as_ref().map(|[start, end]| {
+            cadmpeg_ir::topology::EdgeEnds::new(start.vertex.clone(), end.vertex.clone())
+        }),
         tolerance: fact.tolerance.and_then(PositiveLength::new),
     });
-    Ok(true)
+    true
 }
 
 /// One Parasolid tolerance in model millimetres, or none when it is absent.
@@ -371,8 +392,8 @@ pub(crate) fn attach_wire_topology(
     wires: &[(StreamHandle, StreamWire)],
 ) -> Result<Vec<XtLoss>, CodecError> {
     let mut losses = Vec::new();
-    if wires.iter().all(|(_, wire)| wire.bodies.is_empty()) {
-        return Ok(Vec::new());
+    if wires.is_empty() {
+        return Ok(losses);
     }
     let mut points = ir
         .geometry
@@ -423,25 +444,17 @@ pub(crate) fn attach_wire_topology(
             let mut regions = BTreeMap::<RegionId, Vec<ShellId>>::new();
             for shell_fact in &body_fact.shells {
                 for edge in &shell_fact.edges {
-                    ensure_wire_point(ir, &mut points, &edge.start);
-                    ensure_wire_point(ir, &mut points, &edge.end);
-                    if ensure_wire_vertex(ir, &mut vertices, &edge.start) {
-                        annotations.note(
-                            &edge.start.vertex,
+                    for end in edge.ends.iter().flatten() {
+                        attach_wire_vertex(
+                            ir,
+                            annotations,
+                            profiles,
                             stream,
-                            cadmpeg_core::decode::u64_from_index(edge.start.offset),
-                            Some(profiles.annotation.label(XtAnnotationSite::Vertex)),
+                            (&mut points, &mut vertices),
+                            end,
                         );
                     }
-                    if ensure_wire_vertex(ir, &mut vertices, &edge.end) {
-                        annotations.note(
-                            &edge.end.vertex,
-                            stream,
-                            cadmpeg_core::decode::u64_from_index(edge.end.offset),
-                            Some(profiles.annotation.label(XtAnnotationSite::Vertex)),
-                        );
-                    }
-                    if ensure_wire_edge(ir, &mut edges, edge)? {
+                    if ensure_wire_edge(ir, &mut edges, edge) {
                         annotations.note(
                             &edge.edge,
                             stream,
@@ -490,15 +503,14 @@ pub(crate) fn attach_wire_topology(
                     .collect();
                 let mut wire_vertices = Vec::new();
                 for vertex in &shell_fact.vertices {
-                    ensure_wire_point(ir, &mut points, vertex);
-                    if ensure_wire_vertex(ir, &mut vertices, vertex) {
-                        annotations.note(
-                            &vertex.vertex,
-                            stream,
-                            cadmpeg_core::decode::u64_from_index(vertex.offset),
-                            Some(profiles.annotation.label(XtAnnotationSite::Vertex)),
-                        );
-                    }
+                    attach_wire_vertex(
+                        ir,
+                        annotations,
+                        profiles,
+                        stream,
+                        (&mut points, &mut vertices),
+                        vertex,
+                    );
                     wire_vertices.push(vertex.vertex.clone());
                 }
                 if let Some(index) = shell_slots.get(&shell_fact.shell).copied() {

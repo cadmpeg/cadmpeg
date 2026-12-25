@@ -508,16 +508,8 @@ fn unframed_finite_xyz_pattern_does_not_supply_construction_controls() {
     for value in [1.0f64, 2.0, 3.0, 4.0, 5.0, 6.0] {
         stream.extend(value.to_be_bytes());
     }
-    let header = crate::parasolid::stream_header(&stream).unwrap().unwrap();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &stream,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
     assert!(
-        crate::parasolid::control_vertices::construction_curve(&ctx, &stream, &header)
+        crate::parasolid::control_vertices::construction_curve(&stream)
             .unwrap()
             .is_none()
     );

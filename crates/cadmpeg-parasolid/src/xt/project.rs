@@ -1323,10 +1323,7 @@ pub(crate) fn emit_topology(
         if synthesized_start {
             vertex_needs.insert(start.clone(), (NodeKind::Edge, node.xmt()));
         }
-        let end_fin = fin_fields
-            .other
-            .filter(|target| u32::from(*target) > 1)
-            .or(fin_fields.backward);
+        let end_fin = fin_fields.opening_fin();
         let Some(end_fields) = end_fin
             .map(u32::from)
             .and_then(|xmt| graph.fin_fields_of(xmt))
@@ -1365,21 +1362,13 @@ pub(crate) fn emit_topology(
             )?;
             continue;
         };
-        // FIN.vertex closes its FIN: `start` is where EDGE.fin ends and `end`
-        // is where it begins. The IR edge runs along its curve.
-        let curve_forward = fields
+        let sense = fields
             .curve
             .filter(|target| u32::from(*target) > 1)
             .map(u32::from)
-            .and_then(|target| curve_sense(graph, reversed_curves, target))
-            != Some(cadmpeg_ir::topology::Sense::Reversed);
-        let (mut start, mut end) =
-            if (fin_fields.sense == cadmpeg_ir::topology::Sense::Forward) == curve_forward {
-                (end, start)
-            } else {
-                (start, end)
-            };
-        let mut against_source = !curve_forward;
+            .and_then(|target| curve_sense(graph, reversed_curves, target));
+        let [mut start, mut end] = ends_along_curve(fin_fields.sense, sense, start, end);
+        let mut against_source = sense == Some(cadmpeg_ir::topology::Sense::Reversed);
         let id: EdgeId = scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::Edge),
             node.xmt(),
@@ -2443,7 +2432,6 @@ pub(crate) fn emit_topology(
     )?;
     intersection_index.complete_from_stream(ir, intersection_starts);
     complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget(
-        ctx,
         ir,
         &serialized_branch_pcurves,
         intersection_starts.coedges,
@@ -3646,6 +3634,24 @@ pub(crate) fn curve_sense(
     } else {
         cadmpeg_ir::topology::Sense::Forward
     })
+}
+
+/// The start and end of an EDGE along its curve. FIN.vertex closes its FIN
+/// (`parasolid.md` §5.3), so the FIN of sense `fin` ends at `at_fin` and
+/// begins at `at_opening`, the vertex of its partner. An
+/// EDGE without a curve sense runs with its FIN's sense alone.
+pub fn ends_along_curve<T>(
+    fin: cadmpeg_ir::topology::Sense,
+    curve: Option<cadmpeg_ir::topology::Sense>,
+    at_fin: T,
+    at_opening: T,
+) -> [T; 2] {
+    use cadmpeg_ir::topology::Sense;
+    if (fin == Sense::Forward) == (curve != Some(Sense::Reversed)) {
+        [at_opening, at_fin]
+    } else {
+        [at_fin, at_opening]
+    }
 }
 
 /// Distance in millimetres within which a vertex lies at a sphere pole: the
