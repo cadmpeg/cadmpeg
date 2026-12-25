@@ -190,5 +190,20 @@ fn an_open_chain_is_open_in_any_order_and_sense_of_its_curves() {
     ] {
         assert_eq!(open(&curves), Some(false));
     }
+    let triangle = polyline(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 0.0]]);
+    let tail = line([0.0, 0.0], [-5.0, 0.0]);
+    let there_and_back = polyline(&[[10.0, 0.0], [20.0, 0.0], [10.0, 0.0]]);
+    let to_it = line([0.0, 0.0], [10.0, 0.0]);
+    let round = arc([5.0, 0.0], 5.0, 0.0, std::f64::consts::TAU);
+    let from_it = line([10.0, 0.0], [20.0, 0.0]);
+    let apart = line([50.0, 0.0], [60.0, 0.0]);
+    for curves in [
+        [triangle.clone(), vec![tail]].concat(),
+        [there_and_back, vec![to_it]].concat(),
+        vec![round, from_it],
+        [triangle, vec![apart]].concat(),
+    ] {
+        assert_eq!(open(&curves), Some(false), "{curves:?}");
+    }
     assert_eq!(open(&[PlanarCurve::Point(at(0.0, 0.0))]), None);
 }
