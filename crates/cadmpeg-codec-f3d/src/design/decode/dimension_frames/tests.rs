@@ -447,11 +447,12 @@ fn a_position_without_ordered_references_does_not_end_an_interval() {
             0,
         ),
     ] {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             "f3d:native:parameter-scope#12",
             DesignFeatureKind::native(kind),
             12,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.byte_offset = 80;

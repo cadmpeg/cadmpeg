@@ -10,11 +10,12 @@ fn sole_transition_deletion_does_not_supply_operand_identity() {
     use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
 
     let stream = "f3d:Design/BulkStream.dat";
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#10"),
         crate::records::feature::scope::DesignFeatureKind::Fillet,
         10,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);
@@ -199,11 +200,12 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
             (vec![31, 32], false, true, None),
         ] {
             let stream = "f3d:Design/BulkStream.dat";
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 &format!("{stream}:design-parameter-scope#10"),
                 kind.clone(),
                 10,
-            );
+            )
+            .unwrap();
             scope
                 .try_edit(|draft| {
                     draft.history_state_id = Some(2);
@@ -402,11 +404,12 @@ fn first_side_faces_share_the_operand_edge(
     ];
     for (second_token, expected) in [("1", Some(60)), ("missing", None)] {
         let stream = "f3d:Design/BulkStream.dat";
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{stream}:design-parameter-scope#10"),
             kind.clone(),
             10,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(2);
@@ -702,11 +705,12 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
 
     let member_stream = "f3d:member-a.f3d@FusionAssetName[Active]/Design1/BulkStream.dat";
     let make_scope = |kind| {
-        let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+        let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
             &format!("{member_stream}:design-parameter-scope#10"),
             kind,
             10,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(5);

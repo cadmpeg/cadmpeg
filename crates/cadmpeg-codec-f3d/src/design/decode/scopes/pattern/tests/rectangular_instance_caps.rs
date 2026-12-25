@@ -13,11 +13,12 @@ fn rectangular_instance_fixture() -> (
     DesignParameterScope,
     crate::records::feature::patterns::DesignRectangularPatternConstruction,
 ) {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#0",
         crate::records::feature::scope::DesignFeatureKind::RPattern,
         0,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![

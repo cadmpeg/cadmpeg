@@ -57,11 +57,12 @@ fn a_base_feature_results_in_the_bodies_that_its_entities_bind() {
 #[test]
 fn a_scope_outside_the_timeline_is_no_producer() {
     let scope = paste_scope(&[], &[20]);
-    let placed = DesignParameterScope::empty(
+    let placed = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#11",
         DesignFeatureKind::Extrude,
         11,
-    );
+    )
+    .unwrap();
     let timelines = synthetic_feature_timelines(std::slice::from_ref(&placed));
     let scopes = [scope, placed];
     let binding = component_body(20, "f3d:model:body#1", 3);
@@ -82,11 +83,12 @@ fn a_scope_outside_the_timeline_is_no_producer() {
 fn a_feature_produces_bodies_by_its_records_or_by_the_history() {
     let stated = paste_scope(&[], &[20]);
     let extrude = |record: u32| {
-        DesignParameterScope::empty(
+        DesignParameterScope::try_empty(
             &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}"),
             DesignFeatureKind::Extrude,
             record,
         )
+        .unwrap()
     };
     let mut bound = extrude(11);
     bound.output_bodies = vec![body("f3d:model:body#7")];

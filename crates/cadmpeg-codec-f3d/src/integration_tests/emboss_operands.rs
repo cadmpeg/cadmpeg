@@ -9,11 +9,12 @@ use crate::test_support::read_emboss_construction;
 use crate::test_support::{indexed_header, push_marked_reference};
 
 fn scope(stream: &str) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#40"),
         DesignFeatureKind::Emboss,
         40,
-    );
+    )
+    .unwrap();
     read_emboss_construction(&mut scope, [7, 9]);
     scope
 }

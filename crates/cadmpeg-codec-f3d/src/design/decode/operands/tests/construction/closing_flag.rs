@@ -45,11 +45,12 @@ fn body_group(flags: &[u8]) -> Vec<u8> {
 fn parse(
     flags: &[u8],
 ) -> Option<crate::records::topology::construction::DesignConstructionOperandGroup> {
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#354",
         crate::records::feature::scope::DesignFeatureKind::Extrude,
         SCOPE,
-    );
+    )
+    .unwrap();
     let header = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:group#355".into(),
         byte_offset: 0,

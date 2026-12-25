@@ -41,7 +41,7 @@ PYTHON_ONLY = {
     'check-dialect-support.py', 'check-dialects.py', 'check-doc-anchors.py',
     'check-fmt.py', 'check-fuzz-seeds.py', 'check-resource-caps.py',
     'check-source-policy.py', 'check-rust-policy.py', 'cut_release.py',
-    'dialect_support_data.py', 'name-validation-rules.py', 'release-notes.py',
+    'dialect_support_data.py', 'move-f3d-native-tests.py', 'name-validation-rules.py', 'release-notes.py',
     'render-format-support.py', 'generate-annex-a.py', 'split-f3d-open-items.py',
     'split-f3d-spec.py',
 }
