@@ -19,8 +19,9 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
 use cadmpeg_ir::codec::write::{
-    ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption, DesignArenaDispositions,
-    EncodeInput, ExportBody, NativeDispositions, ProcessArenaDispositions, WritePath,
+    value_unwritable, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
+    DesignArenaDispositions, EncodeInput, ExportBody, NativeDispositions, ProcessArenaDispositions,
+    WritePath,
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -28,19 +29,20 @@ use cadmpeg_ir::design::edit::state_view::CurrentResult;
 use cadmpeg_ir::design::edit::DependencyNode;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation, TimelineMarker};
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation, TimelineMarker};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::Retention;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::ops::shared::{RadialDimension, ToolDisposition};
 use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
-use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
+use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus, LoweringReport};
+use cadmpeg_ir::scalar::PositiveLength;
 use serde_json::{Map, Value};
 use zip::{CompressionMethod, ZipWriter};
 
@@ -155,27 +157,17 @@ fn radius_expression<T: Copy>(
 }
 
 fn operation(primitive: &Primitive, label: &str) -> Result<&'static str, CodecError> {
-    let unstated = Targets::unread(Anchor::Input);
-    let unnamed =
-        |targets: &Option<Targets>| targets.as_ref().is_none_or(|targets| *targets == unstated);
-    Ok(match &primitive.output.boolean {
-        Some(Boolean::NewBody) => "new_body",
-        Some(Boolean::Apply { op, targets }) if unnamed(targets) => match op {
-            BooleanOp::Join => "join",
-            BooleanOp::Cut => "cut",
-            BooleanOp::Intersect => "intersect",
-            _ => {
-                return Err(refuse(format!(
-                    "{label} has a primitive operation which has no serializer"
-                )))
-            }
-        },
-        _ => {
-            return Err(refuse(format!(
+    let boolean = primitive.output.boolean.as_ref();
+    let named = matches!(boolean, Some(Boolean::Apply { targets: Some(targets), .. })
+        if *targets != Targets::unread(Anchor::Input));
+    (!named)
+        .then(|| super::extrude::operation(boolean).ok())
+        .flatten()
+        .ok_or_else(|| {
+            refuse(format!(
                 "{label} has a primitive operation which has no serializer"
-            )))
-        }
-    })
+            ))
+        })
 }
 
 fn feature(
@@ -433,14 +425,7 @@ fn is_omitted_timeline_marker(
         }
         _ => return Ok(false),
     };
-    if !represented
-        || item.suppressed
-        || item.rolled_back
-        || item.feature.placement.is_some()
-        || item.feature.driven_by.is_some()
-        || item.feature.unstated.is_some()
-        || item.feature.definition.assembly.is_some()
-    {
+    if !represented || item.suppressed || item.rolled_back || is_partial(&item.feature) {
         return Err(refuse(format!(
             "feature {} ({}) has unsupported timeline state",
             item.feature.id,
@@ -448,6 +433,21 @@ fn is_omitted_timeline_marker(
         )));
     }
     Ok(true)
+}
+
+/// Whether `feature` does not state all operands of its operation, or
+/// states a placement, a driving feature or an assembly context, for which
+/// no record has a place.
+fn is_partial(feature: &Feature) -> bool {
+    feature
+        .beside_operation(&feature.definition)
+        .any(|beside| match beside {
+            BesideOperation::Unstated
+            | BesideOperation::Placement
+            | BesideOperation::DrivenBy
+            | BesideOperation::Assembly => true,
+            BesideOperation::Refine(_) | BesideOperation::FuzzyTolerance(_) => false,
+        })
 }
 
 fn grounds_omitted_occurrence(ir: &CadIr, assembly: &AssemblyPlan) -> bool {
@@ -728,6 +728,19 @@ impl FeatureWrite<'_> {
                 .is_some_and(|result| result.import.is_some())
     }
 
+    /// Whether the record of `item` states an operation of which the target
+    /// makes the result again, and no stored bodies.
+    fn makes_result(&self, item: &LoweredFeature) -> bool {
+        self.emits_record(item)
+            && !matches!(
+                item.feature.definition.operation,
+                FeatureOperation::Stored { .. }
+            )
+            && self
+                .independent_result(item)
+                .is_none_or(|result| result.import.is_none())
+    }
+
     fn unconfined(
         &self,
         ir: &CadIr,
@@ -763,21 +776,6 @@ impl FeatureWrite<'_> {
     }
 }
 
-fn effective_numbers(ir: &CadIr) -> Result<BTreeMap<ParameterId, f64>, CodecError> {
-    let mut values = BTreeMap::new();
-    for scope in &ir.design.scopes {
-        let configured = ir
-            .configured_parameters(&scope.definition, scope.active_configuration.as_ref())
-            .map_err(|error| refuse(error.to_string()))?;
-        for (id, parameter) in configured {
-            if let Some(ParameterValue::Number(number)) = parameter.value {
-                values.insert(id, number.get());
-            }
-        }
-    }
-    Ok(values)
-}
-
 fn serialize_features(
     ir: &CadIr,
     lowered: &mut LoweredDesign,
@@ -793,13 +791,6 @@ fn serialize_features(
         .collect();
     let sketches = super::sketch::SketchSource::new(ir);
     let total_features = lowered.features.len();
-    let numbers = if lowered.features.iter().skip(write.start).any(|item| {
-        matches!(&item.feature.definition.operation, FeatureOperation::Primitive(p) if matches!(p.shape, PrimitiveShape::Box { .. }))
-    }) {
-        effective_numbers(ir)?
-    } else {
-        BTreeMap::new()
-    };
     let mut blobs = Vec::new();
     let mut stored_imports = 0usize;
     let mut sources = Vec::new();
@@ -830,6 +821,31 @@ fn serialize_features(
                     "a SolidCraft timeline has no placement for the container of feature {}",
                     item.feature.id
                 )));
+            }
+            if write.makes_result(item) {
+                let operation = &item.feature.definition.operation;
+                for beside in item.feature.beside_operation(&item.feature.definition) {
+                    let stated = match beside {
+                        // The record of a sketch holds the part that was read.
+                        BesideOperation::Unstated
+                            if matches!(operation, FeatureOperation::Sketch(_)) =>
+                        {
+                            continue
+                        }
+                        BesideOperation::Unstated => "operands that were not read",
+                        BesideOperation::Placement => "a placement of its result",
+                        BesideOperation::Assembly => "participants in an assembly",
+                        // The document's report names the driving feature,
+                        // and a loss below the other two.
+                        BesideOperation::DrivenBy
+                        | BesideOperation::Refine(_)
+                        | BesideOperation::FuzzyTolerance(_) => continue,
+                    };
+                    return Err(refuse(format!(
+                        "feature {} has {stated}",
+                        item.feature.id
+                    )));
+                }
             }
             if !suppressed_ids.is_empty() {
                 let links = cadmpeg_core::serde_erase::json::to_value((
@@ -1178,12 +1194,11 @@ fn serialize_features(
                                 corner[1].ok_or_else(|| refuse("primitive frame missing"))?,
                                 corner[2].ok_or_else(|| refuse("primitive frame missing"))?,
                             ];
-                        let size = size
+                            let size = size
                                 .iter()
-                                .map(|dimension| match dimension.as_ref()? {
-                                    Dimension::Literal(value) => Some(value.get()),
-                                    Dimension::Parameter(id) => numbers.get(id).copied(),
-                                    Dimension::Negated(_) => None,
+                                .map(|dimension| {
+                                    let value = ir.dimension_value(dimension.as_ref()?);
+                                    value.ok().flatten().map(PositiveLength::get)
                                 })
                                 .collect::<Option<Vec<_>>>()
                                 .and_then(|values| <[f64; 3]>::try_from(values).ok());
@@ -1248,6 +1263,14 @@ fn serialize_features(
             }))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let live = lowered.features.iter().skip(write.start);
+    let treated = live.filter(|item| write.makes_result(item) && item.feature.treats_its_result());
+    lowered.lineage.losses.get_mut().extend(value_unwritable(
+        "SolidCraft",
+        "has no record for the Boolean tolerance and the removal of splitter boundaries of these \
+         features",
+        treated.map(|item| item.feature.id.as_str()),
+    ));
     Ok(SerializedFeatures {
         records,
         sources,
@@ -1640,10 +1663,7 @@ fn independent_histories<'a>(
                     .component
                     .as_ref()
                     .is_some_and(|owner| owner != &scope.definition)
-                    || feature.placement.is_some()
-                    || feature.driven_by.is_some()
-                    || feature.unstated.is_some()
-                    || feature.definition.assembly.is_some()
+                    || is_partial(&feature)
                     || !matches!(feature.suppressed, None | Some(Dimension::Literal(false)))
                 {
                     return Err(ambiguous());

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::serde_erase::json;
-
 pub(crate) fn canvas_wire_fixture() -> serde_json::Value {
     let mut payload = [0; 77];
     payload[..4].copy_from_slice(&0.75_f32.to_le_bytes());
@@ -39,10 +37,4 @@ pub(crate) fn canvas_wire_fixture() -> serde_json::Value {
         "geometry_payload": cadmpeg_ir::native::bytes::NativeBytes::from(payload.as_slice())
     });
     base
-}
-
-pub(crate) fn canvas_image_fixture() -> crate::records::canvas::DesignCanvasImage {
-    let mut wire = canvas_wire_fixture();
-    wire["id"] = cadmpeg_core::json!("f3d:native:canvas#0");
-    json::from_value(wire).unwrap()
 }

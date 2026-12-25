@@ -70,7 +70,7 @@ fn add_vertex(geometry: &mut Topology, key: &str) -> VertexId {
     id("vertex", key)
 }
 
-fn cube_with_every_use() -> Topology {
+pub(crate) fn cube_with_every_use() -> Topology {
     let mut geometry = unit_cube().expect("the example builds").geometry;
     let line = add_curve(&mut geometry, "piece-a");
     let pieces = [line, add_curve(&mut geometry, "piece-b")];
@@ -137,6 +137,9 @@ fn a_body_uses_what_its_topology_names_and_no_body_that_shares_a_radial_ring() {
 
     let reached = BodyIndex::new(&both).reach(UsedRecord::Body(&both.bodies[0].id));
     assert_eq!(both.subset(|id| reached.contains(id)), cube);
+    let mut retained = both.clone();
+    retained.cut_to(|id| reached.contains(id));
+    assert_eq!(retained, cube);
     assert!(is_self_contained(&ctx, &cube, &reached).unwrap());
     assert!(!is_self_contained(&ctx, &both, &reached).unwrap());
 }

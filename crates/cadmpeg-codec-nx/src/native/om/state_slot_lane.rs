@@ -88,13 +88,13 @@ impl TryFrom<Wire> for OmOperationStateSlotLane {
 #[cfg(test)]
 mod tests {
     use super::OmOperationStateSlotLane;
-    use crate::test_support::test_wire::assert_borrowed_wire;
+    use crate::test_support::test_wire::assert_canonical_wire;
     use crate::test_support::test_wire::assert_extent_bounds;
 
     #[test]
     fn wire_end_is_derived_from_slots_and_fixed_framing() {
         let json = r#"{"id":"lane","section_link":"section","ordinal":0,"slots":[],"source_entry":"om","source_offset":10,"end_offset":15}"#;
-        assert_borrowed_wire::<OmOperationStateSlotLane, super::Wire>(json);
+        assert_canonical_wire::<OmOperationStateSlotLane>(json);
         assert_extent_bounds::<OmOperationStateSlotLane>(
             json,
             ("end_offset", 16),

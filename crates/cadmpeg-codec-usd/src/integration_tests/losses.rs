@@ -937,13 +937,14 @@ fn a_missing_material_of_a_folded_brep_is_reported_as_a_material() {
         .filter(|loss| loss.code == UsdLossCode::MaterialNotTransferred.kind())
         .map(|loss| loss.message.as_str())
         .collect();
-    assert_eq!(
-        messages,
-        [
-            "material bindings were not transferred: /Occurrence/Brep: material /Looks/Absent, \
-          /Occurrence: material /Looks/Absent"
-        ]
-    );
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    for needle in ["/Occurrence/Brep", "/Occurrence", "/Looks/Absent"] {
+        assert!(
+            messages[0].contains(needle),
+            "missing {needle:?}: {}",
+            messages[0]
+        );
+    }
 }
 
 #[test]

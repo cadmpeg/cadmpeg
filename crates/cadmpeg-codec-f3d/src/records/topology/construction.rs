@@ -124,7 +124,7 @@ pub(crate) enum DesignGroupEntity {
 }
 
 /// Construction-operand group owned by a feature scope.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignConstructionOperandGroupSerde")]
 pub(crate) struct DesignConstructionOperandGroup {
     /// Globally unique deterministic identifier.
@@ -154,34 +154,6 @@ pub(crate) struct DesignConstructionOperandGroup {
     paired_class_tag: DesignClassTag,
     /// Same-index paired-header byte offset.
     pub(crate) paired_byte_offset: u64,
-}
-
-#[cfg(test)]
-thread_local! {
-    static CONSTRUCTION_GROUP_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignConstructionOperandGroup {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        CONSTRUCTION_GROUP_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            scope_record_index: self.scope_record_index,
-            scope_reference_ordinal: self.scope_reference_ordinal,
-            record_index: self.record_index,
-            byte_offset: self.byte_offset,
-            class_tag: self.class_tag.clone(),
-            members: self.members.clone(),
-            sketch_profile: self.sketch_profile.clone(),
-            lost_edge_references: self.lost_edge_references.clone(),
-            selected: self.selected.clone(),
-            frame: self.frame.clone(),
-            operand_role: self.operand_role,
-            paired_class_tag: self.paired_class_tag.clone(),
-            paired_byte_offset: self.paired_byte_offset,
-        }
-    }
 }
 
 impl Serialize for DesignConstructionOperandGroup {
@@ -481,7 +453,7 @@ impl From<DesignConstructionOperandGroup> for DesignConstructionOperandGroupSerd
 }
 
 /// Serialized framing of a construction-operand group.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignConstructionOperandGroupFrameWire")]
 pub(crate) struct DesignConstructionOperandGroupFrame {
     /// Byte offset of the member count.
@@ -515,32 +487,6 @@ pub(crate) struct DesignConstructionOperandGroupFrame {
     pub(crate) variant: bool,
     /// Last byte of the tail flag block.
     pub(crate) closing_flag: bool,
-}
-
-#[cfg(test)]
-thread_local! {
-    static CONSTRUCTION_FRAME_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignConstructionOperandGroupFrame {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        CONSTRUCTION_FRAME_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            member_count_offset: self.member_count_offset,
-            auxiliary_records: self.auxiliary_records.clone(),
-            auxiliary_paths: self.auxiliary_paths.clone(),
-            trailing_records: self.trailing_records,
-            trailing_transforms: self.trailing_transforms.clone(),
-            trailing_dual_transforms: self.trailing_dual_transforms.clone(),
-            trailing_flags: self.trailing_flags.clone(),
-            opaque_index: self.opaque_index,
-            opaque_index_offset: self.opaque_index_offset,
-            opaque_scalar: self.opaque_scalar,
-            variant: self.variant,
-            closing_flag: self.closing_flag,
-        }
-    }
 }
 
 impl Serialize for DesignConstructionOperandGroupFrame {
@@ -913,7 +859,7 @@ pub(crate) struct DesignConstructionOperandFlag {
 }
 
 /// Affine placement named by a construction-operand group's trailing run.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignConstructionOperandTransformDraft")]
 pub(crate) struct DesignConstructionOperandTransform {
     frame: crate::records::frame_chain::RecordFrameChain,
@@ -924,25 +870,6 @@ pub(crate) struct DesignConstructionOperandTransform {
     pub(crate) transform: SketchPlacementMatrix,
     /// Per-file dynamic following-record class tag.
     pub(crate) following_class_tag: DesignClassTag,
-}
-
-#[cfg(test)]
-thread_local! {
-    static CONSTRUCTION_TRANSFORM_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignConstructionOperandTransform {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        CONSTRUCTION_TRANSFORM_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            frame: self.frame,
-            following_record_index: self.following_record_index,
-            class_tag: self.class_tag.clone(),
-            transform: self.transform,
-            following_class_tag: self.following_class_tag.clone(),
-        }
-    }
 }
 
 impl Serialize for DesignConstructionOperandTransform {
@@ -1098,7 +1025,7 @@ pub(crate) struct DesignConstructionOperandDualTransform {
 }
 
 /// One persistent-entity step in a construction operand's selection path.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignConstructionOperandPathWire")]
 pub(crate) struct DesignConstructionOperandPath {
     frame: crate::records::frame_chain::RecordFrameChain,
@@ -1121,27 +1048,6 @@ const SHORT_PATH_ENTITY_REFERENCE: u64 = 22;
 const EXTENDED_PATH_ENTITY_REFERENCE: u64 = cadmpeg_core::decode::u64_from_index(
     crate::layout::construction_operand_extended_path_prefix::ENTITY_REFERENCE,
 );
-
-#[cfg(test)]
-thread_local! {
-    static CONSTRUCTION_PATH_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignConstructionOperandPath {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        CONSTRUCTION_PATH_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            frame: self.frame,
-            class_tag: self.class_tag.clone(),
-            entity_ref: self.entity_ref,
-            placement: self.placement,
-            scope_record_index: self.scope_record_index,
-            following_class_tag: self.following_class_tag.clone(),
-            extended_prefix: self.extended_prefix,
-        }
-    }
-}
 
 impl Serialize for DesignConstructionOperandPath {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -1455,7 +1361,7 @@ pub(crate) enum DesignConstructionPathPlacement {
 }
 
 /// Nested identity chain named by a construction-operand group.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignConstructionOperandIdentityWire")]
 pub(crate) struct DesignConstructionOperandIdentity {
     /// Globally unique deterministic identifier.
@@ -1476,28 +1382,6 @@ pub(crate) struct DesignConstructionOperandIdentity {
     /// Fixed-width persistent identity, when the following record has that grammar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     persistent_identity: Option<DesignConstructionPersistentIdentity>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static CONSTRUCTION_IDENTITY_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignConstructionOperandIdentity {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        CONSTRUCTION_IDENTITY_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            group_record_index: self.group_record_index,
-            wrappers: self.wrappers.clone(),
-            following_record_index: self.following_record_index,
-            following_byte_offset: self.following_byte_offset,
-            following_class_tag: self.following_class_tag.clone(),
-            tracking_path: self.tracking_path.clone(),
-            persistent_identity: self.persistent_identity.clone(),
-        }
-    }
 }
 
 impl Serialize for DesignConstructionOperandIdentity {
@@ -1734,7 +1618,7 @@ impl From<DesignConstructionOperandIdentity> for DesignConstructionOperandIdenti
 }
 
 /// Entity-tracking path embedded in a construction-operand identity chain.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignConstructionTrackingPathWire")]
 pub(crate) struct DesignConstructionTrackingPath {
     frame: crate::records::frame_chain::RecordFrameChain,
@@ -1756,29 +1640,6 @@ pub(crate) struct DesignConstructionTrackingPath {
     second_related_identity: Option<u64>,
     /// Following-record dynamic class tag.
     pub(crate) following_class_tag: DesignClassTag,
-}
-
-#[cfg(test)]
-thread_local! {
-    static CONSTRUCTION_TRACKING_PATH_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignConstructionTrackingPath {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        CONSTRUCTION_TRACKING_PATH_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            frame: self.frame,
-            wrapper_class_tag: self.wrapper_class_tag.clone(),
-            carrier_class_tag: self.carrier_class_tag.clone(),
-            primary_identity: self.primary_identity,
-            selector: self.selector,
-            kind: self.kind,
-            first_related_identity: self.first_related_identity,
-            second_related_identity: self.second_related_identity,
-            following_class_tag: self.following_class_tag.clone(),
-        }
-    }
 }
 
 impl Serialize for DesignConstructionTrackingPath {
@@ -2106,7 +1967,7 @@ impl From<DesignConstructionTrackingPath> for DesignConstructionTrackingPathWire
 }
 
 /// Fixed-width persistent identity following a construction-operand identity chain.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignConstructionPersistentIdentityDraft")]
 pub(crate) struct DesignConstructionPersistentIdentity {
     tail: PersistentIdentityTail,
@@ -2125,28 +1986,6 @@ pub(crate) struct DesignConstructionPersistentIdentity {
     tail_slot_present: bool,
     /// Identity of the indexed record immediately following this identity.
     pub(crate) next_record_index: u32,
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static PERSISTENT_IDENTITY_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignConstructionPersistentIdentity {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        PERSISTENT_IDENTITY_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            tail: self.tail,
-            local_id: self.local_id,
-            local_id_offset: self.local_id_offset,
-            asset_id: self.asset_id.clone(),
-            context_id: self.context_id.clone(),
-            context_id_offset: self.context_id_offset,
-            tail_slot_present: self.tail_slot_present,
-            next_record_index: self.next_record_index,
-        }
-    }
 }
 
 impl Serialize for DesignConstructionPersistentIdentity {

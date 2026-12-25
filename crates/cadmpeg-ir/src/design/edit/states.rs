@@ -322,7 +322,7 @@ impl<'t> ExtentIndex<'t> {
             return Ok(Topology::default());
         }
         let walked = self.graph.walk(bodies)?;
-        if walked.reached_count == self.graph.indexed.len() {
+        if walked.reached.len() == self.graph.indexed.len() {
             return Ok(self.topology.clone());
         }
         Ok(select_records(
@@ -332,19 +332,62 @@ impl<'t> ExtentIndex<'t> {
         ))
     }
 
-    pub(super) fn ids(&self, bodies: &[BodyId]) -> Result<Vec<&'t str>, EditError> {
-        let walked = self.graph.walk(bodies)?;
-        Ok((0_u32..)
-            .zip(&self.graph.ids)
-            .filter(|(slot, _)| slot_visited(&walked.visited, *slot))
-            .map(|(_, id)| *id)
-            .collect())
+    /// The id of each record that `bodies` reach, once, in no stated order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError`] where the references of a reached record cannot
+    /// be read.
+    pub fn ids<'b>(
+        &self,
+        bodies: impl IntoIterator<Item = &'b BodyId>,
+    ) -> Result<Vec<&'t str>, EditError> {
+        self.graph
+            .walk(bodies)?
+            .reached
+            .into_iter()
+            .map(|slot| {
+                let slot =
+                    usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
+                Ok(self.graph.ids[slot])
+            })
+            .collect()
+    }
+}
+
+impl Topology {
+    /// [`ExtentIndex::records`] of `bodies`, moved out of the topology.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError`] where the topology cannot be indexed, or the
+    /// references of a reached record cannot be read.
+    pub fn into_extent(self, bodies: &[BodyId]) -> Result<Self, EditError> {
+        let (record_slots, visited) = {
+            let graph = ReachGraph::new(&self)?;
+            let walked = graph.walk(bodies)?;
+            (graph.record_slots, walked.visited)
+        };
+        let mut slots = record_slots.into_iter();
+        let mut extent = Self::default();
+        macro_rules! take {
+            ($($field:ident $arm:ident),*) => {
+                $(extent.$field = self.$field
+                    .into_iter()
+                    .zip(slots.by_ref())
+                    .filter_map(|(record, slot)| slot_visited(&visited, slot).then_some(record))
+                    .collect();)*
+            };
+        }
+        topology_arenas!(take);
+        Ok(extent)
     }
 }
 
 struct Walked {
     visited: Vec<u64>,
-    reached_count: usize,
+    /// Each slot of `visited`, once.
+    reached: Vec<u32>,
     hashed: usize,
 }
 
@@ -464,7 +507,7 @@ impl<'t> ReachGraph<'t> {
         })
     }
 
-    fn walk(&self, bodies: &[BodyId]) -> Result<Walked, EditError> {
+    fn walk<'b>(&self, bodies: impl IntoIterator<Item = &'b BodyId>) -> Result<Walked, EditError> {
         let Self {
             slots,
             indexed,
@@ -477,14 +520,14 @@ impl<'t> ReachGraph<'t> {
         let mut hashed = 0_usize;
         let mut visited: Vec<u64> =
             std::iter::repeat_n(0_u64, indexed.len().div_ceil(64)).collect();
-        let mut stack: Vec<u32> = Vec::with_capacity(bodies.len());
+        let mut stack: Vec<u32> = Vec::new();
         for body in bodies {
             hashed += 1;
             if let Some(&slot) = slots.get(body.as_str()) {
                 stack.push(slot);
             }
         }
-        let mut reached_count = 0_usize;
+        let mut reached = Vec::new();
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::default();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).map_err(malformed)?;
@@ -496,7 +539,7 @@ impl<'t> ReachGraph<'t> {
                 continue;
             }
             visited[word] |= mask;
-            reached_count += 1;
+            reached.push(slot);
             let mut edge = head[idx];
             while edge != u32::MAX {
                 let e_idx =
@@ -521,7 +564,7 @@ impl<'t> ReachGraph<'t> {
         }
         Ok(Walked {
             visited,
-            reached_count,
+            reached,
             hashed,
         })
     }
@@ -551,7 +594,7 @@ fn reach_in_blocks<'t>(
     {
         let walked = graph.walk(bodies)?;
         return Ok(Reach {
-            whole: walked.reached_count == num_slots,
+            whole: walked.reached.len() == num_slots,
             visited: walked.visited,
             hashed: graph.hashed + walked.hashed,
             slots: graph.slots,

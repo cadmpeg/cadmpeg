@@ -271,16 +271,17 @@ fn the_end_of_another_curve_on_an_edge_is_a_cut() {
 
 #[test]
 fn a_use_that_ends_between_cut_points_is_refused() {
+    let unmatched = "a trimmed boundary use does not start and end at cut points";
     let entities = square_and_cut();
     let arrangement = arrange(&entities);
-    assert!(arrangement.cover(0, [0.0, 0.25]).is_err());
-    assert!(arrangement.cover(0, [0.25, 0.5]).is_err());
+    assert_eq!(arrangement.cover(0, [0.0, 0.25]), Err(unmatched));
+    assert_eq!(arrangement.cover(0, [0.25, 0.5]), Err(unmatched));
     let entities = vec![
         circle("round", (0.0, 0.0), 10.0),
         line("chord", (-12.0, 6.0), (12.0, 6.0)),
     ];
     let arrangement = arrange(&entities);
-    assert!(arrangement.cover(0, [0.0, 1.0]).is_err());
+    assert_eq!(arrangement.cover(0, [0.0, 1.0]), Err(unmatched));
 }
 
 #[test]
@@ -938,7 +939,10 @@ fn gaps_overlaps_repeated_turns_and_wrong_traversal_are_no_whole_circle() {
             along([FRAC_PI_2, PI]),
         ],
     ] {
-        assert!(arrangement.ring(&ring, false).is_err());
+        assert_eq!(
+            arrangement.ring(&ring, false),
+            Err("a trimmed boundary use does not start and end at cut points")
+        );
     }
 }
 

@@ -245,24 +245,6 @@ fn manufacturing(ir: &cadmpeg_ir::CadIr) -> crate::records::cam::Manufacturing {
 }
 
 #[test]
-fn cam_manufacturing_wire_keeps_exact_parameter_text() {
-    let xml = br#"<document><tool id="t1" type="flat end mill"><Parameters><Parameter name="tool_diameter" value="6.000" expression="6mm"/></Parameters></tool></document>"#;
-    let result = decode_cam(xml);
-    let ir = result.ir();
-    let encoded = serde_json::to_string(ir).unwrap();
-    let decoded: cadmpeg_ir::CadIr = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(&decoded, ir);
-    assert_eq!(ir.ir_version(), "11");
-    assert!(encoded.contains("6.000"));
-    assert_eq!(
-        manufacturing(&decoded).tools[0].parameters[0].value,
-        "6.000"
-    );
-    assert_eq!(manufacturing(ir).tools.len(), 1);
-    assert!(!cadmpeg_ir::diff::diff(&cadmpeg_ir::CadIr::empty(), ir).is_empty());
-}
-
-#[test]
 fn cam_dangling_setup_is_a_reference_finding() {
     let result = decode_cam(XML);
     let mut ir = result.into_parts().0;

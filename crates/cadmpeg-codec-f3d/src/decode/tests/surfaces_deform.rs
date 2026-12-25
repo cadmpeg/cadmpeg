@@ -18,7 +18,7 @@ use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::round_trip::{
-    assert_linear_curve, decode_smbh, into_source_less, set_line, write_and_decode,
+    assert_linear_curve_named, decode_smbh, into_source_less, set_line, write_and_decode,
 };
 use crate::test_support::smbh_blends_fixture::synthetic_g2_blend_spl_sur_smbh;
 use crate::test_support::smbh_curves_fixture::synthetic_geometry_with_helix_curve_smbh;
@@ -82,9 +82,13 @@ fn set_lines<'a>(
 }
 
 #[track_caller]
-fn assert_linear_curves<const N: usize>(ir: &CadIr, expected: [(CurveId, [f64; 2]); N]) {
+fn assert_linear_curves<const N: usize>(
+    ir: &CadIr,
+    case: &str,
+    expected: [(CurveId, [f64; 2]); N],
+) {
     for (curve_id, range) in expected {
-        assert_linear_curve(ir, &curve_id, range);
+        assert_linear_curve_named(ir, &curve_id, range, case);
     }
 }
 
@@ -667,6 +671,7 @@ fn generated_explicit_formula_sweep_decodes_and_writes_full_graph() {
     ));
     assert_linear_curves(
         round_trip.ir(),
+        "generated_explicit_formula_sweep_decodes_and_writes_full_graph",
         [(profile, [-0.5, 1.5]), (spine, [-2.0, 3.0])],
     );
 }
@@ -721,166 +726,162 @@ fn generated_source_less_sweep_without_its_native_graph_writes_its_cache() {
 }
 
 #[test]
-fn generated_explicit_guide_sweep_decodes_and_writes_full_graph() {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+fn generated_sweeps_decode_and_write_full_graph() {
+    use cadmpeg_ir::geometry::laws::{LawExpression, LawFormula};
     use cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout;
 
-    let decoded = decode_smbh(
-        &synthetic_explicit_guide_sweep_smbh(),
-        "explicit guide sweep decode",
-    );
-    let (profile, spine, native) = native_sweep(decoded.ir(), "expected native sweep");
+    #[track_caller]
+    fn run_sweep<const N: usize>(
+        case: &str,
+        label: &str,
+        smbh: Vec<u8>,
+        domain: [f64; 2],
+        direction: [f64; 3],
+        inspect: impl FnOnce(&str, &CurveId, &CurveId, &SweepSurfaceLayout) -> [(CurveId, [f64; 2]); N],
+        check_round_trip: impl FnOnce(&SweepSurfaceLayout) -> bool,
+    ) {
+        let decoded = decode_smbh(&smbh, &format!("{case}: {label} decode"));
+        let (profile, spine, native) =
+            native_sweep(decoded.ir(), &format!("{case}: expected native sweep"));
+        let bounded_curves = inspect(case, &profile, &spine, &native.layout);
+        let mut source_less = into_source_less(decoded);
+        set_lines(
+            &mut source_less,
+            bounded_curves.iter().map(|(curve_id, _)| curve_id),
+            domain,
+            direction,
+            &format!("{case}: {label} curve"),
+        );
+        let round_trip = write_and_decode(
+            &source_less,
+            &format!("{case}: source-less {label} encode"),
+            &format!("{case}: source-less {label} round trip"),
+        );
+        let (_, _, round_trip_native) =
+            native_sweep(round_trip.ir(), &format!("{case}: round-trip native sweep"));
+        assert!(
+            check_round_trip(&round_trip_native.layout),
+            "{case}: round-trip sweep layout mismatch"
+        );
+        assert_linear_curves(round_trip.ir(), case, bounded_curves);
+    }
 
-    let SweepSurfaceLayout::ExplicitGuide {
-        mode,
-        profile_range,
-        profile_frame,
-        path_range,
-        guide_curve,
-        guide_range,
-        guide_modes,
-        guide_parameters,
-        trailing_flags,
-        ..
-    } = &native.layout
-    else {
-        panic!("expected explicit guide sweep")
-    };
-    assert_eq!(*mode, 8);
-    assert!(profile_frame.is_none());
-    assert_eq!(*guide_range, [0.0, 1.0]);
-    assert_eq!(*guide_modes, [11, 12]);
-    assert_eq!(guide_parameters[5], 0.6);
-    assert_eq!(*trailing_flags, [true, false, true]);
-    let bounded_curves = [
-        (profile.clone(), *profile_range),
-        (spine.clone(), [path_range[0] / 10.0, path_range[1] / 10.0]),
-        (guide_curve.clone(), *guide_range),
-    ];
-
-    let mut source_less = into_source_less(decoded);
-    set_lines(
-        &mut source_less,
-        bounded_curves.iter().map(|(curve_id, _)| curve_id),
+    run_sweep(
+        "generated_explicit_guide_sweep_decodes_and_writes_full_graph",
+        "explicit guide sweep",
+        synthetic_explicit_guide_sweep_smbh(),
         [-2.0, 1.0],
         [2.0, 4.0, -3.0],
-        "explicit guide sweep curve",
+        |case, profile, spine, layout| {
+            let SweepSurfaceLayout::ExplicitGuide {
+                mode,
+                profile_range,
+                profile_frame,
+                path_range,
+                guide_curve,
+                guide_range,
+                guide_modes,
+                guide_parameters,
+                trailing_flags,
+                ..
+            } = layout
+            else {
+                panic!("{case}: expected explicit guide sweep");
+            };
+            assert_eq!(
+                (*mode, profile_frame.is_none(), *guide_range, *guide_modes),
+                (8, true, [0.0, 1.0], [11, 12]),
+                "{case}"
+            );
+            assert_eq!(
+                (guide_parameters[5], *trailing_flags),
+                (0.6, [true, false, true]),
+                "{case}"
+            );
+            [
+                (profile.clone(), *profile_range),
+                (spine.clone(), [path_range[0] / 10.0, path_range[1] / 10.0]),
+                (guide_curve.clone(), *guide_range),
+            ]
+        },
+        |layout| matches!(layout, SweepSurfaceLayout::ExplicitGuide { .. }),
     );
-    let round_trip = write_and_decode(
-        &source_less,
-        "source-less explicit guide sweep encode",
-        "source-less explicit guide sweep round trip",
-    );
-    assert!(matches!(
-        &round_trip.ir().geometry.procedural_surfaces[0].definition(), ProceduralSurfaceDefinition::Sweep(definition_payload) if matches!((definition_payload.native(),), (Some(native),) if matches!(native.layout, SweepSurfaceLayout::ExplicitGuide { .. }))));
-    assert_linear_curves(round_trip.ir(), bounded_curves);
-}
-
-#[test]
-fn generated_explicit_surface_sweep_decodes_and_writes_full_graph() {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    use cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout;
-
-    let decoded = decode_smbh(
-        &synthetic_explicit_surface_sweep_smbh(),
-        "explicit surface sweep decode",
-    );
-    let (profile, spine, native) = native_sweep(decoded.ir(), "expected native sweep");
-
-    let SweepSurfaceLayout::ExplicitSurface {
-        mode,
-        profile_range,
-        path_range,
-        singularity,
-        auxiliary_curve,
-        support_flag,
-        legacy_flag,
-        ..
-    } = &native.layout
-    else {
-        panic!("expected explicit surface sweep")
-    };
-    assert_eq!((*mode, *singularity), (9, 1));
-    assert!(auxiliary_curve.is_some());
-    assert!(*support_flag);
-    assert_eq!(*legacy_flag, Some(false));
-    let bounded_curves = [
-        (profile.clone(), *profile_range),
-        (spine.clone(), [path_range[0] / 10.0, path_range[1] / 10.0]),
-    ];
-
-    let mut source_less = into_source_less(decoded);
-    set_lines(
-        &mut source_less,
-        bounded_curves.iter().map(|(curve_id, _)| curve_id),
+    run_sweep(
+        "generated_explicit_surface_sweep_decodes_and_writes_full_graph",
+        "explicit surface sweep",
+        synthetic_explicit_surface_sweep_smbh(),
         [1.0, -2.0],
         [4.0, 2.0, -3.0],
-        "explicit surface sweep curve",
+        |case, profile, spine, layout| {
+            let SweepSurfaceLayout::ExplicitSurface {
+                mode,
+                profile_range,
+                path_range,
+                singularity,
+                auxiliary_curve,
+                support_flag,
+                legacy_flag,
+                ..
+            } = layout
+            else {
+                panic!("{case}: expected explicit surface sweep");
+            };
+            assert_eq!(
+                (
+                    *mode,
+                    *singularity,
+                    auxiliary_curve.is_some(),
+                    *support_flag,
+                    *legacy_flag
+                ),
+                (9, 1, true, true, Some(false)),
+                "{case}"
+            );
+            [
+                (profile.clone(), *profile_range),
+                (spine.clone(), [path_range[0] / 10.0, path_range[1] / 10.0]),
+            ]
+        },
+        |layout| matches!(layout, SweepSurfaceLayout::ExplicitSurface { .. }),
     );
-    let round_trip = write_and_decode(
-        &source_less,
-        "source-less explicit surface sweep encode",
-        "source-less explicit surface sweep round trip",
-    );
-    assert!(matches!(
-        &round_trip.ir().geometry.procedural_surfaces[0].definition(), ProceduralSurfaceDefinition::Sweep(definition_payload) if matches!((definition_payload.native(),), (Some(native),) if matches!(native.layout, SweepSurfaceLayout::ExplicitSurface { .. }))));
-    assert_linear_curves(round_trip.ir(), bounded_curves);
-}
-
-#[test]
-fn generated_law_driven_sweep_decodes_and_writes_full_graph() {
-    use cadmpeg_ir::geometry::laws::LawExpression;
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    use cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout;
-
-    let decoded = decode_smbh(
-        &synthetic_law_driven_sweep_smbh(),
-        "law-driven sweep decode",
-    );
-    let (profile, spine, native) = native_sweep(decoded.ir(), "expected native sweep");
-
-    let SweepSurfaceLayout::LawDriven {
-        mode,
-        profile_range,
-        first_law,
-        first_mode,
-        second_law,
-        formula_mode,
-        formula,
-        path_range,
-        ..
-    } = &native.layout
-    else {
-        panic!("expected law-driven sweep")
-    };
-    assert_eq!((*mode, *first_mode, *formula_mode), (10, 21, 23));
-    assert!(matches!(first_law.as_ref(), LawExpression::Double { value } if *value == 2.5));
-    assert!(matches!(second_law.as_ref(), LawExpression::Vector { value } if value.z == 3.0));
-    assert!(matches!(
-        formula,
-        cadmpeg_ir::geometry::laws::LawFormula::Null {}
-    ));
-    let bounded_curves = [
-        (profile.clone(), *profile_range),
-        (spine.clone(), *path_range),
-    ];
-
-    let mut source_less = into_source_less(decoded);
-    set_lines(
-        &mut source_less,
-        bounded_curves.iter().map(|(curve_id, _)| curve_id),
+    run_sweep(
+        "generated_law_driven_sweep_decodes_and_writes_full_graph",
+        "law-driven sweep",
+        synthetic_law_driven_sweep_smbh(),
         [-1.0, 2.0],
         [3.0, 4.0, -2.0],
-        "law-driven sweep curve",
+        |case, profile, spine, layout| {
+            let SweepSurfaceLayout::LawDriven {
+                mode,
+                profile_range,
+                first_law,
+                first_mode,
+                second_law,
+                formula_mode,
+                formula,
+                path_range,
+                ..
+            } = layout
+            else {
+                panic!("{case}: expected law-driven sweep");
+            };
+            assert_eq!((*mode, *first_mode, *formula_mode), (10, 21, 23), "{case}");
+            assert!(
+                matches!(first_law.as_ref(), LawExpression::Double { value } if *value == 2.5),
+                "{case}"
+            );
+            assert!(
+                matches!(second_law.as_ref(), LawExpression::Vector { value } if value.z == 3.0),
+                "{case}"
+            );
+            assert!(matches!(formula, LawFormula::Null {}), "{case}");
+            [
+                (profile.clone(), *profile_range),
+                (spine.clone(), *path_range),
+            ]
+        },
+        |layout| matches!(layout, SweepSurfaceLayout::LawDriven { .. }),
     );
-    let round_trip = write_and_decode(
-        &source_less,
-        "source-less law-driven sweep encode",
-        "source-less law-driven sweep round trip",
-    );
-    assert!(matches!(
-        &round_trip.ir().geometry.procedural_surfaces[0].definition(), ProceduralSurfaceDefinition::Sweep(definition_payload) if matches!((definition_payload.native(),), (Some(native),) if matches!(native.layout, SweepSurfaceLayout::LawDriven { .. }))));
-    assert_linear_curves(round_trip.ir(), bounded_curves);
 }
 
 #[test]

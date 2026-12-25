@@ -444,16 +444,11 @@ fn evidence(
         .iter()
         .map(|s| (&s.id, &s.geometry))
         .collect();
-    let shells: HashMap<_, _> = geometry.shells.iter().map(|s| (&s.id, &s.region)).collect();
+    let owners = geometry.body_owners();
     let body_transforms: HashMap<_, _> = geometry
         .bodies
         .iter()
         .map(|b| (&b.id, b.transform.unwrap_or_else(Transform::identity)))
-        .collect();
-    let regions: HashMap<_, _> = geometry
-        .regions
-        .iter()
-        .filter_map(|r| Some((&r.id, *body_transforms.get(&r.body)?)))
         .collect();
     let loops: HashMap<_, _> = geometry.loops.iter().map(|l| (&l.id, l)).collect();
     let coedges: HashMap<_, _> = geometry.coedges.iter().map(|c| (&c.id, c)).collect();
@@ -481,9 +476,9 @@ fn evidence(
     };
     let mut indices = HashMap::new();
     for face in &geometry.faces {
-        let Some(transform) = shells
-            .get(&face.shell)
-            .and_then(|r| regions.get(r))
+        let Some(transform) = owners
+            .of_face(face)
+            .and_then(|body| body_transforms.get(body))
             .copied()
         else {
             solid.unknown = true;

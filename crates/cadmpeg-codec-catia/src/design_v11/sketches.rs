@@ -20,8 +20,10 @@ use crate::sketch::record::{ConstraintRecord, SketchFrame, SketchRecord};
 /// unread (§5.8).
 pub(super) fn sketch(
     record: &SketchRecord,
+    owner: Option<&cadmpeg_ir::design::ids::FeatureId>,
     support: Option<&Target>,
     native_options: NativeOptions,
+    status: EvaluationStatus,
     reach: Reach<'_>,
 ) -> Result<Sketch, CodecError> {
     let frame = record.frame.and_then(SketchFrame::design);
@@ -35,8 +37,8 @@ pub(super) fn sketch(
     Ok(Sketch {
         loops: Vec::new(),
         id: record.id.clone(),
-        owner: record.feature.clone(),
-        name: None,
+        owner: owner.unwrap_or(&record.feature).clone(),
+        name: record.name.clone(),
         plane: SketchPlane::Placed(Box::new(Construction {
             inputs,
             after: Vec::new(),
@@ -48,7 +50,7 @@ pub(super) fn sketch(
         origin: None,
         solve: SketchSolve {
             state: None,
-            status: EvaluationStatus::Current,
+            status,
         },
         native_options,
         source_settings: BTreeMap::new(),

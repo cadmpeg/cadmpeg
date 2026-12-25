@@ -5016,6 +5016,13 @@
                 "value": true
               }
             },
+            "fcstd:ShapeMaterial": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
+              }
+            },
             "fcstd:Size": {
               "kind": "length",
               "value": {
@@ -5226,6 +5233,13 @@
                 "value": true
               }
             },
+            "fcstd:ShapeMaterial": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
+              }
+            },
             "fcstd:Size": {
               "kind": "length",
               "value": {
@@ -5434,6 +5448,13 @@
               "value": {
                 "kind": "literal",
                 "value": true
+              }
+            },
+            "fcstd:ShapeMaterial": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
               }
             },
             "fcstd:Size": {
@@ -22798,7 +22819,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "feature fcstd:design:feature#ShapeString: Proxy, ShapeMaterial are not stated in the design operation.",
+        "message": "feature fcstd:design:feature#ShapeString: Proxy are not stated in the design operation.",
         "severity": "warning"
       },
       {
@@ -22810,7 +22831,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "feature fcstd:design:feature#ShapeString001: Proxy, ShapeMaterial are not stated in the design operation.",
+        "message": "feature fcstd:design:feature#ShapeString001: Proxy are not stated in the design operation.",
         "severity": "warning"
       },
       {
@@ -22822,7 +22843,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "feature fcstd:design:feature#ShapeString002: Proxy, ShapeMaterial are not stated in the design operation.",
+        "message": "feature fcstd:design:feature#ShapeString002: Proxy are not stated in the design operation.",
         "severity": "warning"
       }
     ],

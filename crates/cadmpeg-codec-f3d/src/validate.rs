@@ -447,17 +447,13 @@ pub(crate) fn has_retained_source_image(source: Option<&cadmpeg_ir::SourceFideli
 }
 
 fn has_compacted_member(namespace: &cadmpeg_ir::NativeNamespace) -> bool {
-    fn member_key(id: &str) -> Option<&str> {
-        id.strip_prefix("f3d:")
-            .and_then(|rest| rest.split_once('@').map(|(key, _)| key))
-    }
     let mut all_members = crate::history_records::fast_map::FastSet::default();
     let mut full_members = crate::history_records::fast_map::FastSet::default();
     for (arena, records) in namespace.arenas() {
         let never_linked = native::F3dNative::is_never_linked_source_backed(arena.as_str())
             && !native::F3dNative::is_standalone_only_source_backed(arena.as_str());
         for record in records {
-            if let Some(key) = member_key(record.id()) {
+            if let Some(key) = crate::ids::member_key(record.id()) {
                 all_members.insert(key);
                 if never_linked {
                     full_members.insert(key);
