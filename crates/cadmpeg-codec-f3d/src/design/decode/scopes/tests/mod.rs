@@ -7,6 +7,7 @@
 )]
 
 mod derived_instance;
+mod draft_flags;
 mod flange;
 mod full_rounds;
 mod history_admission;

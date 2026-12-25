@@ -23,11 +23,31 @@ pub(crate) struct Reference {
     last: i64,
 }
 
+const NIL_GUID: &str = "00000000-0000-0000-0000-000000000000";
+
 /// A reference as a stream states it, with the GUID of its repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Record {
     repository: String,
+    v3_name: Option<String>,
+    repo_type: Option<String>,
     reference: Reference,
+}
+
+impl Record {
+    pub(crate) fn document_id(&self) -> &str {
+        &self.reference.document
+    }
+
+    /// Whether every field of a `VERSION` stream is either projected or matches
+    /// the constant values observed across verified files (`alibre.md` §1.3).
+    pub(crate) fn is_carried_version(&self, expected_kind: i64) -> bool {
+        self.repository == NIL_GUID
+            && self.v3_name.as_deref() == Some("")
+            && self.repo_type.as_deref() == Some("File")
+            && self.reference.kind == expected_kind
+            && self.reference.last == 1
+    }
 }
 
 fn attribute<'t>(tag: &'t str, name: &str) -> Option<&'t str> {
@@ -52,6 +72,8 @@ fn record(text: &str) -> Option<Record> {
     }
     Some(Record {
         repository: attribute(tag, "Guid")?.to_owned(),
+        v3_name: attribute(tag, "V3Name").map(str::to_owned),
+        repo_type: attribute(tag, "Type").map(str::to_owned),
         reference: Reference {
             drive: attribute(tag, "Name")?.to_owned(),
             path: (*path).to_owned(),
