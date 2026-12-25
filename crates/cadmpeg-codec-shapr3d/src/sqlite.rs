@@ -151,7 +151,6 @@ impl SqliteValue<'_> {
         matches!(self, Self::Null)
     }
 
-    #[cfg(test)]
     pub(crate) fn as_i64(&self) -> Option<i64> {
         match self {
             Self::Int(value) => Some(*value),
@@ -159,7 +158,6 @@ impl SqliteValue<'_> {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn as_bool(&self) -> Option<bool> {
         match self {
             Self::Int(value) => Some(*value != 0),
@@ -277,12 +275,10 @@ impl Row<'_, '_> {
         self.at(index)
     }
 
-    #[cfg(test)]
     pub(crate) fn get_i64(&self, name: &str) -> Option<i64> {
         self.get(name).as_i64()
     }
 
-    #[cfg(test)]
     pub(crate) fn get_bool(&self, name: &str) -> Option<bool> {
         self.get(name).as_bool()
     }
@@ -292,7 +288,6 @@ impl Row<'_, '_> {
         self.get(name).as_f64()
     }
 
-    #[cfg(test)]
     pub(crate) fn get_bytes(&self, name: &str) -> Option<&[u8]> {
         let index = self.schema.column_pos(name)?;
         match self.values.get(index) {

@@ -14,10 +14,10 @@
 mod container;
 mod decode;
 mod dialect;
+mod items;
 mod loss;
-#[cfg(test)]
+mod material;
 mod msgpack;
-#[cfg(test)]
 mod names;
 mod sqlite;
 

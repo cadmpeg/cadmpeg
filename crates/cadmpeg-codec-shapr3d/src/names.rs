@@ -40,7 +40,12 @@ const NAME_REF_KEYS: &[&str] = &[
     "wrappedName",
 ];
 
-pub(crate) const BODY_QUALIFIER: i64 = 4;
+const BODY_QUALIFIER: i64 = 4;
+const IDENTITY_TOL: f64 = 1e-12;
+const RIGID_ROW_TOL: f64 = 1e-9;
+const ORTHO_TOL: f64 = 1e-5;
+const DET_TOL: f64 = 1e-5;
+#[cfg(test)]
 pub(crate) const SELF_TAG_LEGACY: i64 = 2_147_483_647;
 pub(crate) const SELF_TAG_MODERN: i64 = 0;
 const DELETED_MARK: i64 = -1;
@@ -55,8 +60,10 @@ pub(crate) const IDENTITY_MAT4: [f64; 16] = [
 /// One row from `HistoryNames`.
 #[derive(Debug, Clone)]
 pub(crate) struct HistoryName {
+    #[cfg(test)]
     pub(crate) id: i64,
     pub(crate) kind: i64,
+    #[cfg(test)]
     pub(crate) version: Option<i64>,
     pub(crate) data: JsonValue,
 }
@@ -109,9 +116,12 @@ impl HistoryNameTable {
         }
 
         raw_rows.sort_by_key(|(id, _, _, _)| *id);
-        table.deduplicate(&mut raw_rows);
+        table.deduplicate(&mut raw_rows)?;
 
         for (id, kind, version, text) in raw_rows {
+            #[cfg(not(test))]
+            // discarded-value: HistoryName.version is retained only in test builds until history reads it
+            let _ = version;
             let data = serde_json::from_str::<JsonValue>(&text).unwrap_or(JsonValue::Null);
             if kind == 0
                 && data.get("qualifier").and_then(JsonValue::as_i64) == Some(BODY_QUALIFIER)
@@ -144,8 +154,10 @@ impl HistoryNameTable {
             table.rows.insert(
                 id,
                 HistoryName {
+                    #[cfg(test)]
                     id,
                     kind,
+                    #[cfg(test)]
                     version,
                     data,
                 },
@@ -155,7 +167,10 @@ impl HistoryNameTable {
         Ok(table)
     }
 
-    fn deduplicate(&mut self, rows: &mut Vec<(i64, i64, Option<i64>, String)>) {
+    fn deduplicate(
+        &mut self,
+        rows: &mut Vec<(i64, i64, Option<i64>, String)>,
+    ) -> Result<(), CodecError> {
         for _ in 0..MAX_DEDUP_PASSES {
             let mut first: HashMap<(i64, String), i64> = HashMap::with_capacity(rows.len());
             let mut merged: HashMap<i64, i64> = HashMap::new();
@@ -168,7 +183,10 @@ impl HistoryNameTable {
             if merged.is_empty() {
                 break;
             }
-            self.duplicate_count = self.duplicate_count.saturating_add(merged.len());
+            self.duplicate_count = self
+                .duplicate_count
+                .checked_add(merged.len())
+                .ok_or_else(|| CodecError::malformed("HistoryNames duplicate count overflow"))?;
             rows.retain(|(id, _, _, _)| !merged.contains_key(id));
             for (_, _, _, text) in rows.iter_mut() {
                 let Ok(mut value) = serde_json::from_str::<JsonValue>(text) else {
@@ -185,6 +203,7 @@ impl HistoryNameTable {
             }
             self.canonical_of.extend(merged);
         }
+        Ok(())
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -195,6 +214,7 @@ impl HistoryNameTable {
         self.scan_capped
     }
 
+    #[cfg(test)]
     pub(crate) fn duplicate_count(&self) -> usize {
         self.duplicate_count
     }
@@ -208,11 +228,13 @@ impl HistoryNameTable {
         self.rows.get(&canon)
     }
 
+    #[cfg(test)]
     pub(crate) fn anchor_step(&self, name_id: i64) -> Option<i64> {
         let canon = self.canonical(name_id);
         self.anchors.get(&canon).copied()
     }
 
+    #[cfg(test)]
     pub(crate) fn anchoring_points(&self) -> &BTreeMap<i64, i64> {
         &self.anchors
     }
@@ -280,6 +302,7 @@ impl HistoryNameTable {
 
     /// Return `(imported_body_id, identifier)` for an imported body (`None`) or
     /// imported face, edge, or vertex (`Some(node_id)`).
+    #[cfg(test)]
     pub(crate) fn unwrap_import_topology_name(&self, name_id: i64) -> Option<(i64, Option<i64>)> {
         let unwrapped = self.unwrap_wrappers(name_id);
         let row = self.rows.get(&unwrapped)?;
@@ -490,9 +513,13 @@ pub(crate) struct PlaneFrame {
 /// One partition record from `ModelerEffects` or 3-slot `PersistedCalls`.
 #[derive(Debug, Clone)]
 pub(crate) struct LegacyEffectEntry {
+    #[cfg(test)]
     pub(crate) partition_id: i64,
+    #[cfg(test)]
     pub(crate) mark: i64,
+    #[cfg(test)]
     pub(crate) tags: Vec<i64>,
+    #[cfg(test)]
     pub(crate) name_ids: Vec<i64>,
 }
 
@@ -503,7 +530,9 @@ pub(crate) struct CallTouched {
     pub(crate) state: TouchState,
     pub(crate) own_body_name: Option<i64>,
     pub(crate) joined_tags: Vec<i64>,
+    #[cfg(test)]
     pub(crate) tags: Vec<i64>,
+    #[cfg(test)]
     pub(crate) name_ids: Vec<i64>,
 }
 
@@ -511,6 +540,7 @@ pub(crate) struct CallTouched {
 pub(crate) struct CallCreated {
     pub(crate) first_id: i64,
     pub(crate) partition_id: i64,
+    #[cfg(test)]
     pub(crate) field2: Option<i64>,
     pub(crate) tag: i64,
 }
@@ -551,12 +581,15 @@ pub(crate) struct CallRecord {
 pub(crate) struct CallTable {
     pub(crate) kind: CallKind,
     pub(crate) records: Vec<CallRecord>,
+    #[cfg(test)]
     pub(crate) step_ops: BTreeMap<i64, String>,
+    #[cfg(test)]
     pub(crate) step_names: BTreeMap<i64, String>,
     pub(crate) import_transforms: BTreeMap<i64, [f64; 16]>,
     pub(crate) scan_capped: bool,
 }
 
+#[cfg(test)]
 impl CallTable {
     pub(crate) const fn self_tag(&self) -> Option<i64> {
         match self.kind {
@@ -570,6 +603,7 @@ impl CallTable {
 /// Replayed live body instance produced by [`replay_instances`].
 #[derive(Debug, Clone)]
 pub(crate) struct BodyInstance {
+    #[cfg(test)]
     pub(crate) tag: i64,
     pub(crate) partition_id: i64,
     pub(crate) import_body_id: Option<i64>,
@@ -582,6 +616,7 @@ pub(crate) struct BodyInstance {
 
 #[derive(Debug, Default)]
 pub(crate) struct ReplayResult {
+    #[cfg(test)]
     pub(crate) kind: CallKind,
     pub(crate) complete: bool,
     pub(crate) instances: BTreeMap<i64, BodyInstance>,
@@ -671,7 +706,10 @@ pub(crate) fn read_step_order(db: &SqliteDb<'_>) -> Result<StepOrder, CodecError
 fn parse_tree_node(node_type: i64, bytes: &[u8]) -> (Vec<i64>, Option<String>, Option<String>) {
     let trimmed = bytes.iter().copied().find(|b| !b.is_ascii_whitespace());
     if trimmed == Some(b'{') {
-        let Ok(json) = serde_json::from_slice::<JsonValue>(bytes) else {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return (Vec::new(), None, None);
+        };
+        let Ok(json) = serde_json::from_str::<JsonValue>(text) else {
             return (Vec::new(), None, None);
         };
         let children = json_i64_list(json.get("children"));
@@ -716,6 +754,9 @@ fn parse_tree_node(node_type: i64, bytes: &[u8]) -> (Vec<i64>, Option<String>, O
 /// Read `PersistedCalls` or `ModelerEffects` in history-step DFS order.
 pub(crate) fn read_calls(db: &SqliteDb<'_>) -> Result<CallTable, CodecError> {
     let (step_order, step_ops, step_names, mut scan_capped) = read_step_order(db)?;
+    #[cfg(not(test))]
+    // discarded-value: CallTable.step_names is retained only in test builds until history reads it
+    let _ = step_names;
     let rank: HashMap<i64, usize> = step_order
         .iter()
         .enumerate()
@@ -790,9 +831,10 @@ pub(crate) fn read_calls(db: &SqliteDb<'_>) -> Result<CallTable, CodecError> {
     }
 
     records.sort_by(|a, b| {
-        let ra = rank.get(&a.key.node_id).copied().unwrap_or(usize::MAX);
-        let rb = rank.get(&b.key.node_id).copied().unwrap_or(usize::MAX);
-        ra.cmp(&rb)
+        let ra = rank.get(&a.key.node_id).copied();
+        let rb = rank.get(&b.key.node_id).copied();
+        (ra.is_none(), ra)
+            .cmp(&(rb.is_none(), rb))
             .then_with(|| a.key.node_id.cmp(&b.key.node_id))
             .then_with(|| a.key.indices.cmp(&b.key.indices))
     });
@@ -800,7 +842,9 @@ pub(crate) fn read_calls(db: &SqliteDb<'_>) -> Result<CallTable, CodecError> {
     Ok(CallTable {
         kind: table_kind,
         records,
+        #[cfg(test)]
         step_ops,
+        #[cfg(test)]
         step_names,
         import_transforms,
         scan_capped,
@@ -953,7 +997,9 @@ fn parse_persisted_call(key: CallKey, op_name: Option<String>, value: &MsgPackVa
                         state,
                         own_body_name,
                         joined_tags,
+                        #[cfg(test)]
                         tags: d_tags,
+                        #[cfg(test)]
                         name_ids: d_names,
                     });
                 }
@@ -1028,6 +1074,7 @@ fn parse_persisted_call(key: CallKey, op_name: Option<String>, value: &MsgPackVa
                         rec.created.push(CallCreated {
                             first_id,
                             partition_id: pid,
+                            #[cfg(test)]
                             field2: row.get(2).and_then(MsgPackValue::as_i64),
                             tag,
                         });
@@ -1104,6 +1151,10 @@ fn parse_legacy_effect_slots(
             let Some(&(pid, mark)) = partitions.get(idx) else {
                 continue;
             };
+            #[cfg(not(test))]
+            // discarded-value: LegacyEffectEntry.mark is retained only in test builds until history reads it
+            let _ = mark;
+            #[cfg(test)]
             let tags: Vec<i64> = entry
                 .get(3)
                 .and_then(MsgPackValue::as_array)
@@ -1118,9 +1169,13 @@ fn parse_legacy_effect_slots(
                 first_names.push((pid, first_name));
             }
             record_entries.push(LegacyEffectEntry {
+                #[cfg(test)]
                 partition_id: pid,
+                #[cfg(test)]
                 mark,
+                #[cfg(test)]
                 tags,
+                #[cfg(test)]
                 name_ids,
             });
         }
@@ -1163,6 +1218,7 @@ pub(crate) fn replay_instances(calls: &CallTable, names: &HistoryNameTable) -> R
         }
         CallKind::PersistedCalls3 => replay_persisted_calls3(calls, names),
         CallKind::None | CallKind::Other => ReplayResult {
+            #[cfg(test)]
             kind: calls.kind,
             complete: false,
             instances: BTreeMap::new(),
@@ -1181,6 +1237,7 @@ fn replay_modeler_effects(calls: &CallTable, names: &HistoryNameTable) -> Replay
                 instances.remove(&pid);
             } else {
                 instances.entry(pid).or_insert_with(|| BodyInstance {
+                    #[cfg(test)]
                     tag: pid,
                     partition_id: pid,
                     import_body_id: None,
@@ -1198,6 +1255,7 @@ fn replay_modeler_effects(calls: &CallTable, names: &HistoryNameTable) -> Replay
             let norm = names.normalize_body_name(name_id);
             let import_body_id = names.unwrap_import_body_name(name_id).map(|(_, id)| id);
             let inst = instances.entry(pid).or_insert_with(|| BodyInstance {
+                #[cfg(test)]
                 tag: pid,
                 partition_id: pid,
                 import_body_id: None,
@@ -1213,6 +1271,7 @@ fn replay_modeler_effects(calls: &CallTable, names: &HistoryNameTable) -> Replay
         }
     }
     ReplayResult {
+        #[cfg(test)]
         kind: CallKind::ModelerEffects,
         complete: true,
         instances,
@@ -1230,6 +1289,7 @@ fn replay_persisted_calls3(calls: &CallTable, names: &HistoryNameTable) -> Repla
                 instances.remove(&pid);
             } else {
                 instances.entry(pid).or_insert_with(|| BodyInstance {
+                    #[cfg(test)]
                     tag: pid,
                     partition_id: pid,
                     import_body_id: None,
@@ -1253,6 +1313,7 @@ fn replay_persisted_calls3(calls: &CallTable, names: &HistoryNameTable) -> Repla
         }
     }
     ReplayResult {
+        #[cfg(test)]
         kind: CallKind::PersistedCalls3,
         complete: false,
         instances,
@@ -1282,6 +1343,7 @@ fn replay_persisted_calls(calls: &CallTable, names: &HistoryNameTable) -> Replay
             instances.insert(
                 created.tag,
                 BodyInstance {
+                    #[cfg(test)]
                     tag: created.tag,
                     partition_id: created.partition_id,
                     import_body_id,
@@ -1322,6 +1384,7 @@ fn replay_persisted_calls(calls: &CallTable, names: &HistoryNameTable) -> Replay
                     live_partitions.insert(touch.partition_id);
                     deleted_partitions.remove(&touch.partition_id);
                     let inst = instances.entry(touch.tag).or_insert_with(|| BodyInstance {
+                        #[cfg(test)]
                         tag: touch.tag,
                         partition_id: touch.partition_id,
                         import_body_id: None,
@@ -1337,6 +1400,7 @@ fn replay_persisted_calls(calls: &CallTable, names: &HistoryNameTable) -> Replay
                 TouchState::Kept => {
                     live_partitions.insert(touch.partition_id);
                     instances.entry(touch.tag).or_insert_with(|| BodyInstance {
+                        #[cfg(test)]
                         tag: touch.tag,
                         partition_id: touch.partition_id,
                         import_body_id: None,
@@ -1356,6 +1420,7 @@ fn replay_persisted_calls(calls: &CallTable, names: &HistoryNameTable) -> Replay
                         instances.insert(
                             *tag,
                             BodyInstance {
+                                #[cfg(test)]
                                 tag: *tag,
                                 copied_by: Some(rec.key.node_id),
                                 ..source
@@ -1386,6 +1451,7 @@ fn replay_persisted_calls(calls: &CallTable, names: &HistoryNameTable) -> Replay
                 instances.insert(
                     fork.tag,
                     BodyInstance {
+                        #[cfg(test)]
                         tag: fork.tag,
                         partition_id: fork.new_partition_id,
                         import_body_id: None,
@@ -1404,6 +1470,7 @@ fn replay_persisted_calls(calls: &CallTable, names: &HistoryNameTable) -> Replay
     }
 
     ReplayResult {
+        #[cfg(test)]
         kind: calls.kind,
         complete: all_complete,
         instances,
@@ -1411,11 +1478,11 @@ fn replay_persisted_calls(calls: &CallTable, names: &HistoryNameTable) -> Replay
     }
 }
 
-/// Return true if `mat` is within `1e-12` of the 4x4 identity matrix.
+/// Return true if `mat` is within `IDENTITY_TOL` of the 4x4 identity matrix.
 pub(crate) fn is_identity_mat4(mat: &[f64; 16]) -> bool {
     mat.iter()
         .zip(IDENTITY_MAT4.iter())
-        .all(|(a, b)| (a - b).abs() <= 1e-12)
+        .all(|(a, b)| (a - b).abs() <= IDENTITY_TOL)
 }
 
 /// Multiply two column-major 4x4 matrices (`left * right`).
@@ -1447,7 +1514,11 @@ pub(crate) fn rigid_mat4_from_msgpack(value: &MsgPackValue) -> Option<[f64; 16]>
         }
         *slot = v;
     }
-    if m[3].abs() > 1e-9 || m[7].abs() > 1e-9 || m[11].abs() > 1e-9 || (m[15] - 1.0).abs() > 1e-9 {
+    if m[3].abs() > RIGID_ROW_TOL
+        || m[7].abs() > RIGID_ROW_TOL
+        || m[11].abs() > RIGID_ROW_TOL
+        || (m[15] - 1.0).abs() > RIGID_ROW_TOL
+    {
         return None;
     }
     let c0 = [m[0], m[1], m[2]];
@@ -1458,14 +1529,14 @@ pub(crate) fn rigid_mat4_from_msgpack(value: &MsgPackValue) -> Option<[f64; 16]>
         for (j, b) in cols.iter().enumerate() {
             let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
             let expected = if i == j { 1.0 } else { 0.0 };
-            if (dot - expected).abs() > 1e-5 {
+            if (dot - expected).abs() > ORTHO_TOL {
                 return None;
             }
         }
     }
     let det = c0[0] * (c1[1] * c2[2] - c1[2] * c2[1]) - c1[0] * (c0[1] * c2[2] - c0[2] * c2[1])
         + c2[0] * (c0[1] * c1[2] - c0[2] * c1[1]);
-    if (det - 1.0).abs() > 1e-5 {
+    if (det - 1.0).abs() > DET_TOL {
         return None;
     }
     Some(m)

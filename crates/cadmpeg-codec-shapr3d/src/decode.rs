@@ -13,6 +13,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::container::{self, insert_attribute, WORKSPACE_MEMBER};
 use crate::dialect;
+use crate::items;
 use crate::loss::Shapr3dLossCode;
 use crate::sqlite::{BodyStorageKind, SqliteDb, WorkspaceSummary};
 
@@ -61,12 +62,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     }
 
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+    let mut ir = CadIr::empty();
 
     if !ctx.container_only() {
-        let workspace_summary = open_and_read_workspace(ctx, &opened.snapshot, &mut losses)?;
-        if let Some(summary) = workspace_summary {
+        if let Some((summary, ws_items)) =
+            open_and_read_workspace(ctx, &opened.snapshot, &mut losses)?
+        {
             record_workspace_metadata(&summary, &mut attributes, &mut declared);
-            if summary.scan_capped {
+            if summary.scan_capped || ws_items.scan_capped {
                 losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
                     "SQLite catalog or table scan reached its work bound; metadata may be incomplete",
                 ));
@@ -97,10 +100,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     body.source_holds(ArenaClass::Design);
                 }
             }
+            items::apply_to_ir(&ws_items, &[], &mut ir, &mut losses)?;
         }
     }
 
-    let mut ir = CadIr::empty();
     ir.source = Some(SourceMeta::classified(
         dialect::layers(declared),
         attributes,
@@ -117,7 +120,7 @@ fn open_and_read_workspace(
     ctx: &DecodeContext<'_>,
     snapshot: &cadmpeg_container::ArchiveSnapshot<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Option<WorkspaceSummary>, CodecError> {
+) -> Result<Option<(WorkspaceSummary, items::WorkspaceItems)>, CodecError> {
     let Some(entry) = snapshot.entry(WORKSPACE_MEMBER) else {
         return Ok(None);
     };
@@ -139,16 +142,37 @@ fn open_and_read_workspace(
             return Ok(None);
         }
     };
-    match SqliteDb::open(workspace, ctx).and_then(|db| db.summarize()) {
-        Ok(summary) => Ok(Some(summary)),
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
+    let db = match SqliteDb::open(workspace, ctx) {
+        Ok(db) => db,
+        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
         Err(error) => {
             losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
                 "`workspace` SQLite catalog could not be read: {error}"
             )));
-            Ok(None)
+            return Ok(None);
         }
-    }
+    };
+    let summary = match db.summarize() {
+        Ok(summary) => summary,
+        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
+        Err(error) => {
+            losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
+                "`workspace` SQLite catalog could not be read: {error}"
+            )));
+            return Ok(None);
+        }
+    };
+    let ws_items = match items::read_workspace_items(&db, &summary.settings) {
+        Ok(ws_items) => ws_items,
+        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
+        Err(error) => {
+            losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
+                "`workspace` item metadata could not be read: {error}"
+            )));
+            items::WorkspaceItems::default()
+        }
+    };
+    Ok(Some((summary, ws_items)))
 }
 
 fn record_workspace_metadata(

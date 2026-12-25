@@ -864,11 +864,13 @@ See [`formats/parasolid.md`](formats/parasolid.md#31-transmit-files) (§3.1 and 
 
 <!-- /generated: dialects shapr3d -->
 
-Content detection, ZIP container inspection, SQLite 3 header validation, `sqlite_master` catalog and `Settings` extraction, and `.metadata` parsing establish L0. Parasolid body partition decoding, parametric history, and sketch decoding remain open.
+Content detection, ZIP container inspection, SQLite 3 header validation, `sqlite_master` catalog and `Settings` extraction, `.metadata` parsing, and item/folder/material/name-chain decoding establish L0. Parasolid body partition decoding, parametric history, sketch decoding, and drawings remain open.
 
 ### Read profile
 
 - **Container and workspace metadata (Partial):** Detects `.shapr` archives via the `workspace` SQLite 3 signature, lists container members, parses the SQLite 3 header, `sqlite_master` catalog, `Settings` table (both two- and three-column layouts), and optional `.metadata` sidecar into `SourceMeta` attributes, and charges explicit pending losses (`shapr3d/body.decode-pending`, `shapr3d/history.decode-pending`, `shapr3d/sketch.decode-pending`).
+- **Items, folders, materials, and units (Partial):** Decodes MessagePack payloads, `HistoryNames` chains (including duplicate canonicalization and iterative `Type = 19` unwrapping), `ModelerEffects` and 3/5/6-slot `PersistedCalls` records, `Metadata` / `MetadataAssignments`, `HistoryFolders` / `Folders` / `ShapeGroups` into `PresentationLayer`, `MaterialInstances` (JSON and 7-slot MessagePack, filtering the `1337.0` sentinel and reporting `0xCAFEBABE`), legacy `Shapes` names/visibility/groups, and `WorkspaceKey.UnitKey` (with `shapr3d/document.units-assumed` and `shapr3d/material.color-space-assumed`). Attachment to decoded bodies waits on body-stream decoding.
+- **Drawings:** Out of scope; populated drawing tables exist in workspaces containing drawings (`Drawings`, `DrawingViewToBodyAssociations` / `DrawingViewToNamedBodyAssociations`, `Paperspace*`).
 - **Write:** None.
 
 See [`formats/shapr3d.md`](formats/shapr3d.md) and [`formats/shapr3d-open-items.md`](formats/shapr3d-open-items.md).
