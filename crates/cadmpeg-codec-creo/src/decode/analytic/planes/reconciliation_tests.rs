@@ -98,6 +98,42 @@ fn nurbs_curve(
     ))
 }
 
+/// Two of the corners lie on one side of the outline, and the third corner of
+/// that side comes between them.
+#[test]
+fn a_corner_on_a_side_does_not_tilt_a_slanted_face() {
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let outline = [
+        (0.0, 0.0),
+        (350.0, 0.0),
+        (1000.0, 0.0),
+        (1000.0, 1500.0),
+        (0.0, 1500.0),
+    ];
+    for turn in 0..64 {
+        let angle = f64::from(turn) * 0.37 + 0.1;
+        let normal = Vector3::new(angle.cos(), angle.sin(), 0.4 + angle.sin() * angle.cos())
+            .unit()
+            .expect("normal");
+        let u = normal
+            .cross(Vector3::new(0.2, -0.3, 0.9))
+            .unit()
+            .expect("direction");
+        let v = normal.cross(u);
+        let corners = outline
+            .map(|(s, t)| {
+                Point3::new(10.0, 20.0, 30.0)
+                    .translated(u, s)
+                    .translated(v, t)
+            })
+            .map(<[f64; 3]>::from);
+        let plane = topology_bound_plane(corners).expect("flat face");
+        let alignment = Vector3::from(plane.normal).dot(normal).abs();
+        assert!(alignment > 1.0 - 1.0e-12, "{turn}: {alignment}");
+    }
+}
+
 #[test]
 fn topology_boundary_points_define_one_plane() {
     let plane = topology_bound_plane([

@@ -7,7 +7,7 @@ use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -36,7 +36,7 @@ use super::meta::source_meta;
 use super::passthrough::{emit_legacy_arenas, preserve_passthrough_sections};
 use super::report::has_transferred_geometry;
 use crate::decode::analytic::planes::placed_plane_surfaces;
-use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
 
 pub(in super::super) struct BuiltIr {
     pub(in super::super) ir: CadIr,
@@ -466,38 +466,28 @@ fn transfer_datum_plane_surfaces(
             &crate::identity::ACTDATUM_SURFACE,
             plane.id,
         )?;
-        annotate(
-            annotations,
-            &id,
-            "ActDatums",
-            cadmpeg_core::decode::u64_from_index(plane.offset_in_payload),
-            "datum_plane_outline",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(
-                            normal[0] * plane.plane().offset(),
-                            normal[1] * plane.plane().offset(),
-                            normal[2] * plane.plane().offset(),
-                        ),
-                        Vector3::from(normal),
-                        cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal)),
-                    )
-                    .map_err(CodecError::malformed)?,
-                )),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: source_object_id_checked(format_args!("ActDatums:{}", plane.id))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(
+                        normal[0] * plane.plane().offset(),
+                        normal[1] * plane.plane().offset(),
+                        normal[2] * plane.plane().offset(),
+                    ),
+                    Vector3::from(normal),
+                    cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal)),
+                )
+                .map_err(CodecError::malformed)?,
+            )),
+            SurfaceRecord {
+                section: "ActDatums",
+                offset: plane.offset_in_payload,
+                tag: "datum_plane_outline",
+                object: format_args!("ActDatums:{}", plane.id),
             },
         )?;
     }
@@ -591,36 +581,24 @@ fn transfer_placed_planes(
         } else {
             "plane_local_system"
         };
-        annotate(
-            annotations,
-            &id,
-            section_name,
-            cadmpeg_core::decode::u64_from_index(offset),
-            tag,
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::from(plane.origin),
-                        Vector3::from(plane.normal),
-                        Vector3::from(u_axis),
-                    )
-                    .map_err(CodecError::malformed)?,
-                )),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: source_object_id_checked(format_args!(
-                        "{section_name}:{surface_id}"
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::from(plane.origin),
+                    Vector3::from(plane.normal),
+                    Vector3::from(u_axis),
+                )
+                .map_err(CodecError::malformed)?,
+            )),
+            SurfaceRecord {
+                section: section_name,
+                offset,
+                tag,
+                object: format_args!("{section_name}:{surface_id}"),
             },
         )?;
     }
