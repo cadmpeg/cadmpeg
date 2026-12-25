@@ -671,16 +671,18 @@ fn a_mirror_of_bodies_with_no_objects_keeps_its_operands_unread() {
     );
 }
 
-/// The plane reference of a body mirror names a face. A face of an unknown
-/// feature leaves the plane unread.
+/// The plane reference of a mirror names a face. A face of an unknown feature
+/// leaves the plane unread.
 #[test]
-fn a_mirror_of_bodies_takes_the_face_that_its_plane_reference_names() {
-    for (number, read) in [(8, true), (999, false)] {
+fn a_mirror_takes_the_face_that_its_plane_reference_names() {
+    let classes = ["moMirrorSolid_c", "moMirrorPattern_c"];
+    let cases = classes.map(|class| [(class, 8, true), (class, 999, false)]);
+    for (class, number, read) in cases.concat() {
         let stored = Stored {
             mirror: Some(WalkedEntity::Face(vec![40, number, 7, 0, 1, 0])),
             ..Stored::default()
         };
-        pattern("moMirrorSolid_c", &[], stored, |pattern, _, _| {
+        pattern(class, &[], stored, |pattern, _, _| {
             let PatternLayout::Mirror(layout) = &pattern.layout else {
                 panic!("the layout is a mirror");
             };

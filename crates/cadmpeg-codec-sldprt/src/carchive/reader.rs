@@ -838,7 +838,8 @@ pub(crate) enum MeshSource {
     Feature(u32),
 }
 
-/// The plane of a body mirror (`moMirrorSolid_c`) that the walk read.
+/// The plane of a mirror of features (`moMirrorPattern_c`) or of bodies (`moMirrorSolid_c`) that the
+/// walk read.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedMirror {
     pub(crate) name: String,
@@ -1044,7 +1045,7 @@ pub(crate) struct Reader<'b> {
     hop_reads: Vec<(usize, Arc<WalkedFaceHop>)>,
     /// What each component names, by the position of its tag. A component whose entity is of
     /// another document or not read has none.
-    entities: LayeredMap<usize, Option<WalkedEntity>>,
+    pub(super) entities: LayeredMap<usize, Option<WalkedEntity>>,
     /// Where each face, edge or vertex reference read ends, by the position of its tag.
     references: LayeredMap<usize, usize>,
     /// The components that the objects read name, in stream order, each with the position after
