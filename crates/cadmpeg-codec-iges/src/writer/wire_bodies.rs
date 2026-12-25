@@ -40,6 +40,26 @@ struct FreeRecords<'ir> {
     points: Vec<&'ir Point>,
 }
 
+/// A document whose wire bodies are free records.
+pub(super) struct Restated<'ir> {
+    pub(super) document: Cow<'ir, CadIr>,
+    /// The curves of wire edges that another record still names, such as a
+    /// construction. Copies of them, trimmed to the edges, state the edges.
+    pub(super) kept: BTreeSet<CurveId>,
+    pub(super) losses: Vec<LossNote>,
+}
+
+impl<'ir> Restated<'ir> {
+    /// The document as it is.
+    fn unchanged(ir: &'ir CadIr) -> Self {
+        Self {
+            document: Cow::Borrowed(ir),
+            kept: BTreeSet::new(),
+            losses: Vec::new(),
+        }
+    }
+}
+
 /// The document with each wire body restated as free curves, one for each edge
 /// and trimmed to it, and free points, one for each vertex that bounds no
 /// edge. Each body is charged `writer.wire-body-unjoined`, and each edge that
@@ -50,10 +70,10 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     ir: &'ir CadIr,
-) -> Result<(Cow<'ir, CadIr>, Vec<LossNote>), CodecError> {
+) -> Result<Restated<'ir>, CodecError> {
     let wire = |body: &&Body| body.kind == BodyKind::Wire && !is_decoder_free_geometry_body(body);
     if !ir.geometry.bodies.iter().any(|body| wire(&body)) {
-        return Ok((Cow::Borrowed(ir), Vec::new()));
+        return Ok(Restated::unchanged(ir));
     }
     let index = TopologyIndex::new(ir);
     let source = ownership::SourceOwnership::build(token, ir);
@@ -112,12 +132,24 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
         restated.insert(body.id.as_str());
     }
     if restated.is_empty() {
-        return Ok((Cow::Borrowed(ir), losses));
+        return Ok(Restated::unchanged(ir));
     }
     let mut document = ir.clone();
     document.geometry = without_bodies(ir, &restated)?;
-    losses.extend(state(ir, &mut document, free)?);
-    Ok((Cow::Owned(document), losses))
+    let left = document.geometry.procedural_curves.len();
+    let gone = ir.geometry.procedural_curves.len().saturating_sub(left);
+    if gone != 0 {
+        losses.push(IgesLossCode::ProceduralReduced.note(format!(
+            "{gone} procedural curve definition(s) of wire bodies were reduced to writable solved \
+             carriers"
+        )));
+    }
+    let kept = state(&mut document, free)?;
+    Ok(Restated {
+        document: Cow::Owned(document),
+        kept,
+        losses,
+    })
 }
 
 /// The geometry of `ir` without the bodies `restated` and the records that
@@ -278,21 +310,13 @@ pub(super) fn listed(curve: &Curve) -> Vec<CurveId> {
     }
 }
 
-/// Adds `free` to `document`, which `ir` is restated as. A curve or point keeps
-/// its id where the document no longer holds one with it, and takes a new one
-/// otherwise. A construction that left with its curve is charged
-/// `geometry.procedural-reduced`: the free curve states its solved form.
-fn state(
-    ir: &CadIr,
-    document: &mut CadIr,
-    free: FreeRecords<'_>,
-) -> Result<Option<LossNote>, CodecError> {
+/// Adds `free` to `document`, and returns the ids of the restated curves that
+/// the document still holds. A curve or point keeps its id where the document
+/// no longer holds one with it, and takes a new one otherwise. A free curve
+/// states its solved form, because its construction leaves with its body.
+fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId>, CodecError> {
     let geometry = &mut document.geometry;
-    let mut reduced = BTreeSet::new();
-    let mut solved = |curve: &mut Curve| {
-        if let Some(construction) = curve.geometry.procedural_construction() {
-            reduced.insert(construction.as_str().to_owned());
-        }
+    let solved = |curve: &mut Curve| {
         if let Some(solved) = curve.geometry.solved().cloned() {
             curve.geometry = CurveGeometry::Solved(solved);
         }
@@ -302,6 +326,13 @@ fn state(
         .iter()
         .map(|curve| curve.id.clone())
         .collect::<BTreeSet<_>>();
+    let kept = free
+        .curves
+        .iter()
+        .map(|curve| &curve.id)
+        .filter(|id| curves.contains(*id))
+        .cloned()
+        .collect();
     for child in free.constituents {
         if curves.insert(child.id.clone()) {
             let mut child = child.clone();
@@ -335,24 +366,7 @@ fn state(
         }
         geometry.points.push(Point::new(id, point.position(), None));
     }
-    let gone = ir
-        .geometry
-        .procedural_curves
-        .iter()
-        .filter(|procedural| {
-            reduced.contains(procedural.id.as_str())
-                && !geometry
-                    .procedural_curves
-                    .iter()
-                    .any(|kept| kept.id == procedural.id)
-        })
-        .count();
-    Ok((gone != 0).then(|| {
-        IgesLossCode::ProceduralReduced.note(format!(
-            "{gone} procedural curve definition(s) of wire bodies were reduced to writable solved \
-             carriers"
-        ))
-    }))
+    Ok(kept)
 }
 
 /// The name, color, and visibility of `body`, which no entity can state.

@@ -758,8 +758,11 @@ fn synthesize(
     let (restated, omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
     let (placed, placement_losses) = placement::placed_bodies(ctx, restated.as_ref())?;
-    let (unwired, wire_losses) =
-        wire_bodies::wire_bodies_as_free_records(ctx, token, placed.as_ref())?;
+    let wire_bodies::Restated {
+        document: unwired,
+        kept: restated_curves,
+        losses: wire_losses,
+    } = wire_bodies::wire_bodies_as_free_records(ctx, token, placed.as_ref())?;
     let forward = exact::forward_normals(unwired.as_ref());
     let oriented = if brep {
         Cow::Borrowed(forward.as_ref())
@@ -806,7 +809,7 @@ fn synthesize(
             );
         }
     }
-    let ignored = if has_brep_topology(ir) || has_trimmed_sheet_topology(ir) {
+    let mut ignored = if has_brep_topology(ir) || has_trimmed_sheet_topology(ir) {
         let ignored = ignored_carrier_geometry(ctx, &index)?;
         let used_edges = ir
             .geometry
@@ -844,6 +847,7 @@ fn synthesize(
     } else {
         IgnoredCarrierGeometry::default()
     };
+    ignored.restated = restated_curves;
     let mut presentations = BTreeMap::new();
 
     let mut entities = if has_brep_topology(ir) {
@@ -951,6 +955,7 @@ fn synthesize(
                 version,
                 ownership: &ownership,
                 ignored: &BTreeSet::new(),
+                restated: &ignored.restated,
             },
             &mut entities,
             &mut consumed_curves,
@@ -2402,6 +2407,7 @@ fn brep_entities(
             version,
             ownership: &ownership,
             ignored: &ignored_carriers.curves,
+            restated: &ignored_carriers.restated,
         },
         &mut entities,
         &mut consumed_curve_ids,
@@ -3159,6 +3165,8 @@ struct IgnoredCarrierGeometry {
     curves: std::collections::BTreeSet<String>,
     vertices: std::collections::BTreeSet<String>,
     points: std::collections::BTreeSet<String>,
+    /// Curves that free curves restate, each trimmed to an edge of a wire body.
+    restated: std::collections::BTreeSet<CurveId>,
 }
 
 impl IgnoredCarrierGeometry {
@@ -3203,6 +3211,7 @@ fn ignored_carrier_geometry(
         curves: std::collections::BTreeSet::new(),
         vertices: std::collections::BTreeSet::new(),
         points: std::collections::BTreeSet::new(),
+        restated: std::collections::BTreeSet::new(),
     };
     for body in &ir.geometry.bodies {
         if !is_decoder_free_geometry_body(body) {
@@ -3595,6 +3604,7 @@ fn topology_entities(
             version,
             ownership: &ownership,
             ignored: &ignored_carriers.curves,
+            restated: &ignored_carriers.restated,
         },
         &mut entities,
         &mut consumed_curves,
@@ -7564,6 +7574,7 @@ struct UnownedCurves<'a, 'ir> {
     version: crate::IgesVersion,
     ownership: &'a ownership::SourceOwnership<'ir>,
     ignored: &'a BTreeSet<String>,
+    restated: &'a BTreeSet<CurveId>,
 }
 
 /// Writes each curve that no written entity has consumed, in identity order,
@@ -7571,6 +7582,7 @@ struct UnownedCurves<'a, 'ir> {
 /// `ignored` curves skipped. A physically dependent entity is valid only
 /// under a written parent, so a physically dependent curve that no written
 /// curve consumes is withheld with a loss.
+/// A `restated` curve is not written: free curves state the parts of it in use.
 fn append_unowned_curves(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -7584,6 +7596,7 @@ fn append_unowned_curves(
         version,
         ownership,
         ignored,
+        restated,
     } = request;
     // A curve that a composite lists comes after the composites: a composite
     // that is written consumes it.
@@ -7599,7 +7612,7 @@ fn append_unowned_curves(
     let mut ignored_curves = 0_usize;
     let mut dependent = Vec::new();
     for curve in curves {
-        if consumed.contains(curve.id.as_str()) {
+        if consumed.contains(curve.id.as_str()) || restated.contains(&curve.id) {
             continue;
         }
         if ignored.contains(curve.id.as_str()) {

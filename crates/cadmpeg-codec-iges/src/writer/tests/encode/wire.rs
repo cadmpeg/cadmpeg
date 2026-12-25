@@ -5,9 +5,7 @@ use super::assert_charged;
 use crate::loss::IgesLossCode;
 use crate::test_support::decode;
 use crate::test_support::plan_at;
-use crate::test_support::test_curves_and_surfaces::{
-    composite_curve_with_join_gap, line_file, mixed_analytic_composite_curve_file,
-};
+use crate::test_support::test_curves_and_surfaces::{composite_curve_with_join_gap, line_file};
 use crate::writer::same_float;
 use crate::IgesVersion;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -253,9 +251,10 @@ fn a_named_wire_body_is_written_as_its_curves() {
 
 #[test]
 fn a_composite_edge_of_a_wire_body_is_written_once_with_its_constituents() {
-    let decoded = decode(mixed_analytic_composite_curve_file());
+    let decoded = decode(composite_curve_with_join_gap(0.001_001));
     let mut ir = decoded.ir().clone();
     let whole = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
+    assert_eq!(whole.counts.get("102_composite_curve"), Some(&1));
     // Constituents that no source entity marks as dependent, with ids that
     // sort before that of the composite.
     for curve in &mut ir.geometry.curves {
@@ -280,12 +279,7 @@ fn a_constructed_curve_of_a_wire_body_is_written_in_its_solved_form_with_a_loss(
     ir.geometry.bodies[0].name = Some("Owned wire".into());
     let construction = cadmpeg_ir::ids::ProceduralCurveId::mint("test:model:construction#wire")
         .expect("valid identity");
-    let curve = &mut ir.geometry.curves[0];
-    let id = curve.id.clone();
-    curve.geometry = CurveGeometry::Procedural {
-        construction: construction.clone(),
-        cache: curve.geometry.solved().cloned(),
-    };
+    let id = ir.geometry.curves[0].id.clone();
     let helix = HelixCurveConstruction::try_new(
         [0.0, 1.0],
         HelixFrame {
@@ -315,6 +309,56 @@ fn a_constructed_curve_of_a_wire_body_is_written_in_its_solved_form_with_a_loss(
         loose_segments(decode(generated.bytes).ir()),
         [[[1.0, 2.0, 3.0], [4.0, 6.0, 3.0]]]
     );
+}
+
+#[test]
+fn a_curve_that_a_construction_names_is_written_only_as_its_trimmed_copy() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+    use cadmpeg_ir::geometry::{
+        ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let decoded = decode(line_file(0));
+    let mut ir = decoded.ir().clone();
+    ir.geometry.bodies[0].name = Some("Owned wire".into());
+    ir.geometry.curves[0].parameter_range = None;
+    ir.geometry.curves[0].source_object = None;
+    let directrix = ir.geometry.curves[0].id.clone();
+    let up = Vector3::new(0.0, 0.0, 1.0);
+    let plane = PlaneSurface::try_new(Point3::new(1.0, 2.0, 3.0), Vector3::new(0.8, -0.6, 0.0), up)
+        .expect("a plane");
+    let surface = SurfaceId::mint("test:model:surface#swept").expect("valid identity");
+    ir.geometry.surfaces.push(Surface {
+        id: surface.clone(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+        source_object: None,
+    });
+    let extrusion = ExtrusionSurfaceConstruction::try_new(directrix, None, up, None, None)
+        .expect("an extrusion");
+    ir.geometry
+        .add_procedural_surface(
+            &surface,
+            ProceduralSurface::new(
+                ProceduralSurfaceId::mint("test:model:procedural_surface#swept")
+                    .expect("valid identity"),
+                ProceduralSurfaceDefinition::Extrusion(extrusion),
+                None,
+            ),
+        )
+        .expect("the construction defines the surface");
+
+    let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
+    let lines = generated
+        .entities
+        .iter()
+        .filter(|entity| entity.type_code == 110)
+        .map(|entity| entity.form)
+        .collect::<Vec<_>>();
+    assert_eq!(lines, [0], "{:?}", generated.counts);
 }
 
 /// The end positions of each edge that no face uses, in order.
