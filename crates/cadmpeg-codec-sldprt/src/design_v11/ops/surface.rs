@@ -412,7 +412,51 @@ fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
     Some(boundary)
 }
 
+/// A composite curve, which joins the sketches, curves and edges that the list
+/// of its object names, or else all that the object names, in stream order.
+fn composite(reader: &mut Reader<'_>) -> Option<FeatureOperation> {
+    let read = reader.context.read;
+    let listed = match read.reference_lists(reader.record) {
+        [list] => list.items.as_deref(),
+        // A second list repeats the members of the first in another order.
+        [list, other] => list.items.as_deref().filter(|items| {
+            let repeated = |others: &[_]| {
+                others.len() == items.len() && items.iter().all(|item| others.contains(item))
+            };
+            other.items.as_deref().is_some_and(repeated)
+        }),
+        _ => None,
+    };
+    let elements = match listed {
+        Some(items) => reader.listed(items)?.into_iter().map(Some).collect(),
+        None => {
+            let elements = read.components(reader.record)?;
+            let elements = elements.into_iter().map(|element| reader.entity(element));
+            elements.collect::<Vec<_>>()
+        }
+    };
+    let elements = picks::named(elements.into_iter())?;
+    Some(FeatureOperation::Knit(Box::new(Knit {
+        elements: reader.selection(elements),
+        tolerance: None,
+        simplify: None,
+        healing: None,
+        federation: None,
+        output: SheetOutput {
+            solid: None,
+            boolean: None,
+        },
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })))
+}
+
 pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {
+    if classify(reader.record) == Some(FeatureClass::CompositeCurve) {
+        if let Some(composite) = composite(&mut reader) {
+            return composite;
+        }
+    }
     let mut native_options = NativeOptions::new();
     let definition = match classify(reader.record) {
         Some(FeatureClass::Helix) => {

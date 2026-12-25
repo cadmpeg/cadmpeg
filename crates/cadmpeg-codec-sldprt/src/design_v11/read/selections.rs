@@ -567,6 +567,18 @@ impl Read<'_> {
         exact.first_faces(&lane.id, &span)
     }
 
+    /// What the components of the object of `record` name, in stream order. `None`
+    /// where it has none, or one that the walk did not read.
+    pub(in crate::design_v11) fn components(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let components = self.held_list(record, |exact, lane, span| {
+            exact.entities_in(&lane.id, span)
+        })?;
+        (!components.is_empty()).then_some(components)
+    }
+
     pub(in crate::design_v11) fn surface_edges(
         &self,
         record: &records::Feature,
