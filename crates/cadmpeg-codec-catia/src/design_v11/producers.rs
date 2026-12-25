@@ -7,6 +7,7 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::topology::Face;
+use cadmpeg_ir::SourceObjectAssociation;
 
 use crate::naming_report::NamingReport;
 use crate::native::feature_tree::part_root;
@@ -117,8 +118,9 @@ fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> Vec<Option<u32>
     found
 }
 
-/// The face tags of each body, in body order. A body with a face without a tag
-/// or with a tag of another body has none.
+/// The tags of each body, in body order: face tags, wire edge tags, and free
+/// vertex tags. A body with an untagged member or with a tag of another body
+/// has none.
 fn body_tags(geometry: &Topology) -> Vec<HashSet<u32>> {
     let bodies = geometry
         .bodies
@@ -136,22 +138,77 @@ fn body_tags(geometry: &Topology) -> Vec<HashSet<u32>> {
         .iter()
         .filter_map(|shell| Some((&shell.id, *regions.get(&shell.region)?)))
         .collect::<HashMap<_, _>>();
+    let surfaces = geometry
+        .surfaces
+        .iter()
+        .map(|surface| (&surface.id, surface))
+        .collect::<HashMap<_, _>>();
+    let edges = geometry
+        .edges
+        .iter()
+        .map(|edge| (&edge.id, edge))
+        .collect::<HashMap<_, _>>();
+    let curves = geometry
+        .curves
+        .iter()
+        .map(|curve| (&curve.id, curve))
+        .collect::<HashMap<_, _>>();
+    let vertices = geometry
+        .vertices
+        .iter()
+        .map(|vertex| (&vertex.id, vertex))
+        .collect::<HashMap<_, _>>();
+    let points = geometry
+        .points
+        .iter()
+        .map(|point| (&point.id, point))
+        .collect::<HashMap<_, _>>();
     let mut tags = vec![HashSet::new(); geometry.bodies.len()];
     let mut holders = HashMap::new();
     let mut unread = HashSet::new();
-    for (face, tag) in face_tags(geometry) {
-        let Some(&body) = shells.get(&face.shell) else {
-            continue;
-        };
+    let mut record = |body: usize, tag: Option<u32>| {
         let Some(tag) = tag else {
             unread.insert(body);
-            continue;
+            return;
         };
         let holder = *holders.entry(tag).or_insert(body);
         if holder != body {
             unread.extend([holder, body]);
         }
         tags[body].insert(tag);
+    };
+    for face in &geometry.faces {
+        let Some(&body) = shells.get(&face.shell) else {
+            continue;
+        };
+        record(body, face_tag(face, surfaces.get(&face.surface).copied()));
+    }
+    for shell in &geometry.shells {
+        let Some(&body) = shells.get(&shell.id) else {
+            continue;
+        };
+        for edge_id in shell.wire_edges() {
+            let curve = edges
+                .get(edge_id)
+                .and_then(|edge| edge.curve())
+                .and_then(|id| curves.get(id).copied());
+            record(
+                body,
+                cgm_tag(curve.and_then(|c| c.source_object.as_ref()), &["cgm-edge:"]),
+            );
+        }
+        for vertex_id in shell.free_vertices() {
+            let point = vertices
+                .get(vertex_id)
+                .and_then(|vertex| points.get(&vertex.point).copied());
+            record(
+                body,
+                cgm_tag(
+                    point.and_then(|p| p.source_object.as_ref()),
+                    &["cgm-vertex:"],
+                ),
+            );
+        }
     }
     for body in unread {
         tags[body].clear();
@@ -172,17 +229,24 @@ pub(super) fn face_tags(geometry: &Topology) -> impl Iterator<Item = (&Face, Opt
         .map(move |face| (face, face_tag(face, surfaces.get(&face.surface).copied())))
 }
 
+/// The hexadecimal kernel tag carried by `source` under one of `prefixes`.
+fn cgm_tag(source: Option<&SourceObjectAssociation>, prefixes: &[&str]) -> Option<u32> {
+    let source = source?.object_id.as_str();
+    let tag = prefixes
+        .iter()
+        .find_map(|prefix| source.strip_prefix(prefix))?;
+    u32::from_str_radix(tag, 16).ok()
+}
+
 /// The kernel tag of a face: the tag of its carrier or its own, or the identity
 /// of its record in an object stream.
 fn face_tag(face: &Face, surface: Option<&Surface>) -> Option<u32> {
-    if let Some(record) = e5_face_record_id(face) {
-        return Some(record);
-    }
-    let source = surface?.source_object.as_ref()?.object_id.as_str();
-    let tag = ["cgm-carrier:", "cgm-face:"]
-        .into_iter()
-        .find_map(|kind| source.strip_prefix(kind))?;
-    u32::from_str_radix(tag, 16).ok()
+    e5_face_record_id(face).or_else(|| {
+        cgm_tag(
+            surface?.source_object.as_ref(),
+            &["cgm-carrier:", "cgm-face:"],
+        )
+    })
 }
 
 #[cfg(test)]

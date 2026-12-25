@@ -3444,10 +3444,12 @@ A record can store the look that a user did not change. That look is no loss whe
 |---|---|---|
 | sketch, sketch curve without the construction mark, `2DCstPoint` | color | `FF FF FF` |
 | sketch curve with the construction mark, other sketch point | color | `8C 8C 8C` |
+| sketch point with bit `40` of `MngFlgs` set | color | `FF FF 00` |
+| sketch curve or point without the construction, centerline, or `40` mark | color | `00 00 00` |
 | projected sketch element | color | `FF FF 00` |
 | `GSMAxisExplicit` | color of `VPLine` | `00 FF 00` |
 | `MechanicalTool`, `HybridBody` | color of `VPEdge` | `00 00 00` |
-| sketch curve without a mark | line type, thickness | 1, 2 |
+| sketch curve without a mark | line type, thickness | 1, 2 (or 1, 1 with color `00 00 00`) |
 | sketch curve or point with the construction mark | line type, thickness | 3, 1 |
 | sketch line with the axis mark | line type, thickness | 4, 1 |
 | `GSMAxisExplicit` | line type, thickness | 4, 2 |
@@ -3546,7 +3548,7 @@ node  := "(" letter ["," key] ref* node* ref* ")"
 ref   := "#" <hexadecimal number>
 ```
 
-The nodes have the numbers 1, 2, and so on, in the order in which they open. A node derives from its child nodes. A `ref` adds an earlier closed node as a further child. The letter `E` takes the next record of the list `_SpecList`, in the order in which the nodes open. The letter `S` takes none and is one face that the children merge into. The letter `T` has no known meaning. A label is read only when its nodes use the complete list.
+The nodes have the numbers 1, 2, and so on, in the order in which they open. A node derives from its child nodes. A `ref` adds an earlier closed node as a further child. The letter `E` takes the next record of the list `_SpecList`, in the order in which the nodes open. The letter `S` takes none and is one face that the children merge into. The letter `T` takes none and wraps a sheet-metal thickness node with the key `0`, `1`, or `2`; it needs at least one child. When `T` wraps one `E` node with an empty key, the key of `T` applies to that node. When that `E` node already has a key, the decoder keeps the key of `E` and marks the name assumed. A `T` node with more than one child has no reading. A label is read only when its nodes use the complete list.
 
 **Record tree.** A `ShortBrpLocation` or `BrpLocation` record without a `_Label` is the first node of a tree of records, and each record is one node. The node has the meaning of a label node. The object record of a node is an inline body with two groups of identity tokens:
 
@@ -3560,7 +3562,7 @@ schema := <outer> <field>
 
 The first group holds the record that makes the entity of the node. An empty group is the letter `S` of a label. The second group holds the records of the child nodes. The entity record holds the key: each octet is one identity token, and the octets have the form of a `key` of the naming report. The two schema pairs are equal, and the first `<field>` of the entity record is the second selector of the pair. A node whose first group holds the null identity `FE` has no reading.
 
-A record of the class `Solid` or `SurfaceSolid` in the list stands for the feature that owns it. A node of a sketch is the element of that sketch whose last `ReportName` integer is equal to the key. A node of a feature is a face:
+A record of the class `Solid` or `SurfaceSolid` in the list stands for the feature that owns it. A record of the class `CATSHM_FeatForTopoStorage` stands for the unique feature whose `_FtrList` holds it. A node of a sketch is the element of that sketch whose last `ReportName` integer is equal to the key. A node of a sketch without a key and with one projected, intersected, or offset set child is the unique decoded element of that set. A node of a feature is a face:
 
 | Class of the feature | Key | Children | Face |
 |---|---|---|---|
@@ -3571,6 +3573,11 @@ A record of the class `Solid` or `SurfaceSolid` in the list stands for the featu
 | `Pad`, `Pocket` | `0` | one sketch element | the side face of the element |
 | `Pad`, `Pocket` | `1` | none | the cap at the start limit |
 | `Pad`, `Pocket` | `2` | none | the cap at the end limit |
+| `CATSmd_Wall` | `0` | none, one sketch element, or one face | the side face of the wall |
+| `CATSmd_Wall` | `1` | none or one face | the profile-plane face of the wall (`Start`) |
+| `CATSmd_Wall` | `2` | none or one face | the offset face of the wall (`End`) |
+| another sheet-metal feature | `0` | none, one sketch element, or one face | a side face of the feature |
+| another sheet-metal feature | `1`, `2` | none or one face | a sheet face with role `catia:key:1` or `catia:key:2` |
 | `Shell`, `ThickSurface` | a number | one face | the offset of that face |
 | `RectPattern` | `i-j` | one face | the copy of the face at step `i` of `Line1` and step `j` of `Line2` |
 | `CircPattern` | `i-j` | one face | the copy of the face at radial step `i` and angular step `j` |
@@ -3623,7 +3630,7 @@ tags    := count:u16le (kind:u16le [tag:u32le])*
 key     := length:u16le value[length]
 ```
 
-The optional `u32le` of the report is present from version 16. The flag and the `extras` of a result, and the bytes and the `extras` after the keys of a member, are present from version 10. The flag has no known meaning. The last byte of a member is present from version 11, and an earlier version stores it or leaves it out. The member count of a result is a `u16le` before version 12. The sources of a result are present from version 12, and its last `u32le` from version 13. The second byte after the keys is present from version 15. A tag is present only for the kind 4. A value of length 4 is an integer. A longer value is a `u32le` count, and then that number of characters or that number of `u32le`. The first `key` of a member is its key. The second one has no known meaning. The versions 7 through 16 are read. A segment is a naming report when, after the property table, its third byte is 01, its result count is not zero, and its first row has the kind 2.
+The optional `u32le` of the report is present from version 16. The flag and the `extras` of a result, and the bytes and the `extras` after the keys of a member, are present from version 10. The flag has no known meaning. The last byte of a member is present from version 11, and an earlier version stores it or leaves it out. The member count of a result is a `u16le` before version 11 and a `u32le` from version 11. The sources of a result are present from version 12, and its last `u32le` from version 13. The second byte after the keys is present from version 15. A tag is present only for the kind 4. A value of length 4 is an integer. A longer value is a `u32le` count, and then that number of characters or that number of `u32le`. The decoder retains a tuple of integers without assigning a neutral name. The first `key` of a member is its key. The second one has no known meaning. The versions 7 through 16 are read. A segment is a naming report when, after the property table, its third byte is 01, its result count is not zero, and its first row has the kind 2.
 
 Each row opens with 10 bytes:
 
@@ -3682,13 +3689,13 @@ All incidences of one vertex give one point. The stations of an incidence on `n`
 
 A value is a parameter of its curve. The circle in a chart has the parameter arc length. A point whose curves are all splines or circles in space is not read.
 
-**Bodies.** The kernel tag of a face is the tag of its carrier in a standard population, the identity of the face record in an E5 object stream (§9), and the allocation address after the class-`5f` face record in a consolidated journal (§3.1). A transferred body is the last result whose members have the tags of all its faces. That result belongs to the feature that owns its `Solid` or `SurfaceSolid` record, or to the feature that the entity of the result is. A body with a face without a tag, and two bodies that share a tag, have no result by this rule.
+**Bodies.** The kernel tag of a face is the tag of its carrier in a standard population, the identity of the face record in an E5 object stream (§9), and the allocation address after the class-`5f` face record in a consolidated journal (§3.1). The kernel tag of a wire edge is its `cgm-edge:` allocation tag, and the kernel tag of a free vertex is its `cgm-vertex:` allocation tag. A transferred body is the last result whose members have the tags of all its faces, wire edges, and free vertices. That result belongs to the feature that owns its `Solid` or `SurfaceSolid` record, or to the feature that the entity of the result is. A body with an untagged member, and two bodies that share a tag, have no result by this rule.
 
 A `Solid`, `GSMBiDim`, `GSMMonoDim`, or `GSMZeroDim` feature names each body of a current state that is its result. Where a body that lists a `Solid` record lists no other member that makes or changes material, the current solid of that body is the result of the record. Where only the count of solids joins the solid to that body, the part reports `design.stored-result-assumed`. A stored result that a later feature changes, that a Boolean absorbs, or that has no transferred body names no body, and the part reports `design.stored-result-unlinked` (DI-4565K).
 
 **Transfer.** A label does not have the features that only changed a face. A selection of a body feature names a face of the state that enters the feature. A sketch or a feature that makes no material reads the state that enters the first body feature that depends on it or that owns it. It reads the current state when no body feature does. A report before version 12 does not tell which solid a feature reads, so a selection of a body feature has only its label there. When the members of that state with the label have one name, that name transfers, with the features that changed the face. In all other cases the label transfers without them. An edge between two faces transfers by the two faces beside it, and a label with the same face two times is not read. A vertex of faces transfers by its faces. An edge or a vertex of a wire or a border transfers by its own node. The name states the face that the source selects. It does not state that the current body still has that face.
 
-The faces of the current body transfer in the name table with their tag and, where it is read, their name. A face that no feature makes has only the tag. A name that is not read stays native, and so does the name of a face of a body that no result of the history holds; the part reports `design.names-unstated` (DI-4565E). A name also stays native when it mentions a feature on which the current state does not depend. A part with more than one naming report that has a `Solid` result has no name table. The part reports `design.names-unstated` for these reports, and for each naming report that has another version or a row that does not close.
+The faces of the current body transfer in the name table with their tag and, where it is read, their name. A part admits a single valid naming report also when it holds no `Solid` results, using the other result rows in reverse order. A face that no feature makes has only the tag. A name that is not read stays native, and so does the name of a face of a body that no result of the history holds; the part reports `design.names-unstated` (DI-4565E). A name also stays native when it mentions a feature on which the current state does not depend. A part with more than one valid naming report has no name table. The part reports `design.names-unstated` for these reports, and for each naming report that has another version or a row that does not close.
 
 
 ## 8. Zero-entity `a9 03` variant

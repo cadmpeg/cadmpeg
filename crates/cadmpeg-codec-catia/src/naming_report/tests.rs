@@ -186,3 +186,64 @@ fn a_repeated_member_identity_refuses_the_report() {
     let report = synthetic::report(12, &[result], &[member(), member()]);
     assert_eq!(read_segment(&report), unread());
 }
+
+/// Version 10 stores a two-byte member count; version 11 stores four bytes.
+#[test]
+fn version_11_counts_result_members_with_four_bytes() {
+    let v10 = bytes(10);
+    assert_eq!(read_segment(&v10).read.len(), 1);
+    let v11 = bytes(11);
+    assert_eq!(read_segment(&v11).read.len(), 1);
+    let mut v11_short = v11.clone();
+    let count_at = 11 + row::LEN + result_body::LEN + 1;
+    v11_short.drain(count_at + 2..count_at + 4);
+    v11_short[11 + row::BODY_LENGTH] -= 2;
+    assert_eq!(read_segment(&v11_short), unread());
+}
+
+/// A key with a count and that many four-byte integers keeps the tuple.
+#[test]
+fn a_number_tuple_key_keeps_its_values() {
+    let mut report = synthetic::report(
+        12,
+        &[ResultRow {
+            id: 1,
+            entity: 41,
+            members: vec![2],
+            sources: Vec::new(),
+            tags: Vec::new(),
+        }],
+        &[MemberRow {
+            id: 2,
+            result: 1,
+            key: "",
+            sources: Vec::new(),
+            tags: Vec::new(),
+        }],
+    );
+    let at = report
+        .windows(7)
+        .position(|window| window == [0, 0, 0, 4, 0, 5, 0])
+        .expect("empty key before integer second key")
+        + 1;
+    let mut tuple = vec![12, 0];
+    for word in [2_u32, 1, 7] {
+        tuple.extend(word.to_le_bytes());
+    }
+    report.splice(at..at + 2, tuple);
+    let member_len_at = report
+        .windows(6)
+        .position(|window| window == [3, 0, 2, 0, 0, 0])
+        .expect("member row header")
+        + row::BODY_LENGTH;
+    let new_len =
+        u32::from_le_bytes(report[member_len_at..member_len_at + 4].try_into().unwrap()) + 12;
+    report[member_len_at..member_len_at + 4].copy_from_slice(&new_len.to_le_bytes());
+    let reports = read_segment(&report);
+    assert_eq!(reports.unread, 0);
+    assert_eq!(
+        reports.read[0].members[&2].key,
+        ReportKey::Numbers(vec![1, 7])
+    );
+    assert_eq!(reports.read[0].members[&2].key.text(), None);
+}

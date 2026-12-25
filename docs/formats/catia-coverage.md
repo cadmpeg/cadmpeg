@@ -466,7 +466,9 @@ current levels require those matrices and representative fixtures.
   options.
 - A `Solid`, `GSMBiDim`, `GSMMonoDim`, or `GSMZeroDim` record transfers as stored
   geometry. It names the transferred body that the naming report gives as its
-  result (`catia.md` §7.7). A stored curve or point names no body.
+  result (`catia.md` §7.7), matching face tags, `cgm-edge:` wire-edge tags, and
+  `cgm-vertex:` free-vertex tags. A stored curve or point whose tags do not
+  transfer names no body.
 - Native camera programs and their associated catalogs remain retained native
   records. Camera names and view/capture field-class labels do not create design
   configurations, annotation ownership, capture membership, active TPS-view

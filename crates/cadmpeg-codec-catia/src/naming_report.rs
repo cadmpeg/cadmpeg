@@ -58,7 +58,7 @@ pub(crate) enum ReportKey {
     Text(String),
     Integer(u32),
     /// A list of integers.
-    Numbers,
+    Numbers(Vec<u32>),
 }
 
 impl ReportKey {
@@ -73,12 +73,15 @@ impl ReportKey {
         if value.is_empty() {
             return Some(Self::Integer(count));
         }
-        let count = usize::try_from(count).ok()?;
-        if value.remaining() == count {
+        let len = usize::try_from(count).ok()?;
+        if value.remaining() == len {
             let text = std::str::from_utf8(value.unread()).ok()?;
             return Some(Self::Text(text.to_owned()));
         }
-        (Some(value.remaining()) == count.checked_mul(4)).then_some(Self::Numbers)
+        (Some(value.remaining()) == len.checked_mul(4))
+            .then(|| words(&mut value, count))
+            .flatten()
+            .map(Self::Numbers)
     }
 
     /// The key as a label has it. `None` for a list of integers, which no
@@ -88,7 +91,7 @@ impl ReportKey {
             Self::None => Cow::Borrowed(""),
             Self::Text(key) => Cow::Borrowed(key),
             Self::Integer(key) => Cow::Owned(format!("*{key:X}")),
-            Self::Numbers => return None,
+            Self::Numbers(_) => return None,
         })
     }
 }
@@ -186,7 +189,7 @@ fn result(view: &mut View<'_>, version: u16) -> Option<ReportResult> {
     if version >= 10 {
         body.skip(1)?;
     }
-    let count = if version < 12 {
+    let count = if version < 11 {
         u32::from(body.u16_le()?)
     } else {
         body.u32_le()?
