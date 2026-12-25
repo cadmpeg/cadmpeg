@@ -698,36 +698,45 @@ impl<'ir> CurveChart<'ir> {
         ) {
             return Ok(t);
         }
-        let clamp = |value: f64| {
-            self.domain()
-                .map_or(value, |[lower, upper]| value.clamp(lower, upper))
-        };
+        let domain = self.domain();
+        let clamp = |value: f64| domain.map_or(value, |[lower, upper]| value.clamp(lower, upper));
         let mut last_span = None;
         let (mut cur_point, mut cur_tangent) =
             self.point_and_tangent_with_local(eval, t, &mut last_span)?;
-        let mut best = (cur_point.distance(point), t);
+        let mut residual = cur_point.vector_from(point);
+        let mut best_sq = residual.dot(residual);
+        let mut best_t = t;
         let mut current = t;
         for _ in 0..MAX_FOOT_POINT_STEPS {
             let speed = cur_tangent.dot(cur_tangent);
             if !speed.is_finite() || speed <= 0.0 {
                 break;
             }
-            let residual = cur_point.vector_from(point);
             let next = clamp(current - residual.dot(cur_tangent) / speed);
             if !next.is_finite() || next == current {
                 break;
             }
             let (next_point, next_tangent) =
                 self.point_and_tangent_with_local(eval, next, &mut last_span)?;
-            let distance = next_point.distance(point);
-            if distance >= best.0 {
+            let next_residual = next_point.vector_from(point);
+            let next_sq = next_residual.dot(next_residual);
+            let improved =
+                if best_sq.is_finite() && next_sq.is_finite() && (best_sq != 0.0 || next_sq != 0.0)
+                {
+                    next_sq < best_sq
+                } else {
+                    next_point.distance(point) < cur_point.distance(point)
+                };
+            if !improved {
                 break;
             }
-            best = (distance, next);
+            best_sq = next_sq;
+            best_t = next;
             current = next;
             cur_point = next_point;
             cur_tangent = next_tangent;
+            residual = next_residual;
         }
-        Ok(best.1)
+        Ok(best_t)
     }
 }

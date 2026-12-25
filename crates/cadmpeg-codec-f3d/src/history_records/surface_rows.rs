@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Plane, cylinder and cone rows of the faces of one historical state.
 
-use super::topology_rows::unique_rows;
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::{
+use super::fast_map::FastMap;
+use super::keyed_rows::unique_rows;
+use super::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalTopology,
 };

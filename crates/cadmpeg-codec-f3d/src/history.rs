@@ -104,7 +104,6 @@ pub(crate) mod sheet_metal;
 pub(crate) mod shell_walls;
 pub(crate) mod silhouette_cut;
 pub(crate) mod stored_bodies;
-pub(crate) mod surface_rows;
 mod topology_cache;
 mod treatment_index;
 pub(crate) mod trim_pieces;
