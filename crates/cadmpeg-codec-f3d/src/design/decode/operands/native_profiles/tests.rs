@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    charge_native_profiles, charge_unheld_profiles, members, unstated_sweep_profile_losses,
-    MemberRecords, SketchOperands,
+    charge_native_profiles, charge_unheld_profiles, unstated_sweep_profile_losses, MemberRecords,
+    SketchOperands,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
