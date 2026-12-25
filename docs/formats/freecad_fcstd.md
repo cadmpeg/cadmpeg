@@ -1010,7 +1010,9 @@ ends at 76.9530971 mm.
 
 Such a wall stays native, with the loss of the other walls and its own reason, where its edges are more
 than one, it has a gap, `kfactor` is not a number, no Body holds it, the plate has a curved face that is
-not the wall of a hole through the sheet, or the flat shape does not agree (open item SM-07).
+not the wall of a hole through the sheet, or the flat shape does not agree (open item SM-07). It also
+stays native where `baseObject` does not link the last member before it that can change the Body: the
+unfold states the flat shape of that state.
 
 ### Sheet metal base walls and folds
 
@@ -1064,14 +1066,16 @@ A fold whose line is on the bend of an unfolded wall before it in the Body is a 
 - The line runs along the bend on a face of the flat sheet, at the start, the middle, or the end of the
   bend zone.
 - `angle`, `radius`, and `kfactor` are those of the wall, and one wall is unfolded.
-- `baseObject` links the wall or a member between the wall and the fold.
+- `baseObject` links the wall or a member between the wall and the fold, and no member after that one
+  and before the fold can change the Body. A sketch, a datum, a binder, and a flat pattern cannot.
 - The stored shape has cylinders of radius `r` and `r + t` on the axis of the wall's bend.
 - The vertices of the stored shape are, within `1e-6` mm, those of the flat sheet folded back. A
   point at `m` from the start of the bend and `n` from the inner face stays in place for `m <= 0`. In the
   zone of length `z` it turns by `a m / z` about the axis at distance `r - n`. Beyond the zone it
   turns by `a` and moves `m - z` along the wall. Where a straight edge of the flat sheet crosses a limit of
-  the zone, the folded shape has a vertex. A curved edge that crosses a limit gives a vertex that this
-  comparison does not have, so that fold stays native.
+  the zone, the folded shape has a vertex. The comparison takes the same rule for a circular arc, of
+  which no stored file has one. A fold of a sheet whose other curves have their ends on both
+  sides of a limit stays native.
 
 With the bend above, a rectangular pocket from 7 mm before the start of the zone to 9 mm after it
 gives a refolded shape with 32 vertices, the 16 of the flat sheet and 16 at the limits of the zone. The
