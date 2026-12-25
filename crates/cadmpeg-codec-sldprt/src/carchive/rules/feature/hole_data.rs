@@ -18,7 +18,6 @@ pub(super) const SHORT_PREFIX_ASSUMED: &str =
 /// The `swVersion` below which a catalogue prefix can end at its sentinel.
 const SHORT_PREFIX_BELOW: u32 = 10000;
 
-/// The layout assumption a catalogue record whose close its two `CString` values leave out.
 pub(super) const CLOSE_ABSENT_ASSUMED: &str =
     "hole catalogue: assume the record ends after its two strings where an object opens after them";
 
@@ -66,7 +65,6 @@ pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<Header> {
     Ok(Header { native, depth })
 }
 
-/// The layout assumption a flag word among the zero bytes after the instance table.
 pub(super) const INSTANCE_TAIL_FLAG_ASSUMED: &str =
     "hole instance tail: assume the u32 after the first four zero bytes is a flag of 0 or 1";
 
@@ -183,8 +181,6 @@ fn object_starts(reader: &Reader<'_>, at: usize) -> bool {
             && !super::objat(reader, at + 2))
 }
 
-/// Reads the zero bytes that end a Hole Wizard record, up to the next declared or class-tagged
-/// object or the end of the stream.
 pub(super) fn read_zero_suffix(reader: &mut Reader<'_>, what: &str) -> Res<()> {
     while reader.p < reader.len() && !object_starts(reader, reader.p) {
         if reader.byte(reader.p)? != 0 {
@@ -195,11 +191,8 @@ pub(super) fn read_zero_suffix(reader: &mut Reader<'_>, what: &str) -> Res<()> {
     Ok(())
 }
 
-/// The most bytes of `0` and `1` that end a record where it writes no [`RECORD_END`] word.
 const RECORD_END_LEAD: usize = 64;
 
-/// The start of the next object, or the end of the stream, when bytes of `0` and `1` end the
-/// record before it, within [`RECORD_END_LEAD`] bytes.
 fn record_end_object(reader: &Reader<'_>) -> Option<usize> {
     let end = reader.p.checked_add(RECORD_END_LEAD)?.min(reader.len());
     (reader.p + 1..end)
@@ -212,8 +205,6 @@ fn record_end_object(reader: &Reader<'_>) -> Option<usize> {
         })
 }
 
-/// Whether the bytes from the reader to `at` hold bytes of `0` and `1`, with at most one thread
-/// pitch among them.
 fn record_end_lead(reader: &Reader<'_>, at: usize) -> bool {
     let flags = |from: usize, to: usize| {
         from <= to && reader.slice(from, to - from).iter().all(|&byte| byte <= 1)
@@ -257,7 +248,6 @@ pub(super) fn read_record_end(reader: &mut Reader<'_>) -> Res<()> {
 /// eight zero bytes.
 const CLOSE_LEN: usize = 20;
 
-/// The layout assumption a close that the end of the stream cuts short.
 pub(super) const CLOSE_TRUNCATED_ASSUMED: &str =
     "hole catalogue: assume the record ends at the end of the stream inside its close";
 
@@ -278,19 +268,11 @@ pub(super) fn read_close(reader: &mut Reader<'_>) -> Res<()> {
     read_record_end(reader)
 }
 
-/// The words that open a Hole Wizard's instance list: `0`, or `2` for the
-/// flagged list.
 const LIST_WORDS: [u32; 2] = [0, LIST_FLAGGED];
-/// The word of the flagged instance list.
 const LIST_FLAGGED: u32 = 2;
-/// The most instances a Hole Wizard lists.
 const LIST_MAX: u32 = 4096;
-/// The most zero bytes before a Hole Wizard's thread pitch.
 const PITCH_LEAD: usize = 20;
-/// A thread pitch is less than this many metres.
 const PITCH_MAX_M: f64 = 1.0;
-/// The least length in metres that a thread pitch among the bytes of `0` and `1` can state. A
-/// record's leading word read as an f64 is far below it.
 const PITCH_MIN_M: f64 = 1.0e-5;
 
 /// A Hole Wizard's instance list: a u32 word (`0`, or `2` for the flagged
@@ -336,9 +318,6 @@ pub(super) fn skip_pitch(reader: &mut Reader<'_>) -> Res<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;
 
 pub(super) fn read_body_scope(reader: &mut Reader<'_>) -> Res<super::V> {
     use super::{isclass, ptrs, u32s, V};

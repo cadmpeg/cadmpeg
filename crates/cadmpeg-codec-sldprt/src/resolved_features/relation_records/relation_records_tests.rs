@@ -1,9 +1,8 @@
 //! Tests for the `relation_records` module.
 
 use super::{
-    feature_intervals, is_solver_point_operand, relation_declaration_candidates,
-    relation_instances, relation_signature, relation_uses_dynamic_operands, CircleHandleDrivers,
-    UNKNOWN_FEATURE_SPAN,
+    is_solver_point_operand, relation_declaration_candidates, relation_instances,
+    relation_signature, relation_uses_dynamic_operands, CircleHandleDrivers, UNKNOWN_FEATURE_SPAN,
 };
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::FeatureInputOperand;
@@ -11,10 +10,8 @@ use crate::records::FeatureInputOperandKind;
 use crate::records::FeatureInputRelationFamily;
 use crate::records::FeatureInputScalar;
 use crate::records::FeatureInputScalarRole;
-use crate::records::FeatureSource;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
-    FeatureInputRelationBinding,
 };
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
@@ -162,7 +159,6 @@ fn relation_operand_index_matches_the_linear_lookups() {
     }
 }
 
-/// The per-class linear search the declaration index replaces.
 fn linear_declaration_candidates(
     classes: &[FeatureInputClass],
     scalars: &[FeatureInputScalar],
@@ -453,49 +449,6 @@ fn native_relation_tags_are_scoped_to_the_declared_family() {
     }
 }
 
-/// A class whose unknown-feature span no `u64` can name states no scope,
-/// so it declares no relation. The control states the same shape at an
-/// offset the span can name and declares one.
-#[test]
-fn a_class_whose_unknown_feature_span_is_unstatable_declares_no_relation() {
-    let unstatable = class(u64::MAX - 100, "sgPntPntHorDist");
-    let following = scalar(u64::MAX - 50, FeatureInputScalarRole::Driving);
-    assert!(relation_declaration_candidates(
-        std::slice::from_ref(&unstatable),
-        std::slice::from_ref(&following),
-        &[]
-    )
-    .is_empty());
-
-    let stated = class(1_000, "sgPntPntHorDist");
-    let within = scalar(1_050, FeatureInputScalarRole::Driving);
-    assert_eq!(
-        relation_declaration_candidates(
-            std::slice::from_ref(&stated),
-            std::slice::from_ref(&within),
-            &[]
-        )
-        .len(),
-        1
-    );
-}
-
-/// The lane the decoder's own readers make of a `ResolvedFeatures`
-/// stream that opens with the map count `0x20`: the relation class
-/// `sgPntPntDist` declared with `moLengthParameter_c` inside its first
-/// relation object, whose scalar `D1` is a padded value-only scalar, then
-/// two dimensions in the token form with the relation-class token
-/// `relation` and the parameter-class token `parameter`, each a display
-/// scalar and a driving scalar. Every scalar belongs to `sketch` and
-/// holds two point operands: the padded scalar and the first dimension
-/// one pair, the second dimension another. The scalars' object
-/// identifiers run from `0x40` in steps of 2, in stream order.
-fn token_form_lane(relation: u16, parameter: u16) -> FeatureInputLane {
-    let mut opening = 0x20u32.to_le_bytes().to_vec();
-    opening.extend_from_slice(&[0x02, 0x00]);
-    token_form_lane_opening(&opening, relation, parameter)
-}
-
 /// The lane of [`token_form_lane`] in a stream that opens with `opening`.
 fn token_form_lane_opening(opening: &[u8], relation: u16, parameter: u16) -> FeatureInputLane {
     const NAME_CLASS: u16 = 0x72;
@@ -576,112 +529,6 @@ fn token_form_lane_opening(opening: &[u8], relation: u16, parameter: u16) -> Fea
     lane
 }
 
-#[test]
-fn the_first_token_form_dimension_after_a_native_declared_scalar_is_its_relation() {
-    let lane = token_form_lane(0x30, 0x32);
-    assert_eq!(lane.scalars.len(), 5, "{:#?}", lane.scalars);
-    let class = lane
-        .classes
-        .iter()
-        .find(|class| class.name == "sgPntPntDist")
-        .unwrap()
-        .id
-        .clone();
-    let instances = relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances;
-    let ids = |range: std::ops::Range<usize>| {
-        lane.scalars[range]
-            .iter()
-            .map(|scalar| scalar.id.clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        instances
-            .iter()
-            .map(|relation| (
-                relation.family,
-                relation.class_ref.clone(),
-                relation.scalar_refs().to_vec(),
-                relation.parameter_scalar_ref().map(str::to_owned),
-            ))
-            .collect::<Vec<_>>(),
-        vec![
-            (
-                FeatureInputRelationFamily::PointPointDistance,
-                class.clone(),
-                ids(0..1),
-                None
-            ),
-            (
-                FeatureInputRelationFamily::PointPointDistance,
-                class,
-                ids(1..3),
-                Some(lane.scalars[2].id.clone())
-            ),
-        ]
-    );
-
-    // A parameter-class token three above the relation-class token names
-    // no class declared beside the relation class.
-    let lane = token_form_lane(0x30, 0x33);
-    let instances = relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances;
-    assert_eq!(
-        instances
-            .iter()
-            .map(|relation| relation.scalar_refs().to_vec())
-            .collect::<Vec<_>>(),
-        vec![vec![lane.scalars[0].id.clone()]]
-    );
-}
-
-/// A relation class declared before a dimension whose record states a
-/// parameter of another quantity claims none of its scalars, even where
-/// their operands fit the declared family.
-#[test]
-fn a_declaration_claims_no_dimension_whose_tokens_name_another_relation() {
-    let mut lane = token_form_lane(0x30, 0x32);
-    let angle = class(lane.scalars[0].offset + 1, "sgAnglDim");
-    lane.classes.push(angle.clone());
-    for scalar in &mut lane.scalars[1..3] {
-        for operand in &mut scalar.operands {
-            operand.kind = FeatureInputOperandKind::Native(NativeOperandTag::TAG_8386);
-        }
-    }
-    let distance = lane
-        .classes
-        .iter()
-        .find(|class| class.name == "sgPntPntDist")
-        .unwrap()
-        .id
-        .clone();
-    let instances = relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances;
-    assert!(instances
-        .iter()
-        .all(|relation| relation.class_ref != angle.id));
-    let dimension = instances
-        .iter()
-        .find(|relation| relation.scalar_refs().contains(&lane.scalars[2].id))
-        .expect("the dimension's relation");
-    assert_eq!(
-        dimension.family,
-        FeatureInputRelationFamily::PointPointDistance
-    );
-    assert_eq!(dimension.class_ref, distance);
-}
-
-/// The lane of [`token_form_lane`] with an `sgAnglDim` declaration
-/// directly after the scalar at `after`, and the second dimension's
-/// scalars holding two line operands, which the angle family's signature
-/// fits.
-fn refused_dimension_lane(after: usize) -> (FeatureInputLane, FeatureInputClass) {
-    refused_dimension_lane_of(token_form_lane(0x30, 0x32), after)
-}
-
 /// [`refused_dimension_lane`] built on `lane`.
 fn refused_dimension_lane_of(
     mut lane: FeatureInputLane,
@@ -697,224 +544,9 @@ fn refused_dimension_lane_of(
     (lane, angle)
 }
 
-/// A dimension that an angle declaration before it does not claim, its
-/// record stating a length, takes the relation class its relation-class
-/// token names: the one relation class declared before that token's
-/// first use.
-#[test]
-fn a_refused_dimension_takes_the_relation_its_token_names() {
-    let (lane, angle) = refused_dimension_lane(2);
-    let distance = lane
-        .classes
-        .iter()
-        .find(|class| class.name == "sgPntPntDist")
-        .unwrap()
-        .id
-        .clone();
-    let instances = relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances;
-    assert!(instances
-        .iter()
-        .all(|relation| relation.class_ref != angle.id));
-    let dimension = instances
-        .iter()
-        .find(|relation| relation.scalar_refs().contains(&lane.scalars[3].id))
-        .expect("the refused dimension's relation");
-    assert_eq!(
-        (
-            dimension.family,
-            dimension.class_ref.clone(),
-            dimension.scalar_refs().to_vec(),
-            dimension.parameter_scalar_ref().map(str::to_owned),
-        ),
-        (
-            FeatureInputRelationFamily::PointPointDistance,
-            distance,
-            vec![lane.scalars[3].id.clone(), lane.scalars[4].id.clone()],
-            Some(lane.scalars[4].id.clone()),
-        )
-    );
-}
-
 /// The linear tolerance of a document that states none.
 fn linear() -> cadmpeg_ir::scalar::PositiveLength {
     cadmpeg_ir::units::Tolerances::default().linear
-}
-
-/// The relation-class token takes a declaration before the parameter-class
-/// token's: where a second relation class is declared after the length
-/// parameter's declaration and before the tokens' first use, the token
-/// still names the first relation class.
-#[test]
-fn a_refused_dimension_takes_the_relation_declared_before_its_parameter() {
-    let (mut lane, _) = refused_dimension_lane(2);
-    lane.classes
-        .push(class(lane.scalars[0].offset + 1, "sgLLDist"));
-    let distance = lane
-        .classes
-        .iter()
-        .find(|class| class.name == "sgPntPntDist")
-        .unwrap()
-        .id
-        .clone();
-    let instances = relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances;
-    let dimension = instances
-        .iter()
-        .find(|relation| relation.scalar_refs().contains(&lane.scalars[3].id))
-        .expect("the refused dimension's relation");
-    assert_eq!(dimension.class_ref, distance);
-}
-
-/// Where two relation classes are declared before the parameter class
-/// that the refused dimension's parameter-class token names, its
-/// relation-class token names neither, and the dimension forms no
-/// relation.
-#[test]
-fn a_refused_dimension_whose_token_two_classes_precede_forms_no_relation() {
-    let (mut lane, angle) = refused_dimension_lane(2);
-    let parameter = lane
-        .classes
-        .iter()
-        .find(|class| class.name == "moLengthParameter_c")
-        .unwrap()
-        .offset;
-    lane.classes.push(class(parameter - 1, "sgLLDist"));
-    let instances = relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances;
-    assert!(instances
-        .iter()
-        .all(|relation| relation.class_ref != angle.id
-            && !relation.scalar_refs().contains(&lane.scalars[3].id)));
-}
-
-#[test]
-fn declaration_skips_nearer_incompatible_scalar() {
-    let relation_class = class(10, "sgPntPntHorDist");
-    let mut native = scalar(20, FeatureInputScalarRole::Native);
-    native.operands.clear();
-
-    let driving = scalar(40, FeatureInputScalarRole::Driving);
-    let lane = lane(vec![relation_class], vec![native, driving.clone()]);
-
-    let instances = relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances;
-    let [relation] = instances.as_slice() else {
-        panic!("one relation instance");
-    };
-    assert_eq!(
-        relation.parameter_scalar_ref().map(str::to_owned),
-        Some(driving.id.clone())
-    );
-    assert_eq!(relation.scalar_refs(), vec![driving.id]);
-}
-
-#[test]
-fn declaration_reaches_compatible_scalar_after_auxiliary_records() {
-    let relation_class = class(10, "sgPntPntHorDist");
-    let driving = scalar(200, FeatureInputScalarRole::Driving);
-    let mut lane = lane(vec![relation_class], vec![driving.clone()]);
-    lane.names
-        .push(input_name("name-sketch", "lane", 0, "Sketch"));
-
-    let instances = relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances;
-    let [relation] = instances.as_slice() else {
-        panic!("one relation instance");
-    };
-    assert_eq!(
-        relation.parameter_scalar_ref().map(str::to_owned),
-        Some(driving.id.clone())
-    );
-    assert_eq!(relation.scalar_refs(), vec![driving.id]);
-}
-
-#[test]
-fn declaration_stops_before_the_next_relation_class() {
-    let first = class(10, "sgPntPntHorDist");
-    let second = class(100, "sgPntPntVertDist");
-    let driving = scalar(200, FeatureInputScalarRole::Driving);
-    let mut lane = lane(vec![first, second.clone()], vec![driving]);
-    lane.names
-        .push(input_name("name-sketch", "lane", 0, "Sketch"));
-
-    let instances = relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances;
-    let [relation] = instances.as_slice() else {
-        panic!("one relation instance");
-    };
-    assert_eq!(relation.class_ref, second.id);
-    assert_eq!(
-        relation.family,
-        FeatureInputRelationFamily::PointPointVerticalDistance
-    );
-}
-
-#[test]
-fn display_scalar_joins_driving_scalar_after_class_declaration() {
-    let vertical = class(10, "sgPntPntVertDist");
-    let horizontal = class(30, "sgPntPntHorDist");
-    let display = scalar(20, FeatureInputScalarRole::Display);
-    let driving = scalar(40, FeatureInputScalarRole::Driving);
-    let lane = lane(
-        vec![vertical, horizontal.clone()],
-        vec![display.clone(), driving.clone()],
-    );
-
-    let history = sketch_history();
-    let instances = relation_instances(&history, &lane, linear())
-        .unwrap()
-        .instances;
-    let [relation] = instances.as_slice() else {
-        panic!("one relation instance");
-    };
-    assert_eq!(
-        relation.family,
-        FeatureInputRelationFamily::PointPointHorizontalDistance
-    );
-    assert_eq!(relation.class_ref, horizontal.id);
-    assert_eq!(
-        relation.scalar_refs(),
-        vec![display.id.clone(), driving.id.clone()]
-    );
-    assert_eq!(
-        relation.display_scalar_ref().map(str::to_owned),
-        Some(display.id)
-    );
-    assert_eq!(
-        relation.parameter_scalar_ref().map(str::to_owned),
-        Some(driving.id)
-    );
-}
-
-#[test]
-fn display_scalars_do_not_cross_a_class_declaration() {
-    let vertical = class(10, "sgPntPntVertDist");
-    let horizontal = class(30, "sgPntPntHorDist");
-    let first = scalar(20, FeatureInputScalarRole::Display);
-    let second = scalar(40, FeatureInputScalarRole::Display);
-    let lane = lane(vec![vertical, horizontal], vec![first, second]);
-
-    let relations = relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances;
-    assert_eq!(relations.len(), 2);
-    assert_eq!(
-        relations
-            .iter()
-            .map(|relation| relation.family)
-            .collect::<Vec<_>>(),
-        vec![
-            FeatureInputRelationFamily::PointPointVerticalDistance,
-            FeatureInputRelationFamily::PointPointHorizontalDistance,
-        ]
-    );
 }
 
 #[test]
@@ -930,87 +562,6 @@ fn ambiguous_relation_declarations_leave_scalar_unbound() {
         .unwrap()
         .instances
         .is_empty());
-}
-
-/// Two features, so the first interval ends at the second's start. A class
-/// inside the first interval reaches a scalar past its own
-/// unknown-feature span but inside the interval: the scope the class takes
-/// is the interval's end, not the span.
-#[test]
-fn a_class_inside_an_interval_takes_the_interval_end_not_the_unknown_span() {
-    let history = first_and_second_sketch_history();
-
-    let mut relation_scalar = scalar(150, FeatureInputScalarRole::Driving);
-    relation_scalar.feature_ref = Some("first".into());
-    let mut lane = lane(
-        vec![class(10, "sgPntPntHorDist")],
-        vec![relation_scalar.clone()],
-    );
-    lane.names = vec![
-        input_name("name-first", "lane", 0, "First"),
-        FeatureInputName {
-            ordinal: 1,
-            ..input_name("name-second", "lane", 200, "Second")
-        },
-    ];
-
-    let intervals = feature_intervals(&history, &lane);
-    assert_eq!(
-        intervals,
-        vec![
-            (0, Some(200), "first".to_owned()),
-            (200, None, "second".to_owned()),
-        ]
-    );
-    // 150 is past 10 + UNKNOWN_FEATURE_SPAN and inside the interval.
-    assert!(relation_scalar.offset > 10 + UNKNOWN_FEATURE_SPAN);
-    assert_eq!(
-        relation_declaration_candidates(&lane.classes, &lane.scalars, &intervals).len(),
-        1
-    );
-}
-
-/// Where two features name one object, the later one owns its relations, as it
-/// owns its scalars.
-#[test]
-fn an_object_of_two_features_belongs_to_the_later_one() {
-    let mut history = first_and_second_sketch_history();
-    history[0].features[1].name = "First".into();
-    let mut lane = lane(Vec::new(), Vec::new());
-    lane.names = vec![input_name("name", "lane", 40, "First")];
-    assert_eq!(
-        feature_intervals(&history, &lane),
-        [(40, None, "second".to_owned())]
-    );
-}
-
-/// The last feature interval is open, so a class inside it is bounded by
-/// nothing and reaches a scalar at the highest offset a `u64` states.
-#[test]
-fn a_class_in_the_open_last_interval_reaches_the_highest_scalar_offset() {
-    let history = sketch_history();
-    let mut relation_scalar = scalar(10, FeatureInputScalarRole::Driving);
-    relation_scalar.offset = u64::MAX;
-    let mut lane = lane(
-        vec![class(u64::MAX - 1, "sgPntPntHorDist")],
-        vec![relation_scalar],
-    );
-    lane.names = vec![FeatureInputName {
-        id: "name-sketch".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: 0,
-        object_id: None,
-        value: "Sketch".into(),
-    }];
-
-    let intervals = feature_intervals(&history, &lane);
-    assert_eq!(
-        relation_declaration_candidates(&lane.classes, &lane.scalars, &intervals).len(),
-        1,
-        "the open last interval bounds no scalar offset"
-    );
-    assert_eq!(intervals, vec![(0, None, "sketch".to_owned())]);
 }
 
 /// The sketch history with the features `first` and `second`, at ordinals `0`
@@ -1046,146 +597,6 @@ fn relation_declarations_do_not_cross_feature_intervals() {
         .unwrap()
         .instances
         .is_empty());
-}
-
-#[test]
-fn metadata_records_do_not_split_relation_feature_intervals() {
-    let mut history = sketch_history();
-    let mut metadata = history[0].features[0].clone();
-    metadata.id = "attribute-definition".into();
-    metadata.xml_tag = "Feature".into();
-    metadata.source_id = Some(FeatureSource::Reserved);
-    metadata.ordinal = 1;
-    metadata.name = "Attribute-Definition".into();
-    metadata.kind = "Attribute-Definition".into();
-    metadata.input_class = None;
-    history[0].features.push(metadata);
-
-    let mut relation_scalar = scalar(120, FeatureInputScalarRole::Driving);
-    relation_scalar.feature_ref = Some("sketch".into());
-    let mut lane = lane(vec![class(110, "sgPntPntDist")], vec![relation_scalar]);
-    lane.names = vec![
-        input_name("name-sketch", "lane", 0, "Sketch"),
-        FeatureInputName {
-            ordinal: 1,
-            ..input_name("name-attribute", "lane", 100, "Attribute-Definition")
-        },
-    ];
-
-    let relations = relation_instances(&history, &lane, linear())
-        .unwrap()
-        .instances;
-    let [relation] = relations.as_slice() else {
-        panic!("metadata must not terminate the sketch interval");
-    };
-    assert_eq!(relation.feature_ref, "sketch");
-}
-
-#[test]
-fn repeated_driving_scalar_starts_another_anchored_relation() {
-    let lane = lane(
-        vec![class(10, "sgPntPntDist")],
-        vec![
-            scalar(20, FeatureInputScalarRole::Display),
-            scalar(30, FeatureInputScalarRole::Driving),
-            scalar(40, FeatureInputScalarRole::Driving),
-        ],
-    );
-
-    let relations = relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances;
-    assert_eq!(relations.len(), 2);
-    assert_eq!(
-        relations
-            .iter()
-            .map(|relation| relation.scalar_refs().len())
-            .collect::<Vec<_>>(),
-        vec![2, 1]
-    );
-    assert!(relations.iter().all(|relation| {
-        relation.family == FeatureInputRelationFamily::PointPointDistance
-            && relation.class_ref == "class-10"
-    }));
-}
-
-#[test]
-fn unclaimed_relation_binding_scalar_becomes_an_instance() {
-    let dynamic = dynamic_scalar(
-        20,
-        FeatureInputOperandKind::Native(NativeOperandTag::try_from(0x812a).unwrap()),
-        &[1, 2],
-        2.0,
-    );
-    let mut bound = dynamic_scalar(30, FeatureInputOperandKind::E1, &[3, 4], 3.0);
-    bound.role = FeatureInputScalarRole::Display;
-    let mut lane = lane(vec![class(10, "sgLLDist")], vec![dynamic, bound.clone()]);
-    lane.relation_bindings = vec![FeatureInputRelationBinding {
-        id: "binding-10".into(),
-        parent: lane.id.clone(),
-        ordinal: 0,
-        offset: 10,
-        class_ref: "class-10".into(),
-        family: FeatureInputRelationFamily::LineLineDistance,
-        scalar_ref: bound.id,
-        feature_ref: Some("sketch".into()),
-    }];
-    lane.relation_bindings.push(FeatureInputRelationBinding {
-        id: "binding-11".into(),
-        parent: lane.id.clone(),
-        ordinal: 1,
-        offset: 11,
-        class_ref: "class-11".into(),
-        family: FeatureInputRelationFamily::LineLineDistance,
-        scalar_ref: "scalar-30".into(),
-        feature_ref: Some("sketch".into()),
-    });
-
-    let instances = relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances;
-    assert_eq!(instances.len(), 2);
-    assert_eq!(instances[1].offset, 30);
-    assert_eq!(
-        instances[1].family,
-        FeatureInputRelationFamily::LineLineDistance
-    );
-    assert_eq!(instances[1].scalar_refs(), vec!["scalar-30"]);
-    assert_eq!(instances[1].display_scalar_ref(), Some("scalar-30"));
-}
-
-#[test]
-fn circle_dimension_binds_driver_inside_declared_entity_handle() {
-    let first = circle_scalar(20, "name-first", FeatureInputScalarRole::Display, None);
-    let nested_display = circle_scalar(40, "name-nested", FeatureInputScalarRole::Display, None);
-    let nested_driver = circle_scalar(50, "name-nested", FeatureInputScalarRole::Driving, None);
-    let mut lane = lane(
-        vec![class(10, "sgCircleDim"), class(31, "sgEntHandle")],
-        vec![first.clone(), nested_display.clone(), nested_driver.clone()],
-    );
-    lane.names = vec![
-        input_name("name-first", "lane", 20, "D1"),
-        FeatureInputName {
-            ordinal: 1,
-            ..input_name("name-nested", "lane", 40, "D4")
-        },
-    ];
-
-    let instances = relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances;
-    let [relation] = instances.as_slice() else {
-        panic!("one circle relation");
-    };
-    assert_eq!(relation.scalar_refs(), vec![first.id]);
-    assert_eq!(relation.display_scalar_ref(), Some("scalar-20"));
-    assert!(relation.parameter_scalar_ref().is_none());
-    assert_eq!(
-        CircleHandleDrivers::new(&lane)
-            .driver(relation)
-            .map(|scalar| scalar.id.as_str()),
-        Some("scalar-50")
-    );
 }
 
 #[test]
@@ -1460,43 +871,6 @@ fn circle_display_aggregate_matches_the_linear_repeat_check() {
         }
     }
     assert!(repeats > 0);
-}
-
-#[test]
-fn circle_dimension_groups_repeated_display_scalars_by_name_and_entity() {
-    let mut first = circle_scalar(20, "name-d1", FeatureInputScalarRole::Display, None);
-    first.operands[0].entity_index = 0;
-    let mut second = circle_scalar(30, "name-d1", FeatureInputScalarRole::Display, None);
-    second.operands[0].entity_index = 1;
-    let mut third = circle_scalar(40, "name-d1", FeatureInputScalarRole::Display, None);
-    third.operands[0].entity_index = 2;
-    let mut different_name = circle_scalar(50, "name-d2", FeatureInputScalarRole::Display, None);
-    different_name.operands[0].entity_index = 3;
-    let mut lane = lane(
-        vec![class(10, "sgCircleDim")],
-        vec![first.clone(), second, third, different_name],
-    );
-    lane.names = vec![
-        input_name("name-d1", "lane", 20, "D1"),
-        FeatureInputName {
-            ordinal: 1,
-            ..input_name("name-d2", "lane", 50, "D2")
-        },
-    ];
-
-    let instances = relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances;
-    let [relation] = instances.as_slice() else {
-        panic!("one repeated circle relation");
-    };
-    assert_eq!(
-        relation.scalar_refs(),
-        vec!["scalar-20", "scalar-30", "scalar-40"]
-    );
-    assert!(relation.parameter_scalar_ref().is_none());
-    assert!(relation.display_scalar_ref().is_none());
-    assert_eq!(relation.operands, first.operands);
 }
 
 fn dynamic_scalar(

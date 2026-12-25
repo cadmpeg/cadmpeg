@@ -6,19 +6,14 @@ use cadmpeg_core::decode::View;
 use crate::layout::stored_identity_header as header;
 use crate::layout::stored_identity_time as tail;
 
-/// The byte before the identity of an entity in a name.
 const ENTITY_NAME: u8 = 0x09;
 
-/// An entity of a document, named by the document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StoredIdentity<'a> {
     pub(crate) document: [u8; 16],
     /// Counted names, the outermost first.
     names: &'a [u8],
-    /// The identity states the application that wrote it. It then names an
-    /// entity of another container of the same document.
     pub(crate) in_document: bool,
-    /// The time of the document, in seconds since 1970-01-01.
     pub(crate) time: Option<u32>,
 }
 
@@ -49,13 +44,11 @@ impl<'a> StoredIdentity<'a> {
         })
     }
 
-    /// The name of the entity. `None` where the identity counts several.
     pub(crate) fn name(&self) -> Option<&'a [u8]> {
         let (name, rest) = counted(self.names)?;
         rest.is_empty().then_some(name)
     }
 
-    /// The entity that the name states by its identity.
     pub(crate) fn entity(&self) -> Option<u32> {
         match self.name()? {
             [ENTITY_NAME, identity @ ..] if identity.len() == 4 => View::u32_le_at(identity, 0),

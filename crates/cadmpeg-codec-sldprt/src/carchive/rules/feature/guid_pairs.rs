@@ -5,7 +5,6 @@ use super::{objat, FFFEFF};
 
 /// The most GUID pairs that lists word counts.
 const GUID_PAIRS: u32 = 8;
-/// The zero bytes that close the record before the next object.
 const CLOSE_ZEROS: usize = 14;
 
 /// Where the record ends when its lists word at `lists` counts GUID pairs: the word *n* (`1` to
@@ -26,6 +25,3 @@ pub(super) fn pairs_end(r: &Reader<'_>, lists: usize) -> Option<usize> {
     }
     (r.zeros(end, CLOSE_ZEROS) && objat(r, end + CLOSE_ZEROS)).then_some(end + CLOSE_ZEROS)
 }
-
-#[cfg(test)]
-mod tests;

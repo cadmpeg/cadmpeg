@@ -20,7 +20,6 @@ fn cylinder(radius: f64) -> SurfaceGeometry {
     )
 }
 
-/// The store of one cylinder whose `+y` face names `radius` by its tag.
 fn bound_to(radius: f64) -> PointRunModel {
     let mut store = CylinderStore::new([0.0; 3]);
     store.freeform_side = true;

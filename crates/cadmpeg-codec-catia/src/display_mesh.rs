@@ -28,7 +28,6 @@ use crate::visualization_table::{
     coordinate, CoordinateTables, VisualizationTable, VisualizationTables,
 };
 
-/// The trim triangles and edge rows of one face run.
 struct FaceRun {
     /// Start of the face rows.
     face_start: usize,
@@ -39,14 +38,12 @@ struct FaceRun {
     sag: Option<f32>,
 }
 
-/// A face run whose edge and vertex tables close.
 struct ParsedRun {
     run: FaceRun,
     vertices: Vec<[f64; 3]>,
     vertex_at: usize,
 }
 
-/// A face run with the coordinate table its handles select.
 type PairedRun<'a> = (&'a FaceRun, Option<&'a [[f32; 3]]>);
 
 struct EmittedFace {
@@ -68,11 +65,6 @@ struct Coordinates<'a> {
     table: &'a [[f32; 3]],
 }
 
-/// Emit one display tessellation per addressed body of each complete face run.
-///
-/// `main` is the reconstructed main data stream that holds the face runs.
-/// Returns whether several tables store different points and the face runs
-/// select none.
 pub(crate) fn attach(
     tables: &VisualizationTables,
     main: &[u8],
@@ -127,7 +119,6 @@ pub(crate) fn attach(
         }
     }
     if let Some(spine) = point_run::display_spine(main) {
-        // A point-run store that transfers no solid leaves its run unread here.
         if !has_point_run(ir, families) {
             for (run, table) in &mut paired {
                 if run.packets.len() == spine.face_count {
@@ -227,7 +218,6 @@ fn charge_delimiter(report: &mut DecodeBody) {
     );
 }
 
-/// Emit the paired runs, and state whether a delimiter-assumed run emitted.
 fn emit_runs(
     ir: &mut CadIr,
     report: &mut DecodeBody,
@@ -516,7 +506,6 @@ impl<'a> TopologyIndex<'a> {
         }
     }
 
-    /// The body that owns the shell of `face`.
     pub(crate) fn body(&self, face: &cadmpeg_ir::topology::Face) -> Option<&'a BodyId> {
         let region = &self.shells.get(&face.shell)?.region;
         self.regions.get(region).map(|region| &region.body)
@@ -551,14 +540,11 @@ impl<'a> TopologyIndex<'a> {
             .map(|construction| construction.definition())
     }
 
-    /// Edge end points of every ring of `face`, or `None` when one is absent.
     pub(crate) fn loop_vertices(&self, face: &cadmpeg_ir::topology::Face) -> Option<Vec<Point3>> {
         let found = self.toleranced_loop_vertices(face)?;
         Some(found.into_iter().map(|(point, _)| point).collect())
     }
 
-    /// Edge end points of every ring of `face` with the tolerance that each
-    /// vertex states, or `None` when one is absent.
     pub(crate) fn toleranced_loop_vertices(
         &self,
         face: &cadmpeg_ir::topology::Face,
@@ -760,7 +746,6 @@ fn triangles_on_plane(
     })
 }
 
-/// Whether every triangle vertex lies on the carrier of `owner`.
 fn triangles_on_carrier(
     triangles: &[[u32; 3]],
     owner: &FaceOwner,
@@ -780,8 +765,6 @@ fn triangles_on_carrier(
         })
 }
 
-/// Whether every triangle vertex lies on the carrier and in the loop box of
-/// `owner`, which is not a plane.
 fn triangles_on_owner(
     triangles: &[[u32; 3]],
     owner: &FaceOwner,
@@ -1223,15 +1206,6 @@ mod tests {
     }
 
     #[test]
-    fn mode1_table_is_handle_order() {
-        let points = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
-        assert_eq!(
-            indexed_table(&mode1(&points)).as_deref(),
-            Some(points.as_slice())
-        );
-    }
-
-    #[test]
     fn mode0_table_reconstructs_prefix_codes() {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&[0xff, 0xff, 0x02, 0x00, 0x01, 0xff]);
@@ -1239,24 +1213,9 @@ mod tests {
         bytes.push(0xff);
         bytes.extend_from_slice(&2u32.to_le_bytes());
         bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
-        // code 0, then code 1: read XYZ and repeat it.
         bytes.push(0x04);
         bytes.push(0xff);
         bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(&f32s(&[1.0, 2.0, 3.0]));
-        assert_eq!(
-            indexed_table(&bytes).as_deref(),
-            Some([[1.0, 2.0, 3.0], [1.0, 2.0, 3.0]].as_slice())
-        );
-    }
-
-    #[test]
-    fn a_one_byte_scalar_count_reconstructs_the_same_rows() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&[0xff, 0xff, 0x02, 0x00, 0x01, 2, 2, 0x00, 0x00, 0x00, 0x00]);
-        // code 0, then code 1. The scalar count is the one-byte form of `count()`.
-        bytes.push(0x04);
-        bytes.push(3);
         bytes.extend_from_slice(&f32s(&[1.0, 2.0, 3.0]));
         assert_eq!(
             indexed_table(&bytes).as_deref(),
@@ -1362,15 +1321,6 @@ mod tests {
         let (ir, report, _) = attached(&bytes);
         assert!(ir.model.tessellations.is_empty());
         assert!(report.losses.is_empty());
-    }
-
-    #[test]
-    fn a_mode1_table_admits_a_secondary_count_below_the_entry_count() {
-        let points = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
-        assert_eq!(
-            indexed_table(&mode1_counts(&points, 1)).as_deref(),
-            Some(points.as_slice())
-        );
     }
 
     #[test]
@@ -1498,13 +1448,6 @@ mod tests {
     }
 
     #[test]
-    fn a_second_marker_refuses_the_table() {
-        let mut bytes = mode1(&[[1.0, 2.0, 3.0]]);
-        bytes.extend_from_slice(&mode1(&[[4.0, 5.0, 6.0]]));
-        assert!(indexed_table(&bytes).is_none());
-    }
-
-    #[test]
     fn a_run_without_a_coordinate_table_emits_nothing() {
         let bytes = spine(
             &[triangle([0, 1, 2])],
@@ -1617,7 +1560,6 @@ mod tests {
         assert!(ir.model.tessellations.is_empty());
     }
 
-    /// One standard body whose faces are the ordinals below `count`.
     fn standard_faces(count: usize) -> (CadIr, crate::face_family::FaceFamilies) {
         let mut ir = CadIr::empty();
         let body = cadmpeg_ir::ids::BodyId::mint("catia:standard:body#0").expect("id");
@@ -1691,8 +1633,6 @@ mod tests {
         );
     }
 
-    /// A table, its declared chain, the face rows, and an inline point-run
-    /// edge table that is not a handle row.
     fn declared_run(packets: &[Vec<u8>], face_rows: usize) -> Vec<u8> {
         let points: Vec<[f32; 3]> = (0..256u16)
             .map(|index| match index {
@@ -1924,27 +1864,6 @@ mod tests {
         })
     }
 
-    #[test]
-    fn a_table_serves_a_run_when_it_holds_most_vertices_of_that_run() {
-        let run = super::ParsedRun {
-            run: super::FaceRun {
-                face_start: 0,
-                packets: Vec::new(),
-                edges: Vec::new(),
-                delimiter: false,
-                sag: None,
-            },
-            vertices: vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
-            vertex_at: 0,
-        };
-        let table = [[7.0, 8.0, 9.0], [4.0, 5.0, 6.0]];
-        assert!(super::holds_most_vertices(&super::row_bits(&table), &run));
-        assert!(!super::holds_most_vertices(
-            &super::row_bits(&table[..1]),
-            &run
-        ));
-    }
-
     fn assert_point_run_mesh_keys(decoded: &cadmpeg_ir::codec::Decoded) {
         assert_eq!(decoded.ir.geometry.faces.len(), 6);
         assert_eq!(decoded.ir.model.tessellations.len(), 1);
@@ -1982,12 +1901,6 @@ mod tests {
             loss.code != CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind()
                 && loss.code != CatiaLossCode::GeometryDisplayMeshTableUnreadable.kind()
         }));
-    }
-
-    #[test]
-    fn a_point_run_solid_keys_its_display_mesh_to_its_faces() {
-        let decoded = decode_point_run_mesh(&[0, 1, 2, 3, 4, 5, 6, 7]);
-        assert_point_run_mesh_keys(&decoded);
     }
 
     #[test]

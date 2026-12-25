@@ -2,6 +2,7 @@
 //! The bodies that only the partition of a configuration that is not active
 //! holds: an evaluation states them, or they leave the geometry with a loss.
 
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Cursor;
 
@@ -26,8 +27,6 @@ fn decoded(source: Vec<u8>) -> CadIr {
     ir
 }
 
-/// The geometry of two partitions, `Config-0` and `Config-1`, one body each,
-/// with a root definition that lists the first body, the active one.
 fn two_partitions() -> (CadIr, BodyId, BodyId) {
     let mut ir = decoded(sldprt_with_colliding_sites());
     let [active, stored] = ir
@@ -40,7 +39,7 @@ fn two_partitions() -> (CadIr, BodyId, BodyId) {
         .expect("one body per partition");
     ir.model.product_definitions.clear();
     let mut root = ProductDefinition::root(
-        ProductDefinitionId::mint("sldprt:model:product-definition#root").unwrap(),
+        mint::<ProductDefinitionId>("sldprt:model:product-definition#root"),
         ExternalDocument::default(),
     );
     root.bodies = vec![active.clone()];
@@ -100,7 +99,7 @@ fn a_stored_body_that_no_evaluation_states_leaves_the_geometry_with_a_loss() {
 fn a_stored_body_that_an_evaluation_states_is_retired_without_a_second_loss() {
     let (mut ir, active, stored) = two_partitions();
     let ctx = service_decode_context();
-    let configuration = ConfigurationId::mint("sldprt:model:configuration#7:1").unwrap();
+    let configuration = mint::<ConfigurationId>("sldprt:model:configuration#7:1");
     let retired = crate::design_v11::states::unstated_records(
         &ctx,
         &ir.geometry,
@@ -202,7 +201,7 @@ fn a_stored_body_that_an_evaluation_holds_leaves_without_an_unstated_loss() {
     use cadmpeg_ir::design::refs::{Evaluated, Position};
 
     let (mut ir, active, stored) = two_partitions();
-    let configuration = ConfigurationId::mint("sldprt:model:configuration#7:1").unwrap();
+    let configuration = mint::<ConfigurationId>("sldprt:model:configuration#7:1");
     let records = cadmpeg_ir::document::Topology {
         bodies: ir
             .geometry
@@ -214,12 +213,12 @@ fn a_stored_body_that_an_evaluation_holds_leaves_without_an_unstated_loss() {
         ..Default::default()
     };
     ir.design.evaluations.push(Evaluation {
-        id: EvaluationId::mint("sldprt:model:evaluation#7:1").unwrap(),
+        id: mint::<EvaluationId>("sldprt:model:evaluation#7:1"),
         scope: ir.model.product_definitions[0].id.clone(),
         configuration: Some(configuration.clone()),
-        of: Evaluated::State(Position::Start(
-            ContainerId::mint("sldprt:model:container#timeline").unwrap(),
-        )),
+        of: Evaluated::State(Position::Start(mint::<ContainerId>(
+            "sldprt:model:container#timeline",
+        ))),
         status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,

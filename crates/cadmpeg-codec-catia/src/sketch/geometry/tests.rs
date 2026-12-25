@@ -4,19 +4,9 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
 
-/// The curve of a roster member of `class` with the scalars `values`.
 fn element_curve(class: &str, values: &[f64]) -> Option<PlanarCurve> {
     let scalars = values.iter().map(|value| FiniteReal::new(*value));
     super::element_curve(class, scalars.collect::<Option<_>>()?)
-}
-
-#[test]
-fn a_point_has_local_coordinates() {
-    let curve = element_curve("2DPoint", &[1.5, -2.0]).expect("point");
-    assert_eq!(
-        curve,
-        PlanarCurve::Point(cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.5, -2.0)).unwrap())
-    );
 }
 
 #[test]

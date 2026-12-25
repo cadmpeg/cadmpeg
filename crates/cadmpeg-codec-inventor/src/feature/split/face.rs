@@ -107,7 +107,6 @@ pub(super) fn definition<'a>(
     })
 }
 
-/// Whether the face collection lists more than one item.
 pub(super) fn count_assumed(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> bool {
     crate::feature::references(source, 2, PmDcFeatureReferenceFamily::FaceCollection, index)
         .is_some_and(|items| items.references().len() > 1)

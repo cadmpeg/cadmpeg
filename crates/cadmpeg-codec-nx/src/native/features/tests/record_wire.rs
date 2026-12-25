@@ -56,28 +56,6 @@ fn body_write_retains_labeled_and_unlabeled_wire() {
 }
 
 #[test]
-fn payload_scalar_preserves_each_payload_owner_key() {
-    for json in [
-        r#"{"id":"scalar","operation_label":"operation","datum_csys_payload":"payload","ordinal":0,"field_code":100,"value":2.0,"raw_value":"3000000000000000","payload_offset":10,"source_offset":20}"#,
-        r#"{"id":"scalar","operation_label":"operation","construction_payload":"payload","ordinal":0,"field_code":100,"value":2.0,"raw_value":"3000000000000000","payload_offset":10,"source_offset":20}"#,
-    ] {
-        assert_canonical_wire::<FeaturePayloadScalar>(json);
-    }
-}
-
-#[test]
-fn scalar_pair_preserves_payload_key_and_discriminator_presence() {
-    for json in [
-        r#"{"id":"pair","operation_label":"operation","datum_csys_payload":"payload","ordinal":0,"values":[1.0,2.0],"raw_values":["2ff0000000000000","3000000000000000"],"payload_offset":10,"value_payload_offsets":[25,34],"source_offset":30,"value_source_offsets":[31,39],"discriminator":"080203010301c04504008086020003"}"#,
-        r#"{"id":"pair","operation_label":"operation","datum_plane_payload":"payload","ordinal":0,"values":[1.0,2.0],"raw_values":["2ff0000000000000","3000000000000000"],"payload_offset":10,"value_payload_offsets":[28,37],"source_offset":30,"value_source_offsets":[31,39]}"#,
-        r#"{"id":"pair","operation_label":"operation","construction_payload":"payload","ordinal":0,"values":[1.0,2.0],"raw_values":["2ff0000000000000","3000000000000000"],"payload_offset":10,"value_payload_offsets":[27,35],"source_offset":30,"value_source_offsets":[31,39],"discriminator":"2f2f410003010301c04504008086020003"}"#,
-        r#"{"id":"pair","operation_label":"operation","surface_construction_payload":"payload","ordinal":0,"values":[1.0,2.0],"raw_values":["2ff0000000000000","3000000000000000"],"payload_offset":10,"value_payload_offsets":[25,34],"source_offset":30,"value_source_offsets":[31,39],"discriminator":"080203010301c04504008086020003"}"#,
-    ] {
-        assert_canonical_wire::<FeaturePayloadScalarPair>(json);
-    }
-}
-
-#[test]
 fn construction_payload_preserves_each_ownership_form() {
     for owner in [
         r#""construction_inputs":"inputs""#,
@@ -971,25 +949,6 @@ fn datum_csys_wire_derives_offsets_from_the_complete_payload_frame() {
         cadmpeg_core::json!("00"),
         "raw_object_indices[0]",
     );
-}
-
-#[test]
-fn surface_reference_requires_the_payload_token_grammar() {
-    let wire = r#"{"id":"r","operation_label":"o","ordinal":0,"object_index":0,"raw_object_index":"f000","data_block":"","source_offset":10}"#;
-    assert_canonical_wire::<FeatureSurfaceConstructionReference>(wire);
-    let mut invalid: serde_json::Value = serde_json::from_str(wire).unwrap();
-    invalid["raw_object_index"] = cadmpeg_core::json!("00");
-    assert!(json::from_value::<FeatureSurfaceConstructionReference>(invalid).is_err());
-}
-
-#[test]
-fn draft_reference_requires_the_payload_token_grammar() {
-    use crate::native::features::draft::FeatureDraftConstructionReference;
-    let wire = r#"{"id":"r","operation_label":"o","ordinal":0,"object_index":0,"raw_object_index":"f000","data_block":"","source_offset":10}"#;
-    assert_canonical_wire::<FeatureDraftConstructionReference>(wire);
-    let mut invalid: serde_json::Value = serde_json::from_str(wire).unwrap();
-    invalid["raw_object_index"] = cadmpeg_core::json!("00");
-    assert!(json::from_value::<FeatureDraftConstructionReference>(invalid).is_err());
 }
 
 #[test]

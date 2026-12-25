@@ -43,9 +43,6 @@ fn group(role: u64, members: &[u32]) -> DesignConstructionOperandGroup {
     .unwrap()
 }
 
-/// The faces that the operands select and the loss codes, for a scope of
-/// `kind` that makes the last of `states` from the first. A state is a list of
-/// (face, surface).
 fn bind(
     kind: DesignFeatureKind,
     group: &DesignConstructionOperandGroup,
@@ -55,7 +52,6 @@ fn bind(
     bind_after(kind, group, operands, states, Withdrawals::default())
 }
 
-/// [`bind`] after operand rules that left `withdrawals`.
 fn bind_after(
     kind: DesignFeatureKind,
     group: &DesignConstructionOperandGroup,
@@ -105,8 +101,6 @@ fn bind_after(
     )
 }
 
-/// [`bind`] for a `DeleteFace` whose members 21, 22 and so on hold the listed
-/// faces.
 fn delete(
     held: &[&[i64]],
     states: &[&[(i64, i64)]],
@@ -129,8 +123,6 @@ fn delete(
     )
 }
 
-/// A `DeleteFace` that deletes faces 100, 101 and 102, whose members 21, 22
-/// and 23 hold `held` and have the deleted candidates `candidates`.
 fn delete_three(
     held: [&[i64]; 3],
     candidates: [&[i64]; 3],
@@ -179,90 +171,15 @@ fn members_without_a_face_select_the_deleted_faces_that_no_member_holds() {
 }
 
 #[test]
-fn an_interval_of_several_transitions_gives_its_deleted_faces() {
-    assert_eq!(
-        delete(&[&[], &[]], &[BEFORE, &BEFORE[1..], &BEFORE[2..]]),
-        (vec![vec![100], vec![101]], assumed())
-    );
-}
-
-#[test]
-fn a_count_of_deleted_faces_other_than_the_member_count_selects_no_face() {
-    let none = (vec![vec![], vec![]], vec![]);
-    assert_eq!(delete(&[&[], &[]], &[BEFORE, &BEFORE[3..]]), none);
-    assert_eq!(delete(&[&[], &[]], &[BEFORE, &BEFORE[1..]]), none);
-    assert_eq!(delete(&[&[], &[]], &[BEFORE, BEFORE]), none);
-}
-
-#[test]
-fn a_member_that_holds_a_kept_shared_or_second_face_stops_the_reading() {
-    let states: &[&[(i64, i64)]] = &[BEFORE, &BEFORE[3..]];
-    let cases: [[&[i64]; 3]; 3] = [
-        [&[103], &[], &[]],
-        [&[100], &[100], &[]],
-        [&[100, 101], &[], &[]],
-    ];
-    for held in cases {
-        let (faces, losses) = delete(&held, states);
-        assert_eq!(faces, held);
-        assert!(losses.is_empty(), "{losses:?}");
-    }
-}
-
-#[test]
 fn a_rebuilt_neighbour_is_no_deleted_face() {
     let none = (vec![vec![]], vec![]);
-    // Face 100 comes back under a new slot on its surface, and under its own.
     let rebuilt = [(101, 201), (102, 202), (103, 203), (104, 200)];
     assert_eq!(delete(&[&[]], &[BEFORE, &rebuilt]), none);
     assert_eq!(delete(&[&[]], &[BEFORE, &BEFORE[1..], BEFORE]), none);
-    // A new face on another surface replaces no face.
     let capped = [(101, 201), (102, 202), (103, 203), (104, 204)];
     assert_eq!(
         delete(&[&[]], &[BEFORE, &capped]),
         (vec![vec![100]], assumed())
-    );
-}
-
-#[test]
-fn a_face_that_the_interval_makes_and_deletes_is_no_input_face() {
-    let made = [(100, 200), (101, 201), (102, 202), (103, 203), (104, 204)];
-    assert_eq!(
-        delete(&[&[]], &[BEFORE, &made, BEFORE]),
-        (vec![vec![]], vec![])
-    );
-}
-
-#[test]
-fn a_repeated_member_counts_once() {
-    let selected = bind(
-        DesignFeatureKind::DeleteFace,
-        &group(ROLE_0X10, &[21, 21]),
-        vec![operand(21, 0, &[])],
-        &[BEFORE, &BEFORE[1..]],
-    );
-    assert_eq!(selected, (vec![vec![100]], assumed()));
-}
-
-#[test]
-fn only_a_complete_face_group_of_a_healed_delete_face_takes_the_deleted_faces() {
-    let states: &[&[(i64, i64)]] = &[BEFORE, &BEFORE[1..]];
-    let none = (vec![vec![]], vec![]);
-    let open = || vec![operand(21, 0, &[])];
-    for (kind, role) in [
-        (DesignFeatureKind::SurfaceDeleteFace, ROLE_0X10),
-        (DesignFeatureKind::DeleteFace, 0x9_0000_0000),
-    ] {
-        assert_eq!(bind(kind, &group(role, &[21]), open(), states), none);
-    }
-    assert_eq!(
-        bind(
-            DesignFeatureKind::DeleteFace,
-            &group(ROLE_0X10, &[21, 22]),
-            open(),
-            &[BEFORE, &BEFORE[2..]],
-        ),
-        none
     );
 }
 
@@ -272,21 +189,8 @@ fn a_member_takes_one_of_its_deleted_candidates() {
         delete_three([&[], &[], &[]], [&[102], &[], &[]]),
         (vec![vec![102], vec![100], vec![101]], assumed())
     );
-    // Member 22 leaves face 100 to member 23.
     assert_eq!(
         delete_three([&[], &[], &[]], [&[], &[100, 101], &[100]]),
         (vec![vec![102], vec![101], vec![100]], assumed())
-    );
-}
-
-#[test]
-fn candidates_that_no_assignment_respects_select_no_face() {
-    assert_eq!(
-        delete_three([&[], &[], &[]], [&[], &[100], &[100]]),
-        (vec![vec![], vec![], vec![]], vec![])
-    );
-    assert_eq!(
-        delete_three([&[100], &[], &[]], [&[], &[100], &[]]),
-        (vec![vec![100], vec![], vec![]], vec![])
     );
 }

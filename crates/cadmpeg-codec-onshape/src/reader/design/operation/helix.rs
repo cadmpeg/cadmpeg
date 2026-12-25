@@ -252,7 +252,6 @@ fn on_face(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Helix> {
     })
 }
 
-/// The helix feature whose edge is the whole path of the sweep `source`.
 pub(super) fn swept_path(
     source: &Source<'_>,
     context: &Context<'_, '_>,

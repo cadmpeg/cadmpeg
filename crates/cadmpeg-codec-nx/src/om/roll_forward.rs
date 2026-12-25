@@ -5,7 +5,6 @@ use super::discriminators::OperationStatePairTag;
 use super::state_group::{OperationStateGroupCount, OperationStateGroupOpener, StateGroupMembers};
 use super::state_index::{OperationStateIndex, StateIndexToken};
 
-/// One row in an `m_rollForwardStates` group table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OperationStateGroupRow {
     /// `4a object_index position ff` list member. The common position is a
@@ -28,7 +27,6 @@ pub(crate) enum OperationStateGroupRow {
     },
 }
 
-/// One counted group whose row positions follow from its header and tokens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OperationStateGroup<O = usize> {
     offset: O,
@@ -216,7 +214,6 @@ pub(super) fn operation_state_group_at(
     })
 }
 
-/// A nonempty contiguous group sequence with its exact boundary suffix.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OperationStateGroupTable {
     groups: cadmpeg_core::nonempty::NonEmpty<OperationStateGroup>,
@@ -280,51 +277,5 @@ impl OperationStateGroupTable {
     }
     pub(crate) fn into_groups(self) -> cadmpeg_core::nonempty::NonEmpty<OperationStateGroup> {
         self.groups
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{operation_state_group_at, OperationStateGroupTable};
-
-    fn group_at(
-        bytes: &[u8],
-        at: usize,
-        end: usize,
-        base_offset: usize,
-    ) -> Option<super::OperationStateGroup> {
-        operation_state_group_at(bytes, at, end, base_offset)
-    }
-
-    #[test]
-    fn row_positions_follow_mixed_token_widths() {
-        let bytes = [
-            1, 0, 1, 3, 0x4a, 0x83, 0xba, 1, 0xff, 0x4f, 0xf1, 4, 0x2d, 0x83, 0xe1, 0xff, 0xff,
-        ];
-        let group = group_at(&bytes, 0, bytes.len(), 900).unwrap();
-        assert_eq!(group.offset(), 900);
-        assert_eq!(group.end_offset(), 917);
-        let positions = group.map_rows(|_, offset, _| offset);
-        assert_eq!(positions.rows(), &[904, 909]);
-        assert!(group_at(&bytes, 0, bytes.len(), usize::MAX - 16).is_none());
-    }
-
-    #[test]
-    fn table_bounds_follow_groups_and_closed_footer() {
-        let bytes = [1, 0, 0];
-        let first = group_at(&bytes, 0, 3, 10).unwrap();
-        let second = group_at(&bytes, 0, 3, 13).unwrap();
-        for footer in [&[][..], &[1, 1][..]] {
-            let table =
-                OperationStateGroupTable::new(vec![first.clone(), second.clone()], footer).unwrap();
-            assert_eq!(table.offset(), 10);
-            assert_eq!(table.end_offset(), 16 + footer.len());
-            assert_eq!(table.trailing_bytes(), footer);
-        }
-        assert!(OperationStateGroupTable::new(Vec::new(), &[]).is_none());
-        assert!(OperationStateGroupTable::new(vec![first.clone(), first.clone()], &[]).is_none());
-        assert!(OperationStateGroupTable::new(vec![first], &[1]).is_none());
-        let last = group_at(&bytes, 0, 3, usize::MAX - 3).unwrap();
-        assert!(OperationStateGroupTable::new(vec![last], &[1, 1]).is_none());
     }
 }

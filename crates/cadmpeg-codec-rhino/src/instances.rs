@@ -53,7 +53,6 @@ pub(crate) enum DefinitionKind {
     Unset,
 }
 
-/// Source unit metadata. The stored scale defines a physical unit only for custom units.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct UnitDetail {
     unit: u32,
@@ -136,39 +135,25 @@ impl Serialize for UnitDetail {
     }
 }
 
-/// Content identity carried by an external file reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ContentHash {
-    /// Referenced byte count.
     pub(crate) byte_count: u64,
-    /// Hash acquisition time.
     pub(crate) hash_time: u64,
-    /// Referenced content modification time.
     pub(crate) content_time: u64,
-    /// SHA-1 of the normalized file name.
     pub(crate) name_sha1: [u8; 20],
-    /// SHA-1 of the file content.
     pub(crate) content_sha1: [u8; 20],
 }
 
-/// Structured external file reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FileReference {
-    /// Complete serialized range.
     pub(crate) source_range: Range<usize>,
-    /// Stored full path.
     pub(crate) full_path: String,
-    /// Stored relative path.
     pub(crate) relative_path: String,
-    /// Stored content identity.
     pub(crate) content_hash: ContentHash,
-    /// Raw path-status value.
     pub(crate) path_status: u32,
-    /// Optional embedded image/file component identity.
     pub(crate) embedded_file_id: Option<Uuid>,
 }
 
-/// Source of an instance-definition external link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LinkSource {
     /// No linked path or structured file reference.
@@ -198,34 +183,21 @@ impl LinkSource {
     }
 }
 
-/// Complete parsed instance-definition table record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct InstanceDefinition {
-    /// Complete table-record range.
     pub(crate) source_range: Range<usize>,
     /// Definition UUID.
     id: Uuid,
-    /// Ordered source member UUIDs.
     pub(crate) members: Vec<Uuid>,
-    /// Component archive index when present.
     pub(crate) index: Option<i32>,
-    /// Component name.
     pub(crate) name: String,
-    /// Description.
     pub(crate) description: String,
-    /// URL.
     pub(crate) url: String,
-    /// URL tag.
     pub(crate) url_tag: String,
-    /// Semantic definition kind.
     pub(crate) kind: DefinitionKind,
-    /// Definition units.
     pub(crate) units: UnitDetail,
-    /// Nested linked-definition depth.
     pub(crate) linked_depth: i32,
-    /// Linked-component appearance selector.
     pub(crate) linked_appearance: u32,
-    /// Exclusive linked-file source.
     pub(crate) link: LinkSource,
 }
 
@@ -244,30 +216,12 @@ impl InstanceDefinition {
         }
     }
 
-    fn legacy_linked_path(&self) -> &str {
-        match &self.link {
-            LinkSource::LegacyFull(path) => path.as_str(),
-            LinkSource::LegacyRelative {
-                full_path: Some(path),
-                ..
-            } => path.as_str(),
-            _ => "",
-        }
-    }
-
-    fn legacy_relative_linked_path(&self) -> &str {
-        match &self.link {
-            LinkSource::LegacyRelative { relative_path, .. } => relative_path.as_str(),
-            _ => "",
-        }
-    }
-
+    #[cfg(test)]
     fn legacy_relative_path(&self) -> bool {
         matches!(self.link, LinkSource::LegacyRelative { .. })
     }
 }
 
-/// Parsed and validated instance-reference payload.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct InstanceReference {
     /// Referenced definition UUID.
@@ -286,7 +240,6 @@ impl InstanceReference {
     }
 }
 
-/// Result of scanning the instance-definition table.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DefinitionScan {
     /// Valid definitions in source order.
@@ -317,24 +270,17 @@ impl DefinitionScan {
     }
 }
 
-/// Result of scanning instance-definition records.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DefinitionParse {
-    /// Typed definitions and diagnostics.
     pub(crate) scan: DefinitionScan,
-    /// Complete records whose registered class payload was not admitted.
     pub(crate) opaque_records: Vec<OpaqueRecord>,
 }
 
-/// Recoverable instance-definition parser diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DefinitionDiagnostic {
-    /// Diagnostic with the classification supplied by its producer.
     pub(crate) diagnostic: RhinoDiagnostic,
     /// Complete table-record range.
     source_range: Range<usize>,
-    /// The definition that did not parse, which its retained opaque record
-    /// keeps, and the cause of its give-up.
     pub(crate) given_up: Option<(Record, cadmpeg_ir::unknown::part::Cause)>,
 }
 
@@ -1007,9 +953,8 @@ fn extract_member_ids(
         ));
     }
     outer.skip_remaining()?;
-    // Recovery needs the outer field boundaries, independent of metadata admission.
     skip_definition_child(data, &mut reader, archive, MODEL_ATTRIBUTES)?;
-    reader.skip(4)?; // definition kind
+    reader.skip(4)?;
     skip_definition_child(data, &mut reader, archive, ANONYMOUS)?;
     for _ in 0..3 {
         let count = usize::try_from(reader.u32()?).map_err(|_| FramingError::Overflow {
@@ -1020,7 +965,7 @@ fn extract_member_ids(
         })?;
         reader.skip(length)?;
     }
-    reader.skip(48)?; // bounding box
+    reader.skip(48)?;
     if reader.bool()? {
         members(&mut reader)
     } else {
@@ -1218,7 +1163,6 @@ pub(crate) fn parse_definitions(
                 )?;
                 Ok((definition, userdata_degraded))
             });
-            // A definition that does not parse still names its members.
             if definition.is_err() {
                 match extract_member_ids(data, class_data_range, archive, v5_layout) {
                     Ok(member_ids) => result.scan.member_object_ids.extend(member_ids),
@@ -1314,7 +1258,6 @@ pub(crate) fn parse_definitions(
 // relative to the magnitude of the column it compares.
 const EPS_INVERSE_IDENTITY: f64 = 1.0e-6;
 
-/// Why an instance transform has no usable inverse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InverseRefusal {
     Inverse(cadmpeg_ir::transform::TransformError),
@@ -1332,8 +1275,6 @@ impl std::fmt::Display for InverseRefusal {
     }
 }
 
-/// Admits an instance transform whose inverse composes to identity. The reader
-/// and the writer apply the same test.
 pub(crate) fn check_invertible_affine(transform: Transform) -> Result<(), InverseRefusal> {
     let inverse = transform
         .try_inverse_affine()
@@ -1342,9 +1283,6 @@ pub(crate) fn check_invertible_affine(transform: Transform) -> Result<(), Invers
         .compose(transform)
         .map_err(InverseRefusal::Product)?;
     let source_rows = transform.affine_rows();
-    // The composition is exact, so a column states its inverse only to the
-    // relative precision of its own coefficients: a translation near the
-    // finite limit cancels to the units it cannot represent, not to zero.
     let tolerance: [f64; 4] = std::array::from_fn(|column| {
         EPS_INVERSE_IDENTITY
             * source_rows
@@ -1368,7 +1306,6 @@ pub(crate) fn check_invertible_affine(transform: Transform) -> Result<(), Invers
     Ok(())
 }
 
-/// Parses a packed major-1 instance-reference payload.
 pub(crate) fn parse_reference(
     data: &[u8],
     range: Range<usize>,
@@ -1415,7 +1352,6 @@ pub(crate) fn parse_reference(
     })
 }
 
-/// Converts source-unit translation coefficients to canonical millimeters.
 pub(crate) fn scale_translation(transform: Transform, scale: MillimeterScale) -> Option<Transform> {
     let rows = transform.affine_rows();
     let translation = cadmpeg_ir::units::FiniteVector3::from_components(
@@ -1426,7 +1362,6 @@ pub(crate) fn scale_translation(transform: Transform, scale: MillimeterScale) ->
     Some(transform.with_translation(translation))
 }
 
-/// Returns whether a class UUID denotes an instance reference.
 pub(crate) fn is_reference_class(class_uuid: Uuid) -> bool {
     class_uuid == INSTANCE_REFERENCE_UUID
 }

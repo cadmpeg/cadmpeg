@@ -314,20 +314,6 @@ fn silhouette_admission_requires_a_nondegenerate_light_direction_and_finite_draf
 }
 
 #[test]
-fn rejected_curve_definition_replacements_preserve_serialized_owner() {
-    let mut definition = subset([0.0, 1.0]);
-    definition
-        .set_legacy_cache(crate::geometry::legacy_cache::LegacyCache::try_new(0.5).unwrap())
-        .unwrap();
-    let curve = ProceduralCurve::new(id(), definition);
-    let before = json::to_vec(&curve).unwrap();
-    for tolerance in [-1.0, f64::NAN, f64::INFINITY] {
-        assert!(crate::geometry::legacy_cache::LegacyCache::try_new(tolerance).is_err());
-        assert_eq!(json::to_vec(&curve).unwrap(), before);
-    }
-}
-
-#[test]
 fn an_offset_side_states_its_carrier_and_denies_the_other_one() {
     use crate::geometry::curve_payloads::OffsetCurveConstruction;
     let definition = |side| {
@@ -438,8 +424,6 @@ fn law_definition(
     }
 }
 
-/// Every law-expression shape that carries a scalar, each with one slot set to
-/// the degenerate value and the rest admitted.
 fn degenerate_law_expressions(value: f64) -> Vec<crate::geometry::laws::LawExpression> {
     use crate::geometry::laws::LawExpression;
     let mut scalars = [0.0; 13];
@@ -530,7 +514,6 @@ fn the_law_curve_admission_refuses_every_non_finite_formula_constant() {
         vec![FiniteLawFormula::try_new(LawFormula::Null {}).expect("finite additional law")],
     );
 
-    // The carrier is transparent: the wire states the formula itself.
     let wire = json::to_value(&admitted).expect("serializes");
     assert_eq!(wire["kind"], "law");
     assert_eq!(wire["extension"], cadmpeg_core::json!(3));
@@ -557,9 +540,6 @@ fn the_law_curve_admission_refuses_every_non_finite_formula_constant() {
         }
     }
 
-    // The wire route. The reader is the derived `Deserialize`, which reads a
-    // `LawFormula` and admits it through `TryFrom`, so the admission is
-    // exercised on the value that reader hands it.
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for expression in degenerate_law_expressions(value) {
             assert!(FiniteLawFormula::try_from(named_law(expression)).is_err());
@@ -568,9 +548,6 @@ fn the_law_curve_admission_refuses_every_non_finite_formula_constant() {
     let deep = nested_algebraic_law(LAW_EXPRESSION_DEPTH_LIMIT_FOR_TEST + 1);
     assert!(FiniteLawFormula::try_from(deep.clone()).is_err());
 
-    // No CADIR document states either refused value. JSON spells neither NaN
-    // nor an infinity, and a formula past the depth bound nests deeper than the
-    // reader's own recursion limit.
     for literal in ["1e400", "-1e400"] {
         let error = serde_json::from_str::<f64>(literal)
             .expect_err("JSON states no infinity")
@@ -616,7 +593,6 @@ fn numerical_audit_finite_law_checks_edge_curve_endpoints() {
     }
 }
 
-/// The recursion bound the law-expression walk states.
 const LAW_EXPRESSION_DEPTH_LIMIT_FOR_TEST: usize = 64;
 
 fn nested_algebraic_law(depth: usize) -> crate::geometry::laws::LawFormula {

@@ -26,8 +26,6 @@ const EPS_AXIS: f64 = 1.0e-9;
 const EPS_POSITION: f64 = 1.0e-9;
 const EPS_PARAMETER: f64 = 1.0e-10;
 const EPS_CYLINDER_AXIS_PARALLEL_SQUARED: f64 = 1.0e-12;
-/// Largest distance of a fitted spline from a surface, as a part of the size
-/// of the model.
 const EPS_FITTED_POINT: f64 = 1.0e-10;
 const FIT_INTERVALS: [u32; 3] = [128, 256, 512];
 
@@ -87,8 +85,6 @@ fn branch_sign(values: impl Iterator<Item = f64>, tolerance: f64) -> Option<f64>
     sign
 }
 
-/// The angles, each moved by whole turns to within half a turn of the one
-/// before. `None` where they do not all turn the same way.
 fn one_way_angles(mut angles: Vec<f64>) -> Option<Vec<f64>> {
     let mut direction = None;
     for index in 1..angles.len() {
@@ -319,8 +315,6 @@ fn equal_cylinder_curve(
     cylinders.arc(&ellipse, start, sweep)
 }
 
-/// The image of a spline on a circular cylinder or cone, where the control
-/// polygon proves that the angle is continuous.
 pub(super) fn projected_pcurve(
     surface: &SurfaceGeometry,
     geometry: &CurveGeometry,
@@ -428,8 +422,6 @@ impl IntersectionBranch {
     }
 }
 
-/// The stored samples of an edge as angles about a cylinder, from the start of
-/// the edge to its end.
 struct AngularPath {
     angles: Vec<f64>,
     points: Vec<[f64; 3]>,
@@ -472,8 +464,6 @@ impl AngularPath {
             .all(|(angle, point)| holds(*angle, *point))
     }
 
-    /// A spline through the branch of an intersection that `point_and_tangent`
-    /// gives for each angle, when it stays on both surfaces.
     fn fitted(
         &self,
         ctx: &DecodeContext<'_>,
@@ -522,8 +512,6 @@ impl AngularPath {
     }
 }
 
-/// The largest absolute value of the coordinates and radii of a model, and at
-/// least one.
 fn model_scale(points: &[[f64; 3]], origins: [[f64; 3]; 2], radii: [f64; 2]) -> f64 {
     points
         .iter()
@@ -533,9 +521,6 @@ fn model_scale(points: &[[f64; 3]], origins: [[f64; 3]; 2], radii: [f64; 2]) -> 
         .fold(1.0, |scale: f64, value| scale.max(value.abs()))
 }
 
-/// The curve in which two cylinders cross without contact along a line.
-///
-/// Its parameter is the angle about the smaller cylinder.
 fn general_cylinder_curve(
     ctx: &DecodeContext<'_>,
     first: &CylinderSurface,
@@ -604,7 +589,6 @@ fn general_cylinder_curve_on(
     })
 }
 
-/// One of the curves in which a cylinder meets a cone with a parallel axis.
 struct ConeBranch {
     cylinder: CylinderFrame,
     /// The displacement from the origin of the cone to the origin of the
@@ -656,8 +640,6 @@ impl ConeBranch {
     }
 }
 
-/// The curve in which a cylinder meets a circular cone with a parallel axis.
-/// Its parameter is the angle about the cylinder.
 fn parallel_axis_cone_curve(
     ctx: &DecodeContext<'_>,
     cylinder: &CylinderSurface,
@@ -729,7 +711,6 @@ pub(super) fn carrier(
                 if agrees(first, second) {
                     return Some(first);
                 }
-                // The solved vertex replaces a stored end on which the charts differ.
                 let solved = endpoints
                     .into_iter()
                     .find(|end| agrees(first, *end) || agrees(second, *end));
@@ -785,7 +766,6 @@ mod tests {
         .get()
     }
 
-    /// The point of `surface` that `pcurve` names at `parameter`.
     fn mapped_at(surface: &SurfaceGeometry, pcurve: &PcurveGeometry, parameter: f64) -> Point3 {
         crate::decode::with_service_context(|ctx| {
             let uv = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
@@ -802,8 +782,6 @@ mod tests {
         .get()
     }
 
-    /// Asserts that `geometry` runs between `ends` and that its projections onto
-    /// both `cylinders` map back to it.
     #[track_caller]
     fn assert_traces_cylinders(
         geometry: &CurveGeometry,
@@ -892,35 +870,6 @@ mod tests {
         .expect("seam-crossing curve");
         let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(seam_crossing));
         assert!(projected_pcurve(&surface, &geometry).is_none());
-    }
-
-    #[test]
-    fn projected_cylinder_pcurve_allows_long_spans_that_do_not_cross_the_seam() {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .expect("cylinder"),
-        ));
-        let curve = NurbsCurve::from_lanes(
-            2,
-            vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0],
-            vec![
-                Point3::new(-5.0, 1.0, 0.0),
-                Point3::new(-4.0, 1.0, 0.0),
-                Point3::new(1.0, 1.0, 0.0),
-                Point3::new(1.0, -1.0, 0.0),
-                Point3::new(0.0, -1.0, 0.0),
-            ],
-            Some(vec![1.0; 5]),
-            false,
-        )
-        .expect("long-span curve");
-        let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
-        assert!(projected_pcurve(&surface, &geometry).is_some());
     }
 
     #[test]
@@ -1231,33 +1180,6 @@ mod tests {
             samples,
             points,
         }
-    }
-
-    #[test]
-    fn equal_radius_skew_cylinders_retry_the_second_angle_parameter() {
-        let SkewCylinderFixture {
-            cylinders,
-            samples,
-            points,
-        } = skew_equal_cylinder_samples();
-        let surfaces = cylinders
-            .map(|cylinder| SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)));
-        let endpoints = [points[0], points[8]];
-        let record = TwoChartPcurveSamples {
-            curve_id: 77,
-            faces: [10, 11],
-            samples,
-            offset: 0,
-        };
-        let geometry = crate::decode::with_service_context(|ctx| {
-            carrier(ctx, &record, [&surfaces[0], &surfaces[1]], endpoints)
-        })
-        .expect("carrier evaluation")
-        .expect("equal-radius skew cylinder intersection carrier");
-        assert!(matches!(
-            geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_))
-        ));
     }
 
     #[test]

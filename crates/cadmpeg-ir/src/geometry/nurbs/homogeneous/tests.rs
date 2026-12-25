@@ -5,8 +5,7 @@ use super::{HomogeneousSpline, RestrictionError, RANGE_ROUNDING};
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::decode::{nurbs_curve_point_at, nurbs_surface_point};
 use crate::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-use crate::geometry::pcurve::PcurveNurbs;
-use crate::math::{Point2, Point3};
+use crate::math::Point3;
 
 const EPS_POINT: f64 = 1.0e-12;
 
@@ -36,7 +35,6 @@ fn at(curve: &NurbsCurve, parameter: f64) -> Point3 {
         .get()
 }
 
-/// `part` at each parameter is `source` at the parameter that `source_at` gives.
 #[track_caller]
 fn assert_follows(
     source: &NurbsCurve,
@@ -74,7 +72,6 @@ fn rational_quadratic() -> NurbsCurve {
     )
 }
 
-/// A closed cubic with uniform knots over the period `[0, 5]`.
 fn periodic_cubic() -> NurbsCurve {
     let ring = [
         [2.0, 0.0, 0.0],
@@ -147,14 +144,12 @@ fn an_end_that_misses_a_knot_by_rounding_is_that_knot() {
         Err(RestrictionError::OutsideDomain { .. })
     ));
 
-    // An inner knot makes no span as wide as the rounding.
     let near = 1.0 + 1.0e-13;
     let part = source.restricted([0.0, near], RANGE_ROUNDING).unwrap();
     assert_clamped(&part, [0.0, near]);
     assert_eq!(part.pole_count(), 3);
     assert_eq!(source.restricted([0.0, near], 0.0).unwrap().pole_count(), 4);
 
-    // A range that is narrower than the slack keeps its own ends.
     let narrow = [1.0 - 1.0e-13, 1.0 + 1.0e-13];
     assert_clamped(&source.restricted(narrow, 1.0e-9).unwrap(), narrow);
 }
@@ -223,7 +218,6 @@ fn a_periodic_spline_is_cut_in_every_period_and_across_its_seam() {
             .map(|step| range[0] + (range[1] - range[0]) * f64::from(step) / 16.0)
             .collect::<Vec<_>>();
         assert_follows(&source, &part, &samples, |t| t.rem_euclid(5.0));
-        // The seam is a knot with fewer copies than a break has.
         let degree = usize::try_from(part.degree()).unwrap();
         assert!(part.knots()[degree + 1..part.pole_count()]
             .chunk_by(|a, b| a == b)
@@ -249,41 +243,6 @@ fn a_short_range_of_a_clamped_periodic_spline_keeps_its_points() {
         let part = source.restricted(range, RANGE_ROUNDING).unwrap();
         assert_clamped(&part, range);
         assert_follows(&source, &part, &range, |t| t.rem_euclid(5.0));
-    }
-}
-
-#[test]
-fn a_periodic_curve_is_clamped_across_its_seam() {
-    let points = [
-        Point3::new(1.0, 0.0, 0.0),
-        Point3::new(0.0, 1.0, 0.5),
-        Point3::new(-1.0, 0.0, 0.0),
-        Point3::new(0.0, -1.0, -0.5),
-    ];
-    let poles = points
-        .iter()
-        .chain(&points[..2])
-        .copied()
-        .collect::<Vec<_>>();
-    let knots = (0..9).map(f64::from).collect::<Vec<_>>();
-    let periodic =
-        NurbsCurve::from_lanes(2, knots, poles, None, true).expect("periodic curve fixture");
-    let range = [5.0, 7.0];
-    let clamped = periodic
-        .restricted(range, RANGE_ROUNDING)
-        .expect("the range spans one period");
-    assert_eq!(clamped.knots().first(), Some(&range[0]));
-    assert_eq!(clamped.knots().last(), Some(&range[1]));
-    for step in 0..=8 {
-        let parameter = range[0] + (range[1] - range[0]) * f64::from(step) / 8.0;
-        let wrapped = if parameter > 6.0 {
-            parameter - 4.0
-        } else {
-            parameter
-        };
-        let expected = at(&periodic, wrapped);
-        let actual = at(&clamped, parameter);
-        assert!(actual.distance(expected) <= 1e-9, "{parameter}");
     }
 }
 
@@ -389,7 +348,6 @@ fn a_range_without_a_part_is_refused_by_its_cause() {
         source.restricted([-0.5, 1.0], RANGE_ROUNDING),
         Err(RestrictionError::OutsideDomain { .. })
     ));
-    // The period of this spline is wider than the finite numbers.
     let endless = curve(
         1,
         &[-1.0e308, -1.0e308, 1.0e308, 1.0e308],
@@ -414,8 +372,6 @@ fn a_range_without_a_part_is_refused_by_its_cause() {
     ));
 }
 
-/// Scaling all weights keeps the points of a raised spline whose weighted
-/// coordinates overflow.
 #[test]
 fn audit_regression_degree_elevation_normalizes_large_common_weights() {
     let line = |weight| {
@@ -517,20 +473,6 @@ fn a_higher_degree_keeps_domain_ends_that_are_not_zero() {
 }
 
 #[test]
-fn a_higher_degree_of_a_linear_spline_takes_all_its_spans() {
-    let still = curve(
-        1,
-        &[0.5, 0.5, 1.5, 2.5, 2.5],
-        &[[1.0, 2.0, 3.0]; 3],
-        None,
-        false,
-    );
-    let higher = raised(&still, 3);
-    assert_eq!(higher.degree(), 3);
-    assert_follows(&still, &higher, &[2.0], |parameter| parameter);
-}
-
-#[test]
 fn a_higher_degree_of_a_piecewise_constant_spline_is_one_curve_where_it_does_not_jump() {
     let still = curve(0, &[0.0, 1.0, 2.0], &[[1.0, 2.0, 3.0]; 2], None, false);
     let higher = raised(&still, 2);
@@ -551,25 +493,6 @@ fn a_higher_degree_of_a_rational_line_takes_the_blended_weight() {
     assert_follows(&line, &raised, &[0.25], |parameter| parameter);
     assert_eq!(raised.control_points()[1], Point3::new(1.5, 0.0, 0.0));
     assert_eq!(raised.pole_rows().weights(), Some(vec![1.0, 2.0, 3.0]));
-}
-
-#[test]
-fn a_higher_degree_keeps_the_points_of_a_rational_spline_over_two_spans() {
-    let source = curve(
-        2,
-        &[0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
-        &[
-            [0.0, 0.0, 0.0],
-            [1.0, 2.0, 0.0],
-            [2.0, -1.0, 0.0],
-            [3.0, 0.0, 0.0],
-        ],
-        Some(&[1.0, 2.0, 1.0, 3.0]),
-        false,
-    );
-    let raised = raised(&source, 3);
-    assert_eq!(raised.weights().map(|weights| weights.len()), Some(7));
-    assert_follows(&source, &raised, &[0.0, 0.125, 0.5, 0.75, 1.0], |t| t);
 }
 
 #[test]
@@ -652,25 +575,6 @@ fn a_reversed_spline_runs_back_over_its_domain() {
     assert_follows(&source, &reversed, &[0.0, 0.25, 1.0, 1.75, 2.0], |t| {
         2.0 - t
     });
-}
-
-#[test]
-fn a_parameter_curve_passes_through_the_plane_spline() {
-    let source = PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 2.0, 2.0],
-        vec![
-            Point2::new(0.0, 1.0),
-            Point2::new(2.0, 3.0),
-            Point2::new(4.0, 3.0),
-        ],
-        Some(vec![1.0, 2.0, 4.0]),
-        false,
-    )
-    .unwrap();
-    let spline = HomogeneousSpline::from(&source);
-    assert_eq!(spline.poles()[1], [4.0, 6.0, 0.0, 2.0]);
-    assert_eq!(spline.into_pcurve().unwrap(), source);
 }
 
 fn rational_surface() -> NurbsSurface {

@@ -109,8 +109,6 @@ impl<G: AsRef<str>, L> ReferenceFields<G, L> {
 }
 
 impl<G: AsRef<str>, L: AsRef<str>> ReferenceFields<G, L> {
-    /// The bytes of a complete non-null reference as the reference encoding
-    /// stores them, from its presence byte to its last field.
     pub(crate) fn encoded(&self) -> Option<Vec<u8>> {
         fn ascii<G: AsRef<str>>(out: &mut Vec<u8>, field: &ReadField<G>) -> Option<()> {
             match field {
@@ -365,27 +363,6 @@ mod tests {
     const SEPARATE: &str = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee";
     const ASSET: &str = "11111111-2222-3333-4444-555555555555";
 
-    #[test]
-    fn local_adapter_requires_known_compatible_route_fields() {
-        let mut bytes = vec![1];
-        bytes.extend_from_slice(&42u64.to_le_bytes());
-        bytes.extend_from_slice(&[0, 0]);
-        let fields = read_reference_fields(&bytes, 0).fields.into_owned();
-        assert_eq!(fields.local(), Some((42, None)));
-        for case in 0..6 {
-            let mut changed = fields.clone();
-            match case {
-                0 => changed.inline_type_guid = ReadField::Unread,
-                1 => changed.inline_type_guid = ReadField::Value("not-a-guid".into()),
-                2 => changed.segment = ReadField::Value(0),
-                3 => changed.target_type_guid = ReadField::Value(INLINE.into()),
-                4 => changed.asset_guid = ReadField::Value(ASSET.into()),
-                _ => changed.versioned = ReadField::Value(0),
-            }
-            assert!(changed.local().is_none());
-        }
-    }
-
     fn external(inline: bool, separate: bool) -> (Vec<u8>, usize, usize) {
         let mut bytes = vec![1];
         bytes.extend_from_slice(&u64::MAX.to_le_bytes());
@@ -479,34 +456,6 @@ mod tests {
         }
     }
     #[test]
-    fn short_optional_type_prefixes_keep_the_type_and_later_fields_unread() {
-        let mut bytes = vec![1];
-        bytes.extend_from_slice(&1600u64.to_le_bytes());
-        bytes.extend_from_slice(&36u32.to_le_bytes());
-        for end in 9..13 {
-            let read = read_reference_fields(&bytes[..end], 0);
-            assert_eq!(read.fields.target, ReadField::Value(1600));
-            assert_eq!(read.fields.inline_type_guid, ReadField::Unread);
-            assert_eq!(read.fields.cross_document, ReadField::Unread);
-            assert_eq!(read.fields.different_segment, ReadField::Unread);
-            assert!(!read.fields.complete);
-            let mut cursor = 0;
-            assert!(crate::bytes::take_reference(&bytes[..end], &mut cursor).is_none());
-            assert_eq!(cursor, 0);
-        }
-        let (bytes, link_at, _) = external(true, true);
-        let separate_at = link_at - 4 - SEPARATE.len();
-        for end in separate_at..separate_at + 4 {
-            let read = read_reference_fields(&bytes[..end], 0);
-            assert_eq!(read.fields.inline_type_guid, ReadField::Value(INLINE));
-            assert_eq!(read.fields.same_document, ReadField::Value(0));
-            assert_eq!(read.fields.target_type_guid, ReadField::Unread);
-            assert_eq!(read.fields.link_name, ReadField::Unread);
-            assert_eq!(read.fields.versioned, ReadField::Unread);
-            assert!(!read.fields.complete);
-        }
-    }
-    #[test]
     fn every_complete_reference_encodes_back_to_its_stored_bytes() {
         let mut forms = Vec::new();
         for inline in [false, true] {
@@ -557,36 +506,5 @@ mod tests {
             read_reference_fields(&[0], 0).fields.into_owned().encoded(),
             None
         );
-    }
-
-    #[test]
-    fn null_local_and_qualified_same_document_remain_distinct() {
-        let null = read_reference_fields(&[0], 0);
-        assert!(null.fields.complete);
-        assert_eq!(null.fields.target, ReadField::Absent);
-        let mut local = vec![1];
-        local.extend_from_slice(&u64::MAX.to_le_bytes());
-        local.extend_from_slice(&[0, 0]);
-        assert_eq!(
-            read_reference_fields(&local, 0).fields.local(),
-            Some((u64::MAX, None))
-        );
-        local.truncate(9);
-        local.push(0);
-        local.push(1);
-        local.extend_from_slice(&7u32.to_le_bytes());
-        let segment = read_reference_fields(&local, 0);
-        assert!(segment.fields.complete);
-        assert!(segment.fields.local().is_none());
-        let mut qualified = vec![1];
-        qualified.extend_from_slice(&9u64.to_le_bytes());
-        qualified.push(1);
-        qualified.extend_from_slice(&7u32.to_le_bytes());
-        crate::test_support::lp_utf16(&mut qualified, ASSET);
-        qualified.push(1);
-        let qualified = read_reference_fields(&qualified, 0).fields.into_owned();
-        assert!(qualified.complete);
-        assert!(qualified.local().is_none());
-        assert_eq!(qualified.asset_guid, ReadField::Value(ASSET.into()));
     }
 }

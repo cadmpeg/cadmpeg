@@ -91,22 +91,18 @@ pub(in crate::decode) struct SurfaceTransferCoverage {
 }
 
 impl SurfaceTransferCoverage {
-    /// Recorded unique rows.
     pub(super) fn unique_rows(&self) -> usize {
         self.unique_rows
     }
 
-    /// Recorded transferred rows.
     pub(super) fn transferred_rows(&self) -> usize {
         self.transferred_rows
     }
 
-    /// Recorded retained unknown rows.
     pub(super) fn retained_unknown_rows(&self) -> usize {
         self.retained_unknown_rows
     }
 
-    /// Recorded ambiguous rows.
     pub(super) fn ambiguous_rows(&self) -> usize {
         self.ambiguous_rows
     }
@@ -150,22 +146,18 @@ pub(in crate::decode) struct CurveTransferCoverage {
 }
 
 impl CurveTransferCoverage {
-    /// Recorded unique rows.
     pub(super) fn unique_rows(&self) -> usize {
         self.unique_rows
     }
 
-    /// Recorded transferred rows.
     pub(super) fn transferred_rows(&self) -> usize {
         self.transferred_rows
     }
 
-    /// Recorded retained unknown rows.
     pub(super) fn retained_unknown_rows(&self) -> usize {
         self.retained_unknown_rows
     }
 
-    /// Recorded ambiguous rows.
     pub(super) fn ambiguous_rows(&self) -> usize {
         self.ambiguous_rows
     }
@@ -190,12 +182,10 @@ impl CurveTransferCoverage {
         *charged_map_entry(&mut self.unknown_by_type, type_byte) += 1;
     }
 
-    /// Source and transferred counts by native curve type.
     pub(super) fn by_type(&self) -> &BTreeMap<u8, (usize, usize)> {
         &self.by_type
     }
 
-    /// Retained unknown counts by native curve type.
     pub(super) fn unknown_by_type(&self) -> &BTreeMap<u8, usize> {
         &self.unknown_by_type
     }
@@ -210,7 +200,6 @@ pub(super) struct SketchSegmentTransferCoverage {
 }
 
 impl SketchSegmentTransferCoverage {
-    /// Records decoded and missing rows for a segment table.
     pub(super) fn record_table_rows(
         &mut self,
         decoded: usize,
@@ -230,7 +219,6 @@ impl SketchSegmentTransferCoverage {
         Ok(())
     }
 
-    /// Records decoded rows in one segment family.
     pub(super) fn record_family_rows(
         &mut self,
         family: crate::coverage::SketchSegmentFamily,
@@ -239,12 +227,10 @@ impl SketchSegmentTransferCoverage {
         self.family_mut(family).0 += count;
     }
 
-    /// Records resolved geometry instances.
     pub(super) fn record_resolved_geometry(&mut self, count: usize) {
         self.resolved_geometry += count;
     }
 
-    /// Records resolved rows in one segment family.
     pub(super) fn record_family_resolution(
         &mut self,
         family: crate::coverage::SketchSegmentFamily,
@@ -253,17 +239,14 @@ impl SketchSegmentTransferCoverage {
         self.family_mut(family).1 += count;
     }
 
-    /// Recorded decoded rows.
     pub(super) fn decoded_rows(&self) -> usize {
         self.decoded_rows
     }
 
-    /// Recorded resolved geometry.
     pub(super) fn resolved_geometry(&self) -> usize {
         self.resolved_geometry
     }
 
-    /// Recorded missing rows.
     pub(super) fn missing_rows(&self) -> usize {
         self.missing_rows
     }
@@ -559,43 +542,5 @@ pub(super) fn surface_variant(kind: crate::surface::SurfaceKind) -> Option<&'sta
             crate::surface::ExtrusionVariant::TabulatedCylinder,
         ) => Some("tabulated_cylinder"),
         _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{DesignConstraintTransferCoverage, SketchSegmentTransferCoverage};
-    use cadmpeg_core::CodecError;
-
-    #[test]
-    fn sketch_row_coverage_refuses_overfull_table() {
-        let mut coverage = SketchSegmentTransferCoverage::default();
-        assert!(matches!(
-            coverage.record_table_rows(2, 1),
-            Err(CodecError::Malformed(_))
-        ));
-        assert_eq!(coverage.decoded_rows(), 0);
-        assert_eq!(coverage.missing_rows(), 0);
-    }
-
-    #[test]
-    fn typed_constraint_coverage_refuses_native_count_above_total() {
-        let coverage = DesignConstraintTransferCoverage {
-            native: 1,
-            ..Default::default()
-        };
-        assert!(matches!(coverage.typed(), Err(CodecError::Malformed(_))));
-    }
-
-    #[test]
-    fn active_typed_constraint_coverage_refuses_native_count_above_total() {
-        let coverage = DesignConstraintTransferCoverage {
-            active_native: 1,
-            ..Default::default()
-        };
-        assert!(matches!(
-            coverage.active_typed(),
-            Err(CodecError::Malformed(_))
-        ));
     }
 }

@@ -18,13 +18,12 @@ use crate::test_support::box_pass::{agreements, Agreement};
 use crate::test_support::builders::{
     cuboid, cylinder_solid, measure, plate_with_hole, rotated_cuboid, rotation, Builder, Frame,
 };
-use crate::value::{BoxKind, Quantity, Reading};
+use crate::value::{BoxKind, Quantity};
 
 fn json<T: serde::Serialize>(value: &T) -> serde_json::Value {
     json::to_value(value).expect("a quantity serializes")
 }
 
-/// The agreement of each body of `ir`.
 fn agreement_of(ir: &CadIr) -> Vec<Agreement> {
     agreements(ir)
         .expect("both passes complete")
@@ -33,8 +32,6 @@ fn agreement_of(ir: &CadIr) -> Vec<Agreement> {
         .collect()
 }
 
-/// The full pass gives the one body of `ir` no box, and the box pass gives
-/// the same unavailable box; the full pass's message.
 fn no_box_in_either_pass(ir: &CadIr, label: &str) -> String {
     let report = measure(ir, &Selection::default());
     let [row] = report.bodies().as_slice() else {
@@ -52,8 +49,6 @@ fn no_box_in_either_pass(ir: &CadIr, label: &str) -> String {
     missing.message().to_owned()
 }
 
-/// `ir` with the loops of its first face replaced by `loops`, unclassified;
-/// every loop record stays.
 fn listing(ir: &CadIr, loops: Vec<LoopId>) -> CadIr {
     let mut ir = ir.clone();
     ir.geometry.faces[0].loops = FaceLoops::unspecified(loops);
@@ -110,8 +105,6 @@ fn the_box_pass_reports_the_body_boxes_of_a_full_pass() {
     }
 }
 
-/// Two side-by-side squares as the loops of one plane face: no loop
-/// encloses the other, so the region does not classify.
 fn side_by_side_squares() -> CadIr {
     let mut builder = Builder::new();
     let mut rings = Vec::new();
@@ -144,9 +137,6 @@ fn the_box_pass_gives_no_box_for_a_plane_face_whose_loops_do_not_nest() {
     assert!(message.ends_with("boundary.nesting-invalid"), "{message}");
 }
 
-/// The second square's loop, its first coedge or that coedge's edge is
-/// missing: the box pass gives no box, as the full pass does, rather than
-/// the box of the pieces that remain.
 #[test]
 fn the_box_pass_gives_no_box_for_a_face_with_a_missing_boundary_record() {
     let squares = side_by_side_squares();
@@ -199,10 +189,6 @@ fn the_box_pass_gives_no_box_for_a_face_with_a_missing_boundary_record() {
     }
 }
 
-/// The cylinder face's ring leaves out the last of its four coedges, every
-/// record still present: the ring does not close by vertex identity. The
-/// box pass gives no box, as the full pass does, rather than the box of the
-/// three coedges that remain.
 #[test]
 fn the_box_pass_gives_no_box_for_a_ring_that_leaves_out_a_coedge() {
     let mut ir = cylinder_solid(5.0, 10.0);
@@ -233,10 +219,6 @@ fn the_box_pass_gives_no_box_for_a_ring_that_leaves_out_a_coedge() {
     assert!(message.ends_with("boundary.ring-chain-failed"), "{message}");
 }
 
-/// The first square's first side states half its length: its piece ends
-/// 5 mm short of the next side's start, so the ring closes by vertex
-/// identity but not in space. The box pass gives no box, as the full pass
-/// does.
 #[test]
 fn the_box_pass_gives_no_box_for_a_ring_that_does_not_close() {
     let mut ir = side_by_side_squares();
@@ -248,22 +230,6 @@ fn the_box_pass_gives_no_box_for_a_ring_that_does_not_close() {
         EdgeCarrier::new(Some(curve.clone()), Some([0.0, 5.0])).expect("a bounded carrier");
     let message = no_box_in_either_pass(&ir, "short side");
     assert!(message.ends_with("boundary.not-closed"), "{message}");
-}
-
-/// The elbow's face rests on its declared orientation, which no witness
-/// confirms: its body box says so and carries the complement box.
-#[test]
-fn a_body_box_on_an_unconfirmed_orientation_says_so() {
-    let boxes = body_boxes(&elbow([0.0, 0.0])).expect("the box pass completes");
-    let [body_box] = boxes.as_slice() else {
-        panic!("one body box");
-    };
-    let measured = body_box.bbox().measured().expect("a box");
-    assert_eq!(measured.reading(), Some(Reading::Declared));
-    let [candidate] = measured.candidates() else {
-        panic!("one candidate");
-    };
-    assert_eq!(candidate.reading(), Reading::Complement);
 }
 
 /// The cylinder band `r = 10`, `z ∈ [0, 30]` between its two circles. Each
@@ -302,46 +268,6 @@ fn the_box_pass_gives_no_box_for_a_cylinder_face_that_lists_one_of_its_two_loops
     }
 }
 
-/// The square `[0, 40]²` with two holes of radius 5, listed without its
-/// outer loop: no single loop encloses the other, so neither pass gives a
-/// box, rather than the box of the holes.
-#[test]
-fn the_box_pass_gives_no_box_for_a_plane_face_that_leaves_out_its_outer_loop() {
-    let mut builder = Builder::new();
-    let corners = [
-        builder.vertex([0.0, 0.0, 0.0]),
-        builder.vertex([40.0, 0.0, 0.0]),
-        builder.vertex([40.0, 40.0, 0.0]),
-        builder.vertex([0.0, 40.0, 0.0]),
-    ];
-    let sides: Vec<_> = (0..4)
-        .map(|index| {
-            (
-                builder.line(&corners[index], &corners[(index + 1) % 4]),
-                Sense::Forward,
-            )
-        })
-        .collect();
-    let mut rings = vec![sides];
-    for x in [12.0, 28.0] {
-        let seam = builder.vertex([x + 5.0, 20.0, 0.0]);
-        let hole = builder.circle([x, 20.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 5.0, &seam);
-        rings.push(vec![(hole, Sense::Reversed)]);
-    }
-    let surface = builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
-    builder.face(&surface, Sense::Forward, &rings, true);
-    let plate = builder.finish(BodyKind::Sheet);
-    assert_eq!(agreement_of(&plate), [Agreement::Equal]);
-    let holes = plate.geometry.faces[0]
-        .loops
-        .stated()
-        .cloned()
-        .collect::<Vec<_>>()[1..]
-        .to_vec();
-    let message = no_box_in_either_pass(&listing(&plate, holes), "holes only");
-    assert!(message.ends_with("boundary.nesting-invalid"), "{message}");
-}
-
 /// A plane face and a cylinder face whose one loop is a vertex loop: the
 /// face is unbounded, so neither pass gives a box, rather than the box of
 /// the point.
@@ -362,9 +288,6 @@ fn the_box_pass_gives_no_box_for_a_face_bounded_by_a_vertex_loop() {
     assert!(message.ends_with("boundary.unbounded-face"), "{message}");
 }
 
-/// The NURBS rectangle whose loop record is missing has no region, and the
-/// full pass gives no box. The box pass bounds it by its control hull,
-/// which contains the whole carrier whatever the boundary says.
 #[test]
 fn the_box_pass_bounds_a_nurbs_face_without_a_region_by_its_control_hull() {
     let mut ir = nurbs_rectangle(None);

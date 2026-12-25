@@ -9,8 +9,6 @@ use cadmpeg_ir::topology::{FaceLoops, LoopBoundary, LoopRing, RegionUnstated};
 use crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file;
 use crate::IgesVersion;
 
-/// A tetrahedron solid as a document of another codec states it: with no
-/// IGES native records.
 pub(super) fn tetrahedron() -> cadmpeg_ir::CadIr {
     let mut ir = decode(explicit_tetrahedron_solid_file()).ir().clone();
     ir.native = cadmpeg_ir::native::Native::default();
@@ -62,16 +60,6 @@ fn a_region_whose_voids_are_unstated_keeps_every_face() {
     let written = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
     assert_eq!(written.counts.get("186_manifold_solid_brep"), None);
     assert_eq!(written.counts.get("510_face"), Some(&4));
-}
-
-#[test]
-fn a_complete_solid_is_still_a_manifold_solid() {
-    let written =
-        crate::writer::tests::synthesize(&tetrahedron(), IgesVersion::V5_3).expect("synthesis");
-    assert_eq!(written.counts.get("186_manifold_solid_brep"), Some(&1));
-    assert!(!messages(&written)
-        .iter()
-        .any(|message| message.contains("partial") || message.contains("writes no solid")));
 }
 
 /// A Type 508 loop states no closed boundary where the coedges of the

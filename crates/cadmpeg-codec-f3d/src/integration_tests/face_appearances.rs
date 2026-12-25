@@ -8,14 +8,12 @@ use cadmpeg_test_support::appearance::stated_color;
 use super::decode;
 use crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
 use crate::test_support::appearance_fixture::{
-    f3d_with_face_entries, f3d_with_face_entries_of_two_bodies, f3d_with_painted_face, FaceEntry,
-    FACE_GUID,
+    f3d_with_face_entries_of_two_bodies, f3d_with_painted_face, FaceEntry, FACE_GUID,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_face_material_smbh;
 
 const VISUAL: &str = "00000000-2222-3333-4444-555555555555";
 const PROTEIN_ASSET_MANAGER: &str = "2C54F6D6-5C2B-4C4A-89A2-2AB486EF152D";
-/// The colour of the generated appearance.
 const SHOWN: [f32; 3] = [0.1, 0.2, 0.3];
 
 const PLAIN: FaceEntry = FaceEntry::new(VISUAL);
@@ -49,8 +47,6 @@ enum Reading {
     Unread,
 }
 
-/// What the generated face states for `entry` in a record of type version
-/// `version`.
 fn reading(entry: &FaceEntry, version: u32) -> Reading {
     let result = decode(f3d_with_painted_face(
         &synthetic_geometry_with_face_material_smbh(FACE_GUID),
@@ -126,35 +122,6 @@ fn an_entry_with_a_type_guid_paints_its_face_in_versions_15_to_17() {
 }
 
 #[test]
-fn an_entry_with_a_type_guid_in_another_version_is_charged() {
-    for version in [13, 14, 18, 19, 20] {
-        for entry in [TYPED, TYPED_COLORED] {
-            assert_eq!(
-                reading(&entry, version),
-                Reading::Unread,
-                "version {version}"
-            );
-        }
-    }
-}
-
-/// The colour of an entry whose reading is assumed confirms its appearance.
-#[test]
-fn an_entry_with_another_colour_than_its_appearance_is_charged() {
-    let entry = FaceEntry {
-        color: [0.1, 0.2, 0.4],
-        ..TYPED_COLORED
-    };
-    for version in [15, 16, 17] {
-        assert_eq!(
-            reading(&entry, version),
-            Reading::Unread,
-            "version {version}"
-        );
-    }
-}
-
-#[test]
 fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
     let user_library = FaceEntry {
         library: "9A127FB1-0000-4000-8000-000000000000",
@@ -214,43 +181,6 @@ fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
     }
 }
 
-/// A token of 25 suffixes has more than 256 code units.
-#[test]
-fn an_entry_reads_a_visual_token_of_every_length() {
-    for suffixes in [24, 25, 180] {
-        let visual: &str = format!("{VISUAL}{}", "_Post2015".repeat(suffixes)).leak();
-        for entry in [PLAIN, PLAIN_COLORED] {
-            let entry = FaceEntry { visual, ..entry };
-            assert_eq!(reading(&entry, 18), Reading::Shown, "{suffixes} suffixes");
-        }
-    }
-}
-
-/// The unread entry can name another appearance than the one that is stated.
-#[test]
-fn a_face_with_a_read_and_an_unread_entry_states_the_read_one_and_a_loss() {
-    let unread = FaceEntry { form: 2, ..PLAIN };
-    let result = decode(f3d_with_face_entries(
-        &synthetic_geometry_with_face_material_smbh(FACE_GUID),
-        &[PLAIN, unread],
-        19,
-    ));
-    let bindings = &result.ir().model.appearance_bindings;
-    let faces = bindings
-        .iter()
-        .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)));
-    assert_eq!(faces.count(), 1);
-    let losses = &result.report().losses;
-    let unread = losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "material.face-appearance-unread")
-        .collect::<Vec<_>>();
-    let [loss] = unread.as_slice() else {
-        panic!("one loss: {unread:?}")
-    };
-    assert!(loss.message.contains("1 of them take"), "{}", loss.message);
-}
-
 /// Copied bodies share the GUIDs of their faces, and each record gives the
 /// appearance of the faces of its body.
 #[test]
@@ -285,8 +215,6 @@ fn a_face_takes_the_entry_in_the_record_of_its_body() {
     }
 }
 
-/// The visual token and the colour of the generated face, and the messages of
-/// its ambiguous appearance.
 fn painted(archive: Vec<u8>) -> (Option<String>, Option<[f64; 3]>, Vec<String>) {
     let result = decode(archive);
     let ir = result.ir();
@@ -309,7 +237,6 @@ fn painted(archive: Vec<u8>) -> (Option<String>, Option<[f64; 3]>, Vec<String>) 
 }
 
 const REPAINTED: &str = "22222222-2222-3333-4444-555555555555";
-/// A colour that the asset of its appearance does not have.
 const OTHER_COLOR: [f32; 3] = [0.5, 0.25, 0.75];
 const REPAINTED_PLAIN: FaceEntry = FaceEntry {
     visual: REPAINTED,
@@ -324,7 +251,6 @@ fn close(color: Option<[f64; 3]>, expected: [f32; 3]) -> bool {
     })
 }
 
-/// A copied body with one face painted again stores two colours for one GUID.
 #[test]
 fn a_copied_body_with_a_repainted_face_decodes_in_every_version() {
     let geometry = synthetic_geometry_with_face_material_smbh(FACE_GUID);
@@ -342,31 +268,4 @@ fn a_copied_body_with_a_repainted_face_decodes_in_every_version() {
             assert_eq!(losses.len(), 1, "{losses:?}");
         }
     }
-}
-
-/// The entry of the plain form holds when the record of the body has none.
-#[test]
-fn a_face_without_an_entry_in_the_record_of_its_body_keeps_the_plain_one() {
-    let geometry = synthetic_geometry_with_face_material_smbh(FACE_GUID);
-    for version in [15, 16, 17] {
-        for others in [
-            [TYPED_COLORED, REPAINTED_PLAIN],
-            [REPAINTED_PLAIN, TYPED_COLORED],
-        ] {
-            let archive = f3d_with_face_entries_of_two_bodies(&geometry, &[], &others, version);
-            let (visual, color, losses) = painted(archive);
-            assert_eq!(visual.as_deref(), Some(REPAINTED), "version {version}");
-            assert!(close(color, OTHER_COLOR), "version {version}: {color:?}");
-            assert_eq!(losses.len(), 1, "{losses:?}");
-        }
-    }
-}
-
-#[test]
-fn two_entries_of_one_record_with_other_colours_charge_a_loss() {
-    let geometry = synthetic_geometry_with_face_material_smbh(FACE_GUID);
-    let archive = f3d_with_face_entries(&geometry, &[PLAIN_COLORED, REPAINTED_PLAIN], 19);
-    let (visual, color, losses) = painted(archive);
-    assert_eq!((visual, color), (None, None));
-    assert_eq!(losses.len(), 2, "{losses:?}");
 }

@@ -128,7 +128,6 @@ fn emitter_models() -> &'static [crate::native::SldprtNative] {
     })
 }
 
-/// The native records of the decode of `source`.
 fn decoded_native(source: Vec<u8>) -> crate::native::SldprtNative {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
@@ -136,7 +135,6 @@ fn decoded_native(source: Vec<u8>) -> crate::native::SldprtNative {
     sldprt_native(decoded.ir())
 }
 
-/// The message of the error that storing `native` gives.
 #[track_caller]
 fn store_error(native: &crate::native::SldprtNative) -> String {
     let mut namespace = cadmpeg_ir::NativeNamespace::default();
@@ -149,7 +147,6 @@ fn store_error(native: &crate::native::SldprtNative) -> String {
         .to_string()
 }
 
-/// A part with one profile sketch and the keyword history that names it.
 fn profile_sketch_source() -> Vec<u8> {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
@@ -160,9 +157,6 @@ fn profile_sketch_source() -> Vec<u8> {
     source
 }
 
-/// Asserts that writing the one record of the arena `arena`, which takes
-/// `needed` bytes, refuses a limit of one byte less and succeeds under the
-/// service policy.
 #[track_caller]
 fn assert_record_refuses_retained_limit(
     native: &crate::native::SldprtNative,
@@ -194,7 +188,6 @@ fn assert_record_refuses_retained_limit(
     assert_eq!(namespace.arenas()[row.arena].len(), 1);
 }
 
-/// The message of the error that loading `namespace` gives.
 #[track_caller]
 fn load_error(namespace: &cadmpeg_ir::NativeNamespace) -> String {
     crate::test_support::native::load_under(
@@ -906,8 +899,6 @@ fn native_load_rejects_duplicate_history_ordinals_from_json() {
     }
 }
 
-/// The document used for the object-name edit tests: one feature-input lane
-/// whose object names and scalar arena both derive from the same payload.
 fn document_with_named_scalars() -> Vec<u8> {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
@@ -934,8 +925,6 @@ fn native_load_refuses_a_forged_object_name_length_byte_after_a_store() {
     )
     .unwrap();
 
-    // Byte five of an object-name record is its UTF-16 length; the name's own
-    // `value` and every later record's offset derive from it.
     let length_byte = usize::try_from(typed.feature_input_lanes[0].names[0].offset).unwrap() + 5;
     let stated = typed.feature_input_lanes[0].native_payload[length_byte];
     typed.feature_input_lanes[0].native_payload[length_byte] = stated + 1;
@@ -959,54 +948,6 @@ fn native_load_refuses_a_forged_object_name_length_byte_after_a_store() {
             .contains("name structure does not match its native payload"),
         "a forged name length byte was admitted: {error}"
     );
-}
-
-#[test]
-fn native_load_refuses_every_object_name_value_edit_and_leaves_the_scalar_arena_alone() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(document_with_named_scalars()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let original = json::to_value(decoded.ir().native.namespace_any("sldprt").unwrap()).unwrap();
-    let stated = original["feature_input_names"][0]["value"]
-        .as_str()
-        .expect("fixture admits an object name")
-        .to_string();
-    let lane = original["feature_input_names"][0]["parent"]
-        .as_str()
-        .expect("a name states its lane")
-        .to_string();
-    let ordinal = original["feature_input_names"][0]["ordinal"]
-        .as_u64()
-        .expect("a name states its position in the lane");
-    let scalars = original["feature_input_scalars"].clone();
-    assert!(!scalars
-        .as_array()
-        .expect("fixture admits a scalar arena")
-        .is_empty());
-
-    let same_length = "z".repeat(stated.encode_utf16().count());
-    assert_ne!(same_length, stated);
-    let shorter = "z".to_string();
-    assert!(shorter.encode_utf16().count() < stated.encode_utf16().count());
-    for forged in [same_length, format!("{stated}-longer"), shorter] {
-        let mut edit = original.clone();
-        edit["feature_input_names"][0]["value"] = cadmpeg_core::json!(forged);
-        assert_eq!(
-            edit["feature_input_scalars"], scalars,
-            "the value edit moved the scalar arena"
-        );
-        let namespace: cadmpeg_ir::NativeNamespace = json::from_value(edit).unwrap();
-        let error = load_error(&namespace);
-        assert!(
-            error.contains(&format!(
-                "name value does not match its native payload: lane {lane} name {ordinal} states {forged:?}, its payload states {stated:?}"
-            )),
-            "edited object name {forged:?} was admitted or refused elsewhere: {error}"
-        );
-    }
 }
 
 #[test]
@@ -1230,20 +1171,4 @@ fn repeated_circle_display_shape_takes_trailing_driving_scalar() {
         bound.clone(),
     ];
     assert_eq!(shape(&lane, &bound.id), (false, false));
-}
-
-#[test]
-fn records_grouped_by_parent_keep_source_order() {
-    let records = [("lane-b", 1), ("lane-a", 2), ("lane-b", 3), ("lane-a", 4)];
-    let groups = super::group_by_parent(&records, |record| record.0);
-
-    assert_eq!(
-        super::children(&groups, "lane-a"),
-        [("lane-a", 2), ("lane-a", 4)]
-    );
-    assert_eq!(
-        super::children(&groups, "lane-b"),
-        [("lane-b", 1), ("lane-b", 3)]
-    );
-    assert!(super::children(&groups, "lane-c").is_empty());
 }

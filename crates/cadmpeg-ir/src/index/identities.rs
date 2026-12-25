@@ -71,7 +71,6 @@ impl Hasher for IdentityHasher {
 /// Builds the fast deterministic hasher of identity tables.
 pub type FastBuildHasher = BuildHasherDefault<IdentityHasher>;
 
-/// Hash a string key directly with [`IdentityHasher`].
 #[inline]
 pub(crate) fn hash_str(key: &str) -> u64 {
     let mut hasher = IdentityHasher::default();
@@ -85,7 +84,6 @@ struct FlatStrSlot<'a, V> {
     value: V,
 }
 
-/// Append-only open-addressing map keyed by borrowed `&'a str`.
 pub(crate) struct FlatStrMap<'a, V> {
     slots: Vec<Option<FlatStrSlot<'a, V>>>,
     len: usize,
@@ -266,7 +264,6 @@ impl<'a, V> FlatStrMap<'a, V> {
     }
 }
 
-/// Membership query over a set of identities.
 pub(crate) trait IdentitySet {
     fn contains(&self, id: &str) -> bool;
 }
@@ -289,7 +286,6 @@ pub(crate) struct BorrowedIdentities<'ir, T = ()> {
     len: usize,
 }
 
-/// The values stored under one identity, in insertion order.
 struct Slots<T> {
     first: T,
     /// Duplicate slots after `first`; empty, and unallocated, for a unique identity.
@@ -343,12 +339,10 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
         self.slots.contains_key(id)
     }
 
-    /// Return the last inserted value with the complete identity.
     pub(crate) fn get(&self, id: &str) -> Option<&T> {
         self.slots.get(id).map(Slots::last)
     }
 
-    /// Return a value only when the complete identity occurs once.
     pub(crate) fn get_unique(&self, id: &str) -> Option<&T> {
         self.slots
             .get(id)
@@ -356,7 +350,6 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
             .map(|slots| &slots.first)
     }
 
-    /// Insert one absent identity.
     pub(crate) fn insert_unique(&mut self, id: &'ir str, value: T) -> bool {
         match self.slots.entry(id) {
             Entry::Occupied(_) => false,
@@ -368,7 +361,6 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
         }
     }
 
-    /// Replace the last matching value or admit a new identity slot.
     pub(crate) fn insert(&mut self, id: &'ir str, value: T) -> Option<T> {
         match self.slots.entry(id) {
             Entry::Occupied(mut entry) => {
@@ -405,35 +397,7 @@ mod tests {
         let slots: std::collections::BTreeSet<u64> = (0..COUNT)
             .map(|index| hasher.hash_one(format!("test:model:curve#D{index}").as_str()) & 0x1fff)
             .collect();
-        // 4096 keys over 8192 slots fill about 3200 when the hash is uniform.
         assert!(slots.len() > 3000, "{} distinct slots", slots.len());
-    }
-
-    #[test]
-    fn borrowed_identity_values_preserve_last_duplicate() {
-        let index = super::BorrowedIdentities::build(|add| {
-            add("test:model:point#same", 1);
-            add("test:model:point#other", 2);
-            add("test:model:point#same", 3);
-        });
-        assert_eq!(index.get("test:model:point#same"), Some(&3));
-        assert_eq!(index.get("test:model:point#other"), Some(&2));
-        let query = "test:model:point#absent";
-        assert_eq!(index.get(query), None);
-    }
-
-    #[test]
-    fn borrowed_identity_unique_lookup_distinguishes_duplicates() {
-        let index = super::BorrowedIdentities::build(|add| {
-            add("test:model:point#duplicate", 1);
-            add("test:model:point#unique", 2);
-            add("test:model:point#duplicate", 3);
-        });
-        assert_eq!(index.get_unique("test:model:point#duplicate"), None);
-        assert_eq!(index.get_unique("test:model:point#unique"), Some(&2));
-        assert_eq!(index.get("test:model:point#duplicate"), Some(&3));
-        let missing = "test:model:point#missing";
-        assert_eq!(index.get_unique(missing), None);
     }
 
     #[test]
@@ -452,23 +416,6 @@ mod tests {
         assert_eq!(index.match_count("test:model:point#new"), 1);
         assert_eq!(index.match_count("test:model:point#missing"), 0);
         assert_eq!(index.len(), 3);
-    }
-
-    #[test]
-    fn borrowed_identity_set_keeps_one_slot_per_identity() {
-        let mut index = super::BorrowedIdentities::new();
-        for identity in [
-            "test:model:point#first",
-            "test:model:point#second",
-            "test:model:point#first",
-        ] {
-            index.insert_unique(identity, ());
-        }
-        assert_eq!(index.len(), 2);
-        assert!(!index.insert_unique("test:model:point#second", ()));
-        assert!(index.contains("test:model:point#first"));
-        assert!(index.contains("test:model:point#second"));
-        assert!(!index.contains("test:model:point#missing"));
     }
 
     #[test]

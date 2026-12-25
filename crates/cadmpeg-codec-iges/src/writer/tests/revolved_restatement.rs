@@ -40,26 +40,19 @@ use crate::IgesVersion;
 mod boundary_start;
 mod loop_periods;
 
-/// The sweep of the sphere lune and the cone sector, narrower than 45°.
 const SECTOR: f64 = PI / 6.0;
 const SPHERE_RADIUS: f64 = 10.0;
 const CONE_RADIUS: f64 = 10.0;
-/// `ρ(v) = CONE_RADIUS + CONE_SLOPE v`, so the apex lies at `v = -20`.
 const CONE_SLOPE: f64 = 0.5;
 const TORUS_MAJOR: f64 = 20.0;
 const TORUS_MINOR: f64 = 5.0;
 const CYLINDER_RADIUS: f64 = 10.0;
-/// The plane `z = CUT_HEIGHT + CUT_SLOPE x` cuts the cylinder sector.
 const CUT_HEIGHT: f64 = 8.0;
 const CUT_SLOPE: f64 = 0.5;
-/// Bound on the distance of a read-back point from the exact image.
 const ON_SURFACE: f64 = 1.0e-7;
-/// Bound on the angle between consecutive support samples around a turn.
 const TURN_GAP: f64 = 0.5;
-/// Bound on the gap between two parameter curve ends that meet.
 const JOINED: f64 = 1.0e-9;
 
-/// One sheet face, built record by record.
 struct Sheet {
     ir: CadIr,
 }
@@ -75,13 +68,10 @@ impl Sheet {
         Self { ir }
     }
 
-    /// The sheet body whose one forward face states no loop.
     fn loopless(self) -> CadIr {
         self.faced(FaceLoops::unspecified(Vec::new()))
     }
 
-    /// The sheet body whose one forward face is bounded by `ring`, each edge
-    /// used in the given sense.
     fn finished(mut self, ring: &[(&str, Sense)]) -> CadIr {
         let geometry = &mut self.ir.geometry;
         for (edge, sense) in ring {
@@ -114,7 +104,6 @@ impl Sheet {
         ))
     }
 
-    /// The sheet body whose one forward face has `loops`.
     fn faced(mut self, loops: FaceLoops) -> CadIr {
         let geometry = &mut self.ir.geometry;
         geometry.faces.push(Face {
@@ -162,8 +151,6 @@ fn origin() -> Point3 {
     Point3::new(0.0, 0.0, 0.0)
 }
 
-/// A lune of the sphere about `+z` between the meridians at azimuth 0 and
-/// `sweep`, from pole to pole.
 fn sphere_lune(sweep: f64) -> CadIr {
     let r = SPHERE_RADIUS;
     let mut sheet = Sheet::new(SolvedSurfaceGeometry::Sphere(
@@ -173,8 +160,6 @@ fn sphere_lune(sweep: f64) -> CadIr {
     push_vertex(&mut sheet.ir, "south", Point3::new(0.0, 0.0, -r));
     push_vertex(&mut sheet.ir, "north", Point3::new(0.0, 0.0, r));
     for (key, angle) in [("start", 0.0), ("end", sweep)] {
-        // From the south pole at 0 through the equator at π/2 to the north
-        // pole at π.
         let meridian = CircleCurve::try_new(
             origin(),
             azimuth(angle).cross(z_axis()),
@@ -193,8 +178,6 @@ fn sphere_lune(sweep: f64) -> CadIr {
     sheet.finished(&[("end", Sense::Forward), ("start", Sense::Reversed)])
 }
 
-/// A sector of the cone about `+z` between the generators at azimuth 0 and
-/// `sweep`, from the apex to the circle of radius [`CONE_RADIUS`] at `z = 0`.
 fn cone_sector(sweep: f64) -> CadIr {
     let apex = Point3::new(0.0, 0.0, -CONE_RADIUS / CONE_SLOPE);
     let mut sheet = Sheet::new(SolvedSurfaceGeometry::Cone(
@@ -250,8 +233,6 @@ fn torus_point(u: f64, v: f64) -> Point3 {
     Point3::new(rho * u.cos(), rho * u.sin(), TORUS_MINOR * v.sin())
 }
 
-/// The patch of the torus about `+z` over `[0, sweeps[0]] × [0, sweeps[1]]`,
-/// bounded by two parallels and two meridians.
 fn torus_patch(sweeps: [f64; 2]) -> CadIr {
     let mut sheet = Sheet::new(SolvedSurfaceGeometry::Torus(
         TorusSurface::try_new(
@@ -318,7 +299,6 @@ fn torus_patch(sweeps: [f64; 2]) -> CadIr {
     ])
 }
 
-/// A map `x ↦ diag(scale) x + shift` that is not a similarity.
 #[derive(Clone, Copy)]
 struct Stretch {
     scale: [f64; 3],
@@ -335,7 +315,6 @@ impl Stretch {
         ])
     }
 
-    /// The source point of an image point.
     fn source(self, point: Point3) -> Point3 {
         Point3::new(
             (point.x - self.shift[0]) / self.scale[0],
@@ -355,8 +334,6 @@ const MIRROR_STRETCH: Stretch = Stretch {
     shift: [1.0, -2.0, 0.5],
 };
 
-/// `ir` with its body under `stretch`, written and read back with every face
-/// and parameter curve and with no loss.
 fn read_back(ir: CadIr, stretch: Stretch) -> CadIr {
     let (losses, read) = written_under(ir, stretch, &[]);
     for code in [
@@ -369,15 +346,11 @@ fn read_back(ir: CadIr, stretch: Stretch) -> CadIr {
     read
 }
 
-/// The support points at sixteen equal steps of each parameter curve on the
-/// boundary of the one face of `read`, and the end points of each curve.
 fn boundary(read: &CadIr) -> (Vec<Point3>, Vec<[f64; 2]>) {
     assert_eq!(read.geometry.faces.len(), 1);
     face_boundary(read, &read.geometry.faces[0])
 }
 
-/// The support points at sixteen equal steps of each parameter curve on the
-/// boundary of `face` of `read`, and the end points of each curve.
 fn face_boundary(read: &CadIr, face: &Face) -> (Vec<Point3>, Vec<[f64; 2]>) {
     let geometry = &read.geometry;
     let surface = geometry
@@ -402,8 +375,6 @@ fn face_boundary(read: &CadIr, face: &Face) -> (Vec<Point3>, Vec<[f64; 2]>) {
     pcurve_samples(read, support, &coedges, 16)
 }
 
-/// Assert that each parameter curve end meets the end of another curve, so
-/// that the parameter loop closes.
 fn assert_parameter_loop_closes(ends: &[[f64; 2]]) {
     for (position, end) in ends.iter().enumerate() {
         assert!(
@@ -435,7 +406,6 @@ fn a_sphere_lune_under_a_non_uniform_map_closes_its_parameter_loop_at_the_poles(
     }
 }
 
-/// Asserts that `point` lies on [`sphere_lune`] over [`SECTOR`].
 #[track_caller]
 fn assert_on_sphere_lune(point: Point3) {
     let radius = point.x.hypot(point.y).hypot(point.z);
@@ -449,7 +419,6 @@ fn assert_on_sphere_lune(point: Point3) {
     );
 }
 
-/// Asserts that `point` lies on [`cone_sector`] over [`SECTOR`].
 #[track_caller]
 fn assert_on_cone_sector(point: Point3) {
     let rho = CONE_SLOPE.mul_add(point.z, CONE_RADIUS);
@@ -490,22 +459,17 @@ fn a_torus_patch_under_a_non_uniform_map_writes_its_computed_parameter_curves() 
     }
 }
 
-/// The map that leaves every point in place.
 const IDENTITY: Stretch = Stretch {
     scale: [1.0, 1.0, 1.0],
     shift: [0.0, 0.0, 0.0],
 };
 
-/// `ir` with its one face on `support`, which has the points of the face's own
-/// support. The face has `sense`, which keeps its material side.
 fn supported_by(mut ir: CadIr, support: SolvedSurfaceGeometry, sense: Sense) -> CadIr {
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(support);
     ir.geometry.faces[0].sense = sense;
     ir
 }
 
-/// A patch, the surface that states it, the side of the face, and the check of
-/// a point on it.
 type Case<'a> = (CadIr, SolvedSurfaceGeometry, Sense, &'a dyn Fn(Point3));
 
 #[test]
@@ -582,8 +546,6 @@ fn a_face_on_a_signed_support_writes_a_rational_support_in_its_parameters() {
     }
 }
 
-/// The point of the cylinder of radius [`CYLINDER_RADIUS`] about `+z` at
-/// azimuth `angle` on the plane cut `z = CUT_HEIGHT + CUT_SLOPE x`.
 fn cut_point(angle: f64) -> Point3 {
     let (sin, cos) = angle.sin_cos();
     Point3::new(
@@ -593,10 +555,6 @@ fn cut_point(angle: f64) -> Point3 {
     )
 }
 
-/// A sector of the cylinder about `+z` between the generators at azimuth 0
-/// and `sweep`, from `z = 0` to the ellipse where the plane
-/// `z = CUT_HEIGHT + CUT_SLOPE x` cuts the cylinder. With `bottom_pcurve`,
-/// the bottom coedge carries its parameter curve and the others carry none.
 fn cut_cylinder_sector(sweep: f64, bottom_pcurve: bool) -> CadIr {
     let mut sheet = Sheet::new(SolvedSurfaceGeometry::Cylinder(
         CylinderSurface::try_new(
@@ -690,9 +648,6 @@ fn cut_cylinder_sector(sweep: f64, bottom_pcurve: bool) -> CadIr {
     ir
 }
 
-/// `ir` with its body under `stretch`, written, with the losses of the
-/// write and the document that reads back with a loss of each code in
-/// `expected` and with no other loss.
 fn written_under(mut ir: CadIr, stretch: Stretch, expected: &[&str]) -> (Vec<LossNote>, CadIr) {
     for body in &mut ir.geometry.bodies {
         body.transform = stretch.transform();
@@ -701,7 +656,6 @@ fn written_under(mut ir: CadIr, stretch: Stretch, expected: &[&str]) -> (Vec<Los
     (losses, decoded_with(&bytes, expected))
 }
 
-/// Points at 32 equal steps of each edge curve of `read` over its range.
 fn edge_points(read: &CadIr) -> Vec<Point3> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
@@ -740,8 +694,6 @@ fn edge_points(read: &CadIr) -> Vec<Point3> {
 fn a_cylinder_face_whose_parameter_curves_have_no_exact_form_keeps_its_model_space_boundary() {
     let sweep = PI / 3.0;
     for (stretch, bottom_pcurve) in [(STRETCH, false), (MIRROR_STRETCH, false), (STRETCH, true)] {
-        // A boundary with no parameter curves on a curved support keeps its
-        // written traversal on read.
         let (losses, read) = written_under(
             cut_cylinder_sector(sweep, bottom_pcurve),
             stretch,
@@ -796,8 +748,6 @@ fn a_cylinder_face_whose_parameter_curves_have_no_exact_form_keeps_its_model_spa
     }
 }
 
-/// Points of the support of the one face of `read` at a 24 × 24 grid of its
-/// knot domain.
 fn support_points(read: &CadIr) -> Vec<Point3> {
     let (support, [u_domain, v_domain]) = rational_support(read);
     let arena = DecodeArena::new();
@@ -818,12 +768,10 @@ fn support_points(read: &CadIr) -> Vec<Point3> {
     points
 }
 
-/// The rational support of the one face of `read` and its parameter domain.
 fn rational_support(read: &CadIr) -> (&SolvedSurfaceGeometry, [[f64; 2]; 2]) {
     face_support(read, &read.geometry.faces[0])
 }
 
-/// The rational support of `face` of `read` and its parameter domain.
 fn face_support<'a>(read: &'a CadIr, face: &Face) -> (&'a SolvedSurfaceGeometry, [[f64; 2]; 2]) {
     let surface = read
         .geometry
@@ -850,8 +798,6 @@ fn face_support<'a>(read: &'a CadIr, face: &Face) -> (&'a SolvedSurfaceGeometry,
     )
 }
 
-/// Assert that each parameter curve end on the boundary of each face of
-/// `read` lies in the parameter domain of its rational support.
 fn assert_boundary_in_domain(read: &CadIr) {
     for face in &read.geometry.faces {
         let (_, domain) = face_support(read, face);
@@ -867,7 +813,6 @@ fn assert_boundary_in_domain(read: &CadIr) {
     }
 }
 
-/// The largest gap between consecutive angles of `angles` around the turn.
 fn largest_gap(mut angles: Vec<f64>) -> f64 {
     angles.sort_by(f64::total_cmp);
     let wrap = angles.first().map_or(TAU, |first| first + TAU);
@@ -981,8 +926,6 @@ fn a_cylinder_face_that_states_no_loop_is_dropped_for_its_unbounded_domain() {
     );
 }
 
-/// A parameter line from `origin` along the unit `direction` over
-/// `[0, length]`, and its use.
 fn parameter_line(
     ir: &mut CadIr,
     key: &str,
@@ -1009,8 +952,6 @@ fn parameter_line(
     }
 }
 
-/// [`sphere_lune`] whose coedges carry their parameter curves and whose loop
-/// states each pole as a vertex use with the parameter line along that pole.
 fn sphere_lune_with_pole_uses(sweep: f64) -> CadIr {
     let mut ir = sphere_lune(sweep);
     let half = PI / 2.0;
@@ -1048,8 +989,6 @@ fn sphere_lune_with_pole_uses(sweep: f64) -> CadIr {
     ir
 }
 
-/// [`sphere_lune_with_pole_uses`] whose loop runs along an edge without a curve
-/// at each pole. The south edge runs against its loop.
 fn sphere_lune_with_pole_edges(sweep: f64) -> CadIr {
     let mut ir = sphere_lune_with_pole_uses(sweep);
     let half = PI / 2.0;
@@ -1121,8 +1060,6 @@ fn a_pole_edge_whose_parameter_curve_states_no_interval_keeps_its_face() {
     assert_eq!(pcurves, [0, 1]);
 }
 
-/// A sphere cap whose one edge states no curve and runs around the sphere at the
-/// latitude `latitude`, from its one vertex back to it.
 fn cap_within_an_edge_without_a_curve(latitude: f64) -> CadIr {
     let sphere = SphereSurface::try_new(
         origin(),
@@ -1147,8 +1084,6 @@ fn cap_within_an_edge_without_a_curve(latitude: f64) -> CadIr {
     ir
 }
 
-/// A closed edge whose curve is not known has the form of a pole edge. Its
-/// parameter curve leaves the vertex, so it is no pole and its face is left out.
 #[test]
 fn a_closed_edge_without_a_curve_away_from_a_pole_leaves_its_face_out() {
     let (losses, read) = written_under(cap_within_an_edge_without_a_curve(0.5), UNMOVED, &[]);
@@ -1158,9 +1093,6 @@ fn a_closed_edge_without_a_curve_away_from_a_pole_leaves_its_face_out() {
     assert!(read.geometry.faces.is_empty());
 }
 
-/// The parameter-space start and end of each parameter curve use on the
-/// loop of the one face of `read`, in loop order: each coedge's uses, then
-/// the uses of the vertex uses anchored after it.
 fn ordered_uses(read: &CadIr) -> Vec<[Point2; 2]> {
     let geometry = &read.geometry;
     let face = &geometry.faces[0];
@@ -1225,9 +1157,6 @@ fn a_reflected_sphere_lune_moves_each_pole_use_to_the_coedge_that_arrives_at_its
     }
 }
 
-/// Assert that each parameter curve use on the loop of the one face of
-/// `read` starts where the use before it ends, and that the boundary lies on
-/// the sphere lune of sweep [`SECTOR`] under `stretch`.
 fn assert_lune_boundary(read: &CadIr, stretch: Stretch) {
     let uses = ordered_uses(read);
     assert_eq!(uses.len(), 4, "{uses:?}");
@@ -1252,14 +1181,8 @@ fn assert_lune_boundary(read: &CadIr, stretch: Stretch) {
     }
 }
 
-/// The tube angle of the torus band's lower parallel. The band reaches past
-/// the tube angle `π` to the upper parallel at `TAU - BAND_LOW`.
 const BAND_LOW: f64 = 5.0 * PI / 6.0;
 
-/// The band of the torus about `+z` between the parallels at tube angles
-/// [`BAND_LOW`] and `TAU - BAND_LOW`, each one closed edge in a loop of its
-/// own. The coedges carry their parameter lines with the tube angle in
-/// `(-π, π]`.
 fn torus_band_across_the_seam() -> CadIr {
     let mut sheet = Sheet::new(SolvedSurfaceGeometry::Torus(
         TorusSurface::try_new(
@@ -1348,8 +1271,6 @@ fn a_torus_band_across_the_tube_seam_takes_its_domain_from_the_side_its_loops_bo
     }
 }
 
-/// The support points, in source coordinates, of the one face that `ir` reads
-/// back with under `stretch`.
 #[track_caller]
 fn source_support_points(ir: CadIr, stretch: Stretch) -> Vec<Point3> {
     let read = read_back(ir, stretch);
@@ -1360,8 +1281,6 @@ fn source_support_points(ir: CadIr, stretch: Stretch) -> Vec<Point3> {
         .collect()
 }
 
-/// Asserts that the azimuths of `points` about `+z` leave no gap wider than
-/// [`TURN_GAP`].
 #[track_caller]
 fn assert_every_azimuth(points: &[Point3]) {
     let azimuths = points.iter().map(|point| point.y.atan2(point.x)).collect();
@@ -1371,8 +1290,6 @@ fn assert_every_azimuth(points: &[Point3]) {
     );
 }
 
-/// Asserts that `point` lies on the torus patch whose azimuth and tube angle
-/// sweeps are `sweeps`.
 #[track_caller]
 fn assert_on_torus_patch(point: Point3, sweeps: [f64; 2]) {
     let tube = (point.x.hypot(point.y) - TORUS_MAJOR).hypot(point.z);
@@ -1390,15 +1307,11 @@ fn assert_on_torus_patch(point: Point3, sweeps: [f64; 2]) {
     );
 }
 
-/// The map that leaves each point in place.
 const UNMOVED: Stretch = Stretch {
     scale: [1.0, 1.0, 1.0],
     shift: [0.0, 0.0, 0.0],
 };
 
-/// [`sphere_lune_with_pole_uses`] whose pole uses each cover the middle of a
-/// parameter line that reaches one unit past each pole end, the south use
-/// against the direction of its line.
 fn sphere_lune_with_covering_pole_uses(sweep: f64) -> CadIr {
     let mut ir = sphere_lune_with_pole_uses(sweep);
     let half = PI / 2.0;
@@ -1444,8 +1357,6 @@ fn a_pole_use_over_part_of_its_parameter_curve_writes_only_the_part_it_covers() 
     }
 }
 
-/// The amount by which a use reaches past the end of its parameter curve,
-/// within the tolerance on equal parameter ranges.
 const NEAR_RANGE_GAP: f64 = 1.0e-12;
 
 #[test]
@@ -1465,8 +1376,6 @@ fn a_use_almost_equal_to_the_range_of_its_parameter_curve_keeps_the_curve() {
     }
 }
 
-/// Adds the loop `key` of the face `face` to `ir`: one coedge on the closed
-/// edge `edge` in `sense`, which carries `pcurve`.
 fn ring_loop(
     ir: &mut CadIr,
     [key, face, edge]: [&str; 3],
@@ -1493,13 +1402,8 @@ fn ring_loop(
     id(LoopId::mint, "loop", key)
 }
 
-/// The height of the upper circle of the cylinder band.
 const BAND_HEIGHT: f64 = 8.0;
 
-/// The band of the cylinder about `+z` between the circles at heights 0 and
-/// [`BAND_HEIGHT`], each one closed edge in a loop of its own. The lower
-/// parameter line runs over azimuths `[0, 2π]`, the upper one over
-/// `[4π, 2π]`, one turn further.
 fn cylinder_band_across_two_periods() -> CadIr {
     let mut sheet = Sheet::new(SolvedSurfaceGeometry::Cylinder(
         CylinderSurface::try_new(
@@ -1582,14 +1486,8 @@ fn a_face_whose_loops_lie_one_turn_apart_moves_them_into_one_period() {
     }
 }
 
-/// The tube angle of the upper parallel of the second torus band.
 const SECOND_BAND_HIGH: f64 = PI / 2.0;
 
-/// Two faces on one torus about `+z`. The first is
-/// [`torus_band_across_the_seam`]; the second is the band from its upper
-/// parallel at tube angle `-BAND_LOW` to the parallel at
-/// [`SECOND_BAND_HIGH`]. The two faces use one parameter line on their common
-/// parallel, stated with the tube angle `-BAND_LOW`.
 fn torus_bands_on_a_common_parallel() -> CadIr {
     let mut sheet = Sheet::new(SolvedSurfaceGeometry::Torus(
         TorusSurface::try_new(
@@ -1666,8 +1564,6 @@ fn torus_bands_on_a_common_parallel() -> CadIr {
     ir
 }
 
-/// The tube angle of the point of the support of each face of `read` midway
-/// in the support parameters between the two loops of the face.
 fn tube_angles_between_loops(read: &CadIr, stretch: Stretch) -> Vec<f64> {
     let geometry = &read.geometry;
     let arena = DecodeArena::new();
@@ -1751,12 +1647,8 @@ fn faces_that_place_a_common_parameter_curve_at_different_periods_each_write_the
     }
 }
 
-/// The latitude of the parallel that bounds the sphere cap.
 const CAP_LATITUDE: f64 = PI / 6.0;
 
-/// The cap of the sphere about `+z` north of the parallel at latitude
-/// [`CAP_LATITUDE`]: one closed edge on that parallel, whose coedge carries
-/// its parameter line.
 fn sphere_cap() -> CadIr {
     let r = SPHERE_RADIUS;
     let mut sheet = Sheet::new(SolvedSurfaceGeometry::Sphere(

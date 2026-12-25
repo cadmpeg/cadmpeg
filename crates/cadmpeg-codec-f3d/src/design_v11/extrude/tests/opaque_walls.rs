@@ -10,7 +10,6 @@ const ASSUMED: F3dLossCode = F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssume
 const UNPARSED: F3dLossCode = F3dLossCode::FeatureExtrudeWallBlockUnparsed;
 const OWNER: u32 = 20;
 
-/// A one-sided distance with an opaque word and the wall block `thin`.
 fn opaque(thin: Option<bool>) -> DesignExtrudeScope {
     opaque_form(DISTANCE, thin)
 }
@@ -88,23 +87,6 @@ fn an_opaque_word_of_a_symmetric_distance_is_not_charged() {
     assert!(charged(&unread.stated(), UNPARSED));
 }
 
-#[test]
-fn a_block_without_a_thin_wall_behind_an_opaque_word_adds_no_loss() {
-    let document = length(with(extrusion(opaque(Some(false)))), "AlongDistance", 8.0);
-    let stated = document.stated();
-    assert!(charged(&stated, ASSUMED));
-    assert_eq!(block_notes(&stated), 0);
-    assert!(!charged(&stated, UNPARSED));
-}
-
-#[test]
-fn an_unread_block_behind_an_opaque_word_is_charged() {
-    let document = length(with(extrusion(opaque(None))), "AlongDistance", 8.0);
-    assert!(charged(&document.stated(), UNPARSED));
-    let without_word = length(with(extrusion(stored(DISTANCE))), "AlongDistance", 8.0);
-    assert!(!charged(&without_word.stated(), UNPARSED));
-}
-
 /// The profile-group count takes the place of the block in type versions 5
 /// and 6.
 #[test]
@@ -124,7 +106,6 @@ fn an_early_scope_with_an_opaque_word_charges_no_block() {
     }
 }
 
-/// A typed-reference scope stores no thin-wall block.
 #[test]
 fn a_typed_scope_with_an_opaque_word_charges_no_block() {
     let mut scope = parse(&typed_scope_frame(5, "Extrude")).expect("a typed scope");

@@ -260,7 +260,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_operation_label, String, "operation_label");
 cadmpeg_core::named_optional_field!(
     deserialize_body_image_data_block,

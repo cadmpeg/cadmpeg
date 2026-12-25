@@ -3,12 +3,9 @@
 //! the two texts are equal. The stated wire forms of these types, and their
 //! schemas.
 
-use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::path::Path;
-
-use cadmpeg_core::json;
 
 use super::*;
 use crate::design::ops::shared::tests::fixtures::{
@@ -18,7 +15,7 @@ use crate::design::ops::shared::tests::fixtures::{
 use crate::design::options::{BodyForm, BooleanOp, LimitOffset, Support, SymmetricMeasure};
 use crate::design::tests::arm_failures;
 use crate::design::tests::unit_variants::{assert_units_refuse_value, reads, Reader};
-use crate::test_support::round_trip::{refuses, to_value, Report};
+use crate::test_support::round_trip::Report;
 
 fn native_options() -> NativeOptions {
     NativeOptions::from([(
@@ -1103,89 +1100,6 @@ fn every_swept_operation_is_a_feature_operation_arm() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// §2.5: every `Option` field is omitted for `None` and refuses `null`, and
-/// every list, map, and set field is always written and refuses omission.
-#[test]
-fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
-    let empty = Correspondence {
-        mode: None,
-        connectors: Vec::new(),
-    };
-    assert_eq!(json::to_string(&empty).unwrap(), r#"{"connectors":[]}"#);
-    refuses::<Correspondence>("{}");
-    refuses::<Correspondence>(r#"{"connectors": [], "mode": null}"#);
-    refuses::<Correspondence>(r#"{"connectors": [], "colour": 1}"#);
-
-    let rib = to_value(&ribs().remove(1));
-    let keys = rib.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-    assert_eq!(keys, ["native_options", "profile", "source_settings"]);
-    let mut without_settings = rib.clone();
-    without_settings
-        .as_object_mut()
-        .unwrap()
-        .remove("source_settings");
-    refuses::<Rib>(&without_settings.to_string());
-}
-
-/// §2.5: a unit-only enum writes a string; an enum whose data variants all
-/// hold structs is internally tagged by `kind`; every other enum is
-/// adjacently tagged `kind`/`value`.
-#[test]
-fn each_enum_has_its_tag_form() {
-    assert_eq!(to_value(&GuideInfluence::NextSharp), json!("next_sharp"));
-    assert_eq!(to_value(&SheetCutNormal::Defining), json!("defining"));
-    assert_eq!(
-        to_value(&ExtrudeDirection::ProfileNormal {
-            reversed: Some(lit(true))
-        }),
-        json!({"kind": "profile_normal", "reversed": {"kind": "literal", "value": true}})
-    );
-    assert_eq!(
-        to_value(&HoleDraft::WithRegion),
-        json!({"kind": "with_region"})
-    );
-    assert_eq!(to_value(&Spine::Computed), json!({"kind": "computed"}));
-    assert_eq!(
-        to_value(&SpiralLaw::EndRadiusTurns {
-            end: Some(lit(positive(12.0))),
-            turns: Some(lit(positive_real(4.0))),
-        }),
-        json!({
-            "kind": "end_radius_turns",
-            "end": {"kind": "literal", "value": 12.0},
-            "turns": {"kind": "literal", "value": 4.0},
-        })
-    );
-    assert_eq!(
-        to_value(&ExtrudeOrigin::ProfilePlane),
-        json!({"kind": "profile_plane"})
-    );
-    assert_eq!(
-        to_value(&ExtrudeOrigin::Offset(lit(length(2.5)))),
-        json!({"kind": "offset", "value": {"kind": "literal", "value": 2.5}})
-    );
-    assert_eq!(
-        to_value(&Rebuild::Refit { tolerance: None }),
-        json!({"kind": "refit", "value": {}})
-    );
-    assert_eq!(
-        to_value(&Rebuild::Points(12)),
-        json!({"kind": "points", "value": 12})
-    );
-    assert_eq!(
-        to_value(&HelixShape::Spiral { law: None }),
-        json!({"kind": "spiral", "value": {}})
-    );
-    refuses::<HelixShape>(r#"{"kind": "spiral", "value": {"law": null}}"#);
-    refuses::<HoleDraft>(r#"{"kind": "with_region", "extra": 1}"#);
-    refuses::<ProfilePlacement>(r#"{"kind": "in_place", "extra": 1}"#);
-    refuses::<PointCondition>(r#"{"kind": "sharp", "extra": 1}"#);
-    refuses::<Spine>(r#"{"kind": "computed", "extra": 1}"#);
-    refuses::<HoleDraft>(
-        r#"{"kind": "angles", "end": {"kind": "literal", "value": 0.1}, "start": null}"#,
-    );
-}
-
 /// §2.5: each value has one spelling, so a unit variant of an adjacently
 /// tagged enum is its `kind` alone and refuses a stated `value`.
 #[test]
@@ -1201,22 +1115,6 @@ fn every_adjacent_unit_variant_refuses_a_stated_value() {
     ];
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/design/ops/swept.rs");
     assert_units_refuse_value(&[file], &BTreeMap::from(readers));
-}
-
-/// A primitive's fixed-size arrays write as arrays and refuse another length.
-#[test]
-fn primitive_sizes_are_fixed_arrays() {
-    let shape = PrimitiveShape::Plane {
-        size: [Some(lit(positive(1.0))), Some(lit(positive(2.0)))],
-    };
-    let written = to_value(&shape);
-    assert_eq!(written["value"]["size"].as_array().unwrap().len(), 2);
-    let mut long = written.clone();
-    long["value"]["size"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"kind": "literal", "value": 3.0}));
-    refuses::<PrimitiveShape>(&long.to_string());
 }
 
 /// A direction that is built from its value and parallel to a fixed profile

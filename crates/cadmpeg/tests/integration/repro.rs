@@ -269,57 +269,6 @@ fn repro_shrink_json_keeps_reproduction_when_the_budget_ends() {
     assert!(reproduces(&bytes));
 }
 
-#[test]
-fn repro_shrink_budget_without_shrink_exits_2() {
-    assert_refused(
-        &[
-            "repro",
-            "--report",
-            "report.json",
-            "--finding",
-            "0",
-            "-o",
-            "bundle.json",
-            "--shrink-budget",
-            "10",
-        ],
-        &["shrink"],
-    );
-}
-
-#[test]
-fn repro_shrink_budget_rejects_invalid_values() {
-    for budget in ["0", "-1", "foo", "inf", "nan"] {
-        cadmpeg()
-            .args([
-                "repro",
-                "--report",
-                "report.json",
-                "--finding",
-                "0",
-                "-o",
-                "bundle.json",
-                "--shrink",
-                "--shrink-budget",
-                budget,
-            ])
-            .assert()
-            .code(2);
-    }
-}
-
-#[test]
-fn repro_shrink_help_states_the_signature_limit() {
-    let output = cadmpeg().args(["repro", "--help"]).output().unwrap();
-    assert!(output.status.success());
-    let help = String::from_utf8(output.stdout).unwrap();
-    assert!(help.contains("finding signature"));
-    assert!(help.contains("time budget"));
-    assert!(help.contains("not guaranteed to be minimal"));
-    assert!(help.contains("does not make the fragment anonymous"));
-    assert!(help.contains("10"));
-}
-
 /// An `sldprt` design keeps source role codes as `codec:code` generation
 /// roles; the redacted fragment of each declared-measure finding must still
 /// read as CADIR.

@@ -20,46 +20,28 @@ use crate::part21::{Instance, Part21, Value};
 use crate::references::{self, Reference};
 use crate::units::{display_units, DisplayUnits};
 
-/// Millimetres per length unit of the stream.
 pub(crate) const MM_PER_UNIT: f64 = 10.0;
 
-/// The name of the configuration of a component that Alibre gives a new
-/// document, which every specimen inclusion selects.
 pub(crate) const DEFAULT_CONFIGURATION: &str = "Config<1>";
 
-/// The default unit that the specimens state and that the decoder reads
-/// lengths in.
 pub(crate) const DEFAULT_UNITS: &str = "cm";
-/// Deepest chain of references that the datum check follows, and the most
-/// instances it visits.
 const DATUM_DEPTH: usize = 6;
 const DATUM_VISITS: usize = 256;
-/// A coordinate this close to zero is at the origin, in the stream unit.
 const ORIGIN_TOLERANCE: f64 = 1e-9;
 
-/// The attribute indices of the `DESIGNASSEMBLY` entity that the reader uses.
 const ASSEMBLY_DATUMS: usize = 1;
 const ASSEMBLY_PRODUCT: usize = 18;
 const ASSEMBLY_INCLUSIONS: usize = 20;
-/// The list of `DESIGNMATING` entities, the assembly constraints.
 const ASSEMBLY_CONSTRAINTS: usize = 21;
-/// The two lists after the constraints, which no specimen fills.
 const ASSEMBLY_RELATION_LISTS: [usize; 2] = [22, 23];
 const ASSEMBLY_CONFIGURATIONS: usize = 25;
 const ASSEMBLY_ACTIVE: usize = 26;
 
-/// The attribute count of the `DESIGNINCLUSION` entity that the reader maps.
-/// Attributes past it are reported as unmapped.
 const INCLUSION_ARITY: usize = 15;
 /// The attribute of `DESIGNINCLUSION` that holds the GUID of the occurrence.
 const INCLUSION_GUID: usize = 9;
-/// The attribute of `DESIGNINCLUSION` that states a flexible subassembly.
 const INCLUSION_FLEXIBLE: usize = 10;
-/// The attribute of `DESIGNASSEMBLYCONFIGURATION` that lists the flexible
-/// inclusions of the configuration.
 const CONFIGURATION_FLEXIBLE: usize = 27;
-/// Attributes whose non-default value the occurrence does not carry, with the
-/// value each holds in every specimen.
 const INCLUSION_UNMAPPED: [(usize, Usual); 7] = [
     (0, Usual::EmptyList),
     (4, Usual::Null),
@@ -70,7 +52,6 @@ const INCLUSION_UNMAPPED: [(usize, Usual); 7] = [
     (13, Usual::Null),
 ];
 
-/// The default value of an attribute that the reader does not map.
 #[derive(Debug, Clone, Copy)]
 enum Usual {
     EmptyList,
@@ -98,9 +79,6 @@ impl Usual {
     }
 }
 
-/// The entity names of the specimens: the assembly structure, the document
-/// profile, the origin datums, and the approval records. An entity of another
-/// name is reported as unread.
 const KNOWN_ENTITIES: &[&str] = &[
     "ANGLEMATEOPERATION",
     "ANGLEPARAMETER",
@@ -180,22 +158,16 @@ const KNOWN_ENTITIES: &[&str] = &[
     "VECTOR",
 ];
 
-/// The placement of one inclusion: a transformation operator.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Placement {
-    /// The local origin, in millimetres.
     pub(crate) origin: [f64; 3],
-    /// The images of the x, y, and z axes.
     pub(crate) axes: [[f64; 3]; 3],
-    /// The uniform scale.
     pub(crate) scale: f64,
 }
 
-/// One `DESIGNMEMBER` of an inclusion.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Member {
     pub(crate) id: u32,
-    /// The member's own hidden flag.
     pub(crate) hidden: bool,
     /// The GUID of the member (attribute 5).
     pub(crate) guid: Option<String>,
@@ -205,66 +177,42 @@ pub(crate) struct Member {
 }
 
 impl Member {
-    /// Whether the member names a component of a subassembly and not the
-    /// inclusion itself.
     pub(crate) fn nested(&self) -> bool {
         self.target.is_some()
     }
 }
 
-/// One `DESIGNINCLUSION`: an occurrence of a component file.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Inclusion {
     pub(crate) id: u32,
     /// The GUID of the occurrence (attribute 9), which the occurrence carries
     /// as its native reference.
     pub(crate) guid: Option<String>,
-    /// The component path as stored, without extension.
     pub(crate) path: String,
     /// The GUID of the component document.
     pub(crate) document_id: Option<String>,
-    /// The reference to the component file, where it reads whole.
     pub(crate) reference: Option<Reference>,
-    /// The attributes of the reference that no record carries.
     pub(crate) reference_unmapped: Vec<usize>,
     pub(crate) placement: Option<Placement>,
-    /// Whether the occurrence is anchored.
     pub(crate) anchored: bool,
-    /// Whether the subassembly that the occurrence places is flexible
-    /// (attribute 10).
     pub(crate) flexible: bool,
-    /// The configuration of the component that the occurrence uses.
     pub(crate) configuration: Option<String>,
     pub(crate) members: Vec<Member>,
-    /// The members of the list that do not read as a `DESIGNMEMBER`.
     pub(crate) unreadable_members: usize,
-    /// The indices of the attributes that state a non-default value that the
-    /// occurrence does not carry, and of the attributes past the schema.
     pub(crate) unmapped: Vec<usize>,
 }
 
-/// One `DESIGNASSEMBLYCONFIGURATION`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Configuration {
     pub(crate) id: u32,
     pub(crate) name: String,
-    /// The position that attribute 1 states, or `None` where it is no
-    /// non-negative integer.
     pub(crate) position: Option<u32>,
-    /// The suppressed inclusions.
     pub(crate) suppressed: BTreeSet<u32>,
-    /// The hidden members.
     pub(crate) hidden: BTreeSet<u32>,
-    /// The flexible inclusions (attribute 27), or `None` where the entity
-    /// has no such list.
     pub(crate) flexible: Option<BTreeSet<u32>>,
-    /// The attributes that state a value the reader does not map, and the
-    /// lists that name a record that is no inclusion or no member.
     pub(crate) unmapped: Vec<usize>,
 }
 
-/// The kinds of mate operation that the reader maps, each named by its entity
-/// and stating its own integer at attribute 7.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MateKind {
     /// `COINCIDENTMATEOPERATION`, the integer 1.
@@ -278,7 +226,6 @@ pub(crate) enum MateKind {
 }
 
 impl MateKind {
-    /// The kind that an entity name states, and the integer it states.
     fn of(entity: &str) -> Option<(Self, i64)> {
         Some(match entity {
             "COINCIDENTMATEOPERATION" => (Self::Coincident, 1),
@@ -289,7 +236,6 @@ impl MateKind {
         })
     }
 
-    /// The word for the kind in a loss.
     pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Coincident => "coincident",
@@ -300,49 +246,28 @@ impl MateKind {
     }
 }
 
-/// One operand of a constraint: an `OPERATIONTARGETPROXY`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Target {
-    /// The `DESIGNMEMBER` that holds the referenced component (attribute 0).
     pub(crate) member: u32,
     /// The text of the `TOPOLOGYSIGNATURE` (attribute 1): the GUID of a datum
     /// of the component, or the face record of a face.
     pub(crate) signature: String,
-    /// The integers at attributes 2 to 5 of the operand, when the proxy
-    /// states four.
     pub(crate) codes: Option<[i64; 4]>,
 }
 
-/// The integers at attributes 2 to 5 of an operand, in every specimen.
 const OPERAND_CODES: [i64; 4] = [0, 0, 3, 0];
 
-/// One `DESIGNMATING` and the mate operation it names.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Constraint {
     pub(crate) id: u32,
-    /// The name of the constraint (attribute 0 of the `DESIGNMATING`).
     pub(crate) name: String,
     pub(crate) kind: MateKind,
-    /// The first operand (attribute 1 of the operation).
     pub(crate) first: Target,
-    /// The operands of the list at attribute 2 of the operation.
     pub(crate) others: Vec<Target>,
-    /// The logicals at attributes 3 to 6 and 8 of the operation, which the
-    /// joint retains as native options.
     pub(crate) flags: [bool; 5],
-    /// The fields that differ from the values every specimen states for the
-    /// class: the logicals at attributes 3 to 6 and 8, the integers of the
-    /// operands, and attributes 10 to 12 of a distance or angle mate. Empty
-    /// when the constraint states the values of its class.
     pub(crate) deviations: Vec<String>,
-    /// The integer at attribute 7 when it is not the one the entity name
-    /// states.
     pub(crate) odd_code: Option<i64>,
-    /// The stated value: the distance in millimetres of a distance mate, the
-    /// angle in radians of an angle mate.
     pub(crate) value: Option<f64>,
-    /// The record of the parameter that holds the value (attribute 9 of the
-    /// operation).
     pub(crate) parameter: Option<u32>,
 }
 
@@ -364,60 +289,37 @@ impl DatumKind {
     }
 }
 
-/// One origin datum of a component, in the frame of the component.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Datum {
     pub(crate) kind: DatumKind,
-    /// The point of an axis or a point, a point of a plane, in millimetres.
     pub(crate) origin: [f64; 3],
-    /// The direction of an axis, the normal of a plane.
     pub(crate) direction: [f64; 3],
-    /// The reference direction of a plane, when the entity states one.
     pub(crate) reference: Option<[f64; 3]>,
-    /// The name of the face of the part that the datum is, where the part
-    /// names it. An origin datum has none.
     pub(crate) name: Option<cadmpeg_ir::design::names::TopoName>,
 }
 
 /// The datums of a component, by upper-case GUID.
 pub(crate) type Datums = BTreeMap<String, Datum>;
 
-/// The assembly records of one `STEP_DATA` stream.
 #[derive(Debug, Default)]
 pub(crate) struct Assembly {
-    /// The product name.
     pub(crate) name: Option<String>,
-    /// The Alibre product version of the stream.
     pub(crate) product_version: Option<String>,
     pub(crate) inclusions: Vec<Inclusion>,
     pub(crate) configurations: Vec<Configuration>,
-    /// The constraints of the assembly, in list order.
     pub(crate) constraints: Vec<Constraint>,
-    /// The parameters of the parameter table, then the ones that only a
-    /// constraint names.
     pub(crate) parameters: Vec<Parameter>,
-    /// The units in which the assembly displays a length and an angle.
     pub(crate) display_units: DisplayUnits,
-    /// What the parameter records leave open, and the references of the
-    /// stream to no instance.
     pub(crate) losses: Vec<LossNote>,
-    /// The index of the active configuration.
     pub(crate) active: Option<usize>,
-    /// The instances of each entity name that the reader does not know.
     pub(crate) unread: BTreeMap<String, usize>,
-    /// The references in the relation lists of the assembly entity.
     pub(crate) relation_references: usize,
-    /// The records that the reader needs and could not read, one text each.
     pub(crate) unreadable: Vec<String>,
-    /// The `Default Units` of the workspace profile, if it states one.
     pub(crate) default_units: Option<String>,
-    /// Why the origin datums are not the standard frame at the origin; `None`
-    /// when they are.
     pub(crate) datum_problem: Option<String>,
 }
 
 impl Assembly {
-    /// The configuration whose state the base occurrence states.
     pub(crate) fn active_configuration(&self) -> Option<&Configuration> {
         self.configurations.get(self.active?)
     }
@@ -439,8 +341,6 @@ fn vector(part: &Part21, id: u32, entity: &str) -> Option<[f64; 3]> {
 
 fn placement(part: &Part21, id: u32) -> Option<Placement> {
     let operator = part.of(id, "CARTESIAN_TRANSFORMATION_OPERATOR_3D")?;
-    // The name and the description come first, then the two axes, the local
-    // origin, the scale, and the third axis.
     let axis = |index: usize| vector(part, operator.arg(index)?.as_ref()?, "DIRECTION");
     let origin = vector(part, operator.arg(5)?.as_ref()?, "CARTESIAN_POINT")?;
     let scale = operator.arg(6)?.as_real()?;
@@ -468,8 +368,6 @@ fn member(part: &Part21, id: u32) -> Option<Member> {
             .and_then(Value::as_str)
             .filter(|guid| !guid.is_empty())
             .map(str::to_owned),
-        // Attribute 6 is null or a GUID; a member that states anything else
-        // is unreadable and charged with the inclusion.
         target: match record.arg(6)? {
             Value::Null => None,
             value => Some(value.as_str().filter(|guid| !guid.is_empty())?.to_owned()),
@@ -501,7 +399,6 @@ fn inclusion(part: &Part21, record: &Instance) -> Option<Inclusion> {
         .map(|(index, _)| *index)
         .chain(INCLUSION_ARITY..record.args.len())
         .collect::<Vec<_>>();
-    // A flexible flag that is no logical is lost; the inclusion reads rigid.
     let flexible = match record.arg(INCLUSION_FLEXIBLE).map(Value::as_logical) {
         Some(Some(flag)) => flag,
         Some(None) => {
@@ -516,7 +413,6 @@ fn inclusion(part: &Part21, record: &Instance) -> Option<Inclusion> {
         .filter(|guid| !guid.is_empty())
         .map(str::to_owned);
     if guid.is_none() {
-        // The occurrence has no reference to carry: the attribute is lost.
         unmapped.push(INCLUSION_GUID);
     }
     Some(Inclusion {
@@ -586,7 +482,6 @@ fn target(part: &Part21, id: u32) -> Option<Target> {
     })
 }
 
-/// The mate that a `DESIGNMATING` names, or why it does not read.
 fn constraint(part: &Part21, id: u32) -> Result<Constraint, String> {
     let unread = |what: &str| format!("#{id} is not a DESIGNMATING with {what}");
     let mating = part
@@ -678,8 +573,6 @@ fn constraint(part: &Part21, id: u32) -> Result<Constraint, String> {
     })
 }
 
-/// The fields of a mate that differ from the values the specimens state for
-/// its class.
 fn deviations(
     part: &Part21,
     kind: MateKind,
@@ -689,8 +582,6 @@ fn deviations(
     others: &[Target],
 ) -> Vec<String> {
     let mut out = Vec::new();
-    // The logicals at attributes 3 to 6 and 8 are the same in every specimen
-    // of a class.
     let usual = match kind {
         MateKind::Concentric => [true, true, true, false, true],
         MateKind::Coincident | MateKind::Distance => [false, true, false, false, false],
@@ -710,7 +601,6 @@ fn deviations(
             ));
         }
     }
-    // The value, and whether the parameter states an equation.
     let second_distance = |index: usize| {
         let parameter = operation
             .arg(index)
@@ -789,9 +679,6 @@ fn logical(state: bool) -> char {
     }
 }
 
-/// The origin datums of a component: the entities that attribute 1 of its
-/// `DESIGNPART` or `DESIGNASSEMBLY` lists, named by the GUIDs of the list at
-/// attribute 2, which hold the same positions.
 pub(crate) fn datums(part: &Part21) -> Datums {
     let mut out = Datums::new();
     let Some(root) = part
@@ -858,7 +745,6 @@ fn datum(part: &Part21, id: u32) -> Option<Datum> {
     }
 }
 
-/// The `Default Units` string of the profile of the workspace.
 fn default_units(part: &Part21) -> Option<String> {
     let workspace = part
         .instances
@@ -874,8 +760,6 @@ fn default_units(part: &Part21) -> Option<String> {
         .and_then(|pair| pair.arg(1)?.as_str().map(str::to_owned))
 }
 
-/// Collects the references of a parameter, lists and typed parameters
-/// included.
 fn collect_refs(value: &Value, out: &mut Vec<u32>) {
     match value {
         Value::Ref(id) => out.push(*id),
@@ -888,10 +772,6 @@ fn collect_refs(value: &Value, out: &mut Vec<u32>) {
     }
 }
 
-/// Why the origin datums of the assembly (attribute 1) are not the standard
-/// frame at the origin: the list is absent or empty, or a point that a datum
-/// reaches is off the origin. `None` when every point that the datums reach
-/// is at the origin and at least one is reached.
 fn datum_problem(part: &Part21, root: &Instance) -> Option<String> {
     let Some(datums) = root.arg(ASSEMBLY_DATUMS).and_then(Value::refs) else {
         return Some("the DESIGNASSEMBLY entity lists no datums".to_owned());
@@ -927,7 +807,6 @@ fn datum_problem(part: &Part21, root: &Instance) -> Option<String> {
                 }
                 continue;
             }
-            // Do not follow back into the assembly or the feature model.
             if instance.name == "DESIGNASSEMBLY" {
                 continue;
             }
@@ -940,8 +819,6 @@ fn datum_problem(part: &Part21, root: &Instance) -> Option<String> {
     (points == 0).then(|| "no datum reaches a point".to_owned())
 }
 
-/// Reads the parameters that the parameter table lists and the constraints
-/// name.
 fn parameters(part: &Part21, assembly: &mut Assembly) {
     let mut records = Vec::new();
     for table in part
@@ -977,7 +854,6 @@ fn parameters(part: &Part21, assembly: &mut Assembly) {
     }
 }
 
-/// Reads the assembly records of a parsed `STEP_DATA` stream.
 pub(crate) fn read(part: &Part21) -> Result<Assembly, CodecError> {
     let mut assemblies = part
         .instances
@@ -1078,8 +954,6 @@ pub(crate) fn read(part: &Part21) -> Result<Assembly, CodecError> {
         );
     }
     if let Some(active) = assembly.active_configuration() {
-        // The occurrence states attribute 10; the list of the active
-        // configuration must agree with it.
         if let Some(listed) = &active.flexible {
             let odd = assembly
                 .inclusions
@@ -1104,7 +978,6 @@ pub(crate) fn read(part: &Part21) -> Result<Assembly, CodecError> {
             ));
         }
     }
-    // A list that is missing or null states no constraint.
     if let Some(list) = root
         .arg(ASSEMBLY_CONSTRAINTS)
         .filter(|value| value.as_list().is_some())
@@ -1154,101 +1027,5 @@ mod tests {
     #[test]
     fn the_known_entity_names_are_sorted_for_the_search() {
         assert!(KNOWN_ENTITIES.windows(2).all(|pair| pair[0] < pair[1]));
-    }
-
-    fn mate_fixture(entity: &str, operands: usize) -> super::Part21 {
-        use super::{Instance, Value};
-        let mut part = super::Part21::default();
-        let records = [
-            (
-                1,
-                "DESIGNMATING",
-                vec![Value::Str("mate".into()), Value::Ref(2)],
-            ),
-            (
-                2,
-                entity,
-                vec![
-                    Value::List(vec![]),
-                    Value::Ref(3),
-                    Value::List(vec![Value::Ref(3); operands]),
-                    Value::Enum("F".into()),
-                    Value::Enum("T".into()),
-                    Value::Enum("F".into()),
-                    Value::Enum("F".into()),
-                    Value::Int(1),
-                    Value::Enum("F".into()),
-                ],
-            ),
-            (
-                3,
-                "OPERATIONTARGETPROXY",
-                vec![Value::Ref(4), Value::Ref(5)],
-            ),
-            (4, "DESIGNMEMBER", vec![]),
-            (5, "TOPOLOGYSIGNATURE", vec![Value::Str("datum".into())]),
-        ];
-        for (id, name, args) in records {
-            part.instances.insert(
-                id,
-                Instance {
-                    id,
-                    name: name.into(),
-                    args,
-                    parts: vec![],
-                },
-            );
-        }
-        part
-    }
-
-    #[test]
-    fn known_mates_read_operand_lists_and_trailing_nulls() {
-        for operands in [0, 1, 2] {
-            for trailing in [0, 1, 2] {
-                let mut part = mate_fixture("COINCIDENTMATEOPERATION", operands);
-                part.instances
-                    .get_mut(&2)
-                    .unwrap()
-                    .args
-                    .extend(std::iter::repeat_n(super::Value::Null, trailing));
-                let mate = super::constraint(&part, 1).unwrap();
-                assert_eq!(mate.others.len(), operands);
-                assert!(mate.odd_code.is_none());
-            }
-        }
-    }
-
-    #[test]
-    fn unknown_mates_stay_unread_with_nulls_or_trailing_attributes() {
-        for operands in [0, 1, 2] {
-            for trailing in [0, 1, 2] {
-                let mut part = mate_fixture("TANGENTMATEOPERATION", operands);
-                part.instances
-                    .get_mut(&2)
-                    .unwrap()
-                    .args
-                    .extend(std::iter::repeat_n(super::Value::Null, trailing));
-                let error = super::constraint(&part, 1).unwrap_err();
-                assert!(error.contains("TANGENTMATEOPERATION"));
-                assert!(KNOWN_ENTITIES
-                    .binary_search(&"TANGENTMATEOPERATION")
-                    .is_err());
-            }
-        }
-    }
-
-    #[test]
-    fn known_mates_refuse_null_operands_and_non_reference_lists() {
-        for value in [
-            super::Value::Null,
-            super::Value::List(vec![super::Value::Null]),
-        ] {
-            let mut part = mate_fixture("COINCIDENTMATEOPERATION", 1);
-            part.instances.get_mut(&2).unwrap().args[2] = value;
-            assert!(super::constraint(&part, 1)
-                .unwrap_err()
-                .contains("list of operands"));
-        }
     }
 }

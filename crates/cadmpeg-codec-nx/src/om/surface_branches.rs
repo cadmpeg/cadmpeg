@@ -66,7 +66,6 @@ impl<'de> Deserialize<'de> for SurfaceSuffix {
     }
 }
 
-/// One branch whose reference positions follow from its frame and token widths.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceBranch<B> {
     offset: u64,
@@ -184,7 +183,6 @@ impl SurfaceBranch<()> {
     }
 }
 
-/// A uniquely framed group containing the declared 1 through 255 branches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceFeaturePayloadBranches {
     pub(crate) family: SurfaceFamily,
@@ -198,7 +196,6 @@ impl SurfaceFeaturePayloadBranches {
     }
 }
 
-/// One branch group framed at a payload offset, before its suffix.
 struct BranchGroupFrame {
     mode: SurfaceBranchMode,
     witnessed: bool,
@@ -241,11 +238,6 @@ fn branch_group_frame(payload: &[u8], at: usize) -> Option<BranchGroupFrame> {
     })
 }
 
-/// Search for complete branch paths, memoised on `(offset, remaining groups)`.
-///
-/// Distinct suffix lengths can frame overlapping groups that rejoin, so the
-/// path tree can grow exponentially while the distinct search states stay
-/// bounded by the payload length times the declared group count.
 struct BranchPathSearch<'a> {
     payload: &'a [u8],
     terminator: &'a [u8],
@@ -274,7 +266,6 @@ impl<'a> BranchPathSearch<'a> {
         self.payload.get(at..at + self.terminator.len()) == Some(self.terminator)
     }
 
-    /// Number of complete paths of `remaining` groups from `at`, capped at two.
     fn path_count(&mut self, at: usize, remaining: u8) -> u8 {
         if let Some(&count) = self.path_counts.get(&(at, remaining)) {
             return count;
@@ -310,7 +301,6 @@ impl<'a> BranchPathSearch<'a> {
         count
     }
 
-    /// Rebuild the single path that [`Self::path_count`] counted from `at`.
     fn unique_path(
         &self,
         payload_offset: usize,
@@ -350,8 +340,6 @@ impl<'a> BranchPathSearch<'a> {
     }
 }
 
-/// Decode the unique exactly framed counted branch group in a bounded `SKIN`
-/// or `Studio Surface` payload.
 pub(crate) fn surface_feature_payload_branches(
     record: OperationPayload<'_>,
 ) -> Option<SurfaceFeaturePayloadBranches> {
@@ -425,17 +413,12 @@ mod tests {
         0x00, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x00, 0xff, 0xff, 0x01,
     ];
 
-    /// A root group, then `levels` pairs of groups at suffix lengths 1 and 5
-    /// that frame the same tail, so the path tree doubles at every level.
     fn rejoining_branch_payload(levels: u8, terminated: bool) -> Vec<u8> {
         let mut payload = vec![0xa0, 0x5a, 0x14, 0x13, 0x01, levels + 1];
         payload.extend([0x40, 0x01, 0x02, 0xf0, 0x10, 0, 0, 0, 0, 0]);
         payload.extend([0xff, 0x01, 0x02, 0xf0, 0x20, 0x00]);
         for _ in 0..levels {
-            // Suffix byte, then the first group: mode, 0x01, 242 members.
             payload.extend([0x00, 0x40, 0x01, 0xf2]);
-            // Its first token `f1 40 01` also opens the second group, whose
-            // count byte 0xf0 is the first byte of the token after it.
             payload.extend([0xf1, 0x40, 0x01, 0xf0, 0xf1, 0xf0, 0x11]);
             for value in 0..238_u8 {
                 payload.extend([0xf0, value]);

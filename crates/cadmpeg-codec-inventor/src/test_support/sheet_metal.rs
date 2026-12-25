@@ -206,24 +206,6 @@ impl Fixture {
             properties,
         }
     }
-    /// The 15-property plate with its 9-property bend: the result is the
-    /// surface body in plate slot 6 and bend slot 5, and the bend scalar has
-    /// value 0 without a state.
-    pub(crate) fn body() -> Self {
-        let mut fixture = Self::new();
-        fixture.properties.push(property(
-            47,
-            &Kind::SheetMetal {
-                definition: Sheet::BendControl {
-                    value: 0,
-                    state: None,
-                },
-            },
-        ));
-        fixture.plate = feature(100, &[1, 2, 3, 4, 5, 0, 46, 6, 7, 8, 9, 10, 11, 12, 0]);
-        fixture.bend = feature(200, &[6, 25, 4, 5, 9, 46, 7, 10, 47]);
-        fixture
-    }
     /// The 17-property plate that stores no attachment selection, relief,
     /// transition, or corner control. The bend keeps relief and transition
     /// records of its own.
@@ -284,9 +266,6 @@ impl Fixture {
     }
 }
 
-/// A contour flange: the plate travels the slot-3 length along slot 1, which
-/// is the profile-plane normal `+Z`; the contour attachment holds thickness
-/// 7 and radius 11; the bend and corner repeat the plate operands.
 pub(crate) struct ContourFixture {
     pub(crate) plate: PmDcFeature,
     pub(crate) bend: PmDcFeature,

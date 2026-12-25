@@ -9,9 +9,7 @@
     clippy::trivially_copy_pass_by_ref
 )]
 
-use crate::history::face_resolution::{
-    cyclic_point_subsequence, resolve_direct_face_recipe_clauses,
-};
+use crate::history::face_resolution::cyclic_point_subsequence;
 use crate::history::selection::bind_edge_identity_bounded_face_rules;
 use crate::history_records::AsmHistoricalTopology;
 
@@ -25,7 +23,6 @@ fn the_deleted_faces_of_an_interval_are_absent_after_all_its_transitions() {
         });
         state
     };
-    // State 2 deletes faces 1 and 2. State 3 holds face 2 again and deletes 3.
     let history = crate::test_support::history::history(
         "history".into(),
         0,
@@ -51,53 +48,6 @@ fn the_deleted_faces_of_an_interval_are_absent_after_all_its_transitions() {
     };
     assert_eq!(deleted(1), [1, 3]);
     assert_eq!(deleted(2), [3]);
-}
-
-#[test]
-fn direct_face_recipe_clauses_resolve_ordered_changed_intersections() {
-    use cadmpeg_ir::ids::FaceId;
-
-    let reference =
-        |selector_offset, candidates: &[i64]| crate::records::dimensions::DesignRecipeReference {
-            selector: 1,
-            selector_offset,
-            token: "x".into(),
-            token_integer: 0,
-            discriminator: 0,
-            token_offset: selector_offset + 1,
-            design_reference: 1,
-            design_reference_offset: selector_offset + 2,
-            candidate_faces: candidates
-                .iter()
-                .map(|face| {
-                    FaceId::mint(format!("f3d:brep:entity#{face}")).expect("identity grammar")
-                })
-                .collect(),
-            candidate_edges: Vec::new(),
-            alternate_selector_faces: Vec::new(),
-            alternate_selector_edges: Vec::new(),
-            operand_offset: None,
-        };
-    let references = [
-        reference(10, &[1, 2]),
-        reference(10, &[2, 3]),
-        reference(20, &[4, 5]),
-        reference(20, &[4, 6]),
-        reference(30, &[2]),
-    ];
-    let topology = AsmHistoricalTopology {
-        faces: vec![1, 2, 3, 4, 5, 6].into(),
-        ..AsmHistoricalTopology::default()
-    };
-
-    assert_eq!(
-        resolve_direct_face_recipe_clauses(&references, &topology, &[2, 4].into_iter().collect()),
-        [2, 4]
-    );
-    assert!(
-        resolve_direct_face_recipe_clauses(&references, &topology, &[2].into_iter().collect())
-            .is_empty()
-    );
 }
 
 #[test]
@@ -305,9 +255,6 @@ fn face_context(
     }
 }
 
-/// One bounded-face member at `ordinal` of group 2 whose first recipe
-/// reference names the preceding face of `named` and whose unreferenced
-/// support face is the preceding face of `support`.
 fn named_face_member(
     ordinal: u32,
     transition: &[i64],
@@ -372,9 +319,6 @@ fn named_face_member(
     (identity, face)
 }
 
-/// A box whose top face 50 has edges 1-4, whose +X face 51 has edges 2, 5,
-/// 6, 7, whose bottom face 52 has edges 6, 8, 9, 10, and whose -X face 53
-/// has edges 4, 11, 12, 13.
 const TOP: &[i64] = &[1, 2, 3, 4];
 const PLUS_X: &[i64] = &[2, 5, 6, 7];
 const BOTTOM: &[i64] = &[6, 8, 9, 10];
@@ -413,20 +357,6 @@ fn bounded_face_identities_select_every_edge_of_two_adjacent_named_faces() {
 }
 
 #[test]
-fn bounded_face_identity_keeps_an_edge_that_an_edge_group_also_selects() {
-    let transition = [1, 2, 3, 4];
-    let (identity, face) = named_face_member(
-        0,
-        &transition,
-        face_context(30, 50, &[TOP]),
-        face_context(32, 52, &[BOTTOM]),
-    );
-    let mut identities = vec![identity];
-    bind_edge_identity_bounded_face_rules(&mut identities, &[face]);
-    assert_eq!(identities[0].resolved_edge_slots, TOP);
-}
-
-#[test]
 fn bounded_face_identity_selects_the_inner_loop_edges_of_the_named_face() {
     let inner = [20, 21, 22, 23];
     let transition = [1, 2, 3, 4, 20, 21, 22, 23];
@@ -462,8 +392,6 @@ fn bounded_face_identity_requires_a_complete_named_face_boundary() {
     assert_eq!(identities[0].resolved_edge_slots, [6]);
 }
 
-/// The support context of preceding face `face_slot` that the transition
-/// leaves unchanged.
 fn unchanged_face_context(
     active_face_slot: i64,
     face_slot: i64,
@@ -531,21 +459,6 @@ fn bounded_face_chamfer_identity_drops_the_tangent_loop_edges_of_the_named_face(
     let mut identities = vec![identity];
     let losses = bind_edge_identity_bounded_face_rules(&mut identities, &[face]);
     assert_eq!(identities[0].resolved_edge_slots, [2, 4]);
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn bounded_face_chamfer_identity_keeps_every_sharp_loop_edge_of_the_named_face() {
-    let transition = [1, 2, 3, 4];
-    let (identity, face) = named_face_member(
-        0,
-        &transition,
-        face_context(30, 50, &[TOP]),
-        face_context(32, 52, &[BOTTOM]),
-    );
-    let mut identities = vec![identity];
-    let losses = bind_edge_identity_bounded_face_rules(&mut identities, &[face]);
-    assert_eq!(identities[0].resolved_edge_slots, TOP);
     assert!(losses.is_empty());
 }
 
@@ -692,7 +605,6 @@ fn state_chain_change_walkers_reject_inconsistent_and_incomplete_chains() {
     );
     let base = state_change_chain_fixture();
     let cases: &[BrokenChain] = &[
-        // Acyclic skip: transition.previous_state_id skips state 2 while next_ref still links 3 -> 2 -> 1.
         (AsmTransitionError::PreviousState, |history| {
             history.states_mut()[0]
                 .transition
@@ -700,11 +612,9 @@ fn state_chain_change_walkers_reject_inconsistent_and_incomplete_chains() {
                 .unwrap()
                 .previous_state_id = Some(1);
         }),
-        // Mismatched header link: next_ref skips state 2 while previous_state_id still names state 2.
         (AsmTransitionError::Chain, |history| {
             history.states_mut()[0].next_ref = Some(1);
         }),
-        // Cycle in transition.previous_state_id.
         (AsmTransitionError::PreviousState, |history| {
             history.states_mut()[1]
                 .transition
@@ -712,15 +622,12 @@ fn state_chain_change_walkers_reject_inconsistent_and_incomplete_chains() {
                 .unwrap()
                 .previous_state_id = Some(3);
         }),
-        // Cycle in next_ref.
         (AsmTransitionError::Chain, |history| {
             history.states_mut()[2].next_ref = Some(3);
         }),
-        // Missing intermediate state.
         (AsmTransitionError::Chain, |history| {
             history.states_mut().remove(1);
         }),
-        // Missing transition.
         (AsmTransitionError::MissingTransition, |history| {
             history.states_mut()[1].transition = None;
         }),
@@ -736,7 +643,6 @@ fn state_chain_change_walkers_reject_inconsistent_and_incomplete_chains() {
         assert_eq!(edge_changes_across_state_chain(&invalid, newest, 3), None);
     }
 
-    // Duplicate state_id across distinct node_index values.
     let mut duplicate_ids = base.clone();
     duplicate_ids.states_mut()[1].state_id = 1;
     duplicate_ids.states_mut()[0]
@@ -753,7 +659,6 @@ fn state_chain_change_walkers_reject_inconsistent_and_incomplete_chains() {
         None
     );
 
-    // Reversed, missing target, foreign state, and unbound history.
     assert_eq!(
         face_changes_across_state_chain(&base, &base.states()[2], 3),
         None

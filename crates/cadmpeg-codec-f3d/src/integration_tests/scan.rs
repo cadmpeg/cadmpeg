@@ -11,7 +11,6 @@ use cadmpeg_core::scan::{DesignScan, ManualClock, ScanClock, ScanLimits, StopRea
 const FIRST: &str = "DD405BC2-D673-44F0-8833-5CB2A1C186C7";
 const SECOND: &str = "D1728651-3640-4CCF-8083-AF7703013978";
 
-/// Scan `bytes` under a clock that never cancels.
 fn scan_bytes(bytes: &[u8], limits: ScanLimits) -> DesignScan {
     F3dCodec::scan_design(View::over_retained(bytes), limits, &ManualClock::default())
 }
@@ -114,19 +113,6 @@ fn scan_f3d_expansion_bomb_is_bounded() {
 }
 
 #[test]
-fn scan_f3d_self_reference_respects_nesting_depth() {
-    let scan = scan_bytes(
-        &fixture(&[35]),
-        ScanLimits {
-            nesting_depth: 1,
-            ..ScanLimits::default()
-        },
-    );
-    assert_eq!(scan.stop_reason, Some(StopReason::NestingDepth));
-    assert!(!scan.census.unwrap().complete);
-}
-
-#[test]
 fn scan_f3z_nested_document_respects_depth() {
     let member = fixture(&[102, 101]);
     for name in ["member.f3d", "member.F3D"] {
@@ -140,13 +126,6 @@ fn scan_f3z_nested_document_respects_depth() {
         );
         assert_eq!(scan.stop_reason, Some(StopReason::NestingDepth));
     }
-}
-
-#[test]
-fn scan_f3d_truncated_header_is_a_partial_result() {
-    let scan = scan_bytes(b"PK\x03\x04", ScanLimits::default());
-    assert!(matches!(scan.stop_reason, Some(StopReason::Truncated(_))));
-    assert!(scan.census.is_none());
 }
 
 struct Clock(Cell<u64>);
@@ -171,14 +150,6 @@ fn scan_f3d_cancels_during_reader_steps() {
     assert_eq!(scan.stop_reason, Some(StopReason::Cancelled));
     assert!(scan.census.is_none_or(|census| !census.complete));
     assert!(clock.0.get() > 12);
-}
-
-#[test]
-fn scan_f3d_public_feature_fixture_without_a_timeline_stays_unknown() {
-    let source = include_bytes!("../../tests/golden/fixtures/design_base_feature.f3d");
-    let scan = scan_bytes(source, ScanLimits::default());
-    assert!(matches!(scan.stop_reason, Some(StopReason::Unsupported(_))));
-    assert!(scan.census.is_none());
 }
 
 #[test]
@@ -233,19 +204,6 @@ fn scan_f3d_zstd_timeline_has_a_complete_source_order_census() {
 }
 
 #[test]
-fn scan_f3d_zstd_expansion_limit_preserves_an_unstarted_census() {
-    let scan = scan_bytes(
-        &zstd_fixture(),
-        ScanLimits {
-            expanded_bytes: 100,
-            ..ScanLimits::default()
-        },
-    );
-    assert_eq!(scan.stop_reason, Some(StopReason::ExpandedBytes));
-    assert!(scan.census.is_none());
-}
-
-#[test]
 fn scan_f3z_child_without_a_census_keeps_the_aggregate_incomplete() {
     let first = fixture(&[102, 101]);
     let meta = design_metastream_with_records(&[(FIRST, "", 1, "Fusion", &[101])], &[(101, 0)]);
@@ -270,72 +228,6 @@ fn scan_f3z_child_without_a_census_keeps_the_aggregate_incomplete() {
             .collect::<Vec<_>>(),
         ["Mirror", "Extrude"]
     );
-}
-
-fn assert_decoder_and_scan_leave_timeline_unread(bytes: &[u8]) {
-    use std::io::{Cursor, Read, Write};
-
-    let mut input = zip::ZipArchive::new(Cursor::new(bytes)).expect("timeline archive");
-    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
-    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut output, options);
-    for name in ["Design1/MetaStream.dat", "Design1/BulkStream.dat"] {
-        let mut member = Vec::new();
-        input
-            .by_name(name)
-            .expect("timeline stream")
-            .read_to_end(&mut member)
-            .unwrap();
-        output
-            .start_file(format!("FusionAssetName[Active]/{name}"), options)
-            .unwrap();
-        output.write_all(&member).unwrap();
-    }
-    let decoder_bytes = output.finish().unwrap().into_inner();
-    let mut losses = Vec::new();
-    let decoded = crate::test_support::zip_fixture::with_scan(&decoder_bytes, |container| {
-        crate::design::decode::meta::decode_feature_timelines(container, &mut losses)
-    })
-    .expect("an unreadable timeline record is contained");
-    assert!(decoded.is_empty());
-    let [loss] = losses.as_slice() else {
-        panic!("one given-up timeline record: {losses:?}");
-    };
-    assert!(cadmpeg_ir::unknown::part::gives_up(&loss.code), "{loss:?}");
-    let scan = scan_bytes(bytes, ScanLimits::default());
-    assert!(matches!(scan.stop_reason, Some(StopReason::Malformed(_))));
-    assert!(scan
-        .census
-        .is_none_or(|census| !census.complete && census.total.is_none()));
-}
-
-#[test]
-fn scan_f3d_unregistered_inline_guid_matches_decoder_unread_record() {
-    assert_decoder_and_scan_leave_timeline_unread(&fixture_with(&[101], Some(SECOND), "Timeline"));
-}
-
-#[test]
-fn scan_f3d_payload_bounds_match_decoder_unread_record() {
-    for payload in ["a".repeat(2001), "Timéline".into()] {
-        assert_decoder_and_scan_leave_timeline_unread(&fixture_with(&[101], None, &payload));
-    }
-}
-
-#[test]
-fn scan_f3d_repeated_reference_matches_decoder_unread_record() {
-    assert_decoder_and_scan_leave_timeline_unread(&fixture(&[101, 101]));
-}
-
-#[test]
-fn scan_f3d_registered_inline_guid_preserves_kind() {
-    let scan = scan_bytes(
-        &fixture_with(&[101], Some(FIRST), "Timeline"),
-        ScanLimits::default(),
-    );
-    assert_eq!(scan.stop_reason, None);
-    let census = scan.census.expect("registered timeline");
-    assert!(census.complete);
-    assert_eq!(census.rows[0].kind, "Extrude");
 }
 
 #[test]

@@ -27,11 +27,8 @@ use cadmpeg_ir::CadIr;
 use super::super::{export, Exported};
 use crate::brep::convert::nurbs_only;
 
-/// Half angle of the cones of `sheet`.
 const HALF_ANGLE: f64 = std::f64::consts::FRAC_PI_6;
 
-/// The surface of the face of `sheet`. Each holds the circle of radius 1
-/// about `z` at `z = 0`.
 #[derive(Clone, Copy, Debug)]
 enum Carrier {
     /// The cone of radius 1 at the origin about `−z` that narrows up `+z` at
@@ -51,7 +48,6 @@ enum Carrier {
     Plane,
 }
 
-/// The form of the inner loop of `sheet`.
 #[derive(Clone, Copy, Debug)]
 enum Apex {
     /// One coedge of an edge closed on its vertex at `apex_point`, on a
@@ -93,8 +89,6 @@ fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &st
     mint(format!("test:model:cone#{key}")).expect("identity grammar")
 }
 
-/// The apex of the cones, or the pole of the sphere, at which the inner
-/// loop lies; on `Plane`, a point of the plane.
 fn apex_point(carrier: Carrier) -> Point3 {
     match carrier {
         Carrier::Cone | Carrier::FlippedCone | Carrier::FoldedCone | Carrier::ApexCone => {
@@ -131,8 +125,6 @@ fn surface(carrier: Carrier) -> SolvedSurfaceGeometry {
     }
 }
 
-/// A sheet on `carrier` whose outer loop is the base circle and whose inner
-/// loop has form `apex`.
 fn sheet(carrier: Carrier, apex: Apex) -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.push(Surface {
@@ -234,7 +226,6 @@ fn sheet(carrier: Carrier, apex: Apex) -> CadIr {
             metadata: PcurveMetadata::general(None, None, None),
         });
     }
-    // (coedge, edge, loop, next coedge about the edge)
     let mut coedges = vec![
         ("base", "base", "outer", "base"),
         ("apex", "apex", "inner", "apex"),
@@ -390,7 +381,6 @@ fn a_loop_of_one_point_edge_at_an_apex_or_pole_is_written_as_a_vertex_loop() {
     }
 }
 
-/// Each other loop keeps one edgeuse per coedge, and each edge its record.
 #[test]
 fn a_loop_that_is_not_one_point_edge_at_an_apex_or_pole_keeps_its_edgeuses() {
     for (carrier, apex, edgeuses, edges) in [

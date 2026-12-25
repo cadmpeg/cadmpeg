@@ -236,8 +236,6 @@ fn extrusion_delimiters_end_every_successor_through_all() {
 
 #[test]
 fn legacy_face_path_search_ends_where_equal_readings_repeat() {
-    // Each entry reads as a zero local id, and as no local id before a gap of
-    // four zero bytes. Both readings end at the same offset.
     const ENTRIES: usize = 60;
     let mut payload = Vec::new();
     for _ in 0..ENTRIES {

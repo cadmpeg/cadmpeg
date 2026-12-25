@@ -22,8 +22,6 @@ pub fn surface_record(head: &str, tokens: Vec<Token>) -> Record {
     record(1, &format!("{head}-surface"), tokens)
 }
 
-/// Runs one framing function over `bytes` with the service decode policy and
-/// reports its failure as a stream error.
 fn framed(
     bytes: &[u8],
     start: usize,

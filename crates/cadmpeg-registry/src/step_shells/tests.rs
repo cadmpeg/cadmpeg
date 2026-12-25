@@ -31,8 +31,6 @@ fn region_of(shapes: &[ShellShape]) -> CadIr {
     solids_of_shells(&[shapes]).expect("shell fixture is admitted")
 }
 
-/// The solids of the one region of `ir` as positions in its shell list with
-/// the assumption they rest on, or why they are undecided.
 fn stated_roles(ir: &CadIr) -> Result<(Vec<Vec<usize>>, Option<String>), String> {
     let region = &ir.geometry.regions[0];
     let mut entries = region_shells(ir);
@@ -61,14 +59,12 @@ fn stated_roles(ir: &CadIr) -> Result<(Vec<Vec<usize>>, Option<String>), String>
     Ok((positions, assumed))
 }
 
-/// The solids of a region whose roles rest on no assumption.
 fn roles(ir: &CadIr) -> Result<Vec<Vec<usize>>, String> {
     let (solids, assumed) = stated_roles(ir)?;
     assert_eq!(assumed, None);
     Ok(solids)
 }
 
-/// The text of an export and its count of losses with the code `code`.
 fn written_with(encoder: &dyn Encoder, ir: &CadIr, code: &str) -> (String, usize) {
     let plan = encoder.plan(EncodeInput::new(ir, None)).expect("plan");
     let assumed = plan
@@ -82,7 +78,6 @@ fn written_with(encoder: &dyn Encoder, ir: &CadIr, code: &str) -> (String, usize
     (String::from_utf8(bytes).expect("STEP text"), assumed)
 }
 
-/// The text of an export and its `region-shell-order-assumed` count.
 fn written(encoder: &dyn Encoder, ir: &CadIr) -> (String, usize) {
     written_with(encoder, ir, "topology.region-shell-order-assumed")
 }
@@ -124,7 +119,6 @@ fn a_cavity_belongs_to_the_smallest_shell_around_it() {
     ];
     let (solids, assumed) = stated_roles(&region_of(&nested)).expect("separated shells");
     assert_eq!(solids, vec![vec![1, 2], vec![3, 0]]);
-    // The first cavity also lies in the box of the outer solid.
     let assumed = assumed.expect("two boxes hold the first cavity");
     assert!(assumed.contains("in the boxes of 2 shells"), "{assumed}");
 }

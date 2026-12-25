@@ -37,7 +37,6 @@ use crate::design::units::ValueKind;
 use crate::ids::OccurrenceId;
 use crate::CadIr;
 
-/// The outcome of one attempt to recompute a cache.
 pub(super) enum Attempt<K> {
     /// A reference names a cache that is itself still to be recomputed: the
     /// first such parameter that the evaluation reads. The attempt has the
@@ -47,9 +46,6 @@ pub(super) enum Attempt<K> {
     Done(Option<ParameterValue>),
 }
 
-/// Stores the cache of each parameter of `pending` in `state`, after the
-/// caches that it reads, and `None` where the parameter reads itself.
-/// `attempt` gets the parameters whose caches are still to be stored.
 pub(super) fn settle<S, K: Ord + Clone>(
     state: &mut S,
     mut pending: BTreeSet<K>,
@@ -73,7 +69,6 @@ pub(super) fn settle<S, K: Ord + Clone>(
     }
 }
 
-/// The place of the first record of each id in `records`.
 pub(super) fn first_places<K: Ord + Clone, T>(
     records: &[T],
     id: impl Fn(&T) -> &K,
@@ -85,7 +80,6 @@ pub(super) fn first_places<K: Ord + Clone, T>(
     places
 }
 
-/// The references of an expression, in order of first use.
 fn references(expression: &Expression) -> Result<Vec<ParameterRef>, EditError> {
     Ok(match expression {
         Expression::Neutral(Neutral(node)) => print(node).map_err(super::malformed)?.refs,
@@ -111,10 +105,6 @@ fn literal_node(literal: Literal) -> Result<ExprNode<ParameterRef>, String> {
     })
 }
 
-/// Evaluates an expression of the declared kind, which has no value where no
-/// kind is declared. `value_of` gives a reference's cache; a reference to a
-/// parameter of `pending` blocks. A reference `through` an occurrence path
-/// has no value: the edit resolves no path, so it clears what reads one.
 fn attempt(
     expression: &Expression,
     kind: Option<&ValueKind>,
@@ -187,7 +177,6 @@ fn kind_refusal(
 }
 
 impl CadIr {
-    /// A parameter's cache in a configuration as an expression value.
     fn cache_in(
         &self,
         parameter: &ParameterId,
@@ -198,8 +187,6 @@ impl CadIr {
         cache_value(record.kind.as_ref()?, cache)
     }
 
-    /// A configuration and its ancestors, nearest first; none for the base.
-    /// `None` where the configuration does not resolve.
     pub(super) fn chain_of(
         &self,
         configuration: Option<&ConfigurationId>,
@@ -280,8 +267,6 @@ impl CadIr {
         cache_over_levels(records, parameter, &levels, stated)
     }
 
-    /// [`Editor::set_dimension`](super::Editor::set_dimension) on the
-    /// document itself.
     pub(super) fn set_dimension(
         &mut self,
         parameter: &ParameterId,
@@ -323,8 +308,6 @@ impl CadIr {
         self.set_parameter_expression(parameter, Expression::Neutral(Neutral(node)))
     }
 
-    /// [`Editor::set_parameter_expression`](super::Editor::set_parameter_expression)
-    /// on the document itself.
     pub(crate) fn set_parameter_expression(
         &mut self,
         parameter: &ParameterId,
@@ -368,8 +351,6 @@ impl CadIr {
         self.after_edit([DependencyNode::Parameter(parameter.clone())])
     }
 
-    /// [`Editor::set_feature_definition`](super::Editor::set_feature_definition)
-    /// on the document itself.
     pub(super) fn set_feature_definition(
         &mut self,
         feature: &FeatureId,
@@ -386,7 +367,6 @@ impl CadIr {
         self.after_edit([DependencyNode::Feature(feature.clone())])
     }
 
-    /// Marks and refreshes what depends on the seeds.
     pub(super) fn after_edit(
         &mut self,
         seeds: impl IntoIterator<Item = DependencyNode>,
@@ -401,8 +381,6 @@ impl CadIr {
         self.refresh_process(&history, &currents, &dependents)
     }
 
-    /// Marks `Stale` every evaluation and current state that depends on any
-    /// of `features`.
     pub(super) fn mark_states_stale(&mut self, history: &History, features: &BTreeSet<FeatureId>) {
         for evaluation in &mut self.design.evaluations {
             if history.evaluation_depends(&evaluation.of, features) {
@@ -418,8 +396,6 @@ impl CadIr {
         }
     }
 
-    /// Marks `Stale` the solve status of every sketch whose feature is one of
-    /// `features`.
     fn mark_sketches_stale(&mut self, features: &BTreeSet<FeatureId>) {
         for sketch in &mut self.design.sketches {
             if features.contains(&sketch.owner) {
@@ -460,8 +436,6 @@ impl CadIr {
         Ok(())
     }
 
-    /// Clears the cached value of every measure whose anchored state depends
-    /// on any of `features`.
     fn clear_stale_measures(
         &mut self,
         history: &History,
@@ -571,9 +545,6 @@ impl CadIr {
         Ok(())
     }
 
-    /// Recomputes the value of every parameter of `targets` whose definition
-    /// is a neutral expression it can evaluate, in dependency order, and
-    /// clears the value of every other one.
     fn recompute_values(&mut self, targets: &BTreeSet<ParameterId>) {
         let places = first_places(&self.design.parameters, |record| &record.id);
         let pending = targets
@@ -602,13 +573,9 @@ impl CadIr {
         );
     }
 
-    /// Recomputes the value of every override of a parameter of `targets`
-    /// that has a neutral expression it can evaluate, clears the value of
-    /// every other one, and removes an override left with neither.
     fn recompute_overrides(&mut self, targets: &BTreeSet<ParameterId>) {
         let records = ParameterRecords::new(&self.design.parameters, &self.design.programs);
         let position = first_places(&self.design.configurations, |record| &record.id);
-        // Settling changes no parent, so each chain keeps its places.
         let mut order: Vec<(usize, usize, Option<Vec<usize>>)> = Vec::new();
         for (at, configuration) in self.design.configurations.iter().enumerate() {
             let chain = self.design.configuration_chain(&configuration.id).ok();
@@ -738,7 +705,6 @@ fn cache_over_levels(
     )
 }
 
-/// `own` above `below`, nearest first.
 fn stack<'a>(
     own: &'a ParameterOverrides,
     below: &[&'a ParameterOverrides],
@@ -748,7 +714,6 @@ fn stack<'a>(
     levels
 }
 
-/// The parameter overrides of a configuration chain, nearest first.
 pub(super) fn parameter_levels<'a>(
     chain: &[&'a DesignConfiguration],
 ) -> Vec<&'a ParameterOverrides> {
@@ -758,8 +723,6 @@ pub(super) fn parameter_levels<'a>(
         .collect()
 }
 
-/// Clears the cached value of every measure whose anchored state depends on
-/// any of `features`.
 struct MeasureCheck<'a> {
     history: &'a History,
     currents: &'a Currents,

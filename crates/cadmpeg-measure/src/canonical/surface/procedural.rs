@@ -12,7 +12,6 @@ use super::{Chart, Partials};
 use crate::canonical::placement::Placement;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
-use crate::geom::combine;
 use crate::reason::UnavailableReason;
 use crate::tolerance::INVERSION_PARAMETER_RESOLUTION;
 
@@ -20,32 +19,20 @@ use crate::tolerance::INVERSION_PARAMETER_RESOLUTION;
 // resource-cap: MAX_PROCEDURAL_INVERSION_STEPS = 4
 const MAX_PROCEDURAL_INVERSION_STEPS: usize = 24;
 
-/// Grid starts, ordered by distance, that an inversion refines before it
-/// gives up.
 // resource-cap: MAX_PROCEDURAL_INVERSION_STARTS = 4
 const MAX_PROCEDURAL_INVERSION_STARTS: usize = 4;
 
-/// A procedural carrier: the IR evaluates `surface` and the chart maps the
-/// result by `placement`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ProceduralChart<'ir> {
     pub(crate) surface: &'ir SurfaceId,
     pub(crate) placement: Placement,
     pub(crate) periods: [Option<f64>; 2],
-    /// The parameter box the inversion grid spans, per axis.
     pub(crate) seeds: [[f64; 2]; 2],
-    /// Grid intervals per axis; zero places one start at the lower end.
     pub(crate) seed_counts: [u32; 2],
-    /// The parameter interval an inversion keeps a non-periodic parameter
-    /// in, per axis.
     pub(crate) clamps: [Option<[f64; 2]>; 2],
-    /// Whether the point is affine in `v`, so each `v`-line of a bounded
-    /// face meets the boundary at its extremes.
     pub(crate) linear_v: bool,
 }
 
-/// Whether a failure only states that the chart has no value at the
-/// parameters, so an inversion start there is skipped.
 pub(super) fn skipped(failure: &MeasureFailure) -> bool {
     matches!(
         failure,
@@ -57,7 +44,6 @@ pub(super) fn skipped(failure: &MeasureFailure) -> bool {
 }
 
 impl ProceduralChart<'_> {
-    /// The point and first partials at `(u, v)`.
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
         eval.charge(1)?;
         let local = eval.work.evaluate(eval.ctx, |admission| {
@@ -72,8 +58,6 @@ impl ProceduralChart<'_> {
         Ok(self.placement.partials(local.point, local.du, local.dv))
     }
 
-    /// `uv` with each periodic parameter taken into its seed interval and
-    /// each clamped parameter kept in its interval.
     fn normalized(&self, uv: [f64; 2]) -> [f64; 2] {
         std::array::from_fn(|axis| {
             if let Some(period) = self.periods[axis] {
@@ -87,8 +71,6 @@ impl ProceduralChart<'_> {
         })
     }
 
-    /// The parameter resolution per axis: a fraction of the period or of the
-    /// seed interval, of one unit when the interval is empty.
     fn resolution(&self) -> [f64; 2] {
         std::array::from_fn(|axis| {
             let width = self.periods[axis].unwrap_or(self.seeds[axis][1] - self.seeds[axis][0]);
@@ -96,7 +78,6 @@ impl ProceduralChart<'_> {
         })
     }
 
-    /// The parameters of `point` refined from `start`, within `tolerance`.
     fn refine(
         &self,
         eval: &Eval<'_, '_>,
@@ -116,8 +97,6 @@ impl ProceduralChart<'_> {
         Ok(found.and_then(|(uv, reached)| (reached.distance(point) <= tolerance).then_some(uv)))
     }
 
-    /// The parameters of a model point within `tolerance`: refined from
-    /// `seed`, else from the nearest starts of the seed grid.
     pub(crate) fn invert(
         &self,
         eval: &Eval<'_, '_>,
@@ -201,18 +180,35 @@ pub(super) fn refine(
         else {
             break;
         };
-        let length = combine(&[(step_u.get(), partials.du), (step_v.get(), partials.dv)]).norm();
-        let next = normalize([uv[0] + step_u.get(), uv[1] + step_v.get()]);
-        let moved = [step_u.get().abs(), step_v.get().abs()];
-        let small_move = moved[0] <= resolution[0] && moved[1] <= resolution[1];
+        let su = step_u.get();
+        let sv = step_v.get();
+        let next = normalize([uv[0] + su, uv[1] + sv]);
+        if next[0].to_bits() == uv[0].to_bits() && next[1].to_bits() == uv[1].to_bits() {
+            break;
+        }
+        let small_move = su.abs() <= resolution[0] && sv.abs() <= resolution[1];
+        let (d_u, d_v) = (partials.du, partials.dv);
+        let step_length = |cached: &mut Option<f64>| {
+            *cached.get_or_insert_with(|| {
+                cadmpeg_ir::math::Vector3::new(
+                    d_u.x * su + d_v.x * sv,
+                    d_u.y * su + d_v.y * sv,
+                    d_u.z * su + d_v.z * sv,
+                )
+                .norm()
+            })
+        };
+        let mut cached_length: Option<f64> = None;
         let mut next_distance = 0.0;
-        let check_reject = |reached: Point3, next_dist: &mut f64| {
+        let mut check_reject = |reached: Point3| {
             let d = reached.distance(point);
-            *next_dist = d;
+            next_distance = d;
             let rise = d - distance;
             match slack {
                 None => rise > 0.0,
-                Some(slack) => rise > slack || (rise >= 0.0 && length >= previous),
+                Some(slack) => {
+                    rise > slack || (rise >= 0.0 && step_length(&mut cached_length) >= previous)
+                }
             }
         };
         if small_move && matches!(chart, Chart::Nurbs(_)) {
@@ -222,7 +218,7 @@ pub(super) fn refine(
                 Err(failure) if skipped(&failure) => break,
                 Err(failure) => return Err(failure),
             };
-            if check_reject(reached_point, &mut next_distance) {
+            if check_reject(reached_point) {
                 break;
             }
             uv = next;
@@ -234,7 +230,7 @@ pub(super) fn refine(
             next[0],
             next[1],
             &mut span_hint,
-            |reached| check_reject(reached, &mut next_distance),
+            &mut check_reject,
         ) {
             Ok(Some(reached)) => reached,
             Ok(None) => break,
@@ -244,10 +240,70 @@ pub(super) fn refine(
         uv = next;
         partials = reached;
         distance = next_distance;
-        previous = length;
         if small_move {
             break;
         }
+        if slack.is_some() {
+            previous = step_length(&mut cached_length);
+        }
     }
     Ok(Some((uv, partials.point)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refine;
+    use crate::budget::PassAllowance;
+    use crate::canonical::surface::{Chart, PlaneChart};
+    use crate::context::Eval;
+    use crate::owners::Owners;
+    use crate::test_support::builders::{service_context, Builder};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::topology::{BodyKind, Sense};
+
+    #[test]
+    fn refine_stops_immediately_when_normalized_step_clamps_to_boundary() {
+        let mut builder = Builder::new();
+        let floor = builder.plane([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        builder.face(&floor, Sense::Forward, &[], false);
+        let ir = builder.finish(BodyKind::Sheet);
+        let ctx = service_context();
+        let owners = Owners::new(&ir);
+        let pass = PassAllowance::new(1 << 16);
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice,
+        };
+        let chart = Chart::Plane(PlaneChart {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            eu: Vector3::new(1.0, 0.0, 0.0),
+            ev: Vector3::new(0.0, 1.0, 0.0),
+            h: 1.0,
+        });
+        let target = Point3::new(-5.0, 0.5, 1.0);
+        let clamp = |[u, v]: [f64; 2]| [u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)];
+        let (uv_no_slack, pt_no_slack) =
+            refine(&chart, &eval, target, [0.0, 0.5], clamp, [1.0e-12; 2], None)
+                .unwrap()
+                .unwrap();
+        let (uv_slack, pt_slack) = refine(
+            &chart,
+            &eval,
+            target,
+            [0.0, 0.5],
+            clamp,
+            [1.0e-12; 2],
+            Some(1.0e-9),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(uv_no_slack[0].to_bits(), 0.0_f64.to_bits());
+        assert_eq!(uv_no_slack[1].to_bits(), 0.5_f64.to_bits());
+        assert_eq!(pt_no_slack.x.to_bits(), 0.0_f64.to_bits());
+        assert_eq!(uv_slack[0].to_bits(), 0.0_f64.to_bits());
+        assert_eq!(uv_slack[1].to_bits(), 0.5_f64.to_bits());
+        assert_eq!(pt_slack.y.to_bits(), 0.5_f64.to_bits());
+    }
 }

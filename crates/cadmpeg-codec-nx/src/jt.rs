@@ -99,7 +99,6 @@ pub(crate) struct DecodedVertexArray<T> {
     pub(crate) byte_len: usize,
 }
 
-/// Reconstruct JT primal integers from predictor residuals.
 pub(crate) fn unpack_predictor(residuals: &[i32], predictor: Predictor) -> Vec<i32> {
     if predictor == Predictor::Null {
         return residuals.to_vec();
@@ -133,7 +132,6 @@ fn lossless_coordinate_component(
     Some(values)
 }
 
-/// One of the six sextants of the Deering normal encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sextant {
     Zero,
@@ -175,7 +173,6 @@ impl Sextant {
     }
 }
 
-/// One of the eight octants of the Deering normal encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Octant(u32);
 
@@ -188,7 +185,6 @@ impl Octant {
     }
 }
 
-/// The bit width of a Deering angle code, between one and thirteen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct NormalBits(u8);
 
@@ -198,7 +194,6 @@ impl NormalBits {
     }
 }
 
-/// A Deering angle code with the shift that widens it to a thirteen-bit index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct NormalCode {
     value: u32,
@@ -258,7 +253,6 @@ fn deering_normal(
     ])
 }
 
-/// Decode one JT compressed normal array and its trailing hash.
 pub(crate) fn decode_vertex_normals(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -327,7 +321,6 @@ pub(crate) fn decode_vertex_normals(
     decoded.transpose()
 }
 
-/// Decode one JT compressed texture-coordinate array and its trailing hash.
 pub(crate) fn decode_vertex_texture_coordinates(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -412,7 +405,6 @@ pub(crate) fn decode_vertex_texture_coordinates(
     decoded.transpose()
 }
 
-/// Decode one JT compressed color array as RGBA values and its trailing hash.
 pub(crate) fn decode_vertex_colors(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -564,7 +556,6 @@ fn hsv_to_rgb(
     ])
 }
 
-/// Decode one JT compressed vertex-flag array.
 pub(crate) fn decode_vertex_flags(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -609,7 +600,6 @@ fn dequantize_uniform(code: u32, range: QuantizedRange, bits: u8) -> Option<Fini
     FiniteBinary32::new(value)
 }
 
-/// Decode the component vectors and hash of one JT vertex-coordinate array.
 pub(crate) fn decode_vertex_coordinates(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -678,10 +668,6 @@ pub(crate) fn decode_vertex_coordinates(
     decoded.transpose()
 }
 
-/// Bound one complete JT Int32 Compressed Data Packet Mk. 2 without interpreting its symbols.
-///
-/// An arithmetic-coded lane above [`MAX_ARITHMETIC_WORK`] leaves the packet
-/// unframed and marks `work_bound`.
 pub(crate) fn frame_int32_cdp2(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -773,9 +759,6 @@ fn parse_probability_context(bytes: &[u8]) -> Option<(Vec<ProbabilityEntry>, usi
         .len()
         .checked_mul(8)?
         .checked_sub(bits.bit)?;
-    // Prove the declared table fits in the bounded context before allocating
-    // its entries. An all-zero-width context cannot produce a nonzero
-    // arithmetic frequency table and is therefore malformed.
     (entry_bits > 0 && entry_count <= available_bits / entry_bits).then_some(())?;
     let mut entries = Vec::new();
     for _ in 0..entry_count {
@@ -834,15 +817,11 @@ impl CodeBits<'_> {
     }
 }
 
-/// Upper bound on values a single arithmetic-coded lane may declare.
 // resource-cap: MAX_ARITHMETIC_VALUES = 2
 const MAX_ARITHMETIC_VALUES: usize = 1_000_000;
-/// Upper bound on arithmetic decoder table lookups for one lane.
 // resource-cap: MAX_ARITHMETIC_WORK = 4
 pub(crate) const MAX_ARITHMETIC_WORK: usize = 64_000_000;
 
-/// Whether any arithmetic-coded lane was left undecoded at
-/// [`MAX_ARITHMETIC_WORK`].
 #[derive(Debug, Default)]
 pub(crate) struct ArithmeticWorkBound(Cell<bool>);
 
@@ -851,7 +830,6 @@ impl ArithmeticWorkBound {
         self.0.get()
     }
 
-    /// Mark this bound when `probe` reached it.
     pub(crate) fn include(&self, probe: &Self) {
         if probe.reached() {
             self.0.set(true);
@@ -872,7 +850,6 @@ fn decode_arithmetic(
     if value_count > MAX_ARITHMETIC_VALUES {
         return None;
     }
-    // A lane above the lookup ceiling is left undecoded and marks the bound.
     let within_work = entries
         .len()
         .checked_mul(value_count)
@@ -1016,10 +993,6 @@ fn decode_bitlength(
     (bits.bit == code_bit_len).then_some(values)
 }
 
-/// Decode one complete JT Int32 Compressed Data Packet Mk. 2.
-///
-/// An arithmetic-coded lane above [`MAX_ARITHMETIC_WORK`] leaves the packet
-/// undecoded and marks `work_bound`.
 pub(crate) fn decode_int32_cdp2(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,

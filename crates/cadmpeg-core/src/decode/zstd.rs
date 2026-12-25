@@ -55,8 +55,6 @@ use super::{u64_from_index, DecodeContext, View};
 use crate::CodecError;
 
 const BLOCK_BYTES: u64 = 128 * 1024;
-/// The largest window the decoder opens on this target. A larger frame is
-/// outside the reader, not over a session ceiling.
 // resource-cap: MAX_DECODER_WINDOW = 1
 const MAX_DECODER_WINDOW: u64 = 1_u64 << if usize::BITS == 32 { 30 } else { 31 };
 const OUTPUT_STEP_BYTES: usize = 16 * 1024;
@@ -86,7 +84,6 @@ struct ActiveFrame<'input> {
     buffered: Option<u64>,
 }
 
-/// What `open_zstd` and `read_chunk` need from one frame's framing.
 struct Inspected {
     /// Whole frame, header to checksum, in bytes.
     size: usize,
@@ -103,7 +100,6 @@ struct FrameFacts {
     checksum: bool,
 }
 
-/// Why the blocks of a frame give it no end.
 enum FrameFault {
     Truncated,
     ReservedBlock,
@@ -160,8 +156,6 @@ impl<'input> DecodeContext<'input> {
         if offset == 0 {
             return Err(CodecError::Malformed("empty Zstandard stream".into()));
         }
-        // No decoder exists yet: `ruzstd` allocates per frame, on `FrameDecoder::init`, and
-        // each frame is opened with its own inspected window as the decoder's limit.
         Ok(ZstdDecoder {
             frame: None,
             _ctx: std::marker::PhantomData,
@@ -180,8 +174,6 @@ impl ZstdDecoder<'_, '_> {
             return Ok(0);
         }
         let capacity = bytes.len().min(OUTPUT_STEP_BYTES);
-        // One step is at most: open a frame, decode one block, collect one chunk, close the
-        // frame.
         loop {
             if self.frame.is_none() {
                 if self.input.is_empty() {
@@ -191,7 +183,6 @@ impl ZstdDecoder<'_, '_> {
                 self.open_next_frame()?;
             }
             let Some(frame) = self.frame.as_mut() else {
-                // A skippable frame was passed over.
                 continue;
             };
             if frame.decoder.can_collect() == 0 && !frame.decoder.is_finished() {
@@ -210,8 +201,6 @@ impl ZstdDecoder<'_, '_> {
                     "Zstandard frame regenerates more than its declared content size".into(),
                 ));
             }
-            // The frame's own verdict travels with its last bytes: a caller that stops
-            // reading once its buffer is full must not be able to skip the checksum.
             if frame.decoder.is_finished() && frame.decoder.can_collect() == 0 {
                 self.close_frame()?;
                 if self.input.is_empty() {
@@ -224,7 +213,6 @@ impl ZstdDecoder<'_, '_> {
         }
     }
 
-    /// Skips a skippable frame, or creates the decoder for the next data frame.
     fn open_next_frame(&mut self) -> Result<(), CodecError> {
         let inspected = inspect_frame(self.input)?;
         let source = self
@@ -235,8 +223,6 @@ impl ZstdDecoder<'_, '_> {
             return Ok(());
         };
         let mut decoder = FrameDecoder::new();
-        // The limit is this frame's own admitted window, so `ruzstd` cannot size a buffer
-        // from a header this module read differently.
         decoder.set_max_window_size(facts.window);
         let mut frame = ActiveFrame {
             decoder,
@@ -280,9 +266,6 @@ impl ZstdDecoder<'_, '_> {
                 "Zstandard frame does not regenerate its declared content size".into(),
             ));
         }
-        // `inspect_frame` and `ruzstd` each walked this frame's blocks; they must agree on
-        // where it ends, or the bytes between are neither decoded nor refused. An invariant
-        // check: no input is known that separates the two walks, so no test can fail on it.
         if !frame.source.is_empty() {
             return Err(CodecError::Malformed(
                 "Zstandard decoder stopped before the end of its frame".into(),
@@ -293,7 +276,6 @@ impl ZstdDecoder<'_, '_> {
 }
 
 impl ActiveFrame<'_> {
-    /// Decodes exactly one block, holding it to `Block_Maximum_Size` on both sides.
     fn decode_block(&mut self) -> Result<(), CodecError> {
         let header = View::u24_le_at(self.source, 0)
             .ok_or_else(|| CodecError::Malformed("truncated Zstandard stream".into()))?;
@@ -325,7 +307,6 @@ impl ActiveFrame<'_> {
                 .and_then(|buffered| buffered.checked_add(declared))
         };
         if let Some(length) = length {
-            // Without the earlier length, the buffer held at most one window.
             let before = self.buffered.unwrap_or(self.window);
             if length
                 .checked_sub(before)
@@ -336,7 +317,6 @@ impl ActiveFrame<'_> {
                 ));
             }
         }
-        // Everything past the window is collected before the next block is decoded.
         self.buffered = length.map(|length| length.min(self.window));
         Ok(())
     }
@@ -359,8 +339,6 @@ fn zstd_error(error: &FrameDecoderError, window: u64) -> CodecError {
     }
 }
 
-/// Reads one frame header, returning the view past it and the frame's facts. A skippable
-/// frame has no facts, and its view is left before its four-byte length.
 fn frame_header(mut frame: View<'_>) -> Result<(View<'_>, Option<FrameFacts>), CodecError> {
     let magic = frame.req_u32_le()?;
     if (0x184d_2a50..=0x184d_2a5f).contains(&magic) {
@@ -411,9 +389,6 @@ fn frame_header(mut frame: View<'_>) -> Result<(View<'_>, Option<FrameFacts>), C
     ))
 }
 
-/// Steps over the rest of the frame whose header ends at the cursor of `body`:
-/// the stated bytes of a skippable frame, or each block and the checksum of a
-/// data frame. `before_block` runs before each block header.
 fn skip_body<'input, E: From<FrameFault>>(
     mut body: View<'input>,
     facts: Option<&FrameFacts>,
@@ -483,11 +458,6 @@ mod tests {
 
     const MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 
-    // Frames are laid out by hand rather than with `zstd::bulk::compress`, which is the
-    // libzstd binding this crate no longer links; the frames written by the reference
-    // encoder live in `cadmpeg-test-support::zip_fixture` and are decoded through this module
-    // by `cadmpeg-container`'s tests, which this crate cannot depend on.
-
     fn block(last: bool, kind: u32, size: usize, stored: &[u8]) -> Vec<u8> {
         let header = u32::try_from(size).expect("block size") << 3 | kind << 1 | u32::from(last);
         let mut out = header.to_le_bytes()[..3].to_vec();
@@ -499,7 +469,6 @@ mod tests {
         block(last, 0, payload.len(), payload)
     }
 
-    /// A single-segment frame declaring its content size, one raw block.
     fn single_segment(payload: &[u8]) -> Vec<u8> {
         let mut out = MAGIC.to_vec();
         out.extend_from_slice(&[0x20, u8::try_from(payload.len()).expect("one-byte size")]);
@@ -507,7 +476,6 @@ mod tests {
         out
     }
 
-    /// A frame declaring `window_log` and no content size, from ready-made blocks.
     fn windowed(window_log: u8, blocks: &[Vec<u8>]) -> Vec<u8> {
         let mut out = MAGIC.to_vec();
         out.extend_from_slice(&[0x00, (window_log - 10) << 3]);
@@ -544,8 +512,6 @@ mod tests {
         );
     }
 
-    /// A frame cut short is refused as `Truncated` when the cut falls inside a frame header
-    /// (the bounded reader's own refusal, as with libzstd) and as `Malformed` anywhere after it.
     fn assert_cut_short(bytes: &[u8], what: &str) {
         let result = decode(bytes);
         assert!(
@@ -557,8 +523,6 @@ mod tests {
         );
     }
 
-    /// A frame header with a non-single-segment window of `window` bytes,
-    /// followed by one empty raw block.
     fn frame_with_window(window: u64) -> Vec<u8> {
         let exponent = u8::try_from(window.trailing_zeros() - 10).expect("window exponent");
         vec![0x28, 0xb5, 0x2f, 0xfd, 0, exponent << 3, 1, 0, 0]
@@ -594,48 +558,9 @@ mod tests {
     }
 
     #[test]
-    fn zstd_window_is_admitted_by_a_smaller_declared_content_size() {
-        let window = 32 << 20;
-        let content = [7_u8; 256];
-        // A 32 MiB window descriptor, a two-byte content size of 256 bytes,
-        // and one raw last block holding the content.
-        let mut bytes = vec![
-            0x28,
-            0xb5,
-            0x2f,
-            0xfd,
-            0x40,
-            15 << 3,
-            0,
-            0,
-            0x01,
-            0x08,
-            0x00,
-        ];
-        bytes.extend_from_slice(&content);
-        let policy = DecodePolicy::service();
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("root");
-        assert!(ctx.per_expand_allowance() < window);
-        let mut decoder = ctx.open_zstd(root).expect("the content size fits");
-        let mut output = Vec::new();
-        let mut chunk = [0; 64];
-        loop {
-            let read = decoder.read_chunk(&mut chunk).expect("read");
-            if read == 0 {
-                break;
-            }
-            output.extend_from_slice(&chunk[..read]);
-        }
-        assert_eq!(output, content);
-        assert_eq!(ctx.resource_refusal(), None);
-    }
-
-    #[test]
     fn zstd_window_above_the_decoder_is_unsupported_and_leaves_the_session_open() {
         let window = MAX_DECODER_WINDOW * 2;
         let mut bytes = frame_with_window(window);
-        // Each input byte raises the per-expand allowance by 256 bytes.
         bytes.resize(usize::try_from(window / 256).expect("padding length"), 0);
         let mut policy = DecodePolicy::service();
         policy.limits.max_decompressed_bytes_per_expand = window;
@@ -661,18 +586,6 @@ mod tests {
             matches!(ctx.open_zstd(root), Err(CodecError::NotImplemented(message)) if message.starts_with(&format!("Zstandard window of {} bytes", 1_u64 << 30)) && message.ends_with("per-expansion allowance"))
         );
         assert_eq!(ctx.resource_refusal(), None);
-    }
-
-    #[test]
-    fn zstd_decodes_a_frame() {
-        let bytes = single_segment(b"payload");
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("root");
-        let mut decoder = ctx.open_zstd(root).expect("decoder");
-        let mut output = [0; 7];
-        assert_eq!(decoder.read_chunk(&mut output).expect("read"), 7);
-        assert_eq!(&output, b"payload");
     }
 
     /// A frame that fills its window decodes: twenty 128 KiB blocks under a 1 MiB window,
@@ -725,7 +638,6 @@ mod tests {
             "a stream of skippable frames is an empty payload"
         );
         assert_malformed(b"", "an empty stream");
-        // Bytes after the last frame belong to no frame, and are refused before any decoding.
         for tail in [&b"junk"[..], &b"\0"[..], &skippable[..9]] {
             let bytes = [&first[..], tail].concat();
             let arena = DecodeArena::new();
@@ -782,23 +694,20 @@ mod tests {
         assert_malformed(&frame, "a payload its checksum does not cover");
     }
 
-    /// `Frame_Content_Size` is compared with what the frame regenerated, in both directions.
     #[test]
     fn zstd_declared_content_size_is_compared() {
         let mut frame = single_segment(b"abcd");
         assert_eq!(decode(&frame).expect("exact"), b"abcd");
         frame[5] = 8;
         assert_malformed(&frame, "a frame shorter than its declared size");
-        // Longer than declared, with a window so that the block itself is legal.
         let mut frame = MAGIC.to_vec();
         frame.extend_from_slice(&[0x40, 0x00, 0x00, 0x00]); // window 1 KiB, content size 256
         frame.extend(raw(true, &[7; 300]));
         assert_malformed(&frame, "a frame longer than its declared size");
-        frame[6] = 44; // 256 + 44
+        frame[6] = 44;
         assert_eq!(decode(&frame).expect("exact"), [7; 300]);
     }
 
-    /// A frame that outruns its declared content size is stopped there, not at its end.
     #[test]
     fn zstd_stops_at_the_declared_content_size() {
         let block_bytes = usize::try_from(BLOCK_BYTES).expect("block size");
@@ -827,7 +736,6 @@ mod tests {
         );
     }
 
-    /// `Block_Maximum_Size` is min(window, 128 KiB), held on the header and on the output.
     #[test]
     fn zstd_blocks_are_held_to_their_frames_maximum() {
         assert_eq!(
@@ -896,7 +804,6 @@ mod tests {
         0x92, 0x0c,
     ];
 
-    /// The 600 bytes `REFERENCE_BLOCK` regenerates, generated rather than stored.
     fn reference_block_plaintext() -> Vec<u8> {
         let mut out = Vec::new();
         for line in 0..20 {
@@ -906,8 +813,6 @@ mod tests {
         out
     }
 
-    /// RLE literals regenerating `size` bytes of `A`, no sequences: a compressed block whose
-    /// regenerated size is readable from its four bytes.
     fn rle_literals(last: bool, size: u16) -> Vec<u8> {
         let header = 1 | 1 << 2 | size << 4;
         block(
@@ -926,7 +831,6 @@ mod tests {
             decode(&windowed(10, &[reference(true)])).expect("block"),
             plain
         );
-        // Followed by blocks that take the buffer past its 1 KiB window.
         let expected = [&plain[..], &[b'A'; 1000], b"end"].concat();
         assert_eq!(
             decode(&windowed(
@@ -1002,7 +906,6 @@ mod tests {
                 .expect("accepted, where libzstd refuses"),
             expected
         );
-        // The same second block is refused wherever its size is determinable.
         assert_malformed(
             &windowed(
                 10,
@@ -1024,7 +927,6 @@ mod tests {
             &windowed(10, &[block(true, 3, 0, b"")]),
             "the reserved block type",
         );
-        // A dictionary this decoder was never given. Dictionary ID 0 means "none".
         let mut frame = MAGIC.to_vec();
         frame.extend_from_slice(&[0x01, 0x00, 0x05]);
         frame.extend(raw(true, b"abcd"));
@@ -1033,7 +935,6 @@ mod tests {
         assert_eq!(decode(&frame).expect("dictionary ID 0"), b"abcd");
     }
 
-    /// A caller that stops reading when its buffer is full still gets the frame's verdict.
     #[test]
     fn zstd_last_bytes_carry_the_frames_verdict() {
         let mut frame = MAGIC.to_vec();

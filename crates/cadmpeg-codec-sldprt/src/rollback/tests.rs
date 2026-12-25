@@ -14,15 +14,11 @@ use super::{
 use crate::carchive::reader::MarkOwner;
 use crate::layout::pmark_record_head as head;
 
-/// The map index of `moPMarkRecord_c` in the synthetic class maps.
 const MARK_INDEX: u32 = 0x2b;
-/// The node index of the initial mark in the synthetic deltas transmit.
 const INITIAL_XMT: u32 = 40_000;
-/// The current and initial mark ids `test_pmarks` writes.
 const CURRENT_ID: u32 = 0x1234_5678;
 const INITIAL_ID: u32 = 0x1234_5677;
 
-/// A record head: mark, form and form word at their table offsets.
 fn record_head(mark: u32, form: u32, form_word: u32) -> Vec<u8> {
     let mut bytes = vec![0; head::LEN];
     for (at, value) in [
@@ -35,7 +31,6 @@ fn record_head(mark: u32, form: u32, form_word: u32) -> Vec<u8> {
     bytes
 }
 
-/// A `ResolvedFeatures` stream: the map count, a u16, then `objects`.
 fn resolved(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut bytes = 9_u32.to_le_bytes().to_vec();
     bytes.extend_from_slice(&[0, 0]);
@@ -94,8 +89,6 @@ fn a_class_index_past_the_short_range_takes_the_long_token() {
     assert!(mark_records(&stream, MARK_INDEX).is_empty());
 }
 
-/// A deltas transmit at the current mark whose preceding mark is the initial
-/// mark.
 fn two_mark_transmit() -> Vec<u8> {
     let mut bytes = test_pmarks::prefix(INITIAL_XMT);
     bytes.extend(test_pmarks::TERMINATOR);

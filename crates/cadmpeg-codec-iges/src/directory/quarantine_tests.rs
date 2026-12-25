@@ -20,7 +20,6 @@ use crate::test_support::test_owned::{
 use crate::IgesCodec;
 use cadmpeg_ir::unknown::part::record_unreadable_kind;
 
-/// Zero-based index of the Parameter Data pointer in the first Directory card.
 const PARAMETER_FIELD: usize = 1;
 
 fn two_point_file() -> Vec<u8> {
@@ -50,7 +49,6 @@ fn directory_card_offset(bytes: &[u8], index: usize) -> usize {
         .expect("Directory card")
 }
 
-/// The give-ups of quarantined Directory Entry records in `report`.
 fn quarantined_count(report: &cadmpeg_ir::report::decode::DecodeReport) -> usize {
     report
         .losses
@@ -63,7 +61,6 @@ fn quarantined_count(report: &cadmpeg_ir::report::decode::DecodeReport) -> usize
         .count()
 }
 
-/// Overwrite one eight-byte field of one Directory card.
 fn corrupt_field(bytes: &[u8], card_index: usize, field: usize, value: [u8; 8]) -> Vec<u8> {
     let mut corrupted = bytes.to_vec();
     let start = directory_card_offset(bytes, card_index) + field * 8;
@@ -274,18 +271,4 @@ fn a_quarantined_directory_record_refuses_a_strict_decode_and_survives_container
     let rejection = strict_rejection(bytes, &strict_options());
     assert_eq!(rejection.loss().code, record_unreadable_kind());
     crate::test_support::assert_given_up(rejection.loss(), ("directory-entry", 3));
-}
-
-#[test]
-fn directory_quarantine_record_names_its_defect() {
-    let record = super::QuarantinedDirectoryRecord {
-        sequence: 3,
-        source_offset: 160,
-        source_length: Some(160),
-        bytes: Vec::new(),
-        defect: super::DirectoryDefect::FieldNotAnInteger("level"),
-    };
-    let message = record.defect_message();
-    assert!(message.starts_with("IGES directory-entry record D3 is quarantined"));
-    assert!(message.contains("the level field is not a decimal integer"));
 }

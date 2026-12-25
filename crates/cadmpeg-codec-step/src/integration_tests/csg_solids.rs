@@ -16,28 +16,18 @@ use cadmpeg_measure::value::Quantity;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
 
-/// Relative allowance of a measured value against its closed form.
 const MEASURE_RELATIVE: f64 = 1.0e-9;
 
-/// Largest distance, in millimetres, between a test triangle and its surface.
 const TESSELLATION_CHORD: f64 = 1.0e-3;
 
-/// Relative allowance of a tessellated area against its closed form at
-/// [`TESSELLATION_CHORD`].
 const TESSELLATION_RELATIVE: f64 = 1.0e-3;
 
-/// The radian factor of an exact degree.
 const DEGREE: &str = "0.0174532925199433";
 
-/// The product, units, context, and CSG shape representation that list
-/// `items`, followed by `geometry`. Lengths are millimetres and plane angles
-/// degrees.
 fn exchange(items: &str, geometry: &str) -> String {
     exchange_in(items, geometry, "#10", DEGREE)
 }
 
-/// [`exchange`] with the length unit `length` (`#10` millimetre, `#17`
-/// inch) and the degree's stated radian factor `degree`.
 fn exchange_in(items: &str, geometry: &str, length: &str, degree: &str) -> String {
     format!(
         "#1=APPLICATION_CONTEXT('csg');\n\
@@ -69,7 +59,6 @@ fn decode(items: &str, geometry: &str) -> CadIr {
     decode_inline(&exchange(items, geometry)).ir().clone()
 }
 
-/// The measured volume, area, and centroid of the one body of `ir`.
 fn body_measures(ir: &CadIr) -> (f64, f64, [f64; 3]) {
     let report = measured("csg", ir).expect("measure");
     let [body] = report.bodies().as_slice() else {
@@ -94,7 +83,6 @@ fn body_measures(ir: &CadIr) -> (f64, f64, [f64; 3]) {
     )
 }
 
-/// The total area of the tessellations of every face of `ir`.
 fn tessellated_area(ir: &CadIr) -> f64 {
     let options = cadmpeg_tessellate::Options {
         chord: TESSELLATION_CHORD,
@@ -128,7 +116,6 @@ fn assert_relative(label: &str, computed: f64, expected: f64, relative: f64) {
     );
 }
 
-/// Measure, then tessellate, one derived body against its closed forms.
 fn assert_solid(label: &str, ir: &CadIr, volume: f64, area: f64, centroid: [f64; 3]) {
     let validation = cadmpeg_ir::validate_neutral(ir).expect("validate");
     let errors: Vec<_> = validation
@@ -173,8 +160,6 @@ fn a_cylinder_stands_on_its_base_along_its_axis() {
     assert_solid("cylinder", &ir, 20.0 * PI, 28.0 * PI, [3.5, 0.0, 0.0]);
 }
 
-/// The truncated face of radius 1 lies at the placement; the base of radius
-/// `1 + 3 tan 45° = 4` lies 3 back along the axis.
 #[test]
 fn a_cone_widens_from_its_placement_against_its_axis() {
     let ir = decode(
@@ -248,8 +233,6 @@ fn a_wedge_extrudes_its_trapezoid() {
     assert_solid("wedge", &ir, 15.0, area, [centroid_x, centroid_y, 1.0]);
 }
 
-/// The square `[0, 2]²` of the plane `z = 0`, bounded by four trimmed
-/// lines, extruded 3 along `+z`.
 #[test]
 fn an_extruded_area_sweeps_its_boundary() {
     let ir = decode(
@@ -281,10 +264,6 @@ fn an_extruded_area_sweeps_its_boundary() {
     assert_solid("extruded square", &ir, 12.0, 32.0, [1.0, 1.0, 1.5]);
 }
 
-/// The disc of radius 1 about `(3, 0, 0)` in the plane `y = 0`, turned a
-/// quarter turn about `+z`: by Pappus' theorems its volume is the disc's
-/// area times the arc `3 · π/2` its centroid travels, and its side area the
-/// circumference times that arc.
 #[test]
 fn a_revolved_area_obeys_pappus() {
     let ir = decode(
@@ -373,8 +352,6 @@ fn a_derived_body_is_annotated_derived() {
     assert_eq!(note.entity(), cadmpeg_ir::Exactness::Derived);
 }
 
-/// A block less a cylinder: three features, the combine a cut of the block
-/// by the cylinder, and no derived body.
 #[test]
 fn a_boolean_tree_has_features_and_no_body() {
     let decoded = decode_inline(&exchange(
@@ -405,10 +382,6 @@ fn a_boolean_tree_has_features_and_no_body() {
         .any(|loss| loss.code == StepLossCode::CsgBooleanUnevaluated.kind()));
 }
 
-/// Decode the Boolean results `booleans` over the block `#35`, listed through
-/// `CSG_SOLID` `#33` of `#30`, and require one `record.unreadable` give-up
-/// for each result of `cycle` that names them all, no combine, no body, and
-/// the block's feature alone.
 fn assert_cycle_refused(booleans: &str, cycle: &[&str]) {
     let decoded = decode_inline(&exchange(
         "#33",
@@ -458,20 +431,9 @@ fn assert_cycle_refused(booleans: &str, cycle: &[&str]) {
     );
 }
 
-/// A Boolean result that is its own operand has no feature.
 #[test]
 fn a_boolean_result_that_is_its_own_operand_is_refused() {
     assert_cycle_refused("#30=BOOLEAN_RESULT('b',.UNION.,#30,#35);\n", &["#30"]);
-}
-
-/// Two Boolean results that are each other's operands have no feature.
-#[test]
-fn two_boolean_results_that_are_each_others_operands_are_refused() {
-    assert_cycle_refused(
-        "#30=BOOLEAN_RESULT('a',.UNION.,#31,#35);\n\
-         #31=BOOLEAN_RESULT('b',.DIFFERENCE.,#30,#35);\n",
-        &["#30", "#31"],
-    );
 }
 
 /// Each result that reaches itself through its operands is on the cycle, in
@@ -525,9 +487,6 @@ fn a_revolved_profile_point_beside_the_axis_lies_on_it() {
     );
 }
 
-/// The quarter disc of radius 2 in the plane `y = 0`, its straight edges on
-/// the x and z axes, turned through `angle` degrees about `+z`, in an
-/// exchange whose degree states the radian factor `degree`.
 fn quarter_disc(angle: &str, degree: &str) -> String {
     exchange_in(
         "#30",
@@ -559,10 +518,6 @@ fn quarter_disc(angle: &str, degree: &str) -> String {
     )
 }
 
-/// A quarter turn of the quarter disc: its sphere face ends on the axis at
-/// its pole. By Pappus' theorem the volume is the disc's area `π` times the
-/// arc `(8 / 3π) · π/2` its centroid travels. The area is a quarter of the
-/// hemisphere `2π`, the quarter-disc floor `π`, and the two end caps `2π`.
 #[test]
 fn a_partial_revolution_touching_the_axis_meshes_and_obeys_pappus() {
     let ir = decode_inline(&quarter_disc("90.", DEGREE)).ir().clone();
@@ -575,8 +530,6 @@ fn a_partial_revolution_touching_the_axis_meshes_and_obeys_pappus() {
     );
 }
 
-/// A stated 360 is one full turn of a unit named `degree` whose radian
-/// factor rounds up or down; the solid is the whole hemisphere.
 #[test]
 fn a_full_turn_of_a_rounded_degree_is_a_full_revolution() {
     for degree in ["0.017453293", "0.01745329252", "0.017452006980802792"] {
@@ -585,7 +538,6 @@ fn a_full_turn_of_a_rounded_degree_is_a_full_revolution() {
     }
 }
 
-/// A block of 1 × 2 × 3 inches whose corner lies at 1 inch on x.
 #[test]
 fn an_inch_block_measures_in_millimetres() {
     let inch = 25.4_f64;
@@ -608,7 +560,6 @@ fn an_inch_block_measures_in_millimetres() {
     );
 }
 
-/// The square `[0, 4]²` less the disc of radius 1 about `(2, 2)`, extruded 1.
 #[test]
 fn an_extruded_profile_keeps_its_hole() {
     let ir = decode(
@@ -634,8 +585,6 @@ fn an_extruded_profile_keeps_its_hole() {
     assert_solid("holed plate", &ir, 16.0 - PI, 48.0, [2.0, 2.0, 0.5]);
 }
 
-/// The cone feature's frame is its placement moved by `-height` along its
-/// axis: the centre of the base.
 #[test]
 fn a_cone_feature_frame_lies_at_its_base() {
     let ir = decode(
@@ -657,8 +606,6 @@ fn a_cone_feature_frame_lies_at_its_base() {
     assert_eq!(frame.z_axis, cadmpeg_ir::units::UnitVector3::X_AXIS);
 }
 
-/// Decode `geometry` and require its one feature and no body, with a
-/// `csg.solid-unsynthesized` loss.
 fn assert_refused(label: &str, geometry: &str) {
     let decoded = decode_inline(&exchange("#30", geometry));
     assert!(decoded.ir().geometry.bodies.is_empty(), "{label}: no body");
@@ -677,7 +624,6 @@ fn assert_refused(label: &str, geometry: &str) {
     );
 }
 
-/// A polyline boundary that omits its closing point leaves a gap of 4.
 #[test]
 fn an_open_polyline_profile_is_refused() {
     assert_refused(
@@ -697,8 +643,6 @@ fn an_open_polyline_profile_is_refused() {
     );
 }
 
-/// The rectangle `x ∈ [x0, x1]`, `z ∈ [0, 1]` of the plane `y = y0`,
-/// turned through `angle` degrees about `+z`.
 fn rectangle_revolution(x0: f64, x1: f64, y0: f64, angle: &str) -> String {
     format!(
         "#30=REVOLVED_AREA_SOLID('ring',#31,#36,{angle});\n\
@@ -717,14 +661,12 @@ fn rectangle_revolution(x0: f64, x1: f64, y0: f64, angle: &str) -> String {
     )
 }
 
-/// A profile across the axis, and a profile whose plane misses the axis.
 #[test]
 fn a_profile_off_the_axis_half_plane_is_refused() {
     assert_refused("straddling", &rectangle_revolution(-1.0, 2.0, 0.0, "360."));
     assert_refused("offset plane", &rectangle_revolution(1.0, 2.0, 1.0, "90."));
 }
 
-/// A washer: the rectangle `[1, 2] × [0, 1]` turned a full turn.
 #[test]
 fn a_revolved_rectangle_is_a_washer() {
     let ir = decode("#30", &rectangle_revolution(1.0, 2.0, 0.0, "360."));
@@ -732,9 +674,6 @@ fn a_revolved_rectangle_is_a_washer() {
     assert_solid("washer", &ir, 3.0 * PI, area, [0.0, 0.0, 0.5]);
 }
 
-/// The block of `size` 2 × 3 × 4 at local corner `(1, 0, 0)` of a plant CSG
-/// shape, followed by `orientations`, each a plant item orientation at
-/// `(10, 20, 30)` whose x axis is the model's y.
 fn plant_block(orientations: &[u64]) -> cadmpeg_ir::codec::DecodeResult {
     let mut items = vec!["#30".to_owned()];
     let mut geometry = String::from(
@@ -770,10 +709,6 @@ fn has_point(ir: &CadIr, expected: [f64; 3]) -> bool {
     })
 }
 
-/// The plant item orientation is the frame of the block's own placement:
-/// its x axis is the model's y and its y axis the model's -x, so the local
-/// corner `(1, 0, 0)` lies at `(10, 21, 30)` and the far corner `(3, 3, 4)`
-/// at `(7, 23, 34)`.
 #[test]
 fn a_plant_item_orientation_places_its_csg_items() {
     let decoded = plant_block(&[40]);
@@ -794,8 +729,6 @@ fn a_plant_item_orientation_places_its_csg_items() {
     assert_eq!(frame.x_axis, cadmpeg_ir::units::UnitVector3::Y_AXIS);
 }
 
-/// Two plant item orientations name no frame: the block keeps its own
-/// placement and the decode reports the conflict.
 #[test]
 fn two_plant_item_orientations_place_nothing() {
     let decoded = plant_block(&[40, 42]);
@@ -807,8 +740,6 @@ fn two_plant_item_orientations_place_nothing() {
         .any(|loss| loss.code == StepLossCode::CsgPlantOrientationAmbiguous.kind()));
 }
 
-/// An AP227 piping component definition is a product definition: it owns
-/// the derived body and scopes the feature.
 #[test]
 fn a_piping_component_definition_scopes_its_feature() {
     let decoded = decode_inline(

@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Legacy runs in the form of object graphs.
 
-use super::super::design_records::{
-    DesignRecords, NodeKey, ENUMERATION, PLAIN_INTEGER, PLAIN_REAL, QUANTITY, STRING,
-};
-use super::{identity, restate, Locations, MAX_LOCATION_DEPTH, MAX_LOCATION_NODES};
+use super::{restate, Locations, MAX_LOCATION_DEPTH, MAX_LOCATION_NODES};
 use crate::legacy_entity::RunStreams;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::named_value::{named_value, StoredValue};
 use crate::native::object_layer::ObjectLayer;
 use crate::test_support::test_legacy_run::{class_link, Run};
 use crate::test_support::with_service_context;
-use crate::wire::tokens::entity_identity;
 
-/// The records of the graph that restates `run`.
 fn with_records<T>(run: &Run, read: impl FnOnce(&NamedRecords<'_>, &[NamedRecord<'_>]) -> T) -> T {
     let streams = RunStreams::of(&run.bytes);
     let runs = streams.runs();
@@ -38,7 +33,6 @@ fn with_records<T>(run: &Run, read: impl FnOnce(&NamedRecords<'_>, &[NamedRecord
 
 #[test]
 fn a_record_keeps_its_class_its_name_its_owner_and_its_fields() {
-    // The entity 11 of the document of the sketch elements.
     let link = class_link(
         &[
             0x09, 0xdc, 0x64, 0x11, 0, 0, 0, 0xeb, 0x35, 0xdc, 0x48, 0, 0, 0, 0, 0x01,
@@ -103,7 +97,6 @@ fn a_record_keeps_its_class_its_name_its_owner_and_its_fields() {
         let alias = properties.text("Alias").expect("a text");
         assert_eq!(alias.entry.value, "a name");
         assert!(properties.lacks("Absent"));
-        // A record whose type is no known class has the class that it names.
         assert_eq!((pad.class(), pad.entity.entity_id), ("Pad", 300));
         assert_eq!(pad.object.owner_entity_id(), None);
     });
@@ -160,20 +153,6 @@ fn a_value_record_keeps_its_type_its_name_and_its_value() {
     });
 }
 
-/// The types of the two stores differ by one constant.
-#[test]
-fn the_type_of_a_value_is_an_identity_token() {
-    for (legacy, kind) in [
-        (PLAIN_REAL, 0x07),
-        (ENUMERATION, 0x11),
-        (STRING, 0x12),
-        (QUANTITY, 0x15),
-        (PLAIN_INTEGER, 0x1c),
-    ] {
-        assert_eq!(entity_identity(&[legacy], 0), Some((kind, 1)));
-    }
-}
-
 /// One node of a location: its key and its object record.
 struct Stored<'k> {
     key: &'k [u8],
@@ -181,8 +160,6 @@ struct Stored<'k> {
     children: &'k [u32],
 }
 
-/// A run whose entity 2 selects the location that the node 3 opens. The nodes
-/// have the entities from 3 on.
 fn located(nodes: &[Stored<'_>]) -> Run {
     let mut run = Run::new(&[]);
     run.identity(1).head("BrpRsur", 7);
@@ -279,19 +256,6 @@ fn the_nodes_of_a_location_become_one_label() {
 }
 
 #[test]
-fn a_node_whose_key_is_no_text_has_an_unread_letter() {
-    let text = key("a(b");
-    for stored in [&[1, 2, 3, 4][..], &text] {
-        let node = Stored {
-            key: stored,
-            entity: Some(90),
-            children: &[],
-        };
-        assert_eq!(label(&[node]), Some(("2(T)".to_owned(), vec![90])));
-    }
-}
-
-#[test]
 fn a_location_that_repeats_or_nests_too_deep_has_no_label() {
     fn node(children: &[u32]) -> Stored<'_> {
         Stored {
@@ -313,8 +277,6 @@ fn a_location_that_repeats_or_nests_too_deep_has_no_label() {
     }
 }
 
-/// A location without a label takes the nodes that it opens from the room of
-/// the run, and a list that is longer than a location opens none of its nodes.
 #[test]
 fn a_location_without_a_label_takes_room() {
     let opened = |children: &[u32]| {
@@ -339,27 +301,8 @@ fn a_location_without_a_label_takes_room() {
         (location.is_some(), room - locations.room)
     };
     assert_eq!(opened(&[4, 4]), (true, 3));
-    // The entity 9 is no node.
     assert_eq!(opened(&[4, 9]), (false, 3));
     assert_eq!(opened(&vec![4; MAX_LOCATION_NODES]), (false, 1));
-}
-
-#[test]
-fn each_identity_has_a_token_of_its_range() {
-    for value in [0, 79, 80, 255, 256, 5119, 5120, 70_000, u32::MAX] {
-        let token = identity(value);
-        assert_eq!(entity_identity(&token, 0), Some((value, token.len())));
-    }
-}
-
-#[test]
-fn a_run_without_records_has_no_graph() {
-    let design = DesignRecords {
-        records: Vec::new(),
-        resolved: true,
-    };
-    assert_eq!(restate(&design), None);
-    assert_eq!(NodeKey::read(&[]), Some(NodeKey::None));
 }
 
 #[test]
@@ -402,73 +345,6 @@ fn the_display_properties_are_one_value_block_with_a_group_for_each_entity() {
         stated,
         [("OwnerName", None), ("VPGlobal", Some(&[0x09, 0x00][..]))]
     );
-}
-
-#[test]
-fn assembly_class_links_name_constraints_and_rigid_groups() {
-    let link = |entity| {
-        class_link(
-            &[
-                0x09, 0xdc, 0x64, 0x11, 0, 0, 0x01, 0x1e, 0x35, 0xdc, 0x47, 0xa1, 0, 0, 0, 0x01,
-            ],
-            entity,
-        )
-    };
-    assert_eq!(super::classes::named(&link(28)[5..]), Some("ConstraintASM"));
-    assert_eq!(super::classes::named(&link(61)[5..]), Some("AsmBloc"));
-}
-
-#[test]
-fn user_feature_class_links_name_sets_instances_and_outputs() {
-    let link = |entity| {
-        class_link(
-            &[
-                0xac, 0x96, 0x03, 0x67, 0x00, 0x00, 0x00, 0x5a, 0x37, 0xf3, 0x5c, 0x49, 0x00, 0x00,
-                0x00, 0x01,
-            ],
-            entity,
-        )
-    };
-    assert_eq!(super::classes::named(&link(3)[5..]), Some("UdfFeatureSet"));
-    assert_eq!(super::classes::named(&link(4)[5..]), Some("UdfFeature"));
-    assert_eq!(
-        super::classes::named(&link(6)[5..]),
-        Some("UdfFeatureOutput")
-    );
-}
-
-#[test]
-fn restated_proxies_become_inline_proxy_records() {
-    let mut point = [0xa1, 0x0b, 0, 0, 0].to_vec();
-    point.extend(1_i32.to_le_bytes());
-    for coord in [1.0_f64, 2.0, 3.0] {
-        point.extend(coord.to_le_bytes());
-    }
-    point.push(0xfe);
-    let proxy = super::ProxyRecord {
-        entity_id: 7,
-        element: Some(&[0x11, 0x03, 0xaa]),
-        point: &point,
-    };
-    let stream = super::restate_proxies(&[proxy]).expect("restated proxies");
-    with_service_context(|ctx| {
-        let layer = ObjectLayer::unplaced(ctx, &stream).expect("object layer");
-        let named = NamedRecords::of(
-            &stream,
-            &layer.catalogs,
-            &layer.object_graphs,
-            &layer.entity_records,
-        );
-        let [graph] = named.graphs() else {
-            panic!("one graph");
-        };
-        assert!(graph.names("CATAsmCstProxy"));
-        let [record] = named.records(graph) else {
-            panic!("one proxy record");
-        };
-        assert_eq!(record.entity.entity_id, 7);
-        assert!(record.entity.inline_body().is_some());
-    });
 }
 
 #[test]

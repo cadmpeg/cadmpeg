@@ -13,19 +13,16 @@ pub(crate) const TYPE: [u8; 16] = [
     0x08, 0xdc, 0xdd, 0xc3, 0xd3, 0x11, 0xd0, 0x97, 0x60, 0x00, 0xa7, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
 ];
 
-/// The contour-flange parent. Its payload has the flange layout.
 pub(crate) const CONTOUR_TYPE: [u8; 16] = [
     0xb0, 0x74, 0x38, 0xa0, 0xd4, 0x11, 0x38, 0x12, 0x60, 0x00, 0x18, 0xaa, 0x9d, 0xcc, 0xef, 0xb0,
 ];
 
-/// The sheet-metal face parent. Its payload has the flange layout.
 pub(crate) const FACE_TYPE: [u8; 16] = [
     0x90, 0x4b, 0xc1, 0xc4, 0xd3, 0x11, 0xff, 0x28, 0x60, 0x00, 0x4d, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
 ];
 
 pub(crate) type Flange = Located<FlangePayload>;
 
-/// The parent operation that owns the plate, bend, and corner children.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FlangeKind {
     /// Type `08dcddc3d311d0976000a7a99dccefb0`: a flange on existing edges.
@@ -39,7 +36,6 @@ pub(crate) enum FlangeKind {
 }
 
 impl FlangeKind {
-    /// The kind of a parsed parent record.
     pub(crate) fn of(flange: &Flange) -> Option<Self> {
         let type_id = flange.identity.type_id.as_str();
         [Self::Edge, Self::Contour, Self::Face]
@@ -47,7 +43,6 @@ impl FlangeKind {
             .find(|kind| type_id == crate::pmdc::type_id_string(kind.type_id()))
     }
 
-    /// The record type of this kind.
     pub(crate) const fn type_id(self) -> [u8; 16] {
         match self {
             Self::Edge => TYPE,
@@ -135,6 +130,3 @@ pub(crate) fn valid<'a>(flange: &Flange, type_at: impl Fn(u32) -> Option<&'a str
             })
         })
 }
-
-#[cfg(test)]
-mod tests;

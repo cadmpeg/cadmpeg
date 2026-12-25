@@ -17,9 +17,7 @@ pub(super) const TYPE: [u8; 16] = [
 
 /// Body kind of a curve stored in the record.
 const KIND_CURVE: u32 = 4;
-/// Body kind of a curve stored as a reference value.
 const KIND_REFERENCE: u32 = 5;
-/// Marker of a type-2 list.
 const LIST_MARKER: u32 = 0x3000_0002;
 
 /// A planar curve member. The curve rule that selects a neutral curve from the
@@ -127,7 +125,6 @@ impl MemberCurveRecord {
         }
     }
 
-    /// Why the record stays native.
     pub(super) fn native_reason(&self) -> &'static str {
         match &self.body {
             MemberCurveBody::Reference { .. } => {

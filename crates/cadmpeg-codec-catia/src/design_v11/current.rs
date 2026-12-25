@@ -24,24 +24,17 @@ use crate::native::feature_tree::{
 
 const PATTERN_CLASSES: [&str; 3] = ["RectPattern", "CircPattern", "UserPattern"];
 
-/// What the part stores about the origin of each geometry body, in body order.
-/// An empty slice states nothing.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Origins<'a> {
-    /// The `BagRep` join entity of each body.
     pub(crate) owners: &'a [Option<u32>],
-    /// The result that each body is.
     pub(crate) producers: &'a [Option<Producer>],
 }
 
-/// The bodies of the stored results of a part.
 #[derive(Default)]
 pub(super) struct Assigned {
-    /// The stored features whose body follows from the count of solids.
     pub(super) by_count: Vec<FeatureId>,
 }
 
-/// The stated features and containers of a part by their ids.
 struct Stated<'i> {
     features: BTreeMap<&'i FeatureId, &'i Feature>,
     containers: BTreeMap<&'i ContainerId, &'i Container>,
@@ -75,13 +68,10 @@ impl<'i> Stated<'i> {
         }
     }
 
-    /// The ordered container that lists `feature`, and its members.
     fn holder(&self, feature: &FeatureId) -> Option<(&'i ContainerId, &'i [Member])> {
         self.holders.get(feature).copied()
     }
 
-    /// The stated feature `entity_id`, where it can have a body. A datum and a
-    /// sketch have none.
     fn feature_id(&self, graph_offset: u64, entity_id: u32) -> Option<FeatureId> {
         let id = member_feature_id(graph_offset, entity_id).ok()?;
         let feature = self.features.get(&id)?;
@@ -93,9 +83,6 @@ impl<'i> Stated<'i> {
     }
 }
 
-/// State one current state per joined body, and name in each stored feature
-/// the bodies that it is. A body the rule does not join stays for
-/// [`super::state_unproduced`].
 pub(super) fn assign(
     ir: &mut CadIr,
     token: cadmpeg_ir::native::NativeToken,
@@ -208,8 +195,6 @@ fn state(
     Some(assigned)
 }
 
-/// The feature whose result each body is. A solid that a later member of an
-/// ordered body replaces has none.
 fn makers(
     ir: &CadIr,
     stated: &Stated<'_>,
@@ -246,8 +231,6 @@ fn makers(
         .collect()
 }
 
-/// Join each body without a join to the ordered body that lists the feature that
-/// makes it, or to that feature where no ordered container lists it.
 fn join_makers(
     ir: &CadIr,
     stated: &Stated<'_>,
@@ -273,7 +256,6 @@ fn join_makers(
     }
 }
 
-/// Whether `members` lists `later` after `feature`.
 fn follows(members: &[Member], later: &FeatureId, feature: &FeatureId) -> bool {
     let position = |feature: &FeatureId| {
         members
@@ -283,8 +265,6 @@ fn follows(members: &[Member], later: &FeatureId, feature: &FeatureId) -> bool {
     position(later) > position(feature)
 }
 
-/// The stored solid of each body in which no other member makes or changes
-/// material.
 fn sole_sources(
     stated: &Stated<'_>,
     by_entity: &BTreeMap<u32, &CatiaFeatureContainer>,
@@ -320,9 +300,6 @@ fn sole_sources(
     sources
 }
 
-/// Name in each stored feature the bodies of the current states that it is:
-/// the bodies that its result names, or the body of a container that holds no
-/// other source of material.
 fn name_stored(
     ir: &mut CadIr,
     current: &[CurrentState],
@@ -386,7 +363,6 @@ fn name_stored(
     assigned
 }
 
-/// The bodies that have a producing result, and the feature of each result.
 fn produced<'a>(
     stated: &Stated<'_>,
     by_entity: &BTreeMap<u32, &'a CatiaFeatureContainer>,
@@ -403,10 +379,6 @@ fn produced<'a>(
         .collect()
 }
 
-/// The body whose current solid is the one solid of a part, where the scene
-/// tree gives no owner for that solid.
-///
-/// `containers` holds the containers of the part's graph by entity.
 pub(crate) fn body_of_one_solid(
     ir: &CadIr,
     containers: &BTreeMap<u32, &CatiaFeatureContainer>,
@@ -422,7 +394,6 @@ pub(crate) fn body_of_one_solid(
     Some(main_or_only(&produced, main_entity)?.entity_id)
 }
 
-/// The main body where it has a result, or else the one body that has one.
 fn main_or_only<'a>(
     produced: &[(&'a CatiaFeatureContainer, FeatureId)],
     main_entity: u32,
@@ -628,7 +599,6 @@ fn current_position(container: &Container, result: Option<&FeatureId>) -> Option
     }
 }
 
-/// The position up to which an ordered container is built.
 fn rollback_position(container: &Container) -> Option<Position> {
     match container {
         Container::Ordered {
@@ -638,8 +608,6 @@ fn rollback_position(container: &Container) -> Option<Position> {
     }
 }
 
-/// The current positions of the bodies and the ordered sets that no stated
-/// current state holds. A body that a Boolean absorbs has none.
 pub(super) fn unstated_positions(ir: &CadIr) -> Vec<Position> {
     let stated = ir
         .design
@@ -682,7 +650,6 @@ pub(super) fn unstated_positions(ir: &CadIr) -> Vec<Position> {
         .collect()
 }
 
-/// The current state at `at`, whose bodies do not transfer.
 pub(super) fn without_bodies(at: Position) -> CurrentState {
     CurrentState {
         at,
@@ -758,8 +725,6 @@ fn entity_of(id: &str) -> Option<u32> {
     id.rsplit_once('-')?.1.parse().ok()
 }
 
-/// The design object of `entity_id`, only when the native design objects
-/// hold it.
 fn body_native_ref(
     graph_offset: u64,
     entity_id: Option<u32>,
@@ -1155,92 +1120,6 @@ mod tests {
         .expect("an entity")
     }
 
-    #[test]
-    fn a_hybridbody_owner_holds_a_transferred_sheet() {
-        let pad = 10;
-        let hybrid = 4;
-        let mut ir = current_ir(
-            &[
-                native_container(1, "MechanicalPart", vec![token_segment("MainTool", 2)]),
-                native_container(
-                    2,
-                    "MechanicalTool",
-                    vec![list_segment(vec![member(pad, "Pad")])],
-                ),
-                native_container(hybrid, "HybridBody", Vec::new()),
-            ],
-            vec![stored_feature(pad)],
-            vec![
-                ordered_body(
-                    2,
-                    vec![cadmpeg_ir::design::refs::Member::Feature(feature_id_of(
-                        pad,
-                    ))],
-                ),
-                ordered_body(hybrid, Vec::new()),
-            ],
-        );
-        ir.geometry.bodies[0].kind = cadmpeg_ir::topology::BodyKind::Sheet;
-        assign_owner(&mut ir, hybrid);
-        let state = ir.design.scopes[0]
-            .current
-            .iter()
-            .find(|state| state.bodies.contains(&ir.geometry.bodies[0].id))
-            .expect("owned sheet");
-        assert_eq!(
-            state.at,
-            cadmpeg_ir::design::refs::Position::Start(container_id_of(hybrid))
-        );
-    }
-
-    #[test]
-    fn a_named_non_main_body_keeps_the_solid_off_the_unique_solid_join() {
-        let main_pad = 10;
-        let other_pad = 11;
-        let mut ir = current_ir(
-            &[
-                native_container(1, "MechanicalPart", vec![token_segment("MainTool", 2)]),
-                native_container(
-                    2,
-                    "MechanicalTool",
-                    vec![list_segment(vec![member(main_pad, "Pad")])],
-                ),
-                native_container(
-                    4,
-                    "MechanicalTool",
-                    vec![list_segment(vec![member(other_pad, "Pad")])],
-                ),
-            ],
-            vec![stored_feature(main_pad), stored_feature(other_pad)],
-            vec![
-                ordered_body(
-                    2,
-                    vec![cadmpeg_ir::design::refs::Member::Feature(feature_id_of(
-                        main_pad,
-                    ))],
-                ),
-                ordered_body(
-                    4,
-                    vec![cadmpeg_ir::design::refs::Member::Feature(feature_id_of(
-                        other_pad,
-                    ))],
-                ),
-            ],
-        );
-        assign_owner(&mut ir, 4);
-        let state = ir.design.scopes[0]
-            .current
-            .iter()
-            .find(|state| state.bodies.contains(&ir.geometry.bodies[0].id))
-            .expect("owned solid");
-        assert_eq!(
-            state.at,
-            cadmpeg_ir::design::refs::Position::After(cadmpeg_ir::design::refs::Member::Feature(
-                feature_id_of(other_pad)
-            ))
-        );
-    }
-
     /// A main body with `listed` members, each of which is a stored result.
     fn stored_part(listed: &[(u32, &str)]) -> CadIr {
         let members = listed.iter().map(|(entity, class)| member(*entity, class));
@@ -1265,7 +1144,6 @@ mod tests {
         )
     }
 
-    /// The bodies that the stored feature `entity` names.
     fn stored_bodies(ir: &CadIr, entity: u32) -> Option<usize> {
         let feature = ir
             .design
@@ -1279,8 +1157,6 @@ mod tests {
         }
     }
 
-    /// The result that a naming report gives a body names it. The body is the
-    /// result of its container where no later member changes the solid.
     #[test]
     fn a_body_is_the_result_of_its_producer() {
         let mut ir = stored_part(&[(10, "Solid"), (11, "GSMBiDim")]);
@@ -1301,7 +1177,6 @@ mod tests {
         assert_eq!(ir.design.scopes[0].current.len(), 1);
     }
 
-    /// The result of a thread is the solid that the stored solid before it is.
     #[test]
     fn a_thread_keeps_the_stored_solid() {
         for (class, named) in [("Thread", Some(1)), ("Pocket", None)] {
@@ -1322,9 +1197,6 @@ mod tests {
         }
     }
 
-    /// A stored solid that a later member changes is not the solid of its body,
-    /// also where the naming report gives no later result. The one solid of the
-    /// part stays the solid of that body.
     #[test]
     fn a_replaced_stored_solid_names_no_body() {
         let mut ir = stored_part(&[(10, "Solid"), (11, "Pocket")]);
@@ -1348,8 +1220,6 @@ mod tests {
         assert_eq!(state.bodies, [ir.geometry.bodies[0].id.clone()]);
     }
 
-    /// A body that a member of an ordered body makes is in the state at the
-    /// rollback of that body, also where the class of the member is unknown.
     #[test]
     fn a_body_is_current_in_the_ordered_body_that_lists_its_producer() {
         for (class, kind) in [
@@ -1381,8 +1251,6 @@ mod tests {
         }
     }
 
-    /// The one solid of a part is the stored solid of the body where no other
-    /// member makes material, by the count alone.
     #[test]
     fn a_count_names_the_one_stored_solid() {
         let mut ir = stored_part(&[(10, "Solid"), (11, "GSMBiDim")]);

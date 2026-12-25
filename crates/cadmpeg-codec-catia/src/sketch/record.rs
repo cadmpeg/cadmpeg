@@ -14,8 +14,6 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-/// The placement a sketch's support record states: origin, normal, and the
-/// in-plane u axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SketchFrame {
     pub(crate) origin: Point3,
@@ -34,45 +32,31 @@ impl SketchFrame {
     }
 }
 
-/// One curve read from an admitted element of a sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchCurve {
     pub(crate) id: SketchEntityId,
-    /// The entity record.
     pub(crate) native_ref: String,
     pub(crate) curve: PlanarCurve,
-    /// Whether no profile uses the curve. `None` where the mark is unread.
     pub(crate) construction: Option<bool>,
-    /// Whether the line is a rotation axis. `None` where the mark is unread.
     pub(crate) centerline: Option<bool>,
 }
 
-/// A spline through transferred point curves of its sketch, in parameter
-/// order. Its end conditions are unread, so it states no curve.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchSpline {
     pub(crate) id: SketchEntityId,
-    /// The entity record.
     pub(crate) native_ref: String,
     pub(crate) fits: Vec<SketchEntityId>,
 }
 
-/// An element that a sketch computes from model geometry.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchProjection {
     pub(crate) id: SketchEntityId,
-    /// The entity record.
     pub(crate) native_ref: String,
-    /// The stored result. `None` where it has no reading.
     pub(crate) curve: Option<PlanarCurve>,
-    /// Whether no profile uses the curve. `None` where the mark is unread.
     pub(crate) construction: Option<bool>,
-    /// Whether the line is a rotation axis. `None` where the mark is unread.
     pub(crate) centerline: Option<bool>,
     pub(crate) mode: DerivationMode,
-    /// The entity that selects the model geometry.
     pub(crate) source: Option<u32>,
-    /// The place among the elements of the source, where it has several.
     pub(crate) piece: Option<u32>,
 }
 
@@ -87,23 +71,15 @@ pub(crate) enum Unread {
     Curve,
 }
 
-/// One sketch the decoder admits.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRecord {
     pub(crate) id: SketchId,
-    /// The feature that owns the sketch.
     pub(crate) feature: FeatureId,
-    /// The design object, or the paired object record of a compact sketch.
     pub(crate) native_ref: String,
-    /// Established by a compact entity definition. Only a
-    /// compact sketch reads curves from its roster.
     pub(crate) compact: bool,
     pub(crate) frame: Option<SketchFrame>,
-    /// Curves read from the roster. Empty when none were read.
     pub(crate) curves: Vec<SketchCurve>,
-    /// Splines read from the roster. Each fit point is one of `curves`.
     pub(crate) splines: Vec<SketchSpline>,
-    /// Elements that the sketch computes from model geometry.
     pub(crate) projections: Vec<SketchProjection>,
     /// The ends of the lines whose length a constraint states.
     pub(crate) line_ends: Vec<SketchEntity<Planar>>,
@@ -116,7 +92,6 @@ pub(crate) struct SketchRecord {
 }
 
 impl SketchRecord {
-    /// Each element that has a curve, with its record.
     pub(crate) fn drawn(&self) -> impl Iterator<Item = (&SketchEntityId, &str, &PlanarCurve)> {
         let curves = self
             .curves
@@ -132,7 +107,6 @@ impl SketchRecord {
     }
 }
 
-/// One constraint the decoder admits.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ConstraintRecord {
     pub(crate) id: SketchConstraintId,

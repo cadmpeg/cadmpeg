@@ -27,20 +27,13 @@ const BASE_GUID: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
 pub(crate) struct DecodedTails {
     pub(crate) records: Vec<DesignBodyReferenceTail>,
     pub(crate) unparsed: usize,
-    /// The body browser nodes that the second reference run of each tail
-    /// names, for tails whose every second reference names one.
     pub(crate) nodes: Vec<TailBodyNodes>,
     pub(crate) given_up: Vec<crate::design::decode::record::GivenUpFrame>,
 }
 
-/// The body browser nodes that the second reference run of one body-reference
-/// tail names, in run order. Node `n` is the record that the `n`th second
-/// reference of the tail targets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TailBodyNodes {
-    /// Identity of the tail record.
     pub(crate) tail_id: String,
-    /// Record index of the tail.
     pub(crate) tail_record_index: u64,
     pub(crate) nodes: Vec<DesignCombineBodyNode>,
 }
@@ -68,7 +61,6 @@ fn uuid(view: &mut View<'_>, braced: bool) -> Option<()> {
     view.skip(end)
 }
 
-/// Skip the indexed header of `frame`, a record of the type at `type_ordinal`.
 fn indexed_header(
     view: &mut View<'_>,
     frame: PrimaryRecordFrame,
@@ -119,8 +111,6 @@ fn prefix(mut view: View<'_>, frame: PrimaryRecordFrame, type_ordinal: usize) ->
     Some(view)
 }
 
-/// The flag byte and the second reference run of a recipe selection of type
-/// version `version`.
 fn recipe_selection_nodes(
     mut view: View<'_>,
     frame: PrimaryRecordFrame,
@@ -178,7 +168,6 @@ fn references(
     Ok(values)
 }
 
-/// Whether `kind` is the type `guid` of the selection family.
 fn is_selection(kind: &SegmentTypeData, guid: &str) -> bool {
     kind.type_guid.as_str().eq_ignore_ascii_case(guid)
         && kind
@@ -188,12 +177,10 @@ fn is_selection(kind: &SegmentTypeData, guid: &str) -> bool {
         && kind.module == "Fusion"
 }
 
-/// Whether `kind` is the whole-body selection.
 pub(super) fn is_selection_type(kind: &SegmentTypeData) -> bool {
     is_selection(kind, TYPE_GUID) && kind.version == 1
 }
 
-/// Whether `kind` is a recipe selection of a version whose layout is known.
 fn is_recipe_selection_type(kind: &SegmentTypeData) -> bool {
     is_selection(kind, RECIPE_SELECTION_GUID) && matches!(kind.version, 2 | 3)
 }
@@ -248,15 +235,11 @@ fn local_targets(root: View<'_>, span: tail::ReferenceRunSpan) -> Option<Vec<u64
     Some(targets)
 }
 
-/// The body browser nodes that a selection record names.
 pub(crate) struct SelectionNodes {
     pub(crate) nodes: Vec<DesignCombineBodyNode>,
-    /// The flag byte of a recipe selection.
     pub(crate) flag: bool,
 }
 
-/// Map each `9716F783` whole-body selection record and each `5662F619` recipe
-/// selection record in `meta`/`bulk` whose second reference run consists solely of body browser nodes to those nodes.
 pub(crate) fn decode_stream_selection_nodes(
     meta: &crate::metastream::MetaStream,
     bulk: &[u8],
@@ -421,6 +404,3 @@ pub(crate) fn decode(
     }
     Ok(result)
 }
-
-#[cfg(test)]
-mod tests;

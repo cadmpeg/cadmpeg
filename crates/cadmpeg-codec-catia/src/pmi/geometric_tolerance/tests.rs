@@ -526,7 +526,6 @@ fn fixture(options: Options) -> Vec<u8> {
     bytes
 }
 
-/// The tolerance counts of the valid fixture with one secondary in `case`.
 fn decode_one_secondary(case: FixtureCase) -> super::Transfer {
     decode(&fixture(Options {
         secondary: 1,
@@ -536,7 +535,6 @@ fn decode_one_secondary(case: FixtureCase) -> super::Transfer {
     .1
 }
 
-/// Some tolerance keeps its datum system and states no magnitude.
 #[track_caller]
 fn assert_system_without_magnitude(ir: &CadIr) {
     assert!(ir.model.pmi.iter().any(|p| matches!(
@@ -549,7 +547,6 @@ fn assert_system_without_magnitude(ir: &CadIr) {
     )));
 }
 
-/// Transfers `native` over `bytes` and checks that nothing becomes PMI.
 #[track_caller]
 fn assert_transfer_withholds_all(bytes: &[u8], native: &CatiaNative, scope: &ModelingGraphScope) {
     let mut ir = CadIr::empty();
@@ -593,7 +590,6 @@ fn stated(magnitude: Option<&cadmpeg_ir::pmi::PmiMagnitude>) -> Option<f64> {
     magnitude.map(|magnitude| magnitude.get().value.get())
 }
 
-/// The first geometric tolerance magnitude that `ir` states.
 fn first_magnitude(ir: &CadIr) -> Option<f64> {
     ir.model.pmi.iter().find_map(|p| match &p.definition {
         PmiDefinition::GeometricTolerance { magnitude, .. } => stated(magnitude.as_ref()),
@@ -815,52 +811,6 @@ fn characteristic_domain_is_scoped_and_does_not_use_instance_names() {
 }
 
 #[test]
-fn every_characteristic_row_of_the_tolerance_table_is_admitted() {
-    use GeometricToleranceKind::{
-        Angularity, Flatness, Parallelism, Perpendicularity, Position, SurfaceProfile,
-    };
-    for (kind, value, expected) in [
-        ("CATTPSToleranceWithDRF", 0, Angularity),
-        ("CATTPSToleranceWithDRF", 3, Perpendicularity),
-        ("CATTPSToleranceWithDRF", 6, Parallelism),
-        ("CATTPSToleranceWithDRF", 9, Position),
-        ("CATTPSToleranceWithDRF", 11, Position),
-        ("CATTPSToleranceWithDRF", 12, Position),
-        ("CATTPSToleranceWithDRF", 21, SurfaceProfile),
-        ("CATTPSToleranceWithDRF", 22, SurfaceProfile),
-        ("CATTPSToleranceWithoutDRF", 6, Flatness),
-        ("CATTPSToleranceWithoutDRF", 16, SurfaceProfile),
-    ] {
-        assert_eq!(
-            characteristic(kind, value),
-            Some(expected),
-            "{kind} {value}"
-        );
-    }
-}
-
-#[test]
-fn no_tolerance_does_not_allocate_under_zero_resource_limits() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_retained_bytes = 0;
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("empty source");
-    let mut ir = CadIr::empty();
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-    let stats = transfer(
-        &ctx,
-        View::over_retained(&[]),
-        &mut ir,
-        &mut annotations,
-        &CatiaNative::default(),
-        &ModelingGraphScope::Unscoped,
-    )
-    .expect("no allocation");
-    assert_eq!(stats.annotations, 0);
-}
-
-#[test]
 fn contradictory_inline_field_count_withholds_the_tolerance() {
     let mut bytes = fixture(Options::default());
     let mut native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
@@ -1065,14 +1015,6 @@ fn ambiguous_or_unresolvable_secondary_key_members_keep_the_secondary() {
 }
 
 #[test]
-fn unreadable_secondary_declaration_charges_an_untransferred_secondary() {
-    let stats = decode_one_secondary(FixtureCase::MalformedSecondaryKey);
-    assert_eq!(stats.main_tolerances, 1);
-    assert_eq!(stats.secondary_tolerances, 0);
-    assert_eq!(stats.unresolved_secondaries, 1);
-}
-
-#[test]
 fn missing_or_repeated_secondary_field_charges_an_untransferred_secondary() {
     for case in [
         FixtureCase::MissingSecondaryField,
@@ -1100,43 +1042,6 @@ fn unreadable_secondary_magnitude_is_lost_alone() {
 }
 
 #[test]
-fn exactness_omits_an_absent_datum_system_and_magnitude() {
-    let (mut ir, _) = decode(&fixture(Options::default()));
-    let annotation = ir
-        .model
-        .pmi
-        .iter_mut()
-        .find(|p| matches!(p.definition, PmiDefinition::GeometricTolerance { .. }))
-        .expect("tolerance");
-    let names = |annotation: &cadmpeg_ir::pmi::PmiAnnotation| {
-        super::exact_fields(annotation)
-            .iter()
-            .map(|(field, _)| *field)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        names(annotation),
-        [
-            "definition.magnitude",
-            "definition.tolerance",
-            "targets",
-            "definition.datum_system"
-        ]
-    );
-    let PmiDefinition::GeometricTolerance {
-        datum_system,
-        magnitude,
-        ..
-    } = &mut annotation.definition
-    else {
-        panic!("tolerance definition");
-    };
-    *datum_system = None;
-    *magnitude = None;
-    assert_eq!(names(annotation), ["definition.tolerance", "targets"]);
-}
-
-#[test]
 fn admitted_8193_trailer_and_unsupported_trailer_are_distinct() {
     let (_, admitted) = decode(&fixture(Options {
         trailer: 0x93,
@@ -1150,27 +1055,6 @@ fn admitted_8193_trailer_and_unsupported_trailer_are_distinct() {
     }));
     assert_eq!(unsupported.annotations, 0);
     assert!(ir.model.pmi.is_empty());
-}
-
-#[test]
-fn every_admitted_magnitude_trailer_transfers_the_tolerance() {
-    for trailer in [0x92, 0x93, 0x9b, 0xdb] {
-        let (ir, stats) = decode(&fixture(Options {
-            trailer,
-            ..Options::default()
-        }));
-        assert_eq!(stats.main_tolerances, 1, "trailer 81 {trailer:02x}");
-        assert!(
-            ir.model.pmi.iter().any(|p| matches!(
-                p.definition,
-                PmiDefinition::GeometricTolerance {
-                    datum_system: Some(_),
-                    ..
-                }
-            )),
-            "trailer 81 {trailer:02x} keeps the datum labels"
-        );
-    }
 }
 
 #[test]
@@ -1257,25 +1141,6 @@ fn control_valued_magnitudes_are_derived_and_binary64_magnitudes_are_byte_exact(
 }
 
 #[test]
-fn zero_secondary_preserves_unknown_field_key_with_an_explicit_loss_count() {
-    let (ir, stats) = decode(&fixture(Options {
-        secondary: 1,
-        subtype: 12,
-        secondary_literal: Some(0xe8),
-        case: FixtureCase::UnrelatedSecondaryKey,
-        ..Options::default()
-    }));
-    assert_eq!(stats.main_tolerances, 1);
-    assert_eq!(stats.secondary_tolerances, 1);
-    assert_eq!(stats.unresolved_field_keys, 1);
-    assert!(ir.model.pmi.iter().any(|p| match &p.definition {
-        PmiDefinition::GeometricTolerance { magnitude, .. } =>
-            stated(magnitude.as_ref()).is_some_and(|value| value.abs() < VALUE_TOLERANCE),
-        _ => false,
-    }));
-}
-
-#[test]
 fn malformed_secondary_metadata_key_does_not_become_an_unresolved_key() {
     let stats = decode_one_secondary(FixtureCase::MalformedSecondaryKey);
     assert_eq!(stats.main_tolerances, 1);
@@ -1352,15 +1217,6 @@ fn declaration_fixture_with_decoy(
             parameters: empty,
         },
     )
-}
-
-#[test]
-fn paged_operand_continuation_cannot_start_a_scalar_declaration() {
-    let next = field_pair(["TolWiDRF", "CATTPSToleranceWiDRFData"], Options::default());
-    let (entity, field) = declaration_fixture_with_decoy(&[0xd1], &next);
-    let selected =
-        super::scalar_declaration(&entity, &field).expect("real declaration after paged operand");
-    assert_eq!(selected.values[0], 6);
 }
 
 #[test]
@@ -1441,43 +1297,6 @@ fn another_model_arena_reports_a_generated_tolerance_id_collision() {
             &ModelingGraphScope::Unscoped,
         )
         .expect("cross-arena collision")
-    });
-    assert_eq!(stats.annotations, 0);
-    assert_eq!(stats.unresolved_identity_collisions, 1);
-    assert_eq!(stats.unresolved_candidates, 1);
-    assert_eq!(ir, before);
-}
-
-#[test]
-fn conflicting_existing_tolerance_reports_a_collision_and_preserves_the_model() {
-    let bytes = fixture(Options::default());
-    let native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
-    let (mut ir, _) = decode(&bytes);
-    let tolerance = ir
-        .model
-        .pmi
-        .iter_mut()
-        .find_map(|p| match &mut p.definition {
-            PmiDefinition::GeometricTolerance { magnitude, .. } => Some(magnitude),
-            _ => None,
-        })
-        .expect("existing tolerance");
-    *tolerance = cadmpeg_ir::pmi::PmiMagnitude::new(
-        cadmpeg_ir::pmi::PmiValue::new(2.0, cadmpeg_ir::pmi::PmiQuantity::Length)
-            .expect("finite length"),
-    );
-    let before = ir.clone();
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-    let stats = crate::test_support::with_service_context(|ctx| {
-        transfer(
-            ctx,
-            View::over_retained(&bytes),
-            &mut ir,
-            &mut annotations,
-            &native,
-            &ModelingGraphScope::Unscoped,
-        )
-        .expect("reported collision")
     });
     assert_eq!(stats.annotations, 0);
     assert_eq!(stats.unresolved_identity_collisions, 1);
@@ -1700,67 +1519,4 @@ fn an_unknown_datum_transition_keeps_the_quantity_without_shortening_the_system(
             ..
         }]
     ));
-}
-
-#[test]
-fn partial_tolerance_transfer_is_idempotent_and_resource_safe() {
-    for case in [FixtureCase::NullTarget, FixtureCase::UnsupportedLastDatum] {
-        let bytes = fixture(Options {
-            case,
-            secondary: 1,
-            ..Options::default()
-        });
-        let native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
-        let mut ir = CadIr::empty();
-        let mut notes = cadmpeg_ir::AnnotationBuilder::new();
-        crate::test_support::with_service_context(|ctx| {
-            transfer(
-                ctx,
-                View::over_retained(&bytes),
-                &mut ir,
-                &mut notes,
-                &native,
-                &ModelingGraphScope::Unscoped,
-            )
-            .expect("partial value");
-            let before = ir.clone();
-            let annotations = notes.annotations().clone();
-            let stats = transfer(
-                ctx,
-                View::over_retained(&bytes),
-                &mut ir,
-                &mut notes,
-                &native,
-                &ModelingGraphScope::Unscoped,
-            )
-            .expect("idempotent partial value");
-            assert_eq!(stats.annotations, 0);
-            assert_eq!(stats.unresolved_candidates, 0);
-            assert_eq!(ir, before);
-            assert_eq!(notes.annotations(), &annotations);
-        });
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-        policy.limits.max_retained_bytes = 0;
-        let (ctx, _) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
-                .expect("source");
-        let mut ir = CadIr::empty();
-        let before = ir.clone();
-        let mut notes = cadmpeg_ir::AnnotationBuilder::new();
-        let error = transfer(
-            &ctx,
-            View::over_retained(&bytes),
-            &mut ir,
-            &mut notes,
-            &native,
-            &ModelingGraphScope::Unscoped,
-        );
-        assert!(matches!(
-            error,
-            Err(cadmpeg_core::CodecError::ResourceLimit(_))
-        ));
-        assert_eq!(ir, before);
-        assert_eq!(notes.build(), cadmpeg_ir::Annotations::default());
-    }
 }

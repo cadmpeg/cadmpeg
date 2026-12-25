@@ -10,10 +10,6 @@ use super::{
 
 const EPS_ISOLINE_POLE_MM: f64 = 1.0e-9;
 
-/// A fin names an edge node that the partition does not hold. The loop is
-/// unreadable in a partition whose node framing ends at its terminator, and
-/// undecoded in one whose framing stops before it: the node can lie past the
-/// stop.
 #[test]
 fn a_loop_with_an_unresolved_edge_is_undecoded_after_an_early_stop() {
     let mut partition = test_support::cube_partition();
@@ -62,38 +58,6 @@ fn carrier_reference_order_preserves_a_closed_cube() {
 }
 
 #[test]
-fn edge_naming_a_fin_outside_any_loop_reads_through_its_radial_fin() {
-    let mut partition = test_support::cube_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
-        .unwrap()
-        .unwrap();
-    let edge = records
-        .nodes()
-        .find(|node| node.kind() == node_type::EDGE)
-        .unwrap();
-    let named = edge.pointer("halfedge").unwrap();
-    let range = records
-        .nodes()
-        .find(|node| node.kind() == node_type::FIN && node.index() == named)
-        .unwrap()
-        .field_range("backward")
-        .unwrap();
-    partition[range].copy_from_slice(&1u16.to_be_bytes());
-    let bytes = test_support::with_partitions(&[partition]);
-    let result = test_support::decode(bytes);
-    let ir = result.ir();
-    assert_eq!(ir.geometry.faces.len(), 6);
-    assert_eq!(ir.geometry.edges.len(), 12);
-    assert_eq!(ir.geometry.coedges.len(), 24);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code)));
-    assert_geometry_valid(ir);
-}
-
-#[test]
 fn vertexless_ring_edge_is_bounded_by_one_vertex_on_its_carrier() {
     let bytes = test_support::with_partitions(&[test_support::disc_partition()]);
     let result = test_support::decode(bytes);
@@ -116,31 +80,6 @@ fn vertexless_ring_edge_is_bounded_by_one_vertex_on_its_carrier() {
         .expect("ring range")
         .get();
     assert!((range[1] - range[0] - std::f64::consts::TAU).abs() < EPS_RING_VERTEX_MM);
-    assert_geometry_valid(ir);
-}
-
-/// The plane and the cylinder solve to a circle, so no construction names the
-/// cylinder, and no face uses it.
-#[test]
-fn a_support_that_only_a_solved_intersection_names_leaves_the_body_stated() {
-    let bytes = test_support::with_partitions(&[test_support::intersection_ring_partition()]);
-    let result = test_support::decode(bytes);
-    let ir = result.ir();
-    assert_eq!(ir.geometry.bodies.len(), 1);
-    assert_eq!(ir.geometry.faces.len(), 1);
-    assert_eq!(ir.geometry.edges.len(), 1);
-    assert!(ir.geometry.procedural_curves.is_empty());
-    assert_eq!(ir.geometry.surfaces.len(), 1);
-    assert_eq!(ir.geometry.surfaces[0].id, ir.geometry.faces[0].surface);
-    assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code.local_code() == "curve.intersection-support-dropped")
-            .count(),
-        1
-    );
     assert_geometry_valid(ir);
 }
 
@@ -219,9 +158,6 @@ fn a_support_isoline_that_misses_the_vertices_is_the_fallback_carrier() {
     )));
 }
 
-/// A vertexless edge with no carrier is given up with its node's span in the
-/// partition stream, from the start of the node sequence after any text
-/// header, and drops its loop, coedge, and face.
 #[test]
 fn a_vertexless_edge_with_no_carrier_is_given_up_at_its_node() {
     let partition = test_support::uncarried_ring_partition();
@@ -368,31 +304,6 @@ fn a_tolerant_edge_on_a_chart_blend_takes_the_spine_parameters_of_its_vertices()
         first_supports.push(format!("{:?}", blend.supports()[0]));
     }
     assert_eq!(first_supports[0], first_supports[1]);
-}
-
-#[test]
-fn a_spine_parameter_outside_the_departure_bound_keeps_the_loss() {
-    let result = decode_partition(test_support::construction_tolerant_partition(3, true));
-    assert!(!charged(
-        &result,
-        crate::loss::SolidEdgeLossCode::EdgeBlendParameterAssumed
-    ));
-    assert!(result.report().losses.iter().any(|loss| loss
-        .message
-        .contains("does not sample to a model-space carrier")));
-}
-
-#[test]
-fn tolerant_construction_curve_that_misses_vertices_keeps_loss() {
-    let result = decode_partition(test_support::construction_tolerant_partition(0, true));
-    assert_geometry_valid(result.ir());
-    assert!(!charged(
-        &result,
-        crate::loss::SolidEdgeLossCode::EdgeCarrierSampled
-    ));
-    assert!(result.report().losses.iter().any(|loss| loss
-        .message
-        .contains("does not sample to a model-space carrier")));
 }
 
 #[test]

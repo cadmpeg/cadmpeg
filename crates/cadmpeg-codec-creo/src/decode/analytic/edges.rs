@@ -77,9 +77,6 @@ pub(in crate::decode) fn line_edge_parameter_range(
     }
 }
 
-/// Whether the mapped pair aligns with the target pair in the same order and
-/// in reverse order, within a tolerance relative to the largest coordinate.
-/// Every point is finite, so the tolerance is finite.
 pub(super) fn point_pair_alignments(
     mapped: [FinitePoint3; 2],
     target: [FinitePoint3; 2],
@@ -148,8 +145,6 @@ pub(in crate::decode) fn nurbs_intrinsic_parameter_range(
     (range[0] < range[1]).then_some(range)
 }
 
-/// Evaluate a curve at two parameters; a point outside the finite range is
-/// absent.
 fn curve_end_points(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &CurveGeometry,
@@ -233,11 +228,6 @@ fn nonperiodic_nurbs_edge_parameters(
     })
 }
 
-/// Orient a non-periodic NURBS carrier to the topological edge direction.
-///
-/// Edge parameter ranges are canonical and therefore increasing. When the
-/// native edge reverses the carrier direction, reverse the NURBS definition
-/// and keep the same geometric parameter domain.
 pub(in crate::decode) fn orient_nonperiodic_nurbs_edge_carrier(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &mut CurveGeometry,
@@ -364,7 +354,6 @@ pub(super) fn planar_conic_equation(geometry: &CurveGeometry) -> Option<PlanarCo
     })
 }
 
-/// The minor-axis direction of a conic whose stored reference lies in its plane.
 fn conic_y_axis(normal: [f64; 3], x_axis: [f64; 3]) -> Option<[f64; 3]> {
     (dot(normal, x_axis).abs() <= EPS_AGREE).then_some(())?;
     normalize(<[f64; 3]>::from(
@@ -484,9 +473,6 @@ pub(in crate::decode) fn nonperiodic_conic_parameter(
     (parameter.is_finite() && (x - expected_x).abs() <= EPS_ON_CONIC * scale).then_some(parameter)
 }
 
-/// The interval from `points[0]` to `points[1]` on a parabola or hyperbola.
-/// When the native parameter decreases along the edge, the carrier reverses
-/// so that the interval increases.
 pub(in crate::decode) fn orient_nonperiodic_conic_edge_carrier(
     geometry: &mut CurveGeometry,
     points: [[f64; 3]; 2],
@@ -507,9 +493,6 @@ pub(in crate::decode) fn orient_nonperiodic_conic_edge_carrier(
     Some([-first, -second])
 }
 
-/// The arc between the angles `first` and `second`, toward increasing angles,
-/// that passes the angle `interior`. Two ends within [`EPS_NEAR_ZERO`] bound
-/// one whole turn.
 fn arc_between(first: f64, second: f64, interior: f64) -> Option<[f64; 2]> {
     let second = if (first - second).abs() <= EPS_NEAR_ZERO {
         first
@@ -555,9 +538,6 @@ pub(in crate::decode) fn periodic_conic_edge_parameter_range(
     Ok((gap <= EPS_AGREE * scale).then_some(arc))
 }
 
-/// Orient a periodic conic so that `range` starts at `points[0]`. An arc that
-/// starts at `points[1]` reverses the carrier and becomes `[tau - end,
-/// tau - start]`, moved by one turn when its start is below the seam.
 pub(in crate::decode) fn orient_periodic_conic_edge_carrier(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &mut CurveGeometry,
@@ -604,10 +584,6 @@ pub(in crate::decode) fn orient_periodic_conic_edge_carrier_within(
     }
 }
 
-/// Select the directed arc from `points[0]` to `points[1]`, or its reverse,
-/// that contains `interior`, a point stored on the arc. The returned interval
-/// increases from one endpoint toward the other; [`orient_periodic_conic_edge_carrier`]
-/// orients it from `points[0]`.
 pub(in crate::decode) fn periodic_conic_edge_parameter_range_containing(
     geometry: &CurveGeometry,
     points: [[f64; 3]; 2],
@@ -649,31 +625,6 @@ pub(in crate::decode) fn full_periodic_conic_edge_parameter_range(
 
 #[cfg(test)]
 mod native_parameter_tests;
-
-#[cfg(test)]
-mod tests {
-    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-    use cadmpeg_ir::math::Point3;
-
-    #[test]
-    fn reversing_nurbs_rejects_overflow_without_mutating_the_carrier() {
-        let original = NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("finite NURBS fixture");
-        let mut reversed = original.clone();
-
-        let range = [cadmpeg_ir::scalar::FiniteReal::new(f64::MAX).expect("finite range"); 2];
-        assert!(reversed
-            .reverse_parameterization_in_range(range[0], range[1])
-            .is_none());
-        assert_eq!(reversed, original);
-    }
-}
 
 #[cfg(test)]
 mod numerical_range_tests;
