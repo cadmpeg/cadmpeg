@@ -1910,7 +1910,7 @@ The first closing reference run identifies a direct contained child by its local
 
 **Need.** An opposed slider and an opposed revolute joint about x, driven to a nonzero value. A revolute joint about x with an angle offset, driven to a nonzero value. A revolute joint about z with an X offset, saved at two driven angles.
 
-**Note.** The decoder applies the mate equation to the values of opposed frames as to those of aligned frames. It states a range or a rest on x or y as stored where the joint has an angle offset, with `assembly.joint-limits-assumed`.
+**Note.** The decoder applies the mate equation to the values of opposed frames as to those of aligned frames, and `assembly.joint-limits-assumed` names a joint of opposed frames with a limited translation or a limited rotation about x or y. It states a range or a rest on x or y as stored where the joint has an angle offset, with `assembly.joint-limits-assumed`.
 
 ## 3. Material assets
 

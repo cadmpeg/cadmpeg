@@ -496,6 +496,7 @@ pub(super) fn project(
     let mut unread_ranges = Vec::new();
     let mut dependent_ranges = Vec::new();
     let mut unsigned_ranges = Vec::new();
+    let mut opposed_ranges = Vec::new();
     let mut omitted = Vec::new();
     let mut unplaced_origins = Vec::new();
     let mut assumed_ranges = Vec::new();
@@ -597,6 +598,9 @@ pub(super) fn project(
             }
             if has_a_range_by_sense(stated, design) && inputs.opposed(design).is_none() {
                 unsigned_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            }
+            if has_a_range_beside_z_turns(stated, design) && inputs.opposed(design) == Some(true) {
+                opposed_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
             }
         }
         let rigid = matches!(
@@ -738,6 +742,13 @@ pub(super) fn project(
             "{} Fusion joint feature(s) state a range or a rest for aligned frames, because neither their scope nor the placed frames state the sense: {}",
             unsigned_ranges.len(),
             unsigned_ranges.join(", ")
+        )));
+    }
+    if !opposed_ranges.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
+            "{} Fusion joint feature(s) with opposed frames state a range or a rest of a translation, or of a rotation about x or y, in the sense that the mate equation gives for aligned frames (DR-4684): {}",
+            opposed_ranges.len(),
+            opposed_ranges.join(", ")
         )));
     }
     if !driven.is_empty() {
@@ -1429,6 +1440,14 @@ fn has_a_range_by_sense(stated: &ScopeMotion, design: &Joint) -> bool {
                 free,
                 FreeAxis::Rotation(FrameAxis::X) | FreeAxis::Translation(FrameAxis::X)
             )
+    })
+}
+
+/// Whether the joint limits a freedom other than a rotation about z that no
+/// other freedom turns.
+fn has_a_range_beside_z_turns(stated: &ScopeMotion, design: &Joint) -> bool {
+    stated_limits(design).iter().map(free_axis).any(|free| {
+        is_independent(stated, free) && !matches!(free, FreeAxis::Rotation(FrameAxis::Z))
     })
 }
 

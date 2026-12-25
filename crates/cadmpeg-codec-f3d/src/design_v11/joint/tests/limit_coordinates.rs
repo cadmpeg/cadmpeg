@@ -132,7 +132,13 @@ fn a_range_and_a_rest_count_from_the_offset_position() {
         for (sense, expected) in [(ALIGNED, aligned), (OPPOSED, opposed)] {
             let (_, limits, losses) = placed(code, sense, offset, angle, range());
             assert_eq!(limits, expected, "code {code} {sense:?}");
-            assert!(losses.is_empty(), "{losses:?}");
+            let charged = sense == OPPOSED && code != 2;
+            let charge = charged.then(|| F3dLossCode::AssemblyJointLimitsAssumed.kind());
+            assert_eq!(
+                crate::test_support::loss_codes(&losses),
+                charge.into_iter().collect::<Vec<_>>(),
+                "code {code} {sense:?}"
+            );
         }
     }
 }
