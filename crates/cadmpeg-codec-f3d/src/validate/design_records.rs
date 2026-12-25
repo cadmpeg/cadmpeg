@@ -6,6 +6,7 @@ use super::{
     design_stream, design_stream_contains_entry, native_edge_recipe_faces, push_constant_finding,
     Ctx,
 };
+use crate::records::references::DesignClassTag;
 use crate::{ids, records};
 use cadmpeg_core::decode::id_from_index;
 use cadmpeg_core::CodecError;
@@ -263,10 +264,10 @@ pub(super) fn validate_feature_timelines(
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let native = ctx.native;
-    let mut type_ordinals = HashMap::<&str, u32>::new();
+    let mut type_ordinals = HashMap::<&str, usize>::new();
     let mut timeline_ordinals = HashMap::<&str, u32>::new();
     let mut entity_type_counts = HashMap::<(&str, u64), usize>::new();
-    let mut expected = BTreeMap::<(&str, u64), (String, u32, bool, &str)>::new();
+    let mut expected = BTreeMap::<(&str, u64), (Option<DesignClassTag>, u32, &str)>::new();
     let mut design_types = native.design_types.iter().collect::<Vec<_>>();
     design_types.sort_by(|left, right| {
         (
@@ -287,7 +288,7 @@ pub(super) fn validate_feature_timelines(
         };
 
         let type_ordinal = type_ordinals.entry(meta_stream).or_default();
-        let class_tag = type_ordinal.checked_add(256).map(|tag| tag.to_string());
+        let class_tag = crate::records::references::row_tag(*type_ordinal);
         *type_ordinal = type_ordinal.checked_add(1).ok_or_else(|| {
             CodecError::Malformed("F3D feature timeline type ordinal overflows".into())
         })?;
@@ -304,24 +305,13 @@ pub(super) fn validate_feature_timelines(
 
         let source_ordinal = timeline_ordinals.entry(segment).or_default();
         for entity_id in design_type.entities.values() {
-            let valid_type =
+            let class_tag = class_tag.clone().filter(|_| {
                 crate::design::decode::meta::is_supported_feature_timeline_type(design_type)
-                    && class_tag.as_ref().is_some_and(|tag| {
-                        records::references::DesignClassTag::try_from(tag.clone()).is_ok()
-                    });
-            let Some(class_tag) = class_tag.clone() else {
-                continue;
-            };
-
+            });
             if expected
                 .insert(
                     (segment, *entity_id),
-                    (
-                        class_tag,
-                        *source_ordinal,
-                        valid_type,
-                        design_type.id().as_str(),
-                    ),
+                    (class_tag, *source_ordinal, design_type.id().as_str()),
                 )
                 .is_some()
             {
@@ -348,15 +338,13 @@ pub(super) fn validate_feature_timelines(
         let segment = timeline.segment();
         let expected_type = expected.get(&(segment, timeline.record_index.get()));
         let unique_record = actual_records.insert((segment, timeline.record_index.get()));
-        let record_valid =
-            expected_type.is_some_and(|(class_tag, source_ordinal, valid_type, _)| {
-                *valid_type
-                    && timeline.class_tag.as_str() == class_tag
-                    && timeline.source_ordinal == *source_ordinal
-            }) && entity_type_counts.get(&(segment, timeline.record_index.get())) == Some(&1)
-                && entity_type_counts.get(&(segment, timeline.context_record_index.get()))
-                    == Some(&1)
-                && unique_record;
+        let record_valid = expected_type.is_some_and(|(class_tag, source_ordinal, _)| {
+            class_tag.as_ref() == Some(&timeline.class_tag)
+                && timeline.source_ordinal == *source_ordinal
+        }) && entity_type_counts.get(&(segment, timeline.record_index.get()))
+            == Some(&1)
+            && entity_type_counts.get(&(segment, timeline.context_record_index.get())) == Some(&1)
+            && unique_record;
         let mut items_valid = true;
         for item in timeline.frame().items().iter().map(|item| item.value) {
             items_valid &= entity_type_counts.get(&(segment, item)) == Some(&1)
@@ -371,7 +359,7 @@ pub(super) fn validate_feature_timelines(
             );
         }
     }
-    for ((segment, entity_id), (_, _, _, type_id)) in &expected {
+    for ((segment, entity_id), (_, _, type_id)) in &expected {
         if !actual_records.contains(&(*segment, *entity_id)) {
             push_constant_finding(
                 findings,

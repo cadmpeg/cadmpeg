@@ -79,6 +79,11 @@ fn a_bend_states_its_line_and_one_positive_angle() {
         panic!("expected a selection")
     };
     assert_eq!(names(stationary), [111]);
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::BendStationaryRoleAssumed,
+        "stationary face"
+    ));
 
     for angles in [&[-1.5][..], &[1.5, 0.5]] {
         let stated = document(angles).stated();

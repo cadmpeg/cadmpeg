@@ -799,6 +799,11 @@ impl Statements<'_, '_> {
                 native_ref: native_record_id(native_ref.clone()),
             });
         }
+        for end in &record.line_ends {
+            self.ctx
+                .charge_entities(1, "project a CATIA sketch entity")?;
+            self.sketch_entities.push(end.clone());
+        }
         self.charges.splines.extend(
             record
                 .splines

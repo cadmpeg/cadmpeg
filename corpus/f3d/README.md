@@ -814,6 +814,15 @@ Built on an `80 × 80 × 5 mm` plate with a `4 mm` hole at `(40, 40) mm`, patter
 | `suppressed_symmetric_both.f3d` | `3 × 3`, both `Symmetric` | `(−6, −6)` and `(+6, +6) mm` suppressed | `31560.18` | 13 |
 | `suppressed_direction_two_only.f3d` | `4` along `Y` only | `+6` and `+18 mm` suppressed | `31874.34` | 8 |
 
+### Component patterns
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` holds a `40 × 30 × 10 mm` box and component `B` a small box. `B:1` stands at `(50, 0, 0) mm`, and one pattern repeats this occurrence with `Compute Adjust`. Fusion read back the position of each occurrence.
+
+| File | Pattern | Copies of `B:1` (mm) |
+| --- | --- | --- |
+| `component_pattern_zero_spacing.f3d` | Rectangular, `3` at `20 mm` along `X` and `3` at `0 mm` in direction two | `B:4` and `B:7` at `x = 50`, `B:2`, `B:5` and `B:8` at `x = 70`, `B:3`, `B:6` and `B:9` at `x = 90` |
+| `component_pattern_circular.f3d` | Circular, `4` over `360°` about the `Z` origin axis | `B:2` at `(0, 50)`, `B:3` at `(−50, 0)`, `B:4` at `(0, −50)` |
+
 ### Path patterns
 
 Built through the Fusion API in Fusion `2706.1.17`. An `80 × 80 × 5 mm` plate has a `4 mm` hole cut at `(10, 10) mm`. A second Sketch on the top face holds a line from `(10, 10)` to `(40, 10) mm` and an arc from the end of the line to `(60, 30) mm`. The hole is patterned along these curves with `Compute Adjust`. The patterns of the `path_pattern_start_*` files are made in the Fusion UI.

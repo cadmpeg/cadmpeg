@@ -502,6 +502,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
         &synthetic_solidedge_seed()?,
     )?;
     write_seed("seeds/ironcad_codec", "minimal", &synthetic_ironcad_seed()?)?;
+    write_seed("seeds/shapr3d_codec", "minimal", &synthetic_shapr3d_seed()?)?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -799,6 +800,41 @@ fn synthetic_ironcad_seed() -> std::io::Result<Vec<u8>> {
             (3, "Document Data", NO_SECTOR, NO_SECTOR),
         ],
     )
+}
+
+fn synthetic_shapr3d_seed() -> std::io::Result<Vec<u8>> {
+    let mut page = vec![0_u8; 512];
+    page[..16].copy_from_slice(b"SQLite format 3\0");
+    page[16..18].copy_from_slice(&512_u16.to_be_bytes());
+    page[18] = 1;
+    page[19] = 1;
+    page[21] = 64;
+    page[22] = 32;
+    page[23] = 32;
+    page[28..32].copy_from_slice(&1_u32.to_be_bytes());
+    page[56..60].copy_from_slice(&1_u32.to_be_bytes());
+    page[100] = 0x0d; // empty leaf table B-tree page 1 (sqlite_master)
+
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .last_modified_time(zip::DateTime::default());
+        writer
+            .start_file("workspace", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(&mut writer, &page)?;
+        writer
+            .start_file(".metadata", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(
+            &mut writer,
+            br#"{"remoteID":"00000000-0000-0000-0000-000000000001","revisionID":1,"changeSeqNo":1}"#,
+        )?;
+        writer.finish().map_err(std::io::Error::other)?;
+    }
+    Ok(cursor.into_inner())
 }
 
 fn synthetic_registry_seed() -> Vec<u8> {

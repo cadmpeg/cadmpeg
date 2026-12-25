@@ -30,47 +30,41 @@ pub(in crate::reader) use record::{
     SolvedEntity, SolvedGeometry, SolvedRelation, SolvedSketch,
 };
 const ORIGIN_ID: &str = "IB";
-pub(super) fn frame(
-    feature: &Value,
-    face: &dyn Fn(&str) -> Reading<Value>,
-    datum: &dyn Fn(&str) -> Reading<Value>,
-) -> Reading<Value> {
-    let [query] = queries(feature, "sketchPlane")? else {
+/// What the query of a plane parameter names.
+pub(super) enum PlanePick<'a> {
+    /// `Top`, `Front`, `Right`, or the id of a plane feature.
+    Plane(String),
+    /// The stored id of a face.
+    Face(&'a str),
+    /// A cap face that the query states without a stored id.
+    Cap,
+}
+
+/// What the one query in `queries` names, where `is_plane` tells whether a
+/// feature id that stands beside a stored face id names a plane feature.
+pub(super) fn plane_pick<'a>(
+    queries: &'a [Value],
+    is_plane: &dyn Fn(&str) -> bool,
+) -> Reading<PlanePick<'a>> {
+    let [query] = queries else {
         return Err(Refusal::form(
             "multiple sketch planes are not supported yet",
         ));
     };
+    let mut ids = Vec::new();
     if query.get("deterministicIds").is_some() {
         for native in rows(query, "deterministicIds")? {
-            if !native.is_string() {
-                return Err("a sketch face id is not a string".into());
-            }
+            ids.push(native.as_str().ok_or("a sketch face id is not a string")?);
         }
     }
-    let deterministic = query
-        .get("deterministicIds")
-        .and_then(Value::as_array)
-        .filter(|ids| !ids.is_empty());
-    let face_frame = || -> Reading<Value> {
-        let [native] = deterministic.map(Vec::as_slice).unwrap_or_default() else {
-            return Err(Refusal::form(
-                "a sketch on more than one face is not supported yet",
-            ));
-        };
-        let support = face(native.as_str().ok_or("a sketch face id is not a string")?)?;
-        // Without a stored plane object the face closure returns the frame admitted from
-        // the sketch's `sketchMatrix` row, complete with its in-plane axis.
-        if feature.get("plane").is_none() && support.get("u_axis").is_some() {
-            return Ok(support);
-        }
-        Ok(attachment_frame(feature, &support)?)
+    let face = || match ids.as_slice() {
+        [native] => Ok(PlanePick::Face(native)),
+        _ => Err(Refusal::form(
+            "a sketch on more than one face is not supported yet",
+        )),
     };
-    let plane = if query
-        .get("queryString")
-        .and_then(Value::as_str)
-        .is_some_and(|s| s.contains("qCompressed("))
-        || compressed::is_plain_dummy(query)
-    {
+    let script = query.get("queryString").and_then(Value::as_str);
+    if script.is_some_and(|s| s.contains("qCompressed(")) || compressed::is_plain_dummy(query) {
         let resolved = compressed::resolved(query)?;
         if resolved.get("queryType").and_then(Value::as_str) == Some("CAP_FACE") {
             if text(&resolved, "entityType")? != "FACE"
@@ -79,144 +73,153 @@ pub(super) fn frame(
                 return Err("the cap attachment query has no stored face creation".into());
             }
             super::boolean_field(&resolved, "isStart")?;
-            return if deterministic.is_some() {
-                face_frame()
+            return if ids.is_empty() {
+                Ok(PlanePick::Cap)
             } else {
-                Ok(stored_frame(feature)?)
+                face()
             };
         }
         if resolved.get("queryType").and_then(Value::as_str) != Some("DUMMY") {
             if resolved.get("entityType").and_then(Value::as_str) != Some("FACE") {
                 return Err("the sketch plane query does not select a face".into());
             }
-            return face_frame();
+            return face();
         }
         let [operation] = rows(&resolved, "operationId")? else {
             return Err("the sketch plane has multiple source operations".into());
         };
         if resolved.get("entityType").and_then(Value::as_str) != Some("FACE")
             || resolved.get("historyType").and_then(Value::as_str) != Some("CREATION")
-            || resolved.get("queryType").and_then(Value::as_str) != Some("DUMMY")
             || resolved.get("disambiguationData").is_some()
         {
             return Err("this sketch-plane query has no resolved in-plane frame".into());
         }
-        operation
+        let plane = operation
             .as_str()
             .and_then(|s| s.strip_suffix(".planeOp"))
-            .ok_or("this sketch plane has no resolved in-plane frame")?
-            .to_owned()
-    } else if let Some(feature_id) = query
+            .ok_or("this sketch plane has no resolved in-plane frame")?;
+        return Ok(PlanePick::Plane(plane.to_owned()));
+    }
+    if let Some(native) = query
         .get("featureId")
         .and_then(Value::as_str)
-        .filter(|native| deterministic.is_none() || datum(native).is_ok())
+        .filter(|native| ids.is_empty() || is_plane(native))
     {
-        feature_id.to_owned()
-    } else if let Some(plane) = query
-        .get("queryString")
-        .and_then(Value::as_str)
-        .and_then(dummy_plane_operation)
-    {
-        plane
-    } else if deterministic.is_some() {
-        return face_frame();
-    } else {
-        let source_query = text(query, "queryString")?;
-        let query_string = source_query
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect::<String>();
-        ["Top", "Front", "Right"]
-            .into_iter()
-            .find(|name| {
-                source_query.contains(&format!("\"{name}\""))
-                    && query_string.trim_end_matches(';')
-                        == format!("qCreatedBy(makeId(\"{name}\"),EntityType.FACE)")
-            })
-            .ok_or_else(|| Refusal::form("the sketch plane query is not supported yet"))?
-            .to_owned()
+        return Ok(PlanePick::Plane(native.to_owned()));
+    }
+    if let Some(plane) = script.and_then(|script| {
+        dummy_plane_operation(script).or_else(|| created_default_plane(script).map(str::to_owned))
+    }) {
+        return Ok(PlanePick::Plane(plane));
+    }
+    if ids.is_empty() {
+        text(query, "queryString")?;
+        return Err(Refusal::form("the sketch plane query is not supported yet"));
+    }
+    face()
+}
+
+/// The frame of the plane that the one query in `queries` names.
+pub(super) fn plane_frame(
+    queries: &[Value],
+    face: &dyn Fn(&str) -> Reading<SketchFrame>,
+    datum: &dyn Fn(&str) -> Reading<SketchFrame>,
+) -> Reading<SketchFrame> {
+    match plane_pick(queries, &|native| datum(native).is_ok())? {
+        PlanePick::Plane(name) => default_plane(&name).map_or_else(|| datum(&name), Ok),
+        PlanePick::Face(native) => face(native),
+        PlanePick::Cap => Err("the cap face that the query names has no stored id".into()),
+    }
+}
+
+/// The frame of the sketch `feature`: its stored attachment where it has one,
+/// which must lie on the plane that its `sketchPlane` query names.
+pub(super) fn frame(
+    feature: &Value,
+    face: &dyn Fn(&str) -> Reading<Value>,
+    datum: &dyn Fn(&str) -> Reading<Value>,
+) -> Reading<Value> {
+    let queries = queries(feature, "sketchPlane")?;
+    let stored = feature.get("plane").is_some();
+    let (support, complete) = match plane_pick(queries, &|native| datum(native).is_ok())? {
+        PlanePick::Cap => return Ok(stored_frame(feature)?),
+        PlanePick::Plane(name) => (
+            match default_plane(&name) {
+                Some(plane) => plane.json(),
+                None => datum(&name)?,
+            },
+            true,
+        ),
+        PlanePick::Face(native) => {
+            let support = face(native)?;
+            // Without a stored plane object the face closure returns the frame admitted from
+            // the sketch's `sketchMatrix` row, complete with its in-plane axis.
+            let complete = support.get("u_axis").is_some();
+            (support, complete)
+        }
     };
-    let (normal, u_axis) = match plane.as_str() {
+    if complete && !stored {
+        return Ok(support);
+    }
+    Ok(attachment_frame(feature, &support)?)
+}
+
+/// The default planes and their frames.
+fn default_plane(name: &str) -> Option<SketchFrame> {
+    let (normal, u_axis) = match name {
         "Top" => ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
         "Front" => ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0]),
         "Right" => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-        _ => {
-            let support = datum(&plane)?;
-            return if feature.get("plane").is_some() {
-                Ok(attachment_frame(feature, &support)?)
-            } else {
-                Ok(support)
-            };
-        }
+        _ => return None,
     };
-    let support = json!({"origin": topology::point([0.0; 3]), "normal": topology::point(normal), "u_axis": topology::point(u_axis)});
-    if feature.get("plane").is_some() {
-        Ok(attachment_frame(feature, &support)?)
-    } else {
-        Ok(support)
-    }
+    Some(SketchFrame {
+        origin: [0.0; 3],
+        normal,
+        u_axis,
+    })
+}
+
+/// The call that a query string states, without white space, the optional
+/// `query=` prefix and the closing semicolons.
+fn query_call(script: &str) -> String {
+    let compact: String = script.chars().filter(|c| !c.is_whitespace()).collect();
+    let call = compact.trim_end_matches(';');
+    call.strip_prefix("query=").unwrap_or(call).to_owned()
+}
+
+/// The default plane named by `qCreatedBy(makeId("<name>"),EntityType.FACE)`.
+fn created_default_plane(script: &str) -> Option<&'static str> {
+    let call = query_call(script);
+    ["Top", "Front", "Right"].into_iter().find(|name| {
+        script.contains(&format!("\"{name}\""))
+            && call == format!("qCreatedBy(makeId(\"{name}\"),EntityType.FACE)")
+    })
 }
 
 /// The plane feature named by `dummyQuery(id+"<feature>.planeOp",EntityType.FACE)`.
 pub(super) fn dummy_plane_operation(query: &str) -> Option<String> {
-    let compact = query
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>();
-    let body = compact
-        .trim_end_matches(';')
-        .strip_prefix("query=")
-        .unwrap_or(&compact)
+    let call = query_call(query);
+    let feature = call
         .strip_prefix("dummyQuery(id+\"")?
-        .strip_suffix("\",EntityType.FACE)")?;
-    let feature = body.strip_suffix(".planeOp")?;
+        .strip_suffix(".planeOp\",EntityType.FACE)")?;
     (!feature.is_empty() && !feature.contains('"')).then(|| feature.to_owned())
 }
 
 /// The plane feature that a sketch's `sketchPlane` query names, when it names one.
 pub(super) fn plane_feature(sketch: &Value) -> Option<String> {
-    let [query] = queries(sketch, "sketchPlane").ok()? else {
-        return None;
-    };
-    let text = query.get("queryString").and_then(Value::as_str);
-    if text.is_some_and(|s| s.contains("qCompressed(")) {
-        let resolved = compressed::resolved(query).ok()?;
-        let [operation] = rows(&resolved, "operationId").ok()? else {
-            return None;
-        };
-        return operation
-            .as_str()?
-            .strip_suffix(".planeOp")
-            .map(str::to_owned);
+    match plane_pick(queries(sketch, "sketchPlane").ok()?, &|_| true).ok()? {
+        PlanePick::Plane(name) => Some(name),
+        PlanePick::Face(_) | PlanePick::Cap => None,
     }
-    query
-        .get("featureId")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| text.and_then(dummy_plane_operation))
 }
 
 pub(super) fn stored_attachment(plane: &Value) -> Mapping<Value> {
     stored_frame(&json!({"plane": plane}))
 }
 
-pub(super) fn built_in_frame(feature: &Value) -> bool {
-    let Ok([query]) = queries(feature, "sketchPlane") else {
-        return false;
-    };
-    if query
-        .get("queryString")
-        .and_then(Value::as_str)
-        .is_some_and(|text| text.contains("qCompressed("))
-        && !compressed::resolved(query)
-            .is_ok_and(|query| query.get("queryType").and_then(Value::as_str) == Some("DUMMY"))
-    {
-        return false;
-    }
-    frame(feature, &|_| Err("historical face".into()), &|_| {
-        Err("created plane".into())
-    })
-    .is_ok()
+/// Whether the one query in `queries` names a default plane.
+pub(super) fn names_default_plane(queries: &[Value]) -> bool {
+    matches!(plane_pick(queries, &|_| false), Ok(PlanePick::Plane(name)) if default_plane(&name).is_some())
 }
 
 fn stored_frame(feature: &Value) -> Mapping<Value> {
@@ -1356,8 +1359,8 @@ fn constraint_row(
                     value,
                 },
                 "DISTANCE" => 'distance: {
-                    let mut first = locus("localFirst")?;
-                    let mut second = locus("localSecond")?;
+                    let first = locus("localFirst")?;
+                    let second = locus("localSecond")?;
                     let direction = match parameter(constraint, "direction") {
                         Ok(row) => row
                             .get("value")
@@ -1371,14 +1374,7 @@ fn constraint_row(
                         "VERTICAL" => Some(false),
                         _ => break 'distance Relation::UnsupportedDistance,
                     };
-                    if let Some(horizontal) = axis {
-                        let a = locus_position(&first, entities)?;
-                        let b = locus_position(&second, entities)?;
-                        let delta = if horizontal { b.u - a.u } else { b.v - a.v };
-                        if delta < 0.0 {
-                            std::mem::swap(&mut first, &mut second);
-                        }
-                    } else {
+                    if axis.is_none() {
                         for operand in [&first, &second] {
                             if operand.kind == LocusKind::Entity
                                 && (parameter(constraint, "halfSpace0").is_ok()

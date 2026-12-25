@@ -29,7 +29,10 @@ use cadmpeg_ir::design::regions::Arrangements;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use crate::loss::F3dLossCode;
 use dimensions::{Candidate, PlannedDimension, Tolerances};
@@ -84,6 +87,11 @@ impl OriginPlane {
             Self::Xz => [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
             Self::Yz => [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
         }
+    }
+
+    pub(super) fn normal(self) -> Option<UnitVector3> {
+        let [x, y, z] = self.axes()[2];
+        UnitVector3::new(Vector3::new(x, y, z))
     }
 
     /// The origin, u direction and v direction of the plane's origin record,
@@ -371,6 +379,35 @@ impl<'a> PlannedSketch<'a> {
     /// feature keeps the sketch.
     pub(super) fn feature(&self) -> Option<&'a FeatureId> {
         (!self.kept).then_some(self.owner)
+    }
+
+    /// The curve at position `curve` in sketch coordinates, in cm.
+    pub(super) fn planar_curve(&self, curve: usize) -> Option<PlanarCurve> {
+        let at = |point: usize| {
+            let [u, v] = *self.points.get(point)?;
+            FinitePoint2::new(Point2::new(u, v))
+        };
+        Some(match self.curves.get(curve)?.geometry {
+            CurveGeometry::Line { start, end } => PlanarCurve::Line {
+                start: at(start)?,
+                end: at(end)?,
+            },
+            CurveGeometry::Arc {
+                center,
+                radius,
+                angles: [start, end],
+                ..
+            } => PlanarCurve::Arc {
+                center: at(center)?,
+                radius: PositiveLength::new(radius)?,
+                start: Angle::new(start)?,
+                end: Angle::new(end)?,
+            },
+            CurveGeometry::Circle { center, radius } => PlanarCurve::Circle {
+                center: at(center)?,
+                radius: PositiveLength::new(radius)?,
+            },
+        })
     }
 
     /// The identity the failure of the item's records is requested by.

@@ -4,7 +4,7 @@
 use super::curve_conversion::angularly_equal;
 use super::free_edge::{FreeEdge, FreeSpan};
 use crate::directory::{DirectoryEntry, Subordinate, UseFlag};
-use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
+use crate::global::{GlobalTable, MatrixContext, ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, TrailingPointers};
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
@@ -16,6 +16,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::presentation::carriers::CarrierRef;
 use cadmpeg_ir::report::loss::LossNote;
@@ -27,6 +28,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::{CadIr, SourceObjectAssociation};
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 
@@ -633,15 +635,27 @@ pub(crate) enum ControlPointPlane {
 /// at least `64ε`, where that is larger. `None` where a distance is not finite:
 /// the control points then define no plane.
 pub(crate) fn spline_plane_tolerance(points: &[Point3], minimum_resolution: f64) -> Option<f64> {
-    let mut point_scale = 1.0_f64;
-    for point in points.iter().skip(1) {
-        let distance = point.distance(points[0]);
-        if !distance.is_finite() {
-            return None;
-        }
-        point_scale = point_scale.max(distance);
-    }
-    Some(minimum_resolution.max(point_scale * COMPUTATION_TOLERANCE))
+    let extent = control_point_extent(points);
+    extent
+        .is_finite()
+        .then(|| minimum_resolution.max(extent.max(1.0) * COMPUTATION_TOLERANCE))
+}
+
+/// The largest distance of a control point from the first, infinite where a
+/// distance is not finite.
+fn control_point_extent(points: &[Point3]) -> f64 {
+    points
+        .iter()
+        .skip(1)
+        .map(|point| point.distance(points[0]))
+        .map(|distance| {
+            if distance.is_finite() {
+                distance
+            } else {
+                f64::INFINITY
+            }
+        })
+        .fold(0.0_f64, f64::max)
 }
 
 /// Whether the active-range endpoints of a Type 126 curve coincide, which its
@@ -650,38 +664,32 @@ pub(crate) fn spline_endpoints_coincide(distance: f64, minimum_resolution: f64) 
     distance == 0.0 || distance < minimum_resolution
 }
 
+/// The plane that holds the control points within `tolerance`. The first turn
+/// of the control points about the first one runs counterclockwise around its
+/// normal. The area of the polygon does not serve: that of an S-shaped polygon
+/// can be zero.
 pub(crate) fn classify_control_point_plane(points: &[Point3], tolerance: f64) -> ControlPointPlane {
-    let Some(origin) = points.first().copied() else {
+    let Some(plane) = PointPlane::through(points)
+        .filter(|plane| plane.reach > tolerance && plane.width > tolerance)
+    else {
         return ControlPointPlane::NoUniquePlane;
     };
-    let Some((first_direction, first_length)) = points.iter().skip(1).find_map(|point| {
-        let direction = point.vector_from(origin);
-        let length = direction.norm();
-        (length.is_finite() && length > tolerance).then_some((direction, length))
-    }) else {
-        return ControlPointPlane::NoUniquePlane;
-    };
-    let Some(normal) = points.iter().skip(1).find_map(|point| {
-        let candidate = first_direction.cross(point.vector_from(origin));
-        let length = candidate.norm();
-        (length.is_finite() && length > tolerance * first_length).then_some(candidate)
-    }) else {
-        return ControlPointPlane::NoUniquePlane;
-    };
-    let normal_length = normal.norm();
-    if !normal_length.is_finite() || normal_length <= 0.0 {
+    if plane.gap > tolerance {
         return ControlPointPlane::NonPlanar;
     }
-    let normal = normal.scale(1.0 / normal_length);
-    if points
-        .iter()
-        .skip(1)
-        .any(|point| normal.dot(point.vector_from(origin)).abs() > tolerance)
-    {
-        ControlPointPlane::NonPlanar
+    let offsets = || points.iter().map(|point| point.vector_from(points[0]));
+    let turn = offsets()
+        .find(|offset| offset.norm() > tolerance)
+        .and_then(|along| {
+            offsets()
+                .map(|offset| along.cross(offset).dot(plane.normal))
+                .find(|turn| turn.abs() > tolerance * along.norm())
+        });
+    ControlPointPlane::Unique(if turn.is_some_and(|turn| turn < 0.0) {
+        plane.normal.scale(-1.0)
     } else {
-        ControlPointPlane::Unique(normal)
-    }
+        plane.normal
+    })
 }
 
 fn control_points_fit_plane(points: &[Point3], normal: Vector3, tolerance: f64) -> bool {
@@ -997,6 +1005,38 @@ fn validate_declared_transform_frame(
         .ok_or(DeclaredTransformFrameError::WrongDeterminant)
 }
 
+/// The unit part of the second matrix column that is orthogonal to the first
+/// axis.
+fn second_axis(first: Vector3, column: Vector3) -> Option<Vector3> {
+    unit_vector(column - first.scale(first.dot(column)))
+}
+
+/// The determinant sign of a linear part that places every point of the model
+/// less than the Global minimum resolution from where its orthonormal frame
+/// places it.
+///
+/// Global field 20 bounds each model-space coordinate, so a point before the
+/// placement is no farther from its origin than the diagonal of that bound
+/// plus the length of the translation. `None` where the file gives no bound,
+/// or where the frame moves a point at that distance by the resolution.
+fn handedness_within_resolution(
+    columns: [Vector3; 3],
+    translation: Vector3,
+    matrices: MatrixContext,
+) -> Option<f64> {
+    let reach = matrices.maximum_coordinate_mm? * 3.0_f64.sqrt() + translation.norm();
+    let first = unit_vector(columns[0])?;
+    let second = second_axis(first, columns[1])?;
+    let perpendicular = first.cross(second);
+    let handedness = 1.0_f64.copysign(perpendicular.dot(columns[2]));
+    let deviation = [first, second, perpendicular.scale(handedness)]
+        .into_iter()
+        .zip(columns)
+        .map(|(axis, column)| (column - axis).norm())
+        .fold(0.0_f64, f64::hypot);
+    (deviation * reach < matrices.minimum_resolution_mm).then_some(handedness)
+}
+
 #[derive(Debug)]
 pub(crate) enum TransformResolutionError {
     Invalid(TransformFailure),
@@ -1065,7 +1105,7 @@ impl fmt::Display for TransformFailure {
             Self::NotOrthonormal(sequence) => write!(
                 formatter,
                 "transformation D{sequence} linear part is not orthonormal within its \
-                 declared numeric precision"
+                 declared numeric precision or the minimum resolution"
             ),
             Self::WrongDeterminant { sequence, form } => write!(
                 formatter,
@@ -1166,16 +1206,14 @@ pub(crate) fn entry_transform(
     entry: &DirectoryEntry,
     entries: &BTreeMap<u32, &DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
-    length_factor: f64,
-    precision: RealPrecision,
+    matrices: MatrixContext,
     ctx: &DecodeContext<'_>,
 ) -> Result<Transform, TransformResolutionError> {
     resolve_transform(
         entry.transform,
         entries,
         records,
-        length_factor,
-        precision,
+        matrices,
         &mut BTreeSet::new(),
         ctx,
     )
@@ -1185,8 +1223,7 @@ pub(crate) fn resolve_transform(
     sequence: i64,
     entries: &BTreeMap<u32, &DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
-    length_factor: f64,
-    precision: RealPrecision,
+    matrices: MatrixContext,
     path: &mut BTreeSet<u32>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Transform, TransformResolutionError> {
@@ -1243,7 +1280,7 @@ pub(crate) fn resolve_transform(
         }
         let mut values = values.map(FiniteReal::get);
         for index in [3, 7, 11] {
-            values[index] *= length_factor;
+            values[index] *= matrices.length_factor_mm;
         }
         let coefficient_intervals = std::array::from_fn::<_, 9, _>(|offset| {
             let row = offset / 3;
@@ -1251,42 +1288,42 @@ pub(crate) fn resolve_transform(
             let value_index = row * 4 + column;
             DeclaredInterval::around(
                 values[value_index],
-                record.number_uncertainty(value_index + 1, values[value_index], precision),
+                record.number_uncertainty(value_index + 1, values[value_index], matrices.precision),
             )
         });
         let expected_determinant = if entry.form == 0 { 1.0 } else { -1.0 };
-        match validate_declared_transform_frame(coefficient_intervals, expected_determinant) {
-            Ok(()) => {}
-            Err(DeclaredTransformFrameError::NotOrthonormal) => {
-                return Err(TransformFailure::NotOrthonormal(sequence).into());
-            }
-            Err(DeclaredTransformFrameError::WrongDeterminant) => {
-                return Err(TransformFailure::WrongDeterminant {
-                    sequence,
-                    form: entry.form,
-                }
-                .into());
-            }
-        }
-
         let raw_columns = [
             Vector3::new(values[0], values[4], values[8]),
             Vector3::new(values[1], values[5], values[9]),
             Vector3::new(values[2], values[6], values[10]),
         ];
-        let first = {
-            let v = raw_columns[0];
-            let n = v.norm();
-            (n.is_finite() && n > 0.0).then(|| v.scale(1.0 / n))
+        let translation = Vector3::new(values[3], values[7], values[11]);
+        let wrong_determinant = TransformFailure::WrongDeterminant {
+            sequence,
+            form: entry.form,
+        };
+        match validate_declared_transform_frame(coefficient_intervals, expected_determinant) {
+            Ok(()) => {}
+            Err(DeclaredTransformFrameError::NotOrthonormal) => {
+                // A parent matrix places the result again, so the coordinate
+                // bound does not limit the points that this matrix gives.
+                let handedness = (entry.transform == 0)
+                    .then(|| handedness_within_resolution(raw_columns, translation, matrices))
+                    .flatten();
+                match handedness {
+                    Some(handedness) if handedness == expected_determinant => {}
+                    Some(_) => return Err(wrong_determinant.into()),
+                    None => return Err(TransformFailure::NotOrthonormal(sequence).into()),
+                }
+            }
+            Err(DeclaredTransformFrameError::WrongDeterminant) => {
+                return Err(wrong_determinant.into());
+            }
         }
-        .ok_or(TransformFailure::FirstAxis(sequence))?;
-        let second_projection = first.dot(raw_columns[1]);
-        let second_residual = raw_columns[1] - first.scale(second_projection);
-        let second = {
-            let n = second_residual.norm();
-            (n.is_finite() && n > 0.0).then(|| second_residual.scale(1.0 / n))
-        }
-        .ok_or(TransformFailure::SecondAxis(sequence))?;
+
+        let first = unit_vector(raw_columns[0]).ok_or(TransformFailure::FirstAxis(sequence))?;
+        let second =
+            second_axis(first, raw_columns[1]).ok_or(TransformFailure::SecondAxis(sequence))?;
         let perpendicular = first.cross(second);
         let third = perpendicular.scale(expected_determinant);
         let local = Transform::affine([
@@ -1295,15 +1332,7 @@ pub(crate) fn resolve_transform(
             [first.z, second.z, third.z, values[11]],
         ])
         .ok_or(TransformFailure::NonFiniteScaled(sequence))?;
-        let parent = resolve_transform(
-            entry.transform,
-            entries,
-            records,
-            length_factor,
-            precision,
-            path,
-            ctx,
-        )?;
+        let parent = resolve_transform(entry.transform, entries, records, matrices, path, ctx)?;
         parent
             .compose(local)
             .map_err(|_| TransformFailure::NonFiniteComposed(sequence))
@@ -2124,14 +2153,7 @@ fn stage_type126_entry(
         );
         return Ok((losses, None));
     };
-    let transform = match entry_transform(
-        entry,
-        entries,
-        records,
-        factor,
-        global.real_precision(),
-        ctx,
-    ) {
+    let transform = match entry_transform(entry, entries, records, global.matrix_context(), ctx) {
         Ok(transform) => transform,
         Err(error) => {
             let message = error.non_resource()?;
@@ -2174,9 +2196,21 @@ fn stage_type126_entry(
     }));
     let plane_tolerance =
         spline_plane_tolerance(&raw_control_points, global.minimum_resolution_mm());
-    let plane = plane_tolerance.map_or(ControlPointPlane::NoUniquePlane, |tolerance| {
-        classify_control_point_plane(&raw_control_points, tolerance)
-    });
+    let largest_uncertainty = native_poles
+        .iter()
+        .enumerate()
+        .map(|(offset, value)| uncertainty(pole_start + offset, value.get()))
+        .fold(0.0_f64, f64::max);
+    let stored_tolerance = spline_plane_tolerance(
+        &raw_control_points,
+        4.0 * 3.0_f64.sqrt() * largest_uncertainty * factor,
+    );
+    let plane_under = |tolerance: Option<f64>| {
+        tolerance.map_or(ControlPointPlane::NoUniquePlane, |tolerance| {
+            classify_control_point_plane(&raw_control_points, tolerance)
+        })
+    };
+    let plane = plane_under(plane_tolerance);
     let planar = flags[0] == Some(1);
     let plane_claim_valid = if planar {
         let normal_start = range_start + 2;
@@ -2187,6 +2221,8 @@ fn stage_type126_entry(
             .map(|((x, y), z)| Vector3::new(x, y, z))
             .filter(|normal| {
                 declared_unit_vector(record, normal_start, *normal, precision).is_some()
+                    || (normal.norm() - 1.0).abs() * control_point_extent(&raw_control_points)
+                        < global.minimum_resolution_mm()
             });
         normal
             .zip(plane_tolerance)
@@ -2199,10 +2235,10 @@ fn stage_type126_entry(
                         normal.scale(1.0 / length),
                         tolerance,
                     )
-                    && !matches!(plane, ControlPointPlane::NonPlanar)
             })
     } else {
         !matches!(plane, ControlPointPlane::Unique(_))
+            || !matches!(plane_under(stored_tolerance), ControlPointPlane::Unique(_))
     };
     if !plane_claim_valid {
         super::push_attributed_loss(&mut losses, entry,
@@ -2257,7 +2293,11 @@ fn stage_type126_entry(
     };
     let endpoint_distance = start.distance(end.get());
     let closed = spline_endpoints_coincide(endpoint_distance, global.minimum_resolution_mm());
-    if flags[1] != Some(i64::from(closed)) {
+    let closed_as_stored = stored_tolerance.is_some_and(|tolerance| endpoint_distance <= tolerance);
+    if ![closed, closed_as_stored]
+        .map(|closed| Some(i64::from(closed)))
+        .contains(&flags[1])
+    {
         super::push_attributed_loss(
             &mut losses,
             entry,
@@ -2411,6 +2451,7 @@ pub(crate) fn project_geometry(
             );
         }
     }
+    let owners = LazyCell::new(|| super::ownership::ArcOwners::new(directory, &records));
     for entry in directory
         .iter()
         .filter(|entry| entry.entity_type == 100 && entry.form == 0)
@@ -2443,27 +2484,21 @@ pub(crate) fn project_geometry(
             continue;
         }
         let values = values.map(|value| value.get() * factor);
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                super::push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    super::push_geometry_loss_needing(
+                        &mut losses,
+                        entry,
+                        message.needs(),
+                        message.cause(),
+                        format_args!("{message}"),
+                    );
+                    continue;
+                }
+            };
         let Some(basis_x) = transform
             .apply_vector(Vector3::new(1.0, 0.0, 0.0))
             .map(cadmpeg_ir::units::FiniteVector3::get)
@@ -2596,7 +2631,12 @@ pub(crate) fn project_geometry(
             .dot(ref_raw.cross(end_raw))
             .atan2(ref_raw.dot(end_raw))
             .rem_euclid(std::f64::consts::TAU);
-        if angularly_equal(angle, 0.0) {
+        if angularly_equal(angle, 0.0)
+            || (spline_endpoints_coincide(
+                start.distance(end.get()),
+                global.minimum_resolution_mm(),
+            ) && owners.closes(entry.sequence, angle))
+        {
             angle = std::f64::consts::TAU;
         }
         let circle = cadmpeg_ir::geometry::analytic::CircleCurve::new(
@@ -2656,27 +2696,21 @@ pub(crate) fn project_geometry(
             super::push_attributed_loss(&mut losses, entry, IgesLossCode::DisplayDataNotProjected,
                 format_args!("Type 116 display symbol pointer is invalid for the effective specification family"));
         }
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                super::push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    super::push_geometry_loss_needing(
+                        &mut losses,
+                        entry,
+                        message.needs(),
+                        message.cause(),
+                        format_args!("{message}"),
+                    );
+                    continue;
+                }
+            };
         let Some(position) = transform.apply_point(Point3::new(x * factor, y * factor, z * factor))
         else {
             super::push_geometry_loss(
@@ -2795,27 +2829,21 @@ pub(crate) fn project_geometry(
                 format_args!("Type 125 Form 0 has no defining entity pointer that resolves to a live Directory entry that defines a closed area; the flash keeps its reference point and its shape stays native"),
             );
         }
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                super::push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    super::push_geometry_loss_needing(
+                        &mut losses,
+                        entry,
+                        message.needs(),
+                        message.cause(),
+                        format_args!("{message}"),
+                    );
+                    continue;
+                }
+            };
         let Some(position) =
             transform.apply_point(Point3::new(x.get() * factor, y.get() * factor, 0.0))
         else {
@@ -2885,27 +2913,21 @@ pub(crate) fn project_geometry(
             continue;
         }
         let coordinates = coordinates.map(|coordinate| coordinate.get() * factor);
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                super::push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    super::push_geometry_loss_needing(
+                        &mut losses,
+                        entry,
+                        message.needs(),
+                        message.cause(),
+                        format_args!("{message}"),
+                    );
+                    continue;
+                }
+            };
         let Some(start) =
             transform.apply_point(Point3::new(coordinates[0], coordinates[1], coordinates[2]))
         else {

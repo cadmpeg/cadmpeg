@@ -1704,7 +1704,7 @@ pub(crate) fn project(
             native_ref: None,
         });
     }
-    let equations = equation::read(&history.parameters, &projection.parameters)?;
+    let equations = equation::read(&history.parameters, &projection.parameters, &ir.tolerances)?;
     for ((at, parameter), equation) in history.parameters.iter().enumerate().zip(equations) {
         let expression = equation::expression(parameter, equation, &mut notes);
         parameters.push(projection.parameter(at, parameter, expression)?);

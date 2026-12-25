@@ -449,6 +449,7 @@ impl<'a> StreamOrder<'a> {
         let TimelineRun {
             ordinals: records,
             leaders,
+            ..
         } = timeline_item_ordinals(scopes, &by_record, run).unwrap_or_default();
         let records = beside_thread_companions(records, stored);
         let mut placed = HashMap::<u64, Vec<&Stored<'_>>>::new();

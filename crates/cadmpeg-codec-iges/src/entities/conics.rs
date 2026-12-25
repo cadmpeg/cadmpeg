@@ -3,7 +3,8 @@
 
 use super::curve_conversion::arc_range;
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::{admit, entry_transform, WireProjectionOutcome};
+use super::geometry::{admit, entry_transform, spline_endpoints_coincide, WireProjectionOutcome};
+use super::ownership::ArcOwners;
 use super::{push_geometry_loss, push_geometry_loss_needing};
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -18,6 +19,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
+use std::cell::LazyCell;
 use std::collections::BTreeSet;
 
 const EPS_CONIC_DEGENERATE: f64 = 1.0e-10;
@@ -47,6 +49,7 @@ pub(super) fn project(
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut wire_edges = Vec::new();
+    let owners = LazyCell::new(|| ArcOwners::new(directory, &records));
 
     for entry in directory
         .iter()
@@ -103,27 +106,21 @@ pub(super) fn project(
             );
             continue;
         }
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    push_geometry_loss_needing(
+                        &mut losses,
+                        entry,
+                        message.needs(),
+                        message.cause(),
+                        format_args!("{message}"),
+                    );
+                    continue;
+                }
+            };
         let Some((basis_x, scale_x)) = transform
             .apply_vector(Vector3::new(1.0, 0.0, 0.0))
             .and_then(|v| {
@@ -263,7 +260,14 @@ pub(super) fn project(
                     (delta.dot(*minor_direction.as_raw()) / minor_radius)
                         .atan2(delta.dot(*major_direction.as_raw()) / major_radius)
                 };
-                arc_range([parameter(start), parameter(end)]).map(|range| {
+                let [first, last] = [start, end].map(parameter);
+                let complete =
+                    spline_endpoints_coincide(start.distance(end), global.minimum_resolution_mm())
+                        && owners.closes(
+                            entry.sequence,
+                            (last - first).rem_euclid(std::f64::consts::TAU),
+                        );
+                arc_range([first, if complete { first } else { last }]).map(|range| {
                     (
                         CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(payload)),
                         range,
