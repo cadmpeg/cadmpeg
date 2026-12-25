@@ -118,6 +118,10 @@ impl<'a> Reader<'a> {
                     index: None,
                 })));
             }
+            WalkedEntity::Surface(source) => {
+                let (_, feature) = self.preceding(*source)?;
+                return Some(Picked::new(PickTarget::FeatureResult(feature.clone())));
+            }
             WalkedEntity::Face(list) => return self.named_face(list),
             WalkedEntity::SketchPoint { .. } => return None,
             WalkedEntity::Sketch(source) => {

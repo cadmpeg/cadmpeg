@@ -297,6 +297,60 @@ fn mutual_trim(reader: &mut Reader<'_>) -> SplitMode {
     }
 }
 
+/// A cut of solids by a surface.
+fn surface_cut(reader: &mut Reader<'_>) -> SplitMode {
+    let read = reader.context.read;
+    let cut = read.surface_cut(reader.record);
+    let targets = cut.and_then(|cut| {
+        let targets = cut.targets.as_deref()?;
+        let targets = named(targets.iter().map(|target| reader.entity(target.as_ref()?)))?;
+        Some(reader.selection(targets))
+    });
+    let tool = cut.and_then(|cut| {
+        let tool = named(std::iter::once(reader.entity(cut.tool.as_ref()?)))?;
+        Some(reader.selection(tool))
+    });
+    let (stored_target, stored_tool) = stored_surface_cut(reader).unzip();
+    let kept = cut.and_then(|cut| cut.reversed);
+    if kept.is_some() {
+        reader.out.surface_words.push(reader.feature.id.clone());
+    } else {
+        reader.unread("the kept side of a trim or a cut");
+    }
+    let target = targets.or(stored_target);
+    let tool = tool.or(stored_tool);
+    SplitMode::ByTools {
+        targets: Some(target.unwrap_or_else(|| reader.unread_picks("the trimmed or cut bodies"))),
+        tools: SplitTool::Geometry {
+            tools: tool.unwrap_or_else(|| reader.unread_picks("the surface of a cut")),
+            extend: None,
+        },
+        method: None,
+        kept: kept.map(|reversed| Kept::Side {
+            side: Dimension::Literal(reversed),
+        }),
+    }
+}
+
+/// The body and the surface that the selections of the lanes give for a cut.
+fn stored_surface_cut(reader: &mut Reader<'_>) -> Option<(SetSelection, SetSelection)> {
+    let selections = reader.context.read.faces(reader.record);
+    let [target, tool] = selections.as_slice() else {
+        return None;
+    };
+    let owner = target
+        .owner
+        .and_then(|owner| reader.context.features.get(owner))
+        .filter(|owner| reader.context.precedes(owner, &reader.feature.id))
+        .cloned()
+        .map(NativeOwner::Feature);
+    let target = text(&target.path, owner)
+        .and_then(|pick| named(std::iter::once(Some(pick))))
+        .map(|picks| reader.selection(picks));
+    let tool = reader.faces([tool]);
+    target.zip(tool)
+}
+
 struct BodySplit<'a> {
     tools: &'a [Option<WalkedEntity>],
     targets: &'a [Option<WalkedEntity>],
@@ -456,41 +510,7 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
             }
         }
         Some(FeatureClass::SplitFace) => split_line(&mut reader, &mut native_options),
-        Some(FeatureClass::CutWithSurface) => {
-            let selections = read.faces(reader.record);
-            let pair = match selections.as_slice() {
-                [target, tool] => {
-                    let owner = target
-                        .owner
-                        .and_then(|owner| reader.context.features.get(owner))
-                        .filter(|owner| reader.context.precedes(owner, &reader.feature.id))
-                        .cloned()
-                        .map(NativeOwner::Feature);
-                    let target = text(&target.path, owner)
-                        .and_then(|pick| named(std::iter::once(Some(pick))))
-                        .map(|picks| reader.selection(picks));
-                    let tool = reader.faces([tool]);
-                    target.zip(tool)
-                }
-                _ => None,
-            };
-            let (target, tool) = pair.unwrap_or_else(|| {
-                (
-                    reader.unread_picks("the trimmed or cut bodies"),
-                    reader.unread_picks("the surface of a cut"),
-                )
-            });
-            reader.unread("the kept side of a trim or a cut");
-            SplitMode::ByTools {
-                targets: Some(target),
-                tools: SplitTool::Geometry {
-                    tools: tool,
-                    extend: None,
-                },
-                method: None,
-                kept: None,
-            }
-        }
+        Some(FeatureClass::CutWithSurface) => surface_cut(&mut reader),
         _ if read.reference_lists(reader.record).len() == 1 => mutual_trim(&mut reader),
         _ => {
             let [tools, targets] = match read.reference_lists(reader.record) {

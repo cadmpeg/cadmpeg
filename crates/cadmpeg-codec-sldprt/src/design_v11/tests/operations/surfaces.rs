@@ -79,6 +79,7 @@ fn surface_of(
     let surfaces = WalkedSurfaces {
         words: words.into_iter().map(|words| (end, words)).collect(),
         boxes: boxes.collect(),
+        cuts: Vec::new(),
     };
     exact.insert_surfaces(&lane.id, surfaces);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);

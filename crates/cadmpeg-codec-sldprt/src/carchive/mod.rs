@@ -28,6 +28,7 @@ mod layered_map;
 pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
+pub(crate) mod surface_cuts;
 pub(crate) mod surface_words;
 pub(crate) mod word;
 

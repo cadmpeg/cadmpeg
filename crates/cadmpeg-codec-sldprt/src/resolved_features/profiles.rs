@@ -365,6 +365,17 @@ impl ExactProfiles {
         words.next().is_none().then_some(*first)
     }
 
+    /// The one cut by a surface in `span` of the lane `lane`.
+    pub(crate) fn surface_cut(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::surface_cuts::SurfaceCut> {
+        let cuts = self.surfaces.get(lane)?.cuts.iter();
+        let mut cuts = cuts.filter(|cut| span.start < cut.end && cut.end <= span.end);
+        cuts.next().filter(|_| cuts.next().is_none())
+    }
+
     /// The boxes of pieces in `span` of the lane `lane`, in stream order.
     pub(crate) fn piece_boxes(
         &self,

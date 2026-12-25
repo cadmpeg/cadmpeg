@@ -493,6 +493,16 @@ impl Read<'_> {
         })
     }
 
+    /// What the object of the cut by a surface `record` holds.
+    pub(in crate::design_v11) fn surface_cut(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::surface_cuts::SurfaceCut> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.surface_cut(&lane.id, &span)
+    }
+
     /// The boxes of the pieces that the object of `record` holds after its
     /// lists of references, in stream order.
     pub(in crate::design_v11) fn kept_pieces(

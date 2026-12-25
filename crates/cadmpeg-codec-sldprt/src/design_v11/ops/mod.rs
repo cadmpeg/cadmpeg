@@ -412,7 +412,7 @@ impl Out {
             let features = self.surface_words.iter();
             notes.push(SldprtLossCode::DesignSurfaceWordsAssumed.note(format!(
                 "the closing words of a surface feature are read as its solid, its merge or its \
-                 closed gap, and the boxes of a trim as the pieces that it \
+                 closed gap, the flag of a cut by a surface as the side that it keeps, and the boxes of a trim as the pieces that it \
                  keeps, because the features that follow agree with this reading; {} features \
                  rest on it: {}",
                 self.surface_words.len(),
