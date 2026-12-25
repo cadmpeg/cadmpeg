@@ -472,8 +472,8 @@ mod tests {
             );
             let unbound = cadmpeg_test_support::intersection::unbound_support(false, true);
             for curve in unbound.geometry.procedural_curves {
-                let owner = cadmpeg_ir::ids::CurveId::try_from("alibre:brep:curve#7").unwrap();
-                brep.procedural_curves.push((owner, curve));
+                brep.procedural_curves
+                    .push((brep.curves[0].id.clone(), curve));
             }
             let stats = &mut brep.stats;
             stats.undecoded_pcurve_kinds.insert("pcurve".into(), 4);

@@ -1562,7 +1562,9 @@ fn cacheless_two_cylinder_intcurve_fits_approximation_and_names_edge() {
 #[test]
 fn a_fit_without_a_surface_pair_states_its_distance_from_the_parameter_curve() {
     // A half circle of radius 100 mm on a plane, as the only support. The
-    // height of one fitted interval over its chord is 0.12 mm.
+    // height of one fitted interval over its chord is 0.12 mm. The tangent at
+    // each end is the chord of the last interval, so the fit leaves the arc by
+    // the radius times the square of the interval over 16 there.
     const SEGMENTS: usize = 256;
     let turn = std::f64::consts::PI;
     let mut tokens = vec![
@@ -1629,9 +1631,11 @@ fn a_fit_without_a_surface_pair_states_its_distance_from_the_parameter_curve() {
     let [approximated] = out.approximated_procedural_curve_edges.as_slice() else {
         panic!("expected one fitted edge");
     };
+    let interval = turn / 32.0;
+    let distance = 100.0 * interval * interval / 16.0;
     assert!(
-        approximated.max_residual < 0.02,
-        "{}",
+        (approximated.max_residual - distance).abs() < 1e-3,
+        "{} is not {distance}",
         approximated.max_residual
     );
 }

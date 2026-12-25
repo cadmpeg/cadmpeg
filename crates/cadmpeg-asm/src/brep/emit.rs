@@ -256,6 +256,7 @@ fn emit_carrier_surface_dense(
         let support_start = out.surfaces.len();
         let curve_start = out.curves.len();
         let curve_construction_start = out.procedural_curves.len();
+        let fit = procedural.cache_fit_tolerance();
         match construct_surface(out, r, i, procedural, format) {
             Ok(surface) => {
                 for surface in &out.surfaces[support_start..] {
@@ -289,12 +290,12 @@ fn emit_carrier_surface_dense(
                         return Ok((out_idx, SurfaceEmission::Undecoded));
                     }
                     SurfaceGeometry::Solved(solved) => {
-                        let fit = match solved {
-                            SolvedSurfaceGeometry::Nurbs(cache) => cache
-                                .cache_fit_tolerance()
-                                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-                            _ => None,
-                        };
+                        if let SolvedSurfaceGeometry::Nurbs(cache) = solved {
+                            cache.set_cache_fit_tolerance(fit.and_then(|value| {
+                                cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(value)
+                                    .ok()
+                            }));
+                        }
                         untyped = Some(fit);
                         cached_unknown_procedural_surfaces.insert(i, fit);
                         count_kind(

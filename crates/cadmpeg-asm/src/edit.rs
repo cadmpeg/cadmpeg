@@ -1276,13 +1276,12 @@ fn patch_projection_definition(
 ) -> Result<(), CodecError> {
     let (_, stored) = crate::nurbs::proc_curve::embedded_projection(fields.tokens())
         .ok_or_else(|| fields.missing("projection construction"))?;
-    patch_intcurve_context(fields, stored.context, context, "projection")?;
-    fields.boolean(stored.discontinuity_flag, discontinuity_flag)?;
-    match (stored.tail, tail) {
+    // The forms are compared before the first write.
+    let (flag_field, flag, range) = match (stored.tail, tail) {
         (
             ProjectionTailFields::EarlyClose { flag: position },
             ProjectionTail::EarlyClose { flag },
-        ) => fields.boolean(position, *flag),
+        ) => (position, *flag, None),
         (
             ProjectionTailFields::Ranged {
                 flag: position,
@@ -1294,26 +1293,35 @@ fn patch_projection_definition(
                 parameter_range,
                 role,
             },
-        ) => {
-            fields.boolean(position, *flag)?;
-            fields.numbers(
-                positions
-                    .into_iter()
-                    .zip(parameter_range)
-                    .map(|(position, value)| (position, value.get())),
-            )?;
-            fields.text(
+        ) => (
+            position,
+            *flag,
+            Some((
+                positions.into_iter().zip(parameter_range),
                 role_position,
-                match role {
-                    ProjectionRole::Surf1 => "surf1",
-                    ProjectionRole::Surf2 => "surf2",
-                },
-            )
+                role,
+            )),
+        ),
+        _ => {
+            return Err(CodecError::NotImplemented(
+                "projection edit cannot change native tail form".into(),
+            ))
         }
-        _ => Err(CodecError::NotImplemented(
-            "projection edit cannot change native tail form".into(),
-        )),
-    }
+    };
+    patch_intcurve_context(fields, stored.context, context, "projection")?;
+    fields.boolean(stored.discontinuity_flag, discontinuity_flag)?;
+    fields.boolean(flag_field, flag)?;
+    let Some((bounds, role_field, role)) = range else {
+        return Ok(());
+    };
+    fields.numbers(bounds.map(|(position, value)| (position, value.get())))?;
+    fields.text(
+        role_field,
+        match role {
+            ProjectionRole::Surf1 => "surf1",
+            ProjectionRole::Surf2 => "surf2",
+        },
+    )
 }
 
 fn patch_intersection_definition(

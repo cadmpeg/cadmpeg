@@ -1276,6 +1276,13 @@ fn constructions_with_native_fields_have_sat_loss_codes() {
         .insert("procedural-surface-fields-unprojected".into(), 2);
     for curve in unbound_support(false, true).geometry.procedural_curves {
         let owner = cadmpeg_ir::ids::CurveId::try_from("sat:brep:curve#7").unwrap();
+        graph.curves.push(cadmpeg_ir::geometry::Curve {
+            id: owner.clone(),
+            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Unknown { record: None },
+            ),
+            source_object: None,
+        });
         graph.procedural_curves.push((owner, curve));
     }
     let losses = sphere_losses_with(graph);
