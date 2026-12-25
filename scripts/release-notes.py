@@ -4,10 +4,13 @@
 
 The notes have these sections, each only when it has content:
 
+* Highlights: curated ``### Highlights`` sections from changelog fragments
+  added by the release.
 * Compatibility: an IR_VERSION change, curated ``### Breaking`` lines from
   changelog fragments added by the release, and every line of the
   ``## Breaking change`` section of a pull-request description (collapsed
-  below the curated lines when fragments supply ``### Breaking`` notes).
+  into a ``<details>`` list when fragments supply ``### Breaking`` notes or
+  when more than 10 pull-request entries are present).
 * Support levels: changed headline levels in ``dialect-support.toml``.
 * Changes: one collapsed list per area, from the commit subject scope.
 * Contributors: the GitHub logins of the change authors, without bots.
@@ -48,11 +51,14 @@ NO_NOTE = {"", "-", "none", "n/a", "na"}
 FIRST_SENTENCE = re.compile(r"[.:;](?:\s|$)")
 FRAGMENT_DIR = "changelog.d"
 FRAGMENT_README = "README.md"
-FRAGMENT_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$")
+FRAGMENT_HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*$")
 FRAGMENT_BREAKING = re.compile(r"^breaking(?: changes?)?$", re.IGNORECASE)
+FRAGMENT_HIGHLIGHTS = re.compile(r"^highlights?$", re.IGNORECASE)
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 GRAPHQL_BATCH = 40
 SHORT_SHA = 10
 RELEASE_BODY_LIMIT = 125_000
+INLINE_BREAKING_LIMIT = 10
 
 CORE = "Core and CLI"
 GENERAL = "General"
@@ -287,23 +293,68 @@ def breaking_notes(body: str) -> list[str]:
     return notes
 
 
+def heading_of(line: str) -> tuple[int, str] | None:
+    match = FRAGMENT_HEADING.match(line)
+    if not match:
+        return None
+    title = re.sub(r"\s+#+$", "", match.group(2)).strip()
+    return len(match.group(1)), title
+
+
+def update_fence(fence: tuple[str, int] | None, line: str) -> tuple[str, int] | None:
+    match = FENCE.match(line)
+    if not match:
+        return fence
+    marker, rest = match.groups()
+    if fence is None:
+        if marker[0] == "`" and "`" in rest:
+            return None
+        return (marker[0], len(marker))
+    char, length = fence
+    if marker[0] == char and len(marker) >= length and not rest.strip():
+        return None
+    return fence
+
+
+def open_fence(text: str) -> tuple[str, int] | None:
+    fence: tuple[str, int] | None = None
+    for line in text.splitlines():
+        fence = update_fence(fence, line)
+    return fence
+
+
 def fragment_breaking_notes(texts: list[str]) -> list[str]:
     """Bullet lines under ``### Breaking`` headings in changelog fragments, in order.
 
     An indented line after a bullet continues it. Bullets outside a
-    ``### Breaking`` (or ``### Breaking change(s)``) section are ignored.
+    ``### Breaking`` (or ``### Breaking change(s)``) section, headings inside
+    fenced code blocks, and subheadings inside ``### Highlights`` are ignored.
     """
     notes: list[str] = []
     for text in texts:
         inside = False
         continuing = False
+        highlights_level: int | None = None
+        fence: tuple[str, int] | None = None
         for line in COMMENT.sub("", text).splitlines():
-            stripped = line.strip()
-            match = FRAGMENT_HEADING.match(stripped)
-            if match:
-                inside = bool(FRAGMENT_BREAKING.match(match.group(1)))
+            next_fence = update_fence(fence, line)
+            in_fence = fence is not None or next_fence is not None
+            fence = next_fence
+            if in_fence:
                 continuing = False
-            elif inside and stripped.startswith(("- ", "* ")):
+                continue
+            heading = heading_of(line)
+            if heading:
+                level, title = heading
+                if highlights_level is not None and level > highlights_level:
+                    continuing = False
+                    continue
+                highlights_level = level if FRAGMENT_HIGHLIGHTS.match(title) else None
+                inside = highlights_level is None and bool(FRAGMENT_BREAKING.match(title))
+                continuing = False
+                continue
+            stripped = line.strip()
+            if inside and stripped.startswith(("- ", "* ")):
                 bullet_text = stripped[2:].strip()
                 if bullet_text:
                     notes.append(bullet_text)
@@ -315,6 +366,58 @@ def fragment_breaking_notes(texts: list[str]) -> list[str]:
             else:
                 continuing = False
     return notes
+
+
+def fragment_highlights(texts: list[str]) -> list[str]:
+    """Markdown sections under ``### Highlights`` headings in changelog fragments, in order.
+
+    Each section runs up to the next heading of the same or higher level
+    outside fenced code blocks. Subheadings, paragraphs, nested bullets, and
+    fenced code blocks are preserved. An unclosed fence is closed at the end
+    of its fragment.
+    """
+    blocks: list[str] = []
+
+    def flush(lines: list[str]) -> None:
+        while lines and not lines[0]:
+            lines.pop(0)
+        while lines and not lines[-1]:
+            lines.pop()
+        if lines:
+            blocks.append("\n".join(lines))
+            lines.clear()
+
+    for text in texts:
+        section_level: int | None = None
+        fence: tuple[str, int] | None = None
+        lines: list[str] = []
+        for line in COMMENT.sub("", text).splitlines():
+            next_fence = update_fence(fence, line)
+            in_fence = fence is not None or next_fence is not None
+            if not in_fence:
+                heading = heading_of(line)
+                if heading:
+                    level, title = heading
+                    if section_level is not None and level <= section_level:
+                        flush(lines)
+                        section_level = None
+                    if section_level is None:
+                        if FRAGMENT_HIGHLIGHTS.match(title):
+                            section_level = level
+                        continue
+            fence = next_fence
+            if section_level is not None:
+                cleaned = line.rstrip()
+                if not in_fence and not cleaned:
+                    if lines and lines[-1] != "":
+                        lines.append("")
+                else:
+                    lines.append(cleaned)
+        if section_level is not None:
+            if fence is not None:
+                lines.append(fence[0] * fence[1])
+            flush(lines)
+    return blocks
 
 
 def added_fragments(previous: str, tag: str) -> list[str]:
@@ -413,6 +516,22 @@ def bullets(lines: list[str]) -> str:
     return "\n".join(f"- {line}" for line in lines)
 
 
+def truncate_body(body: str, suffix: str) -> str:
+    limit = max(0, RELEASE_BODY_LIMIT - len(suffix))
+    prefix = body[:limit]
+    fence = open_fence(prefix)
+    if fence is not None:
+        close = "\n" + fence[0] * fence[1]
+        trimmed = body[: max(0, limit - len(close))]
+        trimmed_fence = open_fence(trimmed)
+        if trimmed_fence is not None:
+            close = "\n" + trimmed_fence[0] * trimmed_fence[1]
+            prefix = body[: max(0, limit - len(close))] + close
+        else:
+            prefix = trimmed
+    return prefix + suffix
+
+
 def render(
     tag: str,
     previous: str,
@@ -422,7 +541,9 @@ def render(
     ir_line: str | None,
     support: list[str],
     curated_breaking: list[str] | None = None,
+    highlights: list[str] | None = None,
 ) -> str:
+    highlight_blocks = [block.strip("\n") for block in (highlights or ()) if block and block.strip()]
     curated = list(curated_breaking or ())
     compatibility = ([ir_line] if ir_line else []) + curated
     by_pull_request = [
@@ -430,6 +551,7 @@ def render(
         for change in changes
         for note in breaking_notes(change.body)
     ]
+    collapse_pr_notes = bool(curated or len(by_pull_request) > INLINE_BREAKING_LIMIT)
 
     groups = group_changes(changes, dependency_updates)
     contributors = sorted({change.login for change in changes if change.login}, key=str.lower)
@@ -439,17 +561,20 @@ def render(
         f"[All changes since {previous}]({compare})"
     )
 
-    def assemble(include_groups: bool, pr_count: int) -> str:
+    def assemble(include_groups: bool, pr_count: int | None) -> str:
         parts = []
-        pr_notes = by_pull_request[:pr_count]
-        if pr_count < len(by_pull_request):
+        if highlight_blocks:
+            parts.append("## Highlights\n\n" + "\n\n".join(highlight_blocks))
+        pr_notes = [] if pr_count is None else by_pull_request[:pr_count]
+        if pr_count is not None and pr_count < len(by_pull_request):
             pr_notes.append(f"[More breaking changes]({compare})")
-        if curated and pr_notes:
-            parts.append(
-                f"## Compatibility\n\n{bullets(compatibility)}\n\n"
+        if collapse_pr_notes and pr_notes:
+            details = (
                 f"<details><summary><b>Breaking changes by pull request</b> ({len(by_pull_request)})</summary>"
                 f"\n\n{bullets(pr_notes)}\n\n</details>"
             )
+            blocks = ([bullets(compatibility)] if compatibility else []) + [details]
+            parts.append("## Compatibility\n\n" + "\n\n".join(blocks))
         elif compatibility or pr_notes:
             parts.append(f"## Compatibility\n\n{bullets(compatibility + pr_notes)}")
         if support:
@@ -486,9 +611,11 @@ def render(
     body = assemble(False, low)
     if len(body) <= RELEASE_BODY_LIMIT:
         return body
+    body = assemble(False, None)
+    if len(body) <= RELEASE_BODY_LIMIT:
+        return body
     # The fixed sections alone exceed the limit; retain the compare link.
-    suffix = f"\n\n[All changes since {previous}]({compare})\n"
-    return body[: RELEASE_BODY_LIMIT - len(suffix)] + suffix
+    return truncate_body(body, f"\n\n[All changes since {previous}]({compare})\n")
 
 
 
@@ -503,6 +630,7 @@ def main(argv: list[str] | None = None) -> int:
     log = git("log", "--first-parent", "--format=%H%x1f%an%x1f%s%x1e", f"{previous}..{args.tag}")
     changes, dependency_updates = parse_commits(log)
     fetch_github(args.repo, changes)
+    fragments = added_fragments(previous, args.tag)
     sys.stdout.write(
         render(
             args.tag,
@@ -512,7 +640,8 @@ def main(argv: list[str] | None = None) -> int:
             dependency_updates,
             ir_change(git_file(previous, IR_FILE), git_file(args.tag, IR_FILE)),
             support_changes(git_file(previous, SUPPORT_FILE), git_file(args.tag, SUPPORT_FILE)),
-            fragment_breaking_notes(added_fragments(previous, args.tag)),
+            fragment_breaking_notes(fragments),
+            fragment_highlights(fragments),
         )
     )
     return 0
