@@ -118,11 +118,12 @@ fn flagged_fixture(
     }
     bytes.extend_from_slice(&u32::MAX.to_le_bytes());
     crate::test_support::lp_utf16(&mut bytes, "DerivedInstance");
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#0",
         DesignFeatureKind::DerivedInstance,
         900,
-    );
+    )
+    .unwrap();
     let stride = if typed { 51 } else { 11 };
     scope
         .try_edit(|draft| {

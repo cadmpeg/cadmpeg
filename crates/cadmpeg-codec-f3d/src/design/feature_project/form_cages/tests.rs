@@ -199,11 +199,12 @@ fn class_328_form_fixture() -> (
     chunks.extend((4000..4019).map(|record| indexed_frame(b"320", record, 15)));
     let bytes = chunks.concat();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         "scope",
         crate::records::feature::scope::DesignFeatureKind::Form,
         scope_record,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
@@ -541,11 +542,12 @@ fn form_scope(
     record_index: u32,
     references: Vec<u32>,
 ) -> crate::records::feature::scope::DesignParameterScope {
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         &format!("f3d:FusionAssetName[Active]/Design1/BulkStream.dat:scope#{record_index}"),
         crate::records::feature::scope::DesignFeatureKind::Form,
         record_index,
-    );
+    )
+    .unwrap();
     if references.is_empty() {
         return scope;
     }

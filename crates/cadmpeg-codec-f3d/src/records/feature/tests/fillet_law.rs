@@ -1,3 +1,4 @@
+use crate::bytes::test_support::real;
 use crate::records::feature::fixed_parameters::{
     DesignFixedFilletGroup, DesignFixedFilletIntermediate, DesignFixedFilletLaw,
     DesignFixedFilletScalar,
@@ -5,7 +6,7 @@ use crate::records::feature::fixed_parameters::{
 
 fn scalar(value: f64) -> DesignFixedFilletScalar {
     DesignFixedFilletScalar {
-        value: crate::test_support::real(value),
+        value: real(value),
         record_index: 1,
         value_offset: 40,
     }

@@ -895,12 +895,7 @@ fn refresh_parameter_unit_loss(
         })
         .collect::<std::collections::HashSet<_>>();
     let mut count = 0;
-    for parameter in namespace
-        .arena_iter_as_for_decode::<crate::records::parameters::DesignParameter>(
-            ctx,
-            "design_parameters",
-        )
-    {
+    for parameter in crate::native::iter_parameters(ctx, namespace) {
         let parameter = parameter?;
         if !typed.contains(parameter.id.as_str())
             && crate::design::parameters::untyped_parameter_unit_count(std::slice::from_ref(
