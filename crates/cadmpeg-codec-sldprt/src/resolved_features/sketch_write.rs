@@ -87,19 +87,9 @@ pub(crate) fn patch_line_profile(
             )
         })?;
         let (stream, carrier_attr) = parse_point_ref(geometry_ref)?;
-        // The edge of a circle and of a full ellipse starts and ends at the
-        // parameter 0.
-        let ends = entity.geometry.planar_curve().and_then(|curve| {
-            curve.ends().or_else(|| {
-                curve
-                    .closes()
-                    .then(|| curve.conic_point(0.0))?
-                    .map(|seam| [seam; 2])
-            })
-        });
-        if let Some([start_point, end_point]) = ends {
-            request(start, start_point.get())?;
-            request(end, end_point.get())?;
+        if let Some([start_point, end_point]) = entity.geometry.edge_ends() {
+            request(start, start_point)?;
+            request(end, end_point)?;
         }
         streams.entry(stream).or_default().curves.push(CurvePatch {
             carrier_attr,

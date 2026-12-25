@@ -30,6 +30,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::super::names::Persistent;
 use super::super::units::is_configuration;
 
+/// The percentages of its natural boundary that an untrimmed surface can run to.
+const UNTRIM_PERCENTAGES: std::ops::RangeInclusive<f64> = 1.0..=100.0;
+
 /// The hops of the edge and surface selections of the lanes, each as the
 /// `FACE_ID_2001` list of the face it names, by the id of the selection.
 #[derive(Default)]
@@ -328,6 +331,13 @@ impl Read<'_> {
         (values.per_mm.to_bits() != 1.0_f64.to_bits()).then(|| values.per_mm.recip())
     }
 
+    /// The end condition that the object of the revolution `record` states.
+    pub(in crate::design_v11) fn turn_end(&self, record: &records::Feature) -> Option<u32> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.turn_end(&lane.id, &span)
+    }
+
     /// The wall type that the object of the thin feature `record` states.
     pub(in crate::design_v11) fn thin_wall(&self, record: &records::Feature) -> Option<u32> {
         let (lane, span) = self.object_span(record)?;
@@ -444,6 +454,33 @@ impl Read<'_> {
         let (lane, span) = self.object_span(record)?;
         let exact = self.objects.witnessed.exact_profiles;
         exact.fillet_lists(&lane.id, &span)
+    }
+
+    /// The percentage that ends the data of the object of `record`, an untrimmed surface.
+    pub(in crate::design_v11) fn untrim_percentage(
+        &self,
+        record: &records::Feature,
+    ) -> Option<f64> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let (walked, _) = exact.extension(&lane.id, &span)?;
+        let at = walked.at.checked_sub(size_of::<f64>())?;
+        let [value] = cadmpeg_core::decode::View::finite_f64s_le_at::<1>(&lane.native_payload, at)?;
+        (UNTRIM_PERCENTAGES.contains(&value)).then_some(value)
+    }
+
+    /// The surface extension of the object of `record`, with the entity that
+    /// follows its data.
+    pub(in crate::design_v11) fn extension(
+        &self,
+        record: &records::Feature,
+    ) -> Option<(
+        &crate::carchive::reader::WalkedExtension,
+        Option<&crate::carchive::reader::WalkedEntity>,
+    )> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.extension(&lane.id, &span)
     }
 
     /// The `FACE_ID_2001` list of the one face of this part that the object

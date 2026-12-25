@@ -5,13 +5,13 @@
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::names::{CodecName, NameKind};
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
 use cadmpeg_ir::design::ops::shared::RadialDimension;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::surface::{
-    BoundaryFill, CurveDefinition, CurveFeature, Extend, ExtendLimit, ImplicitSection,
-    ImplicitSweep, Knit, Patch, PatchBounds, PatchEdge,
+    BoundaryFill, CurveDefinition, CurveFeature, Extend, ExtendLimit, ExtendMethod,
+    ImplicitSection, ImplicitSweep, Knit, Patch, PatchBounds, PatchEdge,
 };
 use cadmpeg_ir::design::ops::swept::{
     Helix, HelixLaw, HelixShape, HelixStart, HelixTaper, SpineLimits,
@@ -20,9 +20,11 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, Hand, NativeOption, NativeOptions, PathRef, SheetOutput, SolidOutput,
     Solidify, Thickness,
 };
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
+use cadmpeg_ir::design::selection::{
+    Members, OrderedSelection, PickTarget, Picks, RuleTerm, SelectionRule,
+};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -66,16 +68,120 @@ pub(super) fn offset(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-pub(super) fn extend(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the method of a surface extension");
+/// The class of an untrimmed surface, which runs an edge or a whole face out to
+/// the natural boundary of its surface.
+const UNTRIM_CLASS: &str = "moUnTrimRefSurf_c";
+
+/// An untrimmed surface: the edges, or the faces whose edges all go, and the
+/// percentage that it stores beside picked edges.
+fn untrim(mut reader: Reader<'_>) -> FeatureOperation {
+    let mut native_options = NativeOptions::new();
+    let context = reader.context;
+    let walked = context.read.extension(reader.record);
+    let stored = walked.map_or(&[][..], |(walked, _)| &walked.edges);
+    let whole_faces = stored
+        .iter()
+        .flatten()
+        .filter(|entity| entity.names_face())
+        .count();
+    let picks = stored.iter().map(|entity| reader.entity(entity.as_ref()?));
+    let picks = picks.collect::<Option<Vec<_>>>();
+    let picks = picks.and_then(|picks| Members::new(picks).ok());
+    let picks = picks.filter(|_| !stored.is_empty());
+    let edges = match picks {
+        Some(seeds) if whole_faces == stored.len() => reader.selection(Picks::Rule {
+            terms: vec![RuleTerm {
+                rule: SelectionRule::Of {
+                    kind: NameKind::Edge,
+                },
+                seeds,
+                propagation: None,
+            }],
+            excluded: Vec::new(),
+            resolved: None,
+        }),
+        Some(edges) if whole_faces == 0 => {
+            let percentage = context.read.untrim_percentage(reader.record);
+            if let Some(percentage) = percentage.and_then(FiniteReal::new) {
+                native_options.insert(
+                    cadmpeg_ir::codec_name!("sldprt:untrim_distance"),
+                    NativeOption::Real(Dimension::Literal(percentage)),
+                );
+            }
+            reader.selection(Picks::Named(edges))
+        }
+        _ => reader.unread_picks("the edges of an untrimmed surface"),
+    };
     FeatureOperation::Extend(Box::new(Extend {
-        edges: reader.unread_picks("the edges of a surface extension"),
-        limit: reader
-            .size(&LENGTH, Length::new, "the distance of a surface extension")
-            .map(ExtendLimit::Distance),
-        method: None,
+        edges,
+        limit: Some(ExtendLimit::Natural),
+        method: Some(ExtendMethod::Natural),
         output: None,
-        native_options: NativeOptions::new(),
+        native_options,
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+/// A surface extension: the edges, the distance or the entity that it runs to,
+/// and how the surface continues. An extension that makes no face of its own
+/// continues the surface of each edge; one that does adds faces beside it.
+pub(super) fn extend(mut reader: Reader<'_>) -> FeatureOperation {
+    if reader.record.input_class.as_deref() == Some(UNTRIM_CLASS) {
+        return untrim(reader);
+    }
+    let mut native_options = NativeOptions::new();
+    let walked = reader.context.read.extension(reader.record);
+    let edges = walked.filter(|(walked, _)| !walked.edges.is_empty());
+    let edges = edges.and_then(|(walked, _)| {
+        let edges = walked.edges.iter();
+        let edges = picks::named(edges.map(|edge| reader.entity(edge.as_ref()?)))?;
+        Some(reader.selection(edges))
+    });
+    let edges = edges.unwrap_or_else(|| reader.unread_picks("the edges of a surface extension"));
+    let limit = if let Some((_, target)) = walked.filter(|(walked, _)| walked.up_to) {
+        let target = picks::named(std::iter::once(
+            target.and_then(|target| reader.reached(target)),
+        ));
+        Some(ExtendLimit::UpTo(match target {
+            Some(target) => reader.selection(target),
+            None => reader.unread_picks("the end of a surface extension"),
+        }))
+    } else {
+        let distance = reader.size(&LENGTH, Length::new, "the distance of a surface extension");
+        let shown = |reader: &Reader<'_>, name: &str| {
+            Some(reader.value(name, &LENGTH, Length::new)?.0?.get())
+        };
+        // Each edge shows the distance with a dimension of its own.
+        let first = shown(&reader, "D1");
+        for name in reader.dimensions() {
+            if name != "D1" && first.is_some() && shown(&reader, name) == first {
+                native_options.extend(reader.kept(
+                    name,
+                    &LENGTH,
+                    Length::new,
+                    NativeOption::Length,
+                ));
+            }
+        }
+        distance.map(ExtendLimit::Distance)
+    };
+    let method = walked.map(|(walked, _)| {
+        reader.out.extension_methods.push(reader.feature.id.clone());
+        if walked.own_faces {
+            ExtendMethod::Tangent
+        } else {
+            ExtendMethod::Natural
+        }
+    });
+    if method.is_none() {
+        reader.unread("the method of a surface extension");
+    }
+    FeatureOperation::Extend(Box::new(Extend {
+        edges,
+        limit,
+        method,
+        output: None,
+        native_options,
         source_settings: NativeOptions::new(),
     }))
 }

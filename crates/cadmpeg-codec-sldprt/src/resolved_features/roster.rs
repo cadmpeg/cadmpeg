@@ -78,8 +78,11 @@ impl<'a> SketchRelationEntities<'a> {
     /// the entities.
     pub(super) fn lines(self, on: Option<Point2>) -> Vec<LineAt<'a>> {
         self.entities()
-            .filter(|entity| on.is_none_or(|point| sketch_entity_contains_point(entity, point)))
-            .filter_map(|entity| Some(((entity.id(), None), measure::line(entity)?)))
+            .filter_map(|entity| Some((entity, measure::line(entity)?)))
+            .filter(|(entity, _)| {
+                on.is_none_or(|point| sketch_entity_contains_point(entity, point))
+            })
+            .map(|(entity, line)| ((entity.id(), None), line))
             .collect()
     }
 }

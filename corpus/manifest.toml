@@ -292,6 +292,18 @@ sha256 = "922f7c9ed827bae7173feecb6dea227a78c06708b98b5550f83a2051a46e3a00"
 notes = "Blank-document PartDesign box with a two-distance chamfer (1.5 and 2.5) on its four vertical edges, two of which the first face goes along backward."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/turned_offsets.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_turned_offsets_fixture.py"
+license = "CC0-1.0"
+sha256 = "921c032208ef32ae58a9b965e1eeac30030ab78544fe3aaf49d2f83831a0cd8d"
+notes = "Blank-document datum planes whose offset angle an expression binds to 30, -30, and 200 degrees about Z, -Z, -X, and a tilted axis, and a helix with a bound segment length."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/normal_planes.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"

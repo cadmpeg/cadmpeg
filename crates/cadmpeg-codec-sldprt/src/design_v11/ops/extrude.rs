@@ -74,6 +74,8 @@ pub(super) struct Losses {
     /// The extrudes whose operation rests on a form code that also occurs
     /// on the other operation.
     operation_assumed: Vec<FeatureId>,
+    /// The thin cuts whose header writes the operation of a join.
+    thin_cuts: Vec<FeatureId>,
     /// The extrudes that start on their profile plane with no start object
     /// in their lane object.
     start_assumed: Vec<FeatureId>,
@@ -198,6 +200,14 @@ impl Losses {
                  objects that add material can also store: {}",
                 self.operation_assumed.len(),
                 listed(self.operation_assumed.iter().map(|id| id.as_str().to_owned())),
+            )));
+        }
+        if !self.thin_cuts.is_empty() {
+            notes.push(SldprtLossCode::DesignThinCutOperationAssumed.note(format!(
+                "{} extrudes of the class of a thin cut write no operation, or that of a join: \
+                 {}. Assumed: they subtract, as their class says.",
+                self.thin_cuts.len(),
+                listed(self.thin_cuts.iter().map(|id| id.as_str().to_owned())),
             )));
         }
         if !self.start_assumed.is_empty() {
@@ -331,6 +341,14 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             .cloned()
             .or(explicit)
             .or_else(|| context.read.extrusion_operation(record))
+    };
+    let thin_cut = !new_body && op.is_none() && record.input_class.as_deref() == Some(THIN_CUT);
+    let op = if thin_cut {
+        let feature = reader.feature.id.clone();
+        reader.out.extrudes.thin_cuts.push(feature);
+        Some(BooleanOp::Cut)
+    } else {
+        op
     };
     if lane_op.is_some_and(|lane| op.as_ref() == Some(lane))
         && objects.assumed_operations.contains(&record.id)
@@ -573,6 +591,9 @@ const EPS_STORED_TRAVEL_ALIGNMENT: f64 = 1.0e-9;
 /// The largest cosine between a named direction and the profile normal where
 /// the normal does not give the side of the direction.
 const EPS_NAMED_DIRECTION_SIDE: f64 = 1.0e-6;
+
+/// The class of an extrusion that cuts with a thin wall.
+const THIN_CUT: &str = "moCutThin_c";
 
 /// The clause of an extrude whose start is unread.
 const STARTS_AT: &str = "where an extrude starts";
