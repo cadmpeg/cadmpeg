@@ -358,11 +358,15 @@ pub(crate) fn project(
             .any(attached_geometry::needs_geometry)
             .then(|| {
                 attached_geometry::AttachedGeometry::of(
+                    ctx,
+                    &source,
+                    properties,
                     &ir.geometry,
                     assembly.topology,
                     ir.tolerances,
                 )
-            }),
+            })
+            .transpose()?,
     };
     let mut texts = text_outlines::read(ctx, ir, &source, &history, losses)?;
     let mut sketches = sketches::project(&scope, &mut texts, &mut features, losses)?;

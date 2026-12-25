@@ -1835,8 +1835,9 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `knot_values` | `u32[2]` | little | spec | \| Knot values \| `0, 0` \| |
-| 8 | 4 | `knot_scalar_width` | `u32` | little | spec | `scalar_width:u32 = 8` · value `8` |
+| 0 | 4 | `weight_count` | `u32` | little | spec | \| Weight count and weight value \| `0, 0` \| · value `0` |
+| 4 | 4 | `weight_value` | `u32` | little | spec | \| Weight count and weight value \| `0, 0` \| · value `0` |
+| 8 | 4 | `weight_scalar_width` | `u32` | little | spec | `scalar_width:u32 = 8` · value `8` |
 | 12 | 4 | `pole_count` | `u32` | little | spec | `pole_count:u32` |
 | 16 | 4 | `pole_value` | `u32` | little | spec | \| Pole value \| `8` \| · value `8` |
 | 20 | 4 | `pole_scalar_width` | `u32` | little | spec | `scalar_width:u32 = 8` · value `8` |

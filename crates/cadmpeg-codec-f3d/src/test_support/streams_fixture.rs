@@ -668,7 +668,7 @@ pub(super) fn generated_act_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     (out, records)
 }
 
-pub(super) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
+pub(crate) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     fn reference(relation: &mut [u8], at: usize, target: u32) {
         relation[at] = 1;
         relation[at + 1..at + 9].copy_from_slice(&u64::from(target).to_le_bytes());

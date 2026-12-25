@@ -4307,9 +4307,15 @@ fn stage_nurbs_derived(
     let mut uses = Vec::with_capacity(derived.len());
     for record in derived {
         let pcurve = record.pcurve;
+        // The pcurve runs with its edge, and the interval of a use runs with the coedge.
+        let coedge = coedges.get(record.coedge);
+        let against =
+            coedge.is_some_and(|coedge| coedge.sense == cadmpeg_ir::topology::Sense::Reversed);
         let parameter_range = (pcurve.parameter_range())
             .map(|range| {
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range.get())
+                let [low, high] = range.get();
+                let range = if against { [high, low] } else { [low, high] };
+                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range)
             })
             .transpose()
             .map_err(CodecError::malformed)?;
@@ -4542,7 +4548,7 @@ pub fn complete_boundaries(
         XtScopeRole::Stream(0),
     );
     keep_stream_pcurve_uses(&mut brep, &held);
-    let aligned = align_periodic_loop_pcurves(ctx, &mut brep, &held, solves);
+    let aligned = align_periodic_loop_pcurves(ctx, &mut brep, solves);
     sort_brep(&mut brep);
     let model = &mut decode.ir.geometry;
     model.bodies = brep.bodies;
@@ -4661,9 +4667,9 @@ fn loop_use_shifts(start: &LoopWalk, chain: &[Option<LoopUse>]) -> Vec<(usize, [
 /// on a periodic B-spline surface stay on the period that the stream states: a
 /// stream can state the interval of a FIN pcurve against the FIN. A pcurve
 /// that one coedge alone uses moves; the chain starts at a line pcurve, which
-/// states the parameters of its edge, where the loop holds one. The use
-/// interval of a FIN pcurve, which a coedge in `fin_uses` holds, runs in the
-/// coedge's direction; any other interval runs in the edge's direction.
+/// states the parameters of its edge, where the loop holds one. The interval
+/// of a use runs in the coedge's direction; the range of the pcurve itself runs
+/// in the edge's direction.
 ///
 /// # Errors
 ///
@@ -4671,7 +4677,6 @@ fn loop_use_shifts(start: &LoopWalk, chain: &[Option<LoopUse>]) -> Vec<(usize, [
 pub(super) fn align_periodic_loop_pcurves(
     ctx: &DecodeContext<'_>,
     brep: &mut ProjectedBrep,
-    fin_uses: &std::collections::BTreeMap<cadmpeg_ir::ids::CoedgeId, usize>,
     solves: Option<&ReplaySolves>,
 ) -> Result<(), CodecError> {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
@@ -4739,8 +4744,7 @@ pub(super) fn align_periodic_loop_pcurves(
                 continue;
             };
             let pcurve = &brep.pcurves[slot];
-            let coedge_directed =
-                used.parameter_range.is_some() && fin_uses.contains_key(&coedge.id);
+            let coedge_directed = used.parameter_range.is_some();
             let range = used
                 .parameter_range
                 .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
@@ -4957,6 +4961,59 @@ mod tests {
              keeps its construction alone; section solve: no section solve converges; \
              rolling-ball fit: the spine is a point"
         );
+    }
+
+    /// An isoparametric pcurve runs with its edge. The interval of its use runs with the coedge.
+    #[test]
+    fn the_interval_of_a_derived_use_runs_with_its_coedge() {
+        use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveMetadata};
+        use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+        use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, PcurveId};
+        use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::topology::Sense;
+
+        struct Admitted;
+        impl super::super::EdgeAdmission for Admitted {
+            fn admit_entity(&mut self) -> Result<(), CodecError> {
+                Ok(())
+            }
+        }
+        let senses = [Sense::Forward, Sense::Reversed];
+        let mut coedges = senses.map(|sense| {
+            let id = CoedgeId::mint(format!("test:model:coedge#{sense:?}")).unwrap();
+            cadmpeg_ir::topology::Coedge {
+                id: id.clone(),
+                owner_loop: LoopId::mint("test:model:loop#1").unwrap(),
+                edge: EdgeId::mint("test:model:edge#1").unwrap(),
+                radial_next: id,
+                sense,
+                pcurves: Vec::new(),
+                use_curve: None,
+            }
+        });
+        let line = LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(0.0, 1.0)).unwrap();
+        let range = cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]);
+        let derived = [0, 1].map(|coedge| super::super::DerivedNurbsPcurve {
+            coedge,
+            pcurve: super::super::Pcurve {
+                id: PcurveId::mint(format!("test:model:pcurve#{coedge}")).unwrap(),
+                geometry: PcurveGeometry::Line(line),
+                metadata: PcurveMetadata::general(None, range, None),
+            },
+        });
+        super::stage_nurbs_derived(
+            &mut Vec::new(),
+            &mut coedges,
+            &mut AnnotationBuilder::resume(cadmpeg_ir::annotations::Annotations::default()),
+            &mut Admitted,
+            derived.into(),
+        )
+        .unwrap();
+        let ranges = coedges.map(|coedge| {
+            let used = coedge.pcurves[0].parameter_range;
+            used.map(DirectedParameterRange::endpoints)
+        });
+        assert_eq!(ranges, [Some([0.0, 1.0]), Some([1.0, 0.0])]);
     }
 
     #[test]

@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use super::geom::{dot, sub, to_u32, to_usize, FastBuildHasher, Slot, NONE, V3};
+use cadmpeg_ir::index::FastBuildHasher;
+
+use super::geom::{dot, sub, to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;
 use super::{MeshBrepError, PLANE_DISTANCE_TOLERANCE_MM};
 
@@ -106,7 +108,7 @@ impl Regions {
             return Ok(());
         }
         let mut groups: HashMap<usize, Vec<usize>, FastBuildHasher> =
-            HashMap::with_capacity_and_hasher(split.len(), FastBuildHasher);
+            HashMap::with_capacity_and_hasher(split.len(), FastBuildHasher::default());
         for &r in split {
             groups.insert(r, Vec::new());
         }

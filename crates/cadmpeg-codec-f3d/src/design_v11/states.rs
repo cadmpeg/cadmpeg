@@ -133,10 +133,11 @@ use std::sync::{
 use crate::container::ContainerScan;
 use crate::design::components::HistoryPairOwner;
 use crate::geometry_admission::Note;
-use crate::history::face_resolution::historical_brep_source;
+use crate::history::brep_source::is_history_of_blob;
 use crate::history::stored_states::{self, Blob, Read, Want};
 use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::loss::F3dLossCode;
+use crate::records::bodies::by_entity::BodyRows;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::derived_base;
 use crate::records::feature::scope::DesignScopeTailFlags;
@@ -544,16 +545,19 @@ fn attempt(
     };
     let read = reader.read(walk.histories, &mut evaluations, &mut carried);
     let projected_ends = reader.projected_ends;
-    let mut pairs = consumed::PairBodies::new();
-    for binding in &records.design_body_bindings {
-        let body = binding.body.as_ref().or_else(|| {
-            let key = (binding.blob_name().to_owned(), binding.asm_body_key);
-            head_consumed.get(&key).filter(|_| binding.history_only)
-        });
-        if let (Some(body), Some(stream)) = (body, crate::ids::native_stream(binding.id())) {
-            consumed::pair(&mut pairs, stream, binding.entity_suffix, body);
-        }
-    }
+    let pairs = BodyRows::new(&records.design_body_bindings)
+        .iter()
+        .filter_map(|((stream, suffix), row)| {
+            let body = match row {
+                Some(row) => Some(row.body.as_ref().or_else(|| {
+                    let key = (row.blob_name().to_owned(), row.asm_body_key);
+                    head_consumed.get(&key).filter(|_| row.history_only)
+                })?),
+                None => None,
+            };
+            Some(((stream.to_owned(), suffix), body.cloned()))
+        })
+        .collect::<consumed::PairBodies>();
     let read = match read {
         Ok(Ok(())) => current_base(&local, ir, scope, &mut evaluations).map(|()| Ok(())),
         other => other,
@@ -2917,7 +2921,6 @@ fn unheld(
     owner: Option<&ProductDefinitionId>,
     evaluations: &[Evaluation],
 ) -> Option<LossNote> {
-    let held = stated_bodies(evaluations);
     let unnamed = read
         .head_unnamed
         .iter()
@@ -2929,15 +2932,13 @@ fn unheld(
         .filter(|(_, consumer)| consumer.is_none())
         .filter_map(|(key, _)| read.head_consumed.get(key))
         .chain(unnamed)
-        .chain(key_lost)
-        .filter(|body| !held.contains(body))
-        .collect::<BTreeSet<_>>();
-    (!bodies.is_empty()).then(|| {
-        F3dLossCode::HistoryStateBodyOmitted.note(format!(
-            "scope {definition}: the states after its timeline items omit the bodies {} of the head of {stream}: the current geometry omits them, no timeline item consumes them, and no stated state holds them.",
-            join(bodies.into_iter().map(BodyId::as_str))
-        ))
-    })
+        .chain(key_lost);
+    omitted_from_head(
+        (definition, stream),
+        bodies,
+        evaluations,
+        "the current geometry omits them, no timeline item consumes them, and no stated state holds them",
+    )
 }
 
 /// The loss of the bodies of the head of the history `stream` that an item at
@@ -2951,17 +2952,34 @@ fn ended_unheld(
     read: &Read,
     evaluations: &[Evaluation],
 ) -> Option<LossNote> {
-    let held = stated_bodies(evaluations);
     let bodies = consumed
         .placed
         .iter()
         .filter(|(_, consumer)| consumer.is_some_and(|consumer| creating.contains(&consumer)))
-        .filter_map(|(key, _)| read.head_consumed.get(key))
+        .filter_map(|(key, _)| read.head_consumed.get(key));
+    omitted_from_head(
+        (definition, stream),
+        bodies,
+        evaluations,
+        "a component that a timeline item creates consumes them at that item, and no stated state holds them",
+    )
+}
+
+/// The loss, for `reason`, of those of `bodies` that no state of `evaluations`
+/// holds, if any.
+fn omitted_from_head<'b>(
+    (definition, stream): (&ProductDefinitionId, &str),
+    bodies: impl Iterator<Item = &'b BodyId>,
+    evaluations: &[Evaluation],
+    reason: &str,
+) -> Option<LossNote> {
+    let held = stated_bodies(evaluations);
+    let bodies = bodies
         .filter(|body| !held.contains(body))
         .collect::<BTreeSet<_>>();
     (!bodies.is_empty()).then(|| {
         F3dLossCode::HistoryStateBodyOmitted.note(format!(
-            "scope {definition}: the states after its timeline items omit the bodies {} of the head of {stream}: a component that a timeline item creates consumes them at that item, and no stated state holds them.",
+            "scope {definition}: the states after its timeline items omit the bodies {} of the head of {stream}: {reason}.",
             join(bodies.into_iter().map(BodyId::as_str))
         ))
     })
@@ -3981,9 +3999,6 @@ impl<'r> Reader<'r, '_> {
             if use_heavy_first {
                 // Run heavy histories first while `out` holds no accumulated normal walks,
                 // then drain normal waves and commit everything in canonical `0..parallel` order.
-                heavy_indices.sort_unstable_by(|&a, &b| {
-                    histories[b].blob.len().cmp(&histories[a].blob.len())
-                });
                 let heavy_work = reader.work.remaining();
                 let heavy_revisions = revision_work.remaining();
                 let heavy_state_pool = Arc::new(AtomicWorkPool::new(heavy_work, workers));
@@ -4020,11 +4035,7 @@ impl<'r> Reader<'r, '_> {
                         Some((result, reader.work.consumed(), revision.consumed()))
                     },
                 );
-                let mut heavy_pending = BTreeMap::new();
-                for (&index, fork) in heavy_indices.iter().zip(heavy_forks) {
-                    heavy_pending.insert(index, fork);
-                }
-                let heavy_set: BTreeSet<usize> = heavy_indices.iter().copied().collect();
+                let mut heavy_pending = heavy_forks.into_iter();
                 let mut normal_pending = std::collections::VecDeque::new();
                 let mut normal_pos = 0_usize;
                 let step = (2 * workers).clamp(16, 32);
@@ -4094,8 +4105,9 @@ impl<'r> Reader<'r, '_> {
                     };
                     while out.len() < parallel {
                         let index = out.len();
-                        let fork = if heavy_set.contains(&index) {
-                            let Some(fork) = heavy_pending.remove(&index) else {
+                        let heavy = histories[index].blob.len() >= HEAVY_BYTES;
+                        let fork = if heavy {
+                            let Some(fork) = heavy_pending.next() else {
                                 break 'heavy_first_waves;
                             };
                             fork
@@ -4118,11 +4130,7 @@ impl<'r> Reader<'r, '_> {
                             || attempt.items
                                 != reach.targets(head.as_ref(), wants, index, projected).1
                         {
-                            let fallback_workers = if heavy_set.contains(&index) {
-                                self.workers
-                            } else {
-                                1
-                            };
+                            let fallback_workers = if heavy { self.workers } else { 1 };
                             let rerun = read(
                                 self.ctx,
                                 &reader,
@@ -5241,32 +5249,18 @@ fn content_qualified_id(id: &str, digest: &str, len: usize) -> Option<cadmpeg_ir
     cadmpeg_ir::ids::UnknownId::mint(format!("{id}.s{}", &digest[..len])).ok()
 }
 
-/// Where the state `state` after the item with scope tail `tail` lies among
-/// `histories`.
 /// The one of `candidates` that the parameter scope of `tail` binds.
 fn scope_history(
     histories: &[History<'_>],
     tail: &Tail<'_>,
-    candidates: impl Iterator<Item = usize> + Clone,
+    mut candidates: impl Iterator<Item = usize>,
 ) -> Option<usize> {
-    let source = tail.history.and_then(historical_brep_source)?;
-    candidates
-        .clone()
-        .find(|index| histories[*index].name.strip_prefix("BREP.") == Some(source))
-        .or_else(|| {
-            let mut matching = candidates.filter(|index| {
-                histories[*index]
-                    .name
-                    .strip_prefix("BREP.")
-                    .is_some_and(|name| {
-                        crate::ids::encoded_identity_key_component_matches(source, name)
-                    })
-            });
-            let first = matching.next()?;
-            matching.next().is_none().then_some(first)
-        })
+    let bound = tail.history?;
+    candidates.find(|index| is_history_of_blob(bound, histories[*index].name))
 }
 
+/// Where the state `state` after the item with scope tail `tail` lies among
+/// `histories`.
 fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     let stored = histories
         .iter()
