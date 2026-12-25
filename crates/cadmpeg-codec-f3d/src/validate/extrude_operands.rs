@@ -28,11 +28,6 @@ pub(super) fn one_sided_face_target_lacks_only_its_termination(
             .map(Some))
 }
 
-/// Validate Extrude profile, operation, start, and extent operand agreement.
-/// The body operands are design-intent records, so the operation is checked
-/// against them only in a document that holds them. In a boolean Extrude
-/// whose profile group closes, an unclosed group stands for the body-operand
-/// group.
 pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let parameters_by_index = &ctx.parameters_by_index;
@@ -195,8 +190,6 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
             let along_count = parameter_kind_count("AlongDistance");
             let against_count = parameter_kind_count("AgainstDistance");
             let fixed_lanes = scope.fixed_extrude_parameters();
-            // A fixed lane is usually also the parameter owner of its source
-            // kind; it adds a carrier only when it is not.
             let lane_count = |source_kind: &str,
                               lane: Option<
                 &records::feature::fixed_parameters::DesignFixedExtrudeScalar,
@@ -221,8 +214,6 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                 "Side1Offset",
                 fixed_lanes.and_then(|fixed| fixed.side_one_offset.as_ref()),
             );
-            // A to-face Extrude's fixed lanes carry only its termination
-            // offset and taper.
             let fixed_lanes_are_to_face_lanes = fixed_lanes.is_none_or(|fixed| {
                 fixed.along_distance.is_none()
                     && fixed.against_distance.is_none()

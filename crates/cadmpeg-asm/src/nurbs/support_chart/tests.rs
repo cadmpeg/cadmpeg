@@ -13,7 +13,6 @@ use crate::test_support::sab::surface_record;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-/// Millimetre distance within which a converted endpoint reaches its vertex.
 const EPS_VERTEX_MM: f64 = 1.0e-9;
 const CM_TO_MM: f64 = 10.0;
 
@@ -38,8 +37,6 @@ fn linear_pcurve(points: [Point2; 2]) -> PcurveNurbs {
         .expect("valid linear pcurve")
 }
 
-/// Convert native pcurve `ends` on `surface` and require the decoded surface
-/// at the converted endpoints to reach `vertices`.
 fn assert_endpoints_hit_vertices(surface: &Record, ends: [Point2; 2], vertices: [Point3; 2]) {
     let (geometry, _) = decode_surface(surface).expect("analytic surface decodes");
     let mut pcurve = linear_pcurve(ends);
@@ -62,8 +59,6 @@ fn assert_endpoints_hit_vertices(surface: &Record, ends: [Point2; 2], vertices: 
     }
 }
 
-/// A plane whose reference vector `u_vec` has length `scale`: a native
-/// coordinate counts lengths of `u_vec`.
 fn plane_case(reverse_v: bool, scale: f64) {
     let origin = [1.0, -2.0, 0.5];
     let normal = [0.0, 0.0, 1.0];
@@ -104,9 +99,6 @@ fn plane_coordinates_count_lengths_of_the_reference_vector() {
     plane_case(true, 2.5);
 }
 
-/// A cone or cylinder record and the native point of each generator and
-/// azimuth pair: `d = s·|cosine|·u_scale·first`, `ρ = r + d·sine/cosine`,
-/// `P = origin + ρ(cos θ x + ratio sin θ (axis × x)) + d axis`.
 fn cone_case(sine: f64, cosine: f64, ratio: f64, reverse_u: bool) {
     let origin = [0.5, 1.0, -1.5];
     let axis = [0.0, 0.6, 0.8];
@@ -178,8 +170,6 @@ fn reversed_cone_negates_the_generator_coordinate() {
     cone_case(0.5, 0.75_f64.sqrt(), 1.0, true);
 }
 
-/// A sphere record and its native point at latitude `first` and longitude
-/// `second`, negated by `reverse_v`.
 fn sphere_case(radius: f64, reverse_v: bool) {
     let center = [1.0, 2.0, 3.0];
     let reference = [0.0, 1.0, 0.0];
@@ -224,9 +214,6 @@ fn reverse_v_sphere_negates_the_longitude() {
     sphere_case(2.5, true);
 }
 
-/// A torus record and its native point at minor angle `first` and major
-/// angle `second`, negated by `reverse_v`. The native point uses the
-/// magnitude of the minor radius.
 fn torus_case(major: f64, minor: f64, reverse_v: bool) {
     let center = [-1.0, 0.5, 2.0];
     let axis = [0.0, 1.0, 0.0];
@@ -265,7 +252,6 @@ fn torus_pcurve_is_latitude_first() {
     torus_case(4.0, 1.5, false);
     torus_case(4.0, -1.5, false);
     torus_case(4.0, -1.5, true);
-    // A self-intersecting torus whose minor radius exceeds its major radius.
     torus_case(2.0, -3.0, false);
     torus_case(-4.0, -1.5, false);
 }

@@ -9,15 +9,8 @@ use cadmpeg_core::CodecError;
 
 use super::RawRecord;
 
-/// Instance names may skip numbers; a direct slot table is kept while it
-/// costs at most this many slots per instance.
 const SLOTS_PER_RECORD: usize = 4;
 
-/// DATA instances in ascending instance-name order.
-///
-/// The instances sit in one contiguous run, so a pass over the graph reads
-/// memory in order, and a name resolves through a slot table when the names
-/// are compact or by binary search when they are not.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Records {
     entries: Vec<(u64, RawRecord)>,
@@ -50,7 +43,6 @@ impl Records {
         self.position(id).is_some()
     }
 
-    /// The record at `position` in ascending name order.
     pub(crate) fn at(&self, position: usize) -> &RawRecord {
         &self.entries[position].1
     }
@@ -80,7 +72,6 @@ impl Records {
         *self = Self::default();
     }
 
-    /// The position of `id` in ascending name order.
     pub(crate) fn position(&self, id: u64) -> Option<usize> {
         match &self.lookup {
             Lookup::Search => self
@@ -97,8 +88,6 @@ impl Records {
 }
 
 impl Records {
-    /// The records of `entries`, which are in ascending name order with
-    /// each name once.
     fn new(entries: Vec<(u64, RawRecord)>, ctx: &DecodeContext<'_>) -> Result<Self, CodecError> {
         debug_assert!(entries.windows(2).all(|pair| pair[0].0 < pair[1].0));
         let lookup = slot_table(&entries, ctx)?.unwrap_or_default();
@@ -106,8 +95,6 @@ impl Records {
     }
 }
 
-/// The DATA instances of the sections read so far, and every instance name
-/// they state.
 #[derive(Debug)]
 pub(super) struct DataRecords {
     /// Each record whose name's first statement was read, in reading order.
@@ -133,23 +120,19 @@ impl Default for DataRecords {
 }
 
 impl DataRecords {
-    /// Whether a statement of `id` was read.
     pub(super) fn is_stated(&mut self, id: u64) -> bool {
         self.given_up.contains(&id) || self.position(id).is_some()
     }
 
-    /// The record of `id`, if its first statement was read as one.
     pub(super) fn get(&mut self, id: u64) -> Option<&RawRecord> {
         let position = self.position(id)?;
         Some(&self.entries[position].1)
     }
 
-    /// States `id` without a record. False when it was already stated.
     pub(super) fn state_given_up(&mut self, id: u64) -> bool {
         !self.is_stated(id) && self.given_up.insert(id)
     }
 
-    /// Adds the record of `id`, which is not stated yet.
     pub(super) fn push(&mut self, id: u64, record: RawRecord) {
         if let Some(positions) = &mut self.positions {
             positions.insert(id, self.entries.len());
@@ -160,7 +143,6 @@ impl DataRecords {
         self.entries.push((id, record));
     }
 
-    /// Adds `records`, whose names are not stated yet and differ.
     pub(super) fn extend(&mut self, records: Vec<(u64, RawRecord)>) {
         if self.entries.is_empty() && self.positions.is_none() {
             self.ascending = records.windows(2).all(|pair| pair[0].0 < pair[1].0);
@@ -196,7 +178,6 @@ impl DataRecords {
             .copied()
     }
 
-    /// The records in ascending name order.
     pub(super) fn finish(self, ctx: &DecodeContext<'_>) -> Result<RecordTable, CodecError> {
         let mut entries = self.entries;
         if !self.ascending {
@@ -209,8 +190,6 @@ impl DataRecords {
     }
 }
 
-/// The DATA instances in ascending name order while the exchange's
-/// references are checked, from which instances can be removed.
 #[derive(Debug)]
 pub(super) struct RecordTable {
     records: Records,
@@ -238,7 +217,6 @@ impl RecordTable {
         Some(&mut self.records.entries[position].1)
     }
 
-    /// Removes the record of `id` and returns its source extent.
     pub(super) fn remove(&mut self, id: u64) -> Option<Range<usize>> {
         let position = self.position(id)?;
         if self.removed.is_empty() {
@@ -275,7 +253,6 @@ impl RecordTable {
         self.iter().map(|(_, record)| record)
     }
 
-    /// The remaining records.
     pub(super) fn into_records(self, ctx: &DecodeContext<'_>) -> Result<Records, CodecError> {
         if !self.removed.contains(&true) {
             return Ok(self.records);
@@ -291,8 +268,6 @@ impl RecordTable {
     }
 }
 
-/// The slot table of `entries`, or `None` when their names are too sparse
-/// for one or a position does not fit a slot.
 fn slot_table(
     entries: &[(u64, RawRecord)],
     ctx: &DecodeContext<'_>,

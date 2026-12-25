@@ -51,7 +51,6 @@ pub struct EntityValueRecords<'a> {
     pub unicode: Vec<ValueRecord<UnicodeValue>>,
 }
 
-/// Decode every attribute-value family in one bounded byte pass.
 #[cfg(test)]
 pub(crate) fn entity_value_records(bytes: &[u8]) -> Result<EntityValueRecords<'_>, CodecError> {
     let mut records = EntityValueRecords::default();
@@ -67,7 +66,6 @@ pub(crate) fn entity_value_records(bytes: &[u8]) -> Result<EntityValueRecords<'_
     Ok(records)
 }
 
-/// Materialize value records at offsets owned by an enclosing ledger.
 pub(crate) fn entity_value_records_at(
     bytes: &[u8],
     offsets: impl IntoIterator<Item = usize>,
@@ -97,8 +95,6 @@ pub fn value_record_candidates(
             offset += 1;
             continue;
         };
-        // Unowned integer-shaped bytes can span real referenced records.
-        // They cannot claim a frame or its payload-validation budget.
         if !references.contains(&u32::from(header.xmt)) {
             offset += 1;
             continue;
@@ -198,7 +194,6 @@ fn value_record_frame_at(bytes: &[u8], offset: usize) -> Option<ValueRecordFrame
     })
 }
 
-/// The tag and the value bytes of the value record at `offset`.
 pub(super) fn stored_value(bytes: &[u8], offset: usize) -> Option<(u8, &[u8])> {
     let tag = *bytes.get(offset.checked_add(1)?)?;
     let header = value_record_header_at(bytes, offset, tag)?;
@@ -206,7 +201,6 @@ pub(super) fn stored_value(bytes: &[u8], offset: usize) -> Option<(u8, &[u8])> {
     Some((tag, bytes.get(header.payload_offset..end)?))
 }
 
-/// Source bytes of one value of a value-record family.
 fn value_width(tag: u8) -> Option<usize> {
     match tag {
         0x52 | 0x58 => Some(4),
@@ -236,8 +230,6 @@ fn value_payload(tag: u8, raw: &[u8]) -> Option<ValuePayload<'_>> {
     }
 }
 
-/// Materialize the value nodes of a terminated node sequence that start at
-/// `starts`.
 pub(crate) fn entity_value_records_of_nodes<'a>(
     bytes: &'a [u8],
     primary: &PrimaryRecords<'_>,
@@ -267,7 +259,6 @@ pub(crate) fn entity_value_records_of_nodes<'a>(
     Ok(records)
 }
 
-/// The data type of the `values` field of a value node type.
 fn value_data_type(kind: u16) -> Option<DataType> {
     match kind {
         INT_VALUES => Some(DataType::Integer),
@@ -280,7 +271,6 @@ fn value_data_type(kind: u16) -> Option<DataType> {
     }
 }
 
-/// Materialize one value-record frame into its family's list.
 fn append_value_record<'a>(
     frame: ValueRecordFrame<'a>,
     records: &mut EntityValueRecords<'a>,

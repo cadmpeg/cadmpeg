@@ -20,7 +20,6 @@ fn rejects_paired_frame(findings: &[cadmpeg_ir::report::check::Finding]) -> bool
     })
 }
 
-/// A `ComponentInsert` scope at record 169 with a construction and a matrix.
 fn constructed_insert_scope(
     frame_length: u64,
     reference_count_at: u64,
@@ -67,7 +66,6 @@ fn constructed_insert_scope(
     scope
 }
 
-/// A unit cube that holds `scope` and the two record headers it names.
 fn constructed_insert_ir(scope: DesignParameterScope) -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     {
@@ -253,7 +251,6 @@ fn component_insert_roles_accept_qualified_strings_within_the_utf16_bound() {
 fn partial_insert_validation_checks_its_matrix_location_and_relation_carrier() {
     use crate::records::feature::assembly_features::DesignComponentInsertPlacement;
     use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-    // The relation is record 20; a carrier cannot be the relation itself.
     for (matrix_offset, carrier_record_index, rejected) in [
         (154, None, false),
         (155, None, true),
@@ -317,9 +314,6 @@ fn partial_insert_validation_checks_its_matrix_location_and_relation_carrier() {
 #[test]
 fn validation_reads_the_typed_insert_transform_at_its_fixed_offset() {
     let transform = crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM;
-    // The 584-byte typed frame stores its transform at offset 86, whether
-    // the reference count stands at +293, after the 290-byte typed prefix, or
-    // at +297.
     for reference_count_at in [393_u64, 397] {
         let scope = constructed_insert_scope(
             584,

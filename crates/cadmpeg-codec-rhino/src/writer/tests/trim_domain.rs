@@ -14,7 +14,6 @@ use cadmpeg_ir::{
 use cadmpeg_test_support::model::unit_square_surface;
 const EPS_FIT: f64 = 1e-6;
 
-/// A face on `surface`.
 pub(super) fn nurbs_face(surface: &NurbsSurface) -> WritableFaceSurface<'_> {
     WritableFaceSurface::Nurbs {
         surface,
@@ -125,7 +124,6 @@ fn numerical_audit_trim_domain_check_ignores_surface_knot_units() {
     }
 }
 
-/// The finding of a trim over the unit NURBS square whose pcurve is `geometry`.
 fn trim_error(geometry: PcurveGeometry) -> String {
     let curve = NurbsCurve::from_lanes(
         1,
@@ -138,14 +136,10 @@ fn trim_error(geometry: PcurveGeometry) -> String {
     trim_refusal(geometry, &curve, [0., 1.])
 }
 
-/// The finding of a trim over the unit NURBS square whose pcurve is
-/// `geometry` and whose edge runs along `curve` over `domain`.
 fn trim_refusal(geometry: PcurveGeometry, curve: &NurbsCurve, domain: [f64; 2]) -> String {
     trim_refusal_on(&unit_square_surface(), geometry, curve, domain)
 }
 
-/// The finding of a trim over `surface` whose pcurve is `geometry` and whose
-/// edge runs along `curve` over `domain`.
 fn trim_refusal_on(
     surface: &NurbsSurface,
     geometry: PcurveGeometry,
@@ -156,9 +150,6 @@ fn trim_refusal_on(
         .expect("the pcurve has no point in the surface domain")
 }
 
-/// The finding of a trim over `surface` whose pcurve is `geometry` over
-/// `pcurve_domain` and whose edge runs along `curve` over `edge_domain`, from
-/// `(0.5, edge_domain[0], 0)` to `(0.5, edge_domain[1], 0)`.
 fn trim_finding_on(
     surface: &NurbsSurface,
     geometry: PcurveGeometry,
@@ -228,8 +219,6 @@ fn vertical_line_at_max() -> PcurveGeometry {
 
 #[test]
 fn a_trim_pcurve_whose_offset_point_overflows_leaves_the_surface_domain() {
-    // The offset of the vertical line at the largest finite u by the largest
-    // finite distance reaches u = +inf, which no surface domain contains.
     let error = trim_error(PcurveGeometry::Offset(
         cadmpeg_ir::geometry::pcurve::OffsetPcurve::try_new(
             -f64::MAX,
@@ -245,8 +234,6 @@ fn a_trim_pcurve_whose_offset_point_overflows_leaves_the_surface_domain() {
 
 #[test]
 fn a_trim_pcurve_whose_placed_point_overflows_leaves_the_surface_domain() {
-    // The vertical line at the largest finite u, placed by a transform that
-    // doubles u, reaches u = +inf, which no surface domain contains.
     let error = trim_error(PcurveGeometry::Transformed(
         cadmpeg_ir::geometry::pcurve::PlacedPcurve::try_new(
             Box::new(vertical_line_at_max()),
@@ -262,10 +249,6 @@ fn a_trim_pcurve_whose_placed_point_overflows_leaves_the_surface_domain() {
 
 #[test]
 fn a_trim_edge_curve_whose_point_overflows_misses_its_pcurve() {
-    // At t = 1/2 the homogeneous weight of (1, -1 + 2^-40) is 2^-41, so the
-    // projected second pole row reaches y = -inf, and past it the weight is
-    // negative and |y| exceeds 1e300; the pcurve maps into the unit square,
-    // that far from every edge point.
     let curve = NurbsCurve::from_lanes(
         1,
         vec![0., 0., 1., 1.],
@@ -299,9 +282,6 @@ fn a_trim_edge_curve_whose_point_overflows_misses_its_pcurve() {
 
 #[test]
 fn a_trim_surface_whose_point_overflows_misses_the_edge_by_the_distance_it_reached() {
-    // The u weights 1 and -1 + 2^-40 blend to 2^-41 at u = 1/2, so the
-    // surface point at u = 1/2 reaches x = -inf from the poles at x = 1e300;
-    // the edge line runs along u = 1/2, infinitely far away.
     let weight = -1. + 2f64.powi(-40);
     let surface = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(1, vec![0., 0., 1., 1.], false),
@@ -342,8 +322,6 @@ fn a_trim_surface_whose_point_overflows_misses_the_edge_by_the_distance_it_reach
     );
 }
 
-/// The quadratic edge from `(0.5, 0)` to `(0.5, 1)` with `y = t (1 + 4 t) / 5`,
-/// whose samples fall between the samples of a pcurve linear in `v`.
 fn reparameterized_edge() -> NurbsCurve {
     NurbsCurve::from_lanes(
         2,
@@ -359,7 +337,6 @@ fn reparameterized_edge() -> NurbsCurve {
     .unwrap()
 }
 
-/// The pcurve `u = 0.5 + offset`, `v = t` over `domain`.
 fn vertical_pcurve(offset: f64, domain: [f64; 2]) -> PcurveGeometry {
     PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::from_lanes(
@@ -390,8 +367,6 @@ fn a_trim_along_its_edge_passes_where_the_edge_samples_miss_its_samples() {
 
 #[test]
 fn a_trim_beside_its_edge_misses_it_by_the_distance_to_the_closest_edge_point() {
-    // At v = 0.03 the closest edge samples lie at y = 0.015625 and
-    // y = 0.0375, so the closest sampled point is farther than the offset.
     let finding = trim_finding_on(
         &unit_square_surface(),
         vertical_pcurve(0.01, [0.03, 0.97]),

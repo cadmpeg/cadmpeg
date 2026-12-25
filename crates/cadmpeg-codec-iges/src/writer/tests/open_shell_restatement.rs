@@ -24,8 +24,6 @@ use crate::test_support::decoded_with;
 use crate::test_support::test_closed_cylinder::solid_cylinder;
 use crate::IgesVersion;
 
-/// The losses and bytes of the write of `ir` at `version` with its body
-/// stretched by two along x.
 #[track_caller]
 fn written_stretched(mut ir: CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
     ir.geometry.bodies[0].transform = Transform::affine([
@@ -40,8 +38,6 @@ fn keyed(id: &str, key: &str) -> bool {
     id.ends_with(&format!("#{key}"))
 }
 
-/// The cylinder's side and top faces as one open sheet whose coedges carry
-/// no parameter curve.
 fn open_sheet() -> CadIr {
     let mut ir = solid_cylinder();
     let geometry = &mut ir.geometry;
@@ -68,9 +64,6 @@ fn open_sheet() -> CadIr {
     ir
 }
 
-/// [`open_sheet`] whose side face coedges carry line parameter curves on the
-/// cylinder chart, each run in its coedge's traversal:
-/// `(origin, direction, length)`.
 fn open_cylinder(side_curves: [(&str, [f64; 2], [f64; 2], f64); 4]) -> CadIr {
     let mut ir = open_sheet();
     let geometry = &mut ir.geometry;
@@ -131,7 +124,6 @@ fn an_open_shell_before_5_3_writes_each_face_as_its_own_trimmed_surface() {
             .filter(|line| line.starts_with("144,"))
             .count();
         assert_eq!(trimmed_surfaces, 2);
-        // The reader joins the two faces again along the rim that they share.
         let read = decoded_with(&bytes, &[]);
         assert_eq!(read.geometry.faces.len(), 2);
         assert_eq!(read.geometry.bodies.len(), 1);
@@ -179,9 +171,6 @@ fn a_body_colour_that_unjoined_faces_replace_is_charged_once() {
     );
 }
 
-/// A binding of the whole body to an appearance of the body colour that is
-/// charged for its precedence states no colour loss, so the body colour that
-/// the unjoined faces replace is charged.
 #[test]
 fn a_body_colour_whose_binding_is_charged_for_its_precedence_is_charged() {
     let mut ir = open_cylinder(isoparametric_side());
@@ -210,8 +199,6 @@ fn a_body_colour_whose_binding_is_charged_for_its_precedence_is_charged() {
     );
 }
 
-/// The entity of a body states the colour and the blank status that a binding
-/// alone states of the body.
 #[test]
 fn a_binding_alone_colours_and_blanks_its_body() {
     let mut ir = open_cylinder(isoparametric_side());
@@ -256,9 +243,6 @@ fn a_body_name_and_opacity_that_unjoined_faces_carry_are_charged_once() {
     }
 }
 
-/// A Directory colour states the red, green, and blue of a translucent body
-/// colour and no opacity. The binding of the whole body to an appearance of
-/// that colour is written, and the appearance is charged for its opacity.
 #[test]
 fn a_translucent_appearance_is_charged_for_its_opacity() {
     let mut ir = open_cylinder(isoparametric_side());
@@ -325,8 +309,6 @@ fn a_body_opacity_that_face_colours_restate_is_charged_once() {
     );
 }
 
-/// An appearance that loses its opacity and its name is charged once with
-/// both reasons.
 #[test]
 fn a_translucent_appearance_with_a_name_is_charged_for_both() {
     let mut ir = open_cylinder(isoparametric_side());
@@ -345,8 +327,6 @@ fn a_translucent_appearance_with_a_name_is_charged_for_both() {
     );
 }
 
-/// A body whose id ends as the id of a piece of a split body does, and which
-/// the writer does not split, is the target of its own binding.
 #[test]
 fn a_body_named_like_a_split_piece_carries_its_own_binding() {
     let mut ir = open_cylinder(isoparametric_side());
@@ -372,8 +352,6 @@ fn a_body_named_like_a_split_piece_carries_its_own_binding() {
     );
 }
 
-/// Binds the whole of the first body of `ir` to a new appearance of `color`,
-/// with the blank status `visible`.
 fn bind_the_body(
     ir: &mut CadIr,
     color: Option<cadmpeg_ir::topology::Color>,
@@ -432,8 +410,6 @@ fn an_open_shell_at_5_3_keeps_its_joined_edges() {
     assert_eq!(read.geometry.bodies.len(), 1);
 }
 
-/// Points of the parameter curves on the boundary of the face that reads back
-/// on a curved support, each mapped through that support.
 fn curved_boundary_points(read: &CadIr) -> Vec<Point3> {
     let geometry = &read.geometry;
     let (face, surface) = geometry
@@ -552,9 +528,6 @@ fn a_solid_cylinder_under_a_non_uniform_scale_writes_an_elliptic_rational_suppor
     assert_on_side(&curved_boundary_points(read), 2.0);
 }
 
-/// [`solid_cylinder`] with no seam: the side face is a band bounded by its
-/// bottom and top circles, each a loop of its own, and the face classifies
-/// neither loop as outer.
 fn seamless_cylinder() -> CadIr {
     let mut ir = solid_cylinder();
     let geometry = &mut ir.geometry;
@@ -635,8 +608,6 @@ fn a_cylinder_face_with_a_slanted_parameter_curve_keeps_its_model_space_boundary
     );
     let omitted = charged(&losses, "iges/writer.pcurve-omitted");
     assert_eq!(omitted.len(), 4, "{losses:#?}");
-    // A boundary with no parameter curves on a curved support keeps its
-    // written traversal on read.
     let read = decoded_with(&bytes, &["iges/topology.boundary-winding-unresolved"]);
     assert_eq!(read.geometry.faces.len(), 2);
     let side = read

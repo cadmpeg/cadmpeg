@@ -95,7 +95,6 @@ fn a_missing_rollback_index_keeps_the_features_with_one_named_loss() {
     );
 }
 
-/// The losses that state `code` as `charge`.
 fn named_losses(result: &cadmpeg_ir::codec::DecodeResult, code: &str, charge: Charge) -> usize {
     result
         .report()
@@ -107,7 +106,6 @@ fn named_losses(result: &cadmpeg_ir::codec::DecodeResult, code: &str, charge: Ch
         .count()
 }
 
-/// The `record.undecoded` give-ups whose text contains `text`.
 fn undecoded(result: &cadmpeg_ir::codec::DecodeResult, text: &str) -> usize {
     result
         .report()
@@ -329,7 +327,6 @@ fn an_oversized_history_member_retains_readable_geometry() {
         ),
         1
     );
-    // The give-up of the member is the one entry for the lost history.
     assert_eq!(
         named_losses(&result, "onshape/history.not-supported", Charge::Any),
         0

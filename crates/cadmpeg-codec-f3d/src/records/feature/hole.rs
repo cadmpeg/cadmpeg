@@ -104,33 +104,21 @@ pub(crate) fn valid_hole_direction_control(control: u8) -> bool {
     matches!(control, 0 | 1)
 }
 
-/// Hole type word after the standard sizing names: `0` simple, `1`
-/// counterbore, `2` countersink.
 pub(crate) fn valid_hole_type(hole_type: u32) -> bool {
     matches!(hole_type, 0..=2)
 }
 
-/// Carrier `refType` of a Hole placed by its sketch-point records.
 const HOLE_CARRIER_SKETCH_POINTS: u32 = 13;
-/// Carrier `refType` of a Hole placed at one point on its support face.
 const HOLE_CARRIER_FACE_POINT: u32 = 19;
-/// Carrier `refType` of a Hole placed at one point on a construction plane.
 const HOLE_CARRIER_PLANE_POINT: u32 = 14;
-/// Point-data `refType` of a sketch-point record.
 const POINT_DATA_SKETCH_POINT: u32 = 10;
-/// Point-data `refType` of a point on a construction plane.
 const POINT_DATA_PLANE_POINT: u32 = 12;
-/// Point-data `refType` of a point on a face or reconstructed plane.
 const POINT_DATA_HOST_POINT: u32 = 17;
-/// Point-data `refType` of the center of a circular edge.
 pub(crate) const POINT_DATA_EDGE_CENTER: u32 = 5;
-/// Point-data `refType` of a point at a fraction of an edge.
 pub(crate) const POINT_DATA_EDGE_POINT: u32 = 11;
 /// Accepted difference, in source centimetres, between a carrier position and
 /// the value that the placement form requires.
 const EPS_HOLE_CARRIER_POSITION_CM: f64 = 1.0e-9;
-/// Accepted difference between a unit plane axis length, an axis dot product,
-/// or a direction alignment and its exact value.
 const EPS_HOLE_PLANE_FRAME: f64 = 1.0e-9;
 
 fn hole_position_matches(left: &[FiniteReal; 3], right: &[f64; 3]) -> bool {
@@ -222,7 +210,6 @@ pub(crate) struct DesignHolePlane {
 }
 
 impl DesignHolePlane {
-    /// Unit plane normal `u × v`, when the axes form an orthonormal frame.
     fn normal(&self) -> Option<[FiniteReal; 3]> {
         let u = self.u_axis.map(FiniteReal::get);
         let v = self.v_axis.map(FiniteReal::get);
@@ -457,8 +444,6 @@ impl DesignHoleConstruction {
                 if all_at(&self.frame.point(self.position)?) {
                     return Some(vec![(&self.position, &self.frame)]);
                 }
-                // A point record on a reconstructed plane places the Hole at its
-                // own point; the carrier position is not that point.
                 if let [location] = self.locations.as_slice() {
                     let direction = self.frame.vector(self.direction)?;
                     if location.reference_type == POINT_DATA_HOST_POINT
@@ -470,8 +455,6 @@ impl DesignHoleConstruction {
                         return Some(vec![location.stored_entry()]);
                     }
                 }
-                // Records that name no plane and lie at one point, one of
-                // them a face point, place the Hole at that point.
                 (self
                     .locations
                     .iter()
@@ -767,11 +750,6 @@ pub(crate) struct DesignPlacementFace {
 }
 
 impl DesignHoleFaceSelection {
-    /// The face slot that the selection names in the state before its Hole of
-    /// the history `history_id`: the one face that every identity proof of that
-    /// history gives, else the face that the stored placement selects. The flag
-    /// is set for a placement face that the transition of the Hole does not
-    /// state.
     pub(crate) fn input_face_slot(
         &self,
         history_id: Option<&str>,
@@ -1161,8 +1139,6 @@ mod tests {
         assert_eq!(entry_points(&carrier(19, A, &[(6, B), (5, B)])), None);
     }
 
-    /// A face-point carrier at `A` with one `refType` 17 record at `position`
-    /// that selects a reconstructed plane with the given frame.
     fn plane_located(
         position: [f64; 3],
         origin: [f64; 3],
@@ -1180,19 +1156,14 @@ mod tests {
 
     #[test]
     fn face_point_carrier_places_a_hole_at_its_record_on_a_reconstructed_plane() {
-        // The plane z = 2 with normal +z; the carrier direction is +z.
         let on_plane = plane_located(B, [0.0, 0.0, 2.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         assert_eq!(entry_points(&on_plane), Some(vec![B]));
-        // A record off the plane places no Hole.
         let off_plane = plane_located(B, [0.0, 0.0, 2.5], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         assert_eq!(entry_points(&off_plane), None);
-        // A plane whose normal is not the carrier direction places no Hole.
         let slanted = plane_located(B, [0.0, 1.5, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
         assert_eq!(entry_points(&slanted), None);
-        // Either sign of the normal is parallel to the carrier direction.
         let flipped = plane_located(B, [0.0, 0.0, 2.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
         assert_eq!(entry_points(&flipped), Some(vec![B]));
-        // Axes that are not an orthonormal frame give no normal.
         let scaled = plane_located(B, [0.0, 0.0, 2.0], [2.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         assert_eq!(entry_points(&scaled), None);
         let skew = plane_located(B, [0.0, 0.0, 2.0], [1.0, 0.0, 0.0], [0.6, 0.8, 0.0]);
@@ -1212,7 +1183,6 @@ mod tests {
         two["locations"].as_array_mut().unwrap().push(first);
         let two: DesignHoleConstruction = json::from_value(two).unwrap();
         assert_eq!(entry_points(&two), None);
-        // Another point-data rule never takes its position from the plane.
         let mut other = json::to_value(plane_located(
             B,
             [0.0, 0.0, 2.0],
@@ -1236,7 +1206,6 @@ mod tests {
             entry_points(&carrier(19, ZERO, &[(5, B), (17, B)])),
             Some(vec![B])
         );
-        // Records at different points, or without a face point, select none.
         assert_eq!(entry_points(&carrier(19, ZERO, &[(17, A), (5, B)])), None);
         assert_eq!(entry_points(&carrier(19, A, &[(5, B)])), None);
         assert_eq!(entry_points(&carrier(19, A, &[(5, B), (6, B)])), None);

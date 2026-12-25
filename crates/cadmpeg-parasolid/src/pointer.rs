@@ -4,17 +4,13 @@
 
 use cadmpeg_core::decode::View;
 
-/// The divisor of the two-word form.
 const QUOTIENT_UNIT: u32 = 32_767;
 
-/// The largest pointer: quotient and remainder magnitude 32767.
 // resource-cap: MAX_VALUE = 1
 pub(crate) const MAX_VALUE: u32 = 32_768 * 32_767;
 
-/// The byte count of the two-word form.
 pub(crate) const TWO_WORD_LEN: usize = 4;
 
-/// The encoded value of the one or two words that `word` reads in order.
 #[must_use]
 pub(crate) fn from_words(word: &mut impl FnMut() -> Option<i16>) -> Option<u32> {
     let first = word()?;
@@ -27,9 +23,6 @@ pub(crate) fn from_words(word: &mut impl FnMut() -> Option<i16>) -> Option<u32> 
     Some(u32::from(quotient.unsigned_abs()) * QUOTIENT_UNIT + u32::from(remainder.unsigned_abs()))
 }
 
-/// Read one complete pointer and advance the view.
-///
-/// A failed read leaves the view unchanged.
 #[must_use]
 pub(crate) fn read(view: &mut View<'_>) -> Option<u32> {
     let mut next = *view;
@@ -76,11 +69,8 @@ mod tests {
             (&[0, 1][..], 1),
             (&[0x7f, 0xfe][..], 0x7ffe),
             (&[0x7f, 0xff][..], 0x7fff),
-            // 32768 = 1 * 32767 + 1.
             (&[0xff, 0xff, 0, 1][..], 0x8000),
-            // 36225 = 1 * 32767 + 3458.
             (&[0xf2, 0x7e, 0, 1][..], 36_225),
-            // 65534 = 1 * 32767 + 32767.
             (&[0x80, 0x01, 0, 1][..], 65_534),
             (&[0xff, 0xff, 0, 2][..], 65_535),
             (&[0xff, 0xfe, 0, 2][..], 0x1_0000),
@@ -121,9 +111,7 @@ mod tests {
             &[0][..],
             &[0x80, 1][..],
             &[0x80, 1, 0][..],
-            // Remainder word -32768 has no int16 magnitude.
             &[0x80, 0, 0, 1][..],
-            // Quotient words zero and negative.
             &[0xff, 0xff, 0, 0][..],
             &[0xff, 0xff, 0x80, 0][..],
         ] {

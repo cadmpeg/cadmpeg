@@ -17,7 +17,6 @@ fn active(keys: &'static [&'static str]) -> Pin {
     }
 }
 
-/// The path keys that the pin of `records` names.
 fn read(records: &[PinRecord]) -> Option<Vec<String>> {
     let mut bytes = Vec::new();
     let mut frames = HashMap::new();
@@ -50,8 +49,6 @@ fn a_pin_names_its_occurrence_in_each_form() {
     }
 }
 
-/// Each case changes one byte, counted from the start or from the end of one
-/// record.
 #[test]
 fn a_pin_with_another_frame_names_nothing() {
     let read_with = |record: usize, change: &dyn Fn(&mut Vec<u8>)| {
@@ -60,7 +57,6 @@ fn a_pin_with_another_frame_names_nothing() {
         read(&records)
     };
     assert!(read_with(0, &|_| {}).is_some());
-    // Offsets are those of the record less the seven bytes of its class tag.
     for (record, at) in [(0, 11), (0, 13), (0, 14), (0, 16), (2, 8), (3, 8), (3, 15)] {
         assert_eq!(
             read_with(record, &|bytes| bytes[at] ^= 2),

@@ -26,7 +26,6 @@ pub(crate) struct Manufacturing {
 }
 
 impl Manufacturing {
-    /// True when the section holds no records.
     pub(crate) fn is_empty(&self) -> bool {
         self.setups.is_empty() && self.operations.is_empty() && self.tools.is_empty()
     }

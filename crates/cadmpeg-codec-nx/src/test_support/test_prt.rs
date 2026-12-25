@@ -15,14 +15,6 @@ use cadmpeg_core::bytes::find;
 use cadmpeg_parasolid::test_support::fixed_record::{put_f64, put_ref, put_vec3, record};
 use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 
-/// A `.prt` image whose single feature-history section and companion offset
-/// store drive the feature-history arena families that no other golden reaches:
-/// the complete sketch family (records, references, construction inputs and
-/// payloads, coordinate/fixed pairs, scalars, names, named records, points,
-/// fixed points, point groups, named-point/preceding/point uses, and the
-/// datum-CSYS dependency), the datum-CSYS and datum-plane families (constructions,
-/// payloads, pairs, scalars, descriptors, headers, block uses, identity uses),
-/// plus the point/draft/surface/pattern/extrude/block reference and header lanes.
 pub(crate) fn composed_feature_history_prt() -> Vec<u8> {
     let (operations, block1, block2, block3, block4, block5, block6) =
         composed_feature_history_inputs();
@@ -31,8 +23,6 @@ pub(crate) fn composed_feature_history_prt() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-/// [`composed_feature_history_prt`] with one more feature-history link than the
-/// stable sort sorts without scratch.
 pub(crate) fn composed_feature_history_prt_over_sort_scratch() -> Vec<u8> {
     let (operations, block1, block2, block3, block4, block5, block6) =
         composed_feature_history_inputs();
@@ -44,8 +34,6 @@ pub(crate) fn composed_feature_history_prt_over_sort_scratch() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-/// A single body-extraction operation whose primary body field resolves to one
-/// feature-history-local offset-store block.
 pub(crate) fn extract_body_feature_history_prt() -> Vec<u8> {
     let input_slots: &'static [u8] = &[1, 0xff, 0xff, 0xff];
     let body_reference = vec![0x01, 0x02, 0x10, 0x01, 0xff];
@@ -71,10 +59,6 @@ pub(crate) fn offset_store_primary_body_lineage_prt() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-/// A synthetic history whose Boolean target reuses the native body identity
-/// written by the preceding operation and is then consumed by a later
-/// operation. The Boolean payload has no separate primary-body field, so its
-/// target must supply both writer transitions.
 pub(crate) fn boolean_target_body_lineage_prt() -> Vec<u8> {
     let input_slots: &'static [u8] = &[0xff, 0xff, 0xff, 0xff];
     let boolean_payload = b"\x31\x00\x00\x01\x00\x14\x2f\xa4\x7a\xe1\x47\xae\x14\x7b\x03\x00\x00\xe0\x7f\xff\xff\xff\x01\x01\x01\x02\x90\x19\x42\x00\x01\x03\x90\x19\x4c\x7f\x00".to_vec();
@@ -89,9 +73,6 @@ pub(crate) fn boolean_target_body_lineage_prt() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-/// Assemble a synthetic single-part `.prt`: the SPLMSSTR header, a HEADER
-/// directory with one `/Root/UG_PART/UG_PART` file entry, and a zlib-compressed
-/// Parasolid partition stream.
 pub(crate) fn single_part_prt() -> Vec<u8> {
     let mut file =
         prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream()))]);
@@ -103,14 +84,12 @@ pub(crate) fn ug_part_prt(payload: Vec<u8>) -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-/// The scanned container of [`composed_feature_history_prt`].
 #[track_caller]
 pub(crate) fn composed_history_container() -> crate::container::Container<'static> {
     crate::container::scan_bytes(composed_feature_history_prt())
         .expect("composed feature-history container")
 }
 
-/// The scanned container of [`ug_part_prt`].
 #[track_caller]
 pub(crate) fn ug_part_container(payload: Vec<u8>) -> crate::container::Container<'static> {
     crate::container::scan_bytes(ug_part_prt(payload)).expect("synthetic UG_PART container")
@@ -152,9 +131,6 @@ pub(crate) fn prt_with_named_payloads(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
     file
 }
 
-/// Rewrite a [`prt_with_named_payloads`] image to the form without a FOOTER
-/// region: the FOOTER offset is all one bits and the file ends at the last
-/// payload.
 pub(crate) fn without_footer(mut file: Vec<u8>) -> Vec<u8> {
     let mut footer_offset = [0; 8];
     footer_offset[..6].copy_from_slice(&file[0x11..0x17]);
@@ -241,15 +217,10 @@ pub(crate) fn prt_with_size_framed_om_section() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-/// `stream`, a [`cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream`], with every
-/// record identity and every reference to a record moved past 32767 into the
-/// four-byte pointer cell.
 pub(crate) fn large_xmt_headers(stream: &[u8]) -> Vec<u8> {
     super::test_streams::widen_topology_xmts(stream, |_| true)
 }
 
-/// A synthetic assembly `.prt`: SPLMSSTR header, an `ExternalReferences` file
-/// entry, and no embedded Parasolid stream.
 pub(crate) fn assembly_prt() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/ExternalReferences", Vec::new())])
 }
@@ -330,9 +301,6 @@ pub(crate) fn many_face_partition_stream(node_id_start: u32) -> Vec<u8> {
     stream
 }
 
-/// Assemble two terminal partition images addressed by a self-bounded segment
-/// index. The body identity words are deliberately outside the payload so they
-/// cannot be mistaken for additional wrapper offsets.
 pub(crate) fn prt_with_two_terminal_bodies() -> Vec<u8> {
     let compressed_streams = [
         zlib_compress(&many_face_partition_stream(1_000)),
@@ -378,7 +346,6 @@ pub(crate) fn prt_with_two_terminal_bodies() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-/// A part whose offset-only indexed section ends with `tail`.
 pub(crate) fn prt_with_indexed_section_tail(tail: &[u8]) -> Vec<u8> {
     let mut section = super::test_om::offset_only_indexed_om_section();
     section.extend_from_slice(tail);
@@ -389,7 +356,6 @@ pub(crate) fn prt_with_indexed_section_tail(tail: &[u8]) -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", section)])
 }
 
-/// A part with two partition bodies and an `RMFastLoad` table of `object_ids`.
 fn two_body_prt_with_rmfastload(object_ids: impl IntoIterator<Item = u32>) -> Vec<u8> {
     let mut part_payload = zlib_compress(&many_face_partition_stream(1_000));
     part_payload.extend(zlib_compress(&many_face_partition_stream(2_000)));
@@ -406,8 +372,6 @@ pub(crate) fn prt_with_two_bodies_and_rmfastload() -> Vec<u8> {
     two_body_prt_with_rmfastload(1_000..1_050)
 }
 
-/// Two partition streams whose bodies store `res_linear` (metres) `first` and
-/// `second`, and an `RMFastLoad` table that selects the body of the first.
 pub(crate) fn prt_with_rmfastload_over_resolutions(first: f64, second: f64) -> Vec<u8> {
     let description = ": TRANSMIT FILE (partition) created by modeller";
     let mut part_payload = zlib_compress(&super::test_streams::primary_stopped_stream(

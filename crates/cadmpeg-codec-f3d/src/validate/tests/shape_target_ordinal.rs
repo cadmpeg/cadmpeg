@@ -9,7 +9,6 @@ use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 const SCOPE: u32 = 1;
-/// The record at place 0 of the reference table.
 const FIRST_MEMBER: u32 = 90;
 
 /// Whether a target ordinal at byte 87 holds in a scope whose group `ordinal`

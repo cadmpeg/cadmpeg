@@ -246,10 +246,6 @@ fn compressed_ascii_derives_fixed_cards_and_inherits_directory_fields() {
         .notes
         .contains(&"normalized_representation=compressed-ascii".into()));
 
-    // Compressed ASCII is not the dialect this writer synthesizes, so an
-    // explicit Fixed ASCII target declines replay and charges displacement.
-    // The gate used to compare the version alone and replayed the
-    // compressed bytes while the plan claimed Fixed ASCII.
     let plan = IgesCodec
         .plan(
             EncodeInput::new(result.ir(), Some(result.source_fidelity())).with_target(
@@ -284,13 +280,6 @@ fn compressed_ascii_derives_fixed_cards_and_inherits_directory_fields() {
     assert!(displacement.message.contains("iges:5.3-fixed-ascii"));
 }
 
-/// Preservation is not synthesis: a Compressed ASCII source replays its own
-/// bytes under an inherit request even though no input makes the semantic
-/// writer emit Compressed ASCII.
-///
-/// The retained image is the original bytes, so the resolved dialect is the
-/// source's by construction and the replay law admits the copy. This is the
-/// capability an explicit Fixed ASCII target cannot ask for.
 #[test]
 fn compressed_ascii_replays_its_own_bytes_under_an_inherit_request() {
     let source = compressed_points_file();
@@ -330,7 +319,6 @@ fn compressed_ascii_replays_its_own_bytes_under_an_inherit_request() {
 #[test]
 fn compressed_ascii_counts_every_start_card() {
     let source = compressed_points_file();
-    // The flag, then the one Start card.
     let after_start = 2 * 82;
     let mut two_starts = source[..after_start].to_vec();
     two_starts.extend_from_slice(format!("{:72}S      2\r\n", "second start card").as_bytes());
@@ -448,8 +436,6 @@ fn compressed_ascii_rejects_redundant_directory_specifiers() {
 
 #[test]
 fn compressed_ascii_classifies_into_its_own_representation_row() {
-    // The registry states Compressed ASCII at IGES 5.3, so a compressed file at
-    // flag 11 names that row rather than the Fixed ASCII one it normalizes to.
     let source = compressed_points_file();
     let decoded = decode(source.clone());
 
@@ -472,9 +458,6 @@ fn compressed_ascii_classifies_into_its_own_representation_row() {
 
 #[test]
 fn compressed_ascii_at_a_version_with_no_row_classifies_into_the_totality_row() {
-    // The registry declines to invent Compressed ASCII rows below IGES 4.0: the
-    // IGES 3.0 specification would witness them. A compressed file at flag 4
-    // therefore satisfies no row, which is the totality row's whole purpose.
     let source = compressed_points_file_with_global(&global_with_version_flag("4"));
     let decoded = decode(source.clone());
 
@@ -553,8 +536,6 @@ fn a_repeated_directory_sequence_keeps_its_first_record() {
     );
     let result = decode(repeated);
     assert_eq!(result.ir().geometry.points.len(), 2);
-    // The copy breaks the format, so its one loss is the part's
-    // `record.unreadable`, whose text names the restated sequence and span.
     let given_up = result
         .report()
         .losses

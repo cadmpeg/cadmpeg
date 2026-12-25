@@ -263,8 +263,6 @@ pub(super) fn resolve_document_length_unit(
         });
     }
 
-    // No `GLOBAL_UNIT_ASSIGNED_CONTEXT` supplied a `LENGTH_UNIT`. Examine unscoped
-    // `LENGTH_UNIT` records if any exist; otherwise assume millimetre default.
     let mut unscoped_units = Vec::new();
     let mut unscoped_scales = Vec::new();
     let mut first_unscoped_id = None;
@@ -389,7 +387,6 @@ fn with_record_provenance(
     )
 }
 
-/// Resolve one STEP `LENGTH_UNIT` entity to its structured declaration and mm scale.
 pub(super) fn describe_length_unit(
     id: u64,
     exchange: &Exchange,
@@ -604,7 +601,6 @@ fn describe_length_unit_inner(
     ))
 }
 
-/// Neutral length symbol for a resolved STEP `LENGTH_UNIT`, when one exists.
 pub(super) fn length_unit_symbol(decl: &StepLengthUnitDecl) -> Option<UnitSymbol> {
     match decl {
         StepLengthUnitDecl::Si { unit, prefix, .. } if unit == "METRE" => match prefix.as_deref() {
@@ -652,8 +648,6 @@ pub(super) fn length_unit_symbol(decl: &StepLengthUnitDecl) -> Option<UnitSymbol
     }
 }
 
-/// Neutral length symbol for one representation context when every `LENGTH_UNIT`
-/// in that context resolves to the same [`UnitSymbol`].
 pub(in crate::reader) fn context_length_unit_symbol(
     context_id: u64,
     exchange: &Exchange,
@@ -670,8 +664,6 @@ pub(in crate::reader) fn context_length_unit_symbol(
     Ok(common_symbol(symbols))
 }
 
-/// Neutral plane-angle symbol for one representation context when every
-/// `PLANE_ANGLE_UNIT` in that context resolves to the same [`UnitSymbol`].
 pub(in crate::reader) fn context_angle_unit_symbol(
     context_id: u64,
     exchange: &Exchange,

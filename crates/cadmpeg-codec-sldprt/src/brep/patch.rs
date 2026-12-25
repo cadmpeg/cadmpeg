@@ -33,8 +33,6 @@ fn write_values(bytes: &mut [u8], at: usize, values: &[f64]) -> bool {
     true
 }
 
-/// Overwrite the trailing value fields of the record that ends at byte `end`
-/// with `values`. False where they leave `bytes`.
 pub(crate) fn write_trailing_values(bytes: &mut [u8], end: usize, values: &[f64]) -> bool {
     values
         .len()
@@ -43,9 +41,6 @@ pub(crate) fn write_trailing_values(bytes: &mut [u8], end: usize, values: &[f64]
         .is_some_and(|at| write_values(bytes, at, values))
 }
 
-/// Replace the position at byte `xyz_at` of `stream` with `new`, where the
-/// stored one reads as `old`. A stored length is `scale` times a length of
-/// `old` and `new`.
 pub(crate) fn patch_point_values(
     stream: &mut [u8],
     xyz_at: usize,
@@ -130,14 +125,12 @@ impl<'a> StreamPatch<'a> {
     }
 }
 
-/// Apply the shared retained-array writes.
 fn apply_writes(bytes: &mut [u8], writes: &[emitted::ArrayWrite]) -> bool {
     writes
         .iter()
         .all(|write| write_values(bytes, write.start, &write.values))
 }
 
-/// Patch retained curve pole and knot arrays without changing their storage shape.
 pub(crate) fn patch_nurbs_curve(
     bytes: &mut [u8],
     wrapper_offset: usize,
@@ -154,7 +147,6 @@ pub(crate) fn patch_nurbs_curve(
     Ok(apply_writes(bytes, &writes).then_some(()))
 }
 
-/// Patch retained surface pole and knot arrays without changing their storage shape.
 pub(crate) fn patch_nurbs_surface(
     bytes: &mut [u8],
     wrapper_offset: usize,
@@ -177,7 +169,6 @@ mod tests {
 
     use super::patch_point_values;
 
-    /// 0.9 mm times 0.001 is not the double 0.0009 that reads as 0.9 mm.
     #[test]
     fn a_stored_point_is_replaced_where_it_reads_as_the_old_one() {
         let stored = [0.0009_f64, 0.0, -0.25];

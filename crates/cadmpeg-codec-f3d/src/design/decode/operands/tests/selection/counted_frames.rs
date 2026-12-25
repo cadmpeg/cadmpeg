@@ -199,7 +199,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
             parse_extrude_selection_member(&long_member_bytes, &group, 0, &member_record).is_none()
         );
 
-        // Extended tails run from the 190-byte frame to the next indexed header.
         let extended = |slot: u8, tail: &[u8]| {
             let mut bytes = member_bytes[..190].to_vec();
             bytes[185] = slot;
@@ -234,8 +233,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
             assert_eq!(member.next_record_index, 321);
             assert_eq!(member.tail_slot_present, slot == 1);
             assert!(member.scope_tail.is_none());
-            // An incomplete header is not a boundary: the tail then runs to
-            // the end of the stream.
             let header_at = 190 + tail.len();
             let mut incomplete = Vec::new();
             let mut broken = bytes.clone();
@@ -249,7 +246,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                 assert_eq!(ended.next_byte_offset(), u64_from_index(broken.len()));
             }
         }
-        // A tail past the length bound, and the typed tail lengths, are not extended.
         for tail_len in [1025usize, 14, 50] {
             let bytes = extended(0, &vec![0x55; tail_len]);
             assert!(
@@ -257,7 +253,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                 "tail length {tail_len}"
             );
         }
-        // A tail with no following header runs to the end of the stream.
         let mut terminal_tail = member_bytes[..190].to_vec();
         terminal_tail.extend_from_slice(&[0x55; 130]);
         let terminal_extended =
@@ -265,7 +260,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                 .expect("selection member with an extended tail at the stream end");
         assert_eq!(terminal_extended.next_byte_offset(), 320);
         assert_eq!(terminal_extended.next_record_index, 0);
-        // The header-bounded length limit does not apply at the stream end.
         terminal_tail.extend_from_slice(&vec![0; 1024]);
         let long_terminal =
             parse_extrude_selection_member(&terminal_tail, &group, 0, &member_record)
@@ -464,7 +458,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
             })
         ));
 
-        // Ownerless curve uniquely matches
         let mut ownerless_curve = curve.clone();
         ownerless_curve.owner_reference = None;
         let mut test_member = member.clone();
@@ -485,7 +478,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
             })
         ));
 
-        // Owned plus ownerless curve with same ID resolves to None (ambiguity)
         let mut second_curve = ownerless_curve;
         second_curve.record_index = 401;
         test_member.resolved_geometry = None;
@@ -498,7 +490,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
         );
         assert!(test_member.resolved_geometry.is_none());
 
-        // Ownerless point uniquely matches
         let point = SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
             id: "f3d:Design/BulkStream.dat:sketch-point#500".into(),
             record_index: 500,
@@ -538,7 +529,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
             })
         ));
 
-        // Owned plus ownerless point with same ID resolves to None (ambiguity)
         let owned_point =
             SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
                 id: "f3d:Design/BulkStream.dat:sketch-point#501".into(),
@@ -715,7 +705,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
     });
 }
 
-/// Build a 240-byte selection member with synthetic values.
 fn plain_extrude_scope() -> DesignParameterScope {
     DesignParameterScope::try_new(
         crate::records::feature::scope::DesignParameterScopeDraft {
@@ -755,8 +744,6 @@ fn plain_extrude_scope() -> DesignParameterScope {
     .unwrap()
 }
 
-/// A plain-reference group with one member and `separator` between its two
-/// nested-record references.
 fn plain_group_bytes(separator: &[u8]) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"331", 100);
@@ -854,14 +841,11 @@ fn extrude_selection_scope_tail_member_has_exact_240_byte_frame() {
     assert_eq!(tail.opaque_word, 0x104);
     assert_eq!(tail.chain_references, [31, 32]);
     assert_eq!(tail.scope_record_index, 12);
-    // Terminal form.
     let terminal = parse_extrude_identity_member(&bytes[..240], 0, Some(12))
         .expect("terminal scope-tail member");
     assert_eq!(terminal.next_record_index, 0);
     assert_eq!(terminal.next_byte_offset, 240);
-    // Callers that supply no scope refuse the form.
     assert!(parse_extrude_identity_member(&bytes, 0, None).is_none());
-    // The closing reference has to name the group scope.
     assert!(parse_extrude_identity_member(&bytes, 0, Some(13)).is_none());
     assert!(parse_extrude_identity_member(&scope_tail_member_bytes(13), 0, Some(12)).is_none());
 }
@@ -870,8 +854,6 @@ fn extrude_selection_scope_tail_member_has_exact_240_byte_frame() {
 fn extrude_selection_scope_tail_member_refuses_each_broken_condition() {
     use crate::design::decode::operands::extrude_selections::parse_extrude_identity_member;
     let bytes = scope_tail_member_bytes(12);
-    // Every fixed byte of the tail: leading zero, word, separators, reference
-    // markers and padding.
     for at in [
         190, 199, 200, 201, 202, 203, 213, 214, 215, 216, 217, 227, 228, 229, 239,
     ] {
@@ -882,17 +864,13 @@ fn extrude_selection_scope_tail_member_refuses_each_broken_condition() {
             "byte {at}"
         );
     }
-    // A truncated tail is not the scope-tail form; it can only be an
-    // extended tail that runs to the end of the stream.
     for len in [191, 205, 239] {
         let truncated = parse_extrude_identity_member(&bytes[..len], 0, Some(12))
             .expect("extended tail at the stream end");
         assert!(truncated.scope_tail.is_none());
         assert_eq!(truncated.next_byte_offset, u64_from_index(len));
     }
-    // The typed lengths are not extended tails.
     assert!(parse_extrude_identity_member(&bytes[..240], 0, Some(13)).is_none());
-    // A present optional slot does not admit the form.
     let mut slot = bytes.clone();
     slot[185] = 1;
     assert!(parse_extrude_identity_member(&slot, 0, Some(12)).is_none());

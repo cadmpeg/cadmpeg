@@ -35,7 +35,6 @@ use super::super::{neutral, number, parameter, parameter_id, tails, write_bytes_
 use super::arcs::{prism, Side};
 use super::{blind, extrude, kinds, loss, sketch_and_extrude, EVALUATION_MISSING, EXTRUDE, SIDE};
 
-/// The decoded rollback of the one decoded timeline, and its members.
 pub(super) fn decoded_rollback(decoded: &CadIr) -> (Option<Rollback>, Vec<Member>) {
     let [Container::Ordered {
         members, rollback, ..
@@ -46,8 +45,6 @@ pub(super) fn decoded_rollback(decoded: &CadIr) -> (Option<Rollback>, Vec<Member
     (rollback.clone(), members.clone())
 }
 
-/// `ir` with an unresolved fillet inserted in its timeline before the datum
-/// `after`, its last member. Returns the fillet's id.
 pub(super) fn with_fillet(ir: &mut CadIr) -> FeatureId {
     let fillet = feature(
         "fillet",
@@ -63,10 +60,6 @@ pub(super) fn with_fillet(ir: &mut CadIr) -> FeatureId {
     id
 }
 
-/// The unit cube as `Sketch`, `Extrude`, a later `Sketch` of one line, an
-/// unresolved fillet and a datum, rolled back before the later sketch, with
-/// the current state after the extrude. Returns the design, the later
-/// sketch and the fillet.
 fn rolled_back_after_the_extrude() -> (CadIr, FeatureId, FeatureId) {
     let mut ir = sketch_and_extrude(blind(), true);
     let fillet = with_fillet(&mut ir);
@@ -142,8 +135,6 @@ fn the_run_is_written_with_its_state_and_the_later_features_follow_the_marker() 
     );
 }
 
-/// The export note of a history-true request written in the geometry-true
-/// form.
 const GEOMETRY_TRUE: &str = "in the geometry-true form and not the history-true form";
 
 #[test]
@@ -359,8 +350,6 @@ fn a_design_whose_timeline_holds_no_body_decodes_with_no_body_loss() {
     );
 }
 
-/// Add a second extrude of the profile after the cube's, with the timeline
-/// rolled back before it. Returns the second extrude.
 pub(super) fn roll_back_before_a_second_extrude(ir: &mut CadIr) -> FeatureId {
     let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
     let second = feature(
@@ -385,10 +374,6 @@ pub(super) fn roll_back_before_a_second_extrude(ir: &mut CadIr) -> FeatureId {
     second_id
 }
 
-/// The report names the timeline items of each written feature. A Base
-/// Feature stands for the features with no item, for which the fillet, whose
-/// family the writer does not write, is the trigger; it severs them from the
-/// sketch, which stays an item.
 #[test]
 fn the_report_names_the_items_of_each_feature_and_what_the_base_feature_holds() {
     let rows = |report: &ExportReport| {
@@ -454,9 +439,6 @@ fn the_report_names_the_items_of_each_feature_and_what_the_base_feature_holds() 
     assert!(lowering.freeze_boundaries.is_empty());
 }
 
-/// The unit cube as `Sketch` and `Extrude`, then a second `Extrude` of the
-/// same profile, rolled back before the second extrude. Returns the design
-/// and the second extrude.
 pub(super) fn with_a_rolled_back_extrude() -> (CadIr, FeatureId) {
     let mut ir = sketch_and_extrude(blind(), false);
     let second_id = roll_back_before_a_second_extrude(&mut ir);
@@ -604,9 +586,6 @@ fn every_kind_with_a_definition_writer_follows_the_marker_with_the_no_state_tail
     );
 }
 
-/// `ir` with an `f3d` namespace whose native Design records are a Fusion
-/// Design type row and a record header: the writer writes the Design stream
-/// from its native records.
 fn with_a_native_design(mut ir: CadIr) -> CadIr {
     use crate::records::decal::DesignRecordHeader;
     use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
@@ -682,11 +661,6 @@ fn a_native_design_rolled_back_writes_the_chosen_form() {
     );
 }
 
-/// The cube of [`sketch_and_extrude`], then a `Sketch` of the square from
-/// (20, 0) to (30, 10) on `XY` and an `Extrude` of it by its own parameter
-/// to 10 mm with `boolean`, before the datum. The current state holds the
-/// cube and the prism of the second square. Returns the design and the
-/// second extrude.
 pub(super) fn with_a_second_extrude(boolean: Boolean) -> (CadIr, FeatureId) {
     let mut ir = sketch_and_extrude(blind(), false);
     let corners = [[20.0, 0.0], [30.0, 0.0], [30.0, SIDE], [20.0, SIDE]];
@@ -779,12 +753,8 @@ pub(super) fn with_a_second_extrude(boolean: Boolean) -> (CadIr, FeatureId) {
     (ir, second_id)
 }
 
-/// A `delta_state` record: identity, previous, next and node references, and
-/// per board its owner, its number and whether every change inserts.
 type State = (i64, i64, i64, i64, Vec<(i64, i64, bool)>);
 
-/// The `delta_state` records of the history stream in `archive`, in stream
-/// order.
 fn history_chain(archive: &[u8]) -> Vec<State> {
     history_boards(archive)
         .into_iter()
@@ -798,16 +768,10 @@ fn history_chain(archive: &[u8]) -> Vec<State> {
         .collect()
 }
 
-/// A board of a `delta_state` record: its owner, its number, and the slots
-/// it inserts where every change inserts.
 type Board = (i64, i64, Option<Vec<i64>>);
 
-/// The header of a `delta_state` record: identity, previous, next and node
-/// references.
 type Header = (i64, i64, i64, i64);
 
-/// The `delta_state` records of the history stream in `archive`, in stream
-/// order: each header and its boards.
 fn history_boards(archive: &[u8]) -> Vec<(Header, Vec<Board>)> {
     use cadmpeg_asm::history::{
         delta_state_offsets, read_delta_state, BulletinBoardItem, EntityChange,
@@ -898,8 +862,6 @@ fn each_extrude_that_makes_a_new_body_commits_its_own_state() {
                 ),
             ]
         );
-        // Both result bodies are in the current design state; the ordered
-        // history-chain assertion below checks the two stored transitions.
         assert_eq!(decoded.design.scopes[0].current[0].bodies.len(), 2);
         assert_eq!(built_extrudes(&decoded).len(), 1);
         assert_eq!(
@@ -922,10 +884,6 @@ fn each_extrude_that_makes_a_new_body_commits_its_own_state() {
     }
 }
 
-/// The boards of the two states after the root state insert every slot
-/// but `0` once each, and the decoded state that the first commits holds
-/// the first body and the slots of its board alone; the head state adds
-/// the second body from the slots of its own board.
 fn each_board_inserts_the_records_of_its_body(decoded: &CadIr, bytes: &[u8]) {
     use std::collections::BTreeSet;
     let boards = history_boards(bytes);
@@ -1003,8 +961,6 @@ fn each_board_inserts_the_records_of_its_body(decoded: &CadIr, bytes: &[u8]) {
     );
 }
 
-/// The extrudes of the decoded timeline before the member at the root
-/// scope's current position, latest first.
 fn built_extrudes(decoded: &CadIr) -> Vec<FeatureId> {
     let (_, members) = decoded_rollback(decoded);
     let Position::After(last) = &decoded.design.scopes[0].current[0].at else {
@@ -1277,9 +1233,6 @@ fn an_extrude_that_changes_an_earlier_body_stays_in_the_base_feature() {
     );
 }
 
-/// [`with_a_second_extrude`] whose second extrude joins the cube, with the
-/// state after the first extrude, the cube alone, held by an evaluation
-/// where `held`.
 fn joined_after_the_cube(held: bool) -> (CadIr, FeatureId) {
     let (mut ir, second) = with_a_second_extrude(Boolean::Apply {
         op: BooleanOp::Join,
@@ -1292,8 +1245,6 @@ fn joined_after_the_cube(held: bool) -> (CadIr, FeatureId) {
     (ir, second)
 }
 
-/// The evaluation of the state after the first extrude of `ir`: the cube
-/// alone.
 fn cube_evaluation(ir: &CadIr) -> Evaluation {
     use cadmpeg_ir::design::evaluation::StateContent;
     use cadmpeg_ir::design::ids::EvaluationId;
@@ -1411,10 +1362,6 @@ fn a_history_true_held_state_past_the_chain_ceiling_refuses_the_session() {
     assert!(plan(1).is_ok(), "the ceiling admits the chain");
 }
 
-/// [`with_a_second_extrude`] with a new body whose faces lie on the cube's
-/// surfaces where the two have the same surface, so that the two bodies
-/// share those carriers. Returns the design and the number of shared
-/// surfaces.
 fn sharing_carriers() -> (CadIr, usize) {
     use std::collections::BTreeMap;
     let (mut ir, _) = with_a_second_extrude(Boolean::NewBody);
@@ -1511,9 +1458,6 @@ fn a_state_whose_result_body_is_not_written_names_its_feature_and_body() {
     );
 }
 
-/// [`with_a_second_extrude`] with new bodies and the aligned distance `Gap`
-/// of 10 mm between the lines `l1` and `l3` of the second square. Returns
-/// the design, the second extrude and its result body.
 fn dimensioned_second_extrude() -> (CadIr, FeatureId, String) {
     use cadmpeg_ir::design::ops::sketch::{
         DistanceAxis, Operand, SketchConstraint, SketchRelation,
@@ -1552,8 +1496,6 @@ fn dimensioned_second_extrude() -> (CadIr, FeatureId, String) {
     (ir, second, body)
 }
 
-/// Whether `decoded` holds a distance dimension bound to the parameter
-/// `Gap`.
 fn has_gap(decoded: &CadIr) -> bool {
     decoded.design.sketch_constraints.iter().any(|constraint| {
         matches!(&constraint.relation,
@@ -1562,12 +1504,6 @@ fn has_gap(decoded: &CadIr) -> bool {
     })
 }
 
-/// A history failure drops the geometry items before the sketch
-/// dimensions. Geometry-true writes the current bodies as the Base Feature.
-/// History-true ends the run at the feature whose result body is not
-/// written: the item before it keeps its state and its body, and the
-/// feature follows the timeline marker. The feature whose result body is
-/// not written takes the failure in its entry.
 #[test]
 fn a_history_failure_drops_the_items_first_and_keeps_the_sketch_dimensions() {
     let (ir, second, body) = dimensioned_second_extrude();

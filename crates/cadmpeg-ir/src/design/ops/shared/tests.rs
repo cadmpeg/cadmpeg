@@ -442,7 +442,6 @@ pub(in crate::design::ops) fn radial_dimension_positive_length_samples(
     ]
 }
 
-/// One law of each form, its constant and linear values all `value`.
 pub(in crate::design::ops) fn law_samples<Q: Clone>(value: Dimension<Q>) -> Vec<Law<Q>> {
     vec![
         Law::Constant(value.clone()),
@@ -573,7 +572,6 @@ fn every_shared_type_round_trips() {
     assert!(report.failures.is_empty(), "{:#?}", report.failures);
 }
 
-/// A joint's connectors are a fixed pair, and three refuse.
 #[test]
 fn joint_connectors_are_a_fixed_pair() {
     let written = to_value(&joint_samples().remove(0));
@@ -584,8 +582,6 @@ fn joint_connectors_are_a_fixed_pair() {
     refuses::<Joint>(&three.to_string());
 }
 
-/// Each shared enum writes its stated tag form, an option field is omitted
-/// for `None`, and `null` refuses.
 #[test]
 fn each_shared_enum_has_its_tag_form() {
     assert_eq!(to_value(&PairElement::Second), json!("second"));
@@ -648,8 +644,6 @@ fn every_adjacent_unit_variant_refuses_a_stated_value() {
     assert_units_refuse_value(&[file], &BTreeMap::from(readers));
 }
 
-/// An internally tagged unit variant is its `kind` alone; a key beside it
-/// refuses.
 #[test]
 fn internal_unit_variants_are_their_kind_alone() {
     for extra in [r#""value": null"#, r#""value": {}"#, r#""x": 1"#] {

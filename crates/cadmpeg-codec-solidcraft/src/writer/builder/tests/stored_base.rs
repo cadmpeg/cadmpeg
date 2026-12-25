@@ -777,7 +777,6 @@ fn a_coincident_face_datum_stays_refused() {
 fn stored_feature_refuses_stale_current_rolled_back_tail_and_multi_region_body() {
     use cadmpeg_ir::design::container::{Container, Rollback};
 
-    // 1. Rolled-back trailing feature with no After(Base) state must fail closed.
     let mut rolled_back = design::cube();
     let body = rolled_back.geometry.bodies[0].id.clone();
     design::push_feature(&mut rolled_back, "Base", stored(vec![body.clone()]));
@@ -805,7 +804,6 @@ fn stored_feature_refuses_stale_current_rolled_back_tail_and_multi_region_body()
         Err(CodecError::NotImplemented(_))
     ));
 
-    // 2. Multi-region body (2 regions on one BodyId) must fail closed in stored import.
     let mut multi_region = design::cube();
     let body = multi_region.geometry.bodies[0].id.clone();
     let mut extra_region = multi_region.geometry.regions[0].clone();
@@ -816,7 +814,6 @@ fn stored_feature_refuses_stale_current_rolled_back_tail_and_multi_region_body()
         .to_string();
     assert!(err.contains("exactly one region"), "{err}");
 
-    // 3. Stale scope.current must fail closed even when no later feature exists.
     let mut stale = design::cube();
     let body = stale.geometry.bodies[0].id.clone();
     design::push_feature(&mut stale, "Base", stored(vec![body.clone()]));

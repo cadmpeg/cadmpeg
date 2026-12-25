@@ -15,13 +15,8 @@ use crate::layout::token;
 const SET_WITH_STEP: u16 = 0x01;
 /// Type of a descriptor-`0x12` property with bytes after its two atoms.
 const PROPERTY_TYPED: u16 = 0x05;
-/// Bytes after the two atoms of a typed property.
 const PROPERTY_TYPED_TAIL: usize = 3;
 
-/// Applies the property sets of one property stream to `definitions`.
-///
-/// The stream either applies whole or not at all: a grammar failure leaves
-/// every definition unchanged.
 pub(super) fn apply(
     stream: &str,
     root: &Element<'_>,
@@ -38,8 +33,6 @@ pub(super) fn apply(
     let stream_name: Rc<str> = Rc::from(stream);
     let mut assigned: Vec<(usize, Property)> = Vec::new();
     let mut local = Residue::default();
-    // The cursor is one more than the definition index it selects, so the
-    // initial index −1 is 0.
     let mut cursor = 0_usize;
     for set in root.children() {
         let step = if set.is(family::PROPERTY_SET, token::DESC_CHILDREN, None) {

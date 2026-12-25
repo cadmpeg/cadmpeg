@@ -16,7 +16,6 @@ use crate::parse::Exchange;
 
 const OPERATION: &str = "STEP bodies of a representation";
 
-/// How a representation leads to another one.
 #[derive(Clone, Copy)]
 pub(in crate::reader) enum RepresentationLink {
     /// A mapped item places the representation.
@@ -25,9 +24,6 @@ pub(in crate::reader) enum RepresentationLink {
     Related(u64),
 }
 
-/// Gives `take` each body stored under `representation` or one of its items,
-/// and `follow` each link to another representation. The visit and the bodies
-/// are charged to `ctx`.
 pub(in crate::reader) fn visit_representation(
     representation: u64,
     exchange: &Exchange,
@@ -72,11 +68,6 @@ pub(in crate::reader) fn visit_representation(
     Ok(())
 }
 
-/// The bodies of each representation asked for, over every link.
-///
-/// Representations that reach each other stand for the same bodies. The walk
-/// finds such a group as a whole and keeps its bodies for the groups that lead
-/// to it, so it visits each representation once.
 #[derive(Default)]
 pub(in crate::reader) struct RepresentationBodies {
     /// Each representation of a finished group, with the place in `sets`.
@@ -99,8 +90,6 @@ impl RepresentationBodies {
         Ok(Rc::clone(&self.sets[set]))
     }
 
-    /// Finishes the group of `root` and every group that it leads to. Returns
-    /// the place of its bodies.
     fn finish(
         &mut self,
         root: u64,
@@ -119,8 +108,6 @@ impl RepresentationBodies {
                 if let Some(&set) = self.finished.get(&next) {
                     walk.sets.push(set);
                 } else if let Some(&place) = walk.places.get(&next) {
-                    // Each group leads to the one after it, and the last one
-                    // leads back to `next`.
                     while walk
                         .groups
                         .last()
@@ -145,7 +132,6 @@ impl RepresentationBodies {
         Ok(set)
     }
 
-    /// The place of the set of `bodies` and the bodies of the sets `reached`.
     fn join(
         &mut self,
         mut bodies: Vec<BodyId>,
@@ -170,9 +156,6 @@ impl RepresentationBodies {
     }
 }
 
-/// The groups that a walk has not finished, in the order it came to them. Each
-/// list holds the entries of one group after those of the group before it, so
-/// the last two groups become one when the start of the last one is dropped.
 #[derive(Default)]
 struct Walk {
     groups: Vec<GroupStart>,
@@ -187,7 +170,6 @@ struct Walk {
     links: Vec<u64>,
 }
 
-/// Where the entries of a group start in each list of a [`Walk`].
 #[derive(Clone, Copy)]
 struct GroupStart {
     representations: usize,
@@ -197,7 +179,6 @@ struct GroupStart {
 }
 
 impl Walk {
-    /// Starts a group with `representation`.
     fn open(
         &mut self,
         representation: u64,

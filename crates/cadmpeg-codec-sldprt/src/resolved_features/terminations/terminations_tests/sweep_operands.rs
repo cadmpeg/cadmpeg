@@ -131,7 +131,6 @@ fn enrich(input: &mut Input) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     )
 }
 
-/// The `Profile` property of the sweep.
 fn profile(input: &Input) -> Option<&str> {
     input.history.features[2]
         .properties
@@ -224,7 +223,6 @@ fn self_and_future_sources_do_not_bind_a_producer() {
     }
 }
 
-/// The lane of `input` as another configuration states it.
 fn other_configuration(input: &Input) -> FeatureInputLane {
     let mut other = input.lane.clone();
     other.id = "lane#8".into();
@@ -367,7 +365,6 @@ fn a_section_feature_identifier_states_the_sketch_and_the_loss() {
             == crate::loss::SldprtLossCode::FeatureSweepSectionSourceAssumed.kind()));
 }
 
-/// The stated reference words read the same section without the loss.
 #[test]
 fn a_stated_section_reference_word_states_no_loss() {
     for reference in [0u32, u32::MAX] {
@@ -423,8 +420,6 @@ fn a_section_source_after_a_header_word_states_the_sketch() {
 fn a_declared_section_is_preferred_over_a_classless_candidate_and_charges_it() {
     let mut input = input(false, false, false);
     identified_reference(&mut input.lane.native_payload, 800, 21, 0x1f);
-    // The class token of the candidate, which no compact child prefix carries:
-    // the record of the candidate states the source.
     input.lane.native_payload[800..802].copy_from_slice(&0x80e1u16.to_le_bytes());
     let notes = enrich(&mut input);
     assert_eq!(profile(&input), Some("section"));
@@ -436,9 +431,6 @@ fn a_declared_section_is_preferred_over_a_classless_candidate_and_charges_it() {
             == crate::loss::SldprtLossCode::FeatureSweepSectionSourceAssumed.kind()));
 }
 
-/// A sweep object that declares a component profile and stores a compact child
-/// prefix at another offset: that form states no source, so no section
-/// candidate stands beside the declaration and the sweep charges no choice.
 #[test]
 fn a_declared_section_beside_a_compact_child_prefix_charges_no_choice() {
     let mut input = input(false, false, false);
@@ -449,8 +441,6 @@ fn a_declared_section_beside_a_compact_child_prefix_charges_no_choice() {
         == crate::loss::SldprtLossCode::FeatureSweepSectionDeclarationPreferred.kind()));
 }
 
-/// The same declaration where no classless candidate stands: the cross-section
-/// is the declared one and the sweep charges nothing.
 #[test]
 fn a_declared_section_alone_charges_no_choice() {
     let mut input = input(false, false, false);
@@ -460,8 +450,6 @@ fn a_declared_section_alone_charges_no_choice() {
         == crate::loss::SldprtLossCode::FeatureSweepSectionDeclarationPreferred.kind()));
 }
 
-/// A sweep object that states no class for its cross-section child: the child
-/// prefix of the feature-identifier form stands before the wire contact body.
 fn classless_section(token: u16, prefix: usize, body: usize) -> Input {
     let mut input = input(false, false, false);
     input
