@@ -37,6 +37,7 @@ mod fillet_sizes;
 mod helix;
 mod patches;
 mod projected_curves;
+mod ruled;
 mod split_lines;
 mod surfaces;
 mod sweep_paths;

@@ -7,11 +7,12 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{CodecName, NameKind};
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
-use cadmpeg_ir::design::ops::shared::RadialDimension;
+use cadmpeg_ir::design::ops::shared::{Law, RadialDimension};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::surface::{
-    BoundaryFill, CurveDefinition, CurveFeature, Extend, ExtendLimit, ExtendMethod,
-    ImplicitSection, ImplicitSweep, Knit, Patch, PatchBounds, PatchEdge,
+    BoundaryFill, CurveDefinition, CurveFeature, DirectionRelation, Extend, ExtendLimit,
+    ExtendMethod, FaceReference, ImplicitSection, ImplicitSweep, Knit, LineLength, LineMode, Patch,
+    PatchBounds, PatchEdge, SurfaceRelation,
 };
 use cadmpeg_ir::design::ops::swept::{
     Helix, HelixLaw, HelixShape, HelixStart, HelixTaper, SpineLimits,
@@ -37,6 +38,13 @@ use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::{classify, FeatureClass};
 
 const CONTACT_AT_EDGE: u32 = 0x10;
+
+/// The kinds of a ruled surface: tangent to the face beside the edge, normal
+/// to it, tapered to a direction and perpendicular to a direction.
+const RULED_TANGENT: u32 = 0;
+const RULED_NORMAL: u32 = 1;
+const RULED_TAPERED: u32 = 2;
+const RULED_PERPENDICULAR: u32 = 3;
 
 const UNREAD_OUTPUT: SheetOutput = SheetOutput {
     solid: None,
@@ -203,10 +211,28 @@ pub(super) fn extend(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The options of a ruled surface, in stream order. `docs/cadir-v11.md` §6.6
+/// names them.
+const RULED_OPTIONS: [&str; 3] = ["ruled_option_b", "ruled_option_c", "ruled_option_d"];
+
+/// A ruled surface: the edges that its lines leave, how they leave them, and
+/// the distance that they run.
 pub(super) fn ruled(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the section and the edges of a ruled surface");
+    let mut native_options = NativeOptions::new();
+    let mode = ruled_mode(&mut reader, &mut native_options);
+    let section = if let Some(mode) = mode {
+        let distance = reader.size(&LENGTH, Length::new, "the distance of a ruled surface");
+        let distance = distance.map(|distance| LineLength::Law(Law::Constant(distance)));
+        ImplicitSection::Line {
+            mode,
+            lengths: [distance, None],
+        }
+    } else {
+        reader.unread("the section and the edges of a ruled surface");
+        ImplicitSection::Native(cadmpeg_core::nonblank_literal!("sldprt:ruled-surface"))
+    };
     FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep {
-        section: ImplicitSection::Native(cadmpeg_core::nonblank_literal!("sldprt:ruled-surface")),
+        section,
         spine: None,
         limits: SpineLimits {
             start: None,
@@ -218,9 +244,71 @@ pub(super) fn ruled(mut reader: Reader<'_>) -> FeatureOperation {
             body: Some(BodyForm::Sheet),
             boolean: None,
         },
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     }))
+}
+
+/// How the lines of a ruled surface leave its edges. The angle is an operand
+/// of a surface that tapers to a direction only, and a native option of each
+/// other one.
+fn ruled_mode(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Option<LineMode> {
+    let read = reader.context.read;
+    let Some(SurfaceWords::Ruled { kind, options }) = read.surface_words(reader.record) else {
+        return None;
+    };
+    let named = read.walked_entities(reader.record)?;
+    let (along, edges) = match kind {
+        RULED_TANGENT | RULED_NORMAL => (None, &named[..]),
+        RULED_TAPERED | RULED_PERPENDICULAR => {
+            let (along, edges) = named.split_last()?;
+            (Some(*along), edges)
+        }
+        _ => return None,
+    };
+    if edges.is_empty() || !edges.iter().all(|edge| edge.names_edge()) {
+        return None;
+    }
+    let along = match along {
+        Some(along) => Some(picks::named(std::iter::once(reader.entity(along)))?),
+        None => None,
+    };
+    let guide = picks::named(edges.iter().map(|edge| reader.entity(edge)))?;
+    let guide = reader.selection(guide);
+    for (name, word) in RULED_OPTIONS.into_iter().zip(options) {
+        if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name) {
+            let value = NativeOption::Integer(Dimension::Literal(i64::from(word)));
+            native_options.insert(key, value);
+        }
+    }
+    if kind != RULED_TAPERED {
+        native_options.extend(reader.kept("D2", &ANGLE, Angle::new, NativeOption::Angle));
+    }
+    let Some(along) = along else {
+        return Some(LineMode::Surface {
+            guide,
+            reference: FaceReference::Adjacent { alternate: None },
+            from: Some(if kind == RULED_NORMAL {
+                SurfaceRelation::Normal
+            } else {
+                SurfaceRelation::Tangent
+            }),
+            angle: None,
+        });
+    };
+    let direction = picks::along(reader.selection(along));
+    let tapered = kind == RULED_TAPERED;
+    let angle = tapered.then(|| reader.named_size("D2", &ANGLE, Angle::new));
+    Some(LineMode::Direction {
+        guide,
+        direction,
+        from: Some(if tapered {
+            DirectionRelation::Parallel
+        } else {
+            DirectionRelation::Perpendicular
+        }),
+        angle: angle.flatten().map(Law::Constant),
+    })
 }
 
 pub(super) fn knit(mut reader: Reader<'_>) -> FeatureOperation {

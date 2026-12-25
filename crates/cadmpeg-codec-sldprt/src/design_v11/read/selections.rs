@@ -538,6 +538,16 @@ impl Read<'_> {
         Some(read.collect::<Option<Vec<_>>>()?.concat())
     }
 
+    /// What the components of the object of `record` name, in stream order.
+    pub(in crate::design_v11) fn walked_entities(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        self.held_list(record, |exact, lane, span| {
+            exact.entities_in(&lane.id, span)
+        })
+    }
+
     pub(in crate::design_v11) fn walked_faces(
         &self,
         record: &records::Feature,
