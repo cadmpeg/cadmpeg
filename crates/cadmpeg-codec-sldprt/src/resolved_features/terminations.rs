@@ -573,10 +573,12 @@ fn end_specs(
                 let Some(value) = feature.parameters.get(name.value.as_str()) else {
                     continue;
                 };
-                if crate::history::literals::parse_dimension_length_mm(value).is_some_and(|value| {
-                    (value.get() - scalar_value.get() * 1000.0).abs()
-                        <= EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9
-                }) {
+                if crate::history::literals::parse_dimension_display_length(value).is_some_and(
+                    |value| {
+                        (value.get() - scalar_value.get() * 1000.0).abs()
+                            <= EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9
+                    },
+                ) {
                     owners.push(feature);
                 }
             }

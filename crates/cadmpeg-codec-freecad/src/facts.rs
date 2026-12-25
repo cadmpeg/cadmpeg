@@ -222,21 +222,21 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
             Err(CodecError::ResourceLimit(limit)) => return Err(CodecError::ResourceLimit(limit)),
             _ => return Ok(None),
         }
-        self.ctx
-            .retain_bytes(u64_from_index(text.len()), "retain FreeCAD symbol picture")?;
-        let Some(data) = AssetData::new(text.as_bytes().to_vec()) else {
-            return Ok(None);
-        };
         let id = AssetId::mint(model_id("asset", &property.id, "text"))
             .map_err(CodecError::malformed)?;
-        let asset = Asset::try_new(
+        let Some(mut asset) = Asset::embed(
+            self.ctx,
+            "retain FreeCAD symbol picture",
             id.clone(),
             None,
-            Some("image/svg+xml".to_owned()),
-            AssetContent::Embedded { data },
-            native_record_id(property.id.clone()),
-        );
-        stated.insert(id.clone(), asset.map_err(CodecError::malformed)?);
+            Some("image/svg+xml"),
+            text.as_bytes(),
+        )?
+        else {
+            return Ok(None);
+        };
+        asset.native_ref = native_record_id(property.id.clone());
+        stated.insert(id.clone(), asset);
         self.consumed.insert("Symbol");
         Ok(Some(id))
     }
