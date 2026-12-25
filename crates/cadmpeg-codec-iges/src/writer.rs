@@ -174,6 +174,7 @@ pub(crate) mod target;
 mod turn_cut;
 mod unjoined;
 mod unwritable_uses;
+mod wire_bodies;
 
 fn body(
     bytes: Vec<u8>,
@@ -757,7 +758,9 @@ fn synthesize(
     let (restated, omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
     let (placed, placement_losses) = placement::placed_bodies(ctx, restated.as_ref())?;
-    let forward = exact::forward_normals(placed.as_ref());
+    let (unwired, wire_losses) =
+        wire_bodies::wire_bodies_as_free_records(ctx, token, placed.as_ref())?;
+    let forward = exact::forward_normals(unwired.as_ref());
     let oriented = if brep {
         Cow::Borrowed(forward.as_ref())
     } else {
@@ -779,6 +782,7 @@ fn synthesize(
     losses.extend(pole_losses);
     losses.extend(unwritable_losses);
     losses.extend(placement_losses);
+    losses.extend(wire_losses);
     losses.extend(unbounded_analytic);
     losses.extend(procedural_reduction_losses(&index)?);
     for body in ir

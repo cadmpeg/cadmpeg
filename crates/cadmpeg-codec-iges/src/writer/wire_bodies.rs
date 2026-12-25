@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Wire bodies restated as free curves and points. IGES has no entity for a
+//! body without faces, but each of its curves is an entity of its own.
+
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::without_faces_and_bodies;
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::{Body, BodyKind, Edge, IncreasingParameterInterval, Point, ShellMember};
+use cadmpeg_ir::CadIr;
+
+use super::records::TopologyIndex;
+use super::{
+    closed_edge_full_period, complete_regions, complete_shells, degrade, edge_span, flatten_curve,
+    is_decoder_free_geometry_body, ownership, same_range, solved_curve, vertex_point_id,
+};
+use crate::loss::IgesLossCode;
+
+/// The infix of the id of each curve that a restatement adds, between the id
+/// of the curve it copies and its ordinal.
+const RESTATED: &str = ":wire.";
+
+/// What the wire bodies hold as free records.
+#[derive(Default)]
+struct FreeRecords<'ir> {
+    /// The carrier of each edge, trimmed to the edge.
+    curves: Vec<Curve>,
+    /// The curves that a composite among `curves` lists, at any depth.
+    constituents: Vec<&'ir Curve>,
+    /// The points of the vertices that bound no edge.
+    points: Vec<&'ir Point>,
+}
+
+/// The document with each wire body restated as free curves, one for each edge
+/// and trimmed to it, and free points, one for each vertex that bounds no
+/// edge. Each body is charged `writer.wire-body-unjoined`, and each edge that
+/// has no free curve `writer.free-geometry-omitted`. A body with an incomplete
+/// or inconsistent hierarchy stays, and so does the free-geometry body of the
+/// decoder. The transforms of the bodies are already placed.
+pub(super) fn wire_bodies_as_free_records<'ir>(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    ir: &'ir CadIr,
+) -> Result<(Cow<'ir, CadIr>, Vec<LossNote>), CodecError> {
+    let wire = |body: &&Body| body.kind == BodyKind::Wire && !is_decoder_free_geometry_body(body);
+    if !ir.geometry.bodies.iter().any(|body| wire(&body)) {
+        return Ok((Cow::Borrowed(ir), Vec::new()));
+    }
+    let index = TopologyIndex::new(ir);
+    let source = ownership::SourceOwnership::build(token, ir);
+    let mut free = FreeRecords::default();
+    let mut restated = BTreeSet::new();
+    let mut losses = Vec::new();
+    for body in ir.geometry.bodies.iter().filter(wire) {
+        let Some(members) = members(&index, body) else {
+            continue;
+        };
+        let mut written = 0_usize;
+        for member in members {
+            match member {
+                ShellMember::WireEdge { id } => {
+                    let Some(edge) = index.edges.get(id.as_str()).copied() else {
+                        continue;
+                    };
+                    match trimmed_carrier(ctx, &index, edge) {
+                        Ok(mut curve) => {
+                            // A dependent source entity is not free, but the
+                            // curve of this edge is.
+                            if source
+                                .status(curve.source_object.as_ref())
+                                .is_physically_dependent()
+                            {
+                                curve.source_object = None;
+                            }
+                            collect_constituents(&index, &curve, &mut free.constituents);
+                            free.curves.push(curve);
+                            written += 1;
+                        }
+                        Err(error) if degrade::ends_the_write(&error) => return Err(error),
+                        Err(error) => {
+                            losses.push(IgesLossCode::WriterFreeGeometryOmitted.note(format!(
+                                "edge {id} of wire body {} was not written: {error}",
+                                body.id
+                            )))
+                        }
+                    }
+                }
+                ShellMember::FreeVertex { id } => {
+                    let point = vertex_point_id(&index, id)?;
+                    free.points
+                        .extend(index.points.get(point.as_str()).copied());
+                }
+                ShellMember::Subd { .. } => {}
+            }
+        }
+        losses.push(IgesLossCode::WriterWireBodyUnjoined.note(format!(
+            "IGES defines no body without faces: the edges of wire body {} are written as \
+             {written} independent curve(s), and the file does not state which curves meet or \
+             belong together",
+            body.id
+        )));
+        losses.extend(presentation_losses(body));
+        restated.insert(body.id.as_str());
+    }
+    if restated.is_empty() {
+        return Ok((Cow::Borrowed(ir), losses));
+    }
+    let mut document = ir.clone();
+    document.geometry = without_bodies(ir, &restated)?;
+    state(&mut document, free)?;
+    Ok((Cow::Owned(document), losses))
+}
+
+/// The geometry of `ir` without the bodies `restated` and the records that
+/// only they use. A record outside the geometry that names one of these holds
+/// none of them: such a curve would be written beside the one that restates
+/// it.
+fn without_bodies(
+    ir: &CadIr,
+    restated: &BTreeSet<&str>,
+) -> Result<cadmpeg_ir::document::Topology, CodecError> {
+    let mut geometry_only = CadIr::empty();
+    geometry_only.geometry = ir.geometry.clone();
+    Ok(without_faces_and_bodies(&geometry_only, &BTreeSet::new(), restated)?.geometry)
+}
+
+/// The members of the shells of `body`, or `None` where its hierarchy is
+/// incomplete or names a record that the document does not hold.
+fn members<'ir>(index: &TopologyIndex<'ir>, body: &Body) -> Option<Vec<&'ir ShellMember>> {
+    let mut members = Vec::new();
+    let mut edges = BTreeSet::new();
+    let regions = complete_regions(index.ir, &body.id).ok()?;
+    if regions.is_empty() {
+        return None;
+    }
+    for region in regions {
+        let shells = complete_shells(index.ir, region).ok()?;
+        if shells.is_empty() {
+            return None;
+        }
+        for shell in shells {
+            let shell = index.shells.get(shell.as_str()).copied()?;
+            if shell.region != region.id {
+                return None;
+            }
+            for member in &shell.members {
+                let stated = match member {
+                    ShellMember::WireEdge { id } => {
+                        edges.insert(id)
+                            && index.edges.get(id.as_str()).is_some_and(|edge| {
+                                edge.vertices()
+                                    .all(|vertex| vertex_point_id(index, vertex).is_ok())
+                            })
+                    }
+                    ShellMember::FreeVertex { id } => vertex_point_id(index, id).is_ok(),
+                    ShellMember::Subd { .. } => false,
+                };
+                if !stated {
+                    return None;
+                }
+                members.push(member);
+            }
+        }
+    }
+    Some(members)
+}
+
+/// The solved carrier of `edge` over the range of the edge.
+fn trimmed_carrier(
+    ctx: &DecodeContext<'_>,
+    index: &TopologyIndex<'_>,
+    edge: &Edge,
+) -> Result<Curve, CodecError> {
+    let id = edge
+        .curve()
+        .ok_or_else(|| CodecError::NotImplemented(format!("edge {} states no curve", edge.id)))?;
+    let curve = index.curves.get(id.as_str()).copied().ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "IGES edge {} references missing curve {id}",
+            edge.id
+        ))
+    })?;
+    let solved = solved_curve(curve)?;
+    let geometry = flatten_curve(solved)?;
+    let range = if edge.ends.is_some() {
+        edge_span(ctx, index, edge, &geometry)?.range
+    } else {
+        let whole = closed_edge_full_period(edge, &geometry)?.ok_or_else(|| {
+            CodecError::NotImplemented(format!(
+                "edge {} has no vertex and its curve is not closed",
+                edge.id
+            ))
+        })?;
+        if edge.param_range().is_some_and(|range| {
+            !same_range([0.0, range[1] - range[0]], [0.0, whole[1] - whole[0]])
+        }) {
+            return Err(CodecError::NotImplemented(format!(
+                "edge {} has no vertex and covers a part of its curve",
+                edge.id
+            )));
+        }
+        whole
+    };
+    let mut trimmed = curve.clone();
+    trimmed.geometry = CurveGeometry::Solved(solved.clone());
+    // A composite states the interval that its pieces lie in, not a trim, and
+    // `edge_span` admits an edge only over all of them.
+    if !matches!(
+        geometry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
+    ) {
+        trimmed.parameter_range = Some(
+            IncreasingParameterInterval::from_finite_endpoints(range).ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "IGES edge {} requires a finite non-zero parameter span",
+                    edge.id
+                ))
+            })?,
+        );
+    }
+    Ok(trimmed)
+}
+
+/// Adds the curves that `curve` lists as a composite, at any depth.
+fn collect_constituents<'ir>(
+    index: &TopologyIndex<'ir>,
+    curve: &Curve,
+    constituents: &mut Vec<&'ir Curve>,
+) {
+    let mut found = BTreeSet::new();
+    let mut pending = listed(curve);
+    while let Some(id) = pending.pop() {
+        if !found.insert(id.clone()) {
+            continue;
+        }
+        if let Some(child) = index.curves.get(id.as_str()).copied() {
+            pending.extend(listed(child));
+            constituents.push(child);
+        }
+    }
+}
+
+/// The curves that `curve` lists as a composite.
+fn listed(curve: &Curve) -> Vec<CurveId> {
+    match curve.geometry.solved().map(SolvedCurveGeometry::unplaced) {
+        Some(SolvedCurveGeometry::Composite { segments, .. }) => segments
+            .iter()
+            .map(|segment| segment.curve.clone())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Adds `free` to `document`. A curve keeps its id where the document no
+/// longer holds one with it, and takes a new one otherwise.
+fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<(), CodecError> {
+    let geometry = &mut document.geometry;
+    let mut curves = geometry
+        .curves
+        .iter()
+        .map(|curve| curve.id.clone())
+        .collect::<BTreeSet<_>>();
+    for child in free.constituents {
+        if curves.insert(child.id.clone()) {
+            let mut child = child.clone();
+            if let Some(solved) = child.geometry.solved().cloned() {
+                child.geometry = CurveGeometry::Solved(solved);
+            }
+            geometry.curves.push(child);
+        }
+    }
+    for mut curve in free.curves {
+        let stated = curve.id.clone();
+        let mut ordinal = 0_usize;
+        while !curves.insert(curve.id.clone()) {
+            ordinal += 1;
+            curve.id = CurveId::try_from(format!("{stated}{RESTATED}{ordinal}"))
+                .map_err(CodecError::malformed)?;
+        }
+        geometry.curves.push(curve);
+    }
+    let mut points = geometry
+        .points
+        .iter()
+        .map(|point| point.id.clone())
+        .collect::<BTreeSet<_>>();
+    for point in free.points {
+        if points.insert(point.id.clone()) {
+            geometry.points.push(point.clone());
+        }
+    }
+    Ok(())
+}
+
+/// The name, color, and visibility of `body`, which no entity can state.
+fn presentation_losses(body: &Body) -> impl Iterator<Item = LossNote> + '_ {
+    [
+        (
+            body.name.is_some(),
+            IgesLossCode::WriterBodyNameNotRepresented,
+            "name",
+        ),
+        (
+            body.color.is_some(),
+            IgesLossCode::WriterBodyColorNotRepresented,
+            "color",
+        ),
+        (
+            body.visible.is_some(),
+            IgesLossCode::WriterBodyVisibilityNotRepresented,
+            "visibility",
+        ),
+    ]
+    .into_iter()
+    .filter(|(stated, _, _)| *stated)
+    .map(|(_, code, field)| {
+        code.note(format!(
+            "IGES wire body {} has no owning Directory Entry for its {field}",
+            body.id
+        ))
+    })
+}

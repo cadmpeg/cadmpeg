@@ -219,24 +219,201 @@ fn synthesized_wire_refuses_shared_vertex_identity() {
 }
 
 #[test]
-fn synthesized_owned_wire_refuses_unrepresented_body() {
+fn a_named_wire_body_is_written_as_its_curves() {
     let decoded = decode(line_file(0));
     let mut ir = decoded.ir().clone();
     ir.geometry.bodies[0].name = Some("Owned wire".into());
     let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
-    let error = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3)
-        .err()
-        .expect("owned wire body must be refused");
-    assert!(
-        error.records.contains(ir.geometry.bodies[0].id.as_str()),
-        "{:?}",
-        error.records
+    let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
+    for code in [
+        IgesLossCode::WriterWireBodyUnjoined,
+        IgesLossCode::WriterBodyNameNotRepresented,
+    ] {
+        assert_eq!(
+            generated
+                .losses
+                .iter()
+                .filter(|loss| loss.code == code.kind())
+                .count(),
+            1,
+            "{:#?}",
+            generated.losses
+        );
+    }
+    let round_trip = decode(generated.bytes);
+    assert_eq!(
+        loose_segments(round_trip.ir()),
+        [[[1.0, 2.0, 3.0], [4.0, 6.0, 3.0]]]
     );
-    let error = error.error;
-    assert!(matches!(error, cadmpeg_core::CodecError::NotImplemented(_)));
-    assert!(error.to_string().contains("owned wire body"), "{error}");
+}
+
+/// The end positions of each edge that no face uses, in order.
+fn loose_segments(ir: &cadmpeg_ir::CadIr) -> Vec<[[f64; 3]; 2]> {
+    let used = ir
+        .geometry
+        .coedges
+        .iter()
+        .map(|coedge| &coedge.edge)
+        .collect::<std::collections::BTreeSet<_>>();
+    let position = |vertex: &cadmpeg_ir::ids::VertexId| {
+        let vertex = ir.geometry.vertices.iter().find(|row| row.id == *vertex);
+        let point = &vertex.expect("the vertex").point;
+        let point = ir.geometry.points.iter().find(|row| row.id == *point);
+        let position = point.expect("the point").position().get();
+        [position.x, position.y, position.z]
+    };
+    let mut segments = ir
+        .geometry
+        .edges
+        .iter()
+        .filter(|edge| !used.contains(&edge.id))
+        .map(|edge| {
+            let ends = edge.ends.as_ref().expect("the ends");
+            [position(&ends.start), position(&ends.end)]
+        })
+        .collect::<Vec<_>>();
+    segments.sort_by(|left, right| left.partial_cmp(right).expect("finite positions"));
+    segments
+}
+
+/// The unit cube with a wire body on the line of its first edge: one edge over
+/// the first half of that line, one from there to twice its length, an edge
+/// without a curve, and a free vertex at (7, 8, 9). Returns the positions at
+/// parameters 0, 0.5, and 2.
+fn cube_with_a_wire() -> (cadmpeg_ir::CadIr, [[f64; 3]; 3]) {
+    use cadmpeg_ir::ids::{BodyId, EdgeId, PointId, RegionId, ShellId, VertexId};
+    use cadmpeg_ir::topology::wire_body::WireBodyIds;
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube builds");
+    cadmpeg_ir::examples::add_document_root(&mut ir);
+    let curve = ir.geometry.edges[0].curve().expect("a curve").clone();
+    let line = ir
+        .geometry
+        .curves
+        .iter()
+        .find(|row| row.id == curve)
+        .expect("the line")
+        .geometry
+        .clone();
+    let parameters = [0.0, 0.5, 2.0];
+    let positions = parameters.map(|parameter| {
+        cadmpeg_ir::eval::decode::curve_point(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &line,
+            parameter,
+        )
+        .expect("a point of the line")
+    });
+    let vertices = positions
+        .into_iter()
+        .chain([
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(7.0, 8.0, 9.0))
+                .expect("a finite point"),
+        ])
+        .enumerate()
+        .map(|(ordinal, position)| {
+            let point = PointId::mint(format!("test:model:point#wire-{ordinal}")).expect("an id");
+            let vertex =
+                VertexId::mint(format!("test:model:vertex#wire-{ordinal}")).expect("an id");
+            ir.geometry
+                .points
+                .push(Point::new(point.clone(), position, None));
+            ir.geometry.vertices.push(Vertex {
+                id: vertex.clone(),
+                point,
+                tolerance: None,
+            });
+            vertex
+        })
+        .collect::<Vec<_>>();
+    let mut edges = Vec::new();
+    for (ordinal, (carrier, [start, end])) in [
+        (Some([0.0, 0.5]), [0, 1]),
+        (Some([0.5, 2.0]), [1, 2]),
+        (None, [2, 0]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = EdgeId::mint(format!("test:model:edge#wire-{ordinal}")).expect("an id");
+        ir.geometry.edges.push(Edge {
+            id: id.clone(),
+            carrier: EdgeCarrier::new(carrier.map(|_| curve.clone()), carrier).expect("a carrier"),
+            ends: Some(EdgeEnds::new(
+                vertices[start].clone(),
+                vertices[end].clone(),
+            )),
+            tolerance: None,
+        });
+        edges.push(id);
+    }
+    ir.geometry
+        .push_wire_body(
+            WireBodyIds {
+                body: BodyId::mint("test:model:body#wire").expect("an id"),
+                region: RegionId::mint("test:model:region#wire").expect("an id"),
+                shell: ShellId::mint("test:model:shell#wire").expect("an id"),
+            },
+            edges,
+            vec![vertices[3].clone()],
+        )
+        .expect("a wire body");
+    (
+        ir,
+        positions.map(|point| {
+            let point = point.get();
+            [point.x, point.y, point.z]
+        }),
+    )
+}
+
+#[test]
+fn a_wire_body_beside_a_solid_is_written_as_trimmed_curves_in_its_place() {
+    let (mut ir, [start, middle, end]) = cube_with_a_wire();
+    for shift in [0.0, 5.0] {
+        ir.geometry
+            .bodies
+            .last_mut()
+            .expect("the wire body")
+            .transform = (shift != 0.0).then(|| {
+            cadmpeg_ir::transform::Transform::affine([
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, shift],
+            ])
+        });
+        let moved = |[x, y, z]: [f64; 3]| [x, y, z + shift];
+        let mut expected = [[start, middle], [middle, end]].map(|segment| segment.map(moved));
+        expected.sort_by(|left, right| left.partial_cmp(right).expect("finite positions"));
+        for version in [IgesVersion::V5_0, IgesVersion::V5_3] {
+            let plan = plan_at(version, &ir, None).unwrap();
+            assert_charged(&plan, "iges/writer.wire-body-unjoined", "2 independent");
+            assert_charged(
+                &plan,
+                "iges/writer.free-geometry-omitted",
+                "states no curve",
+            );
+            let mut bytes = Vec::new();
+            plan.write_to(&mut bytes).expect("the file is written");
+            let read = decode(bytes);
+            assert_eq!(read.ir().geometry.faces.len(), 6);
+            let segments = loose_segments(read.ir());
+            assert_eq!(segments.len(), 2, "{version:?} {segments:?}");
+            for (written, stated) in segments.iter().flatten().zip(expected.iter().flatten()) {
+                for (written, stated) in written.iter().zip(stated) {
+                    assert!((written - stated).abs() <= 1.0e-9, "{segments:?}");
+                }
+            }
+            let corner = moved([7.0, 8.0, 9.0]);
+            assert!(read.ir().geometry.points.iter().any(|point| {
+                let point = point.position().get();
+                [point.x, point.y, point.z] == corner
+            }));
+        }
+    }
 }
 
 #[test]

@@ -202,6 +202,9 @@ cadmpeg_ir::loss_codes! {
     /// not all joined, were written as one shell for each group that shared
     /// edges or vertices join.
     WriterShellSplit => "writer.shell-split",
+    /// A body without faces was written as one independent curve for each of
+    /// its edges.
+    WriterWireBodyUnjoined => "writer.wire-body-unjoined",
     /// A loop was written with coedges that do not meet end to end, in the
     /// order the document lists them.
     WriterFaceLoopsUnchained => "writer.face-loops-unchained",
@@ -330,6 +333,7 @@ impl IgesLossCode {
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
+            | Self::WriterWireBodyUnjoined
             | Self::WriterFaceLoopsUnchained
             | Self::ProjectionInvalid
             | Self::FaceNameAmbiguous
@@ -347,6 +351,7 @@ impl IgesLossCode {
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
+            | Self::WriterWireBodyUnjoined
             | Self::WriterFaceLoopsUnchained
             | Self::WriterLoopClassificationOmitted
             | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
@@ -573,6 +578,7 @@ mod tests {
                 "writer.open-shell-unjoined",
                 "writer.solid-unjoined",
                 "writer.shell-split",
+                "writer.wire-body-unjoined",
                 "writer.face-loops-unchained",
                 "writer.edge-range-assumed",
                 "writer.pcurve-omitted",
