@@ -13,7 +13,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_test_support::polyhedron::polyhedron;
 
 use super::*;
-use crate::design::operand::{ReadLink, ReadLinePick};
+use crate::design::operand::{ReadLinePick, ReadLink};
 use crate::native::{PropertyBody, PropertyFamily, RetainedXml};
 use crate::topology_transfer::TopologyOccurrence;
 
