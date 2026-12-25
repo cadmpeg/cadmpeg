@@ -5,6 +5,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::surface::PatchBounds;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_test_support::ids::mint;
 
 use super::dressup::dressed;
 use super::{noted, objects, part_with_history, timeline_feature, typed_timeline_with_read};
@@ -17,8 +18,6 @@ use crate::records::{
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::test_support::hops::EdgeLane;
 
-/// The two defining component paths of a planar surface, on the entities 4 and
-/// 9.
 fn defining_paths(lane: &mut FeatureInputLane, record: &str) {
     for (ordinal, local_id) in [(0u32, 4u32), (1, 9)] {
         lane.surface_selections.push(FeatureInputSurfaceSelection {
@@ -41,7 +40,6 @@ fn defining_paths(lane: &mut FeatureInputLane, record: &str) {
     }
 }
 
-/// The edge selection of a planar surface, on the edge 4.
 fn stored_edge(lane: &mut FeatureInputLane, record: &str) {
     lane.edge_selections.push(FeatureInputEdgeSelection {
         id: "edge-0".into(),
@@ -59,8 +57,6 @@ fn stored_edge(lane: &mut FeatureInputLane, record: &str) {
     });
 }
 
-/// The boundary of the patch `feature` names, each pick by the last segment of
-/// its native path.
 fn boundary(feature: &Feature) -> Vec<String> {
     let Operation::Patch(patch) = &feature.definition.operation else {
         panic!("expected patch")
@@ -169,7 +165,7 @@ fn walked_boundary(
         parameters: crate::history::parameters::project_parameters(&ctx, histories).unwrap(),
         ..Default::default()
     };
-    let id = SketchId::mint("sldprt:model:sketch#test").unwrap();
+    let id = mint::<SketchId>("sldprt:model:sketch#test");
     let mut nodes = read.nodes.iter_mut();
     let node = nodes.find(|node| node.name.as_deref() == Some("Sketch1"));
     node.unwrap().role = crate::design_read::nodes::Role::Sketch(Some(id.clone()));

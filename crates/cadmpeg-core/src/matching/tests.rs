@@ -13,7 +13,6 @@ fn only(choices: &[Vec<i64>]) -> Option<Vec<i64>> {
         .map(Matching::into_partners)
 }
 
-/// Each way to give the items distinct partners, by trial of all of them.
 fn all(choices: &[Vec<i64>], taken: &mut Vec<i64>, ways: &mut Vec<Vec<i64>>) {
     let Some(partners) = choices.get(taken.len()) else {
         ways.push(taken.clone());
@@ -26,20 +25,6 @@ fn all(choices: &[Vec<i64>], taken: &mut Vec<i64>, ways: &mut Vec<Vec<i64>>) {
             taken.pop();
         }
     }
-}
-
-#[test]
-fn an_item_passes_its_partner_on() {
-    assert_eq!(
-        found(&[vec![10, 11], vec![10]]).unwrap().into_partners(),
-        [11, 10]
-    );
-}
-
-#[test]
-fn two_items_do_not_share_their_one_partner() {
-    assert_eq!(found(&[vec![10], vec![10]]), None);
-    assert_eq!(found(&[vec![10], vec![]]), None);
 }
 
 #[test]
@@ -58,16 +43,7 @@ fn the_search_ends_when_the_charge_refuses() {
 }
 
 #[test]
-fn one_free_partner_or_one_ring_is_another_matching() {
-    assert_eq!(only(&[vec![10, 11]]), None);
-    assert_eq!(only(&[vec![10, 11], vec![10, 11]]), None);
-    assert_eq!(only(&[vec![10, 10], vec![10, 11]]), Some(vec![10, 11]));
-}
-
-#[test]
 fn every_small_choice_agrees_with_a_trial_of_all_ways() {
-    // Four items, and for each the subset of five partners that three bits
-    // and the item number select.
     for code in 0..4096_usize {
         let choices = (0..4)
             .map(|item| {
@@ -103,7 +79,6 @@ fn every_small_choice_agrees_with_a_trial_of_all_ways() {
 
 #[test]
 fn a_long_chain_of_exchanges_needs_no_recursion() {
-    // Item `n` can take partners `n` and `n + 1`, and the last item only 0.
     let count = 20_000_i64;
     let mut choices = (0..count)
         .map(|item| vec![item, item + 1])

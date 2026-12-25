@@ -220,7 +220,6 @@ pub(crate) fn placement() -> crate::records::placement_construction::DesignPlace
     })
 }
 
-/// A primitive feature scope whose reference members and frame are laid out.
 pub(crate) fn primitive_scope(
     id: &str,
     kind: crate::records::feature::scope::DesignFeatureKind,

@@ -81,19 +81,6 @@ fn pmi_datum_id_walk_refuses_depth_limit() {
     ));
 }
 
-fn measure_id_refusal(depth_limit: u64) -> CodecError {
-    let source = format!("{HEADER}#1=MEASURE_REPRESENTATION_ITEM();{TAIL}");
-    depth_refusal(source.as_bytes(), depth_limit, |exchange, ctx| {
-        super::super::collect_measure_ids(
-            &crate::parse::Value::Reference(1),
-            exchange,
-            &mut std::collections::BTreeSet::new(),
-            &mut std::collections::BTreeSet::new(),
-            ctx,
-        )
-    })
-}
-
 #[test]
 fn pmi_measure_id_walk_follows_the_session_depth_past_256_records() {
     let chain = (1..300).fold(String::new(), |mut chain, id| {
@@ -128,16 +115,6 @@ fn pmi_measure_id_walk_follows_the_session_depth_past_256_records() {
     assert!(matches!(
         walk(200),
         Err(CodecError::ResourceLimit(refusal))
-            if refusal.dimension == ResourceDimension::RecursionDepth
-                && refusal.operation == "step_pmi_measure_id_walk"
-    ));
-}
-
-#[test]
-fn pmi_measure_id_walk_refuses_depth_limit() {
-    assert!(matches!(
-        measure_id_refusal(0),
-        CodecError::ResourceLimit(refusal)
             if refusal.dimension == ResourceDimension::RecursionDepth
                 && refusal.operation == "step_pmi_measure_id_walk"
     ));

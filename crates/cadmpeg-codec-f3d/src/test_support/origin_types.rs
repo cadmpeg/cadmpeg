@@ -3,8 +3,6 @@
 use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
 use crate::records::identity::{Located, ReferenceRun};
 
-/// Type-table rows of one Design Geometry origin in `meta_stream`: axes at
-/// `first..first + 3` and planes at `first + 3..first + 6`.
 pub(crate) fn origin_design_types(meta_stream: &str, first: u64) -> Vec<SegmentType> {
     vec![
         type_row(meta_stream, AXIS_TYPE_GUID, 100, first..first + 3),
@@ -17,12 +15,10 @@ pub(crate) fn origin_design_types(meta_stream: &str, first: u64) -> Vec<SegmentT
     ]
 }
 
-/// One axis-type row that lists only `identity`.
 pub(crate) fn axis_row(meta_stream: &str, identity: u64) -> SegmentType {
     type_row(meta_stream, AXIS_TYPE_GUID, 100, [identity])
 }
 
-/// One plane-type row that lists only `identity`.
 pub(crate) fn plane_row(meta_stream: &str, identity: u64) -> SegmentType {
     type_row(
         meta_stream,
@@ -30,14 +26,6 @@ pub(crate) fn plane_row(meta_stream: &str, identity: u64) -> SegmentType {
         200,
         [identity],
     )
-}
-
-/// One row of the constructed plane entity type and version that lists only
-/// `identity`.
-pub(crate) fn plane_entity_row(meta_stream: &str, identity: u64) -> SegmentType {
-    let mut row = plane_row(meta_stream, identity);
-    row.set_version(1);
-    row
 }
 
 /// One row of a type other than the origin types that lists only `identity`.

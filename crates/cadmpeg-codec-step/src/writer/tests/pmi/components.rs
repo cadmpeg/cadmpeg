@@ -16,7 +16,6 @@ pub(super) fn occurrence_id(name: &str) -> OccurrenceId {
     OccurrenceId::mint(format!("test:model:occurrence#{name}")).expect("identity")
 }
 
-/// An assembly of two instances of the cube.
 pub(super) fn assembly(annotations: Vec<PmiAnnotation>) -> CadIr {
     let mut ir = cube(annotations);
     let part_id = ProductDefinitionId::mint(PART).expect("identity");
@@ -142,8 +141,6 @@ fn a_tolerance_and_a_note_of_a_product_read_back() {
     ]));
 }
 
-/// A path of several instances has no item, and no other annotation is on the
-/// aspect that would stand for it.
 #[test]
 fn a_path_of_several_instances_is_not_written() {
     let mut deep = within("one", "top");

@@ -8,7 +8,6 @@ use cadmpeg_ir::design::regions::Arrangements;
 use cadmpeg_ir::design::selection::SketchRegion;
 use std::ops::Deref;
 
-/// The arrangements of the planar sketches of one document.
 #[derive(Debug)]
 pub(crate) struct TrimmedRegions {
     /// The linear tolerance of the document, in millimetres.

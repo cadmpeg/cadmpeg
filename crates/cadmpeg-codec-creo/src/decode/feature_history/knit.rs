@@ -175,11 +175,6 @@ pub(super) fn merge_operation(
     Ok(Operation::Merge { faces })
 }
 
-/// Select the neutral plane carried by a Draft feature's class-209 entity.
-///
-/// The class is a neutral-plane carrier only when it has one unambiguous
-/// feature-owned surface row and that row is a plane. The table class is not
-/// part of the rule: Draft records use more than one enclosing table class.
 pub(in super::super) fn draft_neutral_plane_selection(
     scan: &ContainerScan,
     feature_id: u32,
@@ -367,13 +362,6 @@ pub(in super::super) fn thicken_plane_offset(
     Some((thickness, side))
 }
 
-/// Return the materialized surface identities that one feature can expose as
-/// faces in its regenerated result.
-///
-/// Every materialized surface in an owned generated-entity table is a
-/// result-face identity when its surface row is unique and names the same
-/// owning feature. Duplicate identifiers or malformed materialized rows
-/// invalidate the complete result state for that feature.
 pub(in super::super) fn feature_result_surface_ids(
     tables: &[crate::feature::entity::FeatureEntityTable],
     rows: &[crate::surface::SurfaceRow],
@@ -412,6 +400,3 @@ pub(super) fn feature_result_surface_ids_by_feature(
     }
     by_feature
 }
-
-#[cfg(test)]
-mod tests;

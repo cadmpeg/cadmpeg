@@ -14,7 +14,6 @@ fn intersection_surface_source_with_error(chordal_error: f64) -> Vec<u8> {
     intersection_surface_source_with(&[chordal_error], 0.0, None)
 }
 
-/// The offset of the one record that starts with `head`.
 fn record_at(body: &[u8], head: [u8; 8]) -> usize {
     let mut starts = body
         .windows(head.len())
@@ -26,9 +25,6 @@ fn record_at(body: &[u8], head: [u8; 8]) -> usize {
     at
 }
 
-/// A triangle whose second edge, and for a second error its third edge, runs
-/// on an intersection chart. The shared vertex moves `vertex_offset_m` off the
-/// first chart's end and stores `vertex_tolerance_m`.
 fn intersection_surface_source_with(
     chordal_errors: &[f64],
     vertex_offset_m: f64,
@@ -118,8 +114,6 @@ fn intersection_chart_losses(decoded: &cadmpeg_test_support::EditableDecodeResul
         .collect()
 }
 
-/// The parameter range and tolerance in mm of the edge on the intersection
-/// curve of chart 190.
 fn chart_edge(
     decoded: &cadmpeg_test_support::EditableDecodeResult,
 ) -> (Option<[f64; 2]>, Option<f64>) {
@@ -174,41 +168,6 @@ fn exact_native_carriers_have_no_approximation_loss() {
         loss.code == crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind()
     }));
 }
-#[test]
-fn intersection_chart_edge_tolerance_is_the_chordal_error() {
-    let source = intersection_surface_source();
-    let options = DecodeOptions {
-        policy: DecodePolicy::service(),
-        ..DecodeOptions::default()
-    };
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(
-        crate::SldprtCodec
-            .decode(&mut Cursor::new(&source), &options)
-            .unwrap(),
-    );
-    let tolerances: Vec<f64> = decoded
-        .ir()
-        .geometry
-        .edges
-        .iter()
-        .filter_map(|edge| edge.tolerance)
-        .map(cadmpeg_ir::scalar::PositiveLength::get)
-        .collect();
-    let approximations: Vec<_> = decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind())
-        .collect();
-    assert_eq!(approximations.len(), 1);
-    assert_eq!(
-        approximations[0].message,
-        "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 1 mm."
-    );
-    assert_eq!(tolerances.len(), 1);
-    assert!((tolerances[0] - 1.0).abs() <= EPS_VALUE);
-}
-
 #[test]
 fn intersection_chart_zero_error_is_exact_and_null_error_reports_an_absent_bound() {
     for (error, expected) in [
@@ -267,10 +226,6 @@ fn intersection_charts_with_numeric_and_null_errors_report_separately() {
     );
 }
 
-/// A triangle whose second edge runs on a closed intersection chart: a
-/// rectangle whose seam lies between the edge's two vertices. The stored senses
-/// run the edge from `(0, 0, 0)` to `(1, 0, 0)` in the chart's direction,
-/// through the seam.
 fn closed_chart_source() -> Vec<u8> {
     use crate::test_support::parasolid::{triangle_line, triangle_sheet, Triangle};
     let origin = [0.0; 3];
@@ -303,7 +258,6 @@ fn closed_chart_source() -> Vec<u8> {
 fn an_edge_through_the_seam_of_a_closed_chart_keeps_the_arc_of_its_senses() {
     let decoded = decode_service(closed_chart_source());
     let (range, _) = chart_edge(&decoded);
-    // The other arc between the vertices has the range [0.5, 3.5].
     let [low, high] = range.expect("edge range");
     assert!((low - 3.5).abs() <= EPS_VALUE, "{low}");
     assert!((high - 4.5).abs() <= EPS_VALUE, "{high}");

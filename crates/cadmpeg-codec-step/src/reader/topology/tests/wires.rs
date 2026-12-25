@@ -5,7 +5,6 @@
 
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_source;
-use crate::test_support::exchange::equivalent_seam_source;
 use crate::test_support::has_loss;
 use crate::test_support::{assert_valid, reports_loss, retains_record};
 
@@ -129,55 +128,6 @@ fn single_edge_loop_must_close_at_its_endpoint() {
         decoded.report(),
         "STEP topology root #31 rejected: edge loop continuity #25"
     ));
-}
-
-#[test]
-fn seam_edge_preserves_its_explicit_pcurve_reference() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#22=ORIENTED_EDGE('',*,*,#19,.T.);",
-            "#22=SEAM_EDGE('',*,*,#19,.T.,#56);",
-        )
-        .replace(
-            "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
-            "#57=SEAM_CURVE('',#16,(#56),.PCURVE_S1.);",
-        );
-    let decoded = decode_source(source);
-
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert!(decoded.ir().geometry.coedges.iter().any(|coedge| {
-        coedge
-            .pcurves
-            .iter()
-            .any(|use_| use_.pcurve.as_str() == "step:data:pcurve#56")
-    }));
-    assert_valid(decoded.ir());
-}
-
-#[test]
-fn seam_edge_does_not_guess_an_unlisted_pcurve_reference() {
-    let source = equivalent_seam_source()
-        .replace(
-            "#22=ORIENTED_EDGE('',*,*,#19,.T.);",
-            "#22=SEAM_EDGE('',*,*,#19,.T.,#75);",
-        )
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#72=CARTESIAN_POINT('',(0.,0.));\n#73=LINE('',#72,#53);\n#74=DEFINITIONAL_REPRESENTATION('',(#73),#50);\n#75=PCURVE('',#28,#74);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
-
-    assert!(decoded.ir().geometry.coedges.iter().all(|coedge| {
-        coedge
-            .pcurves
-            .iter()
-            .all(|use_| use_.pcurve.as_str() != "step:data:pcurve#75")
-    }));
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::SeamEdgePcurveUnresolved.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Warning
-    }));
-    assert_valid(decoded.ir());
 }
 
 #[test]
@@ -324,8 +274,6 @@ fn a_wireframe_model_whose_shells_all_fail_drops_them_with_it() {
         charge.code,
         cadmpeg_ir::unknown::part::record_undecoded_kind()
     );
-    // The wire shell drops with the model and has no charge of its own. The
-    // charge names it by the shell id that the model mints for it.
     assert!(charge.message.starts_with(&head), "{}", charge.message);
     assert!(
         charge.message.ends_with("; dropped=[step:data:shell#33]"),

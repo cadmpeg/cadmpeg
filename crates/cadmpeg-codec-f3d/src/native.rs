@@ -15,13 +15,11 @@ thread_local! {
 }
 
 #[cfg(test)]
-/// Reset the per-thread typed-native load counter used by writer tests.
 pub(crate) fn reset_load_count() {
     LOAD_COUNT.set(0);
 }
 
 #[cfg(test)]
-/// Number of typed-native loads performed on this test thread since reset.
 pub(crate) fn load_count() -> usize {
     LOAD_COUNT.get()
 }
@@ -90,18 +88,6 @@ fn owner_indices<'a>(ids: impl ExactSizeIterator<Item = &'a str>) -> FastMap<&'a
         indexed.insert(id, ordinal);
     }
     indexed
-}
-
-#[cfg(test)]
-fn group_by_owner<T>(
-    records: Vec<T>,
-    owners: &HashMap<String, usize>,
-    owner_count: usize,
-    id: impl Fn(&T) -> &str,
-    owner: impl Fn(&T) -> &str,
-    skipped: Option<&mut Vec<String>>,
-) -> Result<Vec<Vec<T>>, cadmpeg_ir::NativeConvertError> {
-    group_by_owner_map(records, owners, owner_count, id, owner, skipped)
 }
 
 fn group_by_owner_map<T, K, S>(
@@ -341,9 +327,6 @@ impl<'a> From<&'a AsmBulletinBoard> for FlatAsmBulletinBoard<'a> {
     }
 }
 
-/// Read an unescaped JSON string literal starting after its opening `"` and
-/// return `(slice, rest_after_closing_quote)`. Returns `None` on any backslash
-/// escape or control character so the caller falls back to `serde_json`.
 #[inline]
 fn take_unescaped_json_str(input: &str) -> Option<(&str, &str)> {
     let bytes = input.as_bytes();
@@ -394,7 +377,6 @@ fn push_hex_bytes(out: &mut String, raw: &[u8]) {
     }
 }
 
-/// Take a canonical JSON integer of `T` from the head of `input`.
 #[inline]
 fn take_json_integer<T: std::str::FromStr>(input: &str) -> Option<(T, &str)> {
     let bytes = input.as_bytes();
@@ -414,9 +396,6 @@ fn take_json_integer<T: std::str::FromStr>(input: &str) -> Option<(T, &str)> {
     Some((val, &input[i..]))
 }
 
-/// Fast canonical parser for `asm_entity_changes` records emitted by
-/// `emit_asm_entity_changes`. Returns `None` on any non-canonical form so
-/// `NativeRecord::to_typed_fast` falls back to `serde_json`.
 fn try_parse_canonical_asm_entity_change(
     json: &str,
 ) -> Option<crate::history_records::AsmEntityChange> {
@@ -460,9 +439,6 @@ fn try_parse_canonical_asm_entity_change(
     })
 }
 
-/// Fast canonical parser for framed `asm_history_records` records emitted by
-/// `emit_asm_history_records`. Returns `None` on opaque records or any
-/// non-canonical form so `NativeRecord::to_typed_fast` falls back to `serde_json`.
 fn try_parse_canonical_asm_history_record(
     json: &str,
 ) -> Option<crate::history_records::AsmHistoryRecord> {
@@ -527,7 +503,6 @@ fn try_parse_canonical_asm_history_record(
     })
 }
 
-/// A nested collection the flat projection always emits empty.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct EmptyList;
 
@@ -598,7 +573,6 @@ fn emit_asm_bulletin_boards(
     )
 }
 
-/// The identity of a history record that keeps the model's text.
 fn shared_identity(
     id: &crate::history_records::SharedText,
 ) -> Result<cadmpeg_ir::ids::Identity, cadmpeg_ir::NativeConvertError> {
@@ -774,8 +748,6 @@ fn emit_asm_history_records(
     Ok(())
 }
 
-/// Store `rows` on workers: many rows in batches, few rows one by one, since
-/// some families hold few but large rows.
 fn store_rows<T: Serialize + Sync>(
     namespace: &mut cadmpeg_ir::NativeNamespace,
     ctx: &DecodeContext<'_>,
@@ -2521,7 +2493,6 @@ impl F3dNative {
             )?;
             let mut attached_boards = Vec::new();
             for (mut board, mut changes) in boards.into_iter().zip(changes_by_board) {
-                // Grouping matched each parent to this board's id; share its text.
                 for change in &mut changes {
                     change.parent = board.id.clone();
                 }
@@ -2922,13 +2893,11 @@ impl F3dNative {
     pub(crate) fn is_never_linked_source_backed(name: &str) -> bool {
         matches!(
             name,
-            // CAM raw/definition arenas (cam_setups, cam_operations, cam_tools can be native_ref targets).
             "cam_parameters"
                 | "cam_tool_definitions"
                 | "cam_operation_definitions"
                 | "cam_setup_definitions"
                 | "cam_tool_documents"
-                // ASM history children and unlinked face boundary records.
                 | "asm_bulletin_boards"
                 | "asm_entity_changes"
                 | "asm_history_records"
@@ -2949,7 +2918,6 @@ impl F3dNative {
                 | "transform_hints"
                 | "vertex_ownerships"
                 | "wire_topologies"
-                // ACT, patch-only, and unlinked design/sketch arenas.
                 | "act_component_links"
                 | "act_entities"
                 | "act_guids"
@@ -3104,7 +3072,6 @@ impl F3dNative {
             }
             target.extend(by_id.into_values());
         }
-        // Adopt all absent/never-linked arenas wholesale when empty.
         macro_rules! adopt_empty {
             ($($field:ident),+ $(,)?) => {
                 $(
@@ -3173,8 +3140,6 @@ impl F3dNative {
             vertex_ownerships,
             wire_topologies,
         );
-        // Merge native_ref-filtered arenas in baseline order so retained rows
-        // keep their values while omitted unlinked rows come back from baseline.
         merge_by_id(&mut self.sketch_surfaces, &baseline.sketch_surfaces, |r| {
             &r.id
         });

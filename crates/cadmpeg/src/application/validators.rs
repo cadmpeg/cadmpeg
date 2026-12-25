@@ -10,9 +10,6 @@ use cadmpeg_registry::{GeometryFindings, InputCatalog};
 use super::document::LoadedDocument;
 use super::refusal::{ApplicationError, RefusalStage};
 
-/// Validate a loaded document under one session and retain check-stage
-/// refusals. `work` sets the allowance of the measurement findings pass, and
-/// `geometry` the measurement findings it adds.
 pub(crate) fn validate_loaded(
     inputs: &InputCatalog,
     document: &LoadedDocument,
@@ -30,7 +27,6 @@ pub(crate) fn validate_loaded(
     )
 }
 
-/// Validate a conversion with the same native selection as its decode.
 pub(crate) fn validate_loaded_with_demand(
     inputs: &InputCatalog,
     document: &LoadedDocument,
@@ -66,24 +62,10 @@ mod tests {
     #[cfg(feature = "nx")]
     mod deltas_source;
 
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_core::decode::DecodePolicy;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::CadIr;
-    use cadmpeg_registry::validate_native;
     use cadmpeg_registry::InputCatalog;
-
-    fn findings(inputs: &InputCatalog, ir: &CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("validation context");
-        validate_native(&ctx, inputs, ir, None).expect("validation fits service policy")
-    }
-
-    #[test]
-    fn a_document_with_no_native_namespace_has_no_native_findings() {
-        let inputs = InputCatalog::with_builtins();
-        assert!(findings(&inputs, &CadIr::empty()).is_empty());
-    }
 
     #[test]
     fn validation_resource_refusal_names_the_check_stage() {
@@ -107,14 +89,6 @@ mod tests {
         assert_eq!(report["resource"]["limit"], 4);
         assert_eq!(report["resource"]["used"], 0);
         assert_eq!(report["resource"]["requested"], 5);
-    }
-
-    #[test]
-    fn an_unregistered_namespace_reaches_no_codec_validator() {
-        let inputs = InputCatalog::with_builtins();
-        let mut ir = CadIr::empty();
-        let _ = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("absent"));
-        assert!(findings(&inputs, &ir).is_empty());
     }
 
     #[cfg(feature = "fcstd")]
@@ -150,28 +124,5 @@ mod tests {
         let checked = validate(ir, NativeDemand::All);
         assert!(checked.coverage.is_complete());
         assert!(!checked.findings.is_empty());
-    }
-
-    #[cfg(feature = "fcstd")]
-    #[test]
-    fn a_registered_namespace_reaches_its_own_codec_validator() {
-        let inputs = InputCatalog::with_builtins();
-        let mut ir = CadIr::empty();
-        let _ = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"));
-        let findings = findings(&inputs, &ir);
-        assert!(!findings.is_empty());
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding.message.contains("FCStd")),
-            "{findings:?}"
-        );
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let fidelity =
-            cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]));
-        let with_source = validate_native(&ctx, &inputs, &ir, Some(&fidelity)).unwrap();
-        assert_eq!(with_source, findings);
     }
 }

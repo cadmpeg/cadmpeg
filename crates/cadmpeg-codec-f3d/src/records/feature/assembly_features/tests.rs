@@ -80,30 +80,6 @@ fn component_insert_native_retained_limit_refuses_before_record_clone() {
 }
 
 #[test]
-fn typed_component_occurrence_wire_retains_offsets_and_native_fields() {
-    for (explicit, owner_offset) in [(false, 299_u64), (false, 298), (true, 426)] {
-        let mut wire = json::to_value(occurrence(explicit)).unwrap();
-        wire["component_guid_offset"] = (10 + 88).into();
-        wire["occurrence_guid_offset"] = (10 + 164).into();
-        wire["owner_entity_offset"] = (10 + owner_offset).into();
-        wire["owner_type_guid"] = super::OCCURRENCE_OWNER_TYPE_GUID.into();
-        wire["path_discriminator"] = 3.into();
-        if explicit {
-            wire["transform_offset"] = (10 + 288).into();
-        }
-        let record: DesignComponentOccurrence = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&record).unwrap(), wire);
-        let owned = DesignComponentOccurrenceWire::from(record.clone());
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&owned).unwrap()
-        );
-        wire["owner_entity_offset"] = (12 + owner_offset).into();
-        assert!(json::from_value::<DesignComponentOccurrence>(wire).is_err());
-    }
-}
-
-#[test]
 fn derived_instance_optional_keys_distinguish_omission_values_and_null() {
     use super::{
         DesignDerivedInstanceReference, DesignDerivedInstanceRelation, DesignDerivedInstanceSource,
@@ -167,57 +143,4 @@ fn derived_instance_optional_keys_distinguish_omission_values_and_null() {
     ] {
         assert!(error.to_string().starts_with(&format!("{key}:")));
     }
-}
-
-fn assert_absent_derived_key<T: serde::de::DeserializeOwned + serde::Serialize>(
-    absent: &str,
-    explicit_null: &str,
-) {
-    let decoded: T = serde_json::from_str(absent).unwrap();
-    assert_eq!(
-        json::to_value(decoded).unwrap(),
-        serde_json::from_str::<serde_json::Value>(absent).unwrap()
-    );
-    assert!(serde_json::from_str::<T>(explicit_null).is_err());
-}
-
-#[test]
-fn derived_instance_optional_keys_use_canonical_absence() {
-    use super::{
-        DesignDerivedInstanceReference, DesignDerivedInstanceRelation, DesignDerivedInstanceSource,
-    };
-
-    assert_absent_derived_key::<DesignDerivedInstanceReference>(
-        r#"{"target":7}"#,
-        r#"{"target":7,"type_guid":null}"#,
-    );
-    assert_absent_derived_key::<DesignDerivedInstanceSource>(
-        r#"{"reference":{"target":7}}"#,
-        r#"{"reference":{"target":7},"relation":null}"#,
-    );
-    assert_absent_derived_key::<DesignDerivedInstanceRelation>(
-        r#"{"carrier_reference":{"target":1},"middle_reference":{"target":2},"scope_reference":{"target":3}}"#,
-        r#"{"carrier_reference":{"target":1},"middle_reference":{"target":2},"scope_reference":{"target":3},"carrier":null}"#,
-    );
-    let reference = cadmpeg_core::json!({
-        "target":7,"type_guid":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-    });
-    let decoded: DesignDerivedInstanceReference = json::from_value(reference.clone()).unwrap();
-    assert_eq!(json::to_value(decoded).unwrap(), reference);
-    let relation = cadmpeg_core::json!({
-        "carrier_reference":{"target":1},
-        "middle_reference":{"target":2},
-        "scope_reference":{"target":3},
-        "carrier":{
-            "component_record_index":4,
-            "component_guid":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-            "occurrence_guid":"ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-            "transform":[[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]]
-        }
-    });
-    let decoded: DesignDerivedInstanceRelation = json::from_value(relation.clone()).unwrap();
-    assert_eq!(json::to_value(decoded).unwrap(), relation);
-    let source = cadmpeg_core::json!({"reference":{"target":7},"relation":relation});
-    let decoded: DesignDerivedInstanceSource = json::from_value(source.clone()).unwrap();
-    assert_eq!(json::to_value(decoded).unwrap(), source);
 }

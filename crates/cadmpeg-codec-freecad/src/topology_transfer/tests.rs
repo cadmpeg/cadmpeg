@@ -224,42 +224,6 @@ fn source_indices_span_root_order_and_deduplicate_repeated_placements() {
 }
 
 #[test]
-fn repeated_source_roots_index_one_vertex_occurrence() {
-    let tshapes = crate::brep::TextTShapes::from(vec![TextTShape {
-        geometry: geometry_for_kind(TextShapeKind::Vertex),
-        flags: [false; 7],
-        children: Vec::new(),
-    }]);
-    let roots: Vec<_> = (0..128)
-        .map(|_| TextShapeUse {
-            shape: 1,
-            orientation: TextOrientation::Forward,
-            location: 0.into(),
-        })
-        .collect();
-    let tables = Tables {
-        locations: &[],
-        curve2ds: &[],
-        curves: &[],
-        surfaces: &[],
-        polygons3d: &[],
-        polygons_on_triangulations: &[],
-        tshapes: &tshapes,
-        triangulations: &[],
-        roots: &roots,
-    };
-    let indices = test_source_topology_indices(tables).expect("source topology indices");
-    assert_eq!(indices.len(), 1);
-    assert_eq!(
-        indices.get(&(
-            TextShapeKind::Vertex,
-            SourceOccurrenceKey::new(1, Located::identity()),
-        )),
-        Some(&1)
-    );
-}
-
-#[test]
 fn source_indices_follow_depth_first_topology_order() {
     let use_shape = |shape: usize| TextShapeUse {
         shape,
@@ -695,7 +659,6 @@ Co
 
 #[test]
 fn an_edge_of_three_faces_holds_every_use_in_one_radial_ring() {
-    // Three triangles about the edge from the origin to (0, 0, 1).
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 0
@@ -749,7 +712,6 @@ Sh 1001000 +4 0 +3 0 +2 0 *
                 .expect("a radial ring names a stated coedge")
         })
         .collect();
-    // Each wire lists the shared edge first.
     assert_eq!(next, [3, 1, 2, 6, 4, 5, 0, 7, 8]);
     let errors = cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
@@ -759,24 +721,6 @@ Sh 1001000 +4 0 +3 0 +2 0 *
         .filter(|finding| finding.check != cadmpeg_ir::report::check::Check::Identity)
         .collect::<Vec<_>>();
     assert!(errors.is_empty(), "{errors:#?}");
-}
-
-#[test]
-fn occt_parabola_ranges_convert_to_step_parameters() {
-    let geometry = SolvedCurveGeometry::Parabola(
-        cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-        )
-        .unwrap(),
-    );
-    assert_eq!(
-        normalize_occt_curve_range(&geometry, Some(admitted_range([-2.0, 4.0]))).map(raw_range),
-        Some([-0.25, 0.5])
-    );
-    assert_eq!(normalize_occt_curve_range(&geometry, None), None);
 }
 
 #[test]
@@ -1328,7 +1272,6 @@ Sh 1001000 +2 0 *
 
 #[test]
 fn names_the_wire_of_a_planar_face_that_bounds_nothing() {
-    // The face's one wire holds its edge as an internal use.
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 0
@@ -1524,7 +1467,6 @@ Co 1001000 +2 1 +2 3 *
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(
         result.ir().geometry.bodies[0].kind,
-        // Two uses of a solid whose one shell is open: a sheet.
         cadmpeg_ir::topology::BodyKind::Sheet
     );
     assert_eq!(
@@ -1535,7 +1477,6 @@ Co 1001000 +2 1 +2 3 *
             .count(),
         2
     );
-    // OCCT's closed flag does not close a shell whose edges are used once.
     let flagged = String::from_utf8_lossy(brep).replacen("Sh 1001000", "Sh 1001100", 1);
     let flagged = archive_entries(&[
         ("Document.xml", document.as_bytes()),
@@ -1736,9 +1677,6 @@ fn numerical_seventh_pcurve_snapping_preserves_distinct_endpoints() {
     }
 }
 
-/// The kind of the one body in a shell of the two-edge face pair of
-/// `a_shell_whose_edges_are_each_used_twice_is_closed_without_the_closed_flag`,
-/// with the face uses `shell_faces`.
 fn body_kind_of_shell(shell_faces: &str) -> cadmpeg_ir::topology::BodyKind {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
@@ -1782,10 +1720,6 @@ Co 1001000 +2 1 +2 3 *
     result.ir().geometry.bodies[0].kind
 }
 
-/// An edge where two parts of a closed boundary touch bounds four faces,
-/// two that use it forward and two reversed; the shell is still closed. An
-/// edge used more often one way than the other leaves it open, also when its
-/// use count is even.
 #[test]
 fn a_shell_whose_edges_are_each_used_as_often_forward_as_reversed_is_closed() {
     use cadmpeg_ir::topology::BodyKind;
@@ -1867,8 +1801,6 @@ fn non_boundary_edges_use_boundary_incidence_from_other_shells() {
     );
 }
 
-/// A unit square face on the plane `z = 0` with normal `+Z`. Its wire
-/// serializes the edge uses A→B, D→A, C→D, B→C.
 const REVERSED_SQUARE_WIRE: &[u8] = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 0

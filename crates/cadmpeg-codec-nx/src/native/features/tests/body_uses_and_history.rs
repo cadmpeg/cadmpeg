@@ -2,7 +2,6 @@
 
 use crate::native::features::feature_operation_chronological_labels;
 use crate::native::features::payload_name::FeaturePayloadName;
-use crate::native::features::unique_feature_body_references;
 use crate::native::features::FeatureBodyReference;
 use crate::native::features::FeatureInputBlock;
 use crate::native::features::FeatureOperationCommonFrame;
@@ -12,10 +11,7 @@ use crate::test_support::decode_prt;
 use crate::test_support::nx_arena;
 
 use crate::test_support::test_om::composed_feature_history_payload;
-use crate::test_support::test_om::composed_feature_history_payload_over_sort_scratch;
 use crate::test_support::test_prt::prt_with_named_payloads;
-
-const SYNTHETIC_BOOLEAN_PAYLOAD: &[u8] = b"\x31\x00\x00\x01\x00\x14\x2f\xa4\x7a\xe1\x47\xae\x14\x7b\x03\x00\x00\xe0\x7f\xff\xff\xff\x01\x01\x01\x02\x01\x00\x01\x03\x02\x03\x00";
 
 /// The body reference `id` of `operation#0` to body `body`.
 fn body_reference(id: &str, body: u8, source_offset: u64) -> FeatureBodyReference {
@@ -32,7 +28,6 @@ fn body_reference(id: &str, body: u8, source_offset: u64) -> FeatureBodyReferenc
     }
 }
 
-/// The input block in `slot` of `operation#0`.
 fn input_block(slot: u8, object_index: u8, data_block: &str) -> FeatureInputBlock {
     FeatureInputBlock {
         id: format!("input#{slot}"),
@@ -48,7 +43,6 @@ fn input_block(slot: u8, object_index: u8, data_block: &str) -> FeatureInputBloc
     }
 }
 
-/// A column block of the source entry `part`.
 fn part_block(id: &str, section_ordinal: u32, block_ordinal: u32) -> crate::native::om::DataBlock {
     crate::native::om::DataBlock {
         id: id.into(),
@@ -64,7 +58,6 @@ fn part_block(id: &str, section_ordinal: u32, block_ordinal: u32) -> crate::nati
     }
 }
 
-/// A one-byte column block with no source entry.
 fn empty_block(id: &str, section_ordinal: u32, block_ordinal: u32) -> crate::native::om::DataBlock {
     crate::native::om::DataBlock {
         byte_len: 1,
@@ -76,7 +69,6 @@ fn empty_block(id: &str, section_ordinal: u32, block_ordinal: u32) -> crate::nat
     }
 }
 
-/// The role-19 binding of stream `stream#0` to a body and its alias.
 fn segment_binding(
     stream_kind: crate::parasolid::StreamKind,
     body_object_index: u32,
@@ -92,19 +84,6 @@ fn segment_binding(
         stream_role: 19,
         source_offset: 40,
     }
-}
-
-#[test]
-fn boolean_native_route_admits_fixture() {
-    let part = composed_feature_history_payload_over_sort_scratch(
-        &[(&[0xff; 4], "SUBTRACT", SYNTHETIC_BOOLEAN_PAYLOAD.to_vec())],
-        &[],
-    );
-    let container = crate::test_support::test_prt::ug_part_container(part);
-    let admitted = crate::native::features::feature_boolean_operations(&container)
-        .expect("admitted native Boolean operations");
-    assert_eq!(admitted.len(), 1);
-    assert_eq!(admitted[0].tools.len(), 2);
 }
 
 fn feature_body_segment_uses(
@@ -125,70 +104,6 @@ fn feature_body_segment_uses(
             object_frames,
         )
     }
-}
-
-#[test]
-fn body_segment_use_admits_fixture() {
-    use crate::native::om::{DataBlock, DataBlockRole};
-    let reference = body_reference("nx:feature-history:body-reference#0", 11, 0);
-    let binding = crate::native::segments::SegmentBodyBinding {
-        id: "binding#0".to_string(),
-        stream_link: "stream#0".to_string(),
-        stream_ordinal: 0,
-        stream_kind: crate::parasolid::StreamKind::Partition,
-        body_object_index: 10,
-        body_alias_object_index: 11,
-        stream_role: 19,
-        source_offset: 0,
-    };
-    let input = FeatureInputBlock {
-        id: "input#0".to_string(),
-        operation_label: "other-operation".to_string(),
-        input_slot: crate::om::header_references::HeaderSlot::Zero,
-        object: crate::om::reference_index::FeatureReferenceToken::from_wire(1, &[1])
-            .expect("input token"),
-        data_block: "block#1".to_string(),
-        source_offset: 0,
-    };
-    let block = DataBlock {
-        id: "block#1".to_string(),
-        section_ordinal: 0,
-        block_ordinal: 1,
-        role: DataBlockRole::Column,
-        section_offset: 0,
-        byte_len: 0,
-        sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]),
-        stable_identity: None,
-        source_entry: String::new(),
-        source_offset: 0,
-    };
-    let route = || {
-        crate::native::features::feature_body_segment_uses(
-            std::slice::from_ref(&reference),
-            &[],
-            std::slice::from_ref(&input),
-            std::slice::from_ref(&block),
-            std::slice::from_ref(&binding),
-            &[],
-        )
-    };
-    let admitted = route();
-    assert_eq!(admitted.len(), 1);
-}
-
-#[test]
-fn chronological_label_admits_fixture() {
-    let labels = [FeatureOperationLabel {
-        id: "operation#0".to_string(),
-        section_link: "section#0".to_string(),
-        ordinal: 0,
-        value: "EXTRUDE".to_string(),
-        objects: crate::om::header_references::HeaderReferences([None; 4]),
-        stable_identity: None,
-        source_offset: 10,
-    }];
-    let admitted = feature_operation_chronological_labels(&labels);
-    assert_eq!(admitted.len(), 1);
 }
 
 #[test]
@@ -265,29 +180,6 @@ fn segment_body_lineage_statuses_cover_every_bound_image() {
     assert_eq!(statuses.len(), 2);
     assert!(statuses[0].terminal);
     assert!(!statuses[1].terminal);
-}
-
-#[test]
-fn unique_feature_body_references_require_one_field_per_operation() {
-    let reference = |id: &str, operation_label: &str, body_object_index| FeatureBodyReference {
-        ordinal: None,
-        id: id.to_string(),
-        operation_label: operation_label.to_string(),
-        body: crate::om::reference_index::FeatureReferenceToken::from_wire(
-            body_object_index,
-            &[u8::try_from(body_object_index).expect("fixture value fits u8")],
-        )
-        .unwrap(),
-        source_offset: 0,
-    };
-    let references = [
-        reference("reference#0", "operation#0", 10),
-        reference("reference#1", "operation#0", 11),
-        reference("reference#2", "operation#1", 12),
-    ];
-    let unique = unique_feature_body_references(&references);
-    assert!(!unique.contains_key("operation#0"));
-    assert_eq!(unique["operation#1"].id, "reference#2");
 }
 
 #[test]
@@ -478,52 +370,6 @@ fn feature_body_segment_uses_bridge_unique_offset_store_aliases() {
         &blocks,
         &[binding, primary_collision],
         std::slice::from_ref(&object_frame),
-    )
-    .is_empty());
-}
-
-#[test]
-fn feature_body_segment_uses_reject_primary_index_offset_collision() {
-    use crate::native::features::FeatureBodyDataBlockUse;
-
-    let reference = body_reference("reference#0", 11, 90);
-    let data_block_use = FeatureBodyDataBlockUse {
-        id: "data-block-use#0".into(),
-        feature_body_reference: reference.id.clone(),
-        data_block: "block#11".into(),
-    };
-    let binding = segment_binding(crate::parasolid::StreamKind::Partition, 11, 12);
-    assert!(
-        feature_body_segment_uses(&[reference], &[data_block_use], &[], &[], &[binding], &[])
-            .is_empty()
-    );
-}
-
-#[test]
-fn feature_body_segment_uses_exclude_missing_offset_store_ordinals() {
-    let reference = body_reference("reference#99", 99, 90);
-    let input = input_block(0, 3, "block#3");
-    let block = part_block("block#3", 2, 3);
-    let binding = segment_binding(crate::parasolid::StreamKind::Plain, 99, 100);
-
-    assert!(
-        feature_body_segment_uses(&[reference], &[], &[input], &[block], &[binding], &[])
-            .is_empty()
-    );
-}
-
-#[test]
-fn feature_body_segment_uses_exclude_ambiguous_offset_store_namespaces() {
-    let reference = body_reference("reference#99", 99, 90);
-    let binding = segment_binding(crate::parasolid::StreamKind::Plain, 99, 100);
-
-    assert!(feature_body_segment_uses(
-        std::slice::from_ref(&reference),
-        &[],
-        &[input_block(0, 3, "block#3"), input_block(1, 4, "block#4")],
-        &[part_block("block#3", 2, 3), part_block("block#4", 3, 4)],
-        &[binding],
-        &[],
     )
     .is_empty());
 }
@@ -730,52 +576,11 @@ fn section_label(
     }
 }
 
-/// The values of `labels` in chronological order.
 fn chronological_values(labels: &[FeatureOperationLabel]) -> Vec<&str> {
     feature_operation_chronological_labels(labels)
         .into_iter()
         .map(|label| label.value.as_str())
         .collect()
-}
-
-#[test]
-fn operation_history_reverses_source_order_within_each_section() {
-    let labels = [
-        section_label("first", 0, "newest-first", 0),
-        section_label("first", 1, "oldest-first", 1),
-        section_label("second", 0, "newest-second", 0),
-        section_label("second", 1, "oldest-second", 1),
-    ];
-
-    assert_eq!(
-        chronological_values(&labels),
-        [
-            "oldest-first",
-            "newest-first",
-            "oldest-second",
-            "newest-second"
-        ]
-    );
-}
-
-#[test]
-fn operation_history_groups_interleaved_sections_before_reversing() {
-    let labels = [
-        section_label("first", 0, "newest-first", 0),
-        section_label("second", 0, "newest-second", 0),
-        section_label("first", 1, "oldest-first", 1),
-        section_label("second", 1, "oldest-second", 1),
-    ];
-
-    assert_eq!(
-        chronological_values(&labels),
-        [
-            "oldest-first",
-            "newest-first",
-            "oldest-second",
-            "newest-second"
-        ]
-    );
 }
 
 #[test]

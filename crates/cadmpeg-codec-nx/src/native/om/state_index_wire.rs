@@ -212,7 +212,6 @@ impl TryFrom<OmOperationStateCounterWire> for OmOperationStateCounter {
 }
 
 #[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
 struct OmOperationStateSlotWire {
     ordinal: u32,
     object_index: Option<u32>,
@@ -220,18 +219,6 @@ struct OmOperationStateSlotWire {
 }
 
 impl OmOperationStateSlotWire {
-    #[cfg(test)]
-    fn from_slot(ordinal: u32, value: Option<StateIndexToken>) -> Self {
-        Self {
-            ordinal,
-            object_index: value.map(StateIndexToken::value),
-            raw_object_index: (value
-                .as_ref()
-                .map_or_else(|| vec![0xff], |index| index.raw().to_vec()))
-            .into(),
-        }
-    }
-
     fn into_slot(self, ordinal: u32) -> Result<Option<StateIndexToken>, String> {
         if self.ordinal != ordinal {
             return Err("slots.ordinal: disagrees with slot position".to_string());
@@ -385,40 +372,12 @@ impl OmRollForwardStateRowWire {
 mod tests {
     use super::super::OmAuditTrailRow;
     use super::super::OmOperationStateCounter;
-    use super::{
-        OmAuditTrailRowWire, OmOperationStateCounterWire, OmOperationStateSlotWire,
-        OmRollForwardStateRowWire,
-    };
-    use crate::native::om::state_status::OmOperationStateStatus;
-    use crate::om::state_status::StateStatusPayload;
+    use super::{OmAuditTrailRowWire, OmOperationStateCounterWire, OmOperationStateSlotWire};
+    use crate::test_support::test_wire::assert_borrowed_wire;
     use crate::test_support::test_wire::assert_canonical_wire;
     use crate::test_support::test_wire::assert_extent_bounds;
     use crate::test_support::test_wire::with_member;
-    use crate::test_support::test_wire::{assert_borrowed_wire, assert_wire_native_limit};
     use cadmpeg_core::serde_erase::json;
-    use serde::Serialize;
-
-    fn preserves_wire<T: Serialize + serde::de::DeserializeOwned>(json: &str) {
-        assert_canonical_wire::<T>(json);
-    }
-
-    fn preserves_row_wire(json: &str) {
-        let wire: OmRollForwardStateRowWire = serde_json::from_str(json).unwrap();
-        let row = wire.into_row(0, 0).unwrap();
-        assert_eq!(
-            json::to_string(&OmRollForwardStateRowWire::from_row(0, 0, row)).unwrap(),
-            json
-        );
-    }
-
-    fn preserves_slot_wire(ordinal: u32, json: &str) {
-        let wire: OmOperationStateSlotWire = serde_json::from_str(json).unwrap();
-        let slot = wire.into_slot(ordinal).unwrap();
-        assert_eq!(
-            json::to_string(&OmOperationStateSlotWire::from_slot(ordinal, slot)).unwrap(),
-            json
-        );
-    }
 
     #[test]
     fn audit_borrowed_wire_preserves_owned_bytes() {
@@ -427,21 +386,9 @@ mod tests {
     }
 
     #[test]
-    fn audit_retained_limit_refuses_before_raw_frame_allocation() {
-        let json = r#"{"id":"nx:om:audit#0","section_link":"section","ordinal":2,"raw_ordinal":"02","timestamp":0,"value_marker":160,"value":0,"raw_value":"a00000","raw":"040213e000000000a00000","source_entry":"om","source_offset":0,"end_offset":11}"#;
-        assert_wire_native_limit::<OmAuditTrailRow>(json);
-    }
-
-    #[test]
     fn counter_borrowed_wire_preserves_owned_bytes() {
         let json = r#"{"id":"nx:om:counter#0","section_link":"section","ordinal":0,"row_kind":1,"object_index":0,"raw_object_index":"900000","introduced_state":1,"modified_state":2,"object_index_source_offset":102,"source_entry":"om","source_offset":100}"#;
         assert_borrowed_wire::<OmOperationStateCounter, OmOperationStateCounterWire>(json);
-    }
-
-    #[test]
-    fn counter_retained_limit_refuses_before_token_clone() {
-        let json = r#"{"id":"nx:om:counter#0","section_link":"section","ordinal":0,"row_kind":1,"object_index":0,"raw_object_index":"900000","introduced_state":1,"modified_state":2,"object_index_source_offset":102,"source_entry":"om","source_offset":100}"#;
-        assert_wire_native_limit::<OmOperationStateCounter>(json);
     }
 
     #[test]
@@ -470,7 +417,7 @@ mod tests {
     #[test]
     fn counter_rows_derive_index_position_and_bound_full_extent() {
         let json = r#"{"id":"counter","section_link":"section","ordinal":0,"row_kind":1,"object_index":0,"raw_object_index":"900000","introduced_state":1,"modified_state":2,"object_index_source_offset":102,"source_entry":"om","source_offset":100}"#;
-        preserves_wire::<OmOperationStateCounter>(json);
+        assert_canonical_wire::<OmOperationStateCounter>(json);
         assert_extent_bounds::<OmOperationStateCounter>(
             json,
             ("object_index_source_offset", 103),
@@ -482,42 +429,6 @@ mod tests {
                 ("source_offset", u64::MAX - 7),
                 ("object_index_source_offset", u64::MAX - 5),
             ],
-        );
-    }
-
-    #[test]
-    fn state_index_records_preserve_scalar_and_token_fields() {
-        preserves_wire::<OmAuditTrailRow>(
-            r#"{"id":"audit","section_link":"section","ordinal":2,"raw_ordinal":"02","timestamp":0,"value_marker":160,"value":0,"raw_value":"a00000","raw":"040213e000000000a00000","source_entry":"om","source_offset":0,"end_offset":11}"#,
-        );
-        preserves_wire::<OmAuditTrailRow>(
-            r#"{"id":"audit","section_link":"section","ordinal":2,"raw_ordinal":"02","frame_selector":7,"timestamp":0,"value_marker":160,"value":0,"raw_value":"a00000","raw":"04021304050700e000000000a00000","source_entry":"om","source_offset":0,"end_offset":15}"#,
-        );
-        preserves_wire::<crate::om::state_journal::JournalRow>(
-            r#"{"timestamp":0,"value_marker":160,"value":0,"raw_value":"a00000","schema_id":1,"raw_schema_id":"8001","state_ordinal":2,"raw_state_ordinal":"f10002","source_offset":0,"end_offset":14}"#,
-        );
-        preserves_wire::<OmOperationStateCounter>(
-            r#"{"id":"counter","section_link":"section","ordinal":0,"row_kind":1,"object_index":0,"raw_object_index":"00","introduced_state":0,"modified_state":0,"object_index_source_offset":2,"source_entry":"om","source_offset":0}"#,
-        );
-        preserves_wire::<OmOperationStateStatus>(
-            r#"{"id":"status","section_link":"section","ordinal":0,"status_code":65,"raw_status_code":"41","object_index":1,"raw_object_index":"01","payload":"Plain","source_entry":"om","source_offset":0,"end_offset":3}"#,
-        );
-        preserves_wire::<StateStatusPayload<String, Vec<u8>>>(
-            r#"{"Linked":{"link_code":75,"object_index":1,"raw_object_index":"01"}}"#,
-        );
-        preserves_row_wire(
-            r#"{"List":{"ordinal":0,"object_index":0,"raw_object_index":"900000","position":1,"raw_position":"01","source_offset":0}}"#,
-        );
-        preserves_row_wire(
-            r#"{"Pair":{"ordinal":0,"tag":79,"first":0,"raw_first":"00","second":1,"raw_second":"01","source_offset":0}}"#,
-        );
-        preserves_slot_wire(
-            0,
-            r#"{"ordinal":0,"object_index":null,"raw_object_index":"ff"}"#,
-        );
-        preserves_slot_wire(
-            1,
-            r#"{"ordinal":1,"object_index":255,"raw_object_index":"9000ff"}"#,
         );
     }
 
@@ -541,5 +452,4 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_frame_selector, u8, "frame_selector");

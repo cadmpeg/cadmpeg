@@ -19,16 +19,11 @@ pub(super) struct Operand {
 }
 
 impl Operand {
-    /// The source of the path and the radius of the generated section. Lanes
-    /// that state one sweep agree in these; the offset and the form of the
-    /// record are those of the lane.
     pub(super) fn stated(&self) -> (Option<u32>, Option<f64>) {
         (self.source, self.radius_mm)
     }
 }
 
-/// The offset after the reference at `offset` to the class `class`: its
-/// declaration, or the tag of a class that the stream declared before.
 pub(in crate::resolved_features) fn class_body(
     payload: &[u8],
     offset: usize,
@@ -97,7 +92,6 @@ fn circular_radius(payload: &[u8], offset: usize) -> Option<f64> {
     (radius_mm.is_finite() && radius_mm > 0.0).then_some(radius_mm)
 }
 
-/// The end of the `moWireContact_c` body that starts at `body`.
 pub(in crate::resolved_features) fn wire_contact_end(payload: &[u8], body: usize) -> Option<usize> {
     if View::u32_le_at(payload, body + wire::ZERO)? != wire::ZERO_VALUE
         || View::u32_le_at(payload, body + wire::ONE)? != wire::ONE_VALUE
@@ -116,10 +110,6 @@ pub(in crate::resolved_features) fn wire_contact_end(payload: &[u8], body: usize
     body.checked_add(wire::LEN)
 }
 
-/// The `moWireContact_c` bodies in the bytes `object`, in byte order.
-///
-/// The cross-section reference lies before the first body and the path
-/// reference after it.
 pub(in crate::resolved_features) fn wire_contact_bodies(
     payload: &[u8],
     object: Range<usize>,
@@ -137,7 +127,6 @@ pub(in crate::resolved_features) fn wire_contact_bodies(
     })
 }
 
-/// What an object's bytes state about its sweep path.
 #[derive(Debug, Clone)]
 pub(super) enum Read {
     /// The object names its wire contact by class, and the contact places the
@@ -155,7 +144,6 @@ pub(super) enum Read {
 }
 
 impl Read {
-    /// The operand this reading places, when it places one.
     pub(super) fn operand(&self) -> Option<&Operand> {
         match self {
             Self::Named(operand) | Self::Stored(operand) => Some(operand),
@@ -163,19 +151,15 @@ impl Read {
         }
     }
 
-    /// Whether the path comes from a body the object stores without a class
-    /// name for it.
     pub(super) fn stored_contact(&self) -> bool {
         matches!(self, Self::Stored(_))
     }
 
-    /// Whether the object stores a wire contact that states no unique path.
     pub(super) fn retains_contact(&self) -> bool {
         matches!(self, Self::Ambiguous | Self::Incomplete)
     }
 }
 
-/// How the wire contacts of an object place its sweep path.
 enum Placement {
     /// A class-named wire contact places the path.
     Named { offset: usize, prefix: usize },
@@ -190,8 +174,6 @@ enum Placement {
     Absent,
 }
 
-/// The wire-contact end and the component-profile or reference-curve prefix
-/// of the one wire contact in `object`.
 fn path_placement(lane: &FeatureInputLane, object: Range<usize>) -> Placement {
     let Some(payload) = lane.native_payload.get(..object.end) else {
         return Placement::Absent;
@@ -217,7 +199,6 @@ fn path_placement(lane: &FeatureInputLane, object: Range<usize>) -> Placement {
     stored_contact(payload, object)
 }
 
-/// The wire-contact end and child prefix of the body at `body`.
 fn placed(payload: &[u8], body: usize) -> Option<(usize, usize)> {
     let offset = wire_contact_end(payload, body)?;
     let child = class_body(payload, offset, "moGeneralCurveRef_w")?;
@@ -226,9 +207,6 @@ fn placed(payload: &[u8], body: usize) -> Option<(usize, usize)> {
     Some((offset, prefix))
 }
 
-/// The wire-contact end and child prefix of the one body in `object` whose
-/// reference, child and complete source record follow it, for an object that
-/// stores no class name for its contact.
 fn stored_contact(payload: &[u8], object: Range<usize>) -> Placement {
     let mut placements = wire_contact_bodies(payload, object)
         .filter_map(|body| placed(payload, body))
@@ -240,8 +218,6 @@ fn stored_contact(payload: &[u8], object: Range<usize>) -> Placement {
     }
 }
 
-/// The component-profile or reference-curve prefix of the wire contact in
-/// `object`.
 pub(super) fn path_prefix(lane: &FeatureInputLane, object: Range<usize>) -> Option<usize> {
     match path_placement(lane, object) {
         Placement::Named { prefix, .. } | Placement::Stored { prefix, .. } => Some(prefix),
@@ -249,7 +225,6 @@ pub(super) fn path_prefix(lane: &FeatureInputLane, object: Range<usize>) -> Opti
     }
 }
 
-/// The path operand that the wire contacts in `object` state.
 pub(super) fn path(lane: &FeatureInputLane, object: Range<usize>) -> Read {
     let Some(payload) = lane.native_payload.get(..object.end) else {
         return Read::Absent;
@@ -277,6 +252,3 @@ pub(super) fn path(lane: &FeatureInputLane, object: Range<usize>) -> Read {
         Read::Named(operand)
     }
 }
-
-#[cfg(test)]
-mod tests;

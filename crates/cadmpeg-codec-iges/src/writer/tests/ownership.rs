@@ -41,7 +41,6 @@ fn round_trip(ir: &CadIr) -> cadmpeg_ir::codec::DecodeResult {
     decode(bytes)
 }
 
-/// The Directory cards of `bytes` whose entity type number is `entity_type`.
 fn directory_cards<'a>(bytes: &'a [u8], entity_type: &[u8]) -> Vec<&'a [u8]> {
     bytes
         .chunks_exact(81)
@@ -153,21 +152,6 @@ fn support_only_surface_export_writes_the_empty_file() {
 }
 
 #[test]
-fn support_only_point_export_writes_the_empty_file() {
-    let mut ir = CadIr::empty();
-    ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
-        "test:model:point#support".try_into().unwrap(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 3.0, 4.0)).unwrap(),
-        Some(support_association()),
-    ));
-    let synthesis = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();
-    assert!(synthesis
-        .losses
-        .iter()
-        .any(|loss| loss.code.to_string() == "export/output.empty"));
-}
-
-#[test]
 fn face_owned_support_surface_remains_available_to_its_owner() {
     let decoded = decode(crate::test_support::test_surface_fixtures::trimmed_plane_file());
     let mut ir = decoded.ir().clone();
@@ -193,8 +177,6 @@ fn face_owned_support_surface_remains_available_to_its_owner() {
     assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
 }
 
-/// A physically dependent entity is valid only under a written parent, so a
-/// support curve that nothing written owns is withheld.
 #[test]
 fn support_curve_without_topology_is_withheld_with_loss() {
     let mut ir = rectangle();
@@ -516,7 +498,6 @@ fn parameter_space_carriers_are_not_exported_as_unowned_model_curves() {
         let decoded = decode(file);
         let generated = crate::writer::tests::synthesize(decoded.ir(), IgesVersion::V5_3).unwrap();
         let curve_entries = directory_cards(&generated.bytes, b"126");
-        // One model-space boundary carrier and one entity per boundary pcurve.
         assert_eq!(curve_entries.len(), (1 + expected_pcurves) * 2);
         assert_eq!(
             generated

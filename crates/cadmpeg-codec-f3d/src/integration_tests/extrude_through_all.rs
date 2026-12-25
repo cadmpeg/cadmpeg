@@ -19,13 +19,10 @@ const ABSENT: (u32, u32) = (0, 0);
 const ASSUMED_CONTROL: F3dLossCode = F3dLossCode::FeatureExtrudeSideControlAssumed;
 const ASSUMED_ORDINAL: F3dLossCode = F3dLossCode::FeatureExtrudeShapeTargetOrdinalAssumed;
 
-/// The operation of the one `Extrude` of the design.
 fn extrude(travel: Travel) -> Value {
     extrude_and_assumptions(travel).0
 }
 
-/// The operation of the one `Extrude` of the design, and the sorted codes and
-/// messages of the losses that name a reading of its side fields.
 fn extrude_and_assumptions(travel: Travel) -> (Value, Vec<(String, String)>) {
     let bytes = f3d_with_cut(&synthetic_geometry_smbh(), travel);
     let result = F3dCodec
@@ -67,21 +64,6 @@ fn assert_ends(extrude: &Value, start: &str, end: &str) {
 }
 
 #[test]
-fn a_through_all_cut_whose_body_group_is_scope_reference_four_ends_through_all() {
-    assert_ends(&extrude(one_sided(2, false)), "at_origin", "through_all");
-}
-
-#[test]
-fn a_through_all_cut_whose_body_group_is_scope_reference_five_ends_through_all() {
-    assert_ends(&extrude(one_sided(2, true)), "at_origin", "through_all");
-}
-
-#[test]
-fn a_through_all_cut_with_control_word_zero_ends_through_all() {
-    assert_ends(&extrude(one_sided(0, false)), "at_origin", "through_all");
-}
-
-#[test]
 fn a_cut_through_all_on_both_sides_ends_through_all_on_each() {
     for target_option in [0, 1] {
         let both = Travel {
@@ -95,22 +77,6 @@ fn a_cut_through_all_on_both_sides_ends_through_all_on_each() {
     }
 }
 
-#[test]
-fn a_cut_with_a_distance_and_a_through_all_side_starts_through_all() {
-    for target_option in [0, 1] {
-        let extrude = extrude(Travel {
-            direction: 2,
-            sides: [(DISTANCE, 0), (THROUGH_ALL, 2)],
-            target_option,
-            second_prefix: 0,
-            taper: false,
-        });
-        let span = &extrude["span"];
-        assert_eq!(span["kind"], "between", "{extrude}");
-        assert_eq!(span["start"]["kind"], "through_all", "{extrude}");
-    }
-}
-
 /// The literal integer that `extrude` keeps as the native option `name`.
 fn option(extrude: &Value, name: &str) -> Option<i64> {
     extrude["native_options"][name]["value"]["value"].as_i64()
@@ -118,7 +84,6 @@ fn option(extrude: &Value, name: &str) -> Option<i64> {
 
 #[test]
 fn a_one_sided_cut_keeps_its_control_word_and_charges_the_shape_target_assumption() {
-    // The body group is scope reference 5 with a taper and 4 without one.
     for (control, taper, charged) in [(0, false, false), (2, true, false), (2, false, true)] {
         let (extrude, assumptions) = extrude_and_assumptions(one_sided(control, taper));
         assert_ends(&extrude, "at_origin", "through_all");

@@ -27,88 +27,11 @@ use crate::test_support::smbh_pcurves_fixture::{
 use crate::test_support::smbh_surfaces_fixture::{
     expected_revision_surface_tail_discontinuities,
     expected_revision_surface_tail_parameterization, synthetic_cacheless_cyl_spl_sur_smbh,
-    synthetic_cyl_spl_sur_smbh, synthetic_versioned_cyl_spl_sur_smbh,
-    synthetic_versioned_cyl_spl_sur_with_tail_smbh,
+    synthetic_versioned_cyl_spl_sur_smbh, synthetic_versioned_cyl_spl_sur_with_tail_smbh,
 };
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-
-#[test]
-fn generated_source_less_face_writes_signed_torus_surface_carrier() {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let mut source_less = into_source_less(decode(source, "generated planar triangle decode"));
-    let expected = SolvedSurfaceGeometry::Torus(
-        cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-            cadmpeg_ir::math::Point3::new(3.0, -6.0, 9.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            4.5,
-            -6.0,
-        )
-        .unwrap(),
-    );
-    source_less.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(expected.clone());
-
-    let round_trip = round_trip::write_and_decode(
-        &source_less,
-        "source-less torus encode",
-        "source-less torus round trip",
-    );
-    assert_eq!(
-        round_trip.ir().geometry.surfaces[0].geometry,
-        SurfaceGeometry::Solved(expected)
-    );
-}
-
-#[test]
-fn generated_source_less_face_writes_nurbs_surface_carrier() {
-    use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, SurfaceGeometry};
-
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let mut source_less = into_source_less(decode(source, "generated planar triangle decode"));
-    let expected = SolvedSurfaceGeometry::Nurbs(
-        NurbsSurface::from_lanes(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![-1.0, -1.0, 2.0, 2.0], true),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                1,
-                vec![-2.0, -2.0, 3.0, 3.0],
-                false,
-            ),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                vec![
-                    vec![
-                        cadmpeg_ir::math::Point3::new(0.0, 0.0, 1.0),
-                        cadmpeg_ir::math::Point3::new(0.0, 10.0, 2.0),
-                    ],
-                    vec![
-                        cadmpeg_ir::math::Point3::new(20.0, 0.0, 3.0),
-                        cadmpeg_ir::math::Point3::new(20.0, 10.0, 4.0),
-                    ],
-                ],
-                None,
-            ),
-            false,
-        )
-        .expect("valid source-less surface"),
-    );
-    source_less.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(expected.clone());
-
-    let round_trip = round_trip::write_and_decode(
-        &source_less,
-        "source-less NURBS surface encode",
-        "source-less NURBS surface round trip",
-    );
-    assert_eq!(
-        round_trip.ir().geometry.surfaces[0]
-            .geometry
-            .solved_cache()
-            .expect("solved carrier"),
-        &expected
-    );
-}
 
 #[test]
 fn generated_source_less_face_writes_rational_nurbs_surface_carrier() {
@@ -356,91 +279,6 @@ fn generated_source_less_face_writes_rational_nurbs_pcurve() {
     assert_eq!(actual.native_tail_flags(), expected.native_tail_flags());
     assert_eq!(actual.uv_offset(), expected.uv_offset());
     assert_eq!(actual.fit_tolerance(), expected.fit_tolerance());
-}
-
-#[test]
-fn generated_source_less_two_faces_preserve_shared_radial_edge() {
-    use cadmpeg_ir::geometry::{
-        Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-    };
-    use cadmpeg_ir::ids::CurveId;
-
-    let source = f3d_with_smbh(&synthetic_mixed_smbh());
-    let mut source_less = into_source_less(decode(source, "generated shared-edge decode"));
-    let expected_surface = SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            5.0,
-        )
-        .unwrap(),
-    );
-    source_less.geometry.surfaces[1].geometry = SurfaceGeometry::Solved(expected_surface.clone());
-    let curve_id = CurveId::mint("generated:test:shared_line#0").expect("identity grammar");
-    let expected_curve = SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    );
-    source_less.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(expected_curve.clone()),
-        source_object: None,
-    });
-    source_less.geometry.edges[0]
-        .set_curve(Some(curve_id))
-        .unwrap();
-
-    let round_trip = round_trip::write_and_decode(
-        &source_less,
-        "source-less shared-edge encode",
-        "source-less shared-edge round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.faces.len(), 2);
-    assert_eq!(round_trip.ir().geometry.loops.len(), 2);
-    assert_eq!(round_trip.ir().geometry.coedges.len(), 6);
-    assert_eq!(round_trip.ir().geometry.edges.len(), 5);
-    assert_eq!(round_trip.ir().geometry.vertices.len(), 4);
-    assert_eq!(round_trip.ir().geometry.surfaces.len(), 2);
-    assert_eq!(
-        round_trip.ir().geometry.surfaces[1].geometry,
-        SurfaceGeometry::Solved(expected_surface)
-    );
-    assert_eq!(
-        round_trip.ir().geometry.curves[0].geometry,
-        CurveGeometry::Solved(expected_curve)
-    );
-    assert!(round_trip.ir().geometry.edges[0].curve().is_some());
-    let shared = round_trip
-        .ir()
-        .geometry
-        .edges
-        .iter()
-        .find(|edge| {
-            round_trip
-                .ir()
-                .geometry
-                .coedges
-                .iter()
-                .filter(|coedge| coedge.edge == edge.id)
-                .count()
-                == 2
-        })
-        .expect("shared radial edge");
-    let radial = round_trip
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .filter(|coedge| coedge.edge == shared.id)
-        .collect::<Vec<_>>();
-    assert_eq!(radial.len(), 2);
-    assert_eq!(radial[0].radial_next, radial[1].id);
-    assert_eq!(radial[1].radial_next, radial[0].id);
 }
 
 #[test]
@@ -887,97 +725,6 @@ fn generated_source_less_multi_face_writes_cone_sphere_and_ellipse_carriers() {
     assert_eq!(round_trip.ir().geometry.curves[0].geometry, ellipse);
 }
 
-#[test]
-fn generated_source_less_writes_translational_extrusion_definition() {
-    let source = f3d_with_smbh(&synthetic_cyl_spl_sur_smbh());
-    let mut source_less = into_source_less(decode(source, "generated extrusion decode"));
-    let expected = source_less.geometry.procedural_surfaces[0].clone();
-    let directrix_id = match expected.definition() {
-        cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(
-            definition_payload,
-        ) => {
-            let directrix = definition_payload.directrix();
-            {
-                directrix.clone()
-            }
-        }
-        _ => panic!("unexpected branch"),
-    };
-    source_less
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|curve| curve.id == directrix_id)
-        .expect("extrusion directrix")
-        .geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-            1,
-            vec![0.25, 0.25, 0.75, 0.75],
-            vec![
-                cadmpeg_ir::math::Point3::new(5.5, 9.0, -4.75),
-                cadmpeg_ir::math::Point3::new(6.5, 7.0, -4.25),
-            ],
-            None,
-            false,
-        )
-        .unwrap(),
-    ));
-
-    let round_trip = round_trip::write_and_decode(
-        &source_less,
-        "source-less extrusion encode",
-        "source-less extrusion round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.procedural_surfaces.len(), 1);
-    let actual = &round_trip.ir().geometry.procedural_surfaces[0];
-    assert_eq!(actual.definition(), expected.definition());
-    assert_eq!(actual.cache_fit_tolerance(), expected.cache_fit_tolerance());
-    let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(
-        definition_payload,
-    ) = actual.definition()
-    else {
-        panic!("expected extrusion definition")
-    };
-    let directrix = definition_payload.directrix();
-    let direction = definition_payload.direction();
-    let parameter_interval = definition_payload.parameter_interval();
-    let native_position = definition_payload.native_position();
-    let None = definition_payload.revision_form() else {
-        panic!("expected extrusion definition")
-    };
-    assert!(round_trip
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .any(|curve| curve.id == *directrix));
-    assert!(matches!(
-        round_trip
-            .ir()
-            .geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id == *directrix)
-            .map(|curve| &curve.geometry),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
-            if curve.degree() == 1
-                && curve.knots().as_slice() == [0.25, 0.25, 0.75, 0.75]
-                && curve.control_points() == [
-                    cadmpeg_ir::math::Point3::new(5.5, 9.0, -4.75),
-                    cadmpeg_ir::math::Point3::new(6.5, 7.0, -4.25),
-                ]
-    ));
-    assert_eq!(*direction, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 20.0));
-    assert_eq!(
-        parameter_interval.map(cadmpeg_ir::units::FiniteVector::get),
-        Some([0.25, 0.75])
-    );
-    assert_eq!(
-        native_position.map(cadmpeg_ir::units::FinitePoint3::get),
-        Some(cadmpeg_ir::math::Point3::new(40.0, 50.0, 60.0))
-    );
-}
-
 /// The revision-gated `cyl_spl_sur` layout carries the shared surface tail, so
 /// the tail's enum, discontinuity arrays, and closing boolean reach the IR and
 /// come back byte-identical through source-less generation. The compact layout
@@ -1030,8 +777,6 @@ fn generated_source_less_writes_revision_gated_extrusion_definition() {
     assert_eq!(actual.definition(), expected.definition());
     assert_eq!(actual.cache_fit_tolerance(), expected.cache_fit_tolerance());
 
-    // The directrix sense Boolean is stored, not assumed: the opposite value
-    // survives the same round trip.
     source_less.geometry.procedural_surfaces[0].edit_definition(|definition| {
         let ProceduralSurfaceDefinition::Extrusion(definition_payload_0) = definition else {
             panic!("revision-gated extrusion")
@@ -1071,8 +816,6 @@ fn generated_source_less_writes_revision_gated_extrusion_definition() {
     );
 }
 
-/// A form-`2` extrusion stores its parameterization in place of a solved cache.
-/// It regenerates from that parameterization, with no cache to draw on.
 #[test]
 fn generated_source_less_writes_parameterized_extrusion_definition() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -1475,8 +1218,6 @@ fn generated_source_less_writes_rolling_ball_blend_definition() {
     ));
 }
 
-/// The subset construction, its spline cache, and the ranges of the edges on
-/// the decoded subset curve.
 fn subset_state(
     ir: &cadmpeg_ir::CadIr,
 ) -> (

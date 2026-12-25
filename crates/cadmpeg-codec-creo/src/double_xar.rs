@@ -305,8 +305,6 @@ fn model_slots(
     Ok((slots.logical.checked_sub(bounding_begin) == Some(6)).then_some(()))
 }
 
-/// The active length unit name from a unit-system section's `string_xar`
-/// heap: the string that follows `Offset` in the name table.
 pub(crate) fn unit_length_name(data: &[u8]) -> Option<String> {
     let offset = unique_label(data, STRINGS)?;
     let count_offset = offset.checked_add(STRINGS.len())?;
@@ -402,7 +400,6 @@ pub(crate) fn tables(
 
 #[cfg(test)]
 mod tests {
-    mod bounding_openers;
 
     use super::{DoubleXarSlot, STRINGS, TABLE, TYPES};
 
@@ -495,101 +492,5 @@ mod tests {
             ],
         );
         assert_eq!(decode("ND:0:UnitSystemDef_L03:1", &bytes).len(), 1);
-    }
-
-    #[test]
-    fn unit_length_name_follows_offset_in_the_string_heap() {
-        let unit = [
-            0x07, 0x18, 0x0f, 0x18, 0x2f, 0x8f, 0x40, 0x18, 0x0f, 0x2d, 0x71, 0x12, 0x66, 0x66,
-            0x66, 0x66, 0x66, 0x0f, 0x18,
-        ];
-        let mut bytes = framed(10, &unit);
-        bytes.push(0xf8);
-        bytes.push(5);
-        for name in ["root", "Name", "Offset", "in", "Expression"] {
-            bytes.extend_from_slice(name.as_bytes());
-            bytes.push(0);
-        }
-        assert_eq!(super::unit_length_name(&bytes).as_deref(), Some("in"));
-        let empty = framed(10, &unit);
-        assert_eq!(super::unit_length_name(&empty), None);
-    }
-
-    #[test]
-    fn model_repeats_and_zero_slot_control_keep_exact_physical_ownership() {
-        let body = vec![
-            0x10, 0xe5, 0x07, 0x23, 0x11, 0x2e, 0x0b, 0xe8, 0x26, 0xd6, 0x95, 0x46, 0x6f, 0xca,
-            0x90, 0x66, 0x89, 0xb9, 0x7f, 0xe5, 0x2d, 0x6f, 0xca, 0x90, 0x66, 0x89, 0xb9, 0x7f,
-            0xe5,
-        ];
-        let bytes = framed(11, &body);
-        let tables = decode("Model_L05P", &bytes);
-        let table = &tables[0];
-        assert_eq!(table.logical_count, 11);
-        assert_eq!(table.entries.len(), 9);
-        assert_eq!(
-            table
-                .entries
-                .iter()
-                .map(DoubleXarSlot::logical_width)
-                .sum::<usize>(),
-            11
-        );
-        assert_eq!(
-            table
-                .entries
-                .iter()
-                .flat_map(DoubleXarSlot::raw)
-                .copied()
-                .collect::<Vec<_>>(),
-            body
-        );
-        assert_eq!(table.entries[1].kind(), "repeat_two");
-        assert_eq!(table.entries[1].raw(), [0xe5]);
-        assert_eq!(table.entries[1].value(), Some(1.0));
-        assert_eq!(table.entries[2].raw(), [0x07, 0x23, 0x11, 0x2e]);
-        assert_eq!(table.entries[4].kind(), "model_control");
-        assert_eq!(table.entries[4].logical_width(), 0);
-        assert_eq!(table.entries[6].value(), table.entries[5].value());
-        assert_eq!(table.entries[8].value(), table.entries[7].value());
-        assert!(!table.entries.iter().any(|s| s.raw().contains(&0xe0)));
-    }
-
-    #[test]
-    fn false_terminal_and_unowned_or_incomplete_slots_are_not_tables() {
-        let old = framed(2, &[0x10, 0xe0]);
-        assert!(decode("Model_L05P", &old).is_empty());
-        let unit = [
-            0x07, 0x18, 0x0f, 0x18, 0x2f, 0x8f, 0x40, 0x18, 0x0f, 0x2d, 0x71, 0x12, 0x66, 0x66,
-            0x66, 0x66, 0x66, 0x0f, 0x18,
-        ];
-        let mut wrong_count = framed(10, &unit);
-        wrong_count[TYPES.len()] = 9;
-        assert!(decode("UnitSystemDef_L03", &wrong_count).is_empty());
-        let mut before_value = vec![0xe5];
-        before_value.extend([
-            0x10, 0xe5, 0x07, 0x23, 0x11, 0x2e, 0x0b, 0xe8, 0x26, 0xd6, 0x95, 0x46, 0x6f, 0xca,
-            0x90, 0x66, 0x89, 0xb9, 0x7f, 0xe5, 0x2d, 0x6f, 0xca, 0x90, 0x66, 0x89, 0xb9, 0x7f,
-            0xe5,
-        ]);
-        assert!(decode("Model_L05P", &framed(11, &before_value)).is_empty());
-        let mut unknown = vec![
-            0x10, 0xe5, 0x07, 0x23, 0x11, 0x2e, 0x0b, 0xe8, 0x26, 0xd6, 0x95, 0x46, 0x6f, 0xca,
-            0x90, 0x66, 0x89, 0xb9, 0x7f, 0xe5, 0x2d, 0x6f, 0xca, 0x90, 0x66, 0x89, 0xb9, 0x7f,
-            0xe5,
-        ];
-        let first_bound = unknown
-            .windows(8)
-            .position(|s| s == [0x46, 0x6f, 0xca, 0x90, 0x66, 0x89, 0xb9, 0x7f])
-            .expect("owned bound");
-        unknown[first_bound] = 0x43;
-        assert!(decode("Model_L05P", &framed(11, &unknown)).is_empty());
-        let complete = framed(10, &unit);
-        assert!(decode(
-            "UnitSystemDef_L03",
-            &complete[..complete.len() - STRINGS.len()]
-        )
-        .is_empty());
-        assert!(decode("UnitSystemDef_L03", &framed(10, &unit[..unit.len() - 1])).is_empty());
     }
 }

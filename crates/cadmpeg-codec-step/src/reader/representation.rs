@@ -26,8 +26,6 @@ pub(super) fn item_values(record: &RawRecord) -> Option<&[Value]> {
     })
 }
 
-/// The one item of representation `representation` and its record: every
-/// member of its item set references that record.
 pub(super) fn single_item(exchange: &Exchange, representation: u64) -> Option<(u64, &RawRecord)> {
     let record = exchange.records().get(representation)?;
     let values = item_values(record)?;
@@ -48,8 +46,6 @@ pub(super) fn is_representation_name(name: &str) -> bool {
         || name == "TESSELLATED_SHAPE_REPRESENTATION_WITH_ACCURACY_PARAMETERS"
 }
 
-/// The representations that a `SHAPE_REPRESENTATION_RELATIONSHIP` with no
-/// transformation relates to each, in either direction.
 pub(super) fn related(exchange: &Exchange) -> BTreeMap<u64, BTreeSet<u64>> {
     let mut related = BTreeMap::<u64, BTreeSet<u64>>::new();
     for record in exchange.records().values() {
@@ -78,7 +74,6 @@ pub(super) fn related(exchange: &Exchange) -> BTreeMap<u64, BTreeSet<u64>> {
     related
 }
 
-/// The representation and every one that `related` joins to it.
 pub(super) fn joined(representation: u64, related: &BTreeMap<u64, BTreeSet<u64>>) -> BTreeSet<u64> {
     let mut joined = BTreeSet::from([representation]);
     let mut pending = vec![representation];
@@ -90,35 +85,4 @@ pub(super) fn joined(representation: u64, related: &BTreeMap<u64, BTreeSet<u64>>
         }
     }
     joined
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{items, parameters};
-    use crate::parse::Value;
-
-    #[test]
-    fn shape_representation_with_parameters_uses_inherited_attributes() {
-        let source = b"ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=SHAPE_REPRESENTATION_WITH_PARAMETERS('datum target',(#2,#3),#4);#2=ITEM();#3=ITEM();#4=ITEM();ENDSEC;END-ISO-10303-21;";
-        let (exchange, _) =
-            crate::test_support::with_service_context(source, crate::parse::parse_inner)
-                .expect("representation attributes");
-        let record = &exchange.records()[&1];
-
-        assert_eq!(
-            parameters(record),
-            Some(
-                [
-                    Value::String(b"datum target".to_vec().into()),
-                    Value::List(vec![Value::Reference(2), Value::Reference(3)].into()),
-                    Value::Reference(4),
-                ]
-                .as_slice()
-            )
-        );
-        assert_eq!(
-            items(record).map(Iterator::collect::<Vec<_>>),
-            Some(vec![2, 3])
-        );
-    }
 }

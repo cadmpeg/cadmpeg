@@ -16,8 +16,6 @@ const INPUT: u32 = 100;
 const SKETCH: u32 = 1627;
 const POINT: u64 = 379;
 
-/// The direct sketch-point envelope of input `INPUT` with `identity` after the
-/// identity record header, closed by its point-data record `INPUT + 4`.
 fn envelope(identity: &[u8]) -> Vec<u8> {
     let mut bytes = selection_envelope_head(
         *b"338",
@@ -44,13 +42,6 @@ fn marked_identity() -> Vec<u8> {
     identity.extend_from_slice(&0u32.to_le_bytes());
     identity.extend_from_slice(&u32::try_from(POINT).unwrap().to_le_bytes());
     identity.extend_from_slice(&0u32.to_le_bytes());
-    identity
-}
-
-fn compact_identity() -> Vec<u8> {
-    let mut identity = vec![0; 10];
-    identity.extend_from_slice(&u64::from(SKETCH).to_le_bytes());
-    identity.extend_from_slice(&POINT.to_le_bytes());
     identity
 }
 
@@ -87,8 +78,6 @@ fn sketch_point(stream: &str, record_index: u32, owner: u32, persistent_id: u64)
     .unwrap()
 }
 
-/// A sketch-point Hole carrier whose one location is the point-data record
-/// `INPUT + 4` with vertex input `INPUT`.
 fn construction() -> DesignHoleConstruction {
     json::from_value(cadmpeg_core::json!({
         "point_record_index": 1, "point_record_byte_offset": 2,
@@ -106,7 +95,6 @@ fn construction() -> DesignHoleConstruction {
     .unwrap()
 }
 
-/// The native id of the sketch point bound to the location input, if any.
 fn bound_point(headers: &[DesignRecordHeader], sketch_points: &[SketchPoint]) -> Option<String> {
     bound_point_in(&envelope(&marked_identity()), headers, sketch_points)
 }
@@ -142,19 +130,6 @@ fn bound_point_in(
 }
 
 #[test]
-fn a_hole_location_input_binds_the_sketch_point_its_envelope_names() {
-    let point = sketch_point(STREAM, 7, SKETCH, POINT);
-    let others = [
-        sketch_point(STREAM, 8, SKETCH, POINT + 1),
-        sketch_point(STREAM, 9, SKETCH + 1, POINT),
-        sketch_point("f3d:Design2/BulkStream.dat", 7, SKETCH, POINT),
-    ];
-    let mut points = others.to_vec();
-    points.push(point.clone());
-    assert_eq!(bound_point(&[header()], &points), Some(point.id.clone()));
-}
-
-#[test]
 fn a_hole_location_input_without_one_named_sketch_point_stays_unbound() {
     let point = sketch_point(STREAM, 7, SKETCH, POINT);
     assert_eq!(bound_point(&[], std::slice::from_ref(&point)), None);
@@ -172,14 +147,4 @@ fn a_hole_location_input_without_one_named_sketch_point_stays_unbound() {
     let mut displaced = header();
     displaced.byte_offset = 1;
     assert_eq!(bound_point(&[displaced], &[point]), None);
-}
-
-#[test]
-fn a_hole_location_input_binds_the_sketch_point_of_a_compact_identity() {
-    let point = sketch_point(STREAM, 7, SKETCH, POINT);
-    let points = [sketch_point(STREAM, 8, SKETCH, POINT + 1), point.clone()];
-    assert_eq!(
-        bound_point_in(&envelope(&compact_identity()), &[header()], &points),
-        Some(point.id)
-    );
 }

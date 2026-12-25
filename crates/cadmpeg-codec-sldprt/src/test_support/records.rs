@@ -8,8 +8,6 @@ use crate::design_read::nodes::{Node, Role};
 use crate::records::{Feature, FeatureInputClass, FeatureInputLane, FeatureInputName};
 use crate::test_support::history::{bare_feature, bare_lane};
 
-/// The `Feature` element `id` of the history `"history"` at ordinal `0`, with no
-/// tree parent, source id, parameters or content.
 pub(crate) fn history_feature(
     id: &str,
     name: &str,
@@ -24,7 +22,6 @@ pub(crate) fn history_feature(
     }
 }
 
-/// The unsuppressed node `id` of the record `native_ref`, with no references.
 pub(crate) fn feature_node(
     id: FeatureId,
     name: Option<&str>,
@@ -42,7 +39,6 @@ pub(crate) fn feature_node(
     }
 }
 
-/// The feature-input lane `id` of `native_payload`, with no records.
 pub(crate) fn feature_lane(id: &str, native_payload: Vec<u8>) -> FeatureInputLane {
     FeatureInputLane {
         native_payload: native_payload.into(),
@@ -50,8 +46,6 @@ pub(crate) fn feature_lane(id: &str, native_payload: Vec<u8>) -> FeatureInputLan
     }
 }
 
-/// The name `value` of the lane `parent`, at ordinal `0`, with no object
-/// identifier.
 pub(crate) fn input_name(id: &str, parent: &str, offset: u64, value: &str) -> FeatureInputName {
     FeatureInputName {
         id: id.into(),
@@ -63,7 +57,6 @@ pub(crate) fn input_name(id: &str, parent: &str, offset: u64, value: &str) -> Fe
     }
 }
 
-/// The class declaration `name` of the lane `parent`, at ordinal `0`.
 pub(crate) fn input_class(id: &str, parent: &str, offset: u64, name: &str) -> FeatureInputClass {
     FeatureInputClass {
         id: id.into(),

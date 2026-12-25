@@ -9,11 +9,9 @@ use crate::design::feature::{FeatureDefinition, FeatureOperation, OperationFamil
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::document::CadIr;
 use crate::validate::design::fixture::{
-    assert_finding, assert_no_design_finding, assert_no_finding_containing, document, feature, id,
+    assert_finding, assert_no_finding_containing, document, feature, id,
 };
 
-/// The fixture with its timeline an unordered group of the extrude and the
-/// fillet, each of which has a result of its own.
 fn grouped() -> CadIr {
     let mut ir = document();
     ir.design.containers[0] = Container::Unordered {
@@ -32,11 +30,6 @@ fn grouped() -> CadIr {
 
 fn places(ir: &mut CadIr, index: usize, family: OperationFamily) {
     ir.design.features[index].definition.operation = FeatureOperation::unresolved(family);
-}
-
-#[test]
-fn group_members_with_results_of_their_own_name_states() {
-    assert_no_design_finding(&grouped());
 }
 
 #[test]

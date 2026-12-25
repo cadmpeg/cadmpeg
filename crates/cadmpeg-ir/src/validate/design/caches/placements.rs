@@ -27,7 +27,6 @@ use crate::math::Vector3;
 use crate::report::check::Finding;
 use crate::transform::{Transform, Turn};
 
-/// The document's linear and angular tolerances.
 #[derive(Clone, Copy)]
 struct Within {
     linear: f64,
@@ -80,7 +79,6 @@ pub(super) fn check_placements(index: &DesignRecords<'_>, findings: &mut Vec<Fin
     check_containers(index, within, findings);
 }
 
-/// A transformation's `resolved` is its steps composed in order.
 fn check_transformation(
     holder: &str,
     transformation: &Transformation,
@@ -113,8 +111,6 @@ fn check_transformation(
     }
 }
 
-/// The transform of one step, where its values are literal and its
-/// references' constructions state `resolved`.
 fn step_transform(step: &TransformStep) -> Option<Transform> {
     match step {
         TransformStep::Translate {
@@ -162,9 +158,6 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
     }
 }
 
-/// Under `Parent`, `Occurrence.transform` is the placement's `resolved`
-/// composed with `scale` (D56). A placement relative to its own occurrence is
-/// not composed.
 fn check_place(
     holder: &str,
     place: &Place,
@@ -211,10 +204,6 @@ fn check_place(
     }
 }
 
-/// A seed is read where its pick names an occurrence of the scope's own
-/// definition. An opposite-hand result that places another definition is not
-/// checked: that definition's geometry holds the reflection, so its placement
-/// is proper.
 fn check_mirror(
     holder: &str,
     mirror: &MirrorComponents,
@@ -275,9 +264,6 @@ fn check_mirror(
     }
 }
 
-/// An ordered container's `placement` is the `Body.transform` of each body of
-/// the definition its features build, where no occurrence places that
-/// definition and the body states a transform.
 fn check_containers(index: &DesignRecords<'_>, within: Within, findings: &mut Vec<Finding>) {
     let ir = index.ir;
     let placed: BTreeSet<_> = ir.model.occurrences.iter().map(|o| &o.prototype).collect();
@@ -352,7 +338,6 @@ fn translation(by: Vector3) -> Option<Transform> {
     ])
 }
 
-/// A scale with literal factors, applied in the placed definition's own axes.
 fn scale_transform(scale: &ScaleFactors) -> Option<Transform> {
     let [x, y, z] = match scale {
         ScaleFactors::Uniform(factor) => {

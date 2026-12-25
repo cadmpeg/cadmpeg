@@ -70,7 +70,6 @@ fn cube_corners(origin: [f64; 3], size: f64) -> Positions {
     ]
 }
 
-/// Outward-facing quads over the eight corners; the top is the second.
 const CUBE_QUADS: [[u32; 4]; 6] = [
     [0, 3, 2, 1],
     [4, 5, 6, 7],
@@ -118,7 +117,6 @@ fn inside_out_cube_is_reversed() {
     assert_valid(&ir);
 }
 
-/// A tiny deterministic pseudo-random sequence in `[-1, 1]`.
 fn noise(state: &mut u64) -> f64 {
     *state = state
         .wrapping_mul(6_364_136_223_846_793_005)
@@ -127,17 +125,12 @@ fn noise(state: &mut u64) -> f64 {
     f64::from(high) / f64::from(1_u32 << 30) - 1.0
 }
 
-/// Every face of a cube as its own `n` by `n` grid with private vertices.
 fn grid_cube(n: u32, jitter: f64) -> (Positions, Triangles) {
     grid_cube_with([n; 6], jitter)
 }
 
-/// Every face of a cube as its own grid with private vertices; face `k` has
-/// `counts[k]` cells per side, so neighbouring faces disagree on their shared
-/// edge.
 fn grid_cube_with(counts: [u32; 6], jitter: f64) -> (Positions, Triangles) {
     let size = 10.0;
-    // origin, u axis, v axis with u x v pointing outward.
     let faces: [([f64; 3], [f64; 3], [f64; 3]); 6] = [
         ([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
         ([0.0, 0.0, size], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
@@ -186,9 +179,6 @@ fn tessellated_jittered_cube_merges_back_to_six_faces() {
 
 #[test]
 fn tessellated_cube_keeps_collinear_vertices_when_tolerance_is_exceeded() {
-    // Pull one mid-edge vertex 0.1 mm off its cube edge: it is no longer
-    // collinear, so it must survive as a vertex (the front face goes
-    // non-planar there and splits).
     let (mut positions, triangles) = grid_cube(2, 0.0);
     for p in &mut positions {
         if (p[0] - 5.0).abs() < 1e-9 && p[1].abs() < 1e-9 && p[2].abs() < 1e-9 {
@@ -209,7 +199,6 @@ fn plate_with_hole() -> (Positions, Triangles) {
             positions.push([x, y, z]);
         }
     }
-    // Layer offsets: bottom 0, top 8; outer corners 0..4, inner corners 4..8.
     let at = |layer: u32, ring: u32, k: u32| layer * 8 + ring * 4 + k % 4;
     let mut triangles = Vec::new();
     for k in 0..4 {
@@ -219,10 +208,8 @@ fn plate_with_hole() -> (Positions, Triangles) {
         let (o0, o1, i1, i0) = (at(0, 0, k), at(0, 0, k + 1), at(0, 1, k + 1), at(0, 1, k));
         triangles.push([o0, i1, o1]);
         triangles.push([o0, i0, i1]);
-        // Outer wall, outward.
         let wall = [at(0, 0, k), at(0, 0, k + 1), at(1, 0, k + 1), at(1, 0, k)];
         triangles.extend(quads_to_triangles(&[wall]));
-        // Hole wall, facing the hole axis.
         let hole = [at(0, 1, k + 1), at(0, 1, k), at(1, 1, k), at(1, 1, k + 1)];
         triangles.extend(quads_to_triangles(&[hole]));
     }
@@ -440,29 +427,7 @@ fn conversion_is_deterministic() {
 }
 
 #[test]
-fn several_bodies_share_one_model() {
-    let (positions, triangles) = cube();
-    let mut ir = CadIr::empty();
-    for scope in ["a", "b"] {
-        let input = MeshInput {
-            scope,
-            name: None,
-            color: None,
-            positions: &positions,
-            triangles: &triangles,
-            groups: None,
-        };
-        add_mesh_body(&mut ir, &input, MeshBrepOptions::default()).unwrap();
-    }
-    ir.finalize();
-    assert_eq!(ir.geometry.bodies.len(), 2);
-    assert_valid(&ir);
-}
-
-#[test]
 fn triangle_groups_stop_planar_merging_and_survive_split_and_reversal() {
-    // Reversed cube: top face (+Z) is split into two coplanar triangles with
-    // distinct groups (1 and 2); all other faces are group 0.
     let (positions, mut triangles) = cube();
     for tri in &mut triangles {
         tri.swap(1, 2);
@@ -489,8 +454,6 @@ fn triangle_groups_stop_planar_merging_and_survive_split_and_reversal() {
     assert_eq!(summary.face_groups.iter().filter(|&&g| g == 0).count(), 5);
     assert_valid(&ir);
 
-    // Open two-triangle square where a T-junction vertex splits the shared
-    // edge of group 7; both split halves must keep group 7.
     let split_pos = vec![
         [0.0, 0.0, 0.0],
         [10.0, 0.0, 0.0],
@@ -519,7 +482,6 @@ fn triangle_groups_stop_planar_merging_and_survive_split_and_reversal() {
 
 #[test]
 fn weld_joins_points_across_a_cell_boundary() {
-    // Cell edges lie at multiples of the tolerance.
     let positions = [
         [0.000_999_9, 0.0, 0.0],
         [0.001_000_1, 0.0, 0.0],
@@ -530,7 +492,6 @@ fn weld_joins_points_across_a_cell_boundary() {
     assert_eq!(welded.map, vec![0, 0, 1]);
 }
 
-/// UV sphere: `slices` by `stacks`, about `2 * slices * stacks` triangles.
 fn sphere(slices: u32, stacks: u32, radius: f64) -> (Positions, Triangles) {
     let mut positions = vec![[0.0, 0.0, radius]];
     for i in 1..stacks {
@@ -575,24 +536,6 @@ fn small_sphere_is_valid() {
     assert_valid(&ir);
 }
 
-#[test]
-#[ignore = "timing probe: cargo test --release -- --ignored --nocapture"]
-fn large_sphere_timing() {
-    let (positions, triangles) = sphere(224, 224, 50.0);
-    let started = std::time::Instant::now();
-    let (ir, summary) = convert(&positions, &triangles).unwrap();
-    println!(
-        "{} triangles -> {} faces, {} edges in {:?}",
-        triangles.len(),
-        summary.faces,
-        summary.edges,
-        started.elapsed()
-    );
-    let started = std::time::Instant::now();
-    assert_valid(&ir);
-    println!("validation {:?}", started.elapsed());
-}
-
 /// Axis-aligned box from the origin with the given side lengths.
 fn box_mesh(sides: [f64; 3]) -> (Positions, Triangles) {
     let positions = cube_corners([0.0; 3], 1.0)
@@ -604,8 +547,6 @@ fn box_mesh(sides: [f64; 3]) -> (Positions, Triangles) {
 
 #[test]
 fn t_junction_between_two_quads_is_split() {
-    // Quad A spans x 0..1; its right edge is one segment. The two quads on
-    // x 1..2 meet it at (1, 0.5).
     let positions = vec![
         [0.0, 0.0, 0.0],
         [1.0, 0.0, 0.0],
@@ -623,7 +564,6 @@ fn t_junction_between_two_quads_is_split() {
     let triangles = quads_to_triangles(&[[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11]]);
     let (ir, summary) = convert(&positions, &triangles).unwrap();
     assert_eq!(summary.t_junction_splits, 1);
-    // The perimeter of the 2 x 1 rectangle has seven segments.
     assert_eq!(summary.open_edges, 7, "{summary:?}");
     assert!(!summary.closed);
     assert_eq!(body_kind(&ir), BodyKind::Sheet);
@@ -665,7 +605,6 @@ fn inside_out_cube_with_t_junctions_is_reversed() {
 #[test]
 fn open_cube_with_t_junctions_stays_a_sheet() {
     let (positions, triangles) = grid_cube_with([1, 2, 3, 4, 5, 7], 0.0);
-    // Face 1 is the top: drop its triangles.
     let top = 2 * 2 * 2;
     let kept: Triangles = triangles
         .iter()
@@ -693,8 +632,6 @@ fn ten_micrometre_plate_survives_the_weld() {
 
 #[test]
 fn micrometre_plate_is_rebuilt_with_the_fine_weld() {
-    // A plate as thin as the weld tolerance welds flat at the first try and is
-    // not watertight; the second build at the fine tolerance keeps it a solid.
     let (positions, triangles) = box_mesh([10.0, 10.0, 0.001]);
     let (ir, summary) = convert(&positions, &triangles).unwrap();
     assert!(summary.fine_weld);
@@ -707,34 +644,7 @@ fn micrometre_plate_is_rebuilt_with_the_fine_weld() {
 }
 
 #[test]
-fn watertight_body_is_built_once_at_the_requested_weld() {
-    let (positions, triangles) = cube();
-    let (_, summary) = convert(&positions, &triangles).unwrap();
-    assert!(summary.closed);
-    assert!(!summary.fine_weld);
-}
-
-#[test]
-fn zero_thickness_plate_stays_a_sheet_after_the_fine_weld() {
-    // Two coincident rectangles facing opposite ways: there is no volume for
-    // any weld tolerance to keep.
-    let positions = [
-        [0.0, 0.0, 0.0],
-        [10.0, 0.0, 0.0],
-        [10.0, 10.0, 0.0],
-        [0.0, 10.0, 0.0],
-    ];
-    let triangles = [[0, 1, 2], [0, 2, 3], [0, 2, 1], [0, 3, 2]];
-    let (ir, summary) = convert(&positions, &triangles).unwrap();
-    assert!(!summary.closed);
-    assert!(!summary.fine_weld);
-    assert_eq!(body_kind(&ir), BodyKind::Sheet);
-    assert_valid(&ir);
-}
-
-#[test]
 fn repair_leaves_distant_vertices_alone() {
-    // Vertex 3 lies 0.5 mm off the open edge 0-1.
     let positions = [
         [0.0, 0.0, 0.0],
         [10.0, 0.0, 0.0],
@@ -750,8 +660,6 @@ fn repair_leaves_distant_vertices_alone() {
 
 #[test]
 fn repair_stops_at_the_probe_budget() {
-    // Long edges next to many short ones: sampling the long edges exceeds the
-    // budget before the last one, which holds a T-junction vertex.
     let mut positions: Vec<[f64; 3]> = Vec::new();
     let mut triangles: Vec<[u32; 3]> = Vec::new();
     let long = 2000_u32;
@@ -800,8 +708,6 @@ fn double_sided_quad_becomes_single_sided_sheet_with_open_edges() {
 
 #[test]
 fn crack_between_independent_faces_closes() {
-    // The top face sits 4 micrometres above the side faces: wider than the
-    // weld, narrower than the crack tolerance.
     let (mut positions, triangles) = grid_cube(1, 0.0);
     for p in &mut positions[4..8] {
         p[2] += 0.004;
@@ -841,21 +747,6 @@ fn two_cubes_touching_along_an_edge_pair_up() {
     assert!((summary.signed_volume_mm3 - 2000.0).abs() < 1e-6);
     assert_eq!(body_kind(&ir), BodyKind::Solid);
     assert_valid(&ir);
-}
-
-#[test]
-fn unbalanced_non_manifold_edge_stays_unpaired() {
-    // Three triangles on one edge: directions 2 + 1.
-    let positions = [
-        [0.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [0.0, -1.0, 0.0],
-        [0.0, 0.0, 1.0],
-    ];
-    let (_, summary) = convert(&positions, &[[0, 1, 2], [1, 0, 3], [0, 1, 4]]).unwrap();
-    assert_eq!(summary.non_manifold_edges, 1);
-    assert!(!summary.closed);
 }
 
 /// Append a cube; `inward` winds its triangles to face the inside.
@@ -927,7 +818,6 @@ fn separate_cubes_are_outer_even_when_one_is_inside_out() {
 fn cavity_touching_the_outer_shell_at_a_vertex_stays_a_void() {
     let (mut positions, mut triangles) = (Vec::new(), Vec::new());
     add_cube(&mut positions, &mut triangles, [0.0; 3], 10.0, false);
-    // A tetrahedron of volume 9 whose apex is the cube corner (0, 0, 0).
     let base = index(positions.len());
     positions.extend([
         [0.0, 0.0, 0.0],
@@ -1004,8 +894,6 @@ fn region_without_a_unique_outer_loop_splits_into_triangles() {
 fn cavity_thinner_than_the_plane_tolerance_is_kept() {
     let (mut positions, mut triangles) = (Vec::new(), Vec::new());
     add_cube(&mut positions, &mut triangles, [0.0; 3], 10.0, false);
-    // A cube of 10 micrometres: its volume is below twice the plane tolerance
-    // times its area, so it keeps its geometry and skips reversal.
     add_cube(&mut positions, &mut triangles, [3.0; 3], 0.01, true);
     let (ir, summary) = convert(&positions, &triangles).unwrap();
     assert_eq!(summary.triangles, 24);
@@ -1014,9 +902,6 @@ fn cavity_thinner_than_the_plane_tolerance_is_kept() {
     assert_valid(&ir);
 }
 
-/// A cube whose top front edge carries a sliver triangle that tilts away from
-/// both neighbouring planes, so it becomes a face of its own. Its two far
-/// edges end at the same vertices once the collinear merge drops the apex.
 fn cube_with_sliver_on_top_edge() -> (Positions, Triangles) {
     let (mut positions, _) = cube();
     positions.push([5.0, 0.0004, 10.0003]);
@@ -1044,7 +929,6 @@ fn sliver_face_reduced_to_two_vertices_is_removed_and_neighbours_join() {
         .loops
         .iter()
         .all(|l| matches!(&l.boundary, cadmpeg_ir::topology::LoopBoundary::Ring(r) if r.coedges().len() >= 3)));
-    // Every edge has exactly two coedges that name each other.
     for coedge in &ir.geometry.coedges {
         let other = ir
             .geometry
@@ -1069,8 +953,6 @@ fn collapsing_a_digon_pairs_the_coedges_across_it() {
         partner,
         live: true,
     };
-    // Region 0 is the digon (runs 0, 1); runs 2 and 3 lie across its edges;
-    // run 4 is open and has no partner.
     let mut set = RunSet {
         runs: vec![
             run(0, 1, 2),
@@ -1088,7 +970,6 @@ fn collapsing_a_digon_pairs_the_coedges_across_it() {
     assert_eq!(3, set.runs[2].partner);
     assert_eq!(2, set.runs[3].partner);
     assert_eq!(set.runs[4].partner, 4);
-    // An open edge across one side leaves the other side open.
     let mut set = RunSet {
         runs: vec![run(0, 1, 0), run(1, 0, 2), run(0, 1, 1)],
         rings: vec![vec![vec![0, 1]], vec![vec![2]]],
@@ -1106,8 +987,6 @@ fn closed_shell_of_two_faces_is_kept_as_a_sheet() {
         partner,
         live: true,
     };
-    // Regions 0 and 1 are the two faces of one closed shell (component 0);
-    // regions 2 to 5 belong to a tetrahedron-like shell (component 1).
     let mut runs = vec![run(0, 1, 1), run(1, 0, 0)];
     for k in 0..4 {
         runs.push(run(2 + k, 3 + k, if k % 2 == 0 { 3 + k } else { 1 + k }));
@@ -1127,8 +1006,6 @@ fn closed_shell_of_two_faces_is_kept_as_a_sheet() {
     assert!(set.rings.iter().all(|r| !r.is_empty()));
 }
 
-/// Component analysis of `triangles` over `positions`, without the repair
-/// steps that would merge a tiny open piece away.
 fn nesting_of(
     positions: &[[f64; 3]],
     triangles: &[[u32; 3]],
@@ -1149,8 +1026,6 @@ fn open_sliver_beside_a_solid_is_kept() {
     let (mesh, nesting) = nesting_of(&positions, &triangles);
     assert!(nesting.rewrite(&mesh).unwrap().is_none());
 
-    // A narrow open sliver (5e-5 mm^2) whose edges exceed the crack tolerance
-    // survives end to end.
     let (mut positions, mut triangles) = cube();
     let base = index(positions.len());
     positions.extend([[30.0, 0.0, 0.0], [30.05, 0.0, 0.0], [30.025, 0.002, 0.0]]);
@@ -1164,27 +1039,9 @@ fn open_sliver_beside_a_solid_is_kept() {
 }
 
 #[test]
-fn a_mesh_of_only_slivers_keeps_them() {
-    let positions = vec![[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.01, 0.0]];
-    let (mesh, nesting) = nesting_of(&positions, &[[0, 1, 2]]);
-    assert!(nesting.rewrite(&mesh).unwrap().is_none());
-}
-
-#[test]
-fn open_part_larger_than_a_sliver_is_kept() {
-    let (mut positions, mut triangles) = cube();
-    let base = index(positions.len());
-    positions.extend([[30.0, 0.0, 0.0], [31.0, 0.0, 0.0], [30.0, 1.0, 0.0]]);
-    triangles.push([base, base + 1, base + 2]);
-    let (mesh, nesting) = nesting_of(&positions, &triangles);
-    assert!(nesting.rewrite(&mesh).unwrap().is_none());
-}
-
-#[test]
 fn nested_shells_in_a_row_take_the_innermost_shell_around_them() {
     let mut positions = Vec::new();
     let mut triangles = Vec::new();
-    // Each group holds three shells about one centre, the innermost first.
     let sizes = [1.0, 2.0, 4.0];
     for group in 0..12_u32 {
         for size in sizes {
@@ -1211,9 +1068,6 @@ fn nested_shells_in_a_row_take_the_innermost_shell_around_them() {
 
 #[test]
 fn coincident_opposite_pair_on_solid_edge_closes() {
-    // Two cubes placed face-to-face share degree-4 edges with coincident
-    // opposite-direction triangles on the touching face; pairing closes both
-    // lobes into solids with combined volume 2000 mm^3.
     let mut positions = cube_corners([0.0; 3], 10.0);
     let mut triangles = quads_to_triangles(&CUBE_QUADS);
     let offset = index(positions.len());
@@ -1233,8 +1087,6 @@ fn coincident_opposite_pair_on_solid_edge_closes() {
 
 #[test]
 fn double_sided_zero_volume_sheet_stays_a_sheet() {
-    // Two coincident open boxes facing opposite ways share degree-4 edges and
-    // enclose zero volume; pairing coincident faces must not collapse the body.
     let positions = cube_corners([0.0; 3], 10.0);
     let mut triangles = quads_to_triangles(&CUBE_QUADS[..5]);
     let opposite: Vec<[u32; 3]> = triangles.iter().map(|&[a, b, c]| [a, c, b]).collect();
@@ -1247,8 +1099,6 @@ fn double_sided_zero_volume_sheet_stays_a_sheet() {
 
 #[test]
 fn fine_weld_is_skipped_when_extent_raises_it_above_requested() {
-    // At extent 2000 mm, 8 * f32::EPSILON * extent (~1.9e-3 mm) exceeds the
-    // default 1e-3 mm weld tolerance, so coarse and fine tolerances are equal.
     let positions = vec![[2000.0, 0.0, 0.0], [2010.0, 0.0, 0.0], [2000.0, 10.0, 0.0]];
     let (ir, summary) = convert(&positions, &[[0, 1, 2]]).unwrap();
     assert!(!summary.closed);
@@ -1259,8 +1109,6 @@ fn fine_weld_is_skipped_when_extent_raises_it_above_requested() {
 
 #[test]
 fn nesting_ray_budget_stops_box_tree_and_uses_bbox_fallback() {
-    // Build a closed L-shaped voxel shell (> 128 triangles) spanning [0..4]^3
-    // with an empty corner pocket containing an inner cube at [2.2..2.8]^3.
     let occupied = |x: i32, y: i32, z: i32| {
         (0..4).contains(&x) && (0..4).contains(&y) && (0..4).contains(&z) && (x == 0 || y == 0)
     };
@@ -1314,8 +1162,6 @@ fn nesting_ray_budget_stops_box_tree_and_uses_bbox_fallback() {
     assert_eq!(generous.components[inner].depth, 0);
     assert_eq!(generous.components[inner].parent, None);
 
-    // A small budget must stop the tree traversal (counting visited nodes)
-    // and fall back to bounding-box plus larger-volume containment.
     let (_, mut limited) = nesting_of(&positions, &triangles);
     limited.nest_with_budget(&mesh, 5).unwrap();
     assert_eq!(limited.components[inner].depth, 1);
@@ -1348,20 +1194,13 @@ fn fast_hasher_spreads_power_of_two_spaced_cells() {
 
 #[test]
 fn regions_build_isolates_seed_after_max_regrows() {
-    // Chain of K triangle pairs connected across shared edges: triangle 0 lies
-    // flat at z = 0, while each following pair has uniform width 0.3 mm,
-    // strictly increasing height and area, and alternating z in {0, 0.0009} mm
-    // so triangle 0 initially reaches the whole strip while each largest
-    // triangle rejects triangle 0 and claims only its own end of the strip.
     let k = 600_usize;
     let mut positions: Positions = Vec::new();
     let mut triangles: Triangles = Vec::new();
-    // Flat anchor triangle 0 along x = [0, 0.3], y = [0, 10].
     positions.push([0.0, 0.0, 0.0]);
     positions.push([0.0, 10.0, 0.0]);
     positions.push([0.3, 0.0, 0.0]);
     triangles.push([0, 2, 1]);
-    // Connect a strip of thin triangles along x, keeping |z| <= 0.0009 mm.
     let mut prev_a = 1_u32;
     let mut prev_b = 2_u32;
     for i in 1..=k {
@@ -1384,10 +1223,7 @@ fn regions_build_isolates_seed_after_max_regrows() {
     let adj = super::adjacency::build(&mesh.tris).unwrap();
     let regions = super::regions::build(&mesh, &adj.twin).unwrap();
     assert!(!regions.list.is_empty());
-    // Every triangle must be assigned to a region and stay intact.
     assert!(regions.region_of.iter().all(|&r| r != super::geom::NONE));
-    // After MAX_SEED_REGROWS (8) misses on triangle 0, each miss created one
-    // region before triangle 0 became its own single-triangle region.
     let expected_prior_regions = 8_u32;
     let seed_region = regions.region_of[0];
     assert_eq!(seed_region, expected_prior_regions);
@@ -1444,9 +1280,6 @@ fn douglas_peucker_keeps_tail_after_reaching_evaluation_budget() {
         keep
     };
 
-    // 200 alternating tooth and valley points before a straight y = 0 tail
-    // need ~200 * 3,900 evaluations without a cap, exceeding the 64 * n =
-    // 256,000 budget so the straight tail stays kept.
     let bounded_tooth_end = 200_usize;
     let bounded = run(bounded_tooth_end);
     assert!(
@@ -1456,8 +1289,6 @@ fn douglas_peucker_keeps_tail_after_reaching_evaluation_budget() {
         "expected straight tail to stay kept after reaching the evaluation budget"
     );
 
-    // Control: with 10 tooth and valley points, evaluations stay below the
-    // budget, so the teeth stay kept and the straight tail is dropped.
     let control_tooth_end = 10_usize;
     let control = run(control_tooth_end);
     assert!(

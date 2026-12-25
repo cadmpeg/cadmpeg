@@ -25,8 +25,6 @@ use crate::records::feature::path_features::{
 use crate::records::feature::scope::DesignSweepScope;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
-/// The path and the guide rail of the scope, in the order of its reference
-/// table.
 fn paths(source: &mut Source<'_>) -> [Option<OrderedSelection>; 2] {
     let groups = source
         .read
@@ -49,8 +47,6 @@ fn paths(source: &mut Source<'_>) -> [Option<OrderedSelection>; 2] {
     ]
 }
 
-/// Whether the one path group of a sweep is its guide rail: a group that does
-/// not close comes before it, and the profile and the target bodies are read.
 fn rail_alone(operation: DesignExtrudeOperation, source: &Source<'_>) -> bool {
     let groups = source.read.groups(source.scope);
     let mut paths = groups
@@ -65,7 +61,6 @@ fn rail_alone(operation: DesignExtrudeOperation, source: &Source<'_>) -> bool {
         && profile_and_bodies_read(operation, groups.iter().copied())
 }
 
-/// The pair of fractions that the lanes `along` and `against` hold.
 fn extent(along: Lane, against: Lane, source: &Source<'_>) -> PathExtent {
     let fraction = |(value, record): Lane| {
         let value = value.get();
@@ -77,7 +72,6 @@ fn extent(along: Lane, against: Lane, source: &Source<'_>) -> PathExtent {
     }
 }
 
-/// A scalar of a scope and its owner record.
 type Lane = (FiniteReal, u32);
 
 pub(super) fn sweep(
@@ -106,8 +100,6 @@ pub(super) fn sweep(
         read => read,
     };
     let guide = source.group(DesignOperandRole::FACES);
-    // A guide surface form holds the profile selection beside the sketch
-    // record that carries it.
     let carrier = stored.sweep_profile.as_ref();
     let mut profiles = source
         .read
@@ -159,6 +151,19 @@ pub(super) fn sweep(
     if names_rail && rail.is_none() {
         source.unstated("the guide rail");
     }
+    let path_extent = extent(along, against, source);
+    if path_extent.along.is_none() || path_extent.against.is_none() {
+        source.unstated("a fraction of the path");
+    }
+    let rail_extent = turn
+        .filter(|_| rail.is_some())
+        .map(|[along, against, ..]| extent(along, against, source));
+    if rail_extent
+        .as_ref()
+        .is_some_and(|extent| extent.along.is_none() || extent.against.is_none())
+    {
+        source.unstated("a fraction of the guide rail");
+    }
     let angle = |(value, record): Lane, source: &Source<'_>| {
         let value = value.get();
         (value != 0.0).then_some(())?;
@@ -199,10 +204,10 @@ pub(super) fn sweep(
             .into_iter()
             .map(|path| SweepGuide {
                 path,
-                extent: turn.map(|[along, against, ..]| extent(along, against, source)),
+                extent: rail_extent.clone(),
             })
             .collect(),
-        extent: Some(extent(along, against, source)),
+        extent: Some(path_extent),
         placement: None,
         limits: SpineLimits {
             start: None,
@@ -215,7 +220,6 @@ pub(super) fn sweep(
     })))
 }
 
-/// The bodies that the sweep acts on: the members of its one body group.
 fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>) -> Targets {
     source.targets(operation, source.holds_bodies(), |source| {
         let mut groups = source
@@ -229,8 +233,6 @@ fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>) -> Target
     })
 }
 
-/// The scaling law that a guide rail gives the section. Without scaling there
-/// is none.
 fn rail_scaling(scaling: DesignSweepProfileScaling) -> Option<ScalingLaw> {
     match scaling {
         DesignSweepProfileScaling::Scale => Some(ScalingLaw::Native(

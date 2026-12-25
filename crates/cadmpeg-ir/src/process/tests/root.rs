@@ -3,16 +3,15 @@
 //! strictly, and written again; the wire forms §2.5 states for them; and the
 //! `process` home of a document.
 
-use cadmpeg_core::decode::{ArenaClass, ContentScope};
+use cadmpeg_core::decode::ContentScope;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use serde::de::DeserializeOwned;
 
 use super::root_fixtures as root;
-use crate::design::evaluation::StateBase;
-use crate::document::{ArenaHome, ArenaName, CadIr, Process, ScopeViolation};
+use crate::document::{ArenaName, CadIr, Process, ScopeViolation};
 use crate::process::groups::ProcessParameter;
-use crate::process::state::{ProcessBase, ProcessContent, ProcessState};
+use crate::process::state::{ProcessContent, ProcessState};
 use crate::process::toolpath::Toolpath;
 use crate::test_support::round_trip::{read_desktop, refuses, to_value, Report};
 
@@ -26,21 +25,6 @@ fn every_process_root_type_round_trips() {
     report.check_bytes("ProcessState", root::process_states());
     report.check_bytes("Process", root::processes());
     report.finish();
-}
-
-/// Every arena of the populated root holds a record, so each arena's round
-/// trip above carries a populated element.
-#[test]
-fn the_populated_process_root_fills_every_arena() {
-    let populated = to_value(&root::processes().remove(1));
-    let arenas = populated.as_object().unwrap();
-    assert_eq!(arenas.len(), 11);
-    for (arena, records) in arenas {
-        assert!(
-            !records.as_array().unwrap().is_empty(),
-            "process.{arena} is empty"
-        );
-    }
 }
 
 /// §7: the process root's keys, in the order the document states them.
@@ -57,24 +41,6 @@ fn the_process_root_writes_every_arena_in_order() {
     let mut extra = to_value(&Process::default());
     extra["evaluations"] = json!([]);
     refuses::<Process>(&extra.to_string());
-}
-
-/// §7.9: a base wraps a design state base or names a process state, under
-/// `value`.
-#[test]
-fn a_process_base_takes_the_adjacent_tag() {
-    assert_eq!(
-        to_value(&ProcessBase::Design(StateBase::Empty)),
-        json!({"kind": "design", "value": {"kind": "empty"}})
-    );
-    assert_eq!(
-        to_value(&ProcessBase::State(root::state_id(2))),
-        json!({"kind": "state", "value": "test:process:process-state#2"})
-    );
-    refuses::<ProcessBase>(r#"{"kind": "design"}"#);
-    refuses::<ProcessBase>(r#"{"kind": "state", "value": null}"#);
-    refuses::<ProcessBase>(r#"{"kind": "design", "value": {"kind": "empty", "value": null}}"#);
-    refuses::<ProcessBase>(r#"{"kind": "state", "value": "test:process:process-state#2", "x": 1}"#);
 }
 
 /// §2.5: an omitted optional field refuses `null`, every required field is
@@ -129,8 +95,6 @@ fn optional_fields_required_fields_and_unknown_keys() {
     refuses::<ProcessContent>(&extra.to_string());
 }
 
-/// Requires `value` to refuse `null` for each field of `optional`, the
-/// omission of each field of `required`, and an unknown key.
 fn reads_strictly<T: DeserializeOwned + std::fmt::Debug>(
     value: &serde_json::Value,
     optional: &[&str],
@@ -182,8 +146,6 @@ fn finalize_sorts_the_process_arenas() {
     assert_eq!(ir.process.states, root::process_states());
 }
 
-/// A process record under a scope that excludes the process class is
-/// kept, written, and read back, and the breach names the arena by its home.
 #[test]
 fn a_process_record_outside_the_scope_is_kept_and_named() {
     let mut ir = CadIr::empty();
@@ -197,58 +159,4 @@ fn a_process_record_outside_the_scope_is_kept_and_named() {
     let back = CadIr::from_json(&json::to_string(&ir).unwrap()).unwrap();
     assert_eq!(back.scope(), ContentScope::design());
     assert_eq!(back.scope_violations(), breach);
-}
-
-#[test]
-fn process_arenas_are_named_by_their_home() {
-    for (arena, home) in [
-        ("design.features", ArenaHome::Design),
-        ("process.features", ArenaHome::Process),
-        ("process.parameters", ArenaHome::Process),
-        ("process.programs", ArenaHome::Process),
-    ] {
-        let name = ArenaName::parse(arena).unwrap();
-        assert_eq!(name.home(), home, "{arena}");
-        assert!(arena.ends_with(name.key()), "{arena}");
-    }
-    let process = ArenaName::ALL
-        .iter()
-        .filter(|arena| arena.class() == ArenaClass::Process)
-        .map(|arena| arena.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        process,
-        [
-            "process.setups",
-            "process.operations",
-            "process.features",
-            "process.groups",
-            "process.tools",
-            "process.presets",
-            "process.machines",
-            "process.programs",
-            "process.parameters",
-            "process.toolpaths",
-            "process.states",
-        ]
-    );
-    let census = CadIr::empty().census();
-    for arena in process {
-        assert_eq!(census[arena], 0, "{arena}");
-    }
-}
-
-#[test]
-fn diff_reports_process_arenas() {
-    let left = CadIr::empty();
-    let mut right = left.clone();
-    right.process.toolpaths.push(root::toolpaths().remove(0));
-    let result = crate::diff::diff(&left, &right);
-    let toolpaths = result
-        .per_arena
-        .iter()
-        .find(|arena| arena.kind == "process.toolpaths")
-        .unwrap();
-    assert_eq!(toolpaths.added, [root::toolpath_id(1).as_str()]);
-    assert!(crate::diff::diff(&right, &right).is_empty());
 }

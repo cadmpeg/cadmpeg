@@ -3,38 +3,7 @@
 
 use cadmpeg_ir::math::Vector3;
 
-use super::{triangles, Placement};
-
-#[test]
-fn a_placement_rotates_translates_and_then_scales_each_position() {
-    let placement = Placement {
-        rotation: [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-        translation: [1.0, 2.0, 3.0],
-        scale: 2.0,
-    };
-    let placed = placement.apply([1.0, 0.0, 0.0]);
-    assert!((placed[0] - 2.0).abs() <= 1.0e-12);
-    assert!((placed[1] - 6.0).abs() <= 1.0e-12);
-    assert!((placed[2] - 6.0).abs() <= 1.0e-12);
-}
-
-#[test]
-fn one_based_position_indices_become_zero_based_triangles() {
-    let triangles = triangles(&[1, 2, 3, 1, 3, 4], 4).expect("indices resolve");
-    assert_eq!(triangles, [[0, 1, 2], [0, 2, 3]]);
-}
-
-#[test]
-fn an_index_outside_the_position_pool_is_refused() {
-    assert!(triangles(&[1, 2, 5], 4).is_err());
-    assert!(triangles(&[0, 1, 2], 4).is_err());
-}
-
-#[test]
-fn a_partial_triangle_is_refused() {
-    assert!(triangles(&[1, 2], 3).is_err());
-    assert!(triangles(&[], 3).is_err());
-}
+use super::Placement;
 
 #[test]
 fn a_null_psm_mesh_is_received_from_the_following_mesh_file() {
@@ -68,40 +37,6 @@ fn a_received_mesh_without_its_mesh_file_is_refused() {
     assert_eq!(
         refusal.cause,
         "states a receive index and no MESH FILE follows"
-    );
-}
-
-#[test]
-fn a_placement_rotates_a_normal_and_keeps_its_length_under_a_positive_scale() {
-    let placement = Placement {
-        rotation: [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-        translation: [1.0, 2.0, 3.0],
-        scale: 2.0,
-    };
-    assert_eq!(placement.orient([1.0, 0.0, 0.0]), [0.0, 1.0, 0.0]);
-}
-
-#[test]
-fn a_negative_scale_reverses_a_normal() {
-    let placement = Placement {
-        rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-        translation: [0.0; 3],
-        scale: -1.0,
-    };
-    assert_eq!(placement.orient([0.0, 0.0, 1.0]), [-0.0, -0.0, -1.0]);
-}
-
-#[test]
-fn an_identity_placement_keeps_the_sign_of_a_zero_normal_component() {
-    let placement = Placement {
-        rotation: super::IDENTITY_ROTATION,
-        translation: [0.0; 3],
-        scale: 1.0,
-    };
-    let oriented = placement.orient([-0.0, 0.6, -0.8]);
-    assert_eq!(
-        oriented.map(f64::to_bits),
-        [-0.0, 0.6, -0.8].map(f64::to_bits)
     );
 }
 

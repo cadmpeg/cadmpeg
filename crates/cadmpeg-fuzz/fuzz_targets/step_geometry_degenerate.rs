@@ -19,7 +19,6 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
 
-    // Parse as JSON IR
     let json_str = match std::str::from_utf8(data) {
         Ok(s) => s,
         Err(_) => return,
@@ -30,7 +29,6 @@ fuzz_target!(|data: &[u8]| {
         Err(_) => return,
     };
 
-    // Write to STEP - should handle degenerate geometry gracefully
     let mut out = Cursor::new(Vec::new());
     let _ = StepCodec::default()
         .plan(

@@ -75,7 +75,6 @@ pub(crate) fn state_member_poses(
         .iter()
         .filter_map(|scope| Some((scope.id.as_str(), scope.product_owner.as_ref()?)))
         .collect::<HashMap<_, _>>();
-    // Whether each group is active, by scope id.
     let groups = scopes
         .iter()
         .filter(|scope| rigid_as_built_scope(scope))
@@ -360,7 +359,6 @@ pub(crate) fn state_member_poses(
     Ok(updated)
 }
 
-/// A connector of a group with the body that its locator follows.
 struct Vote {
     /// The occurrence that carries the connector's object along, or `None` for
     /// the group's owner.
@@ -487,8 +485,6 @@ fn majority_targets(
     (targets, unposed)
 }
 
-/// For `member`, the occurrence at `idx` that `holder` holds: the pose of the
-/// frame that `holder` is placed in, and the connector's frame in `holder`.
 fn carried_by(
     ir: &CadIr,
     tree: &InstanceTree,
@@ -508,8 +504,6 @@ fn carried_by(
     ))
 }
 
-/// The placement, in the frame at `parent_world`, that brings a connector whose
-/// frame in the placed object is `locator` to `frame`.
 fn pose_in_frame(
     frame: Transform,
     parent_world: Transform,
@@ -519,7 +513,6 @@ fn pose_in_frame(
     pose_below(parent_world, world).ok()
 }
 
-/// The occurrences that hold `id`, innermost first.
 fn ancestors<'a>(
     id: &'a OccurrenceId,
     parents: &'a BTreeMap<OccurrenceId, OccurrenceId>,
@@ -527,7 +520,6 @@ fn ancestors<'a>(
     std::iter::successors(parents.get(id), move |id| parents.get(*id)).take(parents.len())
 }
 
-/// Whether `operand` names an object inside `holder`.
 fn reaches_into(
     operand: &Operand,
     holder: &OccurrenceId,
@@ -555,20 +547,15 @@ fn reaches_into(
         .is_some_and(|at| at + 1 < segments.len())
 }
 
-/// Whether `occurrence` places a linked design, before or after the archive
-/// member that stores the design is merged.
 fn places_linked_design(occurrence: &Occurrence) -> bool {
     crate::xref::is_document_definition(&occurrence.prototype)
         || crate::ids::member_definition_key(occurrence.prototype.as_str()).is_some()
 }
 
-/// Whether the host document holds `occurrence`. The host's note on
-/// joint-placed occurrences does not count those of an archive member.
 fn in_host_document(occurrence: &Occurrence) -> bool {
     crate::ids::member_key(occurrence.id.as_str()).is_none()
 }
 
-/// Where the origin of the component that owns a group stands.
 struct OriginPlacement<'a> {
     /// The occurrence that places the component, where several do.
     occurrence: Option<&'a OccurrenceId>,
@@ -581,7 +568,6 @@ struct OriginPlacement<'a> {
 }
 
 impl OriginPlacement<'_> {
-    /// The origin of a component without an occurrence.
     fn root() -> Self {
         Self {
             occurrence: None,
@@ -641,7 +627,6 @@ fn origin_placement<'a>(
     }
 }
 
-/// Charge the group of `scope_id` for the assumed `occurrence` of its origin.
 fn charge_assumed_origin(
     scope_id: &str,
     occurrence: &OccurrenceId,
@@ -710,9 +695,6 @@ fn reach_occurrence(children: &KeyedOccurrences<'_>, operand: &Operand) -> Optio
         .then(|| descent.occurrence.clone())
 }
 
-/// The pose of the frame that the occurrence at `idx` is placed in, and the pose
-/// of the occurrence, both relative to the archive member `scope_member`, or to
-/// the root of the document. `None` for an occurrence outside the member.
 fn world_poses(
     tree: &InstanceTree,
     occurrences: &[Occurrence],
@@ -727,7 +709,6 @@ fn world_poses(
                 .get(&occurrences[owner].id)
                 .is_some_and(|instance| instance == scope)
         });
-        // The root of the member can be the top of the tree.
         let in_member = crate::ids::member_key(occurrences[idx].id.as_str())
             .is_some_and(|key| scope.strip_prefix(crate::ids::SCHEME_PREFIX) == Some(key));
         if member.is_none() && !in_member {

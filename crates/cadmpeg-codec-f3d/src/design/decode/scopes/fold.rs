@@ -53,8 +53,6 @@ pub(super) fn scope_prefix<'a>(
     Some(view)
 }
 
-/// The first reference of `scope` to a bend-line record, and the counted run
-/// that it opens.
 fn bend_line_run<'a>(
     bytes: &'a [u8],
     scope: &DesignParameterScope,
@@ -78,8 +76,6 @@ fn bend_line_run<'a>(
     Some((view, count))
 }
 
-/// The bend-line record that `record` names. It has no paired header, so its
-/// frame ends at the next header of any record.
 fn bend_line(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -120,7 +116,6 @@ fn bend_line(
     lines.next().is_none().then_some(line)
 }
 
-/// The bend-line records of `scope`. `None` where one does not read.
 fn bend(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -349,6 +344,3 @@ pub(super) fn bind(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

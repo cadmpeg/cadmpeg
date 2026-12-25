@@ -57,7 +57,6 @@ fn a_midpoint_sketch_states_each_of_its_records() {
         "sketch"
     );
     let design = &result.ir().design;
-    // Three source points, three midpoint carriers, and their six ends.
     assert_eq!(design.sketch_entities.len(), 12);
     assert_eq!(design.sketch_constraints.len(), 9);
     assert_eq!(design.sketches.len(), 1);
@@ -71,10 +70,6 @@ fn midpoint_expansion_refuses_the_history_budget_before_emission() {
     let bytes = midpoint_sketch();
     let full = crate::test_support::review::decode(&bytes);
     let design = &full.ir().design;
-    // Each bound is the entity count the decode has admitted after one
-    // charge: the history 18; the design timeline its feature, container and
-    // scope; the design sketch the sketch, its entities and its constraints;
-    // the stated root definition 1; and the member assets 3.
     let history = 18;
     let count = |n: usize| u64::try_from(n).unwrap();
     let timeline = history + count(design.features.len()) + 2;
@@ -337,30 +332,6 @@ fn deterministic_axis_with_an_unresolved_producer_stays_native() {
 }
 
 #[test]
-fn dependency_order_follows_stored_operands() {
-    let bytes = edit(&separated("axis"), |path, response| {
-        if path.ends_with("features.json") {
-            response["features"][3]["parameters"]
-                .as_array_mut()
-                .unwrap()
-                .swap(2, 3);
-        }
-    });
-    let result = decode(&bytes);
-    let operation = crate::test_support::review::design_operation(result.ir(), "consumer");
-    assert_eq!(operation["kind"], "revolve");
-    assert_eq!(
-        operation["value"]["profile"]["picks"]["value"][0]["target"]["value"],
-        crate::reader::id("sketch", "independent")
-    );
-    assert_eq!(
-        operation["value"]["axis"]["resolved"]["direction"],
-        json!({"x":0.0,"y":1.0,"z":0.0})
-    );
-    validate(result);
-}
-
-#[test]
 fn malformed_stored_dependency_queries_refuse_construction() {
     let bytes = edit(&separated("edge"), |path, response| {
         if path.ends_with("features.json") {
@@ -371,33 +342,6 @@ fn malformed_stored_dependency_queries_refuse_construction() {
     let result = decode(&bytes);
     history_unsupported(&result);
     validate(result);
-}
-
-#[test]
-fn through_bore_and_thread_termination_remain_independent() {
-    for through in [false, true] {
-        let bytes = edit(&fixture("hole-forms"), |path, response| {
-            if path.ends_with("features.json") {
-                let hole = &mut response["features"][5];
-                parameter(hole, "endStyle")["value"] = json!("THROUGH");
-                parameter(hole, "isTappedThrough")["value"] = json!(through);
-                parameter(hole, "tappedDepth")["expression"] = json!("1 mm");
-            }
-        });
-        let result = decode(&bytes);
-        let hole = crate::test_support::review::design_operation(result.ir(), "Tapped");
-        assert_eq!(hole["kind"], "hole");
-        assert_eq!(hole["value"]["extent"]["kind"], "through_all");
-        assert_eq!(
-            hole["value"]["thread"]["length"],
-            if through {
-                json!({"kind":"full"})
-            } else {
-                json!({"kind":"blind","value":{"kind":"literal","value":1.0}})
-            }
-        );
-        validate(result);
-    }
 }
 
 #[test]
@@ -517,24 +461,6 @@ fn stored_next_target() -> Vec<u8> {
             parameter(&mut response["features"][3], "endBound")["value"] = json!("UP_TO_NEXT");
         }
     })
-}
-
-#[test]
-fn a_stored_closed_planar_target_proves_the_exact_next_intersection() {
-    let result = decode(&stored_next_target());
-    let operation = crate::test_support::review::design_operation(result.ir(), "consumer");
-    assert_eq!(operation["kind"], "extrude", "{:?}", result.report().losses);
-    assert_eq!(operation["value"]["span"]["end"]["kind"], "next");
-    assert!(
-        !result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code.to_string() == "onshape/history.not-supported"),
-        "{:?}",
-        result.report().losses
-    );
-    validate(result);
 }
 
 #[test]

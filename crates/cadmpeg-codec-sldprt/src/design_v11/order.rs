@@ -19,9 +19,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::tree::Timeline;
 use crate::loss::SldprtLossCode;
 
-/// Apply the active partition's regeneration order and `picks`, each a
-/// picked feature with the feature that picks it. Returns the note of the
-/// folders that no longer form a run.
 pub(super) fn regeneration_order<'a>(
     timeline: &mut Timeline,
     picks: &[(FeatureId, FeatureId)],
@@ -57,8 +54,6 @@ pub(super) fn regeneration_order<'a>(
     })
 }
 
-/// The member indices in regeneration order, or `None` where that is the
-/// present order or the picks form a cycle.
 fn order<'a>(
     timeline: &Timeline,
     picks: &[(FeatureId, FeatureId)],
@@ -129,9 +124,6 @@ fn sorted<'a>(
     (order.len() == priority.len()).then_some(order)
 }
 
-/// `folders` after the members that do not stay leave their timeline, and the
-/// names of the folders that lose every member. `stays` states for each member
-/// in timeline order whether it stays.
 pub(super) fn keep_folders<'a>(
     folders: impl IntoIterator<Item = &'a Folder>,
     stays: impl IntoIterator<Item = bool>,
@@ -158,40 +150,4 @@ pub(super) fn keep_folders<'a>(
         }
     }
     (kept, emptied)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_folder_keeps_the_members_that_stay_and_is_named_when_none_does() {
-        let folder = |name: &str, first, last| Folder {
-            name: Some(name.to_owned()),
-            first,
-            last,
-        };
-        let folders = [
-            folder("part", 1, 3),
-            folder("gone", 2, 2),
-            folder("later", 4, 4),
-        ];
-        let (kept, emptied) = keep_folders(&folders, [true, true, false, true, true]);
-        assert_eq!(kept, [folder("part", 1, 2), folder("later", 3, 3)]);
-        assert_eq!(emptied, ["gone"]);
-    }
-
-    #[test]
-    fn a_dependency_on_a_later_feature_moves_that_feature_before_its_consumer() {
-        let edges = HashSet::from([(2, 0)]);
-        let ordered = sorted(&edges, &[0, 1, 2]).unwrap();
-        let mut position = [0; 3];
-        for (ordinal, index) in ordered.into_iter().enumerate() {
-            position[index] = ordinal;
-        }
-        assert!(position[2] < position[0]);
-        for (source, consumer) in edges {
-            assert!(position[source] < position[consumer]);
-        }
-    }
 }

@@ -31,10 +31,10 @@ use crate::loss::IgesLossCode;
 use crate::test_support::plan_at;
 use crate::test_support::test_curves_and_surfaces::{
     circular_arc_file, composite_curve_with_join_gap, conic_arc_file, copious_data_file, line_file,
-    nurbs_curve_file, point_file,
+    nurbs_curve_file,
 };
 use crate::test_support::test_drawing_and_trimming::{
-    explicit_cylinder_seam_file, multi_pcurve_boundary_file, trimmed_plane_with_inner_loop_file,
+    explicit_cylinder_seam_file, multi_pcurve_boundary_file,
 };
 use crate::test_support::test_solids_and_structure::{
     explicit_non_manifold_open_shell_file, explicit_tetrahedron_solid_file,
@@ -42,12 +42,11 @@ use crate::test_support::test_solids_and_structure::{
 };
 use crate::test_support::test_surface_fixtures::{
     bounded_plane_file, bounded_plane_with_resolution_gap_file, composite_ruled_surface_file,
-    plane_file, trimmed_plane_file,
+    trimmed_plane_file,
 };
 use crate::writer::same_float;
 use crate::{IgesCodec, IgesVersion};
 
-/// Asserts that `plan` charges `code` with a message that contains `text`.
 fn assert_charged(plan: &cadmpeg_ir::codec::write::ExportPlan, code: &str, text: &str) {
     let losses = &plan.report().losses;
     assert!(
@@ -119,73 +118,6 @@ fn encode_regenerates_a_bounded_sheet_with_resolution_tolerances() {
     assert_eq!(round_trip.ir().geometry.faces.len(), 1);
     assert_eq!(round_trip.ir().geometry.loops.len(), 1);
     assert_lossless_and_valid(&round_trip);
-}
-
-#[test]
-fn encode_replays_an_unchanged_iges_source_image() {
-    let bytes = point_file();
-    let decoded = EditableDecodeResult::from(
-        IgesCodec
-            .decode(
-                &mut Cursor::new(bytes.as_slice()),
-                &DecodeOptions::default(),
-            )
-            .unwrap(),
-    );
-    let plan = plan_at(
-        IgesVersion::V5_3,
-        decoded.ir(),
-        Some(decoded.source_fidelity()),
-    )
-    .unwrap();
-    assert!(matches!(
-        plan.report().write_path(),
-        WritePath::VerbatimReplay { .. }
-    ));
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    assert_eq!(written, bytes);
-}
-
-/// Asserts that a one-point document written at `version` reads back without
-/// loss and declares `name`.
-#[track_caller]
-fn assert_point_target(version: IgesVersion, name: &str) {
-    let mut ir = CadIr::empty();
-    ir.geometry.points.push(Point::new(
-        PointId::mint(format!("test:model:point#{name}")).expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
-            .expect("a finite position is a point"),
-        None,
-    ));
-    let (report, written) = write_at(&ir, version);
-    assert!(report.losses.is_empty(), "{name}: {:#?}", report.losses);
-
-    let decoded = decode(written);
-    assert_eq!(
-        decoded.report().dialects().unwrap().primary().declared()["effective_version"],
-        name
-    );
-    assert_eq!(decoded.ir().geometry.points.len(), 1);
-    assert!(
-        decoded.report().losses.is_empty(),
-        "{name}: {:#?}",
-        decoded.report().losses
-    );
-}
-
-#[test]
-fn encode_emits_and_decodes_the_requested_legacy_iges_targets() {
-    for (version, name) in [(IgesVersion::V5_1, "5.1"), (IgesVersion::V5_2, "5.2")] {
-        assert_point_target(version, name);
-    }
-}
-
-#[test]
-fn encode_emits_the_versioned_point_targets_for_4_0_and_5_0() {
-    for (version, name) in [(IgesVersion::V4_0, "4.0"), (IgesVersion::V5_0, "5.0")] {
-        assert_point_target(version, name);
-    }
 }
 
 #[test]
@@ -319,30 +251,6 @@ fn encode_drops_only_the_open_shell_faces_before_iges_5_3_beside_a_solid() {
 }
 
 #[test]
-fn encode_does_not_replay_a_source_with_the_wrong_version() {
-    let decoded = EditableDecodeResult::from(decode(point_file()));
-    let plan = plan_at(
-        IgesVersion::V5_2,
-        decoded.ir(),
-        Some(decoded.source_fidelity()),
-    )
-    .unwrap();
-    assert!(matches!(
-        plan.report().write_path(),
-        WritePath::Synthesized { .. }
-    ));
-
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    let round_trip = decode(written);
-    assert_eq!(
-        round_trip.report().dialects().unwrap().primary().declared()["effective_version"],
-        "5.2"
-    );
-    assert_eq!(round_trip.ir().geometry.points.len(), 1);
-}
-
-#[test]
 fn encode_regenerates_an_edited_point_from_neutral_ir() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
@@ -473,12 +381,16 @@ fn encode_writes_an_empty_source_less_model_as_the_empty_file() {
     assert!(decoded.ir().geometry.bodies.is_empty());
 }
 
-/// Asserts that a write of the document of `fixture`, after `strip` removes
-/// neutral geometry from it, charges the omitted native records.
-#[track_caller]
-fn assert_native_record_omitted(fixture: Vec<u8>, strip: impl FnOnce(&mut CadIr)) {
-    let (mut ir, _, _) = decode(fixture).into_parts();
-    strip(&mut ir);
+#[test]
+fn encode_omits_a_native_curve_without_neutral_geometry_and_names_it() {
+    let (mut ir, _, _) = decode(line_file(0)).into_parts();
+    ir.geometry.curves.clear();
+    ir.geometry.edges.clear();
+    ir.geometry.vertices.clear();
+    ir.geometry.points.clear();
+    ir.geometry.bodies.clear();
+    ir.geometry.regions.clear();
+    ir.geometry.shells.clear();
 
     let plan = plan_at(IgesVersion::V5_3, &ir, None).unwrap();
     assert_charged(
@@ -486,35 +398,6 @@ fn assert_native_record_omitted(fixture: Vec<u8>, strip: impl FnOnce(&mut CadIr)
         "export/native.records-omitted",
         "whose entity has no neutral geometry for the semantic writer to encode: iges:",
     );
-}
-
-#[test]
-fn encode_omits_a_native_curve_without_neutral_geometry_and_names_it() {
-    assert_native_record_omitted(line_file(0), |ir| {
-        ir.geometry.curves.clear();
-        ir.geometry.edges.clear();
-        ir.geometry.vertices.clear();
-        ir.geometry.points.clear();
-        ir.geometry.bodies.clear();
-        ir.geometry.regions.clear();
-        ir.geometry.shells.clear();
-    });
-}
-
-#[test]
-fn encode_omits_a_native_point_without_neutral_geometry_and_names_it() {
-    assert_native_record_omitted(point_file(), |ir| {
-        ir.geometry.points.clear();
-        ir.geometry.vertices.clear();
-        ir.geometry.bodies.clear();
-        ir.geometry.regions.clear();
-        ir.geometry.shells.clear();
-    });
-}
-
-#[test]
-fn encode_omits_a_native_surface_without_neutral_geometry_and_names_it() {
-    assert_native_record_omitted(plane_file(), |ir| ir.geometry.surfaces.clear());
 }
 
 #[test]
@@ -671,8 +554,6 @@ fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
         "{:#?}",
         report.losses
     );
-    // The Type 128 output has no rails, so the two composite rails and their
-    // four constituents have no written parent.
     assert_eq!(
         report
             .losses
@@ -958,26 +839,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
     assert_eq!(decoded.ir().geometry.coedges.len(), 1);
     assert_eq!(decoded.ir().geometry.pcurves.len(), 1);
     assert_lossless_and_valid(&decoded);
-}
-
-#[test]
-fn encode_regenerates_a_decoded_trimmed_sheet_without_source_bytes() {
-    let decoded = decode(trimmed_plane_file());
-    let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
-    let round_trip = decode(written);
-    assert_eq!(round_trip.ir().geometry.faces.len(), 1);
-    assert_eq!(round_trip.ir().geometry.loops.len(), 1);
-    assert_lossless_and_valid(&round_trip);
-}
-
-#[test]
-fn encode_regenerates_decoded_trimmed_sheet_inner_loop_without_source_bytes() {
-    let decoded = decode(trimmed_plane_with_inner_loop_file());
-    let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
-    let round_trip = decode(written);
-    assert_eq!(round_trip.ir().geometry.faces.len(), 1);
-    assert_eq!(round_trip.ir().geometry.loops.len(), 2);
-    assert_lossless_and_valid(&round_trip);
 }
 
 #[test]

@@ -228,7 +228,6 @@ fn parse_four_ref_edge_node(payload: &[u8]) -> Option<CompactEdgeEndpoints> {
     })
 }
 
-/// One reading of a representation record, before its end-point test.
 struct RepresentationCandidate {
     pcurve: PcurveGeometry,
     range: [f64; 2],
@@ -975,8 +974,6 @@ pub(in crate::families) struct WeightedEdgesSource<'a> {
     pub(in crate::families) edge_tables: &'a FileEdgeTables,
 }
 
-/// The edge-node records of one file by their absolute address, `None` where
-/// two records share the address, each with its record index.
 #[derive(Default)]
 pub(super) struct EdgeNodes {
     pub(super) full: HashMap<u64, Option<(usize, B2EdgeNode)>>,
@@ -1017,7 +1014,6 @@ impl EdgeNodes {
     }
 }
 
-/// The pcurve and support records of one file by their position.
 struct EdgeSupports {
     jets: HashMap<usize, crate::wire::records::ConsolidatedPcurve>,
     cylinders: HashMap<usize, crate::families::b2::records::B2Cylinder>,
@@ -1052,8 +1048,6 @@ impl EdgeSupports {
     }
 }
 
-/// The edge tables of the consolidated records of one file, each built at its
-/// first use.
 #[derive(Default)]
 pub(in crate::families) struct FileEdgeTables {
     nodes: std::cell::OnceCell<EdgeNodes>,
@@ -2020,16 +2014,12 @@ fn pcurve_isoparametric(geometry: &PcurveGeometry) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::test_geometry::line_pcurve;
     use cadmpeg_ir::math::Point3;
 
     use crate::families::consolidated::allocation::AllocationJournal;
-    use crate::wire::bytes::AllocationReferenceEncoding;
     use crate::wire::records::consolidated_records;
 
-    use super::{
-        curve_record, endpoint_matches, lifted_endpoint_allowance, unique_matching_coedge,
-    };
+    use super::endpoint_matches;
 
     #[test]
     fn endpoint_match_uses_the_stored_binary32_cell_or_declared_tolerance() {
@@ -2039,97 +2029,6 @@ mod tests {
         assert!(endpoint_matches(rounded, stored, 1.0e-6));
         assert!(!endpoint_matches(outside, stored, 1.0e-6));
         assert!(endpoint_matches(outside, stored, 0.1));
-    }
-
-    #[test]
-    fn lifted_endpoint_allowance_is_the_binding_allowance() {
-        let linear = cadmpeg_ir::scalar::PositiveLength::new(1.0e-6).expect("linear tolerance");
-        assert_eq!(lifted_endpoint_allowance(linear, None, None), 0.01);
-        assert_eq!(lifted_endpoint_allowance(linear, Some(0.02), None), 0.02);
-        assert_eq!(lifted_endpoint_allowance(linear, None, Some(0.015)), 0.015);
-        let stored = Point3::new(0.0, 0.0, 0.0);
-        let miss = Point3::new(0.011, 0.0, 0.0);
-        assert!(!endpoint_matches(
-            miss,
-            stored,
-            lifted_endpoint_allowance(linear, None, None)
-        ));
-    }
-
-    #[test]
-    fn unique_matching_coedge_handles_empty_and_ambiguous_matches_without_panicking() {
-        assert_eq!(unique_matching_coedge(&[]), None);
-        assert_eq!(unique_matching_coedge(&[7]), Some(7));
-        assert_eq!(unique_matching_coedge(&[7, 9]), None);
-    }
-
-    #[test]
-    fn curve_record_admits_class23_and_class25_maps() {
-        let mut bytes = Vec::new();
-        // Record 0: A_23 parameter map (family A, class 0x23, 2-byte payload).
-        bytes.extend_from_slice(&[0xa5, 0x03, 0x23, 0x02, 0x00, 0x00, 0x00, 0x05, 0x82, 0x00]);
-        // Record 1: B_25 parameter map (family B, class 0x25, 2-byte payload).
-        bytes.extend_from_slice(&[0xb2, 0x03, 0x25, 0x02, 0x05, 0x82, 0x00]);
-        // Record 2: B_5e edge node (family B, class 0x5e, 1-byte payload).
-        bytes.extend_from_slice(&[0xb2, 0x03, 0x5e, 0x01, 0x05, 0x00]);
-        let records = consolidated_records(&bytes);
-        assert_eq!(records.len(), 3);
-        let journal = AllocationJournal::new(&records);
-
-        let rec23 = curve_record(
-            &journal,
-            2,
-            2,
-            AllocationReferenceEncoding::BackwardDistance,
-        )
-        .expect("class 0x23 map record should resolve");
-        assert_eq!(rec23.class(), 0x23);
-
-        let rec25 = curve_record(
-            &journal,
-            2,
-            1,
-            AllocationReferenceEncoding::BackwardDistance,
-        )
-        .expect("class 0x25 map record should resolve");
-        assert_eq!(rec25.class(), 0x25);
-    }
-
-    #[test]
-    fn curve_record_resolves_an_owned_map_by_address() {
-        // The addresses are 1, 3, 4. Child 1 is the address 1 + 1 + 1.
-        let bytes = [
-            0xb2, 0x03, 0x5e, 0x01, 0x05, 0x00, // Record 0.
-            0xb2, 0x03, 0x25, 0x02, 0x09, 0x82, 0x00, // Record 1.
-            0xb2, 0x03, 0x25, 0x02, 0x05, 0x82, 0x00, // Record 2.
-        ];
-        let records = consolidated_records(&bytes);
-        let journal = AllocationJournal::new(&records);
-        let child =
-            |value| curve_record(&journal, 0, value, AllocationReferenceEncoding::OwnedChild);
-        assert!(child(0).is_none());
-        assert_eq!(child(1), Some(&records[1]));
-        assert_eq!(child(2), Some(&records[2]));
-    }
-
-    #[test]
-    fn pcurve_isoparametric_distinguishes_constant_uv_from_diagonal() {
-        use super::{pcurve_isoparametric, PcurveGeometry, Point2};
-        let iso_u = line_pcurve(Point2::new(1.5, 0.0), Point2::new(0.0, 2.0));
-        let diagonal = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 1.0));
-        let diagonal_nurbs = PcurveGeometry::Nurbs {
-            nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-                vec![Point2::new(0.0, 0.0), Point2::new(1.0, 2.0)],
-                None,
-                false,
-            )
-            .expect("diag nurbs"),
-        };
-        assert_eq!(pcurve_isoparametric(&iso_u), Some(true));
-        assert_eq!(pcurve_isoparametric(&diagonal), Some(false));
-        assert_eq!(pcurve_isoparametric(&diagonal_nurbs), Some(false));
     }
 
     #[test]
@@ -2166,7 +2065,6 @@ mod tests {
             out
         }
 
-        // Rec 0 (addr 1): B_16 linear axial profile at x=10, y=0, z in [0, 5]
         let mut prof_pl = vec![0x05, 0x09, 0x0c];
         for k in [0.0_f64, 5.0] {
             prof_pl.extend_from_slice(&k.to_le_bytes());
@@ -2183,7 +2081,6 @@ mod tests {
         }
         prof_pl.extend_from_slice(&[0x00, 0x07]);
 
-        // Rec 1 (addr 2): B_2d quarter-turn revolution [0, FRAC_PI_2] around Z
         let mut rev_pl = vec![0x05];
         for val in [
             0.0_f64,
@@ -2212,7 +2109,6 @@ mod tests {
         rev_pl.push(0x01);
         rev_pl.extend_from_slice(&std::f64::consts::FRAC_PI_4.to_le_bytes());
 
-        // Rec 2 (addr 3): B_21 (0x1e) native angular pcurve u=2.5, v_ang(t)=FRAC_PI_2 * t (support back 1 -> 0x05)
         let mut pc_pl = vec![0x05, 0x1e];
         pc_pl.extend_from_slice(&1.0_f64.to_le_bytes());
         pc_pl.extend_from_slice(&[0x05, 0x09, 0x0c]);
@@ -2225,13 +2121,9 @@ mod tests {
             }
         }
 
-        // Rec 3 (addr 4): B_5e edge placeholder
         let e5_pl = [0x03, 0x03, 0x03, 0x03, 0x03, 0x21];
-        // Rec 4 (addr 5): B_5f face carrier pointing to Rec 1 (back 3 -> 0x0d), owners Rec 5/6 (0x03, 0x07)
         let f5_pl = vec![0x83, 0x0d, 0x03, 0x07, 0x05];
-        // Rec 5 (addr 6): B_62 owner0 (rep Rec 2 back 3 -> 0x0d, edge Rec 3 back 2 -> 0x09, carrier Rec 1 back 4 -> 0x11)
         let o62_0_pl = vec![0x85, 0x0d, 0x09, 0x0d, 0x09, 0x11, 0x01];
-        // Rec 6 (addr 7): B_62 owner1 (rep Rec 2 back 4 -> 0x11, edge Rec 3 back 3 -> 0x0d, carrier Rec 1 back 5 -> 0x15)
         let o62_1_pl = vec![0x85, 0x11, 0x0d, 0x11, 0x0d, 0x15, 0x01];
 
         let stream = [

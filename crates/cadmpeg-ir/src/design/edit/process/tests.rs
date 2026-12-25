@@ -173,14 +173,6 @@ fn state(key: u32, of: ProcessStateOf) -> ProcessState {
     }
 }
 
-/// One scope whose timeline holds feature 1, bound to design parameter 1
-/// (10 mm), and feature 2, unbound; one current state after feature 2.
-/// Design parameter 2 is independent (5 mm). Process parameter 1, owned by
-/// operation 1, is three times design parameter 1 (30). Setup 1 machines
-/// operations 1, 2, and 3 in that order, where 3 is a modifier of 1; setup
-/// 2 machines operation 4, which depends on nothing. Each operation has one
-/// toolpath (keys match) and one `After` state (keys match); each setup
-/// has a `Stock` state (10 and 20).
 fn machined() -> CadIr {
     let mut document = CadIr::empty();
     let container: crate::design::ids::ContainerId = id("container", 1);
@@ -463,8 +455,6 @@ fn configuration(key: u32) -> ConfigurationId {
     id("configuration", key)
 }
 
-/// [`machined`] with configurations 1 (active) and 2, whose evaluation 2 holds
-/// `delta` at the position of the current state.
 fn machined_in_two_configurations(delta: StateDelta) -> CadIr {
     let mut document = machined();
     let scope = definition();

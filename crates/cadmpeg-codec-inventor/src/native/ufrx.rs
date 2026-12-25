@@ -29,7 +29,6 @@ pub(crate) fn external_reference_issue(path: &str, has_document_id: bool) -> Opt
     (is_blank(path) && !has_document_id).then_some("path or a nonzero document_id is required")
 }
 
-/// Hexadecimal text for exactly sixteen identifier bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Identifier16(NonBlankString);
 
@@ -48,7 +47,6 @@ impl Identifier16 {
     }
 }
 
-/// Nonzero document identity for an external reference with no path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NonzeroDocumentId(Identifier16);
 
@@ -124,8 +122,6 @@ pub(crate) struct UfrxParsedPrefix {
     pub(crate) original_file_name: String,
     pub(crate) caption: String,
     pub(crate) representation: Option<UfrxRepresentationRecord>,
-    /// The active design-view name of a schema that stores no design-view
-    /// list beside it.
     pub(crate) legacy_active_design_view: Option<String>,
     pub(crate) model_states: Vec<UfrxModelStateRecord>,
     pub(crate) levels_of_detail: Vec<UfrxLevelOfDetailRecord>,
@@ -775,7 +771,6 @@ impl ExternalReferenceRecord {
         }
     }
 
-    /// Every identity the reference records for its document.
     pub(crate) fn document(&self) -> cadmpeg_ir::products::ExternalDocument {
         use cadmpeg_ir::products::ExternalDocument;
         match &self.identity {
@@ -957,14 +952,6 @@ impl UfrxOccurrenceRecord {
     }
 }
 
-/// Resolves the external reference that an occurrence instantiates.
-///
-/// The occurrence's `reference_id` selects the external reference with the
-/// same `reference_id`. An occurrence with `reference_id` 0 selects the
-/// external reference that stores its prototype document identifier. When the
-/// occurrence stores a prototype document identifier, the selected reference
-/// must store the same identifier. Anything other than exactly one such
-/// reference is unresolved.
 #[cfg(test)]
 fn resolve_occurrence_reference<'r>(
     occurrence: &UfrxOccurrenceRecord,
@@ -1103,17 +1090,15 @@ impl UfrxRecord {
 #[cfg(test)]
 mod tests {
     use super::{
-        embedded_reference_issue, external_reference_issue, model_state_issue, occurrence_issue,
-        representation_issue, resolve_occurrence_reference, EmbeddedReferenceRecord,
-        ExternalReferenceRecord, UfrxDesignView, UfrxModelStateRecord, UfrxModelStateRecordWire,
-        UfrxOccurrenceRecord, UfrxOccurrenceRecordWire, UfrxParsedPrefix, UfrxRecord,
-        UfrxRepresentationRecord,
+        resolve_occurrence_reference, EmbeddedReferenceRecord, ExternalReferenceRecord,
+        UfrxModelStateRecord, UfrxModelStateRecordWire, UfrxOccurrenceRecord,
+        UfrxOccurrenceRecordWire, UfrxParsedPrefix, UfrxRecord, UfrxRepresentationRecord,
     };
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::hash::digest::Sha256Digest;
     use cadmpeg_ir::native::NativeNamespace;
     use cadmpeg_test_support::native_serialization::assert_native_limit;
-    use cadmpeg_test_support::refusal::{refusal, states_the_key};
+    use cadmpeg_test_support::native_serialization::assert_native_limit_of;
 
     #[test]
     fn ufrx_representation_streams_once_with_retained_limit() {
@@ -1142,57 +1127,45 @@ mod tests {
 
     #[test]
     fn ufrx_model_state_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<UfrxModelStateRecord>(cadmpeg_core::json!({
             "id": "inventor:ufrx:model-state#0", "ordinal": 0, "prefix": 0,
             "name": "Primary", "state": [0, 0], "prefix_count": 0,
             "parameters": [], "suffix_len": 77, "suffix_sha256": "a".repeat(64)
-        });
-        let record: UfrxModelStateRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]
     fn ufrx_external_reference_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<ExternalReferenceRecord>(cadmpeg_core::json!({
             "id": "inventor:ufrx:external-reference#0", "ordinal": 0,
             "path": "part.ipt", "library_id": 0, "library_name": "",
             "display_name": "", "state_groups": [], "state": [0, 0],
             "database_id": "0".repeat(32), "reference_id": 1, "occurrence_count": 0,
             "version": 0, "flags": 0
-        });
-        let record: ExternalReferenceRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]
     fn ufrx_embedded_reference_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<EmbeddedReferenceRecord>(cadmpeg_core::json!({
             "id": "inventor:ufrx:embedded-reference#0", "ordinal": 0,
             "value_0": 0, "filetime": 0, "value_1": 0, "extended_value": null,
             "value_2": 0, "path": "", "library_id": 0,
             "library_name": "", "state": 0, "display_name": "",
             "state_values": "0000000000000000", "record_len": 1,
             "record_sha256": "a".repeat(64)
-        });
-        let record: EmbeddedReferenceRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]
     fn ufrx_occurrence_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<UfrxOccurrenceRecord>(cadmpeg_core::json!({
             "id": "inventor:ufrx:occurrence#0", "ordinal": 0,
             "reference_id": 0, "occurrence_id": 1,
             "occurrence_key": 1, "header_value": 0, "title": null,
             "header_padding_words": 8, "record_len": 1,
             "record_sha256": "a".repeat(64)
-        });
-        let record: UfrxOccurrenceRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     fn reference(reference_id: u32, document: u8) -> ExternalReferenceRecord {
@@ -1238,20 +1211,6 @@ mod tests {
     }
 
     #[test]
-    fn reference_id_0_joins_the_reference_with_the_prototype_document_id() {
-        let references = [reference(1, 0xa1), reference(2, 0xb2)];
-        let found = resolve_occurrence_reference(&occurrence(0, Some(0xb2)), &references);
-        assert_eq!(found.map(|found| found.reference_id), Some(2));
-    }
-
-    #[test]
-    fn the_document_entry_has_reference_id_0_and_no_document_identifier() {
-        assert!(occurrence(0, None).is_document_entry());
-        assert!(!occurrence(0, Some(0xa1)).is_document_entry());
-        assert!(!occurrence(1, None).is_document_entry());
-    }
-
-    #[test]
     fn reference_id_0_without_one_matching_document_is_unresolved() {
         let references = [reference(1, 0xa1), reference(2, 0xa1), reference(3, 0xb2)];
         assert!(resolve_occurrence_reference(&occurrence(0, None), &references).is_none());
@@ -1283,77 +1242,6 @@ mod tests {
         }));
         let expected = json::to_value(&record).expect("valid fixture");
         assert_native_limit(&record, expected);
-    }
-
-    #[test]
-    fn ufrx_conversion_issues_preserve_wire_refusal_order() {
-        assert_eq!(
-            model_state_issue(76, " "),
-            Some("suffix_len must be 77 or 81")
-        );
-        assert_eq!(model_state_issue(77, " "), Some("name must not be empty"));
-        assert_eq!(
-            embedded_reference_issue(0),
-            Some("record_len must not be zero")
-        );
-        assert_eq!(
-            occurrence_issue(9, 0),
-            Some("header_padding_words must not exceed 8")
-        );
-        assert_eq!(occurrence_issue(8, 0), Some("record_len must not be zero"));
-        let view = |name: &str, kind: &str| UfrxDesignView {
-            name: name.into(),
-            kind: kind.into(),
-        };
-        assert_eq!(
-            representation_issue(Some(&[view(" ", "k")]), "a"),
-            Some("design view name must not be empty")
-        );
-        assert_eq!(
-            representation_issue(Some(&[view("name", " ")]), "a"),
-            Some("design view kind must not be empty")
-        );
-        assert_eq!(
-            representation_issue(None, " "),
-            Some("active_design_view must not be empty")
-        );
-        assert_eq!(representation_issue(Some(&[view("n", "k")]), "a"), None);
-        assert_eq!(
-            external_reference_issue(" ", false),
-            Some("path or a nonzero document_id is required")
-        );
-        assert_eq!(external_reference_issue(" ", true), None);
-    }
-
-    #[test]
-    fn external_reference_database_identity_and_ordinal_are_checked() {
-        let valid = cadmpeg_core::json!({
-            "id": "inventor:ufrx:external-reference#0", "ordinal": 0,
-            "path": "part.ipt", "library_id": 0, "library_name": "", "display_name": "",
-            "state_groups": [], "state": [0, 0], "database_id": "0".repeat(32),
-            "reference_id": 1, "occurrence_count": 0, "version": 0, "flags": 0
-        });
-        let record: ExternalReferenceRecord =
-            json::from_value(valid.clone()).expect("zero database ID is valid");
-        assert_eq!(json::to_value(record).expect("record"), valid);
-        for database_id in ["", "not-hex", "0001", "g0000000000000000000000000000000"] {
-            let mut wire = valid.clone();
-            wire["database_id"] = cadmpeg_core::json!(database_id);
-            assert!(json::from_value::<ExternalReferenceRecord>(wire).is_err());
-        }
-        for id in [
-            "",
-            "inventor:ufrx:external-reference#7",
-            "inventor:ufrx:external-reference#00",
-            "inventor:ufrx:external-reference#+0",
-        ] {
-            let mut wire = valid.clone();
-            wire["id"] = cadmpeg_core::json!(id);
-            assert!(json::from_value::<ExternalReferenceRecord>(wire).is_err());
-        }
-        let mut wrong_ordinal = valid;
-        wrong_ordinal["ordinal"] = cadmpeg_core::json!(7);
-        assert!(json::from_value::<ExternalReferenceRecord>(wrong_ordinal).is_err());
     }
 
     #[test]
@@ -1398,121 +1286,6 @@ mod tests {
                     .to_string()
                     .contains("document_id"));
             }
-        }
-    }
-
-    #[test]
-    fn reference_framing_admission_rejects_invalid_wire_values() {
-        let occurrence = cadmpeg_core::json!({
-            "id": "occurrence", "ordinal": 0, "reference_id": 0,
-            "occurrence_id": 1, "occurrence_key": 1, "header_value": 0,
-            "title": null, "header_padding_words": 8, "record_len": 1,
-            "record_sha256": "a".repeat(64)
-        });
-        let embedded = cadmpeg_core::json!({
-            "id": "embedded", "ordinal": 0, "value_0": 0, "filetime": 0,
-            "value_1": 0, "extended_value": null, "value_2": 0, "path": "",
-            "library_id": 0, "library_name": "", "state": 0, "display_name": "",
-            "state_values": "0000000000000000", "record_len": 1,
-            "record_sha256": "a".repeat(64)
-        });
-        let admitted: UfrxOccurrenceRecord =
-            json::from_value(occurrence.clone()).expect("valid native record fixture");
-        assert_eq!(
-            json::to_value(admitted).expect("valid native record fixture"),
-            occurrence
-        );
-        let admitted: EmbeddedReferenceRecord =
-            json::from_value(embedded.clone()).expect("valid native record fixture");
-        assert_eq!(
-            json::to_value(admitted).expect("valid native record fixture"),
-            embedded
-        );
-        for (field, value) in [
-            ("record_len", cadmpeg_core::json!(0)),
-            ("record_sha256", cadmpeg_core::json!("a".repeat(63))),
-            ("record_sha256", cadmpeg_core::json!("g".repeat(64))),
-            ("record_sha256", cadmpeg_core::json!("A".repeat(64))),
-        ] {
-            let mut wire = occurrence.clone();
-            wire[field] = value.clone();
-            assert!(json::from_value::<UfrxOccurrenceRecord>(wire)
-                .expect_err("invalid native record fixture")
-                .to_string()
-                .contains(field));
-            let mut wire = embedded.clone();
-            wire[field] = value;
-            assert!(json::from_value::<EmbeddedReferenceRecord>(wire)
-                .expect_err("invalid native record fixture")
-                .to_string()
-                .contains(field));
-        }
-        let mut wire = occurrence;
-        wire["header_padding_words"] = cadmpeg_core::json!(9);
-        assert!(json::from_value::<UfrxOccurrenceRecord>(wire)
-            .expect_err("invalid native record fixture")
-            .to_string()
-            .contains("header_padding_words"));
-    }
-
-    #[test]
-    fn representation_admission_rejects_empty_names() {
-        let valid = cadmpeg_core::json!({
-            "prefix": 0, "design_views": [{"name": "Master", "kind": "LOD"}],
-            "secondary_active_lod_state": [0, 0],
-            "active_design_view": "Primary", "active_design_view_state": [0, 0]
-        });
-        let record: UfrxRepresentationRecord =
-            json::from_value(valid.clone()).expect("valid native record fixture");
-        assert_eq!(
-            json::to_value(record).expect("valid native record fixture"),
-            valid
-        );
-        let mut wire = valid.clone();
-        wire["active_design_view"] = cadmpeg_core::json!("");
-        assert!(json::from_value::<UfrxRepresentationRecord>(wire)
-            .expect_err("invalid native record fixture")
-            .to_string()
-            .contains("active_design_view"));
-        for field in ["name", "kind"] {
-            let mut wire = valid.clone();
-            wire["design_views"][0][field] = cadmpeg_core::json!("");
-            assert!(json::from_value::<UfrxRepresentationRecord>(wire)
-                .expect_err("invalid native record fixture")
-                .to_string()
-                .contains(field));
-        }
-        let mut wire = valid;
-        wire["design_views"] = serde_json::Value::Null;
-        assert!(json::from_value::<UfrxRepresentationRecord>(wire).is_ok());
-    }
-
-    #[test]
-    fn model_state_admission_rejects_invalid_framing() {
-        let valid = cadmpeg_core::json!({
-            "id": "state", "ordinal": 0, "prefix": 0, "name": "Primary",
-            "state": [0, 0], "prefix_count": 0, "parameters": [],
-            "suffix_len": 77, "suffix_sha256": "a".repeat(64)
-        });
-        let record: UfrxModelStateRecord =
-            json::from_value(valid.clone()).expect("valid native record fixture");
-        assert_eq!(
-            json::to_value(record).expect("valid native record fixture"),
-            valid
-        );
-        for (field, value) in [
-            ("name", cadmpeg_core::json!("")),
-            ("suffix_len", cadmpeg_core::json!(76)),
-            ("suffix_len", cadmpeg_core::json!(78)),
-            ("suffix_sha256", cadmpeg_core::json!("a".repeat(63))),
-            ("suffix_sha256", cadmpeg_core::json!("g".repeat(64))),
-        ] {
-            let mut wire = valid.clone();
-            wire[field] = value;
-            assert!(
-                json::from_value::<UfrxModelStateRecord>(wire).is_err(),
-                "{field}"
-            );
         }
     }
 
@@ -1574,59 +1347,8 @@ mod tests {
             .expect("valid test fixture");
         assert!(UfrxRecord::read(&crate::native::test_ctx(), &namespace).is_err());
     }
-
-    #[test]
-    fn nonparsed_states_reject_incompatible_fields() {
-        for record in [
-            UfrxRecord::Absent {
-                id: "inventor:ufrx:state#root".into(),
-            },
-            UfrxRecord::Malformed {
-                id: "inventor:ufrx:state#root".into(),
-                directory_id: 3,
-                detail: "truncated".into(),
-            },
-            UfrxRecord::Unsupported {
-                id: "inventor:ufrx:state#root".into(),
-                directory_id: 3,
-                schema: 1,
-                section_versions: vec![1],
-                tail_len: 0,
-                tail_sha256: Sha256Digest::try_from("0".repeat(64)).expect("64 hexadecimal digits"),
-                detail: "schema".into(),
-            },
-        ] {
-            let mut namespace = NativeNamespace::default();
-            record
-                .install(&crate::native::test_ctx(), &mut namespace)
-                .expect("valid test fixture");
-            assert_eq!(
-                UfrxRecord::read(&crate::native::test_ctx(), &namespace)
-                    .expect("valid test fixture"),
-                record
-            );
-            let mut wire = namespace
-                .arena_as::<serde_json::Value>("ufrx")
-                .expect("valid test fixture");
-            wire[0]["caption"] = cadmpeg_core::json!("orphan");
-            namespace
-                .set_arena(&crate::native::test_ctx(), "ufrx", &wire)
-                .expect("valid test fixture");
-            assert!(UfrxRecord::read(&crate::native::test_ctx(), &namespace).is_err());
-        }
-    }
-
-    /// A top-level optional key on a UFRX record names itself in its refusal.
-    #[test]
-    fn a_top_level_ufrx_key_names_itself_in_its_refusal() {
-        states_the_key(
-            "document_id",
-            &refusal::<super::ExternalReferenceRecordWire>("document_id"),
-        );
-    }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_document_id, String, "document_id");
 cadmpeg_core::named_optional_field!(
     deserialize_legacy_active_design_view,

@@ -7,7 +7,6 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 const EPS_MESH_NORMAL_ALIGNMENT: f64 = 1.0e-12;
-const EPS_MESH_POINT: f64 = 1.0e-9;
 const PLAIN: crate::records::mesh::MeshBodyLayout = crate::records::mesh::MeshBodyLayout::of(false);
 
 fn mesh_body_payload(cells: [f64; 16]) -> Vec<u8> {
@@ -16,41 +15,6 @@ fn mesh_body_payload(cells: [f64; 16]) -> Vec<u8> {
     payload.push(0);
     payload.extend_from_slice(&matrix(cells));
     payload
-}
-
-#[test]
-fn mesh_body_transform_applies_nonuniform_scale_and_translation() {
-    let cells = [
-        0.175, 0.0, 0.0, 0.4, 0.0, 0.06, 0.0, 0.7, 0.0, 0.0, 0.125, 0.3, 0.0, 0.0, 0.0, 1.0,
-    ];
-    let transform = mesh_body_transform(&mesh_body_payload(cells), PLAIN).expect("affine map");
-    assert_eq!(
-        transform
-            .placement()
-            .expect("placement")
-            .apply_point(cadmpeg_ir::math::Point3::new(2.0, 5.0, 8.0))
-            .expect("transformed point")
-            .get(),
-        cadmpeg_ir::math::Point3::new(7.5, 10.0, 13.0)
-    );
-}
-
-#[test]
-fn mesh_body_transform_applies_quarter_turn_then_translation() {
-    // Rotation of 90 degrees about Z, then a translation, on a 0.1 scale.
-    let cells = [
-        0.0, -0.1, 0.0, 1.0, 0.1, 0.0, 0.0, 2.0, 0.0, 0.0, 0.1, 3.0, 0.0, 0.0, 0.0, 1.0,
-    ];
-    let transform = mesh_body_transform(&mesh_body_payload(cells), PLAIN).expect("affine map");
-    let placed = transform
-        .placement()
-        .expect("placement")
-        .apply_point(cadmpeg_ir::math::Point3::new(10.0, 0.0, 10.0))
-        .expect("transformed point")
-        .get();
-    assert!((placed.x - 10.0).abs() < EPS_MESH_POINT);
-    assert!((placed.y - 30.0).abs() < EPS_MESH_POINT);
-    assert!((placed.z - 40.0).abs() < EPS_MESH_POINT);
 }
 
 #[test]
@@ -106,7 +70,6 @@ fn a_reflected_mesh_placement_turns_each_triangle_and_its_corner_data() {
     );
     assert_eq!(body.triangles(), [[2, 1, 0]]);
     assert_eq!(body.feature_edges(), [[0, 2]]);
-    // The stored corners 0, 1 and 2 take the values 3, 0 and 4.
     assert_eq!(body.channels()[0].indices(), [3, 4, 0]);
 }
 

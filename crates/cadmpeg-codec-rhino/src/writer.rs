@@ -47,16 +47,8 @@ use crate::loss::RhinoLossCode;
 use crate::RhinoArchiveVersion;
 
 const EPS_WRITE_DEGENERATE: f64 = 1.0e-10;
-/// Power iterations that estimate a placement's largest stretch.
 const STRETCH_ITERATIONS: usize = 64;
 
-/// Returns the IR-stated linear tolerance that governs `owner`, at least
-/// `EPS_WRITE_DEGENERATE`.
-///
-/// An absent per-entity tolerance defers to the document linear tolerance.
-/// Rhino Brep write routes compare evaluated geometry against this tolerance.
-/// The writer resolves no finer distance than `EPS_WRITE_DEGENERATE`, and it
-/// writes the stated tolerance unchanged.
 fn stated_write_tolerance(stated: Option<cadmpeg_ir::scalar::PositiveLength>, ir: &CadIr) -> f64 {
     stated
         .map_or_else(
@@ -129,11 +121,8 @@ const LAYER_CLASS: [u8; 16] = [
     0x13, 0x98, 0x80, 0x95, 0x85, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22, 0xf0,
 ];
 const DEFAULT_RELATIVE_TOLERANCE: f64 = 0.01;
-/// The angular tolerance openNURBS states by default, written where the
-/// document states one above pi.
 const DEFAULT_ANGULAR_TOLERANCE: f64 = std::f64::consts::PI / 180.0;
 
-/// Meshes for which the writer has no display-data form.
 fn withheld_display_meshes(ir: &CadIr) -> std::collections::BTreeSet<&str> {
     use cadmpeg_ir::tessellation::Meshed;
     ir.model
@@ -149,15 +138,11 @@ fn withheld_display_meshes(ir: &CadIr) -> std::collections::BTreeSet<&str> {
         .collect()
 }
 
-/// What the writer wrote: whether the object table holds an object, and the
-/// losses its records charge.
 pub(super) struct Written {
     pub(super) wrote_object: bool,
     pub(super) losses: Vec<LossNote>,
 }
 
-/// Writes the archive. Each face of a region in `unjoined` is written as its
-/// own Brep, so that faces the document does not state as closed stay open.
 fn write(
     ir: &CadIr,
     version: RhinoArchiveVersion,
@@ -259,7 +244,6 @@ fn write_archive_prefix(
     Ok(())
 }
 
-/// One Brep object: a shell of a Sheet or Solid body, or one face of it.
 struct BrepScope {
     /// The object identity: the body's, or the shell's or face's where the
     /// body is written as several Breps.
@@ -273,8 +257,6 @@ struct BrepScope {
     pcurves: BTreeSet<String>,
 }
 
-/// The class data of an object with nested chunks: all of it, and the bytes its
-/// checksum covers.
 struct NestedPayload {
     body: Vec<u8>,
     direct: Vec<u8>,
@@ -292,16 +274,12 @@ struct WritePlan {
     losses: Vec<LossNote>,
 }
 
-/// The object records the writer encodes, and each record it leaves out with
-/// the reason.
 struct Records {
     file: std::io::Cursor<Vec<u8>>,
     omitted: Vec<(String, String)>,
 }
 
 impl Records {
-    /// The value `built` holds, or `None` with `id` named as left out where
-    /// the record has no 3DM form. A resource limit stops the write.
     fn admit<T>(
         &mut self,
         id: &str,
@@ -318,7 +296,6 @@ impl Records {
     }
 }
 
-/// Each arena position, grouped by the key of its entity.
 fn positions_by<'a, T>(
     arena: &'a [T],
     key: impl Fn(&'a T) -> &'a str,
@@ -330,7 +307,6 @@ fn positions_by<'a, T>(
     index
 }
 
-/// The entities of `arena` whose key is in `keys`, in arena order.
 fn members<'a, 'k, T>(
     arena: &'a [T],
     index: &std::collections::HashMap<&str, Vec<usize>>,
@@ -350,7 +326,6 @@ fn members<'a, 'k, T>(
         .collect()
 }
 
-/// The arena indexes a Brep scope reads.
 struct TopologyIndex<'a> {
     faces_by_shell: std::collections::HashMap<&'a str, Vec<usize>>,
     shells_by_id: std::collections::HashMap<&'a str, Vec<usize>>,
@@ -382,11 +357,6 @@ impl<'a> TopologyIndex<'a> {
     }
 }
 
-/// One Brep scope for each shell of each Sheet or Solid body, or for each
-/// face of a shell whose region is in `unjoined`, and each body written as
-/// several Breps with the identities of its Breps. A carrier that several
-/// scopes use is copied into each. The scopes are built on the threads of
-/// `schedule`.
 fn brep_scopes(
     ir: &CadIr,
     unjoined: &BTreeSet<&str>,
@@ -443,10 +413,6 @@ fn brep_scopes(
     (scopes, splits)
 }
 
-/// The Brep scope of `faces`, which `shell` of `region` of `body` holds.
-/// The scoped region states `shell` alone, the scoped shell holds no wire
-/// edge or free vertex, and each radial ring closes past the coedges outside
-/// the scope.
 fn brep_scope(
     ir: &CadIr,
     index: &TopologyIndex<'_>,
@@ -652,11 +618,6 @@ fn range_edges<'ir>(
     Ok((Cow::Owned(ranged), plan))
 }
 
-/// Raises the tolerance of each vertex that lies farther from the end of an
-/// edge that `plan` ranges than the reach of the endpoint check of the Brep
-/// writer, the larger of the vertex's own and the edge's tolerance, to that
-/// distance, and records it in `plan`. A vertex of an edge that `plan` ranges
-/// between the vertices' feet keeps its tolerance.
 fn widen_to_edge_ends(
     ctx: &DecodeContext<'_>,
     source: &CadIr,
@@ -738,12 +699,6 @@ fn widen_to_edge_ends(
     Ok(())
 }
 
-/// The Breps `scope` is written as, from `ranged`, its IR with its edges
-/// ranged ([`range_edges`]), with the converted scope's findings
-/// ([`convert::convert_scope`]). The carriers take their 3DM form; the faces
-/// left are written as one Brep for each edge-connected set of them. The
-/// faces of `refused` are left out with their reasons. A solid that loses a
-/// face or an edge join is written as a sheet.
 fn brep_pieces(
     ctx: &DecodeContext<'_>,
     compounds: &convert::CompoundIndex<'_>,
@@ -806,8 +761,6 @@ fn brep_pieces(
     Ok((pieces, findings))
 }
 
-/// The faces of `source` with a coedge on an edge that `ranged` states a
-/// parameter range for and `source` does not.
 fn faces_on_ranged_edges(source: &CadIr, ranged: &CadIr) -> BTreeSet<String> {
     let stated = ranged
         .geometry
@@ -839,10 +792,6 @@ fn faces_on_ranged_edges(source: &CadIr, ranged: &CadIr) -> BTreeSet<String> {
         .collect()
 }
 
-/// The losses of the edge ranges `ranges` states in `scope`
-/// ([`range_edges`]), for the vertices and edges that `pieces` write; an
-/// edge is written where its copy for one of its uses, or a piece of it or of
-/// such a copy, is.
 fn range_losses(
     ranges: &EdgeRangePlan,
     scope: &BrepScope,
@@ -912,25 +861,14 @@ fn range_losses(
     losses
 }
 
-/// A Brep object record, the validation losses of its geometry, the trims of
-/// its measured faces that leave their edges ([`model::TrimMiss`]), and its bbox.
 type BrepRecord = (Vec<u8>, Vec<LossNote>, Vec<model::TrimMiss>, product::BBox);
 
-/// The Breps one scope is written as, each with its object record or the
-/// reason it has none, and the scope's findings.
 struct ScopeWrite {
     pieces: Vec<(BrepScope, Result<BrepRecord, CodecError>)>,
     findings: convert::ScopeFindings,
     ranges: EdgeRangePlan,
 }
 
-/// The Breps of `scope` with their records ([`brep_pieces`], [`brep_record`]),
-/// through the first piece a resource limit refuses. A face that uses an edge
-/// only the open-edge plan ranges is left out, as it is without the plan,
-/// where a trim of it lies off its edge curve or its coedge's vertices by more
-/// than its trim tolerance ([`model::TrimMiss`]). The plan then leaves
-/// unranged the edges that only left-out faces use, where every other edge it
-/// ranged keeps its range.
 fn scope_write(
     ctx: &DecodeContext<'_>,
     model: &ModelIndex<'_>,
@@ -993,7 +931,6 @@ fn scope_write(
     }
 }
 
-/// The ids of the edges of `ir` that state a parameter range.
 fn ranged_edges(ir: &CadIr) -> BTreeSet<String> {
     ir.geometry
         .edges
@@ -1003,7 +940,6 @@ fn ranged_edges(ir: &CadIr) -> BTreeSet<String> {
         .collect()
 }
 
-/// The edges of `ir` whose every coedge lies on a face of `faces`.
 fn edges_only_of(ir: &CadIr, faces: &BTreeSet<String>) -> BTreeSet<String> {
     if faces.is_empty() {
         return BTreeSet::new();
@@ -1027,8 +963,6 @@ fn edges_only_of(ir: &CadIr, faces: &BTreeSet<String>) -> BTreeSet<String> {
         .collect()
 }
 
-/// The Brep object record of `scope`, the validation losses of its geometry,
-/// and the trims of the faces of `measured` that leave their edges.
 fn brep_record(
     ctx: &DecodeContext<'_>,
     scope: &BrepScope,
@@ -1065,9 +999,6 @@ fn brep_record(
     Ok((record, model.losses, model.trim_misses, bbox))
 }
 
-/// The largest factor by which the linear part of `rows` stretches a
-/// length: the square root of the largest eigenvalue of `AᵀA`, by power
-/// iteration.
 fn largest_stretch(rows: [[f64; 4]; 3]) -> f64 {
     let gram: [[f64; 3]; 3] = std::array::from_fn(|i| {
         std::array::from_fn(|j| (0..3).map(|k| rows[k][i] * rows[k][j]).sum())
@@ -1090,14 +1021,6 @@ fn largest_stretch(rows: [[f64; 4]; 3]) -> f64 {
     value.sqrt()
 }
 
-/// The Brep piece `ir` with its body placement applied: 3DM holds a Brep in
-/// model coordinates. Points and NURBS poles are mapped. A rigid placement
-/// keeps lines and planes. Any other placement writes a line as the
-/// degree-1 NURBS curve over the same range, and a plane with the
-/// orthonormal frame of its mapped axes, whose faces then take the
-/// projections of their edges as trims; tolerances grow by the largest
-/// stretch, and a reflection reverses each face. A tolerance that grows past
-/// the finite range is left out, with the loss that names its records.
 fn placed_brep(
     ir: &CadIr,
     transform: cadmpeg_ir::transform::Transform,
@@ -1285,10 +1208,6 @@ fn placed_brep(
     Ok((placed, loss))
 }
 
-/// Turns each loop of `geometry` the other way. A reflection turns a loop the
-/// other way about its face's oriented normal. A coedge's use whose interval is
-/// not derivable is dropped with its pcurve: a plane face takes the trim from
-/// its edge, and a NURBS face then refuses the coedge.
 fn reverse_loops(geometry: &mut cadmpeg_ir::document::Topology) {
     let edge_ranges = geometry
         .edges
@@ -1329,8 +1248,6 @@ fn reverse_loops(geometry: &mut cadmpeg_ir::document::Topology) {
     geometry.pcurves.retain(|pcurve| used.contains(&pcurve.id));
 }
 
-/// The curve object record of the joined curve `curve`: one NURBS curve over
-/// its domain.
 fn joined_curve_record(
     ctx: &DecodeContext<'_>,
     compounds: &convert::CompoundIndex<'_>,
@@ -1354,7 +1271,6 @@ fn joined_curve_record(
     attributed_object_record_styled(4, class, &payload, id, None, style)
 }
 
-/// An object name as 3DM holds it: up to its first NUL character.
 fn written_name(name: Option<&str>) -> Option<&str> {
     name.map(|name| name.find('\0').map_or(name, |end| &name[..end]))
 }
@@ -1416,14 +1332,10 @@ fn prepare_write(
     let compounds = convert::CompoundIndex::new(ir);
     let components = compounds.components(topology_curves.iter().copied().collect::<Vec<_>>());
     topology_curves.extend(components);
-    // The curve of a coedge has no field in a 3DM Brep and is no object of
-    // its own; a loss names the coedge.
     topology_curves.extend(
         (geometry.coedges.iter())
             .filter_map(|coedge| Some(coedge.use_curve.as_ref()?.curve.as_str())),
     );
-    // The point of a loop at one vertex belongs to the face, as the curves of
-    // its edges do, also where the face is left out with a loss.
     let loop_vertices = (breps.iter())
         .flat_map(|scope| &scope.ir.geometry.loops)
         .flat_map(Loop::vertices)
@@ -1435,7 +1347,6 @@ fn prepare_write(
     );
     let mut materials = materials::MaterialPlan::prepare(ir)?;
     let mut point_bodies = point_scopes(ir);
-    // One point object has one material.
     point_bodies.retain(|scope| {
         !scope
             .vertices
@@ -1451,7 +1362,6 @@ fn prepare_write(
         CarrierRef::Surface(id) => topology_surfaces.contains(id.as_str()),
         CarrierRef::Point(id) => topology_points.contains(id.as_str()),
     };
-    // Topology with no Brep or point object is written as its carriers.
     let used = UsedCarriers::of(geometry, WireCarriers::OfTheBody);
     let loose =
         LooseCarriers::beside_left_out(ctx, geometry, &used, |carrier| !in_an_object(carrier))?;
@@ -1719,7 +1629,6 @@ fn prepare_write(
         .copied()
         .filter(|curve| !nested.contains(curve.id.as_str()))
         .collect::<Vec<_>>();
-    // The joined curves that are done, and the curves inside the written ones.
     let mut covered = BTreeSet::new();
     let mut pieces = BTreeSet::new();
     while let Some(curve) = pending.pop() {
@@ -2130,8 +2039,6 @@ fn prepare_write(
     })
 }
 
-/// A cage's object record, how it holds the cage, the cage content it does
-/// not hold, and whether its control net is fanned or quantized.
 struct CageRecord {
     record: Vec<u8>,
     bbox: product::BBox,
@@ -2141,8 +2048,6 @@ struct CageRecord {
     quantized: bool,
 }
 
-/// The object record of `surface`, which `body` holds, with the attributes
-/// of `body` under `identity` and `name`.
 fn cage_record(
     surface: &cadmpeg_ir::subd::SubdSurface,
     body: Option<&cadmpeg_ir::topology::Body>,
@@ -2220,8 +2125,6 @@ fn cage_record(
     })
 }
 
-/// The written NURBS curves, surfaces, and pcurves whose periodic flag
-/// differs from the one 3DM derives from their knot vector.
 fn periodic_flags_changed(ir: &CadIr, written: &BTreeSet<&str>) -> Vec<String> {
     use cadmpeg_ir::geometry::{
         pcurve::PcurveGeometry, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
@@ -2299,11 +2202,6 @@ fn periodic_flags_changed(ir: &CadIr, written: &BTreeSet<&str>) -> Vec<String> {
         .collect()
 }
 
-/// The ids of the records of the native `rhino` namespace that the archive
-/// this writer writes does not regenerate: the byte spans and document
-/// settings, the generated comment and the opaque records it names, one
-/// default layer, default object presentations, and unknowns that link
-/// written objects are regenerated.
 fn omitted_native_records(namespace: &cadmpeg_ir::NativeNamespace) -> Vec<String> {
     let arenas = namespace.arenas();
     let generated_comment = arenas.get("opaque_records").is_some_and(|records| {
@@ -2655,7 +2553,6 @@ fn brep_payload(
     })
 }
 
-/// The 3DM trim type of a trim with no edge whose ends meet at one vertex.
 const SINGULAR_TRIM_TYPE: i32 = 4;
 
 fn brep_trim_type(edge_use_count: usize, two_uses_in_one_loop: bool) -> i32 {
@@ -2843,10 +2740,6 @@ fn canonicalize_native_curve_knots(
     Ok(())
 }
 
-/// The pcurve `pcurve` as a trim carrier over its own interval: its stated
-/// range, else its NURBS knot domain, else `edge_domain`, the range of its
-/// edge where the edge has a curve. A `reversed` carrier runs `pcurve`
-/// backwards over the same interval.
 fn admit_pcurve(
     edge_domain: Option<[f64; 2]>,
     pcurve: &cadmpeg_ir::geometry::pcurve::Pcurve,
@@ -2941,9 +2834,6 @@ fn admit_pcurve(
     })
 }
 
-/// The 3DM iso value of a singular trim: west 3, south 4, east 5, or north
-/// 6 where its pcurve lies on that side of its NURBS surface's parameter
-/// domain, else 0.
 fn singular_trim_iso(surface: WritableFaceSurface<'_>, pcurve: &WritablePcurve<'_>) -> i32 {
     let WritableFaceSurface::Nurbs { surface, .. } = surface else {
         return 0;
@@ -2982,7 +2872,6 @@ fn plane_uv(
     [u, v, 0.0]
 }
 
-/// A bounded line from its endpoints, which callers compute, and its domain.
 fn bounded_line_payload(
     from: [f64; 3],
     to: [f64; 3],
@@ -3004,8 +2893,6 @@ fn bounded_line_payload(
     Ok(payload)
 }
 
-/// Admit a number the writer computed for `field`. A 3DM archive states no
-/// non-finite number.
 fn computed(value: f64, field: &str) -> Result<FiniteReal, CodecError> {
     FiniteReal::new(value).ok_or_else(|| {
         CodecError::NotImplemented(format!(
@@ -3014,7 +2901,6 @@ fn computed(value: f64, field: &str) -> Result<FiniteReal, CodecError> {
     })
 }
 
-/// A count the native field cannot store.
 fn native_count_limit(limit: u64, count: u64) -> CodecError {
     CodecError::NotImplemented(format!(
         "Rhino native count {count} exceeds the format limit {limit}"
@@ -3098,7 +2984,6 @@ fn empty_region_wrapper() -> Result<Vec<u8>, CodecError> {
     crc_chunk(0x4000_8000, &body)
 }
 
-/// Converts one arena position into the native index the Brep records store.
 fn wire_index(position: usize) -> Result<i32, CodecError> {
     native_i32_count(
         position,
@@ -3121,7 +3006,6 @@ fn archive_final_size(position: u64) -> Result<u64, CodecError> {
         .ok_or_else(|| CodecError::NotImplemented("3DM output size overflow".into()))
 }
 
-/// Converts a list of arena positions into the native indexes they store as.
 fn wire_indexes(positions: impl IntoIterator<Item = usize>) -> Result<Vec<i32>, CodecError> {
     positions.into_iter().map(wire_index).collect()
 }
@@ -3136,18 +3020,12 @@ fn class_wrapper(class_uuid: [u8; 16], payload: &[u8]) -> Result<Vec<u8>, CodecE
     class_wrapper_parts(class_uuid, payload, None, &[])
 }
 
-/// What a mesh is written with: its admitted channel kinds, and the mesh
-/// values a 3DM mesh does not hold.
 struct MeshAdmission {
     channels: BTreeSet<String>,
     vertex_colors: Vec<u8>,
     omitted: Vec<String>,
 }
 
-/// Admits a mesh whose counts and values 3DM holds. A channel the archive
-/// cannot state, and the strips, feature edges, corner normals, triangle
-/// groups, texture assignments, and texture coordinates, are written without
-/// and named.
 fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmission, CodecError> {
     let vertex_count = mesh.vertices().len();
     if vertex_count == 0
@@ -3228,7 +3106,6 @@ fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmis
     })
 }
 
-/// A body that the writer writes as one point object of its free vertices.
 struct PointScope<'a> {
     body: &'a cadmpeg_ir::topology::Body,
     /// Each topology record of the body.
@@ -3237,8 +3114,6 @@ struct PointScope<'a> {
     vertices: Vec<&'a cadmpeg_ir::topology::Vertex>,
 }
 
-/// Each General body and each body of points alone, with the regions, shells,
-/// and free vertices it holds.
 fn point_scopes(ir: &CadIr) -> Vec<PointScope<'_>> {
     use std::collections::HashMap;
 
@@ -3300,8 +3175,6 @@ fn point_scopes(ir: &CadIr) -> Vec<PointScope<'_>> {
     scopes
 }
 
-/// The points of a body's free vertices, placed by the body placement,
-/// and the vertices whose tolerance 3DM does not hold.
 struct PointGroup {
     points: Vec<cadmpeg_ir::math::Point3>,
     tolerant_vertices: Vec<String>,
@@ -3422,9 +3295,6 @@ fn check_nurbs_curve(
     Ok(())
 }
 
-/// Admits a knot vector whose stored knots state an increasing native
-/// domain. The archive stores no end knot, so the reader derives canonical
-/// end knots, which leave the curve on its domain unchanged.
 fn check_knot_roundtrip(
     id: &str,
     direction: &str,
@@ -3500,7 +3370,7 @@ fn table(typecode: u32, records: &[Vec<u8>]) -> Result<Vec<u8>, CodecError> {
 
 fn units_record(linear: f64, angular: f64) -> Result<Vec<u8>, CodecError> {
     let mut body = 100_i32.to_le_bytes().to_vec();
-    body.extend(2_i32.to_le_bytes()); // millimeters
+    body.extend(2_i32.to_le_bytes());
     body.extend(linear.to_le_bytes());
     body.extend(angular.to_le_bytes());
     body.extend(DEFAULT_RELATIVE_TOLERANCE.to_le_bytes());
@@ -3602,7 +3472,6 @@ fn nurbs_curve_payload(
     nurbs_curve_payload_dimension(curve, 3)
 }
 
-/// The least corner of the box around `points`, then the greatest.
 fn bounding_corners(points: impl Iterator<Item = [f64; 3]>) -> [f64; 6] {
     points.fold(
         [
@@ -3626,8 +3495,6 @@ fn bounding_corners(points: impl Iterator<Item = [f64; 3]>) -> [f64; 6] {
     )
 }
 
-/// Appends the count of the interior knots, then the knots. The archive does
-/// not hold the first and the last knot.
 fn push_interior_knots(payload: &mut Vec<u8>, knots: &[f64]) -> Result<(), CodecError> {
     payload.extend(
         (i32::try_from(knots.len() - 2).map_err(|_| {
@@ -3720,10 +3587,6 @@ fn plane_surface_payload(
     Ok(payload)
 }
 
-/// Serializes a NURBS surface.
-///
-/// `pole_count` is the figure `check_nurbs_surface` proved when the surface
-/// was admitted; the population is never narrowed again here.
 fn nurbs_surface_payload(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     pole_count: i32,
@@ -3778,9 +3641,6 @@ fn nurbs_surface_payload(
     Ok(payload)
 }
 
-/// The rows of a 3DM mesh: its vertices, its faces as four vertex indices
-/// (a triangle repeats its third), its vertex normals, and the bytes of its
-/// texture, curvature, colour, and surface-parameter channels.
 struct MeshRows<'a> {
     vertices: Vec<cadmpeg_ir::units::FinitePoint3>,
     faces: Vec<[u32; 4]>,
@@ -3789,7 +3649,6 @@ struct MeshRows<'a> {
 }
 
 impl<'a> MeshRows<'a> {
-    /// The rows of `mesh`, with the channels in `channels`.
     fn of(
         mesh: &'a cadmpeg_ir::tessellation::Tessellation,
         channels: &BTreeSet<String>,
@@ -3819,7 +3678,6 @@ impl<'a> MeshRows<'a> {
     }
 }
 
-/// Whether a 3DM `f32` vertex changes a coordinate of `vertices`.
 fn quantizes(vertices: &[cadmpeg_ir::units::FinitePoint3]) -> bool {
     vertices.iter().any(|point| {
         [point.x, point.y, point.z]
@@ -3976,8 +3834,6 @@ fn mesh_mapping_tag() -> Result<Vec<u8>, CodecError> {
     crc_chunk(0x4000_8000, &body)
 }
 
-/// The data of the first channel of `kind`, empty where `channels` does not
-/// admit the kind.
 fn mesh_channel<'a>(
     mesh: &'a cadmpeg_ir::tessellation::Tessellation,
     channels: &BTreeSet<String>,
@@ -4147,8 +4003,6 @@ fn default_layer_payload() -> Result<Vec<u8>, CodecError> {
     Ok(payload)
 }
 
-/// Whether `edge` is singular: it has no curve and both its ends are one
-/// vertex. A 3DM Brep holds it as a singular trim, which has no edge.
 fn is_singular_edge(edge: &cadmpeg_ir::topology::Edge) -> bool {
     edge.curve().is_none()
         && edge

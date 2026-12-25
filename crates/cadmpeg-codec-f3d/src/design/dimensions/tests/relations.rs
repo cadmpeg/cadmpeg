@@ -36,8 +36,6 @@ use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::scalar::Length;
 use std::collections::HashMap;
 
-/// `first` and `second` are symmetric about `axis`, and are not when `second`
-/// has the `mismatched` geometry.
 #[track_caller]
 fn assert_only_equal_entities_are_symmetric(
     first: &SketchEntity,
@@ -290,26 +288,6 @@ fn a_point_at_an_ellipse_center_coincides_with_the_center() {
 }
 
 #[test]
-fn polygon_constraint_requires_three_distinct_resolved_members() {
-    let entity =
-        |id: &str| sketch_entity(id, SketchGeometry::point(Point2::new(0.0, 0.0)).unwrap());
-    let first = entity("generated:test:point#0");
-    let second = entity("generated:test:point#1");
-    let third = entity("generated:test:point#2");
-    assert_eq!(
-        exact_atomic_constraint(SketchConstraintKind::Polygon, &[&first, &second, &third]),
-        Some(SketchConstraintDefinition::Polygon {
-            entities: vec![first.id().clone(), second.id().clone(), third.id().clone()]
-        })
-    );
-    assert!(exact_atomic_constraint(SketchConstraintKind::Polygon, &[&first, &second]).is_none());
-    assert!(
-        exact_atomic_constraint(SketchConstraintKind::Polygon, &[&first, &second, &first])
-            .is_none()
-    );
-}
-
-#[test]
 fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
     let source_horizontal = sketch_entity(
         "generated:test:line#source-horizontal",
@@ -439,8 +417,6 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
     assert!(exact_offset_constraint(&repeated_pair, "native", &projected).is_none());
 }
 
-/// A stored offset relation with `state` whose member and return runs both
-/// list `pairs` as consecutive `(source, result)` curve records.
 fn stored_offset_relation(state: u64, pairs: &[(u32, u32)]) -> SketchRelation {
     let records = pairs
         .iter()

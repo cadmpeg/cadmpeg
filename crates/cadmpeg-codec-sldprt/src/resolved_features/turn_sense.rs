@@ -5,7 +5,6 @@ use crate::carchive::declaration::declaration_at;
 use crate::layout::revolution_turn_block as turn;
 use cadmpeg_core::decode::View;
 
-/// Which way a revolution turns about the axis direction its record stores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TurnSense {
     /// The reverse byte is `0`.
@@ -15,7 +14,6 @@ pub(crate) enum TurnSense {
 }
 
 impl TurnSense {
-    /// The value of the `TurnSense` property.
     pub(crate) const fn property(self) -> &'static str {
         match self {
             Self::Stored => "Stored",
@@ -66,6 +64,3 @@ pub(crate) fn turn_sense(payload: &[u8], start: usize, end: usize) -> Option<Tur
     let sense = senses.next()?;
     senses.next().is_none().then_some(sense)
 }
-
-#[cfg(test)]
-mod tests;

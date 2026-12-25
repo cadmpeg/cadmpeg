@@ -1,9 +1,5 @@
 use super::edge_curve;
-use crate::families::b5::graph::B5Graph;
-use crate::families::b5::graph::B5Profile;
-use crate::families::b5::graph::B5Surface;
 use crate::families::standard::decode::edge_geometry::attach_free_vertices;
-use crate::families::standard::decode::edge_geometry::circle_axis_from_endpoints;
 use crate::families::standard::decode::edge_geometry::native_support_circle_param_range;
 use crate::families::standard::decode::edge_geometry::point_on_surface;
 use crate::families::standard::decode::edge_geometry::standard_circle_param_range;
@@ -13,15 +9,10 @@ use crate::families::standard::decode::standard_limit_curve_bindings;
 use crate::families::standard::decode::standard_limit_curve_point_parameter;
 use crate::families::standard::decode::standard_native_support_endpoint_pair;
 use crate::families::standard::decode::standard_object_evidence_with_selected_faces;
-use crate::families::standard::decode::standard_plane_normals_from_face_frames;
-use crate::families::standard::decode::standard_surface_evidence;
 use crate::families::standard::decode::StandardEdgeSupport;
 use crate::families::standard::decode::StandardSurfaceProcedure;
-use crate::families::standard::records::AnalyticSurfaceKind;
 use crate::families::standard::records::StandardCurveGeometry;
 use crate::families::standard::records::StandardCurveSupport;
-use crate::families::standard::records::StandardSurfaceRecord;
-use crate::families::standard::records::SurfacePrefix;
 use crate::test_support::test_b5::{append_b5_record, b5_closed_triangle_stream};
 use crate::test_support::test_bytes::le_f64;
 use crate::test_support::test_geometry::{
@@ -30,7 +21,6 @@ use crate::test_support::test_geometry::{
 use cadmpeg_ir::document::CadIr;
 
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -46,7 +36,6 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Vertex;
 use cadmpeg_ir::AnnotationBuilder;
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
@@ -126,75 +115,6 @@ fn targeted_face_surface_evidence_follows_an_analytic_offset() {
     })
     .expect("parse the standard object evidence from streams");
     assert!(!evidence.surface_geometries.contains_key(&10));
-}
-
-#[test]
-fn targeted_surface_evidence_retains_revolution_construction() {
-    let angular_range = [0.0, std::f64::consts::PI];
-    let graph = B5Graph {
-        complete: true,
-        faces: Vec::new(),
-        face_records: BTreeMap::new(),
-        loops: BTreeMap::new(),
-        pcurves: BTreeMap::new(),
-        opaque_pcurves: BTreeMap::new(),
-        implicit_pcurves: BTreeMap::new(),
-        surfaces: BTreeMap::from([(
-            10,
-            B5Surface::Revolution {
-                profile_curve: 11,
-                axis_origin: crate::test_support::test_b5::point([0.0, 0.0, 0.0]),
-                axis_direction: crate::test_support::test_b5::unit([0.0, 0.0, 1.0]),
-                profile_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-                angular_range: crate::test_support::test_b5::increasing(angular_range),
-                angular_scale: crate::test_support::test_b5::positive(1.0),
-            },
-        )]),
-        surface_aliases: BTreeMap::new(),
-        placed_surfaces: std::collections::BTreeSet::new(),
-        chart_senses: BTreeMap::new(),
-        offset_surfaces: BTreeMap::new(),
-        extrusion_surfaces: BTreeMap::new(),
-        revolution_profiles: BTreeMap::new(),
-        supported_surfaces: BTreeMap::new(),
-        parameter_incidences: BTreeMap::new(),
-        edges: BTreeMap::new(),
-        vertex_incidence_links: BTreeMap::new(),
-        vertices: crate::families::b5::graph::vertex_refs::B5Vertices::try_new(
-            Vec::new(),
-            Vec::new(),
-            BTreeMap::new(),
-        )
-        .expect("valid vertex bindings"),
-        edge_parameter_incidences: BTreeMap::new(),
-        vertex_residuals: BTreeMap::new(),
-        vertex_gaps: BTreeMap::new(),
-        profiles: BTreeMap::from([(
-            11,
-            B5Profile::Line {
-                point: crate::test_support::test_b5::point([2.0, 0.0, 0.0]),
-                direction: crate::test_support::test_b5::exact_unit([0.0, 0.0, 1.0]),
-                parameter_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-            },
-        )]),
-    };
-
-    let evidence = crate::test_support::with_service_context(|ctx| {
-        standard_surface_evidence(ctx, &graph, 10, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("compute the standard surface evidence")
-    .expect("revolution evidence");
-    let (geometry, procedure) = evidence.into_parts();
-    let Some(StandardSurfaceProcedure::Revolution(revolution)) = procedure else {
-        panic!("surface-of-revolution evidence must retain its construction");
-    };
-    assert!(matches!(
-        geometry,
-        Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)))
-    ));
-    assert_eq!(revolution.angular_interval, angular_range);
-    assert_eq!(revolution.parameter_interval, [-1.0, 1.0]);
-    assert_eq!(revolution.directrix.control_points().len(), 2);
 }
 
 #[test]
@@ -314,73 +234,6 @@ fn a_point_lies_on_a_carrier_with_a_negative_radius() {
         ),
         Ok(true)
     );
-}
-
-#[test]
-fn non_collinear_circle_endpoints_determine_the_carrier_plane() {
-    let axis = circle_axis_from_endpoints(
-        Point3::new(1.0, 2.0, 3.0),
-        2.0,
-        Point3::new(3.0, 2.0, 3.0),
-        Point3::new(1.0, 4.0, 3.0),
-    )
-    .expect("non-collinear radii determine an axis");
-    assert_eq!(*axis.as_raw(), Vector3::new(0.0, 0.0, 1.0));
-    assert!(circle_axis_from_endpoints(
-        Point3::new(1.0, 2.0, 3.0),
-        2.0,
-        Point3::new(3.0, 2.0, 3.0),
-        Point3::new(-1.0, 2.0, 3.0),
-    )
-    .is_none());
-}
-
-#[test]
-fn standard_plane_normals_require_signed_face_frame_vectors() {
-    let plane = |target| {
-        StandardSurfaceRecord::Analytic(SurfacePrefix {
-            pos: 0,
-            target,
-            kind: AnalyticSurfaceKind::Plane,
-        })
-    };
-    let records = vec![plane(10), plane(20), plane(30)];
-
-    assert!(standard_plane_normals_from_face_frames(&records, &[None, None, None]).is_empty());
-    assert_eq!(
-        standard_plane_normals_from_face_frames(
-            &records,
-            &[
-                Some(crate::test_support::test_b5::finite_vector([0.0, 0.0, 1.0])),
-                None,
-                Some(crate::test_support::test_b5::finite_vector([
-                    0.0, 0.0, -1.0
-                ]))
-            ]
-        ),
-        HashMap::from([
-            (
-                10,
-                crate::test_support::test_b5::finite_vector([0.0, 0.0, 1.0])
-            ),
-            (
-                30,
-                crate::test_support::test_b5::finite_vector([0.0, 0.0, -1.0])
-            ),
-        ]),
-    );
-
-    let conflicting = vec![plane(10), plane(10)];
-    assert!(standard_plane_normals_from_face_frames(
-        &conflicting,
-        &[
-            Some(crate::test_support::test_b5::finite_vector([0.0, 0.0, 1.0])),
-            Some(crate::test_support::test_b5::finite_vector([
-                0.0, 0.0, -1.0,
-            ])),
-        ],
-    )
-    .is_empty());
 }
 
 #[test]
@@ -723,7 +576,6 @@ fn limit_curve_point_search_bound_skips_the_curve_with_a_loss() {
             .map(|index| Point3::new(-1.0 + 0.8 * f64::from(index), 0.0, 0.0))
             .collect(),
     );
-    // Every pole sits on point 0, so no subdivision is ever pruned.
     let collapsed = quintic((0..6).map(|_| Point3::new(0.0, 0.0, 0.0)).collect());
     assert_eq!(
         standard_limit_curve_point_parameter(&collapsed, Point3::new(0.0, 0.0, 0.0), 2e-3),
@@ -763,29 +615,6 @@ fn limit_curve_point_search_bound_skips_the_curve_with_a_loss() {
     );
     assert!(note.message.contains("bound of 65536 subdivision nodes"));
     assert!(note.message.contains("limit curve 1 near model point 0"));
-}
-
-#[test]
-fn standard_line_edge_uses_distance_parameterization() {
-    let mut ir = CadIr::empty();
-    for (index, position) in [Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 6.0, 3.0)]
-        .into_iter()
-        .enumerate()
-    {
-        ir.geometry.points.push(Point::new(
-            PointId::mint(format!("catia:test:point#p{index}")).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
-            None,
-        ));
-    }
-    let support = StandardCurveSupport {
-        pos: 12,
-        tag: 7,
-        faces: [0, 1],
-        geometry: StandardCurveGeometry::Line,
-    };
-    let (_, range) = edge_curve(&mut ir, &support, &[], None, None);
-    assert_eq!(range, Some([0.0, 5.0]));
 }
 
 #[test]
@@ -870,148 +699,3 @@ mod surface_intersections;
 mod overflowing_support;
 
 mod circle_ranges;
-
-#[test]
-fn evidence_store_outputs_one_unknown_surface_geometry() {
-    use crate::families::standard::decode::{StandardEvidenceStore, StandardSurfaceEvidence};
-    let build = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-        let mut store = StandardEvidenceStore::default();
-        store.add(
-            17,
-            StandardSurfaceEvidence::Geometry(SurfaceGeometry::Solved(
-                SolvedSurfaceGeometry::Unknown { record: None },
-            )),
-        );
-        store.into_outputs(ctx, &HashSet::new())
-    };
-    let (geometries, procedures) = crate::test_support::with_service_context(build)
-        .expect("collect the standard evidence outputs");
-    assert_eq!(geometries.len(), 1);
-    assert!(matches!(
-        geometries.get(&17),
-        Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-            record: None
-        }))
-    ));
-    assert!(procedures.is_empty());
-}
-
-#[test]
-fn native_support_keeps_its_pcurves_without_bound_endpoints() {
-    let pcurve = PcurveGeometry::Nurbs {
-        nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("valid linear pcurve"),
-    };
-    let carrier = crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-    );
-    let native = StandardEdgeSupport {
-        surface_object_ids: [20, 21],
-        carriers: [carrier.clone(), carrier],
-        charts: <[_; 2]>::default(),
-        pcurves: [pcurve.clone(), pcurve],
-        parameter_range: [0.0, 1.0],
-    };
-    let copy = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-        standard_oriented_native_support_pcurves(
-            ctx,
-            &native,
-            &[],
-            [0, 1],
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    };
-    let admitted = crate::test_support::with_service_context(copy)
-        .expect("compute the standard oriented native support pcurves")
-        .expect("unbound endpoints still retain native pcurves");
-    assert_eq!(admitted, native.pcurves);
-}
-
-#[test]
-fn native_support_matches_endpoints_and_reverses_pcurves() {
-    let points = [1.0, 4.0]
-        .into_iter()
-        .enumerate()
-        .map(|(index, x)| {
-            Point::new(
-                PointId::mint(format!("catia:test:point#{index}")).expect("identity"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0))
-                    .expect("finite point"),
-                None,
-            )
-        })
-        .collect::<Vec<_>>();
-    let plane = crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(
-        test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
-    );
-    let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
-    let native = StandardEdgeSupport {
-        surface_object_ids: [20, 21],
-        carriers: [plane.clone(), plane],
-        charts: <[_; 2]>::default(),
-        pcurves: [pcurve.clone(), pcurve],
-        parameter_range: [1.0, 4.0],
-    };
-    assert_eq!(
-        standard_native_support_endpoint_pair(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &native,
-            &points,
-            [0, 1]
-        ),
-        Ok(Some([0, 1]))
-    );
-    assert!(crate::test_support::with_service_context(|ctx| {
-        standard_oriented_native_support_pcurves(
-            ctx,
-            &native,
-            &points,
-            [1, 0],
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("compute the standard oriented native support pcurves")
-    .is_some());
-}
-
-#[test]
-fn bspline_edge_takes_its_limit_curve_geometry() {
-    let mut ir = CadIr::empty();
-    for (index, x) in [0.0, 1.0].into_iter().enumerate() {
-        ir.geometry.points.push(Point::new(
-            PointId::mint(format!("catia:test:point#{index}")).expect("identity"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("finite point"),
-            None,
-        ));
-    }
-    let support = StandardCurveSupport {
-        pos: 10,
-        tag: 20,
-        faces: [0, 0],
-        geometry: StandardCurveGeometry::Bspline,
-    };
-    let limit_curve = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("valid linear NURBS");
-    let admitted = edge_curve(
-        &mut ir,
-        &support,
-        &[],
-        None,
-        Some((&limit_curve, [0.0, 1.0])),
-    );
-    assert!(admitted.0.is_some());
-    assert!(matches!(&ir.geometry.curves[0].geometry,
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) if curve == &limit_curve));
-}

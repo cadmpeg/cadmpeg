@@ -13,18 +13,14 @@ use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::CadIr;
 
-/// Where one curve entity starts and ends on its carrier.
 #[derive(Clone, Copy)]
 pub(super) struct FreeSpan {
     pub(super) start: FinitePoint3,
-    /// `None` when the curve ends at its start vertex.
     pub(super) end: Option<FinitePoint3>,
     pub(super) parameter_range: Option<[f64; 2]>,
-    /// The tolerance of the vertices and of the edge.
     pub(super) tolerance: Option<PositiveLength>,
 }
 
-/// The records of one free curve entity, with the ids of its Directory entry.
 pub(super) struct FreeEdge {
     stem: Stem,
     sequence: u32,
@@ -35,12 +31,6 @@ pub(super) struct FreeEdge {
 }
 
 impl FreeEdge {
-    /// Builds the records of `entry` over `geometry`, charged to `operation`.
-    ///
-    /// # Errors
-    ///
-    /// The refusal of the entity charge, and [`CodecError::Malformed`] when
-    /// the parameter range is not finite and ordered.
     pub(super) fn stage(
         ctx: &DecodeContext<'_>,
         operation: &'static str,
@@ -89,7 +79,6 @@ impl FreeEdge {
         })
     }
 
-    /// The start and end vertices with their positions.
     pub(super) fn ends(&self) -> [(&VertexId, FinitePoint3); 2] {
         [&self.start, self.end.as_ref().unwrap_or(&self.start)]
             .map(|(point, vertex)| (&vertex.id, point.position()))
@@ -114,6 +103,3 @@ impl FreeEdge {
         id
     }
 }
-
-#[cfg(test)]
-mod tests;

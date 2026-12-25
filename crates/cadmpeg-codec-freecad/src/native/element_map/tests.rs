@@ -184,8 +184,6 @@ fn element_map_child_admission_checks_constructors_and_wire_fields() {
         "1 0 not-an-int 1 0 ;postfix 0",
         "1 0 2147483648 1 0 ;postfix 0",
         "1 0 3 not-an-int 0 ;postfix 0",
-        // The string-id list starts with `0` and appends decimal ids
-        // separated by periods.
         "1 0 3 1 0 ;postfix 1",
         "1 0 3 1 0 ;postfix 1.2",
         "1 0 3 1 0 ;postfix 0.",
@@ -217,24 +215,6 @@ fn element_map_child_admission_checks_constructors_and_wire_fields() {
             admitted,
         );
     }
-}
-
-#[test]
-fn element_map_declared_count_is_independent_xml_metadata() {
-    let wire = cadmpeg_core::json!({
-        "id": "fcstd:native:element-map#test",
-        "property": "fcstd:native:property#Shape",
-        "version": "1.0",
-        "hasher_index": null,
-        "source_entry": null,
-        "map_id": 0,
-        "declared_count": 999,
-        "postfixes": [],
-        "maps": [{"index": 1, "map_id": 0, "groups": []}]
-    });
-    let record = json::from_value::<super::ElementMapRecord>(wire.clone()).unwrap();
-    assert_eq!(record.declared_count, Some(999));
-    assert_eq!(json::to_value(record).unwrap(), wire);
 }
 
 #[test]

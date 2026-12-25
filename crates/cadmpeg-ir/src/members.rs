@@ -7,10 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::hash::Hash;
 
-/// Collections up to this length compare members pairwise instead of hashing them.
 const PAIRWISE_DISTINCT_MAX: usize = 16;
 
-/// Whether the included values are pairwise distinct.
 pub(crate) fn distinct<T: Eq + Hash>(values: &[T], include: impl Fn(&T) -> bool) -> bool {
     if values.len() <= PAIRWISE_DISTINCT_MAX {
         let mut included = [None; PAIRWISE_DISTINCT_MAX];
@@ -29,7 +27,6 @@ pub(crate) fn distinct<T: Eq + Hash>(values: &[T], include: impl Fn(&T) -> bool)
         .all(|value| seen.insert(value))
 }
 
-/// Append `value` unless an equal member is present, and return whether it was appended.
 pub(crate) fn insert<T: PartialEq>(values: &mut Vec<T>, value: T) -> bool {
     if values.contains(&value) {
         return false;
@@ -140,7 +137,6 @@ impl<T> Default for DistinctMembers<T> {
 
 impl<T: Eq + std::hash::Hash> TryFrom<Vec<T>> for DistinctMembers<T> {
     type Error = DistinctMembersError;
-    /// Admit members that are pairwise distinct, in source order.
     fn try_from(value: Vec<T>) -> Result<Self, Self::Error> {
         if !distinct(&value, |_| true) {
             return Err(DistinctMembersError::Invalid("members must be distinct"));

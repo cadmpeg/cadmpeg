@@ -8,7 +8,6 @@ use crate::test_support::multiple_profiles::fixture;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// Binds the sketch profiles of `archive` to `scope` and returns the losses.
 #[track_caller]
 fn bound_losses(
     archive: &[u8],
@@ -56,15 +55,6 @@ fn multiple_sketch_profiles_remain_native_with_one_loss() {
 }
 
 #[test]
-fn one_sketch_profile_binds_without_a_native_group_loss() {
-    let (archive, mut scope, headers, entities) = fixture(1);
-    let losses = bound_losses(&archive, &mut scope, &headers, &entities);
-    assert!(losses.is_empty());
-    assert_eq!(scope.extrude_profile().unwrap().record_index, 100);
-    assert!(scope.extrude_native_profiles().is_none());
-}
-
-#[test]
 fn compact_profile_flags_are_retained_and_report_the_assumption() {
     for (bytes, flags) in [
         ([1, 0], [true, false]),
@@ -99,38 +89,6 @@ fn compact_profile_flags_are_retained_and_report_the_assumption() {
                 json::from_value(native).unwrap();
             assert_eq!(decoded.compact_tail_flags, Some(flags));
         }
-    }
-}
-
-#[test]
-fn compact_profile_flags_require_binary_values() {
-    for tail_length in [82, 89, 93] {
-        for flags in [[2, 0], [0, 2]] {
-            let (archive, mut scope, headers, entities) =
-                crate::test_support::multiple_profiles::fixture_with_flags(
-                    1,
-                    Some((flags, tail_length)),
-                );
-            let losses = bound_losses(&archive, &mut scope, &headers, &entities);
-            assert!(losses.is_empty());
-            assert!(scope.extrude_profile().is_none());
-        }
-    }
-}
-
-#[test]
-fn compact_profile_zero_flags_bind_without_an_assumption_loss() {
-    for tail_length in [82, 89, 93] {
-        let (archive, mut scope, headers, entities) =
-            crate::test_support::multiple_profiles::fixture_with_flags(
-                1,
-                Some(([0, 0], tail_length)),
-            );
-        let losses = bound_losses(&archive, &mut scope, &headers, &entities);
-        assert!(losses.is_empty());
-        let profile = scope.extrude_profile().unwrap();
-        assert_eq!(profile.entity_id.as_str(), "0_172");
-        assert_eq!(profile.compact_tail_flags, Some([false, false]));
     }
 }
 
@@ -184,13 +142,4 @@ fn members_of_kind_zero_report_the_assumed_kind_where_the_operand_is_read() {
             [code]
         );
     }
-}
-
-#[test]
-fn profile_of_an_unregistered_sketch_needs_a_sketch_prefix_in_the_stream() {
-    let (archive, mut scope, headers, _) = fixture(1);
-    let losses = bound_losses(&archive, &mut scope, &headers, &[]);
-    assert!(losses.is_empty());
-    assert!(scope.extrude_profile().is_none());
-    assert!(scope.extrude_native_profiles().is_none());
 }

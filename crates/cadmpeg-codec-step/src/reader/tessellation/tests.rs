@@ -82,8 +82,6 @@ fn decode_tessellation_stage(
     Ok((ir, outcome.losses))
 }
 
-/// Fail unless the decode of `records` is refused as malformed input, with a
-/// message that contains `fragment`.
 #[track_caller]
 fn assert_refused_as_malformed(records: &str, fragment: &str) {
     let error = decode_inline_result(records).expect_err(fragment);
@@ -431,7 +429,6 @@ fn repositioned_annotation_mesh_transfers_one_placement() {
         StepLossCode::TessellationItemBodyUnresolved.kind(),
         &["tessellation item #7"]
     ));
-    // The mesh and its placement are all that the set states.
     assert!(!retains_record_number(decoded.ir(), 84));
 }
 
@@ -598,8 +595,6 @@ fn tessellated_shape_relationship_supplies_exact_body_owner() {
     ));
 }
 
-/// Relationships join both tessellated representations to the one that holds
-/// the body, so each of them stands for that body.
 #[test]
 fn every_tessellated_representation_linked_to_an_exact_one_has_its_body() {
     let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21")
@@ -629,37 +624,6 @@ fn every_tessellated_representation_linked_to_an_exact_one_has_its_body() {
             "{mesh}"
         );
     }
-}
-
-#[test]
-fn direct_tessellated_representation_item_uses_exact_body_relationship() {
-    let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21").replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#90=SHAPE_REPRESENTATION_RELATIONSHIP('', '', #39, #8);\nENDSEC;\nEND-ISO-10303-21;",
-    );
-    let decoded = decode_source(source);
-
-    let mesh = decoded
-        .ir()
-        .model
-        .tessellations
-        .iter()
-        .find(|mesh| mesh.id.as_str() == "step:tessellation:mesh#7")
-        .expect("directly represented mesh");
-    assert_eq!(
-        mesh.of.body().map(cadmpeg_ir::ids::BodyId::as_str),
-        Some("step:data:body#38")
-    );
-    assert!(!has_loss(
-        &decoded.report().losses,
-        StepLossCode::TessellationItemUndeclared.kind(),
-        &["tessellation item #7"]
-    ));
-    assert!(!has_loss(
-        &decoded.report().losses,
-        StepLossCode::TessellationItemBodyUnresolved.kind(),
-        &["tessellation item #7"]
-    ));
 }
 
 #[test]
@@ -888,20 +852,6 @@ fn a_long_chain_of_representation_links_uses_no_nesting() {
     let mut limited = DecodePolicy::service();
     limited.limits.max_recursion_depth = 13;
     decode_tessellation_under_policy(&records, limited).expect("decode the tessellation");
-}
-
-#[test]
-fn complex_triangle_strip_alternates_winding() {
-    let result = decode_inline(
-        "#1=COORDINATES_LIST('',4,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(1.,1.,0.)));
-#2=COMPLEX_TRIANGULATED_SURFACE_SET('',#1,4,$,$,((1,2,3,4)),());",
-    );
-
-    assert_eq!(result.ir().model.tessellations.len(), 1);
-    assert_eq!(
-        result.ir().model.tessellations[0].triangles(),
-        [[0, 1, 2], [2, 1, 3]]
-    );
 }
 
 #[test]

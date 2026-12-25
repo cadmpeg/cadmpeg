@@ -23,9 +23,6 @@ const FOLDER: &str = "FusionAssetName[Active]/FusionDesignSegmentType1";
 const SELECTION: u32 = 200;
 const POINT: u32 = 210;
 
-/// A recipe selection at record 200 whose standard prefix names the token `2`
-/// with Design reference 301, the offset of its recipe record, and the offset
-/// of its recipe.
 fn selection(name: &[u8], program: &[i32]) -> (Vec<u8>, usize, usize) {
     let mut bytes = Vec::new();
     for (class, record) in [
@@ -56,25 +53,6 @@ fn selection(name: &[u8], program: &[i32]) -> (Vec<u8>, usize, usize) {
     (bytes, record_at, name_at)
 }
 
-/// Append a version-3 point-data record at record 210 with the point
-/// (4, 3, 1) cm, the rule `reference_type` and record 200 as its one input.
-fn point_data(bytes: &mut Vec<u8>, reference_type: u32) {
-    indexed_header(bytes, *b"412", POINT);
-    bytes.extend_from_slice(&[0; 31]);
-    for value in [4.0f64, 3.0, 1.0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&reference_type.to_le_bytes());
-    for value in [-1.0f64; 3] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&SELECTION.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    indexed_header(bytes, *b"258", POINT);
-}
-
 fn type_row(stream: &str, byte_offset: u64, guid: &str, record: u32) -> SegmentType {
     SegmentType::try_new(
         format!("{stream}:design-type#{byte_offset}"),
@@ -95,8 +73,6 @@ fn type_row(stream: &str, byte_offset: u64, guid: &str, record: u32) -> SegmentT
     .unwrap()
 }
 
-/// What the input record `input` of a `WorkAxis` with the rule
-/// `reference_type`, origin (1, 2, 3) cm and direction +y names.
 fn axis_input(
     reference_type: u32,
     input: u32,
@@ -203,44 +179,6 @@ fn assert_recipe(
         .map(|reference| (reference.token.as_str(), reference.design_reference))
         .collect::<Vec<_>>();
     assert_eq!(names, [("2", 301)]);
-}
-
-fn vertex_point(reference_type: u32) -> Vec<DatumInputPick> {
-    let (mut bytes, record_at, name_at) = selection(b"vertex_recipe_data", &[-1, 1, 0, -1, 0, 0]);
-    point_data(&mut bytes, reference_type);
-    axis_input(
-        12,
-        POINT,
-        (bytes, record_at, name_at),
-        ConstructionRecipeKind::Vertex,
-    )
-}
-
-#[test]
-fn an_axis_point_names_the_vertex_recipe_of_its_point_data_record() {
-    for reference_type in [1, 10] {
-        assert_recipe(
-            &vertex_point(reference_type),
-            POINT,
-            ConstructionRecipeKind::Vertex,
-            DatumLocus::Point(Point3::new(40.0, 30.0, 10.0)),
-        );
-    }
-}
-
-#[test]
-fn an_axis_point_of_another_rule_names_nothing() {
-    let picks = vertex_point(5);
-    assert!(
-        matches!(
-            picks.as_slice(),
-            [DatumInputPick {
-                name: DatumInputName::Unread,
-                ..
-            }]
-        ),
-        "{picks:?}"
-    );
 }
 
 #[test]

@@ -114,7 +114,6 @@ fn hole_direction(placements: &[HolePlacement]) -> Option<cadmpeg_ir::units::Uni
         .then_some(direction)
 }
 
-/// Project hole positions and a common drilling direction.
 pub(super) fn hole(
     value: &operation::Hole,
     holder: &FeatureId,
@@ -172,8 +171,6 @@ pub(super) fn hole(
     })
 }
 
-/// A draft about the plane of a face. Its faces, its pull and its angle are
-/// not read.
 pub(super) fn draft(
     neutral: &Faces,
     holder: &FeatureId,
@@ -210,8 +207,6 @@ pub(super) fn draft(
     }
 }
 
-/// Thickened faces. How the result combines with the bodies of the model is
-/// not read.
 pub(super) fn thicken(
     value: &operation::Thicken,
     holder: &FeatureId,
@@ -238,7 +233,6 @@ pub(super) fn thicken(
     }
 }
 
-/// Project the removed faces and model-unit wall thickness of a shell.
 pub(super) fn shell(
     removed: &Faces,
     thickness: Option<cadmpeg_ir::scalar::PositiveLength>,

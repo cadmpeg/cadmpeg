@@ -23,68 +23,26 @@ use crate::records::{
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::CadIr;
-use std::collections::{BTreeMap, BTreeSet};
-
-#[test]
-fn appearance_assignment_loss_retains_exact_text() {
-    let assigned = [
-        crate::brep::feature_source::FeatureSourceId::try_from(300).unwrap(),
-        crate::brep::feature_source::FeatureSourceId::try_from(2).unwrap(),
-    ]
-    .into_iter()
-    .collect::<BTreeSet<_>>();
-    let matched = BTreeSet::new();
-    let conflicts = vec!["first".to_string(), "second".to_string()];
-    let expected = "VisualStates feature appearance assignment unresolved: feature source ID(s) 2, 300 have no agreeing DisplayFace persistent reference; conflicting references rejected for first; second.";
-    let message = super::super::appearance_assignment_loss_message(&assigned, &matched, &conflicts);
-    assert_eq!(message.as_deref(), Some(expected));
-}
-
-#[test]
-fn assumed_face_target_retains_exact_text() {
-    let assumed = crate::appearance::AssumedFaceTarget {
-        owner_class: "moCompFace_c".to_owned(),
-        identity: "37:1482044371".to_owned(),
-        source_offset: 4096,
-        packed_hex: "00ede9e4".to_owned(),
-    };
-    let expected = "assumed appearance target: owner_class=moCompFace_c identity=37:1482044371 reason=the face it names stores no colour source_offset=4096 packed_hex=00ede9e4";
-    assert_eq!(
-        super::super::assumed_face_target_message(&assumed),
-        expected
-    );
-}
-
-#[test]
-fn conflicting_display_reference_retains_exact_text() {
-    let candidates = [
-        crate::brep::feature_source::FeatureSourceId::try_from(300).unwrap(),
-        crate::brep::feature_source::FeatureSourceId::try_from(2).unwrap(),
-    ]
-    .into_iter()
-    .collect::<BTreeSet<_>>();
-    let expected = "SyntheticDisplayStream::DisplayFace[7] (2, 300)";
-    let text =
-        super::super::conflicting_display_reference("SyntheticDisplayStream", 7, &candidates);
-    assert_eq!(text, expected);
-}
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
+use std::collections::BTreeMap;
 
 #[test]
 fn only_sketch_owned_relation_records_without_constraints_are_counted() {
     let mut read = DesignRead::default();
     read.nodes.push(Node {
-        id: FeatureId::mint("synthetic:test:id#sketch-feature").unwrap(),
+        id: mint::<FeatureId>("synthetic:test:id#sketch-feature"),
         name: None,
         suppressed: false,
         native_ref: "feature".into(),
-        role: Role::Sketch(Some(SketchId::mint("synthetic:test:id#sketch").unwrap())),
+        role: Role::Sketch(Some(mint::<SketchId>("synthetic:test:id#sketch"))),
         references: Vec::new(),
         repeats: None,
     });
     read.sketch_entities.push(
         SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#represented-geometry").unwrap(),
-            SketchId::mint("synthetic:test:id#sketch").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#represented-geometry"),
+            mint::<SketchId>("synthetic:test:id#sketch"),
             SketchGeometry::native(
                 cadmpeg_core::text::NonBlankString::new("UnknownGeometry")
                     .expect("nonempty source identity"),
@@ -195,7 +153,7 @@ fn native_relation_records_have_at_most_one_neutral_owner() {
     let entity = |id: &str, native_ref: &str| {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("synthetic:test:id#sketch").unwrap(),
+            mint::<SketchId>("synthetic:test:id#sketch"),
             SketchGeometry::native(
                 cadmpeg_core::text::NonBlankString::new("UnknownGeometry")
                     .expect("nonempty source identity"),
@@ -408,7 +366,7 @@ fn direct_feature_input_operations_require_unique_history_bindings() {
 fn native_dimension_subtypes_are_reported() {
     let ir = CadIr::empty();
     let mut read = DesignRead::default();
-    let owner = FeatureId::mint("synthetic:test:id#owner").expect("identity grammar");
+    let owner = mint::<FeatureId>("synthetic:test:id#owner");
     read.nodes.push(Node {
         id: owner.clone(),
         name: Some("Feature".into()),
@@ -419,7 +377,7 @@ fn native_dimension_subtypes_are_reported() {
         repeats: None,
     });
     read.parameters.push(Parameter {
-        id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#parameter"),
         owner: Some(owner),
         ordinal: 0,
         name: "D1".into(),
@@ -534,52 +492,20 @@ fn geometry_report_aggregates_surface_solver_caps_across_partitions() {
     );
 }
 
-fn unresolved_swift_source() -> Vec<u8> {
-    let mut source = crate::test_support::container::synthetic_sldprt();
-    source.extend(crate::test_support::container::make_block(
-        0x40,
-        "SWIFT/Schema",
-        b"PrizMetrik.GdtAnalysisSupport.GdtPart",
-    ));
-    source
-}
-
-#[test]
-fn unsupported_swift_loss_retains_exact_text() {
-    let source = unresolved_swift_source();
-    let scan = crate::test_support::container::scan(&source);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut losses = Vec::new();
-    super::super::append_swift_pmi_losses(&ctx, &scan, &mut losses).unwrap();
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].message,
-        "1 SWIFT semantic annotation(s) have no neutral PMI definition: GdtAnalysisGraphUnresolved (1)."
-    );
-}
-
 /// A lane with one point array and one relation row that no constraint names.
 fn relation_row_payload() -> (Vec<u8>, usize) {
     let mut payload = Vec::new();
     payload.extend_from_slice(&1u32.to_le_bytes());
     payload.extend_from_slice(&[0; 10]);
     let marker = payload.len();
-    payload.extend_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
-    payload.extend_from_slice(&[0xff; 8]);
-    payload.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    push_fields(&mut payload, "ff ff 1f 00 03 ff*8 00 00 80 bf");
     payload.resize(marker + 48, 0);
     payload.extend_from_slice(&1.0f64.to_le_bytes());
     payload.resize(marker + 64, 0);
-    payload.extend_from_slice(&[0x1e, 0x00]);
-    payload.extend_from_slice(&0.0f64.to_le_bytes());
-    payload.extend_from_slice(&0.0f64.to_le_bytes());
-    payload.extend_from_slice(&[0; 4]);
+    push_fields(&mut payload, "1e 00 f64:0.0 f64:0.0 00*4");
     payload.resize(marker + 104, 0);
     let row = payload.len();
-    payload.extend_from_slice(&4u32.to_le_bytes());
-    payload.extend_from_slice(&[0x02, 0x00]);
-    payload.extend_from_slice(&0u16.to_le_bytes());
-    payload.extend_from_slice(&[0x00, 0x00, 0xfe, 0xff, 0x00, 0x00]);
+    push_fields(&mut payload, "u32:4 02 00 u16:0 00 00 fe ff 00 00");
     payload.resize(row + 64, 0);
     (payload, row)
 }

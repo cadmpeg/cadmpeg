@@ -26,10 +26,8 @@ use crate::units::FinitePoint3;
 
 const TAU: f64 = std::f64::consts::TAU;
 
-/// Difference in radians within which a sweep is one full turn.
 const EPS_EDGE_RANGE_FULL_TURN: f64 = 1.0e-9;
 
-/// Difference in radians below a full turn within which an edge starts at 0.
 const EPS_EDGE_RANGE_SEAM: f64 = 1.0e-9;
 
 /// The allowance below the upper end of `period` within which an edge starts
@@ -262,8 +260,6 @@ impl Conic {
         })
     }
 
-    /// The offsets of `point` from the center along the axes, each over the
-    /// radius along that axis.
     fn offsets(&self, point: Point3) -> [f64; 2] {
         let offset = point.vector_from(self.center);
         [
@@ -315,10 +311,6 @@ pub fn conic_angle_within(
     }
 }
 
-/// The domain that an edge with no range runs over on a curve that does not
-/// repeat: the interval that the curve states, or the knot domain of a clamped
-/// NURBS curve at any placement. Validation checks the vertices of such an
-/// edge at the two ends.
 pub(crate) fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
     curve
         .parameter_range
@@ -332,8 +324,6 @@ pub(crate) fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
         .map(IncreasingParameterInterval::endpoints)
 }
 
-/// The parameters `[0, span]` of the curve `curve` of the model where it is
-/// trimmed from another curve.
 fn trim_interval(index: &ModelIndex<'_>, curve: &CurveId) -> Option<IncreasingParameterInterval> {
     let construction = index
         .procedural_curves_for_curve(curve.as_str(), StandardIndex)?

@@ -63,8 +63,6 @@ fn slot(
     result
 }
 
-/// Whether owner record `index` holds the parameter `kind` by assumption, or
-/// `None` where it holds another parameter or is no owner.
 fn distance_owner(
     scope: &DesignParameterScope,
     sources: &ParameterScopeSources<'_>,
@@ -160,7 +158,6 @@ fn travel(
     result
 }
 
-/// The rule that the settings record `index` of `scope` names.
 fn linked_rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -298,6 +295,3 @@ pub(super) fn bind(
 }
 
 mod current;
-
-#[cfg(test)]
-mod tests;

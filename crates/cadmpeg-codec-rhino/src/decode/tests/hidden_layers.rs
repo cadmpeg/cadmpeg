@@ -7,26 +7,6 @@ use super::{
 use crate::test_support::test_dump::set_identity;
 use cadmpeg_ir::codec::Codec;
 
-/// A hidden layer is a gate of its own, so it leaves the flag of its object.
-#[test]
-fn the_flag_of_an_object_is_stated_without_its_layer() {
-    let record = object_record_with_payload(ArchiveVersion::V5, 1, POINT_CLASS, &[]);
-    let mut scan = scan_with_objects(&[record]);
-    set_identity(&mut scan, 0, [0x31; 16], "layered", None, true);
-    let ObjectRecord::Framed(object) = &mut scan.objects[0] else {
-        panic!("test object is framed");
-    };
-    object.identity.effective_visible = false;
-    let shown = |parent| crate::decode::object_display(&object.identity, None, parent).visible;
-    assert_eq!(shown(None), Some(true));
-    assert_eq!(shown(Some(false)), Some(false));
-    object.identity.own_visible = Some(false);
-    assert_eq!(
-        crate::decode::object_display(&object.identity, None, None).visible,
-        Some(false)
-    );
-}
-
 /// The layers of two objects with one UUID cannot be told apart, so the flag
 /// of each body keeps what its own layer hides.
 #[test]

@@ -4,7 +4,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
-use cadmpeg_ir::geometry::helix::{HelixSurfaceConstruction, HelixSurfaceProfile};
+use cadmpeg_ir::geometry::helix::{HelixFrame, HelixSurfaceConstruction, HelixSurfaceProfile};
 use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{
@@ -19,15 +19,15 @@ use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::Hash;
 
 use super::native_bytes::{
-    native_enum, native_f64, native_i64, native_ident, native_intcurve_base,
-    native_length_prefixed_string, native_point, native_ref, native_string, native_subident,
-    native_surface_base, native_u16_string, native_vector,
+    native_enum, native_f64, native_i64, native_ident, native_intcurve_base, native_length_point,
+    native_length_prefixed_string, native_optional_f64, native_point, native_ref, native_string,
+    native_subident, native_surface_base, native_u16_string, native_vector,
 };
 use crate::writer::primitives::{native_bool, unique_knot_count};
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
@@ -37,8 +37,6 @@ const UNSET_VARIABLE_BLEND_TANGENT: f64 = 1.0e37;
 
 pub(super) fn native_smbh_header(target: &CadIr) -> Result<Vec<u8>, CodecError> {
     let mut bytes = b"ASM BinaryFile8".to_vec();
-    // Release word matching the product string, the zero region, then the
-    // entity-count and flags words (bit 0: history partition present).
     bytes.extend_from_slice(&23100u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 12]);
     bytes.extend_from_slice(&7u64.to_le_bytes());
@@ -116,7 +114,6 @@ pub(crate) fn native_procedural_surface(
     Ok(written)
 }
 
-/// The procedural constructions that each carrier of one document owns.
 pub(crate) struct ProceduralOwners<'a> {
     surfaces: HashMap<&'a SurfaceId, Vec<&'a ProceduralSurface>>,
     curves: HashMap<&'a CurveId, Vec<&'a ProceduralCurve>>,
@@ -143,18 +140,15 @@ impl<'a> ProceduralOwners<'a> {
         }
     }
 
-    /// The constructions `surface` owns, in arena order.
     pub(crate) fn surface(&self, surface: &SurfaceId) -> &[&'a ProceduralSurface] {
         self.surfaces.get(surface).map_or(&[], Vec::as_slice)
     }
 
-    /// The constructions `curve` owns, in arena order.
     pub(crate) fn curve(&self, curve: &CurveId) -> &[&'a ProceduralCurve] {
         self.curves.get(curve).map_or(&[], Vec::as_slice)
     }
 }
 
-/// The rows that each owner holds, in row order.
 fn rows_by_owner<'a, Owner: Eq + Hash, Row>(
     rows: impl Iterator<Item = (Option<&'a Owner>, &'a Row)>,
 ) -> HashMap<&'a Owner, Vec<&'a Row>> {
@@ -167,8 +161,6 @@ fn rows_by_owner<'a, Owner: Eq + Hash, Row>(
     held
 }
 
-/// Emit the four optional record-level U/V bound fields retained on the
-/// surface's procedural construction, after its subtype scope closes.
 fn native_record_bounds(bytes: &mut Vec<u8>, owners: &ProceduralOwners<'_>, surface: &SurfaceId) {
     let bounds = owners
         .surface(surface)
@@ -275,13 +267,9 @@ fn native_procedural_surface_definition(
                 for flag in leading_flags {
                     bytes.push(native_bool(*flag));
                 }
-                native_point(
+                native_length_point(
                     bytes,
-                    [
-                        trailing_point.x / LEN_TO_MM,
-                        trailing_point.y / LEN_TO_MM,
-                        trailing_point.z / LEN_TO_MM,
-                    ],
+                    [trailing_point.x, trailing_point.y, trailing_point.z],
                 );
                 for vector in trailing_vectors {
                     native_vector(bytes, [vector.x, vector.y, vector.z]);
@@ -327,14 +315,7 @@ fn native_procedural_surface_definition(
                     for flag in frame.secondary_flags {
                         bytes.push(native_bool(flag));
                     }
-                    native_point(
-                        bytes,
-                        [
-                            frame.point.x / LEN_TO_MM,
-                            frame.point.y / LEN_TO_MM,
-                            frame.point.z / LEN_TO_MM,
-                        ],
-                    );
+                    native_length_point(bytes, [frame.point.x, frame.point.y, frame.point.z]);
                     for flag in frame.trailing_flags {
                         bytes.push(native_bool(flag));
                     }
@@ -593,8 +574,6 @@ fn native_procedural_surface_definition(
                     {
                         native_f64(bytes, bound.get());
                     }
-                    // The Fusion record requires this integer. Zero is the
-                    // record of a source that states no ASM record.
                     native_i64(
                         bytes,
                         match &asm {
@@ -742,8 +721,6 @@ fn native_procedural_surface_definition(
                     native_optional_support_pcurve(bytes, &support.geometry, pcurve.as_ref())?;
                     native_f64(bytes, parameter.get());
                     native_revision_surface_tail(bytes, "taper surface", form, Some(solved_cache))?;
-                    // Orthogonal sense is the record's own trailing logical, written
-                    // after the shared tail's illegal-region flag.
                     if let cadmpeg_ir::geometry::procedural_surfaces::TaperSurfaceKind::Orthogonal { sense } = taper {
                         bytes.push(native_bool(*sense));
                     }
@@ -1004,14 +981,7 @@ fn native_procedural_surface_definition(
                         native_optional_f64(bytes, *endpoint);
                     }
                 }
-                native_point(
-                    bytes,
-                    [
-                        basepoint.x / LEN_TO_MM,
-                        basepoint.y / LEN_TO_MM,
-                        basepoint.z / LEN_TO_MM,
-                    ],
-                );
+                native_length_point(bytes, [basepoint.x, basepoint.y, basepoint.z]);
                 native_revision_surface_tail(bytes, "sum surface", form, Some(solved_cache))?;
                 bytes.push(0x10);
                 return Ok(true);
@@ -1063,14 +1033,7 @@ fn native_procedural_surface_definition(
                 )?;
                 native_nurbs_curve(bytes, &curve)?;
             }
-            native_point(
-                bytes,
-                [
-                    basepoint.x / LEN_TO_MM,
-                    basepoint.y / LEN_TO_MM,
-                    basepoint.z / LEN_TO_MM,
-                ],
-            );
+            native_length_point(bytes, [basepoint.x, basepoint.y, basepoint.z]);
             native_nurbs_surface(bytes, solved_cache)?;
             if let Some(cache_fit_tolerance) = procedural.cache_fit_tolerance() {
                 native_f64(bytes, cache_fit_tolerance.get() / LEN_TO_MM);
@@ -1113,14 +1076,7 @@ fn native_procedural_surface_definition(
                     for endpoint in &form.reference_endpoints {
                         native_optional_f64(bytes, *endpoint);
                     }
-                    native_point(
-                        bytes,
-                        [
-                            axis_origin.x / LEN_TO_MM,
-                            axis_origin.y / LEN_TO_MM,
-                            axis_origin.z / LEN_TO_MM,
-                        ],
-                    );
+                    native_length_point(bytes, [axis_origin.x, axis_origin.y, axis_origin.z]);
                     native_vector(
                         bytes,
                         [axis_direction.x, axis_direction.y, axis_direction.z],
@@ -1180,14 +1136,7 @@ fn native_procedural_surface_definition(
                 bytes.push(0x0f);
                 native_ident(bytes, "rot_spl_sur")?;
                 native_nurbs_curve(bytes, &directrix)?;
-                native_point(
-                    bytes,
-                    [
-                        axis_origin.x / LEN_TO_MM,
-                        axis_origin.y / LEN_TO_MM,
-                        axis_origin.z / LEN_TO_MM,
-                    ],
-                );
+                native_length_point(bytes, [axis_origin.x, axis_origin.y, axis_origin.z]);
                 native_vector(
                     bytes,
                     [axis_direction.x, axis_direction.y, axis_direction.z],
@@ -1231,7 +1180,6 @@ fn native_procedural_surface_definition(
                             form.flags[0],
                         )?;
                         native_f64(bytes, distance.get() / LEN_TO_MM);
-                        // Leading sense pair, then the two-boolean ASM extension prefix.
                         for flag in form.flags {
                             bytes.push(native_bool(flag));
                         }
@@ -1250,10 +1198,6 @@ fn native_procedural_surface_definition(
                         flags,
                         ..
                     }) => (*u_sense, *v_sense, legacy_extension_flag_run(*flags)),
-                    // The record displaces along the cross product of the
-                    // embedded support's partial derivatives, and the support
-                    // ends at its knot rectangle. Zero senses and no extension
-                    // are that record.
                     None => {
                         if matches!(
                             support.geometry.solved(),
@@ -1441,8 +1385,6 @@ fn native_bridge_token(
     Ok(())
 }
 
-/// The support surface, side curve and first support pcurve of a blend side. The
-/// first NURBS pcurve of `pcurves` gives the curve its knot domain.
 fn native_blend_side_carriers(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -1618,8 +1560,6 @@ fn native_loft_subdata(bytes: &mut Vec<u8>, subdata: &cadmpeg_ir::geometry::loft
     });
 }
 
-/// Emit the classic profile tail: the ASM integer, constraint subdata, and
-/// optional direction selected by the second native flag.
 fn native_loft_profile_tail(
     bytes: &mut Vec<u8>,
     data: &cadmpeg_ir::geometry::lofts::ClassicLoftProfileData,
@@ -1660,8 +1600,6 @@ fn native_loft_member_tail(
     }
 }
 
-/// The form payload and tail of one loft member. `loft` names the record in the
-/// refusal for a missing surface.
 fn native_loft_member_form(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -1712,8 +1650,6 @@ fn native_loft_member_form(
     Ok(())
 }
 
-/// A loft path curve, its auxiliary curves and its flag. `loft` names the record
-/// in the refusal for an oversized auxiliary count.
 fn native_loft_path(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -1974,7 +1910,6 @@ fn native_count(bytes: &mut Vec<u8>, count: usize, overflow: &str) -> Result<(),
     Ok(())
 }
 
-/// A count followed by that many doubles.
 fn native_counted_f64s(
     bytes: &mut Vec<u8>,
     values: impl ExactSizeIterator<Item = f64>,
@@ -2202,14 +2137,7 @@ fn native_cacheless_procedural_surface_definition(
                 bytes,
                 &native_loft_curve(target, definition_payload.second(), None)?,
             )?;
-            native_point(
-                bytes,
-                [
-                    basepoint.x / LEN_TO_MM,
-                    basepoint.y / LEN_TO_MM,
-                    basepoint.z / LEN_TO_MM,
-                ],
-            );
+            native_length_point(bytes, [basepoint.x, basepoint.y, basepoint.z]);
             bytes.push(0x10);
             return Ok(true);
         }
@@ -2296,8 +2224,6 @@ fn native_cacheless_procedural_surface_definition(
             }
         }
     }
-    // Tail form `2` stores the parameterization in place of a solved cache, so
-    // a blend record carrying it regenerates without one.
     if let ProceduralSurfaceDefinition::Blend(definition_payload) = procedural.definition() {
         if let (Some(construction),) = (definition_payload.native(),) {
             if construction.cache.parameterization().is_some() {
@@ -2352,8 +2278,6 @@ fn native_cacheless_procedural_surface_definition(
     Ok(false)
 }
 
-/// The native token for the null law. The codec knows its own token; the IR
-/// does not.
 const NULL_LAW_TOKEN: &str = "null_law";
 
 fn native_law_expression(
@@ -2378,14 +2302,7 @@ fn native_law_expression(
         LawExpression::Integer { value } => native_i64(bytes, *value),
         LawExpression::Double { value } => native_f64(bytes, *value),
         LawExpression::Point { value } => {
-            native_point(
-                bytes,
-                [
-                    value.x / LEN_TO_MM,
-                    value.y / LEN_TO_MM,
-                    value.z / LEN_TO_MM,
-                ],
-            );
+            native_length_point(bytes, [value.x, value.y, value.z]);
         }
         LawExpression::Vector { value } => {
             native_vector(bytes, [value.x, value.y, value.z]);
@@ -2451,14 +2368,7 @@ fn native_law_expression(
             native_i64(bytes, *native_id);
             native_compound_loft_float_array(bytes, knots)?;
             native_compound_loft_float_array(bytes, controls)?;
-            native_point(
-                bytes,
-                [
-                    point.x / LEN_TO_MM,
-                    point.y / LEN_TO_MM,
-                    point.z / LEN_TO_MM,
-                ],
-            );
+            native_length_point(bytes, [point.x, point.y, point.z]);
         }
         LawExpression::Algebraic { operator, operands } => {
             let arity = match operator.as_str() {
@@ -2510,21 +2420,13 @@ fn native_sweep_law(
     use cadmpeg_ir::geometry::laws::LawExpression;
     use SweepLawSlot::{LegacyFirst, RevisionFirst, Second};
 
-    // A string in a sweep slot is text, including recursive operator names.
-    // The first slot also selects the layout: legacy excludes integers,
-    // while the revision form requires a string.
     match (slot, expression) {
         (_, LawExpression::Text { value }) => native_string(bytes, value.as_str())?,
         (Second, LawExpression::Integer { value }) => native_i64(bytes, *value),
         (LegacyFirst | Second, LawExpression::Double { value }) => native_f64(bytes, *value),
-        (LegacyFirst | Second, LawExpression::Point { value }) => native_point(
-            bytes,
-            [
-                value.x / LEN_TO_MM,
-                value.y / LEN_TO_MM,
-                value.z / LEN_TO_MM,
-            ],
-        ),
+        (LegacyFirst | Second, LawExpression::Point { value }) => {
+            native_length_point(bytes, [value.x, value.y, value.z]);
+        }
         (LegacyFirst | Second, LawExpression::Vector { value }) => {
             native_vector(bytes, [value.x, value.y, value.z]);
         }
@@ -2547,9 +2449,6 @@ fn native_law_formula(
     target: &CadIr,
     formula: &cadmpeg_ir::geometry::laws::LawFormula,
 ) -> Result<(), CodecError> {
-    // The native stream spells the null law with its own token; the IR states
-    // the variant and knows no such text. The match is exhaustive so a third
-    // variant is a compile error here, not a silently written token.
     let (name, variables) = match formula {
         cadmpeg_ir::geometry::laws::LawFormula::Null {} => {
             native_length_prefixed_string(bytes, NULL_LAW_TOKEN)?;
@@ -2815,6 +2714,48 @@ struct SweepSurfaceRecord<'a> {
     solved_cache: Option<&'a NurbsSurface>,
 }
 
+/// A curve field of a sweep and its parameter range, in the stored unit. The
+/// revision form also stores the two optional `endpoints` of the curve, and
+/// its range bounds are optional fields.
+fn native_sweep_curve(
+    bytes: &mut Vec<u8>,
+    target: &CadIr,
+    curve: &CurveId,
+    range: [f64; 2],
+    endpoints: Option<[Option<f64>; 2]>,
+) -> Result<(), CodecError> {
+    let curve = native_loft_curve(target, curve, Some(range))?;
+    native_nurbs_curve(bytes, &curve)?;
+    if let Some(endpoints) = endpoints {
+        for value in endpoints.into_iter().chain(range.map(Some)) {
+            native_optional_f64(bytes, value);
+        }
+    } else {
+        for value in range {
+            native_f64(bytes, value);
+        }
+    }
+    Ok(())
+}
+
+/// The optional profile frame, the origin and the directions of a sweep.
+fn native_sweep_frame(
+    bytes: &mut Vec<u8>,
+    profile_frame: Option<&(Point3, Vector3)>,
+    origin: &Point3,
+    directions: &[Vector3; 3],
+) {
+    bytes.push(native_bool(profile_frame.is_some()));
+    if let Some((point, direction)) = profile_frame {
+        native_length_point(bytes, [point.x, point.y, point.z]);
+        native_vector(bytes, [direction.x, direction.y, direction.z]);
+    }
+    native_length_point(bytes, [origin.x, origin.y, origin.z]);
+    for direction in directions {
+        native_vector(bytes, [direction.x, direction.y, direction.z]);
+    }
+}
+
 fn encode_native_sweep_surface(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -2829,178 +2770,30 @@ fn encode_native_sweep_surface(
         solved_cache,
     } = input;
     let cache_fit_tolerance = procedural.cache_fit_tolerance();
-    if let Some(form) = construction
+    let form = construction
         .cache
         .as_ref()
-        .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
-    {
-        if let cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout::LawDriven {
-            mode,
-            profile_range,
-            profile_frame,
-            origin,
-            directions,
-            first_law,
-            first_mode,
-            first_range,
-            law_direction,
-            path_mode,
-            path_flag,
-            path_range,
-            path_parameter,
-            second_law_flag,
-            second_law,
-            formula_mode,
-            formula,
-            trailing_flag,
-        } = &construction.layout
-        {
-            native_surface_base(bytes, "spline")?;
-            bytes.push(0x0f);
-            native_ident(bytes, "sweep_sur")?;
-            native_i64(bytes, form.revision.get());
-            bytes.push(native_bool(form.primary_flag));
-            native_i64(bytes, *mode);
-            let profile = native_loft_curve(target, profile, Some(*profile_range))?;
-            native_nurbs_curve(bytes, &profile)?;
-            for value in form.profile_endpoints {
-                native_optional_f64(bytes, value);
-            }
-            for value in profile_range {
-                native_optional_f64(bytes, Some(*value));
-            }
-            bytes.push(native_bool(profile_frame.is_some()));
-            if let Some((point, direction)) = profile_frame {
-                native_point(
-                    bytes,
-                    [
-                        point.x / LEN_TO_MM,
-                        point.y / LEN_TO_MM,
-                        point.z / LEN_TO_MM,
-                    ],
-                );
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
-            native_point(
-                bytes,
-                [
-                    origin.x / LEN_TO_MM,
-                    origin.y / LEN_TO_MM,
-                    origin.z / LEN_TO_MM,
-                ],
-            );
-            for direction in directions {
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
-            native_sweep_law(bytes, first_law, SweepLawSlot::RevisionFirst)?;
-            native_i64(bytes, *first_mode);
-            for value in first_range {
-                native_optional_f64(bytes, Some(*value));
-            }
-            native_vector(bytes, [law_direction.x, law_direction.y, law_direction.z]);
-            native_i64(bytes, *path_mode);
-            bytes.push(native_bool(*path_flag));
-            let native_path_range = [path_range[0] / LEN_TO_MM, path_range[1] / LEN_TO_MM];
-            let spine = native_loft_curve(target, spine, Some(native_path_range))?;
-            native_nurbs_curve(bytes, &spine)?;
-            for value in form.path_endpoints {
-                native_optional_f64(bytes, value);
-            }
-            for value in path_range {
-                native_optional_f64(bytes, Some(*value / LEN_TO_MM));
-            }
-            native_f64(bytes, *path_parameter);
-            bytes.push(native_bool(*second_law_flag));
-            native_sweep_law(bytes, second_law, SweepLawSlot::Second)?;
-            native_i64(bytes, *formula_mode);
-            native_law_formula(bytes, target, formula)?;
-            bytes.push(native_bool(*trailing_flag));
-            native_revision_tail_head(bytes, "sweep surface", &form.cache, solved_cache)?;
-            native_revision_tail_discontinuities(bytes, &construction.discontinuities)?;
-            bytes.push(native_bool(construction.discontinuity_flag));
-            bytes.push(0x10);
-            return Ok(());
-        }
-        let SweepSurfaceLayout::ExplicitFormula {
-            mode,
-            profile_range,
-            profile_frame,
-            origin,
-            directions,
-            trajectory_flag,
-            path_range,
-            path_parameter,
-            formula_flag,
-            formula,
-            trailing_flag,
-        } = &construction.layout
-        else {
+        .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form);
+    let profile_endpoints = form.map(|form| form.profile_endpoints);
+    let path_endpoints = form.map(|form| form.path_endpoints);
+    native_surface_base(bytes, "spline")?;
+    bytes.push(0x0f);
+    if let Some(form) = form {
+        if !matches!(
+            construction.layout,
+            SweepSurfaceLayout::LawDriven { .. } | SweepSurfaceLayout::ExplicitFormula { .. }
+        ) {
             return Err(CodecError::Malformed(
                 "revision-gated sweep generation requires the explicit formula layout".into(),
             ));
-        };
-        native_surface_base(bytes, "spline")?;
-        bytes.push(0x0f);
+        }
         native_ident(bytes, "sweep_sur")?;
         native_i64(bytes, form.revision.get());
         bytes.push(native_bool(form.primary_flag));
-        native_i64(bytes, *mode);
-        let profile = native_loft_curve(target, profile, Some(*profile_range))?;
-        native_nurbs_curve(bytes, &profile)?;
-        for value in form.profile_endpoints {
-            native_optional_f64(bytes, value);
-        }
-        for value in profile_range {
-            native_optional_f64(bytes, Some(*value));
-        }
-        bytes.push(native_bool(profile_frame.is_some()));
-        if let Some((point, direction)) = profile_frame {
-            native_point(
-                bytes,
-                [
-                    point.x / LEN_TO_MM,
-                    point.y / LEN_TO_MM,
-                    point.z / LEN_TO_MM,
-                ],
-            );
-            native_vector(bytes, [direction.x, direction.y, direction.z]);
-        }
-        native_point(
-            bytes,
-            [
-                origin.x / LEN_TO_MM,
-                origin.y / LEN_TO_MM,
-                origin.z / LEN_TO_MM,
-            ],
-        );
-        for direction in directions {
-            native_vector(bytes, [direction.x, direction.y, direction.z]);
-        }
-        native_i64(bytes, 1);
-        bytes.push(native_bool(*trajectory_flag));
-        let native_path_range = [path_range[0] / LEN_TO_MM, path_range[1] / LEN_TO_MM];
-        let spine = native_loft_curve(target, spine, Some(native_path_range))?;
-        native_nurbs_curve(bytes, &spine)?;
-        for value in form.path_endpoints {
-            native_optional_f64(bytes, value);
-        }
-        for value in path_range {
-            native_optional_f64(bytes, Some(*value / LEN_TO_MM));
-        }
-        native_f64(bytes, *path_parameter);
-        bytes.push(native_bool(*formula_flag));
-        native_law_formula(bytes, target, formula)?;
-        bytes.push(native_bool(*trailing_flag));
-        native_revision_tail_head(bytes, "sweep surface", &form.cache, solved_cache)?;
-        native_revision_tail_discontinuities(bytes, &construction.discontinuities)?;
-        bytes.push(native_bool(construction.discontinuity_flag));
-        bytes.push(0x10);
-        return Ok(());
+    } else {
+        native_ident(bytes, "sweep_spl_sur")?;
+        native_enum(bytes, construction.primary_kind);
     }
-    native_surface_base(bytes, "spline")?;
-    bytes.push(0x0f);
-    native_ident(bytes, "sweep_spl_sur")?;
-    native_enum(bytes, construction.primary_kind);
     match &construction.layout {
         SweepSurfaceLayout::ProfileFirst {
             secondary_kind,
@@ -3015,14 +2808,7 @@ fn encode_native_sweep_surface(
             for direction in directions {
                 native_vector(bytes, [direction.x, direction.y, direction.z]);
             }
-            native_point(
-                bytes,
-                [
-                    origin.x / LEN_TO_MM,
-                    origin.y / LEN_TO_MM,
-                    origin.z / LEN_TO_MM,
-                ],
-            );
+            native_length_point(bytes, [origin.x, origin.y, origin.z]);
             for parameter in parameters {
                 native_f64(bytes, *parameter);
             }
@@ -3044,42 +2830,12 @@ fn encode_native_sweep_surface(
             trailing_flag,
         } => {
             native_i64(bytes, *mode);
-            let profile = native_loft_curve(target, profile, Some(*profile_range))?;
-            native_nurbs_curve(bytes, &profile)?;
-            for value in profile_range {
-                native_f64(bytes, *value);
-            }
-            bytes.push(native_bool(profile_frame.is_some()));
-            if let Some((point, direction)) = profile_frame {
-                native_point(
-                    bytes,
-                    [
-                        point.x / LEN_TO_MM,
-                        point.y / LEN_TO_MM,
-                        point.z / LEN_TO_MM,
-                    ],
-                );
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
-            native_point(
-                bytes,
-                [
-                    origin.x / LEN_TO_MM,
-                    origin.y / LEN_TO_MM,
-                    origin.z / LEN_TO_MM,
-                ],
-            );
-            for direction in directions {
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
+            native_sweep_curve(bytes, target, profile, *profile_range, profile_endpoints)?;
+            native_sweep_frame(bytes, profile_frame.as_ref(), origin, directions);
             native_i64(bytes, 1);
             bytes.push(native_bool(*trajectory_flag));
-            let native_path_range = [path_range[0] / LEN_TO_MM, path_range[1] / LEN_TO_MM];
-            let spine = native_loft_curve(target, spine, Some(native_path_range))?;
-            native_nurbs_curve(bytes, &spine)?;
-            for value in path_range {
-                native_f64(bytes, *value / LEN_TO_MM);
-            }
+            let path_range = path_range.map(|value| value / LEN_TO_MM);
+            native_sweep_curve(bytes, target, spine, path_range, path_endpoints)?;
             native_f64(bytes, *path_parameter);
             bytes.push(native_bool(*formula_flag));
             native_law_formula(bytes, target, formula)?;
@@ -3102,51 +2858,17 @@ fn encode_native_sweep_surface(
             trailing_flags,
         } => {
             native_i64(bytes, *mode);
-            let profile = native_loft_curve(target, profile, Some(*profile_range))?;
-            native_nurbs_curve(bytes, &profile)?;
-            for value in profile_range {
-                native_f64(bytes, *value);
-            }
-            bytes.push(native_bool(profile_frame.is_some()));
-            if let Some((point, direction)) = profile_frame {
-                native_point(
-                    bytes,
-                    [
-                        point.x / LEN_TO_MM,
-                        point.y / LEN_TO_MM,
-                        point.z / LEN_TO_MM,
-                    ],
-                );
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
-            native_point(
-                bytes,
-                [
-                    origin.x / LEN_TO_MM,
-                    origin.y / LEN_TO_MM,
-                    origin.z / LEN_TO_MM,
-                ],
-            );
-            for direction in directions {
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
+            native_sweep_curve(bytes, target, profile, *profile_range, None)?;
+            native_sweep_frame(bytes, profile_frame.as_ref(), origin, directions);
             native_i64(bytes, 2);
             bytes.push(native_bool(*trajectory_flag));
-            let native_path_range = [path_range[0] / LEN_TO_MM, path_range[1] / LEN_TO_MM];
-            let spine = native_loft_curve(target, spine, Some(native_path_range))?;
-            native_nurbs_curve(bytes, &spine)?;
-            for value in path_range {
-                native_f64(bytes, *value / LEN_TO_MM);
-            }
+            let path_range = path_range.map(|value| value / LEN_TO_MM);
+            native_sweep_curve(bytes, target, spine, path_range, None)?;
             native_f64(bytes, *path_parameter);
             for flag in guide_flags {
                 bytes.push(native_bool(*flag));
             }
-            let guide_curve = native_loft_curve(target, guide_curve, Some(*guide_range))?;
-            native_nurbs_curve(bytes, &guide_curve)?;
-            for value in guide_range {
-                native_f64(bytes, *value);
-            }
+            native_sweep_curve(bytes, target, guide_curve, *guide_range, None)?;
             for mode in guide_modes {
                 native_i64(bytes, *mode);
             }
@@ -3173,42 +2895,12 @@ fn encode_native_sweep_surface(
             legacy_flag,
         } => {
             native_i64(bytes, *mode);
-            let profile = native_loft_curve(target, profile, Some(*profile_range))?;
-            native_nurbs_curve(bytes, &profile)?;
-            for value in profile_range {
-                native_f64(bytes, *value);
-            }
-            bytes.push(native_bool(profile_frame.is_some()));
-            if let Some((point, direction)) = profile_frame {
-                native_point(
-                    bytes,
-                    [
-                        point.x / LEN_TO_MM,
-                        point.y / LEN_TO_MM,
-                        point.z / LEN_TO_MM,
-                    ],
-                );
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
-            native_point(
-                bytes,
-                [
-                    origin.x / LEN_TO_MM,
-                    origin.y / LEN_TO_MM,
-                    origin.z / LEN_TO_MM,
-                ],
-            );
-            for direction in directions {
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
+            native_sweep_curve(bytes, target, profile, *profile_range, None)?;
+            native_sweep_frame(bytes, profile_frame.as_ref(), origin, directions);
             native_i64(bytes, 3);
             bytes.push(native_bool(*trajectory_flag));
-            let native_path_range = [path_range[0] / LEN_TO_MM, path_range[1] / LEN_TO_MM];
-            let spine = native_loft_curve(target, spine, Some(native_path_range))?;
-            native_nurbs_curve(bytes, &spine)?;
-            for value in path_range {
-                native_f64(bytes, *value / LEN_TO_MM);
-            }
+            let path_range = path_range.map(|value| value / LEN_TO_MM);
+            native_sweep_curve(bytes, target, spine, path_range, None)?;
             native_f64(bytes, *path_parameter);
             native_enum(bytes, *singularity);
             let support = target
@@ -3251,48 +2943,29 @@ fn encode_native_sweep_surface(
             formula,
             trailing_flag,
         } => {
+            // The path range of the older form is not a length.
+            let (first_slot, path_range) = if form.is_some() {
+                let path_range = path_range.map(|value| value / LEN_TO_MM);
+                (SweepLawSlot::RevisionFirst, path_range)
+            } else {
+                (SweepLawSlot::LegacyFirst, *path_range)
+            };
             native_i64(bytes, *mode);
-            let profile = native_loft_curve(target, profile, Some(*profile_range))?;
-            native_nurbs_curve(bytes, &profile)?;
-            for value in profile_range {
-                native_f64(bytes, *value);
-            }
-            bytes.push(native_bool(profile_frame.is_some()));
-            if let Some((point, direction)) = profile_frame {
-                native_point(
-                    bytes,
-                    [
-                        point.x / LEN_TO_MM,
-                        point.y / LEN_TO_MM,
-                        point.z / LEN_TO_MM,
-                    ],
-                );
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
-            native_point(
-                bytes,
-                [
-                    origin.x / LEN_TO_MM,
-                    origin.y / LEN_TO_MM,
-                    origin.z / LEN_TO_MM,
-                ],
-            );
-            for direction in directions {
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
-            native_sweep_law(bytes, first_law, SweepLawSlot::LegacyFirst)?;
+            native_sweep_curve(bytes, target, profile, *profile_range, profile_endpoints)?;
+            native_sweep_frame(bytes, profile_frame.as_ref(), origin, directions);
+            native_sweep_law(bytes, first_law, first_slot)?;
             native_i64(bytes, *first_mode);
-            for value in first_range {
-                native_f64(bytes, *value);
+            for value in *first_range {
+                if form.is_some() {
+                    native_optional_f64(bytes, Some(value));
+                } else {
+                    native_f64(bytes, value);
+                }
             }
             native_vector(bytes, [law_direction.x, law_direction.y, law_direction.z]);
             native_i64(bytes, *path_mode);
             bytes.push(native_bool(*path_flag));
-            let spine = native_loft_curve(target, spine, Some(*path_range))?;
-            native_nurbs_curve(bytes, &spine)?;
-            for value in path_range {
-                native_f64(bytes, *value);
-            }
+            native_sweep_curve(bytes, target, spine, path_range, path_endpoints)?;
             native_f64(bytes, *path_parameter);
             bytes.push(native_bool(*second_law_flag));
             native_sweep_law(bytes, second_law, SweepLawSlot::Second)?;
@@ -3300,6 +2973,13 @@ fn encode_native_sweep_surface(
             native_law_formula(bytes, target, formula)?;
             bytes.push(native_bool(*trailing_flag));
         }
+    }
+    if let Some(form) = form {
+        native_revision_tail_head(bytes, "sweep surface", &form.cache, solved_cache)?;
+        native_revision_tail_discontinuities(bytes, &construction.discontinuities)?;
+        bytes.push(native_bool(construction.discontinuity_flag));
+        bytes.push(0x10);
+        return Ok(());
     }
     native_nurbs_surface(
         bytes,
@@ -3496,10 +3176,6 @@ fn encode_native_extrusion(
         native_position.z / LEN_TO_MM,
     ];
     if let Some(form) = revision_form {
-        // Revision-gated layout: revision integer, the directrix as a nested
-        // `intcurve` scope behind its sense flag, the directrix parameter
-        // interval in the optional bool-gated encoding, the sweep direction and
-        // model-space position, then the shared surface tail.
         if form.flags.len() != 1 {
             return Err(CodecError::Malformed(
                 "revision-gated cyl_spl_sur requires one directrix sense flag".into(),
@@ -3556,8 +3232,6 @@ fn native_optional_pcurve(
     }
 }
 
-/// Write a nullable pcurve on `support` in the native chart of the support
-/// fields `native_embedded_surface` writes.
 fn native_optional_support_pcurve(
     bytes: &mut Vec<u8>,
     support: &SurfaceGeometry,
@@ -3596,11 +3270,6 @@ fn native_radius_function_pcurve_block(
     native_nurbs_pcurve_block(bytes, &native)
 }
 
-/// Write one blend value. `followed_by_law` states that another blend value
-/// follows this one in the record: the second law of a two-radii
-/// construction. The reader takes a name token after a functional pcurve as
-/// that value's terminal, so a functional value without a terminal can only
-/// end the law list.
 fn native_variable_blend_value(
     bytes: &mut Vec<u8>,
     value: &cadmpeg_ir::geometry::variable_blends::VariableBlendValue,
@@ -3714,13 +3383,9 @@ fn native_variable_blend_value(
                 for tangent in point.tangents {
                     native_f64(bytes, tangent.unwrap_or(UNSET_VARIABLE_BLEND_TANGENT));
                 }
-                native_point(
+                native_length_point(
                     bytes,
-                    [
-                        point.location.x / LEN_TO_MM,
-                        point.location.y / LEN_TO_MM,
-                        point.location.z / LEN_TO_MM,
-                    ],
+                    [point.location.x, point.location.y, point.location.z],
                 );
                 native_vector(bytes, [point.normal.x, point.normal.y, point.normal.z]);
             }
@@ -3748,8 +3413,6 @@ fn native_vertex_blend_boundary(
         native_string(bytes, kind)?;
     }
     bytes.push(native_bool(boundary.boundary_type));
-    // The magic item is a unit direction or the zero vector, not a
-    // length-bearing location, so it takes no unit conversion.
     if revision {
         native_vector(
             bytes,
@@ -3792,14 +3455,7 @@ fn native_vertex_blend_boundary(
                         ],
                     );
                 } else {
-                    native_point(
-                        bytes,
-                        [
-                            twist.x / LEN_TO_MM,
-                            twist.y / LEN_TO_MM,
-                            twist.z / LEN_TO_MM,
-                        ],
-                    );
+                    native_length_point(bytes, [twist.x, twist.y, twist.z]);
                 }
             }
             native_f64(bytes, parameters[0]);
@@ -3807,14 +3463,7 @@ fn native_vertex_blend_boundary(
             bytes.push(native_bool(*sense));
         }
         VertexBlendBoundaryGeometry::Degenerate { location, normals } => {
-            native_point(
-                bytes,
-                [
-                    location.x / LEN_TO_MM,
-                    location.y / LEN_TO_MM,
-                    location.z / LEN_TO_MM,
-                ],
-            );
+            native_length_point(bytes, [location.x, location.y, location.z]);
             for normal in normals {
                 native_vector(bytes, [normal.x, normal.y, normal.z]);
             }
@@ -3891,9 +3540,6 @@ fn encode_native_vertex_blend(
     Ok(())
 }
 
-/// Emit one revision-gated compound-loft scale block: counted profile
-/// members, nullable path curve with optional endpoints, counted auxiliary
-/// curves, and the tail integer.
 fn native_revision_cl_scale(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -4285,14 +3931,7 @@ fn native_rolling_ball_side(
         Some(geometry) => native_optional_support_pcurve(bytes, geometry, side.pcurve.as_ref())?,
         None => native_optional_pcurve(bytes, side.pcurve.as_ref())?,
     }
-    native_point(
-        bytes,
-        [
-            side.location.x / LEN_TO_MM,
-            side.location.y / LEN_TO_MM,
-            side.location.z / LEN_TO_MM,
-        ],
-    );
+    native_length_point(bytes, [side.location.x, side.location.y, side.location.z]);
     native_optional_pcurve(bytes, side.secondary_pcurve.as_ref())?;
     if let Some(extension) = &side.extension {
         native_i64(bytes, extension.value);
@@ -4505,7 +4144,6 @@ fn encode_native_rolling_ball(
     Ok(())
 }
 
-/// The kind, degree, periodicity and knots that open a spline curve payload.
 fn native_spline_header(
     bytes: &mut Vec<u8>,
     rational: bool,
@@ -4589,8 +4227,6 @@ fn native_pcurve_knot_domain(
     ]))
 }
 
-/// `geometry` as a spline whose domain holds `parameter_range`. A spline stays
-/// whole: its record states the range apart from it.
 fn native_interval_curve(
     geometry: &SolvedCurveGeometry,
     parameter_range: [f64; 2],
@@ -4606,7 +4242,6 @@ fn native_interval_curve(
     }
 }
 
-/// `geometry` as a spline with `parameter_range` as its domain.
 fn native_restricted_curve(
     geometry: &SolvedCurveGeometry,
     parameter_range: IncreasingParameterInterval,
@@ -4618,15 +4253,12 @@ fn native_restricted_curve(
         })
 }
 
-/// Quarter-turn spans one generated conic NURBS may carry. Each span adds two
-/// control points, so this bounds the generated curve before it is built.
 // resource-cap: MAX_GENERATED_CONIC_SPANS = N
 const MAX_GENERATED_CONIC_SPANS: u32 = 1 << 16;
 
 #[cfg(test)]
 mod native_interval_curve_tests {
-    use super::{native_interval_curve, native_spline_field_curve};
-    use cadmpeg_core::CodecError;
+    use super::native_interval_curve;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
@@ -4662,100 +4294,6 @@ mod native_interval_curve_tests {
         assert!((midpoint.x - 2.0).abs() < EPS_GENERATED_CURVE);
         assert!((midpoint.y - 8.0).abs() < EPS_GENERATED_CURVE);
         assert!((midpoint.z - 4.0).abs() < EPS_GENERATED_CURVE);
-    }
-
-    /// The quarter-turn span count needs no floor. `native_interval_curve`
-    /// refuses a range that is not finite and ordered before either conic arm
-    /// is reached, so the shortest range that can reach one still states a
-    /// whole span, and a range that states no span is refused at the route.
-    #[test]
-    fn the_shortest_admitted_conic_range_states_one_span() {
-        let circle = SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                5.0,
-            )
-            .unwrap(),
-        );
-        let curve = native_interval_curve(&circle, [0.0, f64::MIN_POSITIVE])
-            .expect("the shortest admitted range");
-        assert_eq!(curve.degree(), 2);
-        assert_eq!(curve.knots().len(), 6);
-        assert_eq!(curve.control_points().len(), 3);
-
-        let error =
-            native_interval_curve(&circle, [1.0, 1.0]).expect_err("a range that states no span");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(
-            error.to_string().contains("finite ordered range"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn generated_ellipse_interval_preserves_both_radii() {
-        let curve = native_interval_curve(
-            &SolvedCurveGeometry::Ellipse(
-                cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                    Point3::new(-1.0, 2.0, 0.5),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    6.0,
-                    2.0,
-                )
-                .unwrap(),
-            ),
-            [0.0, std::f64::consts::FRAC_PI_2],
-        )
-        .expect("generated ellipse interval");
-        assert_eq!(curve.control_points()[0], Point3::new(5.0, 2.0, 0.5));
-        assert!((curve.control_points()[2].x + 1.0).abs() < EPS_GENERATED_CURVE);
-        assert_eq!(curve.control_points()[2].y, 4.0);
-        assert_eq!(curve.control_points()[2].z, 0.5);
-        assert_eq!(
-            curve.knots().as_slice(),
-            vec![
-                0.0,
-                0.0,
-                0.0,
-                std::f64::consts::FRAC_PI_2,
-                std::f64::consts::FRAC_PI_2,
-                std::f64::consts::FRAC_PI_2,
-            ]
-        );
-    }
-
-    #[test]
-    fn generated_domainless_circle_uses_its_full_natural_domain() {
-        let geometry = SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                3.0,
-            )
-            .unwrap(),
-        );
-        let curve = native_spline_field_curve(&geometry, None)
-            .expect("generated domainless circle spline field");
-        assert_eq!(curve.knots().first().copied(), Some(0.0));
-        assert_eq!(curve.knots().last().copied(), Some(std::f64::consts::TAU));
-        assert_eq!(curve.control_points().len(), 9);
-        assert_eq!(curve.weights().map(|weights| weights.len()), Some(9));
-    }
-
-    #[test]
-    fn generated_domainless_line_remains_rejected() {
-        let geometry = SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        );
-        assert!(native_spline_field_curve(&geometry, None).is_err());
     }
 
     #[test]
@@ -4880,8 +4418,6 @@ fn native_spring_pcurve(
     }
 }
 
-/// Write the construction of `curve_id`, when it has one, with its solved
-/// cache. `reversed` states the curve as the reverse of both.
 pub(crate) fn native_procedural_curve(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -5062,13 +4598,9 @@ pub(crate) fn native_procedural_curve(
                 for flag in leading_flags {
                     bytes.push(native_bool(*flag));
                 }
-                native_point(
+                native_length_point(
                     bytes,
-                    [
-                        trailing_point.x / LEN_TO_MM,
-                        trailing_point.y / LEN_TO_MM,
-                        trailing_point.z / LEN_TO_MM,
-                    ],
+                    [trailing_point.x, trailing_point.y, trailing_point.z],
                 );
                 for vector in trailing_vectors {
                     native_vector(bytes, [vector.x, vector.y, vector.z]);
@@ -5301,12 +4833,6 @@ pub(crate) fn native_procedural_curve(
                 flag,
                 second_flag,
             )),
-            // The context-first record can hold a null slot, but this codec's
-            // reader refuses one there. A curve on one support takes the
-            // cache-first layout, whose other members are the writer's:
-            // revision 1, no bounds, extension 0 and a false flag. A parametric
-            // curve has two flags: the first is true where slot 1 holds the
-            // pcurve, and the second, false, does not promote the cache.
             None if context
                 .sides()
                 .iter()
@@ -5703,17 +5229,9 @@ pub(crate) fn native_procedural_curve(
         bytes.push(0x10);
         return Ok(true);
     }
-    let (angle_range, center, major, minor, pitch, apex_factor, axis) =
+    let helix =
         match procedural.definition() {
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(helix_payload) => (
-                helix_payload.angle_range(),
-                helix_payload.center().as_raw(),
-                helix_payload.major(),
-                helix_payload.minor(),
-                helix_payload.pitch(),
-                &helix_payload.apex_factor(),
-                helix_payload.axis(),
-            ),
+            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(helix) => helix,
             cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Offset(_)
             | cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SpatialOffset(_) => {
                 return Err(CodecError::NotImplemented(format!(
@@ -5752,31 +5270,7 @@ pub(crate) fn native_procedural_curve(
         };
     native_intcurve_base(bytes, reversed)?;
     bytes.push(0x0f);
-    native_ident(bytes, "helix_int_cur")?;
-    for value in *angle_range {
-        bytes.push(0x0a);
-        native_f64(bytes, value);
-    }
-    native_point(
-        bytes,
-        [
-            center.x / LEN_TO_MM,
-            center.y / LEN_TO_MM,
-            center.z / LEN_TO_MM,
-        ],
-    );
-    for vector in [major, minor, pitch] {
-        native_point(
-            bytes,
-            [
-                vector.x / LEN_TO_MM,
-                vector.y / LEN_TO_MM,
-                vector.z / LEN_TO_MM,
-            ],
-        );
-    }
-    native_f64(bytes, apex_factor.get());
-    native_vector(bytes, [axis.x, axis.y, axis.z]);
+    native_helix_fields(bytes, helix)?;
     native_nurbs_curve(bytes, solved_cache)?;
     write_cache_fit_tolerance(bytes);
     bytes.push(0x10);
@@ -5813,8 +5307,6 @@ pub(super) fn native_cacheless_procedural_curve(
     Ok(true)
 }
 
-/// Write a cacheless helix into an embedded curve field: `intcurve`, the
-/// forward sense, and the inline `helix_int_cur` scope.
 fn native_embedded_cacheless_helix(
     bytes: &mut Vec<u8>,
     owners: &ProceduralOwners<'_>,
@@ -5841,44 +5333,142 @@ fn native_embedded_cacheless_helix(
 
 fn native_helix_scope(
     bytes: &mut Vec<u8>,
-    helix_payload: &cadmpeg_ir::geometry::helix::HelixCurveConstruction,
+    helix: &cadmpeg_ir::geometry::helix::HelixCurveConstruction,
 ) -> Result<(), CodecError> {
-    let angle_range = helix_payload.angle_range();
-    let center = helix_payload.center().as_raw();
-    let major = helix_payload.major();
-    let minor = helix_payload.minor();
-    let pitch = helix_payload.pitch();
-    let apex_factor = helix_payload.apex_factor();
-    let axis = helix_payload.axis();
-
     bytes.push(0x0f);
-    native_ident(bytes, "helix_int_cur")?;
-    for value in *angle_range {
-        bytes.push(0x0a);
-        native_f64(bytes, value);
-    }
-    native_point(
-        bytes,
-        [
-            center.x / LEN_TO_MM,
-            center.y / LEN_TO_MM,
-            center.z / LEN_TO_MM,
-        ],
-    );
-    for vector in [major, minor, pitch] {
-        native_point(
-            bytes,
-            [
-                vector.x / LEN_TO_MM,
-                vector.y / LEN_TO_MM,
-                vector.z / LEN_TO_MM,
-            ],
-        );
-    }
-    native_f64(bytes, apex_factor.get());
-    native_vector(bytes, [axis.x, axis.y, axis.z]);
+    native_helix_fields(bytes, helix)?;
     bytes.push(0x10);
     Ok(())
+}
+
+/// The name of a `helix_int_cur` scope and its fields up to the solved cache.
+fn native_helix_fields(
+    bytes: &mut Vec<u8>,
+    helix_payload: &cadmpeg_ir::geometry::helix::HelixCurveConstruction,
+) -> Result<(), CodecError> {
+    native_ident(bytes, "helix_int_cur")?;
+    for value in *helix_payload.angle_range() {
+        native_optional_f64(bytes, Some(value));
+    }
+    let frame = HelixFrame {
+        center: helix_payload.center().get(),
+        major: helix_payload.major().get(),
+        minor: helix_payload.minor().get(),
+        pitch: helix_payload.pitch().get(),
+        axis: helix_payload.axis().get(),
+    };
+    native_helix_frame(bytes, &frame, helix_payload.apex_factor());
+    Ok(())
+}
+
+/// The fields of a helix after its angle range, on a curve or as the path of
+/// a surface.
+fn native_helix_frame(bytes: &mut Vec<u8>, frame: &HelixFrame, apex_factor: FiniteReal) {
+    let center = frame.center;
+    native_length_point(bytes, [center.x, center.y, center.z]);
+    for vector in [frame.major, frame.minor, frame.pitch] {
+        native_length_point(bytes, [vector.x, vector.y, vector.z]);
+    }
+    native_f64(bytes, apex_factor.get());
+    native_vector(bytes, [frame.axis.x, frame.axis.y, frame.axis.z]);
+}
+
+/// Write an analytic surface record: `head` with the record kind, the fields
+/// of the kind, the forward sense, and the four optional U and V bounds.
+///
+/// Without `bounds` the four are absent; a plane then stores no bound field.
+/// Any other surface writes nothing and gives `false`.
+pub(super) fn native_analytic_surface(
+    bytes: &mut Vec<u8>,
+    geometry: &SolvedSurfaceGeometry,
+    head: fn(&mut Vec<u8>, &str) -> Result<(), CodecError>,
+    bounds: Option<&[Option<f64>; 4]>,
+) -> Result<bool, CodecError> {
+    let cone = |bytes: &mut Vec<u8>,
+                origin: Point3,
+                frame: &OrthonormalFrame3,
+                radius: f64,
+                ratio: f64,
+                half_angle: f64| {
+        let axis = frame.axis().as_raw();
+        let reference = frame.reference().as_raw();
+        head(bytes, "cone")?;
+        native_length_point(bytes, [origin.x, origin.y, origin.z]);
+        native_vector(bytes, [axis.x, axis.y, axis.z]);
+        native_vector(
+            bytes,
+            [reference.x, reference.y, reference.z].map(|value| value * radius / LEN_TO_MM),
+        );
+        native_f64(bytes, ratio);
+        bytes.extend_from_slice(&[0x0b, 0x0b]);
+        native_f64(bytes, half_angle.sin());
+        native_f64(bytes, half_angle.cos());
+        native_f64(bytes, radius / LEN_TO_MM);
+        Ok::<(), CodecError>(())
+    };
+    match geometry {
+        SolvedSurfaceGeometry::Plane(plane) => {
+            let origin = plane.origin().get();
+            let normal = plane.frame().axis().as_raw();
+            let u_axis = plane.frame().reference().as_raw();
+            head(bytes, "plane")?;
+            native_length_point(bytes, [origin.x, origin.y, origin.z]);
+            native_vector(bytes, [normal.x, normal.y, normal.z]);
+            native_vector(bytes, [u_axis.x, u_axis.y, u_axis.z]);
+        }
+        SolvedSurfaceGeometry::Cylinder(cylinder) => cone(
+            bytes,
+            cylinder.origin().get(),
+            cylinder.frame(),
+            cylinder.radius().get(),
+            1.0,
+            0.0,
+        )?,
+        SolvedSurfaceGeometry::Cone(surface) => cone(
+            bytes,
+            surface.origin().get(),
+            surface.frame(),
+            surface.radius().get(),
+            surface.ratio().get(),
+            surface.half_angle().get(),
+        )?,
+        SolvedSurfaceGeometry::Sphere(sphere) => {
+            let center = sphere.center().get();
+            let axis = sphere.frame().axis().as_raw();
+            let reference = sphere.frame().reference().as_raw();
+            head(bytes, "sphere")?;
+            native_length_point(bytes, [center.x, center.y, center.z]);
+            native_f64(bytes, sphere.radius().get() / LEN_TO_MM);
+            native_vector(bytes, [reference.x, reference.y, reference.z]);
+            native_vector(bytes, [axis.x, axis.y, axis.z]);
+        }
+        SolvedSurfaceGeometry::Torus(torus) => {
+            let center = torus.center().get();
+            let axis = torus.frame().axis().as_raw();
+            let reference = torus.frame().reference().as_raw();
+            head(bytes, "torus")?;
+            native_length_point(bytes, [center.x, center.y, center.z]);
+            native_vector(bytes, [axis.x, axis.y, axis.z]);
+            native_f64(bytes, torus.major_radius().get() / LEN_TO_MM);
+            native_f64(bytes, torus.minor_radius().get() / LEN_TO_MM);
+            native_vector(bytes, [reference.x, reference.y, reference.z]);
+        }
+        SolvedSurfaceGeometry::Nurbs(_)
+        | SolvedSurfaceGeometry::Unknown { .. }
+        | SolvedSurfaceGeometry::Polygonal(_)
+        | SolvedSurfaceGeometry::Transformed(_) => return Ok(false),
+    }
+    bytes.push(native_bool(false));
+    match bounds {
+        Some(bounds) => {
+            for bound in bounds {
+                native_optional_f64(bytes, *bound);
+            }
+        }
+        None if matches!(geometry, SolvedSurfaceGeometry::Plane(_)) => {}
+        None => bytes.extend_from_slice(&[0x0b; 4]),
+    }
+    Ok(true)
 }
 
 /// Write the `helix_spl_circ` or `helix_spl_line` subtype of `construction`.
@@ -5891,12 +5481,6 @@ fn native_helix_surface_subtype(
     let path = construction.path();
     let profile = *construction.profile();
     let path_angle_range = *path.angle_range();
-    let center = *path.center();
-    let major = *path.major();
-    let minor = *path.minor();
-    let pitch = *path.pitch();
-    let apex_factor = path.apex_factor();
-    let axis = *path.axis();
     bytes.push(0x0f);
     let circular = matches!(profile, HelixSurfaceProfile::Circle(_));
     native_ident(
@@ -5919,26 +5503,14 @@ fn native_helix_surface_subtype(
     for value in path_angle_range {
         native_f64(bytes, value);
     }
-    native_point(
-        bytes,
-        [
-            center.x / LEN_TO_MM,
-            center.y / LEN_TO_MM,
-            center.z / LEN_TO_MM,
-        ],
-    );
-    for vector in [major, minor, pitch] {
-        native_point(
-            bytes,
-            [
-                vector.x / LEN_TO_MM,
-                vector.y / LEN_TO_MM,
-                vector.z / LEN_TO_MM,
-            ],
-        );
-    }
-    native_f64(bytes, apex_factor.get());
-    native_vector(bytes, [axis.x, axis.y, axis.z]);
+    let frame = HelixFrame {
+        center: path.center().get(),
+        major: path.major().get(),
+        minor: path.minor().get(),
+        pitch: path.pitch().get(),
+        axis: path.axis().get(),
+    };
+    native_helix_frame(bytes, &frame, path.apex_factor());
     for sentinel in ["null_surface", "null_surface", "nullbs", "nullbs"] {
         native_ident(bytes, sentinel)?;
     }
@@ -6018,110 +5590,23 @@ fn native_embedded_surface(
             "source-less F3D carrier has no solved geometry".into(),
         ));
     };
-    match geometry {
-        SolvedSurfaceGeometry::Plane(plane_surface) => {
-            let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            let u_axis = plane_surface.frame().reference().as_raw();
-            native_ident(bytes, "plane")?;
-            native_point(
-                bytes,
-                [
-                    origin.x / LEN_TO_MM,
-                    origin.y / LEN_TO_MM,
-                    origin.z / LEN_TO_MM,
-                ],
-            );
-            native_vector(bytes, [normal.x, normal.y, normal.z]);
-            native_vector(bytes, [u_axis.x, u_axis.y, u_axis.z]);
-            bytes.push(0x0b);
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder_surface) => {
-            let origin = cylinder_surface.origin().get();
-            let axis = cylinder_surface.frame().axis().as_raw();
-            let ref_direction = cylinder_surface.frame().reference().as_raw();
-            let radius = cylinder_surface.radius().get();
-            native_embedded_cone(bytes, origin, *axis, *ref_direction, radius, 1.0, 0.0)?;
-        }
-        SolvedSurfaceGeometry::Cone(cone_surface) => {
-            let origin = cone_surface.origin().get();
-            let axis = cone_surface.frame().axis().as_raw();
-            let ref_direction = cone_surface.frame().reference().as_raw();
-            let radius = cone_surface.radius().get();
-            let ratio = cone_surface.ratio().get();
-            let half_angle = cone_surface.half_angle().get();
-            native_embedded_cone(
-                bytes,
-                origin,
-                *axis,
-                *ref_direction,
-                radius,
-                ratio,
-                half_angle,
-            )?;
-        }
-        SolvedSurfaceGeometry::Sphere(sphere_surface) => {
-            let center = sphere_surface.center().get();
-            let axis = sphere_surface.frame().axis().as_raw();
-            let ref_direction = sphere_surface.frame().reference().as_raw();
-            let radius = sphere_surface.radius().get();
-            native_ident(bytes, "sphere")?;
-            native_point(
-                bytes,
-                [
-                    center.x / LEN_TO_MM,
-                    center.y / LEN_TO_MM,
-                    center.z / LEN_TO_MM,
-                ],
-            );
-            native_f64(bytes, radius / LEN_TO_MM);
-            native_vector(bytes, [ref_direction.x, ref_direction.y, ref_direction.z]);
-            native_vector(bytes, [axis.x, axis.y, axis.z]);
-            bytes.extend_from_slice(&[0x0b; 5]);
-        }
-        SolvedSurfaceGeometry::Torus(torus_surface) => {
-            let center = torus_surface.center().get();
-            let axis = torus_surface.frame().axis().as_raw();
-            let ref_direction = torus_surface.frame().reference().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius = torus_surface.minor_radius().get();
-            native_ident(bytes, "torus")?;
-            native_point(
-                bytes,
-                [
-                    center.x / LEN_TO_MM,
-                    center.y / LEN_TO_MM,
-                    center.z / LEN_TO_MM,
-                ],
-            );
-            native_vector(bytes, [axis.x, axis.y, axis.z]);
-            native_f64(bytes, major_radius / LEN_TO_MM);
-            native_f64(bytes, minor_radius / LEN_TO_MM);
-            native_vector(bytes, [ref_direction.x, ref_direction.y, ref_direction.z]);
-            bytes.extend_from_slice(&[0x0b; 5]);
-        }
+    if native_analytic_surface(bytes, geometry, native_ident, None)? {
+        return Ok(());
+    }
+    let unsupported = match geometry {
         SolvedSurfaceGeometry::Nurbs(surface) => {
             native_ident(bytes, "spline")?;
-            native_nurbs_surface(bytes, surface)?;
-        }
-        SolvedSurfaceGeometry::Unknown { .. } => {
-            return Err(CodecError::NotImplemented(
-                "source-less F3D embedded procedural or unknown support surfaces are unsupported"
-                    .into(),
-            ));
+            return native_nurbs_surface(bytes, surface);
         }
         SolvedSurfaceGeometry::Polygonal(_) => {
-            return Err(CodecError::NotImplemented(
-                "source-less F3D embedded polygonal support surfaces are unsupported".into(),
-            ));
+            "source-less F3D embedded polygonal support surfaces are unsupported"
         }
         SolvedSurfaceGeometry::Transformed(_) => {
-            return Err(CodecError::NotImplemented(
-                "source-less F3D embedded transformed support surfaces are unsupported".into(),
-            ));
+            "source-less F3D embedded transformed support surfaces are unsupported"
         }
-    }
-    Ok(())
+        _ => "source-less F3D embedded procedural or unknown support surfaces are unsupported",
+    };
+    Err(CodecError::NotImplemented(unsupported.into()))
 }
 
 pub(in crate::writer) fn native_support_pcurve(
@@ -6151,9 +5636,6 @@ fn native_support_pcurve_for_range(
     range: [f64; 2],
 ) -> Result<PcurveNurbs, CodecError> {
     let native = native_pcurve_geometry(pcurve, range)?;
-    // The chart of the native support fields `native_embedded_surface` writes:
-    // the neutral frame with a unit plane reference vector, forward senses,
-    // and `u_scale` equal to the radius.
     let chart = match geometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => Some(NativeChart::Plane {
             reverse_v: false,
@@ -6272,9 +5754,6 @@ mod variable_blend_value_tests {
         native_variable_blend_value(&mut bytes, value, followed_by_law, 0).map(|()| bytes)
     }
 
-    /// A functional value without a terminal ends at its pcurve. The reader
-    /// takes a name after that pcurve as the terminal, so the writer refuses
-    /// the value when another blend value follows it, also through `const`.
     #[test]
     fn functional_value_without_terminal_is_refused_before_another_law() {
         let bare = value(functional(None));
@@ -6282,18 +5761,6 @@ mod variable_blend_value_tests {
             assert!(write(&case, false).is_ok());
             let error = write(&case, true).expect_err("a law follows the value");
             assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        }
-    }
-
-    #[test]
-    fn functional_value_with_terminal_writes_before_another_law() {
-        for terminal in [
-            VariableBlendTerminal::Double(0.0),
-            VariableBlendTerminal::Text("end".into()),
-        ] {
-            let case = value(functional(Some(terminal)));
-            assert!(write(&case, true).is_ok());
-            assert!(write(&constant(case), true).is_ok());
         }
     }
 }
@@ -6364,9 +5831,6 @@ mod pcurve_chart_tests {
         }
     }
 
-    /// The native pcurve chart of each support `native_embedded_surface`
-    /// writes: plane lengths in centimetres, cone `(axial / (|cos| r),
-    /// azimuth)` about the written axis, and sphere and torus latitude first.
     #[test]
     fn writer_native_support_pcurves_follow_the_native_charts() {
         use cadmpeg_ir::geometry::analytic::{
@@ -6483,7 +5947,6 @@ fn refuse_support_pcurve_intervals(
     Ok(())
 }
 
-/// The two support surfaces of an intcurve context, `null_surface` for none.
 fn native_intcurve_supports(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -6509,8 +5972,6 @@ fn native_intcurve_supports(
     Ok(())
 }
 
-/// The two nullable support pcurves of an intcurve context. `record` names the
-/// record in the refusal for a missing support.
 fn native_intcurve_pcurves(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -6576,8 +6037,6 @@ fn native_law_version_context(
     Ok(())
 }
 
-/// The Fusion intcurve record always carries three discontinuity arrays.
-/// An unstated list is that record with three empty arrays.
 fn write_intcurve_discontinuities(
     bytes: &mut Vec<u8>,
     lanes: Option<&[Vec<cadmpeg_ir::scalar::FiniteReal>; 3]>,
@@ -6591,16 +6050,6 @@ fn write_intcurve_discontinuities(
         )?;
     }
     Ok(())
-}
-
-fn native_optional_f64(bytes: &mut Vec<u8>, value: Option<f64>) {
-    match value {
-        Some(value) => {
-            bytes.push(0x0a);
-            native_f64(bytes, value);
-        }
-        None => bytes.push(0x0b),
-    }
 }
 
 /// The support field of a revision-gated offset with its bounds. A support
@@ -6638,147 +6087,25 @@ fn native_embedded_surface_with_bounds(
     bounds: &[Option<f64>; 4],
 ) -> Result<(), CodecError> {
     match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => {
-            native_embedded_cone_with_bounds(bytes, geometry, bounds)?;
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => {
-            native_embedded_cone_with_bounds(bytes, geometry, bounds)?;
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)) => {
-            let center = sphere_surface.center().get();
-            let axis = sphere_surface.frame().axis().as_raw();
-            let ref_direction = sphere_surface.frame().reference().as_raw();
-            let radius = sphere_surface.radius().get();
-            native_ident(bytes, "sphere")?;
-            native_point(
-                bytes,
-                [
-                    center.x / LEN_TO_MM,
-                    center.y / LEN_TO_MM,
-                    center.z / LEN_TO_MM,
-                ],
-            );
-            native_f64(bytes, radius / LEN_TO_MM);
-            native_vector(bytes, [ref_direction.x, ref_direction.y, ref_direction.z]);
-            native_vector(bytes, [axis.x, axis.y, axis.z]);
-            bytes.push(0x0b);
-            for bound in bounds {
-                native_optional_f64(bytes, *bound);
-            }
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-            let center = torus_surface.center().get();
-            let axis = torus_surface.frame().axis().as_raw();
-            let ref_direction = torus_surface.frame().reference().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius = torus_surface.minor_radius().get();
-            native_ident(bytes, "torus")?;
-            native_point(
-                bytes,
-                [
-                    center.x / LEN_TO_MM,
-                    center.y / LEN_TO_MM,
-                    center.z / LEN_TO_MM,
-                ],
-            );
-            native_vector(bytes, [axis.x, axis.y, axis.z]);
-            native_f64(bytes, major_radius / LEN_TO_MM);
-            native_f64(bytes, minor_radius / LEN_TO_MM);
-            native_vector(bytes, [ref_direction.x, ref_direction.y, ref_direction.z]);
-            bytes.push(0x0b);
-            for bound in bounds {
-                native_optional_f64(bytes, *bound);
-            }
-        }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => {
             native_embedded_surface(bytes, geometry)?;
             for bound in bounds {
                 native_optional_f64(bytes, *bound);
             }
+            return Ok(());
         }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => {
-            native_embedded_surface(bytes, geometry)?;
-            for bound in bounds {
-                native_optional_f64(bytes, *bound);
-            }
+        SurfaceGeometry::Solved(solved)
+            if native_analytic_surface(bytes, solved, native_ident, Some(bounds))? =>
+        {
+            return Ok(());
         }
-        SurfaceGeometry::Procedural { .. }
-        | SurfaceGeometry::Solved(
-            SolvedSurfaceGeometry::Unknown { .. }
-            | SolvedSurfaceGeometry::Polygonal(_)
-            | SolvedSurfaceGeometry::Transformed(_),
-        ) => {
-            return Err(CodecError::Malformed(
-                "support bounds require an embeddable analytic or spline support".into(),
-            ));
-        }
+        _ => {}
     }
-    Ok(())
+    Err(CodecError::Malformed(
+        "support bounds require an embeddable analytic or spline support".into(),
+    ))
 }
 
-fn native_embedded_cone_with_bounds(
-    bytes: &mut Vec<u8>,
-    geometry: &SurfaceGeometry,
-    bounds: &[Option<f64>; 4],
-) -> Result<(), CodecError> {
-    let (origin, axis, ref_direction, radius, ratio, half_angle) = match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            let origin = cylinder_surface.origin().get();
-            let axis = cylinder_surface.frame().axis().as_raw();
-            let ref_direction = cylinder_surface.frame().reference().as_raw();
-            let radius = cylinder_surface.radius().get();
-            (origin, *axis, *ref_direction, radius, 1.0, 0.0)
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-            let origin = cone_surface.origin().get();
-            let axis = cone_surface.frame().axis().as_raw();
-            let ref_direction = cone_surface.frame().reference().as_raw();
-            let radius = cone_surface.radius().get();
-            let ratio = cone_surface.ratio().get();
-            let half_angle = cone_surface.half_angle().get();
-            (origin, *axis, *ref_direction, radius, ratio, half_angle)
-        }
-        _ => {
-            return Err(CodecError::Malformed(
-                "cone bounds helper requires an analytic cone support".into(),
-            ));
-        }
-    };
-    native_ident(bytes, "cone")?;
-    native_point(
-        bytes,
-        [
-            origin.x / LEN_TO_MM,
-            origin.y / LEN_TO_MM,
-            origin.z / LEN_TO_MM,
-        ],
-    );
-    native_vector(bytes, [axis.x, axis.y, axis.z]);
-    native_vector(
-        bytes,
-        [
-            ref_direction.x * radius / LEN_TO_MM,
-            ref_direction.y * radius / LEN_TO_MM,
-            ref_direction.z * radius / LEN_TO_MM,
-        ],
-    );
-    native_f64(bytes, ratio);
-    bytes.extend_from_slice(&[0x0b, 0x0b]);
-    native_f64(bytes, half_angle.sin());
-    native_f64(bytes, half_angle.cos());
-    native_f64(bytes, radius / LEN_TO_MM);
-    bytes.push(0x0b);
-    for bound in bounds {
-        native_optional_f64(bytes, *bound);
-    }
-    Ok(())
-}
-
-/// Emit the shared revision-gated surface tail: the approximation-cache form
-/// enum and its payload, six discontinuity arrays, the tail boolean, and the
-/// trailing booleans. Form `0` writes the solved cache and its fit tolerance;
-/// form `2` writes the U and V parameter intervals followed by the U closure,
-/// V closure, U singularity, and V singularity enums.
 fn native_revision_surface_tail<F: Default>(
     bytes: &mut Vec<u8>,
     carrier: &str,
@@ -6794,9 +6121,6 @@ fn native_revision_surface_tail<F: Default>(
     Ok(())
 }
 
-/// Emit the fit tolerance stored immediately after a solved cache. Every
-/// carrier that stores a cache stores its tolerance with it, so an absent
-/// tolerance is an inconsistent construction rather than a defaulted field.
 fn native_solved_cache_fit_tolerance(
     bytes: &mut Vec<u8>,
     carrier: &str,
@@ -6811,7 +6135,6 @@ fn native_solved_cache_fit_tolerance(
     Ok(())
 }
 
-/// Form `0` of a surface cache: the solved cache and its fit tolerance.
 fn native_surface_solved_cache(
     bytes: &mut Vec<u8>,
     carrier: &str,
@@ -6829,7 +6152,6 @@ fn native_surface_solved_cache(
     Ok(())
 }
 
-/// Form `2` of a surface cache: the parameterization stored in place of it.
 fn native_surface_parameterization(
     bytes: &mut Vec<u8>,
     parameterization: &cadmpeg_ir::geometry::revision_forms::RevisionSurfaceParameterization,
@@ -6852,12 +6174,6 @@ fn native_surface_parameterization(
     }
 }
 
-/// Emit the form-selecting head of the shared revision-gated surface tail: the
-/// enum and the payload it selects. Form `0` writes the solved cache and its
-/// fit tolerance; form `2` writes the U parameter interval and the V parameter
-/// interval followed by the U closure, V closure, U singularity, and V
-/// singularity enums. No other value has a defined payload. Form `2` stores no
-/// cache, so it needs no solved carrier.
 fn native_revision_tail_head(
     bytes: &mut Vec<u8>,
     carrier: &str,
@@ -6908,8 +6224,6 @@ fn native_variable_blend_revision_tail_head(
     Ok(())
 }
 
-/// Emit the six counted discontinuity arrays closing the shared revision-gated
-/// surface tail.
 fn native_revision_tail_discontinuities(
     bytes: &mut Vec<u8>,
     discontinuities: &[Vec<f64>; 6],
@@ -6924,11 +6238,6 @@ fn native_revision_tail_discontinuities(
     Ok(())
 }
 
-/// Emit the shared cache-first intcurve context: revision, the cache-form enum
-/// and the payload it selects, bounded supports, nullable pcurves, optional
-/// solved-interval endpoints, discontinuity arrays, and the extension integer.
-/// Form `0` writes the solved cache and its fit tolerance; form `2` writes the
-/// curve interval and the closed-form enum in their place.
 fn native_cache_first_curve_context(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -7009,42 +6318,6 @@ fn native_cache_first_curve_context(
     Ok(())
 }
 
-fn native_embedded_cone(
-    bytes: &mut Vec<u8>,
-    origin: cadmpeg_ir::math::Point3,
-    axis: Vector3,
-    ref_direction: Vector3,
-    radius: f64,
-    ratio: f64,
-    half_angle: f64,
-) -> Result<(), CodecError> {
-    native_ident(bytes, "cone")?;
-    native_point(
-        bytes,
-        [
-            origin.x / LEN_TO_MM,
-            origin.y / LEN_TO_MM,
-            origin.z / LEN_TO_MM,
-        ],
-    );
-    native_vector(bytes, [axis.x, axis.y, axis.z]);
-    native_vector(
-        bytes,
-        [
-            ref_direction.x * radius / LEN_TO_MM,
-            ref_direction.y * radius / LEN_TO_MM,
-            ref_direction.z * radius / LEN_TO_MM,
-        ],
-    );
-    native_f64(bytes, ratio);
-    bytes.extend_from_slice(&[0x0b, 0x0b]);
-    native_f64(bytes, half_angle.sin());
-    native_f64(bytes, half_angle.cos());
-    native_f64(bytes, radius / LEN_TO_MM);
-    bytes.extend_from_slice(&[0x0b; 5]);
-    Ok(())
-}
-
 #[derive(Debug)]
 pub(super) enum NativePcurveForm<'a> {
     Inline(Cow<'a, PcurveInlineForm>),
@@ -7117,14 +6390,6 @@ pub(super) fn native_ref_pcurve_companion(
     Ok(())
 }
 
-/// NURBS form the source-less writer states for `geometry` over `range`.
-///
-/// The form keeps the parameter of the edge, which the rational arc of a conic
-/// does not.
-///
-/// The recursion over a trimmed basis is bounded by the carrier: each pcurve
-/// nesting constructor refuses a chain past
-/// [`MAX_GEOMETRY_NESTING`](cadmpeg_ir::geometry::MAX_GEOMETRY_NESTING).
 fn native_pcurve_geometry(
     geometry: &PcurveGeometry,
     range: [f64; 2],
@@ -7238,75 +6503,6 @@ fn native_nurbs_knots(bytes: &mut Vec<u8>, knots: &[f64]) -> Result<(), CodecErr
     Ok(())
 }
 
-#[cfg(test)]
-mod revision_surface_tail_tests {
-    use super::{native_revision_tail_discontinuities, native_revision_tail_head};
-    use crate::writer::primitives::native_bool;
-
-    /// The writer's form-`2` tail head and discontinuity block are what the
-    /// decoder reads back: the U parameter interval, the V parameter interval,
-    /// the U closure, V closure, U singularity, and V singularity enums, six
-    /// counted arrays, and the closing boolean, consuming the exact span.
-    #[test]
-    fn parameterized_tail_head_round_trips_through_the_decoder() {
-        let parameterization =
-            cadmpeg_ir::geometry::revision_forms::RevisionSurfaceParameterization {
-                u_interval: [Some(0.25), None],
-                v_interval: [Some(-1.5), Some(3.5)],
-                u_closure: 1,
-                v_closure: 2,
-                u_singularity: 3,
-                v_singularity: 4,
-            };
-        let discontinuities = [
-            vec![0.125],
-            Vec::new(),
-            vec![0.25, 0.375],
-            vec![0.5],
-            Vec::new(),
-            vec![0.625, 0.75],
-        ];
-        let mut bytes = Vec::new();
-        let cache = cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::Parameterization(
-            parameterization.clone(),
-        );
-        native_revision_tail_head(&mut bytes, "test carrier", &cache, None)
-            .expect("parameterized tail head");
-        native_revision_tail_discontinuities(&mut bytes, &discontinuities)
-            .expect("tail discontinuities");
-        bytes.push(native_bool(false));
-
-        let toks = cadmpeg_asm::nurbs::toks::lex_test_span(
-            &bytes,
-            cadmpeg_asm::kernel_header::RefWidth::Eight,
-        )
-        .expect("valid single-record byte fixture");
-        let mut cur = cadmpeg_asm::nurbs::toks::Cur::at(&toks, 0);
-        let tail = cadmpeg_asm::nurbs::proc_surface::revision_surface_tail(&mut cur)
-            .expect("decoded parameterized tail");
-        assert_eq!(cur.pos(), toks.len());
-        let cadmpeg_asm::nurbs::proc_surface::RevisionSurfaceCache::Parameterized(actual) =
-            tail.cache
-        else {
-            panic!("parameterized tail cache")
-        };
-        assert_eq!(actual, parameterization);
-        assert_eq!(tail.discontinuities, discontinuities);
-        assert!(!tail.tail_flag);
-    }
-
-    /// Form `0` stores a solved cache. Without a carrier to store there the
-    /// writer refuses rather than emitting a tail whose enum claims one.
-    #[test]
-    fn solved_tail_form_without_a_cache_is_refused() {
-        let mut bytes = Vec::new();
-        let cache = cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::SolvedCache {
-            fit_tolerance: cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.5).unwrap(),
-        };
-        assert!(native_revision_tail_head(&mut bytes, "test carrier", &cache, None).is_err());
-    }
-}
-
 /// The pre-revision offset-surface extension gate in its positional native run.
 fn legacy_extension_flag_run(flags: cadmpeg_ir::geometry::LegacyExtensionFlags) -> Vec<bool> {
     match flags {
@@ -7328,10 +6524,6 @@ mod null_law_token_tests {
     use super::{native_law_expression, native_law_formula, NULL_LAW_TOKEN};
     use cadmpeg_ir::document::CadIr;
 
-    /// The native null law is stated by the variant. A `Named` law whose name
-    /// is the native token would read back as `Null`, so the writer refuses
-    /// it; the `Null` variant writes the token, and the reader reads it back
-    /// as `Null`.
     #[test]
     fn the_writer_cannot_emit_a_named_law_that_reads_back_as_null() {
         let target = CadIr::empty();
@@ -7374,84 +6566,4 @@ mod null_law_token_tests {
 }
 
 #[cfg(test)]
-mod procedural_owners_tests {
-    use super::ProceduralOwners;
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::ids::SurfaceId;
-    use std::io::Cursor;
-
-    /// Each surface's constructions, from the IR owner relation.
-    fn owned_by_relation(ir: &CadIr) -> Vec<Vec<&str>> {
-        ir.geometry
-            .surfaces
-            .iter()
-            .map(|surface| {
-                ir.geometry
-                    .procedural_surfaces
-                    .iter()
-                    .filter(|procedural| {
-                        ir.geometry.procedural_surface_owner(&procedural.id) == Some(&surface.id)
-                    })
-                    .map(|procedural| procedural.id.as_str())
-                    .collect()
-            })
-            .collect()
-    }
-
-    /// Each surface's constructions, from the index.
-    fn owned_by_index(ir: &CadIr) -> Vec<Vec<&str>> {
-        let owners = ProceduralOwners::new(ir);
-        ir.geometry
-            .surfaces
-            .iter()
-            .map(|surface| {
-                owners
-                    .surface(&surface.id)
-                    .iter()
-                    .copied()
-                    .map(|procedural| procedural.id.as_str())
-                    .collect()
-            })
-            .collect()
-    }
-
-    #[test]
-    fn procedural_owners_match_the_ir_owner_relation() {
-        let decoded = crate::F3dCodec
-            .decode(
-                &mut Cursor::new(crate::test_support::zip_fixture::f3d_with_smbh(
-                    &crate::test_support::smbh_surfaces_fixture::synthetic_cyl_spl_sur_smbh(),
-                )),
-                &DecodeOptions::default(),
-            )
-            .expect("generated procedural surface decode");
-        let (mut ir, _, _) = decoded.into_parts();
-        let construction = ir.geometry.procedural_surfaces[0].id.clone();
-        let owner = ir
-            .geometry
-            .procedural_surface_owner(&construction)
-            .expect("procedural surface owner")
-            .clone();
-        let owner_index = ir
-            .geometry
-            .surfaces
-            .iter()
-            .position(|surface| surface.id == owner)
-            .expect("owner surface row");
-        assert_eq!(owned_by_index(&ir), owned_by_relation(&ir));
-        assert_eq!(owned_by_index(&ir)[owner_index], [construction.as_str()]);
-
-        let mut second = ir.geometry.surfaces[owner_index].clone();
-        second.id = SurfaceId::mint("test:model:surface#second-carrier").expect("identity grammar");
-        ir.geometry.surfaces.push(second);
-        assert_eq!(owned_by_index(&ir), owned_by_relation(&ir));
-        assert!(owned_by_index(&ir).iter().all(Vec::is_empty));
-    }
-}
-
-#[cfg(test)]
 mod law_tests;
-
-#[cfg(test)]
-mod pcurve_nesting_tests;

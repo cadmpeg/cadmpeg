@@ -31,17 +31,12 @@ pub(crate) fn push_solved_revision_surface_tail(
     surface.push(0x0b);
 }
 
-/// The shared revision-gated surface tail in cache form `2`: no solved cache
-/// and no fit tolerance, the U parameter interval, the V parameter interval,
-/// then the U closure, V closure, U singularity, and V singularity enums.
 pub(crate) fn push_parameterized_revision_surface_tail(surface: &mut Vec<u8>) {
     surface.push(0x15);
     surface.extend_from_slice(&2i64.to_le_bytes());
-    // U interval: present lower bound, absent upper bound.
     surface.push(0x0a);
     t_dbl(surface, 0.25);
     surface.push(0x0b);
-    // V interval: both bounds present.
     for value in [-1.5, 3.5] {
         surface.push(0x0a);
         t_dbl(surface, value);
@@ -56,8 +51,6 @@ pub(crate) fn push_parameterized_revision_surface_tail(surface: &mut Vec<u8>) {
     surface.push(0x0b);
 }
 
-/// Replace record 9 of the mixed stream with a revision-gated spline-surface
-/// record whose subtype body is built by `body`.
 pub(crate) fn synthetic_revision_surface_smbh(
     subtype: &str,
     body: impl FnOnce(&mut Vec<u8>),
@@ -84,13 +77,6 @@ pub(super) fn scrubbed_definition(
     out
 }
 
-/// A revision-gated `loft_spl_sur` body holding one section entry with one
-/// profile member. `type_code` selects the member payload: a nonzero type
-/// stores the support surface, one nullable pcurve, and the first flag; a zero
-/// type stores two nullable pcurve slots and no first flag. `asm_extension`
-/// carries the ASM integer only when the stream save format stores it, and
-/// `tail` writes the shared revision-gated surface tail in the cache form
-/// under test.
 pub(crate) fn push_revision_loft_body(
     surface: &mut Vec<u8>,
     type_code: i64,
@@ -135,7 +121,6 @@ pub(crate) fn push_revision_loft_body(
     tail(surface);
 }
 
-/// The single revision-gated profile member of a decoded loft construction.
 pub(crate) fn decoded_revision_loft_member(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> cadmpeg_ir::geometry::lofts::LoftProfileMember {
@@ -157,7 +142,6 @@ pub(crate) fn decoded_revision_loft_member(
     sections[0].entries[0].profile[0].to_raw()
 }
 
-/// Byte-exact re-emission of the decoded construction's subtype span.
 pub(crate) fn regenerated_procedural_surface_span(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
     let procedural = ir
         .geometry
@@ -182,37 +166,24 @@ pub(crate) fn regenerated_procedural_surface_span(ir: &cadmpeg_ir::document::Cad
         cache,
     )
     .expect("regenerate procedural surface");
-    let inner = bytes
-        .iter()
-        .position(|&byte| byte == 0x0f)
-        .expect("subtype opening");
-    cadmpeg_asm::nurbs::subtypes::subtype_span(
-        &bytes,
-        inner,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("subtype span")
-    .bytes()
-    .to_vec()
+    construction_scope(&bytes).to_vec()
 }
 
-/// The subtype span of the synthetic stream's revision-gated surface record.
+/// The construction scope of a spline record: its first subtype opening
+/// through its last subtype close. Only booleans follow that close.
+pub(crate) fn construction_scope(record: &[u8]) -> &[u8] {
+    let open = record.iter().position(|&byte| byte == 0x0f);
+    let close = record.iter().rposition(|&byte| byte == 0x10);
+    &record[open.expect("subtype opening")..=close.expect("subtype close")]
+}
+
 pub(crate) fn synthetic_revision_surface_subtype_span(smbh: &[u8]) -> Vec<u8> {
     let records = solved_records(smbh);
     let record = &records[9];
     let slice = &smbh[record.offset..record.offset + record.len];
-    let inner = slice.iter().position(|&byte| byte == 0x0f).unwrap();
-    cadmpeg_asm::nurbs::subtypes::subtype_span(
-        slice,
-        inner,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap()
-    .bytes()
-    .to_vec()
+    construction_scope(slice).to_vec()
 }
 
-/// The parameterization the shared form-`2` tail builder writes.
 pub(crate) fn assert_parameterized_tail(
     cache: &cadmpeg_ir::geometry::revision_forms::RevisionCacheForm,
 ) {

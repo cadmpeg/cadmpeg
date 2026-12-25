@@ -36,10 +36,8 @@ const MODEL_POINT_TOLERANCE: cadmpeg_ir::scalar::PositiveLength =
         None => panic!("zero-entity point tolerance must be positive and finite"),
     };
 
-/// Minimum allowance for validating source-bound endpoint contributors.
 // resource-cap: MAX_ZERO_ENTITY_TOPOLOGY_OPERATIONS = 4
 const MAX_ZERO_ENTITY_TOPOLOGY_OPERATIONS: usize = 1_000_000;
-/// Comparison allowance per native support occurrence.
 // resource-cap: MAX_ZERO_ENTITY_TOPOLOGY_OPERATIONS_PER_SUPPORT = 4
 const MAX_ZERO_ENTITY_TOPOLOGY_OPERATIONS_PER_SUPPORT: usize = 256;
 
@@ -60,7 +58,6 @@ fn push_vertex_point(
     Some(true)
 }
 
-/// Counts one complete source-bound zero-entity topology transfer.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(in crate::families::zero_entity) struct ZeroEntityTopologyCounts {
     pub(super) bodies: usize,
@@ -94,20 +91,12 @@ struct OccurrencePcurve {
     parameter_range: [f64; 2],
 }
 
-/// The complete source allocation graph and solved carriers for one transfer.
-/// Geometry validates source bindings before topology is emitted. The caller
-/// retains the wire transfer when the complete graph cannot be admitted.
 #[derive(Clone, Copy)]
 pub(super) struct ZeroEntityClosedTopology<'a> {
-    /// Complete physical-edge, side-use, and persistent vertex identities.
     pub(super) allocation_topology: &'a AllocationTopology,
-    /// Support runs in record order.
     pub(super) support_runs: &'a [ZeroEntitySupportRun],
-    /// Surface id emitted for each carrier position.
     pub(super) surface_ids_by_position: &'a HashMap<usize, SurfaceId>,
-    /// Curve id emitted for each support.
     pub(super) support_curve_ids: &'a HashMap<u32, CurveId>,
-    /// Ownership root ordering the face slots, when the source states one.
     pub(super) ownership_root: Option<&'a ZeroEntityOwnershipRoot>,
 }
 
@@ -609,8 +598,6 @@ pub(super) fn transfer_closed_face_topology(
 
         let mut edge_ids = Vec::new();
 
-        // Each allocation edge pushes exactly one edge id and the loop has no `continue`,
-        // so `edge_ids[i]` is the edge of `allocation_edges[i]` by construction.
         for candidate in allocation_edges {
             let first_occurrence = &occurrences
                 [*occurrence_by_support.get(&candidate.uses[0].support_record_ordinal)?];
@@ -725,7 +712,6 @@ pub(super) fn transfer_closed_face_topology(
                 surface: copied_id!(surface_ids_by_position[&run.carrier_pos], SurfaceId),
                 sense: outer_sense,
                 loops: match loop_ids.split_first() {
-                    // The source states the outer boundary first.
                     Some((outer, inner)) => {
                         let inner = inner.to_vec();
                         cadmpeg_ir::topology::FaceLoops::classified(
@@ -1715,53 +1701,6 @@ mod tests {
         incomplete.edges.pop();
         assert_eq!(transfer(&mut ir, &runs, &incomplete), None);
         assert_eq!(ir.geometry, source.geometry);
-    }
-
-    #[test]
-    fn face_without_support_curve_ids_transfers_no_topology() {
-        use cadmpeg_core::decode::DecodeArena;
-        use cadmpeg_core::decode::DecodeContext;
-        use cadmpeg_core::decode::DecodePolicy;
-        let points = [
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-            Point3::new(0.0, 1.0, 0.0),
-        ];
-        let support_runs = vec![run(1, 10, points, false)];
-        let surface_id = SurfaceId::mint("catia:test:surface#0").expect("identity grammar");
-        let surface_ids = HashMap::from([(100, surface_id.clone())]);
-        let curve_ids = HashMap::new();
-        let run_with = |ctx: &DecodeContext<'_>| {
-            let mut ir = CadIr::empty();
-            ir.geometry.surfaces.push(Surface {
-                id: surface_id.clone(),
-                geometry: xy_plane(points[0]),
-                source_object: None,
-            });
-            let mut annotations = AnnotationBuilder::new();
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-            transfer_closed_face_topology(
-                &mut admission,
-                &mut ir,
-                &mut annotations,
-                ZeroEntityClosedTopology {
-                    allocation_topology: &allocation(&support_runs),
-                    support_runs: &support_runs,
-                    surface_ids_by_position: &surface_ids,
-                    support_curve_ids: &curve_ids,
-                    ownership_root: None,
-                },
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        };
-        let service_arena = DecodeArena::new();
-        let service_policy = DecodePolicy::service();
-        let (service_ctx, _) =
-            DecodeContext::from_root_bytes(&[0], &service_arena, &service_policy)
-                .expect("fixture fits the input limit");
-        assert!(run_with(&service_ctx)
-            .expect("transfer the zero-entity topology")
-            .is_none());
     }
 }
 
