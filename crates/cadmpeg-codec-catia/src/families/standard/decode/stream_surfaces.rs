@@ -365,6 +365,7 @@ fn copied_station(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_geometry::plane;
     use std::collections::HashSet;
 
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -467,9 +468,7 @@ mod tests {
             directrix: ResolvedExtrusionDirectrix::SurfaceCurve {
                 support: ResolvedExtrusionSupport {
                     surface_object_id: 9,
-                    surface: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                        PlaneSurface::try_new(Point3::new(0.0, 0.0, 0.0), z, x).expect("plane"),
-                    )),
+                    surface: plane(Point3::new(0.0, 0.0, 0.0), z, x),
                 },
                 curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(profile)),
             },

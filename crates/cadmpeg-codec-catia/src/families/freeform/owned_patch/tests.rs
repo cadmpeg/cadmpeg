@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::test_geometry::plane;
 #[test]
 fn resolved_visible_body_roster_keeps_pool_surfaces_as_scoped_supports() {
     use super::*;
@@ -15,14 +16,11 @@ fn resolved_visible_body_roster_keeps_pool_surfaces_as_scoped_supports() {
     ];
     let records = crate::wire::records::consolidated_records_in_sources(&bytes, &sources)
         .expect("body records");
-    let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
-    ));
+    let geometry = plane(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
     for (ends, role) in [
         (None, None),
         (Some(vec![1]), Some(SourceGeometryRole::Support)),

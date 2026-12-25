@@ -1633,6 +1633,9 @@ pub(crate) fn pole_count(multiplicities: &[u32], degree: u32) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_geometry::{
+        circle_curve, ellipse_curve, line_curve, line_pcurve,
+    };
     mod floating_point_extremes;
 
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -1720,13 +1723,7 @@ mod tests {
 
     #[test]
     fn reversed_surface_pcurve_preserves_domain_and_swaps_endpoints() {
-        let geometry = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(2.0, -1.0),
-                Point2::new(3.0, 4.0),
-            )
-            .expect("valid LinePcurve fixture"),
-        );
+        let geometry = line_pcurve(Point2::new(2.0, -1.0), Point2::new(3.0, 4.0));
         let range = [5.0, 9.0];
         let reversed = reverse_pcurve_geometry(
             &geometry,
@@ -1797,16 +1794,13 @@ mod tests {
             }
         }
 
-        let ellipse = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-            EllipseCurve::try_new(
-                Point3::new(1.0, 2.0, 3.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                4.0,
-                2.0,
-            )
-            .expect("ellipse"),
-        ));
+        let ellipse = ellipse_curve(
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            4.0,
+            2.0,
+        );
         let (reversed, reversed_range) =
             reverse_curve_geometry(&ellipse, range, &mut LaneRefusals::new(), "test record")
                 .expect("reversible ellipse");
@@ -1825,24 +1819,18 @@ mod tests {
 
     #[test]
     fn reversed_model_carriers_preserve_endpoint_geometry() {
-        let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(2.0, -1.0, 4.0),
-                Vector3::new(3.0, 4.0, -2.0)
-                    .unit()
-                    .expect("nonzero fixture direction"),
-            )
-            .expect("valid LineCurve fixture"),
-        ));
-        let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(2.0, -1.0, 4.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                3.0,
-            )
-            .expect("valid CircleCurve fixture"),
-        ));
+        let line = line_curve(
+            Point3::new(2.0, -1.0, 4.0),
+            Vector3::new(3.0, 4.0, -2.0)
+                .unit()
+                .expect("nonzero fixture direction"),
+        );
+        let circle = circle_curve(
+            Point3::new(2.0, -1.0, 4.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            3.0,
+        );
         for (geometry, range) in [(line, [5.0, 9.0]), (circle, [0.25, 2.0])] {
             let (reversed, reversed_range) = reverse_curve_geometry(
                 &geometry,
@@ -2263,13 +2251,7 @@ mod tests {
 
     #[test]
     fn a_reversed_parameter_range_states_a_named_refusal() {
-        let geometry = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(2.0, -1.0),
-                Point2::new(3.0, 4.0),
-            )
-            .expect("valid LinePcurve fixture"),
-        );
+        let geometry = line_pcurve(Point2::new(2.0, -1.0), Point2::new(3.0, 4.0));
         let mut refusal = LaneRefusals::new();
         assert_eq!(
             reverse_pcurve_geometry(&geometry, [9.0, 5.0], &mut refusal, "e5 pcurve at byte 64"),
@@ -2292,15 +2274,12 @@ mod tests {
         let mut refusal = LaneRefusals::new();
         assert_eq!(
             reverse_curve_geometry(
-                &CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0)
-                            .unit()
-                            .expect("nonzero fixture direction"),
-                    )
-                    .expect("valid LineCurve fixture"),
-                )),
+                &line_curve(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(1.0, 0.0, 0.0)
+                        .unit()
+                        .expect("nonzero fixture direction"),
+                ),
                 [f64::NAN, 1.0],
                 &mut refusal,
                 "e5 curve at byte 128"

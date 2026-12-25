@@ -9,30 +9,24 @@ use super::{
     PcurveNurbs, Point2, Point3, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
     SurfaceId, Vector3, EPS_E5_DECODE_EXACT_GEOMETRY,
 };
+use crate::test_support::test_geometry::{
+    self, circle_curve, cone_surface, cylinder_surface, line_curve, line_pcurve, torus_surface,
+};
 
 #[test]
 fn e5_boundary_line_rejects_overflowing_uv_start() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    let surface = test_geometry::plane(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
     let native = E5Pcurve::Line {
         surface: 0,
         origin: finite_pair([f64::MAX, 0.0]),
         direction: finite_pair([f64::MAX, 0.0]),
         range: finite_pair([1.0, 2.0]),
     };
-    let pcurve = PcurveGeometry::Line(
-        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            Point2::new(f64::MAX, 0.0),
-            Point2::new(f64::MAX, 0.0),
-        )
-        .expect("valid LinePcurve fixture"),
-    );
+    let pcurve = line_pcurve(Point2::new(f64::MAX, 0.0), Point2::new(f64::MAX, 0.0));
     assert!(
         crate::test_support::with_service_context(|ctx| e5_boundary_curve(
             ctx,
@@ -52,27 +46,18 @@ fn e5_boundary_line_rejects_overflowing_uv_start() {
 
 #[test]
 fn e5_boundary_line_rejects_overflowing_uv_end() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("finite plane"),
-    ));
+    let surface = test_geometry::plane(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
     let native = E5Pcurve::Line {
         surface: 0,
         origin: finite_pair([f64::MAX, 0.0]),
         direction: finite_pair([f64::MAX * 0.5, 0.0]),
         range: finite_pair([0.0, 1.0]),
     };
-    let pcurve = PcurveGeometry::Line(
-        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            Point2::new(f64::MAX, 0.0),
-            Point2::new(f64::MAX * 0.5, 0.0),
-        )
-        .expect("finite line pcurve"),
-    );
+    let pcurve = line_pcurve(Point2::new(f64::MAX, 0.0), Point2::new(f64::MAX * 0.5, 0.0));
     assert!(
         crate::test_support::with_service_context(|ctx| e5_boundary_curve(
             ctx,
@@ -92,14 +77,11 @@ fn e5_boundary_line_rejects_overflowing_uv_end() {
 
 #[test]
 fn e5_plane_boundary_line_keeps_finite_wide_parameter_endpoints() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("finite plane"),
-    ));
+    let surface = test_geometry::plane(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
     let direction = 1.0e-7;
     let range = [-f64::MAX, f64::MAX];
     let native = E5Pcurve::Line {
@@ -108,13 +90,7 @@ fn e5_plane_boundary_line_keeps_finite_wide_parameter_endpoints() {
         direction: finite_pair([direction, 0.0]),
         range: finite_pair(range),
     };
-    let pcurve = PcurveGeometry::Line(
-        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(direction, 0.0),
-        )
-        .expect("finite line pcurve"),
-    );
+    let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(direction, 0.0));
     let bound = f64::MAX * direction;
     let (curve, curve_range) = crate::test_support::with_service_context(|ctx| {
         e5_boundary_curve(
@@ -140,14 +116,11 @@ fn e5_plane_boundary_line_keeps_finite_wide_parameter_endpoints() {
 
 #[test]
 fn e5_boundary_line_normalizes_subnormal_chord() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    let surface = test_geometry::plane(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
     let tiny = f64::from_bits(1);
     let native = E5Pcurve::Line {
         surface: 0,
@@ -155,13 +128,7 @@ fn e5_boundary_line_normalizes_subnormal_chord() {
         direction: finite_pair([tiny, 0.0]),
         range: finite_pair([0.0, 1.0]),
     };
-    let pcurve = PcurveGeometry::Line(
-        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-        )
-        .expect("valid LinePcurve fixture"),
-    );
+    let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
     let (curve, range) = crate::test_support::with_service_context(|ctx| {
         e5_boundary_curve(
             ctx,
@@ -189,14 +156,11 @@ fn e5_boundary_line_normalizes_subnormal_chord() {
 
 #[test]
 fn e5_plane_circle_boundary_lifts_to_world_circle_carrier() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    let surface = test_geometry::plane(
+        Point3::new(1.0, 2.0, 3.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
     let native = crate::families::e5::graph::E5Pcurve::Circle {
         surface: 0,
         center: finite_pair([4.0, 5.0]),
@@ -276,14 +240,11 @@ fn e5_plane_circle_boundary_lifts_to_world_circle_carrier() {
 
 #[test]
 fn e5_plane_jet_boundary_lifts_control_net_affinely() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    let surface = test_geometry::plane(
+        Point3::new(1.0, 2.0, 3.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
     let points = vec![[0.0, 0.0], [1.0, 2.0]];
     let first = vec![[1.0, 2.0], [1.0, 2.0]];
     let second = vec![[0.0, 0.0], [0.0, 0.0]];
@@ -337,14 +298,11 @@ fn e5_plane_jet_boundary_lifts_control_net_affinely() {
 #[test]
 fn e5_plane_jet_boundary_rejects_nonfinite_world_poles() {
     let large = f64::MAX * 0.75;
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(large, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    let surface = test_geometry::plane(
+        Point3::new(large, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
     let native = E5Pcurve::Jet {
         surface: 0,
         first_arc: 0,
@@ -383,44 +341,32 @@ fn e5_plane_jet_boundary_rejects_nonfinite_world_poles() {
 
 #[test]
 fn e5_intersection_requires_equivalent_two_sided_carriers() {
-    let left = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-        )
-        .expect("valid CircleCurve fixture"),
-    ));
-    let right = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-        )
-        .expect("valid CircleCurve fixture"),
-    ));
+    let left = circle_curve(
+        Point3::new(1.0, 2.0, 3.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        4.0,
+    );
+    let right = circle_curve(
+        Point3::new(1.0, 2.0, 3.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        4.0,
+    );
     assert!(equivalent_e5_curve_carriers(&left, &right));
-    let reversed_axis = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, -1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-        )
-        .expect("valid CircleCurve fixture"),
-    ));
+    let reversed_axis = circle_curve(
+        Point3::new(1.0, 2.0, 3.0),
+        Vector3::new(0.0, 0.0, -1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        4.0,
+    );
     assert!(!equivalent_e5_curve_carriers(&left, &reversed_axis));
-    let shifted_reference = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            4.0,
-        )
-        .expect("valid CircleCurve fixture"),
-    ));
+    let shifted_reference = circle_curve(
+        Point3::new(1.0, 2.0, 3.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        4.0,
+    );
     assert!(!equivalent_e5_curve_carriers(&left, &shifted_reference));
     assert!(crate::test_support::with_service_context(|ctx| {
         e5_circle_carriers_have_same_ordered_sweep(
@@ -442,39 +388,18 @@ fn e5_intersection_requires_equivalent_two_sided_carriers() {
         )
     })
     .expect("check E5 circle carriers have same ordered sweep"));
-    let displaced = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(1.0, 2.0, 3.01),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-        )
-        .expect("valid CircleCurve fixture"),
-    ));
+    let displaced = circle_curve(
+        Point3::new(1.0, 2.0, 3.01),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        4.0,
+    );
     assert!(!equivalent_e5_curve_carriers(&left, &displaced));
 
-    let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid LineCurve fixture"),
-    ));
-    let parallel_line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid LineCurve fixture"),
-    ));
+    let line = line_curve(Point3::new(1.0, 2.0, 3.0), Vector3::new(1.0, 0.0, 0.0));
+    let parallel_line = line_curve(Point3::new(1.0, 2.0, 3.0), Vector3::new(1.0, 0.0, 0.0));
     assert!(equivalent_e5_curve_carriers(&line, &parallel_line));
-    let reversed_line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(-1.0, 0.0, 0.0),
-        )
-        .expect("valid LineCurve fixture"),
-    ));
+    let reversed_line = line_curve(Point3::new(1.0, 2.0, 3.0), Vector3::new(-1.0, 0.0, 0.0));
     assert!(!equivalent_e5_curve_carriers(&line, &reversed_line));
 }
 
@@ -483,15 +408,12 @@ fn e5_nonplanar_jet_normalizes_positions_and_derivatives() {
     let surface = crate::families::e5::records::E5Surface {
         pos: 0,
         record_id: 7,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("valid CylinderSurface fixture"),
-        )),
+        geometry: cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        ),
         uv_scale: finite_pair([0.5, 1.0]),
         procedure: None,
         assumed_form: false,
@@ -595,17 +517,14 @@ fn e5_cone_jet_uses_the_carrier_chart_for_positions_and_derivatives() {
     let surface = E5Surface {
         pos: 0,
         record_id: 7,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-                1.0,
-                half_angle,
-            )
-            .expect("valid ConeSurface fixture"),
-        )),
+        geometry: cone_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            1.0,
+            half_angle,
+        ),
         uv_scale: finite_pair([0.5, half_angle.cos() / 4.0]),
         procedure: None,
         assumed_form: false,
@@ -665,14 +584,11 @@ fn e5_pcurve_on_surface_rejects_nonfinite_scaled_line() {
     let surface = crate::families::e5::records::E5Surface {
         pos: 0,
         record_id: 7,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
+        geometry: test_geometry::plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        ),
         uv_scale: finite_pair([f64::MAX, 1.0]),
         procedure: None,
         assumed_form: false,
@@ -694,14 +610,11 @@ fn e5_pcurve_on_surface_rejects_nonfinite_scaled_circle() {
     let surface = crate::families::e5::records::E5Surface {
         pos: 0,
         record_id: 7,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
+        geometry: test_geometry::plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        ),
         uv_scale: finite_pair([f64::MAX, 1.0]),
         procedure: None,
         assumed_form: false,
@@ -725,14 +638,11 @@ fn e5_pcurve_on_surface_rejects_nonfinite_generated_jet_poles() {
     let surface = crate::families::e5::records::E5Surface {
         pos: 0,
         record_id: 7,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
+        geometry: test_geometry::plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        ),
         uv_scale: finite_pair([1.0, 1.0]),
         procedure: None,
         assumed_form: false,
@@ -754,14 +664,11 @@ fn e5_pcurve_on_surface_rejects_nonfinite_generated_jet_poles() {
 
 #[test]
 fn e5_boundary_circle_rejects_nonfinite_center() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(f64::MAX, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    let surface = test_geometry::plane(
+        Point3::new(f64::MAX, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
     let native = crate::families::e5::graph::E5Pcurve::Circle {
         surface: 0,
         center: finite_pair([f64::MAX, 0.0]),
@@ -803,16 +710,13 @@ fn e5_nonplanar_circle_scales_its_rational_uv_control_net() {
     let surface = crate::families::e5::records::E5Surface {
         pos: 0,
         record_id: 7,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                5.0,
-                2.0,
-            )
-            .expect("valid TorusSurface fixture"),
-        )),
+        geometry: torus_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            5.0,
+            2.0,
+        ),
         uv_scale: finite_pair([0.2, 0.5]),
         procedure: None,
         assumed_form: false,
@@ -862,24 +766,12 @@ fn occurrence_intersection_accepts_roundoff_equivalent_side_ranges() {
     let sides = vec![
         (
             SurfaceId::mint("catia:test:surface#left".to_string()).expect("identity grammar"),
-            PcurveGeometry::Line(
-                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                    Point2::new(0.0, 0.0),
-                    Point2::new(1.0, 0.0),
-                )
-                .expect("valid LinePcurve fixture"),
-            ),
+            line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
             [-2.0, 3.0],
         ),
         (
             SurfaceId::mint("catia:test:surface#right".to_string()).expect("identity grammar"),
-            PcurveGeometry::Line(
-                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                    Point2::new(0.0, 1.0),
-                    Point2::new(1.0, 0.0),
-                )
-                .expect("valid LinePcurve fixture"),
-            ),
+            line_pcurve(Point2::new(0.0, 1.0), Point2::new(1.0, 0.0)),
             [-2.0 - 1e-14, 3.0 + 1e-14],
         ),
     ];

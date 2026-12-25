@@ -5,6 +5,7 @@ use crate::families::e5::decode::{
     e5_ascending_occurrence, e5_oriented_occurrence_pcurve, e5_pcurve_on_surface,
     parameter_range_agreement_tolerance, EPS_E5_DECODE_EXACT_GEOMETRY, EPS_E5_DECODE_POSITION,
 };
+use crate::test_support::test_geometry::cylinder_surface;
 
 use super::{e5_lift_chart_point, line_nurbs, plane_surface};
 use crate::families::e5::decode::{
@@ -66,15 +67,12 @@ fn half_rim(named: [Option<u32>; 2]) -> (E5Topology, E5Surface) {
     let surface = E5Surface {
         pos: 0,
         record_id: 1,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .expect("valid CylinderSurface fixture"),
-        )),
+        geometry: cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        ),
         uv_scale: finite_pair([1.0, 1.0]),
         procedure: None,
         assumed_form: false,
