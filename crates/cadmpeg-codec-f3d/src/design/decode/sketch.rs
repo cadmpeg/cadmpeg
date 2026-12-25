@@ -1,27 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design sketch placements, headers, relations, and geometry.
 
-use crate::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
 
-use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
+use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
 
 use crate::layout::sketch_typed_compact_member_head as typed_compact;
 use cadmpeg_core::container::ContainerRole;
 
 use super::record::{DesignRecord, GivenUpFrame, RecordFrame};
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::property_block::PropertyBlock;
-use crate::bytes::{f64s_at, take_matrix_rows, take_reference, Reference};
 use crate::container::ContainerScan;
 use crate::design::decode::entity_offsets::EntityOffsets;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::design_record_id;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::bytes::{f64s_at, take_matrix_rows, take_reference, Reference};
 
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::ids::{self, native_stream};
 use crate::layout::sketch_container_visibility_member_prefix as visibility_member;
 use crate::layout::sketch_curve_members_end as members_end;
 use crate::layout::sketch_curve_members_v7 as members_v7;
@@ -33,8 +32,12 @@ use crate::layout::sketch_null_compact_member_head as null_compact;
 use crate::layout::sketch_null_explicit_member_head as null_head;
 use crate::layout::sketch_typed_explicit_member_head as typed_head;
 use crate::loss::F3dLossCode;
-use crate::records::sketch_geometry::TextPlacement;
-use crate::records::{
+use cadmpeg_core::bytes::find_from;
+use cadmpeg_core::decode::View;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::{self, native_stream};
+use cadmpeg_f3d_native::records::sketch_geometry::TextPlacement;
+use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
     entity_header::{DesignEntityHeader, DESIGN_MODULE_SKETCH},
     feature::scope::DesignParameterScope,
@@ -48,9 +51,6 @@ use crate::records::{
     sketch_placement::{DesignSketchPlacement, DesignSketchVisibility},
     sketch_relations::{SketchGlyphTransform, SketchRelation, SketchRelationOperand},
 };
-use cadmpeg_core::bytes::find_from;
-use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength};
@@ -92,7 +92,7 @@ pub(crate) fn decode_sketch_placements(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let scope = crate::ids::native_scope(&entry.name);
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         record_offsets.insert(scope, scan.design_record_offsets(&entry.name)?);
     }
     let mut visibilities = HashMap::new();
@@ -106,7 +106,7 @@ pub(crate) fn decode_sketch_placements(
         let Some(metadata) = metadata_for_bulk_stream(scan, &entry.name)? else {
             continue;
         };
-        let scope = crate::ids::native_scope(&entry.name);
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let Some((key, _)) = record_offsets.get_key_value(&scope) else {
             continue;
         };
@@ -157,7 +157,7 @@ pub(crate) fn decode_sketch_placements(
             .iter()
             .filter(|candidate| scan.is_design_stream(candidate, ContainerRole::Bulkstream))
         {
-            let candidate_scope = crate::ids::native_scope(&candidate.name);
+            let candidate_scope = cadmpeg_f3d_native::ids::native_scope(&candidate.name);
             if scope
                 .id
                 .strip_prefix(candidate_scope.as_str())
@@ -171,7 +171,7 @@ pub(crate) fn decode_sketch_placements(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
-        let stream_scope = crate::ids::native_scope(&entry.name);
+        let stream_scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let Some(records) = record_offsets.get(&stream_scope) else {
             continue;
         };
@@ -271,7 +271,7 @@ fn sketch_container_row(
             .design_type
             .base_type_guid
             .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
+            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
             .is_some_and(|base| base.eq_ignore_ascii_case(SKETCH_CONTAINER_MEMBER_TYPE_GUID))
     {
         return Err(crate::design::text::malformed_design(format_args!(
@@ -325,7 +325,7 @@ fn sketch_container_row(
                 && member_type
                     .base_type_guid
                     .value()
-                    .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
+                    .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
                     .is_some_and(|base| {
                         base.eq_ignore_ascii_case(SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID)
                     })
@@ -765,7 +765,7 @@ pub(super) fn decode_sketch_member_display_name(bytes: &[u8], member_at: usize) 
 fn sketch_member_display_name_field(
     bytes: &[u8],
     member_at: usize,
-) -> Option<(crate::bytes::utf16::Utf16View<'_>, usize)> {
+) -> Option<(cadmpeg_f3d_native::bytes::utf16::Utf16View<'_>, usize)> {
     let mut collection_at = member_at + visibility_member::TAIL_MARKER;
     let reference = take_reference(bytes, &mut collection_at)?;
     match reference {
@@ -814,7 +814,7 @@ fn member_run_sketch_scope<'a>(
 fn parse_member_run_head_placement(
     bytes: &[u8],
     entity_byte_offset: u64,
-    entity_id: &crate::records::identity::DesignEntityId,
+    entity_id: &cadmpeg_f3d_native::records::identity::DesignEntityId,
     records: &IndexedRecordOffsets,
 ) -> Option<DesignSketchPlacement> {
     let parsed = (|| {
@@ -851,7 +851,7 @@ fn parse_member_run_head_placement(
                     && bytes.get(
                         head_at + typed_compact::FLAGS..head_at + typed_compact::REFERENCE,
                     ) == Some(&typed_compact::FLAGS_VALUE[..])
-                    && crate::bytes::typed_local_reference_target(
+                    && cadmpeg_f3d_native::bytes::typed_local_reference_target(
                         bytes,
                         head_at + typed_compact::REFERENCE,
                     )
@@ -904,7 +904,7 @@ fn parse_member_run_head_placement(
                 };
                 if bytes.get(head_at + zero_run..head_at + transform_at) != Some(&[0u8; 11][..])
                     || (frame_length == typed_head::LEN
-                        && crate::bytes::typed_local_reference_target(
+                        && cadmpeg_f3d_native::bytes::typed_local_reference_target(
                             bytes,
                             head_at + closing_reference,
                         )
@@ -955,14 +955,15 @@ pub(in crate::design) fn parse_scope_sketch_placement(
     bytes: &[u8],
     frame: &[u8],
     scope_record_index: u32,
-    entity_id: &crate::records::identity::DesignEntityId,
+    entity_id: &cadmpeg_f3d_native::records::identity::DesignEntityId,
     records: &IndexedRecordOffsets,
 ) -> Option<DesignSketchPlacement> {
     let mut referenced_indices = HashSet::new();
     let mut candidates = Vec::new();
     for at in memchr::memchr_iter(1, frame) {
-        let Some(record_index) = crate::bytes::local_reference_target(frame, at, false)
-            .or_else(|| crate::bytes::local_reference_target(frame, at, true))
+        let Some(record_index) =
+            cadmpeg_f3d_native::bytes::local_reference_target(frame, at, false)
+                .or_else(|| cadmpeg_f3d_native::bytes::local_reference_target(frame, at, true))
         else {
             continue;
         };
@@ -986,7 +987,7 @@ pub(in crate::design) fn parse_scope_sketch_placement(
 fn parse_sketch_placement_candidates(
     bytes: &[u8],
     scope_record_index: u32,
-    entity_id: &crate::records::identity::DesignEntityId,
+    entity_id: &cadmpeg_f3d_native::records::identity::DesignEntityId,
     record_index: u32,
     records: &IndexedRecordOffsets,
 ) -> Vec<DesignSketchPlacement> {
@@ -1291,7 +1292,8 @@ pub(super) fn parse_settled_entity_header(bytes: &[u8], start: usize) -> Option<
         _ => return None,
     };
     let (entity_id, end) = lp_utf16_bounded(bytes, string_offset, 1..=256)?;
-    let Ok(entity_id) = crate::records::identity::DesignEntityId::try_from(entity_id) else {
+    let Ok(entity_id) = cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(entity_id)
+    else {
         return None;
     };
     (entity_id.suffix() == entity_suffix).then_some(NamedEntityHeader {
@@ -1303,7 +1305,7 @@ pub(super) fn parse_settled_entity_header(bytes: &[u8], start: usize) -> Option<
 }
 
 pub(super) struct NamedEntityHeader {
-    pub(super) entity_id: crate::records::identity::DesignEntityId,
+    pub(super) entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId,
     pub(super) entity_id_offset: usize,
     optional_slot_present: bool,
     pub(super) end: usize,
@@ -1331,7 +1333,8 @@ pub(super) fn parse_genesis_entity_header(bytes: &[u8], start: usize) -> Option<
     }
     let at = properties.end();
     let (entity_id, end) = lp_utf16_bounded(bytes, at, 1..=256)?;
-    let Ok(entity_id) = crate::records::identity::DesignEntityId::try_from(entity_id) else {
+    let Ok(entity_id) = cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(entity_id)
+    else {
         return None;
     };
     (entity_id.suffix() == entity_suffix).then_some(NamedEntityHeader {
@@ -1351,7 +1354,7 @@ fn parse_sketch_member_run(
     bytes: &[u8],
     from: usize,
     entity_suffix: u64,
-) -> Vec<crate::records::identity::Located<u32>> {
+) -> Vec<cadmpeg_f3d_native::records::identity::Located<u32>> {
     let empty = Vec::new();
     let Some(paired) = next_indexed_record_offset(bytes, from) else {
         return empty;
@@ -1398,7 +1401,7 @@ fn parse_sketch_member_run(
         let Some(record_index) = View::u32_le_at(bytes, marker + 1) else {
             return empty;
         };
-        members.push(crate::records::identity::Located {
+        members.push(cadmpeg_f3d_native::records::identity::Located {
             value: record_index,
             offset: u64_from_index(marker + 1),
         });
@@ -1408,7 +1411,7 @@ fn parse_sketch_member_run(
 
 /// Offset of the u32 sketch ordinal in a typed member-run record: the
 /// 51-byte head-placement reference at offset 19 ends here.
-const TYPED_RUN_ORDINAL: usize = 19 + crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
+const TYPED_RUN_ORDINAL: usize = 19 + cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
 const TYPED_RUN_NAME_LENGTH: usize = TYPED_RUN_ORDINAL + 6;
 const TYPED_RUN_NAME: usize = TYPED_RUN_NAME_LENGTH + 4;
 const TYPED_RUN_NAME_LIMIT: usize = 1024;
@@ -1423,8 +1426,8 @@ const TYPED_RUN_NAME_LIMIT: usize = 1024;
 fn parse_typed_sketch_member_run(
     bytes: &[u8],
     paired: usize,
-) -> Option<Vec<crate::records::identity::Located<u32>>> {
-    use crate::bytes::{typed_local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
+) -> Option<Vec<cadmpeg_f3d_native::records::identity::Located<u32>>> {
+    use cadmpeg_f3d_native::bytes::{typed_local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
     if bytes.get(paired + 11..paired + 19) != Some(&[0u8; 8][..])
         || typed_local_reference_target(bytes, paired + 19).is_none()
     {
@@ -1450,7 +1453,7 @@ fn parse_typed_sketch_member_run(
     (0..count)
         .map(|ordinal| {
             let marker = first + ordinal * TYPED_LOCAL_REFERENCE_LEN;
-            Some(crate::records::identity::Located {
+            Some(cadmpeg_f3d_native::records::identity::Located {
                 value: typed_local_reference_target(bytes, marker)?,
                 offset: u64_from_index(marker + 1),
             })
@@ -1467,7 +1470,7 @@ fn parse_legacy_sketch_member_run(
     bytes: &[u8],
     primary_at: usize,
     entity_suffix: u32,
-) -> Option<Vec<crate::records::identity::Located<u32>>> {
+) -> Option<Vec<cadmpeg_f3d_native::records::identity::Located<u32>>> {
     parse_legacy_sketch_member_run_with(bytes, primary_at, entity_suffix, false)
         .or_else(|| parse_legacy_sketch_member_run_with(bytes, primary_at, entity_suffix, true))
 }
@@ -1482,9 +1485,9 @@ fn parse_legacy_sketch_member_run_with(
     primary_at: usize,
     entity_suffix: u32,
     typed: bool,
-) -> Option<Vec<crate::records::identity::Located<u32>>> {
+) -> Option<Vec<cadmpeg_f3d_native::records::identity::Located<u32>>> {
     let width = if typed {
-        crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+        cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
     } else {
         11
     };
@@ -1492,7 +1495,8 @@ fn parse_legacy_sketch_member_run_with(
         let paired_at = next_indexed_record_offset(bytes, primary_at + 11)?;
         if View::u32_le_at(bytes, paired_at + 7) != Some(entity_suffix)
             || bytes.get(paired_at + 11..paired_at + 19) != Some(&[0u8; 8][..])
-            || crate::bytes::local_reference_target(bytes, paired_at + 19, typed).is_none()
+            || cadmpeg_f3d_native::bytes::local_reference_target(bytes, paired_at + 19, typed)
+                .is_none()
         {
             return None;
         }
@@ -1527,8 +1531,8 @@ fn parse_legacy_sketch_member_run_with(
     let mut members = Vec::new();
     for ordinal in 0..count {
         let marker = first + ordinal * width;
-        members.push(crate::records::identity::Located {
-            value: crate::bytes::local_reference_target(bytes, marker, typed)?,
+        members.push(cadmpeg_f3d_native::records::identity::Located {
+            value: cadmpeg_f3d_native::bytes::local_reference_target(bytes, marker, typed)?,
             offset: u64_from_index(marker + 1),
         });
     }
@@ -1540,12 +1544,14 @@ fn parse_legacy_sketch_container_members(
     primary_at: usize,
     entity_suffix: u32,
     records: &IndexedRecordOffsets,
-) -> Option<Vec<crate::records::identity::Located<u32>>> {
+) -> Option<Vec<cadmpeg_f3d_native::records::identity::Located<u32>>> {
     if let Some(members) = parse_legacy_sketch_member_run(bytes, primary_at, entity_suffix) {
         return Some(members);
     }
-    let entity_id =
-        crate::records::identity::DesignEntityId::from_parts("Sketch", u64::from(entity_suffix));
+    let entity_id = cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts(
+        "Sketch",
+        u64::from(entity_suffix),
+    );
     parse_member_run_head_placement(bytes, u64_from_index(primary_at), &entity_id, records)
         .map(|_| Vec::new())
 }
@@ -1597,7 +1603,7 @@ pub(crate) fn decode_entity_headers(
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
         let bytes = scan.entry_bytes(&entry.name)?;
-        let scope = crate::ids::native_scope(&entry.name);
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let meta_scope = entity_meta_scope(&scope);
         let stream_modules = meta_scope
             .as_ref()
@@ -1633,14 +1639,13 @@ pub(crate) fn decode_entity_headers(
                 None
             };
             let record_end = list.as_ref().map_or(end, |list| list.end);
-            let references =
-                list.map(
-                    |list| crate::records::entity_header::SketchHeaderReferences {
-                        record_reference: list.record_reference.value,
-                        record_reference_offset: list.record_reference.offset,
-                        references: list.references,
-                    },
-                );
+            let references = list.map(|list| {
+                cadmpeg_f3d_native::records::entity_header::SketchHeaderReferences {
+                    record_reference: list.record_reference.value,
+                    record_reference_offset: list.record_reference.offset,
+                    references: list.references,
+                }
+            });
             let members = if genesis_form && in_sketch_module {
                 parse_sketch_member_run(bytes, record_end, entity_suffix)
             } else {
@@ -1652,12 +1657,13 @@ pub(crate) fn decode_entity_headers(
                 entity_id,
                 class_tag,
                 optional_slot_present,
-                registration: crate::records::entity_header::DesignEntityRegistration::new(
-                    module,
-                    references,
-                    crate::records::identity::ReferenceRun::located(members),
-                )
-                .map_err(CodecError::Malformed)?,
+                registration:
+                    cadmpeg_f3d_native::records::entity_header::DesignEntityRegistration::new(
+                        module,
+                        references,
+                        cadmpeg_f3d_native::records::identity::ReferenceRun::located(members),
+                    )
+                    .map_err(CodecError::Malformed)?,
             });
         }
 
@@ -1706,18 +1712,19 @@ pub(crate) fn decode_entity_headers(
             out.push(DesignEntityHeader {
                 id: design_record_id(&entry.name, ":design-entity-header#", u64_from_index(start)),
                 byte_offset: u64_from_index(start),
-                entity_id: crate::records::identity::DesignEntityId::from_parts(
+                entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts(
                     "Sketch",
                     u64::from(entity_suffix),
                 ),
                 class_tag,
                 optional_slot_present: false,
-                registration: crate::records::entity_header::DesignEntityRegistration::new(
-                    Some(DESIGN_MODULE_SKETCH.to_owned()),
-                    None,
-                    crate::records::identity::ReferenceRun::located(members),
-                )
-                .map_err(CodecError::Malformed)?,
+                registration:
+                    cadmpeg_f3d_native::records::entity_header::DesignEntityRegistration::new(
+                        Some(DESIGN_MODULE_SKETCH.to_owned()),
+                        None,
+                        cadmpeg_f3d_native::records::identity::ReferenceRun::located(members),
+                    )
+                    .map_err(CodecError::Malformed)?,
             });
         }
     }
@@ -1762,7 +1769,7 @@ pub(crate) fn decode_record_headers(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let scope = crate::ids::native_scope(&entry.name);
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let stream_types = stream_types_by_class_tag(&types, &entry.name);
         for record_index in registered_relation_record_indices(stream_types.into_values()) {
             relation_records.push((scope.clone(), record_index));
@@ -1789,7 +1796,7 @@ pub(crate) fn decode_record_headers(
 }
 
 pub(in crate::design) fn registered_relation_record_indices<'a>(
-    types: impl IntoIterator<Item = &'a crate::records::entity_header::SegmentType>,
+    types: impl IntoIterator<Item = &'a cadmpeg_f3d_native::records::entity_header::SegmentType>,
 ) -> Vec<u32> {
     let mut out = Vec::new();
     for design_type in types {
@@ -1845,7 +1852,7 @@ fn decode_headers_for_indices(
     for entry in scan.entries.iter().filter(|entry| {
         super::sheet_metal_settings::is_settings_stream(scan, entry, ContainerRole::Bulkstream)
     }) {
-        let scope = crate::ids::native_scope(&entry.name);
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let records = scan.design_record_offsets(&entry.name)?;
         let first = out.len();
         for &(wanted_scope, record_index) in wanted {
@@ -2085,7 +2092,10 @@ fn decode_admitted_sketch_relation(
     let final_byte = parsed.final_byte;
     let pattern = decode_pattern_definition(payload, &mut parsed);
     let Ok(definition) =
-        crate::records::sketch_relations::SketchRelationDefinition::new(parsed.state, pattern)
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+            parsed.state,
+            pattern,
+        )
     else {
         return Ok(None);
     };
@@ -2125,7 +2135,7 @@ pub(crate) fn sketch_pattern_suppressed_ordinals(relation: &SketchRelation) -> O
 }
 
 fn sketch_pattern_state(relation: &SketchRelation) -> Option<(bool, Vec<u32>)> {
-    use crate::records::sketch_relations::SketchPatternDefinition;
+    use cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition;
     let class = match relation.definition.pattern()? {
         SketchPatternDefinition::Circular { .. } => SketchRelationClass::CircularPattern,
         SketchPatternDefinition::Rectangular { .. } => SketchRelationClass::RectangularPattern,
@@ -2156,7 +2166,7 @@ fn admit_sketch_relation(
     record: &DesignRecordHeader,
     payload: &[u8],
     parsed: ParsedSketchRelation,
-    definition: crate::records::sketch_relations::SketchRelationDefinition,
+    definition: cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition,
 ) -> Result<(), CodecError> {
     let rectangular_counted_reference_count = match &parsed.class_members {
         RelationClassMembers::Rectangular {
@@ -2164,17 +2174,18 @@ fn admit_sketch_relation(
         } => Some(*reference_count),
         _ => None,
     };
-    let members = crate::records::sketch_relations::SketchRelationMembers::from_indices(
-        parsed.members.into_iter().map(|member| {
-            (
-                member.reference.value,
-                member.reference.offset,
-                member.relation_ordinal,
-            )
-        }),
-    )?;
+    let members =
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationMembers::from_indices(
+            parsed.members.into_iter().map(|member| {
+                (
+                    member.reference.value,
+                    member.reference.offset,
+                    member.relation_ordinal,
+                )
+            }),
+        )?;
     let return_members =
-        crate::records::sketch_relations::SketchRelationReturnMembers::from_indices(
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationReturnMembers::from_indices(
             parsed
                 .return_members
                 .into_iter()
@@ -2183,32 +2194,38 @@ fn admit_sketch_relation(
 
     let mut auxiliary_references = Vec::new();
     for row in parsed.auxiliary_references {
-        auxiliary_references.push(crate::records::identity::Located {
+        auxiliary_references.push(cadmpeg_f3d_native::records::identity::Located {
             value: row.value,
             offset: u32::try_from(row.offset).map_err(|_| {
                 CodecError::malformed("f3d sketch relation auxiliary offset exceeds u32")
             })?,
         });
     }
-    let relation = SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
-        id: design_record_id(stream, ":sketch-relation#", u64::from(record.record_index)),
-        record_index: record.record_index,
-        class_tag: record.class_tag.clone(),
-        byte_offset: record.byte_offset,
-        state_offset: u32::try_from(parsed.state_offset)
-            .map_err(|_| CodecError::malformed("f3d sketch relation state offset exceeds u32"))?,
-        owner_reference: parsed.owner_reference,
-        owner_entity_id: None,
-        owner_reference_offset: u32::try_from(parsed.owner_reference_offset)
-            .map_err(|_| CodecError::malformed("f3d sketch relation owner offset exceeds u32"))?,
-        auxiliary_references: crate::records::identity::ReferenceRun::located(auxiliary_references),
-        rectangular_counted_reference_count,
-        members,
-        definition,
-        entity_genesis: parsed.entity_genesis,
-        return_members,
-        raw_bytes: payload.to_vec(),
-    })
+    let relation = SketchRelation::try_new(
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
+            id: design_record_id(stream, ":sketch-relation#", u64::from(record.record_index)),
+            record_index: record.record_index,
+            class_tag: record.class_tag.clone(),
+            byte_offset: record.byte_offset,
+            state_offset: u32::try_from(parsed.state_offset).map_err(|_| {
+                CodecError::malformed("f3d sketch relation state offset exceeds u32")
+            })?,
+            owner_reference: parsed.owner_reference,
+            owner_entity_id: None,
+            owner_reference_offset: u32::try_from(parsed.owner_reference_offset).map_err(|_| {
+                CodecError::malformed("f3d sketch relation owner offset exceeds u32")
+            })?,
+            auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+                auxiliary_references,
+            ),
+            rectangular_counted_reference_count,
+            members,
+            definition,
+            entity_genesis: parsed.entity_genesis,
+            return_members,
+            raw_bytes: payload.to_vec(),
+        },
+    )
     .map_err(|error| CodecError::malformed(error.to_string()))?;
     out.push(relation);
     Ok(())
@@ -2217,8 +2234,10 @@ fn admit_sketch_relation(
 fn decode_pattern_definition(
     payload: &[u8],
     parsed: &mut ParsedSketchRelation,
-) -> Option<crate::records::sketch_relations::SketchPatternDefinition> {
-    use crate::records::sketch_relations::{SketchPatternDefinition, SketchPatternDirection};
+) -> Option<cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition> {
+    use cadmpeg_f3d_native::records::sketch_relations::{
+        SketchPatternDefinition, SketchPatternDirection,
+    };
     match &mut parsed.class_members {
         RelationClassMembers::CircularPattern {
             angle_parameter,
@@ -2230,10 +2249,11 @@ fn decode_pattern_definition(
                 return None;
             }
             let evaluated_angle = FiniteReal::new(View::f64_le_at(payload, *evaluated_offset)?)?;
-            let evaluated_count = crate::records::sketch_relations::SketchPatternCount::try_from(
-                View::u32_le_at(payload, *evaluated_offset + 8)?,
-            )
-            .ok()?;
+            let evaluated_count =
+                cadmpeg_f3d_native::records::sketch_relations::SketchPatternCount::try_from(
+                    View::u32_le_at(payload, *evaluated_offset + 8)?,
+                )
+                .ok()?;
             return Some(SketchPatternDefinition::Circular {
                 angle_parameter: *angle_parameter,
                 count_parameter: *count_parameter,
@@ -2247,7 +2267,7 @@ fn decode_pattern_definition(
             }
             let directions = clauses.map(|clause| {
                 let evaluated_count =
-                    crate::records::sketch_relations::SketchPatternCount::try_from(
+                    cadmpeg_f3d_native::records::sketch_relations::SketchPatternCount::try_from(
                         View::u32_le_at(payload, clause.count_offset)?,
                     )
                     .ok()?;
@@ -2417,19 +2437,21 @@ fn decode_sketch_points_with_frames(
                     ))
                 })?;
 
-            let point = SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
-                id: design_record_id(stream, ":sketch-point#", u64_from_index(frame.start)),
-                record_index,
-                owner_reference: backlink.map(|backlink| backlink.owner),
-                geometry_group: backlink.and_then(|backlink| backlink.geometry_group),
-                class_tag: frame.class_tag.clone(),
-                byte_offset: u64_from_index(frame.start),
-                coordinate_offset: decoded.coordinate_offset,
-                record_form,
-                companion,
-                paired_reference: decoded.paired_reference,
-                coordinates: Point2::new(u, v),
-            })
+            let point = SketchPoint::try_from(
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
+                    id: design_record_id(stream, ":sketch-point#", u64_from_index(frame.start)),
+                    record_index,
+                    owner_reference: backlink.map(|backlink| backlink.owner),
+                    geometry_group: backlink.and_then(|backlink| backlink.geometry_group),
+                    class_tag: frame.class_tag.clone(),
+                    byte_offset: u64_from_index(frame.start),
+                    coordinate_offset: decoded.coordinate_offset,
+                    record_form,
+                    companion,
+                    paired_reference: decoded.paired_reference,
+                    coordinates: Point2::new(u, v),
+                },
+            )
             .map_err(CodecError::Malformed)?;
             Ok((point, backlink.is_some_and(|backlink| backlink.unlisted)))
         })();
@@ -2604,7 +2626,7 @@ fn read_text_reference<'a>(
     payload: &'a [u8],
     cursor: &mut usize,
     slot: TextReferenceSlot,
-) -> Option<Reference<&'a str, crate::bytes::utf16::Utf16View<'a>>> {
+) -> Option<Reference<&'a str, cadmpeg_f3d_native::bytes::utf16::Utf16View<'a>>> {
     match slot {
         TextReferenceSlot::Omitted => Some(Reference::Null),
         TextReferenceSlot::Written => take_reference(payload, cursor),
@@ -3195,7 +3217,7 @@ pub(crate) fn sketch_text_neutral_state(text: &SketchText) -> Option<bool> {
 
 struct SketchTextRecord<'a> {
     stream: &'a str,
-    class_tag: crate::records::references::DesignClassTag,
+    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     class_version: u32,
     record_index: u32,
     byte_offset: usize,
@@ -3246,7 +3268,7 @@ fn assemble_sketch_text(
 pub(crate) fn decode_sketch_text_record(
     payload: &[u8],
     stream: &str,
-    class_tag: crate::records::references::DesignClassTag,
+    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     class_version: u32,
     record_index: u32,
     byte_offset: usize,
@@ -3397,7 +3419,7 @@ fn decode_version_zero_sketch_point(
 /// carries the point property block, and its nested base-type frame carries the
 /// version-11 point record.
 fn is_derived_sketch_point_type(
-    design_type: &crate::records::entity_header::SegmentTypeData,
+    design_type: &cadmpeg_f3d_native::records::entity_header::SegmentTypeData,
 ) -> bool {
     design_type
         .type_guid
@@ -3570,7 +3592,7 @@ fn decode_sketch_point_members(
                     depth,
                     persistent_id,
                     flags: seven.map(|flag| flag == 1),
-                    closure: crate::records::sketch_geometry::SketchPointClosure10::from_closure(
+                    closure: cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure10::from_closure(
                         closure,
                     )?,
                 },
@@ -3592,7 +3614,7 @@ fn decode_sketch_point_members(
                     persistent_id,
                     flags: seven.map(|flag| flag == 1),
                     closure:
-                        crate::records::sketch_geometry::SketchPointClosure10Inline::from_closure(
+                        cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure10Inline::from_closure(
                             closure,
                         )?,
                 },
@@ -3736,7 +3758,9 @@ const SKETCH_GEOMETRY_GROUP_TYPE: (&str, u32, &str) =
 const SKETCH_GEOMETRY_GROUP_BASE_TYPE: (&str, u32, &str) =
     ("0F551F3B-B195-4486-93D0-711CB83482CE", 0, "Geometry");
 
-fn is_sketch_geometry_group_type(data: &crate::records::entity_header::SegmentTypeData) -> bool {
+fn is_sketch_geometry_group_type(
+    data: &cadmpeg_f3d_native::records::entity_header::SegmentTypeData,
+) -> bool {
     data.is_registered_as(SKETCH_GEOMETRY_GROUP_TYPE)
 }
 
@@ -5281,7 +5305,8 @@ fn decode_sketch_nurbs(
         .ok()?
         .to_string();
     let subtype_class_tag =
-        crate::records::references::DesignClassTag::try_from(subtype_class_tag).ok()?;
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from(subtype_class_tag)
+            .ok()?;
     let degree = View::u32_le_at(payload, base + 90)?;
     let fit_tolerance = View::f64_le_at(payload, base + 94)?;
     let knot_count = usize::try_from(View::u32_le_at(payload, base + 102)?).ok()?;
@@ -5510,16 +5535,16 @@ fn decode_reference_run_sketch_nurbs(
         NurbsReferenceRunLayout::PlainFour | NurbsReferenceRunLayout::TypedFour => {
             let third = second + reference_len;
             let fourth = third + reference_len;
-            let ok = [first, second, third, fourth]
-                .iter()
-                .all(|at| crate::bytes::local_reference_target(payload, *at, typed).is_some());
+            let ok = [first, second, third, fourth].iter().all(|at| {
+                cadmpeg_f3d_native::bytes::local_reference_target(payload, *at, typed).is_some()
+            });
             (ok, fourth + reference_len)
         }
         NurbsReferenceRunLayout::PlainTwo | NurbsReferenceRunLayout::TypedTwo => {
-            let ok = [first, second]
-                .iter()
-                .all(|at| crate::bytes::local_reference_target(payload, *at, typed).is_some())
-                && payload.get(second + reference_len..second + reference_len + 2) == Some(&[0; 2]);
+            let ok = [first, second].iter().all(|at| {
+                cadmpeg_f3d_native::bytes::local_reference_target(payload, *at, typed).is_some()
+            }) && payload.get(second + reference_len..second + reference_len + 2)
+                == Some(&[0; 2]);
             (ok, second + reference_len + 2)
         }
     };
@@ -5540,7 +5565,8 @@ fn decode_reference_run_sketch_nurbs(
         .ok()?
         .to_string();
     let subtype_class_tag =
-        crate::records::references::DesignClassTag::try_from(subtype_class_tag).ok()?;
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from(subtype_class_tag)
+            .ok()?;
     let degree = View::u32_le_at(payload, flags_at + 2)?;
     let fit_tolerance = View::f64_le_at(payload, tolerance_at)?;
     let knot_count = usize::try_from(View::u32_le_at(payload, flags_at + 14)?).ok()?;
@@ -5607,7 +5633,7 @@ fn admit_source_sketch_nurbs(
     weights: Vec<f64>,
     coordinates: &[f64],
     record_at: usize,
-) -> Result<Option<crate::records::sketch_geometry::SketchNurbsGeometry>, CodecError> {
+) -> Result<Option<cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsGeometry>, CodecError> {
     let Some(fit_tolerance_cm) = NonNegativeLength::new(fit_tolerance_cm) else {
         return Ok(None);
     };
@@ -5625,14 +5651,16 @@ fn admit_source_sketch_nurbs(
         };
         control_points.push(scale_sketch_point(source, record_at, "NURBS")?);
     }
-    let Ok(poles) = crate::records::sketch_geometry::SketchNurbsPoles::from_checked_points(
-        control_points,
-        weights,
-    ) else {
+    let Ok(poles) =
+        cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsPoles::from_checked_points(
+            control_points,
+            weights,
+        )
+    else {
         return Ok(None);
     };
     Ok(
-        crate::records::sketch_geometry::SketchNurbsGeometry::from_checked_parts(
+        cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsGeometry::from_checked_parts(
             degree,
             fit_tolerance_mm,
             knots,
@@ -5690,7 +5718,9 @@ fn decode_compact_line(
     let plain = marked_u32(payload, reference_at).is_some_and(|(_, reference_end)| {
         payload.get(reference_end..reference_end + 6) == Some(&[0; 6])
     });
-    if !plain && crate::bytes::typed_local_reference_target(payload, reference_at).is_none() {
+    if !plain
+        && cadmpeg_f3d_native::bytes::typed_local_reference_target(payload, reference_at).is_none()
+    {
         return Ok(None);
     }
     decode_line_components(&values, normal, record_at)
@@ -5826,20 +5856,20 @@ fn decode_line_components(
 }
 
 struct ParsedSketchRelationMember {
-    reference: crate::records::identity::Located<u32, usize>,
+    reference: cadmpeg_f3d_native::records::identity::Located<u32, usize>,
     relation_ordinal: u32,
 }
 
 struct ParsedSketchRelation {
     members: Vec<ParsedSketchRelationMember>,
-    auxiliary_references: Vec<crate::records::identity::Located<u32, usize>>,
+    auxiliary_references: Vec<cadmpeg_f3d_native::records::identity::Located<u32, usize>>,
     owner_reference: u32,
     owner_reference_offset: usize,
     state: u64,
     state_offset: usize,
     entity_genesis: Option<u64>,
     class_members: RelationClassMembers,
-    return_members: Vec<crate::records::identity::Located<u32, usize>>,
+    return_members: Vec<cadmpeg_f3d_native::records::identity::Located<u32, usize>>,
     final_byte: u8,
     parsed_end: usize,
 }
@@ -5933,10 +5963,10 @@ pub(crate) fn relation_mask_width(record: &[u8]) -> Option<SketchRelationMaskWid
 fn take_relation_reference(
     payload: &[u8],
     cursor: &mut usize,
-) -> Option<crate::records::identity::Located<u32, usize>> {
+) -> Option<cadmpeg_f3d_native::records::identity::Located<u32, usize>> {
     let at = *cursor;
     let reference = take_reference(payload, cursor)?;
-    Some(crate::records::identity::Located {
+    Some(cadmpeg_f3d_native::records::identity::Located {
         value: u32::try_from(reference.target()?).ok()?,
         offset: at + 1,
     })
@@ -5945,7 +5975,7 @@ fn take_relation_reference(
 #[derive(Clone, Copy)]
 enum AuxiliaryRelationReference {
     Absent,
-    Present(crate::records::identity::Located<u32, usize>),
+    Present(cadmpeg_f3d_native::records::identity::Located<u32, usize>),
 }
 
 impl AuxiliaryRelationReference {
@@ -5960,7 +5990,7 @@ impl AuxiliaryRelationReference {
 fn take_auxiliary_relation_reference(
     payload: &[u8],
     cursor: &mut usize,
-    auxiliary_references: &mut Vec<crate::records::identity::Located<u32, usize>>,
+    auxiliary_references: &mut Vec<cadmpeg_f3d_native::records::identity::Located<u32, usize>>,
 ) -> Option<AuxiliaryRelationReference> {
     let at = *cursor;
     let reference = take_reference(payload, cursor)?;
@@ -5968,7 +5998,7 @@ fn take_auxiliary_relation_reference(
         return Some(AuxiliaryRelationReference::Absent);
     };
     let value = u32::try_from(target).ok()?;
-    let located = crate::records::identity::Located {
+    let located = cadmpeg_f3d_native::records::identity::Located {
         value,
         offset: at + 1,
     };
@@ -6046,7 +6076,7 @@ fn parse_relation_class_members(
     payload: &[u8],
     cursor: &mut usize,
     class: SketchRelationClass,
-    auxiliary_references: &mut Vec<crate::records::identity::Located<u32, usize>>,
+    auxiliary_references: &mut Vec<cadmpeg_f3d_native::records::identity::Located<u32, usize>>,
 ) -> Result<Option<RelationClassMembers>, CodecError> {
     let parsed = (|| {
         macro_rules! take {
@@ -6138,7 +6168,7 @@ fn parse_relation_class_members(
                     Ok(None) => return None,
                     Err(error) => return Some(Err(error)),
                 };
-                auxiliary_references.push(crate::records::identity::Located {
+                auxiliary_references.push(cadmpeg_f3d_native::records::identity::Located {
                     value: text_reference,
                     offset: *cursor + 1,
                 });
@@ -6286,8 +6316,8 @@ fn marked_u32(bytes: &[u8], position: usize) -> Option<(u32, usize)> {
 }
 
 struct SketchReferenceList {
-    record_reference: crate::records::identity::Located<Option<u32>>,
-    references: Vec<crate::records::identity::Located<u32>>,
+    record_reference: cadmpeg_f3d_native::records::identity::Located<Option<u32>>,
+    references: Vec<cadmpeg_f3d_native::records::identity::Located<u32>>,
     end: usize,
 }
 
@@ -6334,14 +6364,14 @@ fn decode_reference_list(bytes: &[u8], position: usize) -> Option<SketchReferenc
         if references.len() == declared_count {
             return None;
         }
-        references.push(crate::records::identity::Located {
+        references.push(cadmpeg_f3d_native::records::identity::Located {
             value: reference,
             offset: u64_from_index(offset),
         });
         view = probe;
     }
     (references.len() == declared_count).then_some(SketchReferenceList {
-        record_reference: crate::records::identity::Located {
+        record_reference: cadmpeg_f3d_native::records::identity::Located {
             value: record_reference,
             offset: u64_from_index(position),
         },

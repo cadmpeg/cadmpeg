@@ -3,7 +3,7 @@
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::transform::Transform;
 
-use crate::records::feature::scope_joint::{Operand, ScopeJoint};
+use cadmpeg_f3d_native::records::feature::scope_joint::{Operand, ScopeJoint};
 
 #[test]
 fn an_omitted_nested_placement_keeps_an_unbound_joint_native() {

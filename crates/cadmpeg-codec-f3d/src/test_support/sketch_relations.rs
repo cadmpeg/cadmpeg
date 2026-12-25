@@ -14,8 +14,8 @@ pub(crate) struct RelationRecordCase {
 }
 
 impl RelationRecordCase {
-    pub(crate) fn decode(&self) -> crate::records::sketch_relations::SketchRelation {
-        let record = crate::records::decal::DesignRecordHeader {
+    pub(crate) fn decode(&self) -> cadmpeg_f3d_native::records::sketch_relations::SketchRelation {
+        let record = cadmpeg_f3d_native::records::decal::DesignRecordHeader {
             id: "f3d:Design/BulkStream.dat:design-record-header#0".into(),
             record_index: self.record_index,
             class_tag: self.class_tag.clone().try_into().unwrap(),
@@ -40,8 +40,8 @@ pub(crate) fn memberless_relation(
     id: &str,
     record_index: u32,
     state: u64,
-) -> crate::records::sketch_relations::SketchRelation {
-    use crate::records::sketch_relations::{
+) -> cadmpeg_f3d_native::records::sketch_relations::SketchRelation {
+    use cadmpeg_f3d_native::records::sketch_relations::{
         SketchRelation, SketchRelationDefinition, SketchRelationDraft,
     };
     SketchRelation::try_new(SketchRelationDraft {
@@ -52,7 +52,9 @@ pub(crate) fn memberless_relation(
         state_offset: 0,
         owner_reference: 1,
         owner_entity_id: None,
-        auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
+        auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+            Vec::new(),
+        ),
         rectangular_counted_reference_count: None,
         members: Vec::new().try_into().unwrap(),
         owner_reference_offset: 0,

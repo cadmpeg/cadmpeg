@@ -3,7 +3,9 @@
 
 use super::{push_constant_finding, Ctx};
 use crate::history;
-use crate::records::sketch_links::faults::{design_link_faults, subentity_tag_faults, LinkFault};
+use cadmpeg_f3d_native::records::sketch_links::faults::{
+    design_link_faults, subentity_tag_faults, LinkFault,
+};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 

@@ -13,7 +13,7 @@ use crate::test_support::zip_fixture::{
 };
 use crate::F3dCodec;
 
-fn point_entity(ir: &Value, native: &crate::native::F3dNative, index: u32) -> String {
+fn point_entity(ir: &Value, native: &cadmpeg_f3d_native::native::F3dNative, index: u32) -> String {
     let source = native
         .sketch_points
         .iter()

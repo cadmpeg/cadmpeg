@@ -16,12 +16,12 @@ use super::{
     parse_legacy_parameter_owner_88, parse_parameter_owner, parse_text_parameter_owner,
 };
 use crate::design::test_support::{parameter_owner_frame, parameter_record};
-use crate::records::{
+use crate::test_support::lp_utf16;
+use crate::test_support::zip_fixture::with_scan;
+use cadmpeg_f3d_native::records::{
     parameters::{DesignParameterCompanion, DesignParameterKind, DesignParameterOwner},
     recipes::{ConstructionRecipe, ConstructionRecipeKind},
 };
-use crate::test_support::lp_utf16;
-use crate::test_support::zip_fixture::with_scan;
 
 mod comment_field;
 mod compact_null_owner;
@@ -269,7 +269,8 @@ fn parameter_variants_have_exact_string_and_scalar_boundaries() {
         parameter_record(Some(301), "50.00 mm", "FlangeHeight", Some("mm"), "d2", 5.0);
     sheet_metal[22..30].copy_from_slice(&6u64.to_le_bytes());
     let (_, expression_end) =
-        crate::bytes::lp_utf16_bounded(&sheet_metal, 46, 1..=256).expect("sheet-metal expression");
+        cadmpeg_f3d_native::bytes::lp_utf16_bounded(&sheet_metal, 46, 1..=256)
+            .expect("sheet-metal expression");
     sheet_metal.insert(expression_end + 9, 0);
     let tail = sheet_metal.len() - 12;
     sheet_metal[tail + 2] = 16;
@@ -414,7 +415,7 @@ fn tagged_scalar_variant_parameter_owner_frame() -> Vec<u8> {
 fn legacy_parameter_owner_68_uses_parameter_scalar_and_zero_scope() {
     let parsed = parse_legacy_parameter_owner_68(
         &legacy_parameter_owner_68_frame("284"),
-        crate::records::identity::Located {
+        cadmpeg_f3d_native::records::identity::Located {
             value: 0.0,
             offset: 700,
         },
@@ -431,7 +432,7 @@ fn legacy_parameter_owner_68_uses_parameter_scalar_and_zero_scope() {
     assert_eq!(parsed.scope_record_index(), 0);
     assert_eq!(parsed.local_ordinal(), 0);
     assert_eq!(
-        json::from_value::<crate::records::parameters::DesignParameterOwnerWire>(
+        json::from_value::<cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire>(
             json::to_value(&parsed).unwrap()
         )
         .unwrap()
@@ -444,7 +445,7 @@ fn legacy_parameter_owner_68_uses_parameter_scalar_and_zero_scope() {
         assert!(
             parse_legacy_parameter_owner_68(
                 &legacy_parameter_owner_68_frame(class_tag),
-                crate::records::identity::Located {
+                cadmpeg_f3d_native::records::identity::Located {
                     value: 1.25,
                     offset: 700
                 },
@@ -461,7 +462,7 @@ fn legacy_parameter_owner_68_uses_parameter_scalar_and_zero_scope() {
 fn legacy_parameter_owner_88_repeats_a_nonzero_scope_without_a_scalar_lane() {
     let parsed = parse_legacy_parameter_owner_88(
         &legacy_parameter_owner_88_frame("284"),
-        crate::records::identity::Located {
+        cadmpeg_f3d_native::records::identity::Located {
             value: 2.5,
             offset: 700,
         },
@@ -474,7 +475,7 @@ fn legacy_parameter_owner_88_repeats_a_nonzero_scope_without_a_scalar_lane() {
     assert_eq!(parsed.scope_record_index(), 77);
     assert_eq!(parsed.local_ordinal(), 0);
     assert_eq!(
-        json::from_value::<crate::records::parameters::DesignParameterOwnerWire>(
+        json::from_value::<cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire>(
             json::to_value(&parsed).unwrap()
         )
         .unwrap()
@@ -489,7 +490,7 @@ fn legacy_parameter_owner_88_repeats_a_nonzero_scope_without_a_scalar_lane() {
         assert!(
             parse_legacy_parameter_owner_88(
                 &legacy_parameter_owner_88_frame(class_tag),
-                crate::records::identity::Located {
+                cadmpeg_f3d_native::records::identity::Located {
                     value: 2.5,
                     offset: 700
                 },
@@ -501,7 +502,7 @@ fn legacy_parameter_owner_88_repeats_a_nonzero_scope_without_a_scalar_lane() {
     }
     assert!(parse_legacy_parameter_owner_88(
         &legacy_parameter_owner_88_frame("268"),
-        crate::records::identity::Located {
+        cadmpeg_f3d_native::records::identity::Located {
             value: 2.5,
             offset: 700
         },
@@ -513,7 +514,7 @@ fn legacy_parameter_owner_88_repeats_a_nonzero_scope_without_a_scalar_lane() {
     mismatched[78..82].copy_from_slice(&78u32.to_le_bytes());
     assert!(parse_legacy_parameter_owner_88(
         &mismatched,
-        crate::records::identity::Located {
+        cadmpeg_f3d_native::records::identity::Located {
             value: 2.5,
             offset: 700
         },
@@ -568,19 +569,19 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
     }
 
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    let parameter = crate::records::parameters::DesignParameter::try_from(
-        crate::records::parameters::DesignParameterDraft {
-            id: crate::ids::native_design_parameter_id(stream, 200),
+    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
+            id: cadmpeg_f3d_native::ids::native_design_parameter_id(stream, 200),
             byte_offset: 200,
-            class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                 .unwrap(),
             record_index: 45,
             source_ordinal: 0,
-            source: crate::records::parameters::DesignParameterSource::new(
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                 "Distance".into(),
                 Some(44),
-                Some(crate::records::identity::Located {
-                    value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                Some(cadmpeg_f3d_native::records::identity::Located {
+                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                     offset: 222,
                 }),
             )
@@ -589,7 +590,7 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
             expression_offset: 240,
             source_kind_offset: 260,
 
-            unit: Some(crate::records::identity::RecordedValue {
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: "cm".into(),
                 offset: 280,
             }),
@@ -600,10 +601,13 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
         },
     )
     .unwrap();
-    let header = crate::records::decal::DesignRecordHeader {
-        id: crate::ids::native_design_record_header_id(stream, 0),
+    let header = cadmpeg_f3d_native::records::decal::DesignRecordHeader {
+        id: cadmpeg_f3d_native::ids::native_design_record_header_id(stream, 0),
         record_index: 44,
-        class_tag: crate::records::references::DesignClassTag::try_from("292".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "292".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 0,
     };
 
@@ -626,7 +630,7 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
 
     let text = parameter
         .clone()
-        .with_text_value(Some(crate::records::identity::RecordedValue {
+        .with_text_value(Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: "AB".into(),
             offset: 270,
         }))
@@ -735,8 +739,8 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
         6.0,
     ))
     .unwrap();
-    let supported_header = crate::records::decal::DesignRecordHeader {
-        id: crate::ids::native_design_record_header_id(stream, supported_at),
+    let supported_header = cadmpeg_f3d_native::records::decal::DesignRecordHeader {
+        id: cadmpeg_f3d_native::ids::native_design_record_header_id(stream, supported_at),
         record_index: 54,
         class_tag: header.class_tag.clone(),
         byte_offset: supported_at,
@@ -776,15 +780,17 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
 #[test]
 fn parameter_companion_orders_recipes_by_payload_byte_offset() {
     let stream = "f3d:Design/BulkStream.dat";
-    let parameter = crate::records::parameters::DesignParameter::try_from(
-        crate::records::parameters::DesignParameterDraft {
+    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: format!("{stream}:design-parameter#20"),
             byte_offset: 1,
-            class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "305".to_owned(),
+            )
+            .unwrap(),
             record_index: 20,
             source_ordinal: 0,
-            source: crate::records::parameters::DesignParameterSource::new(
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                 "Linear Dimension-1".into(),
                 Some(21),
                 None,
@@ -794,7 +800,7 @@ fn parameter_companion_orders_recipes_by_payload_byte_offset() {
             expression_offset: 40,
             source_kind_offset: 60,
 
-            unit: Some(crate::records::identity::RecordedValue {
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: "mm".into(),
                 offset: 70,
             }),
@@ -805,13 +811,15 @@ fn parameter_companion_orders_recipes_by_payload_byte_offset() {
         },
     )
     .unwrap();
-    let owner =
-        DesignParameterOwner::try_from(crate::records::parameters::DesignParameterOwnerWire {
+    let owner = DesignParameterOwner::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
             id: format!("{stream}:design-parameter-owner#21"),
             byte_offset: 0,
             frame_length: 104,
-            class_tag: crate::records::references::DesignClassTag::try_from("292".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "292".to_owned(),
+            )
+            .unwrap(),
             record_index: 21,
             scope_record_index: 10,
             local_ordinal: 0,
@@ -821,12 +829,14 @@ fn parameter_companion_orders_recipes_by_payload_byte_offset() {
             owned_ordinal: 0,
             variant: Some(0),
             companion_record_index: 22,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let companion = DesignParameterCompanion::unbound(
         format!("{stream}:design-parameter-companion#22"),
         10,
-        crate::records::references::DesignClassTag::try_from("408".to_owned()).unwrap(),
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("408".to_owned())
+            .unwrap(),
         22,
         21,
         std::num::NonZeroU64::new(1).unwrap(),
@@ -838,7 +848,7 @@ fn parameter_companion_orders_recipes_by_payload_byte_offset() {
         kind: ConstructionRecipeKind::Edge,
         design: None,
         recipe_index: 0,
-        record_index: Some(crate::records::identity::RecordedValue {
+        record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: record_index,
             offset: 0,
         }),
@@ -895,7 +905,7 @@ fn parameter_owner_value_offset_is_localized_once() {
     for owner in [
         parse_legacy_parameter_owner_68(
             &legacy_parameter_owner_68_frame("284"),
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 2.5,
                 offset: 700,
             },
@@ -904,7 +914,7 @@ fn parameter_owner_value_offset_is_localized_once() {
         .unwrap(),
         parse_legacy_parameter_owner_88(
             &legacy_parameter_owner_88_frame("284"),
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 2.5,
                 offset: 700,
             },
@@ -1024,7 +1034,8 @@ fn discriminated_expression_trailer_carries_flag_bytes() {
         frame[22..30].copy_from_slice(&4u64.to_le_bytes());
         let expression_at = if owner.is_some() { 46 } else { 36 };
         let (_, expression_end) =
-            crate::bytes::lp_utf16_bounded(&frame, expression_at, 1..=256).expect("expression");
+            cadmpeg_f3d_native::bytes::lp_utf16_bounded(&frame, expression_at, 1..=256)
+                .expect("expression");
         frame[expression_end + 4..expression_end + 9].copy_from_slice(&flags);
         frame
     };

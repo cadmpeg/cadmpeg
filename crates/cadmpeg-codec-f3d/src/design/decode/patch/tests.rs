@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::surface_patch_normal;
-use crate::records::feature::scope::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::surface_ops::{
+use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignPatchContinuity, DesignSurfacePatchBoundary, DesignSurfacePatchNormalState,
 };
-use crate::records::identity::Located;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::identity::Located;
 
 const PATCH_GUID: &str = "BF77AE1A-E8F6-43AB-A325-A2C984AF1C6B";
 
@@ -127,9 +127,9 @@ fn native_normal_state_composes_with_boundaries_and_validates_its_owner_and_offs
             model_reference: 353,
         });
     }
-    let wire = crate::native::parameter_scope_to_json_value(&scope).unwrap();
+    let wire = cadmpeg_f3d_native::native::parameter_scope_to_json_value(&scope).unwrap();
     assert_eq!(
-        crate::native::parameter_scope_from_json_value(wire.clone()).unwrap(),
+        cadmpeg_f3d_native::native::parameter_scope_from_json_value(wire.clone()).unwrap(),
         scope
     );
     for field in ["kind", "surface_patch_normal"] {
@@ -139,9 +139,9 @@ fn native_normal_state_composes_with_boundaries_and_validates_its_owner_and_offs
         } else {
             serde_json::Value::Null
         };
-        assert!(crate::native::parameter_scope_from_json_value(invalid).is_err());
+        assert!(cadmpeg_f3d_native::native::parameter_scope_from_json_value(invalid).is_err());
     }
     let mut invalid = wire;
     invalid["surface_patch_normal"]["reversed"]["offset"] = cadmpeg_core::json!(32);
-    assert!(crate::native::parameter_scope_from_json_value(invalid).is_err());
+    assert!(cadmpeg_f3d_native::native::parameter_scope_from_json_value(invalid).is_err());
 }

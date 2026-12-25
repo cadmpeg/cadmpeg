@@ -4,8 +4,8 @@ use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use crate::design::test_support::empty_sketch;
-use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::test_support::extrusion::distance;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 
@@ -13,8 +13,8 @@ use super::super::cap_regions::compact::tests::prism_over;
 use super::super::ScopedExtrudeProfileResolution;
 use super::certified_regions_bounded_by;
 use crate::design::geometry::ProfileGeometryWork;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology};
 
 const TOLERANCE: f64 = 1.0e-6;
 

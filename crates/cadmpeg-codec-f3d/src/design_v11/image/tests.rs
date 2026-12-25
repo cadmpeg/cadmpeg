@@ -3,9 +3,9 @@
 use super::super::body::tests::{group, picks, scope, scope_at, Document, Stated, SCOPE, STREAM};
 use super::*;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::assets::{Asset, AssetData, AssetId};
 
 const ASSET: &str = "f3d:model:asset#image";

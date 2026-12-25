@@ -2,11 +2,11 @@
 //! Feature face selections, entity face groups, and hole face selections.
 
 use super::binding_histories::history_state_indexes;
-use crate::history_records::states::{
+use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, histories_of_scope, history_state_pair,
     scope_state_pair,
 };
-use crate::history_records::{AsmDeltaState, AsmHistory};
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistory};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
@@ -18,7 +18,7 @@ pub(super) struct FaceSelectionState {
 }
 
 pub(super) fn unbound_selection_candidates(
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     scope_histories: &HashMap<String, String>,
     histories: &[AsmHistory],
 ) -> Vec<FaceSelectionState> {
@@ -59,7 +59,7 @@ pub(super) fn unbound_selection_candidates(
 }
 
 pub(super) fn extrude_selection_state(
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     scope_histories: &HashMap<String, String>,
     histories: &[AsmHistory],
 ) -> Option<FaceSelectionState> {
@@ -76,7 +76,7 @@ pub(super) fn extrude_selection_state(
 }
 
 pub(super) fn scope_selection_state(
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     scope_histories: &HashMap<String, String>,
     histories: &[AsmHistory],
     spans: impl Fn(&AsmHistory, (&AsmDeltaState, i64)) -> bool,

@@ -333,18 +333,20 @@ fn a_sketch_without_a_state_lies_before_the_item_whose_result_owner_lists_it() {
 
 #[test]
 fn the_sketch_of_a_placement_is_listed_by_the_result_owner_of_its_container() {
-    use crate::records::references::DesignClassTag;
-    use crate::records::sketch_placement::DesignSketchPlacement;
+    use cadmpeg_f3d_native::records::references::DesignClassTag;
+    use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
     let placement = DesignSketchPlacement {
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
         )
         .unwrap(),
         id: format!("{STREAM}:sketch-placement#0"),
         scope_record_index: Some(20),
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_33".to_owned())
-            .unwrap(),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "Sketch_33".to_owned(),
+        )
+        .unwrap(),
         visibility: None,
         display_name: None,
         class_tag: DesignClassTag::try_from("000".to_owned()).unwrap(),
@@ -372,7 +374,7 @@ fn the_feature_that_holds_a_sketch_is_found_by_the_entity_of_the_sketch() {
     let planar = crate::record_ids::neutral_sketch_id(&placement);
     let spatial = crate::record_ids::neutral_spatial_sketch_id(&placement);
     let placements = [placement];
-    let stream = crate::ids::native_stream(&placements[0].id).unwrap();
+    let stream = cadmpeg_f3d_native::ids::native_stream(&placements[0].id).unwrap();
     let holder = |operation| bare_feature(FeatureId::mint(FIRST).unwrap(), operation);
     let of_first = |stored: &[Stored<'_>], feature: Feature| {
         owners(&placements, stored, std::iter::once(&feature))

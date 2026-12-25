@@ -5,10 +5,10 @@
 use std::collections::HashMap;
 
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
-use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::design_facts::{operation, pick_records, resolved_bodies, rows, wire};
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 fn decoded(bytes: &[u8]) -> cadmpeg_ir::DecodeResult {
     let result = crate::test_support::native_fixture::decode_full(bytes);
@@ -48,7 +48,7 @@ fn without_source_pairs(archive: &[u8], copies: u8) -> Vec<u8> {
     )
 }
 
-fn paste_scope(native: &crate::native::F3dNative) -> &DesignParameterScope {
+fn paste_scope(native: &cadmpeg_f3d_native::native::F3dNative) -> &DesignParameterScope {
     let mut scopes = native.design_parameter_scopes.iter().filter(|scope| {
         scope
             .base_feature_construction()
@@ -59,7 +59,10 @@ fn paste_scope(native: &crate::native::F3dNative) -> &DesignParameterScope {
     scope
 }
 
-fn assert_the_paste_links(native: &crate::native::F3dNative, scope: &DesignParameterScope) {
+fn assert_the_paste_links(
+    native: &cadmpeg_f3d_native::native::F3dNative,
+    scope: &DesignParameterScope,
+) {
     let pastes = native
         .design_feature_timelines
         .iter()
@@ -98,13 +101,14 @@ fn same_volume((a, a_error): (f64, f64), (b, b_error): (f64, f64)) -> bool {
 }
 
 fn bound_body(
-    native: &crate::native::F3dNative,
+    native: &cadmpeg_f3d_native::native::F3dNative,
     scope: &DesignParameterScope,
     suffix: u64,
 ) -> String {
-    let stream = crate::ids::native_stream(&scope.id);
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id);
     let mut bodies = native.design_body_bindings.iter().filter(|binding| {
-        binding.entity_suffix == suffix && crate::ids::native_stream(binding.id()) == stream
+        binding.entity_suffix == suffix
+            && cadmpeg_f3d_native::ids::native_stream(binding.id()) == stream
     });
     let binding = bodies.next().expect("a binding of the suffix");
     assert!(bodies.next().is_none(), "suffix {suffix} binds twice");
@@ -118,7 +122,7 @@ fn bound_body(
 
 fn assert_each_copy_has_its_source_volume(
     ir: &cadmpeg_ir::document::CadIr,
-    native: &crate::native::F3dNative,
+    native: &cadmpeg_f3d_native::native::F3dNative,
     pasted: usize,
 ) {
     let scope = paste_scope(native);
@@ -144,7 +148,7 @@ fn assert_each_copy_has_its_source_volume(
 
 fn assert_paste_inserts_its_copies(
     ir: &cadmpeg_ir::document::CadIr,
-    native: &crate::native::F3dNative,
+    native: &cadmpeg_f3d_native::native::F3dNative,
     copies: usize,
 ) {
     let scope = paste_scope(native);

@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::cell_content::formula::{self, Reference};
@@ -22,7 +23,11 @@ struct Component<'a> {
     text: String,
 }
 
-fn component<'a>(owned: &[&'a PropertyRecord], path: &[&str]) -> Option<Component<'a>> {
+fn component<'a>(
+    owned: &[&'a PropertyRecord],
+    path: &[&str],
+    bound: bool,
+) -> Option<Component<'a>> {
     let source = property(owned, path.first()?)?;
     let matrix = || Some(crate::placement::placement_matrix_unreported(source)?.rows());
     let dynamic = matches!(
@@ -39,6 +44,31 @@ fn component<'a>(owned: &[&'a PropertyRecord], path: &[&str]) -> Option<Componen
             (StoredValue::Boolean(value), text.to_owned())
         }
         [_] if dynamic => dynamic_component(source)?,
+        [_] if bound && source.type_name == "App::PropertyString" => {
+            let text = crate::facts::attribute(source, "String")?;
+            (StoredValue::String(text.to_owned()), text.to_owned())
+        }
+        [_, axis @ ("x" | "y" | "z")]
+            if matches!(
+                source.type_name.as_str(),
+                "App::PropertyVectorDistance" | "App::PropertyPosition" | "App::PropertyVector"
+            ) =>
+        {
+            let attr = match *axis {
+                "x" => "valueX",
+                "y" => "valueY",
+                _ => "valueZ",
+            };
+            let text = source.sole_value("PropertyVector")?.attributes.get(attr)?;
+            let number: f64 = text.parse().ok()?;
+            let value = match source.type_name.as_str() {
+                "App::PropertyVectorDistance" | "App::PropertyPosition" => {
+                    StoredValue::Length(Length::new(number)?)
+                }
+                _ => StoredValue::Real(FiniteReal::new(number)?),
+            };
+            (value, text.to_owned())
+        }
         ["Placement" | "AttachmentOffset", "Base", axis] => {
             let row = ["x", "y", "z"].iter().position(|name| name == axis)?;
             let value = Length::new(matrix()?[row][3])?;
@@ -84,6 +114,16 @@ fn dynamic_component(source: &PropertyRecord) -> Option<(StoredValue, String)> {
             let text = crate::facts::attribute(source, "Float")?;
             let value = FiniteReal::new(text.parse().ok()?)?;
             Some((StoredValue::Real(value), text.to_owned()))
+        }
+        "App::PropertyArea" | "App::PropertyVolume" => {
+            let text = crate::facts::attribute(source, "Float")?;
+            let value = FiniteReal::new(text.parse().ok()?)?;
+            let quantity = if source.type_name == "App::PropertyArea" {
+                Quantity::of(2, 0, 0, 0)
+            } else {
+                Quantity::of(3, 0, 0, 0)
+            };
+            Some((StoredValue::Quantity { quantity, value }, text.to_owned()))
         }
         "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
             let text = crate::facts::attribute(source, "Integer")?;
@@ -168,6 +208,7 @@ pub(super) fn append<'a>(
     reads: &mut Vec<StoredParameter>,
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&'a PropertyRecord>>,
+    body_members: &HashMap<&str, FeatureId>,
     names: &Names<'a>,
 ) -> Result<(), CodecError> {
     let owned = |object: &ObjectRecord| {
@@ -176,19 +217,32 @@ pub(super) fn append<'a>(
             .map_or(&[][..], Vec::as_slice)
     };
     let is_feature = |object: &ObjectRecord| is_feature_object(object, properties_by_owner);
-    let mut existing = HashSet::<(FeatureId, String)>::new();
+    let is_legacy_draft_array = |object: &ObjectRecord| {
+        object.type_name == "Part::FeaturePython"
+            && owned(object)
+                .iter()
+                .filter(|property| property.name == "Proxy")
+                .any(|proxy| proxy.is_python_class("Draft", "_Array"))
+    };
+    let mut existing = HashSet::<ParameterId>::new();
+    let mut existing_owned = HashSet::<(FeatureId, String)>::new();
     let mut cells = HashMap::<FeatureId, Vec<&str>>::new();
     for parameter in reads.iter() {
+        existing.insert(parameter.id.clone());
         let Some(owner) = parameter.owner.as_ref() else {
             continue;
         };
-        existing.insert((owner.clone(), parameter.name.clone()));
+        existing_owned.insert((owner.clone(), parameter.name.clone()));
         if let CellContent::Formula(text) = cell_content::read(&parameter.expression) {
             cells.entry(owner.clone()).or_default().push(text);
         }
     }
     let mut wanted = Wanted::default();
-    for object in objects.iter().filter(|object| is_feature(object)) {
+    for object in objects.iter().filter(|object| {
+        is_feature(object)
+            || body_members.contains_key(object.id().as_str())
+            || is_legacy_draft_array(object)
+    }) {
         if super::is_spreadsheet(&object.type_name) {
             for text in cells.get(&feature_id(object)?).into_iter().flatten() {
                 wanted.add_references(object, text, names, is_feature);
@@ -211,13 +265,28 @@ pub(super) fn append<'a>(
     }
     for need in wanted.needs {
         let path = need.path.iter().map(String::as_str).collect::<Vec<_>>();
-        let Some(component) = component(owned(need.object), &path) else {
+        let Some(component) = component(owned(need.object), &path, need.binding.is_some()) else {
             continue;
         };
-        let owner = feature_id(need.object)?;
+        let owned_by_feature =
+            is_feature(need.object) || body_members.contains_key(need.object.id().as_str());
+        let owner = owned_by_feature
+            .then(|| feature_id(need.object))
+            .transpose()?;
         let name = path.join(".");
-        if !existing.insert((owner.clone(), name.clone())) {
+        let id = ParameterId::mint(design_identity_text(
+            "parameter",
+            need.object,
+            format_args!(":{}", cadmpeg_ir::ids::IdentityKey::encode_segment(&name)),
+        ))
+        .map_err(CodecError::malformed)?;
+        if !existing.insert(id.clone()) {
             continue;
+        }
+        if let Some(ref owner_id) = owner {
+            if !existing_owned.insert((owner_id.clone(), name.clone())) {
+                continue;
+            }
         }
         let position = u32::try_from(component.source.order)
             .map_err(|_| CodecError::malformed("FreeCAD parameter ordinal overflow"))?;
@@ -229,13 +298,8 @@ pub(super) fn append<'a>(
             );
         }
         reads.push(StoredParameter {
-            id: ParameterId::mint(design_identity_text(
-                "parameter",
-                need.object,
-                format_args!(":{}", cadmpeg_ir::ids::IdentityKey::encode_segment(&name)),
-            ))
-            .map_err(CodecError::malformed)?,
-            owner: Some(owner),
+            id,
+            owner,
             position,
             name,
             expression: match need.binding {

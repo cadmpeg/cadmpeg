@@ -4,11 +4,11 @@
 use crate::container::ContainerScan;
 use crate::design::decode::meta::metadata_for_bulk_stream;
 use crate::design::extrusions::Extrusion;
-use crate::ids::native_stream;
 use crate::metastream::{raw_indexed_record_header_at, MetaStream};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u64, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +44,7 @@ const CURVE: Registration = Registration {
     version: 2,
 };
 
-const REFERENCE_LENGTHS: [usize; 2] = [11, crate::bytes::TYPED_LOCAL_REFERENCE_LEN];
+const REFERENCE_LENGTHS: [usize; 2] = [11, cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN];
 
 struct Records<'a> {
     bytes: &'a [u8],
@@ -152,7 +152,7 @@ fn local_reference(view: &mut View<'_>) -> Option<u32> {
     let (target, length) = REFERENCE_LENGTHS.into_iter().find_map(|length| {
         let typed = length != REFERENCE_LENGTHS[0];
         Some((
-            crate::bytes::local_reference_target(unread, 0, typed)?,
+            cadmpeg_f3d_native::bytes::local_reference_target(unread, 0, typed)?,
             length,
         ))
     })?;

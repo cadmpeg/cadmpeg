@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bulkstream and sketch/design record encoders for source-less generation.
 
-use crate::bytes::zero_fill_to;
-use crate::records::{
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zero_fill_to;
+use cadmpeg_f3d_native::records::{
     recipes::ConstructionRecipeKind,
     references::{PersistentReference, PersistentReferenceKind},
     sketch_geometry::{SketchCurveGeometry, SketchPointRecordForm, SketchText},
 };
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::CoedgeId;
@@ -19,9 +19,9 @@ use super::{
     native_geometry::native_nurbs_curve,
     presentation::GeneratedDesignRegistry,
 };
-use crate::native::F3dNative;
 use crate::writer::primitives::native_bool;
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
+use cadmpeg_f3d_native::native::F3dNative;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -442,8 +442,9 @@ fn primary_record_u64(
 }
 
 pub(super) struct UserParameter<'a> {
-    pub(super) record: &'a crate::records::parameters::DesignParameter,
-    pub(super) family_discriminator: crate::records::parameters::DesignParameterDiscriminator,
+    pub(super) record: &'a cadmpeg_f3d_native::records::parameters::DesignParameter,
+    pub(super) family_discriminator:
+        cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator,
     pub(super) source_ordinal: u32,
     pub(super) name: &'a str,
     pub(super) expression: &'a str,
@@ -517,7 +518,7 @@ pub(super) fn encode_document_parameters(
 
 fn encode_sketch_record_header(
     out: &mut [u8],
-    class_tag: &crate::records::references::DesignClassTag,
+    class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
 ) {
     out[0..4].copy_from_slice(&3u32.to_le_bytes());
@@ -527,7 +528,7 @@ fn encode_sketch_record_header(
 
 fn encode_sketch_point(
     out: &mut Vec<u8>,
-    point: &crate::records::sketch_geometry::SketchPoint,
+    point: &cadmpeg_f3d_native::records::sketch_geometry::SketchPoint,
 ) -> Result<(), CodecError> {
     let owner_reference = point.owner_reference.ok_or_else(|| {
         CodecError::malformed(format_args!(
@@ -590,10 +591,10 @@ fn encode_sketch_point(
 
 fn encode_sketch_point_companion(
     out: &mut Vec<u8>,
-    class_tag: &crate::records::references::DesignClassTag,
+    class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
     point_record_index: u32,
-    companion: crate::records::sketch_geometry::SketchPointCompanionRef<'_>,
+    companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanionRef<'_>,
 ) -> Result<(), CodecError> {
     let prefix_present_zero = companion.prefix_present_zero;
     let incident_curves = companion.incident_curves;
@@ -621,7 +622,7 @@ fn encode_sketch_point_companion(
 
 fn encode_sketch_curve_identity(
     out: &mut Vec<u8>,
-    curve: &crate::records::sketch_geometry::SketchCurveIdentity,
+    curve: &cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity,
     base_version: u32,
 ) -> Result<(), CodecError> {
     let owner_reference = curve.owner_reference.ok_or_else(|| {
@@ -809,9 +810,9 @@ const NULL_CARRIER_REFERENCE: u64 = u64::MAX;
 fn encode_sketch_nurbs(
     record: &mut Vec<u8>,
     carrier_reference: Option<u64>,
-    subtype_class_tag: &crate::records::references::DesignClassTag,
+    subtype_class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
     subtype_record_index: u32,
-    geometry: &crate::records::sketch_geometry::SketchNurbsGeometry,
+    geometry: &cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsGeometry,
 ) -> Result<(), CodecError> {
     let knots = geometry.knots();
     let poles = geometry.poles();
@@ -902,7 +903,7 @@ const SKETCH_RELATION_RECORD_FILLED_LEN: usize = 101;
 
 fn encode_sketch_relation(
     out: &mut Vec<u8>,
-    relation: &crate::records::sketch_relations::SketchRelation,
+    relation: &cadmpeg_f3d_native::records::sketch_relations::SketchRelation,
 ) -> Result<(), CodecError> {
     let mut record = vec![0u8; 19];
     encode_sketch_record_header(&mut record, &relation.class_tag, relation.record_index);
@@ -978,7 +979,7 @@ fn write_reference(out: &mut Vec<u8>, target: u32) {
 /// `class_tag`, which names row `row_id` of table `table_id` (f3d.md §1.2).
 pub(super) fn encode_configuration_root(
     bulk: &mut EncodedDesignBulkStream,
-    class_tag: &crate::records::references::DesignClassTag,
+    class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
     table_id: &str,
     row_id: &str,
@@ -1193,7 +1194,7 @@ mod tests {
 #[cfg(test)]
 mod relation_ordinal_tests {
     use super::encode_sketch_relation;
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         identity::ReferenceRun,
         references::DesignClassTag,
         sketch_relations::{
