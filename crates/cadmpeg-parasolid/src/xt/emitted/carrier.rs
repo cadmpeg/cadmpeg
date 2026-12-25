@@ -89,7 +89,7 @@ pub(crate) fn ends_on_chart(chart: &NurbsCurve, parameters: [f64; 2]) -> bool {
 /// How far the foot of a vertex on its chord may lie from the parameter where
 /// the edge ends, in parts of the distance of the vertex from the chart: the
 /// vertex of a tolerant edge is not exactly the point of the curve.
-const MAX_VERTEX_LEAN: f64 = 0.01;
+const VERTEX_LEAN: f64 = 0.01;
 
 /// The degree-one `chart` with a node at each of `points` that it misses. A
 /// stored chart runs along chords, and a vertex on the curve lies beside the
@@ -119,7 +119,7 @@ fn through_vertices(
         let miss = chart_point(&nodes, parameter)?.distance(point);
         let inside = LINEAR_RESOLUTION_MM..=length - LINEAR_RESOLUTION_MM;
         if inside.contains(&stated)
-            && (foot - stated).abs() <= (miss * MAX_VERTEX_LEAN).max(LINEAR_RESOLUTION_MM)
+            && (foot - stated).abs() <= (miss * VERTEX_LEAN).max(LINEAR_RESOLUTION_MM)
             && miss > LINEAR_RESOLUTION_MM
             && miss <= tolerance
             // Vertices that disagree about a parameter state no node there.
@@ -153,13 +153,11 @@ pub(crate) fn without_vertices(
     tolerance: f64,
 ) -> Vec<NurbsCurve> {
     let nodes = chart_nodes(chart).unwrap_or_default();
-    let last = nodes.len().saturating_sub(1);
-    let vertices: Vec<_> = nodes
-        .iter()
-        .enumerate()
-        .filter(|(index, node)| (1..last).contains(index) && ends.contains(&node.0))
-        .map(|(_, node)| *node)
-        .collect();
+    let [_, inner @ .., _] = nodes.as_slice() else {
+        return Vec::new();
+    };
+    let on_end = |node: &&(f64, Point3)| ends.contains(&node.0);
+    let vertices: Vec<_> = inner.iter().filter(on_end).copied().collect();
     let all_but_one = (0..vertices.len())
         .filter(|_| vertices.len() > 2)
         .map(|kept| [&vertices[..kept], &vertices[kept + 1..]].concat());

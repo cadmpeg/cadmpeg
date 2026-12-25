@@ -3192,20 +3192,16 @@ fn ends_reach_on_cache(
     allowed: f64,
     (ends, interval): EdgeSpan,
 ) -> Result<bool, CodecError> {
-    let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } = geometry else {
+    if !matches!(
+        geometry,
+        cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { .. }
+    ) {
+        return Ok(false);
+    }
+    let Some(domain) = geometry.parameter_domain(ctx)? else {
         return Ok(false);
     };
-    let knots = nurbs.knots().as_slice();
-    let degree = usize::try_from(nurbs.degree()).unwrap_or(usize::MAX);
-    let (Some(&low), Some(&high)) = (
-        knots.get(degree),
-        knots
-            .len()
-            .checked_sub(degree.saturating_add(1))
-            .and_then(|last| knots.get(last)),
-    ) else {
-        return Ok(false);
-    };
+    let [low, high] = domain.endpoints();
     let mut images = [None; 2];
     let interval = interval.unwrap_or([low, high]);
     for (image, parameter) in images.iter_mut().zip(interval) {

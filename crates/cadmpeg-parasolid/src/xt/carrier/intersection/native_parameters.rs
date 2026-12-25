@@ -650,7 +650,9 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
         if self.budget.exhausted() {
             return Ok(jet);
         }
-        let work = self.budget.consumed().saturating_sub(before);
+        let Some(work) = self.budget.consumed().checked_sub(before) else {
+            return Ok(jet);
+        };
         let mut jets = self.jets.borrow_mut();
         if !jets.contains_key(surface) {
             jets.insert(surface.clone(), VecDeque::with_capacity(KEPT_JETS));
