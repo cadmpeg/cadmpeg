@@ -862,7 +862,7 @@ impl Seeds<'_, '_> {
         let mut members = Vec::with_capacity(stored.len());
         for id in stored {
             let named = match self.listed.kind(id) {
-                Some(Kind::Folder(Some(members))) => members.as_slice(),
+                Some(Kind::Folder(Some(members))) if !members.is_empty() => members.as_slice(),
                 _ => &[id],
             };
             members.extend(named.iter().copied().filter(|&id| distinct.insert(id)));

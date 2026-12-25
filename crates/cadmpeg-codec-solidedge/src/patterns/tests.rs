@@ -679,6 +679,7 @@ fn a_folder_seed_stands_for_its_members_and_all_copies_for_their_group() {
         entry(2, Kind::Function(None)),
         entry(3, Kind::Group),
         entry(4, Kind::Folder(Some(vec![1, 2]))),
+        entry(5, Kind::Folder(Some(Vec::new()))),
         entry(9, Kind::Group),
     ];
     let mut prior = super::CopyIndex::new();
@@ -690,6 +691,7 @@ fn a_folder_seed_stands_for_its_members_and_all_copies_for_their_group() {
         prior,
     };
     assert_eq!(seeds.resolve(9, vec![32, 2, 4, 31, 2]).unwrap(), [3, 2, 1]);
+    assert!(seeds.resolve(9, vec![1, 5]).is_err());
     assert!(seeds
         .resolve(9, vec![31, 4])
         .unwrap_err()

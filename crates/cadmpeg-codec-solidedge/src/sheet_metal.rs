@@ -537,6 +537,7 @@ fn insert_bend(
                 )
         })
         .collect();
+    // The sketch reader marks a lone line as construction where no boundary curve joins it.
     if lines.len() > 1 {
         lines.retain(|entity| entity.construction != Some(true));
     }
