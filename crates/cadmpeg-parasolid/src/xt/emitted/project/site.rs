@@ -3940,15 +3940,8 @@ pub(crate) fn linear_sweep_patch(
 ) -> Option<cadmpeg_ir::geometry::SolvedSurfaceGeometry> {
     use cadmpeg_ir::geometry::nurbs::NurbsSurface;
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
-    use cadmpeg_ir::math::Point3;
-    let length = direction.norm();
-    (length > 0.0).then_some(())?;
-    let unit = cadmpeg_ir::math::Vector3::new(
-        direction.x / length,
-        direction.y / length,
-        direction.z / length,
-    );
-    let along = |point: Point3| point.x * unit.x + point.y * unit.y + point.z * unit.z;
+    use cadmpeg_ir::units::UnitVector3;
+    let (unit, _) = UnitVector3::normalized_with_length(direction)?;
     let profile = match directrix {
         SolvedCurveGeometry::Nurbs(curve) => curve.clone(),
         SolvedCurveGeometry::Circle(circle) => {
@@ -3962,20 +3955,10 @@ pub(crate) fn linear_sweep_patch(
         )?,
         _ => return None,
     };
-    let (first, last) = vertices
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), point| {
-            (lo.min(along(*point)), hi.max(along(*point)))
-        });
-    let (pole_low, pole_high) = profile
-        .control_points()
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), pole| {
-            (lo.min(along(pole.get())), hi.max(along(pole.get())))
-        });
-    let (start, end) = (first - pole_high - margin, last - pole_low + margin);
+    let [low, high] = profile.sweep_window(unit, vertices)?;
+    let (start, end) = (low - margin, high + margin);
     (start.is_finite() && end.is_finite() && start < end).then_some(())?;
-    NurbsSurface::extruded(&profile, unit, [start, end])
+    NurbsSurface::extruded(&profile, *unit.as_raw(), [start, end])
         .ok()
         .map(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs)
 }
@@ -4400,12 +4383,6 @@ pub fn complete_boundaries(
     let blends = complete_blend_surface_caches(ctx, solves, &mut brep, &stored_spines);
     let fitted = complete_parametric_curve_caches(ctx, solves, &mut brep);
     let mut annotations = AnnotationBuilder::resume(take(&mut decode.annotations));
-    let held: std::collections::BTreeMap<_, _> = brep
-        .coedges
-        .iter()
-        .filter(|coedge| !coedge.pcurves.is_empty())
-        .map(|coedge| (coedge.id.clone(), coedge.pcurves.len()))
-        .collect();
     let seams = synthesize_seams(ctx, &mut brep, &mut annotations, policy, stream, admission);
     let derived = derive_boundary_geometry(
         ctx,
@@ -4418,7 +4395,6 @@ pub fn complete_boundaries(
         policy,
         XtScopeRole::Stream(0),
     );
-    keep_stream_pcurve_uses(&mut brep, &held);
     let aligned = align_periodic_loop_pcurves(ctx, &mut brep, solves);
     sort_brep(&mut brep);
     let model = &mut decode.ir.geometry;
@@ -4669,30 +4645,6 @@ pub(super) fn align_periodic_loop_pcurves(
         }
     }
     Ok(())
-}
-
-fn keep_stream_pcurve_uses(
-    brep: &mut ProjectedBrep,
-    held: &std::collections::BTreeMap<cadmpeg_ir::ids::CoedgeId, usize>,
-) {
-    let mut dropped = std::collections::BTreeSet::new();
-    for coedge in &mut brep.coedges {
-        if let Some(&count) = held.get(&coedge.id) {
-            if coedge.pcurves.len() > count {
-                dropped.extend(coedge.pcurves.drain(count..).map(|used| used.pcurve));
-            }
-        }
-    }
-    if dropped.is_empty() {
-        return;
-    }
-    let used: std::collections::BTreeSet<_> = brep
-        .coedges
-        .iter()
-        .flat_map(|coedge| coedge.pcurves.iter().map(|used| used.pcurve.clone()))
-        .collect();
-    brep.pcurves
-        .retain(|pcurve| !dropped.contains(&pcurve.id) || used.contains(&pcurve.id));
 }
 
 fn move_loop_attributes(

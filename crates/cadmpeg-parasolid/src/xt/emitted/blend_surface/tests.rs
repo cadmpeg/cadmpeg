@@ -4,12 +4,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{
+    CircleCurve, CylinderSurface, EllipseCurve, LineCurve, PlaneSurface,
+};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{solve, to3, BlendCache, BlendInputs, ProjectedSpine, Spine, SpineDomain, SpineExtent};
+use super::{solve, BlendCache, BlendInputs, ProjectedSpine, Spine, SpineDomain, SpineExtent};
 use crate::xt::emitted::evaluate::nurbs_surface_point;
 use cadmpeg_core::CodecError;
 
@@ -250,6 +252,7 @@ fn whole_period_extent_is_marked_where_its_width_rounds() {
         projected: &projected,
         domain: SpineDomain::Periodic([16383.0, 16384.0]),
         knots: Vec::new(),
+        degree: 1,
     };
     let start = 16383.5_f64.next_up();
     let mut parameters = (0..16)
@@ -270,19 +273,20 @@ fn whole_period_extent_is_marked_where_its_width_rounds() {
 fn a_shared_spine_gives_the_parameters_of_a_fresh_one() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+        EllipseCurve::try_new(
             Point3::new(1.0, 2.0, 3.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
             7.0,
+            5.0,
         )
         .unwrap(),
     ));
     let shared = ProjectedSpine::new(&curve);
     let parameter = |spine: &ProjectedSpine<'_>, point: Point3| {
         let spine = Spine::new(&ctx, spine).unwrap().unwrap();
-        spine.project(&ctx, to3(point)).unwrap().unwrap().to_bits()
+        spine.project(&ctx, point).unwrap().unwrap().to_bits()
     };
     for point in [[9.0, 2.5, 3.0], [-4.0, 8.0, 1.0], [9.0, 2.5, 3.0]] {
         let point = Point3::new(point[0], point[1], point[2]);

@@ -46,6 +46,9 @@ cadmpeg_ir::loss_codes! {
     CarrierBlendSubtypeAssumed => ("carrier.blend-subtype-assumed", Warning, ObjectRecordsUntransferred),
     CarrierBlendSectionOrderAssumed => ("carrier.blend-section-order-assumed", Warning, ObjectRecordsUntransferred),
     CarrierLinearPcurveExtensionAssumed => ("carrier.linear-pcurve-extension-assumed", Warning, ObjectRecordsUntransferred),
+    /// A swept surface with a stated scale transferred as the sweep at unit
+    /// parameter speed.
+    CarrierSweptScaleAssumed => ("carrier.swept-scale-assumed", Warning, ObjectRecordsUntransferred),
     CarrierSpunFrameAssumed => ("carrier.spun-frame-assumed", Warning, ObjectRecordsUntransferred),
     CarrierMeshReceiveAssumed => ("carrier.mesh-receive-assumed", Warning, ObjectRecordsUntransferred),
     CarrierPolylineParameterAssumed => ("carrier.polyline-parameter-assumed", Warning, ObjectRecordsUntransferred),
@@ -199,6 +202,7 @@ pub(crate) fn xt_loss(fact: &cadmpeg_parasolid::xt::issue::XtLoss) -> LossNote {
         XtLoss::SchemaBaseUnestablished { .. } => NxLossCode::KernelSchemaBaseUnestablished,
         XtLoss::SchemaFieldListsAssumed { .. } => NxLossCode::KernelSchemaFieldsAssumed,
         XtLoss::CarrierBlendSubtypeAssumed { .. } => NxLossCode::CarrierBlendSubtypeAssumed,
+        XtLoss::CarrierSweptScaleAssumed { .. } => NxLossCode::CarrierSweptScaleAssumed,
         XtLoss::CarrierSpunFrameAssumed { .. } => NxLossCode::CarrierSpunFrameAssumed,
         XtLoss::CarrierMeshReceiveAssumed { .. } => NxLossCode::CarrierMeshReceiveAssumed,
         XtLoss::CarrierMeshNotTransferred { .. } => NxLossCode::CarrierMeshNotTransferred,
@@ -308,6 +312,7 @@ mod tests {
                 "carrier.blend-subtype-assumed",
                 "carrier.blend-section-order-assumed",
                 "carrier.linear-pcurve-extension-assumed",
+                "carrier.swept-scale-assumed",
                 "carrier.spun-frame-assumed",
                 "carrier.mesh-receive-assumed",
                 "carrier.polyline-parameter-assumed",

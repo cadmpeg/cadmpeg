@@ -33,9 +33,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{BodyKind, Point, Vertex};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::Tolerances;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, SourceObjectAssociation};
@@ -105,7 +103,7 @@ use crate::xt::project::{
     TopologyLosses, TopologyProjection, TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
 };
 use crate::xt::record::FixedLayout;
-use crate::xt::topology::{CompositeCurve, Graph, Node, OffsetSurface};
+use crate::xt::topology::{spun_construction, CompositeCurve, Graph, Node, OffsetSurface};
 use crate::xt::transfer::coedge_curve::{attach_coedge_curves, stream_coedge_curves};
 use crate::xt::transfer::extras::extras_from_records;
 use crate::xt::transfer::wire::{attach_wire_topology, stream_wire};
@@ -2890,6 +2888,12 @@ fn emit_swept_and_spun_surfaces(
                 None,
             ),
         )?;
+        if swept.scale_stated {
+            native_facts.push(XtLoss::CarrierSweptScaleAssumed {
+                stream: si,
+                offset: swept.pos,
+            });
+        }
         surfaces_by_xmt.insert(swept.xmt, surface_id);
         counts.swept_surfaces += 1;
     }
@@ -2900,14 +2904,9 @@ fn emit_swept_and_spun_surfaces(
         let Some(profile) = curves_by_xmt.get(&spun.profile).cloned() else {
             continue;
         };
-        let origin = FinitePoint3::new(Point3::new(
-            spun.base[0] * 1000.0,
-            spun.base[1] * 1000.0,
-            spun.base[2] * 1000.0,
-        ))
-        .ok_or_else(|| CodecError::malformed("SPUN_SURF base is not finite"))?;
-        let direction = UnitVector3::new(*spun.axis.as_raw())
-            .ok_or_else(|| CodecError::malformed("SPUN_SURF axis is not a unit vector"))?;
+        let axis = spun.axis.as_raw();
+        let construction = spun_construction(profile, spun.base, [axis.x, axis.y, axis.z])
+            .ok_or_else(|| CodecError::malformed("SPUN_SURF states no axis of revolution"))?;
         let surface_id: SurfaceId = scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::SpunSurface),
             host.profiles.identity.carrier_key(ri, Some(spun.xmt)),
@@ -2968,10 +2967,6 @@ fn emit_swept_and_spun_surfaces(
             XtProjectionSite::SpunConstruction,
             &procedural_id,
         )?;
-        let construction =
-            cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction::from_parts(
-                profile, origin, direction,
-            );
         let _attached = procedural_admission.add_surface(
             &mut ir.geometry,
             &surface_id.clone(),

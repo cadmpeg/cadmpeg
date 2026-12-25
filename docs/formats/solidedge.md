@@ -2030,7 +2030,7 @@ attributes on surviving faces. When the header frames sequentially to the
 30-byte footer, every leaf record is `0x02 93 42 02`, the leaf count equals
 both the geometry record count and the stored count, and the footer count
 matches that count, the decoder keeps each record's bytes in the pick's
-native name. When a round or chamfer edge pick resolves both adjacent faces through
+native name. When an edge pick of any feature resolves both adjacent faces through
 `SolidEdge/MNKR_ATTR_CID` to distinct structured face names from features
 strictly before the selecting feature, the pick uses `TopoName::Bounded` over
 those two face names and keeps its native moniker bytes; when either face
@@ -2049,10 +2049,12 @@ start-edge monikers and `Propagation::Connected` with `Continuity::G1`, and
 retains every decoded geometry witness in `resolved`. `SEGetRoundableEdgeSeq`
 can turn sharp corners, and `JMGetRoundableEdgesOfFace2` wraps one
 `0x01 93 42 02` face moniker while omitting non-roundable edges of that face,
-so those selectors stay `Picks::Named` with their witnesses. Similarly, face
-selections and extent end-face picks preserve `0x01 93 42 02` bytes when the
-header frames cleanly and resolve surviving earlier faces to their structured
-names. Moniker records with another tag (`0x43`, `0x46`, or `0x04`) or a
+so those selectors stay `Picks::Named` with their witnesses. Similarly, the face
+picks of every feature preserve `0x01 93 42 02` bytes when the header frames
+cleanly and resolve surviving earlier faces to their structured names. A face
+that does not survive charges `feature.pick-face-missing`, except where the
+feature removes the faces it selects: a thin wall, a face deletion and a face
+replacement. Moniker records with another tag (`0x43`, `0x46`, or `0x04`) or a
 mismatched count leave the native name unset (for edges) or fall back to the
 proxy object identifier and record index (for faces).
 
@@ -2282,11 +2284,13 @@ function of that seed, and matches the seed list in order. When the header,
 entry names, or part count do not match, or the paired seed and copy functions
 disagree, the copy-list face links are not inferred.
 
-A seed of a mirror or smart pattern must name a listed feature or a copy that
-an earlier listed mirror or smart pattern made (§8.3). A copy stands for the
-group that made it, because the navigator lists no feature for the copy. All
-copies of one mirror or smart pattern give one seed. When only some copies of a
-group are seeds, the later feature stays unresolved. Any other seed outside
+The seeds of each pattern and mirror form (§4.2, §8.1, §8.3) resolve by one
+rule. A seed must name a listed feature, a folder, or a copy that an earlier
+listed mirror or smart pattern made (§8.3). A folder stands for its members. A
+copy stands for the group that made it, because the navigator lists no feature
+for the copy. All copies of one mirror or smart pattern give one seed. When
+only some copies of a group are seeds, the later feature stays unresolved. A
+repeated seed counts once, at its first position. Any other seed outside
 the feature list leaves the feature unresolved, and the loss names the class of
 the seed. Links to several parts do not establish which part result the mirror
 uses.
@@ -3743,9 +3747,8 @@ record starts at offset `E + 16N + 403`. The records follow one another; the
 `u32` value 15 follows the last record. Synchronous owner objects can also end
 with the `u32` value 31, and can follow the design body record with
 construction records (`kind` = 2) whose tail byte 8 is 2, followed by a `u32`
-byte count and that many ASCII bytes in place of the creator identifier. The
-creator-lookup reader rejects the owner record set when any record header,
-flag, or terminator is unrecognized.
+byte count and that many ASCII bytes in place of the creator identifier. A
+record set with another record header, flag, or end value does not read.
 
 A record whose byte 3 is `0x84` starts with this header. All integers are
 little-endian.

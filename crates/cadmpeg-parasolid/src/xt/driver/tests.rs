@@ -557,8 +557,14 @@ fn the_charts_that_something_reads_are_searched_first() {
 fn a_trimmed_curve_on_a_turned_chart_with_chord_parameters_is_its_own_curve() {
     use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
 
-    let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]]
-        .map(|[x, y]| Point3::new(x, y, 0.0));
+    let corners = [
+        [0.0, 0.0],
+        [10.0, 0.0],
+        [10.0, 10.0],
+        [0.0, 10.0],
+        [0.0, 0.0],
+    ]
+    .map(|[x, y]| Point3::new(x, y, 0.0));
     let knots = vec![0.0, 0.0, 0.01, 0.02, 0.03, 0.04, 0.04];
     let chart = NurbsCurve::from_lanes(1, knots, corners.to_vec(), None, false).expect("a chart");
     let basis = CurveId::mint("xt:s0:curve#7").expect("a curve id");
