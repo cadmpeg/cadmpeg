@@ -524,6 +524,7 @@ pub(super) fn procedural_surface_definition_is_exact_carrier(
     match definition {
         DecodedProceduralSurfaceDefinition::Extrusion { .. }
         | DecodedProceduralSurfaceDefinition::Sum { .. }
+        | DecodedProceduralSurfaceDefinition::Revolution { .. }
         | DecodedProceduralSurfaceDefinition::Helix(_)
         | DecodedProceduralSurfaceDefinition::Ruled { .. }
         | DecodedProceduralSurfaceDefinition::VertexBlend(_)

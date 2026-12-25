@@ -287,6 +287,7 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
                     cadmpeg_ir::scalar::NonZeroLength::new(3.0).unwrap()
                 )),
                 positions,
+                resolved: None,
             })
         );
 
@@ -651,6 +652,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 diameter: Some(length(4.0)),
                 extent: Some(HoleExtent::Through),
                 positions,
+                resolved: None,
             })
         );
 
