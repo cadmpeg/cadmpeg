@@ -1,0 +1,692 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Read the regions of a profile from the material that the stored step of an
+//! Extrude adds or removes.
+//!
+//! The faces of a body that are not side walls divide the line through a
+//! point of the Sketch along its normal into material and air. A Cut removes
+//! material over a picked region, and a Join or a new body adds it. Over a
+//! region that is not picked, the heights that the step reaches hold material
+//! that a Cut leaves, or air that a Join leaves. The reading states regions
+//! only when each region of the Sketch shows one of the two, and when each
+//! corner of a new side wall lies on the outline of the picked regions.
+
+use std::collections::HashMap;
+
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCone, AsmHistoricalEntityDelta, AsmHistoricalEnvelope, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::math::planar::segment::PlanarSegment;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+
+use super::joined::body_faces;
+use super::{
+    atomic_sketch_regions_cached, boundary_use_carrier_indexed, carrier_pieces_contain,
+    chosen_regions, distance, edge_piece, full_circle, oriented_loops, refined_samples,
+    ring_bounds, sides_of_middle, unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex,
+    PlaneFrame, Sampled, Step, PARALLEL_CAP, SIDE_OFFSET,
+};
+use crate::design::geometry::ProfileGeometryWork;
+use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
+use crate::design::profiles::PlanarProfileRef;
+use crate::design::sketches::{Sketch, SketchEntity};
+
+const PERPENDICULAR_WALL: f64 = 1.0e-9;
+// resource-cap: MAX_COLUMN_FACES = 4
+const MAX_COLUMN_FACES: usize = 20_000_000;
+
+/// Heights over the Sketch plane, the lower one first.
+type Span = [f64; 2];
+
+enum Height {
+    Plane {
+        at: Point2,
+        height: f64,
+        slope: [f64; 2],
+    },
+    Cone {
+        center: Point2,
+        apex: f64,
+        rise: f64,
+    },
+}
+
+impl Height {
+    fn at(&self, point: Point2) -> f64 {
+        match self {
+            Self::Plane { at, height, slope } => {
+                height + slope[0] * (point.u - at.u) + slope[1] * (point.v - at.v)
+            }
+            Self::Cone { center, apex, rise } => apex + rise * distance(point, *center),
+        }
+    }
+}
+
+struct Sheet {
+    height: Height,
+    pieces: Vec<PlanarSegment>,
+    bounds: Aabb2,
+    /// The boxes of the edges that are read from samples alone.
+    sampled: Vec<Aabb2>,
+}
+
+enum Cover {
+    Sheet(Sheet),
+    /// The box of a face whose height over a point is not read.
+    Unread(Aabb2),
+}
+
+enum Wall {
+    Plane { at: Point2, normal: Vector3 },
+    Cylinder { center: Point2, radius: f64 },
+}
+
+impl Wall {
+    fn same_carrier(&self, other: &Self, frame: &PlaneFrame, tolerance: f64) -> bool {
+        match (self, other) {
+            (
+                Self::Plane { at, normal },
+                Self::Plane {
+                    at: other_at,
+                    normal: other_normal,
+                },
+            ) => {
+                let across = (other_at.u - at.u) * normal.dot(frame.u)
+                    + (other_at.v - at.v) * normal.dot(frame.v);
+                normal.cross(*other_normal).norm() <= PERPENDICULAR_WALL
+                    && across.abs() <= tolerance
+            }
+            (
+                Self::Cylinder { center, radius },
+                Self::Cylinder {
+                    center: other_center,
+                    radius: other_radius,
+                },
+            ) => {
+                distance(*center, *other_center) <= tolerance
+                    && (radius - other_radius).abs() <= tolerance
+            }
+            _ => false,
+        }
+    }
+}
+
+enum Reading {
+    Wall(Wall),
+    Cover(Cover),
+}
+
+struct State<'a> {
+    frame: &'a PlaneFrame,
+    topology: &'a AsmHistoricalTopology,
+    index: HistoricalTopologyIndex<'a>,
+    cones: FastMap<i64, Option<&'a AsmHistoricalCone>>,
+    envelopes: FastMap<i64, Option<&'a AsmHistoricalEnvelope>>,
+    edge_envelopes: FastMap<i64, Option<&'a AsmHistoricalEnvelope>>,
+    tolerance: f64,
+}
+
+impl<'a> State<'a> {
+    fn new(frame: &'a PlaneFrame, topology: &'a AsmHistoricalTopology, tolerance: f64) -> Self {
+        let mut cones = FastMap::default();
+        cadmpeg_core::decode::extend_unique(
+            &mut cones,
+            topology.surface_cones.iter().map(|row| (row.surface, row)),
+        );
+        let mut envelopes = FastMap::default();
+        cadmpeg_core::decode::extend_unique(
+            &mut envelopes,
+            topology.face_envelopes.iter().map(|row| (row.entity, row)),
+        );
+        let mut edge_envelopes = FastMap::default();
+        cadmpeg_core::decode::extend_unique(
+            &mut edge_envelopes,
+            topology.edge_envelopes.iter().map(|row| (row.entity, row)),
+        );
+        Self {
+            frame,
+            topology,
+            index: HistoricalTopologyIndex::new(topology),
+            cones,
+            envelopes,
+            edge_envelopes,
+            tolerance,
+        }
+    }
+
+    fn face(&self, face: i64) -> Option<Reading> {
+        let normal = self.frame.normal;
+        let surface = self.index.face_surface(face).ok()??;
+        if let Some(plane) = self.index.surface_plane(surface).ok()? {
+            let unit = plane.normal.unit()?;
+            let at = self.frame.project(plane.origin);
+            let along = unit.dot(normal);
+            if along.abs() <= PERPENDICULAR_WALL {
+                return Some(Reading::Wall(Wall::Plane { at, normal: unit }));
+            }
+            let height = Height::Plane {
+                at,
+                height: self.frame.height(plane.origin),
+                slope: [
+                    -unit.dot(self.frame.u) / along,
+                    -unit.dot(self.frame.v) / along,
+                ],
+            };
+            return self.sheet(face, height).map(Reading::Cover);
+        }
+        let parallel =
+            |axis: Vector3| (axis.dot(normal).abs() / axis.norm() - 1.0).abs() <= PARALLEL_CAP;
+        if let Some(cylinder) = self.index.surface_cylinders.at_most_one(surface).ok()? {
+            if parallel(cylinder.axis) {
+                return Some(Reading::Wall(Wall::Cylinder {
+                    center: self.frame.project(cylinder.origin),
+                    radius: cylinder.radius,
+                }));
+            }
+        }
+        let cone = self.cones.get(&surface).copied().flatten();
+        if let Some(cone) = cone.filter(|cone| parallel(cone.axis)) {
+            let height = Height::Cone {
+                center: self.frame.project(cone.apex),
+                apex: self.frame.height(cone.apex),
+                rise: cone.axis.dot(normal).signum() / cone.half_angle.tan(),
+            };
+            return self.sheet(face, height).map(Reading::Cover);
+        }
+        self.unread(face).map(Reading::Cover)
+    }
+
+    fn unread(&self, face: i64) -> Option<Cover> {
+        let envelope = self.envelopes.get(&face).copied().flatten()?;
+        let mut corners = Vec::with_capacity(8);
+        for x in [envelope.low.x, envelope.high.x] {
+            for y in [envelope.low.y, envelope.high.y] {
+                for z in [envelope.low.z, envelope.high.z] {
+                    corners.push(self.frame.project(Point3::new(x, y, z)));
+                }
+            }
+        }
+        ring_bounds(&corners).map(|bounds| Cover::Unread(bounds.expanded(self.tolerance)))
+    }
+
+    fn sheet(&self, face: i64, height: Height) -> Option<Cover> {
+        let read = || {
+            let mut pieces = Vec::new();
+            let mut sampled = Vec::new();
+            for (edge, from, to) in oriented_loops(&self.index, face)?.into_iter().flatten() {
+                let (piece, points) = match self.circle_piece(edge, (from, to)) {
+                    Some(piece) => (piece, None),
+                    None => edge_piece(
+                        self.frame,
+                        &self.index,
+                        face,
+                        edge,
+                        (from, to),
+                        self.tolerance,
+                    )?,
+                };
+                if let Some(points) = points {
+                    let chord = distance(*points.first()?, *points.last()?);
+                    sampled.push(ring_bounds(&points)?.expanded(chord / 2.0));
+                }
+                pieces.push(piece);
+            }
+            let bounds = pieces
+                .iter()
+                .map(piece_bounds)
+                .fold(Aabb2::EMPTY, Aabb2::union);
+            (!pieces.is_empty()).then_some((pieces, bounds, sampled))
+        };
+        match read() {
+            Some((pieces, bounds, sampled)) => Some(Cover::Sheet(Sheet {
+                height,
+                pieces,
+                bounds,
+                sampled,
+            })),
+            None => self.unread(face),
+        }
+    }
+
+    /// The projection of an edge on a circle about the Sketch normal.
+    fn circle_piece(&self, edge: i64, (from, to): (Point3, Point3)) -> Option<PlanarSegment> {
+        let curve = self.index.edge_curve(edge).ok()??.carrier?;
+        let axis = self.index.curve_axis(curve).ok()??;
+        let along = axis.direction.dot(self.frame.normal).abs() / axis.direction.norm();
+        if (along - 1.0).abs() > PARALLEL_CAP {
+            return None;
+        }
+        let center = self.frame.project(axis.origin);
+        let [start, end] = [from, to].map(|point| self.frame.project(point));
+        let sample = self.index.edge_samples.at_most_one(edge).ok()??;
+        let middle = self.frame.project(sample.interior);
+        let radius = distance(center, start);
+        if radius <= self.tolerance
+            || [end, middle]
+                .iter()
+                .any(|point| (distance(center, *point) - radius).abs() > self.tolerance)
+        {
+            return None;
+        }
+        if distance(start, end) > self.tolerance {
+            return super::arc_through(center, radius, start, middle, end);
+        }
+        // An ellipse can hold its two sampled points at one distance from its
+        // center, and its box then differs from the box of the circle.
+        let bounds = self.edge_envelopes.get(&edge).copied().flatten()?;
+        let normal = self.frame.normal;
+        let agrees = |low: f64, high: f64, along: f64| {
+            let extent = 2.0 * radius * (1.0 - along * along).max(0.0).sqrt();
+            (high - low - extent).abs() <= self.tolerance
+        };
+        (agrees(bounds.low.x, bounds.high.x, normal.x)
+            && agrees(bounds.low.y, bounds.high.y, normal.y)
+            && agrees(bounds.low.z, bounds.high.z, normal.z))
+        .then(|| full_circle(center, radius, start))
+        .flatten()
+    }
+}
+
+fn piece_bounds(piece: &PlanarSegment) -> Aabb2 {
+    match *piece {
+        PlanarSegment::Line { start, end } => ring_bounds(&[start, end]).unwrap_or(Aabb2::EMPTY),
+        PlanarSegment::Arc { center, radius, .. } => Aabb2 {
+            min_u: center.u - radius.get(),
+            min_v: center.v - radius.get(),
+            max_u: center.u + radius.get(),
+            max_v: center.v + radius.get(),
+        },
+    }
+}
+
+/// The spans in rising order, with spans that meet joined.
+fn joined_spans(mut spans: Vec<Span>, tolerance: f64) -> Vec<Span> {
+    spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut joined: Vec<Span> = Vec::new();
+    for span in spans {
+        match joined.last_mut() {
+            Some(last) if span[0] <= last[1] + tolerance => last[1] = last[1].max(span[1]),
+            _ => joined.push(span),
+        }
+    }
+    joined
+}
+
+/// The parts of `spans` that `other`, in rising order, does not cover.
+fn without(spans: &[Span], other: &[Span], tolerance: f64) -> Vec<Span> {
+    let mut left = Vec::new();
+    for &[mut low, high] in spans {
+        for &[from, to] in other {
+            if from.min(high) - low > tolerance {
+                left.push([low, from.min(high)]);
+            }
+            low = low.max(to);
+        }
+        if high - low > tolerance {
+            left.push([low, high]);
+        }
+    }
+    left
+}
+
+/// The faces of the changed bodies in one state.
+struct Solids {
+    bodies: Vec<Vec<Cover>>,
+    faces: usize,
+}
+
+impl Solids {
+    /// The material over a point. `None` when a face over it is not read.
+    fn over(&self, point: Point2, tolerance: f64) -> Option<Vec<Span>> {
+        let mut spans = Vec::new();
+        for covers in &self.bodies {
+            let mut heights = Vec::new();
+            for cover in covers {
+                match cover {
+                    Cover::Unread(bounds) if bounds.contains(point) => return None,
+                    Cover::Sheet(sheet) if sheet.bounds.expanded(tolerance).contains(point) => {
+                        if sheet.sampled.iter().any(|bounds| bounds.contains(point)) {
+                            return None;
+                        }
+                        if carrier_pieces_contain(&sheet.pieces, point, tolerance) {
+                            heights.push(sheet.height.at(point));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if heights.len() % 2 != 0 || heights.iter().any(|height| !height.is_finite()) {
+                return None;
+            }
+            heights.sort_by(f64::total_cmp);
+            spans.extend(heights.chunks_exact(2).map(|pair| [pair[0], pair[1]]));
+        }
+        Some(joined_spans(spans, tolerance))
+    }
+}
+
+fn changed_bodies(
+    topology: &AsmHistoricalTopology,
+    changed: &FastSet<i64>,
+) -> Option<FastSet<i64>> {
+    let mut bodies = FastSet::default();
+    let mut owned = 0;
+    for body in &topology.bodies {
+        let faces = body_faces(topology, *body)?;
+        let count = faces.iter().filter(|face| changed.contains(*face)).count();
+        if count > 0 {
+            bodies.insert(*body);
+            owned += count;
+        }
+    }
+    (owned == changed.len()).then_some(bodies)
+}
+
+/// What the step does over one point.
+enum Over {
+    Changed(Vec<Span>),
+    /// The material that the step leaves as it was.
+    Same(Vec<Span>),
+}
+
+struct Change {
+    before: Solids,
+    after: Solids,
+    adds: bool,
+    /// The corners of the side walls that the step makes on new carriers.
+    corners: Vec<Point2>,
+}
+
+impl Change {
+    fn of(
+        frame: &PlaneFrame,
+        [before, after]: [&AsmHistoricalTopology; 2],
+        faces: &AsmHistoricalEntityDelta,
+        adds: bool,
+        tolerance: f64,
+    ) -> Option<Self> {
+        let slots = |changed: &[i64]| -> FastSet<i64> {
+            changed.iter().chain(&faces.updated).copied().collect()
+        };
+        let mut bodies = changed_bodies(before, &slots(&faces.deleted))?;
+        bodies.extend(changed_bodies(after, &slots(&faces.inserted))?);
+        let inserted = faces.inserted.iter().copied().collect::<FastSet<_>>();
+        let mut old_walls = Vec::new();
+        let mut new_walls = Vec::new();
+        let mut read = |topology: &AsmHistoricalTopology, is_after: bool| -> Option<Solids> {
+            let state = State::new(frame, topology, tolerance);
+            let mut solids = Solids {
+                bodies: Vec::new(),
+                faces: 0,
+            };
+            for body in state
+                .topology
+                .bodies
+                .iter()
+                .filter(|body| bodies.contains(*body))
+            {
+                let mut covers = Vec::new();
+                for face in body_faces(topology, *body)? {
+                    match state.face(face)? {
+                        Reading::Cover(cover) => covers.push(cover),
+                        Reading::Wall(wall) if !is_after => old_walls.push(wall),
+                        Reading::Wall(wall) if inserted.contains(&face) => {
+                            let corners = oriented_loops(&state.index, face)?
+                                .into_iter()
+                                .flatten()
+                                .map(|(_, from, _)| frame.project(from))
+                                .collect::<Vec<_>>();
+                            new_walls.push((wall, corners));
+                        }
+                        Reading::Wall(_) => {}
+                    }
+                }
+                solids.faces += covers.len();
+                solids.bodies.push(covers);
+            }
+            Some(solids)
+        };
+        let before = read(before, false)?;
+        let after = read(after, true)?;
+        let corners = new_walls
+            .into_iter()
+            .filter(|(wall, _)| {
+                !old_walls
+                    .iter()
+                    .any(|old| wall.same_carrier(old, frame, tolerance))
+            })
+            .flat_map(|(_, corners)| corners)
+            .collect();
+        Some(Self {
+            before,
+            after,
+            adds,
+            corners,
+        })
+    }
+
+    /// `Ok(None)` when a face over the point is not read. An error when the
+    /// change there has the other direction.
+    fn over(&self, point: Point2, tolerance: f64) -> Result<Option<Over>, OtherDirection> {
+        let (Some(before), Some(after)) = (
+            self.before.over(point, tolerance),
+            self.after.over(point, tolerance),
+        ) else {
+            return Ok(None);
+        };
+        let (less, more) = if self.adds {
+            (&before, &after)
+        } else {
+            (&after, &before)
+        };
+        if !without(less, more, tolerance).is_empty() {
+            return Err(OtherDirection);
+        }
+        let changed = without(more, less, tolerance);
+        Ok(Some(if changed.is_empty() {
+            Over::Same(after)
+        } else {
+            Over::Changed(changed)
+        }))
+    }
+
+    /// Whether the heights of `reach` hold material that a Cut takes, or air
+    /// that a Join takes, where the step leaves the material `same`.
+    fn leaves(&self, same: &[Span], reach: Span, tolerance: f64) -> bool {
+        let air = without(&[reach], same, tolerance);
+        if self.adds {
+            !air.is_empty()
+        } else {
+            !without(&[reach], &air, tolerance).is_empty()
+        }
+    }
+}
+
+struct OtherDirection;
+
+type UseKey<'a> = (&'a SketchEntityId, u64, u64);
+
+/// The boundary of one region with its holes.
+struct Outline<'a> {
+    pieces: Vec<(UseKey<'a>, PlanarSegment)>,
+}
+
+fn outlines<'a>(
+    sampled: &'a [Sampled<'a>],
+    entities: &[SketchEntity],
+    work: &ProfileGeometryWork,
+) -> Option<Vec<Outline<'a>>> {
+    let mut out = Vec::with_capacity(sampled.len());
+    for (index, region) in sampled.iter().enumerate() {
+        let mut pieces = Vec::new();
+        for ring in std::iter::once(index).chain(region.nested.iter().copied()) {
+            for use_ in &sampled[ring].region.boundary {
+                let [a, b] = use_.parameter_range.endpoints();
+                pieces.push((
+                    (&use_.entity, a.min(b).to_bits(), a.max(b).to_bits()),
+                    boundary_use_carrier_indexed(use_, entities, work)?,
+                ));
+            }
+        }
+        out.push(Outline { pieces });
+    }
+    Some(out)
+}
+
+/// The points of `region` that are read, and the points beside it that lie in
+/// no region.
+fn probes<'a>(
+    region: &Sampled<'_>,
+    outline: &Outline<'a>,
+    uses: &HashMap<UseKey<'a>, usize>,
+    tolerance: f64,
+) -> (Vec<Point2>, Vec<Point2>) {
+    let pieces = outline
+        .pieces
+        .iter()
+        .map(|(_, piece)| *piece)
+        .collect::<Vec<_>>();
+    let mut inside = vec![region.point];
+    let mut outside = Vec::new();
+    for (key, piece) in &outline.pieces {
+        let Some((left, right)) = sides_of_middle(piece, SIDE_OFFSET * tolerance) else {
+            continue;
+        };
+        let [is_left, is_right] =
+            [left, right].map(|point| carrier_pieces_contain(&pieces, point, tolerance));
+        let (inner, outer) = match (is_left, is_right) {
+            (true, false) => (left, right),
+            (false, true) => (right, left),
+            _ => continue,
+        };
+        inside.push(inner);
+        if uses.get(key) == Some(&1) {
+            outside.push(outer);
+        }
+    }
+    (inside, outside)
+}
+
+fn picked(
+    change: &Change,
+    sampled: &[Sampled<'_>],
+    entities: &[SketchEntity],
+    work: &ProfileGeometryWork,
+    tolerance: f64,
+) -> Option<Vec<usize>> {
+    let outlines = outlines(sampled, entities, work)?;
+    let mut uses = HashMap::new();
+    for (key, _) in outlines.iter().flat_map(|outline| &outline.pieces) {
+        *uses.entry(*key).or_insert(0_usize) += 1;
+    }
+    let points = uses.len().checked_mul(3)?.checked_add(sampled.len())?;
+    let faces = change.before.faces.checked_add(change.after.faces)?;
+    if points.checked_mul(faces)? > MAX_COLUMN_FACES {
+        return None;
+    }
+    let mut readings = Vec::with_capacity(sampled.len());
+    for (region, outline) in sampled.iter().zip(&outlines) {
+        let (inside, outside) = probes(region, outline, &uses, tolerance);
+        for point in outside {
+            if matches!(change.over(point, tolerance).ok()?, Some(Over::Changed(_))) {
+                return None;
+            }
+        }
+        let mut read = Vec::with_capacity(inside.len());
+        for point in inside {
+            read.extend(change.over(point, tolerance).ok()?);
+        }
+        readings.push(read);
+    }
+    let reach = readings
+        .iter()
+        .flatten()
+        .filter_map(|over| match over {
+            Over::Changed(spans) => Some(spans),
+            Over::Same(_) => None,
+        })
+        .flatten()
+        .copied()
+        .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])?;
+    let mut selected = Vec::new();
+    for (index, read) in readings.iter().enumerate() {
+        let changed = read.iter().any(|over| matches!(over, Over::Changed(_)));
+        let left = read.iter().any(|over| match over {
+            Over::Changed(_) => false,
+            Over::Same(same) => change.leaves(same, reach, tolerance),
+        });
+        match (changed, left) {
+            (true, false) => selected.push(index),
+            (false, true) => {}
+            _ => return None,
+        }
+    }
+    let mut outline = HashMap::new();
+    for (key, piece) in selected.iter().flat_map(|index| &outlines[*index].pieces) {
+        outline.entry(*key).or_insert((piece, 0_usize)).1 += 1;
+    }
+    change
+        .corners
+        .iter()
+        .all(|corner| {
+            outline
+                .values()
+                .any(|(piece, count)| count % 2 == 1 && piece.distance(*corner) <= tolerance)
+        })
+        .then_some(selected)
+}
+
+pub(in crate::design::profile_select) fn changed_regions(
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    (state, previous): (i64, i64),
+    operation: DesignExtrudeOperation,
+) -> Result<Option<PlanarProfileRef>, CodecError> {
+    let adds = match operation {
+        DesignExtrudeOperation::Cut => false,
+        DesignExtrudeOperation::Join | DesignExtrudeOperation::NewBody => true,
+        DesignExtrudeOperation::Intersect => return Ok(None),
+    };
+    let tolerance = resolution.linear_tolerance;
+    let work = resolution.profile_work;
+    let (Some((before, after)), Some(step)) = (
+        unique_state_pair_with_envelopes(resolution.histories, previous, state),
+        Step::of(resolution.histories, (state, previous)),
+    ) else {
+        return Ok(None);
+    };
+    let frame = PlaneFrame::of_sketch(sketch);
+    let faces = &step.transition.topology.faces;
+    let Some(change) = Change::of(&frame, [&before, &after], faces, adds, tolerance) else {
+        return Ok(None);
+    };
+    let Some(regions) =
+        atomic_sketch_regions_cached(sketch, resolution.entities, tolerance, work, resolution.ctx)?
+    else {
+        return Ok(None);
+    };
+    let Some(sampled) = refined_samples(sketch, resolution, &regions) else {
+        return Ok(None);
+    };
+    let Some(selected) =
+        picked(&change, &sampled, resolution.entities, work, tolerance).filter(|selected| {
+            !selected
+                .iter()
+                .any(|index| sampled[*index].region.encloses_island)
+        })
+    else {
+        return Ok(None);
+    };
+    let Some(ResolvedProfileSelection::Regions(regions)) =
+        chosen_regions(&sampled, &selected, tolerance, work)
+    else {
+        return Ok(None);
+    };
+    Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
+}
+
+#[cfg(test)]
+pub(in crate::design::profile_select) mod tests;

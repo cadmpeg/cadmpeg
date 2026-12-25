@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::changed_regions;
+use crate::design::geometry::ProfileGeometryWork;
+use crate::design::profile_select::ScopedExtrudeProfileResolution;
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
+use crate::design::test_support::empty_sketch;
+use crate::test_support::history::{delta_state, history};
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis, AsmHistoricalEdge,
+    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
+    AsmHistoricalRelation, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::math::{Point2, Point3};
+use std::collections::BTreeSet;
+
+const TOLERANCE: f64 = 1.0e-6;
+const BODY: i64 = 1;
+const REGION: i64 = 2;
+const SHELL: i64 = 3;
+
+/// A block over `x` and over y from zero to `depth`, from height `bottom` to a
+/// top that runs from `tops[0]` to `tops[1]` along x.
+#[derive(Clone, Copy)]
+pub(in crate::design::profile_select) struct Block {
+    pub(in crate::design::profile_select) slot: i64,
+    pub(in crate::design::profile_select) x: [f64; 2],
+    pub(in crate::design::profile_select) depth: f64,
+    pub(in crate::design::profile_select) bottom: f64,
+    pub(in crate::design::profile_select) tops: [f64; 2],
+}
+
+fn block(slot: i64, x: [f64; 2], bottom: f64, top: f64) -> Block {
+    Block {
+        slot,
+        x,
+        depth: 1.0,
+        bottom,
+        tops: [top, top],
+    }
+}
+
+/// One body of blocks that lie beside each other.
+pub(in crate::design::profile_select) fn body(blocks: &[Block]) -> AsmHistoricalTopology {
+    let mut topology = AsmHistoricalTopology::default();
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    let mut faces = Vec::new();
+    for block in blocks {
+        let base = block.slot * 1000;
+        let ([low, high], [top, high_top]) = (block.x, block.tops);
+        let points = [
+            Point3::new(low, 0.0, block.bottom),
+            Point3::new(high, 0.0, block.bottom),
+            Point3::new(high, block.depth, block.bottom),
+            Point3::new(low, block.depth, block.bottom),
+            Point3::new(low, 0.0, top),
+            Point3::new(high, 0.0, high_top),
+            Point3::new(high, block.depth, high_top),
+            Point3::new(low, block.depth, top),
+        ];
+        for (index, position) in points.into_iter().enumerate() {
+            let vertex = base + 100 + i64::try_from(index).unwrap();
+            topology.vertex_points.push(AsmHistoricalCarrierBinding {
+                entity: vertex,
+                carrier: vertex + 100,
+            });
+            topology.point_positions.push(AsmHistoricalPoint {
+                point: vertex + 100,
+                position,
+            });
+        }
+        let facets = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        for (index, corners) in facets.into_iter().enumerate() {
+            let face = base + i64::try_from(index).unwrap();
+            let [surface, ring] = [face + 300, face + 400];
+            faces.push(face);
+            topology.faces.push(face);
+            topology.face_surfaces.push(AsmHistoricalCarrierBinding {
+                entity: face,
+                carrier: surface,
+            });
+            let origin = points[corners[0]];
+            topology.surface_planes.push(AsmHistoricalPlane {
+                surface,
+                origin,
+                normal: points[corners[1]]
+                    .vector_from(origin)
+                    .cross(points[corners[3]].vector_from(origin))
+                    .unit()
+                    .unwrap(),
+            });
+            topology.face_loops.push(relation(face, vec![ring]));
+            let mut coedges = Vec::new();
+            for side in 0..4 {
+                let edge = base + 500 + i64::try_from(index * 4 + side).unwrap();
+                let [start, end] = [corners[side], corners[(side + 1) % 4]];
+                coedges.push(edge);
+                topology.coedge_topology.push(AsmHistoricalCoedge {
+                    coedge: edge,
+                    owner_loop: ring,
+                    edge,
+                    next: 0,
+                    previous: 0,
+                    radial_next: 0,
+                });
+                topology.edge_vertices.push(AsmHistoricalEdge {
+                    edge,
+                    start_vertex: base + 100 + i64::try_from(start).unwrap(),
+                    end_vertex: base + 100 + i64::try_from(end).unwrap(),
+                });
+                topology
+                    .edge_curves
+                    .push(AsmHistoricalOptionalCarrierBinding {
+                        entity: edge,
+                        carrier: Some(edge + 100),
+                    });
+                topology.curve_axes.push(AsmHistoricalCurveAxis {
+                    curve: edge + 100,
+                    origin: points[start],
+                    direction: points[end].vector_from(points[start]),
+                });
+            }
+            topology.loop_coedges.push(relation(ring, coedges));
+        }
+    }
+    if !blocks.is_empty() {
+        topology.bodies.push(BODY);
+        topology.regions.push(REGION);
+        topology.shells.push(SHELL);
+        topology.body_regions.push(relation(BODY, vec![REGION]));
+        topology.region_shells.push(relation(REGION, vec![SHELL]));
+        topology.shell_faces.push(relation(SHELL, faces));
+    }
+    topology
+}
+
+fn sketch() -> Sketch {
+    empty_sketch(SketchId::mint("synthetic:test:sketch#changed-material").unwrap())
+}
+
+/// Three unit cells side by side.
+fn cells() -> Vec<SketchEntity> {
+    let sketch = sketch();
+    [
+        ("bottom", (0.0, 0.0), (3.0, 0.0)),
+        ("right", (3.0, 0.0), (3.0, 1.0)),
+        ("top", (3.0, 1.0), (0.0, 1.0)),
+        ("left", (0.0, 1.0), (0.0, 0.0)),
+        ("first", (1.0, 0.0), (1.0, 1.0)),
+        ("second", (2.0, 0.0), (2.0, 1.0)),
+    ]
+    .iter()
+    .map(|(name, start, end)| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
+            sketch.id.clone(),
+            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
+        )
+    })
+    .collect()
+}
+
+/// The names of the curves around each picked region.
+fn picked(
+    before: &[Block],
+    after: &[Block],
+    operation: DesignExtrudeOperation,
+) -> Option<Vec<BTreeSet<String>>> {
+    let states = [(2, after), (1, before)]
+        .into_iter()
+        .map(|(state, blocks)| {
+            (
+                delta_state(
+                    format!("synthetic:test:state#{state}"),
+                    "synthetic:test:history#changed-material",
+                    state,
+                ),
+                Some(body(blocks)),
+                Vec::new(),
+            )
+        })
+        .collect();
+    let history = history(
+        "synthetic:test:history#changed-material".into(),
+        0,
+        None,
+        false,
+        states,
+    );
+    let entities = cells();
+    let shown = crate::test_support::with_decode_context(|ctx| {
+        let work = ProfileGeometryWork::new();
+        changed_regions(
+            &sketch(),
+            ScopedExtrudeProfileResolution {
+                entities: &entities,
+                spatial_entities: &[],
+                histories: std::slice::from_ref(&history),
+                linear_tolerance: TOLERANCE,
+                angular_tolerance: TOLERANCE,
+                profile_work: &work,
+                ctx,
+            },
+            (2, 1),
+            operation,
+        )
+    })
+    .unwrap()?;
+    let PlanarProfileRef::SketchRegions { regions, .. } = shown else {
+        panic!("sketch regions");
+    };
+    Some(
+        regions
+            .as_slice()
+            .iter()
+            .map(|region| {
+                let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
+                    panic!("trimmed region");
+                };
+                outer_boundary
+                    .iter()
+                    .map(|use_| {
+                        let id = use_.entity.as_str();
+                        id[id.rfind('#').unwrap() + 1..].to_owned()
+                    })
+                    .collect()
+            })
+            .collect(),
+    )
+}
+
+fn middle_cell() -> Vec<BTreeSet<String>> {
+    vec![["bottom", "first", "second", "top"]
+        .map(str::to_owned)
+        .into()]
+}
+
+#[test]
+fn a_cut_through_a_body_shows_the_region_whose_material_it_removes() {
+    let before = [block(10, [0.0, 3.0], -1.0, 2.0)];
+    let after = [
+        block(11, [0.0, 1.0], -1.0, 2.0),
+        block(12, [2.0, 3.0], -1.0, 2.0),
+    ];
+    assert_eq!(
+        picked(&before, &after, DesignExtrudeOperation::Cut),
+        Some(middle_cell())
+    );
+}
+
+#[test]
+fn a_slanted_face_shows_the_material_that_a_cut_removes() {
+    let slanted = |slot, x: [f64; 2]| Block {
+        slot,
+        x,
+        depth: 1.0,
+        bottom: -1.0,
+        tops: [1.0 + x[0], 1.0 + x[1]],
+    };
+    assert_eq!(
+        picked(
+            &[slanted(10, [0.0, 3.0])],
+            &[slanted(11, [0.0, 1.0]), slanted(12, [2.0, 3.0])],
+            DesignExtrudeOperation::Cut
+        ),
+        Some(middle_cell())
+    );
+}
+
+#[test]
+fn a_join_shows_the_region_whose_air_it_fills() {
+    let left = block(10, [0.0, 1.0], 0.0, 2.0);
+    assert_eq!(
+        picked(
+            &[left],
+            &[left, block(11, [1.0, 2.0], 0.0, 2.0)],
+            DesignExtrudeOperation::Join
+        ),
+        Some(middle_cell())
+    );
+}
+
+#[test]
+fn a_new_body_shows_its_region() {
+    assert_eq!(
+        picked(
+            &[],
+            &[block(10, [1.0, 2.0], 0.0, 2.0)],
+            DesignExtrudeOperation::NewBody
+        ),
+        Some(middle_cell())
+    );
+}
+
+#[test]
+fn a_region_over_air_leaves_a_cut_undecided() {
+    let before = [block(10, [0.0, 2.0], -1.0, 2.0)];
+    let after = [block(11, [0.0, 1.0], -1.0, 2.0)];
+    assert_eq!(picked(&before, &after, DesignExtrudeOperation::Cut), None);
+}
+
+#[test]
+fn a_region_inside_the_body_leaves_a_join_undecided() {
+    let right = block(10, [2.0, 3.0], 0.0, 2.0);
+    assert_eq!(
+        picked(
+            &[right],
+            &[right, block(11, [1.0, 2.0], 0.0, 2.0)],
+            DesignExtrudeOperation::Join
+        ),
+        None
+    );
+}
+
+#[test]
+fn a_change_that_ends_inside_a_region_shows_no_region() {
+    let before = [block(10, [0.0, 3.0], -1.0, 2.0)];
+    for edge in [1.25, 1.75] {
+        let after = [
+            block(11, [0.0, 1.0], -1.0, 2.0),
+            block(12, [edge, 3.0], -1.0, 2.0),
+        ];
+        assert_eq!(picked(&before, &after, DesignExtrudeOperation::Cut), None);
+    }
+}
+
+#[test]
+fn a_new_wall_off_the_outline_shows_no_region() {
+    let before = [block(10, [0.0, 3.0], -1.0, 2.0)];
+    let after = [
+        block(11, [0.0, 1.0], -1.0, 2.0),
+        block(12, [2.0, 2.1], -1.0, 2.0),
+        block(13, [2.2, 3.0], -1.0, 2.0),
+    ];
+    assert_eq!(picked(&before, &after, DesignExtrudeOperation::Cut), None);
+}
+
+#[test]
+fn a_change_beside_the_sketch_shows_no_region() {
+    let before = [block(10, [0.0, 5.0], -1.0, 2.0)];
+    let after = [block(11, [0.0, 2.0], -1.0, 2.0)];
+    assert_eq!(picked(&before, &after, DesignExtrudeOperation::Cut), None);
+}
+
+#[test]
+fn a_cut_that_adds_material_shows_no_region() {
+    let before = [block(10, [0.0, 3.0], -1.0, 2.0)];
+    let after = [
+        block(11, [0.0, 1.0], -1.0, 2.0),
+        block(12, [2.0, 3.0], -1.0, 4.0),
+    ];
+    assert_eq!(picked(&before, &after, DesignExtrudeOperation::Cut), None);
+}
