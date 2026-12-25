@@ -1608,8 +1608,9 @@ impl ReplaySolves {
         surface: &NurbsSurface,
         curve: &NurbsCurve,
         range: [f64; 2],
+        measured: bool,
     ) -> Result<Result<NurbsPcurveResolution, NurbsError>, CodecError> {
-        let run = || match derive_nurbs_edge_pcurve(ctx, surface, curve, range) {
+        let run = || match derive_nurbs_edge_pcurve(ctx, surface, curve, range, measured) {
             Ok(resolution) => Ok(Ok(resolution)),
             Err(NurbsPcurveFailure::Carrier(error)) => Ok(Err(error)),
             Err(NurbsPcurveFailure::Resource(error)) => Err(error),
@@ -1622,6 +1623,7 @@ impl ReplaySolves {
             key.nurbs_surface(surface)?;
             key.nurbs_curve(curve)?;
             key.numbers(&range)?;
+            key.add([u64::from(measured)].into_iter())?;
             Some(key)
         })();
         solves.edge(
@@ -2127,14 +2129,16 @@ fn write_blend_inputs(key: &mut impl KeySink, inputs: &BlendInputs<'_>) -> Optio
 }
 
 type SurfaceDigestMap = HashMap<usize, (u64, [u64; 4]), FastBuildHasher>;
+type SurfaceDigests = (usize, usize, SurfaceDigestMap);
 
 thread_local! {
-    static SURFACE_DIGEST_CACHE: RefCell<Option<(usize, usize, SurfaceDigestMap)>> =
+    static SURFACE_DIGEST_CACHE: RefCell<Option<SurfaceDigests>> =
         const { RefCell::new(None) };
 }
 
 pub(crate) struct SurfaceDigestScope {
     active: bool,
+    outer: Option<SurfaceDigests>,
 }
 
 impl SurfaceDigestScope {
@@ -2151,16 +2155,26 @@ impl SurfaceDigestScope {
                 false
             }
         });
-        Self { active }
+        Self {
+            active,
+            outer: None,
+        }
+    }
+
+    pub(crate) fn for_surface(surface: &NurbsSurface) -> Self {
+        let range = std::slice::from_ref(surface).as_ptr_range();
+        let digests = (range.start.addr(), range.end.addr(), HashMap::default());
+        Self {
+            active: true,
+            outer: SURFACE_DIGEST_CACHE.replace(Some(digests)),
+        }
     }
 }
 
 impl Drop for SurfaceDigestScope {
     fn drop(&mut self) {
         if self.active {
-            SURFACE_DIGEST_CACHE.with(|cell| {
-                *cell.borrow_mut() = None;
-            });
+            SURFACE_DIGEST_CACHE.set(self.outer.take());
         }
     }
 }

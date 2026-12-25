@@ -36,7 +36,7 @@ use crate::xt::carrier::geometry_work::projections::Projections;
 use crate::xt::emitted::carrier::{chart_between, LINEAR_RESOLUTION_MM};
 use crate::xt::emitted::evaluate;
 use crate::xt::emitted::lane_refusal::LaneRefusals;
-use crate::xt::emitted::replay_solves::ReplaySolves;
+use crate::xt::emitted::replay_solves::{ReplaySolves, SurfaceDigestScope};
 use crate::xt::identity::{XtIdentityKind, XtScopeRole};
 use crate::xt::policy::{EmittedProjectionHost, IdentityCandidate, XtKeySources, XtProjectionSite};
 use cadmpeg_ir::eval::edge_range::{conic_angle_within, forward_arc, is_full_turn};
@@ -1773,6 +1773,7 @@ pub(crate) fn derive_nurbs_isoparametric_pcurves_with_lookup(
     } = lookup;
     let evaluate_candidate = |ctx: &DecodeContext<'_>, candidate: &NurbsCandidate<'_>| {
         let surface = candidate.surface;
+        let _digest_scope = SurfaceDigestScope::for_surface(surface);
         let edge = candidate.edge;
         let endpoints = candidate.endpoints;
         match candidate.curve.as_ref() {
@@ -1788,6 +1789,7 @@ pub(crate) fn derive_nurbs_isoparametric_pcurves_with_lookup(
                     surface,
                     curve,
                     parameter_range,
+                    false,
                 )? {
                     Ok(resolution) => resolution,
                     Err(error) => return Ok(NurbsOutcome::Refusal(error)),

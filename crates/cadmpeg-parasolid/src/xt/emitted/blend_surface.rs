@@ -26,6 +26,7 @@ use cadmpeg_ir::math::{Point2, Point3};
 
 use super::blend_patches::{build_surface, spline_closes, BlendPatch, SectionPoles, SpineExtent};
 use crate::xt::emitted::evaluate;
+use crate::xt::emitted::replay_solves::SurfaceDigestScope;
 
 // resource-cap: MAX_PATCHES = 4
 const MAX_PATCHES: usize = 512;
@@ -192,6 +193,7 @@ pub(crate) fn vertex_miss(
     spine: &ProjectedSpine<'_>,
     vertices: &[Point3],
 ) -> Result<Option<f64>, CodecError> {
+    let _digest_scope = SurfaceDigestScope::for_surface(&cache.surface);
     let Some(spine) = Spine::new(ctx, spine)? else {
         return Ok(None);
     };

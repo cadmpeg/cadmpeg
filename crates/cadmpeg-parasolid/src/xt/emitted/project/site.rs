@@ -1117,6 +1117,7 @@ fn restate_refined_chart_pcurves(
                         surface,
                         (geometry, domain),
                         single_use,
+                        f64::INFINITY,
                     )
                 })?;
                 Ok::<_, CodecError>(Some((slot, index, departure, replacement)))
@@ -1139,6 +1140,7 @@ fn restate_refined_chart_pcurves(
                     surface,
                     (geometry, domain),
                     uses.get(&index) == Some(&1),
+                    f64::INFINITY,
                 )?;
                 Ok(Some((index, departure, replacement)))
             },
@@ -1204,17 +1206,35 @@ fn restated_chart_pcurve(
     surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
     (chart, domain): (&cadmpeg_ir::geometry::CurveGeometry, [f64; 2]),
     movable: bool,
+    enough: f64,
 ) -> Result<ChartPcurve, CodecError> {
-    let departure =
-        |ctx, pcurve, samples| chart_departure(ctx, pcurve, range, surface, chart, domain, samples);
-    let stored = departure(ctx, pcurve, REFINED_PCURVE_SAMPLES)?;
-    if !movable || stored <= super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM {
+    use super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM;
+    let departure = |pcurve, samples, enough| {
+        chart_departure(
+            ctx,
+            pcurve,
+            range,
+            surface,
+            chart,
+            domain,
+            (samples, enough),
+        )
+    };
+    let mut stored = departure(pcurve, REFINED_PCURVE_SAMPLES, enough)?;
+    if !movable || stored <= REFINED_CHORD_TOLERANCE_MM {
         return Ok((stored, None));
     }
-    let Some(candidate) = refined_chart_pcurve(ctx, pcurve, range, surface, chart, domain)? else {
+    let candidate = refined_chart_pcurve(ctx, pcurve, range, surface, chart, domain)?;
+    let refined = match &candidate {
+        Some(candidate) => departure(candidate, REFINED_PCURVE_CHECK_SAMPLES, f64::INFINITY)?,
+        None => f64::INFINITY,
+    };
+    if stored > enough && refined > enough {
+        stored = departure(pcurve, REFINED_PCURVE_SAMPLES, f64::INFINITY)?;
+    }
+    let Some(candidate) = candidate else {
         return Ok((stored, None));
     };
-    let refined = departure(ctx, &candidate, REFINED_PCURVE_CHECK_SAMPLES)?;
     Ok((stored, (refined < stored).then_some((candidate, refined))))
 }
 
@@ -1261,11 +1281,14 @@ pub(super) fn derive_refined_chart_pcurve(
     };
     let Ok(
         NurbsPcurveResolution::Exact(seed) | NurbsPcurveResolution::Cache { geometry: seed, .. },
-    ) = ReplaySolves::edge_pcurve(solves, ctx, support, &chords, range)?
+    ) = ReplaySolves::edge_pcurve(solves, ctx, support, &chords, range, true)?
     else {
         return Ok(None);
     };
-    let run = || restated_chart_pcurve(ctx, (&seed, range), surface, (chart, domain), true);
+    // How far the chords leave the chart matters only where the pcurve that
+    // follows it leaves it too.
+    let enough = super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM;
+    let run = || restated_chart_pcurve(ctx, (&seed, range), surface, (chart, domain), true, enough);
     let (departure, followed) = match solves {
         Some(solves) => {
             let mut key = CompactInputKey::default();
@@ -1275,7 +1298,7 @@ pub(super) fn derive_refined_chart_pcurve(
                 key.surface(surface)?;
                 key.solved_curve(chart.solved()?)?;
                 key.numbers(&domain)?;
-                key.add([1].into_iter())?;
+                key.add([2].into_iter())?;
                 Some(key)
             })();
             solves.restate_chart_pcurve(ctx, key, run)?
@@ -1316,10 +1339,13 @@ fn chart_departure(
     surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
     chart: &cadmpeg_ir::geometry::CurveGeometry,
     domain: [f64; 2],
-    samples: usize,
+    (samples, enough): (usize, f64),
 ) -> Result<f64, CodecError> {
     let mut departure: f64 = 0.0;
     for sample in 0..=samples {
+        if departure > enough {
+            break;
+        }
         let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
             / cadmpeg_core::convert::f64_from_index(samples).unwrap_or(1.0);
         let t = low + (high - low) * fraction;

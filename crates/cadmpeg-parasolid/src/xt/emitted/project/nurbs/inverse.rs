@@ -395,6 +395,7 @@ fn nurbs_curve_surface_deviation(
 fn nurbs_pole_parameters(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    surface_tolerance: f64,
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
 ) -> Result<Option<cadmpeg_ir::math::Point2>, cadmpeg_core::CodecError> {
@@ -410,10 +411,9 @@ fn nurbs_pole_parameters(
             .map(|mapped| mapped.map(|mapped| Point3::distance(point, mapped.get())))
     };
     let tolerance = super::super::looser_tolerance(
-        super::super::inverse_coordinate_tolerance(
-            super::admitted_surface_poles(surface)
-                .map(FinitePoint3::get)
-                .chain([point]),
+        super::super::looser_tolerance(
+            surface_tolerance,
+            super::super::inverse_coordinate_tolerance([point]),
         ),
         NURBS_ENDPOINT_TOLERANCE_MM,
     );
@@ -449,13 +449,18 @@ fn nurbs_degree_one_cache_lanes(
     if curve.degree() != 1 || curve.pole_rows().weight_at(0).is_some() || curve.periodic() {
         return Ok(None);
     }
+    let surface_tolerance = super::super::inverse_coordinate_tolerance(
+        super::admitted_surface_poles(surface).map(FinitePoint3::get),
+    );
     let mut control_points = Vec::new();
     let mut seed = None;
     for index in 0..curve.pole_count() {
         let Some(point) = curve.pole_rows().point_at(index) else {
             return Ok(None);
         };
-        let Some(parameters) = nurbs_pole_parameters(ctx, surface, point.get(), seed)? else {
+        let Some(parameters) =
+            nurbs_pole_parameters(ctx, surface, surface_tolerance, point.get(), seed)?
+        else {
             return Ok(None);
         };
         seed = Some(parameters);
@@ -513,11 +518,13 @@ pub(crate) fn derive_nurbs_edge_pcurve(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     range: [f64; 2],
+    measured: bool,
 ) -> Result<NurbsPcurveResolution, NurbsPcurveFailure> {
     let Some(endpoints) = nurbs_edge_endpoints_on_surface(ctx, surface, curve, range)? else {
         return Ok(NurbsPcurveResolution::OffSurface);
     };
-    if nurbs_curve_surface_deviation(ctx, surface, curve, range)?.is_none() {
+    // A caller that measures the pcurve itself needs no foot of each sample.
+    if !measured && nurbs_curve_surface_deviation(ctx, surface, curve, range)?.is_none() {
         return Ok(NurbsPcurveResolution::NoMatch);
     }
     let isocurve = match nurbs_isocurve_pcurve(ctx, surface, curve)? {

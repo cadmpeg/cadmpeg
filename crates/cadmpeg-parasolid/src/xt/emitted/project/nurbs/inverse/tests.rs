@@ -214,7 +214,7 @@ fn extended_quadratic_isocurve_preserves_the_inserted_homogeneous_segment() {
         ],
         None,
     );
-    let resolution = super::derive_nurbs_edge_pcurve(&ctx, &surface, &curve, [0.1, 0.9])
+    let resolution = super::derive_nurbs_edge_pcurve(&ctx, &surface, &curve, [0.1, 0.9], false)
         .expect("isocurve lanes pair");
     assert!(
         matches!(resolution, super::NurbsPcurveResolution::Exact(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
@@ -262,7 +262,7 @@ fn extended_rational_isocurve_compares_weights_after_homogeneous_clamping() {
         ],
         Some(vec![0.8, 1.4]),
     );
-    let resolution = super::derive_nurbs_edge_pcurve(&ctx, &surface, &curve, [0.2, 0.8])
+    let resolution = super::derive_nurbs_edge_pcurve(&ctx, &surface, &curve, [0.2, 0.8], false)
         .expect("isocurve lanes pair");
     assert!(
         matches!(resolution, super::NurbsPcurveResolution::Exact(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
@@ -312,7 +312,7 @@ fn degree_one_nurbs_cache_pcurve_keeps_measured_chordal_error() {
         ],
         None,
     );
-    let resolution = super::derive_nurbs_edge_pcurve(&ctx, &surface, &curve, [0.0, 1.0])
+    let resolution = super::derive_nurbs_edge_pcurve(&ctx, &surface, &curve, [0.0, 1.0], false)
         .expect("isocurve lanes pair");
     let super::NurbsPcurveResolution::Cache {
         geometry: cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs },
@@ -362,7 +362,7 @@ fn off_surface_nurbs_edge_is_classified_before_cache_inversion() {
         None,
     );
     assert!(matches!(
-        super::derive_nurbs_edge_pcurve(&ctx, &surface, &curve, [0.0, 1.0])
+        super::derive_nurbs_edge_pcurve(&ctx, &surface, &curve, [0.0, 1.0], false)
             .expect("isocurve lanes pair"),
         super::NurbsPcurveResolution::OffSurface
     ));
@@ -558,7 +558,7 @@ fn assert_isocurve_pcurve_reproduces_curve(
 ) {
     with_test_context(|ctx| {
         let pcurve = exact_line(
-            super::derive_nurbs_edge_pcurve(ctx, surface, curve, range)
+            super::derive_nurbs_edge_pcurve(ctx, surface, curve, range, false)
                 .expect("isocurve lanes pair"),
         );
         assert_pcurve_reproduces_curve(ctx, surface, curve, &pcurve, range);
