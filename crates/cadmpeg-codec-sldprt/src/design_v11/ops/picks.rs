@@ -493,9 +493,13 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The source sketch feature when its profile geometry was not read.
+    /// The sketch of the profile record, or its source sketch feature when the
+    /// geometry of the profile was not read.
     pub(super) fn profile_feature<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
         let record = self.profile_record()?;
+        if let Some(sketch) = self.sketch(record) {
+            return Some(sketch);
+        }
         let feature = self.context.features.get(record)?.clone();
         if feature == self.feature.id {
             return None;

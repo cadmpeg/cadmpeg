@@ -1071,3 +1071,4 @@ impl DesignExtrudePrologue {
 }
 
 mod identity_rewrite;
+pub(crate) mod limit_face;

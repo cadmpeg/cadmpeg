@@ -273,6 +273,7 @@ fn circular_pattern_count_keeps_its_integer_kind() {
         panic!("circular pattern")
     };
     *slot = Some(DesignCircularPatternConstruction {
+        axis_entity: None,
         count: std::num::NonZeroU32::new(3).unwrap(),
         count_record_index: 11,
         count_offset: 0,
