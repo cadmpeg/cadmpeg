@@ -708,3 +708,86 @@ fn a_planar_relation_compares_the_angle_of_its_normals_and_not_their_length() {
         "{notes:?}"
     );
 }
+
+#[test]
+fn fixed_offset_planar_relations_emit_typed_coincident_joints_and_refuse_free_or_mismatched() {
+    let pick = |id, point, normal| RelationSpec::Raw {
+        id,
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes(point, normal)[8..].to_vec(),
+    };
+    // SECOND is at x=0.01 (10 mm), FIRST is at x=0.
+    // First pick on SECOND at (0,0,0) -> world x=10, normal (-1,0,0).
+    // Second pick on FIRST at (0.004,0,0) -> world x=4, normal (1,0,0).
+    // Signed distance (p2 - p1) . n1 = (4 - 10) * (-1) = +6 mm.
+    let opposed_ok = decode_with_picks(
+        &occurrences(),
+        &[30, 31],
+        &[
+            ground_first(),
+            planar(0x3002, 0.006),
+            pick(PICKS[0], [0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+            pick(PICKS[1], [0.004, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        ],
+    );
+    let found = joints(&opposed_ok);
+    assert_eq!(found.len(), 1);
+    let JointKind::Coincident {
+        offset: Some(Dimension::Literal(length)),
+    } = &found[0].kind
+    else {
+        panic!("expected offset coincident joint: {:?}", found[0].kind);
+    };
+    assert!((length.get() - 6.0).abs() <= EPS_VALUE);
+    assert_eq!(count(&opposed_ok, "assembly.relation-not-typed"), 0);
+
+    // Aligned negative offset: first pick world x=10, n=(1,0,0); second pick world x=4, n=(1,0,0) -> -6 mm.
+    let aligned_neg = decode_with_picks(
+        &occurrences(),
+        &[30, 31],
+        &[
+            ground_first(),
+            planar(0x3000, -0.006),
+            pick(PICKS[0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+            pick(PICKS[1], [0.004, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        ],
+    );
+    let found_neg = joints(&aligned_neg);
+    assert_eq!(found_neg.len(), 1);
+    let JointKind::Coincident {
+        offset: Some(Dimension::Literal(length)),
+    } = &found_neg[0].kind
+    else {
+        panic!("expected negative offset joint: {:?}", found_neg[0].kind);
+    };
+    assert!((length.get() + 6.0).abs() <= EPS_VALUE);
+    assert_eq!(count(&aligned_neg, "assembly.relation-not-typed"), 0);
+
+    // Free-offset flag bit 0x4 stays native.
+    let free_off = decode_with_picks(
+        &occurrences(),
+        &[30, 31],
+        &[
+            ground_first(),
+            planar(0x3006, 0.006),
+            pick(PICKS[0], [0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+            pick(PICKS[1], [0.004, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        ],
+    );
+    assert!(joints(&free_off).is_empty());
+    assert_eq!(count(&free_off, "assembly.relation-not-typed"), 1);
+
+    // Wrong stored offset fails verification and stays native.
+    let wrong_off = decode_with_picks(
+        &occurrences(),
+        &[30, 31],
+        &[
+            ground_first(),
+            planar(0x3002, 0.002),
+            pick(PICKS[0], [0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+            pick(PICKS[1], [0.004, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        ],
+    );
+    assert!(joints(&wrong_off).is_empty());
+    assert_eq!(count(&wrong_off, "assembly.relation-not-typed"), 1);
+}
