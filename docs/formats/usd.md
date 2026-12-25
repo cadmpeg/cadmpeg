@@ -886,6 +886,8 @@ The length of `faceVertexIndices` is the sum of `faceVertexCounts`. Each index i
 
 For `rightHanded`, the front side of a face is the side from which its vertices go counterclockwise. For `leftHanded`, the front side is the opposite side.
 
+A face is the region that its polygon encloses, and the polygon can be concave.
+
 `subdivisionScheme = none` states that the faces are the surface. Another scheme states that the faces are a control cage and the surface is the limit surface of that scheme.
 
 A face-varying primvar has one value per entry of `faceVertexIndices`. A uniform primvar has one value per face.

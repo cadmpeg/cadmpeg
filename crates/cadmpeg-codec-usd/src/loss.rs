@@ -76,6 +76,9 @@ pub(crate) enum UsdLossCode {
     /// Mesh faces that are degenerate or index no point were not
     /// transferred.
     MeshFaceRejected,
+    /// A concave mesh face with too many vertices to cut by its shape was
+    /// transferred as a triangle fan about its first vertex.
+    MeshFaceFanAssumed,
     /// Mesh primvars other than normals and display color were not
     /// transferred.
     MeshPrimvarNotTransferred,
@@ -290,6 +293,7 @@ impl UsdLossCode {
             Self::MeshPrimvarNotTransferred => (
                 "mesh.primvar-not-transferred",
                 Info,
+            Self::MeshFaceFanAssumed => ("mesh.face-fan-assumed", Warning, T::DecodeDiagnostic),
                 T::AttributesNotTransferred,
             ),
             Self::MeshNormalsNotTransferred => (

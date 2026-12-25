@@ -220,6 +220,7 @@ struct Tallies {
     xform_unread: Vec<String>,
     subdivision: usize,
     rejected_faces: usize,
+    fanned_faces: usize,
     dropped_subsets: usize,
     dropped_normals: usize,
     dropped_primvars: BTreeSet<String>,
@@ -1060,6 +1061,7 @@ impl Builder<'_, '_, '_, '_> {
         self.tallies.rejected_faces += mesh.rejected_faces;
         self.tallies.dropped_subsets += mesh.dropped_subsets.len();
         if mesh.dropped_normals {
+        self.tallies.fanned_faces += mesh.fanned_faces;
             self.tallies.dropped_normals += 1;
         }
         if mesh.subdivision.is_some() {
@@ -2160,6 +2162,15 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
             "normals of {} meshes have an interpolation or count that does not map to their \
              triangles and were not transferred",
             tallies.dropped_normals
+    push(
+        UsdLossCode::MeshFaceFanAssumed,
+        tallies.fanned_faces > 0,
+        format!(
+            "{} concave mesh faces have more vertices than the decoder cuts by their shape and \
+             were transferred as triangle fans about their first vertex",
+            tallies.fanned_faces
+        ),
+    );
         ),
     );
     push(

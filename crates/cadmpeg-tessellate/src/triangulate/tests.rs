@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{bridge, clip, inside, segments_cross, triangulate, Rings};
-use crate::plane::{cross2, signed_area, Uv};
+use cadmpeg_ir::math::{Point3, Vector3};
+
+use super::{bridge, clip, inside, polygon, segments_cross, triangulate, Rings};
+use crate::plane::{cross, cross2, dot, signed_area, sub, Uv};
 
 fn area(points: &[Uv], triangles: &[[usize; 3]]) -> f64 {
     triangles
@@ -143,12 +145,10 @@ fn clip_rescanning(points: &[Uv], mut ring: Vec<usize>) -> Vec<[usize; 3]> {
             ring[at],
             ring[(at + 1) % count],
         );
-        if cross2(points[a], points[b], points[c]) > 0.0 {
-            triangles.push([a, b, c]);
-        }
+        triangles.push([a, b, c]);
         ring.remove(at);
     }
-    if ring.len() == 3 && cross2(points[ring[0]], points[ring[1]], points[ring[2]]) > 0.0 {
+    if ring.len() == 3 {
         triangles.push([ring[0], ring[1], ring[2]]);
     }
     triangles
@@ -231,4 +231,95 @@ fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
         }
     }
     assert!(clipped > 5_000, "{clipped}");
+}
+
+/// The triangles of `ring`, whose limit is its own length.
+fn cut(ring: &[Point3]) -> Vec<[usize; 3]> {
+    let mut triangles = Vec::new();
+    assert!(polygon(ring, ring.len(), &mut triangles));
+    triangles
+}
+
+/// Twice the area vector of each triangle of `ring`.
+fn turns(ring: &[Point3], triangles: &[[usize; 3]]) -> Vec<Vector3> {
+    triangles
+        .iter()
+        .map(|[a, b, c]| cross(sub(ring[*b], ring[*a]), sub(ring[*c], ring[*a])))
+        .collect()
+}
+
+#[test]
+fn a_polygon_that_fans_from_its_first_vertex_keeps_the_fan() {
+    let notch = [[2.0, 1.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0], [4.0, 0.0]];
+    let ring = notch.map(|[x, y]| Point3::new(x, 7.0, y));
+    assert_eq!(cut(&ring), [[0, 1, 2], [0, 2, 3], [0, 3, 4]]);
+    // A vertex on a side gives a triangle with no area.
+    let split = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [2.0, 2.0]];
+    let ring = split.map(|[x, y]| Point3::new(x, y, 0.0));
+    assert_eq!(cut(&ring), [[0, 1, 2], [0, 2, 3]]);
+}
+
+#[test]
+fn a_concave_polygon_is_cut_inside_its_sides_in_each_plane_and_direction() {
+    let notch = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [2.0, 1.0], [0.0, 4.0]];
+    let places: [fn([f64; 2]) -> Point3; 4] = [
+        |[x, y]| Point3::new(x, y, 3.0),
+        |[x, y]| Point3::new(3.0, x, y),
+        |[x, y]| Point3::new(y, 3.0, x),
+        |[x, y]| Point3::new(x, y, 0.5 * x - 0.25 * y),
+    ];
+    for place in places {
+        for reversed in [false, true] {
+            let mut ring = notch.map(place);
+            if reversed {
+                ring.reverse();
+            }
+            let triangles = cut(&ring);
+            assert_eq!(triangles.len(), 3);
+            let turns = turns(&ring, &triangles);
+            let whole = turns.iter().fold(Vector3::new(0.0, 0.0, 0.0), |sum, turn| {
+                Vector3::new(sum.x + turn.x, sum.y + turn.y, sum.z + turn.z)
+            });
+            // Triangles that all turn one way and add up to the area of the
+            // ring, 10 in its own plane coordinates, lie inside it.
+            assert!(turns.iter().all(|turn| dot(*turn, whole) > 0.0));
+            let largest = [whole.x, whole.y, whole.z]
+                .into_iter()
+                .fold(0.0, |best: f64, part| best.max(part.abs()));
+            assert!((largest - 20.0).abs() < 1e-12, "{whole:?}");
+        }
+    }
+}
+
+#[test]
+fn each_side_of_a_polygon_is_a_side_of_one_triangle() {
+    // The ring visits one place twice in a row.
+    let ring = [
+        [0.0, 0.0],
+        [4.0, 0.0],
+        [4.0, 0.0],
+        [4.0, 4.0],
+        [2.0, 1.0],
+        [0.0, 4.0],
+    ]
+    .map(|[x, y]| Point3::new(x, y, 0.0));
+    let triangles = cut(&ring);
+    for side in 0..ring.len() {
+        let ends = [side, (side + 1) % ring.len()];
+        let uses = triangles
+            .iter()
+            .flat_map(|[a, b, c]| [[*a, *b], [*b, *c], [*c, *a]])
+            .filter(|edge| *edge == ends)
+            .count();
+        assert_eq!(uses, 1, "{ends:?} of {triangles:?}");
+    }
+}
+
+#[test]
+fn a_concave_polygon_past_the_limit_keeps_the_fan_and_says_so() {
+    let ring = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [2.0, 1.0], [0.0, 4.0]]
+        .map(|[x, y]| Point3::new(x, y, 0.0));
+    let mut triangles = Vec::new();
+    assert!(!polygon(&ring, 4, &mut triangles));
+    assert_eq!(triangles, [[0, 1, 2], [0, 2, 3], [0, 3, 4]]);
 }
