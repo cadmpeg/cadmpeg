@@ -788,12 +788,25 @@ fn parse_bulk_stream<'a>(
     })
 }
 
+/// Gives each record of a design segment the ordinal that a reference to it
+/// selects, so that index `n` names ordinal `n - 1` in every version: the
+/// stored position where the references count stored records (section 4), and
+/// the block ordinal in later versions.
+fn number_by_reference(table: &mut RseRecordTable<'_>, version: u8) -> Result<(), CodecError> {
+    if !references_count_stored_records(version) {
+        return Ok(());
+    }
+    for (position, record) in table.records.iter_mut().enumerate() {
+        record.ordinal = u32::try_from(position)
+            .map_err(|_| CodecError::malformed("PmDc stored-record position exceeds u32"))?;
+    }
+    Ok(())
+}
+
 /// Prepares the `PmDc` records of a segment major version with class-offset
 /// words (section 12) for the record grammar.
 ///
-/// References of these versions count the stored records of the segment
-/// (section 4), so each record takes its stored position as its ordinal. A
-/// record of a type with a class-offset layout whose positions hold their own
+/// A record of a type with a class-offset layout whose positions hold their own
 /// offsets gets its payload without those words. Kernel carriers keep their
 /// stored payload for the versioned carrier reader. Any other record moves to
 /// [`RseRecordTable::unread`]: it keeps its stored bytes and its identity, and
@@ -807,9 +820,7 @@ fn remove_class_offsets<'a>(
         return Ok(());
     }
     let records = std::mem::take(&mut table.records);
-    for (position, mut record) in records.into_iter().enumerate() {
-        record.ordinal = u32::try_from(position)
-            .map_err(|_| CodecError::malformed("PmDc stored-record position exceeds u32"))?;
+    for mut record in records {
         if record.type_id == crate::kernel::KERNEL_RECORD_TYPE_ID {
             table.records.push(record);
             continue;
@@ -853,6 +864,12 @@ fn frame_segment_records<'a>(
                                 match frame_bulk_records(bulk.expanded, tables, registry.version_major, token) {
                                     Ok((mut records, trailer)) => {
                                         streams.add([trailer]);
+                                        if matches!(
+                                            segment.kind,
+                                            SegmentKind::PmDc | SegmentKind::PmBRep | SegmentKind::AmDc
+                                        ) {
+                                            number_by_reference(&mut records, registry.version_major)?;
+                                        }
                                         if matches!(
                                             segment.kind,
                                             SegmentKind::PmDc | SegmentKind::PmBRep
@@ -1454,6 +1471,40 @@ mod tests {
             assert_eq!(table.records[0].payload.window(), payload);
             assert_eq!(table.unread.len(), 1);
             assert_eq!(table.unread[0].ordinal, 1);
+        }
+    }
+
+    #[test]
+    fn a_design_record_after_an_unstored_block_takes_the_ordinal_its_references_select() {
+        let bytes =
+            crate::test_support::test_fixtures::primary_envelope_fixture_with_design_version(
+                &crate::test_support::test_fixtures::acis_sphere_kernel_stream(21_800),
+                &[([0x38; 16], vec![0x26; 24]), ([0x39; 16], vec![0x27; 24])],
+                15,
+            );
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+            .expect("fixture context");
+        let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound fixture");
+        let mut inventory = RseInventory::build(&ctx, &snapshot, &mut StreamLedger::default())
+            .expect("RSe fixture");
+        let table = inventory
+            .segments
+            .iter_mut()
+            .filter(|segment| segment.kind == SegmentKind::PmDc)
+            .find_map(|segment| match &mut segment.bulk {
+                super::SegmentBulkState::Framed(super::SegmentBulk {
+                    records: super::RecordFrameState::Framed(table),
+                    ..
+                }) => Some(table),
+                _ => None,
+            })
+            .expect("design records");
+        for (version, second) in [(16, 2), (15, 1)] {
+            // Block 1 is not stored.
+            table.records[1].ordinal = 2;
+            super::number_by_reference(table, version).expect("few records");
+            assert_eq!(table.records[1].ordinal, second);
         }
     }
 
