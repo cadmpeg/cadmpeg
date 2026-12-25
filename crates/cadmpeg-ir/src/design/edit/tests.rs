@@ -44,7 +44,7 @@ use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::pmi::LimitsAndFits;
 use crate::scalar::{FiniteReal, Length};
 use crate::topology::{Body, BodyKind, Region};
-use crate::units::{FinitePoint3, Tolerances};
+use crate::units::FinitePoint3;
 use crate::CadIr;
 
 mod configuration_switch;
