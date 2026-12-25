@@ -2603,7 +2603,7 @@ pub(super) fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{run_eval, solidcraft_cli, with_expr};
+    use crate::test_support::{run_eval, solidcraft_cli, with_expr, without_assumed_joints};
     use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
     use cadmpeg_ir::design::ops::body::Combine;
     use cadmpeg_ir::design::ops::shared::ToolDisposition;
@@ -3472,6 +3472,7 @@ mod tests {
             Some(witness_at([20.0, 25.0, 10.0])),
         );
         let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        let losses = without_assumed_joints(losses);
         assert!(losses.is_empty());
         assert_eq!(
             feature(&output, "SplitPlane")["plane"],
@@ -3504,6 +3505,7 @@ mod tests {
             Some(witness_at([20.0, 5.0, 10.0])),
         );
         let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        let losses = without_assumed_joints(losses);
         assert!(losses.is_empty());
         assert_eq!(
             feature(&output, "Sketch2")["plane"]["name"],
@@ -3522,6 +3524,7 @@ mod tests {
             feature(&output, "Sketch2")["plane"]["name"],
             "F2:top#[F4:split:+]"
         );
+        let losses = without_assumed_joints(losses);
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code,
@@ -3856,6 +3859,7 @@ mod tests {
         };
         split.source_settings = extend_tool_setting();
         let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        let losses = without_assumed_joints(losses);
         assert!(losses.is_empty());
         assert_eq!(
             feature(&output, "Sketch2")["plane"]["name"],

@@ -4,7 +4,8 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::transform::Transform;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::{OccurrenceDefinition, OccurrenceExpansion, RealPrecision};
+use super::super::{OccurrenceDefinition, OccurrenceExpansion};
+use crate::global::{MatrixContext, RealPrecision};
 use crate::parameter::{ParameterRecord, Token, TokenValue};
 
 #[test]
@@ -47,10 +48,14 @@ fn occurrence_expansion_reports_a_missing_instance_directory_entry() {
         records: &records,
         definitions: &definitions,
         neutral_links: &neutral_links,
-        length_factor: 1.0,
-        precision: RealPrecision {
-            single_significance: 7,
-            double_significance: 15,
+        matrices: MatrixContext {
+            length_factor_mm: 1.0,
+            precision: RealPrecision {
+                single_significance: 7,
+                double_significance: 15,
+            },
+            minimum_resolution_mm: 0.0,
+            maximum_coordinate_mm: None,
         },
         output_limit: 10,
         depth_limit: 10,

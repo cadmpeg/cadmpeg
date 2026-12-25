@@ -11,7 +11,7 @@ use super::trimming::winding::{closed_curve_winding, BoundaryWinding};
 use super::{existing_pointer, point_position};
 use crate::attribute_table;
 use crate::directory::{DirectoryEntry, Hierarchy, Subordinate, UseFlag};
-use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
+use crate::global::{GlobalTable, MatrixContext, ProjectedGlobal};
 use crate::parameter::{
     connect_node_layout, signal_string_layout, text_node_layout, ParameterRecord, TokenValue,
     TrailingPointerAnalysis,
@@ -103,14 +103,7 @@ fn subfigure_definition_transform_valid(
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    match entry_transform(
-        entry,
-        entries,
-        records,
-        global.length_factor_mm(),
-        global.real_precision(),
-        ctx,
-    ) {
+    match entry_transform(entry, entries, records, global.matrix_context(), ctx) {
         Ok(_) => Ok(true),
         Err(error) => {
             error.non_resource()?;
@@ -2236,10 +2229,10 @@ pub(crate) fn placement_affine(
     record: &ParameterRecord,
     entries: &BTreeMap<u32, &DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
-    length_factor: f64,
-    precision: RealPrecision,
+    matrices: MatrixContext,
     ctx: &DecodeContext<'_>,
 ) -> Result<(u32, Transform), PlacementAffineError> {
+    let length_factor = matrices.length_factor_mm;
     let definition = u32::try_from(record.integer(1).ok_or(())?).map_err(|_| ())?;
     let translation_component = |index| {
         record
@@ -2297,8 +2290,7 @@ pub(crate) fn placement_affine(
             instance.transform,
             entries,
             records,
-            length_factor,
-            precision,
+            matrices,
             &mut std::collections::BTreeSet::new(),
             ctx,
         )
@@ -3547,8 +3539,7 @@ pub(super) fn project(
                     i64::from(*transformation),
                     &entries,
                     &records,
-                    global.length_factor_mm(),
-                    global.real_precision(),
+                    global.matrix_context(),
                     &mut BTreeSet::new(),
                     ctx,
                 ) {
