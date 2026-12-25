@@ -1679,3 +1679,71 @@ fn a_proven_direct_face_keeps_precedence_over_the_carriers_sketch_plane() {
     assert_eq!(names(start), [70]);
     assert!(!format!("{:?}", start.picks).contains("SketchFrame"));
 }
+
+#[test]
+fn a_standard_without_its_name_is_charged() {
+    let blank = |standard: &str| {
+        document(DesignHoleExtent {
+            leading_word: Some(located(HOLE_TAP_CLEARANCE)),
+            standard: Some(DesignHoleStandard {
+                offset: 0,
+                standard: standard.to_owned(),
+                fit: "Normal".to_owned(),
+                size: "M4".to_owned(),
+                fastener: "Socket Head".to_owned(),
+            }),
+            ..extent()
+        })
+        .stated()
+    };
+    let stated = blank(" ");
+    assert_eq!(hole(&stated).standard, None);
+    assert!(stated.marked && stated.lost("the standard size"));
+    assert!(!blank("ISO").lost("the standard size"));
+}
+
+#[test]
+fn a_hole_whose_sketch_point_resolves_to_no_entity_keeps_its_position_with_a_loss() {
+    let mut scope = hole_scope(extent());
+    let DesignScopePayloadMut::Hole(slot) = scope.payload_mut() else {
+        panic!("hole scope")
+    };
+    slot.point = Some(
+        json::from_value(cadmpeg_core::json!({
+            "point_record_index": 1, "point_record_byte_offset": 2,
+            "position": [0.0, 0.0, 0.0], "position_offset": 3,
+            "direction": [0.0, 0.0, 1.0], "direction_offset": 4,
+            "point_parameters": [0.0, 0.0], "point_parameter_offsets": [5, 6],
+            "reference_type": 13, "reference_type_offset": 7,
+            "input_record_indices": [8], "input_record_offsets": [9],
+            "locations": [{
+                "record_index": 5, "position": [1.0, 2.0, 3.0],
+                "position_offset": 6, "reference_type": 10
+            }]
+        }))
+        .unwrap(),
+    );
+    let stated = Document::new([scope]).stated();
+    assert!(stated.marked && stated.lost("the sketch point of a position"));
+    let HolePositions::Placed(placed) = &hole(&stated).positions else {
+        panic!("a stored position: {:?}", hole(&stated).positions)
+    };
+    assert_eq!(placed.len(), 1);
+
+    let other = Document::new([hole_scope(extent())]).stated();
+    assert!(!other.lost("the sketch point of a position"));
+}
+
+#[test]
+fn a_direct_face_behind_the_start_face_is_charged() {
+    use crate::records::recipes::ConstructionRecipeKind::Face;
+    let mut document = document(extent());
+    assert!(!document.stated().noted(F3dLossCode::HoleStartFaceAssumed));
+    document
+        .records
+        .design_face_operands
+        .push(face_at(75, 1, Face));
+    let stated = document.stated();
+    assert!(stated.noted(F3dLossCode::HoleStartFaceAssumed));
+    assert_eq!(names(hole(&stated).start.as_ref().unwrap()), [70]);
+}

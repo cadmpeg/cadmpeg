@@ -116,6 +116,14 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
             class: named(&names.fit),
         })
     });
+    let sizing = names.is_some_and(|names| {
+        [&names.fastener, &names.size, &names.fit]
+            .iter()
+            .any(|name| !name.trim().is_empty())
+    });
+    if sized && sizing && standard.is_none() {
+        source.unstated("the standard size");
+    }
     let mut hole = Hole {
         positions: positions(stored.point.as_ref(), source),
         start: start(stored.point.as_ref(), source),
@@ -260,6 +268,9 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
             centers: None,
         };
     };
+    if point.is_some_and(DesignHoleConstruction::placed_by_sketch_points) {
+        source.unstated("the sketch point of a position");
+    }
     let references = references(source);
     match placed.as_mut_slice() {
         [entry] => {
@@ -451,6 +462,7 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
     let record = face.or_else(|| Some(point?.face_selection.as_ref()?.record_index));
     match record {
         Some(record) => {
+            first_start_face(point, source);
             if source
                 .read
                 .hole_start_face(source.scope, record)
@@ -463,8 +475,45 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
             }
             Some(source.records([record], "the start face"))
         }
-        None if point.is_some_and(DesignHoleConstruction::placed_by_sketch_points) => None,
+        None if point.is_some_and(|point| {
+            point.placed_by_sketch_points() && point.plane_selection.is_none()
+        }) =>
+        {
+            None
+        }
         None => Some(source.unread("the start face")),
+    }
+}
+
+/// Charge the direct face operands behind the first one, which gives the start
+/// face, where their form does not show that they belong to it: one
+/// `bounded_face` recipe, or three on a face-point carrier. The operand that
+/// follows the role-0x5 body has a role of its own.
+fn first_start_face(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) {
+    let follower = body_follower(source).map(|follower| follower.record);
+    let others = source
+        .read
+        .direct_faces(source.scope)
+        .iter()
+        .skip(1)
+        .filter(|operand| Some(operand.record_index()) != follower)
+        .collect::<Vec<_>>();
+    let bounded = others
+        .iter()
+        .all(|operand| operand.recipe_kind == ConstructionRecipeKind::BoundedFace);
+    let known = match others.len() {
+        0 | 1 => bounded,
+        3 => bounded && point.is_some_and(DesignHoleConstruction::placed_at_face_point),
+        _ => false,
+    };
+    if !known {
+        let count = others.len();
+        source.assume(
+            F3dLossCode::HoleStartFaceAssumed,
+            format_args!(
+                "its start face is the first of its direct face operands; the {count} operand(s) behind it have no known role"
+            ),
+        );
     }
 }
 

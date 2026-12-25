@@ -767,7 +767,9 @@ pub(crate) enum F3dLossCode {
     HoleTerminationUnresolved,
     /// A Hole whose face selection has no resolved historical face is read
     /// as starting on the one plane face of its input state that holds its
-    /// positions and faces against its drilling direction.
+    /// positions and faces against its drilling direction. Also: the first of
+    /// the direct face operands of a Hole is read as its start face, and the
+    /// operands behind it have no known role.
     HoleStartFaceAssumed,
     /// The place of a hole on an edge is read as a fraction of the length of
     /// the edge, from the end of the edge where the hole lies there.
