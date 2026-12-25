@@ -4,6 +4,7 @@
 use cadmpeg_core::json;
 use serde_json::Value;
 
+use super::sketch_writer::generate;
 use super::{bound, features, literal};
 use crate::test_support::design_ir;
 
@@ -16,6 +17,14 @@ fn block_with(params: &Value, records: &[Value]) -> Value {
     features.extend_from_slice(records);
     json!({"format": "solidcraft/87", "name": "Sizes", "units": "mm", "params": params,
         "features": features})
+}
+
+/// The wire form of a dimension that the parameter `name` drives with the
+/// opposite sign.
+fn negated(name: &str) -> Value {
+    let mut value = bound(name);
+    value["kind"] = json!("negated");
+    value
 }
 
 /// The neutral operations of `document`, in timeline order.
@@ -104,11 +113,6 @@ fn a_parameter_that_names_a_size_drives_the_operation() {
         value(6)["shape"]["value"]["head"]["value"],
         json!({"diameter": bound("wide"), "depth": bound("size")})
     );
-    let negated = |name: &str| {
-        let mut value = bound(name);
-        value["kind"] = json!("negated");
-        value
-    };
     assert_eq!(value(7)["sets"][0]["distance"], negated("size"));
     let steps = &value(8)["transformation"]["steps"];
     assert_eq!(steps[0]["value"]["angle"], bound("lean"));
@@ -133,4 +137,51 @@ fn a_parameter_that_names_a_size_drives_the_operation() {
             {"kind": "radius", "value": bound("size")}
         ])
     );
+}
+
+/// The extrude of a square in the XY plane with `extent`.
+fn extrude(params: &Value, extent: &Value) -> Value {
+    json!({"format": "solidcraft/87", "name": "Prism", "units": "mm", "params": params,
+        "features": [
+            {"id": 1, "name": "Square", "suppressed": false, "type": "sketch",
+             "plane": {"type": "origin", "name": "XY"},
+             "sketch": {"points": [{"id": "origin", "pos": [0.0, 0.0], "fixed": true},
+                    {"id": "p1", "pos": [0.0, 0.0]}, {"id": "p2", "pos": [20.0, 0.0]},
+                    {"id": "p3", "pos": [20.0, 20.0]}, {"id": "p4", "pos": [0.0, 20.0]}],
+                "curves": [{"id": "l1", "type": "line", "a": 1, "b": 2},
+                    {"id": "l2", "type": "line", "a": 2, "b": 3},
+                    {"id": "l3", "type": "line", "a": 3, "b": 4},
+                    {"id": "l4", "type": "line", "a": 4, "b": 1}], "constraints": []}},
+            {"id": 2, "name": "Prism", "suppressed": false, "type": "extrude", "sketch": 1,
+             "profiles": {"type": "all"}, "operation": "new_body", "extent": extent}]})
+}
+
+#[test]
+fn a_start_offset_is_along_the_sketch_normal_for_either_direction() {
+    let params = json!([{"name": "gap", "expr": "3 mm", "unit": "mm", "model": false}]);
+    for (direction, offset, expected) in [
+        ("positive", "3 mm", literal(3.0)),
+        ("negative", "3 mm", literal(-3.0)),
+        ("positive", "gap", bound("gap")),
+        ("negative", "gap", negated("gap")),
+        ("negative", "-(gap)", bound("gap")),
+    ] {
+        let source = extrude(
+            &params,
+            &json!({"distance": "5 mm", "direction": direction, "start_offset": offset}),
+        );
+        assert_eq!(
+            operations(&source)[1]["value"]["origin"],
+            json!({"kind": "offset", "value": expected}),
+            "{direction} {offset}"
+        );
+        let mut ir = design_ir(&source);
+        ir.source = None;
+        let written = generate(&ir);
+        assert_eq!(
+            operations(&written)[1]["value"]["origin"],
+            json!({"kind": "offset", "value": expected}),
+            "{direction} {offset}"
+        );
+    }
 }

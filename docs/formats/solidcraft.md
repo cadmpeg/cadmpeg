@@ -193,7 +193,8 @@ Its `extent` has a `distance`, a `direction` (`positive`, `negative`, or
 `symmetric`), and optionally `distance2` (the other side), `start_offset`,
 `through_all`, `to`, and `from`. A symmetric distance is the travel to
 each side under the `legacy_per_side` convention, and the total travel
-under `total_distance`. A negative distance reverses the side.
+under `total_distance`. A negative distance reverses the side. The
+`start_offset` is along the sketch normal, whatever the `direction`.
 
 A `revolve` turns the profiles of its `sketch` about its `axis` (a
 `sketch_axis` `x` or `y`, a `world` axis, a `sketch_line`, a model edge, or

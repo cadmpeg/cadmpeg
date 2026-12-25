@@ -1160,8 +1160,8 @@ fn extrude(
 
 /// The start of an extrude: its profile plane, or that plane at its start
 /// offset. A From Object start, or an offset that does not resolve, has no
-/// neutral start. A reversed extrude stores the evaluated offset: the writer
-/// negates a bound name, and that would apply the sign twice.
+/// neutral start. The stored offset is along the sketch normal, and the neutral
+/// one along the extrude, so a reversed extrude turns its sign round.
 fn start(record: &Value, scope: &Scope, reversed: bool) -> Option<ExtrudeOrigin> {
     let extent = record.get("extent")?;
     if extent.get("from").is_some_and(|from| !from.is_null()) {
@@ -1170,12 +1170,12 @@ fn start(record: &Value, scope: &Scope, reversed: bool) -> Option<ExtrudeOrigin>
     Some(match extent.get("start_offset") {
         None | Some(Value::Null) => ExtrudeOrigin::ProfilePlane,
         Some(offset) => {
-            let distance = if reversed {
-                make::length(scope.eval_json(offset, Kind::Length)?)?
+            let along_normal = bind::signed_length(scope, offset)?;
+            ExtrudeOrigin::Offset(if reversed {
+                along_normal.opposite(Length::negated)
             } else {
-                bind::signed_length(scope, offset)?
-            };
-            ExtrudeOrigin::Offset(distance)
+                along_normal
+            })
         }
     })
 }
