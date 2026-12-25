@@ -73,9 +73,15 @@ pub(crate) fn fitted(
             continue;
         }
         let Some((rise, revolutions, start_angle)) = (|| {
-            let rise = parse_dimension_display_length(parameters.get("D3")?)?;
             let turns =
                 cadmpeg_ir::scalar::PositiveReal::new(parameters.get("D5")?.trim().parse().ok()?)?;
+            // A helix of a pitch and turns shows no height: its height is the pitch times
+            // the turns, and gives the sense of the axis alone.
+            let rise = parameters.get("D3").or_else(|| {
+                let cylinder = !parameters.contains_key("D6");
+                parameters.get("D4").filter(|_| cylinder)
+            });
+            let rise = parse_dimension_display_length(rise?)?;
             let angle = parse_angle_rad(parameters.get("D7")?)?;
             Some((rise, turns, angle))
         })() else {
@@ -877,6 +883,35 @@ mod tests {
             &multiplicities,
             &distinct,
         )
+    }
+
+    /// A helix of a pitch and turns shows no height.
+    #[test]
+    fn a_record_without_a_height_is_fitted_with_its_pitch_and_turns() {
+        for (dimensions, fits) in [
+            (&[("D4", "5"), ("D5", "2"), ("D7", "0°")][..], true),
+            (
+                &[("D4", "5"), ("D5", "2"), ("D6", "3°"), ("D7", "0°")][..],
+                false,
+            ),
+            (&[("D5", "2"), ("D7", "0°")][..], false),
+        ] {
+            let (payload, history) = helix_with(dimensions);
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+                &payload,
+                &arena,
+                &cadmpeg_core::decode::DecodePolicy::service(),
+            )
+            .unwrap();
+            let lanes = [lane_of(payload.clone())];
+            let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+            let radius = read.get("coil").map(|fit| fit.radius.get());
+            assert_eq!(
+                radius.is_some_and(|radius| (radius - 10.0).abs() < 1.0e-2),
+                fits
+            );
+        }
     }
 
     #[test]

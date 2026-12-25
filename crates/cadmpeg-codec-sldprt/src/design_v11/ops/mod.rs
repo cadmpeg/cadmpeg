@@ -76,6 +76,8 @@ pub(super) struct Out {
     pub(super) configuration_conflicts: std::collections::HashSet<String>,
     pub(super) bound: Vec<(ParameterId, ValueKind)>,
     pub(super) conic_ratio: Vec<ParameterId>,
+    /// The parameters a helix bound as its number of turns.
+    pub(super) turns: Vec<ParameterId>,
     fillet_radii: Vec<FeatureId>,
     unread: Vec<(FeatureId, &'static str)>,
     sketch_pattern_layouts: Vec<(FeatureId, usize)>,

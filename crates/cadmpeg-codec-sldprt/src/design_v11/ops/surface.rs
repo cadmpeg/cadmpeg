@@ -390,6 +390,14 @@ pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The turns `D5` of a helix whose records hold no value for them: the number that
+/// the dimension shows, which has no unit.
+fn shown_turns(reader: &mut Reader<'_>) -> Option<Dimension<PositiveReal>> {
+    let shown = reader.record.parameters.get("D5")?.trim().parse().ok()?;
+    let turns = PositiveReal::new(shown)?;
+    reader.bind("D5", &REAL, Some(turns))
+}
+
 fn helix_pitch_name(reader: &Reader<'_>) -> Option<String> {
     let record = reader.record;
     if record.parameters.contains_key("D4") {
@@ -445,6 +453,10 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
             PositiveLength::new(fit.pitch.get().abs()).map(Dimension::Literal)
         });
     let turns = reader.named_size("D5", &REAL, PositiveReal::new);
+    let turns = turns.or_else(|| shown_turns(reader));
+    if let Some(Dimension::Parameter(parameter)) = &turns {
+        reader.out.turns.push(parameter.clone());
+    }
     let law = match pitch {
         Some(_) => HelixLaw::PitchTurns { pitch, turns },
         None => HelixLaw::HeightTurns {

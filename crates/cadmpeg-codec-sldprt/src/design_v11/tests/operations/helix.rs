@@ -143,3 +143,24 @@ fn a_height_that_the_pitch_and_the_turns_state_is_kept_as_an_option() {
     law(&sizes("20mm"), |_, kept, _| assert_eq!(kept, ["sldprt:D3"]));
     law(&sizes("21mm"), |_, kept, _| assert!(kept.is_empty()));
 }
+
+/// A bare number without a stored value has no kind of its own. As the turns of a
+/// helix it is a number without a unit.
+#[test]
+fn the_turns_of_a_helix_take_the_number_that_their_dimension_shows() {
+    use cadmpeg_ir::design::parameters::ParameterValue;
+    let sizes = [("D4", "2mm"), ("D5", "8.25"), ("D7", "90°")];
+    law(&sizes, |law, _, id| {
+        let expected = HelixLaw::PitchTurns {
+            pitch: Some(Dimension::Parameter(id("D4"))),
+            turns: Some(Dimension::Parameter(id("D5"))),
+        };
+        assert_eq!(*law, expected);
+    });
+    let keywords = br#"<Keywords Name="Part"><Feature Name="Coil" id="9"><Dimension Name="D4">2mm</Dimension><Dimension Name="D5">8.25</Dimension><Dimension Name="D7">90&#176;</Dimension></Feature></Keywords>"#;
+    let ir = part_with_history(keywords, &[("moHelix_c", "Coil", 9)]);
+    let mut parameters = ir.design.parameters.iter();
+    let turns = parameters.find(|parameter| parameter.name.as_str() == "D5");
+    let value = turns.expect("the turns").value.as_ref();
+    assert!(matches!(value, Some(ParameterValue::Number(turns)) if turns.get() == 8.25));
+}
