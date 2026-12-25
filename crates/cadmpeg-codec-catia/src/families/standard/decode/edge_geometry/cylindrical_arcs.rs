@@ -364,6 +364,7 @@ pub(in crate::families::standard::decode) fn ranges(
                     {
                         continue;
                     }
+                    let bounds = incident_bounds(&edge_incident_faces[target], face_bounds);
                     let proposed = if let Some(circle) = edge_circle(target) {
                         let witnesses = witnesses
                             .iter()
@@ -380,6 +381,7 @@ pub(in crate::families::standard::decode) fn ranges(
                             circle,
                             target_ends,
                             &witnesses,
+                            &bounds,
                         )
                     } else if let (Some(cylinder), Some(ellipse)) = (cyl_ref, edge_ellipse(target))
                     {
@@ -392,6 +394,7 @@ pub(in crate::families::standard::decode) fn ranges(
                             ellipse,
                             target_ends,
                             &witnesses,
+                            &bounds,
                         )
                     } else {
                         None
@@ -1336,6 +1339,7 @@ fn circle_range_from_revolution_witnesses(
     circle: &CircleCurve,
     ends: [Point3; 2],
     witnesses: &[ArcWitness],
+    bounds: &[StandardFaceBounds],
 ) -> Option<[f64; 2]> {
     let c_axis = *circle.frame().axis().as_raw();
     if c_axis.cross(surf_axis).norm() > AXIS_PARALLEL_TOLERANCE {
@@ -1371,11 +1375,21 @@ fn circle_range_from_revolution_witnesses(
             saw_pos = true;
         }
     }
-    match (saw_pos, saw_neg) {
-        (true, false) => Some(pos),
-        (false, true) => Some(neg),
-        _ => None,
+    let (selected, other) = match (saw_pos, saw_neg) {
+        (true, false) => (pos, neg),
+        (false, true) => (neg, pos),
+        _ => return None,
+    };
+    if !bounds.is_empty()
+        && bounds_contradict_arc(
+            circle_bounds_excess(circle, ordered_range(selected), bounds),
+            circle_bounds_excess(circle, ordered_range(other), bounds),
+            circle.radius().get(),
+        )
+    {
+        return None;
     }
+    Some(selected)
 }
 
 fn ellipse_range_from_cylinder_witnesses(
@@ -1383,6 +1397,7 @@ fn ellipse_range_from_cylinder_witnesses(
     ellipse: &EllipseCurve,
     ends: [Point3; 2],
     witnesses: &[Point3],
+    bounds: &[StandardFaceBounds],
 ) -> Option<[f64; 2]> {
     let cyl_axis = *cylinder.frame().axis().as_raw();
     let cyl_origin = cylinder.origin().get();
@@ -1422,11 +1437,21 @@ fn ellipse_range_from_cylinder_witnesses(
             saw_neg = true;
         }
     }
-    match (saw_pos, saw_neg) {
-        (true, false) => Some(pos),
-        (false, true) => Some(neg),
-        _ => None,
+    let (selected, other) = match (saw_pos, saw_neg) {
+        (true, false) => (pos, neg),
+        (false, true) => (neg, pos),
+        _ => return None,
+    };
+    if !bounds.is_empty()
+        && bounds_contradict_arc(
+            ellipse_bounds_excess(ellipse, ordered_range(selected), bounds),
+            ellipse_bounds_excess(ellipse, ordered_range(other), bounds),
+            ellipse.minor_radius().get(),
+        )
+    {
+        return None;
     }
+    Some(selected)
 }
 
 fn same_circle_carrier(left: &CircleCurve, right: &CircleCurve) -> bool {
@@ -1492,6 +1517,20 @@ fn complementary_circle_range(
     }
 }
 
+/// True when the stored face boxes contradict `selected_excess` and satisfy
+/// the pass 3 disambiguation test for `other_excess` at `scale`.
+fn bounds_contradict_arc(selected_excess: f64, other_excess: f64, scale: f64) -> bool {
+    if !selected_excess.is_finite() || !other_excess.is_finite() {
+        return false;
+    }
+    let max_allowed = (BOX_MAX_EXCESS_FRACTION * scale).min(BOX_MAX_EXCESS_MM);
+    let min_other = BOX_MAX_EXCESS_FRACTION * scale;
+    other_excess <= max_allowed
+        && selected_excess >= min_other
+        && selected_excess
+            >= BOX_DISAMBIGUATION_RATIO * other_excess.max(ANALYTIC_CURVE_ENDPOINT_TOLERANCE)
+}
+
 fn unambiguous_box_circle_range(
     circle: &CircleCurve,
     ends: [Point3; 2],
@@ -1513,21 +1552,10 @@ fn unambiguous_box_circle_range(
     };
     let (pos_gap, pos_admitted) = max_gap(pos);
     let (neg_gap, neg_admitted) = max_gap([neg[1], neg[0]]);
-    if !pos_gap.is_finite() || !neg_gap.is_finite() {
-        return None;
-    }
-    let max_allowed = (BOX_MAX_EXCESS_FRACTION * radius).min(BOX_MAX_EXCESS_MM);
-    let min_other = BOX_MAX_EXCESS_FRACTION * radius;
-    if pos_gap <= max_allowed
-        && neg_gap >= min_other
-        && neg_gap >= BOX_DISAMBIGUATION_RATIO * pos_gap.max(ANALYTIC_CURVE_ENDPOINT_TOLERANCE)
-    {
+    if bounds_contradict_arc(neg_gap, pos_gap, radius) {
         return Some((pos, (pos_admitted > 0.0).then_some(pos_gap)));
     }
-    if neg_gap <= max_allowed
-        && pos_gap >= min_other
-        && pos_gap >= BOX_DISAMBIGUATION_RATIO * neg_gap.max(ANALYTIC_CURVE_ENDPOINT_TOLERANCE)
-    {
+    if bounds_contradict_arc(pos_gap, neg_gap, radius) {
         return Some((neg, (neg_admitted > 0.0).then_some(neg_gap)));
     }
     None
@@ -1785,8 +1813,9 @@ mod tests {
             point,
             beside: false,
         });
-        let range = circle_range_from_revolution_witnesses(origin, axis, &circle, ends, &witnesses)
-            .expect("lower semicircle selected by opposite-rim vertex");
+        let range =
+            circle_range_from_revolution_witnesses(origin, axis, &circle, ends, &witnesses, &[])
+                .expect("lower semicircle selected by opposite-rim vertex");
         assert!((range[0] - TAU).abs() < 1.0e-12);
         assert!((range[1] - PI).abs() < 1.0e-12);
     }
@@ -1803,10 +1832,135 @@ mod tests {
             beside: true,
         };
         let range =
-            circle_range_from_revolution_witnesses(origin, axis, &circle, ends, &[neighbor])
+            circle_range_from_revolution_witnesses(origin, axis, &circle, ends, &[neighbor], &[])
                 .expect("arc beside the neighbor");
         assert!(range[0].abs() < 1.0e-12);
         assert!((range[1] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn revolution_witness_drops_long_arc_when_face_box_contradicts_it() {
+        use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
+
+        let radius = 17.711_f64;
+        let start = 4.269_820_f64;
+        let end = 5.154_896_f64;
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let axis = Vector3::new(0.0, 0.0, -1.0);
+        let reference = Vector3::new(1.0, 0.0, 0.0);
+        let circle = CircleCurve::try_new(origin, axis, reference, radius).expect("circle");
+        let point_at = |angle: f64| Point3::new(radius * angle.cos(), -radius * angle.sin(), 0.0);
+        let ends = [point_at(start), point_at(end)];
+        let witnesses = [ArcWitness {
+            point: Point3::new(-radius, 0.0, 0.0),
+            beside: false,
+        }];
+        let bounds = StandardFaceBounds {
+            aabb_center: [
+                FiniteReal::new(-5.0635).unwrap(),
+                FiniteReal::new(8.8555).unwrap(),
+                FiniteReal::new(-0.3205).unwrap(),
+            ],
+            aabb_half_extents: [
+                NonNegativeLength::new(12.6485).unwrap(),
+                NonNegativeLength::new(8.8565).unwrap(),
+                NonNegativeLength::new(0.3205).unwrap(),
+            ],
+            sphere_center: [
+                FiniteReal::new(-5.0635).unwrap(),
+                FiniteReal::new(8.8555).unwrap(),
+                FiniteReal::new(-0.3205).unwrap(),
+            ],
+            sphere_radius: NonNegativeLength::new(16.0).unwrap(),
+        };
+
+        let unguarded = ordered_range(
+            circle_range_from_revolution_witnesses(origin, axis, &circle, ends, &witnesses, &[])
+                .expect("witness alone selects the long arc"),
+        );
+        assert!(unguarded[1] - unguarded[0] > PI);
+        assert_eq!(
+            circle_range_from_revolution_witnesses(
+                origin,
+                axis,
+                &circle,
+                ends,
+                &witnesses,
+                &[bounds],
+            ),
+            None
+        );
+        let (short, _) =
+            unambiguous_box_circle_range(&circle, ends, &[bounds]).expect("pass 3 short arc");
+        assert!((short[0] - start).abs() < 1.0e-12);
+        assert!((short[1] - end).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn cylinder_ellipse_witness_drops_long_arc_when_face_box_contradicts_it() {
+        use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
+
+        let radius = 5.0_f64;
+        let sqrt3 = 3.0_f64.sqrt();
+        let half_sqrt3 = 0.5 * sqrt3;
+        let cylinder = CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            radius,
+        )
+        .expect("cylinder");
+        let ellipse = EllipseCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(half_sqrt3, 0.0, 0.5),
+            Vector3::new(0.5, 0.0, -half_sqrt3),
+            2.0 * radius,
+            radius,
+        )
+        .expect("ellipse");
+        let start = PI / 3.0;
+        let end = 2.0 * PI / 3.0;
+        let point_at = |angle: f64| {
+            Point3::new(
+                radius * angle.cos(),
+                radius * angle.sin(),
+                -radius * sqrt3 * angle.cos(),
+            )
+        };
+        let ends = [point_at(start), point_at(end)];
+        let witnesses = [Point3::new(-radius, 0.0, 0.0)];
+        let bounds = StandardFaceBounds {
+            aabb_center: [
+                FiniteReal::new(-1.25).unwrap(),
+                FiniteReal::new(2.55).unwrap(),
+                FiniteReal::new(0.0).unwrap(),
+            ],
+            aabb_half_extents: [
+                NonNegativeLength::new(3.85).unwrap(),
+                NonNegativeLength::new(2.55).unwrap(),
+                NonNegativeLength::new(10.0).unwrap(),
+            ],
+            sphere_center: [
+                FiniteReal::new(-1.25).unwrap(),
+                FiniteReal::new(2.55).unwrap(),
+                FiniteReal::new(0.0).unwrap(),
+            ],
+            sphere_radius: NonNegativeLength::new(12.0).unwrap(),
+        };
+
+        let unguarded = ordered_range(
+            ellipse_range_from_cylinder_witnesses(&cylinder, &ellipse, ends, &witnesses, &[])
+                .expect("witness alone selects the long arc"),
+        );
+        assert!(unguarded[1] - unguarded[0] > PI);
+        assert_eq!(
+            ellipse_range_from_cylinder_witnesses(&cylinder, &ellipse, ends, &witnesses, &[bounds],),
+            None
+        );
+        let short = unambiguous_box_ellipse_range(&ellipse, ends, &[bounds])
+            .expect("pass 3 short ellipse arc");
+        assert!((short[0] - start).abs() < 1.0e-12);
+        assert!((short[1] - end).abs() < 1.0e-12);
     }
 
     #[test]
