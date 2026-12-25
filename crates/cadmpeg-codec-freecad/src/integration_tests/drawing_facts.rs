@@ -542,6 +542,34 @@ fn a_distance_with_two_references_has_the_value_and_the_points_that_freecad_meas
 }
 
 #[test]
+fn a_distance_without_a_value_and_without_points_is_a_loss() {
+    // Without the rotation of its view, a distance along an axis of the sheet
+    // has no value. Between parallel edges it has no points either.
+    let turned = [("Turned", "Rotation", "name=\"Rotation\"", "name=\"Unread\"")];
+    let result = decode(edited(DISTANCES, &turned));
+    let code = FreecadLossCode::DrawingDimensionGeometryNotTransferred
+        .note(String::new())
+        .code;
+    let lost = |name: &str| {
+        let owner = format!("fcstd:native:object#{name}:");
+        let mut losses = result.report().losses.iter();
+        losses.any(|loss| loss.code == code && loss.message.starts_with(&owner))
+    };
+    for name in ["TurnedParallelEdgesX", "TurnedParallelEdgesY"] {
+        assert!(lost(name), "{name}");
+        let presentation = annotation(&result, name, "presentation");
+        assert_eq!(presentation["form"]["anchors"], cadmpeg_core::json!([]));
+    }
+    for name in [
+        "UprightParallelEdgesX",
+        "TurnedParallelEdges",
+        "TurnedVerticesX",
+    ] {
+        assert!(!lost(name), "{name}");
+    }
+}
+
+#[test]
 fn a_note_on_a_view_keeps_its_offset_from_the_centre_at_any_scale_and_rotation() {
     let result = decode(DISTANCES.to_vec());
     for (name, on, at) in [
