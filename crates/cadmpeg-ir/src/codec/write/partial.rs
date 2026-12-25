@@ -423,8 +423,12 @@ fn remove_unreferenced(
     let mut outgoing: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for (id, record) in &records {
         let mut targets = references(record, Some(id));
-        if let Some(carrier) = carrier_of.get(id) {
-            targets.remove(*carrier);
+        // Neither of a pair counts as a use of the other.
+        for paired in [carrier_of.get(id), construction_of.get(id)]
+            .into_iter()
+            .flatten()
+        {
+            targets.remove(*paired);
         }
         for target in &targets {
             *uses.entry(target.clone()).or_default() += 1;
@@ -441,13 +445,11 @@ fn remove_unreferenced(
             Some(carrier) if !left_out.contains(*carrier) => (*carrier).to_owned(),
             _ => id,
         };
-        // The carrier itself is one use of its construction.
-        let constructed = construction_of
-            .get(id.as_str())
-            .is_some_and(|construction| {
-                named_outside.contains(*construction)
-                    || uses.get(*construction).copied().unwrap_or(0) > 1
-            });
+        let construction = construction_of.get(id.as_str()).copied();
+        let constructed = construction.is_some_and(|construction| {
+            named_outside.contains(construction)
+                || uses.get(construction).copied().unwrap_or(0) != 0
+        });
         let carrier = arena_of
             .get(id.as_str())
             .is_some_and(|arena| CARRIER_ARENAS.contains(arena));
@@ -470,6 +472,7 @@ fn remove_unreferenced(
             }
             pending.push(target.clone());
         }
+        pending.extend(construction.map(str::to_owned));
     }
     let keep = |id: &str| !left_out.contains(id);
     geometry.edges.retain(|record| keep(record.id.as_str()));
