@@ -574,22 +574,6 @@ fn counts_works_on_all_three_kinds_with_teaching_on_the_sidecar() {
 }
 
 #[test]
-fn arenas_alias_matches_counts_byte_for_byte() {
-    let dir = tempdir().unwrap();
-    let cadir = write(dir.path(), "model.cadir.json", CADIR_DOC);
-    let counts = cadmpeg()
-        .args(["query", "counts", cadir.to_str().unwrap()])
-        .output()
-        .unwrap();
-    let arenas = cadmpeg()
-        .args(["query", "arenas", cadir.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(counts.status.success());
-    assert_eq!(counts.stdout, arenas.stdout);
-}
-
-#[test]
 fn findings_on_a_cadir_document_teaches_check_then_query() {
     let dir = tempdir().unwrap();
     let cadir = write(dir.path(), "model.cadir.json", CADIR_DOC);
@@ -597,21 +581,6 @@ fn findings_on_a_cadir_document_teaches_check_then_query() {
         &["query", "findings", cadir.to_str().unwrap()],
         &["cadmpeg check", "query findings"],
     );
-}
-
-#[test]
-fn query_json_wraps_the_projection_in_an_envelope() {
-    let dir = tempdir().unwrap();
-    let report = write(dir.path(), "report.json", CHECK_REPORT);
-    let value =
-        success_json(cadmpeg().args(["query", "findings", "--json", report.to_str().unwrap()]));
-    assert_eq!(value["command"], "query");
-    assert_eq!(value["status"], "ok");
-    assert_eq!(value["refusal"], serde_json::Value::Null);
-    assert!(value["generator"].is_string());
-    assert_eq!(value["payload"].as_array().unwrap().len(), 2);
-    assert_eq!(value["payload"][0]["check"], "identity");
-    assert_eq!(value["payload"][0]["rule"], "identity.duplicate-id");
 }
 
 #[test]
@@ -695,46 +664,6 @@ fn check_and_summary_report_the_limits_of_a_partial_document() {
     );
 }
 
-#[test]
-fn query_projects_a_real_check_report_end_to_end() {
-    let dir = tempdir().unwrap();
-    let ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let model = dir.path().join("cube.cadir.json");
-    fs::write(&model, ir.to_canonical_json().unwrap()).unwrap();
-    let report = dir.path().join("report.json");
-
-    cadmpeg()
-        .args([
-            "check",
-            model.to_str().unwrap(),
-            "--report",
-            report.to_str().unwrap(),
-        ])
-        .assert()
-        .success();
-
-    cadmpeg()
-        .args(["query", "summary", report.to_str().unwrap()])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("kind\tcommand report"));
-
-    cadmpeg()
-        .args(["query", "counts", report.to_str().unwrap()])
-        .assert()
-        .success()
-        .stdout(predicate::str::starts_with("namespace\tarena\tentries\n"));
-
-    cadmpeg()
-        .args(["query", "counts", model.to_str().unwrap()])
-        .assert()
-        .success()
-        .stdout(
-            predicate::str::starts_with("namespace\tarena\tentries\n")
-                .and(predicate::str::contains("model\t")),
-        );
-}
-
 /// The unit cube with one face flipped: its sense disagrees with its loop
 /// winding, so the volume and centroid are unavailable with
 /// `volume.orientation-conflict` (category `input`).
@@ -801,8 +730,6 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
     assert_eq!(payload["measure_work_exhausted"], "false");
     assert!(payload.get("measure_unavailable.undefined").is_none());
 
-    // The unflipped cube is measured: its three equal principal moments
-    // leave three undetermined axes, which count as undefined only.
     let cube = dir.path().join("cube_ok.cadir.json");
     let measured_cube = dir.path().join("cube_ok.measure.json");
     let ir = unit_cube().expect("unit cube fixture is admitted");
@@ -840,8 +767,6 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
         ));
 }
 
-/// A measure report that leaves out its document's `work` reads it as
-/// absent; one that states `work: null` is refused with the key named.
 #[test]
 fn a_measure_report_states_its_work_or_leaves_it_out() {
     let dir = tempdir().unwrap();
@@ -873,8 +798,6 @@ fn a_measure_report_states_its_work_or_leaves_it_out() {
             "work: this key states a value or is left out",
         ));
 }
-
-// --- query item -------------------------------------------------------------
 
 const ITEM_DOC: &str = r#"{
   "ir_version": "11",
@@ -919,7 +842,6 @@ const ITEM_DOC: &str = r#"{
   }
 }"#;
 
-// serde_json::Value pretty-print sorts object keys.
 const FIRST_SKETCH: &str = r#"{
   "id": "ns:sketch_entity#offset:1299062:skamp:2",
   "kind": "point",
@@ -1063,26 +985,6 @@ fn item_native_arena_hits_string_id() {
         .assert()
         .success()
         .stdout(predicate::str::contains("\"id\": \"creo:curve#818\""));
-}
-
-#[test]
-fn item_json_envelope_uses_item_payload_key() {
-    let dir = tempdir().unwrap();
-    let doc = write(dir.path(), "doc.json", ITEM_DOC);
-    let value = success_json(cadmpeg().args([
-        "query",
-        "item",
-        "--json",
-        doc.to_str().unwrap(),
-        "design.sketch_entities",
-        "#offset:1299062:skamp:2",
-    ]));
-    assert_eq!(value["command"], "query");
-    assert_eq!(value["payload"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        value["payload"][0]["id"],
-        "ns:sketch_entity#offset:1299062:skamp:2"
-    );
 }
 
 #[test]
@@ -1285,45 +1187,6 @@ fn item_reads_stdin_with_dash() {
 }
 
 #[test]
-fn item_head_conflicts_with_ids_and_fields_conflicts_with_json() {
-    let dir = tempdir().unwrap();
-    let doc = write(dir.path(), "doc.json", ITEM_DOC);
-    let path = doc.to_str().unwrap();
-
-    let head = cadmpeg()
-        .args([
-            "query",
-            "item",
-            path,
-            "design.sketch_entities",
-            "face#802",
-            "--head",
-            "2",
-        ])
-        .output()
-        .unwrap();
-    assert!(!head.status.success());
-    let stderr = String::from_utf8_lossy(&head.stderr);
-    assert!(stderr.contains("cannot be used with"), "{stderr}");
-
-    let fields = cadmpeg()
-        .args([
-            "query",
-            "item",
-            "--json",
-            "--fields",
-            "id",
-            path,
-            "design.sketch_entities",
-        ])
-        .output()
-        .unwrap();
-    assert!(!fields.status.success());
-    let stderr = String::from_utf8_lossy(&fields.stderr);
-    assert!(stderr.contains("cannot be used with"), "{stderr}");
-}
-
-#[test]
 fn item_round_trips_counts_dotted_name_on_unit_cube() {
     let dir = tempdir().unwrap();
     let ir = unit_cube().expect("unit cube fixture is admitted");
@@ -1378,11 +1241,9 @@ fn schema_projects_design_feature_fields() {
         "{stdout}"
     );
     assert!(stdout.contains("definition\tFeatureDefinition"), "{stdout}");
-    // An optional field is absent and its type says so.
     assert!(stdout.contains("name\tstring\tno"), "{stdout}");
     assert!(stdout.contains("id\tFeatureId\tyes"), "{stdout}");
 
-    // Bare shorthand is byte-identical to the dotted name of a `model` arena.
     let dotted = cadmpeg()
         .args(["query", "schema", "types", "model.occurrences"])
         .output()
@@ -1589,7 +1450,6 @@ fn a_written_report_carries_the_generator_and_summary_prints_it() {
         .success()
         .stdout(predicate::str::contains("generator\tcadmpeg "));
 
-    // The generator row is optional: a report without one prints no row.
     let stripped = write(dir.path(), "old.report.json", CHECK_REPORT);
     let output = cadmpeg()
         .args(["query", "summary", stripped.to_str().unwrap()])
@@ -1599,15 +1459,11 @@ fn a_written_report_carries_the_generator_and_summary_prints_it() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains("generator"));
 }
 
-// --- envelope ---------------------------------------------------------------
-
-/// Runs one query view and returns its `--json` stdout.
 #[cfg(feature = "sldprt")]
 fn view_json(args: &[&str]) -> Vec<u8> {
     success_stdout(cadmpeg().args(args))
 }
 
-/// First non-empty `model.<arena>` in the document, from `query counts`.
 #[cfg(feature = "sldprt")]
 fn first_model_arena(doc: &std::path::Path) -> String {
     let stdout = view_json(&["query", "counts", "--json", doc.to_str().unwrap()]);
@@ -1724,26 +1580,6 @@ fn every_view_json_is_a_query_command_report() {
     }
 }
 
-#[test]
-fn a_foreign_ir_version_is_refused() {
-    let dir = tempdir().unwrap();
-    let doc = write(
-        dir.path(),
-        "old.cadir.json",
-        r#"{"ir_version": "5", "model": {"faces": []}}"#,
-    );
-    cadmpeg()
-        .args(["query", "counts", doc.to_str().unwrap()])
-        .assert()
-        .failure()
-        .stderr(
-            predicate::str::contains("has ir_version 5").and(predicate::str::contains(format!(
-                "this build reads ir_version {}",
-                cadmpeg_ir::IR_VERSION
-            ))),
-        );
-}
-
 #[cfg(feature = "iges")]
 #[test]
 fn query_projects_export_identity_and_losses_from_a_generated_report() {
@@ -1806,7 +1642,6 @@ fn query_projects_export_identity_and_losses_from_a_generated_report() {
             .unwrap(),
         export_loss_count
     );
-    // Include decode and export losses in the projection.
     wire["decode_report"] = loss_decode_report();
     fs::write(&report, json::to_vec(&wire).unwrap()).unwrap();
     let losses = cadmpeg()

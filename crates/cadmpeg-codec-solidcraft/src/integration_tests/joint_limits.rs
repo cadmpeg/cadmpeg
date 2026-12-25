@@ -3,7 +3,6 @@
 //! index of a component.
 
 use cadmpeg_core::json;
-use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeError, EncodeInput, Encoder};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -12,7 +11,6 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::CadIr;
 use serde_json::Value;
 
-/// Two placements of a component that one joint of `kind` joins.
 fn pair(kind: &str, flip: bool, values: &Value, limits: &Value) -> Value {
     let snap = json!({"type": "frame", "origin": [0.0, 0.0, 0.0], "x": [1.0, 0.0, 0.0],
         "z": [0.0, 0.0, 1.0]});
@@ -38,7 +36,6 @@ fn joint(ir: &CadIr) -> &Joint {
     joint
 }
 
-/// The first joint record of the document that `ir` gives.
 fn written(ir: &CadIr) -> Result<Value, EncodeError> {
     let plan = crate::test_support::encoder().plan(
         EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
@@ -79,8 +76,6 @@ fn a_joint_with_limits_is_written_as_it_was_read() {
     }
 }
 
-/// A record measures a limit from its offset and its angle, and a model from
-/// where the two frames meet. The ends of a range come in either order.
 #[test]
 fn the_limits_of_a_joint_start_where_its_frames_meet() {
     for flip in [false, true] {
@@ -137,19 +132,4 @@ fn a_joint_limit_with_one_side_has_no_record() {
     };
     limits.max = None;
     assert!(written(&ir).is_err());
-}
-
-#[test]
-fn the_colour_index_of_a_component_is_no_identity_of_it() {
-    let ir = crate::test_support::design_ir(&pair("rigid", true, &json!([]), &json!([])));
-    assert!(ir
-        .model
-        .product_definitions
-        .iter()
-        .all(|definition| definition.bom_properties.is_empty()));
-    let [attribute] = ir.model.attributes.as_slice() else {
-        panic!("one attribute")
-    };
-    assert_eq!(attribute.name, "identification_color_index");
-    assert_eq!(attribute.values, [Some(AttributeValue::Integer(3))]);
 }

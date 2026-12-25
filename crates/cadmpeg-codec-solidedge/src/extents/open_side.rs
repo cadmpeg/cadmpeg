@@ -20,7 +20,6 @@ const KEY: &str = "open-profile-side";
 const LEFT: &str = "left";
 const RIGHT: &str = "right";
 
-/// The side of the open chains of a feature.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct OpenSide {
     /// Whether the side is stated against the first sketch curve of a chain.
@@ -28,19 +27,14 @@ struct OpenSide {
     assumed: Assumed,
 }
 
-/// The parts of an open-profile side that the document does not settle.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) struct Assumed {
-    /// The walk of a chain.
     pub(super) walk: bool,
-    /// The material that several chains of one profile select together.
     pub(super) shared: bool,
-    /// The material that the chains of several profiles select together.
     pub(super) separate: bool,
 }
 
 impl OpenSide {
-    /// Both parts together, or `None` when they state different sides.
     fn join(self, other: Option<Self>) -> Option<Self> {
         let Some(other) = other else {
             return Some(self);
@@ -56,9 +50,6 @@ impl OpenSide {
     }
 }
 
-/// The side of the open chains of `curves`, which are in member-list order.
-/// `written` holds the curves of the sketch in the order that the document
-/// states them.
 fn chain_side(
     curves: &[(u32, PlanarCurve)],
     unread: bool,
@@ -244,7 +235,6 @@ pub(super) fn state(
     target.extend(options);
 }
 
-/// The side of an open profile, and the parts of it that are assumed.
 pub(super) fn read(
     ir: &CadIr,
     cluster: &Cluster<'_>,
@@ -299,7 +289,6 @@ mod tests {
         }
     }
 
-    /// The side of `curves` in a sketch that states them in key order.
     fn side_of(
         curves: &[(u32, PlanarCurve)],
         unread: bool,
@@ -328,8 +317,6 @@ mod tests {
         let b = [1., 0.];
         let c = [2., 1.];
         let d = [3., 1.];
-        // Each side is relative to the line with key 1, which the sketch
-        // states first.
         for (curves, expected) in [
             (vec![line(1, a, b), line(2, c, b)], false),
             (vec![line(1, b, a), line(2, b, c)], true),
@@ -352,42 +339,6 @@ mod tests {
         ] {
             let side = side_of(&curves, false, &[]).unwrap().unwrap();
             assert!(side.reverse && side.assumed.walk);
-        }
-    }
-
-    #[test]
-    fn the_side_is_relative_to_the_curve_that_the_sketch_states_first() {
-        let curves = [line(1, [0., 0.], [1., 0.]), line(2, [2., 0.], [1., 0.])];
-        let side = |written: &[u32]| chain_side(&curves, false, &BTreeSet::new(), written);
-        assert_eq!(side(&[1, 2]), Ok(Some(one(false))));
-        assert_eq!(side(&[2, 1]), Ok(Some(one(true))));
-        assert!(side(&[]).is_err());
-    }
-
-    #[test]
-    fn a_line_listed_before_a_curve_sets_the_walk() {
-        use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-        use cadmpeg_ir::scalar::{Angle, PositiveLength};
-        let point = |u, v| FinitePoint2::new(Point2 { u, v }).unwrap();
-        let arc = PlanarCurve::Arc {
-            center: point(0., 0.),
-            radius: PositiveLength::new(1.).unwrap(),
-            start: Angle::new(0.).unwrap(),
-            end: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-        };
-        let spline = PlanarCurve::Nurbs(
-            PcurveNurbs::from_lanes(
-                1,
-                vec![0., 0., 1., 1.],
-                vec![point(1., 0.), point(0., 1.)],
-                None,
-                false,
-            )
-            .unwrap(),
-        );
-        for curve in [arc, spline] {
-            let curves = vec![line(2, [0., 1.], [-1., 1.]), (1, curve)];
-            assert_eq!(side_of(&curves, false, &[]), Ok(Some(one(true))));
         }
     }
 

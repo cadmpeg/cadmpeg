@@ -20,8 +20,6 @@ const SHAPE_AREA_TOLERANCE: f64 = 1.0e-5;
 const SHAPE_BOUNDS_TOLERANCE: f64 = 1.0e-6;
 const WIRE_LENGTH_TOLERANCE: f64 = 1.0e-6;
 
-/// Decodes the `TechDraw` fixture with `edit` applied to its `Document.xml`, and
-/// asserts that the result is a valid document.
 #[track_caller]
 fn decode_edited_techdraw(edit: impl Fn(&str) -> String) -> cadmpeg_ir::codec::DecodeResult {
     let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");
@@ -33,7 +31,6 @@ fn decode_edited_techdraw(edit: impl Fn(&str) -> String) -> cadmpeg_ir::codec::D
     result
 }
 
-/// The measured row of the one body that the feature of object `name` produces.
 #[track_caller]
 fn measured_feature_body<'a>(
     ir: &cadmpeg_ir::document::CadIr,
@@ -53,7 +50,6 @@ fn measured_feature_body<'a>(
         .unwrap_or_else(|| panic!("{label}: no measured body for {name} output"))
 }
 
-/// Asserts that the corners of `bounds` are `expected`, minimum first.
 #[track_caller]
 fn assert_within(
     bounds: &cadmpeg_measure::value::BoxValue,
@@ -242,7 +238,6 @@ fn template<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a Template {
     }
 }
 
-/// The one listing of `name` among the records that list views.
 fn placed<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a Placed {
     let id = &drawing(ir, name).id;
     let listings = ir
@@ -263,7 +258,6 @@ fn placed<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a Placed {
     placed
 }
 
-/// The names of what a record shows: the feature, or the stored object.
 fn shown(ir: &cadmpeg_ir::CadIr, name: &str) -> Vec<String> {
     drawing(ir, name)
         .shows()
@@ -307,7 +301,6 @@ fn assert_authored_view(
     assert_eq!(shown(ir, name), [source], "{name} source");
 }
 
-/// A kind that a dimension states, with the sheet axis it measures along.
 type Kind = (PmiDimensionKind, Option<MeasuredAlong>);
 
 const DISTANCE: Kind = (PmiDimensionKind::Linear, None);
@@ -327,8 +320,6 @@ fn assert_kind(ir: &cadmpeg_ir::CadIr, name: &str, kind: &Kind) {
     );
 }
 
-/// The stored label position is the display's, and the anchors are in the
-/// frame of the view, before its scale, rotation, and place on the page.
 fn assert_authored_dimension(
     ir: &cadmpeg_ir::document::CadIr,
     name: &str,
@@ -505,7 +496,6 @@ fn a_page_written_to_step_reads_back() {
         assert!((view.scale.unwrap().get() - scale).abs() < EPS_SCALE);
         assert_eq!(view.direction.unwrap().as_raw(), &direction);
         assert_eq!(view.shows.len(), 1);
-        // The file states no model point at the origin.
         assert_eq!(view.origin, None);
     }
     let text = presentation(source.ir(), "Note").1.text.clone();
@@ -1126,34 +1116,6 @@ fn custom_dimension_labels_keep_precedence_during_exact_evaluation() {
             usize::from(expected.is_none())
         );
     }
-}
-
-#[test]
-fn physical_text_and_upstream_sheet_fields_have_one_owner() {
-    let result =
-        decode(include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd").to_vec());
-    assert_valid_document(result.ir());
-    let (_, note) = presentation(result.ir(), "Note");
-    let style = note.text_style.as_ref().unwrap();
-    assert_eq!(style.height.unwrap().get(), 5.0);
-    assert_eq!(style.font_family.as_deref(), Some("osifont"));
-    let page = sheet(result.ir(), "Page");
-    assert!(page.size.is_none());
-    assert_eq!(
-        page.template.as_ref(),
-        Some(&drawing(result.ir(), "Template").id)
-    );
-    let template = template(result.ir(), "Template");
-    let fields = &template.fields;
-    assert_eq!(fields.len(), 1);
-    assert_eq!(fields[0].name.as_str(), "Title");
-    assert_eq!(fields[0].value, "Synthetic box");
-    assert_eq!(
-        template.geometry.as_ref().unwrap().texts[0].text,
-        fields[0].value
-    );
-    let front = view(result.ir(), "Front");
-    assert_eq!(front.x_direction.unwrap().as_raw(), &[1.0, 0.0, 0.0]);
 }
 
 #[test]

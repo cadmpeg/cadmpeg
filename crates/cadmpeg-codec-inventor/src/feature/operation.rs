@@ -23,7 +23,6 @@ pub(crate) mod operands;
 
 use operands::{Bend, ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, PlateSide};
 
-/// Join, cut, or intersection of two existing bodies.
 #[derive(Clone, Copy)]
 pub(crate) enum CombineOp {
     Cut,
@@ -31,7 +30,6 @@ pub(crate) enum CombineOp {
     Intersect,
 }
 
-/// Boolean effect of a profile feature, including a new body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BodyBoolean {
     NewBody,
@@ -41,7 +39,6 @@ pub(crate) enum BodyBoolean {
 }
 
 impl BodyBoolean {
-    /// The operation that a part-operation code states.
     pub(crate) fn from_code(code: u16) -> Option<Self> {
         Some(match code {
             1 => Self::NewBody,
@@ -53,7 +50,6 @@ impl BodyBoolean {
     }
 }
 
-/// Side a trim keeps. Unread is the record's own "not read", not a default.
 #[derive(Clone, Copy)]
 pub(crate) enum TrimSide {
     Unread,
@@ -61,7 +57,6 @@ pub(crate) enum TrimSide {
     Reverse,
 }
 
-/// Where an extrusion plane came from.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum PlaneSource {
     WorkPlane,
@@ -69,8 +64,6 @@ pub(crate) enum PlaneSource {
     FaceSurface,
 }
 
-/// A plane the record names, with the frame it resolved.
-/// A plane with a direction in it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct PlaneFrame {
     pub(crate) origin: FinitePoint3,
@@ -79,8 +72,6 @@ pub(crate) struct PlaneFrame {
 }
 
 impl PlaneFrame {
-    /// The plane at `origin`, its directions normalized, where the origin is
-    /// finite and both directions have a length.
     pub(crate) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
         let unit = |axis| UnitVector3::normalized_nonzero(NonzeroVector3::new(axis)?.into());
         Some(Self {
@@ -98,7 +89,6 @@ pub(crate) struct PlaneTarget {
     pub(crate) source: PlaneSource,
 }
 
-/// The stored record that names a face termination.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum FaceSelection {
     /// A parametric surface record whose class parameters do not identify the
@@ -108,7 +98,6 @@ pub(crate) enum FaceSelection {
     Item,
 }
 
-/// Where one side of an extrusion stops.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Termination {
     ToFirst,
@@ -123,14 +112,12 @@ pub(crate) enum Termination {
     },
 }
 
-/// One extrusion side: where it stops, and the draft the record stores.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Side {
     pub(crate) termination: Termination,
     pub(crate) draft: Option<SlopeAngle>,
 }
 
-/// How far an extrusion travels.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Extent {
     One(Side),
@@ -138,14 +125,12 @@ pub(crate) enum Extent {
     Symmetric(Side),
 }
 
-/// Where an extrusion starts.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum ExtrudeOrigin {
     ProfilePlane,
     Plane(PlaneTarget),
 }
 
-/// What a face draft leaves in place.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum DraftHold {
     /// Edges of the drafted faces.
@@ -157,38 +142,29 @@ pub(crate) enum DraftHold {
     Face { native: String },
 }
 
-/// One pattern seed.
 #[derive(Clone)]
 pub(crate) enum Seed {
     Feature(FeatureId),
     Bodies(BodyOperand),
 }
 
-/// One direction of a rectangular pattern.
 #[derive(Clone)]
 pub(crate) struct LinearAxis {
     pub(crate) direction: NonzeroVector3,
-    /// The distance from one instance to the next, or the distance from the
-    /// first instance to the last where `whole_length` is true.
     pub(crate) spacing: PositiveLength,
     pub(crate) count: u32,
-    /// The parameter that drives `count`, where the record binds one.
     pub(crate) count_parameter: Option<cadmpeg_ir::design::ids::ParameterId>,
     pub(crate) symmetric: bool,
-    /// The stored spacing is the distance from the first instance to the last.
     pub(crate) whole_length: bool,
 }
 
-/// The plane of a mirror, in the part coordinate system.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MirrorPlane {
     pub(crate) origin: FinitePoint3,
     pub(crate) normal: UnitVector3,
-    /// The plane record.
     pub(crate) record: String,
 }
 
-/// How a pattern repeats its seeds.
 #[derive(Clone)]
 pub(crate) enum PatternLaw {
     Linear {
@@ -225,7 +201,6 @@ pub(crate) enum PatternLaw {
     },
 }
 
-/// A sweep path the record names.
 #[derive(Clone)]
 pub(crate) enum PathRead {
     Native(String),
@@ -240,15 +215,12 @@ pub(crate) enum PathRead {
     },
 }
 
-/// One straight edge of a stored sweep path wire, run from its start to its
-/// end along the path.
 #[derive(Clone)]
 pub(crate) struct WireEdge {
     pub(crate) name: i64,
     pub(crate) geometry: crate::feature::edge_selection::geometry::EdgeGeometry,
 }
 
-/// What partitions a body.
 #[derive(Clone)]
 pub(crate) enum SplitTool {
     Plane {
@@ -263,7 +235,6 @@ pub(crate) enum SplitTool {
     },
 }
 
-/// What divides selected faces.
 #[derive(Clone)]
 pub(crate) enum SplitFaceTool {
     Plane {
@@ -275,7 +246,6 @@ pub(crate) enum SplitFaceTool {
     },
 }
 
-/// The operation a feature record states.
 #[derive(Clone)]
 pub(crate) enum Operation {
     Combine {
@@ -477,7 +447,6 @@ pub(crate) enum Operation {
     },
 }
 
-/// One axis-angle turn.
 #[derive(Clone)]
 pub(crate) struct Turn {
     pub(crate) origin: FinitePoint3,
@@ -486,7 +455,6 @@ pub(crate) struct Turn {
 }
 
 impl Operation {
-    /// The edge operands of the record, in record order.
     pub(crate) fn edges(&self) -> Vec<&EdgeRead> {
         match self {
             Self::Fillet { sets } => sets.iter().map(|set| &set.edges).collect(),
@@ -527,7 +495,6 @@ impl Operation {
         }
     }
 
-    /// The operand of a kind that selects faces of its input state.
     pub(crate) fn faces(&self) -> Option<&FaceRead> {
         match self {
             Self::Shell { removed: faces, .. }
@@ -578,16 +545,10 @@ impl Operation {
         }
     }
 
-    /// Whether the reader resolves an operation's body operands against the
-    /// current bodies. An extrusion's result collection names the bodies a
-    /// cut, join, or intersection changes, and the reader states them as
-    /// targets only where the current state holds several bodies: with one
-    /// body the list names no choice, and the targets stay unread.
     pub(crate) fn resolves_bodies(&self, current_bodies: usize) -> bool {
         current_bodies > 1 || !matches!(self, Self::Extrude { .. })
     }
 
-    /// Resolve body operands against the body map and earlier features.
     pub(crate) fn resolve(
         &mut self,
         bodies: &HashMap<String, BodyId>,
@@ -604,7 +565,6 @@ impl Operation {
                     (target, tools)
                 };
                 let (mut named_target, mut named_tools) = resolve(bodies);
-                // A body is not combined with itself.
                 if named_target.shares_body(&named_tools) {
                     (named_target, named_tools) = resolve(&HashMap::new());
                 }
@@ -644,8 +604,6 @@ impl Operation {
                     }
                 }
             }
-            // A new body's list names the body it makes, which the result
-            // states; the other operations name the bodies they change.
             Self::Extrude {
                 op,
                 bodies: operand,
@@ -684,8 +642,6 @@ impl Operation {
         }
     }
 
-    /// The design family used when the typed form cannot be built. `None` for
-    /// stored bodies, whose typed form takes any record.
     pub(crate) fn family(&self) -> Option<cadmpeg_ir::design::feature::OperationFamily> {
         use cadmpeg_ir::design::feature::OperationFamily;
         Some(match self {
@@ -728,7 +684,6 @@ impl Operation {
         })
     }
 
-    /// An operand the record holds that this decoder does not read.
     pub(crate) fn marks_unstated(&self) -> bool {
         matches!(
             self,
@@ -761,8 +716,6 @@ impl Operation {
         )
     }
 
-    /// Whether an extrusion profile or a surface-loft section stays a native
-    /// selection.
     pub(crate) fn has_native_section(&self) -> bool {
         let native = |profile: &ProfileRead| matches!(profile, ProfileRead::Native(_));
         match self {
@@ -776,7 +729,6 @@ impl Operation {
         }
     }
 
-    /// The body operands of the record.
     pub(crate) fn body_operands(&self) -> Vec<&BodyOperand> {
         match self {
             Self::Combine { target, tools, .. }
@@ -808,7 +760,6 @@ impl Operation {
         }
     }
 
-    /// The kind of the operation, as the feature-history-state arena names it.
     pub(crate) fn tag(&self, node: &super::node::Node) -> &'static str {
         use super::history_states::{BASE_TAG, DERIVED_TAG, LOFT_TAG, SPLIT_TAG};
         match self {
@@ -871,7 +822,6 @@ impl Operation {
         matches!(self, Self::SplitBody { .. })
     }
 
-    /// The native name of a split-body target, for the history-state check.
     pub(crate) fn split_target_native(&self) -> Option<&str> {
         match self {
             Self::SplitBody { targets, .. } => targets.native_name(),
@@ -880,8 +830,6 @@ impl Operation {
     }
 }
 
-/// The operation records, keyed by the record id of their feature.
 pub(crate) type Operations = std::collections::BTreeMap<String, Operation>;
 
-/// No operation records. Design tests that build none pass this.
 pub(crate) const NO_OPERATIONS: Operations = Operations::new();

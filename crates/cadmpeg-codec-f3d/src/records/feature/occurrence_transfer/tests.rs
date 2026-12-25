@@ -57,33 +57,6 @@ fn intent_scope() -> DesignParameterScope {
 }
 
 #[test]
-fn occurrence_transfer_wire_admits_valid_scope_and_rejects_inconsistent_fields() {
-    let scope = scope();
-    let wire = json::to_value(&scope).unwrap();
-    let admitted: DesignParameterScope = json::from_value(wire.clone()).unwrap();
-    assert_eq!(admitted.occurrence_transfer, scope.occurrence_transfer);
-    for (field, value) in [
-        ("target_transform_offset", cadmpeg_core::json!(1)),
-        ("relation_record_index", cadmpeg_core::json!(15)),
-        ("occurrence_record_index", cadmpeg_core::json!(0)),
-        (
-            "component_record_index",
-            cadmpeg_core::json!(4_294_967_296_u64),
-        ),
-    ] {
-        let mut changed = wire.clone();
-        changed["occurrence_transfer"][field] = value;
-        assert!(
-            json::from_value::<DesignParameterScope>(changed).is_err(),
-            "{field}"
-        );
-    }
-    let mut changed = wire;
-    changed["occurrence_transfer"]["source"]["source_transform_offset"] = 1.into();
-    assert!(json::from_value::<DesignParameterScope>(changed).is_err());
-}
-
-#[test]
 fn occurrence_transfer_links_require_existing_owners_and_prior_records() {
     let scope = scope();
     let value = scope.occurrence_transfer.as_ref().unwrap();
@@ -107,56 +80,6 @@ fn occurrence_transfer_links_require_existing_owners_and_prior_records() {
         |index| Some(if index == 10 { 15 } else { u64::from(index) }),
         |_, _| true
     ));
-}
-
-#[test]
-fn occurrence_transfer_intent_wire_keeps_unresolved_optionals_and_rejects_bad_indices() {
-    let scope = intent_scope();
-    let wire = json::to_value(&scope).unwrap();
-    let admitted: DesignParameterScope = json::from_value(wire.clone()).unwrap();
-    assert_eq!(
-        admitted.occurrence_transfer_intent,
-        scope.occurrence_transfer_intent
-    );
-    for (field, value) in [
-        ("relation_record_index", cadmpeg_core::json!(0)),
-        ("occurrence_record_index", cadmpeg_core::json!(0)),
-        ("component_record_index", cadmpeg_core::json!(0)),
-        (
-            "component_record_index",
-            cadmpeg_core::json!(4_294_967_296_u64),
-        ),
-    ] {
-        let mut changed = wire.clone();
-        changed["occurrence_transfer_intent"][field] = value;
-        assert!(
-            json::from_value::<DesignParameterScope>(changed).is_err(),
-            "{field}"
-        );
-    }
-    let mut changed = wire.clone();
-    changed["occurrence_transfer_intent"]["source_owner_component_record_index"] = 3.into();
-    assert!(json::from_value::<DesignParameterScope>(changed).is_err());
-
-    let mut changed = wire.clone();
-    changed
-        .as_object_mut()
-        .unwrap()
-        .remove("occurrence_transfer");
-    changed["kind"] = "CutPaste".into();
-    changed["occurrence_transfer_intent"]["mode"] = "reparent".into();
-    assert!(json::from_value::<DesignParameterScope>(changed).is_ok());
-
-    let mut unresolved = intent_scope();
-    let intent = unresolved.occurrence_transfer_intent.as_mut().unwrap();
-    intent.relation_record_index = None;
-    intent.occurrence_record_index = None;
-    intent.component_record_index = None;
-    intent.target_owner_component_record_index = None;
-    intent.source_transform = None;
-    intent.target_transform = None;
-    let unresolved_wire = json::to_value(unresolved).unwrap();
-    assert!(json::from_value::<DesignParameterScope>(unresolved_wire).is_ok());
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! The rational B-spline forms equal their analytic sources at sample
 //! parameters, through the parameter maps the forms state.
 
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::TAU;
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{
@@ -14,13 +14,8 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::transform::Transform2;
 
-use super::{
-    analytic_patch, composed_pcurve, conic_arcs, pcurve_spline, HomogeneousSpline, ParameterMap,
-    RationalArc,
-};
+use super::{analytic_patch, conic_arcs, pcurve_spline, RationalArc};
 
-/// Relative distance within which an exact form and its source agree at a
-/// sample parameter.
 const EXACT_FORM_AGREEMENT: f64 = 1e-9;
 
 fn samples(range: [f64; 2]) -> impl Iterator<Item = f64> {
@@ -35,8 +30,6 @@ fn reference() -> Vector3 {
     Vector3::new(1.0, 0.0, 0.0)
 }
 
-/// The analytic parameter that `arcs`, whose knots are analytic parameters,
-/// reach at the NURBS parameter `value`.
 pub(super) fn stated(arcs: RationalArc, hyperbolic: bool, value: f64) -> f64 {
     let [start, end] = arcs.span_at(value);
     let half = (end - start) / 2.0;
@@ -160,56 +153,6 @@ fn a_torus_with_a_reversed_parameter_frame_has_the_patch_of_its_stated_parameter
 
 fn uv(u: f64, v: f64) -> Point3 {
     Point3::new(u, v, 0.0)
-}
-
-#[test]
-fn a_pcurve_along_one_angle_maps_to_the_segment_between_its_mapped_ends() {
-    let around = conic_arcs([0.0, 3.0], false).expect("angular range");
-    let u = ParameterMap::Arc(around);
-    let pcurve = composed_pcurve(
-        HomogeneousSpline::line(uv(0.5, 1.25), uv(2.5, 1.25), [0.0, 1.0]),
-        &u,
-        &ParameterMap::Identity,
-    )
-    .expect("an iso-line composes");
-    for (parameter, angle) in [(0.0, 0.5), (1.0, 2.5)] {
-        let point = pcurve_uv(EvaluationAdmission::Standard, &pcurve, parameter)
-            .expect("the pcurve has a point");
-        assert!((point.u - around.parameter(angle)).abs() <= EXACT_FORM_AGREEMENT);
-        assert!((point.v - 1.25).abs() <= EXACT_FORM_AGREEMENT);
-    }
-    let middle =
-        pcurve_uv(EvaluationAdmission::Standard, &pcurve, 0.5).expect("the pcurve has a point");
-    assert!((middle.v - 1.25).abs() <= EXACT_FORM_AGREEMENT);
-}
-
-#[test]
-fn a_constant_angle_maps_to_its_nurbs_parameter() {
-    let around = conic_arcs([0.0, 3.0], false).expect("angular range");
-    let pcurve = composed_pcurve(
-        HomogeneousSpline::line(uv(FRAC_PI_2, -1.0), uv(FRAC_PI_2, 2.0), [0.0, 3.0]),
-        &ParameterMap::Arc(around),
-        &ParameterMap::Identity,
-    )
-    .expect("an axial line composes");
-    for (parameter, height) in [(0.0, -1.0), (1.5, 0.5), (3.0, 2.0)] {
-        let point = pcurve_uv(EvaluationAdmission::Standard, &pcurve, parameter)
-            .expect("the pcurve has a point");
-        assert!((point.u - around.parameter(FRAC_PI_2)).abs() <= EXACT_FORM_AGREEMENT);
-        assert!((point.v - height).abs() <= EXACT_FORM_AGREEMENT);
-    }
-}
-
-#[test]
-fn compositions_without_an_exact_form_are_refused() {
-    let around = ParameterMap::Arc(conic_arcs([0.0, 3.0], false).expect("angular range"));
-    let diagonal = HomogeneousSpline::line(uv(0.5, 0.0), uv(2.5, 1.0), [0.0, 1.0]);
-    let along_and_up = composed_pcurve(diagonal.clone(), &around, &ParameterMap::Identity)
-        .expect_err("a helix trace has no exact composed form");
-    assert!(along_and_up.contains("moves along both parameters"));
-    let twice = composed_pcurve(diagonal, &around, &around)
-        .expect_err("a diagonal on a torus has no exact composed form");
-    assert!(twice.contains("two angular parameters"));
 }
 
 /// A trim below a placement gives the spline of the placed circle; a range

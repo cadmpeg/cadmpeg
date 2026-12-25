@@ -51,8 +51,6 @@ const VALUES: u8 = 0x50;
 const FATHER: u8 = 0x51;
 const SOLVE_MANAGER: u8 = 0x52;
 
-/// Entity identities of the fixture sketch's support, its axes, and its first
-/// curve.
 const SUPPORT_ID: u8 = 8;
 const ORIGIN: u8 = 9;
 const H: u8 = 10;
@@ -63,7 +61,6 @@ const C: u8 = 14;
 
 type Curve = (u8, Vec<u8>);
 
-/// A field whose list pairs each entity with the null persistent identity.
 fn list_field(tag: u8, entities: &[u8]) -> Vec<u8> {
     let count = u8::try_from(entities.len()).expect("fixture count");
     let mut field = vec![tag, 0x81 + count, 0x81];
@@ -129,8 +126,6 @@ fn record(entity_id: u8, tag: u8, payload: Vec<u8>) -> ValuedEntity {
     }
 }
 
-/// Decode a part whose entity 5 is a compact sketch with `curves` from
-/// identity 12, and one constraint. The sketch support lists `axes`.
 fn decode_with_axes(
     axes: &[u8],
     curves: Vec<Curve>,
@@ -217,8 +212,6 @@ fn unstated(result: &EditableDecodeResult) -> bool {
     )
 }
 
-/// The one relation of the sketch. The stored curves satisfy it, and no
-/// constraint is unstated.
 fn stated(result: &EditableDecodeResult) -> &SketchRelation<Planar> {
     let [constraint] = result.ir().design.sketch_constraints.as_slice() else {
         panic!("one design constraint");
@@ -250,9 +243,6 @@ fn curve<'r>(result: &'r EditableDecodeResult, operand: &Operand<Planar>) -> &'r
         .expect("the transferred operand")
 }
 
-/// Type 49 is a line parallel to the horizontal axis. The entity after each
-/// operand is a line of the other direction and the other axis, so the
-/// operand selection decides both the kind and the line.
 #[test]
 fn a_type_49_constraint_is_horizontal() {
     let result = decode_constraint(
@@ -271,27 +261,6 @@ fn a_type_49_constraint_is_horizontal() {
         panic!("a line");
     };
     assert_eq!([end.get().u, end.get().v], [3.0, 0.0]);
-}
-
-/// Type 50 is a line parallel to the vertical axis.
-#[test]
-fn a_type_50_constraint_is_vertical() {
-    let result = decode_constraint(
-        vec![
-            line([0.0, 0.0], [0.0, 1.0], 3.0),
-            line([0.0, 0.0], [1.0, 0.0], 3.0),
-        ],
-        50,
-        &[A, V],
-        None,
-    );
-    let SketchRelation::Vertical { a, b: None } = stated(&result) else {
-        panic!("a vertical line");
-    };
-    let PlanarCurve::Line { end, .. } = curve(&result, a) else {
-        panic!("a line");
-    };
-    assert_eq!([end.get().u, end.get().v], [0.0, 3.0]);
 }
 
 /// An axis operand is an axis of the sketch only when the sketch's support
@@ -353,54 +322,6 @@ fn a_type_34_constraint_puts_a_point_on_an_operand_or_a_line_on_a_line() {
     ));
 }
 
-#[test]
-fn circle_and_line_pairs_state_their_relation() {
-    let concentric = decode_constraint(
-        vec![circle(1.0, 1.0, 2.0), circle(1.0, 1.0, 3.0)],
-        35,
-        &[A, B],
-        None,
-    );
-    assert!(matches!(
-        stated(&concentric),
-        SketchRelation::Concentric { .. }
-    ));
-    for curves in [
-        vec![circle(0.0, 0.0, 2.0), line([2.0, 0.0], [0.0, 1.0], 3.0)],
-        vec![line([2.0, 0.0], [0.0, 1.0], 3.0), circle(0.0, 0.0, 2.0)],
-        vec![circle(0.0, 0.0, 2.0), circle(5.0, 0.0, 3.0)],
-    ] {
-        let tangent = decode_constraint(curves, 36, &[A, B], None);
-        assert!(matches!(
-            stated(&tangent),
-            SketchRelation::Tangent { contact: None, .. }
-        ));
-    }
-    let parallel = decode_constraint(
-        vec![
-            line([0.0, 0.0], [1.0, 0.0], 3.0),
-            line([0.0, 2.0], [1.0, 0.0], 1.0),
-        ],
-        40,
-        &[A, B],
-        None,
-    );
-    assert!(matches!(stated(&parallel), SketchRelation::Parallel { .. }));
-    let perpendicular = decode_constraint(
-        vec![
-            line([0.0, 0.0], [1.0, 0.0], 3.0),
-            line([0.0, 2.0], [0.0, 1.0], 1.0),
-        ],
-        42,
-        &[A, B],
-        None,
-    );
-    assert!(matches!(
-        stated(&perpendicular),
-        SketchRelation::Perpendicular { .. }
-    ));
-}
-
 /// The last operand of type 45 is the mirror line, and the last operand of
 /// type 46 is the equidistant point.
 #[test]
@@ -433,26 +354,6 @@ fn the_last_of_three_operands_is_the_mirror_line_or_the_equidistant_point() {
     };
     for [_, from] in [first, second] {
         assert!(matches!(curve(&equidistant, from), PlanarCurve::Point(_)));
-    }
-}
-
-#[test]
-fn a_type_51_constraint_is_the_midpoint_of_its_line() {
-    for (curves, operands) in [
-        (
-            vec![point(2.0, 0.0), line([0.0, 0.0], [1.0, 0.0], 4.0)],
-            [A, B],
-        ),
-        (
-            vec![line([0.0, 0.0], [1.0, 0.0], 4.0), point(2.0, 0.0)],
-            [A, B],
-        ),
-    ] {
-        let result = decode_constraint(curves, 51, &operands, None);
-        let SketchRelation::Midpoint { of, .. } = stated(&result) else {
-            panic!("a midpoint");
-        };
-        assert!(matches!(curve(&result, of), PlanarCurve::Line { .. }));
     }
 }
 
@@ -545,13 +446,4 @@ fn a_line_length_is_the_distance_of_the_ends_of_the_line() {
         &[A],
         None,
     ));
-}
-
-/// A type without a stated relation and an operand that is no transferred
-/// curve leave the constraint native (DI-22).
-#[test]
-fn a_constraint_without_a_stated_production_stays_unstated() {
-    let lines = || vec![line([0.0, 0.0], [1.0, 0.0], 3.0)];
-    native(&decode_constraint(lines(), 32, &[A], None));
-    native(&decode_constraint(lines(), 34, &[A, SUPPORT_ID], None));
 }

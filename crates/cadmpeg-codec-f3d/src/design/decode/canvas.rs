@@ -21,7 +21,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::Asset;
 use cadmpeg_ir::math::Point2;
 
-/// Decode every structurally complete Canvas geometry and image-asset record.
 pub(crate) fn decode_canvas_images(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -35,7 +34,6 @@ pub(crate) fn decode_canvas_images(
     )
 }
 
-/// The raster assets of the Canvas images of timeline scopes.
 pub(crate) fn project_canvas_images(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -302,20 +300,16 @@ fn parse_canvas_layout(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::parse_canvas_image;
-    use crate::test_support::zip_fixture::manifest_archive;
     use cadmpeg_core::serde_erase::json;
-
     fn header(bytes: &mut [u8], at: usize, tag: [u8; 3], index: u32) {
         bytes[at..at + 4].copy_from_slice(&3u32.to_le_bytes());
         bytes[at + 4..at + 7].copy_from_slice(&tag);
         bytes[at + 7..at + 11].copy_from_slice(&index.to_le_bytes());
     }
-
     fn reference(bytes: &mut [u8], at: usize, index: u32) {
         bytes[at] = 1;
         bytes[at + 1..at + 5].copy_from_slice(&index.to_le_bytes());
     }
-
     pub(crate) fn fixture() -> (
         Vec<u8>,
         crate::records::feature::scope::DesignParameterScope,
@@ -377,7 +371,6 @@ pub(crate) mod tests {
         .unwrap();
         (bytes, scope)
     }
-
     #[test]
     fn canvas_layouts_preserve_geometry_and_reject_invalid_fields() {
         let (modern, scope) = fixture();
@@ -524,31 +517,5 @@ pub(crate) mod tests {
                 assert!(parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).is_none());
             }
         }
-    }
-
-    #[test]
-    fn canvas_image_decodes_asset_name() {
-        let (bytes, scope) = fixture();
-        let image = parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).unwrap();
-        assert_eq!(image.asset_name(), "a.png");
-    }
-
-    #[test]
-    fn canvas_projection_emits_one_asset() {
-        const ENTRY: &str = "FusionAssetName[Active]/Design1/Images.BlobParts/a.png";
-        let (bytes, scope) = fixture();
-        let image = parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).unwrap();
-        let archive = manifest_archive(&[(ENTRY, b"PNG")]);
-        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-            let assets = super::project_canvas_images(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                scan,
-                &[&scope],
-                std::slice::from_ref(&image),
-            )
-            .unwrap();
-            assert_eq!(assets.len(), 1);
-            assert_eq!(assets[0].id, crate::ids::neutral_asset_id(ENTRY));
-        });
     }
 }

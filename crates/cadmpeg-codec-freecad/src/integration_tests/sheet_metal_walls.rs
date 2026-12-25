@@ -35,7 +35,6 @@ fn recipe(file: &str) -> Vec<u8> {
     std::fs::read(path).expect("CC0 recipe")
 }
 
-/// `file` with the one occurrence of `from` in its document replaced.
 fn recipe_with(file: &str, from: &str, to: &str) -> Vec<u8> {
     let mut archive = zip::ZipArchive::new(Cursor::new(recipe(file))).expect("recipe archive");
     let entries = (0..archive.len())

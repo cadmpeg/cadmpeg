@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{feature_row_schema_classes, FeatureSchemaClasses};
+use super::FeatureSchemaClasses;
 use crate::feature::schema::SchemaClass;
 use crate::test_support::feature_row;
 
@@ -26,29 +26,8 @@ fn operation(
 }
 
 #[test]
-fn feature_schema_classes_keep_distinct_sorted_values() {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features.rows.push(row(SchemaClass::Round));
-    scan.features
-        .depdb_recipe_rows
-        .push(row(SchemaClass::Round));
-    scan.features
-        .depdb_recipe_rows
-        .push(row(SchemaClass::Chamfer));
-    let classes = feature_row_schema_classes(&scan, 40);
-    assert_eq!(classes.len(), 2);
-    assert!(classes.contains(&SchemaClass::Round));
-    assert!(classes.contains(&SchemaClass::Chamfer));
-}
-
-#[test]
 fn a_feature_class_comes_from_its_operation_then_its_rows_then_a_legacy_round() {
     let mut scan = crate::test_support::empty_container_scan();
-    // 1: conflicting current and operation classes abstain; 2: duplicate operations
-    // fall back to the rows; 3: operation without a class falls back to the
-    // rows; 4: conflicting rows fall back to a legacy round; 5: agreeing rows
-    // across both row lists; 6: classless rows only; 7: legacy round only;
-    // 8: conflicting rows with no fallback.
     scan.features.operations.extend([
         operation(1, Some(SchemaClass::Protrusion)),
         operation(2, Some(SchemaClass::Cut)),

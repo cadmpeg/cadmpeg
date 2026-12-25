@@ -84,7 +84,6 @@ fn f30_insertions_follow_the_captured_owner_subtree_move() {
                     longest_distance = longest_distance.max(distance);
                 }
             }
-            // Fusion measured the F30a longest distance as 314.643 mm.
             assert!(
                 (longest_distance - 314.643).abs() < EPS_F30_FUSION_DISTANCE_MM,
                 "F30a maximum world vertex distance: {longest_distance} mm"
@@ -111,8 +110,6 @@ fn f30_insertions_follow_the_captured_owner_subtree_move() {
     }
 }
 
-/// The two insertions differ in the first byte of the control word of their
-/// placement records: `0` in record 329 and `1` in record 337.
 #[test]
 fn f30_insertions_state_whether_they_are_grounded_to_their_parent() {
     for bytes in [

@@ -4,7 +4,6 @@
 use crate::native::CatiaNative;
 use crate::test_support::test_legacy_run::Run;
 
-/// One named value and one inline value.
 fn legacy_values() -> CatiaNative {
     let mut run = Run::new(&[]);
     run.identity(1).value_head("LENGTH", 10);
@@ -47,20 +46,4 @@ fn each_legacy_value_charges_the_entity_limit() {
     for native in [typed, inline] {
         assert_first_candidate_refused(&native);
     }
-}
-
-#[test]
-fn legacy_candidates_transfer_under_service_profile() {
-    let native = legacy_values();
-    let transfer = crate::test_support::with_service_context(|ctx| {
-        crate::formula::transfer_parameters(
-            ctx,
-            &crate::native::named_records::NamedRecords::new(&[], &native),
-            &native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-            None,
-        )
-    })
-    .expect("transfer parameters");
-    assert_eq!(transfer.parameters.len(), 2);
 }

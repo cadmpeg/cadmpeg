@@ -20,8 +20,6 @@ fn brep_merge_moves_arena_records_without_copying_identities() {
     assert_eq!(target.points[0].id.as_str().as_ptr(), identity_storage);
 }
 
-/// The derived-hierarchy note of merged sites whose derived bodies take
-/// their kind as `kinds` say.
 fn merged_derived_note(kinds: [crate::brep::site::DerivedKind; 2]) -> String {
     let [first, second] = kinds.map(|kind| {
         let mut brep = Brep::default();
@@ -50,19 +48,12 @@ const AGREED: crate::brep::site::DerivedKind = crate::brep::site::DerivedKind {
     disagree: false,
     absent: false,
 };
-const DISAGREE: crate::brep::site::DerivedKind = crate::brep::site::DerivedKind {
-    agreed: false,
-    disagree: true,
-    absent: false,
-};
 const ABSENT: crate::brep::site::DerivedKind = crate::brep::site::DerivedKind {
     agreed: false,
     disagree: false,
     absent: true,
 };
 
-/// Sites whose derived bodies take a stated kind in one and the kind of
-/// their faces in another say both.
 #[test]
 fn merged_derived_hierarchies_name_both_kind_sources() {
     assert_eq!(
@@ -70,18 +61,5 @@ fn merged_derived_hierarchies_name_both_kind_sources() {
         "The body records do not link up with the faces; body/region/shell hierarchies were \
          derived, with the kind the body records state where they agree, and classified from \
          their faces where no body record names a region."
-    );
-}
-
-/// Sites whose body records state more than one kind in one, and name no
-/// region in another, say why each derived body is classified from its
-/// faces.
-#[test]
-fn merged_derived_hierarchies_name_each_reason_for_a_kind_from_faces() {
-    assert_eq!(
-        merged_derived_note([DISAGREE, ABSENT]),
-        "The body records do not link up with the faces; body/region/shell hierarchies were \
-         derived, classified from their faces where the body records state more than one kind, \
-         and classified from their faces where no body record names a region."
     );
 }

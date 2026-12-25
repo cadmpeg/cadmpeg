@@ -11,6 +11,8 @@ use crate::test_support::history::{bare_lane, history};
 use crate::test_support::records::history_feature;
 use crate::test_support::sketch_records::sketch_record_head;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 const RECORD: &str = "sldprt:history:feature#1";
 const LANE: &str = "sldprt:feature-input:resolved-features#arc";
@@ -42,15 +44,10 @@ fn arcs(points: [[f64; 3]; 4], last_mask: u16, sense: i32) -> (Vec<SpatialArc>, 
             payload.extend(u32::try_from(index + 2).unwrap().to_le_bytes());
         }
     }
-    payload.extend(1u32.to_le_bytes());
-    payload.extend([0; 2]);
-    payload.extend(24u32.to_le_bytes());
-    payload.extend(5u32.to_le_bytes());
+    push_fields(&mut payload, "u32:1 00*2 u32:24 u32:5");
     let curve = u64::try_from(payload.len()).unwrap();
     sketch_record_head(&mut payload);
-    payload.extend([0, 0, 1, 0]);
-    payload.extend(1u32.to_le_bytes());
-    payload.extend((-1.0f64).to_le_bytes());
+    push_fields(&mut payload, "00 00 01 00 u32:1 f64:-1.0");
     payload.extend(sense.to_le_bytes());
     payload.extend([2, 0, 3, 0]);
     payload.extend([0; 24]);
@@ -80,7 +77,7 @@ fn arcs(points: [[f64; 3]; 4], last_mask: u16, sense: i32) -> (Vec<SpatialArc>, 
         Some("mo3DProfileFeature_c"),
     );
     let mut nodes = [Node {
-        id: FeatureId::mint("sldprt:model:feature#1").unwrap(),
+        id: mint::<FeatureId>("sldprt:model:feature#1"),
         name: Some("3DSketch1".into()),
         suppressed: false,
         native_ref: RECORD.into(),

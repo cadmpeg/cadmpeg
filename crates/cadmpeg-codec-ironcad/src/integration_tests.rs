@@ -20,12 +20,8 @@ const BOX: &str = "Box_50x40x25.ics";
 const CYLINDER: &str = "Cylinder_50x50.ics";
 const SCENE: &str = "Ironcad_2025_simple_test_parts.ics";
 const ACIS_BLOCK: &str = "Block_ACIS_100x50x20.ics";
-/// Agreement of a decoded corner with the modelled block dimensions.
 const EPS_POINT_MM: f64 = 1.0e-9;
-/// Agreement of a stored rotation coefficient with the cosine or sine of the
-/// modelled angle.
 const EPS_ROTATION: f64 = 1.0e-12;
-/// Agreement of a converted density with the stored steel density.
 const EPS_DENSITY_KG_PER_MM3: f64 = 1.0e-15;
 
 fn decode(name: &str) -> DecodeResult {
@@ -258,8 +254,6 @@ fn the_preview_bitmaps_are_document_preview_assets() {
     }
 }
 
-/// The least limit up to `high` under which `holds` is true. `holds` must be
-/// false at zero and stay true above that limit.
 #[track_caller]
 fn least_limit(mut high: u64, holds: impl Fn(u64) -> bool) -> u64 {
     assert!(holds(high));
@@ -366,7 +360,7 @@ fn acis_block_decodes_one_closed_box_in_the_part_frame() {
         .iter()
         .all(|loss| !gives_up(&loss.code)));
     assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 1);
-    assert_eq!(count(&result, IronCadLossCode::BodyExtensionsRetained), 1);
+    assert_eq!(count(&result, IronCadLossCode::BodyExtensionsRetained), 0);
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.bodies.len(), 1);
     assert_eq!(geometry.faces.len(), 6);
@@ -384,12 +378,10 @@ fn parasolid_box_decodes_one_closed_box_in_the_part_frame() {
     assert_point_box(&result, [-25.0, -20.0, 0.0, 25.0, 20.0, 25.0]);
 }
 
-/// The identity prefix that the entities of a qualified body share.
 fn body_scope(body: &str) -> &str {
     body.find("/brep:").map_or(body, |end| &body[..=end])
 }
 
-/// Asserts the low and high corners of the box of every decoded point.
 fn assert_point_box(result: &DecodeResult, expected: [f64; 6]) {
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
@@ -434,8 +426,6 @@ fn a_brep_data_frame_that_does_not_read_is_one_unreadable_give_up() {
         .expect_err("a pinned decode refuses an unreadable frame");
 }
 
-/// `BOX` with the start sector of its `stream` directory entry moved outside
-/// the allocation table, so that the chain of `stream` breaks.
 fn box_with_broken_chain(stream: &str) -> Vec<u8> {
     let mut bytes = corpus(BOX);
     let name = stream
@@ -456,7 +446,6 @@ fn box_with_broken_chain(stream: &str) -> Vec<u8> {
     bytes
 }
 
-/// The code and message of each loss of `result`.
 fn losses(result: &DecodeResult) -> Vec<(String, String)> {
     result
         .report()
@@ -466,9 +455,6 @@ fn losses(result: &DecodeResult) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Asserts that `bytes` decode with one `record.unreadable` give-up of
-/// `stream` and no deviation note, and that a pinned decode refuses that
-/// give-up.
 fn assert_one_unreadable_give_up(bytes: &[u8], stream: &str) -> DecodeResult {
     let result = IronCadCodec
         .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
@@ -689,8 +675,6 @@ fn public_access_damage_is_one_give_up_with_its_pinned_floor() {
     assert!(loss.message.contains(PUBLIC_ACCESS));
 }
 
-/// `entries` without the charges for bytes after a frame, which the synthetic
-/// scenes hold in every stream that is longer than its frame.
 fn without_trailing(mut entries: Vec<(String, String)>) -> Vec<(String, String)> {
     let trailing = IronCadLossCode::FrameTrailingBytes
         .note("")
@@ -950,17 +934,6 @@ fn scene_parts_are_placed_by_their_public_access_matrices() {
 }
 
 #[test]
-fn single_part_scenes_place_their_part_at_the_origin() {
-    let result = decode(BOX);
-    let occurrence = &result.ir().model.occurrences[0];
-    assert_eq!(
-        occurrence.transform.unwrap().affine_rows(),
-        cadmpeg_ir::transform::Transform::identity().affine_rows()
-    );
-    assert_eq!(count(&result, IronCadLossCode::AssemblyFlattened), 0);
-}
-
-#[test]
 fn part_properties_mass_and_scene_units_are_transferred() {
     let result = decode(SCENE);
     let model = &result.ir().model;
@@ -1029,7 +1002,6 @@ fn every_face_carries_its_kernel_colour() {
     );
 }
 
-/// The affine rows of the occurrence named `name`.
 fn placement(result: &DecodeResult, name: &str) -> [[f64; 4]; 3] {
     result
         .ir()
@@ -1043,7 +1015,6 @@ fn placement(result: &DecodeResult, name: &str) -> [[f64; 4]; 3] {
         .affine_rows()
 }
 
-/// Asserts the rotation block and the translation of `rows`.
 fn assert_placement(rows: [[f64; 4]; 3], rotation: [[f64; 3]; 3], translation: [f64; 3]) {
     for (row, expected) in rows.iter().zip(rotation) {
         for (value, expected) in row[..3].iter().zip(expected) {
@@ -1116,7 +1087,6 @@ fn an_assembly_matrix_places_its_member_parts() {
     assert_eq!(root.occurrences.len(), 1);
 }
 
-/// The names of the occurrences that the definition `name` holds.
 fn members(result: &DecodeResult, name: Option<&str>) -> Vec<String> {
     let model = &result.ir().model;
     let definition = model

@@ -218,12 +218,6 @@ fn unestablished_primary_scalar_codes_cannot_enter_status_metadata() {
     });
 }
 
-/// The base-11000 lists that the embedded carrier form states.
-///
-/// The emitter writes typed nodes with the `ff` first-use byte, which declares
-/// the base field list of each type unchanged. BODY is the 23-field base list
-/// plus four pointer-width index-map cells; FACE stops at `sense`; SHELL and
-/// REGION follow the base-11004 lists.
 #[test]
 fn base_11000_lists_follow_the_embedded_carrier_form() {
     let body: Vec<_> = super::base::fields(BaseVersion::V11000, 12)

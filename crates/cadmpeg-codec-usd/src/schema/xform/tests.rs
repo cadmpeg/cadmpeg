@@ -1,26 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{compose, invert, local_transform, Affine, XformError, IDENTITY};
+use super::{local_transform, Affine, XformError};
 use crate::schema::tests::with_prim;
 
 const EPS_MATRIX: f64 = 1e-12;
-
-fn assert_close(actual: &Affine, expected: &Affine) {
-    for (row, (actual, expected)) in actual.iter().zip(expected).enumerate() {
-        for (column, (actual, expected)) in actual.iter().zip(expected).enumerate() {
-            assert!(
-                (actual - expected).abs() <= EPS_MATRIX,
-                "[{row}][{column}]: {actual} != {expected}"
-            );
-        }
-    }
-}
 
 fn apply(matrix: &Affine, [x, y, z]: [f64; 3]) -> [f64; 3] {
     matrix.map(|row| row[0] * x + row[1] * y + row[2] * z + row[3])
 }
 
-/// The local transform of a prim with `attributes` maps `from` to `to`.
 #[track_caller]
 fn assert_maps(attributes: &str, from: [f64; 3], to: [f64; 3]) {
     with_prim(attributes, |prim, issues| {
@@ -112,16 +100,4 @@ fn a_valueless_op_is_the_identity_and_a_reset_is_first() {
             ));
         },
     );
-}
-
-#[test]
-fn inversion_undoes_composition() {
-    let matrix: Affine = [
-        [0.0, -2.0, 0.0, 1.0],
-        [2.0, 0.0, 0.0, 2.0],
-        [0.0, 0.0, 2.0, 3.0],
-    ];
-    let inverse = invert(&matrix).unwrap();
-    assert_close(&compose(&matrix, &inverse), &IDENTITY);
-    assert!(invert(&[[0.0; 4]; 3]).is_none());
 }

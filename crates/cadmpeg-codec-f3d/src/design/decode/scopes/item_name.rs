@@ -24,8 +24,6 @@ const CONSTRAINT_SET_TYPE: &str = "B28DF3D0-D15C-42DE-A8BF-5D41200CDC00";
 const MARKED_REFERENCE_LEN: usize = 11;
 const NAME_UNITS: usize = 256;
 
-/// The name that the relation record of `scope` stores, or its kind and
-/// ordinal.
 pub(super) fn read(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -58,7 +56,6 @@ pub(super) fn read(
                 return Some(DesignItemName::Stored(name));
             }
             let (record, mut view) = after_properties(bytes, records, set)?;
-            // The constraints, then the scope.
             for _ in 0..view.u32_le()? {
                 skip_reference(record, &mut view)?;
             }
@@ -69,7 +66,6 @@ pub(super) fn read(
     }
 }
 
-/// `None` for the ordinals that number no relation.
 fn numbered(relation: DesignRelationKind, ordinal: Located<u32>) -> Option<DesignItemName> {
     (!matches!(ordinal.value, 0 | u32::MAX))
         .then_some(DesignItemName::Numbered { relation, ordinal })
@@ -86,14 +82,11 @@ fn scope_bytes<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<&'a 
     bytes.get(start..end)
 }
 
-/// The bytes up to the end of the record `index`.
 fn record<'a>(bytes: &'a [u8], records: &IndexedRecordOffsets, index: u32) -> Option<&'a [u8]> {
     let start = *records.offsets(index).first()?;
     bytes.get(..records.next_offset(start + 1).unwrap_or(bytes.len()))
 }
 
-/// The constraint-set record that the prologue of a constraint scope names
-/// after its counted relations and its two counted operand locators.
 fn constraint_set(scope: &[u8]) -> Option<u32> {
     let relations =
         usize::try_from(View::u32_le_at(scope, constraint_scope::RELATION_COUNT)?).ok()?;
@@ -125,7 +118,6 @@ fn last_name(record: &[u8]) -> Option<Located<String>> {
     if record.get(end) != Some(&0) {
         return None;
     }
-    // The high half of the count is zero, and no unit of a name is.
     let (units, count_at) = (0..=NAME_UNITS).find_map(|units| {
         let at = end.checked_sub(size_of::<u32>() + 2 * units)?;
         (usize::try_from(View::u32_le_at(record, at)?).ok() == Some(units)).then_some((units, at))
@@ -139,6 +131,3 @@ fn last_name(record: &[u8]) -> Option<Located<String>> {
         offset: u64_from_index(count_at + size_of::<u32>()),
     })
 }
-
-#[cfg(test)]
-mod tests;

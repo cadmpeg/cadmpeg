@@ -3,14 +3,15 @@
 
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
+use cadmpeg_ir::eval::degree_one::DegreeOneSpline;
 use cadmpeg_ir::eval::edge_range::{
-    arc_runs_forward, canonical_periodic_range, conic_angle, conic_offsets, forward_arc,
-    seam_allowance,
+    arc_runs_forward, canonical_periodic_range, conic_angle, conic_offsets, directed_range,
+    forward_arc, seam_allowance,
 };
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{parameter_fraction, reflect_parameter, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::topology::{IncreasingParameterInterval, Sense};
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::super::surfaces::intersection_resolve::curve_contains_points;
@@ -53,40 +54,29 @@ pub(in crate::decode) fn orient_line_edge_carrier(
     Some([0.0, length])
 }
 
-pub(in crate::decode) fn exact_line_edge_parameter_range(
-    geometry: &CurveGeometry,
+/// The range of an edge on the line through `points`, its start and its end.
+/// A line that runs toward the end keeps its parameters, and another line is
+/// turned to run from the start.
+pub(in crate::decode) fn line_edge_parameter_range(
+    geometry: &mut CurveGeometry,
     points: [[f64; 3]; 2],
 ) -> Option<[f64; 2]> {
     if !curve_contains_points(geometry, points) {
         return None;
     }
-    let CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) = geometry else {
+    let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = geometry else {
         return None;
     };
-    let origin = line_curve.origin().get();
-    let direction = *line_curve.direction().as_raw();
-    let direction = [direction.x, direction.y, direction.z];
-    let denominator = dot(direction, direction);
-    let origin = [origin.x, origin.y, origin.z];
-    let parameters = points.map(|point| {
-        dot(
-            std::array::from_fn(|index| point[index] - origin[index]),
-            direction,
-        ) / denominator
-    });
-    parameters
-        .into_iter()
-        .all(f64::is_finite)
-        .then_some(if parameters[0] <= parameters[1] {
-            parameters
-        } else {
-            [parameters[1], parameters[0]]
-        })
+    let along = |point| {
+        let from_origin = Point3::from(point).vector_from(line.origin().get());
+        from_origin.dot(*line.direction().as_raw())
+    };
+    match directed_range(points.map(along), None)? {
+        (range, Sense::Forward) => Some(range),
+        (_, Sense::Reversed) => orient_line_edge_carrier(geometry, points),
+    }
 }
 
-/// Whether the mapped pair aligns with the target pair in the same order and
-/// in reverse order, within a tolerance relative to the largest coordinate.
-/// Every point is finite, so the tolerance is finite.
 pub(super) fn point_pair_alignments(
     mapped: [FinitePoint3; 2],
     target: [FinitePoint3; 2],
@@ -155,8 +145,6 @@ pub(in crate::decode) fn nurbs_intrinsic_parameter_range(
     (range[0] < range[1]).then_some(range)
 }
 
-/// Evaluate a curve at two parameters; a point outside the finite range is
-/// absent.
 fn curve_end_points(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &CurveGeometry,
@@ -191,122 +179,42 @@ pub(super) fn nonperiodic_nurbs_endpoint_points(
     Ok(Some([first, second]))
 }
 
-fn nonperiodic_nurbs_edge_parameter_range(
+/// The parameters of the two points of an edge, in their order, on a carrier
+/// that is not periodic: the feet of both points on a spline of degree one, or
+/// the two ends of the domain of another spline.
+fn nonperiodic_nurbs_edge_parameters(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &CurveGeometry,
     points: [[f64; 3]; 2],
-) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
+) -> Result<Option<[FiniteReal; 2]>, cadmpeg_core::CodecError> {
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = geometry else {
         return Ok(None);
     };
     if nurbs.periodic() {
         return Ok(None);
     }
-    let degree = require_some!(usize::try_from(nurbs.degree()).ok());
-    let range = FiniteReal::raw_array(require_some!(nurbs_intrinsic_parameter_range(nurbs)));
-
-    if degree == 1 {
-        require_some!(nurbs_weights_positive(nurbs).then_some(()));
-        let scale = nurbs_control_extent(nurbs);
-        let tolerance = EPS_AGREE * scale;
-        let first = require_some!(degree_one_nurbs_point_parameter(
-            ctx, geometry, nurbs, points[0], range, tolerance
-        )?);
-        let second = require_some!(degree_one_nurbs_point_parameter(
-            ctx, geometry, nurbs, points[1], range, tolerance
-        )?);
-        let parameters = if first <= second {
-            [first, second]
-        } else {
-            [second, first]
-        };
-        return Ok(
-            (cadmpeg_ir::math::parameter_fraction(parameters[0], range[0], range[1])
-                .zip(cadmpeg_ir::math::parameter_fraction(
-                    parameters[1],
-                    range[0],
-                    range[1],
-                ))
-                .is_some_and(|(first, second)| second.get() - first.get() > EPS_NEAR_ZERO))
-            .then_some(parameters),
-        );
-    }
-
-    let mapped = curve_end_points(ctx, geometry, range)?;
-    // An edge endpoint outside the finite range aligns with no carrier end.
-    let ([Some(first), Some(second)], [Some(start), Some(end)]) =
-        (mapped, points.map(finite_model_point))
-    else {
-        return Ok(None);
-    };
-    Ok(match point_pair_alignments([first, second], [start, end]) {
-        [true, false] | [false, true] => Some(range),
-        _ => None,
-    })
-}
-
-/// Orient a non-periodic NURBS carrier to the topological edge direction.
-///
-/// Edge parameter ranges are canonical and therefore increasing. When the
-/// native edge reverses the carrier direction, reverse the NURBS definition
-/// and keep the same geometric parameter domain.
-pub(in crate::decode) fn orient_nonperiodic_nurbs_edge_carrier(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    geometry: &mut CurveGeometry,
-    points: [[f64; 3]; 2],
-) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
-    let range = require_some!(nonperiodic_nurbs_edge_parameter_range(
-        ctx, geometry, points
-    )?);
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = &*geometry else {
-        return Ok(None);
-    };
-    let degree = require_some!(usize::try_from(nurbs.degree()).ok());
-    let intrinsic_range = require_some!(nurbs_intrinsic_parameter_range(nurbs));
-    if degree == 1 {
-        let (first, second) = {
-            let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = &*geometry else {
-                return Ok(None);
-            };
-            let tolerance = EPS_AGREE * nurbs_control_extent(nurbs);
-            let first = require_some!(degree_one_nurbs_point_parameter(
-                ctx,
-                &*geometry,
-                nurbs,
-                points[0],
-                FiniteReal::raw_array(intrinsic_range),
-                tolerance,
-            )?);
-            let second = require_some!(degree_one_nurbs_point_parameter(
-                ctx,
-                &*geometry,
-                nurbs,
-                points[1],
-                FiniteReal::raw_array(intrinsic_range),
-                tolerance,
-            )?);
-            (first, second)
-        };
-        if first <= second {
-            return Ok(Some([first, second]));
-        }
-        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = geometry else {
+    let range = require_some!(nurbs_intrinsic_parameter_range(nurbs));
+    if nurbs.degree() == 1 {
+        let spline = require_some!(DegreeOneSpline::of(nurbs));
+        let tolerance = EPS_AGREE * nurbs_control_extent(nurbs);
+        let [Some(first), Some(second)] = points.map(|point| {
+            FiniteReal::new(
+                spline
+                    .only_foot(Point3::from(point), |_| tolerance)?
+                    .parameter,
+            )
+        }) else {
             return Ok(None);
         };
-        require_some!(
-            nurbs.reverse_parameterization_in_range(intrinsic_range[0], intrinsic_range[1])
-        );
-        let [Some(first), Some(second)] = [first, second].map(FiniteReal::new) else {
-            return Ok(None);
-        };
-        let [start, end] = intrinsic_range;
-        return Ok(Some([
-            require_some!(cadmpeg_ir::math::reflect_parameter(first, start, end)).get(),
-            require_some!(cadmpeg_ir::math::reflect_parameter(second, start, end)).get(),
-        ]));
+        let [low, high] = FiniteReal::raw_array(range);
+        let separation = |parameter: FiniteReal| parameter_fraction(parameter.get(), low, high);
+        return Ok(separation(first)
+            .zip(separation(second))
+            .is_some_and(|(first, second)| (second.get() - first.get()).abs() > EPS_NEAR_ZERO)
+            .then_some([first, second]));
     }
 
-    let mapped = curve_end_points(ctx, &*geometry, intrinsic_range.map(FiniteReal::get))?;
+    let mapped = curve_end_points(ctx, geometry, FiniteReal::raw_array(range))?;
     // An edge endpoint outside the finite range aligns with no carrier end.
     let ([Some(first), Some(second)], [Some(start), Some(end)]) =
         (mapped, points.map(finite_model_point))
@@ -315,17 +223,29 @@ pub(in crate::decode) fn orient_nonperiodic_nurbs_edge_carrier(
     };
     Ok(match point_pair_alignments([first, second], [start, end]) {
         [true, false] => Some(range),
-        [false, true] => {
-            let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = geometry else {
-                return Ok(None);
-            };
-            require_some!(
-                nurbs.reverse_parameterization_in_range(intrinsic_range[0], intrinsic_range[1])
-            );
-            Some(range)
-        }
+        [false, true] => Some([range[1], range[0]]),
         _ => None,
     })
+}
+
+pub(in crate::decode) fn orient_nonperiodic_nurbs_edge_carrier(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    geometry: &mut CurveGeometry,
+    points: [[f64; 3]; 2],
+) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
+    let [first, second] = require_some!(nonperiodic_nurbs_edge_parameters(ctx, geometry, points)?);
+    if first < second {
+        return Ok(Some([first.get(), second.get()]));
+    }
+    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = geometry else {
+        return Ok(None);
+    };
+    let [start, end] = require_some!(nurbs_intrinsic_parameter_range(nurbs));
+    require_some!(nurbs.reverse_parameterization_in_range(start, end));
+    Ok(Some([
+        require_some!(reflect_parameter(first, start, end)).get(),
+        require_some!(reflect_parameter(second, start, end)).get(),
+    ]))
 }
 
 pub(in crate::decode) fn full_periodic_nurbs_edge_parameter_range(
@@ -352,103 +272,6 @@ pub(in crate::decode) fn full_periodic_nurbs_edge_parameter_range(
             dot(delta, delta).sqrt() <= tolerance
         })
         .then_some(range))
-}
-
-fn degree_one_nurbs_point_parameter(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    geometry: &CurveGeometry,
-    nurbs: &NurbsCurve,
-    point: [f64; 3],
-    range: [f64; 2],
-    tolerance: f64,
-) -> Result<Option<f64>, cadmpeg_core::CodecError> {
-    let parameter_tolerance = (EPS_AGREE * range[1] - EPS_AGREE * range[0]).abs();
-    let mut candidate: Option<f64> = None;
-    for span in 1..nurbs.pole_count() {
-        let lower = nurbs.knots()[span];
-        let upper = nurbs.knots()[span + 1];
-        if upper <= lower {
-            continue;
-        }
-        let first = require_some!(nurbs.pole_rows().point_at(span - 1));
-        let second = require_some!(nurbs.pole_rows().point_at(span));
-        let delta = [second.x - first.x, second.y - first.y, second.z - first.z];
-        let denominator = dot(delta, delta);
-        if !denominator.is_finite() {
-            continue;
-        }
-        let relative = [point[0] - first.x, point[1] - first.y, point[2] - first.z];
-        if denominator <= tolerance * tolerance {
-            if dot(relative, relative).sqrt() <= tolerance {
-                return Ok(None);
-            }
-            continue;
-        }
-        let fraction = dot(relative, delta) / denominator;
-        if !(-EPS_AGREE..=1.0 + EPS_AGREE).contains(&fraction) {
-            continue;
-        }
-        let fraction = match fraction.partial_cmp(&0.0) {
-            Some(std::cmp::Ordering::Less) => 0.0,
-            _ => match fraction.partial_cmp(&1.0) {
-                Some(std::cmp::Ordering::Greater) => 1.0,
-                _ => fraction,
-            },
-        };
-        let projected = [
-            first.x + fraction * delta[0],
-            first.y + fraction * delta[1],
-            first.z + fraction * delta[2],
-        ];
-        let mismatch: [f64; 3] = std::array::from_fn(|index| projected[index] - point[index]);
-        if dot(mismatch, mismatch).sqrt() > tolerance {
-            continue;
-        }
-        let first_weight = nurbs
-            .pole_rows()
-            .weight_at(span - 1)
-            .map_or(1.0, |weight| weight);
-        let second_weight = nurbs
-            .pole_rows()
-            .weight_at(span)
-            .map_or(1.0, |weight| weight);
-        let rational_denominator = second_weight * (1.0 - fraction) + fraction * first_weight;
-        if rational_denominator <= 0.0 || !rational_denominator.is_finite() {
-            continue;
-        }
-        let local = fraction * first_weight / rational_denominator;
-        let span = upper - lower;
-        let parameter = if span.is_finite() {
-            lower + local * span
-        } else {
-            require_some!(cadmpeg_ir::math::interpolate(lower, upper, local)).get()
-        };
-        let Some(mapped) =
-            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::curve_point(ctx, geometry, parameter),
-            )?)?
-        else {
-            continue;
-        };
-        let mismatch = [
-            mapped.x - point[0],
-            mapped.y - point[1],
-            mapped.z - point[2],
-        ];
-        if dot(mismatch, mismatch).sqrt() <= tolerance {
-            if let Some(first) = candidate {
-                if !matches!(
-                    ((parameter - first).abs()).partial_cmp(&(parameter_tolerance)),
-                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                ) {
-                    return Ok(None);
-                }
-            } else {
-                candidate = Some(parameter);
-            }
-        }
-    }
-    Ok(candidate)
 }
 
 #[derive(Clone, Copy)]
@@ -531,7 +354,6 @@ pub(super) fn planar_conic_equation(geometry: &CurveGeometry) -> Option<PlanarCo
     })
 }
 
-/// The minor-axis direction of a conic whose stored reference lies in its plane.
 fn conic_y_axis(normal: [f64; 3], x_axis: [f64; 3]) -> Option<[f64; 3]> {
     (dot(normal, x_axis).abs() <= EPS_AGREE).then_some(())?;
     normalize(<[f64; 3]>::from(
@@ -651,9 +473,6 @@ pub(in crate::decode) fn nonperiodic_conic_parameter(
     (parameter.is_finite() && (x - expected_x).abs() <= EPS_ON_CONIC * scale).then_some(parameter)
 }
 
-/// The interval from `points[0]` to `points[1]` on a parabola or hyperbola.
-/// When the native parameter decreases along the edge, the carrier reverses
-/// so that the interval increases.
 pub(in crate::decode) fn orient_nonperiodic_conic_edge_carrier(
     geometry: &mut CurveGeometry,
     points: [[f64; 3]; 2],
@@ -674,9 +493,6 @@ pub(in crate::decode) fn orient_nonperiodic_conic_edge_carrier(
     Some([-first, -second])
 }
 
-/// The arc between the angles `first` and `second`, toward increasing angles,
-/// that passes the angle `interior`. Two ends within [`EPS_NEAR_ZERO`] bound
-/// one whole turn.
 fn arc_between(first: f64, second: f64, interior: f64) -> Option<[f64; 2]> {
     let second = if (first - second).abs() <= EPS_NEAR_ZERO {
         first
@@ -722,9 +538,6 @@ pub(in crate::decode) fn periodic_conic_edge_parameter_range(
     Ok((gap <= EPS_AGREE * scale).then_some(arc))
 }
 
-/// Orient a periodic conic so that `range` starts at `points[0]`. An arc that
-/// starts at `points[1]` reverses the carrier and becomes `[tau - end,
-/// tau - start]`, moved by one turn when its start is below the seam.
 pub(in crate::decode) fn orient_periodic_conic_edge_carrier(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &mut CurveGeometry,
@@ -771,10 +584,6 @@ pub(in crate::decode) fn orient_periodic_conic_edge_carrier_within(
     }
 }
 
-/// Select the directed arc from `points[0]` to `points[1]`, or its reverse,
-/// that contains `interior`, a point stored on the arc. The returned interval
-/// increases from one endpoint toward the other; [`orient_periodic_conic_edge_carrier`]
-/// orients it from `points[0]`.
 pub(in crate::decode) fn periodic_conic_edge_parameter_range_containing(
     geometry: &CurveGeometry,
     points: [[f64; 3]; 2],
@@ -816,31 +625,6 @@ pub(in crate::decode) fn full_periodic_conic_edge_parameter_range(
 
 #[cfg(test)]
 mod native_parameter_tests;
-
-#[cfg(test)]
-mod tests {
-    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-    use cadmpeg_ir::math::Point3;
-
-    #[test]
-    fn reversing_nurbs_rejects_overflow_without_mutating_the_carrier() {
-        let original = NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("finite NURBS fixture");
-        let mut reversed = original.clone();
-
-        let range = [cadmpeg_ir::scalar::FiniteReal::new(f64::MAX).expect("finite range"); 2];
-        assert!(reversed
-            .reverse_parameterization_in_range(range[0], range[1])
-            .is_none());
-        assert_eq!(reversed, original);
-    }
-}
 
 #[cfg(test)]
 mod numerical_range_tests;

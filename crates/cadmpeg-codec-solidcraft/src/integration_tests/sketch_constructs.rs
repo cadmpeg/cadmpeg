@@ -52,7 +52,6 @@ fn write(ir: &CadIr) -> Result<(Value, Vec<LossNote>), EncodeError> {
     let plan = SolidcraftEncoder::new().plan(
         EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
     )?;
-    // The cube fixture supplies the timeline and a separate evaluated B-rep.
     let losses = plan
         .report()
         .losses
@@ -116,9 +115,7 @@ fn eval_cli(name: &str, doc: &Value, edits: &[&str], check: impl Fn(&Value)) {
     std::fs::remove_file(path).unwrap();
 }
 
-// Cubic millimetres. Allow integration noise on analytic planes and cylinders.
 const VOLUME_ERROR_MM3: f64 = 1.0e-7;
-// Millimetres. Allow numerical noise in the solid's centroid and bounding box.
 const POSITION_ERROR_MM: f64 = 1.0e-8;
 
 fn volume(body: &Value, expected: f64) {
@@ -168,7 +165,11 @@ fn offset_model(rectangle: bool) -> CadIr {
 fn circle_and_rectangle_offsets_drive_the_extrusion_after_reopen() {
     for (rect, name, n) in [(false, "circle", 1), (true, "rectangle", 4)] {
         let (doc, losses) = write(&offset_model(rect)).unwrap();
-        assert!(losses.is_empty(), "{losses:?}");
+        if rect {
+            only_joints_assumed(&losses);
+        } else {
+            assert!(losses.is_empty(), "{losses:?}");
+        }
         let sketch = &doc["features"][0]["sketch"];
         let chain = &sketch["offsets"][0];
         assert_eq!(chain["closed"], true);
@@ -229,7 +230,7 @@ fn closed_line_and_arc_offset_keeps_tangent_joins_on_rebuild() {
         entity.definition = EntityDefinition::Free(curve);
     }
     let (doc, losses) = write(&ir).unwrap();
-    assert!(losses.is_empty());
+    only_joints_assumed(&losses);
     let sketch = &doc["features"][0]["sketch"];
     assert_eq!(sketch["offsets"][0]["closed"], true);
     assert_eq!(sketch["curves"][5]["type"], "arc");
@@ -270,7 +271,7 @@ fn rounded_rectangle_offset_retires_arcs_and_reopens_with_sharp_corners() {
         }),
     );
     let (doc, losses) = write(&ir).unwrap();
-    assert!(losses.is_empty());
+    only_joints_assumed(&losses);
     for (edits, area) in [
         (&[][..], 36.0 * 16.0 - (4.0 - PI) * 9.0),
         (&["d=6 mm"][..], 28.0 * 8.0),
@@ -562,7 +563,175 @@ fn pattern_copies_cannot_be_fixed_or_share_points_with_unrelated_curves() {
         "extra",
         design::circle([22.0, 0.0], 1.0),
     ));
+    assert!(write(&shared).is_ok());
+    design::push_defining_point(
+        &mut shared,
+        "Sketch",
+        "center",
+        [22.0, 0.0],
+        &[
+            ("Sketch-1", DefiningRole::Center),
+            ("extra", DefiningRole::Center),
+        ],
+    );
     assert!(matches!(write(&shared), Err(EncodeError::Failed(_))));
+}
+
+/// A sketch with a corner of two lines and a copy of it 12 mm along X.
+fn copied_corner() -> CadIr {
+    let corner = |x: f64| {
+        [
+            design::line([x, 0.0], [x + 4.0, 0.0]),
+            design::line([x + 4.0, 0.0], [x + 4.0, 4.0]),
+        ]
+    };
+    let mut ir = model([0.0, 12.0].into_iter().flat_map(corner).collect());
+    for entity in &mut ir.design.sketch_entities {
+        entity.construction = Some(true);
+    }
+    ir.design.sketch_entities.push(design::entity(
+        &design::sketch_id("Sketch"),
+        "outline",
+        design::circle([0.0, 40.0], 2.0),
+    ));
+    design::push_constraint(
+        &mut ir,
+        "Sketch",
+        "copies",
+        SketchRelation::Pattern(Box::new(SketchPattern {
+            seeds: vec![id(0), id(1)],
+            layout: SketchPatternLayout::Linear {
+                directions: vec![SketchPatternAxis {
+                    direction: Some(SketchPatternDirection::Angle(Dimension::Literal(
+                        Angle::new(0.0).unwrap(),
+                    ))),
+                    spacing: Spacing::Pitch {
+                        count: Some(Dimension::Literal(2)),
+                        pitch: Some(Dimension::Literal(Length::new(12.0).unwrap())),
+                    },
+                    sides: None,
+                }],
+            },
+            instances: vec![SketchPatternInstance {
+                index: InstanceIndex(vec![1]),
+                entities: vec![id(2), id(3)],
+                suppressed: None,
+            }],
+        })),
+    );
+    ir
+}
+
+#[test]
+fn a_joint_of_a_pattern_seed_or_of_its_copy_is_a_joint_of_both() {
+    for (x, first, second) in [
+        (4.0, "Sketch-0", "Sketch-1"),
+        (16.0, "Sketch-2", "Sketch-3"),
+    ] {
+        let mut ir = copied_corner();
+        design::push_defining_point(
+            &mut ir,
+            "Sketch",
+            "joint",
+            [x, 0.0],
+            &[(first, DefiningRole::End), (second, DefiningRole::Start)],
+        );
+        let (doc, losses) = write(&ir).unwrap();
+        assert!(losses.is_empty(), "{losses:?}");
+        let sketch = &doc["features"][0]["sketch"];
+        let curves = &sketch["curves"];
+        assert_eq!(curves[0]["b"], curves[1]["a"]);
+        assert_eq!(curves[2]["b"], curves[3]["a"]);
+        let pairs = &sketch["patterns"][0]["instances"][0]["points"];
+        assert_eq!(pairs.as_array().unwrap().len(), 3);
+        eval_cli("corner", &doc, &[], |report| {
+            assert_eq!(report["body_count"], 1);
+        });
+    }
+}
+
+/// Checks that `losses` holds the note of an assumed joint and no other loss.
+fn only_joints_assumed(losses: &[LossNote]) {
+    let [loss] = losses else {
+        panic!("{losses:?}");
+    };
+    assert_eq!(loss.code.local_code(), "writer.sketch-joint-assumed");
+}
+
+#[test]
+fn a_dimension_drives_a_profile_whose_corners_the_source_does_not_join() {
+    let mut ir = model(design::polygon(&[
+        [0.0, 0.0],
+        [20.0, 0.0],
+        [20.0, 10.0],
+        [0.0, 10.0],
+    ]));
+    let width = design::push_length(&mut ir, "Sketch", "w", 20.0);
+    design::push_constraint(
+        &mut ir,
+        "Sketch",
+        "width",
+        SketchRelation::Length {
+            of: vec![id(0)],
+            value: width,
+        },
+    );
+    for (name, line) in [("bottom", 0), ("top", 2)] {
+        let a = Operand::Entity(id(line));
+        let relation = SketchRelation::Horizontal { a, b: None };
+        design::push_constraint(&mut ir, "Sketch", name, relation);
+    }
+    for (name, line) in [("right", 1), ("left", 3)] {
+        let a = Operand::Entity(id(line));
+        let relation = SketchRelation::Vertical { a, b: None };
+        design::push_constraint(&mut ir, "Sketch", name, relation);
+    }
+    let height = SketchRelation::Length {
+        of: vec![id(1)],
+        value: Dimension::Literal(Length::new(10.0).unwrap()),
+    };
+    design::push_constraint(&mut ir, "Sketch", "height", height);
+    let (doc, losses) = write(&ir).unwrap();
+    only_joints_assumed(&losses);
+    for (edits, width) in [(&[][..], 20.0), (&["w=30 mm"][..], 30.0)] {
+        eval_cli("untied", &doc, edits, |report| {
+            assert_eq!(report["body_count"], 1);
+            volume(&report["bodies"][0], 3.0 * width * 10.0);
+        });
+    }
+}
+
+#[test]
+fn an_offset_follows_an_edit_of_a_source_whose_corners_are_not_joined() {
+    let mut ir = offset_model(true);
+    let width = design::push_length(&mut ir, "Sketch", "w", 40.0);
+    let height = Dimension::Literal(Length::new(20.0).unwrap());
+    for (name, line, value) in [("width", 0, width), ("height", 1, height)] {
+        let of = vec![id(line)];
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            name,
+            SketchRelation::Length { of, value },
+        );
+    }
+    for line in 0..4 {
+        let a = Operand::Entity(id(line));
+        let relation = if line % 2 == 0 {
+            SketchRelation::Horizontal { a, b: None }
+        } else {
+            SketchRelation::Vertical { a, b: None }
+        };
+        design::push_constraint(&mut ir, "Sketch", &format!("side-{line}"), relation);
+    }
+    let (doc, losses) = write(&ir).unwrap();
+    only_joints_assumed(&losses);
+    for (edits, width) in [(&[][..], 40.0), (&["w=50 mm"][..], 50.0)] {
+        eval_cli("untied-offset", &doc, edits, |report| {
+            assert_eq!(report["body_count"], 1);
+            volume(&report["bodies"][0], 3.0 * (width + 4.0) * 24.0);
+        });
+    }
 }
 
 fn annotated() -> CadIr {

@@ -12,7 +12,6 @@ use crate::design::construction::{
     InputReference, InputRole, PlaneValue, PostStep, Relation, Subject,
 };
 use crate::design::dimension::Dimension;
-use crate::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 use crate::design::ids::ParameterId;
 use crate::design::ops::shared::{RunSides, Spacing, UpToFill};
 use crate::design::options::SymmetricMeasure;
@@ -90,7 +89,6 @@ pub(in crate::design::ops) fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
     FinitePoint3::new(Point3 { x, y, z }).unwrap()
 }
 
-/// A selection of one named pick at the input.
 pub(in crate::design::ops) fn named<O: MemberOrder>(pick: Picked) -> Selection<O> {
     Selection {
         at: Anchor::Input,
@@ -99,7 +97,6 @@ pub(in crate::design::ops) fn named<O: MemberOrder>(pick: Picked) -> Selection<O
     }
 }
 
-/// A named selection of one sketch entity.
 pub(in crate::design::ops) fn selection<O: MemberOrder>(key: u32) -> Selection<O> {
     named(Picked {
         target: PickTarget::SketchEntity(id("sketch-entity", key)),
@@ -112,7 +109,6 @@ pub(in crate::design::ops) fn selection<O: MemberOrder>(key: u32) -> Selection<O
     })
 }
 
-/// A selection whose picks the decoder did not read.
 pub(in crate::design::ops) fn unread<O: MemberOrder>() -> Selection<O> {
     Selection {
         at: Anchor::Current,
@@ -204,14 +200,6 @@ pub(in crate::design::ops) fn solid_output() -> SolidOutput {
     SolidOutput {
         body: Some(BodyForm::Sheet {}),
         boolean: Some(Boolean::NewBody {}),
-    }
-}
-
-pub(in crate::design::ops) fn expression() -> Expression {
-    Expression::Source {
-        dialect: ExpressionDialect::Inventor,
-        tokens: vec![ExpressionToken::Text("2 * μ".to_owned())],
-        unplaced: Vec::new(),
     }
 }
 

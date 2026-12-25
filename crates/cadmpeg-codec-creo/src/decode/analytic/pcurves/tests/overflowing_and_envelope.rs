@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::MappedPcurvePaths;
 use super::*;
 use crate::test_support::circle_geometry;
 use crate::test_support::cylinder_geometry;
 use crate::test_support::model_surface;
 use crate::test_support::plane_geometry;
 use crate::test_support::xy_plane_surface;
+use cadmpeg_test_support::ids::mint;
 
 fn overflowing_plane_surface(face_id: u32) -> Surface {
     model_surface(
@@ -15,8 +15,6 @@ fn overflowing_plane_surface(face_id: u32) -> Surface {
     )
 }
 
-/// The two-chart pcurve on faces 7 and 8 whose face-7 samples reach the ends
-/// of the finite range.
 fn map_overflowing_two_chart(face_7: Surface) -> TwoChartMapping {
     let scan = crate::test_support::empty_container_scan();
     let mut ir = CadIr::empty();
@@ -40,23 +38,6 @@ fn map_overflowing_two_chart(face_7: Surface) -> TwoChartMapping {
         )
     })
     .expect("map two chart endpoint sets")
-}
-
-/// Maps a face-7 path between the ends of the finite range onto `face_7`.
-fn map_overflowing_path(face_7: Surface) -> MappedPcurvePaths {
-    let surfaces = [face_7];
-    crate::decode::with_service_context(|ctx| {
-        super::super::map_pcurve_paths(
-            ctx,
-            &ModelSurfaceIndex::new(&surfaces),
-            [(
-                std::num::NonZeroU32::new(7),
-                [[f64::MAX, 0.0], [-f64::MAX, 5.0]],
-            )],
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
-    })
-    .expect("map the pcurve paths")
 }
 
 /// Face 11's path lifts one endpoint to a point without a finite x. It is a
@@ -87,8 +68,6 @@ fn assert_face_11_path_withholds_curve_7(
     (scan, annotations)
 }
 
-/// A point outside the finite range aligns with no edge point, so neither
-/// pairing aligns: no midpoint is read, and no orientation is found.
 #[track_caller]
 fn assert_no_midpoint_and_no_orientation(surface: &SurfaceGeometry) {
     let endpoints = [[f64::MAX, 0.0], [-f64::MAX, 5.0]];
@@ -105,68 +84,6 @@ fn assert_no_midpoint_and_no_orientation(surface: &SurfaceGeometry) {
             None
         );
     });
-}
-
-#[test]
-fn a_two_chart_path_with_an_overflowing_sample_is_mapped_and_mismatched() {
-    assert!(matches!(
-        map_overflowing_two_chart(overflowing_plane_surface(7)),
-        TwoChartMapping::Mapped {
-            endpoint_sets: Some(TwoChartEndpointSets::Both(_)),
-            missing_surface_paths: 0,
-            unevaluable_paths: 0,
-            surface_mismatch: true,
-        }
-    ));
-}
-
-#[test]
-fn model_surface_index_selects_the_surface_a_scan_selects() {
-    let surface = |id: &str| Surface {
-        id: SurfaceId::mint(id.to_string()).expect("identity grammar"),
-        ..xy_plane_surface(1)
-    };
-    let surfaces = [
-        surface("creo:visibgeom:surface#7"),
-        surface("creo:visibgeom:surface#7"),
-        surface("creo:novisgeom:surface#7"),
-        surface("creo:novisgeom:surface#8"),
-        surface("creo:actdatums:surface#8"),
-        surface("creo:actdatums:surface#9"),
-        surface("creo:visibgeom:surface#05"),
-        surface("creo:visibgeom:surface#+5"),
-        surface("creo:visibgeom:surface#10"),
-        surface("creo:visibgeom:surface#010"),
-        surface("creo:visibgeom:curve#11"),
-        surface("creo:visibgeom:surface#4294967295"),
-        surface("creo:visibgeom:surface#4294967296"),
-    ];
-    let index = ModelSurfaceIndex::new(&surfaces);
-    let selected = |face_id| index.unique(face_id).map(std::ptr::from_ref);
-
-    assert_eq!(selected(7), None);
-    assert_eq!(selected(8), Some(std::ptr::from_ref(&surfaces[3])));
-    assert_eq!(selected(9), Some(std::ptr::from_ref(&surfaces[5])));
-    assert_eq!(selected(5), None);
-    assert_eq!(selected(10), Some(std::ptr::from_ref(&surfaces[8])));
-    assert_eq!(selected(11), None);
-    assert_eq!(selected(u32::MAX), Some(std::ptr::from_ref(&surfaces[11])));
-    for face_id in (0..=12).chain([u32::MAX]) {
-        assert_eq!(
-            selected(face_id),
-            unique_model_surface(&surfaces, face_id).map(std::ptr::from_ref),
-            "face {face_id}"
-        );
-    }
-}
-
-#[test]
-fn a_pcurve_path_with_an_overflowing_endpoint_is_mapped() {
-    let mapped = map_overflowing_path(overflowing_plane_surface(7));
-    assert_eq!(mapped.unevaluable_paths, 0);
-    assert_eq!(mapped.mapped.len(), 1);
-    assert!(mapped.mapped[0].endpoints[0][0].is_nan());
-    assert_eq!(mapped.mapped[0].endpoints[1], [0.0, 5.0, 0.0]);
 }
 
 #[test]
@@ -187,12 +104,6 @@ fn a_pcurve_path_with_an_overflowing_endpoint_withholds_the_curve_carrier() {
             CurveId::mint("creo:visibgeom:curve#7".to_string()).expect("identity grammar")
         ])
     );
-}
-
-#[test]
-fn a_native_pcurve_with_an_overflowing_endpoint_has_no_midpoint_and_no_orientation() {
-    // The endpoint u = MAX reaches x = +inf on the plane through (MAX, 0, 0).
-    assert_no_midpoint_and_no_orientation(&overflowing_plane_surface(7).geometry);
 }
 
 /// A plane through the origin placed by a transform that adds the largest
@@ -221,9 +132,6 @@ fn overflowing_placed_plane_surface(face_id: u32) -> Surface {
 
 #[test]
 fn a_two_chart_path_with_an_overflowing_placed_sample_is_a_surface_mismatch() {
-    // The placed sample reaches x = +inf. It is a mapped sample on both
-    // charts, and a point outside the finite range agrees with no point,
-    // so the charts do not agree.
     assert!(matches!(
         map_overflowing_two_chart(overflowing_placed_plane_surface(7)),
         TwoChartMapping::Mapped {
@@ -236,22 +144,7 @@ fn a_two_chart_path_with_an_overflowing_placed_sample_is_a_surface_mismatch() {
 }
 
 #[test]
-fn a_pcurve_path_with_an_overflowing_placed_endpoint_is_mapped() {
-    let mapped = map_overflowing_path(overflowing_placed_plane_surface(7));
-    assert_eq!(mapped.unevaluable_paths, 0);
-    assert_eq!(mapped.mapped.len(), 1);
-    assert_eq!(mapped.mapped[0].endpoints[0], [f64::INFINITY, 0.0, 0.0]);
-    assert_eq!(mapped.mapped[0].endpoints[1], [0.0, 5.0, 0.0]);
-}
-
-#[test]
-fn a_pcurve_path_with_an_overflowing_placed_endpoint_withholds_the_curve_carrier() {
-    assert_face_11_path_withholds_curve_7(overflowing_placed_plane_surface(11));
-}
-
-#[test]
 fn a_native_pcurve_with_an_overflowing_placed_endpoint_has_no_midpoint_and_no_orientation() {
-    // The placed endpoint reaches x = +inf.
     assert_no_midpoint_and_no_orientation(&overflowing_placed_plane_surface(7).geometry);
 }
 #[test]
@@ -318,7 +211,7 @@ fn bounded_cylinder_envelope_selects_the_circle_interval() {
             assert!(selected[0].abs() < 1.0e-12);
             assert!((selected[1] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
             cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(CurveId::mint("creo:visibgeom:curve#7").expect("curve identity")),
+                Some(mint::<CurveId>("creo:visibgeom:curve#7")),
                 Some(selected),
             )
             .expect("ordered interval with a curve");

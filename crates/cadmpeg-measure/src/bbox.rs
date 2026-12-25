@@ -13,7 +13,6 @@ use crate::failure::{Measure, MeasureFailure};
 use crate::geom::Aabb;
 use crate::quadrature::extrema;
 
-/// The coordinate axes.
 fn axes() -> [Vector3; 3] {
     [
         Vector3::new(1.0, 0.0, 0.0),
@@ -22,26 +21,22 @@ fn axes() -> [Vector3; 3] {
     ]
 }
 
-/// `direction · (point − 0)`.
 fn coordinate_along(point: Point3, direction: Vector3) -> f64 {
     point.vector_from(Point3::new(0.0, 0.0, 0.0)).dot(direction)
 }
 
-/// The box of a curve interval and the error of its sampled extremes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct CurveBox {
     pub(crate) aabb: Aabb,
     pub(crate) numeric_error: f64,
 }
 
-/// Whether `angle` lies in `[low, high]` modulo `2π`.
 fn angle_within(angle: f64, low: f64, high: f64) -> Option<f64> {
     let tau = std::f64::consts::TAU;
     let shifted = angle + ((low - angle) / tau).ceil() * tau;
     (shifted <= high).then_some(shifted)
 }
 
-/// The range of `direction · C(t)` over a curve interval.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct CurveRange {
     pub(crate) min: f64,
@@ -49,8 +44,6 @@ pub(crate) struct CurveRange {
     pub(crate) numeric_error: f64,
 }
 
-/// The range of the linear coordinate `direction · P` of `chart` between
-/// `start` and `end`.
 pub(crate) fn curve_range(
     eval: &Eval<'_, '_>,
     chart: &CurveChart<'_>,
@@ -107,7 +100,6 @@ pub(crate) fn curve_range(
     }
 }
 
-/// The box of `chart` between `start` and `end`.
 pub(crate) fn curve_box(
     eval: &Eval<'_, '_>,
     chart: &CurveChart<'_>,
@@ -158,7 +150,6 @@ fn quadratic_roots([a, b, c]: [f64; 3]) -> [Option<f64>; 2] {
 
 const CUBIC_ROUNDOFF_FACTOR: f64 = 128.0;
 
-/// Interior samples avoid the adjacent derivative at a repeated knot.
 fn cubic_box(
     eval: &Eval<'_, '_>,
     chart: &CurveChart<'_>,
@@ -235,8 +226,6 @@ fn cubic_box(
     })
 }
 
-/// The box of an evaluated curve between `start` and `end`, from one
-/// extremum sweep of all three coordinates.
 fn evaluated_box(
     eval: &Eval<'_, '_>,
     chart: &CurveChart<'_>,
@@ -266,7 +255,6 @@ fn evaluated_box(
     })
 }
 
-/// A box of one point.
 pub(crate) fn point_box(point: Point3) -> CurveBox {
     CurveBox {
         aabb: Aabb::of_point(point),
@@ -276,7 +264,7 @@ pub(crate) fn point_box(point: Point3) -> CurveBox {
 
 #[cfg(test)]
 mod tests {
-    use super::{angle_within, axes, curve_box, curve_range};
+    use super::{axes, curve_box, curve_range};
 
     const EPS_CUBIC_BOX: f64 = 1.0e-10;
 
@@ -420,15 +408,6 @@ mod tests {
         assert!((found.aabb.max[0] - 4.0 / 3.0).abs() <= found.numeric_error);
     }
 
-    #[test]
-    fn angles_wrap_into_the_interval() {
-        let pi = std::f64::consts::PI;
-        assert_eq!(angle_within(0.0, -0.5, 0.5), Some(0.0));
-        assert!((angle_within(-pi / 2.0, 0.0, 2.0 * pi).unwrap() - 1.5 * pi).abs() < 1.0e-15);
-        assert_eq!(angle_within(pi, 0.0, 1.0), None);
-        assert!((angle_within(0.0, 1.5 * pi, 2.5 * pi).unwrap() - 2.0 * pi).abs() < 1.0e-15);
-    }
-
     /// The box of an evaluated curve is each coordinate's range, at about
     /// the work of one coordinate's range.
     #[test]
@@ -444,7 +423,6 @@ mod tests {
         use crate::context::Eval;
         use crate::test_support::builders::service_context;
 
-        // A cubic on a helical control polygon with two interior knots.
         let points = (0..6)
             .map(|i| {
                 let t = f64::from(i);

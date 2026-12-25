@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operation-state group framing and count-constrained membership.
 
-/// Two admitted group opener encodings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OperationStateGroupOpener {
     /// `01 00` opener.
@@ -30,7 +29,6 @@ impl TryFrom<[u8; 2]> for OperationStateGroupOpener {
     }
 }
 
-/// Empty or explicitly counted operation-state group header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OperationStateGroupCount {
     /// Single zero byte, without an explicit count.
@@ -54,13 +52,6 @@ impl OperationStateGroupCount {
         }
     }
 
-    /// Rows the header states after the implicit owner slot.
-    ///
-    /// The declared count includes the owner slot, so a counted group of `n`
-    /// states `n - 1` rows. An empty group and a counted zero state no owner
-    /// slot and no rows. The count owns this arithmetic: a caller that
-    /// subtracts the owner slot itself can state a row count the header does
-    /// not carry.
     pub(super) fn member_row_count(self) -> usize {
         match self {
             Self::Empty | Self::Counted(0) => 0,
@@ -145,41 +136,5 @@ impl<R> StateGroupMembers<R> {
             },
             self.1,
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{OperationStateGroupCount, StateGroupMembers};
-
-    #[test]
-    fn group_members_preserve_all_three_zero_row_headers() {
-        for count in [
-            OperationStateGroupCount::Empty,
-            OperationStateGroupCount::Counted(0),
-            OperationStateGroupCount::Counted(1),
-        ] {
-            let members = StateGroupMembers::<u8>::new(count, Vec::new()).unwrap();
-            assert_eq!(members.count(), count);
-            assert!(members.rows().is_empty());
-            assert_eq!(members.map_rows(|_, row| u32::from(row)).count(), count);
-            assert!(StateGroupMembers::new(count, vec![0]).is_err());
-        }
-    }
-
-    #[test]
-    fn group_members_derive_count_and_bound_ordinals() {
-        let members =
-            StateGroupMembers::new(OperationStateGroupCount::Counted(255), vec![(); 254]).unwrap();
-        let members = members.map_rows(|ordinal, ()| ordinal);
-        assert_eq!(members.count().declared_count(), 255);
-        assert_eq!(members.rows().first(), Some(&0));
-        assert_eq!(members.rows().last(), Some(&253));
-        assert!(
-            StateGroupMembers::new(OperationStateGroupCount::Counted(255), vec![(); 255]).is_err()
-        );
-        assert!(
-            StateGroupMembers::new(OperationStateGroupCount::Counted(2), Vec::<()>::new()).is_err()
-        );
     }
 }

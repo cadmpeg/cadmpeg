@@ -88,7 +88,6 @@ fn a_recipe_grid_binds_each_stage_to_its_parameters() {
                 .unwrap()
                 .to_string();
             assert!(definition.contains(occurrences.as_str()), "{definition}");
-            // FreeCAD 0.21.2 stores no Offset.
             assert_eq!(
                 ir.design
                     .parameters

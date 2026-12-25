@@ -2,6 +2,7 @@
 //! Metadata decode allocation boundaries.
 
 use cadmpeg_core::decode::ResourceDimension;
+use cadmpeg_test_support::ids::mint;
 
 fn decoded_unknown_limit_error(
     adjust: impl FnOnce(&mut cadmpeg_core::decode::DecodePolicy),
@@ -11,8 +12,7 @@ fn decoded_unknown_limit_error(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         "nx",
         &[cadmpeg_ir::NativeUnknownRecord {
-            id: cadmpeg_ir::ids::UnknownId::mint("test:model:entity#prior")
-                .expect("identity grammar"),
+            id: mint::<cadmpeg_ir::ids::UnknownId>("test:model:entity#prior"),
             links: vec![
                 cadmpeg_ir::ids::Identity::new("test:model:entity#target".to_string())
                     .expect("identity grammar"),
@@ -21,7 +21,7 @@ fn decoded_unknown_limit_error(
     )
     .expect("prior unknown record");
     let unknown = cadmpeg_ir::UnknownRecord::retained(
-        cadmpeg_ir::ids::UnknownId::mint("test:model:entity#incoming").expect("identity grammar"),
+        mint::<cadmpeg_ir::ids::UnknownId>("test:model:entity#incoming"),
         0,
         vec![1],
         Vec::new(),
@@ -184,8 +184,6 @@ fn bounded_indexed_section_search_gives_up_its_entry_as_a_part() {
     );
 }
 
-/// The charge of an object-model entry of `length` bytes given up under a
-/// caller's retained-byte ceiling of 4096 bytes.
 fn om_entry_charge(length: usize) -> String {
     use cadmpeg_ir::unknown::part::{Cause, DecodeParts, Part};
     let bytes = vec![0x5a; length];

@@ -19,17 +19,13 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::BTreeSet;
 
-/// Tolerance of every placement quantity this module reconstructs by arithmetic.
 const EPS_PLACEMENT_GEOMETRY: f64 = 1.0e-9;
-/// Tolerance of every placement quantity this module reads or derives exactly.
 const EPS_PLACEMENT_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 /// A feature's right-handed section-to-model rigid frame.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSectionTransform {
-    /// Owning `feat_defs_<id>` record identifier.
     pub(crate) definition_id: u32,
-    /// Unique modeling feature identifier inside the definition, when present.
     pub(crate) feature_id: Option<u32>,
     /// Model-space point corresponding to section coordinate `[0, 0, 0]`.
     origin: [f64; 3],
@@ -37,7 +33,6 @@ pub(crate) struct FeatureSectionTransform {
     u_axis: [f64; 3],
     /// Model-space direction of increasing section `v`.
     v_axis: [f64; 3],
-    /// Byte offset of the source `gsec3d_ptr` record.
     pub(crate) offset: usize,
 }
 
@@ -79,17 +74,14 @@ impl FeatureSectionTransform {
             })
     }
 
-    /// Model-space section origin.
     pub(crate) fn origin(&self) -> [f64; 3] {
         self.origin
     }
 
-    /// Model-space direction of increasing section u.
     pub(crate) fn u_axis(&self) -> [f64; 3] {
         self.u_axis
     }
 
-    /// Model-space direction of increasing section v.
     pub(crate) fn v_axis(&self) -> [f64; 3] {
         self.v_axis
     }
@@ -117,12 +109,10 @@ impl FeatureSectionTransform {
         )
     }
 
-    /// Returns the normal as the geometry vector the carrier constructors take.
     pub(crate) fn normal_vector(&self) -> Vector3 {
         Vector3::from(self.normal())
     }
 
-    /// Returns the section u direction as the geometry vector the carrier constructors take.
     pub(crate) fn u_axis_vector(&self) -> Vector3 {
         Vector3::from(self.u_axis)
     }
@@ -139,7 +129,6 @@ pub(crate) struct PlacementSources<'a> {
     pub(crate) affected_ids: &'a [FeatureAffectedIds],
 }
 
-/// Plane in scalar form: `dot(normal, point) = offset`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SignedPlaneEquation {
     normal: [f64; 3],
@@ -593,8 +582,6 @@ fn plane_equation(
                 offset: dot(plane.normal(), plane.origin),
             }
         });
-    // The datum-geometry and model-surface identifiers are separate namespaces;
-    // a numeric collision supplies no rule for choosing between their equations.
     if datum.is_some()
         && !duplicate_datums
         && (model_equation.is_some() || outline_equation.is_some())
@@ -634,7 +621,6 @@ pub(crate) fn unique_complete_local_system(
     sole_local_system(definition, |_| true)
 }
 
-/// The definition's unique complete section-location `local_sys`.
 fn section_location_frame(
     definition: &FeatureDefinition,
 ) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
@@ -643,7 +629,6 @@ fn section_location_frame(
     })
 }
 
-/// The only complete `local_sys` of the definition whose owner is `accepted`.
 fn sole_local_system(
     definition: &FeatureDefinition,
     accepted: impl Fn(FeatureParameterFrameOwner) -> bool,
@@ -725,7 +710,6 @@ fn apply_section_orientation(
     transform
 }
 
-/// Read the complete section-to-model frame without replaying reference flips.
 fn complete_section_frame(
     definition: &FeatureDefinition,
     section: &crate::feature::definitions::FeatureSection3d,
@@ -1185,7 +1169,6 @@ fn circular_profile_aligned_origin(
     ))
 }
 
-/// Resolve section placement from a complete saved frame or plane references.
 pub(crate) fn resolve(
     definitions: &[FeatureDefinition],
     sources: &PlacementSources<'_>,

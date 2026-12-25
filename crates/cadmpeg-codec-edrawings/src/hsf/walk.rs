@@ -14,44 +14,29 @@ use cadmpeg_ir::unknown::part::Cause;
 use crate::dialect::Grammar;
 use crate::stream::PRECISION_BYTE_VERSION;
 
-/// Deepest segment nesting the walker accepts.
 // resource-cap: MAX_SEGMENT_DEPTH = 2
 pub(super) const MAX_SEGMENT_DEPTH: usize = 256;
-/// Most vertices one shell, grid, curve, or primitive record may declare.
 // resource-cap: MAX_SHELL_VERTICES = 2
 pub(super) const MAX_SHELL_VERTICES: usize = 1 << 24;
-/// Most entries one colour map may declare.
 // resource-cap: MAX_COLOUR_MAP_ENTRIES = 2
 const MAX_COLOUR_MAP_ENTRIES: u32 = 65_536;
-/// Most pixels one image record may declare.
 // resource-cap: MAX_IMAGE_PIXELS = 2
 const MAX_IMAGE_PIXELS: u64 = 16_777_216;
-/// Most entries one user index or poly-polyline batch may declare.
 // resource-cap: MAX_RECORD_ITEMS = 2
 const MAX_RECORD_ITEMS: u32 = 1_000_000;
-/// Most bitmaps one terminal user-data block may hold.
 // resource-cap: MAX_TRAILER_BITMAPS = 2
 const MAX_TRAILER_BITMAPS: u32 = 64;
 
-/// Maximum non-negative `i32` array count encoded as `u32`.
 const NONNEG_MAX: u32 = i32::MAX.cast_unsigned();
-/// Size of one `f32` in bytes.
 const F32_BYTES: usize = 4;
-/// Size of one XYZ `f32` triple in bytes.
 const POINT_BYTES: usize = 12;
 
-/// A walk failure: byte offset, opcode, optional flag value, reason, and cause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct WalkError {
-    /// Offset of the first byte of the failing record.
     pub(super) offset: usize,
-    /// Opcode byte of the failing record.
     pub(super) opcode: u8,
-    /// Flag or discriminant value that failed, when the record has one.
     pub(super) flag: Option<u32>,
-    /// What the walker could not frame.
     pub(super) reason: &'static str,
-    /// How the stream is charged when the walk stops.
     pub(super) cause: Cause,
 }
 
@@ -72,7 +57,6 @@ impl std::fmt::Display for WalkError {
     }
 }
 
-/// Shell geometry borrowing the inflated stream.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Shell<'a> {
     pub(super) vertex_count: u32,
@@ -81,23 +65,18 @@ pub(super) struct Shell<'a> {
     pub(super) normals: Option<Normals<'a>>,
 }
 
-/// Vertex storage of a shell or grid mesh.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Points<'a> {
     Raw(&'a [u8]),
     Quantized,
 }
 
-/// Face connectivity storage of a shell.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Faces<'a> {
     List { width: u8, values: &'a [u8] },
     Connectivity,
 }
 
-/// All-vertex normals of a shell.
-///
-/// Scheme `0` stores raw `f32` XYZ triples for all vertices (`bits` is 32).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Normals<'a> {
     pub(super) scheme: u8,
@@ -105,25 +84,19 @@ pub(super) struct Normals<'a> {
     pub(super) values: &'a [u8],
 }
 
-/// A repeat-object (`&`) instance record.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Instance {
-    /// Object id of the source shell.
     pub(super) source: u64,
-    /// Object id of this instance.
     pub(super) own: u64,
-    /// Nine matrix rows then the translation, metres.
     pub(super) matrix: [f32; 12],
 }
 
-/// Value of one material channel (`"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MaterialValue<'a> {
     Rgb([u8; 3]),
     Text(&'a [u8]),
 }
 
-/// Parsed material record (`"`).
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Material<'a> {
     pub(super) mask: u32,
@@ -143,14 +116,12 @@ pub(super) enum NamedStyle<'a> {
     Name(&'a [u8]),
 }
 
-/// Optional text region attached to `T` or `x`.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TextRegion<'a> {
     pub(super) point_count: u8,
     pub(super) points: &'a [u8],
 }
 
-/// A rendering options record (`R`).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct RenderingOptions<'a> {
     pub(super) mask: u64,
@@ -158,7 +129,6 @@ pub(super) struct RenderingOptions<'a> {
     pub(super) operands: &'a [u8],
 }
 
-/// Quantization metadata for a poly-polyline point or leftover array.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct AxisQuantization<'a> {
     pub(super) bits: u8,
@@ -179,7 +149,6 @@ pub(super) struct PolyPolyline<'a> {
     pub(super) leftover_quantization: Option<AxisQuantization<'a>>,
 }
 
-/// An image record (`i`).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Image<'a> {
     pub(super) name: &'a [u8],
@@ -188,14 +157,12 @@ pub(super) struct Image<'a> {
     pub(super) alpha: Option<(u8, &'a [u8])>,
 }
 
-/// A texture definition (`t`).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Texture<'a> {
     pub(super) name: &'a [u8],
     pub(super) image: &'a [u8],
 }
 
-/// A text font record (`F`).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TextFont<'a> {
     pub(super) mask: u32,
@@ -203,7 +170,6 @@ pub(super) struct TextFont<'a> {
     pub(super) operands: &'a [u8],
 }
 
-/// Structure of an application data block (`[`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum UserDataKind<'a> {
     Header {
@@ -213,13 +179,11 @@ pub(super) enum UserDataKind<'a> {
     Trailer,
 }
 
-/// An application data record (`[`).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct UserData<'a> {
     pub(super) kind: UserDataKind<'a>,
 }
 
-/// One typed record from the model stream.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Record<'a> {
     UserData(UserData<'a>),
@@ -354,7 +318,6 @@ pub(super) enum Record<'a> {
     End,
 }
 
-/// The walker over one inflated stream.
 pub(super) struct Walker<'a> {
     view: View<'a>,
     version: (u16, u16),
@@ -366,7 +329,6 @@ pub(super) struct Walker<'a> {
 }
 
 impl<'a> Walker<'a> {
-    /// A walker at the start of `view` using the stream version in `grammar`.
     pub(super) fn new(view: View<'a>, grammar: Grammar) -> Self {
         Self {
             view,
@@ -379,12 +341,10 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Offset of the record the last [`Self::next`] call returned.
     pub(super) fn offset(&self) -> usize {
         self.mark
     }
 
-    /// Offset just past the record the last [`Self::next`] call returned.
     pub(super) fn end(&self) -> usize {
         self.view.read_len()
     }
@@ -594,7 +554,6 @@ impl<'a> Walker<'a> {
         self.take(pos + 1)
     }
 
-    /// The next record. After [`Record::End`] the stream is fully consumed.
     pub(super) fn next(&mut self) -> Result<Record<'a>, WalkError> {
         self.mark = self.view.read_len();
         if self.finished {
@@ -786,8 +745,6 @@ impl<'a> Walker<'a> {
     }
 }
 
-/// Returns whether `opcode` is a non-zero HSF record opcode recognized by
-/// [`Walker`].
 pub(crate) const fn is_known_opcode(opcode: u8) -> bool {
     matches!(
         opcode,

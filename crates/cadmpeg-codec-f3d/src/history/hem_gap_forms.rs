@@ -8,9 +8,6 @@ use super::EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7;
 use crate::history_records::{AsmHistoricalCylinder, AsmHistory};
 use crate::records::feature::sheet_metal::DesignHemGapForm;
 
-/// Distinguish Flat and Open Hem forms from the inserted coaxial bend carriers.
-/// Where the edge of the hem has no axis, every inserted cylinder is a
-/// candidate.
 pub(super) fn hem_gap_length_form_for_scope(
     scope: &crate::records::feature::scope::DesignParameterScope,
     edge_slot: i64,

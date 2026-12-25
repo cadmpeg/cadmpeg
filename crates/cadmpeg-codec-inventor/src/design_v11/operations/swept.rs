@@ -134,7 +134,6 @@ pub(super) fn output(op: BodyBoolean, solid: Option<bool>) -> SolidOutput {
     }
 }
 
-/// The output of a profile operation whose record names the bodies it changes.
 pub(super) fn output_over_bodies(
     op: BodyBoolean,
     solid: Option<bool>,
@@ -149,9 +148,6 @@ pub(super) fn output_over_bodies(
     Ok(output)
 }
 
-/// The bodies a boolean changes. A body list whose every member joins a body of
-/// the current model names those bodies; any other list keeps the unread
-/// targets of a boolean that names no body.
 fn stated_targets(bodies: &crate::feature::maps::BodyOperand) -> Projected<Option<Targets>> {
     if !matches!(
         bodies.decision,

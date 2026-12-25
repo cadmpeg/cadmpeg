@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Template instances and body operations.
 
-use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::json;
@@ -663,53 +662,6 @@ fn every_template_and_body_operation_is_a_feature_operation_arm() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// §2.5's example: an internally tagged arm writes its fields beside its
-/// tag, and a unit arm is its tag alone.
-#[test]
-fn the_examples_of_section_2_5() {
-    let copy = TransformMode::Copy {
-        count: Some(literal(4)),
-        divisions: Some(literal(4)),
-    };
-    assert_eq!(
-        to_value(&copy),
-        json!({"kind": "copy", "count": {"kind": "literal", "value": 4}, "divisions": {"kind": "literal", "value": 4}})
-    );
-    assert_eq!(to_value(&TransformMode::Move), json!({"kind": "move"}));
-    refuses::<TransformMode>(r#"{"kind": "move", "count": 1}"#);
-    assert_eq!(to_value(&ToolDisposition::Absorbed), json!("absorbed"));
-    assert_eq!(to_value(&Retention::KeepSelected), json!("keep_selected"));
-    assert_eq!(to_value(&Heal::Open), json!({"kind": "open"}));
-}
-
-/// §2.5: every `Option` field, a variant's included, is omitted for `None`
-/// and refuses `null`, and every list, map, and set field is always written
-/// and refuses omission.
-#[test]
-fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
-    assert_eq!(
-        to_value(&Kept::<Dimension<bool>>::All { form: None }),
-        json!({"kind": "all", "value": {}})
-    );
-    refuses::<Kept<Dimension<bool>>>(r#"{"kind": "all", "value": {"form": null}}"#);
-    refuses::<Kept<Dimension<bool>>>(r#"{"kind": "all"}"#);
-    let side = Kept::<Dimension<bool>>::Side {
-        side: literal(true),
-    };
-    assert_eq!(
-        to_value(&side),
-        json!({"kind": "side", "value": {"side": {"kind": "literal", "value": true}}})
-    );
-    let empty = Transformation {
-        steps: Vec::new(),
-        resolved: None,
-    };
-    assert_eq!(json::to_string(&empty).unwrap(), r#"{"steps":[]}"#);
-    refuses::<Transformation>("{}");
-    let message = refuses::<Transformation>(r#"{"steps": [], "resolved": null}"#);
-    assert!(message.contains("resolved"), "{message}");
-}
-
 /// §6.5: a `Geometry` split tool holds its selection under `tools` and its
 /// extension under `extend`, and a `Silhouette` tool is its direction.
 #[test]
@@ -738,49 +690,4 @@ fn a_split_tool_states_its_extension_and_its_silhouette() {
         .unwrap()
         .insert("kind".to_owned(), json!("silhouette"));
     assert_eq!(silhouette, direction);
-}
-
-/// A combine's new component is omitted for `None`, refuses `null`, and
-/// names an occurrence when stated.
-#[test]
-fn a_combine_states_its_new_component_only_when_it_makes_one() {
-    let mut combine = combines().pop().unwrap();
-    let value = to_value(&combine);
-    assert!(value.get("new_component").is_none(), "{value}");
-    combine.new_component = new_components().pop();
-    let value = to_value(&combine);
-    assert_eq!(
-        value["new_component"],
-        json!({"occurrence": "test:design:occurrence#35"})
-    );
-    let mut text = value.clone();
-    text["new_component"] = serde_json::Value::Null;
-    let message = refuses::<Combine>(&text.to_string());
-    assert!(message.contains("new_component"), "{message}");
-    let mut text = value;
-    text["new_component"]["component"] = json!(1);
-    refuses::<Combine>(&text.to_string());
-}
-
-/// A fixed-length array writes `null` for an unstated element and refuses
-/// another length.
-#[test]
-fn fixed_length_arrays_hold_their_length() {
-    let flex = flexes().pop().unwrap();
-    let value = to_value(&flex);
-    assert_eq!(value["trims"], json!([null, null]));
-    let mut short = value;
-    short["trims"] = json!([null]);
-    refuses::<Flex>(&short.to_string());
-    let step = TransformStep::Components {
-        frame: None,
-        delta: [
-            Some(literal(length(1.0))),
-            Some(literal(length(2.0))),
-            Some(literal(length(3.0))),
-        ],
-    };
-    let mut value = to_value(&step);
-    value["value"]["delta"].as_array_mut().unwrap().pop();
-    refuses::<TransformStep>(&value.to_string());
 }

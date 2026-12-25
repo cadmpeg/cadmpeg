@@ -27,7 +27,6 @@ use crate::design::selection::{
 use crate::document::CadIr;
 use crate::ids::BodyId;
 
-/// A face of the cube other than its bottom.
 fn side(ir: &CadIr) -> usize {
     (bottom(ir) + 1) % ir.geometry.faces.len()
 }
@@ -57,7 +56,6 @@ fn a_split_piece_pick_lies_in_the_split_targets() {
     assert_eq!(ruled(&ir, rule).len(), 1);
 }
 
-/// A pick of the component that `context` reads.
 fn component(context: Option<PickContext>) -> Picked {
     Picked {
         target: PickTarget::Component,
@@ -78,7 +76,6 @@ fn named<O: MemberOrder>(picks: Vec<Picked>) -> Selection<O> {
     }
 }
 
-/// The component under the occurrences `path` steps through.
 fn under<O: MemberOrder>(
     path: &[&str],
     context: fn(OccurrencePath) -> PickContext,
@@ -86,8 +83,6 @@ fn under<O: MemberOrder>(
     named(vec![component(Some(context(occurrence_path(path))))])
 }
 
-/// A piece pick of a split without targets that lies under no participant
-/// gets one finding, from the participant rule alone.
 #[test]
 fn a_piece_pick_under_no_participant_is_reported_once() {
     let split = |piece: &[&str]| {
@@ -169,9 +164,6 @@ fn an_in_context_piece_pick_is_read_through_its_own_place_in_the_assembly() {
     assert_eq!(ruled(&ir, participant).len(), 1);
 }
 
-/// A step's configuration selects a variant of its occurrence, so a piece
-/// lies under a participant by its occurrences alone. A participant with no
-/// occurrence path from a definition leaves every piece unjudged.
 #[test]
 fn a_piece_pick_is_judged_by_its_occurrences_against_every_participant() {
     let split = |piece: Selection<_>| {
@@ -284,7 +276,6 @@ fn a_federation_seed_is_an_element_of_the_knit() {
     assert_eq!(ruled(&ir, rule).len(), 1);
 }
 
-/// `selection` anchored in the state entering its feature.
 fn input<O: MemberOrder>(mut selection: Selection<O>) -> Selection<O> {
     selection.at = Anchor::Input;
     selection
@@ -336,8 +327,6 @@ fn a_break_corner_reads_the_sheet_of_its_state_configuration() {
     };
     with(&mut ir, |_| wall(0.1));
     assert!(ruled(&ir, rule).is_empty());
-    // The current state is the active configuration's, "base", which gives
-    // the wall a thickness longer than every edge of the cube.
     let mut thick = ir.design.features[0].definition.clone();
     thick.operation = wall(100.0);
     ir.design.configurations[0].overrides.features.insert(

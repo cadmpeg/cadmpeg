@@ -3,7 +3,6 @@
 
 use clap::Args;
 
-/// Shared output arguments for record-oriented queries.
 #[derive(Debug, Args)]
 pub(super) struct OutputArgs {
     /// Comma-separated dotted field paths relative to each result; project as TSV.
@@ -15,7 +14,6 @@ pub(super) struct OutputArgs {
 }
 
 impl OutputArgs {
-    /// Resolves command-line output arguments into one output mode.
     pub(super) fn mode(&self) -> Output<'_> {
         if self.json {
             Output::Json
@@ -27,7 +25,6 @@ impl OutputArgs {
     }
 }
 
-/// Record-oriented query output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Output<'a> {
     Pretty,

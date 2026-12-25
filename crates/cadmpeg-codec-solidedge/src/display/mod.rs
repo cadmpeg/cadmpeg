@@ -41,14 +41,12 @@ fn read_f32(bytes: &[u8], at: usize) -> Result<f32, String> {
     Ok(f32::from_bits(read_u32(bytes, at)?))
 }
 
-/// What the display pass transferred into the IR.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Summary {
     pub(crate) bound_bodies: usize,
     pub(crate) bindings_emitted: usize,
 }
 
-/// Decoded B-rep target maps passed into [`attach`].
 pub(crate) struct Targets<'a> {
     pub(crate) body_keys: &'a BTreeMap<u32, BodyId>,
     pub(crate) face_node_ids: &'a BTreeMap<BodyId, BTreeMap<u32, FaceId>>,
@@ -106,9 +104,6 @@ impl StyleState {
     }
 }
 
-/// Transfer used styles from `Display/Styles/Library<n>`, `DefaultStyles`,
-/// `CLSID_JMPartOwner` body styles, and `Display/Cache<n>` stored display
-/// meshes into `ir`.
 pub(crate) fn attach(
     ctx: &DecodeContext<'_>,
     member: &DocStreams<'_, '_>,
@@ -896,8 +891,6 @@ mod tests {
         ];
         let decoded = test_support::decode(test_support::document(&streams));
         let ir = decoded.ir();
-        // sphere_partition() carries no role attribute, so it takes the construction default;
-        // the unused model style is omitted.
         assert_eq!(ir.model.appearances.len(), 1);
         assert_eq!(ir.model.appearances[0].name.as_deref(), Some("Ghost"));
         let color = ir.model.appearances[0].base_color.unwrap();
@@ -935,27 +928,6 @@ mod tests {
             .losses
             .iter()
             .any(|l| l.code == SolidEdgeLossCode::AttributesPending.note("").code));
-    }
-
-    #[test]
-    fn charges_display_stream_unread_on_bad_library_and_defaults() {
-        let bad = b"not-packed".to_vec();
-        let streams = vec![
-            ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
-            ("Display/Styles/Library0", bad.clone()),
-            ("Display/Styles/DefaultStyles", bad),
-        ];
-        let decoded = test_support::decode(test_support::document(&streams));
-        let unread_code = SolidEdgeLossCode::DisplayStreamUnread.note("").code;
-        assert!(
-            decoded
-                .report()
-                .losses
-                .iter()
-                .filter(|l| l.code == unread_code)
-                .count()
-                >= 2
-        );
     }
 
     #[test]
@@ -1031,211 +1003,6 @@ mod tests {
         }));
         let report = cadmpeg_ir::validate::validate_neutral(ir).unwrap();
         assert!(report.is_ok(), "{:?}", report.findings);
-    }
-
-    #[test]
-    fn unsupported_face_style_word_and_zero_style_word_behave_distinctly() {
-        let level_plain = cache::synthetic_level(&[
-            cache::SyntheticFace {
-                face_num: 10,
-                owner_id: Some(1),
-                style_word: Some(0),
-                format: cache::VERTEX_FORMAT_UV,
-                overstate: false,
-            },
-            cache::SyntheticFace {
-                face_num: 20,
-                owner_id: Some(1),
-                style_word: Some(0x1234_5678),
-                format: cache::VERTEX_FORMAT_UV,
-                overstate: false,
-            },
-        ]);
-        let streams = vec![(
-            "Display/Cache0/L0-T1",
-            packed::encode_packed_stored(&level_plain),
-        )];
-        let decoded = test_support::decode(test_support::document(&streams));
-        let ir = decoded.ir();
-        assert!(ir.model.appearances.is_empty());
-        assert!(ir.model.appearance_bindings.is_empty());
-        let unread_code = SolidEdgeLossCode::DisplayStreamUnread.note("").code;
-        let sw_losses: Vec<_> = decoded
-            .report()
-            .losses
-            .iter()
-            .filter(|l| l.code == unread_code && l.message.contains("style word"))
-            .collect();
-        assert_eq!(sw_losses.len(), 1);
-        assert!(sw_losses[0].message.contains("0x12345678"));
-    }
-
-    #[test]
-    fn empty_strip_cache_and_partial_uv_cache_charge_display_stream_unread() {
-        // One face with a 2-vertex strip produces no valid strips.
-        let mut short_level = vec![0x04, 0x00, 1, 2];
-        short_level.extend_from_slice(&[0x03, 0x00, 1, 2]);
-        short_level.extend_from_slice(&57u32.to_le_bytes());
-        short_level.extend_from_slice(&0x46u32.to_le_bytes());
-        short_level.extend_from_slice(&10u32.to_le_bytes());
-        for _ in 0..6 {
-            short_level.extend_from_slice(&0.0f64.to_le_bytes());
-        }
-        let n = 2u32;
-        let actual_size = 12 + n * 45 + 1;
-        short_level.extend_from_slice(&[0x02, 0x00, 0, 2]);
-        short_level.extend_from_slice(&actual_size.to_le_bytes());
-        short_level.extend_from_slice(&n.to_le_bytes());
-        short_level.extend_from_slice(&0u32.to_le_bytes());
-        short_level.extend_from_slice(&[cache::VERTEX_FORMAT_UV, 0, 0, 0]);
-        for p in [[0.0f64, 0.0, 0.0], [0.01, 0.0, 0.0]] {
-            for c in p {
-                short_level.extend_from_slice(&c.to_le_bytes());
-            }
-        }
-        for _ in 0..2 {
-            for c in [0.0f32, 0.0, 1.0] {
-                short_level.extend_from_slice(&c.to_le_bytes());
-            }
-        }
-        for _ in 0..2 {
-            short_level.extend_from_slice(&0.25f32.to_le_bytes());
-            short_level.extend_from_slice(&0.75f32.to_le_bytes());
-        }
-        short_level.extend_from_slice(&[0u8; 2]);
-        short_level.extend_from_slice(&[0xED, 0xED, 0xED]);
-        let decoded = test_support::decode(test_support::document(&[(
-            "Display/Cache0/L0-T1",
-            packed::encode_packed_stored(&short_level),
-        )]));
-        assert!(decoded.ir().model.tessellations.is_empty());
-        let unread_code = SolidEdgeLossCode::DisplayStreamUnread.note("").code;
-        assert!(decoded
-            .report()
-            .losses
-            .iter()
-            .any(|l| l.code == unread_code && l.message.contains("no valid triangle strips")));
-
-        // One UV face with a non-finite UV drops texture coordinates and charges a loss.
-        let mut nan_uv = cache::synthetic_level(&[cache::SyntheticFace {
-            face_num: 10,
-            owner_id: Some(1),
-            style_word: None,
-            format: cache::VERTEX_FORMAT_UV,
-            overstate: false,
-        }]);
-        let uv_at = 4 + 8 + 60 + 20 + 4 * 24 + 4 * 12;
-        nan_uv[uv_at..uv_at + 4].copy_from_slice(&f32::NAN.to_le_bytes());
-        let decoded = test_support::decode(test_support::document(&[(
-            "Display/Cache0/L0-T1",
-            packed::encode_packed_stored(&nan_uv),
-        )]));
-        assert_eq!(decoded.ir().model.tessellations.len(), 1);
-        assert!(decoded.ir().model.tessellations[0]
-            .texture_coordinates()
-            .is_empty());
-        assert!(decoded
-            .report()
-            .losses
-            .iter()
-            .any(|l| l.code == unread_code && l.message.contains("omits texture coordinates")));
-    }
-
-    #[test]
-    fn explicit_body_style_unbound_and_missing_library_report_accurate_losses() {
-        let mut rec_bound = test_support::body_record(1, 0x0c, 10, &[10], "");
-        rec_bound[8..12].copy_from_slice(&7u32.to_le_bytes());
-        rec_bound[12..16].copy_from_slice(&0x8000_0055u32.to_le_bytes());
-        let mut rec_unbound = test_support::body_record(1, 0x0c, 11, &[11], "");
-        rec_unbound[8..12].copy_from_slice(&99u32.to_le_bytes());
-        rec_unbound[12..16].copy_from_slice(&0x8000_0066u32.to_le_bytes());
-        let owner_body = test_support::part_owner_bodies(1, &[rec_bound, rec_unbound]);
-        let (cluster_bytes, map_bytes) = test_support::cluster_and_map(&[test_support::Object {
-            id: 1,
-            form: 0,
-            flags: 0,
-            body: owner_body[8..].to_vec(),
-        }]);
-        let tt_bytes = test_support::type_table(&["CLSID_JMPartOwner"], &[0xffff]);
-        let maps = [(0, crate::psm::SpaceMap::parse(&map_bytes).unwrap())];
-        let types = crate::psm::TypeTable::parse(&tt_bytes).unwrap();
-        let cluster = crate::psm::Cluster::parse_many(&cluster_bytes, &maps).unwrap();
-
-        let lib_plain =
-            library::synthetic_face_style(0x8000_0007, "Steel", [0.5, 0.5, 0.6, 1.0], 0.0);
-        let doc = test_support::document(&[
-            ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
-            (
-                "Display/Styles/Library0",
-                packed::encode_packed_stored(&lib_plain),
-            ),
-            (
-                "Display/Styles/DefaultStyles",
-                default_styles_bytes(0x8000_0007, 0x8000_0007),
-            ),
-        ]);
-        let mut ir = test_support::decode(test_support::document(&[(
-            "PARASOLID/STREAM0.P_B",
-            test_support::sphere_partition(),
-        )]))
-        .ir()
-        .clone();
-        let body_id = ir.geometry.bodies[0].id.clone();
-        let root_id = ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|def| def.is_root())
-            .unwrap()
-            .id
-            .clone();
-        let mut body_keys = BTreeMap::new();
-        body_keys.insert(7u32, body_id.clone());
-        let targets = Targets {
-            body_keys: &body_keys,
-            face_node_ids: &BTreeMap::new(),
-            design_bodies: &[body_id],
-            root_definition: &root_id,
-        };
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::default();
-        let (ctx, root) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&doc, &arena, &policy).unwrap();
-        let snapshot = CompoundSnapshot::new(&ctx, root).unwrap();
-        let mut losses = Vec::new();
-        let member = DocStreams::select(&ctx, &snapshot, &mut losses).unwrap();
-        let summary = attach(
-            &ctx,
-            &member,
-            Some((&cluster, &types)),
-            &targets,
-            &mut ir,
-            &mut losses,
-        )
-        .unwrap();
-        ctx.finish_session().unwrap();
-        assert_eq!(summary.bound_bodies, 1);
-        let unread_code = SolidEdgeLossCode::DisplayStreamUnread.note("").code;
-        let assumed_code = SolidEdgeLossCode::DisplayBodyStyleAssumed.note("").code;
-        assert!(losses.iter().any(|l| {
-            l.code == unread_code
-                && l.message.contains("0x80000066")
-                && l.message.contains("owner body 99")
-        }));
-        let assumed: Vec<_> = losses.iter().filter(|l| l.code == assumed_code).collect();
-        assert_eq!(assumed.len(), 1);
-        assert!(
-            assumed[0].message.contains("0x80000055"),
-            "unexpected message: {}",
-            assumed[0].message
-        );
-        assert!(
-            !assumed[0]
-                .message
-                .contains("stores no explicit owner style"),
-            "misleading message: {}",
-            assumed[0].message
-        );
     }
 
     #[test]

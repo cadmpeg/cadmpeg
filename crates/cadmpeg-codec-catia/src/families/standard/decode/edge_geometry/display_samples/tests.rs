@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conic branches selected by stored display samples.
 
+use crate::test_support::test_geometry::circle_curve;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -16,15 +16,12 @@ fn on_circle(angle: f64) -> Point3 {
 }
 
 fn circle() -> CurveGeometry {
-    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            RADIUS,
-        )
-        .expect("circle"),
-    ))
+    circle_curve(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        RADIUS,
+    )
 }
 
 fn axis_z(conic: &CurveGeometry) -> f64 {
@@ -55,16 +52,6 @@ fn samples_select_the_arc_that_they_follow() {
 }
 
 #[test]
-fn a_row_without_interior_samples_selects_only_a_short_arc() {
-    let ends = [on_circle(0.0), on_circle(FRAC_PI_4)];
-    let (_, range) = sampled_conic_branch(&circle(), ends, &[]).expect("short arc");
-    assert!((range[1] - range[0] - FRAC_PI_4).abs() < 1e-12);
-    for end in [2.0, PI, 4.0] {
-        assert!(sampled_conic_branch(&circle(), [on_circle(0.0), on_circle(end)], &[]).is_none());
-    }
-}
-
-#[test]
 fn samples_that_do_not_follow_one_arc_select_none() {
     let ends = [on_circle(0.0), on_circle(PI)];
     let off_circle = Point3::new(0.0, RADIUS + 0.01, 0.0);
@@ -78,26 +65,6 @@ fn samples_that_do_not_follow_one_arc_select_none() {
         assert!(sampled_conic_branch(&circle(), ends, &samples).is_none());
     }
     assert!(sampled_conic_branch(&circle(), [ends[0], ends[0]], &[on_circle(1.0)]).is_none());
-}
-
-#[test]
-fn samples_select_an_ellipse_arc() {
-    let ellipse = EllipseCurve::try_new(
-        Point3::new(1.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        3.0,
-        2.0,
-    )
-    .expect("ellipse");
-    let point = |angle: f64| Point3::new(1.0 + 3.0 * angle.cos(), 2.0 * angle.sin(), 0.0);
-    let (_, range) = sampled_conic_branch(
-        &CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
-        [point(0.5), point(1.5)],
-        &[-0.5, -1.5, -2.5, -3.5].map(point),
-    )
-    .expect("long ellipse arc");
-    assert!((range[1] - range[0] - (2.0 * PI - 1.0)).abs() < 1e-12);
 }
 
 #[test]

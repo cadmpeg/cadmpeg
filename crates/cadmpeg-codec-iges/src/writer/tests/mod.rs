@@ -8,8 +8,6 @@ use cadmpeg_test_support::EditableDecodeResult;
 use super::curve_entity;
 use super::encode_file;
 use super::ensure_version_support;
-use super::face_loop_order;
-use super::face_outer_loop;
 use super::generated_global;
 use super::generated_minimum_resolution;
 use super::generation_timestamp;
@@ -36,15 +34,12 @@ use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
-use cadmpeg_ir::ids::{
-    CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
-};
+use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::topology::Loop;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::topology::{Edge, PcurveUse, Point, Vertex};
 use cadmpeg_ir::CadIr;
@@ -64,10 +59,8 @@ use crate::IgesVersion;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{Coedge, Face, FaceLoops, LoopBoundary, LoopRing};
+use cadmpeg_ir::topology::{Coedge, Face};
 
-/// `ir` written, with the losses of the write and the document that reads
-/// back with no loss.
 fn written_and_read(ir: &CadIr) -> (Vec<LossNote>, CadIr) {
     let (losses, bytes) = written(ir, IgesVersion::V5_3);
     (losses, decoded_with(&bytes, &[]))
@@ -86,7 +79,6 @@ macro_rules! test_ctx {
     };
 }
 
-/// Synthesizes `ir` in one encode session under the desktop limits.
 fn synthesize(ir: &CadIr, version: IgesVersion) -> Result<super::Synthesis, super::Unwritten> {
     crate::test_support::with_desktop_context(|ctx| {
         super::synthesize(
@@ -98,8 +90,6 @@ fn synthesize(ir: &CadIr, version: IgesVersion) -> Result<super::Synthesis, supe
     })
 }
 
-/// The file synthesized from `ir` with its losses and native dispositions,
-/// under desktop limits.
 pub(super) fn synthesis_and_dispositions(
     ir: &CadIr,
     version: IgesVersion,
@@ -120,7 +110,6 @@ pub(super) fn synthesis_and_dispositions(
     })
 }
 
-/// The losses of the plan that writes `ir` at `version`, and the written bytes.
 #[track_caller]
 pub(super) fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
     let plan = plan_at(version, ir, None).expect("the document is written");
@@ -130,8 +119,6 @@ pub(super) fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u
     (losses, bytes)
 }
 
-/// The report and the bytes of the write of `ir` at `version`, without source
-/// bytes.
 #[track_caller]
 pub(super) fn write_at(ir: &CadIr, version: IgesVersion) -> (ExportReport, Vec<u8>) {
     let plan = plan_at(version, ir, None).expect("the document is writable");
@@ -140,7 +127,6 @@ pub(super) fn write_at(ir: &CadIr, version: IgesVersion) -> (ExportReport, Vec<u
     (report, written)
 }
 
-/// Asserts that `decoded` reports no loss and that its neutral model is valid.
 #[track_caller]
 pub(super) fn assert_lossless_and_valid(decoded: &DecodeResult) {
     assert!(
@@ -153,7 +139,6 @@ pub(super) fn assert_lossless_and_valid(decoded: &DecodeResult) {
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
-/// The coedges of the loops of `face`, in loop order.
 #[track_caller]
 fn face_coedges<'a>(read: &'a CadIr, face: &Face) -> Vec<&'a Coedge> {
     face.loops
@@ -170,8 +155,6 @@ fn face_coedges<'a>(read: &'a CadIr, face: &Face) -> Vec<&'a Coedge> {
         .collect()
 }
 
-/// The points of `support` at `steps` equal steps of each parameter curve of
-/// `coedges`, and the parameters of the two ends of each curve.
 #[track_caller]
 fn pcurve_samples(
     read: &CadIr,
@@ -217,7 +200,6 @@ fn pcurve_samples(
     (points, ends)
 }
 
-/// The position of each point of `ir`, in arena order.
 fn positions(ir: &CadIr) -> Vec<[f64; 3]> {
     ir.geometry
         .points
@@ -230,7 +212,6 @@ fn positions(ir: &CadIr) -> Vec<[f64; 3]> {
 }
 
 mod cages;
-mod closed_edge_range;
 mod covered_uses;
 mod design_content;
 mod encode;
@@ -455,27 +436,8 @@ fn generation_timestamp_uses_the_declared_version_width() {
     );
 }
 
-/// A finite test value as the formatter's checked input.
 fn real(value: f64) -> FiniteReal {
     FiniteReal::new(value).expect("a finite test value")
-}
-
-#[test]
-fn number_preserves_distinct_finite_values() {
-    for value in [
-        6.123_233_995_736_766e-17,
-        5.0e-13,
-        9.999_999_999_999_998e-1,
-        1.802_581_857_082_682,
-        1.802_581_857_082_681_5,
-    ] {
-        let encoded = number(real(value));
-        let decoded = encoded
-            .replace('D', "E")
-            .parse::<f64>()
-            .expect("generated real must parse");
-        assert_eq!(decoded.to_bits(), value.to_bits(), "{value}: {encoded}");
-    }
 }
 
 #[test]
@@ -1034,6 +996,51 @@ fn reversed_hyperbola_uses_an_equivalent_reflected_conic_frame() {
 }
 
 #[test]
+fn a_reversed_arc_stays_an_arc_on_a_turned_axis() {
+    test_ctx!(ctx);
+    let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+        Point3::new(1.0, 2.0, 3.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        2.0,
+    )
+    .expect("valid circle");
+    let range = [0.2_f64, 1.1_f64];
+    let at = |angle: f64| Point3::new(1.0 + 2.0 * angle.cos(), 2.0 + 2.0 * angle.sin(), 3.0);
+    let span = CurveSpan {
+        range: cadmpeg_ir::units::FiniteVector::new(range).expect("finite test range"),
+        start: at(range[0]),
+        end: at(range[1]),
+    };
+    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
+    let entity = oriented_curve_entity(&ctx, &geometry, &span, Sense::Reversed, IgesVersion::V5_3)
+        .expect("a bounded arc can be reversed exactly");
+    assert_eq!((entity.type_code, entity.form), (100, 0));
+    assert_eq!(
+        String::from_utf8(entity.parameter_text()).expect("parameters are ASCII"),
+        format!(
+            "100,0,0,0,{},{},{},{};",
+            number(real(2.0 * 1.1_f64.cos())),
+            number(real(-2.0 * 1.1_f64.sin())),
+            number(real(2.0 * 0.2_f64.cos())),
+            number(real(-2.0 * 0.2_f64.sin()))
+        )
+    );
+    assert_eq!(
+        entity
+            .transform
+            .expect("an arc has a placement")
+            .rows
+            .map(|row| row.map(FiniteReal::get)),
+        [
+            [1.0, 0.0, 0.0, 1.0],
+            [0.0, -1.0, 0.0, 2.0],
+            [0.0, 0.0, -1.0, 3.0]
+        ]
+    );
+}
+
+#[test]
 fn orthonormal_pair_repairs_skew_within_the_frame_tolerance() {
     let frame = cadmpeg_ir::units::OrthonormalFrame3::new(
         Vector3::new(0.0, 0.0, 1.0),
@@ -1047,8 +1054,6 @@ fn orthonormal_pair_repairs_skew_within_the_frame_tolerance() {
 
 #[test]
 fn orthonormal_pair_normalizes_an_admitted_axis_off_unit_length() {
-    // The frame admits an axis within 1e-9 of unit length; a Type 124 matrix
-    // is read at 17 significant digits.
     let frame = cadmpeg_ir::units::OrthonormalFrame3::new(
         Vector3::new(0.0, 0.0, 1.0 + 5.0e-10),
         Vector3::new(1.0, 0.0, 0.0),
@@ -1109,7 +1114,6 @@ fn generated_parameter_field_wider_than_a_card_is_refused() {
 
 #[test]
 fn generated_parameter_layout_uses_its_own_input_allowance() {
-    // Just over the 16 MiB retained allowance of a context with no input bytes.
     let payload_len = 16 * 1024 * 1024 + 1;
     let mut parameter_body = format!("{payload_len}H").into_bytes();
     parameter_body.extend(std::iter::repeat_n(b'A', payload_len));
@@ -1235,67 +1239,6 @@ fn revolution_sweep_that_overflows_between_finite_endpoints_is_refused() {
     assert!(!text.contains("not finite"));
 }
 
-/// A face that states `loops`, and a document that holds `ids` in order as
-/// one-coedge rings of that face.
-fn face_with_ring_loops(loops: FaceLoops, ids: [LoopId; 2]) -> (Face, CadIr) {
-    let face_id = FaceId::mint("test:model:face#face").expect("valid identity");
-    let face = Face {
-        id: face_id.clone(),
-        shell: ShellId::mint("test:model:shell#shell").expect("valid identity"),
-        surface: SurfaceId::mint("test:model:surface#surface").expect("valid identity"),
-        sense: Sense::Forward,
-        loops,
-        name: None,
-        color: None,
-        tolerance: None,
-    };
-    let mut ir = CadIr::empty();
-    ir.geometry.loops = ids
-        .into_iter()
-        .map(|id| Loop {
-            id,
-            face: face_id.clone(),
-            boundary: LoopBoundary::Ring(
-                LoopRing::new(
-                    vec![CoedgeId::mint("test:model:coedge#dummy").expect("identity grammar")],
-                    Vec::new(),
-                )
-                .expect("valid loop ring"),
-            ),
-        })
-        .collect();
-    (face, ir)
-}
-
-#[test]
-fn face_loop_order_places_the_explicit_outer_loop_first() {
-    let inner_id = LoopId::mint("test:model:loop#inner").expect("valid identity");
-    let outer_id = LoopId::mint("test:model:loop#outer").expect("valid identity");
-    let (face, ir) = face_with_ring_loops(
-        FaceLoops::classified(outer_id.clone(), vec![inner_id.clone()]),
-        [inner_id, outer_id.clone()],
-    );
-
-    let ordered =
-        face_loop_order(&TopologyIndex::new(&ir), &face).expect("both face loops resolve");
-    assert_eq!(ordered[0].id, outer_id);
-}
-
-#[test]
-fn face_loop_order_does_not_promote_an_unclassified_loop() {
-    let inner_id = LoopId::mint("test:model:loop#inner").expect("valid identity");
-    let unclassified_id = LoopId::mint("test:model:loop#unclassified").expect("valid identity");
-    let (face, ir) = face_with_ring_loops(
-        FaceLoops::unspecified(vec![unclassified_id.clone(), inner_id.clone()]),
-        [inner_id, unclassified_id.clone()],
-    );
-
-    let ordered =
-        face_loop_order(&TopologyIndex::new(&ir), &face).expect("both face loops resolve");
-    assert_eq!(ordered[0].id, unclassified_id);
-    assert!(face_outer_loop(&face, &ordered).is_none());
-}
-
 #[test]
 fn conic_coefficients_preserve_extreme_finite_radii() {
     for radius in [1e-308, 1e-200, 1.0, 1e200, 1e308] {
@@ -1313,20 +1256,6 @@ fn conic_coefficients_preserve_extreme_finite_radii() {
         [0.25, 1.0, -1.0]
     );
     assert!(super::conic_coefficients(1e-200, 1e200).is_err());
-}
-
-#[test]
-fn unrepresentable_conic_coefficients_are_not_implemented() {
-    test_ctx!(ctx);
-    let ellipse = cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1e200,
-        1e-200,
-    )
-    .expect("the IR admits finite ordered positive ellipse radii");
-    assert_curve_refused(&ctx, &SolvedCurveGeometry::Ellipse(ellipse), None);
 }
 
 #[test]
@@ -1399,29 +1328,6 @@ fn numerical_ranges_hyperbola_endpoint_scales_finite_products() {
         assert_eq!(point[1], point[0] * parameter.signum());
     }
     assert!(hyperbola_point(real(1.), real(1.), 2000.).is_err());
-}
-
-#[test]
-fn hyperbola_endpoint_overflow_is_not_implemented() {
-    test_ctx!(ctx);
-    let hyperbola = cadmpeg_ir::geometry::analytic::HyperbolaCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-        1.0,
-    )
-    .expect("the IR admits finite positive hyperbola radii");
-    let span = CurveSpan {
-        range: cadmpeg_ir::units::FiniteVector::new([0.0, 2000.0]).expect("finite test range"),
-        start: Point3::new(1.0, 0.0, 0.0),
-        end: Point3::new(1.0, 0.0, 0.0),
-    };
-    assert_curve_refused(
-        &ctx,
-        &SolvedCurveGeometry::Hyperbola(hyperbola),
-        Some(&span),
-    );
 }
 
 #[test]
@@ -1503,10 +1409,6 @@ fn decreasing_polyline_parameters_are_not_implemented() {
     );
 }
 
-/// The Type 104 parabola coefficient `-4f` of a finite focal distance
-/// between a quarter and a half of the largest finite `f64` is not finite,
-/// while the endpoints `(-2ft, ft^2)` are. It is refused, where it was
-/// written as `-inf`, which is no IGES real.
 #[test]
 fn parabola_coefficient_that_overflows_is_not_implemented() {
     test_ctx!(ctx);

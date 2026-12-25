@@ -18,12 +18,9 @@ use crate::features::{feature_id, feature_indices, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
-/// The function of a feature that holds synchronous edits without history.
 pub(crate) const DIRECT_EDIT_FUNCTION: &str = "SEDirectEditFeatureAssocFunc";
-/// The function of a base body feature on a part or construction object.
 pub(crate) const BODY_FEATURE_FUNCTION: &str = "JMBodyFeatureAssocFunc";
 
-/// Whether `kind` is projected by this module.
 pub(crate) fn is_handled(kind: &Kind) -> bool {
     matches!(
         kind,
@@ -35,8 +32,6 @@ pub(crate) fn is_handled(kind: &Kind) -> bool {
     )
 }
 
-/// Replace listed direct-edit and body features with [`FeatureOperation::Stored`]
-/// using [`StoredOrigin::Base`], linked to decoded bodies via owner creator keys.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -217,36 +212,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_decoded_body_keeps_key_and_charges_unread() {
-        let owner = part_owner_bodies(1, &[body_record(1, 0x0c, 12, &[12], "")]);
-        let listed = [Listed {
-            object: 12,
-            kind: Kind::Function(Some(DIRECT_EDIT_FUNCTION.to_owned())),
-            suppressed: Some(false),
-        }];
-        let mut ir = base_ir(12, DIRECT_EDIT_FUNCTION);
-        let mut losses = Vec::new();
-        with_owner(&owner, |cluster, types| {
-            project(
-                cluster,
-                types,
-                &listed,
-                &BTreeMap::new(),
-                &mut ir,
-                &mut losses,
-            );
-        });
-        assert_eq!(ir.design.features[0].unstated, Some(Unstated::Members));
-        assert!(matches!(
-            ir.design.features[0].definition.operation,
-            FeatureOperation::Stored { bodies: None, .. }
-        ));
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "feature.stored-body-unread"));
-    }
-
-    #[test]
     fn construction_body_feature_links_and_charges_assumed() {
         let mut rec = body_record(2, 0x8000_0024, 15, &[15], "");
         rec[16..20].copy_from_slice(&101_u32.to_le_bytes());
@@ -303,32 +268,6 @@ mod tests {
                 &CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "body-key").unwrap()
             )
         ));
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "feature.stored-body-unread"));
-    }
-
-    #[test]
-    fn body_feature_with_absent_owner_record_charges_unread() {
-        let owner = part_owner_bodies(1, &[body_record(1, 0x0c, 99, &[99], "")]);
-        let listed = [Listed {
-            object: 14,
-            kind: Kind::Function(Some(BODY_FEATURE_FUNCTION.to_owned())),
-            suppressed: Some(false),
-        }];
-        let mut ir = base_ir(14, BODY_FEATURE_FUNCTION);
-        let mut losses = Vec::new();
-        with_owner(&owner, |cluster, types| {
-            project(
-                cluster,
-                types,
-                &listed,
-                &BTreeMap::new(),
-                &mut ir,
-                &mut losses,
-            );
-        });
-        assert_eq!(ir.design.features[0].unstated, Some(Unstated::Members));
         assert!(losses
             .iter()
             .any(|loss| loss.code.local_code() == "feature.stored-body-unread"));

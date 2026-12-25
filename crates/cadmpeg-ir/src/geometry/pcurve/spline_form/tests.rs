@@ -13,8 +13,6 @@ use crate::geometry::pcurve::{
 use crate::math::Point2;
 use crate::transform::Transform2;
 
-/// Relative distance within which a pcurve and its spline agree at a
-/// parameter.
 const EXACT_FORM_AGREEMENT: f64 = 1e-12;
 
 const MAX_ARCS: u32 = 16;
@@ -25,8 +23,6 @@ fn point(geometry: &PcurveGeometry, parameter: f64) -> Point2 {
         .get()
 }
 
-/// The spline of `geometry` over `range`, which has the point of `geometry` at
-/// each parameter, by the arc of the pcurve where it has one.
 #[track_caller]
 fn assert_nurbs_equals(geometry: &PcurveGeometry, range: [f64; 2]) -> PcurveNurbs {
     let nurbs = geometry

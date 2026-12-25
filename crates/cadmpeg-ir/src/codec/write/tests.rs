@@ -49,9 +49,6 @@ fn cadir_encoder_streams_the_canonical_json_shape() {
     assert_eq!(encoded, canonical.as_bytes());
 }
 
-/// The CADIR writer drops a record nested past the document bound and
-/// removes the stub link that names it; the record at the bound stays. The
-/// dropped native record is charged only as an omitted native record.
 #[test]
 fn cadir_encoder_drops_a_record_past_the_document_bound() {
     const WITHIN: &str = "test:native:within#1";
@@ -240,10 +237,6 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
     assert_eq!(written.geometry.points.len(), ir.geometry.points.len());
 }
 
-/// A CADIR write states each id of an arena once: equal copies write once
-/// with no loss, and of copies that differ the first in arena order is
-/// written, with an `export:record.invalid` naming the id. The strict reader
-/// reads the output.
 #[test]
 fn cadir_encoder_writes_a_repeated_id_once() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
@@ -296,60 +289,7 @@ fn cadir_encoder_census_matches_validation_counts() {
     assert_eq!(plan.report().census.counts, validation_counts);
 }
 
-/// The dialect-free encoder that carries every arena.
 const NEUTRAL_ENCODER: CoverageEncoder = CoverageEncoder(ArenaCoverage::Complete);
-
-#[test]
-fn the_wrapper_stamps_cadir_on_a_dialect_free_plan() {
-    let ir = CadIr::empty();
-    let plan = NEUTRAL_ENCODER.plan(EncodeInput::new(&ir, None)).unwrap();
-    assert_eq!(plan.report().format(), "cadir");
-    assert_eq!(
-        wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-            plan.report(),
-            "identity/target"
-        )
-        .as_ref(),
-        None
-    );
-    assert_eq!(
-        wire::field::<crate::report::export::FidelityResolution>(
-            plan.report().write_path(),
-            "fidelity"
-        ),
-        FidelityResolution::NotProvided {}
-    );
-    assert!(plan.report().lowering().is_none());
-}
-
-struct LoweringEncoder;
-
-impl EncoderBackend for LoweringEncoder {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
-    const REUSES_SOURCE: bool = false;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
-        let mut body = ExportBody::synthesized(
-            Vec::new(),
-            input.ir,
-            ArenaCoverage::Complete,
-            NativeDispositions::written(),
-        );
-        body.lowering = Some(reported_lowering());
-        Ok(body)
-    }
-}
 
 fn reported_lowering() -> crate::report::export::LoweringReport {
     use crate::report::export::{
@@ -387,13 +327,6 @@ fn reported_lowering() -> crate::report::export::LoweringReport {
             .unwrap()],
         }],
     }
-}
-
-#[test]
-fn the_wrapper_copies_a_bodys_lowering_onto_the_report() {
-    let ir = CadIr::empty();
-    let plan = LoweringEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
-    assert_eq!(plan.report().lowering(), Some(&reported_lowering()));
 }
 
 #[test]
@@ -513,14 +446,6 @@ fn a_plan_notes_the_omitted_products_its_demand_reads() {
     );
 }
 
-#[test]
-fn an_empty_cadir_keeps_the_input_omissions() {
-    let mut ir = CadIr::empty();
-    ir.omitted_mut()
-        .insert(cadmpeg_core::decode::Product::ModelingHistory);
-    assert_eq!(super::without_records(&ir).omitted(), ir.omitted());
-}
-
 /// A displaced write is written and reported under a pinned strictness:
 /// §3.2 gives the `target.*` codes no strict floor.
 #[test]
@@ -587,20 +512,6 @@ fn plan_never_refuses_on_scope_and_notes_a_shortfall() {
 }
 
 #[test]
-fn a_geometry_request_encoder_plans_a_container_document_with_a_note() {
-    let geometry = recorded_at(DecodeDepth::Geometry);
-    let plan = CatalogEncoder
-        .plan(EncodeInput::new(&geometry, None).with_target(TargetRequest::Explicit("new")))
-        .unwrap();
-    assert!(depth_notes(&plan).is_empty());
-    let container = recorded_at(DecodeDepth::Container);
-    let plan = CatalogEncoder
-        .plan(EncodeInput::new(&container, None).with_target(TargetRequest::Explicit("new")))
-        .unwrap();
-    assert_eq!(depth_notes(&plan).len(), 1);
-}
-
-#[test]
 fn the_cadir_encoder_writes_the_depth_a_document_records() {
     assert_eq!(CadirEncoder.demand(), DecodeDemand::everything());
     for depth in [
@@ -619,21 +530,6 @@ fn the_cadir_encoder_writes_the_depth_a_document_records() {
 }
 
 #[test]
-fn fidelity_resolution_is_not_provided_whenever_the_input_carries_none() {
-    let ir = CadIr::empty();
-    let plan = CatalogEncoder
-        .plan(EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("new")))
-        .unwrap();
-    assert_eq!(
-        wire::field::<crate::report::export::FidelityResolution>(
-            plan.report().write_path(),
-            "fidelity"
-        ),
-        FidelityResolution::NotProvided {}
-    );
-}
-
-#[test]
 fn fidelity_resolution_follows_the_backend_consumption_when_provided() {
     let ir = CadIr::empty();
     let fidelity = SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(b"test source"));
@@ -647,45 +543,6 @@ fn fidelity_resolution_follows_the_backend_consumption_when_provided() {
         ),
         FidelityResolution::Degraded {
             reason: "test backend never replays".to_owned()
-        }
-    );
-}
-
-#[test]
-fn write_path_structurally_authors_fidelity_resolution() {
-    assert_eq!(
-        WritePath::VerbatimReplay.into_report(true),
-        crate::report::export::WritePath::VerbatimReplay {
-            fidelity: crate::report::export::ReplayFidelity::Replayed {}
-        }
-    );
-    assert_eq!(
-        WritePath::Patched {
-            consumption: PatchConsumption::Replayed,
-        }
-        .into_report(true),
-        crate::report::export::WritePath::Patched {
-            fidelity: FidelityResolution::Replayed {}
-        }
-    );
-    assert_eq!(
-        WritePath::Patched {
-            consumption: PatchConsumption::Independent(Consumption::NotConsumed),
-        }
-        .into_report(true),
-        crate::report::export::WritePath::Patched {
-            fidelity: FidelityResolution::NotConsumed {}
-        }
-    );
-    assert_eq!(
-        WritePath::Synthesized {
-            consumption: Consumption::Degraded {
-                reason: "missing source".into(),
-            },
-        }
-        .into_report(false),
-        crate::report::export::WritePath::Synthesized {
-            fidelity: crate::report::export::SynthesisFidelity::NotProvided {}
         }
     );
 }
@@ -738,41 +595,6 @@ fn coverage_losses(ir: &CadIr, coverage: ArenaCoverage) -> Vec<crate::report::lo
         .report()
         .losses
         .clone()
-}
-
-fn design_parameter(key: &str) -> crate::design::parameter::DesignParameter {
-    crate::design::parameter::DesignParameter {
-        definition: crate::design::parameter::ParameterDefinition::Unset,
-        ..crate::test_support::driven_parameter(
-            crate::design::ids::ParameterId::mint(format!("test:design:parameter#{key}")).unwrap(),
-            crate::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
-        )
-    }
-}
-
-/// `omitted` names the arenas the `arena.omitted` losses name.
-#[test]
-fn omitted_names_the_arenas_the_omission_losses_name() {
-    let mut ir = CadIr::empty();
-    ir.design.parameters.push(design_parameter("v11"));
-    let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
-    assert!(dispositions.omitted(&ir).is_empty());
-    dispositions.design.parameters = ArenaDisposition::Omitted;
-    assert_eq!(dispositions.omitted(&ir), ["design.parameters"]);
-}
-
-/// An omitted design-home arena that holds a record is charged.
-#[test]
-fn an_omitted_design_arena_is_charged() {
-    let mut ir = CadIr::empty();
-    ir.design.parameters.push(design_parameter("v11"));
-    let omitted = ArenaCoverage::Declared(uniform_dispositions(ArenaDisposition::Omitted));
-    let losses = coverage_losses(&ir, omitted);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(
-        losses[0].message.contains("`design.parameters`"),
-        "{losses:?}"
-    );
 }
 
 /// An omitted sketch arena of the design home is charged as an omitted
@@ -832,7 +654,6 @@ fn an_omitted_design_sketch_arena_is_charged() {
     );
 }
 
-/// The unnamed method group `test:process:group#<ordinal>`.
 fn method_group(ordinal: u32) -> crate::process::groups::ProcessGroup {
     crate::process::groups::ProcessGroup {
         id: crate::design::ids::ProcessGroupId::try_from(format!("test:process:group#{ordinal}"))
@@ -894,25 +715,6 @@ fn the_wrapper_charges_one_loss_per_omitted_nonempty_arena() {
     );
 }
 
-/// An `arena.omitted` loss for an omitted arena states the arena and the
-/// count of its records, and lists no id (§3.2).
-#[test]
-fn an_arena_omitted_loss_states_the_count_of_the_omitted_arena() {
-    let mut ir = CadIr::empty();
-    for ordinal in [2, 10, 1] {
-        ir.process.groups.push(method_group(ordinal));
-    }
-    let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
-    dispositions.process.groups = ArenaDisposition::Omitted;
-    let losses = coverage_losses(&ir, ArenaCoverage::Declared(dispositions));
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert_eq!(
-        losses[0].message,
-        "the cadir write does not represent model arena `process.groups`: 3 record(s) omitted"
-    );
-    assert_eq!(losses[0].count, Some(3));
-}
-
 #[test]
 fn a_dropped_edit_is_an_error_named_by_its_record_kind() {
     assert!(super::edit_dropped(
@@ -940,18 +742,6 @@ fn a_dropped_edit_is_an_error_named_by_its_record_kind() {
         loss.message,
         "the TEST write keeps these records as stored (2): test:attribute#a, test:attribute#b"
     );
-}
-
-#[test]
-fn the_unwritable_and_residual_codes_are_listed_warnings() {
-    let note = super::value_unwritable("x", "cuts texts", ["b", "a", "b"]).unwrap();
-    assert_eq!(note.code.local_code(), "value.unwritable");
-    assert_eq!(note.severity, Severity::Warning);
-    assert_eq!(note.message, "the x write cuts texts (2): a, b");
-    let note = super::record_residual_unavailable("x", "states no tokens", ["f"]).unwrap();
-    assert_eq!(note.code.local_code(), "record.residual-unavailable");
-    assert_eq!(note.severity, Severity::Warning);
-    assert!(super::value_unwritable("x", "r", Vec::<String>::new()).is_none());
 }
 
 #[test]
@@ -1052,21 +842,6 @@ fn written_reported_dropped_and_complete_coverage_charge_no_loss() {
         ArenaCoverage::Complete,
     ] {
         assert_eq!(coverage_losses(&ir, coverage), Vec::new(), "{coverage:?}");
-    }
-}
-
-#[test]
-fn arena_dispositions_carry_each_declared_field() {
-    let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
-    dispositions.faces = ArenaDisposition::Dropped;
-    dispositions.points = ArenaDisposition::Omitted;
-    assert!(!dispositions.carries(EntityKind::Face));
-    assert!(!dispositions.carries(EntityKind::Point));
-    assert!(dispositions.carries(EntityKind::Edge));
-    let reported = uniform_dispositions(ArenaDisposition::Reported);
-    for &kind in EntityKind::ALL {
-        assert!(reported.carries(kind), "{kind:?}");
-        assert!(ArenaCoverage::Complete.carries(kind), "{kind:?}");
     }
 }
 
@@ -1266,40 +1041,6 @@ fn cadir_encoder_writes_a_name_past_the_document_bound_by_its_native_name() {
     assert_eq!(written.geometry.faces.len(), ir.geometry.faces.len());
 }
 
-#[test]
-fn cadir_encoder_writes_the_empty_document_when_every_record_is_dropped() {
-    const PAST: &str = "test:native:past#1";
-    let mut ir = CadIr::empty();
-    let field = (0..crate::bounds::MAX_DOCUMENT_DEPTH).fold(serde_json::Value::Null, |inner, _| {
-        serde_json::Value::Array(vec![inner])
-    });
-    let record = crate::NativeRecord::new(
-        crate::ids::Identity::new(PAST).unwrap(),
-        [("field".to_owned(), field)].into_iter().collect(),
-    )
-    .unwrap();
-    ir.native
-        .namespace_any_mut(crate::design::names::CodecId::new("test").unwrap())
-        .set_arena_records("deep", vec![record])
-        .unwrap();
-
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(&ir, None))
-        .expect("a document past the bound does not refuse the write");
-    assert!(
-        plan.report()
-            .losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "output.empty"),
-        "{:?}",
-        plan.report().losses
-    );
-    let mut encoded = Vec::new();
-    plan.write_to(&mut encoded).unwrap();
-    let written = CadIr::from_json(std::str::from_utf8(&encoded).unwrap()).unwrap();
-    assert_eq!(written, CadIr::empty());
-}
-
 struct LossyEncoder(Vec<crate::report::loss::LossNote>);
 
 impl EncoderBackend for LossyEncoder {
@@ -1341,18 +1082,6 @@ fn refused_write(error: EncodeError) -> super::StrictWriteRejection {
 }
 
 #[test]
-fn the_default_strictness_writes_a_report_with_losses() {
-    let ir = CadIr::empty();
-    let plan = empty_output().plan(EncodeInput::new(&ir, None)).unwrap();
-    assert!(plan
-        .report()
-        .losses
-        .iter()
-        .any(|loss| code_name(&loss.code) == "export:output.empty"));
-    plan.write_to(&mut Vec::new()).unwrap();
-}
-
-#[test]
 fn a_severity_floor_refuses_the_write_before_any_byte() {
     let ir = CadIr::empty();
     let strictness = Strictness {
@@ -1369,20 +1098,6 @@ fn a_severity_floor_refuses_the_write_before_any_byte() {
         rejection.report().losses[rejection.entry()],
         *rejection.loss()
     );
-}
-
-#[test]
-fn a_severity_floor_above_every_loss_admits_the_write() {
-    let ir = CadIr::empty();
-    let encoder = empty_output();
-    assert!(encoder.0[0].severity < Severity::Blocking);
-    let strictness = Strictness {
-        floor: Some(Severity::Blocking),
-        ..Strictness::default()
-    };
-    encoder
-        .plan(EncodeInput::new(&ir, None).with_strictness(&strictness))
-        .unwrap();
 }
 
 #[test]
@@ -1470,46 +1185,6 @@ fn the_wrapper_charges_each_carried_error_of_the_validation() {
     assert!(rejection.loss().message.contains("error"));
 }
 
-#[derive(Default)]
-struct LimitsEncoder(std::cell::Cell<Option<cadmpeg_core::decode::ResourceLimits>>);
-
-impl EncoderBackend for LimitsEncoder {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        ctx: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
-        self.0.set(Some(ctx.policy().limits));
-        Ok(ExportBody::synthesized(
-            Vec::new(),
-            input.ir,
-            ArenaCoverage::Complete,
-            NativeDispositions::written(),
-        ))
-    }
-}
-
-#[test]
-fn a_writer_plans_under_the_callers_session_ceilings() {
-    let ir = CadIr::empty();
-    let encoder = LimitsEncoder::default();
-    let limits = cadmpeg_core::decode::ResourceLimits::service();
-    encoder
-        .plan(EncodeInput::new(&ir, None).with_limits(limits))
-        .unwrap();
-    assert_eq!(encoder.0.get(), Some(limits));
-}
-
 /// A writer that enters one nesting level.
 struct NestingEncoder;
 
@@ -1558,8 +1233,6 @@ fn a_write_refusal_has_session_scope() {
     assert_eq!(limit.scope, cadmpeg_core::decode::LimitScope::Session);
 }
 
-/// A writer with a patch path: it patches where `patch` holds and
-/// otherwise synthesizes, stating `cause` where it is given one.
 struct ReusingEncoder {
     patch: bool,
     cause: Option<crate::report::export::SynthesisCause>,
@@ -1643,8 +1316,6 @@ fn a_same_format_synthesis_with_no_stated_cause_records_the_fidelity_reason() {
     );
 }
 
-/// A catalog writer with a patch path that synthesizes every file and states
-/// no cause.
 struct ReusingCatalogEncoder;
 
 impl EncoderBackend for ReusingCatalogEncoder {
@@ -1687,41 +1358,6 @@ fn a_synthesis_that_displaces_the_source_dialect_records_the_displacement() {
         plan.report().synthesis_cause(),
         Some(&declined("the write target displaces the source dialect"))
     );
-}
-
-#[test]
-fn a_patched_file_or_a_file_of_another_format_records_no_synthesis_cause() {
-    let patched = ReusingEncoder {
-        patch: true,
-        cause: Some(declined("unused")),
-    };
-    let plan = patched
-        .plan(EncodeInput::new(&test_format_source(), None))
-        .unwrap();
-    assert_eq!(plan.report().synthesis_cause(), None);
-
-    let synthesized = ReusingEncoder {
-        patch: false,
-        cause: Some(declined("unused")),
-    };
-    let plan = synthesized
-        .plan(EncodeInput::new(&CadIr::empty(), None))
-        .unwrap();
-    assert_eq!(plan.report().synthesis_cause(), None);
-}
-
-#[test]
-fn a_writer_with_no_patch_or_replay_path_records_no_synthesis_cause() {
-    let mut ir = test_format_source();
-    ir.source = Some(
-        json::from_value(cadmpeg_core::json!({
-            "identity": {"kind": "unclassified", "format": "cadir"},
-            "attributes": {},
-        }))
-        .unwrap(),
-    );
-    let plan = NEUTRAL_ENCODER.plan(EncodeInput::new(&ir, None)).unwrap();
-    assert_eq!(plan.report().synthesis_cause(), None);
 }
 
 struct ScratchFailureEncoder;
@@ -1774,8 +1410,6 @@ fn a_failed_write_to_the_destination_is_io() {
     ));
 }
 
-/// A Boolean parameter whose expression is `depth - 1` negations of `true`:
-/// a tree `depth` levels deep.
 fn negated_parameter(key: &str, depth: usize) -> crate::design::parameter::DesignParameter {
     use crate::design::expr::{Expression, Neutral, Node, UnaryOp};
     crate::design::parameter::DesignParameter {

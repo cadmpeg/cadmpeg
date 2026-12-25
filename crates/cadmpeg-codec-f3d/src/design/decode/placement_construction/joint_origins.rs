@@ -7,13 +7,8 @@ use crate::records::feature::scope::{
 };
 use crate::records::placement_construction::DesignPlacementConstruction;
 
-/// Placement versions whose solved matrix states the frame of a `JointOrigin`
-/// scope at any carrier length. A later version states it by its input count.
 const VERSIONS: std::ops::RangeInclusive<u32> = 4..=8;
 
-/// The solved frame of the one placement carrier of a `JointOrigin` scope: a
-/// reference of the scope names the carrier, and the carrier ends with a
-/// reference to the scope.
 pub(crate) fn solved_frame(
     scope: &DesignParameterScope,
     placements: &[DesignPlacementConstruction],
@@ -43,7 +38,6 @@ pub(crate) fn solved_frame(
     })
 }
 
-/// Whether the last bytes of a carrier are one local reference to `scope`.
 fn names_scope(carrier: &DesignPlacementConstruction, scope: u32) -> bool {
     let mut backlink = [0; 11];
     backlink[0] = 1;
@@ -51,7 +45,6 @@ fn names_scope(carrier: &DesignPlacementConstruction, scope: u32) -> bool {
     carrier.base_level.value.as_slice().ends_with(&backlink)
 }
 
-/// Give each `JointOrigin` scope without a frame the frame of its carrier.
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
     placements: &[DesignPlacementConstruction],

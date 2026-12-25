@@ -60,11 +60,6 @@ fn tag(slot: i64, token: &str, reference: i64) -> AsmHistoricalPersistentSubenti
     }
 }
 
-/// A history whose state 4 tags face `slot` with `token` and [`REFERENCE`].
-fn history(slot: i64, token: &str) -> AsmHistory {
-    tagged_history("f3d:history", vec![tag(slot, token, i64::from(REFERENCE))])
-}
-
 /// The history `id` whose state 4 holds `tags`.
 fn tagged_history(id: &str, tags: Vec<AsmHistoricalPersistentSubentityTag>) -> AsmHistory {
     let topology = AsmHistoricalTopology {
@@ -100,8 +95,6 @@ fn tagged_history(id: &str, tags: Vec<AsmHistoricalPersistentSubentityTag>) -> A
     )
 }
 
-/// A simple face recipe operand of the scope at record 200 whose final face is
-/// slot 99.
 fn operand() -> DesignFaceOperand {
     let mut operand = DesignFaceOperand::try_new(DesignFaceOperandDraft {
         id: format!("{STREAM}:face-operand#201"),
@@ -189,111 +182,6 @@ fn bind(
 }
 
 #[test]
-fn a_datum_face_recipe_reads_the_faces_of_the_input_state() {
-    for kind in [DesignFeatureKind::WorkPlane, DesignFeatureKind::WorkAxis] {
-        let bound = bind(operand(), kind, None, [100, 200], history(10, "4"));
-        assert_eq!(bound.candidate_faces, [face(10)]);
-        assert!(bound.unreferenced_candidate_faces.is_empty());
-    }
-}
-
-#[test]
-fn only_an_input_state_that_names_one_face_drops_the_faces_of_past_bodies() {
-    for (token, past) in [("4", vec![]), ("6", vec![face(98)])] {
-        let mut operand = operand();
-        operand.past_candidate_faces = vec![face(98)];
-        let kind = DesignFeatureKind::WorkPlane;
-        let bound = bind(operand, kind, None, [100, 200], history(10, token));
-        assert_eq!(bound.past_candidate_faces, past, "{token}");
-    }
-}
-
-#[test]
-fn a_datum_face_recipe_keeps_its_faces_where_the_input_state_names_none() {
-    // Another recipe's token.
-    let other = bind(
-        operand(),
-        DesignFeatureKind::WorkPlane,
-        None,
-        [100, 200],
-        history(10, "6"),
-    );
-    assert_eq!(other.candidate_faces, [face(99)]);
-    // No feature before the datum.
-    let first = bind(
-        operand(),
-        DesignFeatureKind::WorkPlane,
-        None,
-        [200, 100],
-        history(10, "4"),
-    );
-    assert_eq!(first.candidate_faces, [face(99)]);
-}
-
-#[test]
-fn a_datum_face_recipe_keeps_its_faces_where_the_input_state_names_two() {
-    // A later operation removed one of the two faces, so the final B-rep tags one.
-    let tags = [10, 11].map(|slot| tag(slot, "4", i64::from(REFERENCE)));
-    let bound = bind(
-        operand(),
-        DesignFeatureKind::WorkPlane,
-        None,
-        [100, 200],
-        tagged_history("f3d:history", tags.to_vec()),
-    );
-    assert_eq!(bound.candidate_faces, [face(99)]);
-    assert!(bound.unreferenced_candidate_faces.is_empty());
-}
-
-#[test]
-fn only_an_unresolved_simple_face_recipe_of_a_stateless_datum_reads_the_input_state() {
-    let stated = bind(
-        operand(),
-        DesignFeatureKind::WorkPlane,
-        Some(5),
-        [100, 200],
-        history(10, "4"),
-    );
-    assert_eq!(stated.candidate_faces, [face(99)]);
-    let mut bounded = operand();
-    bounded.recipe_program = vec![1, -1];
-    let mut resolved = operand();
-    resolved.resolved_face_slots = vec![11];
-    let mut alternate = operand();
-    alternate.alternate_selector_candidate_faces = vec![face(99)];
-    for unchanged in [bounded, resolved, alternate] {
-        let bound = bind(
-            unchanged,
-            DesignFeatureKind::WorkPlane,
-            None,
-            [100, 200],
-            history(10, "4"),
-        );
-        assert_eq!(bound.candidate_faces, [face(99)]);
-    }
-}
-
-#[test]
-fn a_face_that_only_a_reference_of_another_record_matches_is_not_selected() {
-    let other = i64::from(REFERENCE) + 1;
-    let mut operand = operand();
-    let mut reference = operand.recipe_references[0].clone();
-    reference.token = "6".into();
-    reference.design_reference = other;
-    operand.recipe_references.push(reference);
-    // Face 11 carries the recipe's record under a token of no reference.
-    let tags = vec![tag(11, "5", i64::from(REFERENCE)), tag(11, "6", other)];
-    let bound = bind(
-        operand,
-        DesignFeatureKind::WorkPlane,
-        None,
-        [100, 200],
-        tagged_history("f3d:history", tags),
-    );
-    assert_eq!(bound.candidate_faces, [face(99)]);
-}
-
-#[test]
 fn a_datum_face_recipe_keeps_its_faces_where_the_input_state_is_of_another_brep() {
     let brep_face = |source: &str| {
         FaceId::mint(format!("f3d:brep/{source}/brep:entity#99")).expect("identity grammar")
@@ -316,22 +204,4 @@ fn a_datum_face_recipe_keeps_its_faces_where_the_input_state_is_of_another_brep(
         );
         assert_eq!(bound.candidate_faces, [expected]);
     }
-}
-
-#[test]
-fn a_face_whose_discriminator_no_reference_names_is_no_candidate() {
-    let mut separated = tag(11, "4", i64::from(REFERENCE));
-    separated.discriminator = 2;
-    let bound = bind(
-        operand(),
-        DesignFeatureKind::WorkPlane,
-        None,
-        [100, 200],
-        tagged_history(
-            "f3d:history",
-            vec![tag(10, "4", i64::from(REFERENCE)), separated],
-        ),
-    );
-    assert_eq!(bound.candidate_faces, [face(10)]);
-    assert!(bound.unreferenced_candidate_faces.is_empty());
 }

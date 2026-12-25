@@ -11,18 +11,11 @@ use cadmpeg_ir::design::ops::sketch::{Operand, Planar, SketchRelation};
 
 use super::{curve_of, StoredConstraint, StoredOperand, View};
 
-/// The two relations of a perpendicularity at the ends of two curves.
 pub(super) struct AtEnds {
-    /// The two curves are perpendicular.
     pub(super) curves: SketchRelation<Planar>,
-    /// The two ends coincide.
     pub(super) ends: SketchRelation<Planar>,
 }
 
-/// The relations of `stored`, where it is a perpendicularity at an end of
-/// one line and an end of another line or of a circular arc. A line is
-/// perpendicular to an arc at a point of it where the line passes through the
-/// center.
 pub(super) fn at_ends(view: &View<'_>, stored: &StoredConstraint) -> Option<AtEnds> {
     let (Some(10), [first, second]) = (stored.code, stored.operands.as_slice()) else {
         return None;
@@ -47,7 +40,6 @@ pub(super) fn at_ends(view: &View<'_>, stored: &StoredConstraint) -> Option<AtEn
     })
 }
 
-/// The curve that `operand` names an end of, and the point at that end.
 fn end(view: &View<'_>, operand: &StoredOperand) -> Option<(SketchEntityId, SketchEntityId)> {
     if !matches!(operand.position, 1 | 2) {
         return None;

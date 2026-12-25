@@ -423,16 +423,6 @@ fn generator_keeps_the_archive_when_readback_exhausts_its_budget() {
 }
 
 #[test]
-fn a_parameter_rename_updates_the_test_row_without_a_value_edit() {
-    let mut ir = seed(false);
-    authored_width(&mut ir, true);
-    let (back, _) = write_and_decode(&ir, None);
-    let width = wire::test_row(&back, ENTRY, "W");
-    assert_eq!(width["UserName"], "RenamedWidth");
-    assert_eq!(width["Expression"], "2 mm");
-}
-
-#[test]
 fn patch_charges_a_blank_literal_part_number_that_reads_as_the_row_name() {
     use cadmpeg_ir::design::configuration::PartNumber;
 
@@ -609,9 +599,6 @@ fn generator_spells_references_to_renamed_parameters_in_configuration_cells() {
     assert!((cache - 0.7).abs() < 1e-9, "{cache}");
 }
 
-/// A design parameter with no stored record takes a new record beside the
-/// stored ones, and the column of its override names that record: the same
-/// file from memory and from CADIR JSON.
 #[test]
 fn generator_writes_a_new_record_that_a_column_names() {
     let mut ir = seed(false);

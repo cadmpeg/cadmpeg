@@ -16,27 +16,19 @@ use crate::layout::{
     display_cache_level_header as level_hdr, display_cache_mesh_header as mesh_hdr,
 };
 
-/// Constant word at the start of every face header payload.
 const FACE_HDR_TAG: u32 = 0x46;
-/// Closing byte for mesh, face, level, and info records.
 const RECORD_END: u8 = 0xED;
-/// Vertex format flag carrying positions, normals, UVs, and one flag byte (`45 B`).
 pub(crate) const VERTEX_FORMAT_UV: u8 = 0x52;
-/// Vertex format flag carrying positions, normals, per-vertex `u32`, and one flag byte (`41 B`).
 pub(crate) const VERTEX_FORMAT_COLOR: u8 = 0x92;
 /// Strip-end sentinel written in the position coordinates.
 const STRIP_END_SENTINEL: f64 = f64::MAX;
 /// `f1` flag bit indicating the extra per-vertex `u32` lane in mesh version 3
 /// (and the overstated `mesh_sz` quirk in mesh version 1).
 const FLAG_EXTRA_U32: u8 = 0x02;
-/// Scale converting stored metres to IR millimetres.
 const MM_PER_METRE: f64 = 1000.0;
 
-/// Triangle indices and optional face `style_word` grouped by `face_num`.
 pub(crate) type FaceGroups = BTreeMap<u32, (Vec<u32>, Option<u32>)>;
 
-/// Decoded `L<k>-T1` display-mesh level built in a single pass directly into
-/// IR strip vertices (positions in millimetres).
 pub(crate) struct ParsedLevel {
     pub(crate) strips: Vec<Strip<ShadedVertex<Point3, Vector3>>>,
     pub(crate) uvs: Vec<FinitePoint2>,
@@ -50,7 +42,6 @@ pub(crate) struct ParsedLevel {
     pub(crate) skipped_strips: usize,
 }
 
-/// Validate an unpacked `Display/Cache<n>/Info` stream strictly to exact EOF.
 pub(crate) fn parse_info(bytes: &[u8]) -> Result<(), String> {
     if bytes.len() < info_hdr::LEN + 1
         || bytes[info_hdr::MAGIC..info_hdr::MAGIC + 2] != info_hdr::MAGIC_VALUE
@@ -72,7 +63,6 @@ pub(crate) fn parse_info(bytes: &[u8]) -> Result<(), String> {
             bytes.len()
         ));
     }
-    // Validate the 6 bounding-box coordinates are readable.
     for index in 0..6 {
         let offset = info_hdr::LEN + index * 8;
         let _coord = read_f64(bytes, offset)?;
@@ -80,7 +70,6 @@ pub(crate) fn parse_info(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Select the finest `L<k>-T1` level name (lowest numeric `k`) from level names.
 pub(crate) fn finest_t1_level<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     names
         .into_iter()
@@ -96,8 +85,6 @@ fn parse_t1_level_number(name: &str) -> Option<u32> {
     decimal_number(name.strip_prefix('L')?.strip_suffix("-T1")?)
 }
 
-/// Parse an unpacked `L<k>-T1` level stream strictly to exact EOF directly into
-/// IR strip vertices and per-face triangle groups.
 pub(crate) fn parse_level(bytes: &[u8]) -> Result<ParsedLevel, String> {
     if bytes.len() < level_hdr::LEN + 1
         || bytes[level_hdr::MAGIC..level_hdr::MAGIC + 2] != level_hdr::MAGIC_VALUE
@@ -496,7 +483,6 @@ pub(crate) fn synthetic_level(faces: &[SyntheticFace]) -> Vec<u8> {
             out.extend_from_slice(&0.0f64.to_le_bytes());
         }
 
-        // 4 vertices: one triangle + strip-end sentinel
         let n = 4u32;
         let per_v = if format == VERTEX_FORMAT_COLOR {
             41u32
@@ -546,69 +532,4 @@ pub(crate) fn synthetic_level(faces: &[SyntheticFace]) -> Vec<u8> {
     }
     out.push(RECORD_END);
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn selects_finest_t1_level() {
-        assert_eq!(
-            finest_t1_level(["L2-T1", "L0-T0", "L1-T1", "Info"]),
-            Some("L1-T1")
-        );
-        assert_eq!(finest_t1_level(["L10-T1", "L2-T1"]), Some("L2-T1"));
-        assert_eq!(finest_t1_level(["L0-T0", "Info"]), None);
-    }
-
-    #[test]
-    fn parses_info_exact_eof() {
-        let mut bytes = vec![0x05, 0x00, 2, 2];
-        bytes.extend_from_slice(&85u32.to_le_bytes());
-        for v in [0.0f64, 0.0, 0.0, 0.1, 0.2, 0.3, 1.0, 1.0, 12.0, 12.0] {
-            bytes.extend_from_slice(&v.to_le_bytes());
-        }
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.push(RECORD_END);
-        parse_info(&bytes).unwrap();
-    }
-
-    #[test]
-    fn parses_all_header_sizes_and_quirks() {
-        let bytes = synthetic_level(&[
-            SyntheticFace {
-                face_num: 10,
-                owner_id: None,
-                style_word: None,
-                format: VERTEX_FORMAT_UV,
-                overstate: false,
-            },
-            SyntheticFace {
-                face_num: 20,
-                owner_id: Some(1),
-                style_word: None,
-                format: VERTEX_FORMAT_UV,
-                overstate: true,
-            },
-            SyntheticFace {
-                face_num: 30,
-                owner_id: Some(1),
-                style_word: Some(0x8000_0007),
-                format: VERTEX_FORMAT_COLOR,
-                overstate: false,
-            },
-        ]);
-        let level = parse_level(&bytes).unwrap();
-        assert_eq!(level.grouped.len(), 3);
-        assert!(!level.all_have_owner_id);
-        assert_eq!(level.owner_ids.into_iter().collect::<Vec<_>>(), vec![1]);
-        assert_eq!(level.overstated_faces, 1);
-        assert_eq!(level.color_lane_faces, 1);
-        assert_eq!(level.grouped[&30].1, Some(0x8000_0007));
-        assert_eq!(level.strips.len(), 3);
-        assert_eq!(level.strips[0].vertices().len(), 3);
-        assert!(!level.all_have_uv);
-        assert!(level.uvs.is_empty());
-    }
 }

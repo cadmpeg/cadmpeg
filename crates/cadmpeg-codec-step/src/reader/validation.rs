@@ -28,7 +28,6 @@ use super::topology::TopologyData;
 use super::StageOutcome;
 use super::{RecordExt, ValueExt};
 
-/// The quantity that one validation item states, before unit scaling.
 #[derive(Clone, Copy)]
 enum Stated {
     Volume(f64),
@@ -118,8 +117,6 @@ pub(super) fn decode(
     let mut typed = HashSet::new();
     let mut validation_points = BTreeSet::new();
     let mut validation_representations = BTreeSet::new();
-    // An item reads the same in every property that lists it, so an item
-    // given up once is not read again.
     let mut given_up_items = BTreeSet::new();
     let mut unsupported_points = BTreeMap::new();
 
@@ -170,8 +167,6 @@ pub(super) fn decode(
                 let why = StepLossCode::ValidationItemUnsupported.note(format!(
                     "geometric validation property #{property_id} has unsupported item #{item_id}"
                 ));
-                // A point stays in the document where another record
-                // references it; it is given up when it is removed below.
                 if item.partial("CARTESIAN_POINT").is_some() {
                     unsupported_points.insert(item_id, why);
                 } else {
@@ -267,11 +262,6 @@ pub(super) fn decode(
     })
 }
 
-/// The representation items that identify the geometry of each shape
-/// aspect: the items of a `SHAPE_DEFINITION_REPRESENTATION` whose
-/// definition is a property of the aspect, and the identified items of a
-/// `GEOMETRIC_ITEM_SPECIFIC_USAGE` or `ITEM_IDENTIFIED_REPRESENTATION_USAGE`
-/// whose definition is the aspect.
 fn aspect_items(
     exchange: &Exchange,
     property_definitions: &BTreeMap<u64, u64>,
@@ -324,8 +314,6 @@ fn aspect_items(
     items
 }
 
-/// The items that an item usage identifies: one item, a list of items, or a
-/// typed aggregate of them such as `SET_REPRESENTATION_ITEM((#1,#2))`.
 fn identified_items(value: &Value) -> Option<Vec<u64>> {
     let items = |value: &Value| match value {
         Value::Reference(item) => Some(vec![*item]),
@@ -338,7 +326,6 @@ fn identified_items(value: &Value) -> Option<Vec<u64>> {
     }
 }
 
-/// The bodies that the property definition `definition` names.
 fn resolve_target(
     definition: u64,
     exchange: &Exchange,
@@ -385,8 +372,6 @@ fn resolve_target(
     }
 }
 
-/// The quantity that the validation item `record` names, before unit
-/// scaling, or `None` when its name and value name no carried quantity.
 fn stated(
     id: u64,
     record: &RawRecord,
@@ -437,7 +422,6 @@ fn stated(
     }
 }
 
-/// The `name` of a representation item, simple or complex.
 fn item_name(record: &RawRecord) -> Option<&Value> {
     [
         "REPRESENTATION_ITEM",
@@ -449,8 +433,6 @@ fn item_name(record: &RawRecord) -> Option<&Value> {
     .and_then(|partial| partial.parameters.first())
 }
 
-/// The quantity in millimetre units: lengths scale by the context length
-/// unit, areas and volumes by their measure unit.
 fn scaled(
     stated: Stated,
     id: u64,

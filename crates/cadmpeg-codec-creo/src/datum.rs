@@ -20,10 +20,8 @@ const EPS_DATUM_COORDINATE_AGREEMENT: f64 = 1.0e-9;
 use crate::axis::Axis;
 use cadmpeg_ir::scalar::FiniteReal;
 
-/// An axis-aligned model-space datum plane with equation `x_axis = offset`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DatumPlane {
-    /// Axis normal to the plane.
     pub(crate) axis: Axis,
     /// Constant coordinate along the normal axis.
     offset: FiniteReal,
@@ -39,7 +37,6 @@ impl DatumPlane {
     pub(crate) fn offset(self) -> f64 {
         self.offset.get()
     }
-    /// The positive unit basis vector normal to the plane.
     pub(crate) fn normal(self) -> [f64; 3] {
         match self.axis {
             Axis::X => [1.0, 0.0, 0.0],
@@ -49,12 +46,9 @@ impl DatumPlane {
     }
 }
 
-/// Source identity and outline for one decoded `ActDatums` plane.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DatumPlaneRecord {
-    /// The row's `geom_id`, joined by nested `ref_planes.plane_id` fields.
     pub(crate) id: u32,
-    /// Modeling feature identifier from the owning `srf_array.feat_id`.
     pub(crate) feature_id: u32,
     /// Plane defined by the shared outline coordinate.
     plane: DatumPlane,
@@ -62,7 +56,6 @@ pub(crate) struct DatumPlaneRecord {
     opposite_offset: FiniteReal,
     /// Corner coordinates on the remaining axes, in XYZ order.
     in_plane_corners: [[Option<FiniteReal>; 2]; 2],
-    /// Byte offset of the row's `geom_id` field in the original stream.
     pub(crate) offset_in_payload: usize,
 }
 
@@ -105,7 +98,6 @@ impl DatumPlaneRecord {
     pub(crate) fn plane(&self) -> DatumPlane {
         self.plane
     }
-    /// The two outline corners in model-space XYZ.
     pub(crate) fn corners(&self) -> [[Option<f64>; 3]; 2] {
         let [u, v] = self.plane.axis.complement().map(Axis::index);
         let offsets = [self.plane.offset(), self.opposite_offset.get()];
@@ -119,29 +111,16 @@ impl DatumPlaneRecord {
     }
 }
 
-/// A complete model-space cylinder stored in an `ActDatums` `srf_array` row.
-///
-/// Active datum geometry uses a bounded type-24 envelope in the `ActDatums`
-/// namespace. The native topology can reference these rows as face surfaces,
-/// so their source namespace and orientation must survive the container scan
-/// instead of being inferred later from visible rows.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DatumCylinder {
-    /// The row's `geom_id` in the `ActDatums` surface namespace.
     pub(crate) id: u32,
-    /// Modeling feature identifier from the owning `srf_array.feat_id`.
     pub(crate) feature_id: u32,
     /// Native row orientation: `true` when the row stores `0xf6`.
     pub(crate) reversed: bool,
-    /// Complete model-space cylinder carrier decoded from the row body.
     pub(crate) frame: PositionalCylinderFrame,
-    /// Byte offset of the row's `geom_id` field in the original stream.
     pub(crate) offset_in_payload: usize,
 }
 
-/// Decode datum rows whose outline corners share one coordinate.
-///
-/// This promotion applies only to model-space `ActDatums` outlines.
 pub(crate) fn planes(payload: &[u8]) -> Vec<DatumPlaneRecord> {
     let rows = crate::surface::counted_row_bounds(payload);
     let cache = scalar::ScalarCache::from_section(payload);
@@ -162,12 +141,6 @@ pub(crate) fn planes(payload: &[u8]) -> Vec<DatumPlaneRecord> {
     planes
 }
 
-/// Decode complete cylinder carriers from active-datum surface rows.
-///
-/// A row is promoted only when its identifier and parameter body are unique in
-/// the namespace and one complete, valid positional or active-envelope frame
-/// is proved. This keeps unrelated scalar-shaped bytes and ambiguous duplicate
-/// rows out of the native surface join.
 pub(crate) fn cylinders(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -376,7 +349,6 @@ fn positional_plane(
     })()
 }
 
-/// Decode a named datum from its matching outline coordinates.
 pub(crate) fn named_plane(payload: &[u8]) -> Option<DatumPlaneRecord> {
     let marker = b"outline\0\xf9\x02\x03";
     let packed = crate::surface::packed_reading_chosen(payload);
@@ -518,13 +490,6 @@ struct DatumSlot<'a> {
     token: &'a [u8],
 }
 
-/// Decode one datum-slot token at `offset`, returning its value (`None` for
-/// the seven-byte valueless sentinels) and the offset past the token; a `None`
-/// return aborts the walk.
-///
-/// - `18`/`0f`/`e6`: a one-byte zero marker.
-/// - `45`/`5c`: a seven-byte token whose numeric value is unresolved.
-/// - other tokens: a coordinate in the bounded datum-outline lane.
 fn decode_datum_slot(
     data: &[u8],
     offset: usize,

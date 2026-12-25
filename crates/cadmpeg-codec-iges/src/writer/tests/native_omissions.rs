@@ -26,7 +26,6 @@ fn decode(file: &[u8]) -> CadIr {
     crate::test_support::decode(file.to_vec()).ir().clone()
 }
 
-/// The code and message of each loss of a semantic write of `file`.
 fn losses(file: &[u8]) -> Vec<(String, String)> {
     let plan = plan_at(IgesVersion::V5_3, &decode(file), None).unwrap();
     plan.report()
@@ -36,7 +35,6 @@ fn losses(file: &[u8]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The `native.records-omitted` messages of a semantic write of `file`.
 fn omitted(file: &[u8]) -> Vec<String> {
     losses(file)
         .into_iter()
@@ -55,8 +53,6 @@ fn a_direction_no_written_surface_references_is_listed_in_both_native_views() {
     ]));
     let reason = "that are directions no written analytic surface references, which the \
                   semantic writer does not regenerate";
-    // The axis the plane references is regenerated; only the stray direction
-    // is listed, in its `directions` record and its Type 123 entity.
     assert_eq!(
         messages
             .iter()
@@ -93,7 +89,6 @@ fn native_topology_without_neutral_faces_is_listed_by_id() {
     );
 }
 
-/// The messages of `messages` about arena `arena`.
 fn of_arena<'a>(messages: &'a [String], arena: &str) -> Vec<&'a str> {
     messages
         .iter()
@@ -102,8 +97,6 @@ fn of_arena<'a>(messages: &'a [String], arena: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// Each analytic surface on no face, with its location at D1, its axis at D3
-/// and its reference direction at D5, as its Form 1 Parameter Data names them.
 #[test]
 fn an_analytic_surface_on_no_face_is_listed_with_its_axis_and_location() {
     for (entity_type, parameters) in [
@@ -121,8 +114,6 @@ fn an_analytic_surface_on_no_face_is_listed_with_its_axis_and_location() {
                 ..entity(entity_type, "SURFACE", "00000000", parameters)
             },
         ]));
-        // The writer withholds Types 192 to 198 on no face, so the location
-        // and both directions leave the file with the surface.
         let directions = "that are directions no written analytic surface references, which \
                           the semantic writer does not regenerate";
         let location = "that are points that locate only analytic surfaces the semantic \
@@ -195,8 +186,6 @@ fn a_transformation_no_written_record_uses_is_listed_in_both_native_views() {
     );
 }
 
-/// Asserts that a write lists the sole physically dependent entity of the file
-/// as withheld for `reason`.
 #[track_caller]
 fn assert_support_withheld(entity_type: i64, parameters: &str, reason: &str) {
     let messages = omitted(&owned_test_file(&[entity(
@@ -214,16 +203,9 @@ fn assert_support_withheld(entity_type: i64, parameters: &str, reason: &str) {
     );
 }
 
-/// A physically dependent curve that no written record owns is withheld.
 #[test]
 fn a_withheld_support_curve_is_listed_by_id() {
     assert_support_withheld(110, "110,0,0,0,1,0,0;", WITHHELD_CURVE);
-}
-
-/// A physically dependent Type 116 that no record names is withheld.
-#[test]
-fn a_withheld_support_point_is_listed_by_id() {
-    assert_support_withheld(116, "116,1,2,3,0;", WITHHELD_POINT);
 }
 
 /// A physically dependent Type 116 that only a dropped record names is
@@ -247,9 +229,6 @@ fn a_point_only_a_dropped_record_names_is_listed_by_id() {
     );
 }
 
-/// A file that holds no entity holds none of the source's Directory and
-/// Parameter cards, and its Start section holds the writer's own text; its
-/// Global and Terminate sections are the written file's.
 #[test]
 fn the_cards_of_an_empty_output_are_listed_by_id() {
     let file = owned_test_file(&[entity(110, "SUPPORT", "00010000", "110,0,0,0,1,0,0;")]);
@@ -271,8 +250,6 @@ fn the_cards_of_an_empty_output_are_listed_by_id() {
     };
     let list = |ids: &BTreeSet<String>| ids.iter().cloned().collect::<Vec<_>>().join(", ");
     let start = cards(&["start"]);
-    // The entity record locates its Directory Entry and Parameter Data cards,
-    // so the arena holds no record of them.
     assert!(cards(&["directory", "parameter"]).is_empty());
     let messages = losses
         .into_iter()

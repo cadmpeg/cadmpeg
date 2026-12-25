@@ -15,7 +15,7 @@ use cadmpeg_ir::scalar::{Angle, NonZeroAngle};
 use cadmpeg_ir::Exactness;
 
 use super::body::{output, Source};
-use super::extrude::{body_form, plane, profile, targets};
+use super::extrude::{body_form, plane, profile, profile_place, targets};
 use super::read::Read;
 use crate::loss::F3dLossCode;
 use crate::records::feature::path_features::{DesignRevolveConstruction, DesignRevolveTravel};
@@ -30,7 +30,7 @@ pub(super) fn revolve(
     stored: &DesignRevolveConstruction,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
-    let profile = profile(source);
+    let mut profile = profile(source);
     let axis = source.group(DesignOperandRole::ROLE_0X21);
     let mut line = ConstructionInput::coincident(source.members(axis, "the axis selection"));
     let selected = source.scope.swept_selection.as_ref();
@@ -41,7 +41,6 @@ pub(super) fn revolve(
         None => source.unstated("the axis"),
         Some(value) => {
             line.reversed = opposes(&line, value, source.read).then_some(true);
-            // The side of the profile directs the axis.
             if !stored.turns_full() {
                 let exactness = match sense {
                     Some(_) => Exactness::Inferred,
@@ -63,6 +62,7 @@ pub(super) fn revolve(
             }
         }
     }
+    profile_place::state_revolve(&mut profile, &mut line, &mut native_options, source);
     let span = span(stored, &mut native_options, source);
     let body = body_form(stored.solid);
     let targets = targets(stored.operation, source);
@@ -117,7 +117,6 @@ fn assume_sense(
     );
 }
 
-/// Whether `axis` points against the one line that `line` selects.
 fn opposes(line: &ConstructionInput, axis: &AxisValue, read: &Read<'_>) -> bool {
     const EPS_AXIS_OPPOSED: f64 = 1e-9;
     let Some(InputReference::Picks(selection)) = &line.reference else {
@@ -189,7 +188,6 @@ fn span(
     Span::between(start, end)
 }
 
-/// Charge the work plane that the sole member of `group` names.
 fn assume_work_plane(group: Option<&DesignConstructionOperandGroup>, source: &mut Source<'_>) {
     let work_plane = group
         .and_then(|group| group.members().first())

@@ -3,8 +3,6 @@
 //! each restate a few records of one of them: a stored history of one
 //! design.
 
-use std::time::Instant;
-
 use cadmpeg_core::decode::DecodePolicy;
 
 use super::super::{widen_measuring, Measured};
@@ -23,11 +21,6 @@ use crate::topology::Coedge;
 use crate::units::FinitePoint3;
 use crate::validate::design::fixture::{document, id};
 
-/// The design fixture with `bodies` cubes in its current state, and
-/// `evaluations` stored states: the last on the current state, each other on
-/// the next. Evaluation `k` restates the first point of cube `k % bodies`,
-/// moved by (-0.02, -0.02, -0.02): off the ends and the lines of the three
-/// edges at that corner.
 pub(super) fn history(bodies: usize, evaluations: usize) -> CadIr {
     let mut ir = document();
     let cube = std::mem::take(&mut ir.geometry);
@@ -95,10 +88,6 @@ fn widened(mut ir: CadIr, measured: Measured) -> (CadIr, Annotations, Vec<LossNo
 
 #[test]
 fn measuring_the_region_of_each_stored_state_widens_as_measuring_it_whole() {
-    // Six chained evaluations over three cubes, each restating a moved
-    // corner; besides, `step-2` removes an edge of cube 1 and restates
-    // nothing, and `step-4` also restates the line of cube 2's first edge
-    // moved 0.05 along -z.
     let mut ir = history(3, 6);
     let edge = ir
         .geometry
@@ -142,8 +131,6 @@ fn measuring_the_region_of_each_stored_state_widens_as_measuring_it_whole() {
 
 #[test]
 fn a_state_whose_chain_of_bases_does_not_resolve_is_charged_and_the_others_are_measured() {
-    // Three chained evaluations over three cubes, each restating a moved
-    // corner; `step-0`'s base names no evaluation.
     let mut ir = history(3, 3);
     let missing = id("evaluation", "missing");
     ir.design.evaluations[0].content.as_mut().unwrap().base = StateBase::Evaluation(missing);
@@ -176,11 +163,6 @@ fn a_state_whose_chain_of_bases_does_not_resolve_is_charged_and_the_others_are_m
 
 #[test]
 fn a_state_on_a_settled_base_widens_nothing_outside_its_delta_region() {
-    // `after-extrude`, on the current state, moves corner 0 off its three
-    // edges, corner 1 along edge 0 toward corner 0, and corner 2 along edge 1
-    // toward corner 1; measured until a measure widens nothing, it widens all
-    // three. `a-chained`, based on it, changes no record: its resolved state
-    // widens nothing, measured whole or over its delta's region.
     let mut ir = document();
     let points = super::chained_corner_points(&ir);
     let base = &mut ir.design.evaluations[0];
@@ -211,16 +193,6 @@ fn a_state_on_a_settled_base_widens_nothing_outside_its_delta_region() {
 
 #[test]
 fn measuring_the_changed_vertices_of_each_state_of_one_body_widens_as_measuring_it_whole() {
-    // One cube, whose bottom face carries a line pcurve per coedge, and six
-    // chained evaluations, the last on the current state. `step-5` adds a
-    // plane, which no face uses, 0.03 below the bottom face; `step-4`
-    // restates a bottom pcurve with the image of another; `step-3` removes
-    // another bottom coedge; `step-2` moves a top corner off its three edges;
-    // `step-1` puts the bottom face on the added plane, off the bottom
-    // corners; `step-0` moves the added plane to 0.05 below. The corner at
-    // (0, 0, 10) lies in the middle of its vertical edge's line: that range
-    // is off, so the corner keeps its tolerance, although its other two
-    // edges, which `step-2` compares again, miss it.
     let (cube, _) =
         super::cube_with_face_pcurves(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
     let mut ir = document();
@@ -344,39 +316,4 @@ fn measuring_the_changed_vertices_of_each_state_of_one_body_widens_as_measuring_
         whole.2
     );
     assert_eq!(region, whole);
-}
-
-/// Prints the time of the vertex tolerance pass on stored histories of
-/// growing size.
-#[test]
-#[ignore = "timing probe: cargo test -p cadmpeg-ir --lib -- --ignored --nocapture stored_history_widening_cost"]
-fn stored_history_widening_cost() {
-    for bodies in [16, 64] {
-        for evaluations in [16, 64] {
-            let mut times = Vec::new();
-            for measured in [Measured::Region, Measured::Whole] {
-                let mut ir = history(bodies, evaluations);
-                let mut annotations = Annotations::default();
-                let started = Instant::now();
-                let losses = widen_measuring(
-                    &mut ir,
-                    &mut annotations,
-                    &DecodePolicy::default(),
-                    measured,
-                );
-                times.push(started.elapsed().as_secs_f64() * 1e3);
-                assert!(!losses.is_empty());
-            }
-            let ir = history(bodies, evaluations);
-            let started = Instant::now();
-            let index = crate::index::ModelIndex::build(&ir);
-            crate::index::identities::IdentitySet::contains(&index, "");
-            let index = started.elapsed().as_secs_f64() * 1e3;
-            eprintln!(
-                "bodies {bodies:>3} evaluations {evaluations:>3}: region {:>9.1} ms, whole {:>9.1} \
-                 ms, of which the model index {index:>7.1} ms",
-                times[0], times[1]
-            );
-        }
-    }
 }

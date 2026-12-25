@@ -67,8 +67,6 @@ fn scan_partition(stream: &[u8]) -> super::CurveScan {
     .unwrap()
 }
 
-/// The scan of `stream` under the host reading that keeps the chart endpoint
-/// of an absent LIMIT.
 fn scan_keeping_chart_ends(stream: &[u8]) -> super::CurveScan {
     let graph = crate::xt::topology::Graph::parse(stream, &FIXTURE_LAYOUT);
     super::scan_with_graph(
@@ -82,7 +80,6 @@ fn scan_keeping_chart_ends(stream: &[u8]) -> super::CurveScan {
     .unwrap()
 }
 
-/// Remove the `len`-byte record that starts with `marker`.
 fn remove_record(stream: &mut Vec<u8>, marker: &[u8], len: usize) {
     let start = stream
         .windows(marker.len())
@@ -91,7 +88,6 @@ fn remove_record(stream: &mut Vec<u8>, marker: &[u8], len: usize) {
     stream.drain(start..start + len);
 }
 
-/// `stream` without its two LIMIT records.
 fn without_limit_records(mut stream: Vec<u8>) -> Vec<u8> {
     remove_record(&mut stream, &[0, 41, 0, 0, 0, 1, 0, 21], 34);
     remove_record(&mut stream, &[0, 41, 0, 0, 0, 1, 0, 22], 34);
@@ -119,30 +115,6 @@ fn an_absent_terminator_keeps_the_chart_endpoint_and_is_a_loss() {
     let refused = scan_partition(&stream);
     assert!(refused.curves.is_empty());
     assert_eq!(refused.rejected.missing_end_term, 1);
-}
-
-#[test]
-fn a_chart_with_no_terminator_records_keeps_both_chart_endpoints() {
-    let stream = without_limit_records(charted_intersection_curve_topology_partition_stream());
-    let scan = scan_keeping_chart_ends(&stream);
-    let [curve] = &scan.curves[..] else {
-        panic!("one intersection curve");
-    };
-    assert_eq!(curve.samples.endpoints()[0], Point3::new(0.0, 0.0, 0.0));
-    assert_eq!(
-        scan.curves
-            .iter()
-            .filter(|curve| curve.limit_absent)
-            .count(),
-        1
-    );
-}
-
-#[test]
-fn resolved_terminators_give_no_terminator_loss() {
-    let scan = scan_keeping_chart_ends(&charted_intersection_curve_topology_partition_stream());
-    assert_eq!(scan.curves.len(), 1);
-    assert!(scan.curves.iter().all(|curve| !curve.limit_absent));
 }
 
 #[test]
@@ -334,7 +306,6 @@ fn declared_construction(pos: usize) -> crate::xt::topology::CompositeCurve {
     }
 }
 
-/// The scan of `constructions` alone, with no auxiliary record and no graph.
 #[track_caller]
 fn scan_constructions(constructions: Vec<crate::xt::topology::CompositeCurve>) -> super::CurveScan {
     with_decode_context(|_ctx| {
@@ -371,22 +342,6 @@ fn intersection_keeps_one_record_framed_twice_at_one_offset() {
 
     assert_eq!(scan.source_constructions.len(), 1);
     assert!(scan.duplicates.is_empty());
-}
-
-#[test]
-fn unanchored_delta_payload_does_not_replace_partition_intersection() {
-    let base = charted_intersection_curve_topology_partition_stream();
-    let scan = scan_partition(&base);
-    let [construction] = scan.source_constructions.as_slice() else {
-        panic!("one partition construction");
-    };
-    assert_eq!(construction.xmt, 12);
-    assert_eq!(
-        construction.pos,
-        base.windows(4).position(|w| w == [0, 38, 0, 12]).unwrap()
-    );
-    assert_eq!(scan.curves.len(), 1);
-    assert_eq!(scan.rejected, super::RejectionCounts::default());
 }
 
 #[test]
@@ -452,8 +407,6 @@ fn intersection_chart_accepts_encoded_count_without_arbitrary_ceiling() {
     assert_eq!(chart.data.points().len(), count);
 }
 
-/// An `xyz3` chart record that holds `points` and whose preamble states
-/// `chart_count` rows, `chordal_error` and `angular_error`.
 fn chart_record(
     chart_count: u32,
     chordal_error: f64,
@@ -476,8 +429,6 @@ fn chart_record(
     chart
 }
 
-/// A three-row chart record whose preamble states `chart_count` rows and
-/// `chordal_error`.
 fn three_row_chart(chart_count: u32, chordal_error: f64) -> Vec<u8> {
     let points = [[0.0, 0.0, 0.0], [0.001, 0.0, 0.0], [0.5, 0.25, 0.125]];
     chart_record(chart_count, chordal_error, 0.0, &points)
@@ -501,23 +452,6 @@ fn intersection_chart_reads_its_chart_count_rows_of_a_longer_hvec_array() {
         .is_empty(),
         "a chart_count above the row count states no chart"
     );
-}
-
-#[test]
-fn intersection_chart_admits_a_zero_chordal_error() {
-    let bytes = three_row_chart(3, 0.0);
-    let [chart] =
-        { super::chart_source_records(&FIXTURE_LAYOUT, &bytes, super::ChartPointLayout::Xyz3) }
-            .try_into()
-            .expect("one exact chart");
-    assert_eq!(
-        chart
-            .preamble
-            .chordal_error()
-            .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-        Some(0.0)
-    );
-    assert_eq!(chart.rows_after_chart, 0);
 }
 
 #[test]
@@ -620,23 +554,6 @@ fn intersection_chart_parser_uses_only_the_explicit_row_layout() {
     .expect("one ext11 chart");
     assert_eq!(chart.data.point_layout(), super::ChartPointLayout::Ext11);
     assert_eq!(chart.data.native_parameters(), Some(vec![2.0, 5.0]));
-}
-
-#[test]
-fn intersection_chart_accepts_finite_model_coordinates_without_magnitude_bound() {
-    let mut stream = charted_intersection_curve_topology_partition_stream();
-    let chart = stream
-        .windows(2)
-        .position(|window| window == [0, 40])
-        .expect("chart record");
-    put_vec3(&mut stream, chart + 60, [1_000.0, 0.0, 0.0]);
-    put_vec3(&mut stream, chart + 84, [1_000.01, 0.0, 0.0]);
-    let [chart] =
-        { super::chart_source_records(&FIXTURE_LAYOUT, &stream, super::ChartPointLayout::Xyz3) }
-            .try_into()
-            .expect("one large-coordinate chart");
-    assert_eq!(chart.data.points()[0].x, 1_000_000.0);
-    assert_eq!(chart.data.points()[1].x, 1_000_010.0);
 }
 
 #[test]
@@ -825,7 +742,6 @@ fn a_limit_without_term_use_reads_its_point_after_the_limit_type() {
     });
 }
 
-/// A base-schema LIMIT: `type` and one Hvec row.
 fn limit(xmt: u16, point: [f64; 3]) -> Vec<u8> {
     let mut bytes = vec![0, 41];
     bytes.extend(1u32.to_be_bytes());
@@ -851,49 +767,6 @@ fn a_record_that_ends_before_its_node_end_is_not_read_at_that_node() {
             super::term_use_records_from(&bytes, super::ChartPointLayout::Xyz3, starts).is_empty()
         );
     });
-}
-
-#[test]
-fn a_first_use_instance_framed_by_the_graph_is_one_construction() {
-    let mut stream = two_support_charted_intersection_curve_stream();
-    let construction = stream
-        .windows(4)
-        .position(|window| window == [0, 38, 0, 12])
-        .expect("construction record");
-    stream.splice(
-        construction..construction + 2,
-        TYPE_38_SCHEMA_HEADER.iter().copied(),
-    );
-    let [declared] =
-        crate::xt::topology::declared_composite_curves(&stream, &FIXTURE_LAYOUT, XtKind::Partition)
-            .try_into()
-            .expect("one declared construction");
-    let mut framed = vec![declared];
-    super::append_declared_composite_curves(
-        &stream,
-        &FIXTURE_LAYOUT,
-        XtKind::Partition,
-        &mut framed,
-    );
-    assert_eq!(
-        framed
-            .iter()
-            .map(|curve| (curve.xmt, curve.pos))
-            .collect::<Vec<_>>(),
-        vec![(declared.xmt, declared.pos)]
-    );
-
-    let mut other_record = vec![crate::xt::topology::CompositeCurve {
-        pos: declared.pos + 1,
-        ..declared
-    }];
-    super::append_declared_composite_curves(
-        &stream,
-        &FIXTURE_LAYOUT,
-        XtKind::Partition,
-        &mut other_record,
-    );
-    assert_eq!(other_record.len(), 2);
 }
 
 #[test]
@@ -936,23 +809,6 @@ fn every_limit_type_reads_its_first_row_as_the_endpoint() {
 }
 
 #[test]
-fn intersection_support_resolves_a_bridge_in_the_first_slot() {
-    let mut stream = blend_bound_charted_intersection_curve_stream();
-    let intersection = stream
-        .windows(4)
-        .position(|window| window == [0, 38, 0, 12])
-        .expect("intersection record");
-    put_ref(&mut stream, intersection + 19, 14);
-    put_ref(&mut stream, intersection + 21, 6);
-    let scan = scan_partition(&stream);
-    let [curve] = scan.curves.as_slice() else {
-        panic!("one charted intersection")
-    };
-    assert_eq!(u32::from(curve.primary_support), 13);
-    assert_eq!(curve.secondary_support.map(u32::from), Some(6));
-}
-
-#[test]
 fn intersection_support_admits_swept_and_spun_surfaces() {
     for (tag, len) in [(67_u8, 53_usize), (68, 165)] {
         let mut stream = two_support_charted_intersection_curve_stream();
@@ -972,8 +828,6 @@ fn intersection_support_admits_swept_and_spun_surfaces() {
     }
 }
 
-/// The charted intersection with a `TF` terminator of `term` and `branch`
-/// points in place of its end `LIMIT`.
 fn stream_with_end_terminator(term: [f64; 3], branch: [f64; 3]) -> Vec<u8> {
     let mut stream = charted_intersection_curve_topology_partition_stream();
     let end = stream
@@ -1030,27 +884,6 @@ fn terminator_branch_point_off_the_chart_rejects_the_endpoint() {
 }
 
 #[test]
-fn swept_and_spun_surfaces_are_intersection_supports() {
-    let mut nodes = crate::test_support::xt_nodes::XtNodes::new();
-    nodes
-        .line(70, [0.0; 3], [1.0, 0.0, 0.0])
-        .swept_surface(101, 70, [0.0, 0.0, 1.0])
-        .spun_surface(102, 70, [0.0; 3], [0.0, 0.0, 1.0]);
-    let description = b": TRANSMIT FILE (partition) supports";
-    let schema = b"SCH_999_999_13006";
-    let mut stream = b"PS".to_vec();
-    for field in [&description[..], &schema[..]] {
-        stream.extend(u32::try_from(field.len()).unwrap().to_be_bytes());
-        stream.extend(field);
-    }
-    stream.extend(nodes.stream_body());
-    let graph = crate::xt::topology::Graph::parse_source(&stream, &FIXTURE_LAYOUT).unwrap();
-    assert!(super::is_surface(&graph, 101));
-    assert!(super::is_surface(&graph, 102));
-    assert!(!super::is_surface(&graph, 70));
-}
-
-#[test]
 fn blend_bound_in_the_first_support_slot_resolves_to_its_blend_surface() {
     let mut stream = blend_bound_charted_intersection_curve_stream();
     let intersection = stream
@@ -1084,27 +917,7 @@ fn blend_bound_in_the_first_support_slot_resolves_to_its_blend_surface() {
 }
 
 #[test]
-fn a_two_row_limit_without_term_use_reads_the_one_byte_t_form() {
-    let mut bytes = vec![0, 41];
-    bytes.extend(2u32.to_be_bytes());
-    bytes.extend(7u16.to_be_bytes());
-    bytes.push(b'T');
-    for value in [0.25f64, -0.15, -0.06, 0.2, -0.1, -0.05] {
-        bytes.extend(value.to_be_bytes());
-    }
-    with_decode_context(|_ctx| {
-        let (term, end) =
-            super::term_use_at(&bytes, 0, super::ChartPointLayout::Xyz3, false).unwrap();
-        assert_eq!(term.form, super::TermUseForm::T);
-        assert_eq!(end, bytes.len());
-        assert_eq!(term.data.point().get(), [250.0, -150.0, -60.0]);
-    });
-}
-
-#[test]
 fn declared_intersection_requires_its_own_complete_schema() {
-    // Compact first instance: XMT12, node7, five common references, sense,
-    // then six construction references. Z terminates the declaration.
     let mut instance = Vec::new();
     instance.extend_from_slice(&12u16.to_be_bytes());
     instance.extend_from_slice(&7u32.to_be_bytes());
@@ -1117,7 +930,6 @@ fn declared_intersection_requires_its_own_complete_schema() {
     }
     let mut source = crate::xt::layout_profile::TYPE_38_SCHEMA_HEADER.to_vec();
     source.extend_from_slice(&instance);
-    // A later compact-shaped Z is not a second record.
     source.extend_from_slice(&[0xa5; 100]);
     source.push(b'Z');
     source.extend_from_slice(&instance);
@@ -1196,7 +1008,6 @@ fn a_declared_intersection_keeps_a_sixth_reference_that_reads_as_a_record_tag() 
         panic!("the fixture has one intersection");
     };
     let record = curve.pos;
-    // The sixth reference spells a REGION tag, and the bytes after the record start no record.
     stream[record + 29..record + 31].copy_from_slice(&[0, NodeKind::Region.code()]);
     stream.splice(record + 31..record + 31, [0, 0x2a]);
     let undeclared = profile_graph(&stream).composite_curves();

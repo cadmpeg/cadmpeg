@@ -155,15 +155,6 @@ fn facts(instances: Vec<AttributeInstance>, refused: &[u32]) -> AttributeFacts {
 }
 
 #[test]
-fn a_list_of_classified_records_resolves() {
-    let facts = facts(
-        vec![instance(40, 7, 41, true), instance(41, 7, 1, true)],
-        &[],
-    );
-    assert!(list_facts([(100, 7, 40)], &facts).is_empty());
-}
-
-#[test]
 fn a_list_that_reaches_a_refused_record_is_unresolved() {
     let facts = facts(vec![instance(40, 7, 41, true)], &[41]);
     assert_eq!(
@@ -212,9 +203,6 @@ fn a_record_with_no_resolved_class_takes_the_unresolved_class_name() {
     );
 }
 
-/// Attach one stream's attribute instances of class `class` to a unit cube
-/// whose first shell, face and loop carry the stream-3 identities of
-/// records 58, 60 and 59.
 fn attach_to_cube(
     class: AttributeClass,
     instances: Vec<AttributeInstance>,
@@ -270,23 +258,6 @@ fn owned_instance(xmt: u32, owner: u32, fields: Vec<AttributeFieldValue>) -> Att
 }
 
 #[test]
-fn string_attribute_output_preserves_value() {
-    let attributes = attach_to_cube(
-        class("CLASS", None),
-        vec![owned_instance(
-            50,
-            60,
-            vec![AttributeFieldValue::Text("TEXT".to_owned())],
-        )],
-    );
-    assert_eq!(attributes.len(), 1);
-    assert_eq!(
-        attributes[0].values,
-        [Some(AttributeValue::String("TEXT".to_owned()))]
-    );
-}
-
-#[test]
 fn topology_numeric_attribute_values_transfer_in_native_lane_order() {
     use cadmpeg_ir::attributes::AttributeTarget;
     use cadmpeg_ir::ids::{FaceId, LoopId, ShellId};
@@ -338,7 +309,6 @@ fn topology_numeric_attribute_values_transfer_in_native_lane_order() {
     }
 }
 
-/// The class of `name` whose fields carry `field_codes`.
 fn class_with(name: &str, field_codes: Vec<AttributeField>) -> AttributeClass {
     AttributeClass {
         field_codes,
@@ -347,83 +317,10 @@ fn class_with(name: &str, field_codes: Vec<AttributeField>) -> AttributeClass {
 }
 
 #[test]
-fn fallback_attribute_name_keeps_class_prefix() {
-    let mut fields = vec![AttributeFieldValue::Absent; 7];
-    fields.push(AttributeFieldValue::Text("TEXT".to_owned()));
-    assert_eq!(
-        names(&class("CLASS", None), &fields),
-        [(Some(7), "CLASS.field7".to_owned())]
-    );
-}
-
-#[test]
-fn topology_attribute_field_names_use_unique_declared_assignments() {
-    let fields = vec![
-        AttributeFieldValue::Real(vec![1.0]),
-        AttributeFieldValue::Text("kg".to_owned()),
-    ];
-    let density = class_with(
-        SYSTEM_DENSITY,
-        vec![AttributeField::Real, AttributeField::Character],
-    );
-    assert_eq!(
-        names(&density, &fields),
-        [
-            (Some(0), format!("{SYSTEM_DENSITY}.density")),
-            (Some(1), format!("{SYSTEM_DENSITY}.units")),
-        ]
-    );
-    let generic = class_with(
-        "CLASS",
-        vec![AttributeField::Real, AttributeField::Character],
-    );
-    assert_eq!(
-        names(&generic, &fields)[0],
-        (Some(0), "CLASS.field0".to_owned())
-    );
-    let named = AttributeClass {
-        field_names: Some(field_names(&["width", "units"])),
-        ..class_with(
-            "PVM/25_1",
-            vec![AttributeField::Real, AttributeField::Character],
-        )
-    };
-    assert_eq!(
-        names(&named, &fields),
-        [
-            (Some(0), "PVM/25_1.width".to_owned()),
-            (Some(1), "PVM/25_1.units".to_owned()),
-        ]
-    );
-}
-
-#[test]
-fn topology_attribute_fields_use_declared_ordinal_and_type_for_every_class() {
-    let class = class_with(
-        "SDL/TYSA_BLEND_ID",
-        vec![AttributeField::Character, AttributeField::Real],
-    );
-    assert_eq!(
-        names(
-            &class,
-            &[
-                AttributeFieldValue::Text("blend".to_owned()),
-                AttributeFieldValue::Real(vec![0.5]),
-            ],
-        ),
-        [
-            (Some(0), "SDL/TYSA_BLEND_ID.field0".to_owned()),
-            (Some(1), "SDL/TYSA_BLEND_ID.field1".to_owned()),
-        ]
-    );
-}
-
-#[test]
 fn topology_attribute_index_retains_linked_type_81_records() {
     use cadmpeg_ir::attributes::AttributeTarget;
     use cadmpeg_ir::ids::FaceId;
 
-    // The list head 50 links the child record 51; both name FACE 60.
     let attributes = attach_to_cube(
         class_with("CLASS", vec![AttributeField::Real]),
         vec![

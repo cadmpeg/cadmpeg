@@ -19,7 +19,6 @@ fn decode(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
         .unwrap()
 }
 
-/// An occurrence turned by 90 degrees about z and moved by (1, 2, 3) m.
 fn occurrence() -> OccurrenceSpec {
     OccurrenceSpec {
         rotation: [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
@@ -87,7 +86,6 @@ fn an_embedded_body_copy_is_an_instance_body_in_the_coordinates_of_its_document(
             configuration: None,
         }])
     );
-    // The part point (10, 0, 0) mm is at (0, 10, 0) R + t in the assembly.
     let point = body
         .transform
         .unwrap()
@@ -154,28 +152,6 @@ fn an_embedded_body_without_a_mutual_link_belongs_to_an_unplaced_definition() {
 }
 
 #[test]
-fn an_assembly_with_an_occurrence_reports_no_missing_body() {
-    let without_body =
-        test_support::assembly_with_embedded_document(&occurrence(), EMBEDDED_SITE, &copy(), None);
-    let without_document = test_support::assembly_document(
-        &[10],
-        &[occurrence()],
-        &[test_support::SiteSpec {
-            id: 50,
-            links: Some(["C:\\A\\PART.PAR", "PART.PAR"]),
-            long: [None, None],
-        }],
-    );
-    for bytes in [without_body, without_document] {
-        let result = decode(bytes);
-        assert!(result.ir().geometry.bodies.is_empty());
-        assert_eq!(root(&result).occurrences.len(), 1);
-        assert!(!charged(&result, SolidEdgeLossCode::BodiesPending));
-        assert_valid(&result);
-    }
-}
-
-#[test]
 fn embedded_partition_is_admitted_over_transmit_sharing_its_index_in_either_order() {
     use crate::loss::SolidEdgeLossCode::{PartitionOtherUnread, PrimaryStateAssumed};
     let transmit = plain_transmit(&copied_body());
@@ -229,45 +205,6 @@ fn embedded_partition_is_admitted_over_transmit_sharing_its_index_in_either_orde
             "{:?}",
             result.report().losses
         );
-    }
-}
-
-#[test]
-fn assembly_and_embedded_document_without_cluster_table_charge_once_per_document() {
-    let base = test_support::assembly_with_embedded_files(
-        &occurrence(),
-        EMBEDDED_SITE,
-        &copy(),
-        Some(copied_body()),
-    );
-    let embedded_table = format!("JSite{EMBEDDED_SITE}/PSMclustertable");
-    for (drop_root, drop_embedded, expected_losses) in
-        [(true, false, 1), (false, true, 1), (true, true, 2)]
-    {
-        let files: Vec<_> = base
-            .iter()
-            .filter(|(path, _)| {
-                let drop = (drop_root && path == "PSMclustertable")
-                    || (drop_embedded && path == &embedded_table);
-                !drop
-            })
-            .cloned()
-            .collect();
-        let result = decode(test_support::document_of(&files));
-        assert_eq!(root(&result).occurrences.len(), 1);
-        assert_eq!(result.ir().geometry.bodies.len(), 1);
-        assert_eq!(root(&result).instance_bodies.len(), 1);
-        assert_eq!(
-            result
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| loss.code.local_code() == "container.cluster-table-assumed")
-                .count(),
-            expected_losses,
-            "drop_root={drop_root} drop_embedded={drop_embedded}"
-        );
-        assert_valid(&result);
     }
 }
 

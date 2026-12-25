@@ -7,13 +7,12 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::codec::write::parameter_line::ParameterLine;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::{curve_point, surface_point};
-use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::pcurve::image::CurveImage;
-use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::periods::{Joint, LoopWalk};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
@@ -30,36 +29,26 @@ use super::super::exact::projected::{Projection, Support};
 pub(super) mod apex;
 pub(super) mod band;
 
-/// The largest difference from one of the absolute cosine between a circle's
-/// axis and the support's axis, for a circle about that axis.
 const AXIS_ALIGNMENT: f64 = 1.0e-9;
-
-/// The fractions of an edge range at which a computed parameter line is
-/// checked against its edge.
-const SAMPLES: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 
 /// The factor by which the angular interval of a patch is widened past the
 /// patch pcurve control points that leave it.
 const HULL_WIDENING: f64 = 2.0;
-/// Most widenings of the angular interval of one patch.
 // resource-cap: MAX_HULL_WIDENINGS = N
 const MAX_HULL_WIDENINGS: usize = 4;
 
-/// The position of the vertex `id`.
 fn position(index: &ModelIndex<'_>, id: &VertexId) -> Option<Point3> {
     index
         .vertex_position(id.as_str())
         .map(|(position, _)| *position)
 }
 
-/// Whether the loop `id` is a ring with no stated vertex use.
 fn is_bare_ring(index: &ModelIndex<'_>, id: &LoopId) -> bool {
     index.loops(id.as_str(), StandardIndex).is_some_and(|loop_| {
         matches!(&loop_.boundary, LoopBoundary::Ring(ring) if ring.vertex_uses().is_empty())
     })
 }
 
-/// The form of a cylinder or a cone.
 fn ruled_form(geometry: &SurfaceGeometry) -> Option<RevolvedForm> {
     let SurfaceGeometry::Solved(geometry) = geometry else {
         return None;
@@ -67,7 +56,6 @@ fn ruled_form(geometry: &SurfaceGeometry) -> Option<RevolvedForm> {
     RevolvedForm::of(geometry).filter(|form| matches!(form.profile, RevolvedProfile::Ruled { .. }))
 }
 
-/// The support of a projected edge, where the section of `form` is a circle.
 fn projected_support(form: &RevolvedForm) -> Result<Support, String> {
     match form.profile {
         RevolvedProfile::Ruled {
@@ -88,18 +76,18 @@ fn projected_support(form: &RevolvedForm) -> Result<Support, String> {
     }
 }
 
-/// The parameters at `from` of a circle about the axis or of a generator, and
-/// their rate. `None` for another curve, and where the curve does not reach
-/// the nappe of positive radius within `[from, to]`.
+/// The parameter line over `range` of a circle about the axis or of a
+/// generator. `None` for another curve, and where the curve does not reach the
+/// nappe of positive radius within `range`.
 fn parameter_line(
     form: &RevolvedForm,
     curve: &SolvedCurveGeometry,
-    [from, to]: [f64; 2],
-) -> Option<(Point2, Point2)> {
+    range: [f64; 2],
+) -> Option<ParameterLine> {
     let CurveImage {
         pcurve: PcurveGeometry::Line(line),
         departure,
-    } = form.image(curve, from)?
+    } = form.image(curve, range[0])?
     else {
         return None;
     };
@@ -108,51 +96,20 @@ fn parameter_line(
     {
         return None;
     }
-    let (origin, rate) = (line.origin().get(), *line.direction().as_raw());
-    let at =
-        |parameter: f64| Point2::new(origin.u + parameter * rate.u, origin.v + parameter * rate.v);
-    [from, to]
-        .into_iter()
-        .any(|end| form.radius_at(at(end).v) > 0.0)
-        .then(|| (at(from), rate))
+    let line = ParameterLine::of(&line, range, range[0]);
+    line.ends(Sense::Forward)
+        .iter()
+        .any(|end| form.radius_at(end.v) > 0.0)
+        .then_some(line)
 }
 
-/// One coedge's computed parameter line `uv(t) = start + (t - from) rate`
-/// over its edge range `[from, to]`.
+/// The computed parameter line of one coedge.
 struct Line {
     coedge: CoedgeId,
     sense: Sense,
-    from: f64,
-    to: f64,
-    start: Point2,
-    rate: Point2,
+    image: ParameterLine,
 }
 
-impl Line {
-    fn at(&self, parameter: f64) -> Point2 {
-        let along = parameter - self.from;
-        Point2::new(
-            self.start.u + along * self.rate.u,
-            self.start.v + along * self.rate.v,
-        )
-    }
-
-    /// The parameters at the coedge's start and end.
-    fn ends(&self) -> [Point2; 2] {
-        match self.sense {
-            Sense::Forward => [self.at(self.from), self.at(self.to)],
-            Sense::Reversed => [self.at(self.to), self.at(self.from)],
-        }
-    }
-
-    fn shift(&mut self, turn: f64) {
-        self.start.u += turn;
-    }
-}
-
-/// One coedge's trace in the parameters of its cylinder or cone: the
-/// parameter line of a line or circle edge, or the projection of a NURBS
-/// edge onto a cylinder or a cone of circular section.
 enum Trace {
     Line(Line),
     Projected {
@@ -163,19 +120,15 @@ enum Trace {
     },
 }
 
-/// Why a face gets no pcurves: a boundary the parameter lines and patch
-/// pcurves do not cover, or the refusal of a NURBS edge's patch pcurve,
-/// with its reason.
 enum Untraced {
     Uncovered,
     Refused(String),
 }
 
 impl Trace {
-    /// The parameters at the coedge's start and end.
     fn ends(&self) -> [Point2; 2] {
         match self {
-            Self::Line(line) => line.ends(),
+            Self::Line(line) => line.image.ends(line.sense),
             Self::Projected {
                 sense, projection, ..
             } => {
@@ -188,19 +141,17 @@ impl Trace {
         }
     }
 
-    /// Moves the trace by `turn`, a number of whole turns of `u`.
     fn shift(&mut self, turn: f64) {
         match self {
-            Self::Line(line) => line.shift(turn),
+            Self::Line(line) => line.image.shift([turn, 0.0]),
             Self::Projected { projection, .. } => projection.shift(turn),
         }
     }
 
-    /// The box in the support's parameters that holds the trace.
     fn hull(&self) -> Hull {
         match self {
             Self::Line(line) => {
-                let [start, end] = line.ends();
+                let [start, end] = line.image.ends(line.sense);
                 (
                     [start.u.min(end.u), start.u.max(end.u)],
                     [start.v.min(end.v), start.v.max(end.v)],
@@ -211,39 +162,19 @@ impl Trace {
     }
 }
 
-/// A box in the parameters of a support: its angle and height intervals.
 type Hull = ([f64; 2], [f64; 2]);
 
-/// The patch pcurve of a coedge of a projected edge, with the coedge and
-/// the edge.
 type PatchPcurve = (CoedgeId, EdgeId, HomogeneousSpline);
 
-/// The patch pcurves of the projected NURBS edges of cylinder and cone
-/// faces.
 #[derive(Default)]
 pub(super) struct Projected {
-    /// The parameter box over which each face with a projected edge writes
-    /// its NURBS patch.
     pub(super) hulls: HashMap<String, Hull>,
-    /// The identity of a new pcurve record for each coedge of a projected
-    /// edge, and the pcurve in the parameters of its face's NURBS patch,
-    /// running the coedge's way.
     pub(super) pcurves: HashMap<String, (PcurveId, HomogeneousSpline)>,
-    /// The reason each face whose NURBS edge has no patch pcurve is not
-    /// written.
     pub(super) refusals: HashMap<String, String>,
-    /// The seam edge added to each band face.
     pub(super) seams: Vec<band::Seam>,
-    /// The singular trim added at the apex of each cone face.
     pub(super) apexes: Vec<apex::ApexTrim>,
 }
 
-/// The parameter box of `traces` on the surface `surface` and the patch
-/// pcurve of each projected one. The box holds every control point of every
-/// patch pcurve: an angular interval that a control point leaves is widened
-/// by [`HULL_WIDENING`] times the excess, at most [`MAX_HULL_WIDENINGS`]
-/// times. An empty box leaves the face uncovered; a pcurve without an exact
-/// form, or a box that still does not hold the pcurves, refuses it.
 fn patch_pcurves(surface: &str, traces: &[Trace]) -> Result<(Hull, Vec<PatchPcurve>), Untraced> {
     let mut u = [f64::INFINITY, f64::NEG_INFINITY];
     let mut v = [f64::INFINITY, f64::NEG_INFINITY];
@@ -289,16 +220,6 @@ fn patch_pcurves(surface: &str, traces: &[Trace]) -> Result<(Hull, Vec<PatchPcur
         "surface {surface}: the control points of its patch pcurves leave its angular \
          interval after {MAX_HULL_WIDENINGS} widenings"
     )))
-}
-
-/// The value of an evaluation, `None` where it has none, and the refusal of
-/// a resource limit.
-fn evaluated<T, P>(result: Result<T, EvaluationFailure<P>>) -> Result<Option<T>, ResourceLimit> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit),
-        Err(_) => Ok(None),
-    }
 }
 
 /// Gives in `ir` a degree-1 pcurve to each coedge of each cylinder or cone
@@ -495,22 +416,14 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
         if pcurves.contains(&id) {
             continue;
         }
-        let (start, end) = (line.at(line.from), line.at(line.to));
-        let Ok(nurbs) = PcurveNurbs::from_lanes(
-            1,
-            vec![line.from, line.from, line.to, line.to],
-            vec![start, end],
-            None,
-            false,
-        ) else {
-            continue;
-        };
-        let Some(range) = FiniteVector::new([line.from, line.to]) else {
+        let [from, to] = line.image.range();
+        let (Some(nurbs), Some(range)) = (line.image.spline(), FiniteVector::new([from, to]))
+        else {
             continue;
         };
         let parameter_range = match line.sense {
             Sense::Forward => None,
-            Sense::Reversed => DirectedParameterRange::new([line.to, line.from]).ok(),
+            Sense::Reversed => DirectedParameterRange::new([to, from]).ok(),
         };
         let Some(&position) = coedges.get(&line.coedge) else {
             continue;
@@ -534,11 +447,6 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
     Ok(projected)
 }
 
-/// The traces of the coedges of one loop, each moved by whole turns of `u`
-/// to start where the previous one ends. The loop is uncovered where one of
-/// them has no trace, one starts elsewhere, or the last does not end where
-/// the first starts. Where every coedge has a trace or a refused NURBS edge
-/// and one is refused, the loop is refused with the first refusal.
 fn loop_lines(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -563,16 +471,10 @@ fn loop_lines(
     Ok(chained(index.ir(), form, traced).ok_or(Untraced::Uncovered))
 }
 
-/// The document's linear tolerance, at least the degenerate write bound: the
-/// distance within which two traces meet, and within which a band's seam
-/// lies on its surface.
 fn joint_tolerance(ir: &CadIr) -> f64 {
     super::super::stated_write_tolerance(None, ir).max(f64::EPSILON)
 }
 
-/// `traced`, each moved by whole turns of `u` to start where the previous
-/// one ends; `None` where one starts elsewhere or the last does not end
-/// where the first starts.
 fn chained(ir: &CadIr, form: &RevolvedForm, traced: Vec<Trace>) -> Option<Vec<Trace>> {
     let tolerance = joint_tolerance(ir);
     let meets = |joint: Joint| {
@@ -603,7 +505,7 @@ fn chained(ir: &CadIr, form: &RevolvedForm, traced: Vec<Trace>) -> Option<Vec<Tr
 
 /// The trace of `coedge`'s edge: the parameter line where the edge is a
 /// line along a generator or a circle about the axis at one height, checked
-/// against the edge at [`SAMPLES`], or the projection of a NURBS edge onto a
+/// against the edge, or the projection of a NURBS edge onto a
 /// cylinder or a cone of circular section, which names its reason where it
 /// is refused.
 fn coedge_trace(
@@ -629,20 +531,12 @@ fn coedge_trace(
         return Ok(Err(Untraced::Uncovered));
     };
     let [from, to] = range;
-    let point = |parameter: f64| {
-        evaluated(curve_point(
-            EvaluationAdmission::Write(ctx),
-            &curve.geometry,
-            parameter,
-        ))
-        .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
-    };
-    let (start, rate) = match solved {
+    let line = match solved {
         SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Line(_) => {
-            let Some(line) = parameter_line(form, solved, range) else {
-                return Ok(Err(Untraced::Uncovered));
-            };
-            line
+            match parameter_line(form, solved, range) {
+                Some(line) => line,
+                None => return Ok(Err(Untraced::Uncovered)),
+            }
         }
         SolvedCurveGeometry::Nurbs(nurbs) => {
             if from.partial_cmp(&to) != Some(std::cmp::Ordering::Less) {
@@ -668,32 +562,21 @@ fn coedge_trace(
         }
         _ => return Ok(Err(Untraced::Uncovered)),
     };
-    let line = Line {
-        coedge: coedge.id.clone(),
-        sense: coedge.sense,
-        from,
-        to,
-        start,
-        rate,
-    };
     let tolerance = super::super::stated_write_tolerance(edge.tolerance, index.ir());
-    for fraction in SAMPLES {
-        let parameter = from + (to - from) * fraction;
-        let uv = line.at(parameter);
-        let (Some(on_edge), Some(on_surface)) = (
-            point(parameter)?,
-            evaluated(surface_point(
-                EvaluationAdmission::Write(ctx),
-                surface,
-                uv.u,
-                uv.v,
-            ))?,
-        ) else {
-            return Ok(Err(Untraced::Uncovered));
-        };
-        if on_edge.distance(on_surface.get()) > tolerance {
-            return Ok(Err(Untraced::Uncovered));
-        }
-    }
-    Ok(Ok(Trace::Line(line)))
+    let follows = line.follows(
+        EvaluationAdmission::Write(ctx),
+        index,
+        surface,
+        &curve.geometry,
+        tolerance,
+    )?;
+    Ok(if follows {
+        Ok(Trace::Line(Line {
+            coedge: coedge.id.clone(),
+            sense: coedge.sense,
+            image: line,
+        }))
+    } else {
+        Err(Untraced::Uncovered)
+    })
 }

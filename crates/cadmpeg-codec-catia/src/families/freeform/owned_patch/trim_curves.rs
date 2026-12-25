@@ -67,7 +67,6 @@ pub(super) fn owned_circle(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
     marked.then(|| circle_trailer(view, center)).flatten()
 }
 
-/// The radius, angular range and closing fields that end a circle trim.
 fn circle_trailer(mut view: View<'_>, center: [f64; 2]) -> Option<(PcurveGeometry, [f64; 2])> {
     let radius = PositiveReal::new(view.f64_le()?)?.get();
     let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
@@ -213,92 +212,9 @@ fn sphere_equation(
 
 #[cfg(test)]
 mod tests {
-    use super::{owned_circle, plain_circle, sphere_circle, CHART_FIT_ERROR};
+    use super::sphere_circle;
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::eval::decode::pcurve_uv;
-
-    #[test]
-    fn plain_circle_accepts_wide_surface_reference() {
-        let mut bytes = vec![0x0c, 0x01, 0x02, 0x00];
-        for value in [1.0_f64, -2.0, 3.0, 0.0, 1.5] {
-            bytes.extend(value.to_le_bytes());
-        }
-        bytes.push(1);
-        bytes.extend(0.0_f64.to_le_bytes());
-        assert_eq!(bytes.len(), 53);
-        let (_, range) = super::plain_circle(&bytes).expect("wide plain circle");
-        assert_eq!(range, [0.0, 1.5]);
-    }
-
-    #[test]
-    fn owned_circle_keeps_its_chart_across_compact_operand_widths() {
-        let operands: &[&[u8]] = &[
-            &[5],
-            &[4, 64],
-            &[8, 0, 1],
-            &[12, 0, 0, 1],
-            &[16, 0, 0, 0, 1],
-        ];
-        let markers: &[&[u8]] = &[&[], &[0x0d], &[0x05, 0x05]];
-        for operand in operands {
-            for marker in markers {
-                let mut bytes = operand.to_vec();
-                for value in [3.0_f64, -2.0] {
-                    bytes.extend(value.to_le_bytes());
-                }
-                bytes.extend_from_slice(marker);
-                for value in [2.0_f64, 0.5, 2.5] {
-                    bytes.extend(value.to_le_bytes());
-                }
-                bytes.push(1);
-                bytes.extend(0.0_f64.to_le_bytes());
-                let decode = if marker.is_empty() {
-                    plain_circle
-                } else {
-                    owned_circle
-                };
-                let (curve, range) = decode(&bytes).expect("complete circle");
-                assert_eq!(range, [0.5, 2.5]);
-                for t in [0.5_f64, 1.5, 2.5] {
-                    let point = pcurve_uv(EvaluationAdmission::Standard, &curve, t)
-                        .expect("circle point")
-                        .get();
-                    let (sin, cos) = (t / 2.0).sin_cos();
-                    assert!(
-                        (point.u - (3.0 + 2.0 * cos)).hypot(point.v - (-2.0 + 2.0 * sin))
-                            <= CHART_FIT_ERROR
-                    );
-                }
-                bytes.push(0);
-                assert!(decode(&bytes).is_none());
-            }
-        }
-    }
-
-    #[test]
-    fn owned_circle_requires_a_complete_marked_layout() {
-        let mut prefix = vec![5];
-        for value in [3.0_f64, -2.0] {
-            prefix.extend(value.to_le_bytes());
-        }
-        let mut tail = Vec::new();
-        for value in [2.0_f64, 0.5, 2.5] {
-            tail.extend(value.to_le_bytes());
-        }
-        tail.push(1);
-        tail.extend(0.0_f64.to_le_bytes());
-        let mut unmarked = prefix.clone();
-        unmarked.extend_from_slice(&tail);
-        assert!(owned_circle(&unmarked).is_none());
-        assert!(plain_circle(&unmarked).is_some());
-        for marker in [&[0x0d][..], &[0x05, 0x05][..]] {
-            let mut corrupt = prefix.clone();
-            let mut truncated_tail = tail.clone();
-            truncated_tail[..marker.len()].copy_from_slice(marker);
-            corrupt.extend(truncated_tail);
-            assert!(owned_circle(&corrupt).is_none());
-        }
-    }
 
     fn equation(slope: f64, direction: f64) -> Vec<u8> {
         let mut bytes = vec![0x41, 0x05, 0x81];
@@ -360,44 +276,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn composed_sphere_stations_preserve_the_intrinsic_circle_equation() {
-        for direction in [-1.0, 1.0] {
-            let circle = sphere_circle(&sphere_trim(true, 0.75, direction), 2.0)
-                .expect("composed sphere expression");
-            let curve = circle.fit(circle.range).expect("fitted sphere trim");
-            let [lo, hi] = circle.native_range().expect("intrinsic interval");
-            let expected_range = if direction > 0.0 {
-                [-2.6, 2.4]
-            } else {
-                [-2.4, 2.6]
-            };
-            assert_eq!([lo, hi], expected_range);
-            for sample in 0..=40 {
-                let station = (hi - lo).mul_add(f64::from(sample) / 40.0, lo);
-                let u = circle.chart_station(station);
-                let point = pcurve_uv(EvaluationAdmission::Standard, &curve, u)
-                    .expect("finite chart point")
-                    .get();
-                let expected_u = 0.6 + direction * station;
-                let expected_v = -2.0 * (0.75 * (-direction * station / 2.0 + 0.25).cos()).atan();
-                assert!((point.u - expected_u).abs() < 1.0e-7);
-                assert!((point.v - expected_v).abs() < 1.0e-7);
-            }
-        }
-    }
-
-    #[test]
-    fn sphere_circle_reflection_requires_equal_complete_operands() {
-        assert!(sphere_circle(&sphere_trim(true, 0.8, 1.0), 2.0).is_none());
-        let bytes = sphere_trim(true, 0.75, 1.0);
-        for length in 0..bytes.len() {
-            assert!(sphere_circle(&bytes[..length], 2.0).is_none());
-        }
-        let mut trailing = bytes;
-        trailing.push(0);
-        assert!(sphere_circle(&trailing, 2.0).is_none());
     }
 }

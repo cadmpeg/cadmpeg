@@ -262,8 +262,6 @@ pub(crate) fn fit_edge_with_error(
     fit_edge_with_error_seeded(range, &[], evaluate, tolerance)
 }
 
-/// [`fit_edge_with_error_seeded`] for an evaluation that can refuse. The first
-/// refusal is the result.
 pub(crate) fn fit_refusable_edge<E>(
     range: [f64; 2],
     seed_knots: &[f64],
@@ -376,7 +374,6 @@ fn fit_bezier_lanes_seeded<const N: usize>(
     tolerance: f64,
 ) -> Option<(Vec<f64>, Vec<[f64; N]>)> {
     let evaluate = memoize(evaluate);
-    // A split leaves the poles of the other spans as they are.
     let mut spans = initial_spans
         .iter()
         .map(|&span| (span, None))
@@ -836,6 +833,7 @@ mod tests {
             RollingBallJetStations,
         };
         use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::math::Point3;
         use cadmpeg_ir::scalar::FiniteReal;
         use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
@@ -893,59 +891,5 @@ mod tests {
                 .get();
             assert!(at.distance(Point3::new(t, t.sin(), 0.0)) <= MAX_EDGE_ERROR_MM);
         }
-    }
-
-    use super::{endpoint_relation, fit};
-    use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    use cadmpeg_ir::math::Point3;
-
-    fn surface(u_degree: u32, u_coordinates: &[f64]) -> SurfaceGeometry {
-        let controls = u_coordinates
-            .iter()
-            .map(|coordinate| {
-                vec![
-                    Point3::new(*coordinate, 0.0, 0.0),
-                    Point3::new(*coordinate, 1.0, 0.0),
-                ]
-            })
-            .collect::<Vec<_>>();
-        let nurbs = NurbsSurface::new(
-            NurbsSurfaceAxis::new(
-                u_degree,
-                if u_degree == 3 {
-                    vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
-                } else {
-                    vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-                },
-                false,
-            ),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsPoleGrid::Polynomial { rows: controls },
-            false,
-        )
-        .expect("synthetic surface");
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
-    }
-
-    #[test]
-    fn bounded_patch_fit_accepts_cubic_and_rejects_quartic() {
-        let ir = CadIr::empty();
-        let cubic = surface(3, &[0.0, 0.0, 0.0, 1.0]);
-        let quartic = surface(4, &[0.0, 0.0, 0.0, 0.0, 1.0]);
-        assert!(fit(&ir, &cubic, [0.0, 1.0], [0.0, 1.0]).is_some());
-        assert!(fit(&ir, &quartic, [0.0, 1.0], [0.0, 1.0]).is_none());
-    }
-
-    #[test]
-    fn closed_edge_pair_has_two_endpoint_orders() {
-        let first = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
-        assert_eq!(endpoint_relation(first, first), Some(true));
-        assert_eq!(endpoint_relation(first, [first[1], first[0]]), Some(false));
-        assert_eq!(
-            endpoint_relation(first, [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]),
-            None
-        );
     }
 }

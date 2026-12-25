@@ -7,8 +7,6 @@ use crate::test_support::*;
 use cadmpeg_core::json;
 use serde_json::Value;
 
-/// A synthetic box body in metres: twelve straight edges and six planar faces whose
-/// `orientation` says whether the outward side follows the stored surface normal.
 fn box_body(low: [f64; 3], high: [f64; 3], tag: &str) -> (Vec<Value>, Vec<Value>) {
     let corner = |i: usize| -> [f64; 3] {
         std::array::from_fn(|axis| {
@@ -116,7 +114,6 @@ fn up_to_next_ends_on_the_first_face_every_profile_ray_meets() {
 
 #[test]
 fn up_to_next_takes_a_slanted_planar_end_over_the_complete_profile() {
-    // Raise the top of a synthetic box linearly along X, leaving its bottom on XY.
     let bytes = changed(&up_to_next("REMOVE", None), |path, value| {
         if !path.ends_with("bodydetails/2.json") {
             return;
@@ -167,7 +164,6 @@ fn up_to_next_takes_a_slanted_planar_end_over_the_complete_profile() {
     );
 }
 
-/// The `UP_TO_NEXT` bundle with a second body in the rollback state.
 fn up_to_next_with_body(kind: &str, consumed: bool, low: [f64; 3], high: [f64; 3]) -> Vec<u8> {
     changed(&up_to_next("REMOVE", None), |path, value| {
         if path.ends_with("bodydetails/2.json") {
@@ -224,14 +220,12 @@ fn up_to_next_refuses_a_live_plane_nearly_parallel_to_the_travel() {
 #[test]
 fn up_to_next_ends_only_on_live_bodies() {
     let (low, high) = ([0.005, 0.002, 0.0005], [0.008, 0.004, 0.001]);
-    // A live body of any type in front of the covering face blocks the travel.
     for kind in ["SHEET", "SOLID"] {
         stopped_with(
             &up_to_next_with_body(kind, false, low, high),
             "exact coverage and first intersection",
         );
     }
-    // A body consumed by a composite is not a live part.
     for kind in ["SHEET", "SOLID"] {
         let (model, report) = read(&up_to_next_with_body(kind, true, low, high)).unwrap();
         assert_eq!(
@@ -270,7 +264,6 @@ fn up_to_next_scoped_forms_stay_native() {
 
 #[test]
 fn a_profile_over_the_work_limit_stays_native() {
-    // A convex polygon whose quadratic ordering and convexity work exceeds the budget.
     let sides = 1_100u32;
     let point = |i: u32| {
         let angle = std::f64::consts::TAU * f64::from(i % sides) / f64::from(sides);
@@ -347,7 +340,6 @@ fn up_to_next_refuses_a_narrow_recess_and_an_uncovered_profile_interior() {
     }
 }
 
-/// The `UP_TO_NEXT` bundle whose profile sketch is one full circle in the box's footprint plane.
 fn up_to_next_circle(center: [f64; 2], radius: f64) -> Vec<u8> {
     changed(&up_to_next("REMOVE", None), |path, value| {
         if path.ends_with("features.json") {
@@ -362,7 +354,6 @@ fn up_to_next_circle(center: [f64; 2], radius: f64) -> Vec<u8> {
 
 #[test]
 fn up_to_next_ends_on_the_first_face_a_circular_profile_lies_on() {
-    // The disk of radius 0.004 about the middle of the 0.02 by 0.01 top face lies inside it.
     let bytes = up_to_next_circle([0.01, 0.005], 0.004);
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
@@ -385,12 +376,10 @@ fn up_to_next_ends_on_the_first_face_a_circular_profile_lies_on() {
 
 #[test]
 fn up_to_next_refuses_a_circular_profile_that_leaves_the_face() {
-    // The disk reaches past the 0.01 wide top face on both sides.
     stopped_with(
         &up_to_next_circle([0.01, 0.005], 0.006),
         "exact coverage and first intersection",
     );
-    // The disk lies beside the box.
     stopped_with(
         &up_to_next_circle([0.03, 0.005], 0.004),
         "exact coverage and first intersection",

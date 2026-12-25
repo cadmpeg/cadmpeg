@@ -20,12 +20,8 @@ use crate::loss::{identity_statement, CatiaLossCode};
 use crate::mesh_owner::{group_vertices, points_on_carrier};
 use crate::surface_distance::vertex_rounding;
 
-/// Distance within which a stored loop vertex that states no wider tolerance
-/// lies on the surface of its face.
 const LOOP_VERTEX_TOLERANCE_MM: f64 = 2.0e-3;
 
-/// The losses of the faces whose stored loop vertices leave their surface, and
-/// of the faces that use a copied surface, with the result of their checks.
 pub(crate) fn losses(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -75,7 +71,6 @@ pub(crate) fn losses(
             if carrier.holds(ctx, point, allowance, &mut parameters)? {
                 continue;
             }
-            // The search behind `holds` can stop before it decides.
             match carrier.distance(ctx, point, parameters)? {
                 Some(distance) if distance <= allowance => {}
                 Some(distance) => {
@@ -127,8 +122,6 @@ pub(crate) fn losses(
     Ok(losses)
 }
 
-/// Whether the triangle groups of each face in `faces` lie on its surface. A
-/// face without a triangle group is absent.
 fn shown_faces<'a>(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -250,7 +243,6 @@ mod tests {
         }
     }
 
-    /// The support of the offset has collinear poles, and so no normal.
     #[test]
     fn a_face_without_a_measured_distance_states_no_distance() {
         let mut ir = CadIr::empty();

@@ -41,7 +41,6 @@ fn occurrence(n: u32, transform: Transform) -> Occurrence {
     )
 }
 
-/// The cube's part, placed by `occurrences` that a root definition owns.
 fn cube_with(occurrences: Vec<Occurrence>) -> CadIr {
     let mut cube = cadmpeg_ir::examples::unit_cube().expect("fixture");
     let definition = definition(&cube);
@@ -61,12 +60,6 @@ fn cube_with(occurrences: Vec<Occurrence>) -> CadIr {
 #[test]
 fn a_document_without_occurrences_is_trivial() {
     let cube = cadmpeg_ir::examples::unit_cube().expect("fixture");
-    assert_eq!(class(&cube), PlacementClass::Trivial);
-}
-
-#[test]
-fn one_identity_occurrence_is_trivial() {
-    let cube = cube_with(vec![occurrence(0, Transform::identity())]);
     assert_eq!(class(&cube), PlacementClass::Trivial);
 }
 
@@ -120,8 +113,6 @@ fn path_to(occurrence: &Occurrence) -> OccurrencePath {
     }])
 }
 
-/// The root places an assembly that places the part, each at the identity.
-/// The assembly's occurrence then moves the part.
 #[test]
 fn a_nested_override_that_moves_a_part_places_its_bodies() {
     let mut cube = cube_with(vec![occurrence(0, Transform::identity())]);

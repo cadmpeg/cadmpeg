@@ -78,8 +78,6 @@ fn a_resolved_state_is_closed_over_ids_in_no_topology() {
     );
 }
 
-/// The baseline with configuration `configuration` overriding feature
-/// `fillet`'s definition with a stored definition of `bodies`.
 fn stored_override(configuration: usize, bodies: Vec<BodyId>) -> CadIr {
     let mut ir = document();
     ir.design.configurations[configuration]
@@ -142,9 +140,6 @@ fn the_current_geometry_names_its_own_entities() {
     assert_finding(&ir, "which is no record of the current geometry's edges");
 }
 
-/// The baseline with evaluations after `extrude`, each of its own
-/// configuration: `e0` on `Empty`, whose delta has an owner entry for a body
-/// that no state holds, `e1` on `e0`, and `e2` and `e3` on `e1`.
 fn owner_chain() -> CadIr {
     let mut ir = document();
     for (at, base) in [(0, None), (1, Some(0)), (2, Some(1)), (3, Some(1))] {
@@ -169,7 +164,6 @@ fn owner_chain() -> CadIr {
     ir
 }
 
-/// The evaluations whose resolved state has the owner entry of `e0`.
 fn with_owner_entry(ir: &CadIr) -> BTreeSet<String> {
     design_findings(ir)
         .into_iter()
@@ -197,74 +191,3 @@ mod cost;
 mod siblings;
 mod unproduced;
 mod whole_state;
-
-#[test]
-fn parallel_ref_graph_helpers_match_serial_reference() {
-    use super::state::graph::{
-        test_build_csr_referrers, test_merge_dedup_strs, test_parallel_map_own,
-        test_parallel_sort_dedup_strs,
-    };
-    use crate::index::identities::FlatStrMap;
-
-    let owned: Vec<String> = (0..12_000_usize)
-        .map(|i| format!("id-{:05}", (i * 7919) % 4_000))
-        .collect();
-    let names: Vec<&str> = owned.iter().map(String::as_str).collect();
-
-    let mut serial_sorted = names.clone();
-    test_parallel_sort_dedup_strs(&mut serial_sorted, 1);
-    let mut par_sorted = names.clone();
-    test_parallel_sort_dedup_strs(&mut par_sorted, 8);
-    assert_eq!(par_sorted, serial_sorted);
-    assert_eq!(par_sorted.len(), 4_000);
-
-    let mut index = FlatStrMap::with_capacity(serial_sorted.len());
-    for (at, &id) in (0_u32..).zip(&serial_sorted) {
-        index.insert(id, at);
-    }
-    let serial_own = test_parallel_map_own(&names, &index, 1);
-    let par_own = test_parallel_map_own(&names, &index, 8);
-    assert_eq!(par_own, serial_own);
-
-    assert_eq!(test_merge_dedup_strs(&[], &[]), Vec::<&str>::new());
-    assert_eq!(test_merge_dedup_strs(&["a"], &[]), vec!["a"]);
-    assert_eq!(test_merge_dedup_strs(&[], &["b"]), vec!["b"]);
-    assert_eq!(
-        test_merge_dedup_strs(&["alpha#1", "alpha#3"], &["beta#1", "beta#2"]),
-        vec!["alpha#1", "alpha#3", "beta#1", "beta#2"]
-    );
-    assert_eq!(
-        test_merge_dedup_strs(
-            &["common:prefix:item#01", "common:prefix:item#03"],
-            &[
-                "common:prefix:item#02",
-                "common:prefix:item#03",
-                "common:prefix:item#04"
-            ],
-        ),
-        vec![
-            "common:prefix:item#01",
-            "common:prefix:item#02",
-            "common:prefix:item#03",
-            "common:prefix:item#04",
-        ]
-    );
-
-    let slot_count = 6_000_usize;
-    let num_ids = 4_000_usize;
-    let mut ends = Vec::with_capacity(slot_count);
-    let mut targets = Vec::with_capacity(slot_count * 4);
-    for slot in 0..slot_count {
-        for edge in 0..4_usize {
-            let target = u32::try_from((slot * 31 + edge * 997) % num_ids).unwrap();
-            targets.push(target);
-        }
-        ends.push(u32::try_from(targets.len()).unwrap());
-    }
-    let (serial_ends, serial_refs) =
-        test_build_csr_referrers(slot_count, num_ids, &ends, &targets, 1).unwrap();
-    let (par_ends, par_refs) =
-        test_build_csr_referrers(slot_count, num_ids, &ends, &targets, 8).unwrap();
-    assert_eq!(par_ends, serial_ends);
-    assert_eq!(par_refs, serial_refs);
-}

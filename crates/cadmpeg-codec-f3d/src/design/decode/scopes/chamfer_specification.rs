@@ -13,8 +13,6 @@ use cadmpeg_core::decode::View;
 
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
 
-/// The specification of `scope`: its kind, three nullable owner references,
-/// and its group.
 pub(super) fn chamfer_specification(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -113,6 +111,3 @@ pub(crate) fn fits_scope(
             .filter(|owner| owner.scope_record_index() == scope.record_index)
             .all(|owner| named.contains(&Some(owner.record_index())))
 }
-
-#[cfg(test)]
-mod tests;

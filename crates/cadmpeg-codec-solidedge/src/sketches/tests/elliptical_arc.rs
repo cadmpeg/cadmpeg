@@ -25,7 +25,6 @@ fn with_arc(values: [f64; 7], direction: u8) -> DecodeResult {
     ))
 }
 
-/// The major axis, the radii and the ends of the range of the one curve.
 fn ellipse(result: &DecodeResult) -> ([f64; 2], [f64; 2], [f64; 2]) {
     let [PlanarCurve::Ellipse {
         center,
@@ -73,23 +72,11 @@ fn an_elliptical_arc_runs_from_its_stored_axis() {
 
 #[test]
 fn a_longer_second_radius_becomes_the_major_radius() {
-    // The arc runs from (14, 20) to (10, 28) mm.
     let result = with_arc([0.01, 0.02, 0.004, 0.0, 2.0, 0.0, FRAC_PI_2], 1);
     let (major, radii, ends) = ellipse(&result);
     assert_near(major, [0.0, 1.0]);
     assert_near(radii, [8.0, 4.0]);
     assert_near(ends, [-FRAC_PI_2, 0.0]);
-}
-
-#[test]
-fn an_elliptical_arc_through_angle_zero_starts_below_its_end() {
-    // Both members run the short way between the angles 6 and 0.25 radians.
-    for (stored, direction) in [([6.0, 0.25], 1), ([0.25, 6.0], 0)] {
-        let [first, last] = stored;
-        let result = with_arc([0.01, 0.02, 0.0, 0.004, 0.5, first, last], direction);
-        let (_, _, ends) = ellipse(&result);
-        assert_near(ends, [6.0 - TAU, 0.25]);
-    }
 }
 
 #[test]

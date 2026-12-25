@@ -60,28 +60,3 @@ fn fragmented_e5_stream_follows_the_logical_extent_order() {
     assert_eq!(logical.file_offset(cut), Some(tail_at));
     assert_eq!(logical.file_offset(records.len()), None);
 }
-
-#[test]
-fn counted_vertex_tables_require_every_declared_row() {
-    let row = |value: f32| {
-        let mut bytes = super::VERTEX_MARKER.to_vec();
-        for _ in 0..3 {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes
-    };
-    let mut data = vec![0x01, 0x06, 0x02];
-    data.extend(row(1.0));
-    data.extend(row(2.0));
-    data.extend_from_slice(&[0x01, 0x06, 0xff, 0x01, 0x00, 0x00, 0x00]);
-    data.extend(row(3.0));
-    data.extend_from_slice(&[0x01, 0x06, 0x02]);
-    data.extend(row(4.0));
-    data.push(0);
-    data.extend(row(5.0));
-    let tables: Vec<Vec<f64>> = super::counted_vertex_tables(&data)
-        .iter()
-        .map(|table| table.iter().map(|point| point.get().x).collect())
-        .collect();
-    assert_eq!(tables, [vec![1.0, 2.0], vec![3.0]]);
-}

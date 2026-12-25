@@ -6,10 +6,8 @@ use cadmpeg_core::bytes::find_from as find;
 use super::{BoundaryType, SurfaceKind, SurfaceRow};
 use crate::psb;
 
-/// The smallest value the packed `c0..df XX YY` tier stores canonically.
 const PACKED_ROW_FIELD_MIN: u32 = 0x4000;
 
-/// Labels whose start closes the `srf_array` frame before them.
 const FRAME_END_LABELS: [&[u8]; 4] = [
     b"srf_array\0",
     b"crv_array\0",
@@ -17,24 +15,16 @@ const FRAME_END_LABELS: [&[u8]; 4] = [
     b"qlt_array\0",
 ];
 
-/// Row-close byte: a packed `geom_id` can start after it, and a packed
-/// field's value bytes do not hold it.
 const ROW_CLOSE: u8 = 0xe3;
 
-/// Named-record header byte.
 const NAMED_RECORD: u8 = 0xe0;
 
-/// Largest named-record field-type byte.
 const NAMED_RECORD_FIELD_TYPE_MAX: u8 = 0x24;
 
-/// Longest positional row header: a packed id, the type byte, a packed
-/// `feat_id`, the two discriminators, and a packed `next_geom_ptr`.
 const POSITIONAL_HEADER_MAX: usize = 12;
 
-/// Length of a packed field.
 const PACKED_FIELD_LEN: usize = 3;
 
-/// The compact-integer tiers a row scan reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RowReading {
     /// The one-byte and two-byte tiers, and a lone control byte as its own value.
@@ -59,7 +49,6 @@ fn packed_field(payload: &[u8], offset: usize, limit: usize) -> Option<(u32, usi
         .then_some((value, end))
 }
 
-/// The readings of a row field in priority order.
 fn field_readings(
     payload: &[u8],
     offset: usize,
@@ -75,7 +64,6 @@ fn field_readings(
     packed.into_iter().chain(compact)
 }
 
-/// The first reading of a row field.
 fn row_field(
     payload: &[u8],
     offset: usize,
@@ -85,7 +73,6 @@ fn row_field(
     field_readings(payload, offset, limit, reading).next()
 }
 
-/// Whether a named-record header starts at `offset`.
 fn named_record_header_at(payload: &[u8], offset: usize) -> bool {
     payload.get(offset) == Some(&NAMED_RECORD)
         && payload
@@ -105,8 +92,6 @@ pub(super) fn named_row_field(
     row_field(payload, offset, end, reading).map(|(value, _)| value)
 }
 
-/// A named-record row identifier: with `packed`, the packed tier; otherwise,
-/// or when that fails, a reference identifier.
 pub(crate) fn named_row_identifier(
     payload: &[u8],
     offset: usize,
@@ -118,8 +103,6 @@ pub(crate) fn named_row_identifier(
         .or_else(|| psb::reference_id(payload, offset).ok())
 }
 
-/// The start of the first frame-closing label that begins within `span`
-/// bytes of `from`, or the payload end.
 fn label_limit(payload: &[u8], from: usize, span: usize) -> usize {
     FRAME_END_LABELS
         .iter()
@@ -131,7 +114,6 @@ fn label_limit(payload: &[u8], from: usize, span: usize) -> usize {
         .unwrap_or(payload.len())
 }
 
-/// Offsets of every frame-closing label, ascending.
 pub(super) fn frame_label_offsets(payload: &[u8]) -> Vec<usize> {
     let mut offsets = Vec::new();
     for label in FRAME_END_LABELS {
@@ -145,7 +127,6 @@ pub(super) fn frame_label_offsets(payload: &[u8]) -> Vec<usize> {
     offsets
 }
 
-/// The row-header fields after `geom_type`.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct RowPrefix {
     pub(super) feature_id: u32,
@@ -155,9 +136,6 @@ pub(super) struct RowPrefix {
     pub(super) end: usize,
 }
 
-/// Read `feat_id`, `orient`, `boundary_type`, and `next_geom_ptr` after the
-/// type byte at `type_offset`. The first `feat_id` reading followed by valid
-/// discriminators selects the header.
 pub(super) fn row_prefix(
     payload: &[u8],
     type_offset: usize,
@@ -179,7 +157,6 @@ pub(super) fn row_prefix(
     })
 }
 
-/// A packed `geom_id` that ends at `type_offset` and starts at or after `lower`.
 pub(super) fn packed_id_ending_at(
     payload: &[u8],
     type_offset: usize,
@@ -193,14 +170,11 @@ pub(super) fn packed_id_ending_at(
         .map(|(value, _)| (value, start))
 }
 
-/// Whether a packed `geom_id` can start at `offset`: at a frame start or
-/// after an `e3` byte.
 pub(super) fn packed_id_anchored(payload: &[u8], offset: usize, frame_starts: &[usize]) -> bool {
     frame_starts.contains(&offset)
         || offset.checked_sub(1).and_then(|before| payload.get(before)) == Some(&ROW_CLOSE)
 }
 
-/// The byte after a positional row's `next_geom_ptr`.
 pub(crate) fn positional_body_start(payload: &[u8], row: &SurfaceRow) -> Option<usize> {
     let limit = label_limit(payload, row.offset, POSITIONAL_HEADER_MAX);
     let (_, after_id) = row_field(payload, row.offset, limit, RowReading::Packed)?;

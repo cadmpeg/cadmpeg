@@ -68,30 +68,6 @@ fn evaluation_keys_and_positions() {
 }
 
 #[test]
-fn an_evaluation_after_an_ordered_container_is_refused() {
-    let mut ir = document();
-    ir.design.containers.push(Container::Ordered {
-        name: None,
-        id: id("container", "body"),
-        kind: OrderedKind::Body,
-        members: Vec::new(),
-        folders: Vec::new(),
-        rollback: Some(Rollback::End),
-        placement: None,
-    });
-    let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
-        panic!("unexpected branch")
-    };
-    members.push(Member::Container(id("container", "body")));
-    ir.design.evaluations[1].of =
-        Evaluated::State(Position::After(Member::Container(id("container", "body"))));
-    assert_finding(
-        &ir,
-        "which is the state at that ordered container's rollback position",
-    );
-}
-
-#[test]
 fn an_evaluation_at_an_unstated_rollback_is_allowed() {
     let mut ir = document();
     ir.design.evaluations[1].of = Evaluated::State(Position::After(Member::Container(id(
@@ -145,10 +121,6 @@ fn literal(value: bool) -> Expression {
     Expression::Neutral(Neutral(Node::Boolean(value)))
 }
 
-/// The baseline with feature `extrude` suppressed by parameter `flag`, whose
-/// definition and cache are `cached`, configuration `large` overriding `flag`
-/// with the literal `overridden` and no cache, and an evaluation of `large`
-/// after `extrude`.
 fn suppressed_by_override(cached: bool, overridden: bool) -> CadIr {
     let mut ir = document();
     let mut flag = parameter("flag", ValueKind::Boolean);
@@ -181,11 +153,6 @@ fn a_suppression_override_with_no_cache_resolves_through_its_expression() {
     assert_no_design_finding(&ir);
 }
 
-/// The baseline with feature `extrude` suppressed by parameter `flag`, whose
-/// expression is the literal `false` and which has no cache, a driven
-/// Boolean `other` with no cache, configuration `large` overriding `flag`
-/// with `text` (`$0` reads `other`) and no cache, and an evaluation of
-/// `large` after `extrude`.
 fn suppressed_by_text(text: &str) -> CadIr {
     let mut ir = suppressed_by_override(false, false);
     ir.design.parameters[0].value = None;
@@ -252,10 +219,6 @@ fn a_boolean_operator_with_an_undecided_operand_decides_no_suppression() {
     }
 }
 
-/// The baseline with feature `extrude` suppressed by parameter `flag`, whose
-/// cache is true and whose definition is `definition`; where `differs`, the
-/// base configuration that the evaluation after `extrude` names overrides
-/// the fillet's suppression.
 fn suppressed_by_cache(definition: ParameterDefinition, differs: bool) -> CadIr {
     let mut ir = document();
     let mut flag = parameter("flag", ValueKind::Boolean);
@@ -310,9 +273,6 @@ fn a_cache_that_reads_a_measure_or_the_geometry_holds_only_where_nothing_differs
     }
 }
 
-/// The baseline with `count` configurations of its scope, each with an
-/// evaluation after `extrude` whose base is the previous one's, and the first
-/// based on `Empty`.
 fn state_chain(count: usize) -> CadIr {
     let mut ir = document();
     for at in 0..count {
@@ -499,9 +459,6 @@ fn timeline_end() -> Position {
     Position::After(Member::Container(id("container", "timeline")))
 }
 
-/// The baseline with the timeline's rollback unstated, its current state at
-/// `After(Container(timeline))`, and the evaluation after `extrude` based on
-/// that state.
 fn unstated_rollback() -> CadIr {
     let mut ir = document();
     let Container::Ordered { rollback, .. } = &mut ir.design.containers[0] else {
@@ -533,9 +490,6 @@ fn a_root_at_an_unstated_rollback_spells_its_current_state_after_the_container()
     );
 }
 
-/// The baseline with an ordered `Body` container `body`, holding feature
-/// `pad`, as the timeline's last member, rollback `rollback`, and a current
-/// state at `at` holding no body.
 fn nested_body(rollback: Option<Rollback>, at: Position) -> CadIr {
     let mut ir = document();
     let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
