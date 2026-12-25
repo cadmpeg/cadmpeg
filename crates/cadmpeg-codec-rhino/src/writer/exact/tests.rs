@@ -10,6 +10,7 @@ use cadmpeg_ir::eval::decode::{
 };
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::pcurve::{CirclePcurve, PcurveGeometry, PlacedPcurve, TrimmedPcurve};
+use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::transform::Transform2;
@@ -88,7 +89,8 @@ fn arc_axis_parameter_map_inverts_and_reaches_the_conic_point() {
 }
 
 fn assert_patch_equals(surface: &SolvedSurfaceGeometry, u: [f64; 2], v: [f64; 2]) {
-    let patch = analytic_patch(surface, u, v).expect("the carrier has a NURBS patch");
+    let form = RevolvedForm::of(surface).expect("a carrier of revolution");
+    let patch = analytic_patch(&form, u, v).expect("the carrier has a NURBS patch");
     for a in samples(u) {
         for b in samples(v) {
             let expected = surface_point_solved(EvaluationAdmission::Standard, surface, a, b)

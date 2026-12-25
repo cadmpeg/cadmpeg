@@ -24,6 +24,7 @@ use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_curves::{
     CompoundCurveConstruction, ProceduralCurveDefinition,
 };
+use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::{
     CompositeCurveSegments, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceGeometry,
@@ -837,7 +838,9 @@ fn face_surface(
         | SolvedSurfaceGeometry::Sphere(_)
         | SolvedSurfaceGeometry::Torus(_) => {
             let (u, v) = hull()?;
-            let patch = exact::analytic_patch(solved, u, v)?;
+            let form = RevolvedForm::of(solved)
+                .ok_or("the surface is not a cylinder, cone, sphere, or torus")?;
+            let patch = exact::analytic_patch(&form, u, v)?;
             Ok(FaceSurface::Mapped(
                 Box::new(SolvedSurfaceGeometry::Nurbs(patch.surface)),
                 patch.u,

@@ -15,8 +15,7 @@ use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::math::{Point3, Vector3};
 
 /// Relative slack within which a range end counts as a knot-domain end.
@@ -112,51 +111,6 @@ impl ParameterMap {
     }
 }
 
-/// One direction of an analytic surface: its knots, weights, and the
-/// `(radial, axial)` lanes of its poles, or the `(cos, sin)` lanes of its
-/// angular direction.
-struct Direction {
-    degree: u32,
-    knots: Vec<f64>,
-    lanes: Vec<[f64; 2]>,
-    weights: Vec<f64>,
-    map: ParameterMap,
-}
-
-impl Direction {
-    fn arc(range: [f64; 2]) -> Result<Self, String> {
-        let arcs = conic_arcs(range, false)?;
-        Ok(Self {
-            degree: 2,
-            knots: arcs.knots(),
-            lanes: arcs.poles().map(|pole| [pole.x, pole.y]).collect(),
-            weights: arcs.poles().map(|pole| pole.weight.get()).collect(),
-            map: ParameterMap::Arc(arcs),
-        })
-    }
-
-    fn linear(range: [f64; 2], lane: impl Fn(f64) -> [f64; 2]) -> Result<Self, String> {
-        let [lo, hi] = range;
-        if !(lo < hi && (hi - lo).is_finite()) {
-            return Err(format!("the parameter range [{lo}, {hi}] is empty"));
-        }
-        Ok(Self {
-            degree: 1,
-            knots: vec![lo, lo, hi, hi],
-            lanes: vec![lane(lo), lane(hi)],
-            weights: vec![1.0, 1.0],
-            map: ParameterMap::Identity,
-        })
-    }
-
-    fn mapped(self, lane: impl Fn([f64; 2]) -> [f64; 2]) -> Self {
-        Self {
-            lanes: self.lanes.iter().copied().map(lane).collect(),
-            ..self
-        }
-    }
-}
-
 /// The rational NURBS patch that equals an analytic surface over a
 /// parameter box, with the maps from the analytic to the NURBS parameters.
 pub(super) struct AnalyticPatch {
@@ -165,105 +119,27 @@ pub(super) struct AnalyticPatch {
     pub(super) v: ParameterMap,
 }
 
-/// The NURBS patch of the cylinder, cone, sphere, or torus `surface` over
+/// The NURBS patch of the cylinder, cone, sphere, or torus `form` over
 /// `u × v`, in its own parameterization (spec carrier table): the angular
 /// directions are rational quadratic arcs and the axial ones degree 1.
 pub(super) fn analytic_patch(
-    surface: &SolvedSurfaceGeometry,
+    form: &RevolvedForm,
     u: [f64; 2],
     v: [f64; 2],
 ) -> Result<AnalyticPatch, String> {
-    let (origin, frame, ratio, along) = match surface {
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            let radius = cylinder.radius().get();
-            (
-                cylinder.origin().get(),
-                *cylinder.frame(),
-                1.0,
-                Direction::linear(v, |value| [radius, value])?,
-            )
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            let radius = cone.radius().get();
-            let slope = cone.half_angle().get().portable_tan();
-            if !slope.is_finite() {
-                return Err("the cone half angle has no finite slope".into());
-            }
-            (
-                cone.origin().get(),
-                *cone.frame(),
-                cone.ratio().get(),
-                Direction::linear(v, |value| [radius + value * slope, value])?,
-            )
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => {
-            let radius = sphere.radius().get();
-            (
-                sphere.center().get(),
-                *sphere.frame(),
-                1.0,
-                Direction::arc(v)?.mapped(|[c, s]| [radius * c, radius * s]),
-            )
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            // A reversed parameter frame places the point at azimuth `u + π`
-            // and latitude `π − v`, which is the point at `(u, v)` of the
-            // profile circle centred at the negated major radius.
-            let major = if torus.parameter_frame_reversed() {
-                -torus.major_radius().get()
-            } else {
-                torus.major_radius().get()
-            };
-            let minor = torus.minor_radius().get();
-            (
-                torus.center().get(),
-                *torus.frame(),
-                1.0,
-                Direction::arc(v)?.mapped(|[c, s]| [major + minor * c, minor * s]),
-            )
-        }
-        _ => return Err("the surface is not a cylinder, cone, sphere, or torus".into()),
-    };
-    let around = Direction::arc(u)?;
-    let axis = *frame.axis().as_raw();
-    let reference = *frame.reference().as_raw();
-    let binormal = *frame.binormal().as_raw();
-    let mut rows = Vec::with_capacity(around.lanes.len());
-    let mut weight_rows = Vec::with_capacity(around.lanes.len());
-    for ([c, s], u_weight) in around.lanes.iter().zip(&around.weights) {
-        let radial_direction = Vector3::new(
-            reference.x * c + binormal.x * ratio * s,
-            reference.y * c + binormal.y * ratio * s,
-            reference.z * c + binormal.z * ratio * s,
-        );
-        rows.push(
-            along
-                .lanes
-                .iter()
-                .map(|[radial, axial]| {
-                    origin + radial_direction.scale(*radial) + axis.scale(*axial)
-                })
-                .collect::<Vec<_>>(),
-        );
-        weight_rows.push(
-            along
-                .weights
-                .iter()
-                .map(|weight| u_weight * weight)
-                .collect(),
-        );
+    let turn = conic_arcs(u, false)?;
+    if matches!(form.profile, RevolvedProfile::Circular { .. }) {
+        conic_arcs(v, false)?;
     }
-    let surface = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(around.degree, around.knots, false),
-        NurbsSurfaceAxis::new(along.degree, along.knots, false),
-        NurbsSurfaceLanes::new(rows, Some(weight_rows)),
-        false,
-    )
-    .map_err(|error| error.to_string())?;
+    let patch = form
+        .patch(turn, false, v, false)
+        .map_err(|error| error.to_string())?;
     Ok(AnalyticPatch {
-        surface,
-        u: around.map,
-        v: along.map,
+        surface: patch.surface,
+        u: ParameterMap::Arc(turn),
+        v: patch
+            .profile
+            .map_or(ParameterMap::Identity, ParameterMap::Arc),
     })
 }
 
