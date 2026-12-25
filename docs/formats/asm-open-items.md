@@ -243,7 +243,7 @@ the record grammar does not identify one construction.
 
 **Need.** A conical helix with a nonzero `t0` and a nonzero apex factor, together with its edge vertices, separates the two origins. A wrong origin offsets the radius of every evaluated point by the same length.
 
-### GC-42. Stored angle of a `helix_spl_circ`
+### GC-42. Profile angle of a `helix_spl_circ`
 
 **Question.** What does the angle stored before the path of a `helix_spl_circ` control, and does the profile angle keep its origin when that angle, the apex factor, or the path start is not zero?
 
