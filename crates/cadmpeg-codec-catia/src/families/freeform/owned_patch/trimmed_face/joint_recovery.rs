@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Match trim occurrences to a common native vertex inside their active ranges.
 
+use std::convert::Infallible;
+
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::Point3;
 
 use super::{delta, Trim, ROOT_STEPS, TRIM_STEPS};
@@ -35,20 +38,14 @@ fn closest(trim: &Trim, tolerance: f64, at: impl Fn(f64) -> Option<f64>) -> Opti
         if previous.is_some_and(|&(_, d)| d <= gap) || next.is_some_and(|&(_, d)| d < gap) {
             continue;
         }
-        let mut lo = previous.map_or(t, |&(t, _)| t);
-        let mut hi = next.map_or(t, |&(t, _)| t);
-        for _ in 0..ROOT_STEPS {
-            let a = lo + (hi - lo) / 3.0;
-            let b = hi - (hi - lo) / 3.0;
-            if at(a) <= at(b) {
-                hi = b;
-            } else {
-                lo = a;
-            }
-        }
-        let interior = lo.midpoint(hi);
-        let best = if at(interior) < gap { interior } else { t };
-        if at(best) <= tolerance && solution.replace(best).is_some() {
+        let bracket = [previous, next].map(|beside| beside.map_or(t, |&(t, _)| t));
+        let sample = Minimum {
+            parameter: t,
+            value: gap,
+        };
+        let value = |t| Ok::<_, Infallible>(at(t));
+        let Ok(best) = narrowed(bracket, sample, ROOT_STEPS, f64::NEG_INFINITY, value);
+        if best.value <= tolerance && solution.replace(best.parameter).is_some() {
             return None;
         }
     }
