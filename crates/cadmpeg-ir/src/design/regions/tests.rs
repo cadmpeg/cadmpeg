@@ -531,9 +531,9 @@ fn an_arc_whose_ends_differ_by_a_whole_turn_is_the_whole_circle() {
             arc("whole", (0.0, 0.0), 10.0, from, from + TAU),
             elliptical_arc("oval", (50.0, 0.0), (8.0, 5.0), 0.0, from, from + TAU),
         ];
-        entities.push(line("cut", (-10.0, 0.0), (10.0, 0.0)));
+        entities.push(line("cut", (0.0, -10.0), (0.0, 10.0)));
         let arrangement = arrange(&entities);
-        assert_eq!(arrangement.cuts(0).expect("cuts").len(), 2);
+        assert_cuts(arrangement.cuts(0).expect("cuts"), &[0.5 * PI, 1.5 * PI]);
         assert!(arrangement.cuts(1).expect("cuts").is_empty());
     }
 }

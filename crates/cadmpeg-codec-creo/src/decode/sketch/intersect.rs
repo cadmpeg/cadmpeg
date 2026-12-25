@@ -476,6 +476,7 @@ mod tests {
         resolved_trim_vertex_coordinates, trimmed_section_segment_geometry_with_missing_line,
     };
     use crate::decode::section::SectionGeometry;
+    use cadmpeg_ir::math::Point2;
     use std::collections::BTreeMap;
 
     #[test]
