@@ -366,6 +366,7 @@ fn owner_scoped_angular_dimension_requires_one_matching_line_pair() {
         Some(SketchConstraintDefinition::Angle {
             first,
             second,
+            sweep: None,
             parameter,
         }) if first == horizontal.id().clone() && second == sloped.id().clone() && parameter == parameter_id
     ));
@@ -478,6 +479,7 @@ fn preceding_incident_angular_dimension_excludes_later_symmetric_geometry() {
         Some(SketchConstraintDefinition::Angle {
             first,
             second,
+            sweep: None,
             parameter,
         }) if first == entities[0].id().clone() && second == entities[1].id().clone() && parameter == parameter_id
     ));

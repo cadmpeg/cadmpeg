@@ -156,7 +156,7 @@ pub(crate) fn read(
         &mut out.planar,
         &mut out.spatial,
     ));
-    let conflicts = constraints(ctx, sources, &mut out)?;
+    let conflicts = constraints(ctx, sources, &mut out, losses)?;
     charge_typed_frame_conflicts(&conflicts, losses);
     let fixed = crate::design::constraints::spatial_fixed_point_constraints(
         sources.points,
@@ -263,6 +263,7 @@ fn constraints(
     ctx: &DecodeContext<'_>,
     sources: &Sources<'_>,
     out: &mut Sketches,
+    losses: &mut Vec<LossNote>,
 ) -> Result<TypedFrameConflicts, CodecError> {
     let inputs = DimensionConstraintInputs {
         placements: sources.placements,
@@ -356,6 +357,14 @@ fn constraints(
         )
     };
     let mut constraints = constraints_res?;
+    let unread = crate::design::dimensions::angles_without_sector(&inputs, &dimensions);
+    if let Some(first) = unread.first() {
+        losses.push(crate::loss::F3dLossCode::DimensionAngleSectorUnread.note(format!(
+            "{} sketch angle dimension(s), the first of parameter {}, have a frame whose quadrant and point positions do not give the angle of its lines; which angle between the lines they measure is not stated.",
+            unread.len(),
+            first.as_str()
+        )));
+    }
     constraints.extend(dimensions);
     spatial.extend(spatial_dimensions);
     crate::design::dimensions::bind_offset_dimension_parameters(

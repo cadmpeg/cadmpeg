@@ -159,8 +159,8 @@ mod merge {
         TypedFrameConflicts, TypedFrames,
     };
     use crate::design::sketches::{
-        OffsetParameter, SketchConstraint, SketchConstraintDefinition, SketchDistanceMeasurement,
-        SketchOffsetPair,
+        AngleSweep, OffsetParameter, SketchConstraint, SketchConstraintDefinition,
+        SketchDistanceMeasurement, SketchOffsetPair,
     };
     use cadmpeg_ir::design::stated_relation::SketchLocus;
 
@@ -483,6 +483,115 @@ mod merge {
             conflicts,
             replaced(&[TYPED, OTHER_TYPED], MeasuredMembers::Lines(2))
         );
+    }
+
+    /// The angle `d2` from the line `first` to the line `second`.
+    fn angle(first: &str, second: &str, sweep: Option<AngleSweep>) -> SketchConstraintDefinition {
+        SketchConstraintDefinition::Angle {
+            first: entity(first),
+            second: entity(second),
+            sweep,
+            parameter: parameter("d2"),
+        }
+    }
+
+    fn sweep(second_reversed: bool, clockwise: bool) -> AngleSweep {
+        AngleSweep {
+            second_reversed,
+            clockwise,
+        }
+    }
+
+    #[test]
+    fn a_kept_angle_takes_the_sector_of_its_typed_frame() {
+        let companion = constraint("companion", COMPANION, angle("first", "second", None));
+        for stated in [
+            angle("first", "second", Some(sweep(true, true))),
+            angle("second", "first", Some(sweep(false, true))),
+        ] {
+            let (constraints, conflicts) = merge(
+                vec![companion.clone()],
+                vec![constraint("typed", TYPED, stated.clone())],
+            );
+            assert_eq!(
+                constraints,
+                [SketchConstraint {
+                    definition: stated,
+                    ..companion.clone()
+                }]
+            );
+            assert_eq!(conflicts, TypedFrameConflicts::default());
+        }
+    }
+
+    #[test]
+    fn an_angle_with_its_lines_exchanged_is_the_same_relation() {
+        for (kept_sweep, typed_sweep) in [
+            (None, None),
+            (Some(sweep(true, false)), Some(sweep(true, true))),
+            (Some(sweep(false, true)), Some(sweep(false, false))),
+        ] {
+            let companion =
+                constraint("companion", COMPANION, angle("first", "second", kept_sweep));
+            let typed = constraint("typed", TYPED, angle("second", "first", typed_sweep));
+            let (constraints, conflicts) = merge(vec![companion.clone()], vec![typed]);
+            assert_eq!(constraints, [companion]);
+            assert_eq!(conflicts, TypedFrameConflicts::default());
+        }
+    }
+
+    #[test]
+    fn a_typed_frame_with_another_sector_or_line_is_reported() {
+        for (stated, typed) in [
+            (
+                angle("first", "second", Some(sweep(false, false))),
+                angle("first", "second", Some(sweep(false, true))),
+            ),
+            (
+                angle("first", "second", None),
+                angle("first", "third", Some(sweep(false, false))),
+            ),
+        ] {
+            let companion = constraint("companion", COMPANION, stated);
+            let (constraints, conflicts) = merge(
+                vec![companion.clone()],
+                vec![constraint("typed", TYPED, typed)],
+            );
+            assert_eq!(constraints, [companion]);
+            assert_eq!(conflicts, kept(&[TYPED]));
+        }
+    }
+
+    #[test]
+    fn typed_frames_with_different_sectors_give_a_kept_angle_none() {
+        let companion = constraint("companion", COMPANION, angle("first", "second", None));
+        let left = angle("first", "second", Some(sweep(false, false)));
+        let right = angle("first", "second", Some(sweep(false, true)));
+        let (constraints, conflicts) = merge(
+            vec![companion.clone()],
+            vec![
+                constraint("typed", TYPED, left),
+                constraint("typed", OTHER_TYPED, right),
+            ],
+        );
+        assert_eq!(constraints, [companion]);
+        assert_eq!(conflicts, kept(&[TYPED, OTHER_TYPED]));
+    }
+
+    #[test]
+    fn typed_frames_that_exchange_the_lines_of_one_sector_add_one_angle() {
+        let typed = constraint(
+            "typed",
+            TYPED,
+            angle("first", "second", Some(sweep(true, true))),
+        );
+        let exchanged = angle("second", "first", Some(sweep(true, false)));
+        let (constraints, conflicts) = merge(
+            Vec::new(),
+            vec![typed.clone(), constraint("typed", OTHER_TYPED, exchanged)],
+        );
+        assert_eq!(constraints, [typed]);
+        assert_eq!(conflicts, TypedFrameConflicts::default());
     }
 
     #[test]

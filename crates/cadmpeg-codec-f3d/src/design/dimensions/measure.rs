@@ -66,6 +66,18 @@ pub(super) fn angle_matches(
 ) -> bool {
     let angle = first.angle(second);
     let supplement = std::f64::consts::PI - angle;
+    let tolerance = angle_tolerance(first, second, expected, linear_tolerance);
+    (angle - expected).abs() <= tolerance || (supplement - expected).abs() <= tolerance
+}
+
+/// The largest difference of the angle of two solved lines from `expected`
+/// radians.
+pub(super) fn angle_tolerance(
+    first: Straight,
+    second: Straight,
+    expected: f64,
+    linear_tolerance: f64,
+) -> f64 {
     let shorter = [first.length, second.length]
         .into_iter()
         .flatten()
@@ -75,8 +87,7 @@ pub(super) fn angle_matches(
     } else {
         0.0
     };
-    let tolerance = (EPS_EQUAL_ANGLE * (1.0 + expected.abs())).max(of_ends);
-    (angle - expected).abs() <= tolerance || (supplement - expected).abs() <= tolerance
+    (EPS_EQUAL_ANGLE * (1.0 + expected.abs())).max(of_ends)
 }
 
 pub(super) fn lines<T>(shapes: impl Iterator<Item = (T, Shape)>) -> Vec<(T, Straight)> {
