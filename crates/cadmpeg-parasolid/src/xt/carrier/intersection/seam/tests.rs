@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::chart_samples::ChartSamples;
+use super::super::native_parameters::PointChart;
 use super::super::{IntersectionCurve, SupportUvLane};
 use super::{move_seam, ArcEnd};
 use crate::xmt::NonNullXmt;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::FinitePoint3;
 
 const EPS_VALUE: f64 = 1.0e-12;
 
@@ -65,6 +67,20 @@ fn an_arc_through_the_seam_moves_the_seam_outside_it() {
         assert!((row.get()[0] - parameter * 1.25).abs() <= EPS_VALUE);
         assert!((row.get()[1] - 4.0).abs() <= EPS_VALUE);
     }
+}
+
+/// The native parameters start from the stored first point, wherever the
+/// decoded chart starts.
+#[test]
+fn a_chart_that_stores_points_alone_is_told_its_new_seam() {
+    let mut chart = square_chart();
+    let points = chart.samples.points().into_iter();
+    let points = points.map(|point| FinitePoint3::new(point).expect("a finite point"));
+    let stated = PointChart::new(points.collect(), 0.0, 1.0);
+    chart.point_chart = Some(stated.clone());
+    let moved = move_seam(&chart, &[[end(0.0, 0.0), end(2.0, 0.0)]])
+        .expect("the arc runs through the seam");
+    assert_eq!(moved.point_chart, Some(stated.read_from(3)));
 }
 
 #[test]

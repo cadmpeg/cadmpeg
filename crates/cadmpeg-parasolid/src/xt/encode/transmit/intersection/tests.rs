@@ -4,9 +4,11 @@
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::{
     analytic::{CylinderSurface, PlaneSurface},
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    procedural_surfaces::ProceduralSurfaceDefinition,
+    surface_payloads::OffsetSurfaceConstruction,
+    CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::ProceduralCurveId;
+use cadmpeg_ir::ids::{ProceduralCurveId, ProceduralSurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::FiniteVector;
 
@@ -243,6 +245,56 @@ fn a_chart_on_a_bent_curve_is_written_by_its_native_parameters() {
     let chords = accumulated(&f64::sin);
     let (ir, carrier) = round_intersection(&angles, &chords);
     assert!(!is_charted(&ir, &carrier));
+}
+
+/// The writer states a support with a solved cache as that cache, so the
+/// reader takes the tangents from it and not from the construction.
+#[test]
+fn a_chart_is_written_by_the_supports_that_the_reader_finds() {
+    let angles = [-0.5_f64, -0.4, 0.1, 0.3, 0.9, 1.0];
+    let mut native = vec![0.25];
+    for pair in angles.windows(2) {
+        let step = 0.04 * ((pair[1] - pair[0]) / 2.0).tan() * 0.05_f64.cos();
+        native.push(native[native.len() - 1] + step);
+    }
+    let (mut ir, carrier) = round_intersection(&angles, &native);
+    let geometry = &mut ir.geometry;
+    let context = geometry.procedural_curves[0]
+        .intersection_context_mut()
+        .expect("an intersection");
+    let [plane, round] =
+        [0, 1].map(|side| context.sides()[side].surface.clone().expect("a support"));
+    // The construction of the round support is a plane beside the chart.
+    let construction =
+        ProceduralSurfaceId::mint("test:model:offset#round").expect("identity grammar");
+    let distance = cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("a finite distance");
+    geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(plane, distance)),
+        None,
+    ));
+    let surface = geometry.surfaces.iter_mut().find(|s| s.id == round);
+    let surface = &mut surface.expect("the support").geometry;
+    let SurfaceGeometry::Solved(cylinder) = surface.clone() else {
+        panic!("a solved support")
+    };
+    *surface = SurfaceGeometry::Procedural {
+        construction,
+        cache: Some(cylinder),
+    };
+    let curve = geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.geometry.procedural_construction() == carrier.procedural_construction())
+        .expect("the curve of the intersection");
+    curve.geometry = carrier;
+    let id = curve.id.clone();
+    let writable = writable_model(&ir).expect("the model is writable");
+    let written = writable.ir.geometry.curves.iter().find(|c| c.id == id);
+    assert!(matches!(
+        written.expect("the curve").geometry,
+        CurveGeometry::Procedural { .. }
+    ));
 }
 
 /// The charts of a model share one work limit, and each takes its work once.

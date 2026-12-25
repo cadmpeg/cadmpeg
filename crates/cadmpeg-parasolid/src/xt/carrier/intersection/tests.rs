@@ -1003,6 +1003,18 @@ fn terminator_singularity_beyond_the_chart_extends_it_by_the_chord() {
     assert!(Point3::distance(points[2], Point3::new(10.5, 0.0, 0.0)) <= 1e-12);
     let parameters = curve.samples.parameters();
     assert!((parameters[2] - (parameters[1] + 0.0005)).abs() <= 1e-15);
+    // The native parameters start from the chart without the terminator.
+    let stored = stored_point_chart().extended_to(1, points[2]);
+    assert_eq!(curve.point_chart, stored);
+}
+
+/// What the charted intersection without a terminator states of its chart.
+fn stored_point_chart() -> super::native_parameters::PointChart {
+    let scan = scan_partition(&charted_intersection_curve_topology_partition_stream());
+    let [curve] = scan.curves.as_slice() else {
+        panic!("one charted intersection")
+    };
+    curve.point_chart.clone().expect("a chart of points alone")
 }
 
 #[test]
@@ -1037,6 +1049,10 @@ fn a_terminator_past_its_endpoint_carries_the_parameter_on() {
     let range = curve.samples.parameter_range();
     assert!((range[0] - start).abs() <= 1.0e-15);
     assert!((range[1] - (end + 6.0e-8)).abs() <= 1.0e-15, "{range:?}");
+    let limit = curve.samples.points()[1];
+    let moved = stored_point_chart().ended_at(1, limit);
+    assert_ne!(moved, stored_point_chart());
+    assert_eq!(curve.point_chart, Some(moved));
 }
 
 #[test]

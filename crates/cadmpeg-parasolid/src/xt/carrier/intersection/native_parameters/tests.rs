@@ -6,7 +6,7 @@ use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSuppo
 use cadmpeg_ir::geometry::legacy_cache::CacheContract;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
+use cadmpeg_ir::geometry::surface_payloads::{BlendSurfacePayload, OffsetSurfaceConstruction};
 use cadmpeg_ir::geometry::{
     analytic::{CylinderSurface, PlaneSurface},
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -17,7 +17,9 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::{chart_tangents, native_chart_parameters, shared_chart_parameters, PointChart};
+use super::{
+    chart_tangents, native_chart_parameters, shared_chart_parameters, PointChart, SpinePoints,
+};
 use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_POINT_CHART_GEOMETRY_WORK};
 use crate::xt::emitted::replay_solves::ReplaySolves;
 
@@ -527,4 +529,116 @@ fn a_tangent_that_leaves_its_chords_gives_no_parameters() {
     let (points, mut tangents) = quarter();
     tangents[1] = Vector3::new(1.0, 0.8, 0.0);
     assert_eq!(chart(points.to_vec()).parameters(&tangents), None);
+}
+
+/// A search reads the blocks near its target alone, takes work for them, and
+/// finds what a search of every chord finds.
+#[test]
+fn a_spine_search_takes_work_for_what_it_reads() {
+    let spine = (0..4000_u32).map(|at| {
+        let angle = f64::from(at) * 0.004;
+        Point3::new(30.0 * angle.cos(), 30.0 * angle.sin(), 5.0 * angle)
+    });
+    let points = spine.collect::<Vec<_>>();
+    let spine = SpinePoints::new(points.clone());
+    Model::new().evaluated(|_, budget| {
+        for at in 0..40_u32 {
+            let angle = f64::from(at) * 0.41;
+            let target = Point3::new(26.0 * angle.cos(), 26.0 * angle.sin(), 5.3 * angle);
+            let before = budget.consumed();
+            let found = spine.nearest(target, budget);
+            let found = found.expect("no evaluation").expect("a point");
+            let work = budget.consumed() - before;
+            assert!((63..1000).contains(&work), "{work}");
+            // Every point of the spine is as far as the found one, or farther.
+            let least = points.iter().map(|point| point.distance(target));
+            let least = least.fold(f64::INFINITY, f64::min);
+            let miss = found.distance(target);
+            assert!(miss <= least && miss >= least - 1.0e-2, "{miss} {least}");
+        }
+    });
+    Model::new().evaluated_within(70, |_, budget| {
+        let found = spine.nearest(points[0], budget).expect("no evaluation");
+        assert_eq!(found, None);
+        assert!(budget.exhausted());
+    });
+}
+
+/// The driver reads which rail order a blend took, so a decode that reuses a
+/// solve notes the same orders as the one that searched.
+#[test]
+fn a_reused_result_notes_the_rail_orders_that_its_search_read() {
+    let mut model = Model::new();
+    let round = model.cylinder();
+    let [_, blend] = model.sloped_blend(&round);
+    let construction =
+        ProceduralSurfaceId::mint("test:model:offset#outer").expect("identity grammar");
+    let distance = cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("a finite distance");
+    model
+        .ir
+        .geometry
+        .procedural_surfaces
+        .push(ProceduralSurface::new(
+            construction.clone(),
+            ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                blend, distance,
+            )),
+            None,
+        ));
+    let outer = model.surface(
+        "outer",
+        SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        },
+    );
+    let cut = model.plane(
+        "cut",
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
+    // The section of the offset ball around its centre at angle 0.
+    let ball = center(0.0);
+    let points = (0..5_u8).map(|at| {
+        let angle = 3.6 + 0.15 * f64::from(at);
+        let reach = BALL + 1.0;
+        Point3::new(
+            ball.x + reach * angle.cos(),
+            0.0,
+            ball.z + reach * angle.sin(),
+        )
+    });
+    let points = points.collect::<Vec<_>>();
+    let solves = ReplaySolves::default();
+    let decode = || {
+        model.evaluated(|index, budget| {
+            let parameters = shared_chart_parameters(
+                Some(&solves),
+                index,
+                [&outer, &cut],
+                &chart(points.clone()),
+                budget,
+            )
+            .expect("the evaluation stays within limits");
+            let assumed = budget.take_blend_section_orders_assumed();
+            (parameters, assumed, budget.take_blend_section_orders_read())
+        })
+    };
+    let first = decode();
+    assert!(!(first.1.is_empty() && first.2.is_empty()));
+    assert_eq!(decode(), first);
+}
+
+/// The ball of one block can reach farther around the target than the ball of
+/// the block that holds the nearest point.
+#[test]
+fn a_spine_search_reads_past_the_block_with_the_nearest_ball() {
+    let along = (0..=64_u8).map(|at| Point3::new(f64::from(at) * 2.0, 0.0, 0.0));
+    let aside = (1..=64_u8).map(|at| Point3::new(64.0, 30.0 + 0.01 * f64::from(at), 0.0));
+    let spine = SpinePoints::new(along.chain(aside).collect());
+    let target = Point3::new(30.0, 10.0, 0.0);
+    let found = Model::new().evaluated(|_, budget| spine.nearest(target, budget));
+    let found = found.expect("no evaluation").expect("a point");
+    assert!(found.distance(Point3::new(30.0, 0.0, 0.0)) <= 1.0e-12);
 }

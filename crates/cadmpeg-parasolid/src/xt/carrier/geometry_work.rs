@@ -177,13 +177,15 @@ impl<'a> GeometryWorkBudget<'a> {
     }
 
     /// Record the rail orders that `slice` read, from sections or by
-    /// assumption.
-    pub(crate) fn absorb_section_orders_assumed(&self, slice: &GeometryWorkBudget<'_>) {
+    /// assumption. Returns whether it read any.
+    pub(crate) fn absorb_section_orders_assumed(&self, slice: &GeometryWorkBudget<'_>) -> bool {
         let assumed = slice.take_blend_section_orders_assumed();
         let read = slice.take_blend_section_orders_read();
+        let any = !(assumed.is_empty() && read.is_empty());
         let mut cache = self.blend_frame_cache.borrow_mut();
         cache.extend_section_orders_assumed(assumed);
         cache.extend_section_orders_read(read);
+        any
     }
 
     /// Drop the blend surface-frame certificates cached in this slice.

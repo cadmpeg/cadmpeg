@@ -782,3 +782,38 @@ fn all_that_reads_a_chart_takes_its_native_parameters() {
     assert_eq!(context.parameter_range().endpoints(), [0.0, 2.5]);
     assert_eq!(samples.parameters(), native);
 }
+
+/// The charts share one work limit, so those whose parameters a trimmed curve
+/// or a blend spine reads take of it first. A chart of two points takes none.
+#[test]
+fn the_charts_that_something_reads_are_searched_first() {
+    let chart = |name: &str, points: i32| super::StreamPointChart {
+        curve: CurveId::mint(format!("test:chart:curve#{name}")).expect("an identity"),
+        construction: ProceduralCurveId::mint(format!("test:chart:construction#{name}"))
+            .expect("an identity"),
+        supports: [None, None],
+        chart: super::PointChart::new(
+            (0..points)
+                .map(|x| Point3::new(f64::from(x), 0.0, 0.0))
+                .map(|point| cadmpeg_ir::units::FinitePoint3::new(point).expect("a point"))
+                .collect(),
+            0.0,
+            1.0,
+        ),
+    };
+    let charts = vec![
+        chart("unread", 3),
+        chart("line", 2),
+        chart("trimmed", 3),
+        chart("other", 4),
+        chart("spine", 3),
+    ];
+    let read = BTreeSet::from([charts[2].curve.clone(), charts[4].curve.clone()]);
+    let searched = super::in_search_order(charts, &read);
+    let names = searched.iter().map(|chart| chart.curve.as_str());
+    let names = names.map(|name| name.rsplit('#').next().expect("a name"));
+    assert_eq!(
+        names.collect::<Vec<_>>(),
+        ["trimmed", "spine", "unread", "other"]
+    );
+}

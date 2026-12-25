@@ -2597,19 +2597,13 @@ fn set_point_chart_parameters(
     carriers: &mut StreamCarriers,
     budgets: &DecodeBudgets<'_>,
 ) -> Result<(), CodecError> {
-    // Two points state one chord, whose scale is the stored one.
-    let mut charts = std::mem::take(&mut carriers.point_charts);
-    charts.retain(|stated| stated.chart.inner_points().next().is_some());
-    if charts.is_empty() {
-        return Ok(());
-    }
-    // Only a trimmed curve and a blend spine read a chart parameter, so their
-    // charts come first in the shared work.
-    let read = pass
+    let trimmed = pass
         .view
         .trimmed_curves
         .iter()
-        .filter_map(|trim| carriers.curves_by_xmt.get(&trim.state.basis()))
+        .filter_map(|trim| carriers.curves_by_xmt.get(&trim.state.basis()));
+    // Only a trimmed curve and a blend spine read a chart parameter.
+    let read = trimmed
         .chain(
             state
                 .ir
@@ -2623,9 +2617,13 @@ fn set_point_chart_parameters(
         )
         .cloned()
         .collect::<BTreeSet<_>>();
-    charts.sort_by_key(|stated| !read.contains(&stated.curve));
+    let charts = in_search_order(std::mem::take(&mut carriers.point_charts), &read);
+    if charts.is_empty() {
+        return Ok(());
+    }
     let mut stated = Vec::new();
     let mut kept = Vec::new();
+    let mut unsearched = 0;
     {
         let _digest_scope = crate::xt::emitted::replay_solves::SurfaceDigestScope::for_surfaces(
             &state.ir.geometry.surfaces,
@@ -2647,7 +2645,14 @@ fn set_point_chart_parameters(
             };
             match parameters {
                 Some(parameters) => stated.push((stream_chart, parameters)),
-                None => kept.push(stream_chart.curve),
+                None => {
+                    if budgets.point_chart_geometry_budget.exhausted()
+                        && read.contains(&stream_chart.curve)
+                    {
+                        unsearched += 1;
+                    }
+                    kept.push(stream_chart.curve);
+                }
             }
         }
     }
@@ -2657,9 +2662,22 @@ fn set_point_chart_parameters(
         state.native_facts.push(XtLoss::ChartParametersAssumed {
             stream: pass.si,
             count: read,
+            unsearched,
         });
     }
     Ok(())
+}
+
+/// The charts of `charts` whose scale changes, those that `read` holds first:
+/// the charts share one work limit, and the parameters of the others are read
+/// by nothing. Two points state one chord, whose scale is the stored one.
+fn in_search_order(
+    mut charts: Vec<StreamPointChart>,
+    read: &BTreeSet<CurveId>,
+) -> Vec<StreamPointChart> {
+    charts.retain(|stated| stated.chart.inner_points().next().is_some());
+    charts.sort_by_key(|stated| !read.contains(&stated.curve));
+    charts
 }
 
 /// Write the native parameters of each chart of `stated` to all that reads

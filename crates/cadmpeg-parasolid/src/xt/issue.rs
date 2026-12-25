@@ -273,11 +273,14 @@ pub enum XtLoss {
     /// Intersection charts of one stream that state points alone, whose
     /// supports give no tangent at one of the points, and that a trimmed curve
     /// or a blend spine reads. They keep the accumulated chords as parameters.
+    /// A chart whose search the work limit of the decode ended counts too.
     ChartParametersAssumed {
         /// Ordinal of the stream in the caller's stream list.
         stream: usize,
         /// Chart count.
         count: usize,
+        /// How many of them the work limit left without a complete search.
+        unsearched: usize,
     },
     /// Trimmed curves of one stream whose stored parameters leave the knot
     /// domain of their degree-1 intersection chart take the chart between
@@ -1216,12 +1219,15 @@ impl std::fmt::Display for XtLoss {
                 "{count} degree-1 pcurve(s) extend linearly past their knot domain to cover \
                  their trim intervals"
             ),
-            Self::ChartParametersAssumed { count, .. } => write!(
+            Self::ChartParametersAssumed {
+                count, unsearched, ..
+            } => write!(
                 f,
                 "{count} intersection chart(s) that state points without parameters keep \
                  accumulated chords in place of the native parameters, because the decoder \
-                 finds no tangent of their supports at each point; a trimmed curve or a \
-                 blend spine on such a chart can miss its stored place"
+                 has no tangent of their supports at each point; its work limit ended the \
+                 search for {unsearched} of them; a trimmed curve or a blend spine on such a \
+                 chart can miss its stored place"
             ),
             Self::ChartTrimBounded { count, .. } => write!(
                 f,

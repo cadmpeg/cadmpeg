@@ -12,7 +12,7 @@
 //! radius from both supports of the blend, so it moves square to both contact
 //! normals, and the contact follows it over the curved support.
 
-use std::collections::BTreeMap;
+use std::collections::btree_map::{BTreeMap, Entry};
 use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimit};
@@ -130,7 +130,8 @@ pub(crate) fn native_chart_parameters(
 
 /// [`native_chart_parameters`], reused from another decode of the site that
 /// `solves` holds. A reused result takes the work that the search took, so the
-/// result does not depend on which decode ran first.
+/// result does not depend on which decode ran first. A search that reads the
+/// rail order of a blend is not shared, because each decode notes that order.
 ///
 /// # Errors
 ///
@@ -142,15 +143,23 @@ pub(crate) fn shared_chart_parameters(
     chart: &PointChart,
     budget: &GeometryWorkBudget<'_>,
 ) -> Found<Arc<[f64]>> {
-    let find = || native_chart_parameters(index, supports, chart, budget);
     let Some(solves) = solves else {
-        return Ok(find()?.map(Arc::from));
+        return Ok(native_chart_parameters(index, supports, chart, budget)?.map(Arc::from));
     };
     let mut searched = false;
+    let mut unshared = None;
     let solved = solves.point_chart(budget.ctx, chart_key(index, supports, chart), || {
         searched = true;
         let before = budget.consumed();
-        let parameters = find().map_err(Some)?.map(Arc::from);
+        let (tangents, orders) = search(index, supports, chart, budget).map_err(Some)?;
+        let parameters = tangents.and_then(|tangents| chart.parameters(&tangents));
+        let parameters = parameters.map(Arc::from);
+        // The search noted the rail order of a blend for this decode, which
+        // the key does not hold.
+        if orders {
+            unshared = Some(parameters);
+            return Err(None);
+        }
         // The work left to this decode decided the result.
         if budget.exhausted() {
             return Err(None);
@@ -160,7 +169,8 @@ pub(crate) fn shared_chart_parameters(
     });
     match solved {
         Ok((parameters, work)) if searched || budget.charge_by(work) => Ok(parameters),
-        Ok(_) | Err(None) => Ok(None),
+        Ok(_) => Ok(None),
+        Err(None) => Ok(unshared.flatten()),
         Err(Some(limit)) => Err(limit),
     }
 }
@@ -269,11 +279,21 @@ pub(crate) fn chart_tangents(
     chart: &PointChart,
     budget: &GeometryWorkBudget<'_>,
 ) -> Found<Vec<Vector3>> {
+    Ok(search(index, supports, chart, budget)?.0)
+}
+
+/// [`chart_tangents`], and whether the search read the rail order of a blend.
+fn search(
+    index: &ModelIndex<'_>,
+    supports: [&SurfaceId; 2],
+    chart: &PointChart,
+    budget: &GeometryWorkBudget<'_>,
+) -> Result<(Option<Vec<Vector3>>, bool), ResourceLimit> {
     let Some(work) = CHART_POINT_GEOMETRY_WORK.checked_mul(chart.inner_points().count()) else {
-        return Ok(None);
+        return Ok((None, false));
     };
     if budget.exhausted() {
-        return Ok(None);
+        return Ok((None, false));
     }
     let short = budget.remaining() < work;
     let slice = budget.isolated_slice(work);
@@ -283,12 +303,12 @@ pub(crate) fn chart_tangents(
         .map(|point| support_tangents.tangent(supports, point).transpose())
         .collect::<Option<Result<Vec<_>, _>>>()
         .transpose()?;
-    budget.absorb_section_orders_assumed(&slice);
+    let orders = budget.absorb_section_orders_assumed(&slice);
     if budget.consume_child(&slice).is_err() || (short && slice.exhausted()) {
         budget.exhaust();
-        return Ok(None);
+        return Ok((None, orders));
     }
-    Ok(tangents)
+    Ok((tangents, orders))
 }
 
 /// The two supports of one chart, with the feet that the last point left.
@@ -297,6 +317,8 @@ struct SupportTangents<'a, 'm> {
     budget: &'a GeometryWorkBudget<'a>,
     seeds: BTreeMap<SurfaceId, Point2>,
     centers: BTreeMap<SurfaceId, Point3>,
+    /// The points of each blend spine that is not a line.
+    spines: BTreeMap<CurveId, SpinePoints>,
 }
 
 impl<'a, 'm> SupportTangents<'a, 'm> {
@@ -306,6 +328,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
             budget,
             seeds: BTreeMap::new(),
             centers: BTreeMap::new(),
+            spines: BTreeMap::new(),
         }
     }
 
@@ -783,57 +806,30 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
         Ok(None)
     }
 
-    /// A point of the spine near `target`, moved nowhere.
-    fn spine_start(&self, rolling: &Rolling, target: Point3) -> Found<Point3> {
-        let spine = some!(rolling
-            .spine
-            .as_ref()
-            .and_then(|spine| self.index.curves(spine.as_str(), StandardIndex)));
-        let solved = some!(spine.geometry.solved());
-        let mut points = Vec::new();
-        let domain = match solved {
-            SolvedCurveGeometry::Nurbs(nurbs) => {
-                if let (1, NurbsPoles3::Polynomial { points: poles }) =
-                    (nurbs.degree(), nurbs.pole_rows())
-                {
-                    points.extend(poles.iter().map(|pole| pole.get()));
-                }
-                cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-            }
-            SolvedCurveGeometry::Line(line) => {
-                let direction = some!(line.direction().as_raw().unit());
-                let origin = line.origin().get();
-                return Ok(Some(
-                    origin.translated(direction, target.vector_from(origin).dot(direction)),
-                ));
-            }
-            _ => Some([0.0, std::f64::consts::TAU]),
-        };
-        if points.is_empty() {
-            let [low, high] = some!(domain);
-            for sample in 0..=SPINE_SAMPLES {
-                let at = low + (high - low) * f64::from(sample) / f64::from(SPINE_SAMPLES);
-                if let Some(point) = finite_or_refusal(
-                    cadmpeg_ir::eval::decode::curve_point_solved(self.budget.ctx, solved, at),
-                )? {
-                    points.push(point.get());
-                }
-            }
+    /// The point nearest `target` on the chords between the points of the
+    /// spine.
+    fn spine_start(&mut self, rolling: &Rolling, target: Point3) -> Found<Point3> {
+        let spine = some!(&rolling.spine);
+        let carrier = some!(self.index.curves(spine.as_str(), StandardIndex));
+        let solved = some!(carrier.geometry.solved());
+        if let SolvedCurveGeometry::Line(line) = solved {
+            let direction = some!(line.direction().as_raw().unit());
+            let origin = line.origin().get();
+            return Ok(Some(
+                origin.translated(direction, target.vector_from(origin).dot(direction)),
+            ));
         }
-        Ok(points
-            .windows(2)
-            .map(|pair| {
-                let chord = pair[1].vector_from(pair[0]);
-                let square = chord.dot(chord);
-                let share = if square > 0.0 {
-                    (target.vector_from(pair[0]).dot(chord) / square).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                pair[0].translated(chord, share)
-            })
-            .min_by(|left, right| left.distance(target).total_cmp(&right.distance(target))))
+        let spine = match self.spines.entry(spine.clone()) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(place) => {
+                let points = some!(spine_points(solved, self.budget)?);
+                if !self.budget.charge_by(points.len()) {
+                    return Ok(None);
+                }
+                place.insert(SpinePoints::new(points))
+            }
+        };
+        spine.nearest(target, self.budget)
     }
 
     fn rolling(&self, surface: &SurfaceId) -> Option<Rolling> {
@@ -855,6 +851,116 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
             }
         })
     }
+}
+
+/// The points of one spine in blocks of consecutive chords, each with a ball
+/// around it, so that a search reads only the blocks near its target.
+struct SpinePoints {
+    points: Vec<Point3>,
+    blocks: Vec<SpineBlock>,
+}
+
+/// The chords from the point `start` to the point `end`, and their ball.
+struct SpineBlock {
+    start: usize,
+    end: usize,
+    center: Point3,
+    radius: f64,
+}
+
+/// Chords in one [`SpineBlock`].
+const SPINE_BLOCK_CHORDS: usize = 64;
+
+impl SpinePoints {
+    fn new(points: Vec<Point3>) -> Self {
+        let blocks = (0..points.len())
+            .step_by(SPINE_BLOCK_CHORDS)
+            .filter_map(|start| {
+                let rest = points.get(start..)?;
+                let held = rest.get(..=SPINE_BLOCK_CHORDS).unwrap_or(rest);
+                let end = start + held.len().checked_sub(1).filter(|chords| *chords > 0)?;
+                let center = *held.get(held.len() / 2)?;
+                let reach = held.iter().map(|point| point.distance(center));
+                Some(SpineBlock {
+                    start,
+                    end,
+                    center,
+                    radius: reach.fold(0.0, f64::max),
+                })
+            })
+            .collect();
+        Self { points, blocks }
+    }
+
+    /// The point nearest `target` on the chords. Each block and each chord
+    /// that the search reads takes work.
+    fn nearest(&self, target: Point3, budget: &GeometryWorkBudget<'_>) -> Found<Point3> {
+        if !budget.charge_by(self.blocks.len()) {
+            return Ok(None);
+        }
+        let bound = |block: &SpineBlock| block.center.distance(target) - block.radius;
+        let first = some!(self
+            .blocks
+            .iter()
+            .min_by(|left, right| bound(left).total_cmp(&bound(right))));
+        let mut nearest = None::<(f64, Point3)>;
+        for block in std::iter::once(first).chain(&self.blocks) {
+            if nearest.is_some_and(|(least, _)| bound(block) >= least) {
+                continue;
+            }
+            if !budget.charge_by(block.end - block.start) {
+                return Ok(None);
+            }
+            let held = some!(self.points.get(block.start..=block.end));
+            for pair in held.windows(2) {
+                let chord = pair[1].vector_from(pair[0]);
+                let square = chord.dot(chord);
+                let share = if square > 0.0 {
+                    (target.vector_from(pair[0]).dot(chord) / square).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let point = pair[0].translated(chord, share);
+                let miss = point.distance(target);
+                if nearest.is_none_or(|(least, _)| miss < least) {
+                    nearest = Some((miss, point));
+                }
+            }
+        }
+        Ok(nearest.map(|(_, point)| point))
+    }
+}
+
+/// The poles of a polyline, or samples of another curve.
+fn spine_points(
+    solved: &SolvedCurveGeometry,
+    budget: &GeometryWorkBudget<'_>,
+) -> Found<Vec<Point3>> {
+    let mut points = Vec::new();
+    let domain = match solved {
+        SolvedCurveGeometry::Nurbs(nurbs) => {
+            if let (1, NurbsPoles3::Polynomial { points: poles }) =
+                (nurbs.degree(), nurbs.pole_rows())
+            {
+                points.extend(poles.iter().map(|pole| pole.get()));
+            }
+            cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
+                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        }
+        _ => Some([0.0, std::f64::consts::TAU]),
+    };
+    if points.is_empty() {
+        let [low, high] = some!(domain);
+        for sample in 0..=SPINE_SAMPLES {
+            let at = low + (high - low) * f64::from(sample) / f64::from(SPINE_SAMPLES);
+            if let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+                budget.ctx, solved, at,
+            ))? {
+                points.push(point.get());
+            }
+        }
+    }
+    Ok(Some(points))
 }
 
 /// The stored points of an `xyz3` chart, and how the decoded chart extends
