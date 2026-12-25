@@ -181,7 +181,7 @@ fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote
 fn without_bodies(ir: &CadIr, restated: &BTreeSet<&str>) -> Result<Topology, CodecError> {
     let mut geometry_only = CadIr::empty();
     geometry_only.geometry = ir.geometry.clone();
-    Ok(without_faces_and_bodies(&geometry_only, &BTreeSet::new(), restated)?.geometry)
+    Ok(without_faces_and_bodies(&geometry_only, &BTreeSet::new(), restated, &mut None)?.geometry)
 }
 
 /// The members of the shells of `body`, or `None` where its hierarchy is

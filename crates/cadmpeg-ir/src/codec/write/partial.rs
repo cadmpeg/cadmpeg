@@ -447,7 +447,7 @@ fn remove_unreferenced(
         };
         let construction = construction_of.get(id.as_str()).copied();
         let constructed = construction.is_some_and(|construction| {
-            named_outside.contains(construction)
+            named_outside.0.contains(construction)
                 || uses.get(construction).copied().unwrap_or(0) != 0
         });
         let carrier = arena_of

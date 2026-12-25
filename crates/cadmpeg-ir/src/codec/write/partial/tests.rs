@@ -230,8 +230,13 @@ fn cube_with_a_constructed_curve() -> (crate::CadIr, String, String) {
 fn a_construction_leaves_with_the_carrier_it_defines() {
     let (ir, _, _) = cube_with_a_constructed_curve();
     let body = ir.geometry.bodies[0].id.as_str().to_owned();
-    let written =
-        without_faces_and_bodies(&ir, &BTreeSet::new(), &BTreeSet::from([body.as_str()])).unwrap();
+    let written = without_faces_and_bodies(
+        &ir,
+        &BTreeSet::new(),
+        &BTreeSet::from([body.as_str()]),
+        &mut None,
+    )
+    .unwrap();
     assert!(written.geometry.curves.is_empty());
     assert!(written.geometry.procedural_curves.is_empty());
 }
@@ -249,7 +254,7 @@ fn a_carrier_stays_while_a_record_outside_the_geometry_names_its_construction() 
     super::remove_unreferenced(
         &mut geometry,
         &removed,
-        &BTreeSet::from([construction.clone()]),
+        &NamedOutside(BTreeSet::from([construction.clone()])),
     )
     .unwrap();
     let curves = geometry.curves.iter().map(|curve| curve.id.as_str());
