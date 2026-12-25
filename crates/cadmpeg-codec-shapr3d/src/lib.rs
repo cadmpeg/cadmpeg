@@ -3,14 +3,16 @@
 //! [`cadmpeg_ir::CadIr`].
 //!
 //! [`Shapr3dCodec`] detects `Shapr3D` ZIP archives, inspects their container
-//! layout, validates the embedded `workspace` `SQLite` 3 database header, reads
-//! schema metadata and `Settings` entries, and reports pending losses for
-//! Parasolid body partitions, feature history, and sketches.
+//! layout, validates the embedded `workspace` `SQLite` 3 database, reads schema
+//! metadata and `Settings` entries, transfers Parasolid bodies through the
+//! shared `cadmpeg_parasolid` XT layer, and reports pending losses for
+//! parametric history and sketches.
 //!
 //! <!-- generated: capability shapr3d -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#shapr3d-shapr)).
 //! <!-- /generated: capability shapr3d -->
 
+mod bodies;
 mod container;
 mod decode;
 mod dialect;
@@ -18,7 +20,7 @@ mod history;
 mod loss;
 #[allow(dead_code)]
 mod msgpack;
-#[cfg(test)]
+#[allow(dead_code)]
 mod names;
 mod sqlite;
 

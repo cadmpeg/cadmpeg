@@ -15,8 +15,12 @@ use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::Shapr3dLossCode;
+use crate::names::HistoryNameTable;
 
-use super::ids::{step_feature_id, step_native_ref};
+use super::ids::step_feature_id;
+use super::ops_bodies;
+use super::ops_faces;
+use super::refs::TopologyResolver;
 use super::tree::{HistoryNode, HistoryTree, StepNode};
 use super::value::insert_native_option;
 
@@ -62,6 +66,8 @@ impl StepOutcome {
 #[allow(dead_code)]
 pub(crate) struct HistoryContext<'a> {
     pub(crate) tree: &'a HistoryTree,
+    pub(crate) names: &'a HistoryNameTable,
+    pub(crate) refs: &'a TopologyResolver,
     pub(crate) scope_id: ProductDefinitionId,
     pub(crate) params_by_name: BTreeMap<String, ParameterId>,
     pub(crate) step_outputs: BTreeMap<i64, Vec<BodyId>>,
@@ -71,11 +77,15 @@ pub(crate) struct HistoryContext<'a> {
 impl<'a> HistoryContext<'a> {
     pub(crate) fn new(
         tree: &'a HistoryTree,
+        names: &'a HistoryNameTable,
+        refs: &'a TopologyResolver,
         scope_id: ProductDefinitionId,
         losses: &'a mut Vec<LossNote>,
     ) -> Self {
         Self {
             tree,
+            names,
+            refs,
             scope_id,
             params_by_name: BTreeMap::new(),
             step_outputs: BTreeMap::new(),
@@ -101,9 +111,85 @@ impl<'a> HistoryContext<'a> {
     }
 }
 
-/// Built-in operation table for the history frame. Later commits and sibling
-/// slices extend this slice additively.
-pub(crate) const OP_TABLE: &[OpEntry] = &[];
+/// Built-in operation table for face, edge, body, boolean, and datum steps.
+pub(crate) const OP_TABLE: &[OpEntry] = &[
+    OpEntry {
+        op_name: "OffsetFace",
+        reader: ops_faces::read_offset_face,
+    },
+    OpEntry {
+        op_name: "Fillet",
+        reader: ops_faces::read_fillet,
+    },
+    OpEntry {
+        op_name: "Chamfer",
+        reader: ops_faces::read_chamfer,
+    },
+    OpEntry {
+        op_name: "Shell",
+        reader: ops_faces::read_shell,
+    },
+    OpEntry {
+        op_name: "CreateCGPlaneWithFaceOffset",
+        reader: ops_faces::read_cg_plane_face_offset,
+    },
+    OpEntry {
+        op_name: "CreateCGPlaneWithMidPlane",
+        reader: ops_faces::read_cg_plane_mid_plane,
+    },
+    OpEntry {
+        op_name: "Align",
+        reader: ops_bodies::read_align,
+    },
+    OpEntry {
+        op_name: "Rotate",
+        reader: ops_bodies::read_rotate,
+    },
+    OpEntry {
+        op_name: "Loft",
+        reader: ops_bodies::read_loft,
+    },
+    OpEntry {
+        op_name: "Boolean",
+        reader: ops_bodies::read_boolean,
+    },
+    OpEntry {
+        op_name: "Union",
+        reader: ops_bodies::read_union,
+    },
+    OpEntry {
+        op_name: "Subtract",
+        reader: ops_bodies::read_subtract,
+    },
+    OpEntry {
+        op_name: "Split",
+        reader: ops_bodies::read_split,
+    },
+    OpEntry {
+        op_name: "Revolve",
+        reader: ops_bodies::read_revolve,
+    },
+    OpEntry {
+        op_name: "Scale",
+        reader: ops_bodies::read_scale,
+    },
+    OpEntry {
+        op_name: "LinearPattern",
+        reader: ops_bodies::read_linear_pattern,
+    },
+    OpEntry {
+        op_name: "Sweep",
+        reader: ops_bodies::read_sweep,
+    },
+    OpEntry {
+        op_name: "Mirror",
+        reader: ops_bodies::read_mirror,
+    },
+    OpEntry {
+        op_name: "ProjectEdge",
+        reader: ops_bodies::read_project_edge,
+    },
+];
 
 /// Look up a reader function for `op_name`.
 pub(crate) fn lookup_op(op_name: &str) -> Option<OpReader> {
@@ -139,7 +225,7 @@ pub(crate) fn decode_step(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Feat
         component: None,
         driven_by: None,
         unstated: None,
-        native_ref: Some(step_native_ref(step.id)),
+        native_ref: None,
     }
 }
 

@@ -56,6 +56,7 @@ pub(crate) fn step_feature_id(node_id: i64) -> FeatureId {
     FeatureId::compose(&ns, safe_key(&format!("step-{node_id}")))
 }
 
+#[allow(dead_code)]
 pub(crate) fn step_native_ref(node_id: i64) -> Identity {
     let ns = IdentityNamespace::from_components(
         FORMAT,

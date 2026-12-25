@@ -11,7 +11,8 @@ use cadmpeg_ir::ContainerKind;
 
 use crate::loss::Shapr3dLossCode;
 use crate::test_support::{
-    sqlite_db, sqlite_db_with_tables, synthetic_modern_shapr, zip_archive, Field, TableData,
+    cube_stream, msgpack_transform_matrix, sqlite_db, sqlite_db_with_tables,
+    synthetic_modern_shapr, zip_archive, Field, TableData,
 };
 use crate::Shapr3dCodec;
 
@@ -142,10 +143,10 @@ fn decodes_metadata_settings_and_pending_losses_at_design_depth() {
         Some("7")
     );
 
-    assert!(report
+    assert!(!report
         .losses
         .iter()
-        .any(|loss| Shapr3dLossCode::BodiesPending.matches(loss)));
+        .any(|loss| loss.code.local_code() == "body.decode-pending"));
     assert!(!report
         .losses
         .iter()
@@ -209,10 +210,6 @@ fn malformed_metadata_charges_loss_without_failing_archive() {
         .losses
         .iter()
         .any(|loss| Shapr3dLossCode::MetadataUnreadable.matches(loss)));
-    assert!(report
-        .losses
-        .iter()
-        .any(|loss| Shapr3dLossCode::BodiesPending.matches(loss)));
 }
 
 #[test]
@@ -437,7 +434,6 @@ fn decodes_json_history_frame_in_dfs_order_with_suppression_and_damaged_node() {
         br#"{"version":16,"stepName":"Second Suppressed","functionName":"OtherOp","parameters":[61]}"#
             .to_vec();
     let damaged = b"{not valid json".to_vec();
-
     let db = sqlite_db_with_tables(&[
         TableData {
             name: "Settings",
@@ -599,3 +595,419 @@ fn decodes_msgpack_history_frame_with_root_tag_and_five_slot_step() {
         Some(NativeOption::Integer(_))
     ));
 }
+
+#[test]
+fn decodes_chunked_revision_blocks_and_skips_deleted_and_uncommitted_rows() {
+    let cube = cube_stream();
+    let mid = cube.len() / 2;
+    let first = &cube[..mid];
+    let second = &cube[mid..];
+    let bad = b"not a parasolid stream";
+    let db = sqlite_db_with_tables(&[TableData {
+        name: "BodyRevisionBlocks",
+        sql: "CREATE TABLE BodyRevisionBlocks(PartitionID INTEGER NOT NULL, ChunkIndex INTEGER NOT NULL, Block BLOB, Phase INTEGER NOT NULL DEFAULT 0, IsDeleted BOOL NOT NULL DEFAULT 0)",
+        without_rowid: false,
+        rows: vec![
+            (1, vec![Field::Int(100), Field::Int(1), Field::Blob(second), Field::Int(2), Field::Int(0)]),
+            (2, vec![Field::Int(100), Field::Int(0), Field::Blob(first), Field::Int(2), Field::Int(0)]),
+            (3, vec![Field::Int(200), Field::Int(0), Field::Blob(bad), Field::Int(2), Field::Int(1)]),
+            (4, vec![Field::Int(300), Field::Int(0), Field::Blob(bad), Field::Int(0), Field::Int(0)]),
+        ],
+    }]);
+    let archive = zip_archive(&[("workspace", &db)], true);
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&archive), &DecodeOptions::default())
+        .unwrap();
+    let geom = &decoded.ir().geometry;
+    assert_eq!(geom.bodies.len(), 1);
+    assert!(geom.bodies[0].id.as_str().starts_with("shapr3d:p100:body#"));
+    assert_eq!(geom.faces.len(), 6);
+    assert_eq!(geom.edges.len(), 12);
+    assert_eq!(geom.vertices.len(), 8);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| !Shapr3dLossCode::BodyUnreadable.matches(loss)));
+}
+
+#[test]
+fn decodes_single_row_partitions_and_isolates_unreadable_body() {
+    let cube = cube_stream();
+    let bad = b"PS\x00\x00\x00\x04bad!";
+    let db = sqlite_db_with_tables(&[TableData {
+        name: "BodyRevisionPartitions",
+        sql: "CREATE TABLE BodyRevisionPartitions(PartitionID BIGINT NOT NULL PRIMARY KEY, Block BLOB NOT NULL, Deltas BLOB NOT NULL)",
+        without_rowid: false,
+        rows: vec![
+            (1, vec![Field::Int(1489), Field::Blob(&cube), Field::Blob(b"")]),
+            (2, vec![Field::Int(1490), Field::Blob(bad), Field::Blob(b"")]),
+        ],
+    }]);
+    let archive = zip_archive(&[("workspace", &db)], true);
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&archive), &DecodeOptions::default())
+        .unwrap();
+    let geom = &decoded.ir().geometry;
+    assert_eq!(geom.bodies.len(), 1);
+    assert!(geom.bodies[0]
+        .id
+        .as_str()
+        .starts_with("shapr3d:p1489:body#"));
+    assert_eq!(geom.faces.len(), 6);
+    assert_eq!(geom.edges.len(), 12);
+    assert_eq!(geom.vertices.len(), 8);
+    assert_eq!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| Shapr3dLossCode::BodyUnreadable.matches(loss))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn decodes_legacy_shapes_and_imported_prototypes_with_transform() {
+    let cube = cube_stream();
+    let shapes_db = sqlite_db_with_tables(&[TableData {
+        name: "Shapes",
+        sql: "CREATE TABLE Shapes(ShapeID BLOB NOT NULL PRIMARY KEY, ShapeData BLOB, Hidden BOOL, ShapeName BLOB)",
+        without_rowid: false,
+        rows: vec![
+            (1, vec![Field::Blob(b"\x01\x02"), Field::Blob(&cube), Field::Int(0), Field::Text("A")]),
+            (2, vec![Field::Blob(b"\x03\x04"), Field::Blob(&cube), Field::Int(1), Field::Text("B")]),
+        ],
+    }]);
+    let shapes_archive = zip_archive(&[("workspace", &shapes_db)], true);
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&shapes_archive), &DecodeOptions::default())
+        .unwrap();
+    let geom = &decoded.ir().geometry;
+    assert_eq!(geom.bodies.len(), 2);
+    assert!(geom.bodies[0]
+        .id
+        .as_str()
+        .starts_with("shapr3d:s0102:body#"));
+    assert_eq!(geom.bodies[0].visible, Some(true));
+    assert!(geom.bodies[1]
+        .id
+        .as_str()
+        .starts_with("shapr3d:s0304:body#"));
+    assert_eq!(geom.bodies[1].visible, Some(false));
+
+    let shift = msgpack_transform_matrix([
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.01, 0.02, 0.03, 1.0,
+    ]);
+    let proto_db = sqlite_db_with_tables(&[
+        TableData {
+            name: "HistoryImportedPrototypes",
+            sql: "CREATE TABLE HistoryImportedPrototypes(ImportedPrototypeID INTEGER PRIMARY KEY NOT NULL, BodyData BLOB NOT NULL)",
+            without_rowid: false,
+            rows: vec![(7, vec![Field::Null, Field::Blob(&cube)])],
+        },
+        TableData {
+            name: "HistoryImportedBodies",
+            sql: "CREATE TABLE HistoryImportedBodies(ImportedBodyID INTEGER PRIMARY KEY NOT NULL, ImportedPrototypeID BIGINT NOT NULL, Transform BLOB NOT NULL)",
+            without_rowid: false,
+            rows: vec![
+                (5, vec![Field::Null, Field::Int(7), Field::Blob(&shift)]),
+                (6, vec![Field::Null, Field::Int(7), Field::Blob(b"bad-msgpack")]),
+            ],
+        },
+    ]);
+    let proto_archive = zip_archive(&[("workspace", &proto_db)], true);
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&proto_archive), &DecodeOptions::default())
+        .unwrap();
+    let geom = &decoded.ir().geometry;
+    assert_eq!(geom.bodies.len(), 2);
+    assert!(geom.bodies[0].id.as_str().starts_with("shapr3d:i5:body#"));
+    let t = geom.bodies[0]
+        .transform
+        .expect("non-identity transform set");
+    let rows = t.affine_rows();
+    assert!((rows[0][3] - 10.0).abs() < 1e-6);
+    assert!((rows[1][3] - 20.0).abs() < 1e-6);
+    assert!((rows[2][3] - 30.0).abs() < 1e-6);
+    assert!(geom.bodies[1].id.as_str().starts_with("shapr3d:i6:body#"));
+    assert!(geom.bodies[1].transform.is_none());
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| Shapr3dLossCode::BodyTransformUnreadable.matches(loss)));
+}
+
+#[test]
+fn reports_incomplete_chunk_sequence_without_failing_other_partitions() {
+    let cube = cube_stream();
+    let db = sqlite_db_with_tables(&[TableData {
+        name: "BodyRevisionBlocks",
+        sql: "CREATE TABLE BodyRevisionBlocks(PartitionID INTEGER, ChunkIndex INTEGER, Block BLOB, Phase INTEGER, IsDeleted BOOL)",
+        without_rowid: false,
+        rows: vec![
+            (1, vec![Field::Int(10), Field::Int(0), Field::Blob(&cube), Field::Int(2), Field::Int(0)]),
+            (2, vec![Field::Int(20), Field::Int(1), Field::Blob(&cube), Field::Int(2), Field::Int(0)]),
+        ],
+    }]);
+    let archive = zip_archive(&[("workspace", &db)], true);
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&archive), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| Shapr3dLossCode::BodyChunkIncomplete.matches(loss)));
+}
+
+#[test]
+fn skips_partitions_removed_by_persisted_calls_or_modeler_effects() {
+    let cube = cube_stream();
+    let root_props = br#"{"children":[10,20,30]}"#;
+    // MsgPack [10, [0]], [20, [0]], [30, [0]]
+    let k10 = [0x92, 10, 0x91, 0];
+    let k20 = [0x92, 20, 0x91, 0];
+    let k30 = [0x92, 30, 0x91, 0];
+    // PersistedCalls 3-slot: [0, [0], [true, [[[pid, mark]]]]]
+    let call_create_100 = [0x93, 0, 0x91, 0, 0x92, 0xc3, 0x91, 0x91, 0x92, 100, 1];
+    let call_create_200 = [0x93, 0, 0x91, 0, 0x92, 0xc3, 0x91, 0x91, 0x92, 0xcc, 200, 2];
+    let call_delete_100 = [0x93, 0, 0x91, 0, 0x92, 0xc3, 0x91, 0x91, 0x92, 100, 0xff];
+
+    let pc_db = sqlite_db_with_tables(&[
+        TableData {
+            name: "BodyRevisionPartitions",
+            sql: "CREATE TABLE BodyRevisionPartitions(PartitionID INTEGER PRIMARY KEY, Block BLOB, Deltas BLOB)",
+            without_rowid: false,
+            rows: vec![
+                (100, vec![Field::Int(100), Field::Blob(&cube), Field::Blob(b"")]),
+                (200, vec![Field::Int(200), Field::Blob(&cube), Field::Blob(b"")]),
+            ],
+        },
+        TableData {
+            name: "HistoryTreeNodes",
+            sql: "CREATE TABLE HistoryTreeNodes(HistoryTreeNodeID INTEGER PRIMARY KEY, HistoryTreeNodeType INTEGER, Properties BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(1), Field::Int(0), Field::Blob(root_props)])],
+        },
+        TableData {
+            name: "PersistedCalls",
+            sql: "CREATE TABLE PersistedCalls(CallKey BLOB, CallData BLOB)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Blob(&k10), Field::Blob(&call_create_100)]),
+                (2, vec![Field::Blob(&k20), Field::Blob(&call_create_200)]),
+                (3, vec![Field::Blob(&k30), Field::Blob(&call_delete_100)]),
+            ],
+        },
+    ]);
+    let pc_archive = zip_archive(&[("workspace", &pc_db)], true);
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&pc_archive), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(decoded.ir().geometry.bodies[0]
+        .id
+        .as_str()
+        .starts_with("shapr3d:p200:body#"));
+
+    // ModelerEffects: [[[pid, mark]]]
+    let eff_delete_200 = [0x91, 0x91, 0x92, 0xcc, 200, 0xff];
+    let root_mp = [0x92, 0xa6, b'<', b'r', b'o', b'o', b't', b'>', 0x91, 20];
+    let me_db = sqlite_db_with_tables(&[
+        TableData {
+            name: "BodyRevisionPartitions",
+            sql: "CREATE TABLE BodyRevisionPartitions(PartitionID INTEGER PRIMARY KEY, Block BLOB, Deltas BLOB)",
+            without_rowid: false,
+            rows: vec![
+                (100, vec![Field::Int(100), Field::Blob(&cube), Field::Blob(b"")]),
+                (200, vec![Field::Int(200), Field::Blob(&cube), Field::Blob(b"")]),
+            ],
+        },
+        TableData {
+            name: "HistoryTreeNodes",
+            sql: "CREATE TABLE HistoryTreeNodes(HistoryTreeNodeID INTEGER PRIMARY KEY, HistoryTreeNodeType INTEGER, Properties BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(1), Field::Int(0), Field::Blob(&root_mp)])],
+        },
+        TableData {
+            name: "ModelerEffects",
+            sql: "CREATE TABLE ModelerEffects(CallKey BLOB, Effects BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(&k20), Field::Blob(&eff_delete_200)])],
+        },
+    ]);
+    let me_archive = zip_archive(&[("workspace", &me_db)], true);
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&me_archive), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(decoded.ir().geometry.bodies[0]
+        .id
+        .as_str()
+        .starts_with("shapr3d:p100:body#"));
+}
+
+#[test]
+fn decodes_phase_zero_partitions_skips_deleted_and_empty_metadata_partitions() {
+    let cube = cube_stream();
+    let mut empty_partition = cadmpeg_parasolid::test_support::transmit::transmit_header_of(
+        b": TRANSMIT FILE (partition) empty test",
+        b"SCH_999_999_13006",
+        Some(250),
+    );
+    empty_partition.extend_from_slice(&[0, 1, 0, 1]);
+    let db = sqlite_db_with_tables(&[TableData {
+        name: "BodyRevisionPartitions",
+        sql: "CREATE TABLE BodyRevisionPartitions(PartitionID INTEGER PRIMARY KEY, Block BLOB, Deltas BLOB, Phase INTEGER, IsDeleted INTEGER)",
+        without_rowid: false,
+        rows: vec![
+            (1, vec![Field::Int(1), Field::Blob(&cube), Field::Blob(b""), Field::Int(0), Field::Int(0)]),
+            (2, vec![Field::Int(2), Field::Null, Field::Null, Field::Int(0), Field::Int(1)]),
+            (3, vec![Field::Int(3), Field::Blob(&empty_partition), Field::Blob(b""), Field::Int(0), Field::Int(0)]),
+        ],
+    }]);
+    let archive = zip_archive(&[("workspace", &db)], true);
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&archive), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(decoded.ir().geometry.bodies[0]
+        .id
+        .as_str()
+        .starts_with("shapr3d:p1:body#"));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| !Shapr3dLossCode::BodyUnreadable.matches(loss)
+            && !Shapr3dLossCode::BodyRevisionUncommitted.matches(loss)));
+}
+
+#[test]
+fn decodes_raw_sqlite_shapr_and_emits_root_product_definition() {
+    let cube = cube_stream();
+    let db = sqlite_db_with_tables(&[
+        TableData {
+            name: "Settings",
+            sql: "CREATE TABLE Settings(SettingName TEXT, SettingValue TEXT)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Text("SchemaVersion"), Field::Text("3")])],
+        },
+        TableData {
+            name: "Shapes",
+            sql: "CREATE TABLE Shapes(ShapeID BLOB, ShapeData BLOB, ShapeGroupID INTEGER)",
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![Field::Blob(b"\xaa\xbb"), Field::Blob(&cube), Field::Int(1)],
+            )],
+        },
+    ]);
+    assert_eq!(detect_bytes(&db), Confidence::Low);
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(&db, &arena, &DecodePolicy::default()).unwrap();
+    let whole = cadmpeg_core::decode::WholeInput::of_source(root, &mut Cursor::new(&db))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        Shapr3dCodec.detect_whole(&ctx, whole).unwrap(),
+        Confidence::High
+    );
+    ctx.finish_session().unwrap();
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&db), &DecodeOptions::default())
+        .unwrap();
+    let ir = decoded.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert!(ir.geometry.bodies[0]
+        .id
+        .as_str()
+        .starts_with("shapr3d:saabb:body#"));
+    assert!(ir
+        .source
+        .as_ref()
+        .unwrap()
+        .attributes
+        .get("shapr3d.schema_version")
+        .is_some_and(|v| v == "3"));
+    assert!(ir
+        .model
+        .product_definitions
+        .iter()
+        .any(|def| !def.bodies.is_empty()));
+}
+
+#[test]
+fn decodes_shape_with_user_fields_and_reports_unverified_delta() {
+    let cube = cube_stream();
+    let parsed = cadmpeg_parasolid::records::PrimaryRecords::read(&cube)
+        .unwrap()
+        .unwrap();
+    let header_end = parsed.nodes().next().unwrap().range().start;
+    assert_eq!(&cube[header_end - 4..header_end], &[0; 4]);
+    let mut uf_stream = cube[..header_end - 4].to_vec();
+    uf_stream.extend_from_slice(&2_u32.to_be_bytes());
+    let mut cursor = header_end;
+    for node in parsed.nodes() {
+        let end = node.range().end;
+        uf_stream.extend_from_slice(&cube[cursor..end]);
+        uf_stream.extend_from_slice(&[0_u8; 8]);
+        cursor = end;
+    }
+    uf_stream.extend_from_slice(&[0, 1, 0, 1]);
+
+    let db = sqlite_db_with_tables(&[TableData {
+        name: "Shapes",
+        sql: "CREATE TABLE Shapes(ShapeID BLOB, ShapeData BLOB, Hidden BOOL, ShapeName BLOB)",
+        without_rowid: false,
+        rows: vec![(
+            1,
+            vec![
+                Field::Blob(b"\x05"),
+                Field::Blob(&uf_stream),
+                Field::Int(0),
+                Field::Text("UF"),
+            ],
+        )],
+    }]);
+    let archive = zip_archive(&[("workspace", &db)], true);
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&archive), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert_eq!(decoded.ir().geometry.faces.len(), 6);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| !Shapr3dLossCode::BodyUnreadable.matches(loss)
+            && !Shapr3dLossCode::BodyPartial.matches(loss)));
+
+    let delta_db = sqlite_db_with_tables(&[TableData {
+        name: "BodyRevisionPartitions",
+        sql: "CREATE TABLE BodyRevisionPartitions(PartitionID INTEGER PRIMARY KEY, Block BLOB, Deltas BLOB)",
+        without_rowid: false,
+        rows: vec![(
+            1,
+            vec![Field::Int(1), Field::Blob(&cube), Field::Blob(b"bad-delta")],
+        )],
+    }]);
+    let delta_archive = zip_archive(&[("workspace", &delta_db)], true);
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&delta_archive), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| Shapr3dLossCode::BodyDeltaUnverified.matches(loss)));
+}
+
+#[path = "history/ops_tests.rs"]
+mod ops_tests;

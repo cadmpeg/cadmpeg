@@ -5,6 +5,9 @@ pub(crate) mod dispatch;
 pub(crate) mod ids;
 pub(crate) mod json_nodes;
 pub(crate) mod mp_nodes;
+pub(crate) mod ops_bodies;
+pub(crate) mod ops_faces;
+pub(crate) mod refs;
 pub(crate) mod tree;
 pub(crate) mod value;
 
@@ -19,10 +22,12 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::Shapr3dLossCode;
+use crate::names::{read_calls, HistoryNameTable};
 use crate::sqlite::SqliteDb;
 
 use self::dispatch::{decode_step, HistoryContext};
 use self::ids::{root_definition_id, timeline_container_id};
+use self::refs::{load_active_partitions, TopologyResolver};
 use self::tree::HistoryTree;
 
 /// Decode `HistoryTreeNodes` into CADIR design containers and features.
@@ -62,8 +67,39 @@ pub(crate) fn decode_into(
         )));
     }
 
+    let names = HistoryNameTable::load(db)?;
+    let calls = read_calls(db).ok();
+    let active = load_active_partitions(db, calls.as_ref())?;
+    if names.scan_capped()
+        || calls.as_ref().is_some_and(|table| table.scan_capped)
+        || active.scan_capped
+    {
+        losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
+            "history reference or partition scan reached its work bound; references may be incomplete",
+        ));
+    }
+    let refs = TopologyResolver::from_history(
+        &names,
+        calls.as_ref(),
+        active.partitions,
+        active.imported_bodies,
+    );
+
     let scope_id = ensure_root_scope(ir);
-    let mut ctx = HistoryContext::new(&tree, scope_id.clone(), losses);
+    let unproduced: Vec<_> = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|def| def.id == scope_id)
+        .map(|def| def.bodies.clone())
+        .unwrap_or_default();
+    if !unproduced.is_empty() {
+        let scope = ir.scope_entry(&scope_id);
+        for body_id in unproduced {
+            scope.unproduced.insert(body_id);
+        }
+    }
+    let mut ctx = HistoryContext::new(&tree, &names, &refs, scope_id.clone(), losses);
     let mut features: Vec<Feature> = Vec::with_capacity(tree.steps.len());
     let mut members: Vec<Member> = Vec::with_capacity(tree.steps.len());
     for step in &tree.steps {
@@ -99,7 +135,11 @@ pub(crate) fn ensure_root_scope(ir: &mut CadIr) -> cadmpeg_ir::ids::ProductDefin
     if let Some(existing) = ir.design.scopes.first() {
         return existing.definition.clone();
     }
-    let id = root_definition_id();
+    let id = ir
+        .model
+        .product_definitions
+        .first()
+        .map_or_else(root_definition_id, |def| def.id.clone());
     if !ir.model.product_definitions.iter().any(|def| def.id == id) {
         ir.model.product_definitions.push(ProductDefinition::root(
             id.clone(),

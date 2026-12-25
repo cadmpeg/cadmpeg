@@ -851,7 +851,7 @@ See [`formats/parasolid.md`](formats/parasolid.md#31-transmit-files) (§3.1 and 
 
 ## Shapr3D `.shapr`
 
-**Container and kernel:** ZIP archive holding a `workspace` SQLite 3 database (with Parasolid neutral-binary transmit payloads in `BodyRevisionBlocks`, `BodyRevisionPartitions`, or `Shapes`) and an optional `.metadata` JSON sidecar.
+**Container and kernel:** ZIP archive holding a `workspace` SQLite 3 database (and optional `.metadata` JSON sidecar) or a raw SQLite 3 database in earliest schemas, with Parasolid neutral-binary transmit payloads in `BodyRevisionBlocks`, `BodyRevisionPartitions`, `Shapes`, or `HistoryImportedBodies` / `HistoryImportedPrototypes`.
 
 <!-- generated: dialects shapr3d -->
 
@@ -864,12 +864,13 @@ See [`formats/parasolid.md`](formats/parasolid.md#31-transmit-files) (§3.1 and 
 
 <!-- /generated: dialects shapr3d -->
 
-Content detection, ZIP container inspection, SQLite 3 header validation, `sqlite_master` catalog and `Settings` extraction, and `.metadata` parsing establish L0. Parasolid body partition decoding, parametric history, and sketch decoding remain open.
+Content detection, container inspection, streaming SQLite 3 table reading, `Settings` and `.metadata` extraction, and Parasolid B-rep body transfer (through the shared Parasolid driver) are implemented; parametric history, sketches, and a golden fixture domain for dialect scoring remain open.
 
 ### Read profile
 
-- **Container and workspace metadata (Partial):** Detects `.shapr` archives via the `workspace` SQLite 3 signature, lists container members, parses the SQLite 3 header, `sqlite_master` catalog, `Settings` table (both two- and three-column layouts), and optional `.metadata` sidecar into `SourceMeta` attributes, and charges explicit pending losses (`shapr3d/body.decode-pending`, `shapr3d/sketch.decode-pending`).
-- **Modeling history (Partial):** Reads `HistoryTreeNodes` in JSON and MessagePack encodings in DFS display order, applies `Settings.HistorySuppressedNodes`, decodes variables and expression ASTs as design parameters, lowers `MaterializeSketchPlane`, `Extrude` (including start offset, symmetric per-side span, and to-face target), `MaterializeImportedBodies`, `Delete`, and `Transform`, attributes outputs from cached call records, and retains other operations as `Native` features with typed parameters and explicit loss codes.
+- **Container and workspace metadata:** Detects both ZIP and raw SQLite 3 `.shapr` files, lists container members, parses all SQLite 3 page sizes, overflow chains, DDL defaults, rowid aliases, and `WITHOUT ROWID` tables, extracts `Settings` (two- and three-column layouts) and `.metadata` into `SourceMeta` attributes.
+- **Bodies (Partial):** Transfers Parasolid bodies from `BodyRevisionBlocks` (paired with `BodyRevisionDeltas`), `BodyRevisionPartitions` (filtering `IsDeleted` or `PersistedCalls` / `ModelerEffects` `-1` removals, and skipping metadata-only emptied partitions), `Shapes` (mapping `Hidden` to visibility and stripping zero `user_fields` trailers), and fallback `HistoryImportedBodies` / `HistoryImportedPrototypes` (applying MessagePack transforms converted from meters to millimeters). States a root `ProductDefinition` owning decoded bodies. Emits explicit losses (`shapr3d:body.unreadable`, `shapr3d:body.partial`, `shapr3d:body.delta-unverified`, `shapr3d:body.chunk-incomplete`, `shapr3d:body.revision-uncommitted`, `shapr3d:body.transform-unreadable`, `shapr3d:body.source-unsupported`), alongside `shapr3d:sketch.decode-pending`.
+- **Modeling history and topology references (Partial):** Reads `HistoryTreeNodes` in JSON and MessagePack encodings in DFS display order, applies `Settings.HistorySuppressedNodes`, resolves `HistoryNames` and call-table records to current Parasolid bodies, faces, edges, and vertices via 32-bit `node_id` values (keeping vanished or ambiguous targets as unresolved native picks), lowers `OffsetFace`, `Fillet`, `Chamfer`, `Align`, `CreateCGPlaneWithFaceOffset`, `CreateCGPlaneWithMidPlane`, `Rotate`, `Shell`, `Loft`, `Boolean`, `Union`, `Subtract`, `Split`, `Revolve`, `Scale`, `LinearPattern`, `Sweep`, `Mirror`, and `ProjectEdge` into typed features, and retains other operations as `Native` features with explicit losses (`shapr3d:history.node-damaged`, `shapr3d:history.step-native`, `shapr3d:history.tree-incomplete`, `shapr3d:history.variables-pending`, `shapr3d:history.reference-unresolved`, `shapr3d:history.option-partial`).
 - **Write:** None.
 
 See [`formats/shapr3d.md`](formats/shapr3d.md) and [`formats/shapr3d-open-items.md`](formats/shapr3d-open-items.md).

@@ -4,13 +4,17 @@
 
 ## 1. Container
 
-A Shapr3D `.shapr` file is a ZIP archive.
+A Shapr3D `.shapr` file is either a ZIP archive or a raw SQLite 3 database.
 
-- `workspace` (required): a SQLite 3 database compressed with Deflate (or stored verbatim). Its first 16 bytes carry the SQLite 3 signature `SQLite format 3\0`, followed by the 100-byte SQLite 3 database header.
-- `.metadata` (optional): a UTF-8 JSON object compressed with Deflate (or stored verbatim) carrying project synchronization fields:
-  - `remoteID` (string): UUID of the remote project record.
-  - `revisionID` (integer): monotonic project revision number.
-  - `changeSeqNo` or `localChangeCount` (integer): change sequence counter.
+- **ZIP archive:**
+  - `workspace` (required): a SQLite 3 database compressed with Deflate (or stored verbatim). Its first 16 bytes carry the SQLite 3 signature `SQLite format 3\0`, followed by the 100-byte SQLite 3 database header.
+  - `.metadata` (optional): a UTF-8 JSON object compressed with Deflate (or stored verbatim) carrying project synchronization fields:
+    - `remoteID` (string): UUID of the remote project record.
+    - `revisionID` (integer): monotonic project revision number.
+    - `changeSeqNo` or `localChangeCount` (integer): change sequence counter.
+- **Raw SQLite 3 database (earliest schemas):** the file itself begins with `SQLite format 3\0` and holds `Settings` alongside at least one Shapr3D workspace table.
+
+SQLite write/read version bytes may indicate rollback journal (`1`/`1`) or WAL (`2`/`2`).
 
 ## 2. Workspace SQLite schema
 
@@ -25,7 +29,7 @@ The `Settings` table stores key-value rows in one of two column layouts:
 
 Keys stored in `Settings` include:
 
-- `SchemaVersion` (integer): workspace schema version number (for example `34000`, `156000`, `220000`, `294000`, `308000`).
+- `SchemaVersion` (integer): workspace schema version number (for example `3`, `10`, `34000`, `156000`, `220000`, `294000`, `308000`).
 - `WorkspaceSchemaVersion` (integer, newer schemas): incremental workspace schema counter (for example `259`, `270`).
 - `HistoryVersion` (integer, newer schemas): parametric history schema counter (for example `93`, `100`).
 - `Create_ParasolidVersion` and `Latest_ParasolidVersion` (text or UTF-8 blob): Parasolid kernel version strings.
@@ -34,19 +38,29 @@ Keys stored in `Settings` include:
 
 ### 2.2 Body geometry storage
 
-Body B-rep payloads are Parasolid neutral-binary transmit streams (`PS\x00\x00...`) stored in one of three schema layouts:
+Body B-rep payloads are Parasolid neutral-binary transmit streams (`PS\x00\x00...`) stored in meters (converted to millimeters on transfer). Readers select the first populated layout in priority order:
 
 1. **Chunked revision tables (`BodyRevisionBlocks`, `BodyRevisionDeltas`).**
-   - `BodyRevisionBlocks(PartitionID, ChunkIndex, Block, Phase, IsDeleted)` stores partition transmit chunks (`TRANSMIT FILE (partition)`). `Phase` encodes `0` (new), `1` (in-progress), and `2` (stable); `IsDeleted` is a logical deletion flag.
-   - `BodyRevisionDeltas(PartitionID, ChunkIndex, Delta, Phase, IsDeleted)` stores delta transmit chunks (`TRANSMIT FILE (deltas)`).
+   - `BodyRevisionBlocks(PartitionID, ChunkIndex, Block, Phase, IsDeleted)` stores partition transmit chunks (`TRANSMIT FILE (partition)`). `Phase` encodes `0` (new), `1` (in-progress), and `2` (stable); `IsDeleted` is a logical deletion flag. Chunks are assembled in ascending contiguous `ChunkIndex` order starting at `0`.
+   - `BodyRevisionDeltas(PartitionID, ChunkIndex, Delta, Phase, IsDeleted)` stores matching delta transmit chunks (`TRANSMIT FILE (deltas)`). A paired delta stream is checked for a complete backward-only main line whose current mark has no sibling or following branch mark; non-tip or malformed delta streams report `shapr3d:body.delta-unverified`.
 2. **Single-blob partition table (`BodyRevisionPartitions`).**
-   - `BodyRevisionPartitions(PartitionID, Block, Deltas)` stores one partition transmit blob and one delta transmit blob per partition.
+   - Newer layout: `(PartitionID, Block, Deltas, Phase, IsDeleted)`. Deleted rows set `IsDeleted = 1` with null `Block` and `Deltas`. Live rows may carry `Phase = 0` or `Phase = 2` depending on schema revision. A partition whose framed primary records hold only metadata nodes (`WORLD`, `ATTRIB_DEF`, `ATT_DEF_ID`, `LIST`, `POINTER_LIS_BLOCK`, `FIELD_NAMES`, `KEY`) represents an emptied (deleted-in-history) partition and produces no body.
+   - Earlier layout: `(PartitionID, Block, Deltas)` without `Phase` or `IsDeleted`. Consumed or deleted partitions are identified from the type-0 root order in `HistoryTreeNodes` joined to `PersistedCalls` (three-slot `[0, [0], [true, [[[pid, mark], ...], ...]]]`) or `ModelerEffects` (`[[[pid, mark], ...], ...]`), where `mark == -1` marks removal and any other mark restores the partition. `HistoryTreeNodes` type-0 root `Properties` stores either JSON `{"children":[...]}` or MessagePack `[[...]]` / `["<root>", [...]]`.
 3. **Legacy shape table (`Shapes`).**
-   - `Shapes(ShapeID, ShapeData, Hidden, ShapeName)` stores one bare Parasolid transmit stream (`TRANSMIT FILE`) per shape.
+   - Schemas are `(ShapeID, ShapeData, Hidden, ShapeName)`, `(RowID, ShapeID, ShapeData, Hidden, ShapeName)`, and earliest `(ShapeID, ShapeData, ShapeGroupID)`.
+   - `Hidden` maps directly to body visibility. Earlier `Shapes` transmit streams declare a nonzero `user_fields` trailer word count (16 words, 64 bytes per node); zero trailers are stripped before framing, while nonzero trailers report `shapr3d:body.partial`.
+4. **Imported body fallback (`HistoryImportedBodies`, `HistoryImportedPrototypes`).**
+   - Used only when the three tables above are all absent or empty.
+   - Older layout: `HistoryImportedBodies(ImportedBodyID, BodyData)`.
+   - Newer layout: `HistoryImportedBodies(ImportedBodyID, ImportedPrototypeID, Transform)` joined to `HistoryImportedPrototypes(ImportedPrototypeID, BodyData)`, where `Transform` is a MessagePack 16-element column-major 4x4 affine matrix with translations in meters.
 
-### 2.3 History, sketches, and metadata
+### 2.3 Construction geometry
 
-- Parametric history tables: `HistoryTreeNodes`, `PersistedCalls`, `ModelerEffects`, `HistoryFolders`, `HistoryNames`, `HistoryNameAnchoringPoints`, `HistoryImportedBodies`, `HistoryImportedPrototypes`, `HistorySketchConstraints`, `HistorySketchDescriptorOrder`, `HistorySketchPointCoincidences`, `HistoryManagedSketchCurves`, `HistoryManagedSketchPoints`.
+`ConstructionGeometryPlanes` and `ConstructionGeometryLines` store construction geometry outside the solid body tables and are not emitted as solid bodies.
+
+### 2.4 History, sketches, and metadata
+
+- Parametric history tables: `HistoryTreeNodes`, `PersistedCalls`, `ModelerEffects`, `HistoryFolders`, `HistoryNames`, `HistoryNameAnchoringPoints`, `HistoryImportedBodies`, `HistoryImportedPrototypes`, `HistorySketchConstraints`, `HistorySketchDescriptorOrder`, `HistorySketchPointCoincidences`, `HistoryManagedSketchCurves`, `HistoryManagedSketchPoints`. Binary payloads in `HistoryTreeNodes`, `PersistedCalls`, and `ModelerEffects` use MessagePack framing (with JSON in earlier `HistoryTreeNodes` roots).
 - Sketch and constraint tables: `SketchControllers`, `SketchCurves`, `Constraints`, `ConstraintPointProperties`, `ConstraintVisualMementos`, `ConstructionSketches`, `StandaloneConstraintPoints`, `Symbols`.
 - Item metadata and appearance tables: `Metadata`, `MetadataAssignments`, `MaterialInstances`, `MaterialDefinitions`, `MaterialTextures`, `VisualEnvironmentInstances`.
 - Drawing tables: `Drawings`, `DrawingViewToBodyAssociations`, and `Paperspace*` tables.
@@ -120,3 +134,38 @@ Type-`2` expression nodes appear in parameter slots and inside type-`6` wrappers
 - `ArithmeticBinaryOperation`: `p[0]` operator code (`0` add, `1` subtract, `2` multiply, `3` divide), `p[1]` left operand, `p[2]` right operand.
 - `ArithmeticNegate`: `p[0]` operand.
 - `ApplyUnit`: `p[0]` dimensionless operand, `p[1]` unit code (`0` millimetres).
+
+### 3.5 Topology name resolution (`HistoryNames` and cached calls)
+
+`HistoryNames` stores `(NameID, Type, Data)` (with optional `Version`). Duplicate `(Type, Data)` rows canonicalize to the lowest `NameID`. Call records in `PersistedCalls` (three-, five-, and six-slot layouts) and `ModelerEffects` pair parallel `tags` and `name_ids` arrays with `PartitionID` entries and record partition lineage (`UsedUp` or `mark == -1` to `Changed` or `mark >= 0`).
+
+- Type `19` (`wrappedName`) and type `18` (`nameToAnchor`) unwrap in a loop before lookup.
+- Parasolid `FACE`, `EDGE`, `LOOP`, `VERTEX`, and `POINT` records carry a 32-bit big-endian `node_id` at byte offset `4`. That `node_id` matches `HistoryNames` type `11` (`{bodyID, identifier}`) and cached call tags directly. Self-tags `0` (five- and six-slot `PersistedCalls`) and `2147483647` (`ModelerEffects` and three-slot `PersistedCalls`) refer to the partition body itself.
+- Type `0` (`qualifier == 4`) and type `1` (`callKeyPrefix`, `qualifier == 4`) identify step-created bodies. Type `5`, `6`, and `13` group `originals` for bodies, faces, and vertices.
+- Type `7` (`neighborFaceOriginals0`, `neighborFaceOriginals1`, `originals`) identifies an edge by the unique edge shared across the two adjacent faces through `Loop` and `Fin` incidence on common active partitions.
+- Type `16` encodes built-in principal planes (`3` XY with normal `(0, 0, 1)`, `4` XZ with normal `(0, 1, 0)`, `5` YZ with normal `(1, 0, 0)`) and principal axes (`0`, `1`, `2`).
+- Weak names (types `8`, `9`, `10`, and `20`) carry centroid fallback data and are never matched by position or size; unresolved or ambiguous targets stay native picks with `Unresolved` resolution and `shapr3d:history.reference-unresolved`.
+
+### 3.6 Face, edge, body, boolean, pattern, and datum operation layouts
+
+Lengths are in metres and angles are in radians; MessagePack tag `3` encodes untyped floats in earlier revisions and tag `12` encodes unit-tagged quantities in newer revisions.
+
+- **`OffsetFace` (`2` or `5` parameters):** `p[0]` face name list; `p[1]` signed distance (metres). Five-parameter MessagePack steps add `p[2]` mode (`0` direct offset, non-zero modes retained in `native_options`), `p[3]` integer flag, and `p[4]` reference face name list.
+- **`Fillet` (`8` or `9` parameters):** `p[0]` edge or face/body boundary name list; `p[1]` and `p[2]` integer flags; `p[3]` radius (metres); `p[4]` unset or option; `p[5]` integer flag; `p[6]` and `p[7]` booleans; optional `p[8]` integer flag. Non-edge targets stay in the edge fillet set with `shapr3d:history.option-partial`.
+- **`Chamfer` (`6` or `7` parameters):** `p[0]` edge name list; `p[1]` and `p[2]` reference face names; `p[3]` first distance (metres); `p[4]` unset or second distance (metres); `p[5]` equal-distance boolean; optional `p[6]` integer flag.
+- **`Shell` (`2` parameters):** `p[0]` open face name list; `p[1]` signed wall thickness (metres). Positive thickness maps to `Outside` and negative to `Inside` with `shapr3d:history.option-partial`.
+- **`CreateCGPlaneWithFaceOffset` (`3` parameters):** `p[0]` reference face or principal plane; `p[1]` offset (metres); `p[2]` display size (metres).
+- **`CreateCGPlaneWithMidPlane` (`3` parameters):** `p[0]` and `p[1]` reference faces or planes; `p[2]` display size (metres).
+- **`Align` (`5` parameters):** `p[0]` body name list; `p[1]` source frame map; `p[2]` target frame map; `p[3]` and `p[4]` optional options or fallback frame maps.
+- **`Rotate` (`6` or `7` parameters):** `p[0]` bodies; `p[1]` faces; `p[2]` edges; `p[3]` axis name; `p[4]` angle (radians); `p[5]` copy flag; optional `p[6]` extra name list.
+- **`Loft` (`8` parameters):** `p[0]` profile name list; `p[1]` closed flag; `p[2]` guide list; `p[3]` seam/vertex alignment map; `p[4..7]` start and end mode integers and weights.
+- **`Boolean` (`7` parameters):** `p[0]` target bodies; `p[1]` tool bodies; `p[2]` operation code (`0` join/union with `p[3..6] = [false, false, false, true]`; other codes retained as `BooleanOp::Native` with `shapr3d:history.option-partial`); `p[3..6]` boolean flags.
+- **`Union` (`8` parameters):** `p[0]` targets; `p[1]` tools; `p[2..5]` boolean flags; `p[6]` combined operand list used when `p[0]` and `p[1]` are empty; `p[7]` boolean flag.
+- **`Subtract` (`6` parameters):** `p[0]` targets; `p[1]` tools; `p[2..5]` boolean flags.
+- **`Split` (`3` parameters):** `p[0]` target bodies; `p[1]` tool bodies, planes, or faces; `p[2]` keep-tools flag.
+- **`Revolve` (`4` parameters):** `p[0]` profile list; `p[1]` axis name; `p[2]` angle (radians); `p[3]` offset (metres).
+- **`Scale` (`9` parameters):** `p[0]` bodies; `p[1]` faces; `p[2]` edges; `p[3]` center frame map; `p[4..6]` axis scale factors; `p[7]` uniform flag; `p[8]` copy flag.
+- **`LinearPattern` (`15` parameters):** `p[0]` bodies; `p[1]` faces; `p[2]` center map; three axis runs of four slots starting at `p[3]` (`direction`, `mode`, `count`, `spacing` in metres).
+- **`Sweep` (`2` parameters):** `p[0]` profile list; `p[1]` path list.
+- **`Mirror` (`5` parameters):** `p[0]` bodies; `p[1]` faces; `p[2]` mirror plane name; `p[3]` keep-original flag; `p[4]` extra name list.
+- **`ProjectEdge` (`2` parameters):** `p[0]` source edge list; `p[1]` target sketch or plane list.
