@@ -23,7 +23,6 @@ use cadmpeg_ir::design::construction::{
     PlaneValue, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -370,31 +369,6 @@ fn recover_principal_offset(
     .map(|(entity, _)| entity)
 }
 
-fn evaluated_length(ir: &CadIr, distance: &Dimension<Length>) -> Option<f64> {
-    match distance {
-        Dimension::Literal(length) => Some(length.get()),
-        Dimension::Parameter(id) | Dimension::Negated(id) => {
-            let parameter = ir.design.parameters.iter().find(|row| &row.id == id)?;
-            let scope = ir
-                .design
-                .scopes
-                .iter()
-                .find(|row| row.definition == parameter.scope)?;
-            let configured = ir
-                .configured_parameters(&scope.definition, scope.active_configuration.as_ref())
-                .ok()?;
-            let ParameterValue::Number(number) = configured.get(id)?.value.as_ref()? else {
-                return None;
-            };
-            Some(if matches!(distance, Dimension::Negated(_)) {
-                -number.get()
-            } else {
-                number.get()
-            })
-        }
-    }
-}
-
 fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
     left.iter().zip(right).map(|(a, b)| a * b).sum()
 }
@@ -422,7 +396,7 @@ fn signed_offset(
     reversed: bool,
     resolved: bool,
 ) -> Result<f64, CodecError> {
-    let Some(value) = evaluated_length(ir, distance) else {
+    let Some(value) = ir.dimension_value(distance).ok().flatten().map(Length::get) else {
         return Err(refuse(if resolved {
             "offset distance is unresolved"
         } else {
