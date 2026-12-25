@@ -141,11 +141,7 @@ fn validated_losses(ir: &cadmpeg_ir::CadIr) -> (Vec<LossNote>, usize) {
 }
 
 fn invalid_records(losses: &[LossNote]) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "record.invalid")
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(losses, "record.invalid")
 }
 
 #[test]

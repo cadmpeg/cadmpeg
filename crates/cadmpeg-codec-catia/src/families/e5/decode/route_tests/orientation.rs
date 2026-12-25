@@ -71,15 +71,7 @@ fn extrusion_along_z(directrix: cadmpeg_ir::ids::CurveId) -> ProceduralSurfaceDe
 }
 
 fn unit_circle() -> cadmpeg_ir::geometry::SolvedCurveGeometry {
-    cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("circle"),
-    )
+    cadmpeg_test_support::model::xy_circle(1.0)
 }
 
 #[test]

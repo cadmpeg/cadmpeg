@@ -1072,14 +1072,7 @@ mod tests {
     }
 
     fn unit_plane() -> SolvedSurfaceGeometry {
-        SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
-        )
+        cadmpeg_test_support::model::xy_plane()
     }
 
     #[test]

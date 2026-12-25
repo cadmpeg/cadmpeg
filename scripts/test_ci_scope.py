@@ -13,7 +13,8 @@ import tempfile
 import tomllib
 from unittest.mock import patch
 
-from scripts.ci_scope import lock_dependents, select
+from scripts import ci_codec_families
+from scripts.ci_scope import STATIC_ONLY, parse_name_status, select, lock_dependents
 from scripts.ci_cargo import command, main as cargo_main
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,7 +45,11 @@ def cross_crate_reads(test: unittest.TestCase) -> tuple[set, set]:
         if relative.startswith(directory.relative_to(ROOT).as_posix() + '/'):
             return
         files = [relative] if relative in tracked_set else sorted(
-            path for path in tracked if path.startswith(relative + '/'))[:1]
+            path for path in tracked
+            if path.startswith(relative + '/')
+            and path not in STATIC_ONLY
+            and not (path.startswith('corpus/') and Path(path).name == 'README.md')
+        )[:1]
         if files:
             found.add((name, source.relative_to(ROOT).as_posix(), files[0]))
 
@@ -345,7 +350,23 @@ class ScopeTests(unittest.TestCase):
         self.assertTrue(select(ROOT, ['crates/cadmpeg-core/src/lib.rs'])['inventor_cli'])
         self.assertTrue(select(ROOT, ['crates/cadmpeg/src/main.rs'])['inventor_cli'])
         self.assertFalse(select(ROOT, ['crates/cadmpeg-codec-rhino/src/lib.rs'])['inventor_cli'])
-        self.assertFalse(select(ROOT, ['corpus/manifest.toml'])['inventor_cli'])
+        self.assertTrue(select(ROOT, ['corpus/manifest.toml'])['inventor_cli'])
+        head_manifest = (ROOT / 'corpus/manifest.toml').read_text()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'Cargo.toml').write_text((ROOT / 'Cargo.toml').read_text())
+            (root / 'crates').symlink_to(ROOT / 'crates')
+            (root / 'docs').symlink_to(ROOT / 'docs')
+            (root / 'corpus').mkdir()
+            added_row = (
+                '\n[[file]]\nfilename = "f3d/added.f3d"\nformat = "f3d"\n'
+                'dialect = "f3d:zip"\nauthor = "a"\nauthoring_app = "Fusion"\n'
+                'authoring_app_version = "1"\nlicense = "CC0-1.0"\n'
+                'sha256 = "00"\nnotes = "n"\n'
+            )
+            (root / 'corpus/manifest.toml').write_text(head_manifest + added_row)
+            self.assertFalse(select(root, ['corpus/manifest.toml'],
+                                    base_manifest=head_manifest)['inventor_cli'])
 
     def test_python_only_skips_rust(self):
         for path in ('scripts/check-deny-census.py', 'scripts/check-rust-policy.py',
@@ -611,14 +632,138 @@ class ScopeTests(unittest.TestCase):
         self.assertTrue(scope['layout'])
         self.assertIn('cadmpeg', scope['packages'])
 
-    def test_corpus_manifest_selects_its_cli_test_without_full_gate(self):
-        scope = select(ROOT, ['corpus/manifest.toml'])
-        self.assertEqual(scope['packages'], ['cadmpeg'])
+    def test_corpus_manifest_selects_added_row_codec_and_fails_closed(self):
+        self.assertTrue(select(ROOT, ['corpus/manifest.toml'])['full'])
+        base_manifest = (
+            '[[file]]\nfilename = "f3d/existing.f3d"\nformat = "f3d"\nsha256 = "aa"\n'
+        )
+
+        def run_manifest(old: str | None, new: str) -> dict:
+            with tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                (root / 'Cargo.toml').write_text((ROOT / 'Cargo.toml').read_text())
+                (root / 'crates').symlink_to(ROOT / 'crates')
+                (root / 'docs').symlink_to(ROOT / 'docs')
+                (root / 'corpus').mkdir()
+                (root / 'corpus/manifest.toml').write_text(new)
+                return select(root, ['corpus/manifest.toml'], base_manifest=old)
+
+        f3d_added = base_manifest + (
+            '\n[[file]]\nfilename = "f3d/new.f3d"\nformat = "f3d"\nsha256 = "bb"\n'
+        )
+        scope = run_manifest(base_manifest, f3d_added)
         self.assertFalse(scope['full'])
-        self.assertFalse(scope['fuzz'])
+        self.assertEqual(scope['codec_scope'], ['f3d'])
+        self.assertEqual(scope['test_shards'], ['codec', 'CLI'])
+        self.assertEqual(scope['packages'], ['cadmpeg', 'cadmpeg-codec-f3d', 'cadmpeg-registry'])
+        self.assertTrue(scope['fuzz'])
         self.assertFalse(scope['schema'])
         self.assertFalse(scope['step_cli'])
         self.assertFalse(scope['sldprt_cli'])
+
+        fcstd_added = base_manifest + (
+            '\n[[file]]\nfilename = "freecad_fcstd/fixtures/new.FCStd"\nformat = "fcstd"\nsha256 = "cc"\n'
+        )
+        scope = run_manifest(base_manifest, fcstd_added)
+        self.assertFalse(scope['full'])
+        self.assertEqual(scope['codec_scope'], ['freecad'])
+        self.assertEqual(scope['test_shards'], ['workspace'])
+        self.assertEqual(scope['packages'], ['cadmpeg', 'cadmpeg-codec-freecad', 'cadmpeg-registry'])
+
+        # `onshape` enables `step`, and `step` reaches 7 codecs via reverse dependencies.
+        for fmt in ('onshape', 'step', 'usd'):
+            with self.subTest(format=fmt):
+                row = f'\n[[file]]\nfilename = "x/new.bin"\nformat = "{fmt}"\nsha256 = "dd"\n'
+                self.assertTrue(run_manifest(base_manifest, base_manifest + row)['full'])
+
+        # Missing base, duplicates, modified/deleted rows, unknown format, top-level edit, comment-only.
+        for label, old, new in (
+            ('missing_base', None, f3d_added),
+            ('duplicate_new', base_manifest, base_manifest + '\n' + base_manifest),
+            ('duplicate_old', base_manifest + '\n' + base_manifest, base_manifest + '\n' + base_manifest + '\n[[file]]\nfilename = "f3d/n.f3d"\nformat = "f3d"\nsha256 = "cc"\n'),
+            ('modified_row', base_manifest, base_manifest.replace('"aa"', '"zz"') + '\n[[file]]\nfilename = "f3d/n.f3d"\nformat = "f3d"\nsha256 = "cc"\n'),
+            ('deleted_row', base_manifest, '[[file]]\nfilename = "f3d/new.f3d"\nformat = "f3d"\nsha256 = "bb"\n'),
+            ('unknown_format', base_manifest, base_manifest + '\n[[file]]\nfilename = "x/n.x"\nformat = "nosuch"\nsha256 = "cc"\n'),
+            ('top_level_edit', base_manifest, 'version = 1\n' + f3d_added),
+            ('no_added_rows', base_manifest, base_manifest + '# comment\n'),
+        ):
+            with self.subTest(case=label):
+                self.assertTrue(run_manifest(old, new)['full'])
+
+    def test_corpus_added_fixtures_and_readmes_route_safely(self):
+        for path, expected_codec, expected_shards in (
+            ('corpus/f3d/new_part.f3d', 'f3d', ['codec', 'CLI']),
+            ('corpus/f3d/new_asm.f3z', 'f3d', ['codec', 'CLI']),
+            ('corpus/freecad_fcstd/fixtures/new.FCStd', 'freecad', ['workspace']),
+            ('corpus/freecad_fcstd/fixtures/recipes/1.1.4-F99a.FCStd', 'freecad', ['workspace']),
+            ('corpus/alibre/new_part.AD_PRT', 'alibre', ['workspace']),
+            ('corpus/alibre/new_asm.AD_ASM', 'alibre', ['workspace']),
+            ('corpus/alibre/new_smp.AD_SMP', 'alibre', ['workspace']),
+            ('corpus/sldprt/new_part.SLDPRT', 'sldprt', ['workspace']),
+            ('corpus/ironcad/new_scene.ics', 'ironcad', ['workspace']),
+        ):
+            with self.subTest(added=path):
+                scope = select(ROOT, [path], statuses={path: 'A'})
+                self.assertFalse(scope['full'])
+                self.assertEqual(scope['codec_scope'], [expected_codec])
+                self.assertEqual(scope['test_shards'], expected_shards)
+                self.assertEqual(scope['packages'],
+                                 sorted(['cadmpeg', f'cadmpeg-codec-{expected_codec}', 'cadmpeg-registry']))
+
+        # Missing status or any non-`A` status fails closed.
+        for status in (None, {}, {'corpus/f3d/new.f3d': 'M'},
+                       {'corpus/f3d/new.f3d': 'D'}, {'corpus/f3d/new.f3d': 'R100'}):
+            with self.subTest(statuses=status):
+                self.assertTrue(select(ROOT, ['corpus/f3d/new.f3d'], statuses=status)['full'])
+
+        # Non-native additions in multi-format control dirs, scripts, nist-pmi, and iges table fail closed.
+        for path in (
+            'corpus/alibre/new_twin.stp',
+            'corpus/alibre/scrub_cc0.py',
+            'corpus/sldprt/new_twin.STEP',
+            'corpus/ironcad/new_twin.sat',
+            'corpus/ironcad/new_twin.stp',
+            'corpus/ironcad/new_twin.x_t',
+            'corpus/freecad_fcstd/author_new_fixture.py',
+            'corpus/iges-envelope-a.toml',
+            'corpus/nist-pmi/step/new.stp',
+            'corpus/unknown/new.bin',
+        ):
+            with self.subTest(fail_closed=path):
+                self.assertTrue(select(ROOT, [path], statuses={path: 'A'})['full'])
+
+        # Multiple codec additions fail closed (not a single-codec owner set).
+        both = ['corpus/f3d/a.f3d', 'corpus/freecad_fcstd/fixtures/b.FCStd']
+        self.assertTrue(select(ROOT, both, statuses={p: 'A' for p in both})['full'])
+
+        # All `corpus/**/README.md` and `STATIC_ONLY` short-circuit before `read_by`.
+        for path in (
+            'corpus/README.md',
+            'corpus/manifest.example.toml',
+            'corpus/f3d/README.md',
+            'corpus/freecad_fcstd/fixtures/recipes/README.md',
+            'corpus/ironcad/README.md',
+            'corpus/nist-pmi/README.md',
+        ):
+            with self.subTest(readme_or_static=path):
+                scope = select(ROOT, [path], statuses={path: 'M'})
+                self.assertFalse(scope['full'])
+                self.assertFalse(scope['rust'])
+                self.assertEqual(scope['packages'], [])
+                self.assertTrue(scope['static'])
+
+    def test_parse_name_status_handles_no_renames_and_renames(self):
+        self.assertEqual(
+            parse_name_status('A\0corpus/f3d/a.f3d\0M\0corpus/f3d/README.md\0R100\0old\0new\0'),
+            {'corpus/f3d/a.f3d': 'A', 'corpus/f3d/README.md': 'M', 'old': 'R100', 'new': 'R100'},
+        )
+
+    def test_single_codec_feature_gate_checks_f3d_and_sldprt_tests(self):
+        features_body, _ = ci_job('features')
+        self.assertIn('if: needs.changes.outputs.sldprt_cli == \'true\'', features_body)
+        self.assertIn('RUSTC_WRAPPER="$PWD/scripts/ci_rustc_lock.py"', features_body)
+        self.assertIn('for codec in f3d sldprt; do', features_body)
+        self.assertIn('--features "cadmpeg/${codec},cadmpeg-registry/${codec}" --tests', features_body)
 
     def test_specification_with_unrelated_package_keeps_layout_gate(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -634,6 +779,66 @@ class ScopeTests(unittest.TestCase):
     def test_fuzz_follows_the_fuzz_crate_dependencies(self):
         self.assertTrue(select(ROOT, ['crates/cadmpeg-codec-f3d/src/lib.rs'])['fuzz'])
         self.assertFalse(select(ROOT, ['crates/cadmpeg-registry/src/lib.rs'])['fuzz'])
+
+    def test_codec_family_helper_and_facade_share_single_scope(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'Cargo.toml').write_text(
+                '[workspace]\nmembers=["crates/*"]\nexclude=["crates/cadmpeg-fuzz"]\n'
+            )
+            manifests = {
+                'cadmpeg-f3d-native': '[package]\nname="cadmpeg-f3d-native"\n',
+                'cadmpeg-codec-f3d': (
+                    '[package]\nname="cadmpeg-codec-f3d"\n'
+                    '[dependencies]\ncadmpeg-f3d-native={path="../cadmpeg-f3d-native"}\n'
+                ),
+                'cadmpeg-registry': (
+                    '[package]\nname="cadmpeg-registry"\n'
+                    '[dependencies]\ncadmpeg-codec-f3d={path="../cadmpeg-codec-f3d"}\n'
+                ),
+                'cadmpeg': (
+                    '[package]\nname="cadmpeg"\n'
+                    '[dependencies]\ncadmpeg-registry={path="../cadmpeg-registry"}\n'
+                ),
+                'cadmpeg-fuzz': (
+                    '[dependencies]\ncadmpeg-f3d-native={path="../cadmpeg-f3d-native"}\n'
+                ),
+            }
+            for name, text in manifests.items():
+                package = root / 'crates' / name
+                package.mkdir(parents=True)
+                (package / 'Cargo.toml').write_text(text)
+            expected = ['cadmpeg', 'cadmpeg-codec-f3d', 'cadmpeg-f3d-native', 'cadmpeg-registry']
+            with patch.dict(
+                ci_codec_families.CODEC_FAMILIES,
+                {'f3d': ('cadmpeg-codec-f3d', 'cadmpeg-f3d-native')},
+                clear=True,
+            ):
+                for path in (
+                    'crates/cadmpeg-f3d-native/src/lib.rs',
+                    'crates/cadmpeg-codec-f3d/src/lib.rs',
+                ):
+                    with self.subTest(path=path):
+                        scope = select(root, [path])
+                        self.assertEqual(scope['codec_scope'], ['f3d'])
+                        self.assertEqual(scope['packages'], expected)
+                        self.assertEqual(scope['test_shards'], ['codec', 'CLI'])
+                        self.assertTrue(scope['fuzz'])
+
+                # A non-codec fuzz dependent of a helper crate clears `codec_scope`.
+                shared = root / 'crates' / 'shared'
+                shared.mkdir(parents=True)
+                (shared / 'Cargo.toml').write_text(
+                    '[package]\nname="shared"\n'
+                    '[dependencies]\ncadmpeg-f3d-native={path="../cadmpeg-f3d-native"}\n'
+                )
+                (root / 'crates' / 'cadmpeg-fuzz' / 'Cargo.toml').write_text(
+                    '[dependencies]\nshared={path="../shared"}\n'
+                )
+                widened = select(root, ['crates/cadmpeg-f3d-native/src/lib.rs'])
+                self.assertEqual(widened['codec_scope'], [])
+                self.assertEqual(widened['test_shards'], ['workspace'])
+                self.assertTrue(widened['fuzz'])
 
 
 if __name__ == '__main__':

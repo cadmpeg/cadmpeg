@@ -133,7 +133,7 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
             assert!(saved_losses.is_empty());
         } else {
             assert_eq!(saved_losses.len(), 1);
-            assert_eq!(saved_losses[0].message, "2 saved free-edge bodies have no product-definition owner; their component placement is not assigned.");
+            assert_eq!(saved_losses[0].message, "2 saved free-edge bodies have no product-definition owner; their component placement is not assigned. Records: f3d:member@brep:saved-edge-body#0, f3d:member@brep:saved-edge-body#1.");
         }
         assert!(report.losses.contains(&other_loss));
     }
