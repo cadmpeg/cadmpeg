@@ -253,15 +253,15 @@ fn bind_constraint_parameters(
                 && (stored.get() - lit).abs() <= CONSTRAINT_VALUE_REL_TOL * lit.abs().max(1.0)
         };
         let bound = match &mut constraint.relation {
-            SketchRelation::Distance { value, .. }
-            | SketchRelation::Length { value, .. }
-            | SketchRelation::Radial { value, .. } => match value {
-                Dimension::Literal(lit) if matches(Quantity::LENGTH, lit.get()) => {
-                    *value = Dimension::Parameter(param_id);
-                    true
+            SketchRelation::Distance { value, .. } | SketchRelation::Radial { value, .. } => {
+                match value {
+                    Dimension::Literal(lit) if matches(Quantity::LENGTH, lit.get()) => {
+                        *value = Dimension::Parameter(param_id);
+                        true
+                    }
+                    _ => false,
                 }
-                _ => false,
-            },
+            }
             SketchRelation::Angle { value, .. } => match value {
                 Dimension::Literal(lit) if matches(Quantity::ANGLE, lit.get()) => {
                     *value = Dimension::Parameter(param_id);

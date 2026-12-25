@@ -318,7 +318,7 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
                 .map(|(id, _, curve)| (id, Some(Cow::Borrowed(curve)))),
         );
         let linear = Tolerances::default().linear.get();
-        let _ambiguous = points.stand(ctx, linear, |curve, place, point| {
+        points.stand(ctx, linear, |curve, place, point| {
             (named_points.get(&(curve, place)) == Some(&point)).then_some(())
         })?;
         Ok(Self {
@@ -444,7 +444,6 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
         let dimensional = matches!(
             &relation,
             SketchRelation::Distance { .. }
-                | SketchRelation::Length { .. }
                 | SketchRelation::Angle { .. }
                 | SketchRelation::Radial { .. }
         );
