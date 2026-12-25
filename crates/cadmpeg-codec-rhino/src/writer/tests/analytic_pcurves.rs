@@ -165,15 +165,7 @@ fn line(from: Point3, to: Point3) -> (SolvedCurveGeometry, [f64; 2]) {
 }
 
 fn arc(support: Support, z: f64) -> SolvedCurveGeometry {
-    SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
-            Point3::new(0.0, 0.0, z),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            support.radius(z),
-        )
-        .expect("an arc"),
-    )
+    cadmpeg_test_support::model::xy_circle_at(Point3::new(0.0, 0.0, z), support.radius(z))
 }
 
 struct Rectangle<'a> {
