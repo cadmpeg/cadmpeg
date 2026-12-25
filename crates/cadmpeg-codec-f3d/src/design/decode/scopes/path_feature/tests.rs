@@ -653,6 +653,65 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
     );
 }
 
+#[test]
+fn a_standard_two_lane_sweep_reads_its_lanes_between_null_references() {
+    use crate::layout::two_lane_sweep_controls as controls;
+    let start = 200usize;
+    let operation = start + 25;
+    let build = |edit: Option<(usize, u8)>| {
+        // The records 93 to 96 of the six-lane bytes are no member of the scope.
+        let (mut bytes, _) = six_lane_sweep_bytes(&[
+            (20, 1),
+            (25, 4),
+            (29, 1),
+            (30, 3),
+            (36, 1),
+            (25 + controls::ORIENTATION, 2),
+            (25 + controls::ORIENTATION + 4, 1),
+        ]);
+        for (field, record) in [
+            (controls::AGAINST_REFERENCE, 92),
+            (controls::ALONG_REFERENCE, 91),
+        ] {
+            bytes[operation + field] = 1;
+            bytes[operation + field + 1] = record;
+        }
+        if let Some((field, value)) = edit {
+            bytes[operation + field] = value;
+        }
+        let mut scope = six_lane_sweep_scope();
+        scope
+            .try_edit(|draft| {
+                draft.reference_members = crate::records::identity::ReferenceRun::unlocated(
+                    (1..=9).chain([91, 92]).collect(),
+                );
+                draft.layout_fixture_references();
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        exact_path_feature_construction(&bytes, &records, &scope, &[])
+    };
+    let Some(DesignPathFeatureConstruction::Sweep(sweep)) = build(None) else {
+        panic!("a two-lane Sweep")
+    };
+    assert_eq!(sweep.operation, DesignExtrudeOperation::NewBody);
+    assert_eq!(sweep.record_indexes, vec![91, 92]);
+    assert_eq!(
+        sweep.orientation.map(|read| (read.value, read.offset)),
+        Some((2, u64_from_index(operation + controls::ORIENTATION)))
+    );
+    for edit in [
+        (4, 0),
+        (5, 2),
+        (controls::AGAINST_REFERENCE + 1, 91),
+        (controls::AGAINST_RAIL_NULL, 1),
+        (controls::ALONG_REFERENCE, 0),
+    ] {
+        assert_eq!(build(Some(edit)), None, "{edit:?}");
+    }
+}
+
 fn settings_loss_message(bytes: &[u8]) -> Option<String> {
     let construction = decoded_loft(bytes).expect("Loft construction");
     three_flag_loft_settings_loss(bytes, &loft_scope(), &construction).map(|loss| {
@@ -782,6 +841,11 @@ fn six_lane_sweep_reads_the_operation_of_its_prologue_form() {
         Some((DesignExtrudeOperation::Join, 221))
     );
     assert_eq!(six_lane_sweep_operation(&[(21, 5), (25, 1)]), None);
+    assert_eq!(
+        six_lane_sweep_operation(&[(21, 1)]),
+        Some((DesignExtrudeOperation::Join, 221))
+    );
+    assert_eq!(six_lane_sweep_operation(&[(21, 5)]), None);
     assert_eq!(
         six_lane_sweep_operation(&[(15, 1), (21, 2), (25, 1)]),
         Some((DesignExtrudeOperation::Join, 225))

@@ -69,12 +69,14 @@ pub(in crate::design) struct FixedScalarFrame<T = FiniteReal> {
 }
 
 /// The type GUIDs of the scopes that own a typed fixed scalar frame: `Extrude`,
-/// `Shell`, `SurfaceStitch` and `OffsetFaces`.
-const TYPED_SCALAR_OWNER_TYPES: [&str; 4] = [
+/// `Shell`, `SurfaceStitch`, `OffsetFaces`, `Sweep` and `Pipe`.
+const TYPED_SCALAR_OWNER_TYPES: [&str; 6] = [
     "DD405BC2-D673-44F0-8833-5CB2A1C186C7",
     "E8063467-BC05-4688-8196-AECB90F0EFEE",
     "16722593-7399-4963-9EB3-656FE1949577",
     "D087EFE5-2D28-42E6-BB45-61739E7D0204",
+    "FCBB1707-4450-46B3-9E65-0F61682EA8CA",
+    crate::records::feature::path_features::pipe::PIPE_GUID,
 ];
 
 pub(in crate::design) fn exact_fixed_scalar(
@@ -357,6 +359,8 @@ mod tests {
 
     const EXTRUDE_TYPE: &[u8; 36] = b"DD405BC2-D673-44F0-8833-5CB2A1C186C7";
     const SHELL_TYPE: &[u8; 36] = b"E8063467-BC05-4688-8196-AECB90F0EFEE";
+    const SWEEP_TYPE: &[u8; 36] = b"FCBB1707-4450-46B3-9E65-0F61682EA8CA";
+    const PIPE_TYPE: &[u8; 36] = b"73615646-8752-4EE6-AD02-0B90804B7CD7";
     const STITCH_TYPE: &[u8; 36] = b"16722593-7399-4963-9EB3-656FE1949577";
 
     /// A typed fixed scalar frame for record 30 whose owner scope is record 10
@@ -387,8 +391,8 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_fixed_scalar_belongs_to_an_extrude_shell_or_stitch_scope() {
-        for owner in [EXTRUDE_TYPE, SHELL_TYPE, STITCH_TYPE] {
+    fn a_typed_fixed_scalar_belongs_to_a_scope_of_a_listed_type() {
+        for owner in [EXTRUDE_TYPE, SHELL_TYPE, STITCH_TYPE, SWEEP_TYPE, PIPE_TYPE] {
             let bytes = typed_scalar(owner);
             let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
             let scalar = exact_fixed_scalar(&bytes, &records, 30).expect("typed fixed scalar");

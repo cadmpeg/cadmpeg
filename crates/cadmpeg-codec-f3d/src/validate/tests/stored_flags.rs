@@ -267,6 +267,8 @@ fn a_sweep_solid_flag_and_orientation_validate_only_in_one_body_form() {
             findings(7, Some((1, 124)), None),
             findings(7, Some((2, 124)), None),
             findings(7, Some((4, 134)), scaled),
+            findings(7, Some((2, 444)), None),
+            findings(7, Some((4, 494)), scaled),
             findings(11, Some((2, 128)), None),
         ] {
             assert_eq!(held, 0);
@@ -274,6 +276,7 @@ fn a_sweep_solid_flag_and_orientation_validate_only_in_one_body_form() {
         for refused in [
             findings(7, Some((2, 128)), None),
             findings(11, Some((2, 124)), None),
+            findings(11, Some((2, 444)), None),
             findings(7, Some((2, 134)), None),
             findings(7, Some((4, 124)), scaled),
         ] {

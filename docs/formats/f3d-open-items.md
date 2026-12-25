@@ -4419,11 +4419,11 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Question.** What assigns section semantics to the role-`0x43` group, and what distinguishes a profile carrier from its separate selection group? Which source control encodes linearization?
 
-**Known.** Sweep scopes carry a role-`0x43` group before a path group, or a profile carrier with a path and guide-face group without a separate selection group. Complete homogeneous output bindings establish the result family of a two-lane Sweep, of a six-lane Sweep of another prologue or of other bytes after its result operation, and of a short six-lane Sweep whose lead flag is `0` or whose references carry a type GUID. A six-lane Sweep whose solid flag stores another value or that an output body or the result operation contradicts, and a Sweep without a solid flag and without a resolved result body, takes its result family by inference with `feature.sweep-result-mode-inferred`, which preserves a known Boolean operation.
+**Known.** Sweep scopes carry a role-`0x43` group before a path group, or a profile carrier with a path and guide-face group without a separate selection group. Complete homogeneous output bindings establish the result family of a two-lane Sweep, and of a six-lane Sweep of another prologue or of other bytes after its result operation. A six-lane Sweep whose solid flag stores another value or that an output body or the result operation contradicts, and a Sweep without a solid flag and without a resolved result body, takes its result family by inference with `feature.sweep-result-mode-inferred`, which preserves a known Boolean operation.
 
 **Need.** Controlled changes of the section representation, region membership and linearization, with the remaining selections and scalar values held fixed.
 
-**Note.** Remaining native definitions project as partial Sweeps. The path group stores the expanded selection and no record stores a tangent setting. The design states no operation for a Sweep without a decoded construction, with `feature.native-value-omitted`. A missing section, path or target of a decoded construction carries `feature.design-operand-omitted`. The decoder does not read guide faces from a role-`0x0000000500000000` group: the design states such a group as a guide rail, and reports the orientation and the profile scaling with `feature.design-operand-omitted`.
+**Note.** Remaining native definitions project as partial Sweeps. The path group stores the expanded selection. The design states no operation for a Sweep without a decoded construction, with `feature.native-value-omitted`. A missing section, path or target of a decoded construction carries `feature.design-operand-omitted`. The decoder does not read guide faces from a role-`0x0000000500000000` group: the design states such a group as a guide rail, and reports the orientation and the profile scaling with `feature.design-operand-omitted`.
 
 ### DR-4231. Turn of a Sweep section with a guide rail
 
@@ -4437,15 +4437,17 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** The design operation states the stored orientation without a turn toward the rail, with `feature.sweep-rail-turn-assumed`, also for orientations `1` and `2` of a scope that lists a second path group.
 
-### DR-621. Zero marker in the compact Sweep prefix
+### DR-621. Lead flag of a Sweep scope
 
-**Question.** What does the compact Sweep marker distinguish when it is zero?
+**Question.** Which setting does the lead flag of a `Sweep` scope store?
 
-**Known.** The ten-zero prefix and preceding word `1` occur with either marker value. The zero-marker form retains the six scalar-owner lanes and an existing-body group. The complete native parser requires marker `1`.
+**Known.** The lead flag is the byte after the result-operation u32. In the compact prologue it is the marker at offset 25. It stores `0` or `1`. `f3d.md` §3.1 "The standard `Loft` scope stores its result operation" gives the controls that follow it. With the value `0`, the result operation and the solid flag keep their meanings.
 
-**Need.** A controlled change that toggles this marker while retaining the operation, selections and scalar controls.
+**Need.** Two saves of a `Sweep` that differ in the chain selection alone, and saves that change each other setting of the command alone, compared at this byte.
 
-**Note.** The design states no operation for such a Sweep, with `feature.native-value-omitted`. This reading does not depend on successful joins of unrelated scalars or selections. The marker and bounded source record fragments remain in `sweep:source`; complete native admission is unchanged.
+**Conflict.** None.
+
+**Note.** The decoder reads the other controls as with the value `1` and reports `feature.sweep-lead-flag-assumed`. The setting is not stated.
 
 ### DR-485. Missing Decal image definitions
 
