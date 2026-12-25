@@ -150,6 +150,8 @@ pub(super) struct Out {
     thicken_words: Vec<FeatureId>,
     /// The domes with no option byte set.
     plain_domes: Vec<FeatureId>,
+    /// The ribs whose flags are read.
+    rib_words: Vec<FeatureId>,
 }
 
 /// The operands whose missing reading has a loss code of its own.
@@ -543,6 +545,17 @@ impl Out {
                  keeps, because the features that follow agree with this reading; {} features \
                  rest on it: {}",
                 self.surface_words.len(),
+                NamedCount::of(features)
+            )));
+        }
+        if !self.rib_words.is_empty() {
+            let features = self.rib_words.iter();
+            notes.push(SldprtLossCode::DesignRibWordsAssumed.note(format!(
+                "the flags 0x1, 0x2 and 0x10 of a rib are read as growth along the sketch normal, \
+                 thickness on both sides and growth to the other side of the curves, as the walls \
+                 of ribs in a stored solid lie; the end at which a draft states the thickness is \
+                 not read; {} ribs rest on it: {}",
+                self.rib_words.len(),
                 NamedCount::of(features)
             )));
         }

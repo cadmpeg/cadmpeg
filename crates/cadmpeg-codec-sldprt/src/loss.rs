@@ -552,6 +552,8 @@ pub(crate) enum SldprtLossCode {
     /// The closing words and the boxes of a surface feature are read by their agreement with the
     /// features that follow.
     DesignSurfaceWordsAssumed,
+    /// The flags of a rib are read by the walls of ribs in a stored solid.
+    DesignRibWordsAssumed,
     /// The side of a surface offset rests on the reversal flag of its object.
     DesignOffsetSideAssumed,
     /// A shell with zero closing bytes is taken to have its walls inside the body.
@@ -1121,6 +1123,7 @@ impl SldprtLossCode {
             Self::DesignSplitLineLengthRetained => "design.split-line-length-retained",
             Self::DesignBodyMoveAnglesDiffer => "design.body-move-angles-differ",
             Self::DesignSurfaceWordsAssumed => "design.surface-words-assumed",
+            Self::DesignRibWordsAssumed => "design.rib-words-assumed",
             Self::DesignOffsetSideAssumed => "design.offset-side-assumed",
             Self::DesignShellSideAssumed => "design.shell-side-assumed",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
@@ -1558,6 +1561,7 @@ impl SldprtLossCode {
             | Self::DesignSplitLineLengthRetained
             | Self::DesignBodyMoveAnglesDiffer
             | Self::DesignSurfaceWordsAssumed
+            | Self::DesignRibWordsAssumed
             | Self::DesignOffsetSideAssumed
             | Self::DesignShellSideAssumed
             | Self::DesignFilletRadiusFromRemaining
@@ -1853,6 +1857,7 @@ impl SldprtLossCode {
             | Self::DesignSplitLineLengthRetained
             | Self::DesignBodyMoveAnglesDiffer
             | Self::DesignSurfaceWordsAssumed
+            | Self::DesignRibWordsAssumed
             | Self::DesignOffsetSideAssumed
             | Self::DesignShellSideAssumed
             | Self::DesignFilletRadiusFromRemaining
@@ -2596,6 +2601,7 @@ mod tests {
                 "design.split-line-length-retained",
                 "design.body-move-angles-differ",
                 "design.surface-words-assumed",
+                "design.rib-words-assumed",
                 "design.offset-side-assumed",
                 "design.shell-side-assumed",
                 "design.fillet-radius-from-remaining",
