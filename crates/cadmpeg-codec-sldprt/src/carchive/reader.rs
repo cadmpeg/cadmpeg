@@ -5,10 +5,10 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
+use super::surface_words::CLOSED_CLASSES;
 use crate::word::{
     self, word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN,
 };
-use super::surface_words::CLOSED_CLASSES;
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -3164,6 +3164,15 @@ impl<'b> Reader<'b> {
             .iter()
             .map(|(_, hop)| hop.list())
             .collect()
+    }
+
+    /// The lists of the hops read in `span` that name a face and have a list, in stream order.
+    pub(crate) fn faces_in(&self, span: std::ops::Range<usize>) -> Vec<Vec<u32>> {
+        let [first, last] =
+            [span.start, span.end].map(|at| self.hop_reads.partition_point(|(end, _)| *end <= at));
+        let hops = self.hop_reads.get(first..last).unwrap_or_default().iter();
+        let faces = hops.filter(|(_, hop)| !hop.names_edge());
+        faces.filter_map(|(_, hop)| hop.list()).collect()
     }
 
     pub(crate) fn note_edge_ref(&mut self, marker: usize, entries: u32, from: usize) {

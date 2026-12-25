@@ -14,6 +14,7 @@ use crate::carchive::references::ReferenceList;
 use crate::carchive::surface_words::{PieceBox, SurfaceWords, WalkedSurfaces};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::profiles::ExactProfiles;
+use crate::test_support::carchive::walk_of;
 
 fn body(source: u32) -> WalkedEntity {
     WalkedEntity::Body(Some(vec![0, source, 1, 1]))
@@ -67,19 +68,20 @@ fn surface_of(
         at: at + index,
         items: Some(items.into_iter().map(Some).collect()),
     });
-    exact.insert_reference_lists(&lane.id, lists.collect());
+    walk_of(&mut exact, &lane.id).reference_lists = lists.collect();
     let boxes = boxes.iter().enumerate();
     let boxes = boxes.map(|(index, (center_m, body))| PieceBox {
         at: after + index,
         center_m: *center_m,
-        body: *body,
+        faces: Vec::new(),
+        number: *body,
         count: (index == 0).then_some(pieces),
     });
     let surfaces = WalkedSurfaces {
         words: words.into_iter().map(|words| (end, words)).collect(),
         boxes: boxes.collect(),
     };
-    exact.insert_surfaces(&lane.id, surfaces);
+    walk_of(&mut exact, &lane.id).surfaces = surfaces;
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
     let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);

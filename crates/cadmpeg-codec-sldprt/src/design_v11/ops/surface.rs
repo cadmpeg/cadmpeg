@@ -24,14 +24,17 @@ use cadmpeg_ir::design::selection::{
     Members, OrderedSelection, PickTarget, Picks, RuleTerm, SelectionRule, SetSelection,
 };
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::scalar::{Angle, FinitePoint3, FiniteReal, Length, NonNegativeLength, PositiveLength, PositiveReal, UnitVector3};
+use cadmpeg_ir::scalar::{
+    Angle, FinitePoint3, FiniteReal, Length, NonNegativeLength, PositiveLength, PositiveReal,
+    UnitVector3,
+};
 
 use super::picks;
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
+use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::FeatureClass;
 use crate::records::classify;
-use crate::carchive::surface_words::SurfaceWords;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 
@@ -204,7 +207,7 @@ pub(super) fn knit(mut reader: Reader<'_>) -> FeatureOperation {
             solid,
             merge,
             tolerance_m,
-        }) => NonNegativeLength::new(tolerance_m * picks::NATIVE_TO_IR).map(|tolerance| {
+        }) => NonNegativeLength::new(tolerance_m * crate::stored::NATIVE_TO_IR).map(|tolerance| {
             let solid = if solid {
                 Solidify::IfClosed
             } else {
@@ -229,7 +232,7 @@ pub(super) fn knit(mut reader: Reader<'_>) -> FeatureOperation {
     };
     let output = SheetOutput {
         solid: words.map(|(solid, ..)| solid),
-        boolean: None,
+        ..SheetOutput::new()
     };
     FeatureOperation::Knit(Box::new(Knit {
         tolerance: words.map(|(.., tolerance)| Dimension::Literal(tolerance)),
