@@ -19,7 +19,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
-use super::record::{SketchCurve, SketchProjection, SketchRecord, SketchSpline};
+use super::record::{ProfileMarks, SketchCurve, SketchProjection, SketchRecord, SketchSpline};
 use super::SketchRecords;
 use crate::checked::RelaxedUnitVector2;
 use crate::design_feature::DesignFeatureTransfer;
@@ -52,6 +52,9 @@ fn read_roster(
     named: &NamedRecords<'_>,
 ) -> Result<(), CodecError> {
     let early = record.class() == EARLY_SKETCH;
+    let center_line_ref = named
+        .target(record, "CurrentCenterLine")
+        .map(|target| target.entity.id.as_str());
     let roster = named
         .members(ctx, record)?
         .into_iter()
@@ -60,7 +63,11 @@ fn read_roster(
     let mut seen = HashSet::new();
     let mut curves = Vec::new();
     let mut splines = Vec::new();
-    let mut projected = Projected::default();
+    let mut unread_profile_marks = false;
+    let mut projected = Projected {
+        center_line: center_line_ref,
+        ..Projected::default()
+    };
     for record in &roster {
         if !seen.insert(record.entity.id.as_str()) {
             continue;
@@ -70,6 +77,11 @@ fn read_roster(
         } else if record.class() == SPLINE_CLASS {
             splines.push((*record, fit_points(ctx, record, named)?));
         } else if let Some(curve) = sketch_curve(&sketch.id, record) {
+            if !is_center_line(center_line_ref, &curve.native_ref, &curve.curve)
+                && has_unread_mark(record.properties().octets("MngFlgs"), &curve.curve)
+            {
+                unread_profile_marks = true;
+            }
             curves.push(curve);
         }
     }
@@ -80,15 +92,16 @@ fn read_roster(
             }
         }
     }
-    if let Some(center_line) = named.target(record, "CurrentCenterLine") {
-        let target = center_line.entity.id.as_str();
+    if let Some(target) = center_line_ref {
         if let Some(curve) = curves.iter_mut().find(|curve| {
             curve.native_ref == target && matches!(curve.curve, PlanarCurve::Line { .. })
         }) {
+            curve.construction = Some(true);
             curve.centerline = Some(true);
         } else if let Some(element) = projected.elements.iter_mut().find(|element| {
             element.native_ref == target && matches!(element.curve, Some(PlanarCurve::Line { .. }))
         }) {
+            element.construction = Some(true);
             element.centerline = Some(true);
         }
     }
@@ -130,6 +143,11 @@ fn read_roster(
         is_element(record.class(), early) && !read.contains(record.entity.id.as_str())
     });
     sketch.unread_entities = unread || projected.unread;
+    sketch.profile_marks = if unread_profile_marks || projected.unread_profile_marks {
+        ProfileMarks::Unread
+    } else {
+        ProfileMarks::Settled
+    };
     sketch.projections = projected.elements;
     sketch.curves = curves;
     Ok(())
@@ -178,13 +196,15 @@ pub(crate) const PROJECTED_CLASSES: [&str; 4] = [
 ];
 
 #[derive(Default)]
-struct Projected {
+struct Projected<'r> {
     elements: Vec<SketchProjection>,
     listed: HashSet<u32>,
+    center_line: Option<&'r str>,
     unread: bool,
+    unread_profile_marks: bool,
 }
 
-impl Projected {
+impl Projected<'_> {
     fn read(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -216,9 +236,17 @@ impl Projected {
             };
             let curve = projected_curve(record);
             self.unread |= curve.is_none();
-            let (construction, centerline) = curve.as_ref().map_or((None, None), |curve| {
-                marks(record.properties().octets("MngFlgs"), curve)
-            });
+            let octets = record.properties().octets("MngFlgs");
+            let (construction, centerline) = curve
+                .as_ref()
+                .map_or((None, None), |curve| marks(octets, curve));
+            if let Some(curve) = curve.as_ref() {
+                if !is_center_line(self.center_line, &record.entity.id, curve)
+                    && has_unread_mark(octets, curve)
+                {
+                    self.unread_profile_marks = true;
+                }
+            }
             self.elements.push(SketchProjection {
                 id,
                 native_ref: record.entity.id.clone(),
@@ -253,6 +281,18 @@ fn projected_curve(record: &NamedRecord<'_>) -> Option<PlanarCurve> {
 
 pub(crate) const CONSTRUCTION_MARK: u8 = 0x02;
 pub(crate) const CENTERLINE_MARK: u8 = 0x01;
+const KNOWN_PROFILE_MARKS: u8 = CONSTRUCTION_MARK | CENTERLINE_MARK | 0x08 | 0x40;
+
+fn is_center_line(center_line: Option<&str>, native_ref: &str, curve: &PlanarCurve) -> bool {
+    center_line == Some(native_ref) && matches!(curve, PlanarCurve::Line { .. })
+}
+
+pub(crate) fn has_unread_mark(octets: &[u8], curve: &PlanarCurve) -> bool {
+    !matches!(curve, PlanarCurve::Point(_))
+        && octets.first().is_some_and(|&bits| {
+            bits & (CONSTRUCTION_MARK | CENTERLINE_MARK) == 0 && bits & !KNOWN_PROFILE_MARKS != 0
+        })
+}
 
 pub(crate) fn marks(octets: &[u8], curve: &PlanarCurve) -> (Option<bool>, Option<bool>) {
     let marks = octets.first().copied().unwrap_or(0) & (CONSTRUCTION_MARK | CENTERLINE_MARK);

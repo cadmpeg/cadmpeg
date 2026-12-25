@@ -2,7 +2,7 @@
 //! Sketch profile outlines and subset selections through the public decode path
 //! (`catia.md` §7.3.3).
 
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, PlanarCurve};
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::math::Point2;
@@ -252,4 +252,91 @@ fn an_open_profile_takes_the_sketch_without_closed_loops() {
     let found = chains(&ends);
     assert_eq!(found.len(), 1);
     assert!(matches!(&found[0], Chain::Open(links) if links.len() == 3));
+}
+
+fn projected_line(set_id: u8, element_id: u8, source_id: u8, mark: u8) -> Vec<NamedEntity> {
+    vec![
+        NamedEntity::new(set_id, "Projected3DGeometrySet")
+            .one("ImportedGeometry", source_id)
+            .list("_FtrList", &[element_id]),
+        NamedEntity::new(element_id, "Imported3DGeometry")
+            .property("DataType", Property::Integer(2))
+            .property(
+                "DataBloc",
+                Property::Reals(vec![0.0, 0.0, 1.0, 0.0, 0.0, 5.0, 1.0]),
+            )
+            .property("MngFlgs", Property::Octets(vec![mark])),
+    ]
+}
+
+#[test]
+fn a_profile_sketch_with_an_unsettled_mark_reports_profile_marks_unread() {
+    let (mut roster, curves) = rectangle(20, [0.0, 0.0], [10.0, 10.0], 1);
+    roster.push(30);
+    let mut extra = vec![NamedEntity::new(40, "GSMPlane")];
+    extra.extend(projected_line(30, 31, 40, 0x18));
+
+    let result = pad_with_sketch(&[40, SKETCH, USER], SKETCH, &roster, curves, extra);
+    assert!(has_loss(
+        &result,
+        CatiaLossCode::DesignProfileMarksUnread,
+        ""
+    ));
+    let ir = result.ir();
+    let projected = ir
+        .design
+        .sketch_entities
+        .iter()
+        .find(|entity| {
+            matches!(
+                &entity.definition,
+                EntityDefinition::Defined { form, .. }
+                    if matches!(form.as_ref(), EntityForm::Derived(_))
+            )
+        })
+        .expect("projected line");
+    assert_eq!(projected.construction, Some(false));
+    assert_eq!(projected.centerline, Some(false));
+}
+
+#[test]
+fn a_profile_sketch_with_settled_marks_reports_no_profile_marks_unread() {
+    let (mut roster, curves) = rectangle(20, [0.0, 0.0], [10.0, 10.0], 1);
+    roster.extend([30, 32, 34]);
+    let mut extra = vec![NamedEntity::new(40, "GSMPlane")];
+    extra.extend(projected_line(30, 31, 40, 0x08));
+    extra.extend(projected_line(32, 33, 40, 0x48));
+    extra.extend(projected_line(34, 35, 40, 0x5a));
+
+    let result = pad_with_sketch(&[40, SKETCH, USER], SKETCH, &roster, curves, extra);
+    assert!(!has_loss(
+        &result,
+        CatiaLossCode::DesignProfileMarksUnread,
+        ""
+    ));
+}
+
+#[test]
+fn a_non_profile_selection_skips_profile_marks_unread() {
+    let (mut roster, mut curves) = rectangle(20, [0.0, 0.0], [10.0, 10.0], 1);
+    curves.push(circle(24, [30.0, 0.0], 4.0, 5));
+    roster.extend([24, 30]);
+    let mut extra = vec![
+        NamedEntity::new(40, "GSMPlane"),
+        NamedEntity::new(45, "GSMMultiExtract").list("ListOfMultiExtractConstraints", &[46]),
+        NamedEntity::new(46, "GSMMultiExtractConstraint").list("MultiExtractConstraint", &[47]),
+        NamedEntity::new(47, "FeatureWIREREDGE").one("Label", 48),
+        NamedEntity::new(48, "BrpWire").one("_Support", 49),
+        NamedEntity::new(49, "ShortBrpLocation")
+            .list("_SpecList", &[SKETCH])
+            .property("_Label", Property::Octets(b"2(E,5)".to_vec())),
+    ];
+    extra.extend(projected_line(30, 31, 40, 0x18));
+
+    let result = pad_with_sketch(&[40, SKETCH, 45, USER], 45, &roster, curves, extra);
+    assert!(!has_loss(
+        &result,
+        CatiaLossCode::DesignProfileMarksUnread,
+        ""
+    ));
 }
