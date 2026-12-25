@@ -240,6 +240,11 @@ fn position(curve: &SketchEntity<Planar>, role: &DefiningRole) -> Option<FiniteP
     }
 }
 
+/// Two whole entities as a relation names them.
+fn whole<'a>(entities: [&'a SketchEntityId; 2]) -> [Place<'a, SketchEntityId>; 2] {
+    entities.map(|entity| (entity, None))
+}
+
 /// `locus` as a relation names it.
 fn place(locus: &Locus) -> Place<'_, SketchEntityId> {
     let point = match locus.kind {
@@ -270,7 +275,6 @@ fn relation(
             .then_some(of)
             .ok_or(TWO_POINTS)
     };
-    let whole = |[first, second]: [&_; 2]| [(first, None), (second, None)];
     let length = |value: &ParameterId| ScalarDimension::bound(value.clone(), Quantity::LENGTH);
     let (stated, value, misfit) = match relation {
         Relation::Horizontal {

@@ -15,7 +15,7 @@ use crate::classification::{
     classify, native_object_class, principal_plane_with_siblings, FeatureClass, NativeClassKind,
 };
 use crate::history::literals::{
-    parse_dimension_display_length, valid_direction, valid_plane_frame, Shown,
+    parse_dimension_display_length, valid_direction, valid_plane_frame, DisplayNumber,
 };
 use crate::history::project::{source_lookup_key, unique_source_bindings};
 use crate::records::{
@@ -545,7 +545,7 @@ pub(super) fn reference_planes(
 /// unit `unit` where the part states one, otherwise the literal as
 /// [`parse_dimension_display_length`] reads it.
 fn displayed_offset_distance(text: &str, unit: Option<UnitSymbol>) -> Option<Length> {
-    let (Some(shown), Some(unit)) = (Shown::of(text), unit) else {
+    let (Some(shown), Some(unit)) = (DisplayNumber::of(text), unit) else {
         return parse_dimension_display_length(text);
     };
     let (factor, quantity) = unit.canonical();
@@ -583,7 +583,7 @@ fn stored_offset_distance(
 /// the part states none, rounded to the number's decimal places; a literal
 /// with a unit is `distance`.
 fn display_shows(text: &str, distance: Length, unit: Option<UnitSymbol>) -> bool {
-    let Some(shown) = Shown::of(text) else {
+    let Some(shown) = DisplayNumber::of(text) else {
         return parse_dimension_display_length(text).is_some_and(|shown| {
             (shown.get() - distance.get()).abs()
                 <= DISPLAY_LITERAL_TOLERANCE * shown.get().abs().max(1.0)

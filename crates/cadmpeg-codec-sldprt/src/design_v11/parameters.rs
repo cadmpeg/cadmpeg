@@ -89,7 +89,7 @@ use super::tree::Timeline;
 use crate::design_read::parameters::Parameter;
 use crate::equation::{self, Naming, ParameterNames};
 use crate::history::literals::{
-    conic_rho_number, dimension_display, DimensionText, Shown, EPS_STORED_DISPLAY,
+    conic_rho_number, dimension_display, DimensionText, DisplayNumber, EPS_STORED_DISPLAY,
 };
 use crate::history::parameters::eval::exact_integer_f64;
 use crate::history::parameters::{native_parameter_is_length, parse_native_parameter_literal};
@@ -217,7 +217,7 @@ impl<'a> Decoded<'a> {
         &self,
         id: &ParameterId,
         name: &str,
-        display: Option<Shown>,
+        display: Option<DisplayNumber>,
         unit: Option<UnitSymbol>,
         places: Option<u32>,
     ) -> Result<Option<Typed>, Unvalued> {
@@ -290,7 +290,7 @@ impl<'a> Decoded<'a> {
         &self,
         feature: &str,
         name: &str,
-        display: Shown,
+        display: DisplayNumber,
         unit: Option<UnitSymbol>,
         places: Option<u32>,
     ) -> Result<Typed, Unvalued> {
@@ -363,7 +363,7 @@ impl<'a> Decoded<'a> {
         feature: &str,
         name: &str,
         kind: &ValueKind,
-        display: Shown,
+        display: DisplayNumber,
         unit: Option<UnitSymbol>,
         places: Option<u32>,
     ) -> Option<(ParameterValue, bool)> {
@@ -377,7 +377,7 @@ impl<'a> Decoded<'a> {
             _ => return None,
         };
         let display = if class == ArchiveParameterClass::Angle && display.rounding >= 0.5 {
-            Shown {
+            DisplayNumber {
                 rounding: 0.0,
                 ..display
             }
@@ -558,7 +558,7 @@ pub(crate) fn displayed_length(
     if text.contains(['e', 'E']) || DimensionText::of(text).number != text {
         return None;
     }
-    let shown = Shown::of(text)?.at_places(places);
+    let shown = DisplayNumber::of(text)?.at_places(places);
     if shown.number == 0.0 && metres == 0.0 {
         // Zero is zero in each unit, so the text shows the record's value.
         return match unit?.canonical() {
@@ -634,7 +634,7 @@ fn same_parameter(a: StatedParameter, b: StatedParameter) -> bool {
 /// length unit is not read.
 fn agrees(
     stated: StatedParameter,
-    display: Shown,
+    display: DisplayNumber,
     unit: Option<UnitSymbol>,
     places: Option<u32>,
 ) -> Option<bool> {
@@ -655,7 +655,12 @@ fn agrees(
 /// in the part's length unit `unit` at its length precision `places`, as
 /// radians in degrees, or as itself. That one reading states the class of
 /// the scalar's cell.
-fn sole_reading(value: f64, display: Shown, unit: Option<UnitSymbol>, places: Option<u32>) -> bool {
+fn sole_reading(
+    value: f64,
+    display: DisplayNumber,
+    unit: Option<UnitSymbol>,
+    places: Option<u32>,
+) -> bool {
     [
         StatedParameter::Length(value),
         StatedParameter::Angle(value),
@@ -1667,7 +1672,7 @@ fn read(
     }
     let named = named_parameters(text, entry.owner.as_ref(), names);
     let references = !named.is_empty();
-    let shown = Shown::of(text);
+    let shown = DisplayNumber::of(text);
     let bare = shown.map(|shown| shown.number);
     let parsed = bare
         .is_none()
@@ -1692,7 +1697,7 @@ fn read(
         .and_then(|properties| properties.get("Value"));
     let parsed = parsed.or_else(|| {
         stored
-            .filter(|value| Shown::of(value).is_none())
+            .filter(|value| DisplayNumber::of(value).is_none())
             .and_then(|value| parse_native_parameter_literal(feature, name, value))
     });
     let parsed = parsed.filter(|value| {
@@ -2200,7 +2205,7 @@ fn manager_length(number: f64, stored: f64, unit: Option<UnitSymbol>) -> Option<
 /// the stored number itself nor the stored number in degrees
 /// (`docs/formats/sldprt.md`).
 fn manager_rounded(
-    shown: Shown,
+    shown: DisplayNumber,
     stored: f64,
     unit: Option<UnitSymbol>,
     places: Option<u32>,

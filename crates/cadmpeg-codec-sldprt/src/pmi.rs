@@ -73,7 +73,7 @@ fn typed_from_bare_display(parameter: &crate::design_read::parameters::Parameter
     else {
         return false;
     };
-    crate::history::literals::Shown::of(&parameter.expression).is_some_and(|shown| {
+    crate::history::literals::DisplayNumber::of(&parameter.expression).is_some_and(|shown| {
         (length.get() - shown.number).abs()
             <= BARE_DISPLAY_MATCH_TOLERANCE * shown.number.abs().max(1.0)
     })

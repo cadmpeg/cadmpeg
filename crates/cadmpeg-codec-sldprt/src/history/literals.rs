@@ -265,12 +265,12 @@ pub(crate) const EPS_STORED_DISPLAY: f64 = 1.0e-9;
 /// A bare display: the number Keywords shows, and half a unit in its last
 /// decimal place, the most the shown number can differ from the value.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Shown {
+pub(crate) struct DisplayNumber {
     pub(crate) number: f64,
-    rounding: f64,
+    pub(crate) rounding: f64,
 }
 
-impl Shown {
+impl DisplayNumber {
     /// The display `text` shows where it is a bare number.
     pub(crate) fn of(text: &str) -> Option<Self> {
         let body = DimensionText::of(text).number;
@@ -421,13 +421,13 @@ mod literal_tests {
 
 #[cfg(test)]
 mod dimension_text_tests {
-    use super::{dimension_display, parse_dimension_display_length, DimensionText, Shown};
+    use super::{dimension_display, parse_dimension_display_length, DimensionText, DisplayNumber};
     use crate::design_read::parameters::DimensionDisplay::{Diameter, Radius};
     use cadmpeg_ir::scalar::Length;
 
     #[test]
     fn a_bare_display_number_states_no_unit() {
-        let number = |text| Shown::of(text).map(|shown| shown.number);
+        let number = |text| DisplayNumber::of(text).map(|shown| shown.number);
         assert_eq!(number("14.39"), Some(14.39));
         assert_eq!(number("R0.25"), Some(0.25));
         assert_eq!(number("<MOD-DIAM>3.7(72t gear)"), Some(3.7));

@@ -1961,7 +1961,7 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}");
     };
-    assert_eq!(loss.code, SolidEdgeLossCode::ParameterValueUnread.kind());
+    assert_eq!(loss.code.local_code(), "parameters.value-unread");
     assert_eq!(param_named(&ir, "LooseDiam").value, None);
     let len_param = param_named(&ir, "SketchLen");
     let diam_param = param_named(&ir, "SketchDiam");
