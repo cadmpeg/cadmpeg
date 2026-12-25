@@ -2180,6 +2180,13 @@ impl<'a> Read<'a> {
             .copied()
     }
 
+    pub(super) fn in_root_component(&self, scope: &DesignParameterScope) -> bool {
+        let owner = scope_component_uuid(scope);
+        let root =
+            native_stream(&scope.id).and_then(|stream| self.index.root_component_uuids.get(stream));
+        owner.is_some() && owner.as_ref() == root
+    }
+
     fn component_context(
         &self,
         home: &ProductDefinitionId,

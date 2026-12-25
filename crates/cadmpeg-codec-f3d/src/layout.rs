@@ -12010,6 +12010,32 @@ pub(crate) mod move_marker_one_transform_prologue {
     pub(crate) const TRANSFORM_REFERENCE: usize = 25;
 }
 
+/// Byte offsets for the `move_scope_matrix_prologue` record.
+///
+/// Spec §3.1. Record length 168 B.
+pub(crate) mod move_scope_matrix_prologue {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 168;
+    /// Offset of `zero_run` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER: usize = 20;
+    /// Stated value of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `zero_word` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ZERO_WORD: usize = 21;
+    /// Stated value of `zero_word` (`u32`). Spec §3.1.
+    pub(crate) const ZERO_WORD_VALUE: u32 = 0x0000_0000;
+    /// Offset of `matrix` (`f64[16]`, little-endian). Spec §3.1.
+    pub(crate) const MATRIX: usize = 25;
+    /// Offset of `group_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const GROUP_COUNT: usize = 153;
+    /// Stated value of `group_count` (`u32`). Spec §3.1.
+    pub(crate) const GROUP_COUNT_VALUE: u32 = 0x0000_0001;
+    /// Offset of `group_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const GROUP_REFERENCE: usize = 157;
+}
+
 /// Byte offsets for the `move_transform_omitted_matrix_frame_126` record.
 ///
 /// Spec §3.1. Record length 126 B.

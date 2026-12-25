@@ -7,6 +7,7 @@ use super::parameter_scope::parameter_scope_payload_length;
 use super::point_data::exact_point_data_construction;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::rigid_transform_at;
 use super::thicken_shell::exact_shell_wall_slots;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::{take_matrix_rows, take_reference, Reference};
@@ -22,6 +23,7 @@ use crate::layout::move_face_typed_marker_one_prologue as typed_face_one;
 use crate::layout::move_face_typed_marker_zero_prologue as typed_face_zero;
 use crate::layout::move_marked_transform_prologue as marked_move;
 use crate::layout::move_marker_one_transform_prologue as extended_move;
+use crate::layout::move_scope_matrix_prologue as scope_matrix;
 use crate::layout::move_transform_frame_253 as move_frame;
 use crate::layout::move_transform_frame_254 as move_frame_254;
 use crate::layout::move_transform_frame_273 as move_frame_273;
@@ -171,14 +173,72 @@ pub(super) fn exact_move_operation(
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Move) {
         return None;
     }
-    marked_move_transform(bytes, records, scope, class_types).or_else(|| {
-        unique_move_transform(
-            bytes,
-            records,
-            scope.reference_members().values(),
-            class_types,
-        )
+    marked_move_transform(bytes, records, scope, class_types)
+        .or_else(|| scope_matrix_transform(bytes, scope))
+        .or_else(|| {
+            unique_move_transform(
+                bytes,
+                records,
+                scope.reference_members().values(),
+                class_types,
+            )
+        })
+}
+
+/// The motion of a `Move` scope that stores its matrix before the reference to
+/// its body group.
+fn scope_matrix_transform(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+) -> Option<DesignMoveOperation> {
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
+    if bytes.get(start + scope_matrix::ZERO_RUN..start + scope_matrix::MARKER)? != [0; 9]
+        || bytes.get(start + scope_matrix::MARKER) != Some(&scope_matrix::MARKER_VALUE)
+        || View::u32_le_at(bytes, start + scope_matrix::ZERO_WORD)? != scope_matrix::ZERO_WORD_VALUE
+        || View::u32_le_at(bytes, start + scope_matrix::GROUP_COUNT)?
+            != scope_matrix::GROUP_COUNT_VALUE
+    {
+        return None;
+    }
+    let group_at = start + scope_matrix::GROUP_REFERENCE;
+    let group = marked_record_reference(bytes, group_at)?;
+    let (guid, guid_end) =
+        crate::bytes::lp_utf16_bounded_view(bytes, start + scope_matrix::LEN, 36..=36)?;
+    let closing = bytes.get(guid_end..table_at)?;
+    if !guid.eq_str("00000000-0000-0000-0000-000000000000")
+        || !matches!(closing, [0] | [0, 0, 0])
+        || scope.reference_members().values().next() != Some(&group)
+    {
+        return None;
+    }
+    let matrix_at = start + scope_matrix::MATRIX;
+    Some(DesignMoveOperation {
+        transform: rigid_transform_at(bytes, matrix_at)?,
+        transform_offset: u64_from_index(matrix_at),
+        transform_record_index: scope.record_index,
+        scope_body_group: Some(Located {
+            value: group,
+            offset: u64_from_index(group_at + 1),
+        }),
+        ..DesignMoveOperation::default()
     })
+}
+
+fn scope_matrix_links_hold(
+    scope: &DesignParameterScope,
+    operation: &DesignMoveOperation,
+    group: Located<u32>,
+) -> bool {
+    let at = |field: usize| scope.byte_offset().checked_add(u64_from_index(field));
+    scope.kind() == scope::DesignFeatureKind::Move
+        && operation.transform_record_index == scope.record_index
+        && at(scope_matrix::MATRIX) == Some(operation.transform_offset)
+        && at(scope_matrix::GROUP_REFERENCE + 1) == Some(group.offset)
+        && scope.reference_members().values().next() == Some(&group.value)
+        && operation.transform_reference_offset.is_none()
+        && operation.prefix.is_none()
+        && operation.face_group.is_none()
 }
 
 pub(super) fn exact_align_operation(
@@ -880,6 +940,9 @@ pub(crate) fn move_operation_links_hold(
     header: Option<&crate::records::decal::DesignRecordHeader>,
 ) -> bool {
     scope.move_operation().is_none_or(|operation| {
+        if let Some(group) = operation.scope_body_group {
+            return scope_matrix_links_hold(scope, operation, group);
+        }
         let face = scope.kind() == scope::DesignFeatureKind::MoveFace;
         let face_offsets = scope
             .reference_count_offset()

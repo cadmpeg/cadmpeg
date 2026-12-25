@@ -11,6 +11,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::scalar::NonZeroReal;
 
 use crate::design_v11::body::tests::{group, names, scope, Document, Stated};
+use crate::loss::F3dLossCode;
 use crate::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
 use crate::records::feature::direct_face::{DesignMoveOperation, DesignThickenOperation};
 use crate::records::feature::scope::{
@@ -232,6 +233,38 @@ fn a_matrix_that_reflects_is_no_motion() {
     let transform = transformed(&stated);
     assert_eq!(names(&transform.bodies), [101]);
     assert_eq!(transform.transformation.resolved, None);
+}
+
+#[test]
+fn a_matrix_in_a_scope_of_another_component_than_the_root_is_read_in_its_frame() {
+    let motion = DesignMoveOperation {
+        transform: moved(1.0),
+        scope_body_group: Some(Located {
+            value: 100,
+            offset: 0,
+        }),
+        ..DesignMoveOperation::default()
+    };
+    let component = cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#test").unwrap();
+    for (component, in_scope, assumed) in [
+        (None, true, false),
+        (Some(component.clone()), true, true),
+        (Some(component), false, false),
+    ] {
+        let mut motion = motion.clone();
+        if !in_scope {
+            motion.scope_body_group = None;
+        }
+        let mut document =
+            Document::new([move_scope(motion)]).groups([group(0, 100, &[101], BODIES)]);
+        document.component = component;
+        let stated = document.stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureMoveTransformAssumed),
+            assumed
+        );
+        assert!(transformed(&stated).transformation.resolved.is_some());
+    }
 }
 
 fn scale_document(factors: DesignScaleFactors) -> Document {
