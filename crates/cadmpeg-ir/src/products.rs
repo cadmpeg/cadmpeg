@@ -637,6 +637,7 @@ pub struct InstanceBodies {
 mod tests {
     mod instance;
     mod placements;
+    mod presence;
     mod root;
     mod wire;
 }
@@ -705,6 +706,9 @@ pub use instance::{instance_bodies, InstanceState};
 
 mod nested_override;
 pub use nested_override::NestedOverride;
+
+mod presence;
+pub use presence::{Absence, Presence};
 
 mod representation;
 pub use representation::{

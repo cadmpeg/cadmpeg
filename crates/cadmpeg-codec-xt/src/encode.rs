@@ -537,6 +537,7 @@ fn occurrence_losses(parts: &PartStructure) -> Vec<LossNote> {
                 "its parent occurrence states no record or does not reach a root"
             }
             OccurrenceOmission::DepthLimit => "its occurrence path exceeds the deepest stated path",
+            OccurrenceOmission::Absent(absence) => absence.stated(),
         };
         omissions
             .entry(reason)

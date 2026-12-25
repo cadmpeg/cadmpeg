@@ -221,6 +221,67 @@ fn a_root_part_occurrence_reads_back_as_the_root_part() {
     assert_eq!(roots.len(), 1);
 }
 
+/// A component that is out of the product states no INSTANCE, and its body is
+/// not a root part.
+#[test]
+fn a_suppressed_component_is_omitted_and_charged() {
+    let mut ir = cube_root(Transform::identity());
+    ir.model.occurrences[0].suppressed = Some(true);
+    let (bytes, report) = write(&ir).unwrap();
+    assert!(report.losses.iter().any(|loss| {
+        loss.code == XtLossCode::WriterOccurrenceOmitted.kind()
+            && loss.message.contains("it is suppressed")
+    }));
+    let decoded = read(&bytes);
+    let placed = |ir: &CadIr| {
+        let prototypes = ir.model.occurrences.iter().map(|row| &row.prototype);
+        let bodies = prototypes.map(|prototype| {
+            let mut definitions = ir.model.product_definitions.iter();
+            definitions
+                .find(|row| row.id == *prototype)
+                .unwrap()
+                .bodies
+                .len()
+        });
+        bodies.sum::<usize>()
+    };
+    assert_eq!(placed(&ir), 1);
+    assert_eq!(placed(decoded.ir()), 0);
+}
+
+/// The override that one placement of an assembly states for a component
+/// below it changes that placement alone.
+#[test]
+fn a_nested_override_changes_one_placement() {
+    let source = read(&assembly_file());
+    let mut ir = source.ir().clone();
+    let depths = |ir: &CadIr| {
+        let tree = placements(ir);
+        tree.iter().map(|(depth, _, _)| *depth).collect::<Vec<_>>()
+    };
+    let before = depths(&ir);
+    let (root, child) = ir
+        .model
+        .occurrences
+        .iter()
+        .find_map(|root| {
+            let mut definitions = ir.model.product_definitions.iter();
+            let placed = definitions.find(|definition| definition.id == root.prototype)?;
+            Some((root.id.clone(), placed.occurrences.first()?.clone()))
+        })
+        .unwrap();
+    let holder = ir.model.occurrences.iter_mut().find(|row| row.id == root);
+    holder.unwrap().overrides = vec![cadmpeg_ir::products::NestedOverride {
+        path: [child].into_iter().collect(),
+        transform: None,
+        suppressed: Some(true),
+        visible: None,
+        representation: None,
+    }];
+    let decoded = read(&write(&ir).unwrap().0);
+    assert_eq!(depths(decoded.ir()).len(), before.len() - 1);
+}
+
 #[test]
 fn a_placed_root_part_occurrence_reads_back_at_its_placement() {
     let placement = Transform::affine([
@@ -335,6 +396,28 @@ fn a_face_binding_colours_the_written_face() {
     assert_eq!(colors.flatten().collect::<Vec<_>>(), [color.unwrap()]);
 }
 
+/// A FACE states the colour that it shows from its body, without the opacity.
+#[test]
+fn a_body_colour_colours_the_written_faces() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let red = |alpha| cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, alpha);
+    ir.geometry.bodies[0].color = red(0.5);
+    let (bytes, report) = write(&ir).unwrap();
+    let decoded = read(&bytes);
+    assert!(decoded
+        .ir()
+        .geometry
+        .faces
+        .iter()
+        .all(|face| face.color == red(1.0)));
+    let face = ir.geometry.faces[0].id.as_str();
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "export/value.unwritable"
+            && loss.message.contains(face)));
+}
+
 #[test]
 fn a_region_free_body_is_omitted_and_charged() {
     use cadmpeg_ir::topology::{Body, BodyKind};
@@ -396,28 +479,6 @@ fn an_empty_model_reads_back_empty() {
     let ir = CadIr::empty();
     let (bytes, report) = write(&ir).unwrap();
     assert!(report.losses.is_empty(), "{:?}", report.losses);
-/// A FACE states the colour that it shows from its body, without the opacity.
-#[test]
-fn a_body_colour_colours_the_written_faces() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let red = |alpha| cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, alpha);
-    ir.geometry.bodies[0].color = red(0.5);
-    let (bytes, report) = write(&ir).unwrap();
-    let decoded = read(&bytes);
-    assert!(decoded
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .all(|face| face.color == red(1.0)));
-    let face = ir.geometry.faces[0].id.as_str();
-    assert!(report
-        .losses
-        .iter()
-        .any(|loss| loss.code.to_string() == "export/value.unwritable"
-            && loss.message.contains(face)));
-}
-
     let back = read(&bytes);
     let model = &back.ir().geometry;
     assert!(model.bodies.is_empty());

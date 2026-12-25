@@ -682,7 +682,7 @@ struct Writer<'ir, 'spool> {
     stack: Vec<String>,
     occurrence_active: Vec<bool>,
     /// Occurrences whose creating feature is after the rollback.
-    rolled_back_occurrences: BTreeSet<&'ir OccurrenceId>,
+    presence: Presence<'ir>,
     ambiguous_occurrences: BTreeSet<OccurrenceId>,
     /// Occurrences written as a prim, whether or not their path is unique.
     written_occurrences: BTreeSet<OccurrenceId>,
@@ -953,7 +953,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             owned,
             stack: Vec::new(),
             occurrence_active: Vec::new(),
-            rolled_back_occurrences: ir.rolled_back_occurrences(),
+            presence: Presence::new(ir),
             ambiguous_occurrences,
             written_occurrences: BTreeSet::new(),
             paths: BTreeMap::new(),
@@ -1614,11 +1614,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     ) {
         let (mut effective, expand, path) = Self::effective(occurrence, ancestors);
         let definition = self.definitions.get(&occurrence.prototype).copied();
-        // The root prim stands for the root definition, which nothing places.
-        if definition
-            .is_some_and(|prototype| prototype.active == Some(false) && !prototype.is_root())
-            || self.rolled_back_occurrences.contains(&occurrence.id)
-        {
+        if self.presence.absence(&path).is_some() {
             effective.to_mut().suppressed = Some(true);
         }
         let occurrence = effective.as_ref();
@@ -1928,21 +1924,18 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     /// an external prototype placed at the identity, with no children of its
     /// own.
     fn arc_reference(&self, child: &Occurrence) -> Option<String> {
-        let document = self
-            .definitions
-            .get(&child.prototype)
-            .copied()
-            .filter(|definition| definition.active != Some(false))
-            .and_then(|definition| match &definition.storage {
-                Storage::External(document) => Some(document),
-                Storage::Embedded | Storage::File { .. } => None,
-            })?;
+        let document =
+            self.definitions.get(&child.prototype).copied().and_then(
+                |definition| match &definition.storage {
+                    Storage::External(document) => Some(document),
+                    Storage::Embedded | Storage::File { .. } => None,
+                },
+            )?;
         let path = document.path.as_ref()?;
         let placed = child.transform.is_some_and(|transform| {
             transform.affine_rows() != Transform::identity().affine_rows()
         }) || child.visible.is_some()
-            || child.suppressed == Some(true)
-            || self.rolled_back_occurrences.contains(&child.id)
+            || self.presence.absence(&[child]).is_some()
             || !child.overrides.is_empty();
         if placed || self.occurrence_binding(child).is_some() || !self.children(child).is_empty() {
             return None;

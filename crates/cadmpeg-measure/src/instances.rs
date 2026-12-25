@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::products::{
-    instance_bodies, InstanceState, Occurrence, ProductDefinition, Storage,
+    instance_bodies, InstanceState, Occurrence, Presence, ProductDefinition, Storage,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -69,11 +69,8 @@ pub(crate) fn enumerate_instances<'ir>(
     }
     let mut occurrences: FastMap<&'ir str, &'ir Occurrence> =
         fast_map_with_capacity(model.occurrences.len());
-    let absent = ir.rolled_back_occurrences();
+    let presence = Presence::new(ir);
     for occurrence in &model.occurrences {
-        if absent.contains(&occurrence.id) {
-            continue;
-        }
         occurrences.insert(occurrence.id.as_str(), occurrence);
     }
     let bodies: FastMap<&'ir str, &'ir BodyId> = ir
@@ -154,12 +151,11 @@ pub(crate) fn enumerate_instances<'ir>(
                     message: "the occurrence chain cycles",
                 });
             }
-            let state = InstanceState::of(&path);
-            if state.suppressed == Some(true) {
+            if presence.absence(&path).is_some() {
                 continue;
             }
             let placement = above
-                .compose(state.transform.unwrap_or_default())
+                .compose(InstanceState::of(&path).transform.unwrap_or_default())
                 .map_err(|_| EnumerationFailure {
                     reason: UnavailableReason::PlacementNonFinite,
                     entity: Some(last.id.as_str().to_owned()),
@@ -168,9 +164,6 @@ pub(crate) fn enumerate_instances<'ir>(
             let Some(prototype) = definitions.get(last.prototype.as_str()) else {
                 continue;
             };
-            if prototype.active == Some(false) {
-                continue;
-            }
             let chain: Vec<&OccurrenceId> = path.iter().map(|entry| &entry.id).collect();
             let shown = instance_bodies(root, &path, |id| definitions.get(id.as_str()).copied())
                 .unwrap_or(&prototype.bodies);

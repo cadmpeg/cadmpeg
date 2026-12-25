@@ -10,6 +10,9 @@ use cadmpeg_ir::codec::write::{
     lowering::lowering_report, stale_current_geometry, ArenaCoverage, ArenaDisposition,
     ArenaDispositions, EncodeInput, ExportBody, NativeDispositions,
 };
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::products::{Occurrence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
@@ -196,6 +199,25 @@ pub(super) fn plan_without_history(
     Ok(body)
 }
 
+/// Why a component that no occurrence places in the product is omitted.
+const OUT_OF_PRODUCT: &str = "every component that places it is out of the product";
+
+/// The bodies that the `absent` definitions own and no other definition does.
+fn absent_bodies<'a>(
+    ir: &'a CadIr,
+    absent: &BTreeSet<&ProductDefinitionId>,
+) -> BTreeSet<&'a BodyId> {
+    let owned = |out: bool| {
+        ir.model
+            .product_definitions
+            .iter()
+            .filter(move |definition| absent.contains(&definition.id) == out)
+            .flat_map(|definition| &definition.bodies)
+    };
+    let present = owned(false).collect::<BTreeSet<_>>();
+    owned(true).filter(|body| !present.contains(body)).collect()
+}
+
 fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
     let ir = input.ir;
     let display = cadmpeg_ir::display::DisplayIndex::of(ir);
@@ -206,7 +228,14 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
     let mut bodies = BTreeMap::new();
     let mut gui = String::new();
     let topology = super::topology::index(ir);
+    let presence = Presence::new(ir);
+    let absent = presence.absent_definitions();
+    let absent_bodies = absent_bodies(ir, &absent);
     for (index, body) in ir.geometry.bodies.iter().enumerate() {
+        if absent_bodies.contains(&body.id) {
+            dropped(&mut losses, body.id.as_str(), OUT_OF_PRODUCT);
+            continue;
+        }
         let (bytes, ids) = match super::topology::body(&topology, ir, body) {
             Ok(result) => result,
             Err(error) => {
@@ -252,35 +281,6 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
                 );
             }
         }
-        let packed = (channels[0] << 24) | (channels[1] << 16) | (channels[2] << 8) | 255;
-        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",transparency,display.is_shown(&body.id)).map_err(|error| CodecError::Malformed(error.to_string()))?;
-        bodies.insert(body.id.clone(), name);
-    }
-    let definitions = ir
-        .model
-        .product_definitions
-        .iter()
-        .enumerate()
-        .map(|(index, definition)| (definition.id.clone(), format!("Product{index}")))
-        .collect::<BTreeMap<_, _>>();
-    let occurrences = ir
-        .model
-        .occurrences
-        .iter()
-        .enumerate()
-        .filter(|(_, occurrence)| {
-            occurrence
-                .transform
-                .as_ref()
-                .is_none_or(Transform::is_proper_rigid)
-        })
-        .map(|(index, occurrence)| (occurrence.id.clone(), format!("Occurrence{index}")))
-        .collect::<BTreeMap<_, _>>();
-    for definition in &ir.model.product_definitions {
-        let name = &definitions[&definition.id];
-        builder.add_object(name, "App::Part")?;
-        label(
-            &mut builder,
         let transparency = ((1.0 - color.a.get()) * 100.0).round();
         // The reader takes the percentage as a binary32 fraction.
         if f32_from_f64(transparency / 100.0) != f32_from_f64(1.0 - color.a.get()) {
@@ -290,6 +290,59 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
                 "opacity precision below one percent",
             );
         }
+        let packed = (channels[0] << 24) | (channels[1] << 16) | (channels[2] << 8) | 255;
+        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",transparency,display.is_shown(&body.id)).map_err(|error| CodecError::Malformed(error.to_string()))?;
+        bodies.insert(body.id.clone(), name);
+    }
+    let definitions = ir
+        .model
+        .product_definitions
+        .iter()
+        .enumerate()
+        .filter(|(_, definition)| !absent.contains(&definition.id))
+        .map(|(index, definition)| (definition.id.clone(), format!("Product{index}")))
+        .collect::<BTreeMap<_, _>>();
+    let below_absent = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| absent.contains(&definition.id))
+        .flat_map(|definition| &definition.occurrences)
+        .collect::<BTreeSet<_>>();
+    let refusal = |occurrence: &Occurrence| {
+        if let Some(absence) = presence.absence(&[occurrence]) {
+            Some(absence.stated())
+        } else if below_absent.contains(&occurrence.id) {
+            Some(OUT_OF_PRODUCT)
+        } else if occurrence
+            .transform
+            .as_ref()
+            .is_some_and(|transform| !transform.is_proper_rigid())
+        {
+            Some(
+                "its placement mirrors, scales or shears; an FCStd placement is a rotation and \
+                 a translation",
+            )
+        } else {
+            None
+        }
+    };
+    let occurrences = ir
+        .model
+        .occurrences
+        .iter()
+        .enumerate()
+        .filter(|(_, occurrence)| refusal(occurrence).is_none())
+        .map(|(index, occurrence)| (occurrence.id.clone(), format!("Occurrence{index}")))
+        .collect::<BTreeMap<_, _>>();
+    for definition in &ir.model.product_definitions {
+        let Some(name) = definitions.get(&definition.id) else {
+            dropped(&mut losses, definition.id.as_str(), OUT_OF_PRODUCT);
+            continue;
+        };
+        builder.add_object(name, "App::Part")?;
+        label(
+            &mut builder,
             name,
             definition
                 .label
@@ -316,14 +369,11 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         );
     }
     for occurrence in &ir.model.occurrences {
-        let Some(name) = occurrences.get(&occurrence.id) else {
-            dropped(
-                &mut losses,
-                occurrence.id.as_str(),
-                "its placement mirrors, scales or shears; an FCStd placement is a rotation and a translation",
-            );
+        if let Some(reason) = refusal(occurrence) {
+            dropped(&mut losses, occurrence.id.as_str(), reason);
             continue;
-        };
+        }
+        let name = &occurrences[&occurrence.id];
         let Some(prototype) = definitions.get(&occurrence.prototype) else {
             return Err(CodecError::Malformed(
                 "occurrence prototype is absent".to_owned(),
